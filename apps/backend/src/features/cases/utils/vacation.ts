@@ -45,6 +45,7 @@ import * as cases from './cases.ts';
 import * as errands from './errands.ts';
 import { notices } from '@/features/outbox/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
+import { reviewing as reviews } from '@/features/reviews/index.ts';
 import * as requests from './requests.ts';
 import { threadCase } from './thread.ts';
 import * as review from './vacation-review.ts';
@@ -339,12 +340,16 @@ export async function digest(when: 'daily' | 'ended'): Promise<void> {
   save();
   const teamLines = vacationTeam.digestLines(n);
   const holding = count(VACATION_EVENTS.holding);
-  if (!total && !count(VACATION_EVENTS.sent) && !holding && !teamLines.length) return;
+  const stops = count(VACATION_EVENTS.reviews);
+  if (!total && !count(VACATION_EVENTS.sent) && !holding && !stops && !teamLines.length) return;
   const lines = [
-    ...(total || count(VACATION_EVENTS.sent) || holding
+    ...(total || count(VACATION_EVENTS.sent) || holding || stops
       ? [
           `${count(VACATION_EVENTS.seen)} to answer`,
           `${count(VACATION_EVENTS.sent)} answered for you`,
+          ...(stops
+            ? [`${stops} asked to stop or pause my reviews of their pull requests, and I did (not a message for you)`]
+            : []),
           `${holding} given a holding reply and waiting for your answer (only you could answer them)`,
           `${left} left alone (in a place you turned off, or already answered)`,
           ...(count(VACATION_EVENTS.failed) ? [`${count(VACATION_EVENTS.failed)} that could not be sent`] : []),
@@ -407,6 +412,7 @@ export async function handle(p: Request, head: errands.Head = errands.noHead()):
     skip('vacation mode was turned off');
     return;
   }
+  if (await reviewsTook(p, who, asked)) return;
   // a thread has one case and one chat: a message in it joins that case, whatever started it; a plain away note is no case
   const task = caseOf(p);
   const sent = task ? earlierReply(task, p.user) : null;
@@ -422,6 +428,17 @@ export async function handle(p: Request, head: errands.Head = errands.noHead()):
   }
   if (task) await join(task, p, scope, sent, head);
   else await start(p, scope, current(), noted, head);
+}
+
+// A pull request's author asking to stop or pause the companion's reviews of their pull requests is the reviews' to answer,
+// not a message for the person: they are told what was stopped, and no reply is drafted. True when the reviews took it.
+async function reviewsTook(p: Request, who: string, asked: string): Promise<boolean> {
+  if (!reviews.ownsPulls(p.user)) return false;
+  const done = await reviews.control(p.user, asked);
+  if (!done) return false;
+  await tellSender(p, done.md);
+  event(VACATION_EVENTS.reviews, heading(who, asked), { to: who, detail: done.plain });
+  return true;
 }
 
 // The case a message joins: its thread's one case (a direct message's conversation has its own errand); only a case with a

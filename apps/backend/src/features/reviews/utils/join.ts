@@ -15,6 +15,12 @@ import { short, type Queued } from './read.ts';
 export async function unqueue(prId: string, why: string): Promise<boolean> {
   const e = queuedEntry(prId);
   if (!e || askers(e).length) return false;
+  return dropQueued(e, why);
+}
+
+// A queued review's job goes before it opens a chat, and the review ends stopped (whoever follows it hears why). False
+// when its job is starting.
+export async function dropQueued(e: ReviewEntry, why: string): Promise<boolean> {
   if (onQueue() && e.job) {
     const job = await reviewsQueue().getJob(e.job);
     if (job && (await job.isActive())) return false; // it is starting: stopped once it runs

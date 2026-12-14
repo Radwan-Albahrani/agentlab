@@ -371,8 +371,10 @@ export function sending(
     '\n- {"type": "no_action", "why": "<a few words>"}: you have nothing to do or to say this turn. Without it, a turn' +
     ' that sent nothing is asked once whether you meant to answer.' +
     `\nWhat became of each item (sent, waiting for ${owner}, approved, rejected, refused and why) is in` +
-    ` ${box}/receipts.json, by "id", and "reached" says who can see a message that was sent. Check it before you say` +
-    ' something went out, say only what "reached" says, and fix what was refused.'
+    ` ${box}/receipts.json, by "id", and "reached" says who can see a message that was sent. It is for you alone: read` +
+    ' it to fix what was refused and to know who can see a message. In your last words of a turn say what you did or' +
+    ' drafted (what you wrote, to whom, what you changed). Never name a file, receipts or the outbox there, and never' +
+    ` say whether ${config.NAME} has delivered something yet: ${config.NAME} reports delivery itself.`
   );
 }
 

@@ -107,8 +107,9 @@ export async function finishTurn(task: Task, s: t3.Snapshot): Promise<void> {
 }
 
 // The owner's Stop from the hub: the chat and its running helpers are stopped, and only once T3 shows them settled does
-// the turn end as stopped (nothing nudges or retries it then); -> '' or why it is still running.
-export async function stopByOwner(task: Task): Promise<string> {
+// the turn end as stopped (nothing nudges or retries it then); -> '' or why it is still running. `by`: someone else who
+// stops it (a review's author), named where the owner would be ("you").
+export async function stopByOwner(task: Task, by = ''): Promise<string> {
   if (!machine.running(task)) return '';
   const s = await t3.snapshot(task.thread, task.seen);
   const helpers = s.workers.filter(([, , busy]) => busy).map(([id]) => id);
@@ -123,10 +124,11 @@ export async function stopByOwner(task: Task): Promise<string> {
   for (const id of helpers) await t3.stop(id);
   if (!(await t3.settles(task.thread))) return `T3 still shows it running after ${t3.SETTLE_WAIT_MS / SECOND_MS} s`;
   if (!machine.running(task)) return ''; // its own pass ended it meanwhile
-  machine.cancelPause(task, 'you stopped it');
+  machine.cancelPause(task, by ? `${by} stopped it` : 'you stopped it');
   await finishTurn(task, { ...(await t3.snapshot(task.thread, task.seen)), last_status: 'cancelled' });
   const r = reviewOf(task);
-  COMP.event('stopped', r.id ? `You stopped the review of ${r.id}` : `You stopped: ${task.title || ''}`, {
+  const who = by || 'You';
+  COMP.event('stopped', r.id ? `${who} stopped the review of ${r.id}` : `${who} stopped: ${task.title || ''}`, {
     task: keyOf(task),
   });
   return '';

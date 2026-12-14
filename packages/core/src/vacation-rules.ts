@@ -37,6 +37,7 @@ export const VACATION_EVENTS = {
   sent: 'vacation_sent', // a reply went out for the person
   holding: 'vacation_holding', // a matter only the person can answer: a holding reply went, and they were asked
   failed: 'vacation_failed', // a reply could not go out
+  reviews: 'vacation_reviews', // an author asked to stop or pause the companion's reviews of their pull requests: handed to the reviews, no reply drafted
   digest: 'vacation_digest',
 } as const;
 export const VACATION_EVENT_KINDS: readonly string[] = Object.values(VACATION_EVENTS);

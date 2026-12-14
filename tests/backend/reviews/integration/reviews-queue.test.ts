@@ -179,6 +179,28 @@ describe.skipIf(!SOCKET)('the reviews queue', () => {
     expect(entry(5922)?.state).toBe('reviewing');
   });
 
+  test('a review asked again waits for the running review of its PR, unless that review has no active job', async () => {
+    const gh = new FakeGitHub();
+    spyOn(reviews, 'app').mockReturnValue(gh);
+    expect(await reviews.request(REPO, 5922)).toBe('');
+    const first = entry(5922)?.job ?? '';
+    await until('its checkpoint', async () => Boolean(await checkpointOf(first)));
+    gh.onPull = (pr) => {
+      (pr['head'] as { sha: string }).sha = 'b'.repeat(40); // pushed to since
+    };
+    expect(await reviews.request(REPO, 5922)).toBe('');
+    const second = state.review_batch?.prs?.findLast((e) => e.id === `${REPO}#5922`)?.job ?? ''; // the newest entry
+    expect(second).not.toBe(first);
+    await Bun.sleep(300);
+    expect(told).toEqual([first]); // the second waits while the first's job holds its review
+    const q = jobs.queue('reviews');
+    await stopWorkers(workers);
+    await (await q.getJob(first))?.remove(); // the first's job is gone, its review still marked running
+    workers = jobs.startWorkers({ reviews: 8 });
+    await until('the second review to start', () => told.includes(second));
+    expect(told).toEqual([first, second]);
+  });
+
   test('a restart mid-review puts its job back in line: no stall, no failure, no second review', async () => {
     expect(await reviews.request(REPO, 5922)).toBe('');
     const id = entry(5922)?.job ?? '';

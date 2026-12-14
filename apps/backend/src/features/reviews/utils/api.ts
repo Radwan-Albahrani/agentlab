@@ -2,6 +2,8 @@
 export { fromSlack, fromTask, request, type FromSlack } from './ask.ts';
 export { queued, VERDICTS } from './batch.ts';
 export { unqueue } from './join.ts';
+export { control, ownsPulls, type Controlled } from './control.ts';
+export { isPaused } from './pause.ts';
 export { cardOf, line } from './card.ts';
 export { tellAuthor } from './posted.ts';
 export { handOver, publishReview, trim } from './publish.ts';

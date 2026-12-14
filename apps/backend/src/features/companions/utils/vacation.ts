@@ -126,6 +126,7 @@ function parsed(detail: string | null): Json {
 const STATUS_OF: Record<string, Status> = {
   [VACATION_EVENTS.seen]: 'working',
   [VACATION_EVENTS.sent]: 'sent',
+  [VACATION_EVENTS.reviews]: 'sent', // the reviews feature answered, in its own words
   [VACATION_EVENTS.holding]: 'holding',
   [VACATION_EVENTS.failed]: 'failed',
   [VACATION_EVENTS.skipped]: 'left',
@@ -148,7 +149,7 @@ export function vacationRows(events: readonly EventRow[]): Json[] {
     const came = parsed(first.detail) as Came;
     const status = STATUS_OF[newest.kind ?? ''] ?? 'working';
     const holding = list.find((e) => e.kind === VACATION_EVENTS.holding);
-    const sent = list.find((e) => e.kind === VACATION_EVENTS.sent);
+    const sent = list.find((e) => e.kind === VACATION_EVENTS.sent || e.kind === VACATION_EVENTS.reviews);
     const draft = holding ? parsed(holding.detail) : {};
     const lately = parsed(newest.detail) as Came;
     rows.push({

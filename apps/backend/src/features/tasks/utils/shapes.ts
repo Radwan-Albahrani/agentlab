@@ -343,6 +343,7 @@ export const State = z.strictObject({
   review_ended: z.array(ReviewBatch).optional(), // batches that ended lately: a review continued in T3 updates its card
   review_reruns: z.array(ReviewEntry).optional(),
   review_stacks: z.array(ReviewStack).optional(),
+  review_paused: z.array(z.string()).optional(), // PR ids whose author paused the reviews of them, until they ask again
   pulls: z.array(OpenPullZ).optional(),
   github_people: z.strictObject({ at: z.number(), list: z.array(GithubUser) }).optional(),
   github_repos: z.strictObject({ at: z.number(), list: z.array(z.string()) }).optional(),
