@@ -51,7 +51,7 @@ while :; do
   if [ "$SECONDS" -ge "$LIMIT" ]; then
     echo "images: still running after ${LIMIT} s: ${running[*]}" >&2
     docker ps -a >&2
-    ps -eo pid,etimes,args | grep -E '[d]ocker (pull|build|run|volume)|[b]un install|[r]elease' >&2
+    pgrep -af 'docker (pull|build|run|volume)|bun install|release' >&2
     exit 1
   fi
   sleep 0.5
