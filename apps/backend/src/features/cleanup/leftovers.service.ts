@@ -1,6 +1,6 @@
 // The cleanup of what agentlab itself left on the host (utils/leftovers.ts says what and by which labels): containers,
 // networks, volumes, images and the build cache, and agentctl's temporary folders.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { sizeBytes } from '@agentlab/platform/cluster';
 import type { CleanupItem } from '@agentlab/core/host';
@@ -40,12 +40,18 @@ import {
   SERVICE,
   TEMP,
   TEMP_DAYS,
+  TEST_RUN_HOURS,
+  testRunPid,
 } from './utils/leftovers.ts';
 import { inside } from './utils/walk.ts';
 import { CleanupWalkService, type Walk } from './walk.service.ts';
 
+const pidAlive = (pid: number): boolean => existsSync(`/proc/${pid}`);
+
 export interface CleanupLeftovers {
-  readonly containers: (dry: boolean, now?: number) => Effect.Effect<CleanupItem[]>;
+  // `alive` says whether a pid is a running process: a test run's Valkey (agentlab-check-tests-<pid>-<n>) goes
+  // after TEST_RUN_HOURS once its run's pid is gone
+  readonly containers: (dry: boolean, now?: number, alive?: (pid: number) => boolean) => Effect.Effect<CleanupItem[]>;
   readonly networks: (dry: boolean, now?: number) => Effect.Effect<CleanupItem[]>;
   // agentlab's volumes (isAgentlabVolume) nothing uses, once CHECK_HOURS old: a check's may be about to be mounted
   readonly volumes: (dry: boolean, now?: number) => Effect.Effect<CleanupItem[]>;
@@ -94,7 +100,11 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
         return code === 0 ? done : { ...done, outcome: 'failed' as const, why: refusal(out) };
       });
 
-    const containers = (dry: boolean, now = Date.now()): Effect.Effect<CleanupItem[]> =>
+    const containers = (
+      dry: boolean,
+      now = Date.now(),
+      alive: (pid: number) => boolean = pidAlive,
+    ): Effect.Effect<CleanupItem[]> =>
       Effect.gen(function* looking() {
         const listed = rows((yield* run(['docker', 'ps', '-a', '--no-trunc', '--format', '{{json .}}'])).out)
           .map((r) => ({
@@ -103,10 +113,11 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
             state: r['State'] ?? '',
             labels: labels(r['Labels']),
           }))
-          .filter((c) => c.id && (CHECK in c.labels || RENDERED in c.labels));
+          .map((c) => ({ ...c, check: CHECK in c.labels || testRunPid(c.name) !== undefined }))
+          .filter((c) => c.id && (c.check || RENDERED in c.labels));
         const ended = listed.filter((c) => FINISHED.has(c.state));
-        if (!ended.length && !listed.some((c) => CHECK in c.labels)) return [];
-        const runningChecks = listed.filter((c) => CHECK in c.labels && c.state === 'running');
+        if (!ended.length && !listed.some((c) => c.check)) return [];
+        const runningChecks = listed.filter((c) => c.check && c.state === 'running');
         // when each stopped (or, never started or still running, was made)
         const times = new Map<string, number>();
         if (ended.length || runningChecks.length) {
@@ -133,7 +144,7 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
           if (at === undefined) continue; // gone meanwhile
           const age = now - at;
           const rm = ['docker', 'rm', '-v', c.id];
-          if (CHECK in c.labels) {
+          if (c.check) {
             out.push(
               age < CHECK_HOURS * HOUR_MS
                 ? item(
@@ -170,6 +181,22 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
           const at = times.get(c.id);
           if (at === undefined) continue; // gone meanwhile
           const age = now - at;
+          const owner = testRunPid(c.name);
+          if (owner !== undefined && age >= TEST_RUN_HOURS * HOUR_MS && !alive(owner)) {
+            out.push(
+              yield* remove(
+                dry,
+                ['docker', 'rm', '-f', '-v', c.id],
+                item(
+                  'container',
+                  c.name,
+                  'cleaned',
+                  `a test run's container, its run (pid ${owner}) is gone; made ${ageText(age)} ago`,
+                ),
+              ),
+            );
+            continue;
+          }
           out.push(
             age < CHECK_HOURS * HOUR_MS
               ? item('container', c.name, 'skipped', `a check's, running; made ${ageText(age)} ago`)

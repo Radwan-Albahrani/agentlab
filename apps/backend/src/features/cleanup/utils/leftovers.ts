@@ -6,6 +6,7 @@
 import type { CleanupItem } from '@agentlab/core/host';
 
 export const CHECK_HOURS = 6; // a check run lasts minutes; its containers (a killed run's still running) and volumes go after this
+export const TEST_RUN_HOURS = 3; // a test run's container whose run (the pid in its name) is gone goes after this
 export const LEFTOVER_HOURS = 24;
 export const TEMP_DAYS = 2;
 export const CHECK = 'agentlab.check';
@@ -17,6 +18,12 @@ export const SERVICE = 'com.docker.compose.service';
 export const TEMP = /^(agentlab-(template|objects|merge|peek|release-run)|hub-test)-/;
 export const DOCKER_OLD_HOURS = 24; // while the disk is above its warning level, build cache and unused untagged images this old go
 export const FINISHED = new Set(['exited', 'dead', 'created']);
+
+// The pid of the check run that made a test container (scripts/check.sh names it agentlab-check-tests-<pid>-<n>[-bun]).
+export function testRunPid(name: string): number | undefined {
+  const pid = /^agentlab-check-tests-(\d+)-\d+(-bun)?$/.exec(name)?.[1];
+  return pid === undefined ? undefined : Number(pid);
+}
 
 export function rows(out: string): Record<string, string>[] {
   const got: Record<string, string>[] = [];
