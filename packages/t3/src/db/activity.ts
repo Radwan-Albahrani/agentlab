@@ -13,12 +13,12 @@ import {
   isSubagent,
   isWorker,
   newestOwnerChat,
-  outsideChecks,
   query,
   Request,
   Run,
   stamp,
   Thread,
+  waitsOnOwner,
   type T3,
   type T3DbError,
 } from './index.ts';
@@ -68,7 +68,7 @@ export function activity(db: T3, checks: string, at = Date.now()): Effect.Effect
         .select({ n: countDistinct(Request.threadId) })
         .from(Request)
         .innerJoin(Thread, eq(Thread.threadId, Request.threadId))
-        .where(and(eq(Request.status, 'pending'), isNull(Thread.deletedAt), outsideChecks(checks)))
+        .where(waitsOnOwner(checks))
         .get(),
     );
     const recent = and(gt(Run.completedAt, cutoff), isNull(Thread.deletedAt), not(isSubagent()));
@@ -118,7 +118,7 @@ const activeChats = (db: T3, checks: string): Effect.Effect<RunningChat[], T3DbE
         })
         .from(Request)
         .innerJoin(Thread, eq(Thread.threadId, Request.threadId))
-        .where(and(eq(Request.status, 'pending'), isNull(Thread.deletedAt), not(isSubagent()), outsideChecks(checks)))
+        .where(waitsOnOwner(checks))
         .groupBy(Thread.threadId)
         .all();
       const waiting = new Set(asking.map((c) => c.thread));
