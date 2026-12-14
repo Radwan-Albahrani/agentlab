@@ -12,6 +12,7 @@ import { CHECKOUT, errorText, Failed, g, LAUNCHER, OUT, Plan, stamp, Util, type 
 import type { NextStep, Tone } from '@/core/utils/look.ts';
 import { moveTo, stateOf } from '@/core/utils/machine.ts';
 import { Verified, type VerifiedApi } from '@/core/verified.ts';
+import { AgentsFolderService, type AgentsFolder } from '@/features/agents/index.ts';
 import { ApplyCommand, type Apply } from '@/features/apply/command.ts';
 import { CodeIndexService, codeindex, type CodeIndex } from '@/features/code-index/index.ts';
 import { CompanionsTemplateService, type CompanionsTemplate } from '@/features/companions/index.ts';
@@ -43,6 +44,7 @@ import { UpdatesRecordsService, type UpdatesRecords } from './record.service.ts'
 import { UpdatesReloadService, type UpdatesReload } from './reload.service.ts';
 import { UpdatesRolloutService, type UpdatesRollout } from './rollout.service.ts';
 import { UpdatesSafeupdateService, type UpdatesSafeupdate } from './safeupdate.service.ts';
+import { adminAgents, fetchArgs, GH_DIR, GH_HOSTS, ghToken, githubRepo, TOKEN_ENV } from './utils/gitauth.ts';
 import { HEAVY_WAIT_S } from './utils/safeupdate.ts';
 import type { Reloaded } from './utils/reload.ts';
 import type { RunFailure } from './utils/types.ts';
@@ -102,6 +104,7 @@ export interface UpdatesWiring {
   storagegc: SafeguardsStoragegc;
   template: CompanionsTemplate;
   privileges: Privileges;
+  agentFolders: AgentsFolder;
   makeSteps: (quiet: boolean) => StepsApi; // the steps one run draws
   shown: WeakSet<object>; // errors the failure panel already showed in full: the command's own error line leaves them out
 }
@@ -126,8 +129,9 @@ export interface UpdatesCommandApi {
   record(cfg: Cluster, result: UpdateRecord): Effect.Effect<UpdateRecord>;
   git(args: string[], check?: boolean): Effect.Effect<[number, string], Fails>;
   head: Effect.Effect<string, Fails>;
-  // fast-forward the checkout to origin/<branch>: [from, to]
-  pull(branch: string): Effect.Effect<[string, string], Fails>;
+  // fast-forward the checkout to origin/<branch>: [from, to]; with `cfg` and [updates] git_auth = "admin", a GitHub
+  // origin is fetched with an admin's GitHub sign-in
+  pull(branch: string, cfg?: Cluster): Effect.Effect<[string, string], Fails>;
   // [[run id, thread id]] of T3 turns without a finished status, as the agent reports them; none when it is stopped or
   // can't answer
   inflight(cfg: Cluster, agent: AgentCfg): Effect.Effect<[string, string][], Fails>;
@@ -172,7 +176,8 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
   static make(w: UpdatesWiring): UpdatesCommandApi {
     const { util, verified, treehash, apply, deploy, health, images, pins, renderSvc, safe, reload, rollout, overlay } =
       w;
-    const { shown, records, host, index, depsSvc, hostAgent, install, storagegc, template, privileges } = w;
+    const { shown, records, host, index, depsSvc, hostAgent, install, storagegc, template, privileges, agentFolders } =
+      w;
 
     const last = (cfg: Cluster): Effect.Effect<UpdateRecord> => records.last(cfg);
     const record = (cfg: Cluster, result: UpdateRecord): Effect.Effect<UpdateRecord> => records.record(cfg, result);
@@ -185,12 +190,51 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
     // the commit the checkout is at, '' when it can't be told
     const safeHead = Effect.catchTag(head, 'Failed', () => Effect.succeed(''));
 
-    const pull = (branch: string): Effect.Effect<[string, string], Fails> =>
+    // the first admin's GitHub token their agent's gh holds, with whose agent it is; null when none is signed in
+    const adminToken = (cfg: Cluster): Effect.Effect<{ agent: string; token: string } | null> =>
+      Effect.gen(function* finding() {
+        for (const a of adminAgents(cfg)) {
+          const text = yield* agentFolders
+            .within(`${a.path}/home`, GH_DIR, false, (f) => f.read(GH_HOSTS))
+            .pipe(Effect.catch(() => Effect.succeed(null))); // no such folder (or a link): not signed in
+          const token = ghToken(text);
+          if (token) return { agent: a.id, token };
+        }
+        return null;
+      });
+
+    // origin/<branch> fetched: plainly, or with an admin's GitHub sign-in when [updates] git_auth = "admin" asks for it
+    const fetch = (branch: string, cfg?: Cluster): Effect.Effect<void, Fails> =>
+      Effect.gen(function* fetching() {
+        if (cfg?.updates.git_auth === 'admin') {
+          const repo = githubRepo((yield* git(['remote', 'get-url', 'origin'], false))[1]);
+          const found = repo ? yield* adminToken(cfg) : null;
+          if (repo && found) {
+            const [rc, out] = yield* util.run(['git', '-C', CHECKOUT, ...fetchArgs(repo, branch)], {
+              check: false,
+              env: { ...process.env, [TOKEN_ENV]: found.token, GIT_TERMINAL_PROMPT: '0' },
+            });
+            if (!rc) return;
+            return yield* new Failed(
+              `fetching ${repo} with ${found.agent}'s GitHub sign-in failed (its token needs read access to it): ` +
+                (out.trim().split('\n').at(-1) ?? ''),
+            );
+          }
+          yield* util.warn(
+            repo
+              ? 'git_auth = "admin": no admin\'s agent is signed in to GitHub; fetching without it'
+              : 'git_auth = "admin": origin is not a github.com repository; fetching without it',
+          );
+        }
+        yield* git(['fetch', '--quiet', 'origin', branch]);
+      });
+
+    const pull = (branch: string, cfg?: Cluster): Effect.Effect<[string, string], Fails> =>
       Effect.gen(function* pulling() {
         if ((yield* git(['rev-parse', '--is-inside-work-tree'], false))[0])
           return yield* new Failed(notCheckout(CHECKOUT));
         const before = yield* head;
-        yield* git(['fetch', '--quiet', 'origin', branch]);
+        yield* fetch(branch, cfg);
         const changed = (yield* git(['diff', '--name-only', 'HEAD']))[1].split('\n').filter((p) => p.trim());
         if (changed.length && (yield* git(['diff', '--quiet', `origin/${branch}`, '--', ...changed], false))[0])
           return yield* new Failed(localChanges(CHECKOUT, branch, changed.join(' ')));
@@ -491,7 +535,7 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
         const held = process.env['AGENTLAB_HELD'];
         if (held && !opts.force) {
           // the launcher judged the checkout as it was: a newer commit on the branch is a new release, so pull first
-          const [before, after] = yield* steps.run('pull code', pull(branch), pullResult);
+          const [before, after] = yield* steps.run('pull code', pull(branch, cfg), pullResult);
           if (before !== after) {
             yield* util.say(
               `  agentlab ${before} -> ${after}: release ${held} stays held; continuing with the new code`,
@@ -538,7 +582,7 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
             yield* util.say(`  ${later}`);
             return { kind: 'done', record: yield* close(later, out, 'warn') } satisfies Prepared;
           }
-          const [before, after] = yield* steps.run('pull code', pull(branch), pullResult);
+          const [before, after] = yield* steps.run('pull code', pull(branch, cfg), pullResult);
           if (before !== after) {
             yield* util.say(`  agentlab ${before} -> ${after}; continuing with the new code`);
             process.env['AGENTLAB_UPDATE_FROM'] = before;
@@ -820,6 +864,7 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
         storagegc: yield* SafeguardsStoragegcService,
         template: yield* CompanionsTemplateService,
         privileges: yield* PrivilegesService,
+        agentFolders: yield* AgentsFolderService,
         makeSteps: (quiet) => Steps.make(quiet),
         shown: new WeakSet<object>(),
       });

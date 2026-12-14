@@ -162,6 +162,8 @@ branch = "main"
 agent_tools_hours = 6 # each agent refreshes T3, Claude Code, Codex... this often (0 = never)
 wait_hours = 4 # a busy agent (a T3 turn running) is waited for this long, checked every 5 min
 on_busy = "defer" # still busy then: "defer" (next run) or "resume" (restart it, tell its chats to continue)
+git_auth = "none" # "admin": a private GitHub checkout is fetched with an admin's GitHub sign-in (their agent's gh;
+# its token needs read access to the repo), so the machine keeps no deploy key or token of its own
 
 [cloudflare] # only the API token is needed (agentctl secret set cloudflare-api); its five
 # permissions are listed in skills/agentlab/references/access.md
