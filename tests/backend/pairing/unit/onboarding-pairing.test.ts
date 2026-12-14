@@ -102,6 +102,25 @@ describe('pairing', () => {
     expect(JSON.stringify(await pairing.pair(ctx, 'app', 'phone'))).toContain('https://agents.example.com/pair#token=');
   });
 
+  test('on NetBird every device pairs at the one name over plain http, with no pair host and no per-device approval', async () => {
+    const ctx = t3();
+    answering(ctx, { 'pairing create': made() });
+    Object.assign(ctx.env, { authMode: 'netbird', domain: 'agents.netbird.example.com', scheme: 'http', pairHost: '' });
+    for (const kind of ['app', 'browser'] as const) {
+      expect(await pairing.pair(ctx, kind, 'phone')).toMatchObject({
+        available: true,
+        url: 'http://agents.netbird.example.com/pair#token=tok123',
+      });
+    }
+    ctx.env.agentsPort = '8080';
+    expect(await pairing.pair(ctx, 'app', 'laptop')).toMatchObject({
+      url: 'http://agents.netbird.example.com:8080/pair#token=tok123',
+    });
+    expect(ran(ctx).at(-1)?.slice(-2)).toEqual(['--base-url', 'http://agents.netbird.example.com:8080']);
+    ctx.env.domain = '';
+    expect((await pairing.pair(ctx, 'app', 'phone')).available).toBe(false);
+  });
+
   test("a published T3's links use the hub page's host and the port", async () => {
     const ctx = t3();
     answering(ctx, { 'pairing create': made() });

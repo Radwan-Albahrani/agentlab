@@ -1,4 +1,5 @@
 // The people and agent names setup reads: emails with a count, names of agents.
+import { isAddress } from '@agentlab/platform/utils/address';
 import { agentIdFromEmail } from '@agentlab/core/name-rules';
 import { EMAIL, ID, RESERVED } from '@agentlab/core/names';
 import { emailKey } from '@agentlab/core/person-rules';
@@ -46,6 +47,10 @@ export const split = (v: string | string[] | null | undefined): string[] => {
 
 export const checkEmail = (v: string): void => {
   if (!EMAIL.test(v)) throw new Failed(`${repr(v)} is not an email address`);
+};
+
+export const checkAddress = (v: string): void => {
+  if (!isAddress(v)) throw new Failed(`${repr(v)} is not an IP address`);
 };
 
 export const checkNames = (v: string): void => {

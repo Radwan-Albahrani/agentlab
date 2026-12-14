@@ -38,6 +38,15 @@ export const ONE = BASE.replace('owner = "omar@example.com"', 'owner = "sara@exa
   'mode = "cloudflare-access"',
   'mode = "tailscale"',
 );
+// two people on a NetBird network: the edge on this machine's NetBird address, peers in `agentlab-users` may sign in
+export const NETBIRD = `${BASE.replace('mode = "cloudflare-access"', 'mode = "netbird"').replace(
+  'hub_domain = "agents-hub.example.com"\n',
+  '',
+)}
+[auth.netbird]
+address = "100.64.1.5"
+users_group = "agentlab-users"
+`;
 export const HTTPS = BASE.replace('team = "example"', 'team = "example"\nhttps = true');
 
 export type Sections = Record<string, unknown>; // 'section__key' -> value

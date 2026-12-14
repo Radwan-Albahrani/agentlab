@@ -31,7 +31,7 @@ import { fakeLock, utilWith } from '#tests/agentctl/support/layers.ts';
 import { networkWith, run } from '#tests/agentctl/support/network.ts';
 import { setupWith } from '#tests/agentctl/support/setup.ts';
 
-const MACHINE: Facts = { name: 'box', tailnet: '', kvm: false, wsl: false };
+const MACHINE: Facts = { name: 'box', tailnet: '', netbird: { fqdn: '', address: '' }, kvm: false, wsl: false };
 
 function resolve(text: string, data: string): config.Cluster {
   return config.resolve(config.parseToml(text.replace('[cluster]\n', `[cluster]\ndata = "${data}"\n`)));
@@ -140,9 +140,54 @@ describe('Answers', () => {
     expect([cfg.domain, cfg.auth.mode]).toEqual(['box.tail1234.ts.net', 'tailscale']);
   });
 
+  test('NetBird: asks for the address and the group, finds this machine’s own, and the TOML resolves', async () => {
+    const found: Facts = { ...MACHINE, netbird: { fqdn: 'box.netbird.cloud', address: '100.64.1.5' } };
+    const [a, missing] = await ask(
+      {
+        reach: 'netbird',
+        admin: 'b@example.com',
+        people: 'b@example.com, c@example.com',
+        netbird_users_group: 'agentlab-users',
+      },
+      false,
+      [],
+      found,
+    );
+    expect(missing).toEqual([]);
+    const text = toml.tomlText(a);
+    expect(text).toContain('[auth.netbird]');
+    expect(text).toContain('users_group = "agentlab-users"');
+    expect(text).not.toContain('management_url'); // the cloud's address is the default
+    expect(text.toLowerCase()).not.toContain('token');
+    const cfg = resolve(text, tmpdir());
+    expect([cfg.domain, cfg.hub_domain, cfg.auth.mode, cfg.auth.ingress]).toEqual([
+      'box.netbird.cloud',
+      'box.netbird.cloud',
+      'netbird',
+      'netbird',
+    ]);
+    expect(cfg.auth.netbird.address).toBe('100.64.1.5');
+    expect(cfg.agents.map((x) => x.owner)).toEqual(['b@example.com', 'c@example.com']);
+    const [own] = await ask(
+      { reach: 'netbird', admin: 'b@example.com', people: 'b@example.com', netbird_url: 'https://nb.example.com/api' },
+      false,
+      [],
+      found,
+    );
+    expect(toml.tomlText(own)).toContain('management_url = "https://nb.example.com/api"');
+  });
+
+  test('NetBird: nothing found on the machine means it asks for the name and the address', async () => {
+    const [, missing] = await ask({ reach: 'netbird', admin: 'b@example.com', people: 'b@example.com' });
+    expect(missing).toEqual(['--domain', '--netbird-address']);
+    await failure(() =>
+      ask({ reach: 'netbird', admin: 'b@example.com', people: 'b@example.com', netbird_address: 'a.b' }),
+    );
+  });
+
   test('questions at a terminal', async () => {
     const replies = [
-      '3',
+      '4',
       'boss@example.com',
       'agents.example.com',
       '',

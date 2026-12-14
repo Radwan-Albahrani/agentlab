@@ -2,6 +2,7 @@
 // that can safely go into a URL, and the decisions every request makes from them.
 import { CLOUDFLARE_TEAM } from '@agentlab/core/names';
 import type { ClusterJson } from '@agentlab/platform/cluster';
+import type { Rules } from '@agentlab/platform/netbird';
 
 export const GATE = 'gate'; // X-Agentlab-Agent for the gate's own pages
 export const NONE = 'none'; // X-Agentlab-Agent with no agent chosen (hub, Coolify)
@@ -56,8 +57,15 @@ export interface GateAgent {
   upstream: string;
 }
 
+// NetBird, as the gate asks it: where the API is, and who counts as whom (the identity rules of @agentlab/platform/netbird).
+export interface NetbirdView {
+  readonly managementUrl: string;
+  readonly rules: Rules;
+}
+
 export class Config {
   readonly mode: Mode;
+  readonly netbird: NetbirdView;
   readonly team: string;
   readonly audience: string;
   readonly https: boolean;
@@ -84,6 +92,16 @@ export class Config {
     const agents = raw.agents
       .filter((a) => a.id)
       .map((a) => ({ id: a.id, owner: email(a.owner), upstream: a.upstream }));
+    this.netbird = {
+      managementUrl: raw.auth.netbird.management_url,
+      rules: {
+        people: new Set([...agents.map((a) => a.owner), ...this.admins]),
+        admins: this.admins,
+        pins: Object.fromEntries(Object.entries(raw.auth.netbird.users).map(([k, v]) => [email(k), v])),
+        usersGroup: raw.auth.netbird.users_group,
+        adminsGroup: raw.auth.netbird.admins_group,
+      },
+    };
     this.publishedOwner = agents[0]?.owner ?? '';
     this.agents = new Map(agents.sort((a, b) => (a.id < b.id ? -1 : 1)).map((a) => [a.id, a]));
     this.domain = hostOf(raw.domain);
@@ -94,11 +112,17 @@ export class Config {
     this.name = raw.name || 'agentlab';
   }
 
+  // Cookies are Secure except where the connection is plain http: auth.mode none (loopback) and NetBird (the tunnel).
+  secure(): string {
+    return this.mode === 'none' || this.mode === 'netbird' ? '' : '; Secure';
+  }
+
   hubUrl(): string {
-    if (this.mode === 'tailscale' && (!this.hubDomain || this.hubDomain === this.domain)) {
-      return `https://${this.domain}:${this.hubPort}`;
+    const scheme = this.mode === 'netbird' ? 'http' : 'https';
+    if ((this.mode === 'tailscale' || this.mode === 'netbird') && (!this.hubDomain || this.hubDomain === this.domain)) {
+      return `${scheme}://${this.domain}:${this.hubPort}`;
     }
-    return `https://${this.hubDomain || this.domain}`;
+    return `${scheme}://${this.hubDomain || this.domain}`;
   }
 
   // Where an agent's Accounts app is reached.
@@ -133,7 +157,9 @@ export class Config {
       if (place === 'coolify') return this.coolifyDomain ? 'coolify' : '';
       return (place === 'hook') === (host === this.hooksDomain) ? place : ''; // the hook site and its host go together
     }
-    if (this.mode === 'tailscale' && host === this.domain && port === this.hubPort) return 'hub';
+    if ((this.mode === 'tailscale' || this.mode === 'netbird') && host === this.domain && port === this.hubPort) {
+      return 'hub';
+    }
     if (host === this.hubDomain) return 'hub';
     if (host === this.coolifyDomain) return 'coolify';
     return host === this.domain ? 'domain' : '';

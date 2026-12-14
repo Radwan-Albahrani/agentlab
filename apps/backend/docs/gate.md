@@ -23,16 +23,28 @@ queue; runs as uid and gid 10001 (the group that reads the agents' Accounts keys
      `https-live` there, then gets a 308 to HTTPS.
    - `tailscale`: `Tailscale-User-Login`, set by `tailscale serve`. Required (tagged devices have none).
    - `tinyauth`: `Remote-Email`, set by tinyauth's forwardAuth answer just before ours. Required.
+   - `netbird`: no header at all. The person is found from the connection: the **last** `X-Forwarded-For` entry (the
+     edge's own; the edge doesn't trust a client's) is the NetBird peer's address, `netbird.service.ts` looks it up
+     in the management API's peers and users (`GET /api/peers`, `GET /api/users`, `Authorization: Token` from
+     `GATE_SECRETS/netbird-token`; cached 30 s, an unknown address re-read at most every 5 s, a failed read retried
+     after 2 s), and `@agentlab/platform/netbird`'s `whoIs` makes it a person: the user id pinned under
+     `[auth.netbird.users]`, else the user's email if listed (owners and admins), else — only for a peer in
+     `users_group`/`admins_group` — the user as a guest with no agent. Refused: an unknown address, a peer with no user
+     (setup key), a service or blocked user, an expired login, a user without an email, an email pinned to another
+     user; a listed-nowhere user gets the "not set up" page (403); an unreadable API gets a 503 page, never an allow.
+     `X-Agentlab-Admin` is `1` for `auth.admins` and for peers in `admins_group` (covered by the proof). Each log line
+     carries `gate.netbird = { peer, user, listed }`; the token is never logged. Cookies are not `Secure` (plain http).
    - `none`: everyone is `local@localhost`, an admin. Needs `GATE_ALLOW_NONE=1`.
 
    The `tailscale` / `tinyauth` headers are only trustworthy because pass 1 **deletes** client-sent `X-Agentlab-*` and
    `Remote-*` headers before anything else, `tailscale serve` overwrites its own, and agents can't open connections
    to the gate (nftables). The gate itself can't tell a forged header from a real one; the edge config is what keeps
-   them out.
+   them out. For `netbird` the edge listens on the NetBird address only and the firewall admits new connections from
+   the NetBird interface alone, which is what makes the source address a peer's.
 
 2. **Where to**: the edge stamps `X-Agentlab-Site: agent | hub | coolify` (after deleting any client copy), which is
-   how Tailscale serves agents and hub on one name; any other value is a 403, and the host (lowercased, port stripped)
-   must still be one of the cluster's names. Without the header the host decides (Tailscale's hub: the same name on
+   how Tailscale and NetBird serve agents and hub on one name; any other value is a 403, and the host (lowercased, port stripped)
+   must still be one of the cluster's names. Without the header the host decides (the hub on Tailscale or NetBird: the same name on
    `auth.hub_port`, via `X-Forwarded-Port` or the Host port). The pages in pass 2 need site `agent` the same way.
    - `hub_domain`: anyone who owns an agent, and admins.
    - `coolify_domain`: admins only.

@@ -79,6 +79,18 @@ export async function manage(v: View): Promise<Json> {
     watcher: watcherAlive(snapshot),
     access: accessSetup(v.ctx),
     ...(c.auth.mode === 'tailscale' ? { address: address(c) } : {}),
+    ...(c.auth.mode === 'netbird' ? { netbird: netbirdLinks(c) } : {}),
+  };
+}
+
+// Who is linked to which NetBird user: the listed people (owners and admins), with the id pinned for each, if any.
+function netbirdLinks(c: ClusterJson): Json {
+  const pins = new Map(Object.entries(c.auth.netbird.users).map(([email, id]) => [emailKey(email), id]));
+  const listed = [...new Set([...c.agents.map((a) => emailKey(a.owner)), ...c.auth.admins.map(emailKey)])].sort();
+  return {
+    people: listed.map((email) => ({ email, userId: pins.get(email) ?? '' })),
+    usersGroup: c.auth.netbird.users_group,
+    adminsGroup: c.auth.netbird.admins_group,
   };
 }
 

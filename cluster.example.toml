@@ -22,12 +22,12 @@ wsl_autostart = true # on WSL: Windows tasks start the distro at boot, again whe
 # crash, Windows killing WSL when RAM runs out), and restart it when it freezes ([wsl])
 
 [auth]
-mode = "cloudflare-access" # "cloudflare-access", "tailscale", "tinyauth" or "none" (local testing only)
-ingress = "" # "" = the mode's default: cloudflared / tailscale / public (tinyauth) / loopback
+mode = "cloudflare-access" # "cloudflare-access", "tailscale", "netbird", "tinyauth" or "none" (local testing only)
+ingress = "" # "" = the mode's default: cloudflared / tailscale / netbird / public (tinyauth) / loopback
 admins = ["admin@example.com"] # can open every agent and the hub
 allow_domains = [] # optional, e.g. ["example.com"]: anyone with an email there may sign in (Cloudflare
 # Access / tinyauth); only agent owners get an agent, admins only from `admins`
-hub_port = 8443 # tailscale mode: the hub's port on the machine's MagicDNS name
+hub_port = 8443 # tailscale and netbird modes: the hub's port on the machine's one name
 
 [auth.cloudflare] # mode = "cloudflare-access"
 team = "" # your Zero Trust team (<team>.cloudflareaccess.com); setup finds it if the token
@@ -43,6 +43,19 @@ tunnel_idp = false # private or require_warp: true also puts the login provider 
 # Include-mode split tunnels, which sends every sign-in with it on enrolled devices through WARP
 https = false # private only: a Let's Encrypt certificate and the gate's own sign-in through
 # Access (nothing on devices); `agentctl setup` writes true for new installs
+
+[auth.netbird] # mode = "netbird": the people are the NetBird network's users; plain http over the tunnel
+management_url = "https://api.netbird.io" # NetBird cloud; self-hosted: "https://<management-domain>/api"
+address = "" # this machine's NetBird address (`agentctl setup` finds it): the edge's ports bind to it, so
+# only the tunnel reaches them; required with mode = "netbird"
+port = 80 # the edge's port for `domain` (the hub is on hub_port)
+interface = "wt0" # the NetBird interface: the firewall admits new connections to the edge from it alone;
+# "" for none (WSL, where NetBird is Windows')
+users_group = "" # peers in this NetBird group may sign in as themselves without being listed (no agent)
+admins_group = "" # peers in this NetBird group are admins, beside [auth] admins
+# The API token is a secret, never here: `agentctl secret set netbird-token` (a service user with the Auditor role).
+# [auth.netbird.users]               # pin a person to their NetBird user id: it survives an email change
+# "admin@example.com" = "<NetBird user id>"   # `agentctl doctor` prints the line to add
 
 [auth.tinyauth] # mode = "tinyauth"
 domain = "" # its login page, e.g. "login.example.com"

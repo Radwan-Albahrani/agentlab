@@ -22,6 +22,15 @@
     "tinyauth": {
       "domain": ""
     },
+    "netbird": {
+      "management_url": "https://api.netbird.io",
+      "address": "",
+      "port": 80,
+      "interface": "wt0",
+      "users_group": "",
+      "admins_group": "",
+      "users": {}
+    },
     "hub_port": 8443
   },
   "hub_domain": "agents-hub.example.com",

@@ -15,6 +15,7 @@ import {
   BASE,
   configOn,
   EXAMPLE,
+  NETBIRD,
   ONE,
   problems,
   PUBLIC,
@@ -168,7 +169,7 @@ describe('Config', () => {
     }
     for (const key of PRIVATE) expect(out).not.toHaveProperty(key);
     expect(Object.keys(at(out, 'auth') as object).sort()).toEqual(
-      ['mode', 'ingress', 'admins', 'allow_domains', 'cloudflare', 'tinyauth', 'hub_port'].sort(),
+      ['mode', 'ingress', 'admins', 'allow_domains', 'cloudflare', 'tinyauth', 'netbird', 'hub_port'].sort(),
     );
     expect(at(out, 'agents', 0, 'upstream')).toBe('http://agent-sara');
     expect(at(out, 'agents', 0, 'path')).toBe('/srv/agentlab/agents/sara');
@@ -207,6 +208,69 @@ google_client_secret_file = "/s/secret"
     expect(
       problems(BASE.replace('mode = "cloudflare-access"', 'mode = "tailscale"'), { auth__allow_domains: ['x.io'] }),
     ).toContain('allow_domains works with');
+  });
+
+  test('netbird: the mode, its ingress and defaults', () => {
+    const cfg = resolve(NETBIRD);
+    expect([cfg.auth.mode, cfg.auth.ingress]).toEqual(['netbird', 'netbird']);
+    expect(cfg.hub_domain).toBe(cfg.domain);
+    expect(cfg.auth.netbird).toEqual({
+      management_url: 'https://api.netbird.io',
+      address: '100.64.1.5',
+      port: 80,
+      interface: 'wt0',
+      users_group: 'agentlab-users',
+      admins_group: '',
+      users: {},
+    });
+    // the cluster.json the hub and gate read has it too, and no token anywhere
+    const written = json(cfg);
+    expect(at(written, 'auth', 'netbird', 'users_group')).toBe('agentlab-users');
+    expect(JSON.stringify(written)).not.toContain('token');
+    // other modes carry no pinned users
+    expect(at(json(resolve()), 'auth', 'netbird', 'users')).toEqual({});
+  });
+
+  test('netbird: what it needs and what it refuses', () => {
+    expect(problems(NETBIRD)).toBe('');
+    expect(problems(NETBIRD, { auth__netbird: {} })).toContain("address is this machine's NetBird address");
+    const named = (nb: Record<string, unknown>) =>
+      problems(NETBIRD, { auth__netbird: { address: '100.64.1.5', ...nb } });
+    expect(named({ address: 'box.example.com' })).toContain("address 'box.example.com' must be an IP address");
+    expect(named({ management_url: 'ftp://x' })).toContain('management_url must be an http(s) address');
+    expect(named({ management_url: 'https://user:pw@api.example.com' })).toContain('management_url must be an http(s)');
+    expect(named({ management_url: 'https://nb.example.com/api/' })).toBe('');
+    expect(named({ interface: 'wt 0' })).toContain('interface must be a network interface name');
+    expect(named({ interface: '' })).toBe('');
+    expect(named({ port: 8443 })).toContain('port and [auth] hub_port must differ');
+    expect(named({ port: 70000 })).not.toBe('');
+    expect(named({ users_group: 'a\nb' })).toContain('users_group must be a NetBird group name');
+  });
+
+  test('netbird: pinned users are owners or admins, one NetBird user each, ids as written', () => {
+    const pin = (users: Record<string, unknown>) =>
+      problems(NETBIRD, { auth__netbird: { address: '100.64.1.5', users } });
+    expect(pin({ 'sara@example.com': 'u-1', 'Boss@Example.com': 'u-2' })).toBe('');
+    const cfg = resolve(NETBIRD, { auth__netbird: { address: '100.64.1.5', users: { 'Sara@Example.com': ' u-1 ' } } });
+    expect(cfg.auth.netbird.users).toEqual({ 'sara@example.com': 'u-1' });
+    expect(pin({ 'stranger@example.com': 'u-1' })).toContain('stranger@example.com is neither an owner nor an admin');
+    expect(pin({ 'sara@example.com': 'u-1', 'omar@example.com': 'u-1' })).toContain('pinned to two people');
+    expect(pin({ 'sara@example.com': 'two words' })).toContain('the NetBird user id must be a string with no spaces');
+    expect(pin({ nobody: 'u-1' })).toContain('must be an email address');
+  });
+
+  test('netbird: published ports are allowed for one person, the edge port may not collide with them', () => {
+    expect(
+      problems(PORTS.replace('mode = "tailscale"', 'mode = "netbird"'), { auth__netbird: { address: '100.64.1.5' } }),
+    ).toBe('');
+    const clash = PORTS.replace('mode = "tailscale"', 'mode = "netbird"');
+    expect(problems(clash, { auth__netbird: { address: '100.64.1.5', port: 7111 } })).toBe('');
+    expect(problems(NETBIRD, { hub__t3_frontend_https_port: 80 })).toContain('t3_frontend_https_port is already used');
+    expect(problems(BASE, { auth__mode: 'netbird' })).toContain('address');
+  });
+
+  test('netbird: allow_domains is not how people are let in', () => {
+    expect(problems(NETBIRD, { auth__allow_domains: ['x.io'] })).toContain('users_group');
   });
 
   test('owners may own several agents', () => {

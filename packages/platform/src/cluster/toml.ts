@@ -166,6 +166,7 @@ const T3_FRONTEND_HTTPS_PORT = 8444; // Tailscale ingress: beside the hub's 8443
 const MODES: Record<AuthMode, [Ingress, Ingress[]]> = {
   'cloudflare-access': ['cloudflared', ['cloudflared']],
   tailscale: ['tailscale', ['tailscale']],
+  netbird: ['netbird', ['netbird']],
   tinyauth: ['public', ['public', 'cloudflared']],
   none: ['loopback', ['loopback']],
 };
@@ -210,6 +211,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     hub_port: 8443,
     cloudflare: {},
     tinyauth: {},
+    netbird: {},
   },
   'auth.cloudflare': {
     team: '',
@@ -220,6 +222,15 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     client_session: '24h',
     tunnel_idp: false,
     https: false,
+  },
+  'auth.netbird': {
+    management_url: 'https://api.netbird.io',
+    address: '', // this machine's NetBird address: the edge's ports bind to it, so only the tunnel reaches them
+    port: 80, // the edge's port for `domain`; the hub is on hub_port, plain http over the tunnel
+    interface: 'wt0', // the NetBird interface: the firewall lets the edge's ports take traffic from it alone; '' none (WSL)
+    users_group: '', // peers in this NetBird group may sign in without an agent; '' lets only the people listed
+    admins_group: '', // peers in this NetBird group are admins, beside [auth] admins
+    users: {}, // person's email = NetBird user id: the id is who they are, the email may change
   },
   'auth.tinyauth': {
     domain: '',
@@ -484,9 +495,9 @@ function hostAgent(given: unknown, c: Table, mode: AuthMode, taken: number[], pr
   out.projects = hostAgentProjects(s['projects'], problems);
   if (!out.enabled) return out;
   out.port = port(s['port'], '[host_agent] port', problems);
-  if (mode !== 'tailscale' && mode !== 'none') {
+  if (mode !== 'tailscale' && mode !== 'netbird' && mode !== 'none') {
     // reached on its own port: the gate and edge are not in its path
-    problems.push('[host_agent] is reached on its own port, so it needs auth.mode "tailscale" or "none"');
+    problems.push('[host_agent] is reached on its own port, so it needs auth.mode "tailscale", "netbird" or "none"');
   }
   if (taken.includes(out.port)) problems.push(`[host_agent] port ${out.port} is already a published port`);
   if (!isIp(out.address)) problems.push(`[host_agent] address ${repr(out.address)} must be an IP address`);
@@ -614,12 +625,61 @@ function subnets(ids: string[], previous: Record<string, number>): Record<string
   return out;
 }
 
-function auth(raw: Table, problems: string[]): [Table, Table, Table] {
+const NETBIRD_INTERFACE = /^[A-Za-z0-9_.-]{1,15}$/; // what Linux accepts as an interface name
+const NETBIRD_GROUP = /^[^\p{Cc}]{1,128}$/u;
+
+// [auth.netbird]: the management API's address, the group names, the pinned users; every value checked once here.
+function netbird(nb: Table, problems: string[]): void {
+  const url = str(nb['management_url']).trim().replace(/\/+$/, '');
+  if (!/^https?:\/\/[^\s/@?#]+(\/[^\s?#]*)?$/.test(url)) {
+    problems.push(
+      '[auth.netbird] management_url must be an http(s) address with no login, e.g. "https://api.netbird.io"',
+    );
+  }
+  nb['management_url'] = url;
+  const address = str(nb['address']).trim();
+  if (address && !isIp(address)) problems.push(`[auth.netbird] address ${repr(address)} must be an IP address`);
+  nb['address'] = address;
+  nb['port'] = port(nb['port'], '[auth.netbird] port', problems);
+  const device = str(nb['interface']).trim();
+  if (device && !NETBIRD_INTERFACE.test(device)) {
+    problems.push('[auth.netbird] interface must be a network interface name, e.g. "wt0" ("" for none)');
+  }
+  nb['interface'] = device;
+  for (const key of ['users_group', 'admins_group']) {
+    const group = str(nb[key]).trim();
+    if (group && !NETBIRD_GROUP.test(group)) problems.push(`[auth.netbird] ${key} must be a NetBird group name`);
+    nb[key] = group;
+  }
+  const given = nb['users'];
+  if (!isTable(given)) {
+    problems.push('[auth.netbird] users must be a table of "email" = "NetBird user id"');
+    nb['users'] = {};
+    return;
+  }
+  const users: Record<string, string> = {};
+  for (const [email, value] of Object.entries(given)) {
+    const who = email.trim().toLowerCase();
+    const id = typeof value === 'string' ? value.trim() : '';
+    if (!EMAIL.test(who)) problems.push(`[auth.netbird] users: ${repr(email)} must be an email address`);
+    else if (!id || /[\s\p{Cc}]/u.test(id)) {
+      problems.push(`[auth.netbird] users ${who}: the NetBird user id must be a string with no spaces`);
+    } else users[who] = id;
+  }
+  if (new Set(Object.values(users)).size !== Object.keys(users).length) {
+    problems.push('[auth.netbird] users: a NetBird user id is pinned to two people');
+  }
+  nb['users'] = users;
+}
+
+function auth(raw: Table, problems: string[]): [Table, Table, Table, Table] {
   const a = section(raw['auth'] ?? {}, 'auth', problems);
   const cf = section(a['cloudflare'] || {}, 'auth.cloudflare', problems);
   const ta = section(a['tinyauth'] || {}, 'auth.tinyauth', problems);
+  const nb = section(a['netbird'] || {}, 'auth.netbird', problems);
   delete a['cloudflare'];
   delete a['tinyauth'];
+  delete a['netbird'];
   let mode = str(a['mode']) as AuthMode;
   if (!(mode in MODES)) {
     problems.push(`[auth] mode must be one of ${Object.keys(MODES).join(', ')}`);
@@ -649,7 +709,10 @@ function auth(raw: Table, problems: string[]): [Table, Table, Table] {
   }
   const list = domains as string[];
   if (list.length && mode !== 'cloudflare-access' && mode !== 'tinyauth') {
-    problems.push('[auth] allow_domains works with cloudflare-access and tinyauth (Tailscale: use the tailnet ACL)');
+    problems.push(
+      '[auth] allow_domains works with cloudflare-access and tinyauth (Tailscale: use the tailnet ACL; NetBird: ' +
+        '[auth.netbird] users_group)',
+    );
   }
   a['allow_domains'] = [...new Set(list.map((d) => d.toLowerCase()))].sort();
   if (cf['network'] !== 'private' && cf['network'] !== 'public') {
@@ -684,7 +747,11 @@ function auth(raw: Table, problems: string[]): [Table, Table, Table] {
   if (!isInt(hubPort) || hubPort < 1 || hubPort > 65535 || hubPort === 443) {
     problems.push('[auth] hub_port must be a port number other than 443');
   }
-  return [a, cf, ta];
+  if (mode === 'netbird') {
+    netbird(nb, problems);
+    if (nb['port'] === hubPort) problems.push('[auth.netbird] port and [auth] hub_port must differ');
+  }
+  return [a, cf, ta, nb];
 }
 
 export interface ResolveOptions {
@@ -702,7 +769,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   const problems: string[] = [];
   for (const k of Object.keys(raw).sort()) if (!SECTIONS.has(k)) problems.push(`unknown section [${k}]`);
   const c = section(raw['cluster'] ?? {}, 'cluster', problems);
-  const [a, authCf, authTa] = auth(raw, problems);
+  const [a, authCf, authTa, authNb] = auth(raw, problems);
   const defaults = section(raw['defaults'] ?? {}, 'defaults', problems);
   const st = storage(raw, problems);
   const hub = section(raw['hub'] ?? {}, 'hub', problems);
@@ -764,10 +831,10 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   images['registry'] = str(images['registry']).replace(/\/+$/, '');
   const mode = a['mode'] as AuthMode;
 
-  const local = mode === 'tailscale' || mode === 'none';
+  const local = mode === 'tailscale' || mode === 'netbird' || mode === 'none';
   c['domain'] = hostname(c['domain'], '[cluster] domain', problems, true, local);
   c['hub_domain'] =
-    mode === 'tailscale'
+    mode === 'tailscale' || mode === 'netbird'
       ? hostname(c['hub_domain'] || c['domain'], '[cluster] hub_domain', problems, true, true)
       : hostname(c['hub_domain'], '[cluster] hub_domain', problems, true, local);
   c['coolify_domain'] = hostname(c['coolify_domain'], '[cluster] coolify_domain', problems, false);
@@ -784,7 +851,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     str(c['hooks_domain']),
     mode === 'tinyauth' ? str(authTa['domain']) : '',
   ];
-  if (mode !== 'tailscale') hosts.push(str(c['hub_domain']));
+  if (mode !== 'tailscale' && mode !== 'netbird') hosts.push(str(c['hub_domain']));
   hosts = hosts.filter(Boolean);
   if (new Set(hosts).size !== hosts.length) {
     problems.push('domain, hub_domain, coolify_domain, hooks_domain and the tinyauth domain must all differ');
@@ -879,10 +946,10 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   if (published.length) {
     port(hubPublish || 1, '[hub] publish', problems);
     const owners = new Set(agents.map((x) => x.owner));
-    if ((mode !== 'tailscale' && mode !== 'none') || owners.size > 1) {
+    if ((mode !== 'tailscale' && mode !== 'netbird' && mode !== 'none') || owners.size > 1) {
       problems.push(
         'published ports (agents.publish, hub.publish) bypass the gate: they are allowed only ' +
-          'with auth.mode "tailscale" or "none" and a single owner',
+          'with auth.mode "tailscale", "netbird" or "none" and a single owner',
       );
     }
     if (published.length !== new Set(published).size) problems.push('a published port is used twice');
@@ -896,16 +963,28 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     problems.push('[hub] t3_frontend_port is already used by a published port or bark_port');
   }
   const throughEdge =
-    a['ingress'] === 'tailscale' && !(hubPublish && agents.length > 0 && agents.every((x) => 't3' in x.publish));
+    (a['ingress'] === 'tailscale' || a['ingress'] === 'netbird') &&
+    !(hubPublish && agents.length > 0 && agents.every((x) => 't3' in x.publish));
   const t3FrontendHttps =
     (isInt(hub['t3_frontend_https_port']) ? hub['t3_frontend_https_port'] : 0) ||
     (t3FrontendOn && throughEdge ? T3_FRONTEND_HTTPS_PORT : 0);
+  const netbirdEdge = mode === 'netbird' && throughEdge;
+  if (netbirdEdge && !authNb['address']) {
+    problems.push("[auth.netbird] address is this machine's NetBird address (agentctl setup finds it)");
+  }
+  if (netbirdEdge && [...published, t3FrontendOn && t3FrontendHttps].includes(authNb['port'] as number)) {
+    problems.push('[auth.netbird] port is already used by a published port or t3_frontend_https_port');
+  }
   if (
     t3FrontendOn &&
     t3FrontendHttps &&
-    [443, a['hub_port'], ...published, barkTaken, t3FrontendPort].includes(t3FrontendHttps)
+    [443, a['hub_port'], ...published, barkTaken, t3FrontendPort, ...(netbirdEdge ? [authNb['port']] : [])].includes(
+      t3FrontendHttps,
+    )
   ) {
-    problems.push('[hub] t3_frontend_https_port is already used by 443, hub_port, a published port or bark_port');
+    problems.push(
+      '[hub] t3_frontend_https_port is already used by 443, hub_port, a published port, bark_port or [auth.netbird] port',
+    );
   }
   const slugs = new Map<string, string[]>();
   for (const o of new Set(agents.map((x) => x.owner).filter((o) => EMAIL.test(o)))) {
@@ -923,6 +1002,10 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   const owners = new Set(agents.map((x) => x.owner));
   for (const email of Object.keys(personSizes)) {
     if (!owners.has(email)) problems.push(`[storage] person_sizes: ${email} owns no agent`);
+  }
+  const listed = new Set([...owners, ...(a['admins'] as string[])]);
+  for (const email of Object.keys(authNb['users'] as Record<string, string>)) {
+    if (!listed.has(email)) problems.push(`[auth.netbird] users: ${email} is neither an owner nor an admin`);
   }
   if (agents.length > 254) {
     problems.push('at most 254 agents (one /24 each in 10.207.0.0/16)');
@@ -1022,6 +1105,15 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
         https: authCf['https'] === true && mode === 'cloudflare-access' && network === 'private',
       },
       tinyauth: { domain: mode === 'tinyauth' ? str(authTa['domain']) : '' },
+      netbird: {
+        management_url: str(authNb['management_url']),
+        address: str(authNb['address']),
+        port: authNb['port'] as number,
+        interface: str(authNb['interface']),
+        users_group: str(authNb['users_group']),
+        admins_group: str(authNb['admins_group']),
+        users: mode === 'netbird' ? (authNb['users'] as Record<string, string>) : {},
+      },
       hub_port: a['hub_port'] as number,
     },
     hub_domain: str(c['hub_domain']),

@@ -29,8 +29,11 @@ export function publicUrl(env: AgentEnv, app: App, host = '', proto = 'https'): 
   const port = published(env, app);
   const name = hostOfHeader(host);
   if (port && name) return `http://${name}:${port}${app === 'terminal' ? PATHS.terminal : ''}`;
-  if (app === 'hub') return env.hubDomain ? `https://${env.hubDomain}` : '';
+  if (app === 'hub') return env.hubDomain ? `${env.scheme}://${env.hubDomain}` : '';
   const domain = env.domain || host;
   if (!domain) return '';
-  return `${env.domain ? 'https' : proto}://${domain}${PATHS[app]}`;
+  const where = env.domain
+    ? `${env.scheme}://${env.domain}${env.agentsPort ? `:${env.agentsPort}` : ''}`
+    : `${proto}://${domain}`;
+  return `${where}${PATHS[app]}`;
 }

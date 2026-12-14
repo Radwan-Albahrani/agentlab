@@ -38,6 +38,24 @@ describe('gate secrets', () => {
     expect(secrets.live()).toBe(true);
   });
 
+  test("NetBird's token is read like the rest, and is not part of the HTTPS sign-in's ready", () => {
+    const secrets = SessionsSecretsService.make(folder);
+    expect(secrets.get('netbirdToken')).toBe('');
+    writeFileSync(join(folder, 'netbird-token'), 'nbp_token\n');
+    expect(secrets.get('netbirdToken')).toBe('nbp_token');
+    expect(secrets.ready()).toBe(false); // the client and the session key decide `ready`, not the token
+    for (const [name, value] of [
+      ['session.key', 'k'],
+      ['oidc-client-id', 'id'],
+      ['oidc-client-secret', 's'],
+    ] as const) {
+      writeFileSync(join(folder, name), value);
+    }
+    expect(secrets.ready()).toBe(true);
+    writeFileSync(join(folder, 'netbird-token'), '');
+    expect(secrets.ready()).toBe(true);
+  });
+
   test('the service answers from the folder, and without one nothing is set', () => {
     writeFileSync(join(folder, 'session.key'), 'k');
     expect(through(folder, (s) => [s.get('key'), s.ready(), s.live()])).toEqual(['k', false, false]);

@@ -13,11 +13,13 @@ import {
   SessionsConfigService,
   SessionsController,
   SessionsLayer,
+  SessionsNetbirdService,
   SessionsOidcService,
   SessionsOnboardingClient,
   SessionsSecretsService,
   SessionsTokensService,
   type SessionsConfig,
+  type SessionsNetbird,
   type SessionsOidc,
   type SessionsOnboarding,
   type SessionsTokens,
@@ -32,6 +34,7 @@ export interface Parts {
   onboarding: SessionsOnboarding;
   pairing: BrowserSession; // asks the agent's Accounts app to sign a browser in to T3
   oidc: SessionsOidc; // without GATE_SECRETS: no proofs, no HTTPS sign-in
+  netbird: SessionsNetbird; // auth.mode netbird: who a peer's address is, from NetBird's management API
   log: Logger;
 }
 
@@ -54,6 +57,9 @@ export function fromEnv(env: Record<string, string | undefined> = process.env): 
   if (cfg?.mode !== 'none' && !secrets?.get('key')) {
     log.warn('no session key in GATE_SECRETS: the hub trusts no answer of the gate until agentctl apply ran');
   }
+  if (cfg?.mode === 'netbird' && !secrets?.get('netbirdToken')) {
+    log.warn('no NetBird token in GATE_SECRETS: every request is refused until agentctl apply copied it');
+  }
   if (cfg?.https && !secrets?.ready()) {
     log.warn('HTTPS sign-in has no client yet: HTTPS requests are refused until agentctl cloudflare setup ran');
   }
@@ -65,6 +71,7 @@ export function fromEnv(env: Record<string, string | undefined> = process.env): 
     onboarding,
     pairing: PairingClient.ask(accountsKeys),
     oidc: SessionsOidcService.make(secrets, log),
+    netbird: SessionsNetbirdService.make(secrets, log),
     log,
   };
 }
@@ -75,6 +82,7 @@ export function layerOf(parts: Parts): Layer.Layer<SessionsController> {
     SessionsConfigService.layer(parts.config),
     SessionsTokensService.layer(parts.keys),
     SessionsOidcService.layer(parts.oidc),
+    SessionsNetbirdService.layer(parts.netbird),
     SessionsOnboardingClient.layer(parts.onboarding),
     PairingClient.layer(parts.pairing),
     Runner.layer(Effect),

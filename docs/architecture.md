@@ -13,9 +13,10 @@ This page is the contract every part of the repo follows. Change it first, then 
            person's browser
                  │  https://agents.example.com
                  ▼
-   sign-in: Cloudflare Access │ tailscale serve │ tinyauth
+   sign-in: Cloudflare Access │ tailscale serve │ NetBird peer │ tinyauth
                  │
                  ▼  cloudflared / tailscale serve (host) ──► 127.0.0.1:8088
+                    (NetBird: the edge itself, on the machine's NetBird address)
    ┌──────────────────────── server ─────────────────────────────────────┐
    │  edge (Traefik) pass 1 ─► gate /verify (who you are, which agent)   │
    │  edge pass 2 (127.0.0.1:8089) routes on the gate's answer           │
@@ -83,12 +84,56 @@ the edge is the same in every mode.
 | ------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `cloudflare-access` | Cloudflare Access (any Zero Trust login method; one-time PIN by email needs no setup) | `cloudflared` tunnel → `127.0.0.1:8088`                                         | `Cf-Access-Jwt-Assertion`, verified (RS256, `aud`, `iss`, expiry); private HTTPS: the gate's own OIDC sign-in through Access |
 | `tailscale`         | being on the tailnet                                                                  | `tailscale serve` → `127.0.0.1:8088`                                            | `Tailscale-User-Login`, set by `tailscale serve`                                                                             |
+| `netbird`           | being a peer on the NetBird network (the peer's user is the person)                   | the edge's own ports on this machine's NetBird address (plain http over WireGuard) | the connection's source address, mapped peer → NetBird user → person by the management API (below)                           |
 | `tinyauth`          | tinyauth (Google OAuth etc.), runs in the core stack                                  | `public` (edge on :80/:443, Let's Encrypt) or `cloudflared` (tunnel, no Access) | `Remote-Email`, set by tinyauth's forwardAuth response                                                                       |
 | `none`              | nobody: local testing only (gate needs `GATE_ALLOW_NONE=1`)                           | loopback                                                                        | everyone is admin                                                                                                            |
 
 Allowed people are always the agent owners plus `auth.admins`, plus (cloudflare-access, tinyauth) everyone in `auth.allow_domains` (they sign in but get an agent only if they own one); `agentctl apply` pushes that list to the sign-in
 system where it can (Cloudflare Access policy, tinyauth whitelist; for Tailscale the tailnet ACL is the admin's job
-and `doctor` explains it).
+and `doctor` explains it; for NetBird the access policy is, and `doctor` warns when one is too wide).
+
+**NetBird.** `auth.mode = "netbird"` is for several people on one [NetBird](https://netbird.io) network (cloud or
+self-hosted). NetBird puts no identity in a request (its reverse proxy's `X-NetBird-User` header exists only for
+services behind NetBird's own proxy), so the gate finds the person the way `tailscale whois` does: the connection's
+source address is a peer's NetBird address, the peer has an owner, and the owner is a NetBird user with an email.
+
+- *Ingress.* The edge's entrypoints are published on this machine's NetBird address itself (`[auth.netbird] address`):
+  `domain` on `[auth.netbird] port` (default 80), the hub on `[auth] hub_port`, the T3 desktop frontend on
+  `t3_frontend_https_port`. It is plain http: there are no certificates on a NetBird name, and WireGuard encrypts and
+  authenticates the tunnel end to end (cookies are not `Secure` in this mode). An nftables rule in the `agentlab`
+  table drops new connections to those ports that don't arrive on the NetBird interface (`[auth.netbird] interface`,
+  default `wt0`; `""` on WSL, where NetBird for Windows has none here) or from the cluster's own networks, and the
+  edge's forwardAuth does not trust a client's `X-Forwarded-*` (`trustForwardHeader: false`), so the last
+  `X-Forwarded-For` entry, written by the edge, is the peer's address. Nothing is published on a public address.
+- *Lookup.* The gate reads `GET /api/peers` and `GET /api/users` of the management API (`[auth.netbird]
+  management_url`, default `https://api.netbird.io`; self-hosted: `https://<management-domain>/api`) with
+  `Authorization: Token <token>`. The directory is cached for **30 s** (so a removed user or device loses access
+  within that); an address it doesn't know is looked up again at most every **5 s**, so a device just added works
+  within seconds; after a failed read the next waits 2 s. When the API can't be read and nothing fresh is cached,
+  the request is **refused** (503 page), never allowed.
+- *One person per user, not per device.* A user with several devices is one person: every peer of a user resolves to
+  the same person with no per-device pairing or approval, so T3 apps pair at the one name like on a tailnet.
+  Mapping: the user id pinned in `[auth.netbird.users]` (`"email" = "<NetBird user id>"`) wins, otherwise the
+  user's email (case-insensitive) must be an owner or admin. A pin survives an email change; an email pinned to
+  another user is refused (`email-pinned`) so nobody can take a pinned person's place by registering their email.
+  Hub → Manage shows which NetBird user each listed person is pinned to; `agentctl doctor` prints the exact line to
+  pin the rest.
+- *Who may use it.* The people in the config (owners and `auth.admins`). Optionally `[auth.netbird] users_group`:
+  peers in that NetBird group may sign in as themselves without an agent (picker only, no hub unless admin).
+  `admins_group`: peers in that group are admins, beside `auth.admins` (admins see status only, as always). A NetBird
+  user with no place here gets a "not set up on this agentlab, ask your admin" page (403). NetBird groups hold
+  peers, not users, so both are checked on the requesting peer. The group-admin flag is covered by the gate's proof
+  (`X-Agentlab-Admin`), which `identify()` honours.
+- *Refused outright.* An address that is no peer, a peer with no user (a setup-key peer), a service user, a blocked,
+  not-approved or only-invited user, a peer whose login expired, a user with no email, a user gone from the account.
+- *Token.* `agentctl secret set netbird-token` writes `<data>/secrets/netbird-token`; `agentctl apply` gives the gate
+  its own copy (`<data>/secrets/gate/netbird-token`, readable by the gate's uid, read through `GATE_SECRETS`). It is
+  never in `cluster.toml` or logged. Use a **service user with the Auditor role** (read-only, broadest read, and
+  not tied to a person who may leave); personal access tokens work but carry their creator's permissions and expire
+  after 1–365 days.
+- *Policy.* Peers are reached only as far as NetBird's access policies allow. `agentctl doctor` warns about an
+  enabled policy that reaches this machine from the group `All` or on every port (NetBird's default policy does),
+  and says to allow only the users group to this machine's group on TCP `[auth.netbird] port` and `hub_port`.
 
 **Cloudflare networks.** `[auth.cloudflare] network = "private"` (the default) publishes nothing: the tunnel carries
 the cluster's names as private hostname routes (`/zerotrust/routes/hostname`, comment `agentlab-<name>`), so only
@@ -148,8 +193,8 @@ which defaults to `https://<bark_hostname>` (`http://` without `https`). The nam
 phone needs the Cloudflare One client connected to link Bark (the app registers through the tunnel); pushes
 themselves go Bark → Apple → phone and arrive without it. `doctor` warns when `bark_public` is not a routed name.
 
-**Published ports (one person).** With `auth.mode` `tailscale` or `none` and a single owner, `[agents.publish]` and
-`[hub] publish` put the tools on host ports, reached over the person's own network (tailnet or LAN).
+**Published ports (one person).** With `auth.mode` `tailscale`, `netbird` or `none` and a single owner, `[agents.publish]` and
+`[hub] publish` put the tools on host ports, reached over the person's own network (tailnet, NetBird network or LAN).
 When the hub and every agent's T3 are published, agentlab doesn't use `tailscale serve` or tailnet HTTPS at all and
 never touches Tailscale's settings (unless `[hub] t3_frontend_https_port` is set, below); links (pairing, Open T3, Files, the browser view) are built as
 `http://<the host the page was opened on>:<port>`.
@@ -163,6 +208,7 @@ decides; the card, the edge, the install step and doctor all ask it). The T3 des
 | Access method                               | Frontend                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Tailscale ingress (`tailscale serve`, edge) | `https://<domain>:<t3_frontend_https_port>` (default 8444): `tailscale serve` → edge entrypoint `t3ingress` (`127.0.0.1:8091`) → the gate, site `hub`, as the hub → `t3-frontend`. The desktop's fetches carry the tailnet identity `tailscale serve` adds.                                                                                                                                                                                     |
+| NetBird ingress (edge)                      | `http://<domain>:<t3_frontend_https_port>` (default 8444): the edge's `t3ingress` entrypoint (`127.0.0.1:8091` inside, published on the machine's NetBird address) → the gate, site `hub`, as the hub → `t3-frontend`. Plain http: the tunnel encrypts it. Not verified against a real T3 desktop: it loads only `*.ts.net`, private IPs and `.lan`, so it may refuse a `*.netbird.cloud` name or NetBird's `100.64.0.0/10` address; if so, use published ports on a LAN address. |
 | Published ports (`[hub] publish`)           | `http://<domain>:<t3_frontend_port>`, the hub's own exposure (tailnet or LAN, no gate). With `t3_frontend_https_port` set, agentctl's install step also runs `tailscale serve` (tailnet only) for it and for the hub on `hub_port`: `https://<domain>:<t3_frontend_https_port>`. Without it the desktop reaches the hub over plain http too (its page is `t3code://app`, not an `https:` origin, so the renderer may load http on the tailnet). |
 | Cloudflare Access, tinyauth (public names)  | Not served: those names are public hosts behind a cookie sign-in. The card says why and to use Tailscale or published ports. No route is made.                                                                                                                                                                                                                                                                                                  |
 | `none` without published ports              | Not served; the card says to publish the hub.                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -195,7 +241,7 @@ a preflight that asks for Private Network Access gets `Access-Control-Allow-Priv
 
 ## Host agent
 
-`[host_agent] enabled = true` (opt-in; auth.mode `tailscale` or `none`) adds one more agent for the admins that
+`[host_agent] enabled = true` (opt-in; auth.mode `tailscale`, `netbird` or `none`) adds one more agent for the admins that
 runs as root on the host itself, outside the containers, so it can work on the cluster and the machine. `apply`
 (`apps/agentctl/src/features/host-agent/utils/hostagent.ts`) installs Claude Code, Codex, T3, TeamClaude and mcp-remote with the vendors' installers
 into its own HOME, `<data>/hostagent/home` (root-only), and runs the agent image's own processes under a supervisord
@@ -255,7 +301,10 @@ The edge (Traefik) routes in two passes so identity-based routing works in every
    `X-Agentlab-*` header (and `Remote-*` in tinyauth mode) and stamps `X-Agentlab-Site: agent|hub|coolify` → tinyauth forwardAuth (tinyauth mode only) → **gate
    forwardAuth** `/verify` with `authResponseHeaders: [X-Agentlab-User, X-Agentlab-Admin, X-Agentlab-Agent, X-Agentlab-Proof]` →
    service `http://127.0.0.1:8089` (the edge itself, pass 2), Host header kept.
-   With Tailscale ingress the T3 desktop's frontend has an entrypoint of its own, `t3ingress` (`127.0.0.1:8091`), whose router
+   With NetBird ingress the same entrypoints are published on the machine's NetBird address instead of loopback, the
+   gate's forwardAuth is called with `trustForwardHeader: false`, and the gate reads the peer from the last
+   `X-Forwarded-For` entry (the edge's own).
+   With Tailscale or NetBird ingress the T3 desktop's frontend has an entrypoint of its own, `t3ingress` (`127.0.0.1:8091`), whose router
    stamps site `hub` (the hub's sign-in decides) and, after the gate, `X-Agentlab-Target: t3-frontend`.
 2. **Pass 2, entrypoint `routed`** bound to `127.0.0.1:8089` inside the edge container, so only pass 1 can reach it.
    Routers match `Header(X-Agentlab-Site, agent) && Header(X-Agentlab-Agent, <id>)` plus the paths below (the site
@@ -295,10 +344,12 @@ naming an agent you may not open is ignored.
 ## Security model
 
 1. **Nothing listens publicly** except with `public` ingress. The edge's ingress is on host loopback; only
-   `cloudflared` or `tailscale serve` on the host reach it. Agent containers publish no host ports.
+   `cloudflared` or `tailscale serve` on the host reach it (with NetBird, the edge listens on the machine's NetBird
+   address alone and the firewall takes new connections only from the NetBird interface). Agent containers publish no host ports.
 2. **Identity is checked on the server**, never taken from the client: in pass 1 the gate verifies the Access JWT
-   (cloudflare) or reads a header that `tailscale serve` / tinyauth set and that pass 1 deleted from the client
-   request first. Pass 2 is unreachable from outside the edge container. The gate is the only place a sign-in is
+   (cloudflare), reads a header that `tailscale serve` / tinyauth set and that pass 1 deleted from the client
+   request first, or (NetBird) resolves the connection's own source address through the management API; a
+   client-sent forwarding or identity header is never read in that mode. Pass 2 is unreachable from outside the edge container. The gate is the only place a sign-in is
    checked: it signs its answer with `X-Agentlab-Proof` (an HMAC with `<data>/secrets/gate/session.key`, which `apply`
    creates in every mode but `none`; `@agentlab/platform/auth`'s proof), and the hub and Docket trust `X-Agentlab-User`
    only with a valid proof, so a request that reached them some other way can't name someone. Docket checks it with
@@ -361,6 +412,11 @@ In `tailscale` mode there is one MagicDNS name: `domain` is served on 443 and th
 8443), each by its own `tailscale serve` mapping onto its own ingress entrypoint; `pair_domain` isn't needed (apps on
 the tailnet carry identity).
 
+In `netbird` mode `domain` is this machine's name on the NetBird network (`<peer>.netbird.cloud` on NetBird cloud, the
+account's DNS domain otherwise; a custom zone or the peer's `100.x` address also works) and one name serves both: the
+agents on `auth.netbird.port` (default 80) and the hub on `auth.hub_port`, plain http. NetBird's DNS only resolves for
+peers, so the name is private to the network; `agentctl doctor` checks that `domain` is the daemon's own name.
+
 Plain-http links (published ports) use the machine's short tailnet name (`http://box:7190` for box.tail1234.ts.net):
 `cluster.short_host`, or when that is empty the MagicDNS domain's first part if the host resolves it to the same
 address (`agentctl address`; the hub's Manage page sets it). The full name stays beside it, and HTTPS keeps the full
@@ -399,6 +455,8 @@ People use their own Claude / Codex accounts, so a new agent starts at onboardin
      Access application whose policy is Bypass. Without `pair_domain`, app pairing is unavailable and the page says
      why.
    - `tailscale`: the tailnet URL itself (identity comes with the connection).
+   - `netbird`: the NetBird name itself, over plain http (identity comes with the connection: any device the person
+     adds to NetBird is them at once, with no per-device pairing step beyond T3's own pairing token).
      Paired devices are listed and revocable (`t3 auth session`).
 5. **Every "Open T3" lands signed in.** A chat button on the hub first tries the T3 app (`t3code://threads/<env>/<id>`)
    when an app of this device's kind (phone or desktop: T3 apps hold bearer sessions, `GET /api/t3-apps`) is paired

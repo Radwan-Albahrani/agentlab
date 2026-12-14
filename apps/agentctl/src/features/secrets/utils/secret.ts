@@ -20,6 +20,17 @@ export function known(cfg: Cluster): Map<string, [string, string]> {
       'tailscale-authkey',
       ['a Tailscale auth key (signs this machine in without opening a browser)', `${data}/secrets/tailscale-authkey`],
     ],
+    [
+      'netbird-token',
+      [
+        "a NetBird API token: a service user's with the Auditor role (the gate reads peers and users with it)",
+        `${data}/secrets/netbird-token`,
+      ],
+    ],
+    [
+      'netbird-setup-key',
+      ['a NetBird setup key (signs this machine in without opening a browser)', `${data}/secrets/netbird-setup-key`],
+    ],
     ['tinyauth-google-id', ["the Google OAuth client's id (tinyauth)", cfg.tinyauth.google_client_id_file]],
     ['tinyauth-google-secret', ["the Google OAuth client's secret (tinyauth)", cfg.tinyauth.google_client_secret_file]],
   ]);

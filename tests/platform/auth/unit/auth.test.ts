@@ -103,6 +103,23 @@ describe('identify', () => {
     expect(got.ok && got.viewer.email).toBe('sara@example.com');
   });
 
+  test('the gate’s admin flag, covered by the proof, makes an admin the config does not list (NetBird’s admins group)', () => {
+    const signed = (admin: string, user = 'eve@example.com') => ({
+      'x-agentlab-user': user,
+      'x-agentlab-admin': admin,
+      'x-agentlab-agent': 'gate',
+      'x-agentlab-proof': proof(HEX_KEY, user, admin, 'gate', NOW),
+    });
+    const netbird = { ...cluster, auth: { ...cluster.auth, mode: 'netbird' as const } };
+    const got = identify(netbird, headers(signed('1')), trust, NOW);
+    expect(got.ok && [got.viewer.admin, got.viewer.agents.size]).toEqual([true, 0]);
+    // a flag the proof does not cover is no admin, and a listed admin stays one whatever the flag
+    const forged = { ...signed('0'), 'x-agentlab-admin': '1' };
+    expect(identify(netbird, headers(forged), trust, NOW).ok).toBe(false);
+    const listed = identify(netbird, headers(signed('1', 'admin@example.com')), trust, NOW);
+    expect(listed.ok && listed.viewer.admin).toBe(true);
+  });
+
   test('no proof, no key, no agent, or no sign-in: denied with the reason', () => {
     const user = { 'x-agentlab-user': 'sara@example.com' };
     expect(identify(cluster, headers(user), trust, NOW)).toEqual({ ok: false, why: 'the sign-in does not match' });

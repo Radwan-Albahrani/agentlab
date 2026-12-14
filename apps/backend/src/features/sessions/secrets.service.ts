@@ -4,14 +4,20 @@ import { Context, Layer } from 'effect';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-export const FILES = { clientId: 'oidc-client-id', clientSecret: 'oidc-client-secret', key: 'session.key' } as const;
+export const FILES = {
+  clientId: 'oidc-client-id',
+  clientSecret: 'oidc-client-secret',
+  key: 'session.key',
+  netbirdToken: 'netbird-token', // NetBird's management API token (auth.mode netbird)
+} as const;
+const HTTPS_SIGN_IN: readonly SecretName[] = ['clientId', 'clientSecret', 'key']; // what `ready` means
 export const LIVE = 'https-live'; // agentctl writes it once Access covers 443; plain HTTP is then redirected
 
 export type SecretName = keyof typeof FILES;
 
 export interface SessionsSecrets {
   readonly get: (name: SecretName) => string; // '' when unset
-  readonly ready: () => boolean; // every secret is set
+  readonly ready: () => boolean; // the HTTPS sign-in's client and the session key are set
   readonly live: () => boolean; // HTTPS sign-in is on
 }
 
@@ -42,7 +48,7 @@ export class SessionsSecretsService extends Context.Service<SessionsSecretsServi
       seen.set(path, { stamp, value });
       return value;
     };
-    const ready = (): boolean => (Object.keys(FILES) as SecretName[]).every((k) => get(k));
+    const ready = (): boolean => HTTPS_SIGN_IN.every((k) => get(k));
     return {
       get,
       ready,

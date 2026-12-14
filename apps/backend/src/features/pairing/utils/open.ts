@@ -2,7 +2,7 @@
 import type { Input } from '@agentlab/core';
 import type { accounts } from '@agentlab/core/accounts';
 import { urlQuote } from '@agentlab/platform/utils/quote';
-import { agents, isHostAgent } from '@agentlab/platform/cluster';
+import { agents, agentsUrl, isHostAgent } from '@agentlab/platform/cluster';
 import { link } from '@/features/agents/index.ts';
 import { mine, type View } from '@/features/display/index.ts';
 
@@ -31,7 +31,7 @@ export async function openT3(v: View, agentId: string, to: string, browser: Brow
   if (!mine(v.ctx, agentId) || isHostAgent(c, agentId)) return { location: plain, cookies: [] };
   if (!published)
     return {
-      location: `https://${c.domain}/_agentlab/t3/${urlQuote(agentId, '')}?next=${urlQuote(path, '')}`,
+      location: `${agentsUrl(c)}/_agentlab/t3/${urlQuote(agentId, '')}?next=${urlQuote(path, '')}`,
       cookies: [],
     };
   return { location: plain, cookies: await v.services.agents.t3Session(agentId, browser) };

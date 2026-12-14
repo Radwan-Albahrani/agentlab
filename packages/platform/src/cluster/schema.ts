@@ -3,8 +3,8 @@ import { z } from 'zod';
 import { accountProblem, CHAT_APPS } from '@agentlab/core/chat-apps';
 import { CHANNEL_ID } from '@agentlab/core/names';
 
-export const AUTH_MODES = ['cloudflare-access', 'tailscale', 'tinyauth', 'none'] as const;
-export const INGRESSES = ['cloudflared', 'tailscale', 'public', 'loopback'] as const;
+export const AUTH_MODES = ['cloudflare-access', 'tailscale', 'netbird', 'tinyauth', 'none'] as const;
+export const INGRESSES = ['cloudflared', 'tailscale', 'netbird', 'public', 'loopback'] as const;
 
 export const Agent = z.object({
   id: z.string(),
@@ -71,6 +71,26 @@ export const Auth = z.object({
     https: z.boolean(),
   }),
   tinyauth: z.object({ domain: z.string() }),
+  // NetBird: who a request is comes from the management API (peer address -> user); no secret here, the token is a file
+  netbird: z
+    .object({
+      management_url: z.string(),
+      address: z.string(), // this machine's NetBird address: the edge's ports bind to it
+      port: z.number().int(), // the edge's port for `domain` (the hub is on hub_port), plain http over the tunnel
+      interface: z.string(),
+      users_group: z.string(), // peers in this group may sign in without an agent; '' only the people listed
+      admins_group: z.string(), // peers in this group are admins
+      users: z.record(z.string(), z.string()), // person's email -> pinned NetBird user id
+    })
+    .default({
+      management_url: 'https://api.netbird.io',
+      address: '',
+      port: 80,
+      interface: 'wt0',
+      users_group: '',
+      admins_group: '',
+      users: {},
+    }),
   hub_port: z.number().int(),
 });
 export type Auth = z.infer<typeof Auth>;
@@ -155,16 +175,45 @@ export function shortened(c: Pick<ClusterJson, 'domain' | 'short_host'>, host: s
   return full ? c.short_host : host;
 }
 
-// host[:port] people reach the hub on: its own name, or on Tailscale the shared MagicDNS name on hub_port.
+// Tailscale and NetBird serve the agents on `domain` and the hub on hub_port of the same name, behind the edge.
+export function sharedName(c: Pick<ClusterJson, 'auth'>): boolean {
+  return c.auth.ingress === 'tailscale' || c.auth.ingress === 'netbird';
+}
+
+// NetBird has no certificates: the edge speaks plain http over the WireGuard tunnel, which encrypts it end to end.
+export function edgeScheme(c: Pick<ClusterJson, 'auth'>): 'http' | 'https' {
+  return c.auth.ingress === 'netbird' ? 'http' : 'https';
+}
+
+// The port people reach the agents' tools on, when it is not the scheme's own ('' otherwise): NetBird's edge port.
+export function agentsPort(c: Pick<ClusterJson, 'auth'>): string {
+  return c.auth.ingress === 'netbird' && c.auth.netbird.port !== 80 ? String(c.auth.netbird.port) : '';
+}
+
+// host[:port] people reach the agents' tools on.
+export function agentsAddress(c: Pick<ClusterJson, 'domain' | 'auth'>): string {
+  const port = agentsPort(c);
+  return port ? `${c.domain}:${port}` : c.domain;
+}
+
+// Where people open the agents' tools (chats, files, the browser view).
+export function agentsUrl(c: Pick<ClusterJson, 'domain' | 'auth'>): string {
+  return `${edgeScheme(c)}://${agentsAddress(c)}`;
+}
+
+// host[:port] people reach the hub on: its own name, or on Tailscale and NetBird the shared name on hub_port.
 export function hubAddress(c: Addressed): string {
-  if (c.auth.ingress === 'tailscale' && c.hub_domain === c.domain) return `${c.hub_domain}:${c.auth.hub_port}`;
+  if (sharedName(c) && c.hub_domain === c.domain) return `${c.hub_domain}:${c.auth.hub_port}`;
   return c.hub_domain;
 }
 
 // The hub's address (on the short name when it is on a published port) and the same on the full name; HTTPS stays
 // on the full name, which its certificate names.
 export function hubUrls(c: Addressed): { url: string; full: string } {
-  if (!c.hub.publish) return { url: `https://${hubAddress(c)}`, full: `https://${hubAddress(c)}` };
+  if (!c.hub.publish) {
+    const url = `${edgeScheme(c)}://${hubAddress(c)}`;
+    return { url, full: url };
+  }
   return { url: `http://${c.short_host || c.domain}:${c.hub.publish}`, full: `http://${c.domain}:${c.hub.publish}` };
 }
 
@@ -192,10 +241,10 @@ type FrontendSettings = Pick<ClusterJson, 'domain' | 'hub' | 'auth' | 'agents'>;
 export function t3FrontendAccess(c: FrontendSettings): T3FrontendAccess {
   const { t3_frontend_port: port, t3_frontend_https_port: https, publish } = c.hub;
   if (!port) return { route: 'off', url: '', note: '' };
-  if (c.auth.ingress === 'tailscale' && !portsOnly(c)) {
+  if (sharedName(c) && !portsOnly(c)) {
     return https
-      ? { route: 'edge', url: `https://${c.domain}:${https}`, note: '' }
-      : { route: 'off', url: '', note: 'Set [hub] t3_frontend_https_port: the tailnet HTTPS port it is served on.' };
+      ? { route: 'edge', url: `${edgeScheme(c)}://${c.domain}:${https}`, note: '' }
+      : { route: 'off', url: '', note: 'Set [hub] t3_frontend_https_port: the port it is served on.' };
   }
   if (!publish) {
     const note =
@@ -205,7 +254,8 @@ export function t3FrontendAccess(c: FrontendSettings): T3FrontendAccess {
           "a sign-in (Cloudflare Access, tinyauth) can't serve it. Use Tailscale ingress or published ports.";
     return { route: 'off', url: '', note };
   }
-  if (https) return { route: 'serve', url: `https://${c.domain}:${https}`, note: '' };
+  // `tailscale serve` is Tailscale's: with NetBird the published port is the route
+  if (https && c.auth.mode !== 'netbird') return { route: 'serve', url: `https://${c.domain}:${https}`, note: '' };
   return { route: 'published', url: `http://${c.domain}:${port}`, note: '' };
 }
 

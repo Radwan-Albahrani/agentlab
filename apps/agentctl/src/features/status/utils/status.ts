@@ -2,7 +2,7 @@
 import type { JobView } from '@agentlab/core';
 import { type Budget, gb, type Level, overCap } from '@agentlab/core/storage';
 import { minutesAgo } from '@agentlab/core/text-rules';
-import { hubUrls } from '@agentlab/platform/cluster';
+import { agentsUrl, hubUrls } from '@agentlab/platform/cluster';
 import type { Cluster } from '@/core/config.ts';
 import { isObject, type Json } from '@/core/util.ts';
 import type { deps } from '@/features/deps/index.ts';
@@ -150,7 +150,7 @@ export const budgetLine = (b: Budget, now = Date.now() / 1000): string => {
 // The cluster and where its hub is, on the short tailnet name with the full one beside it.
 export const headline = (cfg: Cluster): string => {
   const hub = hubUrls(cfg);
-  const agents = cfg.hub.publish ? '' : `  https://${cfg.domain}`; // published agents are on ports of their own
+  const agents = cfg.hub.publish ? '' : `  ${agentsUrl(cfg)}`; // published agents are on ports of their own
   return `${cfg.name}${agents}  hub ${hub.url}${hub.full === hub.url ? '' : `  (full name ${hub.full})`}`;
 };
 

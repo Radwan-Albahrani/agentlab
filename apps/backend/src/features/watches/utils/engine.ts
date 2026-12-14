@@ -147,7 +147,7 @@ function why(error: unknown): string {
 
 // The agent's watch cards on the hub, which chat notices point at for what they never carry; '' with no hub domain.
 export function hubOf(ctx: Ctx): string {
-  return ctx.env.hubDomain ? `https://${ctx.env.hubDomain}/agents/${ctx.env.agentId}#watches` : '';
+  return ctx.env.hubDomain ? `${ctx.env.scheme}://${ctx.env.hubDomain}/agents/${ctx.env.agentId}#watches` : '';
 }
 
 function must(d: store.Store, id: string): store.WatchRow {

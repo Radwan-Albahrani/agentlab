@@ -21,6 +21,7 @@ import {
   BASE,
   EXAMPLE,
   HTTPS,
+  NETBIRD,
   ONE,
   PUBLIC,
   problems,
@@ -400,6 +401,7 @@ google_client_secret_file = "/s/secret"
       'TZ',
     ]);
     expect(Object.keys(rec(at(agentDoc(c, 0), 'services', 'agent', 'environment'))).sort()).toEqual([
+      'AGENTLAB_AGENTS_PORT',
       'AGENTLAB_AUTH_MODE',
       'AGENTLAB_DOMAIN',
       'AGENTLAB_HUB_DOMAIN',
@@ -409,6 +411,7 @@ google_client_secret_file = "/s/secret"
       'AGENTLAB_PUBLISHED',
       'AGENTLAB_PUBLISHED_HUB',
       'AGENTLAB_QUEUE',
+      'AGENTLAB_SCHEME',
       'AGENTLAB_UPDATE_HOURS',
       'AGENTLAB_UPDATE_WAIT_HOURS',
       'AGENTLAB_WAIT_NETWORK',
@@ -482,6 +485,67 @@ google_client_secret_file = "/s/secret"
     expect(files.has('compose/agentlab-agent-omar/docker-compose.yml')).toBe(true);
     expect(files.has('compose/agentlab-docket/docker-compose.yml')).toBe(true);
     expect(files.get('edge/dynamic.yml')?.startsWith('# GENERATED')).toBe(true);
+  });
+});
+
+describe('Rendering: NetBird ingress', () => {
+  const nb = resolve(NETBIRD);
+  const edgeDoc = render.edge(nb);
+  const routers = rec(at(edgeDoc, 'http', 'routers'));
+
+  test('the edge listens on the machine’s NetBird address alone, never on a public or loopback one', () => {
+    expect(strings(at(edgeServiceOf(nb), 'ports'))).toEqual([
+      '100.64.1.5:80:8088',
+      '100.64.1.5:8443:8090',
+      '100.64.1.5:8444:8091',
+    ]);
+    const command = strings(at(edgeServiceOf(nb), 'command'));
+    expect(command.some((x) => x.includes('websecure') || x.includes('certificatesresolvers'))).toBe(false);
+  });
+
+  test('the agents and the hub share the name, told apart by entrypoint, with the gate in front of both', () => {
+    expect(nb.hub_domain).toBe(nb.domain);
+    expect(at(routers, 'in-agent', 'entryPoints')).toEqual(['ingress']);
+    expect(at(routers, 'in-hub', 'entryPoints')).toEqual(['hubingress']);
+    for (const name of ['in-agent', 'in-hub']) expect(strings(at(routers, name, 'middlewares'))).toContain('gate');
+  });
+
+  test('no client-sent forwarding header is trusted by the gate’s check, unlike behind Cloudflare or Tailscale', () => {
+    expect(at(edgeDoc, 'http', 'middlewares', 'gate', 'forwardAuth', 'trustForwardHeader')).toBe(false);
+    expect(at(render.edge(resolve(ONE)), 'http', 'middlewares', 'gate', 'forwardAuth', 'trustForwardHeader')).toBe(
+      true,
+    );
+  });
+
+  test('the firewall drops new connections to the edge unless they come in on the NetBird interface', () => {
+    const rules = render.firewall(nb);
+    expect(rules).toContain(
+      'iifname != "wt0" ip saddr != 10.207.0.0/16 ip daddr 10.207.0.2 tcp dport { 8088, 8090, 8091 }',
+    );
+    expect(rules).toContain('ct state new counter drop comment "NetBird ingress: the tunnel only"');
+    // WSL's NetBird is Windows': no interface of its own to name, so no rule rather than one that cuts everyone off
+    expect(
+      render.firewall(resolve(NETBIRD, { auth__netbird: { address: '100.64.1.5', interface: '' } })),
+    ).not.toContain('NetBird ingress');
+    expect(render.firewall(resolve(ONE))).not.toContain('NetBird ingress');
+  });
+
+  test('plain http everywhere people are sent, and no Secure cookies or tailscale serve', () => {
+    const env = rec(at(agentDoc(nb, 0), 'services', 'agent', 'environment'));
+    expect([env['AGENTLAB_SCHEME'], env['AGENTLAB_AGENTS_PORT'], env['AGENTLAB_AUTH_MODE']]).toEqual([
+      'http',
+      '',
+      'netbird',
+    ]);
+    expect(env['AGENTLAB_HUB_DOMAIN']).toBe('agents.example.com:8443');
+    expect(render.tailnetServes(nb)).toEqual([]);
+    const other = resolve(NETBIRD, { auth__netbird: { address: '100.64.1.5', port: 8080 } });
+    expect(rec(at(agentDoc(other, 0), 'services', 'agent', 'environment'))['AGENTLAB_AGENTS_PORT']).toBe('8080');
+  });
+
+  test('the other modes keep their https scheme', () => {
+    const env = rec(at(agentDoc(resolve(), 0), 'services', 'agent', 'environment'));
+    expect([env['AGENTLAB_SCHEME'], env['AGENTLAB_AGENTS_PORT']]).toEqual(['https', '']);
   });
 });
 

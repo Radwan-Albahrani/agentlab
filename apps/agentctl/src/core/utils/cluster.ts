@@ -59,6 +59,11 @@ export function portsOnly(cfg: Cluster): boolean {
   return portsOnlyCluster(cfg);
 }
 
+// NetBird ingress with the edge's ports on this machine's NetBird address (not a one-person setup on published ports)
+export function netbirdEdge(cfg: Cluster): boolean {
+  return cfg.auth.ingress === 'netbird' && Boolean(cfg.auth.netbird.address) && !portsOnlyCluster(cfg);
+}
+
 export function agent(cfg: Cluster, agentId: string): AgentCfg {
   const found = cfg.agents.find((a) => a.id === agentId);
   if (!found) throw new Failed(`no agent '${agentId}' in the config (agentctl agent list)`);

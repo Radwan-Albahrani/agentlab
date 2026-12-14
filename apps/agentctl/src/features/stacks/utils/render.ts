@@ -1,5 +1,5 @@
 // Everything agentctl generates from the config, as {path under <data>/rendered: text}; pure functions.
-import { hubAddress, t3FrontendAccess } from '@agentlab/platform/cluster';
+import { agentsPort, edgeScheme, hubAddress, sharedName, t3FrontendAccess } from '@agentlab/platform/cluster';
 import { KEYS_DIR as ACCOUNTS_KEYS } from '@agentlab/core/accounts';
 import { RELAY_PATH_PATTERN } from '@agentlab/core/local-rules';
 import { createHash } from 'node:crypto';
@@ -7,6 +7,7 @@ import { sha256Hex } from '@agentlab/platform/utils/hash';
 import {
   agentIp,
   HOST_AGENT_ADDRESS,
+  netbirdEdge,
   privateHttps,
   privateNetwork,
   toJson,
@@ -109,6 +110,7 @@ export interface TailnetServe {
 // What `tailscale serve` is asked for beyond 443 and the hub's port (those are the edge's): the T3 desktop's frontend,
 // and with published ports (no edge) the hub as well, whose HTTPS the desktop's page needs. Tailnet only, never Funnel.
 export function tailnetServes(cfg: Cluster): TailnetServe[] {
+  if (cfg.auth.mode === 'netbird') return []; // `tailscale serve` is Tailscale's: NetBird's edge ports are the routes
   const access = t3FrontendAccess(cfg);
   const host = cfg.publish_address === '0.0.0.0' || cfg.publish_address === '::' ? '127.0.0.1' : cfg.publish_address;
   if (access.route === 'edge')
@@ -233,14 +235,19 @@ export function edgeService(cfg: Cluster, reads: Reads): Doc {
     '--global.sendanonymoususage=false',
     '--log.level=WARN',
   ];
-  const ports = [`127.0.0.1:${INGRESS_PORT}:${ingress}`];
+  // Tailscale ingress: loopback ports `tailscale serve` proxies to. NetBird ingress: the same entrypoints on the
+  // machine's NetBird address itself, under the ports people use (plain http: the tunnel encrypts it).
+  const overlay = netbirdEdge(cfg);
+  const bind = overlay ? auth.netbird.address : '127.0.0.1';
+  const publish = (host: number, container: number): string => `${bind}:${host}:${container}`;
+  const ports = [publish(overlay ? auth.netbird.port : INGRESS_PORT, ingress)];
   const volumes = [`${data}/rendered/edge:/etc/traefik/dynamic:ro`];
-  if (auth.ingress === 'tailscale') {
+  if (sharedName(cfg)) {
     command.push(`--entrypoints.hubingress.address=:${HUB_INGRESS_PORT}`);
-    ports.push(`127.0.0.1:${HUB_INGRESS_PORT}:${HUB_INGRESS_PORT}`);
+    ports.push(publish(overlay ? auth.hub_port : HUB_INGRESS_PORT, HUB_INGRESS_PORT));
     if (t3FrontendAccess(cfg).route === 'edge') {
       command.push(`--entrypoints.t3ingress.address=:${T3_INGRESS_PORT}`);
-      ports.push(`127.0.0.1:${T3_INGRESS_PORT}:${T3_INGRESS_PORT}`);
+      ports.push(publish(overlay ? cfg.hub.t3_frontend_https_port : T3_INGRESS_PORT, T3_INGRESS_PORT));
     }
   }
   if (auth.ingress === 'public') {
@@ -565,6 +572,8 @@ export function agent(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
     AGENT_OWNER: a.owner,
     AGENTLAB_DOMAIN: cfg.domain,
     AGENTLAB_HUB_DOMAIN: hubAddress(cfg),
+    AGENTLAB_SCHEME: edgeScheme(cfg),
+    AGENTLAB_AGENTS_PORT: agentsPort(cfg),
     AGENTLAB_PAIR_HOST: a.pair_host,
     AGENTLAB_PUBLISHED: Object.entries(a.publish)
       .sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))
@@ -833,8 +842,14 @@ export function edge(cfg: Cluster): Doc {
     return name;
   };
 
+  // NetBird: the edge faces the tunnel itself, so no client-sent X-Forwarded-* is trusted: the gate reads the peer's
+  // address from the one Traefik writes (and takes its last entry besides)
   middlewares['gate'] = {
-    forwardAuth: { address: 'http://gate:8080/verify', trustForwardHeader: true, authResponseHeaders: IDENTITY },
+    forwardAuth: {
+      address: 'http://gate:8080/verify',
+      trustForwardHeader: mode !== 'netbird',
+      authResponseHeaders: IDENTITY,
+    },
   };
   let checks = ['gate'];
   if (mode === 'tinyauth') {
@@ -858,14 +873,14 @@ export function edge(cfg: Cluster): Doc {
     if (!host) continue;
     let entry = pass1;
     let rule = `Host(\`${host}\`)`;
-    if (ingress === 'tailscale') {
+    if (sharedName(cfg)) {
       entry = siteName === 'hub' ? ['hubingress'] : ['ingress'];
       rule = 'PathPrefix(`/`)';
       if (siteName === 'coolify') continue;
     }
     route(`in-${siteName}`, rule, 'pass2', [strip(`site-${siteName}`, siteName), ...checks], entry);
   }
-  if (cfg.hooks_domain && ingress !== 'tailscale') {
+  if (cfg.hooks_domain && !sharedName(cfg)) {
     // A webhook has no person to sign in: the gate only names its integration, and the target checks the signature.
     middlewares['gate-hook'] = {
       forwardAuth: { address: 'http://gate:8080/verify', trustForwardHeader: true, authResponseHeaders: HOOK_HEADERS },
@@ -957,7 +972,7 @@ export function edge(cfg: Cluster): Doc {
       T3_FRONTEND_PRIORITY,
     );
   }
-  if (cfg.hooks_domain && ingress !== 'tailscale') {
+  if (cfg.hooks_domain && !sharedName(cfg)) {
     lb('docket-hooks', 'http://docket:8080');
     middlewares['hooks-path'] = { replacePathRegex: { regex: '^/(github|linear)$', replacement: '/hooks/$1' } };
     route(
@@ -984,7 +999,7 @@ export function edge(cfg: Cluster): Doc {
       ['routed'],
     );
   }
-  if (cfg.coolify_domain && ingress !== 'tailscale') {
+  if (cfg.coolify_domain && !sharedName(cfg)) {
     lb('coolify', 'http://host.docker.internal:8000');
     route('coolify', site('coolify'), 'coolify', [], ['routed']);
   }
@@ -1010,6 +1025,19 @@ export function firewall(cfg: Cluster): string {
     // through Windows), it arrives from the host's own address: stop it on the way out
     const target = ha.address === '0.0.0.0' || ha.address === '::' ? 'fib daddr type local' : `ip daddr ${ha.address}`;
     forward = `        ${target} tcp dport ${ha.port} counter drop comment "host agent T3: no containers"\n`;
+  }
+  // NetBird ingress: the edge's ports take new connections from the NetBird interface (and the cluster's own
+  // networks) alone, since the gate trusts the source address to be a peer's
+  const nb = cfg.auth.netbird;
+  if (netbirdEdge(cfg) && nb.interface) {
+    const edgePorts = [
+      INGRESS_PORT,
+      HUB_INGRESS_PORT,
+      ...(t3FrontendAccess(cfg).route === 'edge' ? [T3_INGRESS_PORT] : []),
+    ];
+    forward +=
+      `        iifname != "${nb.interface}" ip saddr != ${AGENTLAB_NET} ip daddr ${EDGE_IP} ` +
+      `tcp dport { ${edgePorts.join(', ')} } ct state new counter drop comment "NetBird ingress: the tunnel only"\n`;
   }
   return (
     `# ${GENERATED}\n` +

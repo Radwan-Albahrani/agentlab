@@ -7,6 +7,7 @@ import { wide } from '@agentlab/platform/log/wide';
 import { PairingClient } from '@/features/pairing/index.ts';
 import { SessionsConfigService } from './config.service.ts';
 import { step, type FlowState } from './machine.ts';
+import { SessionsNetbirdService } from './netbird.service.ts';
 import { SessionsOidcService } from './oidc.service.ts';
 import { SessionsOnboardingClient } from './onboarding.client.ts';
 import * as landing from './page.ts';
@@ -33,13 +34,36 @@ export class SessionsService extends Context.Service<
     const oidc = yield* SessionsOidcService;
     const onboarding = yield* SessionsOnboardingClient;
     const pairing = yield* PairingClient;
+    const netbird = yield* SessionsNetbirdService;
 
-    const deny = (h: Headers, host: string | undefined, email: string, why: string): Effect.Effect<Answer> =>
+    const deny = (
+      h: Headers,
+      host: string | undefined,
+      email: string,
+      why: string,
+      setUp = true,
+    ): Effect.Effect<Answer> =>
       set({ gate: { outcome: 'denied', host: hostOf(host) || '-', email, why } }).pipe(
         Effect.as(
           (h.accept ?? '').includes('text/html')
-            ? answer(403, HTML, landing.denied())
-            : answer(403, TEXT, 'Forbidden: not signed in, or not yours.\n'),
+            ? answer(403, HTML, setUp ? landing.denied() : landing.notSetUp())
+            : answer(
+                403,
+                TEXT,
+                setUp
+                  ? 'Forbidden: not signed in, or not yours.\n'
+                  : 'Forbidden: you are not set up on this agentlab, ask your admin.\n',
+              ),
+        ),
+      );
+
+    // NetBird could not be read: nobody is let in on a guess.
+    const unavailable = (h: Headers, host: string | undefined, why: string): Effect.Effect<Answer> =>
+      set({ gate: { outcome: 'denied', host: hostOf(host) || '-', why: `NetBird unavailable: ${why}` } }).pipe(
+        Effect.as(
+          (h.accept ?? '').includes('text/html')
+            ? answer(503, HTML, landing.unavailable())
+            : answer(503, TEXT, 'Unavailable: cannot check who you are right now, try again in a minute.\n'),
         ),
       );
 
@@ -57,6 +81,9 @@ export class SessionsService extends Context.Service<
             : Effect.fail(new TokenError({ why: 'auth.mode none without GATE_ALLOW_NONE=1' }));
         case 'tailscale':
           return headerEmail(h['tailscale-user-login'], 'Tailscale-User-Login');
+        case 'netbird':
+          // found from the peer's address by the NetBird service (verify), never from a header
+          return Effect.fail(new TokenError({ why: 'NetBird identity is asked of the NetBird service' }));
         case 'tinyauth':
           return headerEmail(h['remote-email'], 'Remote-Email');
         case 'cloudflare-access':
@@ -78,7 +105,7 @@ export class SessionsService extends Context.Service<
       const uri = splitUri(h['x-forwarded-uri']);
       if (uri.path !== '/' || !wantsPage(h)) return undefined;
       if (new URLSearchParams(uri.query).has('t3')) {
-        const secure = cfg.mode === 'none' ? '' : '; Secure';
+        const secure = cfg.secure();
         return [
           ['Location', '/'],
           ['Set-Cookie', `${T3_OPEN}=1; Path=/; HttpOnly; SameSite=Lax${secure}`],
@@ -212,14 +239,24 @@ export class SessionsService extends Context.Service<
             return redirect(308, [['Location', `https://${hostOf(host)}${uri}`]]);
           }
         }
-        if (email === undefined) {
+        let groupAdmin = false; // NetBird: the peer is in the admins group
+        if (email === undefined && cfg.mode === 'netbird') {
+          if (!place) return yield* deny(h, host, '-', 'unknown host or site');
+          const found = yield* netbird.who(cfg, h['x-forwarded-for']);
+          if (found.ok === 'unavailable') return yield* unavailable(h, host, found.why);
+          if (!found.ok)
+            return yield* deny(h, host, found.email || '-', `netbird: ${found.detail}`, found.why !== 'not-set-up');
+          email = found.email;
+          groupAdmin = found.admin;
+          yield* set({ gate: { netbird: { peer: found.peer, user: found.userId, listed: found.listed } } });
+        } else if (email === undefined) {
           const who = yield* whoIs(cfg, h, place === 'domain').pipe(
             Effect.match({ onFailure: (error) => ({ failed: error.message }), onSuccess: (e) => ({ email: e }) }),
           );
           if ('failed' in who) return yield* deny(h, host, '-', who.failed);
           email = who.email;
         }
-        const admin = cfg.mode === 'none' || cfg.admins.has(email);
+        const admin = cfg.mode === 'none' || cfg.admins.has(email) || groupAdmin;
         const decision = cfg.decide(place, email, cookie(h.cookie, VIEW), admin);
         if (!decision.ok) return yield* deny(h, host, email, decision.why);
         const agent = decision.agent;
@@ -251,7 +288,7 @@ export class SessionsService extends Context.Service<
         const agent = (h['x-agentlab-agent'] ?? '').trim();
         const current = cfg.agents.has(agent) ? agent : NONE;
         const parsed = splitUri(url);
-        const secure = cfg.mode === 'none' ? '' : '; Secure';
+        const secure = cfg.secure();
         if (parsed.path.replace(/\/+$/, '') === '/_agentlab/view/me') {
           return redirect(303, [
             ['Location', safeNext(parsed.query)],

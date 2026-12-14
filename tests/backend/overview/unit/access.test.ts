@@ -94,7 +94,7 @@ describe('access', () => {
   });
 
   test("every signed-in mode takes only the gate's proof", async () => {
-    for (const mode of ['cloudflare-access', 'tailscale', 'tinyauth']) {
+    for (const mode of ['cloudflare-access', 'tailscale', 'netbird', 'tinyauth']) {
       useMode(t, mode);
       expect([mode, await who(proved())]).toEqual([mode, ['admin', 'sara', 'lab']]);
       const forged = { 'x-agentlab-user': 'admin@example.com', 'remote-email': 'admin@example.com' };
@@ -252,6 +252,30 @@ describe('the short address', () => {
       { op: 'address.set', shortHost: 'box' },
       { op: 'address.set', shortHost: 'auto' },
     ]);
+  });
+});
+
+describe('NetBird on Manage', () => {
+  test('shows each listed person and the NetBird user pinned for them, nothing else about NetBird, and only in that mode', async () => {
+    expect('netbird' in ((await get(t, '/api/manage', proved())).json as object)).toBe(false);
+    editCluster(t, (conf) => {
+      const auth = conf['auth'] as Record<string, unknown>;
+      auth['mode'] = 'netbird';
+      auth['netbird'] = {
+        management_url: 'https://api.example.com',
+        address: '100.64.0.1',
+        port: 80,
+        interface: 'wt0',
+        users_group: 'agentlab-users',
+        admins_group: '',
+        users: { 'sara@example.com': 'u-sara' },
+      };
+    });
+    const shown = ((await manage(viewAs(t, 'admin@example.com'))) as { netbird: Record<string, unknown> }).netbird;
+    expect(shown['people']).toContainEqual({ email: 'sara@example.com', userId: 'u-sara' });
+    expect(shown['people']).toContainEqual({ email: 'admin@example.com', userId: '' });
+    expect([shown['usersGroup'], shown['adminsGroup']]).toEqual(['agentlab-users', '']);
+    expect(JSON.stringify(shown)).not.toContain('api.example.com'); // the management address and token stay on the host
   });
 });
 

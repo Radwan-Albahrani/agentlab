@@ -7,7 +7,7 @@ import { Effect } from 'effect';
 import { stepVars } from '#agentctl/src/features/setup/utils/install.ts';
 import { render } from '#agentctl/src/features/stacks/index.ts';
 import type * as config from '#tests/agentctl/support/config.ts';
-import { at, BASE, ONE, PUBLIC, quiet, resolve } from '#tests/agentctl/support/helpers.ts';
+import { at, BASE, NETBIRD, ONE, PUBLIC, quiet, resolve } from '#tests/agentctl/support/helpers.ts';
 import { utilWith } from '#tests/agentctl/support/layers.ts';
 import { stacksOver } from '#tests/agentctl/support/stacks.ts';
 
@@ -188,5 +188,23 @@ describe('with published ports (no edge)', () => {
   test('a listening address that is not loopback is what tailscale serve dials', () => {
     const lan = resolve(ports(ONE), { hub__t3_frontend_https_port: 7194, cluster__publish_address: '10.0.0.5' });
     expect(render.tailnetServes(lan).map((s) => s.target)).toEqual(['http://10.0.0.5:7190', 'http://10.0.0.5:7193']);
+  });
+});
+
+describe('NetBird', () => {
+  test('the edge route: its own entrypoint on the NetBird address, plain http, the same gate as the hub', () => {
+    const cfg = resolve(NETBIRD);
+    expect(t3FrontendAccess(cfg)).toEqual({ route: 'edge', url: 'http://agents.example.com:8444', note: '' });
+    expect(String(at(edgeServiceOf(cfg), 'command'))).toContain('t3ingress');
+    expect(at(edgeServiceOf(cfg), 'ports')).toContain('100.64.1.5:8444:8091');
+    expect(JSON.stringify(render.edge(cfg))).toContain('t3-frontend');
+    expect(at(coreOf(cfg).services['t3-frontend'], 'ports')).toBeUndefined();
+    expect(render.tailnetServes(cfg)).toEqual([]);
+  });
+
+  test('published ports: the published port is the route, never `tailscale serve`', () => {
+    const cfg = resolve(ports(NETBIRD.replace('owner = "omar@example.com"', 'owner = "sara@example.com"')));
+    expect(t3FrontendAccess(cfg).route).toBe('published');
+    expect(render.tailnetServes(cfg)).toEqual([]);
   });
 });
