@@ -106,7 +106,8 @@ source address is a peer's NetBird address, the peer has an owner, and the owner
   edge's forwardAuth does not trust a client's `X-Forwarded-*` (`trustForwardHeader: false`), so the last
   `X-Forwarded-For` entry, written by the edge, is the peer's address. Nothing is published on a public address.
 - *Lookup.* The gate reads `GET /api/peers` and `GET /api/users` of the management API (`[auth.netbird]
-  management_url`, default `https://api.netbird.io`; self-hosted: `https://<management-domain>/api`) with
+  management_url`, default `https://api.netbird.io`; self-hosted: `https://<management-domain>`, a trailing `/api` is
+  dropped when the config loads) with
   `Authorization: Token <token>`. The directory is cached for **30 s** (so a removed user or device loses access
   within that); an address it doesn't know is looked up again at most every **5 s**, so a device just added works
   within seconds; after a failed read the next waits 2 s. When the API can't be read and nothing fresh is cached,
@@ -1427,6 +1428,14 @@ questions or flags, cluster.toml, then everything below in order), `secret set|l
 `apply [--dry-run] [--stack S]`, `agent add|remove|list|adopt`, `companion create|connect|disconnect|remove`, `cloudflare setup`,
 `backup run|list|restore`, `images build|pull`, `storage convert`, `disk list|peek|remove`, `wsl setup|remove`,
 `status`, `config [edit]`.
+
+`setup` finishes in one run: before it changes anything it checks name resolution (on the host and from a container on
+a user-defined network), outbound HTTPS, Docker's version against Sysbox's, `fusermount3`, the sign-in backend at the
+URL as written and `/etc/docker/daemon.json`, and stops at once, naming every problem it cannot fix (an outside
+firewall, an invalid `daemon.json`). The rest it fixes itself, one log line each: Docker's `dns` merged into
+`daemon.json` (other keys kept) with a Docker restart, a stopped Docker, Sysbox and `fuse3` installed or upgraded to
+the pinned version, and the host agent's unit running before its T3 projects are added. Image builds use HTTPS package
+mirrors, so port 80 is not needed. `doctor` reports the same checks (`apps/agentctl/src/features/setup/readiness.service.ts`).
 
 Privileges: commands that change the host re-run themselves through sudo (`sudo -n` without a terminal or with
 `--json`; refused → exit 2, `result.needs = "sudo"`). Read-only ones run as the caller: members of the `agentlab`

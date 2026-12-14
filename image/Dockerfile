@@ -13,7 +13,9 @@ FROM ${VALKEY_IMAGE} AS valkey
 # output goes to a log whose tail is printed when it fails.
 FROM ${NODE_IMAGE} AS git
 ARG GIT_VERSION
-RUN test -n "${GIT_VERSION}" && apt-get update && apt-get install -y --no-install-recommends libcurl4-openssl-dev libexpat1-dev libssl-dev zlib1g-dev \
+# Debian's mirrors over https, here and below: a network that lets only 443 out builds this image (the node image has the CA list).
+RUN test -n "${GIT_VERSION}" && sed -i 's|http://|https://|' /etc/apt/sources.list.d/debian.sources \
+ && apt-get update && apt-get install -y --no-install-recommends libcurl4-openssl-dev libexpat1-dev libssl-dev zlib1g-dev \
  && curl -fsSL "https://www.kernel.org/pub/software/scm/git/git-${GIT_VERSION}.tar.xz" | tar -xJ -C /tmp \
  && { make -C "/tmp/git-${GIT_VERSION}" -j"$(nproc)" prefix=/usr/local NO_TCLTK=1 NO_GETTEXT=1 NO_PERL=1 NO_PYTHON=1 NO_RUST=1 \
       DESTDIR=/out install >/tmp/git-build.log 2>&1 || { tail -n 40 /tmp/git-build.log >&2; exit 1; }; }
@@ -28,6 +30,7 @@ ARG REFRESH
 
 # Base and dev tools, gh, the browser stack, and the Android emulator's runtime libraries (SDK comes from the host).
 RUN test -n "${TTYD_VERSION}" && echo "system packages of ${REFRESH:-this build}" \
+ && sed -i 's|http://|https://|' /etc/apt/sources.list.d/debian.sources \
  && apt-get update \
  && apt-get install -y --no-install-recommends \
       git tmux jq ripgrep curl ca-certificates gnupg python3 python3-venv supervisor \
