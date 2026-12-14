@@ -25,7 +25,7 @@ import {
   newTask,
   prompts,
   save,
-  state,
+  taskOf,
   tasking as tasks,
   type Button,
   type Item,
@@ -168,7 +168,7 @@ export async function running(
     },
   };
   // once the case is tracked the start is done: what fails after that is the case's own, never a second start
-  const tracked = (): boolean => head.ts !== '' && key(slack().dmOwner(), head.ts) in state.tasks;
+  const tracked = (): boolean => head.ts !== '' && taskOf(key(slack().dmOwner(), head.ts)) !== undefined;
   if (tracked()) return;
   try {
     await begin(head);

@@ -10,6 +10,7 @@ import {
   isoMinutes,
   save,
   state,
+  taskOf,
   type Action,
   type Button,
   type Json,
@@ -184,7 +185,7 @@ export function forPrompt(channel = '', threadTs = ''): string {
 
 // The poll's task thread, else the owner's DM.
 function threadFor(poll: Poll): [string, string | null] {
-  const task = state.tasks[poll.task];
+  const task = taskOf(poll.task);
   return task ? [task.channel, task.thread_ts] : [chat.dmOwner(poll.channel), null];
 }
 
@@ -342,7 +343,7 @@ export async function close(poll: Poll, by = ''): Promise<void> {
     previews: true,
   });
   const where = `#${chat.channelName(poll.channel) || poll.channel}`;
-  const task = state.tasks[poll.task];
+  const task = taskOf(poll.task);
   const line = `:bar_chart: Poll closed in ${where}${by ? ' by you' : ''}: ${first}`;
   if (task) {
     await chat.noteOnly(task.channel, task.thread_ts, line);

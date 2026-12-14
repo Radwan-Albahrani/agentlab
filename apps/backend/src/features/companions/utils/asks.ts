@@ -21,9 +21,9 @@ import {
   machine,
   newTask,
   prompts,
-  state,
   taskChat,
   taskName,
+  taskOf,
   tasking as tasks,
   type Task,
 } from '@/features/tasks/index.ts';
@@ -153,7 +153,7 @@ const capabilitiesOf = (task: Task) =>
 
 // Copy a case's thread again under a new head; its old copy thread is deleted as it goes.
 export async function remirror(k: string): Promise<Outcome> {
-  const task = state.tasks[k];
+  const task = taskOf(k);
   if (!task) return refused('That case is not there any more.');
   const verdict = capabilitiesOf(task);
   const copied = !why(verdict.copyAgain) && (await cases.rebuildCopy(task));
@@ -164,7 +164,7 @@ export async function remirror(k: string): Promise<Outcome> {
 
 // The owner's Stop from the hub, shown at once; a stop T3 does not show settled is logged as failed and the task goes on.
 export async function stop(k: string): Promise<Outcome> {
-  const task = state.tasks[k];
+  const task = taskOf(k);
   if (!task) return refused('That task is not there any more.');
   const verdict = capabilitiesOf(task);
   if (!verdict.stop.ok) return refused(verdict.stop.reason);
@@ -240,7 +240,7 @@ export async function start(ask: TaskAsk, data: AskData, job: Job): Promise<Outc
     }
     await job.updateData({ ...data, head } satisfies AskData);
   }
-  if (key(dm, head) in state.tasks) return done; // taken on an earlier try
+  if (taskOf(key(dm, head))) return done; // taken on an earlier try
   const title = firstSentence(text, 70).replace(/\.+$/, '');
   const folder = `ask-${head.replaceAll('.', '')}`;
   const member = chat.channels().filter((c) => c.member);

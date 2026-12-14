@@ -6,7 +6,7 @@ import { chat } from '@/features/channels/index.ts';
 import type { Asker, ReviewBatch, ReviewEntry } from './shapes.ts';
 import { reviewState } from '@/features/reviews/review.machine.ts';
 import { askerName, askers, batch, run, stackLine, stacksNow, VERDICTS, verdictOf, type Verdict } from './batch.ts';
-import { config, save, state } from './host.ts';
+import { config, save, taskOf } from './host.ts';
 import { jobState } from './queue.ts';
 import { slotHeld } from './slots.ts';
 import { short as clip } from '@/core/utils/text.ts';
@@ -24,7 +24,7 @@ export async function progress(e: ReviewEntry): Promise<string> {
   }
   if (st === 'reviewing') {
     const bits = ['Reviewing', ...(e.began ? [`started ${say(e.began, 'near')}`] : [])];
-    const n = state.tasks[e.task ?? '']?.workers_said ?? 0;
+    const n = taskOf(e.task ?? '')?.workers_said ?? 0;
     if (n) bits.push(`${plural(n, 'reviewer')} on it`);
     return `:arrows_counterclockwise: ${bits.join(' · ')}`;
   }
@@ -51,7 +51,7 @@ export async function statusLine(e: ReviewEntry, a: Asker): Promise<boolean> {
 export async function keepPosted(): Promise<void> {
   for (const e of run()) {
     // who asked, on the task too (reviews started before it was recorded there)
-    const t = state.tasks[e.task ?? ''];
+    const t = taskOf(e.task ?? '');
     if (!t) continue;
     t.review ??= {};
     const r = t.review;
@@ -86,7 +86,7 @@ const LOOK_ORDER = Object.keys(LOOK) as Look[];
 export function look(e: ReviewEntry): Look {
   const s = reviewState(e.state);
   if (s === 'paused' && e.signin) return 'signin';
-  const t = state.tasks[e.task ?? ''];
+  const t = taskOf(e.task ?? '');
   if (s === 'paused' && t && slotHeld(t)) return 'queued'; // held over the cap: it waits for a slot as a queued one
   return s === 'asked' ? 'waiting' : s;
 }

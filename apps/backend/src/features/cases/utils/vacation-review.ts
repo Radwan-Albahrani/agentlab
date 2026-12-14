@@ -57,7 +57,7 @@ import {
   machine,
   prompts,
   save,
-  state,
+  taskOf,
   tasking as tasks,
   type Item,
   type Task,
@@ -91,7 +91,7 @@ export function tick(): void {
 }
 
 function theItem(r: VacationReview): [Task, Item] | null {
-  const task = state.tasks[r.task];
+  const task = taskOf(r.task);
   const it = task ? ledger.get(task, r.item) : undefined;
   return task && it?.state === 'received' ? [task, it] : null;
 }

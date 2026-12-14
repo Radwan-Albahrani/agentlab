@@ -4,7 +4,7 @@ import type { OnAction } from '@agentlab/platform/chat';
 import { chat } from '@/features/channels/index.ts';
 import { cases, isOwner, log } from './host.ts';
 import type { Action, Item, Task } from './shapes.ts';
-import { keyOf, state, taskIn } from './state.ts';
+import { keyOf, taskIn, taskOf } from './state.ts';
 
 // Only the owner's presses (from any of their apps) reach the handler; others are dropped.
 export function ownerOnly(handler: OnAction): OnAction {
@@ -17,7 +17,7 @@ export function ownerOnly(handler: OnAction): OnAction {
 // thread; it gets the task, its key and the pressed message's ts.
 export function ownerAction(handler: (task: Task, k: string, card: string) => Promise<void> | void): OnAction {
   return ownerOnly(async (a) => {
-    const task = state.tasks[a.value] ?? taskIn(a.channel, a.ts);
+    const task = taskOf(a.value) ?? taskIn(a.channel, a.ts);
     if (task) await handler(task, keyOf(task), a.ts);
   });
 }

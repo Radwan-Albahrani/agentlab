@@ -29,7 +29,7 @@ import { later } from './later.ts';
 import * as ledger from './ledger.ts';
 import type { Draft, Item, Json, Task } from './shapes.ts';
 import { now } from '@/core/utils/clock.ts';
-import { save, state } from './state.ts';
+import { save, state, taskOf } from './state.ts';
 import * as tasks from './api.ts';
 
 export const KEEP_MS = DAY_MS; // how long a hub answer's outcome stays listed
@@ -311,7 +311,7 @@ async function redo(id: string, text: string): Promise<boolean> {
   const [where, rest] = split(id);
   if (where === 'draft') return drafts.change(rest, text);
   const [k, itemId] = itemOf(rest);
-  const task = state.tasks[k];
+  const task = taskOf(k);
   const it = task ? ledger.get(task, itemId) : undefined;
   if (!task || it?.state !== 'awaiting_owner' || !it.card) return false;
   const kind = kindOf(it);
@@ -352,7 +352,7 @@ async function run(id: string, approve: boolean): Promise<boolean> {
     return !(rest in drafts.waiting());
   }
   const [k, itemId] = itemOf(rest);
-  const task = state.tasks[k];
+  const task = taskOf(k);
   const it = task ? ledger.get(task, itemId) : undefined;
   if (!task || it?.state !== 'awaiting_owner' || !it.card) return false;
   const card = it.card.ts;

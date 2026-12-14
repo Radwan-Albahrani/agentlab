@@ -52,6 +52,13 @@ export const state = lazy(() => use().store.state);
 export const save = (): void => {
   use().store.save();
 };
+export const taskOf = (...args: Parameters<typeof Store.taskOf>): ReturnType<typeof Store.taskOf> =>
+  use().store.taskOf(...args);
+export const tasksIn = (...args: Parameters<typeof Store.tasksIn>): ReturnType<typeof Store.tasksIn> =>
+  use().store.tasksIn(...args);
+export const newestReviews = (
+  ...args: Parameters<typeof Store.newestReviews>
+): ReturnType<typeof Store.newestReviews> => use().store.newestReviews(...args);
 export const key = (...args: Parameters<typeof Store.key>): ReturnType<typeof Store.key> => use().store.key(...args);
 export const keyOf = (...args: Parameters<typeof Store.keyOf>): ReturnType<typeof Store.keyOf> =>
   use().store.keyOf(...args);

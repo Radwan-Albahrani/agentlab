@@ -30,6 +30,7 @@ import {
   prompts,
   save,
   state,
+  taskOf,
   tasking as tasks,
   type DigestFacts,
   type Item,
@@ -268,7 +269,7 @@ async function plainFor(taskKey: string): Promise<void> {
 export function tick(later: (what: string, fn: () => Promise<void>) => void): void {
   const c = record().composing;
   if (!c) return;
-  const task = state.tasks[c.task];
+  const task = taskOf(c.task);
   if (task && machine.running(task)) return;
   later('vacation digest', () => plainFor(c.task));
 }
