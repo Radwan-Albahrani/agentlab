@@ -1,6 +1,8 @@
 // What a companion's settings and features are, as data: the hub-editable settings (grouped by the question a person
 // comes to settings with), the choices of its modes, and the features each chat app's transport makes possible.
 import {
+  DEFAULT_DIGEST_TIME,
+  VACATION_DIGEST_TIME,
   VACATION_MATTERS,
   VACATION_NOTE,
   VACATION_OFF,
@@ -63,7 +65,15 @@ function vacationFields(name: string): Field[] {
       label: 'Back on',
       type: 'text',
       default: '',
-      help: 'It turns itself off at the end of this day. Empty: it stays on until you turn it off.',
+      help: 'The day you are back (YYYY-MM-DD): it turns itself off at 12 am on that day, your time. Empty: it stays on until you turn it off.',
+      group: 'vacation',
+    },
+    {
+      key: VACATION_DIGEST_TIME,
+      label: 'Digest time',
+      type: 'text',
+      default: DEFAULT_DIGEST_TIME,
+      help: `The time of day (HH:MM, your time) ${name} sends the daily digest while you are away.`,
       group: 'vacation',
     },
     {

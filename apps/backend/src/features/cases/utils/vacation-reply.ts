@@ -12,11 +12,14 @@ import {
   VACATION_REPLY_GAP_MS,
   VACATION_UNTIL,
   VACATION_VIA,
+  dayWord,
   exclusionsFrom,
   hasMarker,
+  localOf,
   markerLine,
   vacationActive,
   vacationOf,
+  validZone,
   type Vacation,
 } from '@agentlab/core/vacation-rules';
 import { handleOf } from '@agentlab/core/docket-rules';
@@ -61,6 +64,13 @@ function placesOff(): unknown {
   return old ? exclusionsFrom(old, memberChannels()) : config.setting(VACATION_OFF);
 }
 
+// The owner's own time zone, as their Slack profile says (kept by vacation-team's learnZones); UTC until it is known, never
+// the server's. Their day starts and ends by it: the end of the mode, the digest's time.
+export function zone(): string {
+  const own = state.vacation?.team?.zones[ownerIn('slack')];
+  return validZone(own) ? own : 'UTC';
+}
+
 // The owner's settings as they are now.
 export function current(): Vacation {
   return vacationOf(
@@ -68,15 +78,22 @@ export function current(): Vacation {
     config.setting(VACATION_UNTIL),
     config.setting(VACATION_NOTE),
     placesOff(),
+    zone(),
   );
 }
 
 export const active = (now = Date.now()): boolean => vacationActive(current(), now);
 
-// The day the person is back, in words ('' when no end date).
+// The day the person is back (2026-12-20) in the owner's zone, '' when no end date.
+export function untilDay(): string {
+  const v = current();
+  return v.until === null ? '' : v.day || localOf(v.until, zone()).day;
+}
+
+// The day the person is back, in words ('Dec 20', '' when no end date).
 export function untilWord(): string {
-  const until = current().until;
-  return until === null ? '' : new Date(until).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const day = untilDay();
+  return day ? dayWord(day) : '';
 }
 
 export function record(): VacationRecord {

@@ -1,6 +1,11 @@
 import { useState } from 'react';
 import type { Companion, TeamDigest, TeamRow } from '@agentlab/core/hub-companions';
-import { VACATION_MATTERS, VACATION_MATTERS_MAX, VACATION_TEAM } from '@agentlab/core/vacation-rules';
+import {
+  VACATION_DIGEST_TIME,
+  VACATION_MATTERS,
+  VACATION_MATTERS_MAX,
+  VACATION_TEAM,
+} from '@agentlab/core/vacation-rules';
 import {
   BodyField,
   EmptyState,
@@ -360,6 +365,7 @@ const KIND: Record<TeamRow['kind'], { word: string; tone: Tone; icon: string }> 
 
 /** What the team watch did, newest first, by day, and what the next digest is written from. */
 export function TeamActivity({ d, rows, digest }: { d: Companion; rows: TeamRow[]; digest: TeamDigest }) {
+  const act = useAct();
   const empty = !rows.length;
   const days: [string, TeamRow[]][] = [];
   for (const r of rows) {
@@ -372,8 +378,20 @@ export function TeamActivity({ d, rows, digest }: { d: Companion; rows: TeamRow[
     <>
       <Group
         header="Daily digest"
-        footer={`${d.display} sends you one short digest a day: what got done, who was reminded, how your goals stand and what needs you. Reply to it to leave a note. This is what it is written from, for the last day.`}
+        footer={`${d.display} sends you one short digest a day, at the time above (your time): what got done, who was reminded, how your goals stand and what needs you. Reply to it to leave a note. Below is what the next one is written from: the last day.`}
       >
+        <Row
+          title={
+            <TextField
+              aria-label="Digest time"
+              type="time"
+              value={d.vacation?.digestTime ?? ''}
+              onChange={(e) => {
+                if (e.target.value) void act(url(d), { key: VACATION_DIGEST_TIME, value: e.target.value });
+              }}
+            />
+          }
+        />
         {digest.lines.length || digest.nudged || digest.held ? (
           <Row
             icon={<GlyphTile icon="calendar" />}
