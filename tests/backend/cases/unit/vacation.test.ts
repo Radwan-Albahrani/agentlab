@@ -1236,6 +1236,35 @@ test('a follow-up question after the reply went reaches the agent in the same ca
   expect(sentTo('D_U_ALEX')).toHaveLength(2);
 });
 
+test('a follow-up whose hand-over to the agent failed is retried without recording or sending it twice', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm Monday?');
+  const sends = chatOf();
+  await draft(task, 'Monday works.');
+  const before = ledger.items(task).length;
+  spyOn(tasks, 'passOn').mockRejectedValueOnce(new Error('the agent is away'));
+  await hear(dm('Thanks. Could you also confirm Tuesday?'));
+  await settle();
+  const run = jobs.inlineRuns().find((r) => r.name === 'vacation-reply' && r.error);
+  expect(run?.error).toContain('the agent is away');
+  expect(sends).toEqual([]);
+  expect(ledger.items(task).filter((i) => i.kind === 'in')).toHaveLength(2); // the follow-up is in the case
+  const round = reply.record().followed?.[keyOf(task)];
+  await press({
+    user: { id: OWNER },
+    actions: [{ action_id: 'case_retry', value: run?.id ?? '' }],
+    channel: { id: 'D_OWNER' },
+    message: { ts: '1.0' },
+  });
+  expect(Object.values(state.tasks).filter(reply.isVacation)).toHaveLength(1);
+  expect(prompts).toHaveLength(1); // no second chat
+  expect(ledger.items(task).filter((i) => i.kind === 'in')).toHaveLength(2);
+  expect(ledger.items(task).length).toBe(before + 1);
+  expect(reply.record().followed?.[keyOf(task)]).toBe(round);
+  expect(sends).toHaveLength(1);
+  expect(sends[0]).toContain('after your reply went');
+});
+
 test('a follow-up whose reply is flagged is held and asked of the person like any other', async () => {
   on({ vacation_until: new Date(Date.UTC(2030, 11, 20, 12)).toISOString() });
   const task = await aMessageFromAlex('can you confirm Monday?');

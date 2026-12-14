@@ -388,6 +388,12 @@ export async function handle(p: Request, head: errands.Head = errands.noHead()):
       detail: seenDetail(who, scope, p, asked, why),
     });
   };
+  // a retry of a message already recorded in its case goes on from there, whatever has changed since
+  const joined = head.joined && state.tasks[head.joined.task];
+  if (head.joined && joined) {
+    await join(joined, p, scope, head.joined.sent, head);
+    return;
+  }
   if (!active()) {
     skip('vacation mode was turned off');
     return;
@@ -403,8 +409,8 @@ export async function handle(p: Request, head: errands.Head = errands.noHead()):
     skip('you already answered');
     return;
   }
-  if (open) await join(open, p, scope, null);
-  else if (answered?.thread) await join(answered, p, scope, replySent(answered));
+  if (open) await join(open, p, scope, null, head);
+  else if (answered?.thread) await join(answered, p, scope, replySent(answered), head);
   else await start(p, scope, current(), answered !== null, head);
 }
 
@@ -450,19 +456,23 @@ function cardBlocks(who: string, scope: Scope, p: Request, link: string, asked: 
 // More from the sender joins their case. Before the reply went (`sent` null): the case's card shows all of it, the earlier
 // draft is withdrawn, and the agent drafts again with everything: still one card and one reply. After it went (`sent` is
 // that reply): the card shows the new message and the agent decides, in the same chat, whether it needs a reply of its own.
-async function join(task: Task, p: Request, scope: Scope, sent: string | null): Promise<void> {
+async function join(task: Task, p: Request, scope: Scope, sent: string | null, head: errands.Head): Promise<void> {
   const s = slack();
   const who = s.name(p.user);
   const said = p.texts.join('\n').trim();
   const k = keyOf(task);
-  cases.heard(task, p.user, said, p.files, { ts: p.ts }); // recorded once, however often a failed join is retried
-  await errands.replaceWaiting(task, `${who} wrote again; a new draft follows`);
-  withdrawDraft(task);
-  if (sent !== null) {
-    startRound(task);
-    delete task.closed; // its card is working again
+  if (!head.joined) {
+    cases.heard(task, p.user, said, p.files, { ts: p.ts }); // recorded once, however often a failed join is retried
+    await errands.replaceWaiting(task, `${who} wrote again; a new draft follows`);
+    withdrawDraft(task);
+    if (sent !== null) {
+      startRound(task);
+      delete task.closed; // its card is working again
+    }
+    (record().arrived ??= {})[k] ??= p.first ?? Date.now();
+    head.joined = { task: k, sent };
+    await head.keep(); // a retry goes on from here: the message is in the case, and the round is begun once
   }
-  (record().arrived ??= {})[k] ??= p.first ?? Date.now();
   const [lines, files] = await errands.gather(p, task.outbox);
   const all = askedOf(task);
   (record().context ??= {})[k] = lines.slice(-15).map((l) => l.slice(0, 300));

@@ -93,11 +93,16 @@ export async function gather(p: Request, folder: string): Promise<[string[], str
 // A case's start (errand or vacation reply) is a job: a failed one shows on its head card with Retry and in Needs you.
 export const CASES_QUEUE = 'cases';
 
+// A message that joined a case: its task's key, and the reply that had gone to the sender (null: none had).
+const Joined = z.object({ task: z.string(), sent: z.string().nullable() });
+export type Joined = z.output<typeof Joined>;
+
 export const CaseStart = z.object({
   request: Request,
   what: z.string().default(''), // an errand: what triage said it is
   head: z.string().default(''), // the head card in the owner's DM, once posted (the checkpoint a retry takes up)
   thread: z.string().default(''), // the agent's chat, once started (a retry never starts another)
+  joined: Joined.nullable().default(null), // vacation mode: the case the message joined, once it was recorded there
 });
 export type CaseStart = z.output<typeof CaseStart>;
 
@@ -122,10 +127,11 @@ export const vacationJob = defineJob({
 export interface Head {
   ts: string;
   thread: string;
+  joined: Joined | null;
   keep: () => Promise<void>;
 }
 
-export const noHead = (): Head => ({ ts: '', thread: '', keep: () => Promise.resolve() });
+export const noHead = (): Head => ({ ts: '', thread: '', joined: null, keep: () => Promise.resolve() });
 
 // The head card in the owner's DM: posted the first time, and set back to working when a retry takes it up again.
 export async function postHead(head: Head, dm: string, text: string, blocks: unknown[]): Promise<string> {
@@ -152,8 +158,9 @@ export async function running(
   const head: Head = {
     ts: d.head,
     thread: d.thread,
+    joined: d.joined,
     keep: async () => {
-      await job.updateData({ ...d, head: head.ts, thread: head.thread });
+      await job.updateData({ ...d, head: head.ts, thread: head.thread, joined: head.joined });
     },
   };
   // once the case is tracked the start is done: what fails after that is the case's own, never a second start
