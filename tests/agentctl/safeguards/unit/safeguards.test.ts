@@ -485,6 +485,7 @@ test("BuildKit's GC is set in daemon.json at the build cache's cap, every other 
   const live = {
     'log-driver': 'json-file',
     runtimes: { 'sysbox-runc': { path: '/usr/bin/sysbox-runc' } },
+    dns: ['1.1.1.1'], // what setup merged in for containers' names: the GC's merge keeps it, as setup's keeps the GC's
     builder: { gc: { enabled: true, defaultKeepStorage: '10GB' } },
   };
   writeFileSync(files.dockerDaemon, JSON.stringify(live, null, 2));

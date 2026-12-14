@@ -249,7 +249,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     host_reserve: '15%',
     filesystem: 'btrfs',
   },
-  limits: { total_memory: '96g', host_reserve: 'auto', throttle_io_psi_max: 25 },
+  limits: { total_memory: '96g', host_reserve: 'auto', service_memory: '2g', throttle_io_psi_max: 25 },
   android: { enabled: false, system_image: 'system-images;android-35;google_apis;x86_64' },
   backups: { enabled: true, keep_days: 14, time: '03:30' },
   alerts: { watchdog_log: '' }, // '' : no out-of-band watchdog log to report firings from
@@ -629,9 +629,18 @@ function subnets(ids: string[], previous: Record<string, number>): Record<string
 const NETBIRD_INTERFACE = /^[A-Za-z0-9_.-]{1,15}$/; // what Linux accepts as an interface name
 const NETBIRD_GROUP = /^[^\p{Cc}]{1,128}$/u;
 
+// The management API's base, as the readers use it (they add `/api/peers`): NetBird's docs name a self-hosted API as
+// `https://<domain>/api`, so a trailing `/api` is accepted and dropped here, once, for every reader.
+const netbirdBase = (url: string): string =>
+  url
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/api$/i, '')
+    .replace(/\/+$/, '');
+
 // [auth.netbird]: the management API's address, the group names, the pinned users; every value checked once here.
 function netbird(nb: Table, problems: string[]): void {
-  const url = str(nb['management_url']).trim().replace(/\/+$/, '');
+  const url = netbirdBase(str(nb['management_url']));
   if (!/^https?:\/\/[^\s/@?#]+(\/[^\s?#]*)?$/.test(url)) {
     problems.push(
       '[auth.netbird] management_url must be an http(s) address with no login, e.g. "https://api.netbird.io"',
@@ -1073,6 +1082,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   }
   const wsl = wslSection(raw['wsl'] ?? {}, problems, [str(backups['time']), str(updates['time'])]);
   const vols = volumes(raw['volumes'] ?? {}, data, agents, problems);
+  const serviceMemory = size(limits['service_memory'], '[limits] service_memory', problems);
   const psi = limits['throttle_io_psi_max'];
   if (!isNumber(psi) || psi <= 0 || psi > 100) problems.push('[limits] throttle_io_psi_max must be a percentage');
   const secrets = `${data}/secrets`;
@@ -1160,6 +1170,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     limits: {
       total_memory: total,
       host_reserve: str(limits['host_reserve']),
+      service_memory: serviceMemory,
       throttle: { agent_gb: gb(defaultMemory), pool_gb: gb(total), io_psi_max: psi as number },
     },
     android: { enabled: Boolean(android['enabled']), system_image: str(android['system_image']) },

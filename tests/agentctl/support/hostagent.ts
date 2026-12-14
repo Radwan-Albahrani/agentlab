@@ -28,6 +28,7 @@ export const stoppedHost = (paths: HostPaths): FakeHost => ({
   insideUnit: Effect.succeed(false),
   accountsStale: () => Effect.succeed(false),
   projects: () => Effect.succeed([]),
+  answers: () => Effect.succeed(true),
   installCodeIndex: () => Effect.succeed(''),
   codeIndexVersion: () => Effect.succeed(null),
   codeIndexCacheRefused: () => Effect.succeed(''),

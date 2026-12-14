@@ -29,7 +29,7 @@ import {
   waitingText,
 } from '@agentlab/core/vacation-rules';
 import { chat, slack } from '@/features/channels/index.ts';
-import { config, log, ownerIn } from '@/core/companion-config.ts';
+import { COMP, config, log, ownerIn } from '@/core/companion-config.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import * as errands from './errands.ts';
 import { forReview, withFileMarkers } from './vacation-files.ts';
@@ -202,11 +202,9 @@ async function waitForLimit(
   save();
   log.info('vacation review waits for the usage limit', k, r.notBefore);
   if (!first) return;
-  const landed = await errands.postToRequester(
-    task,
-    vacationReply.frame(task, user, waitingText(chat.name(ownerIn('slack')), untilWord())),
-    user,
-  );
+  const waiting = vacationReply.frame(task, user, waitingText(chat.name(ownerIn('slack')), untilWord()));
+  const landed = await errands.postToRequester(task, waiting, user);
+  recordNotice(task, user, landed, waiting, 'Told the sender a reply is on its way');
   r.notes.push(
     landed ? 'Out of usage: the sender was told a reply is on its way.' : 'Out of usage: the sender could not be told.',
   );
@@ -214,6 +212,19 @@ async function waitForLimit(
   const [ch, thread] = await spot(task);
   await chat.post(ch, thread, 'Waiting for usage', {
     md: `:double_vertical_bar: Out of usage until ${when}: the draft is checked then, and the reply goes after.`,
+  });
+}
+
+// A message told to the sender (usage limit, passed to the owner) is a message that went out: it is in Sent too.
+function recordNotice(task: Task, user: string, landed: errands.Landed | null, text: string, title: string): void {
+  if (!landed) return;
+  COMP.sent({
+    source: 'vacation',
+    task: keyOf(task),
+    to: chat.name(user),
+    title,
+    text,
+    link: chat.messageLink(landed.channel, landed.ts),
   });
 }
 
@@ -341,8 +352,9 @@ async function escalate(k: string, task: Task, it: Item, why: string): Promise<v
   // a reply the owner asked for is not told to the sender as a holding reply: they have been told, or answered, already;
   // nor a second time for a case whose sender was told when its first draft was held
   const told = vacationReply.wasHeld(task, user);
-  const landed =
-    r.byOwner || told ? null : await errands.postToRequester(task, vacationReply.frame(task, user, holding), user);
+  const holdingReply = vacationReply.frame(task, user, holding);
+  const landed = r.byOwner || told ? null : await errands.postToRequester(task, holdingReply, user);
+  recordNotice(task, user, landed, holdingReply, 'Told the sender the reply is passed to the owner');
   if (landed) vacationReply.holdingSent(task, user);
   const md = r.byOwner
     ? `:herb: You asked ${config.NAME} to reply to **${who}** ${whereOf(task, user)}, and the check says only you can decide it (${why}).\n` +

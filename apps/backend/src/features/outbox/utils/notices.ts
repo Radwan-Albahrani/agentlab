@@ -5,6 +5,7 @@ import * as policy from '@agentlab/core/policy';
 import { chat } from '@/features/channels/index.ts';
 import { machine, store, type Task } from '@/features/tasks/index.ts';
 import { COMP, cases, config, hasAccess, isOwner, log } from './host.ts';
+import { send } from './send.ts';
 
 // Work as the rules read it: the app it came in on (no conversation: from the hub), its kind, who asked (null: the
 // owner), the folder its chat works in and what was asked.
@@ -116,7 +117,15 @@ export async function test(app: string): Promise<void> {
   const where = chat.dmOwner(null, app);
   const name = chat.appName(where);
   const text = `A test from the hub: ${config.NAME} reaches you here on ${name}.`;
-  const sent = await chat.post(where, null, text, { md: `:wave: ${text}` });
-  if (sent) COMP.event('sent', `Test message on ${name}`, { to: 'you' });
-  else COMP.event('failed', `Test message on ${name} not sent`, { detail: chat.lastError(), ok: false });
+  const sent = await send({
+    source: 'notice',
+    to: 'you',
+    title: `Test message on ${name}`,
+    notify: text,
+    text,
+    channel: where,
+    thread: null,
+    post: { md: `:wave: ${text}` },
+  });
+  if (!sent) COMP.event('failed', `Test message on ${name} not sent`, { detail: chat.lastError(), ok: false });
 }

@@ -20,6 +20,7 @@ import {
 } from '@agentlab/core/vacation-rules';
 import { chat, slack } from '@/features/channels/index.ts';
 import { COMP, config, log, ownerIn } from '@/core/companion-config.ts';
+import { send } from '@/features/outbox/index.ts';
 import { active, event, record, zone } from './vacation-reply.ts';
 import * as vacationTeam from './vacation-team.ts';
 import {
@@ -203,10 +204,19 @@ async function post(facts: DigestFacts, body: string): Promise<boolean> {
   const hub = `The full list is on ${config.NAME}'s page in the hub.`;
   const dm = slack().dmOwner();
   try {
+    const md = `:herb: **${head}**\n${text}`;
     const ts = chat.must(
-      await chat.post(dm, null, head, {
-        md: `:herb: **${head}**\n${text}`,
-        note: facts.when === 'daily' ? `Reply here to leave a note: it is kept with your goals. ${hub}` : hub,
+      await send({
+        source: 'digest',
+        to: 'you',
+        title: head,
+        text,
+        channel: dm,
+        thread: null,
+        post: {
+          md,
+          note: facts.when === 'daily' ? `Reply here to leave a note: it is kept with your goals. ${hub}` : hub,
+        },
       }),
       'the digest',
     );

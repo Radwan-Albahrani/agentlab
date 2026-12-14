@@ -28,6 +28,7 @@ export interface Paths {
   baseModules: string; // the image's node_modules for that lock
   bun: string;
   id: string;
+  cgroup: string; // the container's own cgroup (v2): its memory counters say whether the kernel ended the bot
 }
 
 const env = process.env;
@@ -43,7 +44,67 @@ export function pathsFromEnv(): Paths {
     baseModules: '/opt/companion/node_modules',
     bun: process.execPath,
     id,
+    cgroup: '/sys/fs/cgroup',
   };
+}
+
+// The container's memory counters since it started: times it hit its limit (`max`), had the OOM killer called (`oom`) and
+// had a process killed by it (`oomKill`).
+export interface MemoryCounters {
+  max: number;
+  oom: number;
+  oomKill: number;
+}
+
+export function memoryCounters(cgroup: string): MemoryCounters | null {
+  try {
+    const found = new Map(
+      readFileSync(join(cgroup, 'memory.events'), 'utf8')
+        .split('\n')
+        .map((l) => l.split(' '))
+        .map(([k, v]) => [k, Number(v)] as const),
+    );
+    return { max: found.get('max') ?? 0, oom: found.get('oom') ?? 0, oomKill: found.get('oom_kill') ?? 0 };
+  } catch {
+    return null; // not cgroup v2, or no memory controller
+  }
+}
+
+// A cgroup file holding one number of bytes ('max' and a missing file: no number).
+function bytesIn(file: string): number | null {
+  try {
+    const n = Number(readFileSync(file, 'utf8').trim());
+    return Number.isFinite(n) ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+const mib = (bytes: number): string => `${Math.round(bytes / 2 ** 20)} MiB`;
+
+// Why the bot ended, in a line: the signal that stopped it and, when the container's memory counters rose while it ran,
+// that the kernel's memory limit did it (a process killed at the limit ends with no message of its own, and its exit
+// shows as code 1). '' when the bot ended by itself and memory was no part of it.
+export function exitCause(
+  signal: string | null,
+  before: MemoryCounters | null,
+  after: MemoryCounters | null,
+  cgroup: string,
+): string {
+  const parts: string[] = [];
+  if (signal) parts.push(`killed by ${signal}`);
+  if (before && after) {
+    const limit = bytesIn(join(cgroup, 'memory.max'));
+    const peak = bytesIn(join(cgroup, 'memory.peak'));
+    const at = limit === null ? 'its memory limit' : `its ${mib(limit)} memory limit`;
+    const used = peak === null ? '' : `, container peak ${mib(peak)}`;
+    if (after.oomKill > before.oomKill || after.oom > before.oom) {
+      parts.push(`out of memory: the kernel killed it at ${at} (killed ${after.oomKill - before.oomKill}x${used})`);
+    } else if (after.max > before.max) {
+      parts.push(`it ran at ${at} (reached ${after.max - before.max}x${used})`);
+    }
+  }
+  return parts.join('; ');
 }
 
 // What the bot can't start without (its chat apps' secrets are its channels', on the channels service).
@@ -232,6 +293,7 @@ export class Launcher {
     }
     this.say(`starting ${this.p.id} at ${this.status.version || 'an unversioned checkout'}`);
     this.writeStatus({ state: 'running', error: '' });
+    const memoryBefore = memoryCounters(this.p.cgroup);
     const proc = this.start(dir);
     // PID 1 of the container: docker's stop reaches the bot only through here (its stop closes the queue's workers)
     for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => proc.kill(sig));
@@ -252,17 +314,22 @@ export class Launcher {
         ? new Promise<void>((done) => createInterface({ input: s }).on('line', take).on('close', done))
         : Promise.resolve(),
     );
-    const code = await new Promise<number>((done) => {
-      proc.on('close', (c) => {
-        done(c ?? 1);
+    const ended = await new Promise<{ code: number; signal: string | null }>((done) => {
+      proc.on('close', (c, signal) => {
+        done({ code: c ?? 1, signal });
       });
     });
+    const { code, signal } = ended;
     await Promise.all(lines);
     clearInterval(timer);
     clearTimeout(settled);
     if (code) {
-      this.writeStatus({ state: 'failed', error: this.status.error || tail.slice(-5).join('\n').slice(-500) });
-      this.say(`stopped with exit code ${code}`);
+      const cause = exitCause(signal, memoryBefore, memoryCounters(this.p.cgroup), this.p.cgroup);
+      const last = this.status.error || tail.slice(-5).join('\n').slice(-500);
+      this.writeStatus({ state: 'failed', error: cause ? `${cause}\n${last}`.trim().slice(-500) : last });
+      this.say(`stopped with exit code ${code}${cause ? `: ${cause}` : ''}`);
+      if (!cause && !tail.length) this.say('it ended with no output and no signal');
+      else if (tail.length) this.say(`its last output: ${tail.slice(-5).join(' | ').slice(-500)}`);
     } else {
       this.writeStatus({ state: 'stopped' });
     }

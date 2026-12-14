@@ -13,6 +13,6 @@ export { migrateQueued } from './migrate.ts';
 export { size } from './open.ts';
 export { read } from './read.ts';
 export { inThread, forReply, answer, which } from './replies.ts';
-export { resumable, reviewHandlers } from './run.ts';
+export { resumeReview, reviewHandlers } from './run.ts';
 export { tick } from './pass.ts';
 export { useSlots } from './slots.ts';

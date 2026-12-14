@@ -9,6 +9,7 @@ import {
   PHASES,
   ROUTE_BY,
 } from './companion-model.ts';
+import { SENT_SOURCES } from './sent-rules.ts';
 import { tierOfStored, TIERS } from './models.ts';
 import { DOS, FROMS, KINDS, WORKS } from './policy.ts';
 import { z } from 'zod';
@@ -491,6 +492,21 @@ export const VacationPage = z.object({
 });
 export type VacationPage = z.infer<typeof VacationPage>;
 
+// A message that went to a person or channel, from the messages table: what produced it (`source`, and `task` the key of
+// its task or case, null for none), who or where, the exact text and files, and the chat app's link to it ('' for none).
+export const SentMessage = z.object({
+  at: EpochMs,
+  source: z.enum(SENT_SOURCES),
+  task: z.string().nullable(),
+  to: z.string(),
+  title: z.string(),
+  text: z.string(),
+  files: z.array(z.string()),
+  link: z.string(),
+  ok: z.boolean(),
+});
+export type SentMessage = z.infer<typeof SentMessage>;
+
 export const Companion = z.object({
   name: z.string(),
   app: ChatAppId.optional(), // its home app
@@ -508,8 +524,8 @@ export const Companion = z.object({
   mode: z.string(),
   tasks: z.array(Task),
   events: z.array(Event),
-  sentThisWeek: z.array(Event),
-  delivered: z.array(Event).optional(),
+  sentThisWeek: z.array(SentMessage),
+  delivered: z.array(SentMessage).optional(),
   settings: z.array(SettingField).optional(),
   health: CompanionHealth,
   decisions: z.array(Decision).optional(), // its owner only: what waits on their yes or no

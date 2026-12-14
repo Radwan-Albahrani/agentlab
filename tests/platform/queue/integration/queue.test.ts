@@ -27,6 +27,8 @@ import {
   titleOf,
   viewOf,
   workerOf,
+  type Handler,
+  type Resume,
 } from '#packages/platform/src/queue/index.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
@@ -427,7 +429,7 @@ describe.skipIf(!socket)('on a real queue', () => {
     await client.hset(queue.toKey(job.id ?? ''), { stc: 3 });
     const view = await viewOf(queue, (await queue.getJob(job.id ?? '')) as Job, 'Gone');
     expect(view.failedReason).toBe('Stopped by a restart while it ran');
-    expect(await recoverStalled(queue, () => false)).toEqual([]); // its work can't go on
+    expect(await recoverStalled(queue, () => 'lost')).toEqual([]); // its work can't go on
     expect(await recoverStalled(queue)).toEqual([job.id ?? '']);
     expect(await job.getState()).toBe('waiting');
     expect(await client.hget(queue.toKey(job.id ?? ''), 'stc')).toBeNull();
@@ -466,4 +468,112 @@ describe.skipIf(!socket)('on a real queue', () => {
     await failed();
     expect(await recoverStalled(queue)).toEqual([]); // 3 attempts, 3 retries: a run that always fails stays failed
   }, 30_000);
+
+  describe('a job BullMQ fails as stalled is put back in line by its worker, as its handler says', () => {
+    // A handler that is failed as stalled for its first `stalls` runs (as BullMQ fails a job past its stall limit), then goes through.
+    function stalling(resume: Resume | undefined, stalls: number) {
+      const { name, queue } = fresh();
+      const gone = defineJob({ queue: name, name: 'gone', schema: z.object({}), title: () => 'Gone' });
+      let runs = 0;
+      const run = async (): Promise<void> => {
+        runs += 1;
+        await Promise.resolve();
+        if (runs <= stalls) throw new UnrecoverableError(STALLED);
+      };
+      const worker = workerOf(name, [resume ? handle(gone, run, () => resume) : handle(gone, run)], connection(socket));
+      open.push(worker);
+      return { queue, gone, runs: () => runs };
+    }
+
+    test('a stall that comes again and again never counts against a job whose work continues', async () => {
+      const { queue, gone, runs } = stalling('continues', 6); // more stalls than the job has attempts
+      const job = must(await add(queue, gone, {}, { attempts: 2 }));
+      expect(
+        await until(
+          () => job.getState(),
+          (s) => s === 'completed',
+        ),
+      ).toBe('completed');
+      expect(runs()).toBe(7);
+    }, 30_000);
+
+    test('a job that starts over is retried as many times as it has attempts, then stays failed', async () => {
+      const { queue, gone, runs } = stalling('again', 99);
+      const job = must(await add(queue, gone, {}, { attempts: 3 }));
+      await until(
+        () => Promise.resolve(runs()),
+        (n) => n >= 4,
+      );
+      await Bun.sleep(500);
+      expect(runs()).toBe(4); // its first run and its 3 retries
+      expect(await job.getState()).toBe('failed');
+    }, 30_000);
+
+    test('a job whose work is gone stays failed, and one that says nothing is retried by the start only', async () => {
+      for (const resume of ['lost', undefined] as const) {
+        const { queue, gone, runs } = stalling(resume, 99);
+        const job = must(await add(queue, gone, {}, { attempts: 3 }));
+        await until(
+          () => job.getState(),
+          (s) => s === 'failed',
+        );
+        await Bun.sleep(500);
+        expect(runs()).toBe(1);
+        expect(await job.getState()).toBe('failed');
+      }
+    }, 30_000);
+
+    test('a worker killed over and over while it holds the job never fails it: past BullMQ’s stall limit the next one carries on', async () => {
+      const { name, queue } = fresh();
+      const long = defineJob({ queue: name, name: 'long', schema: z.object({}), title: () => 'Long' });
+      const fast = { lockDuration: 1000, stalledInterval: 500, maxStalledCount: 1 };
+      let started = 0;
+      let stalls = 0;
+      const hang = (): Handler =>
+        handle(
+          long,
+          () => {
+            started += 1;
+            return new Promise<never>(() => undefined);
+          },
+          () => 'continues',
+        );
+      const job = must(await add(queue, long, {}, { attempts: 1 }));
+      for (let deaths = 1; deaths <= 3; deaths++) {
+        const dying = workerOf(name, [hang()], connection(socket), fast);
+        dying.on('failed', (_job, error) => {
+          if (error.message === STALLED) stalls += 1;
+        });
+        await until(
+          () => Promise.resolve(started),
+          (n) => n >= deaths,
+          30_000,
+        );
+        await dying.close(true); // the process "died": its lock is never renewed
+      }
+      let finished = false;
+      open.push(
+        workerOf(
+          name,
+          [
+            handle(long, async () => {
+              finished = true;
+              await Promise.resolve();
+            }),
+          ],
+          connection(socket),
+          fast,
+        ),
+      );
+      expect(
+        await until(
+          () => job.getState(),
+          (s) => s === 'completed',
+          30_000,
+        ),
+      ).toBe('completed');
+      expect(finished).toBe(true);
+      expect(stalls).toBeGreaterThan(0); // BullMQ did fail it as stalled: the worker put it back
+    }, 90_000);
+  });
 });

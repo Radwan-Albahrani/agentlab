@@ -11,7 +11,7 @@ import { later } from './later.ts';
 import * as machine from './lifecycle.ts';
 import { postLine, quiet, setLine, THINKING } from './lines.ts';
 import * as jobs from './runner.ts';
-import { turnId, turnJob, type SendData, type StartData } from './turn-data.ts';
+import { resumeTurn, turnId, turnJob, type SendData, type StartData } from './turn-data.ts';
 import type { Place, Task, TurnBy } from './shapes.ts';
 import { keyOf, save, state, taskOf } from './state.ts';
 import { pausedLine, sayLine } from './waits.ts';
@@ -123,14 +123,18 @@ async function runSend(d: SendData, job: Job): Promise<void> {
 }
 
 jobs.register(
-  handle(turnJob, (d, job, cancelled) => {
-    // cancelled by the owner: the chat this turn started or spoke to stops
-    cancelled.addEventListener('abort', () => {
-      const thread = taskOf(d.task)?.thread;
-      if (thread) void t3.stop(thread).catch(() => undefined);
-    });
-    return inTurn(d.task, () => (d.kind === 'start' ? runStart(d, job) : runSend(d, job)));
-  }),
+  handle(
+    turnJob,
+    (d, job, cancelled) => {
+      // cancelled by the owner: the chat this turn started or spoke to stops
+      cancelled.addEventListener('abort', () => {
+        const thread = taskOf(d.task)?.thread;
+        if (thread) void t3.stop(thread).catch(() => undefined);
+      });
+      return inTurn(d.task, () => (d.kind === 'start' ? runStart(d, job) : runSend(d, job)));
+    },
+    resumeTurn,
+  ),
 );
 
 // T3 has the message: say so if it waits behind the running step, and the turn is this message's now.

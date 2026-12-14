@@ -73,6 +73,8 @@ export interface Answers {
 
 // The steps setup runs once the config is there.
 export interface SetupSteps {
+  // what the machine must be able to do, found out before anything is changed (stops on what no step can fix)
+  check: (cfg: Cluster) => Effect.Effect<unknown, Fails>;
   init: () => Effect.Effect<unknown, Fails>;
   install: (cfg: Cluster) => Effect.Effect<unknown, Fails>;
   cloudflare: (cfg: Cluster) => Effect.Effect<unknown, Fails>;

@@ -14,7 +14,7 @@ import { digestPreview, keptNotes } from '#backend/src/features/companions/utils
 import { ledger, settled, state, tasking, type Json, type Task } from '#backend/src/features/tasks/index.ts';
 import { agentSends, knowName } from '#tests/backend/support/companion/helpers-decisions.ts';
 import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
-import { events as eventsTable } from '@agentlab/platform/companion/tables';
+import { events as eventsTable, messages as messagesTable } from '@agentlab/platform/companion/tables';
 
 const MON_10 = Date.parse('2026-12-14T10:00:00Z');
 const HOUR = 3_600_000;
@@ -43,6 +43,7 @@ beforeEach(async () => {
   delete state.vacation;
   state.pulls = [];
   COMP.db.delete(eventsTable).run();
+  COMP.db.delete(messagesTable).run();
   for (const id of [OWNER, 'U_SAM', 'U_LEE']) await knowName(id);
   prompts = [];
   startThread = spyOn(t3, 'startThread').mockImplementation((_project, _title, prompt) => {
@@ -157,6 +158,10 @@ test("the digest turn is given the day's reports, reminders, held replies, count
   expect(ledger.items(task).at(-1)?.state).toBe('sent');
   expect(reply.record().composing).toBeUndefined();
   expect(events('vacation_digest')).toHaveLength(1);
+  const sent = COMP.db.select().from(messagesTable).all(); // the one record of what went to the owner
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ source: 'digest', to: 'you', title: 'Vacation mode, the last day' });
+  expect(sent[0]?.text).toContain('Sam: merged #12');
   expect(reply.record().digests).toHaveLength(1);
   await end(task);
   expect(toOwner()).toHaveLength(1); // a digest that went is not followed by a plain one

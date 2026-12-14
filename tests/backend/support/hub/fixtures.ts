@@ -9,6 +9,7 @@ import {
   ITEM_FIELDS,
   LINE_FIELDS,
   events,
+  messages,
   POLL_FIELDS,
   PULL_FIELDS,
   toColumns,
@@ -561,6 +562,77 @@ function companionDb(path: string): void {
   db.insert(thread).values(threadLines()).run();
   db.insert(events)
     .values(ev.map(([at, kind, title, task, to, detail, ok]) => ({ at: inMs(at), kind, title, task, to, detail, ok })))
+    .run();
+  // what went to people and channels: the sent and files events above, each with what produced it
+  db.insert(messages)
+    .values(
+      ev
+        .filter(([, kind]) => kind === 'sent' || kind === 'files')
+        .map(([at, kind, title, task, to, detail, ok]) => ({
+          at: inMs(at),
+          source: title.startsWith('Review')
+            ? ('review' as const)
+            : to?.startsWith('#')
+              ? ('post' as const)
+              : ('message' as const),
+          task,
+          to: to ?? '',
+          title,
+          text: kind === 'files' ? '' : detail,
+          files: kind === 'files' ? [detail] : [],
+          link: '',
+          ok,
+        })),
+    )
+    .run();
+  // what only the messages table holds: a team reminder, a vacation reply, the digest and a notice to its owner
+  db.insert(messages)
+    .values([
+      {
+        at: inMs(NOW - 1800),
+        source: 'reminder',
+        task: 't4',
+        to: 'Ali',
+        title: 'Reminded Ali',
+        text: "🌴 On Sara's behalf while they're away:\nThe release PR waits for your review: it is the last one for Friday.\n\nReply snooze to pause these.",
+        files: [],
+        link: '',
+        ok: true,
+      },
+      {
+        at: inMs(NOW - 3600),
+        source: 'vacation',
+        task: 't2',
+        to: 'Omar',
+        title: 'Message to Omar',
+        text: "🌴 On Sara's behalf while they're away:\nBack on Monday, I will answer then.",
+        files: [],
+        link: `${slack}77`,
+        ok: true,
+      },
+      {
+        at: inMs(NOW - 5000),
+        source: 'digest',
+        task: null,
+        to: 'you',
+        title: 'Vacation mode, the last day',
+        text: 'Reminded: Ali about the release PR.\n3 came in, 2 answered for you.',
+        files: [],
+        link: '',
+        ok: true,
+      },
+      {
+        at: inMs(NOW - 6000),
+        source: 'notice',
+        task: null,
+        to: 'you',
+        title: 'Test message on Slack',
+        text: 'A test from the hub: Scout reaches you here on Slack.',
+        files: [],
+        link: '',
+        ok: true,
+      },
+    ])
     .run();
   const { options, ...pollFields } = poll;
   db.insert(pollsTable)

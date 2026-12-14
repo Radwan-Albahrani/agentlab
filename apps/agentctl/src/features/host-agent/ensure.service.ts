@@ -15,6 +15,8 @@ import { HostAgentProbeService, type HostAgentProbe } from './probe.service.ts';
 import { HostAgentSettingsService, type HostAgentSettings } from './settings.service.ts';
 import { HostAgentStateService, type HostAgentState } from './state.service.ts';
 import {
+  ACCOUNTS_POLL_S,
+  ACCOUNTS_POLLS,
   AGENTS_MD,
   appliedPath,
   bounce,
@@ -212,6 +214,110 @@ export class HostAgentEnsureService extends Context.Service<HostAgentEnsureServi
         if (start) yield* util.run(['systemctl', 'daemon-reload']);
       });
 
+    // the host agent's supervisor files and its unit, then (re)started when something it runs from changed
+    const settleUnit = (
+      cfg: Cluster,
+      plan: Plan,
+      start: boolean,
+      movingIntoPool: boolean,
+      paths: HostPaths,
+    ): Effect.Effect<void, Failure> =>
+      Effect.gen(function* unitSettling() {
+        const ha = cfg.host_agent;
+        const confChanged = yield* files.write(
+          plan,
+          `write ${supervisorConf(cfg)}`,
+          supervisorConf(cfg),
+          yield* environment.supervisord(cfg),
+        );
+        const shim = dockerShimPath(cfg);
+        yield* files.write(
+          plan,
+          `write ${shim} (containers the host agent starts join ${POOL_SLICE})`,
+          shim,
+          dockerShim(),
+          0o755,
+        );
+        yield* files.chmod(plan, shim, 0o755);
+        const active = start && (yield* host.active);
+        // a running unit changes slice only on a stop and a start, never on a restart
+        const moving = active ? !(yield* host.cgroup).startsWith(`/${POOL_SLICE}/`) : false;
+        const text = unit(cfg);
+        const unitChanged = yield* util.differs(paths.unit, text);
+        if (unitChanged) {
+          yield* plan.change(`write ${paths.unit}`, null, writeUnit(paths, text, start));
+          if (plan.dry)
+            for (const line of (yield* files.diff(paths.unit, text)).split('\n')) yield* util.say(`      ${line}`);
+        }
+        if (yield* util.exists(paths.dropIn)) {
+          yield* plan.change(
+            `remove ${paths.dropIn} (the unit sets the slice itself now)`,
+            null,
+            Effect.gen(function* dropping() {
+              yield* Effect.sync(() => {
+                unlinkSync(paths.dropIn);
+              });
+              if (start) yield* util.run(['systemctl', 'daemon-reload']);
+            }),
+          );
+        }
+        if (movingIntoPool) return;
+        if (start && active && !(confChanged || unitChanged || moving) && (yield* host.accountsStale(cfg))) {
+          yield* restartAccounts(cfg, plan);
+          return;
+        }
+        if (!start || !(confChanged || unitChanged || moving || !active)) return;
+        const what = moving
+          ? `move the host agent (T3 on ${ha.address}:${ha.port}) into ${POOL_SLICE}: stop it, then start it`
+          : `${active ? 'restart' : 'start'} the host agent (T3 on ${ha.address}:${ha.port})`;
+        if (yield* host.insideUnit) {
+          // run from the host agent's own terminal: restarting it now would kill this agentctl before it is done
+          yield* plan.change(`${what} once this agentctl exits`, restartAfterExit(process.pid, moving));
+          return;
+        }
+        yield* plan.change(what, moving ? ['sh', '-c', bounce(moving)] : ['systemctl', 'restart', UNIT]);
+      });
+
+    // whether its Accounts app answers, polled for ACCOUNTS_POLLS rounds: a unit just started takes a while to
+    const accountsAnswer = (cfg: Cluster, patient: boolean): Effect.Effect<boolean> =>
+      Effect.gen(function* waiting() {
+        for (let round = 0; round < (patient ? ACCOUNTS_POLLS : 1); round++) {
+          if (yield* host.answers(cfg)) return true;
+          if (patient && round === 0) yield* util.say('  host agent: waiting for its T3 to answer');
+          if (patient) yield* util.sleep(ACCOUNTS_POLL_S);
+        }
+        return false;
+      });
+
+    // The configured projects into its T3, and a note of what agentctl set. Needs its Accounts app up: when it does not
+    // answer, no project is added, nothing is noted, and a warning says so (the next apply adds them). `patient`: the
+    // unit was started by this run, so it is waited for.
+    const addProjects = (
+      cfg: Cluster,
+      plan: Plan,
+      last: Applied,
+      start: boolean,
+      patient: boolean,
+    ): Effect.Effect<void, Failure> =>
+      Effect.gen(function* projecting() {
+        if (cfg.host_agent.projects.length && start && !plan.dry && !(yield* accountsAnswer(cfg, patient))) {
+          yield* util.warn(
+            "the host agent's T3 projects are not added: its Accounts app does not answer yet (agentctl apply adds them once it does)",
+          );
+          return;
+        }
+        const added = yield* lapped('T3’s projects', settings.projects(cfg, plan, last));
+        const applied: Applied = { t3: t3Defaults(cfg), projects: added };
+        if (!Bun.deepEquals(yield* state.readApplied(cfg), applied) || !(yield* util.isFile(appliedPath(cfg)))) {
+          yield* files.write(
+            plan,
+            'note what agentctl set in the host agent',
+            appliedPath(cfg),
+            `${JSON.stringify(applied, null, 2)}\n`,
+          );
+        }
+      });
+
     const ensure = (
       cfg: Cluster,
       plan: Plan,
@@ -315,69 +421,10 @@ export class HostAgentEnsureService extends Context.Service<HostAgentEnsureServi
         yield* settings.contextFiles(safe, plan);
         const last = yield* state.readApplied(cfg);
         yield* settings.t3Settings(safe, plan, last);
-        const added = yield* lapped('T3’s projects', settings.projects(safe, plan, last));
         yield* lapped('git’s safe folders', settings.safeDirectories(safe, plan));
-        const applied: Applied = { t3: t3Defaults(cfg), projects: added };
-        if (!Bun.deepEquals(yield* state.readApplied(cfg), applied) || !(yield* util.isFile(appliedPath(cfg)))) {
-          yield* files.write(
-            plan,
-            'note what agentctl set in the host agent',
-            appliedPath(cfg),
-            `${JSON.stringify(applied, null, 2)}\n`,
-          );
-        }
-        const confChanged = yield* files.write(
-          plan,
-          `write ${supervisorConf(cfg)}`,
-          supervisorConf(cfg),
-          yield* environment.supervisord(cfg),
-        );
-        const shim = dockerShimPath(cfg);
-        yield* files.write(
-          plan,
-          `write ${shim} (containers the host agent starts join ${POOL_SLICE})`,
-          shim,
-          dockerShim(),
-          0o755,
-        );
-        yield* files.chmod(plan, shim, 0o755);
-        const active = start && (yield* host.active);
-        // a running unit changes slice only on a stop and a start, never on a restart
-        const moving = active ? !(yield* host.cgroup).startsWith(`/${POOL_SLICE}/`) : false;
-        const text = unit(cfg);
-        const unitChanged = yield* util.differs(paths.unit, text);
-        if (unitChanged) {
-          yield* plan.change(`write ${paths.unit}`, null, writeUnit(paths, text, start));
-          if (plan.dry)
-            for (const line of (yield* files.diff(paths.unit, text)).split('\n')) yield* util.say(`      ${line}`);
-        }
-        if (yield* util.exists(paths.dropIn)) {
-          yield* plan.change(
-            `remove ${paths.dropIn} (the unit sets the slice itself now)`,
-            null,
-            Effect.gen(function* dropping() {
-              yield* Effect.sync(() => {
-                unlinkSync(paths.dropIn);
-              });
-              if (start) yield* util.run(['systemctl', 'daemon-reload']);
-            }),
-          );
-        }
-        if (movingIntoPool) return;
-        if (start && active && !(confChanged || unitChanged || moving) && (yield* host.accountsStale(cfg))) {
-          yield* restartAccounts(cfg, plan);
-          return;
-        }
-        if (!start || !(confChanged || unitChanged || moving || !active)) return;
-        const what = moving
-          ? `move the host agent (T3 on ${ha.address}:${ha.port}) into ${POOL_SLICE}: stop it, then start it`
-          : `${active ? 'restart' : 'start'} the host agent (T3 on ${ha.address}:${ha.port})`;
-        if (yield* host.insideUnit) {
-          // run from the host agent's own terminal: restarting it now would kill this agentctl before it is done
-          yield* plan.change(`${what} once this agentctl exits`, restartAfterExit(process.pid, moving));
-          return;
-        }
-        yield* plan.change(what, moving ? ['sh', '-c', bounce(moving)] : ['systemctl', 'restart', UNIT]);
+        yield* settleUnit(cfg, plan, start, movingIntoPool, paths);
+        // T3's projects go in through the host agent's Accounts app, so only once its unit is installed and running
+        yield* addProjects(safe, plan, last, start, !movingIntoPool);
       });
 
     const settle = (cfg: Cluster, plan: Plan, movingIntoPool: boolean): Effect.Effect<void, Failure> =>

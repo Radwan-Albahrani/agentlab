@@ -451,17 +451,8 @@ jobs:
         with: { when: e2e }
       - if: steps.setup.outputs.needed == 'true'
         name: images
-        run: |
-          playwright=$(sed -n 's/^PLAYWRIGHT=\([^ ]*\).*/\1/p' apps/web/test.sh)
-          docker pull -q "$playwright" >/dev/null & pids=($!)
-          # the Bun test.sh hands the Playwright container (3.7 s to pull inside the browser budget otherwise)
-          docker pull -q "oven/bun:$(cat .bun-version)" >/dev/null & pids+=($!)
-          for app in hub docket; do
-            docker build -q -t "agentlab/$app:ci" -f "apps/backend/docker/$app.Dockerfile" . >/dev/null & pids+=($!)
-          done
-          # the images hold only the runtime: the hub's and Docket's code and the web app are this checkout's release
-          scripts/ci/release.sh "$RUNNER_TEMP/release" & pids+=($!)
-          for p in "${pids[@]}"; do wait "$p"; done
+        # the images hold only the runtime: the hub's and Docket's code and the web app are this checkout's release
+        run: scripts/ci/images.sh "$RUNNER_TEMP/release"
       - if: steps.setup.outputs.needed == 'true'
         uses: actions/cache/restore@v6.1.0
         with:

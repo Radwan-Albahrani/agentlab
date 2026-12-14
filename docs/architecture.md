@@ -75,6 +75,15 @@ mid-job leaves it active until stalled-job recovery hands it to the next worker 
 once). After a crash nothing is to be done by hand: start the stack and its jobs carry on. A job stuck anyway is
 cancelled or retried from the Jobs page; a queue's whole state is its `<data>/queues/<stack>/` folder.
 
+A restart is never a failure of a job whose work runs elsewhere. BullMQ fails a job that stalled more than twice (about a
+minute after the restart that left it so), and a handler that declares `resume` (`handle(def, run, resume)`) says from
+the job's data what is left of it: `continues` (a T3 chat is started and the agent runs it; the job only waits for it, as
+a review's does until the review ends) goes back in line the moment BullMQ fails it, however often its worker went away,
+and its next run follows the same chat (one that already ended completes without posting again); `again` starts over from
+its checkpoints, as many times as it has attempts; `lost` (its chat is no longer known) stays failed. The same decision
+runs on start for the jobs failed before it (`recoverStalled`, within two days). The reviews' jobs, the cases' errand and
+vacation-reply starts and the turn jobs declare it.
+
 ## Access modes
 
 How people reach the cluster and prove who they are is pluggable (`[auth]` in `cluster.toml`). Everything behind
@@ -106,7 +115,8 @@ source address is a peer's NetBird address, the peer has an owner, and the owner
   edge's forwardAuth does not trust a client's `X-Forwarded-*` (`trustForwardHeader: false`), so the last
   `X-Forwarded-For` entry, written by the edge, is the peer's address. Nothing is published on a public address.
 - _Lookup._ The gate reads `GET /api/peers` and `GET /api/users` of the management API (`[auth.netbird]
-management_url`, default `https://api.netbird.io`; self-hosted: `https://<management-domain>/api`) with
+management_url`, default `https://api.netbird.io`; self-hosted: `https://<management-domain>`, a trailing `/api` is
+dropped when the config loads) with
   `Authorization: Token <token>`. The directory is cached for **30 s** (so a removed user or device loses access
   within that); an address it doesn't know is looked up again at most every **5 s**, so a device just added works
   within seconds; after a failed read the next waits 2 s. When the API can't be read and nothing fresh is cached,
@@ -657,7 +667,17 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   to a teammate who answered `snooze` (paused 3 days; every reminder says so). Each reminder is a case and goes through
   the outbox as the companion, to that teammate only. Each look also reports, as raw material for the digest, only what
   is new since the earlier looks of the day (it is shown their lines) in a few words a line; what was sent or held back
-  is part of the daily digest and the hub's activity. If the
+  is part of the daily digest and the hub's activity. **Every message that reaches anyone is recorded once, as it was
+  sent**, in the companion's `messages` table (`COMP.sent`, which also writes the activity event; `outbox.send` posts
+  one message and records it, and the paths that send in several parts record after delivery): its source (`message`,
+  `post`, `vacation`, `reminder`, `digest`, `review`, `login`, `notice`; `SENT_SOURCES` in `sent-rules.ts`), the task
+  it belongs to, who got it, the exact text, the file names and the link to the message (`chat.messageLink`, from the
+  timestamp the app returned, for a channel, a thread or a DM; none where the app has no links: WhatsApp, a Telegram
+  private chat with no topic, a Discord chat outside a guild, or a Slack workspace whose address is not known). A message the chat app did not take is not recorded. The hub's **Sent** list reads this
+  table (not the events), filters by source (Everything sent hides `notice`, the notices to the owner, which are
+  "To you"), and links each row to its case, the team page or the source. Migration `0012_messages` backfills it once
+  from the events already kept (the events stay), and a `companion.db` not yet migrated reads as an empty Sent. The
+  teammate-reminder head says how many reminders went and that their exact messages are under Sent. If the
   checkout's `bun.lock` differs from the image's, its dependencies
   are installed into the companion's data folder on start. A checkout that fails to start leaves the companion down and
   the error in its logs; it never affects other companions or agents. The hub reaches the companion's API (asks, its
@@ -950,7 +970,7 @@ gate, hub, edge and host services read (mounted read-only). Shape of `cluster.js
     }
   ],
   "storage": { "mode": "shared", "pool_size": "", "pool_image": "/srv/agentlab/disks/pool.img", "person_size": "80g" },
-  "limits": { "total_memory": "96g", "throttle": { "agent_gb": 12.0, "pool_gb": 96.0, "io_psi_max": 25 } },
+  "limits": { "total_memory": "96g", "service_memory": "2g", "throttle": { "agent_gb": 12.0, "pool_gb": 96.0, "io_psi_max": 25 } },
   "android": { "enabled": true, "system_image": "system-images;android-35;google_apis;x86_64" },
   "backups": { "enabled": true, "keep_days": 14, "time": "03:30" },
   "companions": [{ "name": "helper", "display_name": "Helper", "agent": "sara", "app": "slack" }],
@@ -1215,6 +1235,10 @@ an update) can take the host's other services down with it. Every safeguard belo
 
 - `agentlab.slice` caps the agents together (`limits.total_memory`; `"auto"` keeps `limits.host_reserve`, 15% and at
   least 8 GiB, for the host).
+- Every service container agentlab runs (hub, gate, edge, Docket, channels, t3-frontend, a companion and its queue, File
+  Browser, the bridges) has `mem_limit: limits.service_memory` (2 GiB by default). It is a guard that stops a runaway
+  service taking the host down, never a size for normal use, so it sits far above what a service uses: a service that
+  hits its ceiling has a leak to fix, and a service cut short by a low cap would fail the people who depend on it.
 - `system.slice` keeps `MemoryLow=6G` (`/etc/systemd/system/system.slice.d/50-agentlab-memory-low.conf`), so Docker
   and the host's own services (a media server, Coolify) stay in memory while the agents are squeezed. `apply` replaces
   a `systemctl set-property` drop-in from before, which would outrank it.
@@ -1273,7 +1297,7 @@ quiet.
 The host-wide PSI also counts tasks a cgroup's own limit holds back, so when it crosses, the watcher reads every leaf
 cgroup's `memory.pressure` under `/sys/fs/cgroup`. A cgroup that stalls while it (or a parent) sits at its own limit
 (`memory.current` ≥ 95% of `memory.max`, or above `memory.high`) gets its own quiet `memory:<container>` notice ("sara's
-File Browser is at its 256 MB memory limit"), pushed without time-sensitive and with no recovery note. When those
+File Browser is at its 2 GB memory limit"), pushed without time-sensitive and with no recovery note. When those
 cgroups hold at least 75% of the stall, it is not host pressure and "Memory pressure high" stays silent; otherwise, or
 under 10% available, the host alert goes out time-sensitive, naming the top three stalling cgroups and saying earlyoom
 stops the largest runaway if free memory falls to 6%.
@@ -1436,6 +1460,14 @@ questions or flags, cluster.toml, then everything below in order), `secret set|l
 `apply [--dry-run] [--stack S]`, `agent add|remove|list|adopt`, `companion create|connect|disconnect|remove`, `cloudflare setup`,
 `backup run|list|restore`, `images build|pull`, `storage convert`, `disk list|peek|remove`, `wsl setup|remove`,
 `status`, `config [edit]`.
+
+`setup` finishes in one run: before it changes anything it checks name resolution (on the host and from a container on
+a user-defined network), outbound HTTPS, Docker's version against Sysbox's, `fusermount3`, the sign-in backend at the
+URL as written and `/etc/docker/daemon.json`, and stops at once, naming every problem it cannot fix (an outside
+firewall, an invalid `daemon.json`). The rest it fixes itself, one log line each: Docker's `dns` merged into
+`daemon.json` (other keys kept) with a Docker restart, a stopped Docker, Sysbox and `fuse3` installed or upgraded to
+the pinned version, and the host agent's unit running before its T3 projects are added. Image builds use HTTPS package
+mirrors, so port 80 is not needed. `doctor` reports the same checks (`apps/agentctl/src/features/setup/readiness.service.ts`).
 
 Privileges: commands that change the host re-run themselves through sudo (`sudo -n` without a terminal or with
 `--json`; refused → exit 2, `result.needs = "sudo"`). Read-only ones run as the caller: members of the `agentlab`

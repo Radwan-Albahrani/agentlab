@@ -186,8 +186,22 @@ test('sent: what went out, filtered by who it went to @one-theme', async ({ page
   await settled(page);
   // by day: just after midnight some fall on Yesterday
   const sent = page.getByRole('main').getByRole('listitem');
-  await expect(sent).toHaveCount(6);
+  await expect(sent).toHaveCount(9);
   await expect(sent.filter({ hasText: 'Not sent: Review result for app#12' })).toHaveCount(1);
+  // a reminder lists its exact text, and the source filter narrows to it
+  await expect(sent.filter({ hasText: 'Reminded Ali' })).toContainText('Reminder · Ali');
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: /^From:/ })
+    .click();
+  await menuItem(page, /^Reminders/, { role: 'menuitemradio' }).click();
+  await expect(sent).toHaveCount(1);
+  await expect(sent).toContainText('Reminded Ali');
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: /^From:/ })
+    .click();
+  await menuItem(page, /^Everything sent/, { role: 'menuitemradio' }).click();
   await page
     .getByRole('main')
     .getByRole('button', { name: /^Sent to:/ })

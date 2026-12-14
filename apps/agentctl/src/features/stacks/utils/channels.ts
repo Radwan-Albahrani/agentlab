@@ -200,7 +200,7 @@ function gowa(cfg: Cluster, reads: compose.Reads, who: string, c: ClusterChannel
     volumes: [`${sessionOf(cfg, who, c.id)}:/app/storages`, `${secretsOf(cfg, c.id)}/whatsapp-gowa.env:/app/.env:ro`],
     tmpfs: [`/app/statics:uid=${compose.GOWA_UID},gid=${compose.GOWA_UID},mode=0700`], // QR codes and media: never kept
     networks: { [`wa-${c.id}`]: { aliases: [`gowa-${c.id}`] } },
-    mem_limit: '256m',
+    mem_limit: cfg.limits.service_memory,
     healthcheck: {
       test: ['CMD', 'wget', '-qO-', `http://127.0.0.1:${GOWA_PORT}/health`],
       interval: '30s',
@@ -247,7 +247,7 @@ export function stack(cfg: Cluster, reads: compose.Reads, who: string): Doc {
       `${compose.queueDir(cfg, queueName(who))}:${compose.QUEUE_MOUNT}`,
     ],
     networks,
-    mem_limit: '384m',
+    mem_limit: cfg.limits.service_memory,
     depends_on: ['queue'],
     stop_grace_period: '30s',
   };

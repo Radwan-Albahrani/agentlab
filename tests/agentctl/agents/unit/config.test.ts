@@ -72,6 +72,15 @@ describe('Config', () => {
     expect(JSON.parse(config.toJson(example()))).toEqual(golden);
   });
 
+  test('every service has a memory ceiling of its own setting, 2g unless the cluster sets another', () => {
+    expect(resolve(BASE).limits.service_memory).toBe('2g');
+    expect(resolve(BASE, { limits__service_memory: '3G' }).limits.service_memory).toBe('3g');
+    expect(resolve(BASE, { limits__service_memory: '1536m' }).limits.service_memory).toBe('1536m');
+    expect(problems(BASE, { limits__service_memory: 'plenty' })).toContain('[limits] service_memory');
+    const json = JSON.parse(config.toJson(example())) as { limits: { service_memory: string } };
+    expect(json.limits.service_memory).toBe('2g');
+  });
+
   test('auto memory is the RAM left after the reserve, and agents may use all of it', () => {
     const sara = BASE.replace('owner = "sara@example.com"', 'owner = "sara@example.com"\nmemory = "8g"');
     const on32 = configOn({ ramBytes: () => 32 * 2 ** 30 });
@@ -245,6 +254,25 @@ google_client_secret_file = "/s/secret"
     expect(named({ port: 8443 })).toContain('port and [auth] hub_port must differ');
     expect(named({ port: 70000 })).not.toBe('');
     expect(named({ users_group: 'a\nb' })).toContain('users_group must be a NetBird group name');
+  });
+
+  test('netbird: the management URL is one base with or without a trailing /api, for the gate and doctor alike', () => {
+    const base = (management_url: string) =>
+      resolve(NETBIRD, { auth__netbird: { address: '100.64.1.5', management_url } });
+    for (const written of [
+      'https://nb.example.com',
+      'https://nb.example.com/',
+      'https://nb.example.com/api',
+      'https://nb.example.com/api/',
+      ' https://nb.example.com/API ',
+    ]) {
+      const cfg = base(written);
+      expect(cfg.auth.netbird.management_url).toBe('https://nb.example.com');
+      expect(at(json(cfg), 'auth', 'netbird', 'management_url')).toBe('https://nb.example.com');
+    }
+    // a base that lives under a path keeps it; only the closing /api goes
+    expect(base('https://example.com/netbird/api').auth.netbird.management_url).toBe('https://example.com/netbird');
+    expect(base('https://api.netbird.io').auth.netbird.management_url).toBe('https://api.netbird.io');
   });
 
   test('netbird: pinned users are owners or admins, one NetBird user each, ids as written', () => {

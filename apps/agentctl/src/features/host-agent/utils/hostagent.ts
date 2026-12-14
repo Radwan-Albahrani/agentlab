@@ -474,3 +474,7 @@ export function inUnitCgroup(cgroupFile: string): boolean {
 
 // Time a step may take before it is worth saying (a host agent that needs nothing should take no time).
 export const SLOW_S = 1;
+
+// A host agent started by this run takes a while to answer (T3 makes its database first): polled every 2 s for 3 min.
+export const ACCOUNTS_POLL_S = 2;
+export const ACCOUNTS_POLLS = 90;

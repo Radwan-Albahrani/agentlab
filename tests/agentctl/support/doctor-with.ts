@@ -23,7 +23,7 @@ import {
   type SafeguardsWslhost,
   type WslHost,
 } from '#agentctl/src/features/safeguards/index.ts';
-import type { SetupPreflight } from '#agentctl/src/features/setup/index.ts';
+import type { SetupPreflight, SetupReadiness } from '#agentctl/src/features/setup/index.ts';
 import {
   StacksPinsService,
   type StacksCoolifyService,
@@ -64,6 +64,7 @@ export interface DoctorParts {
   convert?: Partial<StorageConvert>;
   sets?: Partial<BackupsSets>;
   preflight?: Partial<SetupPreflight>;
+  readiness?: Partial<SetupReadiness>;
   deps?: Partial<Deps>;
   companions?: Partial<CompanionsState>;
   hostAgent?: Partial<HostAgentChecks>;
@@ -112,6 +113,13 @@ export function doctorWith(parts: DoctorParts = {}) {
     problems: () => Effect.succeed([]),
     ...parts.preflight,
   };
+  // the machine's network and Docker checks answer nothing unless a test names them
+  const readiness: SetupReadiness = {
+    inspect: () => Effect.succeed([]),
+    check: () => Effect.void,
+    settle: () => Effect.void,
+    ...parts.readiness,
+  };
   const deps: Deps = { ...DepsService.make(util, StacksPinsService.make(util)), ...parts.deps };
   const companions = { status: () => Effect.succeed(null), ...parts.companions } as CompanionsState;
   const hostAgent = { checks: nothing, ...parts.hostAgent } as HostAgentChecks;
@@ -122,7 +130,7 @@ export function doctorWith(parts: DoctorParts = {}) {
   const probe: DoctorProbe = { ...DoctorProbeService.make(util, wslhost, disks), ...parts.probe };
   const wsl = DoctorWslService.make(util, wslhost);
   const storage = DoctorStorageService.make(util, probe, disks, images, convert, sets);
-  const host = DoctorHostService.make(util, probe, wsl, storage, preflight);
+  const host = DoctorHostService.make(util, probe, wsl, storage, preflight, readiness);
   const safeguards = DoctorSafeguardsService.make(util, probe, { ...Lock.make(), ...parts.lock }, deps);
   const network = DoctorNetworkService.make(util, probe, deploy, pins, net.api, net.permissions, net.setup, net.checks);
   const stacks = DoctorStacksService.make(

@@ -12,6 +12,7 @@ import { SetupAskService, type SetupAsk } from './ask.service.ts';
 import { SetupConfigService, type SetupConfig } from './config.service.ts';
 import { SetupInitService, type SetupInit } from './init.service.ts';
 import { SetupInstallService, type SetupInstall } from './install.service.ts';
+import { SetupReadinessService, type SetupReadiness } from './readiness.service.ts';
 import type { Fails } from '@/core/utils/calling.ts';
 import {
   hasAnswers,
@@ -41,6 +42,7 @@ export class SetupCommand extends Context.Service<SetupCommand, SetupRun>()('age
     install: SetupInstall,
     apply: Apply,
     network: NetworkSetup,
+    readiness: SetupReadiness,
   ): SetupRun {
     // Run a step; when it needs a person, say what and, at a terminal, wait and retry.
     const untilDone = <A>(step: Effect.Effect<A, Fails>, asker: Asker, attempts = 10): Effect.Effect<A, Fails> =>
@@ -73,6 +75,7 @@ export class SetupCommand extends Context.Service<SetupCommand, SetupRun>()('age
           const interactive = opts.interactive ?? (!OUT.json && Boolean(process.stdin.isTTY));
           const asker = ask.asker(flags, interactive, opts.ask ?? ask.readLine);
           const steps: SetupSteps = opts.steps ?? {
+            check: (cfg) => readiness.check(cfg),
             init: () => init.init(configPath),
             install: (cfg) => install.install(cfg, configPath),
             cloudflare: (cfg) =>
@@ -101,6 +104,9 @@ export class SetupCommand extends Context.Service<SetupCommand, SetupRun>()('age
               return yield* new Failed('stopped; nothing was changed');
             yield* settings.writeConfig(configPath, text, asker, flags.yes);
           }
+          // everything the machine must be able to do, before anything is changed: every problem no step can fix, at once
+          // (the config is written by now, so a fix and a rerun carry on from here)
+          yield* untilDone(steps.check(yield* config.load(configPath)), asker);
           yield* steps.init();
           let cfg = yield* config.load(configPath);
           yield* settings.gatherSecrets(cfg, asker);
@@ -127,6 +133,7 @@ export class SetupCommand extends Context.Service<SetupCommand, SetupRun>()('age
     | SetupInstallService
     | ApplyCommand
     | NetworkSetupService
+    | SetupReadinessService
     | DoctorProbeService
     | SecretsService
   > = Layer.effect(
@@ -142,6 +149,7 @@ export class SetupCommand extends Context.Service<SetupCommand, SetupRun>()('age
           yield* SetupInstallService,
           yield* ApplyCommand,
           yield* NetworkSetupService,
+          yield* SetupReadinessService,
         ),
       );
     }),

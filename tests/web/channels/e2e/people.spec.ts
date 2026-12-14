@@ -270,8 +270,13 @@ for (const width of [320, 390]) {
     await search.focus();
     await keyboard(page, 300);
     await search.fill('rami');
-    const box = await search.boundingBox();
-    expect((box?.y ?? Infinity) + (box?.height ?? 0)).toBeLessThanOrEqual(700 - 300);
+    // the page lifts the field above the keyboard a frame or more after it rises
+    await expect
+      .poll(async () => {
+        const box = await search.boundingBox();
+        return (box?.y ?? Infinity) + (box?.height ?? 0);
+      })
+      .toBeLessThanOrEqual(700 - 300);
     await expect(group(page, /^1 person/).getByRole('button', { name: /^Rami Haddad/ })).toBeVisible();
     if (shots) await page.screenshot({ path: shotName(info, `/people#keyboard-${width}`) });
     expect(errors).toEqual([]);

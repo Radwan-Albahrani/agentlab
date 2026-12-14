@@ -1,7 +1,7 @@
 // What the reviews queue runs: a `review` job (its start retried with backoff, a restarted job continuing the chat it
 // started) holds one of the queue's slots until the review ends, and the batch's one "All N reviews done" is its
 // `review-batch` job, the parent of the batch's review jobs (a flow). The jobs themselves are in queue.ts.
-import { delayUntil, handle, idle } from '@agentlab/platform/queue';
+import { delayUntil, handle, idle, type Resume } from '@agentlab/platform/queue';
 import { errorText } from '@agentlab/platform/utils/text';
 import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { DelayedError, UnrecoverableError, type Job } from 'bullmq';
@@ -9,7 +9,7 @@ import type { z } from 'zod';
 import { GitHubError } from '@/features/github/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import type { ReviewEntry } from './shapes.ts';
-import { batchJob, reviewJob, ReviewData, type BatchData } from '@/features/reviews/jobs.ts';
+import { batchJob, reviewJob, type BatchData, type ReviewData } from '@/features/reviews/jobs.ts';
 import { barredEntry, batch, entryOfTask, keepEnded, run, verdictOf } from './batch.ts';
 import { finished } from './card.ts';
 import { finish, wrapUp } from './finish.ts';
@@ -163,13 +163,14 @@ async function stopCancelled(id: string, job: Job, by: string): Promise<void> {
 
 const LOOK_AGAIN_MS = MINUTE_MS; // between looks at a review that waits on the owner
 
-// Whether a review job that failed only because restarts left it stalled can go on: it has not opened its chat yet,
-// or that chat is still known here (the run again follows it, never opens another).
-export function resumable(job: Job): boolean {
-  if (job.name !== reviewJob.name) return true;
-  const data = ReviewData.safeParse(job.data);
-  if (!data.success) return false;
-  return !data.data.task || Boolean(taskOf(data.data.task));
+// What a review job has left to do once its worker went away (a restart, a crash): the review's chat runs in the agent and
+// the companion's pass follows it, so a job that opened its chat only holds the review's slot until it ends, and its
+// run again picks that up (a review that ended meanwhile completes it, never posting again): no restart counts against
+// it. One that has not opened its chat starts over, and the chat's start is keyed by the job's id, so it is never
+// opened twice.
+export function resumeReview(data: z.output<typeof ReviewData>): Resume {
+  if (!data.task) return 'again';
+  return taskOf(data.task) ? 'continues' : 'lost';
 }
 
 // The batch's end, once every review in it ended (its children ran) and no stack has more to come.
@@ -186,7 +187,7 @@ export async function runBatch(_data: z.output<typeof BatchData>, job: Job): Pro
   save();
 }
 
-export const reviewHandlers = [handle(reviewJob, runReview), handle(batchJob, runBatch)];
+export const reviewHandlers = [handle(reviewJob, runReview, resumeReview), handle(batchJob, runBatch)];
 
 // A batch entry still queued whose job is gone (or that never had one: queued by the Python companion) goes back in
 // line: nothing else would ever start it.

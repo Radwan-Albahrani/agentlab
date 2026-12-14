@@ -3,6 +3,7 @@ import { basename, resolve } from 'node:path';
 import { portsOnly, privateNetwork, type Cluster } from '@/core/config.ts';
 import { CHECKOUT, REPO, sizeBytes } from '@/core/util.ts';
 import { render } from '@/features/stacks/index.ts';
+import { SYSBOX_VERSION } from './preflight.ts';
 
 // Where the host runs agentctl and the host programs from (cli/agentctl, the launcher, keeps these current).
 export const BUN = '/opt/agentlab/bun/current/bun';
@@ -29,6 +30,7 @@ export const stepVars = (cfg: Cluster, configPath: string): Record<string, strin
     AGENTLAB_DATA: cfg.data,
     AGENTLAB_DEPLOY: cfg.deploy,
     AGENTLAB_ISOLATION: cfg.isolation,
+    AGENTLAB_SYSBOX_VERSION: SYSBOX_VERSION,
     AGENTLAB_INGRESS: cfg.auth.ingress,
     AGENTLAB_CF_NETWORK: privateNetwork(cfg) ? 'private' : '',
     AGENTLAB_HUB_PORT: String(cfg.auth.hub_port),

@@ -337,7 +337,11 @@ export async function close(poll: Poll, by = ''): Promise<void> {
   await show(poll);
   const text = result(poll);
   const first = text.split('\n')[0] ?? '';
-  await chat.post(poll.channel, poll.ts, first.replace(/[*_:]/g, ''), { md: text, broadcast: true, previews: true });
+  const posted = await chat.post(poll.channel, poll.ts, first.replace(/[*_:]/g, ''), {
+    md: text,
+    broadcast: true,
+    previews: true,
+  });
   const where = `#${chat.channelName(poll.channel) || poll.channel}`;
   const task = taskOf(poll.task);
   const line = `:bar_chart: Poll closed in ${where}${by ? ' by you' : ''}: ${first}`;
@@ -345,7 +349,15 @@ export async function close(poll: Poll, by = ''): Promise<void> {
     await chat.noteOnly(task.channel, task.thread_ts, line);
     task.closed = line;
   }
-  COMP.event('sent', `Poll result in ${where}`, { task: poll.task, to: where, detail: text });
+  COMP.sent({
+    source: 'post',
+    task: poll.task,
+    to: where,
+    title: `Poll result in ${where}`,
+    text,
+    link: chat.messageLink(poll.channel, posted),
+    ok: posted !== null,
+  });
   log.info('poll closed', poll.id);
   save();
 }
