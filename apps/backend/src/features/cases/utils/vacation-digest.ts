@@ -15,11 +15,12 @@ import {
   TEAM_EVENTS,
   VACATION_DIGEST_VIA,
   VACATION_EVENTS,
+  localOf,
   uniqueLines,
 } from '@agentlab/core/vacation-rules';
 import { chat, slack } from '@/features/channels/index.ts';
 import { COMP, config, log, ownerIn } from '@/core/companion-config.ts';
-import { active, event, record } from './vacation-reply.ts';
+import { active, event, record, zone } from './vacation-reply.ts';
 import * as vacationTeam from './vacation-team.ts';
 import {
   keyOf,
@@ -125,6 +126,7 @@ export async function write(when: DigestFacts['when']): Promise<void> {
   const earlier = rec.composing;
   const facts = take(when);
   rec.digest = Date.now();
+  rec.digestDay = localOf(rec.digest, zone()).day; // counted for the owner's day, a quiet one too
   save();
   if (earlier) await post(earlier.facts, plain(earlier.facts)); // a turn that never ended: its facts still go out
   if (empty(facts)) return;

@@ -553,8 +553,8 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   told of each change, and neither keeps a copy. The hub's wording and Slack-only settings (errands, team mode, dry run:
   they need the owner's Slack user token) follow its channels' apps; the bot's `heartbeat.json` says `apps` too. One
   agent can have two companions side by side: each has its own container, secrets folder, queue and state.
-  **Vacation mode** (Slack only, off by default, the owner's own switch on the companion's page, with an optional end
-  date and note) answers for the owner while they are away. Every place is on unless the owner turned it off: direct
+  **Vacation mode** (Slack only, off by default, the owner's own switch on the companion's page, with an optional "back
+  on" day, a digest time and a note) answers for the owner while they are away. Every place is on unless the owner turned it off: direct
   and group messages as one choice, and each channel the companion is a member of, now or later. The setting
   (`vacation_off`) stores the exclusions, so a channel the companion joins is on at once; an earlier release's
   allow-list (`vacation_places`) is converted once, when the companion's channels are known, into the places it left
@@ -615,11 +615,17 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   the reply are kept in the case, and the time is logged. A check that meets the provider's usage limit waits for its
   reset, and the sender is told at once that a reply is on its way; so does a message whose chat could not start for
   the same reason; neither fails. The owner is told of each reply in their direct message with the
-  companion, the mode switches itself off at its end date, and a daily digest (also one when it ends) tells the owner
-  the day in as few words as possible: one short message in their DM with the parts **Done** (what the team got done), **Reminded**
+  companion, the mode switches itself off at 00:00 on the day the owner is back (`vacation_until`, saved as that day,
+  `2026-12-20`, and read in the owner's own time zone: their Slack profile's, kept in the team ledger, UTC until it is
+  known, never the host's; an end an earlier release saved as the last second of a day is converted once, when the
+  zone is known, to the next day, any other saved moment stays that moment), and a daily digest (also one when it
+  ends) tells the owner the day in as few words as possible. The daily one goes at the owner's digest time
+  (`vacation_digest_time`, HH:MM in their zone, 20:00 until they pick one), at the first pass at or after it, once per
+  local day (the record's `digestDay`): a mode that begins after that day's time has its first digest tomorrow, and a
+  new time counts from the next day that has had no digest. A digest is one short message in their DM with the parts **Done** (what the team got done), **Reminded**
   (who, of what), **Toward your goals** (on track or at risk, a line per goal), **Needs you** (held replies, replies
   that could not go), each only when it has something, and one line of counts for the replies sent for them. A day with
-  nothing in it sends none. Writing it is a quiet agent turn of its own (`audit.via` = `vacation digest`, the standard
+  nothing in it sends none (and still counts as that day's digest). Writing it is a quiet agent turn of its own (`audit.via` = `vacation digest`, the standard
   tier), started like a team look: it is given the day's facts (every team look's report lines, the reminders actually
   sent, the counts, the held replies, the goals and notes), may look things up, and sends one message `"to": "digest"`
   that the outbox posts; the code adds the counts line and refuses one over 2000 characters. A turn that fails or sends

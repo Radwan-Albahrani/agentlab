@@ -240,7 +240,7 @@ export function companionPage(v: View, name: string): Json {
       .slice(0, 200), // vacation mode has its own list
     sentThisWeek: sent.filter((e) => now() - e.at < 7 * DAY_MS),
     mine,
-    vacation: vacationInfo(settings, c.apps, mine),
+    vacation: vacationInfo(settings, c.apps, mine, hb.zone ?? 'UTC'),
   };
   if (!out['mine']) {
     // an admin checking on someone else's companion: its health and counts, not its work
@@ -283,7 +283,11 @@ export function companionPage(v: View, name: string): Json {
 // another person's).
 export function companionVacation(v: View, name: string): Json {
   const c = v.services.companions.companion(name, true);
-  const info = vacationInfo(v.services.companions.settings(name), c.apps, true) ?? { on: false, until: null };
+  const info = vacationInfo(v.services.companions.settings(name), c.apps, true, c.heartbeat.zone ?? 'UTC') ?? {
+    on: false,
+    until: null,
+    day: '',
+  };
   const rows = vacationRows(c.events);
   const team = teamRows(c.events);
   return {

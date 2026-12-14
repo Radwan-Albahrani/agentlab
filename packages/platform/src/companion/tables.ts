@@ -336,6 +336,7 @@ export interface Heartbeat {
   workspace?: string;
   channels?: Channel[];
   people?: { id: string; name: string; avatar: string }[];
+  zone?: string; // the owner's time zone (their Slack profile's), for the end of vacation mode
   github?: GithubBeat;
   agent_up?: boolean;
 }

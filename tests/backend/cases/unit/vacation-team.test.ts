@@ -558,15 +558,15 @@ test('the person sees the team, what is missing for each, and the goals; an admi
     [{ key: 'vacation_matters' }, 'Release first'],
     [{ key: 'github_people' }, [{ github: 'ali-dev', slack: 'U_ALI' }]],
   ] as never;
-  const mine = vacationInfo(settings, [], true) as Json;
+  const mine = vacationInfo(settings, [], true, 'UTC') as Json;
   expect(mine['team']).toEqual([
     { id: 'U_ALI', github: ['ali-dev'], missing: [] },
     { id: 'U_BO', github: [], missing: ['github'] },
   ]);
   expect(mine['matters']).toBe('Release first');
   expect(mine['schedule']).toBeUndefined();
-  const admin = vacationInfo(settings, [], false) as Json;
-  expect(Object.keys(admin).sort()).toEqual(['on', 'until']);
+  const admin = vacationInfo(settings, [], false, 'UTC') as Json;
+  expect(Object.keys(admin).sort()).toEqual(['day', 'on', 'until']);
 });
 
 test('the team cannot hold the person, nor someone outside Slack', () => {

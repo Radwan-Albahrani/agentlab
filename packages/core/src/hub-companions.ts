@@ -426,8 +426,10 @@ export type CaseCounts = z.infer<typeof CaseCounts>;
 export const VacationInfo = z.object({
   on: z.boolean(), // in force now: switched on and not past its end
   until: EpochMs.nullable(),
+  day: z.string(), // the day they are back (2026-12-20, the mode ends as it starts, in their zone); '' for an end saved as an exact time, or none
   note: z.string().optional(),
   off: z.array(z.string()).optional(), // 'dms' and the ids of channels the owner turned off (it answers in the rest)
+  digestTime: z.string().optional(), // the time of day (HH:MM, their zone) the daily digest goes out
   can: z.boolean().optional(),
   why: z.string().optional(),
   // the team it keeps moving: each person's Slack id, their linked GitHub logins and what is missing for it to see their work
