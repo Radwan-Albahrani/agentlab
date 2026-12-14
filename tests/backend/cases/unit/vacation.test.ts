@@ -1114,6 +1114,21 @@ test('a redraft flagged again does not tell the sender a second time', async () 
   expect(waitingRow(task)?.body).toContain('They were told you are away');
 });
 
+test('a held case the owner declines leaves no holding entry', async () => {
+  const task = await aContractQuestion();
+  expect(reply.record().holding?.[keyOf(task)]).toBe(true);
+  await click('reply_skip');
+  expect(reply.record().holding?.[keyOf(task)]).toBeUndefined();
+  expect(reply.wasHeld(task)).toBe(false);
+});
+
+test('a held case whose real reply is sent leaves no holding entry', async () => {
+  const task = await aContractQuestion();
+  expect(reply.record().holding?.[keyOf(task)]).toBe(true);
+  await click('reply_send');
+  expect(reply.record().holding?.[keyOf(task)]).toBeUndefined();
+});
+
 test('a message after the reply went is its own follow-up, left alone for the gap as before', async () => {
   on();
   const task = await aMessageFromAlex('can you confirm Monday?');

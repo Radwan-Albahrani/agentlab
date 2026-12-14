@@ -255,7 +255,7 @@ export function frame(task: Task, text: string): string {
 // A reply went: it counts against this conversation's gap, and is one of the day's sent replies.
 export function sent(task: Task, it: Item): void {
   record().replied[taskConv(task)] = Date.now();
-  delete record().holding?.[keyOf(task)];
+  forgetHolding(task);
   save();
   const who = cases.who(task);
   event(VACATION_EVENTS.sent, `Replied to ${who}`, { task: keyOf(task), to: who, detail: it.text ?? '' });
@@ -272,8 +272,16 @@ export function holdingSent(task: Task): void {
 // The sender of this case was already told it was passed on.
 export const wasHeld = (task: Task): boolean => record().holding?.[keyOf(task)] === true;
 
+// The case ended (its reply went, the person chose not to reply, it failed or was stopped): nothing more is drafted for it.
+// Not `answered`: that runs while the case still waits for the person, right after its holding reply.
+export function forgetHolding(task: Task): void {
+  if (record().holding) delete record().holding?.[keyOf(task)];
+  save();
+}
+
 // The person chose not to reply (or to write the reply themselves, which is `sent`).
 export function declined(task: Task): void {
+  forgetHolding(task);
   const who = cases.who(task);
   event(VACATION_EVENTS.skipped, `Left alone: ${who}`, {
     task: keyOf(task),
@@ -297,6 +305,7 @@ export function doneEditing(task: Task): void {
 
 // A reply that could not be sent.
 export function failed(task: Task, why: string): void {
+  forgetHolding(task);
   event(VACATION_EVENTS.failed, `Could not reply to ${cases.who(task)}`, {
     task: keyOf(task),
     to: cases.who(task),

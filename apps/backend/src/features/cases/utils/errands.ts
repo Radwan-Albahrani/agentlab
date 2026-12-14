@@ -355,6 +355,7 @@ export async function stop(task: Task, k: string): Promise<void> {
   const settled = res.ok && (await t3.settles(task.thread));
   COMP.event('stopped', `You stopped: ${task.title}`, { task: k, ok: settled });
   if (settled) {
+    vacationReply.forgetHolding(task);
     await closeHead(task, ':black_square_for_stop: Stopped by you', 'black_square_for_stop');
     await chat.post(task.channel, task.thread_ts, 'Stopped', {
       md: ':black_square_for_stop: Stopped. Nothing more will be done or sent.',
