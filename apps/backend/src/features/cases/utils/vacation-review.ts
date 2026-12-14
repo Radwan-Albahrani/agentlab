@@ -12,6 +12,9 @@
 // made again; neither fails. Each review is kept in the vacation record (so a restart carries on), the draft and what
 // each check said are kept in the case with the time it took, and the owner is told in their DM what went and why.
 //
+// The check is shown what the sender sent (their words, and the files they attached as images, quoted text or names) as
+// well as what the reply carries, so a draft about their screenshot is checked against it.
+//
 // Slack-only (the reply goes to a Slack sender).
 import {
   VACATION_AFTER_RESET_MS,
@@ -29,12 +32,13 @@ import { chat, slack } from '@/features/channels/index.ts';
 import { config, log, ownerIn } from '@/core/companion-config.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import * as errands from './errands.ts';
-import { forReview } from './vacation-files.ts';
+import { forReview, withFileMarkers } from './vacation-files.ts';
 import * as vacationReply from './vacation-reply.ts';
 import {
   AUTO_NOTE,
   askerOf,
   asked,
+  askedWithFiles,
   current,
   event,
   newest,
@@ -113,7 +117,7 @@ export async function look(k: string): Promise<void> {
     return escalate(k, task, it, problems.join(' and '));
   }
   const tier = r.deep ? 'deep' : 'quick';
-  const files = forReview(it);
+  const files = forReview(it, record().received?.[exchangeKey(task, user)] ?? []);
   const res = await t3.triage(
     prompts.vacationCheck({
       who: chat.name(user),
@@ -121,9 +125,10 @@ export async function look(k: string): Promise<void> {
       where: whereOf(task, user).replace(/^in /, ''),
       until: untilWord() ? `until ${untilWord()}` : '',
       note: current().note,
-      asked: asked(task, user),
-      lines: r.context,
+      asked: askedWithFiles(task, user),
+      lines: withFileMarkers(r.context),
       draft: r.draft,
+      sent: files.sent,
       files: files.shown,
       byOwner: r.byOwner === true,
       agentNotes: it.details ?? '',

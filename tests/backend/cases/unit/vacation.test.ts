@@ -30,8 +30,10 @@ import { routing } from '#backend/src/features/companions/index.ts';
 import { CompanionsSettingsService } from '#backend/src/features/companions/settings.service.ts';
 import { useService } from '#backend/src/core/companion-runtime.ts';
 import * as requests from '#backend/src/features/cases/utils/requests.ts';
+import * as errands from '#backend/src/features/cases/utils/errands.ts';
 import * as vacation from '#backend/src/features/cases/utils/vacation.ts';
 import * as reply from '#backend/src/features/cases/utils/vacation-reply.ts';
+import { withFileMarkers } from '#backend/src/features/cases/utils/vacation-files.ts';
 import {
   decisions,
   jobs,
@@ -39,6 +41,7 @@ import {
   keyOf,
   ledger,
   machine,
+  prompts as promptsOf,
   settled,
   state,
   tasking as tasks,
@@ -1408,6 +1411,134 @@ test('a reply the owner asked for still goes through the check for its files, to
   expect(shownImages.at(-1)).toHaveLength(1);
   expect(sentTo('D_U_ALEX')).toHaveLength(2);
   expect(uploadedTo('D_U_ALEX')).toHaveLength(1);
+});
+
+// --- what the sender sent ---------------------------------------------------------------------------------------------------
+
+// A message from Alex with files and no words, the files saved as the channels service saves them.
+async function filesFromAlex(text: string, ...names: string[]): Promise<Task> {
+  spyOn(chat, 'download').mockImplementation((files, folder) => {
+    mkdirSync(join(config.FILES, folder), { recursive: true });
+    return Promise.resolve(
+      (files ?? []).map((f) => {
+        const name = String(f['name']);
+        writeFileSync(join(config.FILES, folder, name), 'x');
+        return join(config.AGENT_FILES, folder, name);
+      }),
+    );
+  });
+  await hear(
+    dm(text, { files: names.map((name) => ({ id: `F_${name}`, name, url_private: `https://files.invalid/${name}` })) }),
+  );
+  await settle();
+  return theTask();
+}
+
+test('a draft that thanks for an image the sender sent is clean, and the check is given that image', async () => {
+  on();
+  const task = await filesFromAlex('', 'logo.png');
+  await draft(task, 'Thanks for the screenshot. The logo is still small on your phone; a fix is in review.');
+  expect(advised[0]).toContain('What Alex sent: the files in those messages (they are theirs, not part of the reply)');
+  expect(advised[0]).toContain('logo.png (PNG image');
+  expect(advised[0]).toContain('shown to you as an image');
+  expect(advised[0]).toContain('supports a draft that thanks them for it or describes what it shows');
+  expect(advised[0]).toContain('No file goes with it.');
+  expect(shownImages[0]).toHaveLength(1);
+  expect(shownImages[0]?.[0]).toBe(join(config.AGENT_FILES, task.outbox, 'logo.png'));
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('sent');
+});
+
+test('a message of an image alone reads "[sent an image: logo.png]" to the check, never empty', async () => {
+  on();
+  const task = await filesFromAlex('', 'logo.png', 'notes.pdf');
+  await draft(task, 'Thanks, I will look at it.');
+  expect(advised[0]).toContain('Alex wrote:\n[sent an image: logo.png] [sent a file: notes.pdf]\n');
+  expect(advised[0]).not.toContain('(nothing)');
+  expect(advised[0]).toContain('notes.pdf (PDF file');
+  expect(shownImages[0]).toHaveLength(1); // the PDF is named but not shown as an image
+});
+
+test('the conversation lines say who sent a file: a message with no words reads as the file it sent', () => {
+  expect(
+    withFileMarkers([
+      '[10:00] Alex: ',
+      '    files (fetch by id): logo.png [F1], my notes.pdf [F2]',
+      '[10:01] Jo: looks off',
+      '    files (fetch by id): old.JPG [F3]',
+    ]),
+  ).toEqual([
+    '[10:00] Alex: [sent an image: logo.png] [sent a file: my notes.pdf]',
+    '[10:01] Jo: looks off [sent an image: old.JPG]',
+  ]);
+  expect(withFileMarkers(['    files (fetch by id): lone.png [F9]'])).toEqual([
+    '    files (fetch by id): lone.png [F9]',
+  ]);
+});
+
+test('the check carries up to half its images for what the sender sent, and the reply gets the rest', async () => {
+  on();
+  const task = await filesFromAlex('', 'in1.png', 'in2.png', 'in3.png', 'in4.png', 'in5.png');
+  const out = ['out1.png', 'out2.png', 'out3.png', 'out4.png'];
+  saved(task, ...out);
+  await draft(task, 'Thanks, here are mine.', { files: out });
+  const seen = (shownImages[0] ?? []).map((p) => p.split('/').at(-1));
+  expect(seen).toEqual(['in1.png', 'in2.png', 'in3.png', 'out1.png', 'out2.png', 'out3.png']);
+  expect(advised[0]).toContain('in4.png (PNG file'); // over the budget of images: named, not shown
+  expect(advised[0]).toContain('out4.png (PNG file');
+});
+
+test('what the sender did not use of its half goes to the reply', async () => {
+  on();
+  const task = await filesFromAlex('', 'in1.png');
+  const out = ['out1.png', 'out2.png', 'out3.png', 'out4.png', 'out5.png', 'out6.png'];
+  saved(task, ...out);
+  await draft(task, 'Thanks, here are mine.', { files: out });
+  expect((shownImages[0] ?? []).map((p) => p.split('/').at(-1))).toEqual([
+    'in1.png',
+    'out1.png',
+    'out2.png',
+    'out3.png',
+    'out4.png',
+    'out5.png',
+  ]);
+});
+
+test('the sender files stay for the second check: a repaired draft is shown them again', async () => {
+  on();
+  const task = await filesFromAlex('', 'logo.png');
+  agentHears();
+  answers.push(verdict('fix', { why: 'drop the promise' }), verdict('clean'));
+  await draft(task, 'Sam will fix it on Monday.');
+  await draft(task, 'Thanks for the screenshot.');
+  expect(shownImages).toHaveLength(2);
+  expect(shownImages[1]).toHaveLength(1);
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+});
+
+test('a repaired draft is checked against the same conversation lines as the first', async () => {
+  on();
+  const gathered = ['[10:00] Alex: is the logo fixed?', '[10:01] Jo: it is in review'];
+  spyOn(errands, 'gather').mockResolvedValue([gathered, []]);
+  const task = await aMessageFromAlex('is the logo fixed?');
+  agentHears();
+  answers.push(verdict('fix', { why: 'drop the promise' }), verdict('clean'));
+  await draft(task, 'Sam will fix it on Monday.');
+  await draft(task, 'It is in review.');
+  expect(advised).toHaveLength(2);
+  for (const prompt of advised) {
+    expect(prompt).toContain('- [10:00] Alex: is the logo fixed?');
+    expect(prompt).toContain('- [10:01] Jo: it is in review');
+  }
+  expect(reply.record().context?.[keyOf(task)]).toBeUndefined(); // the reply went: the exchange is over
+});
+
+test('a fix instruction tells the agent to resubmit and to report only what it changed, with no talk of internal files', () => {
+  const text = promptsOf.vacationFix({ who: 'Alex', why: 'drop the promise' });
+  expect(text).toContain('drop the promise');
+  expect(text).toContain('sends the reply after the check, so do not look at whether it went');
+  expect(text).toContain('says only what you changed in the reply');
+  expect(text).not.toContain('receipts');
 });
 
 // --- the cheap first look and the full process -----------------------------------------------------------------------------
