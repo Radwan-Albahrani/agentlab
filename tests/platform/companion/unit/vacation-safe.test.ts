@@ -34,7 +34,13 @@ test('ledger items gain a NULL safe with every row kept, a copy is kept, and a s
   const path = join(dir, 'companion.db');
   const client = new Database(path, { create: true });
   client.run('pragma foreign_keys = on');
-  migrate(drizzle({ client }), COMPANION_MIGRATIONS.slice(0, -3));
+  migrate(
+    drizzle({ client }),
+    COMPANION_MIGRATIONS.slice(
+      0,
+      COMPANION_MIGRATIONS.findIndex((m) => m.name === '0008_vacation_safe'),
+    ),
+  );
   const meta = client.query('insert into meta (key, value, at_ms) values (?, ?, ?)');
   for (const step of [FOLD_STEP, COLUMNS_STEP, POLLS_PULLS_STEP]) meta.run(step, '{}', 1000);
   client.run("insert into tasks (id, created_ms, updated_ms) values ('t', 1, 2)");
