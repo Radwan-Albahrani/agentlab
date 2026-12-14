@@ -10,7 +10,7 @@ import { GitHubError } from '@/features/github/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import type { ReviewEntry } from './shapes.ts';
 import { batchJob, reviewJob, ReviewData, type BatchData } from '@/features/reviews/jobs.ts';
-import { barredEntry, batch, keepEnded, run, verdictOf } from './batch.ts';
+import { barredEntry, batch, entryOfTask, keepEnded, run, verdictOf } from './batch.ts';
 import { finished } from './card.ts';
 import { finish, wrapUp } from './finish.ts';
 import { config, COMP, log, machine, reviewOf, save, state } from './host.ts';
@@ -29,6 +29,19 @@ const LIMIT_LOOK_MS = 10 * MINUTE_MS; // a start held by the usage limit looks a
 // The entry a review job runs, in the current batch.
 function entryOf(jobId: string): ReviewEntry | null {
   return run().findLast((e) => e.job === jobId) ?? null;
+}
+
+// Whether a review of this PR other than the job's own runs: asked again while one runs, the new one waits for it to end,
+// then reads the PR's newest head. The job's own earlier attempt (a retry after its worker died) never counts, nor does a
+// running review whose job is not active on the queue any more.
+async function earlierRunning(prId: string, jobId: string): Promise<boolean> {
+  for (const [key, t] of Object.entries(state.tasks)) {
+    if (reviewOf(t).id !== prId || !machine.running(t)) continue;
+    const other = entryOfTask(key);
+    if (other?.job === jobId) continue;
+    if (!onQueue() || (other && (await jobState(other)).state === 'active')) return true;
+  }
+  return false;
 }
 
 // A start that failed for a passing reason (T3, GitHub or the network down) is tried again.
@@ -88,9 +101,7 @@ export async function runReview(data: z.output<typeof ReviewData>, job: Job, can
     if (!e || verdictOf(e)) e = await joinBatch(item, id); // retried after it failed, or its batch ended
     if (barredEntry(e)) return declined(e);
     if (!(await t3.agentUp())) await later_(job, AGENT_WAIT_MS, 'the agent is restarting');
-    // asked again while an earlier review of the PR runs: this one waits for it to end, then reads the PR's newest head
-    if (Object.values(state.tasks).some((t) => reviewOf(t).id === data.id && machine.running(t)))
-      await later_(job, SLOT_LOOK_MS, 'the earlier review of it');
+    if (await earlierRunning(data.id, id)) await later_(job, SLOT_LOOK_MS, 'the earlier review of it');
     // a review started now would hit the limit too: the job sleeps until it resets, looking again every LIMIT_LOOK_MS
     const limited = await limitedUntil();
     if (limited)
