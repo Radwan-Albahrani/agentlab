@@ -33,13 +33,14 @@ import {
   machine,
   settled,
   state,
+  store,
   tasking as tasks,
   type Json,
   type Poll,
   type Task,
 } from '#backend/src/features/tasks/index.ts';
 import { say } from '@agentlab/platform/chat/when';
-import { HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
+import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS, stamp } from '@agentlab/platform/utils/time';
 import { Effect } from 'effect';
 import { agentSends, receipts } from '#tests/backend/support/companion/helpers-decisions.ts';
 import { knowPeople, pythonAsk } from '#tests/backend/support/companion/helpers-routing.ts';
@@ -636,6 +637,20 @@ test('an errand has no copy to copy again: refused with why, and nothing is post
   expect(JSON.stringify(outcome)).toContain('answered in the sender');
   expect(bot.messages).toHaveLength(before);
   expect(notes()).toBe(noted + 1); // and the activity says it too
+});
+
+test('a settled task that is no longer in memory is read on demand: its ask is refused with the reason, not as gone', async () => {
+  const [task] = await started('Announce it', '', true);
+  ended(task);
+  task.start = stamp(Date.now() - 5 * DAY_MS);
+  task.ended = task.start;
+  store.save();
+  store.reload();
+  expect(keyOf(task) in state.tasks).toBe(false);
+  const copy = await outcomeOf({ type: 'remirror', task: keyOf(task) });
+  expect(JSON.stringify(copy)).toContain('Only a case');
+  const stopped = await outcomeOf({ type: 'stop', task: keyOf(task) });
+  expect(JSON.stringify(stopped)).toContain('not running');
 });
 
 test('stop says when it did nothing, and a decision that is gone says so', async () => {
