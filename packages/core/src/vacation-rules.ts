@@ -193,6 +193,10 @@ export const SCOPE_WORDS: Record<Scope, string> = {
   bot: 'a message to the companion',
 };
 
+// Where a message in a private chat was written, in the words of its scope: a direct message (Slack's D ids), else a group
+// message. The first card and every later card about the sender say it the same way.
+export const privateChatWords = (channel: string): string => SCOPE_WORDS[channel.startsWith('D') ? 'dm' : 'group'];
+
 // --- the check of a draft -------------------------------------------------------------------------------------------------
 
 export interface Check {
@@ -378,6 +382,8 @@ export const TEAM_EVENT_KINDS: readonly string[] = Object.values(TEAM_EVENTS);
 // A task started by the team watch says so in its audit's `via`; so does the one that writes the daily digest.
 export const VACATION_TEAM_VIA = 'vacation team';
 export const VACATION_DIGEST_VIA = 'vacation digest';
+// A teammate's reply to a reminder of the team watch starts a case in the owner's DM; it says so in its audit's `via`.
+export const REMINDER_REPLY_VIA = 'a reply to a reminder';
 
 // The lines with each told once: two looks reporting the same thing in other case or punctuation are one.
 export function uniqueLines(lines: readonly string[]): string[] {

@@ -30,7 +30,8 @@ import type { Job } from 'bullmq';
 import { Effect } from 'effect';
 import { useService } from '@/core/companion-runtime.ts';
 import { pathExists } from '@/core/files.ts';
-import { chat } from '@/features/channels/index.ts';
+import { chat, send, sentError } from '@/features/channels/index.ts';
+import { conversations } from '@/features/conversations/index.ts';
 import { reviewing as reviews } from '@/features/reviews/index.ts';
 import {
   attachments,
@@ -124,7 +125,7 @@ export function resolve(task: Task, to: unknown): [string, string, string] {
   const asker = vacationReply.askerNamed(task, t);
   if (asker) return ['requester', chat.name(asker), ''];
   if (low === 'private' || low === 'dm') {
-    if (!chat.isGuest(task.channel))
+    if (conversations.placeOf(task) !== 'asker')
       return ['', '', '"private" only moves a guest mention into a DM; this conversation is not one'];
     return ['private', chat.name(p.user), ''];
   }
@@ -342,7 +343,7 @@ async function message(task: Task, it: Item): Promise<void> {
     let tts: string | null = task.thread_ts;
     if (to === 'owner') {
       // the owner's own ask in a group: its thread in their private chat, not the group
-      [ch, tts] = !task.case && !chat.isDm(task.channel) ? await cases.ownerDm(task) : await cases.ownerPlace(task);
+      [ch, tts] = await conversations.spot(task, true);
     } else if (machine.place(task) === 'source' && task.source_ch && task.source_thread) {
       [ch, tts] = [task.source_ch, task.source_thread]; // a tag in the thread a case came from is answered there
     } else if (machine.place(task) === 'owner_dm' && task.owner_dm) {
@@ -353,15 +354,29 @@ async function message(task: Task, it: Item): Promise<void> {
     const md = text + (held ? `\n:no_entry: Held back: ${held}` : '');
     const files = attachments.ready(it).length > 0;
     const apart = files && chars(md) > CAPTION_MAX; // too long for a caption: it goes as messages first, then the files
+    const posts = Boolean(md) && (!files || apart); // else the files carry the words as their caption
     let cut = '';
-    if (md && (!files || apart)) {
-      if (!(await chat.post(ch, tts, text.slice(0, 150) || 'Files', { md }))) {
-        ledger.move(task, it, 'failed', `${chat.APP()} didn't take it: ${chat.lastError()}`.slice(0, 300));
-        return;
-      }
-      cut = chat.partial();
+    const ts = await send({
+      source: 'message',
+      task: store.keyOf(task),
+      to: to === 'owner' ? 'you' : it.label || to,
+      title: `Message to ${to === 'owner' ? 'you' : it.label || 'the thread'}`,
+      notify: text.slice(0, 150) || 'Files',
+      text: md,
+      channel: ch,
+      thread: tts,
+      filesOnly: !posts,
+      post: { md },
+      upload: async () => {
+        cut = posts ? chat.partial() : ''; // read before the files change what the app last said
+        if (files) await attachments.upload(it, [[ch, tts]], apart ? null : md || null);
+        return attachments.sentNames(it);
+      },
+    });
+    if (posts && ts === null) {
+      ledger.move(task, it, 'failed', `${chat.APP()} didn't take it: ${sentError()}`.slice(0, 300));
+      return;
     }
-    if (files) await attachments.upload(it, [[ch, tts]], apart ? null : md || null);
     ledger.move(
       task,
       it,

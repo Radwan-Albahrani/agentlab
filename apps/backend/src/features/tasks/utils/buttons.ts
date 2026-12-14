@@ -2,7 +2,7 @@
 // card's taken off once decided.
 import type { OnAction } from '@agentlab/platform/chat';
 import { chat } from '@/features/channels/index.ts';
-import { cases, isOwner, log } from './host.ts';
+import { conversations, isOwner, log } from './host.ts';
 import type { Action, Item, Task } from './shapes.ts';
 import { keyOf, taskIn, taskOf } from './state.ts';
 
@@ -29,7 +29,7 @@ export async function updateCard(task: Task, it: Item, card: string, text: strin
   if (!at) return false;
   if (await chat.update(at.ch, card, text, { md: it.md ?? null, note: line, firstPiece: true })) return true;
   log.warn('could not update the card', keyOf(task), it.id, chat.lastError());
-  let where: [string, string | null] = await cases.ownerPlace(task);
+  let where: [string, string | null] = await conversations.spot(task);
   if (at.ch !== where[0]) where = [at.ch, null];
   await chat.noteOnly(
     where[0],

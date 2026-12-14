@@ -3,7 +3,8 @@
 // right now reads as empty: the screens show the companion without its work rather than fail.
 import { Database as Sqlite } from 'bun:sqlite';
 import { events, messages, type Label } from '@agentlab/platform/companion';
-import { and, asc, count, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { TEAM_EVENT_KINDS, VACATION_EVENT_KINDS } from '@agentlab/core/vacation-rules';
+import { and, asc, count, desc, eq, inArray, isNull, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { Context, Effect, Layer } from 'effect';
 import { existsSync } from 'node:fs';
@@ -23,12 +24,14 @@ import {
   EMPTY,
   escapeLike,
   eventRow,
+  needsWhere,
   EVENTS_SHOWN,
   MESSAGES_SHOWN,
   OUTCOME,
   POLLS_SHOWN,
   pollRecord,
   pullRecord,
+  sentEvent,
   sentRow,
   TASKS_SHOWN,
   type Board,
@@ -85,29 +88,71 @@ export class CompanionsReaderRepository extends Context.Service<
     const readTasks = (ledger: boolean, where: SQL | undefined, limit: number, offset: number) =>
       Effect.gen(function* readingTasks() {
         const db = yield* Database;
-        const q = db.select(CARD).from(tasks).$dynamic();
+        const q = db
+          .select({ ...CARD, you: sql<number>`${needsWhere()}` })
+          .from(tasks)
+          .$dynamic();
         const filtered = where ? q.where(where) : q;
         const rows = filtered.orderBy(desc(tasks.createdMs), desc(tasks.id)).limit(limit).offset(offset).all();
         const ids = rows.map((r) => r.id);
         const items = ledger ? yield* ledgers.itemsOf(ids) : new Map<string, Json[]>();
         const lines = ledger ? yield* ledgers.linesOf(ids) : new Map<string, Json[]>();
         return rows.map((r): Task => ({
-          ...cardOf(r),
+          ...cardOf(r, Boolean(r.you)),
           items: items.get(r.id) ?? [],
           conversation: lines.get(r.id) ?? [],
         }));
       });
 
+    // Is the messages table there with the columns that say where a message is (a database the companion has not migrated
+    // yet reads as having no messages)?
+    const hasMessages = (db: Db): boolean =>
+      db.all(sql`select 1 from pragma_table_info('messages') where name = 'why'`).length > 0;
+
+    // Vacation mode's and the team watch's events have a page of their own; the feed shows none of them.
+    const OWN_PAGE = [...VACATION_EVENT_KINDS, ...TEAM_EVENT_KINDS];
+
+    // The activity feed, newest first: what happened (the events) and the messages that went out, each message one line:
+    // a notice to the owner only when it did not go.
     const readEvents = Effect.gen(function* readingEvents() {
       const db = yield* Database;
-      return db.select().from(events).orderBy(desc(events.at), desc(events.id)).limit(EVENTS_SHOWN).all().map(eventRow);
+      const happened = db
+        .select()
+        .from(events)
+        .where(or(isNull(events.kind), notInArray(events.kind, [...OWN_PAGE, 'sent'])))
+        .orderBy(desc(events.at), desc(events.id))
+        .limit(EVENTS_SHOWN)
+        .all()
+        .map(eventRow);
+      const went = hasMessages(db)
+        ? db
+            .select()
+            .from(messages)
+            .where(or(ne(messages.source, 'notice'), eq(messages.ok, false)))
+            .orderBy(desc(messages.at), desc(messages.id))
+            .limit(EVENTS_SHOWN)
+            .all()
+            .map(sentEvent)
+        : [];
+      return [...happened, ...went].sort((a, b) => b.at - a.at).slice(0, EVENTS_SHOWN);
+    });
+
+    const readVacation = Effect.gen(function* readingVacation() {
+      const db = yield* Database;
+      return db
+        .select()
+        .from(events)
+        .where(inArray(events.kind, OWN_PAGE))
+        .orderBy(desc(events.at), desc(events.id))
+        .limit(EVENTS_SHOWN)
+        .all()
+        .map(eventRow);
     });
 
     // The newest messages that went out; none from a database the companion has not migrated to the messages table yet.
     const readSent = Effect.gen(function* readingSent() {
       const db = yield* Database;
-      const made = db.all(sql`select 1 from sqlite_master where type = 'table' and name = 'messages'`);
-      if (!made.length) return [];
+      if (!hasMessages(db)) return [];
       return db
         .select()
         .from(messages)
@@ -223,6 +268,7 @@ export class CompanionsReaderRepository extends Context.Service<
               return {
                 tasks: yield* readTasks(detail, undefined, TASKS_SHOWN, 0),
                 events: yield* readEvents,
+                vacation: yield* readVacation,
                 sent: yield* readSent,
                 polls: yield* readPolls,
                 pulls: yield* readPulls,
@@ -264,14 +310,10 @@ export class CompanionsReaderRepository extends Context.Service<
                 counts[f] = db.select({ n: count() }).from(tasks).where(caseWhere(f)).get()?.n ?? 0;
               }
               const page = limit > 0 ? yield* readTasks(true, caseWhere(show), Math.min(limit, 500), 0) : [];
-              // each case's open and needs-you, by the filters' own SQL
+              // each case's open, by the filter's own SQL (its needs_you is read with the card)
               const flags = new Map(
                 db
-                  .select({
-                    id: tasks.id,
-                    open: sql<number>`${caseWhere('open')}`,
-                    you: sql<number>`${caseWhere('you')}`,
-                  })
+                  .select({ id: tasks.id, open: sql<number>`${caseWhere('open')}` })
                   .from(tasks)
                   .where(
                     inArray(
@@ -280,13 +322,9 @@ export class CompanionsReaderRepository extends Context.Service<
                     ),
                   )
                   .all()
-                  .map((r) => [r.id, [Boolean(r.open), Boolean(r.you)]] as const),
+                  .map((r) => [r.id, Boolean(r.open)] as const),
               );
-              const out = page.map((t) => ({
-                ...t,
-                open: flags.get(t.id)?.[0] ?? false,
-                needs_you: flags.get(t.id)?.[1] ?? false,
-              }));
+              const out = page.map((t) => ({ ...t, open: flags.get(t.id) ?? false }));
               return { counts, cases: out, total: counts[show] };
             }),
           );

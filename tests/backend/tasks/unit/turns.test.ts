@@ -554,7 +554,7 @@ test('an errand that needs nothing closes quietly', async () => {
   await tasks.tick(t);
   expect(machine.outcome(t)).toBe('nothing_to_do');
   expect(t.phase).toBe('nothing_to_do');
-  expect(t.closed?.endsWith('Nothing needed')).toBe(true);
+  expect(t.closed).toContain('Nothing to do');
   expect(bot.messages).toEqual([]);
   const last = ledger.items(t).at(-1);
   expect([last?.state, last?.text]).toEqual(['silent', 'only Sam can decide this']);
@@ -566,9 +566,9 @@ async function errandTurn(items: unknown[]): Promise<[Task, unknown[][]]> {
   const seen: unknown[][] = [];
   const closeHead = errands.closeHead;
   const afterTurn = errands.afterTurn;
-  spyOn(errands, 'closeHead').mockImplementation(async (t, line, emoji) => {
-    seen.push(['head', line, machine.running(t)]);
-    await closeHead(t, line, emoji);
+  spyOn(errands, 'closeHead').mockImplementation(async (t, phase, status) => {
+    seen.push(['head', status?.ended ?? phase, machine.running(t)]);
+    await closeHead(t, phase, status);
   });
   spyOn(errands, 'afterTurn').mockImplementation(async (t, completed) => {
     seen.push(['after_turn', completed, machine.running(t)]);
@@ -584,11 +584,11 @@ test('an errand needing nothing closes its head then sends what waited while its
   t3Quiet();
   const [t, seen] = await errandTurn([{ type: 'no_action', why: 'only Sam can decide this' }]);
   expect(seen).toEqual([
-    ['head', ':white_check_mark: Nothing needed', true],
+    ['head', 'nothing', true],
     ['after_turn', true, true],
   ]);
   expect(machine.outcome(t)).toBe('nothing_to_do');
-  expect(t.closed?.endsWith('Nothing needed')).toBe(true);
+  expect(t.closed).toContain('Nothing to do');
 });
 
 test('any other errand turn leaves the head and sends what waited', async () => {

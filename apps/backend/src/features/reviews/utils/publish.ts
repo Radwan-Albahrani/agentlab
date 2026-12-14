@@ -5,12 +5,11 @@ import type { Counts, Detail } from '@agentlab/platform/companion';
 import { isRecord, pyStr as str } from '@agentlab/platform/utils/json';
 import { shortSha } from '@agentlab/platform/utils/text';
 import * as triage from '@agentlab/platform/review/triage';
-import { chat } from '@/features/channels/index.ts';
 import { GitHubError, type GitHub } from '@/features/github/index.ts';
 import type { Json, Task } from '@/features/tasks/index.ts';
 import { askers, entryOfTask } from './batch.ts';
 import { finish, rerunOf } from './finish.ts';
-import { boxes, config, COMP, later, keyOf, reviewOf, save } from './host.ts';
+import { boxes, config, COMP, later, keyOf, reviewOf, save, send } from './host.ts';
 import { app } from './lookup.ts';
 import { publishing, tellAuthor, verdictFrom } from './posted.ts';
 import * as report from './report.ts';
@@ -43,7 +42,16 @@ export async function publishReview(task: Task, box: string, data: Json): Promis
   const tts = task.thread_ts;
   const a = app();
   if (!a) {
-    await chat.post(ch, tts, 'Not posted', { md: ':warning: The review is ready, but the GitHub App is not set up.' });
+    await send({
+      source: 'notice',
+      task: keyOf(task),
+      to: 'you',
+      title: 'Not posted',
+      text: 'The review is ready, but the GitHub App is not set up.',
+      channel: ch,
+      thread: tts,
+      post: { md: ':warning: The review is ready, but the GitHub App is not set up.' },
+    });
     return;
   }
   const head = r.head ?? ''; // the reviewed commit, not the PR's current head

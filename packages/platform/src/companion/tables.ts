@@ -32,7 +32,9 @@ export const events = sqliteTable(
 );
 
 // Every message that went to a person or channel, once, whatever produced it (CompanionStore.sent): the hub's Sent list
-// reads it. `task` is the key of the task or case it belongs to; `link` the chat app's link to the message.
+// reads it, and so do the digest's thread and the activity feed. `task` is the key of the task or case it belongs to;
+// `link` the chat app's link to the message; `channel`, `ts` and `thread` where it is (null on a row older than them, or
+// one that did not go); `why` what the chat app said when it did not take it.
 export const messages = sqliteTable(
   'messages',
   {
@@ -46,8 +48,16 @@ export const messages = sqliteTable(
     files: jsonColumn('files', z.array(z.string())).notNull(),
     link: text('link').notNull().default(''),
     ok: integer('ok', { mode: 'boolean' }).notNull().default(true),
+    channel: text('channel'),
+    ts: text('ts'),
+    thread: text('thread'),
+    why: text('why').notNull().default(''),
   },
-  (t) => [index('messages_at').on(t.at), index('messages_source').on(t.source, t.at)],
+  (t) => [
+    index('messages_at').on(t.at),
+    index('messages_source').on(t.source, t.at),
+    index('messages_ts').on(t.channel, t.ts),
+  ],
 );
 
 // The companion's own state, one JSON document per key; the hub ignores it.

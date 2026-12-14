@@ -26,6 +26,7 @@ const task = (over: Partial<Task>): Task =>
     items: [],
     route: null,
     capabilities: { copyAgain: { ok: false, reason: 'No copy.' }, stop: { ok: true } },
+    view: { kind: 'task', phase: 'drafting' },
     ...over,
   }) as Task;
 

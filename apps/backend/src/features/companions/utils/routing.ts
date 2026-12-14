@@ -10,7 +10,9 @@ import {
   vacationReply,
   vacationTeam,
 } from '@/features/cases/index.ts';
-import { chat } from '@/features/channels/index.ts';
+import { chat, send } from '@/features/channels/index.ts';
+import { REMINDER_REPLY_VIA } from '@agentlab/core/vacation-rules';
+import { conversations } from '@/features/conversations/index.ts';
 import { config, dryRun, isOwner } from '@/core/companion-config.ts';
 import { drafts, posts } from '@/features/posts/index.ts';
 import * as jobCommands from './job-commands.ts';
@@ -28,6 +30,19 @@ import {
 } from '@/features/tasks/index.ts';
 import { watchChat as watches } from '@/features/watches/index.ts';
 
+// What the companion says to a person who wrote to it, posted and recorded as sent to them.
+async function tell(channel: string, thread: string, user: string | null, text: string, md?: string): Promise<void> {
+  await send({
+    source: user ? 'message' : 'notice',
+    to: user ? chat.name(user) : chat.channelName(channel) || 'a thread',
+    title: text.slice(0, 200),
+    text,
+    channel,
+    thread,
+    ...(md ? { post: { md } } : {}),
+  });
+}
+
 async function refuse(channel: string, threadTs: string, user: string | null): Promise<void> {
   // A public bot (Telegram): once per person, wherever they write, and no name of the owner (anyone can find it and
   // write to it); else (Slack): once per thread, naming the owner (a colleague in the workspace)
@@ -38,13 +53,10 @@ async function refuse(channel: string, threadTs: string, user: string | null): P
   save();
   const can = (await reviewsFrom(user, channel)) ? ', but I can review a pull request: send me its GitHub link' : '';
   if (pub) {
-    await chat.post(channel, threadTs, `Hi, I'm a private assistant and only take tasks from my owner${can}.`);
+    await tell(channel, threadTs, user, `Hi, I'm a private assistant and only take tasks from my owner${can}.`);
   } else {
-    await chat.post(
-      channel,
-      threadTs,
-      `Hi ${chat.mention(String(user))}, I only take tasks from ${chat.mention(chat.owner(channel))}${can}.`,
-    );
+    const owner = chat.mention(chat.owner(channel));
+    await tell(channel, threadTs, user, `Hi ${chat.mention(String(user))}, I only take tasks from ${owner}${can}.`);
   }
 }
 
@@ -54,7 +66,7 @@ async function refuseNotAdmin(channel: string, threadTs: string, user: string): 
   if (state.refused.includes(k)) return;
   state.refused.push(k);
   save();
-  await chat.post(channel, threadTs, `Hi ${chat.mention(user)}, only this group's admins can ask me for work here.`);
+  await tell(channel, threadTs, user, `Hi ${chat.mention(user)}, only this group's admins can ask me for work here.`);
 }
 
 // Can this colleague ask for pull request reviews here (the hub's setting; never in dry run)?
@@ -110,11 +122,13 @@ export async function route(msg: Message): Promise<void> {
   if (followed) cases.inThread(followed, msg); // a case follows its whole thread, whoever writes, tagged or not
   // a person's answer to a message a task sent them, on any app, goes back to that task (never as work of their own)
   const back = followed || isOwner(user) ? undefined : posts.repliedTo(msg, chat.hasAccessIn(ch, user));
-  if (back) {
+  if (back && 'task' in back) {
     later('answer', () => tasks.answered(back.task, msg));
     later('people', () => posts.answeredOn(back.task, user ?? ''));
     return;
   }
+  // a teammate's reply to a team reminder opens a case whose first message is the reminder
+  const reminder = back?.reminder.text ?? '';
   if (msg.reply) return; // a contact's answer no task is waiting for: dropped, never a call
   // vacation mode's team watch: a teammate's "snooze" to the bot's own direct messages
   if (inDm && !isOwner(user) && chat.actsAsOwner(ch) && (await ownDm(ch)) && (await vacationTeam.snoozed(msg))) return;
@@ -125,7 +139,11 @@ export async function route(msg: Message): Promise<void> {
   // vacation mode (the owner's Slack token) comes after what the companion already does with a message: a message to the
   // owner (not to the bot) is the first thing it takes; a message to the bot itself is taken below, only when its sender
   // may not give the bot work and it is not a review request.
-  if (!(mentioned || (inDm && (await ownDm(ch)))) && chat.actsAsOwner(ch) && (await vacation.noticed(msg, false)))
+  if (
+    !(mentioned || (inDm && (await ownDm(ch)))) &&
+    chat.actsAsOwner(ch) &&
+    (await vacation.noticed(msg, false, reminder))
+  )
     return;
   const words = chat.ask(text, ch).trim();
   if (
@@ -168,7 +186,7 @@ export async function route(msg: Message): Promise<void> {
   if (user && !isOwner(user) && !dryRun() && reviews.ownsPulls(user) && (await botReads(msg))) {
     const done = await reviews.control(user, words);
     if (done) {
-      await chat.post(ch, tts, done.plain, { md: done.md });
+      await tell(ch, tts, user, done.plain, done.md);
       return;
     }
   }
@@ -183,7 +201,7 @@ export async function route(msg: Message): Promise<void> {
   }
   if (!chat.hasAccessIn(ch, user)) {
     // vacation mode: someone who may not give the bot work wrote to it, which is a message for the owner
-    if (chat.actsAsOwner(ch) && (await vacation.noticed(msg, true))) return;
+    if (chat.actsAsOwner(ch) && (await vacation.noticed(msg, true, reminder))) return;
     if (!inDm || (await ownDm(ch))) await refuse(ch, tts, user);
     return;
   }
@@ -200,12 +218,13 @@ export async function route(msg: Message): Promise<void> {
     }
     if (task) later('follow-up', () => tasks.followUp(task, text, files, ts, placeIn(task, ch), user));
     else if (mentioned || !thr || topicDm(ch, inDm, thr)) {
-      later('task', () => tasks.start(ch, tts, ts, text, null, user));
+      const via = reminder ? REMINDER_REPLY_VIA : null;
+      later('task', () => tasks.start(ch, tts, ts, text, null, user, false, via, reminder));
     }
     return;
   }
   // the owner writes in a task's own thread in their private chat (where its replies for others wait): it is told to the task
-  const own = inDm && thr && !taskIn(ch, thr) ? cases.ownedDm(ch, thr) : undefined;
+  const own = inDm && thr && !taskIn(ch, thr) ? conversations.ownedBy(ch, thr) : undefined;
   if (own) {
     later('follow-up', () => tasks.followUp(own, text, files, ts, 'owner_dm'));
     return;
@@ -244,7 +263,7 @@ export async function route(msg: Message): Promise<void> {
   const task = threadCase(ch, tts);
   const review = thr && (mentioned || inDm) ? reviews.forReply(ch, thr, text, { others: Boolean(task) }) : null;
   if (review === 'which') {
-    later('which review', () => reviews.which(ch, tts)); // tts is thr here: a review only answers in a thread
+    later('which review', () => reviews.which(ch, tts, user)); // tts is thr here: a review only answers in a thread
   } else if (review) {
     later('review answer', () => reviews.answer(review, text, files, ts));
   } else if (task && (mentioned || inDm)) {

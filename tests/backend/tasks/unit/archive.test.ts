@@ -137,6 +137,22 @@ test('a task with an item waiting on the owner, or a case, stays in memory', () 
   expect(restart()).toEqual(['C1:1.1', 'C1:2.1']);
 });
 
+test('a task the owner reads in a DM thread (owner_dm), a case, or one that moved is never settled out of memory', () => {
+  finished('1.1', { owner_dm: '9.1' });
+  finished('2.1', { moved: true });
+  finished('3.1', {
+    case: { head: 'own', mode: 'private', private: { ch: 'D1', ts: '3.2' }, copy: { ch: 'D1', ts: '3.3' } },
+  });
+  finished('4.1'); // nothing watches it
+  expect(restart()).toEqual(['C1:1.1', 'C1:2.1', 'C1:3.1']);
+  // however long they sit untouched, a save never drops them; the one nothing watches is read when asked and dropped after
+  expect(store.taskOf('C1:4.1')?.title).toBe('Chat 4.1');
+  setSystemTime(new Date(Date.now() + 6 * 60 * MINUTE_MS));
+  store.save();
+  expect(inMemory()).toEqual(['C1:1.1', 'C1:2.1', 'C1:3.1']);
+  expect(store.taskOf('C1:4.1')?.title).toBe('Chat 4.1');
+});
+
 const REVIEW = (n: number) => ({ id: 'example-org/app#7', repo: 'example-org/app', number: 7, head: `h${n}` });
 
 test('the newest review of a pull request is found among the tasks in memory and in the store', () => {
@@ -188,7 +204,8 @@ test('a reply to an old message is linked to the task that sent it', () => {
     bot: false,
     native: null,
   };
-  expect(posts.repliedTo(msg, true)?.task.title).toBe('Chat 1.1');
+  const back = posts.repliedTo(msg, true);
+  expect(back && 'task' in back ? back.task.title : undefined).toBe('Chat 1.1');
   expect(posts.repliedTo({ ...msg, thread: '55.6' }, true)).toBeUndefined();
 });
 

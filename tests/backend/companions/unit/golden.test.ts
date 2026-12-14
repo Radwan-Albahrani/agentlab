@@ -16,15 +16,17 @@ import { AGENTS, COMPANION, NOW, OTHER, PYTHON } from '#tests/backend/support/hu
 import { testHub, viewAs, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)?$/;
-// fields added after the golden was taken, by where they sit: each pull's outcome, each case's open and needsYou, the
-// disk conversions (anywhere), a people setting's app_of
-const ADDED: Record<string, string> = {
-  outcome: '.pulls.items',
-  app_of: '.settings',
-  open: '.cases',
-  needsYou: '.cases',
-  converts: '',
-  convert: '',
+// fields added after the golden was taken, by where they sit: each pull's outcome, each case's open and needsYou, each
+// task's needs_you, the disk conversions (anywhere), a people setting's app_of
+const ADDED: Record<string, readonly string[]> = {
+  outcome: ['.pulls.items'],
+  app_of: ['.settings'],
+  open: ['.cases'],
+  needsYou: ['.cases'],
+  needs_you: ['.cases', '.tasks'],
+  did: ['.cases', '.tasks'],
+  converts: [''],
+  convert: [''],
 };
 
 // Where the TS hub answers differently on purpose, each with why (a path pattern over '<viewer>.<screen>...').
@@ -43,16 +45,29 @@ export const EXPECTED: [RegExp, string][] = [
     /\.(tasks|cases)\[\d+\]\.capabilities: /,
     "what each conversation can be asked to do, which the Python hub didn't have",
   ],
+  [/\.(tasks|cases)\[\d+\]\.view: /, "each conversation's kind and phase, which the Python hub didn't have"],
   [
     /\.companion\.[a-z]+\.(delivered|sentThisWeek)(\[\d+\])?[.:]/,
     'Sent is the messages table, which also holds what no activity event did (reminders, the digest, notices): each message has what produced it, its exact text, files and link, where the Python hub had an activity event (kind, detail)',
+  ],
+  [
+    /\.(companion\.[a-z]+\.events|overview\.activity)(\[\d+\])?[.:]/,
+    "the activity feed is the messages table's rows next to the events (a reminder, the digest, a message that went or did not), each with where it went and its text, where the Python hub had one 'sent' event each",
+  ],
+  [
+    /\.(companion\.[a-z]+\.needsYou|overview\.tiles\.companions\.waiting|nav\.attention|companions\[\d+\]\.waiting): \d+ != \d+/,
+    "what waits on the owner is conversations' needsYou (also a stalled, failed-lately or unsent conversation), not only the tasks in status waiting",
   ],
   [
     /\.(companion\.[a-z]+\.tasks|cases\.[a-z]+\.(all|open|you)\.cases)\[\d+\]\.app: "\w+" != "<missing>"/,
     "the chat app a task started on, which the Python hub didn't send (messages to people on other apps show it)",
   ],
   [
-    /\.overview\.needs\[\d+\]\.(key|badge|actor|ref|dismiss|notice): .* != "<missing>"/,
+    /\.overview\.needs\[\d+\]\.(actions|count|decisions(\[\d+\])?(\.\w+)?|detail|since|title|who): /,
+    "Needs you lists each conversation that needs the owner (conversations' needsYou: also one that waits by its phase, a stalled or a failed one) with its decisions under it, where the Python hub listed the tasks in status waiting, so its rows differ",
+  ],
+  [
+    /\.overview\.needs\[\d+\]\.(key|badge|actor|ref|dismiss|notice):.* != "<missing>"/,
     "a Needs-you row's who, what and where, as Linear's inbox shows them, which the Python hub didn't send",
   ],
   [
@@ -67,7 +82,7 @@ function relative(value: unknown, at = ''): unknown {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
       const where = ADDED[k];
-      if (where !== undefined && at.endsWith(where)) continue;
+      if (where?.some((w) => at.endsWith(w))) continue;
       out[k] = relative(v, `${at}.${k}`);
     }
     return out;

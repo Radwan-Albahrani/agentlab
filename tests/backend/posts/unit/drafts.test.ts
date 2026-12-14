@@ -159,6 +159,20 @@ test('a discarded draft says so', async () => {
   expect(draft().status).toBe('discarded');
 });
 
+test('the draft head stops saying it waits for the owner once the draft is posted or discarded', async () => {
+  write('First', 1);
+  await drafts.tick();
+  const head = (): string => JSON.stringify(bot.updates.findLast((u) => u['ts'] === draft().thread));
+  expect(bot.updates.some((u) => u['ts'] === draft().thread)).toBe(false); // opened waiting for the owner
+  await press('draft_post');
+  expect(head()).toContain('Sent to');
+  expect(head()).not.toContain('Waiting for you');
+  write('Second', 2);
+  await drafts.tick();
+  await press('draft_discard');
+  expect(head()).toContain('Declined');
+});
+
 function writeFiles(names: string[], meta: Json = {}): void {
   writeFileSync(join(d, 'update.md'), 'This week');
   for (const n of names) writeFileSync(join(d, n), 'x'.repeat(10));

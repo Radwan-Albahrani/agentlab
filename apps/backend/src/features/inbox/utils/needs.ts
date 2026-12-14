@@ -20,6 +20,7 @@ import { now } from '@/core/utils/clock.ts';
 import { epochMs, link, post, type Button, type PostButton } from '@/core/utils/shapes.ts';
 import type { Reregister } from '@/features/push/index.ts';
 import type { Companion } from '@/features/companions/index.ts';
+import { troubleWord } from '@/features/conversations/index.ts';
 import type { DocketNeeds } from '@/features/inbox/docket.client.ts';
 import type { Snapshot } from '@/core/host-client.ts';
 import { watcherAlive } from '@/core/host-client.ts';
@@ -137,9 +138,10 @@ function loose(ctx: Ctx, c: Companion): number {
   return mineCompanion(ctx, c.name) ? c.asks : 0;
 }
 
-// What waits on the owner at a companion: its tasks waiting on them, and its loose decisions.
+// What waits on the owner at a companion: its conversations that need them (conversations' needsYou, which Needs you and the
+// digest read too), and its loose decisions.
 export function waiting(ctx: Ctx, c: Companion): number {
-  return c.tasks.filter((t) => t.status === 'waiting').length + loose(ctx, c);
+  return c.tasks.filter((t) => t.needs_you).length + loose(ctx, c);
 }
 
 function down(c: Companion): boolean {
@@ -215,22 +217,33 @@ function* companionNeeds(ctx: Ctx, comps: Companion[]): Generator<Need> {
     const decisions = openDecisions(ctx, c);
     const faces = new Map((c.heartbeat.people ?? []).map((p) => [p.name, p.avatar || '']));
     for (const t of c.tasks) {
-      if (t.status !== 'waiting') continue;
+      if (!t.needs_you) continue;
       const by = t.kind === 'errand' ? 'for' : 'started by';
       const who = t.requester ? ` · ${by} ${t.requester}` : '';
-      const title = `${WAITING_LABEL[t.waiting] ?? 'Needs you'}: ${t.title}`;
+      const trouble = troubleWord(t.view.phase);
+      const asks = t.status === 'waiting' || t.view.phase === 'held';
+      const title = `${trouble ?? (asks ? (WAITING_LABEL[t.waiting] ?? 'Needs you') : 'Not sent')}: ${t.title}`;
+      const badge: NeedBadge = trouble ? 'failed' : t.waiting === 'answer' ? 'question' : '';
       const openSlack = t.slack ? [link(`Open in ${app}`, t.slack, c.app, true)] : [];
       // approvals, replies and logins are decided on the companion's page; a question still needs the chat
       const here = DECIDED_HERE.has(t.waiting) ? [link('Decide here', `${c.url}#work`, 'check')] : [];
       yield withDecisions(
-        item(about, 'warn', WAITING_ICON[t.waiting] ?? 'alert', title, `${nice}${who}`, [...here, ...openSlack], {
-          badge: t.waiting === 'answer' ? 'question' : '',
-          since: epochMs(t.started),
-          count: 1,
-          to: `${c.url}#work`,
-          who: t.requester,
-          companion: c,
-        }),
+        item(
+          about,
+          t.view.phase === 'failed' ? 'bad' : 'warn',
+          WAITING_ICON[t.waiting] ?? 'alert',
+          title,
+          `${nice}${who}`,
+          [...here, ...openSlack],
+          {
+            badge,
+            since: epochMs(t.started),
+            count: 1,
+            to: `${c.url}#work`,
+            who: t.requester,
+            companion: c,
+          },
+        ),
         decisions.filter((d) => d.task === t.id),
         faces,
       );
@@ -246,7 +259,7 @@ function* companionNeeds(ctx: Ctx, comps: Companion[]): Generator<Need> {
         faces,
       );
     }
-    const waitingTasks = new Set(c.tasks.filter((t) => t.status === 'waiting').map((t) => t.id));
+    const waitingTasks = new Set(c.tasks.filter((t) => t.needs_you).map((t) => t.id));
     const ahead = decisions.filter((d) => d.task && !waitingTasks.has(d.task));
     if (ahead.length) {
       // its task is not marked waiting yet: shown, not counted, until the companion catches up

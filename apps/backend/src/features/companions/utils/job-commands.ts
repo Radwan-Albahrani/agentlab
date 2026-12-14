@@ -6,9 +6,10 @@ import type { Client } from '@agentlab/core';
 import { jobs as jobsCalls, type JobAction, type JobView } from '@agentlab/core/jobs';
 import { clip } from '@agentlab/core/text-rules';
 import { jobsApi } from '@agentlab/platform/queue';
-import { chat } from '@/features/channels/index.ts';
+import { send } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { jobs } from '@/features/tasks/index.ts';
+import { firstSentence } from '@agentlab/platform/chat/text';
 import { say } from '@agentlab/platform/chat/when';
 import { errorText } from '@agentlab/platform/utils/text';
 
@@ -227,7 +228,8 @@ async function actOn(picked: Listed[], verb: Verb, by: string): Promise<string> 
 export async function handle(ch: string, thread: string, words: string, by: string): Promise<boolean> {
   const cmd = parse(words);
   if (!cmd) return false;
-  const reply = (text: string) => chat.post(ch, thread, text);
+  const reply = (text: string) =>
+    send({ source: 'notice', to: 'you', title: firstSentence(text, 80), text, channel: ch, thread, notify: text });
   switch (cmd.kind) {
     case 'help':
       await reply(HELP);

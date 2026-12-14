@@ -7,7 +7,7 @@ import { chat } from '@/features/channels/index.ts';
 import type { Review } from './shapes.ts';
 import type { ReviewState } from '@/features/reviews/review.machine.ts';
 import { VERDICTS, type Verdict } from './batch.ts';
-import { config, COMP, log, save, state } from './host.ts';
+import { config, COMP, log, save, send, state } from './host.ts';
 import { short } from './read.ts';
 
 export const publishing = new Set<string>(); // review tasks whose review.json is being posted; their end waits for it
@@ -54,13 +54,14 @@ export async function tellAuthor(
     });
     return;
   }
-  const posted = await chat.post(dm, null, `${config.NAME} reviewed your pull request ${short(r.id ?? '')}`, { md });
-  COMP.sent({
+  await send({
     source: 'review',
     to: name,
-    title: posted ? title : `${title}: ${chat.APP()} did not take the message`,
+    title,
     text: plain,
-    link: chat.messageLink(dm, posted),
-    ok: posted !== null,
+    channel: dm,
+    thread: null,
+    notify: `${config.NAME} reviewed your pull request ${short(r.id ?? '')}`,
+    post: { md },
   });
 }

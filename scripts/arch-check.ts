@@ -17,6 +17,7 @@ export type Rule =
   | 'effect-errors'
   | 'role-shape'
   | 'console'
+  | 'raw-post'
   | 'entry-import'
   | 'entry-folder'
   | 'layer-up'
@@ -61,6 +62,10 @@ export const ENTRIES: Record<string, string[]> = {
 };
 
 const CONSOLE = /\bconsole\.\w+/;
+const RAW_POST = /\bchat\.(?:post|startThread|postMessage)\(/g;
+const RAW_POST_HEAD = /\bchat\.startThread\(/g;
+// a message to a person goes through channels' send, which records it; only the chat apps' own feature posts raw, and the
+// conversations feature opens a thread (a conversation's head) itself
 // an Effect is run only by an entry (or a CLI's main.ts); a feature or core file runs none (the entry's Runner does)
 const RUN_EFFECT =
   /\b(?:Effect|Runtime)\s*\.\s*run(?:Promise|Sync|Fork|SyncExit|PromiseExit|Callback)\b|\.\s*run(?:Promise|Sync|Fork|SyncExit|PromiseExit)\s*\(/;
@@ -163,6 +168,26 @@ function consoleCalls(root: string, place: string, file: string): Violation[] {
       ];
     return [];
   });
+}
+
+function rawPosts(file: string, root: string): Violation[] {
+  const f = featureOf(file);
+  if (!f || f.feature === 'channels') return [];
+  const text = readFileSync(join(root, file), 'utf8');
+  if (!/chat\.(?:post|startThread|postMessage)\(/.test(text)) return [];
+  const code = transpilerFor(file).transformSync(text);
+  const opens = f.feature === 'conversations' ? (code.match(RAW_POST_HEAD)?.length ?? 0) : 0;
+  const count = (code.match(RAW_POST)?.length ?? 0) - opens;
+  if (count <= 0) return [];
+  return [
+    {
+      place: 'apps/backend',
+      feature: f.feature,
+      rule: 'raw-post',
+      file,
+      why: `${count} raw chat.post calls; a message goes through channels' send, so it is recorded`,
+    },
+  ];
 }
 
 // An entry is one file per target and nothing beside it: its glue belongs to the features it composes (or to core).
@@ -302,7 +327,7 @@ export function check(root: string): Violation[] {
       if (v) out.push(v);
       out.push(...imports(root, aliases, app, file));
       if (kindOf(app) === 'backend') {
-        out.push(...consoleCalls(root, `apps/${app}`, file), ...entryFolder(file));
+        out.push(...consoleCalls(root, `apps/${app}`, file), ...entryFolder(file), ...rawPosts(file, root));
         out.push(...layerUp(root, aliases, file), ...runsEffect(root, file));
       }
     }

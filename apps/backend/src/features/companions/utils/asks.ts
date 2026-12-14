@@ -6,9 +6,17 @@ import { defineJob, handle } from '@agentlab/platform/queue';
 import type { Job } from 'bullmq';
 import { z } from 'zod';
 import { cases } from '@/features/cases/index.ts';
-import { chat } from '@/features/channels/index.ts';
-import { COMP, log } from '@/core/companion-config.ts';
-import { capabilities, done, refused, settle, why, type Outcome } from '@/features/conversations/index.ts';
+import { chat, send } from '@/features/channels/index.ts';
+import { COMP, config, log } from '@/core/companion-config.ts';
+import {
+  capabilities,
+  conversations,
+  done,
+  refused,
+  settle,
+  why,
+  type Outcome,
+} from '@/features/conversations/index.ts';
 import { notices } from '@/features/outbox/index.ts';
 import { polls } from '@/features/posts/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
@@ -27,7 +35,7 @@ import {
   tasking as tasks,
   type Task,
 } from '@/features/tasks/index.ts';
-import { firstSentence, quote } from '@agentlab/platform/chat/text';
+import { firstSentence } from '@agentlab/platform/chat/text';
 
 type TaskAsk = Extract<HubAsk, { type: 'task' }>;
 
@@ -223,16 +231,20 @@ export async function start(ask: TaskAsk, data: AskData, job: Job): Promise<Outc
   const review = ask.review || notices.needsApproval(work);
   let head = data.head ?? '';
   if (!head) {
-    const [thread] = await chat.startThread(
-      dm,
-      `From the hub: ${firstSentence(text, 60)}`,
-      `From the hub: ${firstSentence(text, 120)}`,
-      {
-        md: `:inbox_tray: **From the hub** · for ${where}\n${quote(text)}`,
-        note: `Working on it. ${review ? 'You see the post here before it goes out.' : 'It goes out without asking you.'}`,
-      },
-    );
-    head = thread ?? '';
+    const opening: conversations.Opening = { dm, ts: '' };
+    await conversations
+      .update(opening, {
+        kind: 'notice',
+        me: config.NAME,
+        icon: ':inbox_tray:',
+        topic: 'From the hub',
+        name: `From the hub: ${firstSentence(text, 60)}`,
+        where: `for ${where}`,
+        ask: text,
+        hint: `Working on it. ${review ? 'You see the post here before it goes out.' : 'It goes out without asking you.'}`,
+      })
+      .catch(() => undefined);
+    head = opening.ts;
     if (!head) {
       const problem = `${chat.appName(dm)} refused the DM`;
       COMP.event('failed', `Could not take: ${firstSentence(text, 80)}`, { detail: problem, ok: false });
@@ -249,7 +261,15 @@ export async function start(ask: TaskAsk, data: AskData, job: Job): Promise<Outc
   const [tid, err] = await t3.startThread(whereTo.project, title, prompt, job.id ?? jobId(data.id));
   if (!tid) {
     if (!lastTry(job)) throw new Error(`could not start: ${err}`);
-    await chat.post(dm, head, `Couldn't start: ${err}`, { md: `:warning: I couldn't start on it: ${err}` });
+    await send({
+      source: 'notice',
+      to: 'you',
+      title: `Couldn't start: ${err}`,
+      text: `I couldn't start on it: ${err}`,
+      channel: dm,
+      thread: head,
+      post: { md: `:warning: I couldn't start on it: ${err}` },
+    });
     COMP.event('failed', `Could not start: ${title}`, { task: key(dm, head), detail: err, ok: false });
     return refused(`Could not start it: ${err}.`);
   }

@@ -174,7 +174,7 @@ describe('needs', () => {
       ((await overview(as(email))) as { needs: Json[] }).needs.filter(
         (n) => (n['companion'] as Json | null)?.['name'] === 'scout',
       );
-    // Omar's request counts in the loose item; Sara's post is shown before its task is marked waiting, uncounted
+    // Omar's request counts in the loose item; Sara's post is under its task, which waits on the owner by its phase
     const mine = await scouts('admin@example.com');
     const rows: Record<string, unknown[]> = {};
     const faces: Record<string, unknown> = {};
@@ -185,7 +185,7 @@ describe('needs', () => {
       }
     }
     expect(rows).toEqual({
-      'item|t2|4': [0, '/agents/admin/scout#work', 'Sara'],
+      'item|t2|4': [1, '/agents/admin/scout#work', 'Sara'],
       'ask|C0REQ:7.1': [1, '/agents/admin/scout#work', 'Omar'],
     });
     expect(faces).toEqual({ Sara: '', Omar: OMAR });

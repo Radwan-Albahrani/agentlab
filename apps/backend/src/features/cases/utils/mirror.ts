@@ -9,7 +9,8 @@ import { plural } from '@agentlab/core/text-rules';
 import { pause } from '@agentlab/platform/io/time';
 import { pyDumps } from '@agentlab/platform/utils/json';
 import type { LineData, LineKind, LineRow, LineSide, LineState } from '@agentlab/platform/companion';
-import { chat } from '@/features/channels/index.ts';
+import type { PostOptions } from '@agentlab/platform/chat';
+import { chat, send } from '@/features/channels/index.ts';
 import { config, isOwner, log } from '@/core/companion-config.ts';
 import {
   moveAttachment,
@@ -31,7 +32,8 @@ import {
   type ThreadMessage,
 } from '@/features/tasks/index.ts';
 import * as summary from './summary.ts';
-import { firstSentence, quote } from '@agentlab/platform/chat/text';
+import { head as headOf } from '@/features/conversations/index.ts';
+import { firstSentence } from '@agentlab/platform/chat/text';
 import { say } from '@agentlab/platform/chat/when';
 import { errorText } from '@agentlab/platform/utils/text';
 import { DAY_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
@@ -161,7 +163,7 @@ async function syncOnce(task: Task): Promise<void> {
     if (!counted(m, msg, task.channel)) continue;
     const c = m.copies[msg.ts];
     if (msg.deleted) {
-      if (c && c.state !== 'deleted') await deleted(here, c);
+      if (c && c.state !== 'deleted') await deleted(task, here, c);
     } else if (c === undefined || c.state === 'failed') {
       if (!(await copy(task, m, here, there, msg, c ?? null))) break; // the rest wait, so copies keep the thread's order
     } else if (c.state !== 'deleted' && settled(c, sig(msg, task.channel))) {
@@ -174,7 +176,7 @@ async function syncOnce(task: Task): Promise<void> {
   chat.keep(task.channel, task.thread_ts); // a capped log must not forget what the copy is compared with
   for (const [ts, c] of Object.entries(m.copies)) {
     // only an app that reports deletions can tell "deleted" from "no longer in what was kept"
-    if (chat.knowsDeletions(task.channel) && !present.has(ts) && c.state !== 'deleted') await deleted(here, c);
+    if (chat.knowsDeletions(task.channel) && !present.has(ts) && c.state !== 'deleted') await deleted(task, here, c);
   }
   save();
 }
@@ -371,9 +373,15 @@ function whoWrote(msg: ThreadMessage, where: string): string {
 function md(task: Task, there: string, msg: ThreadMessage, mark = ''): string {
   const link = chat.link(task.channel, msg.ts);
   const at = link ? `[${there}](${link})` : there;
-  const head = `**${whoWrote(msg, task.channel)}**  ·  ${at}  ·  ${say(chat.sentAt(msg), 'stamp')}${mark ? `  ·  _${mark}_` : ''}`;
-  const words = chat.readable(msg.raw_text).trim();
-  return head + (words ? `\n${quote(words)}` : '');
+  return headOf({
+    kind: 'mirror',
+    me: config.NAME,
+    who: whoWrote(msg, task.channel),
+    where: at,
+    when: say(chat.sentAt(msg), 'stamp'),
+    ask: chat.readable(msg.raw_text).trim(),
+    ...(mark ? { mark } : {}),
+  }).md;
 }
 
 // A line naming the files that didn't come through, and why ('' when all did).
@@ -443,7 +451,26 @@ async function post(
     }
   }
   const note = missed(files) || null;
-  return chat.must(await chat.post(here[0], here[1], summaryOf(name, msg, ch), { md: text, note }), 'the copy');
+  return chat.must(await copyNote(task, here, summaryOf(name, msg, ch), { md: text, note }), 'the copy');
+}
+
+// One copy (or the note that one is gone) posted into the owner's thread and recorded.
+function copyNote(
+  task: Task,
+  here: readonly [string, string],
+  title: string,
+  post: PostOptions,
+): Promise<string | null> {
+  return send({
+    source: 'notice',
+    task: keyOf(task),
+    to: 'you',
+    title,
+    text: post.md ?? title,
+    channel: here[0],
+    thread: here[1],
+    post,
+  });
 }
 
 function folder(task: Task): string {
@@ -539,7 +566,7 @@ async function edited(
 }
 
 // The message is gone: its copy says so (or, never copied, it is just marked).
-async function deleted(here: [string, string], c: CopyRecord): Promise<void> {
+async function deleted(task: Task, here: [string, string], c: CopyRecord): Promise<void> {
   if (c.state === 'copied' || c.state === 'edited') {
     try {
       const sm = slackFor(here[0]);
@@ -549,7 +576,7 @@ async function deleted(here: [string, string], c: CopyRecord): Promise<void> {
         const text = `:wastebasket: _**${c.who}** deleted this message_`;
         const said = `${c.who} deleted a message`;
         const done = c.copy ? await chat.update(here[0], c.copy, said, { md: text }) : false;
-        if (!done) chat.must(await chat.post(here[0], here[1], said, { md: text }), 'it');
+        if (!done) chat.must(await copyNote(task, here, said, { md: text }), 'it');
       }
     } catch (error) {
       log.warn('mirror deletion not shown:', error);

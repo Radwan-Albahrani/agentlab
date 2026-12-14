@@ -95,6 +95,29 @@ test('console in backend code is a violation, a comment about it is not', () => 
   ]);
 });
 
+test('a raw chat.post outside channels is a violation, with no ceiling (a conversation may open its head thread)', () => {
+  const r = tree({
+    'apps/backend/src/features/channels/utils/send.ts': 'export const f = (chat) => chat.post(1);\n',
+    'apps/backend/src/features/conversations/utils/a.ts': 'export const f = (chat) => chat.startThread(1);\n',
+    'apps/backend/src/features/conversations/utils/b.ts': 'export const f = (chat) => chat.post(1);\n',
+    'apps/backend/src/features/outbox/utils/c.ts': 'export const f = (chat) => chat.post(1);\n',
+    'apps/backend/src/features/reviews/utils/new.ts': 'export const f = (chat) => chat.post(1);\n',
+    'apps/backend/src/features/reviews/utils/join.ts': '// chat.post(x)\nexport const f = (chat) => 1;\n',
+    'apps/backend/src/features/reviews/utils/card.ts': 'export const f = (chat) => [chat.post(1), chat.post(2)];\n',
+    // a thread opened or a message posted straight through the client is a raw post too
+    'apps/backend/src/features/reviews/utils/opens.ts': 'export const f = (chat) => chat.startThread(1);\n',
+    'apps/backend/src/features/reviews/utils/direct.ts': 'export const f = (s) => s.client.chat.postMessage(1);\n',
+  });
+  expect(rules(check(r), 'raw-post')).toEqual([
+    'raw-post apps/backend/src/features/conversations/utils/b.ts',
+    'raw-post apps/backend/src/features/outbox/utils/c.ts',
+    'raw-post apps/backend/src/features/reviews/utils/card.ts',
+    'raw-post apps/backend/src/features/reviews/utils/direct.ts',
+    'raw-post apps/backend/src/features/reviews/utils/new.ts',
+    'raw-post apps/backend/src/features/reviews/utils/opens.ts',
+  ]);
+});
+
 test('code imports through an alias, never a path that climbs out of its folder', () => {
   const r = tree({
     'apps/backend/src/features/sessions/index.ts': 'export {};\n',

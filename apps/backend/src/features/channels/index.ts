@@ -55,6 +55,7 @@ export * as reads from './utils/reads.ts';
 // the companion's side: its chat apps, the channels it is attached to and how it reaches the service
 export { type Companion } from './utils/companion.ts';
 export * as chat from './utils/chat.ts';
+export { send, sentError, type Outgoing } from './utils/send.ts';
 export * as remotes from './utils/remotes.ts';
 export { ChannelAway, Connecting, CHANNEL_CONNECT_MS } from './utils/away.ts';
 export { slack, slackOrNull, useSlack } from './utils/slack-ref.ts';

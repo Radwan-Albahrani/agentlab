@@ -35,15 +35,19 @@ const read = (path: string, sql: string): Record<string, unknown>[] => {
 
 const MESSAGES = 'select at_ms, source, task, "to", title, text, ok from messages order by at_ms, id';
 
-// a companion.db as 0011 left it, holding these events: [at_ms, kind, title, task, to, detail, ok]
-function before(path: string, events: [number, string, string, string | null, string | null, string, number][]): void {
+// a companion.db as the migration before `until` left it, holding these events: [at_ms, kind, title, task, to, detail, ok]
+function before(
+  path: string,
+  events: [number, string, string, string | null, string | null, string, number][],
+  until = '0012_messages',
+): void {
   const client = new Database(path, { create: true });
   client.run('pragma foreign_keys = on');
   migrate(
     drizzle({ client }),
     COMPANION_MIGRATIONS.slice(
       0,
-      COMPANION_MIGRATIONS.findIndex((m) => m.name === '0012_messages'),
+      COMPANION_MIGRATIONS.findIndex((m) => m.name === until),
     ),
   );
   const meta = client.query('insert into meta (key, value, at_ms) values (?, ?, ?)');
@@ -108,7 +112,7 @@ test('a new database gets the table empty', () => {
   expect(read(join(dir, 'companion.db'), 'select count(*) as n from messages')).toEqual([{ n: 0 }]);
 });
 
-test('sent writes the message with its files and link, and its line in the activity feed', () => {
+test('sent writes the message with its files, link and where it landed, and no event of its own', () => {
   const dir = folder();
   const store = new CompanionStore({ name: 't', agent: 'agent', dir, schema: [] });
   store.sent({
@@ -119,11 +123,15 @@ test('sent writes the message with its files and link, and its line in the activ
     text: 'PR waits',
     files: ['a.pdf'],
     link: 'https://example.com/p1',
+    channel: 'D1',
+    ts: '10.1',
+    thread: '10.0',
   });
-  store.sent({ source: 'post', to: '#news', title: 'Posted', ok: false });
+  store.sent({ source: 'post', to: '#news', title: 'Posted', ok: false, why: 'not_in_channel' });
   store.close();
   const path = join(dir, 'companion.db');
-  expect(read(path, 'select source, task, "to", title, text, files, link, ok from messages order by id')).toEqual([
+  const cols = 'source, task, "to", title, text, files, link, ok, channel, ts, thread, why';
+  expect(read(path, `select ${cols} from messages order by id`)).toEqual([
     {
       source: 'reminder',
       task: 'k1',
@@ -133,11 +141,153 @@ test('sent writes the message with its files and link, and its line in the activ
       files: '["a.pdf"]',
       link: 'https://example.com/p1',
       ok: 1,
+      channel: 'D1',
+      ts: '10.1',
+      thread: '10.0',
+      why: '',
     },
-    { source: 'post', task: null, to: '#news', title: 'Posted', text: '', files: '[]', link: '', ok: 0 },
+    {
+      source: 'post',
+      task: null,
+      to: '#news',
+      title: 'Posted',
+      text: '',
+      files: '[]',
+      link: '',
+      ok: 0,
+      channel: null,
+      ts: null,
+      thread: null,
+      why: 'not_in_channel',
+    },
   ]);
-  expect(read(path, 'select title, task, "to", detail, ok from events where kind = \'sent\' order by id')).toEqual([
-    { title: 'Reminded Ali', task: 'k1', to: 'Ali', detail: 'PR waits', ok: 1 },
-    { title: 'Posted', task: null, to: '#news', detail: '', ok: 0 },
+  expect(read(path, "select count(*) as n from events where kind = 'sent'")).toEqual([{ n: 0 }]); // Sent is the table
+});
+
+test('lastSent is the latest message that went to that person since the cut-off, and a refused one is not', () => {
+  const store = new CompanionStore({ name: 't', agent: 'agent', dir: folder(), schema: [] });
+  try {
+    const at = Date.now();
+    store.sent({ source: 'reminder', task: 'k1', to: 'Ali', title: 'First', text: 'one' });
+    store.sent({
+      source: 'reminder',
+      task: 'k2',
+      to: 'Ali',
+      title: 'Second',
+      text: 'two',
+      link: 'https://example.com/2',
+    });
+    store.sent({ source: 'reminder', task: 'k3', to: 'Ali', title: 'Refused', text: 'three', ok: false });
+    store.sent({ source: 'reminder', task: 'k4', to: 'Bo', title: 'Bo', text: 'four' });
+    store.sent({ source: 'digest', to: 'Ali', title: 'Digest', text: 'five' });
+    expect(store.lastSent('reminder', 'Ali', at - 1000)).toMatchObject({
+      title: 'Second',
+      text: 'two',
+      task: 'k2',
+      link: 'https://example.com/2',
+    });
+    expect(store.lastSent('reminder', 'Bo', at - 1000)?.task).toBe('k4');
+    expect(store.lastSent('reminder', 'Cy', at - 1000)).toBeUndefined();
+    expect(store.lastSent('reminder', 'Ali', Date.now() + 1000)).toBeUndefined(); // all older than the cut-off
+  } finally {
+    store.close();
+  }
+});
+
+test('latestSent lists where the latest messages of a source landed, newest first, and failedSent the refused ones', () => {
+  const store = new CompanionStore({ name: 't', agent: 'agent', dir: folder(), schema: [] });
+  try {
+    const since = Date.now() - 1000;
+    const digest = (title: string, channel: string | undefined, ts: string | undefined, ok = true): void => {
+      store.sent({
+        source: 'digest',
+        to: 'you',
+        title,
+        ...(channel ? { channel } : {}),
+        ...(ts ? { ts } : {}),
+        ok,
+      });
+    };
+    digest('Daily', 'D1', '1.1');
+    digest('Daily', 'D1', '2.2');
+    digest('Other', 'D1', '3.3');
+    digest('Daily', 'D1', '4.4', false); // refused: nothing landed
+    digest('Daily', undefined, undefined); // no place recorded
+    store.sent({
+      source: 'reminder',
+      to: 'Ali',
+      title: 'Reminded Ali',
+      task: 'k1',
+      ok: false,
+      why: 'channel_not_found',
+    });
+    expect(store.latestSent('digest', since, 10, 'Daily')).toEqual([
+      { channel: 'D1', ts: '2.2' },
+      { channel: 'D1', ts: '1.1' },
+    ]);
+    expect(store.latestSent('digest', since, 1)).toEqual([{ channel: 'D1', ts: '3.3' }]);
+    // the refused digest was made up for by the one after it to the same person; the reminder was not
+    expect(store.failedSent(since).map((m) => [m.task, m.to, m.why])).toEqual([['k1', 'Ali', 'channel_not_found']]);
+    store.sent({ source: 'digest', to: 'you', title: 'Daily', ok: false, why: 'ratelimited' });
+    expect(store.failedSent(since).map((m) => [m.to, m.why])).toEqual([
+      ['you', 'ratelimited'],
+      ['Ali', 'channel_not_found'],
+    ]);
+  } finally {
+    store.close();
+  }
+});
+
+test('0014 puts where each digest landed on its messages row, from the digests the vacation record kept', () => {
+  const dir = folder();
+  const path = join(dir, 'companion.db');
+  before(path, [], '0014_messages_where');
+  const client = new Database(path);
+  const add = client.query(
+    'insert into messages (at_ms, source, task, "to", title, text, files, link, ok) values (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  );
+  add.run(1000, 'digest', null, 'you', 'Daily', 'one', '[]', 'https://w.slack.com/archives/D1/p1700000000000100', 1);
+  add.run(2000, 'digest', null, 'you', 'Daily', 'two', '[]', 'https://w.slack.com/archives/D1/p1700000001000200', 1);
+  add.run(3000, 'digest', null, 'you', 'Daily', 'none', '[]', '', 1); // no link: nothing to find
+  add.run(
+    4000,
+    'message',
+    't1',
+    'Sara',
+    'Message to Sara',
+    'hi',
+    '[]',
+    'https://w.slack.com/archives/D1/p1700000000000100',
+    1,
+  );
+  client
+    .query('insert into store (key, value, updated_ms) values (?, ?, ?)')
+    .run('vacation', JSON.stringify({ digests: ['D1 1700000000.000100', 'D1 1700000001.000200'] }), 1000);
+  client.close();
+
+  openCompanionDb(path).client.close();
+  expect(read(path, 'select source, text, channel, ts, thread, why from messages order by at_ms')).toEqual([
+    { source: 'digest', text: 'one', channel: 'D1', ts: '1700000000.000100', thread: null, why: '' },
+    { source: 'digest', text: 'two', channel: 'D1', ts: '1700000001.000200', thread: null, why: '' },
+    { source: 'digest', text: 'none', channel: null, ts: null, thread: null, why: '' },
+    { source: 'message', text: 'hi', channel: null, ts: null, thread: null, why: '' }, // only digests are found again
   ]);
+  expect(read(path, 'select count(*) as n from __drizzle_migrations')).toEqual([{ n: COMPANION_MIGRATIONS.length }]);
+});
+
+test('0014 on a database with no vacation record, or one that is not JSON, still adds the columns', () => {
+  for (const value of [null, 'not json']) {
+    const dir = folder();
+    const path = join(dir, 'companion.db');
+    before(path, [], '0014_messages_where');
+    if (value !== null) {
+      const client = new Database(path);
+      client.query('insert into store (key, value, updated_ms) values (?, ?, ?)').run('vacation', value, 1);
+      client.close();
+    }
+    openCompanionDb(path).client.close();
+    expect(
+      read(path, "select name from pragma_table_info('messages') where name in ('channel', 'ts', 'thread', 'why')"),
+    ).toHaveLength(4);
+  }
 });

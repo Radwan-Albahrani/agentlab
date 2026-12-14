@@ -3,8 +3,9 @@
 // An approved ask runs as the colleague's task in its thread (a pull request link: a review they follow); a declined
 // one is told so. The card is the ask's case (see cases.ts): while it is pending the owner's replies under it go to the
 // colleague; once taken on they are the owner talking to the companion, privately.
-import { chat } from '@/features/channels/index.ts';
-import { COMP, dryRun, isOwner, log } from '@/core/companion-config.ts';
+import { chat, send } from '@/features/channels/index.ts';
+import { COMP, config, dryRun, isOwner, log } from '@/core/companion-config.ts';
+import { conversations, head, type HeadFacts } from '@/features/conversations/index.ts';
 import { notices } from '@/features/outbox/index.ts';
 import * as requests from './requests.ts';
 import { reviewing as reviews } from '@/features/reviews/index.ts';
@@ -71,13 +72,25 @@ export async function ask(msg: Message): Promise<void> {
   const owner = chat.name(chat.owner(ch));
   const link = chat.permalink(ch, ts);
   const [dm] = await notices.place('approval', null, ch, notices.about(ch, 'task', user, '', text));
-  const [card] = await chat.startThread(dm, `📥 ${who}`, `${who} asked: ${firstSentence(text, 120)}`, {
-    md: `:inbox_tray: **${who}** asked in ${chat.channelRef(ch)}${link ? ` · [open](${link})` : ''}\n${quote(text)}`,
-  });
-  if (!card) {
-    await chat.post(ch, ts, 'Not sent', { md: `:warning: I couldn't pass this on to ${owner}. Try again later.` });
+  const opening: conversations.Opening = { dm, ts: '' };
+  const facts = requestFacts({ ch, ts, user, name: who, text, dm, status: 'pending' }, link);
+  const opened = await conversations.update(opening, facts).then(
+    () => true,
+    () => false,
+  );
+  if (!opened) {
+    await send({
+      source: 'notice',
+      to: who,
+      title: 'Not sent',
+      text: `I couldn't pass this on to ${owner}. Try again later.`,
+      channel: ch,
+      thread: ts,
+      post: { md: `:warning: I couldn't pass this on to ${owner}. Try again later.` },
+    });
     return;
   }
+  const card = opening.ts;
   const a: Ask = { ch, ts, user, name: who, text, card, dm, status: 'pending' };
   asks()[key(ch, ts)] = a;
   await show(a);
@@ -96,24 +109,37 @@ function dmOf(a: Ask): string {
 // The owner's card: the ask with Approve / Decline while pending, its outcome after.
 async function show(a: Ask): Promise<void> {
   const ch = a.ch ?? '';
-  const head = `:inbox_tray: **${a.name ?? ''}** asked in ${chat.channelRef(ch)}\n${quote(a.text ?? '')}`;
   const k = key(ch, a.ts ?? '');
-  const card = a.card ?? '';
+  const h = head(requestFacts(a, chat.permalink(ch, a.ts ?? '')));
+  const items: Button[] =
+    a.status === 'pending'
+      ? [
+          ['inbox_approve', 'Approve', k, 'primary'],
+          ['inbox_decline', 'Decline', k, 'danger'],
+        ]
+      : [];
+  await chat.update(dmOf(a), a.card ?? '', `${a.name ?? ''} asked`, { md: h.md, note: h.note, buttons: items });
+}
+
+// The ask's card: pending it waits for the owner's yes, approved the companion works on it, declined it is over.
+function requestFacts(a: Ask, link: string): HeadFacts {
+  const base = {
+    kind: 'request' as const,
+    me: config.NAME,
+    who: a.name ?? '',
+    where: `in ${chat.channelRef(a.ch ?? '')}`,
+    ask: a.text ?? '',
+    links: link ? { source: link } : {},
+  };
   if (a.status === 'pending') {
-    const note = `${chat.replyHere(dmOf(a), 'Reply in this thread')} to message them.`;
-    const items: Button[] = [
-      ['inbox_approve', 'Approve', k, 'primary'],
-      ['inbox_decline', 'Decline', k, 'danger'],
-    ];
-    await chat.update(dmOf(a), card, `${a.name ?? ''} asked`, { md: head, note, buttons: items });
-    return;
+    const hint = `${chat.replyHere(dmOf(a), 'Reply in this thread')} to message them.`;
+    return { ...base, phase: 'held', status: { held: { n: 1, question: false }, talk: 'this thread' }, hint };
   }
-  const approved = a.status === 'approved';
-  const note = approved ? ':white_check_mark: Approved: working on it in their thread' : ':no_entry_sign: Declined';
-  const tail = approved
-    ? ' · this thread is the copy of theirs; talk to me about it in 🔒 below, they see nothing of it'
-    : '';
-  await chat.update(dmOf(a), card, `${a.name ?? ''} asked`, { md: head, note: note + tail });
+  if (a.status === 'approved') {
+    const hint = 'this thread is the copy of theirs; talk to me about it in 🔒 below, they see nothing of it';
+    return { ...base, phase: 'drafting', hint };
+  }
+  return { ...base, phase: 'done', status: { ended: 'declined' } };
 }
 
 // The colleague added to a pending ask: it joins the ask, and the owner sees it under the card.
@@ -123,8 +149,15 @@ async function added(a: Ask, text: string): Promise<void> {
   a.text = `${a.text ?? ''}\n${more}`;
   save();
   await show(a);
-  await chat.post(dmOf(a), a.card ?? null, `${a.name ?? ''} added: ${more.slice(0, 100)}`, {
-    md: `**${a.name ?? ''}** added:\n${quote(more)}`,
+  await send({
+    source: 'notice',
+    to: 'you',
+    title: `${a.name ?? ''} added to a request`,
+    text: more,
+    channel: dmOf(a),
+    thread: a.card ?? null,
+    notify: `${a.name ?? ''} added: ${more.slice(0, 100)}`,
+    post: { md: `**${a.name ?? ''}** added:\n${quote(more)}` },
   });
 }
 
@@ -141,15 +174,25 @@ export async function decide(k: string, approve: boolean): Promise<void> {
   const owner = chat.name(chat.owner(ch));
   if (!approve) {
     const said = `${owner} declined this request.`;
-    const posted = await chat.post(ch, ts, 'Declined', { md: `:no_entry_sign: ${said}` });
-    COMP.sent({
+    const posted = await send({
       source: 'message',
       to: a.name ?? '',
       title: `Declined the request of ${a.name ?? ''}`,
+      notify: 'Declined',
       text: said,
-      link: chat.messageLink(ch, posted),
-      ok: posted !== null,
+      channel: ch,
+      thread: ts,
+      post: { md: `:no_entry_sign: ${said}` },
     });
+    if (posted === null) {
+      COMP.sent({
+        source: 'message',
+        to: a.name ?? '',
+        title: `Declined the request of ${a.name ?? ''}`,
+        text: said,
+        ok: false,
+      });
+    }
     return;
   }
   await chat.noteOnly(ch, ts, `:white_check_mark: ${owner} approved this. Starting now.`);
@@ -172,9 +215,19 @@ export async function relay(a: Ask, text: string, ts: string): Promise<void> {
   const said = chat.readable(text).trim();
   const ch = a.ch ?? '';
   const owner = chat.name(chat.owner(ch));
-  if (said && (await chat.post(ch, a.ts ?? null, `${owner}: ${said.slice(0, 100)}`, { md: `**${owner}:** ${said}` }))) {
-    await chat.react(dmOf(a), ts, 'white_check_mark');
-  }
+  const posted =
+    said &&
+    (await send({
+      source: 'message',
+      to: a.name ?? '',
+      title: `Message to ${a.name ?? ''}`,
+      notify: `${owner}: ${said.slice(0, 100)}`,
+      text: said,
+      channel: ch,
+      thread: a.ts ?? null,
+      post: { md: `**${owner}:** ${said}` },
+    }));
+  if (posted) await chat.react(dmOf(a), ts, 'white_check_mark');
 }
 
 export function register(): void {

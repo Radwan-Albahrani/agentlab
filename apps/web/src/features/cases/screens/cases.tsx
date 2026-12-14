@@ -10,6 +10,7 @@ import type {
   ItemState,
   Task,
 } from '@agentlab/core/hub-companions';
+import { KIND_LABELS } from '@agentlab/core/conversation-rules';
 import {
   audienceLabel,
   chatApp,
@@ -109,9 +110,15 @@ function Face({ name, src, look }: { name: string; src?: string; look: Look }) {
   return <PersonMark name={name} src={known || undefined} />;
 }
 
+/** What kind of conversation it is, said where it is not the plain case every row here is. */
+const kindChip = (t: Task) => (t.view.kind === 'case' ? '' : KIND_LABELS[t.view.kind].toLowerCase());
+
+/** The person it is with; a team look or a digest is with nobody, its kind chip says what it is. */
+const partyOf = (t: Task, who: string) => (t.view.kind === 'team_look' || t.view.kind === 'digest' ? '' : who);
+
 /** A case in the list: who asked, about what and where it stands. */
 function CaseRow({ to, t, look }: { to: string; t: Case; look: Look }) {
-  const [label, tone] = t.phase ? PHASE_PILL[t.phase] : (['Unknown', 'idle'] as const);
+  const [label, tone] = PHASE_PILL[t.view.phase];
   const who = t.requester || 'Someone';
   const waiting = waitingOnYou(t).length;
   const copying = copyLabel(t);
@@ -121,7 +128,7 @@ function CaseRow({ to, t, look }: { to: string; t: Case; look: Look }) {
     <Row
       icon={<Face name={who} src={face} look={look} />}
       title={t.title || firstAsk(t).split('\n')[0]}
-      detail={[who, where, t.party === 'errand' && 'errand', copying, ago(lastAt(t))].filter(Boolean).join(' · ')}
+      detail={[partyOf(t, who), where, kindChip(t), copying, ago(lastAt(t))].filter(Boolean).join(' · ')}
       trailing={
         waiting > 0 && t.phase !== 'waiting_owner' ? (
           <Status tone="warn" toned>{`${waiting} need you`}</Status>
@@ -501,7 +508,9 @@ export function CaseView({ d, id }: { d: Companion; id: string }) {
   const saved = t.conversation.some((l) => l.link !== '' || l.where !== '');
   const where = (saved && t.conversation[0]?.where) || t.where || `${d.display}'s records`;
   const out = caseLink(t);
-  const [label, tone] = t.phase ? PHASE_PILL[t.phase] : (['Unknown', 'idle'] as const);
+  const quiet = t.view.kind === 'team_look' || t.view.kind === 'digest';
+  const from = quiet && t.source && t.source !== out ? t.source : '';
+  const [label, tone] = PHASE_PILL[t.view.phase];
   return (
     <Screen
       title={t.title || who}
@@ -511,14 +520,29 @@ export function CaseView({ d, id }: { d: Companion; id: string }) {
           <Status tone={tone} live={running(t)}>
             {label}
           </Status>
-          <StatusPart>{[who, where].join(' · ')}</StatusPart>
+          <StatusPart>{[kindChip(t), partyOf(t, who), where].filter(Boolean).join(' · ')}</StatusPart>
         </>
       }
     >
-      {(out || t.t3) && (
+      {(out || from || t.t3) && (
         <Group>
           {out && <Row icon={<GlyphTile icon="chat" />} title={`Open in ${app.name}`} chevron render={link(out)} />}
+          {from && (
+            <Row
+              icon={<GlyphTile icon="chat" />}
+              title={`Where it started in ${app.name}`}
+              chevron
+              render={link(from)}
+            />
+          )}
           {t.t3 && <Row icon={<GlyphTile icon="terminal" />} title="Open in T3" chevron render={press(openT3(t.t3))} />}
+        </Group>
+      )}
+      {quiet && t.did && t.did.length > 0 && (
+        <Group header="What I did">
+          {t.did.map((line) => (
+            <Row key={line} icon={<GlyphTile icon="send" />} title={line} wrap />
+          ))}
         </Group>
       )}
       {waiting.length > 0 && (

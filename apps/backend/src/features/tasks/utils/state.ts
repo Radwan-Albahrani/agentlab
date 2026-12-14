@@ -66,8 +66,9 @@ function withoutRetiredEntryFields(batch: unknown): unknown {
 }
 
 // Vacation mode's `editing` (a reply the owner was writing, sent verbatim) and `needs` (the lines for Needs you, now read from
-// each conversation's own state) are gone: a saved one is dropped.
-const RETIRED_VACATION_FIELDS = new Set(['editing', 'needs']);
+// each conversation's own state) are gone, and so are `digests` (the latest digests, now their rows in the messages table):
+// a saved one is dropped.
+const RETIRED_VACATION_FIELDS = new Set(['editing', 'needs', 'digests']);
 function withoutRetiredVacationFields(vacation: unknown): unknown {
   if (!isRecord(vacation)) return vacation;
   return Object.fromEntries(Object.entries(vacation).filter(([f]) => !RETIRED_VACATION_FIELDS.has(f)));

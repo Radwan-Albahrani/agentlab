@@ -9,6 +9,7 @@ import {
   PHASES,
   ROUTE_BY,
 } from './companion-model.ts';
+import { CONVERSATION_PHASES, KINDS as CONVERSATION_KINDS } from './conversation-rules.ts';
 import { SENT_SOURCES } from './sent-rules.ts';
 import { tierOfStored, TIERS } from './models.ts';
 import { DOS, FROMS, KINDS, WORKS } from './policy.ts';
@@ -126,6 +127,10 @@ export const Task = z.object({
   summary: z.string(), // a long case, summarized by the agent's quick model ('' until the thread is long enough)
   conversation: z.array(ConversationLine), // the case's thread as it stands in its chat app ([] outside cases)
   capabilities: Capabilities, // what it can be asked to do (conversations feature)
+  view: z.object({ kind: z.enum(CONVERSATION_KINDS), phase: z.enum(CONVERSATION_PHASES) }), // what it is and where it stands
+  needs_you: z.boolean(), // it waits on the owner, stalled, failed lately or has a message that did not go (conversations' needsYou)
+  source: z.string().optional(), // the link to the message that started it ('' when none)
+  did: z.array(z.string()).optional(), // what a team look or a digest did, a line each: the messages it sent
   brief: z.boolean().optional(), // an older closed task: only its last item, no conversation
 });
 export type Task = z.infer<typeof Task>;

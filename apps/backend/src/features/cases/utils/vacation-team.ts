@@ -12,7 +12,6 @@ import {
   TEAM_EVENTS,
   NUDGE_REPEAT_DAYS,
   TEAM_RUN_GAP_MS,
-  VACATION_DIGEST_VIA,
   VACATION_MATTERS,
   VACATION_TEAM,
   VACATION_TEAM_VIA,
@@ -28,9 +27,10 @@ import {
   zoneOf,
 } from '@agentlab/core/vacation-rules';
 import { DAY_MS } from '@agentlab/platform/utils/time';
-import { chat, slack } from '@/features/channels/index.ts';
+import { chat, send, slack } from '@/features/channels/index.ts';
+import { conversations } from '@/features/conversations/index.ts';
 import { COMP, config, log, ownerIn } from '@/core/companion-config.ts';
-import { notices, send } from '@/features/outbox/index.ts';
+import { notices } from '@/features/outbox/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import { active, event, record, untilDay } from './vacation-reply.ts';
 import {
@@ -238,7 +238,7 @@ export async function start(now = Date.now()): Promise<void> {
 
 // A quiet chat of the agent's for vacation mode (no progress in Slack): its prompt (written for the outbox folder `folder`),
 // the owner's instructions after it, and the task that tracks the turn. Null with why when the chat did not start. The task
-// has no thread in the owner's DM yet: it opens when something has to reach them (openThread); until then the task is known
+// has no thread in the owner's DM yet: it opens when something has to reach them (conversations.openQuiet); until then the task is known
 // by its own key.
 export async function quietChat(
   title: string,
@@ -265,53 +265,6 @@ export async function quietChat(
   return [task, ''];
 }
 
-// What the thread of a quiet chat says it is (a look at the team, or the writing of the digest), and its note.
-const HEADS = {
-  [VACATION_TEAM_VIA]: {
-    text: 'Looking at the team',
-    md: ":mag: **Looking at the team's work** while you are away",
-    note: 'Reminders go only to the people you named, and only about what you said matters.',
-  },
-  [VACATION_DIGEST_VIA]: {
-    text: 'Writing your digest',
-    md: ':herb: **Writing your digest** while you are away',
-    note: 'The digest comes as its own message; this thread is only where something about it reaches you.',
-  },
-};
-const opening = new Map<string, Promise<void>>(); // a chat's thread being opened, by task key
-
-// The quiet chat's thread in the owner's DM, opened the first time something has to reach them (a look with nothing to tell
-// leaves none). `own` is what its head says when that is not the usual. The task keeps its key and is found by the new
-// thread (taskIn), as a conversation moved to a private thread is.
-export function openThread(task: Task, own?: { text: string; md: string }): Promise<void> {
-  const k = keyOf(task);
-  const running = opening.get(k);
-  if (running) return running;
-  const kind = HEADS[task.audit?.via === VACATION_DIGEST_VIA ? VACATION_DIGEST_VIA : VACATION_TEAM_VIA];
-  const started = (async (): Promise<void> => {
-    if (task.thread_ts) return;
-    const [head] = await chat.startThread(task.channel, 'Team watch', own?.text ?? kind.text, {
-      md: own?.md ?? kind.md,
-      note: kind.note,
-    });
-    if (!head) {
-      log.warn('vacation team: the thread in the DM did not open:', chat.lastError());
-      return;
-    }
-    Object.assign(task, { thread_ts: head, trigger_ts: head, moved: true });
-    save();
-  })().finally(() => opening.delete(k));
-  opening.set(k, started);
-  return started;
-}
-
-// `text` for the owner: the thread's head when it is not open yet (it opens saying this), else the head changed to say it.
-async function tell(task: Task, text: string, md: string): Promise<void> {
-  if (!task.thread_ts && !opening.has(keyOf(task))) return openThread(task, { text, md });
-  await opening.get(keyOf(task));
-  if (task.thread_ts) await chat.update(task.channel, task.thread_ts, text, { md });
-}
-
 // A look that is over and waits on nobody is out of the owner's way in T3, as a finished review's chat is; one that asked
 // the owner something (a question, an approval) stays as it is until that is answered, and so does one that failed or
 // was stopped.
@@ -336,14 +289,19 @@ tasks.onTurnEnd(async (task, outcome) => {
   });
   try {
     if (outcome === 'failed') {
-      await tell(task, 'The team look failed', ':warning: The team look did not finish.');
+      await conversations.tellQuiet(task, {
+        topic: 'The team look failed',
+        phase: 'failed',
+        summary: ':warning: The team look did not finish.',
+      });
     } else if (sent.length) {
-      await tell(
-        task,
-        'Looked at the team',
-        `:white_check_mark: Looked at the team: ${sent.length} reminder${sent.length === 1 ? '' : 's'} sent. ` +
+      await conversations.tellQuiet(task, {
+        topic: 'Looked at the team',
+        phase: 'done',
+        summary:
+          `:white_check_mark: Looked at the team: ${sent.length} reminder${sent.length === 1 ? '' : 's'} sent. ` +
           `The exact messages are under Sent on ${config.NAME}'s page in the hub, and who was reminded is in the digest.`,
-      );
+      });
     }
   } catch (error) {
     log.warn('vacation team: telling the owner failed:', errorText(error));
@@ -520,8 +478,15 @@ export async function snoozed(msg: Message): Promise<boolean> {
   save();
   event(TEAM_EVENTS.snoozed, `${chat.name(who)} asked for quiet for ${days} days`, { to: chat.name(who) });
   try {
-    await chat.post(msg.channel, null, 'Paused', {
-      md: `:zzz: Done, no more reminders for ${days} day${days === 1 ? '' : 's'}.`,
+    const said = `Done, no more reminders for ${days} day${days === 1 ? '' : 's'}.`;
+    await send({
+      source: 'message',
+      to: chat.name(who),
+      title: 'Paused',
+      text: said,
+      channel: msg.channel,
+      thread: null,
+      post: { md: `:zzz: ${said}` },
     });
   } catch (error) {
     log.warn('vacation team: the snooze answer failed:', errorText(error));

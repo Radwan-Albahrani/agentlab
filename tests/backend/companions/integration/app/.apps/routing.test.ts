@@ -24,7 +24,7 @@ import { MESSAGE_MAX } from '@agentlab/platform/chat/text';
 import { longText } from '#tests/backend/support/companion/long-text.ts';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { asks, publish } from '#backend/src/features/companions/index.ts';
-import * as cases from '#backend/src/features/cases/utils/cases.ts';
+import { conversations } from '#backend/src/features/conversations/index.ts';
 import { chat } from '#backend/src/features/channels/index.ts';
 import { config } from '#tests/backend/support/companion/env.ts';
 import * as drafts from '#backend/src/features/posts/utils/drafts.ts';
@@ -336,7 +336,7 @@ describe('notices across apps', () => {
       { id: 'b', position: 1, match: { by: 'person' }, action: { do: 'notify', to: 'home' } },
     ];
     spyOn(config, 'rules').mockReturnValue(rules);
-    expect(await notices.place('approval', t)).toEqual(await cases.ownerPlace(t)); // home is Slack: where it started
+    expect(await notices.place('approval', t)).toEqual(await conversations.spot(t)); // home is Slack: where it started
     expect(notices.rules().map((r) => r.id)).toEqual(['b']);
   });
 

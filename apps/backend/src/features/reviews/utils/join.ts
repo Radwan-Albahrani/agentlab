@@ -6,9 +6,10 @@ import type { Asker, Origin, ReviewEntry } from './shapes.ts';
 import { askers, batch, queuedEntry } from './batch.ts';
 import { progress, show } from './card.ts';
 import { finish } from './finish.ts';
-import { notices, save, state, taskOf } from './host.ts';
+import { config, head, notices, save, state, taskOf } from './host.ts';
 import { jobIdFor, onQueue, origins, reviewsQueue } from './queue.ts';
 import { short, type Queued } from './read.ts';
+import { tell } from './tell.ts';
 
 // A queued review no colleague asked for (a Docket hand-over's) that is no longer wanted: its job goes before it opens a
 // chat, and the review ends stopped. False when there is none, or someone asked for it in chat.
@@ -38,14 +39,18 @@ export async function follow(e: ReviewEntry, origin: Origin, by: string, isNew =
   const name = short(e.id ?? '');
   const pr = `[${name}](${e.url})`;
   if (askers(e).some((a) => a.user === by)) {
-    await chat.post(ch, thr, `Reviewing ${name}`, {
-      md: `:mag: Still on it: ${pr}. Updates are in your first thread.`,
-    });
+    await tell(ch, thr, by, `Reviewing ${name}`, `:mag: Still on it: ${pr}. Updates are in your first thread.`);
     return;
   }
   const line = await progress(e);
-  const head = isNew ? `:mag: On it: reviewing ${pr}.` : `:mag: Already on it: ${pr} was asked for before you.`;
-  const md = `${head} I'll keep this updated and reply here when it's done.`;
+  const { md } = head({
+    kind: 'review',
+    me: config.NAME,
+    verb: isNew ? 'On it' : 'Already on it',
+    topic: pr,
+    name,
+    phase: 'drafting',
+  });
   const asker: Asker = {
     channel: ch,
     thread: thr,
@@ -57,7 +62,7 @@ export async function follow(e: ReviewEntry, origin: Origin, by: string, isNew =
     shown: line,
   };
   e.for = [...askers(e), asker]; // before the post: a second ask meanwhile hears "Still on it"
-  asker.msg = await chat.post(ch, thr, `Reviewing ${name}`, { md, note: line });
+  asker.msg = await tell(ch, thr, by, `Reviewing ${name}`, md, line);
   const t = taskOf(e.task ?? '');
   if (t) {
     t.review ??= {};

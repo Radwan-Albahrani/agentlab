@@ -13,6 +13,7 @@ import { show } from './card.ts';
 import { keyOf, log, machine, reviewOf, save, state } from './host.ts';
 import { follow, joinBatch } from './join.ts';
 import { app, headOf, latest, noApp, OFF } from './lookup.ts';
+import { tell } from './tell.ts';
 import { isAuthor, isPaused, pausedWhy, resume } from './pause.ts';
 import { enqueue } from './queue.ts';
 import * as pulls from './pulls.ts';
@@ -92,7 +93,7 @@ export async function fromSlack(
   log.info(`${channel} ${triggerTs}:`, wanted ? 'review' : 'task', '-', r.why);
   if (!wanted) return false;
   if (barred(by, opts.approvedBy)) {
-    await chat.post(channel, threadTs, OFF);
+    await tell(channel, threadTs, by, OFF);
     return true;
   }
   const via = opts.via || chat.via(channel);
@@ -113,14 +114,12 @@ export async function fromSlack(
   const refused = asked.filter(([, p]) => p);
   const [only] = refused;
   if (only && refused.length === 1 && asked.length === 1) {
-    await chat.post(channel, thread, only[1], { md: `:warning: Not reviewing: ${only[1]}.` });
+    await tell(channel, thread, by, only[1], `:warning: Not reviewing: ${only[1]}.`);
   } else if (refused.length) {
     const why = new Map<string, string[]>();
     for (const [label, p] of refused) why.set(p, [...(why.get(p) ?? []), label]);
     const lines = [...why].map(([p, names]) => `- ${names.join(', ')}: ${p}`).join('\n');
-    await chat.post(channel, thread, `Not reviewing ${refused.length} of them`, {
-      md: `:warning: Not reviewing:\n${lines}`,
-    });
+    await tell(channel, thread, by, `Not reviewing ${refused.length} of them`, `:warning: Not reviewing:\n${lines}`);
   }
   if (refused.length < asked.length) await chat.react(channel, triggerTs, 'eyes');
   return true;
