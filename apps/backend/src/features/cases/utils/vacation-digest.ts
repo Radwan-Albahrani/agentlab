@@ -236,8 +236,9 @@ export function tick(later: (what: string, fn: () => Promise<void>) => void): vo
 // The owner wrote in a thread of their DM with the companion: if it is a digest's, the text is a note, acknowledged with a
 // reaction. True when it was a note, so nothing else handles it.
 export async function noted(ch: string, thread: string, text: string, ts: string): Promise<boolean> {
+  // read without making the record: a thread that is no digest's costs nothing
+  if (!state.vacation?.digests?.includes(`${ch} ${thread}`) || !active()) return false;
   const rec = record();
-  if (!active() || !(rec.digests ?? []).includes(`${ch} ${thread}`)) return false;
   const note = slack().readable(text).trim().slice(0, NOTE_MAX_CHARS);
   if (!note) return true; // nothing to keep (a file alone): still no ask of its own
   rec.notes = [...(rec.notes ?? []), { at: Date.now(), text: note }].slice(-NOTES_MAX);

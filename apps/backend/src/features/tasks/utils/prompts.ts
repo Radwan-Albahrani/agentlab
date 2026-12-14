@@ -896,7 +896,7 @@ export function vacationTeam(a: VacationTeamAsk): string {
     'that is added for you. ' +
     'Give every thing a stable key, e.g. "pr:owner/repo#12:review", "issue:ENG-12:due", and list them in "keys".\n' +
     `\nThen send ONE more item, "to": "report": what is NEW in the team's work since the last look (merged, moved, ` +
-    'blocked, a goal at risk), a line each starting with the teammate\'s name, a few words each ("Ali: merged #12"), no ' +
+    'blocked, a goal at risk), a line each starting with the teammate\'s name, a few words each ("Sam: merged #12"), no ' +
     `paragraphs. It is raw material: another turn boils the day's reports into the short daily digest ${a.owner} reads. ` +
     'Never retell something already reported; leave the item out when nothing is new.' +
     (a.reported.length
@@ -970,7 +970,7 @@ export function vacationDigest(a: VacationDigestAsk): string {
       outbox(a.folder),
       a.owner,
       ['"digest": the digest message for them, nobody else'],
-      '\nThis turn sends one message: {"type": "message", "to": "digest", "text": "**Done**\\n- Ali: merged #12\\n\\n**Toward your goals**\\n- Release on the 20th: on track"}.',
+      '\nThis turn sends one message: {"type": "message", "to": "digest", "text": "**Done**\\n- Sam: merged #12\\n\\n**Toward your goals**\\n- Release on the 20th: on track"}.',
       '',
     )
   );

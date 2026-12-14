@@ -25,9 +25,9 @@ let startThread: Mock<typeof t3.startThread>;
 function on(over: Json = {}): void {
   setSettings({
     vacation: true,
-    vacation_team: ['U_ALI', 'U_BO'],
+    vacation_team: ['U_SAM', 'U_LEE'],
     vacation_matters: 'The release on the 20th must not slip. Payments first.',
-    github_people: [{ github: 'ali-dev', slack: 'U_ALI' }],
+    github_people: [{ github: 'sam-dev', slack: 'U_SAM' }],
     ...over,
   });
   team.team().zones[OWNER] = 'UTC';
@@ -42,7 +42,7 @@ beforeEach(async () => {
   delete state.vacation;
   state.pulls = [];
   COMP.db.delete(eventsTable).run();
-  for (const id of [OWNER, 'U_ALI', 'U_BO']) await knowName(id);
+  for (const id of [OWNER, 'U_SAM', 'U_LEE']) await knowName(id);
   prompts = [];
   startThread = spyOn(t3, 'startThread').mockImplementation((_project, _title, prompt) => {
     prompts.push(prompt);
@@ -66,11 +66,11 @@ const theDigestTask = (): Task => {
 // A day's raw material: what two looks reported (the same thing twice), a reminder that went out, a held reply and counts.
 function aDay(): void {
   const t = team.team();
-  t.report = ['Ali: merged the retry PR', 'Bo: blocked on the API key', 'ali: merged the retry PR'];
+  t.report = ['Sam: merged the retry PR', 'Lee: blocked on the API key', 'sam: merged the retry PR'];
   t.reminded = [
-    { to: 'Bo', text: 'The API key is blocking the release', matters: 'The release on the 20th must not slip' },
+    { to: 'Lee', text: 'The API key is blocking the release', matters: 'The release on the 20th must not slip' },
   ];
-  reply.needsYou('Dana: a contract question only you can answer');
+  reply.needsYou('Pat: a contract question only you can answer');
   const stats = reply.record().stats;
   Object.assign(stats, {
     vacation_seen: 4,
@@ -98,11 +98,11 @@ test("the digest turn is given the day's reports, reminders, held replies, count
   await digest.write('daily');
   expect(startThread).toHaveBeenCalledTimes(1);
   const asked = prompts[0] ?? '';
-  expect(asked).toContain('Ali: merged the retry PR');
-  expect(asked).toContain('Bo: blocked on the API key');
-  expect(asked).toContain('Bo: The API key is blocking the release [The release on the 20th must not slip]');
+  expect(asked).toContain('Sam: merged the retry PR');
+  expect(asked).toContain('Lee: blocked on the API key');
+  expect(asked).toContain('Lee: The API key is blocking the release [The release on the 20th must not slip]');
   expect(asked).toContain('2 more were held back');
-  expect(asked).toContain('Dana: a contract question only you can answer');
+  expect(asked).toContain('Pat: a contract question only you can answer');
   expect(asked).toContain('The release on the 20th must not slip. Payments first.');
   expect(asked).toContain('Docs can wait until after the release');
   expect(asked).toContain('**Done**');
@@ -119,12 +119,12 @@ test("the digest turn is given the day's reports, reminders, held replies, count
 
   const task = theDigestTask();
   await agentSends(task, [
-    { type: 'message', to: 'digest', text: '**Done**\n- Ali: merged #12\n\n**Toward your goals**\n- Release: at risk' },
+    { type: 'message', to: 'digest', text: '**Done**\n- Sam: merged #12\n\n**Toward your goals**\n- Release: at risk' },
   ]);
   const posted = toOwner();
   expect(posted).toHaveLength(1);
   expect(posted[0]).toContain('Vacation mode, the last day');
-  expect(posted[0]).toContain('Ali: merged #12');
+  expect(posted[0]).toContain('Sam: merged #12');
   expect(posted[0]).toContain('6 came in');
   expect(posted[0]).toContain('3 answered for you');
   expect(posted[0]).toContain('1 held for your answer');
@@ -145,7 +145,7 @@ test('the digest turn is a quiet one that sends only to the digest, and a long o
   await digest.write('daily');
   const task = theDigestTask();
   await agentSends(task, [
-    { type: 'message', to: 'U_BO', text: 'hello' },
+    { type: 'message', to: 'U_LEE', text: 'hello' },
     { type: 'message', to: 'digest', text: 'x'.repeat(2500) },
   ]);
   // the owner hears of the refusals in the digest turn's own thread, headed for what it is; no digest went
@@ -155,8 +155,8 @@ test('the digest turn is a quiet one that sends only to the digest, and a long o
   expect(told).not.toContain('Vacation mode, the last day');
   expect(ledger.items(task).map((i) => i.state)).toEqual(['refused', 'refused']);
   expect(ledger.items(task).at(-1)?.history.at(-1)?.[2]).toContain('it is long');
-  expect(bot.messages.filter((m) => m['channel'] === 'D_U_BO')).toEqual([]);
-  await agentSends(task, [{ type: 'message', to: 'digest', text: '**Done**\n- Ali: merged #12' }]);
+  expect(bot.messages.filter((m) => m['channel'] === 'D_U_LEE')).toEqual([]);
+  await agentSends(task, [{ type: 'message', to: 'digest', text: '**Done**\n- Sam: merged #12' }]);
   expect(toOwner().filter((m) => m.includes('Vacation mode, the last day'))).toHaveLength(1);
 });
 
@@ -168,11 +168,11 @@ test('a digest turn that ends without one is replaced by a plain digest from the
   const posted = toOwner();
   expect(posted).toHaveLength(1);
   expect(posted[0]).toContain('**Done**');
-  expect(posted[0]).toContain('Ali: merged the retry PR');
+  expect(posted[0]).toContain('Sam: merged the retry PR');
   expect(posted[0]?.toLowerCase().split('merged the retry pr').length).toBe(2); // told twice by the looks, once here
-  expect(posted[0]).toContain('Bo: The API key is blocking the release');
+  expect(posted[0]).toContain('Lee: The API key is blocking the release');
   expect(posted[0]).toContain('2 more held back by your rules');
-  expect(posted[0]).toContain('Dana: a contract question only you can answer');
+  expect(posted[0]).toContain('Pat: a contract question only you can answer');
   expect(posted[0]).toContain('3 answered for you');
   expect(reply.record().composing).toBeUndefined();
 });
@@ -184,7 +184,7 @@ test('a digest turn that cannot start is replaced at once by the plain digest', 
   await digest.write('daily');
   const posted = toOwner();
   expect(posted).toHaveLength(1);
-  expect(posted[0]).toContain('Ali: merged the retry PR');
+  expect(posted[0]).toContain('Sam: merged the retry PR');
   expect(posted[0]).toContain('3 answered for you');
 });
 
@@ -196,7 +196,7 @@ test('a digest turn that is gone (a restart took it) is replaced by the plain di
   vacation.tick();
   await settled();
   expect(toOwner()).toHaveLength(1);
-  expect(toOwner()[0]).toContain('Ali: merged the retry PR');
+  expect(toOwner()[0]).toContain('Sam: merged the retry PR');
   expect(reply.record().composing).toBeUndefined();
 });
 
@@ -221,7 +221,7 @@ test('a digest comes a day after the mode began, from the pass that sees it due'
   await settled();
   expect(startThread).not.toHaveBeenCalled();
   setSystemTime(new Date(MON_10 + DAY + HOUR));
-  team.team().report = ['Ali: merged the retry PR'];
+  team.team().report = ['Sam: merged the retry PR'];
   vacation.tick();
   await settled();
   expect(prompts.some((p) => p.includes('daily digest of the last day'))).toBe(true);
@@ -232,7 +232,7 @@ test('the digest when the mode ends tells the whole time away and keeps no threa
   aDay();
   await digest.write('ended');
   expect(prompts[0]).toContain('closing summary of the whole time away');
-  await agentSends(theDigestTask(), [{ type: 'message', to: 'digest', text: '**Done**\n- Ali: merged #12' }]);
+  await agentSends(theDigestTask(), [{ type: 'message', to: 'digest', text: '**Done**\n- Sam: merged #12' }]);
   expect(toOwner()[0]).toContain('While you were away');
   expect(toOwner()[0]).not.toContain('Reply here to leave a note');
   expect(reply.record().digests ?? []).toEqual([]);
@@ -245,7 +245,7 @@ async function aPostedDigest(): Promise<{ thread: string; task: Task }> {
   aDay();
   await digest.write('daily');
   const task = theDigestTask();
-  await agentSends(task, [{ type: 'message', to: 'digest', text: '**Done**\n- Ali: merged #12' }]);
+  await agentSends(task, [{ type: 'message', to: 'digest', text: '**Done**\n- Sam: merged #12' }]);
   const thread = (reply.record().digests?.[0] ?? '').split(' ')[1] ?? '';
   expect(thread).not.toBe('');
   return { thread, task };
@@ -274,8 +274,8 @@ test("the owner's reply in a digest's thread is kept as a note and answered with
     'Payments before everything else this week',
   ]);
   // more notes pile up, oldest first
-  await ownerSays('And ping Bo about the key', thread, '900.0002');
-  expect(team.notes()).toEqual(['Payments before everything else this week', 'And ping Bo about the key']);
+  await ownerSays('And ping Lee about the key', thread, '900.0002');
+  expect(team.notes()).toEqual(['Payments before everything else this week', 'And ping Lee about the key']);
 });
 
 test('the next team look and the next digest read the notes next to the goals', async () => {
@@ -319,10 +319,14 @@ test('the notes go when the mode ends, and a new stay starts without them', asyn
 
 test('the digest preview on the hub counts a line two looks both reported once', () => {
   const rows = [
-    { at: MON_10, kind: 'report', text: 'Ali: merged #12\nBo: blocked' },
-    { at: MON_10 + 1, kind: 'report', text: 'ali: merged #12' },
+    { at: MON_10, kind: 'report', text: 'Sam: merged #12\nLee: blocked' },
+    { at: MON_10 + 1, kind: 'report', text: 'sam: merged #12' },
     { at: MON_10 + 2, kind: 'nudged', text: '' },
     { at: MON_10 + 3, kind: 'held', text: '' },
   ] as Json[];
-  expect(digestPreview(rows, MON_10 + HOUR)).toEqual({ lines: ['Ali: merged #12', 'Bo: blocked'], nudged: 1, held: 1 });
+  expect(digestPreview(rows, MON_10 + HOUR)).toEqual({
+    lines: ['Sam: merged #12', 'Lee: blocked'],
+    nudged: 1,
+    held: 1,
+  });
 });

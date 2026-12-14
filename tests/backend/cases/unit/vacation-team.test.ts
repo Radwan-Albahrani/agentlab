@@ -530,12 +530,12 @@ test('a look keeps its report lines and the reminders it sent as raw material fo
 test('a look is told what earlier looks of the day reported, and asked for only what is new, in a few words', async () => {
   on();
   const first = await look();
-  await agentSends(first, [{ type: 'message', to: 'report', text: '- Ali: merged the retry PR' }]);
+  await agentSends(first, [{ type: 'message', to: 'report', text: '- Sam: merged the retry PR' }]);
   await team.start(MON_10 + 5 * HOUR);
   expect(prompts).toHaveLength(2);
   expect(prompts[0]).not.toContain('Already reported today');
   expect(prompts[1]).toContain('Already reported today');
-  expect(prompts[1]).toContain('- Ali: merged the retry PR');
+  expect(prompts[1]).toContain('- Sam: merged the retry PR');
   expect(prompts[1]).toContain('what is NEW');
 });
 

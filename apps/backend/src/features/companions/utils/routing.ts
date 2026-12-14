@@ -119,7 +119,8 @@ export async function route(msg: Message): Promise<void> {
   // vacation mode's team watch: a teammate's "snooze" to the bot's own direct messages
   if (inDm && !isOwner(user) && chat.actsAsOwner(ch) && (await ownDm(ch)) && (await vacationTeam.snoozed(msg))) return;
   // the owner's reply in a vacation digest's thread is a note for the team looks, never an ask of its own
-  if (inDm && thr && isOwner(user) && (await ownDm(ch)) && (await vacationDigest.noted(ch, thr, text, ts))) return;
+  if (inDm && thr && isOwner(user) && chat.slackTransport(ch) && (await vacationDigest.noted(ch, thr, text, ts)))
+    return;
   if (ch === config.requestsChannel() && inbox.route(msg)) return;
   // vacation mode (the owner's Slack token) comes after what the companion already does with a message: a message to the
   // owner (not to the bot) is the first thing it takes; a message to the bot itself is taken below, only when its sender
