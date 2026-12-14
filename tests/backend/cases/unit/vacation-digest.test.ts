@@ -2,7 +2,7 @@
 // digest on an empty day, and the owner's reply in its thread kept as a note.
 import { OWNER, bot, fresh, receive, setSettings } from '#tests/backend/support/companion/harness.ts';
 import { beforeEach, expect, mock, setSystemTime, spyOn, test, type Mock } from 'bun:test';
-import { digestTimeOf } from '@agentlab/core/vacation-rules';
+import { VACATION_EVENTS, digestTimeOf } from '@agentlab/core/vacation-rules';
 import { COMP, config } from '#tests/backend/support/companion/env.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
@@ -12,7 +12,6 @@ import * as reply from '#backend/src/features/cases/utils/vacation-reply.ts';
 import * as team from '#backend/src/features/cases/utils/vacation-team.ts';
 import { digestPreview, keptNotes } from '#backend/src/features/companions/utils/vacation.ts';
 import { ledger, settled, state, tasking, type Json, type Task } from '#backend/src/features/tasks/index.ts';
-import { VACATION_EVENTS } from '@agentlab/core/vacation-rules';
 import { agentSends, knowName } from '#tests/backend/support/companion/helpers-decisions.ts';
 import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 import { events as eventsTable } from '@agentlab/platform/companion/tables';
