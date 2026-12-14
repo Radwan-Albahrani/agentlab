@@ -297,13 +297,33 @@ export const Reminded = z.strictObject({
 });
 export type Reminded = z.infer<typeof Reminded>;
 
+// One conversation vacation mode handled since the last digest (one sender's, in a thread or a direct message), as it
+// stands now: the digest counts each of these once, whatever number of messages and events it took.
+export const VacationChat = z.strictObject({
+  replied: z.boolean(), // at least one reply went out for the person
+  quiet: z.boolean(), // its latest message was settled without a reply (left alone, nothing to say)
+  open: z.strictObject({ kind: z.enum(['held', 'failed']), line: z.string() }).optional(), // still on the person: a held reply, a reply that could not go
+});
+export type VacationChat = z.infer<typeof VacationChat>;
+
+// The conversations of a digest's period by where each stands at the digest (each in exactly one).
+export const ReplyCounts = z.strictObject({
+  answered: z.number(),
+  waiting: z.number(), // held, and not answered yet
+  quiet: z.number(),
+  failed: z.number(),
+  working: z.number(), // still being answered
+});
+export type ReplyCounts = z.infer<typeof ReplyCounts>;
+
 // Everything one digest is written from: taken when its turn starts, so what happens during the turn counts toward the next.
 export const DigestFacts = z.strictObject({
   when: z.enum(['daily', 'ended']),
-  stats: z.record(z.string(), z.number()), // the day's counts by event kind
+  stats: z.record(z.string(), z.number()), // the day's counts by event kind (the digest reads the team's and the reviews' from it)
+  replies: ReplyCounts.default({ answered: 0, waiting: 0, quiet: 0, failed: 0, working: 0 }), // the day's conversations
   report: z.array(z.string()), // the team looks' progress lines, as they wrote them
   reminded: z.array(Reminded),
-  needs: z.array(z.string()), // what only the person can do: held replies, replies that could not go
+  needs: z.array(z.string()), // what only the person can do, still open at the digest: held replies, replies that could not go
   notes: z.array(z.string()), // the person's notes, with their goals
 });
 export type DigestFacts = z.infer<typeof DigestFacts>;
@@ -311,7 +331,7 @@ export type DigestFacts = z.infer<typeof DigestFacts>;
 export const VacationRecord = z.strictObject({
   notes: z.array(z.strictObject({ at: z.number(), text: z.string() })).optional(), // what the person replied to a digest, until the mode ends or starts anew
   digests: z.array(z.string()).optional(), // "<channel> <ts>" of the latest digests posted: a reply in their thread is a note
-  needs: z.array(z.string()).optional(), // what only the person can do, since the last digest
+  chats: z.record(z.string(), VacationChat).optional(), // "<sender> <conversation>" -> where it stands, since the last digest
   composing: z.strictObject({ task: z.string(), facts: DigestFacts }).optional(), // the digest being written, and what it is written from
   hosted: z.record(z.string(), z.record(z.string(), VacationAsk)).optional(), // by case, then sender: the senders a case answers
   reviews: z.record(z.string(), VacationReview).optional(), // drafts waiting for their check, by task and item
@@ -328,7 +348,7 @@ export const VacationRecord = z.strictObject({
   active: z.boolean(),
   since: z.number(),
   digest: z.number(),
-  stats: z.record(z.string(), z.number()), // what happened since the last digest, by event kind
+  stats: z.record(z.string(), z.number()), // what happened since the last digest, by event kind (the replies are counted from `chats`)
   team: z
     .strictObject({
       sent: z.record(z.string(), z.number()), // "<teammate> <reminder key>" -> when it was sent

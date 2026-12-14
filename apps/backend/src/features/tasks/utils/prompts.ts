@@ -950,7 +950,7 @@ export function vacationDigest(a: VacationDigestAsk): string {
       ? `${a.heldBack} more were held back by ${a.owner}'s rules (say so in a few words under Reminded).\n`
       : '') +
     '\n' +
-    `What only ${a.owner} can do (held replies, replies that could not go):\n${list(a.needs)}\n\n` +
+    `What only ${a.owner} can do, still open now (held replies, replies that could not go):\n${list(a.needs)}\n\n` +
     `Replies sent for them (${config.NAME} adds this line itself: leave it out): ${a.replies || 'none'}\n\n` +
     '## What to write\nUse exactly these parts, in this order, each only when it has something, a bold heading on its ' +
     'own line then one short bullet per item (a few words: name, what, the PR or issue number):\n' +
@@ -958,7 +958,9 @@ export function vacationDigest(a: VacationDigestAsk): string {
     '- **Reminded**: who was reminded of what, one line each.\n' +
     `- **Toward your goals**: progress against ${a.owner}'s goals and notes, one line per goal: on track or at risk, and ` +
     'the reason in a few words. Map the day to the goals; a goal with no news is left out.\n' +
-    `- **Needs you**: what only ${a.owner} can do. Each line is something to act on.\n` +
+    `- **Needs you**: only what nobody but ${a.owner} can do (the list above is what is open on them). Each line is ` +
+    `something for ${a.owner} to act on. A teammate waiting on another teammate (a review, an answer, a merge) is never Needs you, however long it ` +
+    `waits: it goes under Toward your goals as a risk when it threatens a goal, and nowhere else.\n` +
     'No greeting, no sign-off, no intro, no explanations, no part with nothing in it, nothing that is not in the material ' +
     'or that you did not verify. Fewer than about twelve lines in all. A fact you must check before you call it a risk ' +
     "(is that PR really still open?) you may look up with the tools you have (Docket, GitHub); don't go exploring." +

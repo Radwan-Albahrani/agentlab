@@ -50,6 +50,7 @@ import * as requests from './requests.ts';
 import { threadCase } from './thread.ts';
 import * as review from './vacation-review.ts';
 import {
+  aboutSender,
   asked as askedOf,
   current,
   active,
@@ -217,10 +218,12 @@ export async function noticed(msg: Message, toBot = false): Promise<boolean> {
   const asked = s.readable(scope === 'bot' ? chat.ask(text, ch) : text);
   const im = type === 'im' || type === 'mpim';
   if (!inPlaces(v, scope, ch)) {
-    event(VACATION_EVENTS.skipped, heading(who, asked), {
-      to: who,
-      detail: seenDetail(who, scope, { ch, ts, im }, asked, 'a place you turned off'),
-    });
+    event(
+      VACATION_EVENTS.skipped,
+      heading(who, asked),
+      { to: who, detail: seenDetail(who, scope, { ch, ts, im }, asked, 'a place you turned off') },
+      { user, conv: convKey(ch, thr ?? (im ? null : ts), im), outcome: 'quiet' },
+    );
     return true;
   }
   collect(ev, scope, ch, user, thr, ts, asked, im);
@@ -317,7 +320,7 @@ export function tick(): void {
     rec.digest = now;
     vacationDigest.clearNotes(); // a new stay starts with none of the last one's notes
     rec.stats = {};
-    rec.needs = [];
+    rec.chats = {};
     save();
   } else if (!on && rec.active) {
     rec.active = false;
@@ -361,10 +364,12 @@ export async function handle(p: Request, head: errands.Head = errands.noHead()):
   const who = s.name(p.user);
   const asked = p.texts.join('\n').trim();
   const skip = (why: string): void => {
-    event(VACATION_EVENTS.skipped, heading(who, asked), {
-      to: who,
-      detail: seenDetail(who, scope, p, asked, why),
-    });
+    event(
+      VACATION_EVENTS.skipped,
+      heading(who, asked),
+      { to: who, detail: seenDetail(who, scope, p, asked, why) },
+      { user: p.user, conv: convOf(p), outcome: 'quiet' },
+    );
   };
   // a retry of a message already recorded in its case goes on from there, whatever has changed since
   const joined = head.joined && state.tasks[head.joined.task];
@@ -423,7 +428,17 @@ jobs.register(
         (head) => handle(d.request, head),
         (why) => {
           const who = slack().name(d.request.user);
-          event(VACATION_EVENTS.failed, `Could not start a reply to ${who}`, { to: who, detail: why, ok: false });
+          event(
+            VACATION_EVENTS.failed,
+            `Could not start a reply to ${who}`,
+            { to: who, detail: why, ok: false },
+            {
+              user: d.request.user,
+              conv: convOf(d.request),
+              outcome: 'failed',
+              line: `${who}: the reply could not be started (${why})`,
+            },
+          );
         },
       ),
     ),
@@ -669,11 +684,12 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
   const title = `${who}: ${firstSentence(asked, 60)}`;
   const whereTo = await projects.route('errand');
   const seen = (head: string): void => {
-    event(VACATION_EVENTS.seen, heading(who, asked), {
-      task: key(dm, head),
-      to: who,
-      detail: seenDetail(who, scope, p, asked),
-    });
+    event(
+      VACATION_EVENTS.seen,
+      heading(who, asked),
+      { task: key(dm, head), to: who, detail: seenDetail(who, scope, p, asked) },
+      { user: p.user, conv: convOf(p), outcome: 'seen' },
+    );
   };
   if (look.trivial) {
     // no draft turn and no check: the case is the record, and the away note is the whole reply
@@ -745,12 +761,18 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
 // A task vacation mode started whose turn found nothing to say: noted as left alone.
 tasks.onTurnEnd((task, outcome) => {
   if (!isVacation(task) || outcome !== 'nothing_to_do') return Promise.resolve();
-  const who = chat.name(task.party?.user ?? '');
-  event(VACATION_EVENTS.skipped, `${who}: nothing to say`, {
-    task: key(task.channel, task.thread_ts),
-    to: who,
-    detail: JSON.stringify({ who, why: 'nothing needed an answer' }),
-  });
+  const user = task.party?.user ?? '';
+  const who = chat.name(user);
+  event(
+    VACATION_EVENTS.skipped,
+    `${who}: nothing to say`,
+    {
+      task: key(task.channel, task.thread_ts),
+      to: who,
+      detail: JSON.stringify({ who, why: 'nothing needed an answer' }),
+    },
+    aboutSender(task, user, 'quiet'),
+  );
   return Promise.resolve();
 });
 

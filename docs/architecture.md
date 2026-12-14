@@ -617,10 +617,16 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   the same reason; neither fails. The owner is told of each reply in their direct message with the
   companion, the mode switches itself off at its end date, and a daily digest (also one when it ends) tells the owner
   the day in as few words as possible: one short message in their DM with the parts **Done** (what the team got done), **Reminded**
-  (who, of what), **Toward your goals** (on track or at risk, a line per goal), **Needs you** (held replies, replies
-  that could not go), each only when it has something, and one line of counts for the replies sent for them. A day with
-  nothing in it sends none. Writing it is a quiet agent turn of its own (`audit.via` = `vacation digest`, the standard
-  tier), started like a team look: it is given the day's facts (every team look's report lines, the reminders actually
+  (who, of what), **Toward your goals** (on track or at risk, a line per goal), **Needs you** (only what nobody but the
+  owner can do and is still open at the digest: held replies not answered yet, replies that could not go; a teammate
+  waiting on a teammate is never listed there, at most a risk under the goals), each only when it has something, and
+  one line of counts for the replies sent for them. The counts are of conversations (one sender's, in a thread or a
+  direct message), not events: each conversation of the period is counted once, in the one place it stands at the
+  digest (answered for the owner, waiting on the owner, needed no reply, could not be sent, still being answered), so
+  the line adds up; a person who wrote three times and got two replies is one answered conversation, and a hold the
+  owner answered is answered, not waiting. A review stop (a PR's author asking to stop or pause the reviews) is its own
+  count. A day with nothing in it sends none. Writing it is a quiet agent turn of its own (`audit.via` =
+  `vacation digest`, the standard tier), started like a team look: it is given the day's facts (every team look's report lines, the reminders actually
   sent, the counts, the held replies, the goals and notes), may look things up, and sends one message `"to": "digest"`
   that the outbox posts; the code adds the counts line and refuses one over 2000 characters. A turn that fails or sends
   nothing is replaced by a plain digest built from the same facts, so the owner always hears. The owner's reply in the
