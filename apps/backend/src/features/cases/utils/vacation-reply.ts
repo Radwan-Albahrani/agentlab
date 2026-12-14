@@ -101,25 +101,57 @@ export function record(): VacationRecord {
   return state.vacation;
 }
 
-// One thing that happened, for the activity list (companion.db's events) and the next digest's counts.
+// What became of one sender's conversation, as the digest counts it: `seen` it began (being answered), `quiet` it was settled
+// with no reply, `answered` a reply went out, `declined` the person chose not to reply, `held` a reply waits for the person
+// (`line`: what for), `unheld` that wait is over (a new draft replaces it), `failed` a reply could not go (`line`: why).
+export type Outcome = 'seen' | 'quiet' | 'answered' | 'declined' | 'held' | 'unheld' | 'failed';
+export interface About {
+  user: string;
+  conv: string;
+  outcome: Outcome;
+  line?: string;
+}
+
+// One thing that happened, for the activity list (companion.db's events), the next digest's counts of the team's and the
+// reviews' events, and (`about`) the conversation it happened in.
 export function event(
   kind: string,
   title: string,
   opts: { task?: string; to?: string; detail?: string; ok?: boolean } = {},
+  about?: About,
 ): void {
   COMP.event(kind, title, opts);
   const stats = record().stats;
   stats[kind] = (stats[kind] ?? 0) + 1;
+  if (about) settle(about);
   save();
 }
 
-// Something only the person can do (a held reply, a reply that could not go): kept, one line, for the next digest.
-export function needsYou(line: string): void {
+const oneLine = (line: string): string => line.replace(/\s+/g, ' ').trim().slice(0, 200);
+
+// The conversation's latest word is kept (one entry per sender and conversation, not one per event), so the digest counts
+// people and conversations, and Needs you lists only what is still open on the person.
+function settle({ user, conv, outcome, line = '' }: About): void {
   const rec = record();
-  rec.needs = [...(rec.needs ?? []), line.replace(/\s+/g, ' ').trim().slice(0, 200)].slice(-NEEDS_KEPT);
-  save();
+  rec.chats ??= {};
+  const chats = rec.chats;
+  const k = `${user} ${conv}`;
+  if (outcome === 'unheld') {
+    if (chats[k]?.open?.kind === 'held') delete chats[k].open; // a digest may have taken the conversation already
+    return;
+  }
+  const chat = chats[k] ?? { replied: false, quiet: false };
+  chats[k] = chat;
+  if (outcome === 'seen') chat.quiet = false;
+  else if (outcome === 'quiet') chat.quiet = true;
+  else if (outcome === 'answered') {
+    chat.replied = true;
+    delete chat.open;
+  } else if (outcome === 'declined') {
+    chat.quiet = true;
+    delete chat.open;
+  } else chat.open = { kind: outcome, line: oneLine(line) };
 }
-const NEEDS_KEPT = 30;
 
 // A conversation as vacation mode counts replies to it: the channel and its thread (a direct message is one).
 export const convKey = (ch: string, thread: string | null, im: boolean): string =>
@@ -187,6 +219,14 @@ function convOf(task: Task, user: string): string {
   const w = whereIs(task, user);
   return convKey(w?.ch ?? '', w?.thread ?? null, w?.im ?? false);
 }
+
+// What became of the sender's conversation in this case, for `event`.
+export const aboutSender = (task: Task, user: string, outcome: Outcome, line = ''): About => ({
+  user,
+  conv: convOf(task, user),
+  outcome,
+  line,
+});
 
 // What the sender wrote, as the case holds it: every message of theirs, oldest first ('' when not found).
 export function asked(task: Task, user: string): string {
@@ -455,7 +495,12 @@ export function sent(task: Task, it: Item): void {
   forgetHolding(task, user);
   save();
   const who = chat.name(user);
-  event(VACATION_EVENTS.sent, `Replied to ${who}`, { task: keyOf(task), to: who, detail: it.text ?? '' });
+  event(
+    VACATION_EVENTS.sent,
+    `Replied to ${who}`,
+    { task: keyOf(task), to: who, detail: it.text ?? '' },
+    aboutSender(task, user, 'answered'),
+  );
 }
 
 // The holding reply went: it counts against this conversation's gap too, and the case remembers the sender was told, so
@@ -495,23 +540,30 @@ export function forgetHoldings(task: Task): void {
 export function declined(task: Task, user: string): void {
   forgetHolding(task, user);
   const who = chat.name(user);
-  event(VACATION_EVENTS.skipped, `Left alone: ${who}`, {
-    task: keyOf(task),
-    to: who,
-    detail: JSON.stringify({ why: 'you chose not to reply' }),
-  });
+  event(
+    VACATION_EVENTS.skipped,
+    `Left alone: ${who}`,
+    { task: keyOf(task), to: who, detail: JSON.stringify({ why: 'you chose not to reply' }) },
+    aboutSender(task, user, 'declined'),
+  );
 }
 
 // A reply that could not be sent.
 export function failed(task: Task, user: string, why: string): void {
   forgetHolding(task, user);
-  needsYou(`${chat.name(user)}: the reply could not be sent (${why})`);
-  event(VACATION_EVENTS.failed, `Could not reply to ${chat.name(user)}`, {
-    task: keyOf(task),
-    to: chat.name(user),
-    detail: why,
-    ok: false,
-  });
+  const who = chat.name(user);
+  event(
+    VACATION_EVENTS.failed,
+    `Could not reply to ${who}`,
+    { task: keyOf(task), to: who, detail: why, ok: false },
+    aboutSender(task, user, 'failed', `${who}: the reply could not be sent (${why})`),
+  );
+}
+
+// The sender's held reply was replaced (they wrote again, a new draft follows): nothing waits on the person for it now.
+export function unheld(task: Task, user: string): void {
+  settle(aboutSender(task, user, 'unheld'));
+  save();
 }
 
 // Where the owner reads and decides about a reply to a sender: an errand's own thread, a case's private thread, else (a
