@@ -146,6 +146,10 @@ the launcher:
   writing its output to `docker logs` and to `/files/<name>/logs/companion.log` (5 MB x 3), and
   keeps `/files/<name>/status.json` current: `state` (starting, installing, running, not configured, failed,
   stopped), `heartbeat`, `version` (the checkout's commit) and `error`.
+  When the bot ends with a non-zero code it logs why on the same line: the signal that stopped it, and, when the
+  container's cgroup `memory.events` counters (`max`, `oom`, `oom_kill`) rose while it ran, that the kernel's memory
+  limit did it (a process the kernel kills at the limit has no message of its own and shows as exit code 1), with the
+  limit and the container's peak; then its last lines of output.
 
 A companion's chat apps are the channels it is attached to on its person's channels service (`entry/channels.ts`): it
 holds no chat connection or chat secret of its own. `entry/companion.ts` builds the companion's layers (its config, `core/companion-config.ts`)

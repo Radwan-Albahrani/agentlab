@@ -371,6 +371,38 @@ google_client_secret_file = "/s/secret"
     expect(logging.filter(([, l]) => JSON.stringify(l) !== JSON.stringify(render.LOGGING))).toEqual([]);
   });
 
+  test('every service has [limits] service_memory as its ceiling: tiny fixed caps killed the companion, and only an agent has its own', () => {
+    const base = `${BASE}\n[[companions]]\nname = "both"\nagent = "sara"\n`;
+    const ceilings = (c: config.Cluster): [string, unknown][] =>
+      [
+        ['core', coreOf(c)],
+        ['docket', docketOf(c)],
+        ['bark', barkOf(c)],
+        ...c.agents.map((a, i): [string, Rec] => [`agent ${a.id}`, agentDoc(c, i)]),
+        ['companion', companionDoc(c, 0)],
+      ].flatMap(([stack, doc]) =>
+        Object.entries(rec(rec(doc)['services'])).map(([name, svc]): [string, unknown] => [
+          `${String(stack)}/${name}`,
+          rec(svc)['mem_limit'],
+        ]),
+      );
+    // 2 GiB each by default, whatever the service (the companion's 256m held less than its steady state)
+    const all = ceilings(resolve(base));
+    const agentsOwn = all.filter(([name]) => /^agent \w+\/agent$/.test(name));
+    expect(agentsOwn.length).toBeGreaterThan(0);
+    expect(all.filter(([name]) => !agentsOwn.some(([own]) => own === name)).map(([, limit]) => limit)).toEqual(
+      all.filter(([name]) => !agentsOwn.some(([own]) => own === name)).map(() => '2g'),
+    );
+    expect(all.map(([name]) => name)).toEqual(expect.arrayContaining(['companion/companion', 'core/hub', 'core/gate']));
+    // the cluster sets it
+    const set = resolve(base, { limits__service_memory: '3g' });
+    expect(
+      ceilings(set)
+        .filter(([name]) => !/^agent \w+\/agent$/.test(name))
+        .every(([, limit]) => limit === '3g'),
+    ).toBe(true);
+  });
+
   test("a companion runs the agent's checkout read-only", () => {
     const c = resolve(`${BASE}\n[[companions]]\nname = "helper"\nagent = "sara"\n`);
     const svc = rec(at(companionDoc(c, 0), 'services', 'companion'));

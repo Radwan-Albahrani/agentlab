@@ -444,18 +444,21 @@ function caseOf(p: Request): Task | null {
 
 // One collected conversation is a job on the cases queue: a start that fails is tried again, then shown to the owner.
 jobs.register(
-  jobHandler(errands.vacationJob, (d, job) =>
-    inOrder(convOf(d.request), () =>
-      errands.running(
-        d,
-        job,
-        (head) => handle(d.request, head),
-        (why) => {
-          const who = slack().name(d.request.user);
-          event(VACATION_EVENTS.failed, `Could not start a reply to ${who}`, { to: who, detail: why, ok: false });
-        },
+  jobHandler(
+    errands.vacationJob,
+    (d, job) =>
+      inOrder(convOf(d.request), () =>
+        errands.running(
+          d,
+          job,
+          (head) => handle(d.request, head),
+          (why) => {
+            const who = slack().name(d.request.user);
+            event(VACATION_EVENTS.failed, `Could not start a reply to ${who}`, { to: who, detail: why, ok: false });
+          },
+        ),
       ),
-    ),
+    errands.resumeStart,
   ),
 );
 

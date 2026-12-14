@@ -50,7 +50,7 @@ export function queue(cfg: Cluster, reads: Reads, name: string, uid: number, gid
     command: ['valkey-server', ...serverArgs(QUEUE_SOCKET, QUEUE_MOUNT, socketMode)],
     volumes: [`${queueDir(cfg, name)}:${QUEUE_MOUNT}`],
     environment: { TZ: cfg.timezone },
-    mem_limit: '256m',
+    mem_limit: cfg.limits.service_memory,
     healthcheck: {
       test: ['CMD', 'valkey-cli', '-s', QUEUE_SOCKET, 'ping'],
       interval: '30s',

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { epochMs, stamp } from '@agentlab/t3/db';
 import { outbox } from '#backend/src/features/outbox/index.ts';
 import * as nudge from '#backend/src/features/tasks/utils/nudge.ts';
+import { resumeTurn, type TurnData } from '#backend/src/features/tasks/utils/turn-data.ts';
 import { RESTART_CUT_MS } from '@agentlab/t3/ended';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { useSlack } from '#backend/src/features/channels/index.ts';
@@ -1175,6 +1176,18 @@ test("a message sent before the escalation does not stand for the default model'
   await tasks.tick(t);
   expect(sent.at(-1)).toContain('You sent nothing to');
   expect(machine.running(t)).toBe(true);
+});
+
+test('a turn or a case start a restart cut goes on without a failure once T3 has its chat, and starts over before', () => {
+  const start = { kind: 'start', thread: '' } as TurnData;
+  expect(resumeTurn(start)).toBe('again');
+  expect(resumeTurn({ ...start, thread: 'T_1' } as TurnData)).toBe('continues'); // the chat this start opened
+  const send = { kind: 'send', sent: false } as TurnData;
+  expect(resumeTurn(send)).toBe('again');
+  expect(resumeTurn({ ...send, sent: true } as TurnData)).toBe('continues'); // T3 has the message
+  const caseStart = { thread: '' } as errands.CaseStart; // an errand's or a vacation reply's start
+  expect(errands.resumeStart(caseStart)).toBe('again');
+  expect(errands.resumeStart({ ...caseStart, thread: 'T_1' })).toBe('continues'); // a retry never starts another chat
 });
 
 test('a default model that sends nothing after an escalation is asked once, like any turn', async () => {
