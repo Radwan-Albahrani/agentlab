@@ -270,6 +270,7 @@ export const VacationReview = z.strictObject({
   round: z.number().int(), // checks made so far
   deep: z.boolean(), // the quick check was unsure: the deep tier decides
   held: z.boolean(), // the sender was told a reply is on its way (a usage limit made it wait)
+  corrected: z.boolean().optional(), // the agent already got a draft of this case back once for files it mentions but does not carry
   byOwner: z.boolean().optional(), // the owner asked for this reply (in T3 or the case's thread): their rules do not stop it
   tries: z.number().int(), // checks that could not be made (the agent was away), not counting a usage limit
   notBefore: z.number(), // the next check is not before this (epoch ms)
@@ -295,6 +296,7 @@ export const VacationRecord = z.strictObject({
   context: z.record(z.string(), z.array(z.string())).optional(), // a started case's conversation, until its draft is reviewed
   tiers: z.record(z.string(), z.array(z.string())).optional(), // the tiers a started case has used so far, until its draft is handed in
   holding: z.record(z.string(), z.boolean()).optional(), // a case whose sender was already told it was passed on, until its reply is sent
+  corrected: z.record(z.string(), z.boolean()).optional(), // a case whose draft went back to the agent for files it did not carry, until its reply ends
   followed: z.record(z.string(), z.number()).optional(), // a case the sender wrote to again after its reply went: how many ledger items it had then
   own: z.array(z.string()).optional(), // the ts of the latest messages the companion posted to senders, to tell them from the person's own
   pending: z.record(z.string(), Request),

@@ -46,7 +46,7 @@ export function useReviews(box: BoxPlain): void {
 
 // The tasks and the outbox get what they need of the companion; before anything asks for either.
 export function useHosts(): void {
-  useTasksHost({ cases, drafts, errands, gate, inbox, notices, polls, posts });
+  useTasksHost({ cases, drafts, errands, gate, inbox, notices, polls, posts, vacationTeam });
   useOutboxHost({ cases, errands, polls, posts, vacationReply, vacationTeam });
 }
 

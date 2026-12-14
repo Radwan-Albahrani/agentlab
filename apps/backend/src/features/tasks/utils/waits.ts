@@ -205,7 +205,7 @@ export async function endClosed(task: Task, why: string, what: string): Promise<
   machine.cancelPause(task, why);
   await closeLine(task, `cancelled: ${why}`);
   await ended(task, 'stopped', false);
-  await chat.turnEnded(task.channel, task.trigger_ts, '', 'stopped');
+  if (task.trigger_ts) await chat.turnEnded(task.channel, task.trigger_ts, '', 'stopped');
   COMP.event('stopped', `${what}: ${(task.title || '').slice(0, 80)}`, { task: keyOf(task), detail: why });
   log.info(what.toLowerCase(), task.thread, why);
   Object.assign(task, { quiet_since: 0, last_status: '', last_status_at: 0, ended: stamp() });

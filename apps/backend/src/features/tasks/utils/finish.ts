@@ -86,9 +86,12 @@ export async function finishTurn(task: Task, s: t3.Snapshot): Promise<void> {
     }
   }
   await ended(task, outcome, status === 'completed');
-  if (outcome === 'failed') await chat.react(task.channel, task.trigger_ts, 'eyes', true);
-  else await chat.reactDone(task.channel, task.trigger_ts);
-  await chat.turnEnded(task.channel, task.trigger_ts, '', outcome);
+  if (task.trigger_ts) {
+    // a task with no thread in the chat app yet (a team look that had nothing to tell) has nothing to mark
+    if (outcome === 'failed') await chat.react(task.channel, task.trigger_ts, 'eyes', true);
+    else await chat.reactDone(task.channel, task.trigger_ts);
+    await chat.turnEnded(task.channel, task.trigger_ts, '', outcome);
+  }
   COMP.event(
     outcome === 'failed' ? 'failed' : 'finished',
     `${(task.title || '').slice(0, 80)}: ${outcome.replaceAll('_', ' ')}`,

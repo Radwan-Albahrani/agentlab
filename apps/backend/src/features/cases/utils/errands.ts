@@ -559,9 +559,30 @@ async function homeOf(task: Task, it: Item): Promise<[string, string | null]> {
 }
 
 // Vacation mode's reply that only the owner may answer: the same reply decision as offerReply's card (the hub's Needs you
-// shows it too), with the check's reason in `md`, and Change it to tell the agent what to change or do.
-export async function askOwnerReply(task: Task, it: Item, md: string, text: string): Promise<void> {
+// shows it too), with the check's reason in `md`, and Change it to tell the agent what to change or do. The files that
+// would go with the reply are shown to the owner above the card, and Send as is sends them.
+export async function askOwnerReply(task: Task, it: Item, reason: string, text: string): Promise<void> {
   const [ch, tts] = await homeOf(task, it);
+  const ok = attachments.ready(it);
+  const held = attachments.held(it);
+  let shown = '';
+  if (ok.length) {
+    try {
+      await chat.upload(
+        ch,
+        tts,
+        ok,
+        `:mag: The file(s) that would go to ${chat.name(vacationReply.askerOf(task, it))}`,
+      );
+      shown = ', shown above';
+    } catch (error) {
+      log.warn('vacation: showing the files to the owner failed:', errorText(error));
+    }
+  }
+  const md =
+    reason +
+    (ok.length ? `\nWith ${attachments.described(ok)}${shown}.` : '') +
+    (held ? `\n:no_entry: Held back: ${held}` : '');
   const ts = await card(ch, tts, 'Your answer is needed', md, 'Nothing more has been sent.', [
     ['reply_send', 'Send as is', keyOf(task), 'primary'],
     ['reply_change', 'Change it', keyOf(task), null],

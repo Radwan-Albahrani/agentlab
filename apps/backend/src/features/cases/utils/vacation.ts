@@ -672,16 +672,18 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
   const look = await firstLook(p, who, owner, where, asked);
   if (!look) return;
   const tiers = [`first look: quick tier (${look.trivial ? 'trivial' : 'not trivial'})`];
-  const head = await errands.postHead(
-    card,
-    dm,
-    `${who} wrote to you while you are away: ${firstSentence(asked, 120)}`,
-    cardBlocks(who, scope, p, link, asked, look.trivial),
-  );
+  // the head card in the owner's DM goes up only once the case can go on (a message that waits for the usage reset shows nothing)
+  const postHead = (): Promise<string> =>
+    errands.postHead(
+      card,
+      dm,
+      `${who} wrote to you while you are away: ${firstSentence(asked, 120)}`,
+      cardBlocks(who, scope, p, link, asked, look.trivial),
+    );
   const folder = `req-${ch}-${p.ts.replace('.', '')}`;
   const title = `${who}: ${firstSentence(asked, 60)}`;
   const whereTo = await projects.route('errand');
-  const seen = (): void => {
+  const seen = (head: string): void => {
     event(VACATION_EVENTS.seen, heading(who, asked), {
       task: key(dm, head),
       to: who,
@@ -690,9 +692,10 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
   };
   if (look.trivial) {
     // no draft turn and no check: the case is the record, and the away note is the whole reply
+    const head = await postHead();
     await errands.track(p, dm, head, '', title, folder, link, whereTo, VACATION_VIA);
     (record().arrived ??= {})[key(dm, head)] = p.first ?? Date.now();
-    seen();
+    seen(head);
     const task = state.tasks[key(dm, head)];
     if (task) {
       // the case exists now: its own failure handling, never a second start
@@ -732,14 +735,17 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
       'standard',
     );
     if (!started && limit !== undefined) {
-      await chat.del(dm, head);
       await waitForLimit(p, limit);
       return;
     }
-    if (!started) throw new Error(err);
+    if (!started) {
+      await postHead(); // the card the failure is said on (running)
+      throw new Error(err);
+    }
     card.thread = started;
     await card.keep(); // a retry goes on from here, never starting another chat
   }
+  const head = await postHead();
   await errands.track(p, dm, head, card.thread, title, folder, link, whereTo, VACATION_VIA);
   const made = state.tasks[key(dm, head)];
   if (again && made) startRound(made, p.user); // the sender's earlier away note must not hold back this real reply
@@ -747,7 +753,7 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
   (record().context ??= {})[key(dm, head)] = lines.slice(-15).map((l) => l.slice(0, 300)); // for the check, later
   (record().tiers ??= {})[key(dm, head)] = tiers;
   save();
-  seen();
+  seen(head);
 }
 
 // A task vacation mode started whose turn found nothing to say: noted as left alone.

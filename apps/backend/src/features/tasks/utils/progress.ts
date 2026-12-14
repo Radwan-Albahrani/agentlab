@@ -108,7 +108,7 @@ export async function reply(
   } else {
     const r = reviewOf(task);
     if (isReview(task)) md = `:mag: **[${r.id ?? ''}](${r.url ?? ''})**\n${md}`; // reviews of a batch share its thread
-    spot = answerPlace(task);
+    spot = await answerPlace(task);
     await chat.post(spot[0], spot[1], firstSentence(noEmoji(md), 300) || 'Reply', { md, note });
     await closeLine(task, `${outcome} ↓`);
   }
@@ -153,7 +153,7 @@ export async function closeAnswered(task: Task): Promise<void> {
     return;
   }
   await closeLine(task, here.some((i) => i.to === 'colleague') ? 'replied ↓' : 'answered ↓');
-  const spot = machine.finalGoesTo(task) === 'case' ? await cases.ownerPlace(task) : answerPlace(task);
+  const spot = machine.finalGoesTo(task) === 'case' ? await cases.ownerPlace(task) : await answerPlace(task);
   await notices.point(
     'finished',
     task,

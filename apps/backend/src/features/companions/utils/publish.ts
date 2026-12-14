@@ -76,7 +76,7 @@ function nameOf(uid: string): string {
 }
 
 function linkOf(channel: string, ts: string): string {
-  return chat.attached(channel) ? chat.link(channel, ts) : '';
+  return ts && chat.attached(channel) ? chat.link(channel, ts) : '';
 }
 
 export function card(k: string, t: Task): Shown {

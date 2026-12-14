@@ -1,6 +1,9 @@
-import { OWNER, bot, fresh, receive, setSettings } from '#tests/backend/support/companion/harness.ts';
+import { OWNER, bot, chatsSettled, fresh, receive, setSettings } from '#tests/backend/support/companion/harness.ts';
 import { beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { TEAM_RUN_GAP_MS } from '@agentlab/core/vacation-rules';
+import { outbox } from '#backend/src/features/outbox/index.ts';
 import { COMP } from '#tests/backend/support/companion/env.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { chat } from '#backend/src/features/channels/index.ts';
@@ -9,8 +12,19 @@ import * as vacation from '#backend/src/features/cases/utils/vacation.ts';
 import * as reply from '#backend/src/features/cases/utils/vacation-reply.ts';
 import * as team from '#backend/src/features/cases/utils/vacation-team.ts';
 import { vacationInfo } from '#backend/src/features/companions/utils/vacation.ts';
-import { ledger, settled, state, type Json, type Task } from '#backend/src/features/tasks/index.ts';
+import {
+  keyOf,
+  ledger,
+  machine,
+  settled,
+  state,
+  taskIn,
+  tasking,
+  type Json,
+  type Task,
+} from '#backend/src/features/tasks/index.ts';
 import { agentSends, knowName } from '#tests/backend/support/companion/helpers-decisions.ts';
+import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 import { events as eventsTable } from '@agentlab/platform/companion/tables';
 
 const MON_10 = Date.parse('2026-12-14T10:00:00Z');
@@ -18,6 +32,7 @@ const SAT_10 = Date.parse('2026-12-19T10:00:00Z');
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const TEAMMATES = ['U_ALI', 'U_BO'];
+const OWNER_DM = 'D_OWNER';
 let prompts: string[] = [];
 
 function on(over: Json = {}): void {
@@ -179,6 +194,106 @@ test('a look that finds everyone moving sends nothing', async () => {
   expect(sentTo('D_U_ALI')).toEqual([]);
   expect(sentTo('D_U_BO')).toEqual([]);
   expect(events('vacation_team_nudged')).toHaveLength(0);
+});
+
+// --- what the owner is told ----------------------------------------------------------------------------------------
+
+// The turn of the look ends as T3 shows it ended (`status`), with `asked` the question boxes it ended on.
+async function end(task: Task, status = 'completed', asked: Json[] = []): Promise<void> {
+  await tasking.finishTurn(task, { ...aSnapshot(status), last_done: null, asked });
+  await settled();
+}
+
+const QUESTION = [
+  { questions: [{ header: 'Question', question: 'Should I remind Ali about the release?', options: [] }] },
+];
+
+test('a look starts with nothing posted to the owner: no head, no thread, no message', async () => {
+  on();
+  const task = await look();
+  expect(sentTo(OWNER_DM)).toEqual([]);
+  expect(bot.messages).toEqual([]);
+  expect(task.thread_ts).toBe('');
+  expect(team.team().running).toBe(keyOf(task));
+});
+
+test('a look with no nudges posts nothing, deletes nothing, and settles its chat', async () => {
+  on();
+  const task = await look();
+  await agentSends(task, [{ type: 'no_action', why: 'everyone is moving toward the release' }]);
+  await end(task);
+  expect(bot.messages).toEqual([]);
+  expect(bot.updates).toEqual([]);
+  expect(bot.deleted).toEqual([]);
+  expect(chatsSettled).toEqual(['T_TEAM']);
+  expect(events('vacation_team_run')).toHaveLength(1);
+  expect(team.team().running).toBe('');
+});
+
+test('a look with nudges posts one summary to the owner, saying how many, and settles its chat', async () => {
+  on();
+  const task = await look();
+  await agentSends(task, [nudge('U_ALI', ['a']), nudge('U_BO', ['b'])]);
+  await end(task);
+  const told = sentTo(OWNER_DM);
+  expect(told).toHaveLength(1);
+  expect(JSON.stringify(told[0])).toContain('Looked at the team: 2 reminders sent');
+  expect(bot.deleted).toEqual([]);
+  expect(task.thread_ts).not.toBe('');
+  expect(chatsSettled).toEqual(['T_TEAM']);
+});
+
+test('a failed look posts one failure message, and its chat stays open', async () => {
+  on();
+  const task = await look();
+  await end(task, 'failed');
+  const told = sentTo(OWNER_DM);
+  expect(told).toHaveLength(1);
+  expect(JSON.stringify(told[0])).toContain('The team look did not finish');
+  expect(bot.deleted).toEqual([]);
+  expect(chatsSettled).toEqual([]);
+});
+
+test('the agent asking the owner mid-look opens the thread then, and the look stays open until it is answered', async () => {
+  on();
+  const task = await look();
+  expect(sentTo(OWNER_DM)).toEqual([]);
+  await end(task, 'completed', QUESTION);
+  const told = sentTo(OWNER_DM);
+  expect(told.some((m) => JSON.stringify(m).includes('Looking at the team'))).toBe(true); // the head, opened now
+  expect(told.some((m) => JSON.stringify(m).includes('Should I remind Ali about the release?'))).toBe(true);
+  expect(task.thread_ts).not.toBe('');
+  expect(taskIn(task.channel, task.thread_ts)).toBe(task); // the owner's reply in the thread finds the look
+  expect(bot.deleted).toEqual([]);
+  expect(chatsSettled).toEqual([]);
+});
+
+test('an approval the agent asks for opens the thread for its card, and the look is not settled while it waits', async () => {
+  on();
+  const task = await look();
+  await agentSends(task, [{ type: 'approval', action: 'Ping the whole team', details: 'x' }]);
+  expect(task.thread_ts).not.toBe('');
+  expect(ledger.pending(task, 'approval')).toHaveLength(1);
+  expect(sentTo(OWNER_DM).filter((m) => JSON.stringify(m).includes('Looking at the team'))).toHaveLength(1);
+  await end(task);
+  expect(chatsSettled).toEqual([]);
+});
+
+test('when a thread is open already the summary changes its head instead of posting another', async () => {
+  on();
+  const task = await look();
+  await agentSends(task, [nudge('U_ALI', ['a'])]);
+  await end(task, 'completed', QUESTION);
+  const head = task.thread_ts;
+  const heads = sentTo(OWNER_DM).filter((m) => JSON.stringify(m).includes('Looking at the team')).length;
+  expect(chatsSettled).toEqual([]);
+  machine.beginTurn(task, 'owner', 'thread'); // the owner answered in the thread
+  await end(task);
+  expect(chatsSettled).toEqual(['T_TEAM']); // answered: nothing waits on the owner now
+  expect(task.thread_ts).toBe(head);
+  expect(sentTo(OWNER_DM).filter((m) => JSON.stringify(m).includes('Looking at the team'))).toHaveLength(heads);
+  expect(bot.updates.some((m) => JSON.stringify(m).includes('Looked at the team: 1 reminder sent'))).toBe(true);
+  expect(bot.deleted).toEqual([]);
 });
 
 // --- what it may send ----------------------------------------------------------------------------------------------
@@ -351,6 +466,17 @@ test('nothing goes once vacation mode is off, nor with files', async () => {
   setSettings({ vacation: false });
   await agentSends(task, [nudge('U_BO', ['a'])]);
   expect(sentTo('D_U_BO')).toEqual([]);
+});
+
+test('a reminder carries no files: one with a real image in the outbox is refused and uploads nothing', async () => {
+  on();
+  const task = await look();
+  const box = join(outbox.outboxFolder(), task.outbox);
+  mkdirSync(box, { recursive: true });
+  writeFileSync(join(box, 'shot.png'), 'png');
+  await agentSends(task, [nudge('U_ALI', ['a'], { files: ['shot.png'] })]);
+  expect(sentTo('D_U_ALI')).toEqual([]);
+  expect(bot.uploads).toEqual([]);
 });
 
 // --- snooze ---------------------------------------------------------------------------------------------------------

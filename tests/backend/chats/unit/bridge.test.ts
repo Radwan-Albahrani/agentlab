@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Queue } from 'bullmq';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -423,6 +424,50 @@ describe('the bridge', () => {
     expect((await post('/api/t3/triage', { message: 'x'.repeat(80_001) })).status).toBe(400);
   });
 
+  test("triage with images gives Claude one stream-json message with them, read only from the companions' folder", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'agent-workspace-'));
+    stops.push(() => {
+      rmSync(workspace, { recursive: true, force: true });
+    });
+    const ctx = testCtx({ workspace });
+    const mcp = claudeT3(ctx);
+    const result = { type: 'result', is_error: false, result: ' {"verdict":"clean"} ' };
+    ctx.sh.answer = (argv) =>
+      argv[0] === 'claude'
+        ? { code: 0, stdout: `{"type":"system"}\n${JSON.stringify(result)}\n`, stderr: '' }
+        : undefined;
+    const folder = join(workspace, '.companion', 'leafy');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'shot.png'), 'png');
+    writeFileSync(join(workspace, 'secret.png'), 'png');
+    writeFileSync(join(folder, 'notes.txt'), 'text');
+    const { post } = await bridged(ctx, mcp);
+    const images = [join(folder, 'shot.png')];
+    expect(await post('/api/t3/triage', { message: 'check this', images })).toEqual({
+      status: 200,
+      body: { text: '{"verdict":"clean"}' },
+    });
+    const call = ctx.sh.execs.findLast((e) => e.argv[0] === 'claude');
+    expect(call?.argv).toContain('--input-format');
+    expect(call?.argv).toContain('stream-json');
+    const sent = JSON.parse(String(call?.opts.input)) as { message: { content: Record<string, unknown>[] } };
+    expect(sent.message.content[0]).toEqual({ type: 'text', text: 'check this' });
+    expect(sent.message.content[1]).toMatchObject({
+      type: 'image',
+      source: { type: 'base64', media_type: 'image/png' },
+    });
+    // a file outside the folder, one that is no image, a missing one, and too many are refused, with no call made
+    const calls = () => ctx.sh.execs.filter((e) => e.argv[0] === 'claude').length;
+    const before = calls();
+    for (const refused of [join(workspace, 'secret.png'), join(folder, 'notes.txt'), join(folder, 'none.png')]) {
+      expect((await post('/api/t3/triage', { message: 'x', images: [refused] })).status).toBe(502);
+    }
+    expect(
+      (await post('/api/t3/triage', { message: 'x', images: Array.from({ length: 7 }, () => images[0]) })).status,
+    ).toBe(400);
+    expect(calls()).toBe(before);
+  });
+
   test('triage can run on another tier at a relative effort, for the sizing ladder', async () => {
     const ctx = testCtx();
     const mcp = claudeT3(ctx);
@@ -459,6 +504,34 @@ describe('the bridge', () => {
       '-c',
       'model_reasoning_effort="xhigh"',
     ]);
+  });
+
+  test('triage on Codex with images passes each as -i, ahead of the model flags, and the prompt on stdin', async () => {
+    resetTiers();
+    const workspace = mkdtempSync(join(tmpdir(), 'agent-workspace-'));
+    stops.push(() => {
+      rmSync(workspace, { recursive: true, force: true });
+    });
+    const ctx = testCtx({ workspace });
+    const mcp = fakeT3Mcp({ orchestrator_capabilities: () => listing(CODEX) });
+    stops.push(mcp.stop);
+    t3Settings(ctx, { defaultModelSelection: { instanceId: 'codex', model: CODEX.defaultModel } });
+    writeFileSync(join(ctx.paths.t3Home, 'userdata', 'model-manifest.json'), JSON.stringify(manifestFile(CODEX)));
+    ctx.sh.answer = (argv) => (argv[0] === 'codex' ? { code: 0, stdout: '', stderr: 'no output file' } : undefined);
+    const folder = join(workspace, '.companion', 'leafy');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'a.png'), 'png');
+    writeFileSync(join(folder, 'b.jpg'), 'jpg');
+    const { post } = await bridged(ctx, mcp);
+    const images = [join(folder, 'a.png'), join(folder, 'b.jpg')];
+    await post('/api/t3/triage', { message: 'look', model: 'deep', effort: 'highest', images });
+    const call = ctx.sh.execs.findLast((e) => e.argv[0] === 'codex');
+    const argv = call?.argv ?? [];
+    const flags = argv.flatMap((a, i) => (a === '-i' ? [argv[i + 1]] : []));
+    expect(flags).toEqual(images.map((p) => realpathSync(p)));
+    expect(argv.indexOf('-i')).toBeLessThan(argv.indexOf('-m'));
+    expect(argv.at(-1)).toBe('-');
+    expect(call?.opts.input).toBe('look');
   });
 
   test("the owner's tiers and settings are read through the bridge", async () => {

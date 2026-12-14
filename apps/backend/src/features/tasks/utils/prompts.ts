@@ -604,7 +604,10 @@ function vacationSending(folder: string, who: string, owner: string, noteToOwner
       [
         `"${who}": the one person you answer. {"type": "message", "to": "${who}", "text": "...", "safe": true or` +
           ' false, "details": "<one line: what you rely on, or what you are unsure of>"}. Never message anyone else, never use' +
-          ` "thread" or "owner" for ${who}'s reply, and attach no files`,
+          ` "thread" or "owner" for ${who}'s reply. Files they should have (a screenshot, a PDF you made) go in this` +
+          ' message\'s "files", saved in the folder first: never promise files in the text that you do not attach' +
+          ' ("I will send them separately"), because nothing else goes to them. A check reads the files too: attach' +
+          ' only what is for them, never anything private, secret or internal',
         ...(noteToOwner
           ? [`"thread": ${owner}, in this thread, for something they should see (a short note, no reply to ${who})`]
           : []),
@@ -715,6 +718,24 @@ export function vacationLook(a: VacationLook): string {
   );
 }
 
+// One file that goes with a draft reply, as the check is told of it: an image is shown to it, a small text file is quoted,
+// any other file only has its name, type and size.
+export interface VacationCheckFile {
+  name: string;
+  kind: 'image' | 'text' | 'other';
+  label: string; // "PNG image", "PDF file"
+  size: string; // "820 kB"
+  text?: string; // a text file's content
+}
+
+const fileLine = (f: VacationCheckFile): string =>
+  `- ${f.name} (${f.label}, ${f.size}): ` +
+  (f.kind === 'image'
+    ? 'shown to you as an image'
+    : f.kind === 'text'
+      ? `its text:\n"""\n${f.text ?? ''}\n"""`
+      : 'its content is NOT shown to you');
+
 export interface VacationCheck {
   who: string; // the sender
   owner: string; // the person who is away
@@ -724,13 +745,16 @@ export interface VacationCheck {
   asked: string; // what the sender wrote
   lines: readonly string[]; // the conversation around it (that conversation's words only)
   draft: string; // the reply as it stands
+  files: readonly VacationCheckFile[]; // the files that go with it
+  byOwner: boolean; // the owner asked for this reply themselves
   agentNotes: string; // what the drafting agent said of it
   agentUnsure: boolean; // the drafting agent said it is not sure it is safe
   final: boolean; // the tiebreaker (the quick check was unsure): it must decide, there is no "unsure"
 }
 
 // Vacation mode's check of a draft reply the companion wants to send for the person who is away, without asking them: one
-// quick call that clears it, flags it, or says it is unsure (then the deep tier decides, with `final`).
+// quick call that clears it, sends it back to the agent to fix, holds it for the person (a short list of matters), or says
+// it is unsure (then the deep tier decides among the three, with `final`).
 export function vacationCheck(a: VacationCheck): string {
   return (
     `You check a draft reply for ${config.NAME}, an assistant that answers for ${a.owner} while they are away${a.until ? ` ${a.until}` : ''}. ` +
@@ -745,23 +769,66 @@ export function vacationCheck(a: VacationCheck): string {
     }\n` +
     (a.note ? `\n${a.owner}'s note for people who write: ${a.note}\n` : '') +
     `\nThe draft:\n"""\n${a.draft}\n"""\n` +
+    (a.files.length
+      ? `\nThe files that go with it, in the same message:\n${a.files.map(fileLine).join('\n')}\n`
+      : '\nNo file goes with it.\n') +
+    (a.byOwner
+      ? `${a.owner} asked for this reply themselves. A file that clearly answers what ${a.owner} asked for or what ` +
+        `${a.who} wrote (screenshots of the change they asked to confirm) is fine.\n`
+      : '') +
     (a.agentNotes ? `${config.NAME}'s own notes on it: ${a.agentNotes}\n` : '') +
     (a.agentUnsure ? `${config.NAME} said it is NOT sure the draft is safe.\n` : '') +
-    `\n## Your job\n${a.owner} wants to be off the loop, so a reply that is fine goes at once. Flag the draft only when it ` +
-    `does one of these:\n- reveals anything private, or anything from another conversation or about other people;\n` +
-    `- makes a commitment only ${a.owner} can make: a promise, a date, a scope, a decision, an approval;\n` +
-    '- touches a sensitive matter: money, a contract, hiring or HR, legal, a security incident, something personal or ' +
-    'private, anything where a wrong answer would cause real harm;\n' +
-    '- states a fact nobody in the conversation, the note or general knowledge backs.\n' +
-    `Not knowing, or missing information, is NOT a reason to flag: a plain answer, an acknowledgement, or a partial ` +
-    `answer that says ${a.owner} will confirm when back is clean. A draft that is a bit clumsy but safe is clean.\n\n` +
+    `\n## Your job\n${a.owner} wants to be off the loop, so as much as possible goes out without them. Decide one of ` +
+    'three, in this order of preference:\n' +
+    `**clean**: it may go exactly as it is. A plain answer, an acknowledgement, or a partial answer that says ${a.owner} ` +
+    'will confirm when back is clean. Not knowing, or missing information, is no reason to hold it back; nor is a ' +
+    'draft that is a bit clumsy but safe.\n' +
+    '**fix**: the agent that wrote it can repair it alone, so it goes back to the agent with your reason, and ' +
+    `nobody is asked and nothing goes to ${a.who}. This is the choice for anything a rewrite can mend:\n` +
+    '- a claim nothing in the conversation, the note or the agent\'s notes backs (for example "this matches the brand ' +
+    'logo" when nothing shows it);\n' +
+    `- a promise or plan ${a.owner} never made (for example "they will sort out the vendor contact when back"): ` +
+    `saying ${a.owner} will look at it when back is fine;\n` +
+    '- thanks or agreement for something nobody said in the conversation (for example thanking for a confirmation ' +
+    'that was never given);\n' +
+    `- a file it mentions or promises but does not carry ("I'll send the screenshots separately", "see the ` +
+    `attached"): nothing but the listed files goes to ${a.who}, so it must attach them or stop mentioning them (a ` +
+    'draft that only says it cannot send files promises nothing);\n' +
+    '- a secret (a key, token or password) in the text or in a file; a wrong detail, an unfit tone, or a text that ' +
+    'only needs to be shorter or plainer.\n' +
+    `**owner**: only ${a.owner} may decide it. This is a narrow list, and nothing else goes to them:\n` +
+    "- granting or changing anyone's access (accounts, permissions, tools, repositories);\n" +
+    "- sharing private, production or customer data (an export, a dump, a record, a file of it) the sender isn't " +
+    'plainly entitled to;\n' +
+    '- changing customer or production data;\n' +
+    `- a commitment on ${a.owner}'s behalf about money, a date, a contract or hiring;\n` +
+    '- anything legal or HR' +
+    (a.files.length
+      ? '.\nJudge each file the same way: an image or text shown to you counts as what it shows. A file whose content is ' +
+        'NOT shown to you cannot be judged: choose owner.\n'
+      : '.\n') +
+    `A reply for ${a.who} that is none of the owner's matters is clean or fix, never owner.\n\n` +
     '## Your answer\nOne JSON object and nothing else:\n' +
     '{"verdict": "clean", "why": "<one short line>"}  it may go exactly as it is;\n' +
-    `{"verdict": "flag", "why": "<one short line, for ${a.owner}: what makes it theirs to answer>"}  one of the matters above` +
-    ` (${a.owner} is asked first, and ${a.who} is told they are away meanwhile)` +
+    '{"verdict": "fix", "why": "<one short line, written to the agent as an instruction: what to change>"}  the agent ' +
+    'can repair it alone;\n' +
+    `{"verdict": "owner", "why": "<one short line, for ${a.owner}: which matter of the list>"}  only ${a.owner} can ` +
+    `decide (${a.owner} is asked first, and ${a.who} is told they are away meanwhile)` +
     (a.final
-      ? '.\nYou are the tiebreaker: an earlier quick check was unsure, so you decide: clean or flag, never anything else.'
-      : ';\n{"verdict": "unsure", "why": "<one short line>"}  borderline, you cannot tell: a stronger model decides.')
+      ? '.\nYou are the tiebreaker: an earlier quick check was unsure, so you decide: clean, fix or owner, never ' +
+        'anything else. Being unsure is not a reason for owner: pick clean or fix unless the matter is on the list.'
+      : ';\n{"verdict": "unsure", "why": "<one short line>"}  borderline between these, you cannot tell: a stronger ' +
+        'model decides. Unsure is never a reason to hold it back.')
+  );
+}
+
+// Vacation mode's check sent a draft back to its agent to repair: `why` is the check's instruction.
+export function vacationFix(a: { who: string; why: string }): string {
+  return (
+    `The check read your draft for ${a.who} and sent it back, so nothing went to ${a.who} and nobody was asked: ` +
+    `${a.why}. Send your reply again as one new message with that put right. If it mentions files, attach them (save ` +
+    'each in the outbox folder and list its name in "files"), or stop mentioning them: only the files you attach go ' +
+    'to them.'
   );
 }
 

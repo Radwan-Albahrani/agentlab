@@ -24,7 +24,6 @@ import { chat, slack } from '@/features/channels/index.ts';
 import { COMP, config, log, ownerIn } from '@/core/companion-config.ts';
 import * as cases from './cases.ts';
 import {
-  attachments,
   keyOf,
   ledger,
   machine,
@@ -261,7 +260,14 @@ export function earlierReply(task: Task, user: string): string | null {
 // The sender wrote again after the reply went: what is drafted now is a new round of the case, with its own one reply.
 export function startRound(task: Task, user: string): void {
   (record().followed ??= {})[exchangeKey(task, user)] = ledger.items(task).length;
+  forgetCorrected(task, user); // the new round's reply gets its own fix
   save();
+}
+
+// The agent got a draft of this sender's reply back for a fix once; the next draft that needs one is held. Each reply gets
+// its own.
+export function forgetCorrected(task: Task, user: string): void {
+  if (record().corrected) delete record().corrected?.[exchangeKey(task, user)];
 }
 
 // This sender's reply items of the case's current round: all of them, or those after their latest follow-up came in.
@@ -274,6 +280,7 @@ const inRound = (task: Task, user: string): Item[] =>
 // it stale. (A draft waiting on the person is replaced by errands.replaceWaiting.)
 export function withdrawDraft(task: Task, user: string): void {
   const rec = record();
+  forgetCorrected(task, user); // the newer message makes a new reply, with its own fix
   for (const [k, r] of Object.entries(rec.reviews ?? {})) {
     const it = r.task === keyOf(task) ? ledger.get(task, r.item) : undefined;
     if (it && askerOf(task, it) === user) delete rec.reviews?.[k];
@@ -336,7 +343,6 @@ export function begin(task: Task, it: Item): void {
     ledger.move(task, it, 'refused', 'one reply to this message is already under review, sent or waiting for you');
     return;
   }
-  attachments.settle(it, 'withhold', 'a reply for the person carries no files'); // text only goes
   const lines = rec.context?.[x] ?? [];
   delete rec.context?.[x];
   const tiers = rec.tiers?.[x] ?? [];
@@ -348,6 +354,7 @@ export function begin(task: Task, it: Item): void {
     round: 0,
     deep: false,
     held: wasHeld(task, user),
+    corrected: rec.corrected?.[x] === true,
     byOwner,
     tries: 0,
     notBefore: 0,
@@ -421,15 +428,17 @@ export const wasHeld = (task: Task, user: string): boolean => record().holding?.
 // drafted for it. Not `answered`: that runs while the case still waits for the person, right after its holding reply.
 export function forgetHolding(task: Task, user: string): void {
   if (record().holding) delete record().holding?.[exchangeKey(task, user)];
+  forgetCorrected(task, user);
   save();
 }
 
 // The case was stopped: none of its senders' exchanges goes on.
 export function forgetHoldings(task: Task): void {
-  const holding = record().holding;
-  if (!holding) return;
-  for (const k of Object.keys(holding)) {
-    if (k === keyOf(task) || k.startsWith(`${keyOf(task)}~`)) delete holding[k];
+  const rec = record();
+  for (const marks of [rec.holding, rec.corrected]) {
+    for (const k of Object.keys(marks ?? {})) {
+      if (k === keyOf(task) || k.startsWith(`${keyOf(task)}~`)) delete marks?.[k];
+    }
   }
   save();
 }

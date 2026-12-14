@@ -33,6 +33,7 @@ import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import { current, active, event, record } from './vacation-reply.ts';
 import {
   attachments,
+  key,
   keyOf,
   ledger,
   machine,
@@ -197,11 +198,6 @@ export async function start(now = Date.now()): Promise<void> {
     );
   const folder = `team-${now}`;
   const whereTo = await projects.route('errand');
-  const [head] = await chat.startThread(dm, 'Team watch', 'Looking at the team', {
-    md: ":mag: **Looking at the team's work** while you are away",
-    note: 'Reminders go only to the people you named, and only about what you said matters.',
-  });
-  if (!head) return;
   const title = 'Team watch';
   let prompt = prompts.vacationTeam({
     owner,
@@ -217,10 +213,12 @@ export async function start(now = Date.now()): Promise<void> {
   const [tid, err] = await t3.startThread(whereTo.project, title, prompt, `vacation-team-${folder}`);
   if (!tid) {
     event(TEAM_EVENTS.run, 'Could not look at the team', { detail: err, ok: false });
-    await chat.del(dm, head);
     return;
   }
-  const task = newTask(dm, head, tid, title, folder, head, null, whereTo, {
+  // no thread in the owner's DM yet: it opens when something has to reach them (openThread); until then the task is
+  // known by its own key
+  const task = newTask(dm, '', tid, title, folder, '', null, whereTo, {
+    key: key(dm, folder),
     audit: tasks.audit(ownerIn('slack'), VACATION_TEAM_VIA),
     party: machine.partyOf(null, null, ownerIn('slack')),
     sending_rules: prompts.sendingFingerprint(),
@@ -232,7 +230,54 @@ export async function start(now = Date.now()): Promise<void> {
   log.info('vacation team look started', tid);
 }
 
-// A look ended: its head in the owner's DM is gone when nothing was sent, else it says how many were.
+const HEAD = {
+  text: 'Looking at the team',
+  md: ":mag: **Looking at the team's work** while you are away",
+};
+const opening = new Map<string, Promise<void>>(); // a look's thread being opened, by task key
+
+// The look's thread in the owner's DM, opened the first time something has to reach them (a look with nothing to tell
+// leaves none). `own` is what its head says when that is not the usual. The task keeps its key and is found by the new
+// thread (taskIn), as a conversation moved to a private thread is.
+export function openThread(task: Task, own: { text: string; md: string } = HEAD): Promise<void> {
+  const k = keyOf(task);
+  const running = opening.get(k);
+  if (running) return running;
+  const started = (async (): Promise<void> => {
+    if (task.thread_ts) return;
+    const [head] = await chat.startThread(task.channel, 'Team watch', own.text, {
+      md: own.md,
+      note: 'Reminders go only to the people you named, and only about what you said matters.',
+    });
+    if (!head) {
+      log.warn('vacation team: the thread in the DM did not open:', chat.lastError());
+      return;
+    }
+    Object.assign(task, { thread_ts: head, trigger_ts: head, moved: true });
+    save();
+  })().finally(() => opening.delete(k));
+  opening.set(k, started);
+  return started;
+}
+
+// `text` for the owner: the thread's head when it is not open yet (it opens saying this), else the head changed to say it.
+async function tell(task: Task, text: string, md: string): Promise<void> {
+  if (!task.thread_ts && !opening.has(keyOf(task))) return openThread(task, { text, md });
+  await opening.get(keyOf(task));
+  if (task.thread_ts) await chat.update(task.channel, task.thread_ts, text, { md });
+}
+
+// A look that is over and waits on nobody is out of the owner's way in T3, as a finished review's chat is; one that asked
+// the owner something (a question, an approval) stays as it is until that is answered, and so does one that failed or
+// was stopped.
+async function settleChat(task: Task, outcome: string): Promise<void> {
+  if (outcome === 'asked' || outcome === 'failed' || outcome === 'stopped' || ledger.pending(task).length) return;
+  const res = await t3.settle(task.thread);
+  if (!res.ok) log.warn('vacation team: settling the finished look failed:', t3.replyText(res));
+}
+
+// A look ended: the owner hears of it only when there is something to hear (how many reminders were sent, or that it
+// failed); a look with nothing to tell has posted nothing at all. Then its finished chat is settled.
 tasks.onTurnEnd(async (task, outcome) => {
   if (!isTeam(task)) return;
   const t = team();
@@ -246,19 +291,18 @@ tasks.onTurnEnd(async (task, outcome) => {
   });
   try {
     if (outcome === 'failed') {
-      await chat.update(task.channel, task.thread_ts, 'The team look failed', {
-        md: ':warning: The team look did not finish.',
-      });
-    } else if (!sent.length) {
-      await chat.del(task.channel, task.thread_ts);
-    } else {
-      await chat.update(task.channel, task.thread_ts, 'Looked at the team', {
-        md: `:white_check_mark: Looked at the team: ${sent.length} reminder${sent.length === 1 ? '' : 's'} sent. They are in the digest.`,
-      });
+      await tell(task, 'The team look failed', ':warning: The team look did not finish.');
+    } else if (sent.length) {
+      await tell(
+        task,
+        'Looked at the team',
+        `:white_check_mark: Looked at the team: ${sent.length} reminder${sent.length === 1 ? '' : 's'} sent. They are in the digest.`,
+      );
     }
   } catch (error) {
-    log.warn('vacation team: closing the head failed:', errorText(error));
+    log.warn('vacation team: telling the owner failed:', errorText(error));
   }
+  await settleChat(task, outcome);
 });
 
 // --- what goes out ----------------------------------------------------------------------------------------------------

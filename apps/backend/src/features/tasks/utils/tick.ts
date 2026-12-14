@@ -131,7 +131,7 @@ async function syncTitle(task: Task, s: t3.Snapshot): Promise<void> {
   const title = (s.title ?? '').trim();
   if (!title || title === task.title || isReview(task) || task.case) return;
   task.title = title;
-  await chat.renameThread(task.channel, task.thread_ts, title);
+  if (task.thread_ts) await chat.renameThread(task.channel, task.thread_ts, title);
 }
 
 const GO_ON = /^\W*(continue|go on|keep going|resume|retry|try again)\W*$/i;
