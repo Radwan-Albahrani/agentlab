@@ -6,6 +6,7 @@ import { errorText } from '@agentlab/platform/utils/text';
 import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { fileText, folderNames, mtimeNsOf, pathExists, statOf } from '@/core/files.ts';
 import { chat } from '@/features/channels/index.ts';
+import { head as headOf } from '@/features/conversations/index.ts';
 import { COMP, config, log, owner, publishChannel } from '@/core/companion-config.ts';
 import { notices } from '@/features/outbox/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
@@ -230,11 +231,15 @@ async function preview(key: string): Promise<void> {
     return;
   }
   if (!st) {
-    const [head] = await chat.startThread(dm, `Product update: ${title}`, `Product update draft: ${title}`, {
-      md: `**:newspaper: Product update draft ready:** ${title}`,
-      note: 'The preview below is exactly what will be posted.',
+    const h = headOf({
+      kind: 'draft',
+      me: config.NAME,
+      topic: title,
+      phase: 'held',
+      status: { held: { n: 1, question: false }, talk: 'this thread' },
     });
-    st = { revision: 0, dm, thread: head, buttons: null, status: 'pending' };
+    const [thread] = await chat.startThread(dm, h.title, h.text, { md: h.md, note: h.note });
+    st = { revision: 0, dm, thread, buttons: null, status: 'pending' };
     state.drafts[key] = st;
   } else if (st.buttons) {
     // a preview that never finished is tried again quietly, never as a new revision

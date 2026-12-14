@@ -10,6 +10,7 @@ import { z } from 'zod';
 import * as cases from './cases.ts';
 import * as vacationReply from './vacation-reply.ts';
 import { chat, slack } from '@/features/channels/index.ts';
+import { conversations, type HeadFacts, type Phase } from '@/features/conversations/index.ts';
 import { COMP, config, dryRun, log, ownerIn } from '@/core/companion-config.ts';
 import { gate, notices } from '@/features/outbox/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
@@ -138,15 +139,10 @@ export interface Head {
 export const noHead = (): Head => ({ ts: '', thread: '', joined: null, keep: () => Promise.resolve() });
 
 // The head card in the owner's DM: posted the first time, and set back to working when a retry takes it up again.
-export async function postHead(head: Head, dm: string, text: string, blocks: unknown[]): Promise<string> {
-  const s = slack();
-  if (head.ts) {
-    await s.client.chat.update({ channel: dm, ts: head.ts, text, blocks: blocks as never });
-    return head.ts;
-  }
-  const posted = await s.client.chat.postMessage({ channel: dm, text, blocks: blocks as never });
-  head.ts = String(posted.ts ?? '');
-  await head.keep();
+export async function postHead(head: Head, facts: HeadFacts): Promise<string> {
+  const fresh = !head.ts;
+  head.ts = await conversations.postHead(slack().dmOwner(), head.ts, facts);
+  if (fresh) await head.keep();
   return head.ts;
 }
 
@@ -158,6 +154,7 @@ export async function running(
   job: Job,
   begin: (head: Head) => Promise<void>,
   failed: (why: string) => void,
+  shown: (phase: Phase, status: HeadFacts['status']) => HeadFacts, // the head card as it reads in `phase`
 ): Promise<void> {
   const head: Head = {
     ts: d.head,
@@ -182,10 +179,11 @@ export async function running(
     if (last) failed(why);
     if (head.ts) {
       const line = last
-        ? `:warning: I couldn't start on this: ${why}. Nothing was sent to ${whoOf(d)}. Retry runs it again with the same messages.`
-        : `:hourglass_flowing_sand: I couldn't start on this yet (${why}). Trying again.`;
-      const retry = last ? [slack().buttonsBlock([['case_retry', 'Retry', job.id ?? '', 'primary']])] : [];
-      await markHead(slack().dmOwner(), head.ts, line.slice(0, 600), 'warning', retry);
+        ? `I couldn't start on this: ${why}. Nothing was sent to ${whoOf(d)}. Retry runs it again with the same messages.`
+        : `I couldn't start on this yet (${why}). Trying again.`;
+      const retry: Button[] = last ? [['case_retry', 'Retry', job.id ?? '', 'primary']] : [];
+      const facts = shown(last ? 'failed' : 'stalled', { at: say(), why: line.slice(0, 600) });
+      await conversations.postHead(slack().dmOwner(), head.ts, facts, retry);
     }
     throw error;
   }
@@ -212,6 +210,7 @@ jobs.register(
         (why) => {
           COMP.event('failed', `Could not start errand for ${whoOf(d)}`, { detail: why, ok: false });
         },
+        (phase, status) => errandFacts(d.request, d.what, phase, status),
       ),
     resumeStart,
   ),
@@ -222,24 +221,33 @@ export async function start(p: Request, what = ''): Promise<void> {
   await jobs.enqueue(errandJob, { request: p, what });
 }
 
+const howOf = (p: Request): string => (p.tagged ? 'asked you' : p.im ? 'DMed you' : 'mentioned you');
+
+// The head card of an errand for this request, as it reads in `phase`.
+function errandFacts(p: Request, what: string, phase: Phase, status: HeadFacts['status'] = {}): HeadFacts {
+  const link = slack().permalink(p.ch, p.ts);
+  return {
+    kind: 'errand',
+    me: config.NAME,
+    who: slack().name(p.user),
+    verb: howOf(p),
+    topic: what,
+    ask: p.texts.join('\n').trim(),
+    links: link ? { source: link } : {},
+    phase,
+    status: { at: say(), ...status },
+  };
+}
+
 async function begin(p: Request, what: string, head: Head): Promise<void> {
   const s = slack();
   const who = s.name(p.user);
   const ch = p.ch;
   const asked = p.texts.join('\n').trim();
   const link = s.permalink(ch, p.ts);
-  const how = p.tagged ? 'asked you' : p.im ? 'DMed you' : 'mentioned you';
+  const how = howOf(p);
   const dm = s.dmOwner();
-  const md =
-    `:eyes: **${who}** ${how}` +
-    (what ? `: ${what}` : '') +
-    (link ? ` · <${link}|open>` : '') +
-    '\n' +
-    quote(firstSentence(asked, 400));
-  const card = await postHead(head, dm, `${who} ${how}: ${firstSentence(asked, 120)}`, [
-    ...s.blocks(md, 'Working on it. Sensitive changes wait for your approval here.'),
-    s.buttonsBlock([['errand_stop', 'Stop', 'stop', 'danger']]),
-  ]);
+  const card = await postHead(head, errandFacts(p, what, 'drafting'));
   const folder = `req-${ch}-${p.ts.replace('.', '')}`;
   const [lines, files] = await gather(p, folder);
   const owner = s.name(ownerIn('slack'));
@@ -292,57 +300,14 @@ export async function track(
   COMP.event('started', title, { task: key(dm, head), detail: `errand for ${chat.name(p.user)}` });
 }
 
-// Every :eyes: in Slack blocks -> `emoji`, in place.
-function swap(x: unknown, emoji: string): void {
-  if (Array.isArray(x)) {
-    for (const v of x) swap(v, emoji);
-  } else if (typeof x === 'object' && x !== null) {
-    const o = x as Json;
-    if (o['type'] === 'emoji' && o['name'] === 'eyes') o['name'] = emoji;
-    for (const [k, v] of Object.entries(o)) {
-      if (k === 'text' && typeof v === 'string') o[k] = v.replaceAll(':eyes:', `:${emoji}:`);
-      else swap(v, emoji);
-    }
-  }
-}
-
-// Rewrite a head message: no Stop, :eyes: -> `emoji`, footer -> `line`, then `more` blocks; false when it can't be.
-async function markHead(ch: string, ts: string, line: string, emoji: string, more: Json[] = []): Promise<boolean> {
-  const s = slack();
-  let m: Json;
+// Mark the errand's head message ended, with how (the conversations feature builds it, as at every phase).
+export async function closeHead(task: Task, phase: Phase, status: HeadFacts['status']): Promise<void> {
+  if (machine.party(task).kind !== 'errand') return;
   try {
-    const res = await s.client.conversations.history({
-      channel: ch,
-      latest: ts,
-      oldest: ts,
-      inclusive: true,
-      limit: 1,
-    });
-    const first = (res.messages as Json[] | undefined)?.[0];
-    if (!first) throw new Error('no message');
-    m = first;
-  } catch (error) {
-    log.warn('close head: message not found', errorText(error));
-    return false;
-  }
-  const blocks = ((m['blocks'] as Json[] | undefined) ?? []).filter(
-    (x) => x['type'] !== 'actions' && x['type'] !== 'context',
-  );
-  swap(blocks, emoji);
-  blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: line }] }, ...more);
-  try {
-    await s.client.chat.update({ channel: ch, ts, text: str(m['text']), blocks: blocks as never });
-    return true;
+    await conversations.closeErrand(task, status, phase);
   } catch (error) {
     log.warn('close head failed:', errorText(error));
-    return false;
   }
-}
-
-// Mark the errand's head message ended.
-export async function closeHead(task: Task, line: string, emoji: string): Promise<void> {
-  if (machine.party(task).kind !== 'errand') return;
-  if (await markHead(task.channel, task.thread_ts, line, emoji)) task.closed = line;
 }
 
 function approvalButtons(taskKey: string): Button[] {
@@ -460,7 +425,7 @@ export function decide(task: Task, k: string, approved: boolean, card: string): 
       msg = `APPROVED by ${owner}: ${it.action ?? ''}. Make the change now, check it worked, and confirm in one line.`;
     } else {
       msg = `REJECTED by ${owner}: do not make this change. Nothing is sent to ${who}. Stop here.`;
-      await closeHead(task, ':x: Rejected · nothing changed', 'x');
+      await closeHead(task, 'done', { ended: 'rejected' });
     }
     COMP.event(approved ? 'approved' : 'rejected', `You ${it.state}: ${it.action ?? ''}`.slice(0, 200), { task: k });
     save();
@@ -480,7 +445,7 @@ export async function afterTurn(task: Task, completed: boolean): Promise<void> {
 
 tasks.onTurnEnd(async (task: Task, outcome: Outcome, completed: boolean) => {
   if (outcome === 'nothing_to_do' && !machine.inT3(task)) {
-    await closeHead(task, ':white_check_mark: Nothing needed', 'white_check_mark');
+    await closeHead(task, 'done', { ended: 'nothing' });
   }
   await afterTurn(task, completed);
 });
@@ -496,7 +461,7 @@ export async function stop(task: Task, k: string): Promise<void> {
   COMP.event('stopped', `You stopped: ${task.title}`, { task: k, ok: settled });
   if (settled) {
     vacationReply.forgetHoldings(task);
-    await closeHead(task, ':black_square_for_stop: Stopped by you', 'black_square_for_stop');
+    await closeHead(task, 'done', { ended: 'stopped' });
     await chat.post(task.channel, task.thread_ts, 'Stopped', {
       md: ':black_square_for_stop: Stopped. Nothing more will be done or sent.',
     });
@@ -633,7 +598,7 @@ export async function sendToRequester(task: Task, it: Item): Promise<void> {
     link: chat.messageLink(landed.channel, landed.ts),
   });
   if (vacation) vacationReply.sent(task, it);
-  await closeHead(task, `:white_check_mark: Done · sent to ${who} at ${say()}`, 'white_check_mark');
+  await closeHead(task, 'sent', { to: who });
 }
 
 // Where a message to a requester landed: its chat, thread and own timestamp (the link to it comes from the timestamp).
@@ -663,18 +628,16 @@ export async function postToRequester(
   for (const [target, tts] of places) {
     let ch = target;
     try {
-      if (target === 'dm') {
-        const opened = await s.client.conversations.open({ users: req });
-        ch = str((opened.channel as Json | undefined)?.['id']);
-      }
-      const res = await s.client.chat.postMessage({
-        channel: ch,
-        ...(tts ? { thread_ts: tts } : {}),
-        text: firstSentence(text, 200),
-        blocks: s.blocks(text, `From ${s.name(ownerIn('slack'))}'s assistant`) as never,
-      });
-      if (vacation) vacationReply.own(str(res.ts));
-      landed = { channel: ch, thread: tts, ts: str(res.ts) };
+      if (target === 'dm') ch = await chat.openDm(req);
+      const ts = chat.must(
+        await chat.post(ch, tts, firstSentence(text, 200), {
+          md: text,
+          note: `From ${s.name(ownerIn('slack'))}'s assistant`,
+        }),
+        'the reply',
+      );
+      if (vacation) vacationReply.own(ts);
+      landed = { channel: ch, thread: tts, ts };
       break;
     } catch (error) {
       log.warn('send to requester failed in', ch, errorText(error));
@@ -702,7 +665,7 @@ export function decideReply(task: Task, k: string, sendIt: boolean, card: string
       await sendToRequester(task, it);
     } else {
       ledger.move(task, it, 'rejected');
-      await closeHead(task, `:black_square_for_stop: Closed · nothing sent to ${who}`, 'black_square_for_stop');
+      await closeHead(task, 'done', { ended: 'closed', to: who });
       COMP.event('skipped', `You chose not to send the reply to ${who}`, { task: k, to: who });
       if (vacation) vacationReply.declined(task, user);
     }

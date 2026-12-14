@@ -137,6 +137,17 @@ test("a colleague's message opens a case with every state named", async () => {
   for (const k of ['guest', 'active', 'outcome', 'answer_to']) expect(k in t).toBe(false);
 });
 
+test('a head posted before the conversations service keeps its words and only its status line moves', async () => {
+  const t = await aCase();
+  const old = ':clipboard: **Alex ↔ Leafy** · live copy below\n> I fixed them';
+  if (t.case?.copy) t.case.copy.md = old;
+  const before = bot.updates.length;
+  await ended(t);
+  const moved = bot.updates.slice(before).filter((u) => u['ts'] === t.case?.copy?.ts);
+  expect(moved.length).toBeGreaterThan(0);
+  expect(JSON.stringify(moved.at(-1))).toContain('Alex ↔ Leafy** · live copy below');
+});
+
 test('the colleague hears only what the agent sends them, and the owner only what it sends the owner', async () => {
   const t = await aCase();
   await agentSends(t, [{ type: 'message', to: 'Alex', text: 'All 16 PRs check out.' }]);

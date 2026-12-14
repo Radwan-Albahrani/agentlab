@@ -53,7 +53,8 @@ import { chat, slack } from '@/features/channels/index.ts';
 import { config, log, ownerIn } from '@/core/companion-config.ts';
 import * as cases from './cases.ts';
 import * as errands from './errands.ts';
-import { notices } from '@/features/outbox/index.ts';
+import { conversations, type HeadFacts, type Phase } from '@/features/conversations/index.ts';
+import { notices, send } from '@/features/outbox/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import { reviewing as reviews } from '@/features/reviews/index.ts';
 import * as requests from './requests.ts';
@@ -107,6 +108,7 @@ import {
   type Task,
 } from '@/features/tasks/index.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
+import { say } from '@agentlab/platform/chat/when';
 import { asString as str } from '@agentlab/platform/utils/json';
 import { errorText } from '@agentlab/platform/utils/text';
 
@@ -472,6 +474,15 @@ jobs.register(
               },
             );
           },
+          (phase, status) =>
+            awayFacts(
+              d.request.scope ?? (d.request.im ? 'dm' : 'mention'),
+              d.request,
+              slack().permalink(d.request.ch, d.request.ts),
+              d.request.texts.join('\n').trim(),
+              phase,
+              status,
+            ),
         ),
       ),
     errands.resumeStart,
@@ -482,22 +493,25 @@ jobs.register(
 const convOf = (p: Request): string => convKey(p.ch, p.thread_ts ?? (p.im ? null : p.ts), p.im);
 
 // The head card in the owner's DM: who wrote, where, the messages (the newest ones when long) and what is being done.
-function cardBlocks(who: string, scope: Scope, p: Request, link: string, asked: string, trivial: boolean): unknown[] {
-  const s = slack();
-  const md =
-    `:herb: **${who}** wrote to you ${whereOf(scope, p.ch, p.im)} while you are away` +
-    (link ? ` · <${link}|open>` : '') +
-    '\n' +
-    quote(shown(asked));
-  return [
-    ...s.blocks(
-      md,
-      trivial
-        ? 'A plain note that you are away goes back.'
-        : 'Working on a reply. Anything only you can answer waits for you here.',
-    ),
-    ...(trivial ? [] : [s.buttonsBlock([['errand_stop', 'Stop', 'stop', 'danger']])]),
-  ];
+// A plain away note is only asked (nothing is drafted for it).
+function awayFacts(
+  scope: Scope,
+  p: Request,
+  link: string,
+  asked: string,
+  phase: Phase,
+  status: HeadFacts['status'] = {},
+): HeadFacts {
+  return {
+    kind: 'reply',
+    me: config.NAME,
+    who: slack().name(p.user),
+    where: whereOf(scope, p.ch, p.im),
+    ask: shown(asked),
+    links: link ? { source: link } : {},
+    phase,
+    status: { at: say(), ...status },
+  };
 }
 
 // A message in a thread that has a case joins that case and its chat, whatever started it, as a follow-up the sender's vacation
@@ -534,12 +548,11 @@ async function join(task: Task, p: Request, scope: Scope, sent: string | null, h
   save();
   if (own) {
     try {
-      await s.client.chat.update({
-        channel: task.channel,
-        ts: task.thread_ts,
-        text: `${who} wrote to you while you are away: ${firstSentence(all, 120)}`,
-        blocks: cardBlocks(who, scope, p, task.source ?? '', all, false) as never,
-      });
+      await conversations.postHead(
+        task.channel,
+        task.thread_ts,
+        awayFacts(scope, p, task.source ?? '', all, 'drafting'),
+      );
     } catch (error) {
       log.warn('vacation: the card could not be updated:', errorText(error));
     }
@@ -675,17 +688,19 @@ async function tellSender(p: Request, text: string): Promise<void> {
   const s = slack();
   try {
     const owner = s.name(ownerIn('slack'));
-    const ch = p.im
-      ? str(((await s.client.conversations.open({ users: p.user })).channel as Json | undefined)?.['id'])
-      : p.ch;
+    const ch = p.im ? await chat.openDm(p.user) : p.ch;
     const body = `${markerLine(owner)}\n${text}`;
-    const res = await s.client.chat.postMessage({
+    const ts = await send({
+      source: 'vacation',
+      to: s.name(p.user),
+      title: 'Away note',
+      notify: firstSentence(body, 200),
+      text: body,
       channel: ch,
-      ...(p.im ? {} : { thread_ts: p.thread_ts ?? p.ts }),
-      text: firstSentence(body, 200),
-      blocks: s.blocks(body, `From ${owner}'s assistant`) as never,
+      thread: p.im ? null : (p.thread_ts ?? p.ts),
+      post: { md: body, note: `From ${owner}'s assistant` },
     });
-    own(str(res.ts));
+    own(chat.must(ts, 'the holding reply'));
   } catch (error) {
     log.warn('vacation: the holding reply failed:', errorText(error));
   }
@@ -707,12 +722,7 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
   const tiers = [`first look: quick tier (${look.trivial ? 'trivial' : 'not trivial'})`];
   // the head card in the owner's DM goes up only once the case can go on (a message that waits for the usage reset shows nothing)
   const postHead = (): Promise<string> =>
-    errands.postHead(
-      card,
-      dm,
-      `${who} wrote to you while you are away: ${firstSentence(asked, 120)}`,
-      cardBlocks(who, scope, p, link, asked, look.trivial),
-    );
+    errands.postHead(card, awayFacts(scope, p, link, asked, look.trivial ? 'asked' : 'drafting'));
   const folder = `req-${ch}-${p.ts.replace('.', '')}`;
   const title = `${who}: ${firstSentence(asked, 60)}`;
   const whereTo = await projects.route('errand');

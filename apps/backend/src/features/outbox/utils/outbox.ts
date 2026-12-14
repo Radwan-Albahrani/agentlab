@@ -342,7 +342,7 @@ async function message(task: Task, it: Item): Promise<void> {
     let tts: string | null = task.thread_ts;
     if (to === 'owner') {
       // the owner's own ask in a group: its thread in their private chat, not the group
-      [ch, tts] = !task.case && !chat.isDm(task.channel) ? await cases.ownerDm(task) : await cases.ownerPlace(task);
+      [ch, tts] = await cases.ownerPlace(task, true);
     } else if (machine.place(task) === 'source' && task.source_ch && task.source_thread) {
       [ch, tts] = [task.source_ch, task.source_thread]; // a tag in the thread a case came from is answered there
     } else if (machine.place(task) === 'owner_dm' && task.owner_dm) {

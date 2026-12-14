@@ -15,6 +15,7 @@ export const Opening = z.object({
   card: z.string().nullable(),
   before: z.array(z.custom<ThreadMessage>()),
   files: z.array(z.custom<Json>()),
+  reminder: z.string().default(''), // the team reminder this case is the reply to: the case's first message
 });
 
 export const TurnData = z.discriminatedUnion('kind', [

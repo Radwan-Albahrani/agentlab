@@ -188,7 +188,8 @@ test('a reply to an old message is linked to the task that sent it', () => {
     bot: false,
     native: null,
   };
-  expect(posts.repliedTo(msg, true)?.task.title).toBe('Chat 1.1');
+  const back = posts.repliedTo(msg, true);
+  expect(back && 'task' in back ? back.task.title : undefined).toBe('Chat 1.1');
   expect(posts.repliedTo({ ...msg, thread: '55.6' }, true)).toBeUndefined();
 });
 

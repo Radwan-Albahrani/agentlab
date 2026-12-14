@@ -2,7 +2,7 @@ import { OWNER, bot, chatsSettled, fresh, receive, setSettings } from '#tests/ba
 import { beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { TEAM_RUN_GAP_MS } from '@agentlab/core/vacation-rules';
+import { REMINDER_REPLY_VIA, TEAM_RUN_GAP_MS } from '@agentlab/core/vacation-rules';
 import { outbox } from '#backend/src/features/outbox/index.ts';
 import { COMP } from '#tests/backend/support/companion/env.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
@@ -20,6 +20,7 @@ import {
   state,
   taskIn,
   tasking,
+  tasksSince,
   type Json,
   type Task,
 } from '#backend/src/features/tasks/index.ts';
@@ -515,6 +516,26 @@ test('a teammate replying snooze stops the reminders for three days, and is told
   setSystemTime(new Date(MON_10 + 4 * DAY));
   await agentSends(task, [nudge('U_ALI', ['fresh'])]);
   expect(ledger.items(task).at(-1)?.state).toBe('sent');
+});
+
+test('a teammate answering a reminder opens a case in the owners DM whose first message is the reminder, once', async () => {
+  on();
+  const task = await look();
+  await agentSends(task, [nudge('U_ALI', ['pr:o/r#7:review'])]);
+  const [row] = COMP.db.select().from(messagesTable).all();
+  const opened = (): Task[] => tasksSince(0).filter((t) => t.audit?.via === REMINDER_REPLY_VIA);
+  expect(opened()).toEqual([]);
+  // a teammate the companion works for: their reply is a message to it, which the reminder it follows starts
+  setSettings({ vacation: false, access: ['U_ALI'] });
+  await say('U_ALI', 'Thanks, I will look today');
+  await settled();
+  const [reply] = opened();
+  expect(reply?.case).toBeTruthy();
+  expect(reply && ledger.items(reply)[0]).toMatchObject({ kind: 'message', state: 'sent', text: row?.text });
+  // the reminder is spent: a second reply is a plain message, not another case about it
+  await say('U_ALI', 'One more thing');
+  await settled();
+  expect(opened()).toHaveLength(1);
 });
 
 test('"snooze 5 days" is five; anyone outside the team, and other words, are not a snooze', async () => {

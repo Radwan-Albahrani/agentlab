@@ -5,8 +5,10 @@ import { isRecord } from '@agentlab/core/json';
 import type { Resolution } from '@agentlab/core/people';
 import { compareNames, nameOf } from '@agentlab/core/people-names';
 import { emailOf } from '@agentlab/core/person-rules';
+import { REMINDER_REPLY_VIA } from '@agentlab/core/vacation-rules';
 import { cases } from '@/features/cases/index.ts';
 import { chat } from '@/features/channels/index.ts';
+import { conversations } from '@/features/conversations/index.ts';
 import { COMP, config, log } from '@/core/companion-config.ts';
 import { gate, notices } from '@/features/outbox/index.ts';
 import * as polls from './polls.ts';
@@ -17,6 +19,7 @@ import {
   ledger,
   machine,
   state,
+  tasksSince,
   tasksWithMessage,
   type Item,
   type Json,
@@ -28,7 +31,7 @@ import {
 import { isAmbiguous } from '@agentlab/platform/chat/people';
 import { chars, firstSentence, MESSAGE_MAX, PIECE_MAX, quote } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
-import { DAY_MS } from '@agentlab/platform/utils/time';
+import { DAY_MS, epochMs } from '@agentlab/platform/utils/time';
 import { say } from '@agentlab/platform/chat/when';
 
 export const MAX_OPTIONS = 10;
@@ -407,10 +410,25 @@ function sentMessages(task: Task): Map<string, Item> {
   );
 }
 
+// What a reply answers: a task's message that went to this person, or a team reminder (its row in the messages table,
+// whatever became of the task that sent it).
+export type Answered = { task: Task; item: Item } | { reminder: { at: number; text: string } };
+
+// A reminder of the team watch sent to this person within a day that no reply has started a case for yet.
+function reminderTo(msg: Message): { at: number; text: string } | undefined {
+  if (!msg.user || !chat.isDm(msg.channel) || msg.thread !== null) return undefined;
+  const row = COMP.lastSent('reminder', chat.name(msg.user), Date.now() - DAY_MS);
+  if (!row) return undefined;
+  const answered = tasksSince(row.at).some(
+    (t) => t.audit?.via === REMINDER_REPLY_VIA && t.party?.user === msg.user && epochMs(t.start) >= row.at,
+  );
+  return answered ? undefined : { at: row.at, text: row.text ?? '' };
+}
+
 // The task and message `msg` answers: a message that task sent by DM to this person (on any app), which `msg` replies
 // to (its thread, or a WhatsApp quote); or, from someone with no access (who would only be refused), any message in that
-// chat within a day. Of several, the latest one sent.
-export function repliedTo(msg: Message, access: boolean): { task: Task; item: Item } | undefined {
+// chat within a day. Of several, the latest one sent. Else the team reminder it follows, if any.
+export function repliedTo(msg: Message, access: boolean): Answered | undefined {
   if (!msg.user || msg.bot) return undefined;
   let found: { task: Task; item: Item } | undefined;
   // a reply in a thread is to a message at that place, of a task however old; "lately" asks only the live ones
@@ -424,7 +442,9 @@ export function repliedTo(msg: Message, access: boolean): { task: Task; item: It
       if ((threaded || lately) && (!found || item.updated > found.item.updated)) found = { task, item };
     }
   }
-  return found;
+  if (found) return found;
+  const reminder = reminderTo(msg);
+  return reminder ? { reminder } : undefined;
 }
 
 function edit(task: Task, it: Item): [Post | null, string] {
@@ -580,7 +600,9 @@ export async function send(task: Task, it: Item): Promise<void> {
     let [dm, dmThread] = inChannel(task)
       ? await notices.place('finished', null, task.channel)
       : await notices.place('finished', task);
-    if (inChannel(task) && !task.case && dm === chat.dmOwner(task.channel)) [dm, dmThread] = await cases.ownerDm(task);
+    if (inChannel(task) && dm === chat.dmOwner(task.channel) && conversations.ownerReadsApart(task, true)) {
+      [dm, dmThread] = await conversations.ownerThread(task);
+    }
     await chat.post(dm, dmThread, `Poll in ${dest}`, {
       note: `:bar_chart: ${post.poll.question} · in ${dest}${link ? ` · [open](${link})` : ''}`,
       buttons: [['poll_close', 'Close the poll now', task.poll ?? '', null]],

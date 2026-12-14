@@ -65,7 +65,7 @@ async function runStart(d: StartData, job: Job): Promise<void> {
   save();
   if (job.attemptsMade && task.line && !quiet(task)) await setLine(task, 'thinking…', THINKING);
   const o = d.opening;
-  if (o && !task.case) await cases.openCase(task, o.ask, o.where, o.card, o.before, o.files);
+  if (o && !task.case) await cases.openCase(task, o.ask, o.where, o.card, o.before, o.files, o.reminder);
   save();
   log.info('started', d.task, tid, 'for', d.guest || 'owner', `on the ${d.tier} model`);
   COMP.event('started', d.title, {

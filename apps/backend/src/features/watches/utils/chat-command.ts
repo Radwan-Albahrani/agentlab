@@ -10,6 +10,7 @@ import type { Action as ChatAction, Button } from '@agentlab/platform/chat';
 import { chat } from '@/features/channels/index.ts';
 import { config, log } from '@/core/companion-config.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
+import { send } from '@/features/outbox/index.ts';
 import { buttons } from '@/features/tasks/index.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
@@ -58,6 +59,24 @@ function why(error: unknown): string {
   return errorText(error);
 }
 
+// A line of the watch's, posted and recorded (the owner's words and buttons are what it answers).
+function say(
+  channel: string,
+  thread: string | null,
+  text: string,
+  buttons?: readonly Button[],
+): Promise<string | null> {
+  return send({
+    source: 'notice',
+    to: 'you',
+    title: text.slice(0, 200),
+    text,
+    channel,
+    thread,
+    ...(buttons ? { post: { buttons } } : {}),
+  });
+}
+
 // Start the watch (several PRs: one batch, one Allow for them all), answered in the thread it was asked in; its first
 // notice follows right away.
 export async function start(channel: string, thread: string, cmd: Command, by: string): Promise<void> {
@@ -68,20 +87,19 @@ export async function start(channel: string, thread: string, cmd: Command, by: s
     if (pr && !more.length) {
       const r = await api().start({ pr, called, by, ...hours });
       if (r.again) {
-        await chat.post(channel, thread, `Already watching ${r.repo}#${r.number}.`);
+        await say(channel, thread, `Already watching ${r.repo}#${r.number}.`);
         return;
       }
     } else {
       const r = await api().startMany({ prs: cmd.prs, called, by, ...hours });
       const again = r.started.filter((s) => s.again).map((s) => `${s.repo}#${s.number}`);
-      if (again.length) await chat.post(channel, thread, `Already watching ${again.join(', ')}.`);
-      if (r.left.length)
-        await chat.post(channel, thread, `Left out: ${r.left.map((l) => `${l.pr} (${l.why})`).join('; ')}`);
+      if (again.length) await say(channel, thread, `Already watching ${again.join(', ')}.`);
+      if (r.left.length) await say(channel, thread, `Left out: ${r.left.map((l) => `${l.pr} (${l.why})`).join('; ')}`);
     }
   } catch (error) {
     const text =
       error instanceof CallError && error.status < 500 ? why(error) : `the agent didn't answer (${why(error)})`;
-    await chat.post(channel, thread, `Couldn't watch that PR: ${text.slice(0, 200)}`);
+    await say(channel, thread, `Couldn't watch that PR: ${text.slice(0, 200)}`);
     return;
   }
   await tick();
@@ -115,7 +133,7 @@ export async function tick(): Promise<void> {
   for (const n of items) {
     const at = placeOf(n);
     if (at === null) continue;
-    const sent = await chat.post(at[0], at[1], n.text, { buttons: buttonsOf(n) });
+    const sent = await say(at[0], at[1], n.text, buttonsOf(n));
     if (!sent) {
       log.warn('watch notice not posted:', n.id, chat.lastError());
       continue;
@@ -146,7 +164,7 @@ export async function pressed(
   const by = `the owner in ${chat.appName(a.channel)}`;
   const approval = a.approval ?? '';
   if (a.unsigned && (action === 'merge' || action === 'undo' || action === 'confirm')) {
-    await chat.post(a.channel, a.thread, `Couldn't do that: ${a.unsigned.slice(0, 200)}.`);
+    await say(a.channel, a.thread, `Couldn't do that: ${a.unsigned.slice(0, 200)}.`);
     return;
   }
   const input =
@@ -167,7 +185,7 @@ export async function pressed(
   } catch (error) {
     line = `Couldn't do that: ${why(error).slice(0, 200)}`;
   }
-  await chat.post(a.channel, a.thread, line, { buttons: undo });
+  await say(a.channel, a.thread, line, undo);
 }
 
 export function register(): void {

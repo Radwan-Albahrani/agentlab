@@ -12,8 +12,9 @@ import {
   vacationReply,
   vacationTeam,
 } from '@/features/cases/index.ts';
+import { conversations, head } from '@/features/conversations/index.ts';
 import { GithubService } from '@/features/github/index.ts';
-import { gate, notices, outbox, useOutboxHost } from '@/features/outbox/index.ts';
+import { gate, notices, outbox, send, useOutboxHost } from '@/features/outbox/index.ts';
 import { drafts, polls, posts } from '@/features/posts/index.ts';
 import { startReviews, type BoxPlain } from '@/features/reviews/index.ts';
 import { watchChat as watches } from '@/features/watches/index.ts';
@@ -37,11 +38,13 @@ import * as routing from './routing.ts';
 export function useReviews(box: BoxPlain): void {
   startReviews({
     box,
+    head,
     jobs,
     later,
     machine,
     notices,
     prompts,
+    send,
     store,
     tasks,
     github: {
@@ -55,7 +58,7 @@ export function useReviews(box: BoxPlain): void {
 
 // The tasks and the outbox get what they need of the companion; before anything asks for either.
 export function useHosts(): void {
-  useTasksHost({ cases, drafts, errands, gate, inbox, notices, polls, posts, vacationTeam });
+  useTasksHost({ cases, conversations, drafts, errands, gate, inbox, notices, polls, posts });
   useOutboxHost({ cases, errands, polls, posts, vacationDigest, vacationReply, vacationTeam });
 }
 
