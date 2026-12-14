@@ -190,6 +190,27 @@ export async function still(part: Locator) {
   );
 }
 
+/** `part` at rest: its box the same over several frames. A sheet the keyboard meets while it opens glides to its place
+ * (the kit's keyboard slide starts from where the sheet was parked), through spots above and below it. */
+export async function atRest(part: Locator) {
+  await part.evaluate(
+    (el) =>
+      new Promise<void>((resolve) => {
+        let last = '';
+        let same = 0;
+        const frame = () => {
+          const { top, bottom } = el.getBoundingClientRect();
+          const now = `${top} ${bottom}`;
+          same = now === last ? same + 1 : 0;
+          last = now;
+          if (same >= 6) resolve();
+          else requestAnimationFrame(frame);
+        };
+        frame();
+      }),
+  );
+}
+
 /** The toast that says `text`. */
 export const toast = (page: Page, text: string | RegExp) =>
   page.locator('[data-slot="toast"]').filter({ hasText: text });
