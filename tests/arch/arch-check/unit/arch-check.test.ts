@@ -95,6 +95,20 @@ test('console in backend code is a violation, a comment about it is not', () => 
   ]);
 });
 
+test('a raw chat.post outside outbox, channels and conversations is a violation past its ceiling', () => {
+  const r = tree({
+    'apps/backend/src/features/outbox/utils/send.ts': 'export const f = (chat) => chat.post(1);\n',
+    'apps/backend/src/features/conversations/utils/a.ts': 'export const f = (chat) => chat.post(1);\n',
+    'apps/backend/src/features/reviews/utils/new.ts': 'export const f = (chat) => chat.post(1);\n',
+    'apps/backend/src/features/reviews/utils/join.ts': '// chat.post(x)\nexport const f = (chat) => chat.post(1);\n',
+    'apps/backend/src/features/reviews/utils/card.ts': 'export const f = (chat) => [chat.post(1), chat.post(2)];\n',
+  });
+  expect(rules(check(r), 'raw-post')).toEqual([
+    'raw-post apps/backend/src/features/reviews/utils/card.ts',
+    'raw-post apps/backend/src/features/reviews/utils/new.ts',
+  ]);
+});
+
 test('code imports through an alias, never a path that climbs out of its folder', () => {
   const r = tree({
     'apps/backend/src/features/sessions/index.ts': 'export {};\n',

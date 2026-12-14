@@ -17,6 +17,7 @@ export type Rule =
   | 'effect-errors'
   | 'role-shape'
   | 'console'
+  | 'raw-post'
   | 'entry-import'
   | 'entry-folder'
   | 'layer-up'
@@ -61,6 +62,30 @@ export const ENTRIES: Record<string, string[]> = {
 };
 
 const CONSOLE = /\bconsole\.\w+/;
+const RAW_POST = /\bchat\.post\(/g;
+// a message to a person goes through outbox.send; these files still hold this many raw chat.post calls, a ceiling to lower
+const RAW_POST_FEATURES = new Set(['outbox', 'channels', 'conversations']);
+const RAW_POST_LEFT: Record<string, number> = {
+  'cases/utils/mirror.ts': 2,
+  'cases/utils/vacation.ts': 1,
+  'cases/utils/vacation-review.ts': 3,
+  'cases/utils/inbox.ts': 2,
+  'cases/utils/errands.ts': 9,
+  'cases/utils/cases.ts': 7,
+  'companions/utils/job-commands.ts': 1,
+  'companions/utils/asks.ts': 1,
+  'posts/utils/polls.ts': 5,
+  'posts/utils/posts.ts': 3,
+  'posts/utils/drafts.ts': 10,
+  'reviews/utils/posted.ts': 1,
+  'reviews/utils/publish.ts': 1,
+  'reviews/utils/card.ts': 1,
+  'reviews/utils/finish.ts': 7,
+  'reviews/utils/join.ts': 1,
+  'tasks/utils/turns.ts': 2,
+  'tasks/utils/progress.ts': 3,
+  'tasks/utils/follow-up.ts': 2,
+};
 // an Effect is run only by an entry (or a CLI's main.ts); a feature or core file runs none (the entry's Runner does)
 const RUN_EFFECT =
   /\b(?:Effect|Runtime)\s*\.\s*run(?:Promise|Sync|Fork|SyncExit|PromiseExit|Callback)\b|\.\s*run(?:Promise|Sync|Fork|SyncExit|PromiseExit)\s*\(/;
@@ -163,6 +188,26 @@ function consoleCalls(root: string, place: string, file: string): Violation[] {
       ];
     return [];
   });
+}
+
+function rawPosts(file: string, root: string): Violation[] {
+  const f = featureOf(file);
+  if (!f || RAW_POST_FEATURES.has(f.feature)) return [];
+  const text = readFileSync(join(root, file), 'utf8');
+  if (!text.includes('chat.post(')) return [];
+  const code = transpilerFor(file).transformSync(text);
+  const count = code.match(RAW_POST)?.length ?? 0;
+  const allowed = RAW_POST_LEFT[`${f.feature}/${f.inner}`] ?? 0;
+  if (count <= allowed) return [];
+  return [
+    {
+      place: 'apps/backend',
+      feature: f.feature,
+      rule: 'raw-post',
+      file,
+      why: `${count} chat.post calls (${allowed} allowed); a message to a person goes through outbox.send`,
+    },
+  ];
 }
 
 // An entry is one file per target and nothing beside it: its glue belongs to the features it composes (or to core).
@@ -302,7 +347,7 @@ export function check(root: string): Violation[] {
       if (v) out.push(v);
       out.push(...imports(root, aliases, app, file));
       if (kindOf(app) === 'backend') {
-        out.push(...consoleCalls(root, `apps/${app}`, file), ...entryFolder(file));
+        out.push(...consoleCalls(root, `apps/${app}`, file), ...entryFolder(file), ...rawPosts(file, root));
         out.push(...layerUp(root, aliases, file), ...runsEffect(root, file));
       }
     }
