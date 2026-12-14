@@ -661,8 +661,9 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   sent**, in the companion's `messages` table (`COMP.sent`, which also writes the activity event; `outbox.send` posts
   one message and records it, and the paths that send in several parts record after delivery): its source (`message`,
   `post`, `vacation`, `reminder`, `digest`, `review`, `login`, `notice`; `SENT_SOURCES` in `sent-rules.ts`), the task
-  it belongs to, who got it, the exact text, the file names and a link when the chat has one (channel messages only; a
-  direct message has none). A message the chat app did not take is not recorded. The hub's **Sent** list reads this
+  it belongs to, who got it, the exact text, the file names and the link to the message (`chat.messageLink`, from the
+  timestamp the app returned, for a channel, a thread or a DM; none where the app has no links: WhatsApp, a Telegram
+  private chat with no topic, a Discord chat outside a guild, or a Slack workspace whose address is not known). A message the chat app did not take is not recorded. The hub's **Sent** list reads this
   table (not the events), filters by source (Everything sent hides `notice`, the notices to the owner, which are
   "To you"), and links each row to its case, the team page or the source. Migration `0012_messages` backfills it once
   from the events already kept (the events stay), and a `companion.db` not yet migrated reads as an empty Sent. The

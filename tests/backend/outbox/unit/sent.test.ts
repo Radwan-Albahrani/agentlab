@@ -42,7 +42,7 @@ test('a message to a channel is recorded once, with its text and the link to it'
   expect(one?.link).toContain('C_TECH');
 });
 
-test('a message to someone by DM is recorded when the owner sends it, with its files and no link to a DM', async () => {
+test('a message to someone by DM is recorded when the owner sends it, with its files and the link to that DM', async () => {
   const t = taskIn();
   writeFileSync(join(outbox.outboxFolder(), t.outbox, 'sheet.xlsx'), 'x');
   await agentSends(t, [{ type: 'message', to: 'Ali', text: 'The sheet.', files: ['sheet.xlsx'] }]);
@@ -50,7 +50,8 @@ test('a message to someone by DM is recorded when the owner sends it, with its f
   await click('post_send');
   const [one, ...others] = recorded();
   expect(others).toEqual([]);
-  expect(one).toMatchObject({ source: 'post', text: 'The sheet.', files: ['sheet.xlsx'], link: '' });
+  expect(one).toMatchObject({ source: 'post', text: 'The sheet.', files: ['sheet.xlsx'] });
+  expect(one?.link).toContain('/archives/D_U_ALI/p');
 });
 
 test("a message to a case's colleague is recorded once, in the case it belongs to", async () => {
@@ -68,7 +69,7 @@ test('a message the owner has not approved, or that was refused, is not recorded
   expect(recorded()).toEqual([]);
 });
 
-test('send records a message only when the chat app took it, and a DM has no link', async () => {
+test('send records a message only when the chat app took it, with the link to a DM too', async () => {
   const sent = await send({
     source: 'reminder',
     to: 'Ali',
@@ -79,7 +80,8 @@ test('send records a message only when the chat app took it, and a DM has no lin
     post: { md: 'The release waits' },
   });
   expect(sent).toBeTruthy();
-  expect(recorded()).toMatchObject([{ source: 'reminder', to: 'Ali', text: 'The release waits', link: '', ok: true }]);
+  expect(recorded()).toMatchObject([{ source: 'reminder', to: 'Ali', text: 'The release waits', ok: true }]);
+  expect(recorded()[0]?.link).toContain('/archives/D_U_ALI/p');
   spyOn(chat, 'post').mockResolvedValue(null);
   COMP.db.delete(messages).run();
   const refused = await send({

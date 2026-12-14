@@ -424,6 +424,7 @@ test('a draft gets one quick check before anything goes; clean, it goes marked, 
   const [record, ...others] = COMP.db.select().from(messagesTable).all();
   expect(others).toEqual([]);
   expect(record).toMatchObject({ source: 'vacation', task: keyOf(task), to: chat.name('U_ALEX') });
+  expect(record?.link).toContain('/archives/D_U_ALEX/p'); // the owner opens the exact reply from Sent
   expect(record?.text).toContain('Back on Monday, I will answer then.');
   expect(record?.text.startsWith(`${VACATION_MARKER} On Sam's behalf while they're away:`)).toBe(true);
   const told = JSON.stringify(sentTo('D_OWNER'));
@@ -903,6 +904,12 @@ test('out of usage: the sender is told a reply is on its way at once, the check 
   expect(told).toHaveLength(1);
   expect(JSON.stringify(told[0])).toContain('A reply is on its way');
   expect(JSON.stringify(told[0])).not.toContain('Back on Monday.');
+  // what was told to the sender is in Sent too, with its link
+  const [notice, ...others] = COMP.db.select().from(messagesTable).all();
+  expect(others).toEqual([]);
+  expect(notice).toMatchObject({ source: 'vacation', task: keyOf(task), to: chat.name('U_ALEX') });
+  expect(notice?.text).toContain('A reply is on its way');
+  expect(notice?.link).toContain('/archives/D_U_ALEX/p');
   expect(events('vacation_failed')).toEqual([]);
   expect(Object.values(reply.record().reviews ?? {})[0]?.notBefore).toBe(reset + 60_000);
   expect(JSON.stringify(sentTo('D_OWNER'))).toContain('Out of usage');
@@ -1866,6 +1873,7 @@ test('a redraft flagged again does not tell the sender a second time', async () 
   expect(sentTo('D_U_ALEX')).toHaveLength(1);
   expect(waitingRow(task)?.body).toContain('Yes, signing it today.');
   expect(waitingRow(task)?.body).toContain('They were told you are away');
+  expect(COMP.db.select().from(messagesTable).all()).toHaveLength(1); // the holding reply, once, in Sent
 });
 
 test('a held case the owner declines leaves no holding entry', async () => {

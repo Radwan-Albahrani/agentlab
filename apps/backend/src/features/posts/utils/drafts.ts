@@ -437,7 +437,13 @@ async function finishEdit(st: Draft, key: string, btn: string, updating: boolean
   });
   log.info('draft', key, 'edited');
   const where = `#${chat.channelName(channel) || channel}`;
-  COMP.sent({ source: 'post', to: where, title: `Product update edited in ${where}`, text: textMd });
+  COMP.sent({
+    source: 'post',
+    to: where,
+    title: `Product update edited in ${where}`,
+    text: textMd,
+    link: chat.messageLink(channel, st.posted?.ts ?? null),
+  });
   save();
 }
 

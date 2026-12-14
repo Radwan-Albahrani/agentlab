@@ -318,7 +318,8 @@ test('a reminder that serves the instructions goes by the companions own DM, mar
   // the one record of what went: who, the exact text as posted, and what produced it
   const [record, ...others] = COMP.db.select().from(messagesTable).all();
   expect(others).toEqual([]);
-  expect(record).toMatchObject({ source: 'reminder', task: keyOf(task), to: chat.name('U_ALI'), files: [], link: '' });
+  expect(record).toMatchObject({ source: 'reminder', task: keyOf(task), to: chat.name('U_ALI'), files: [] });
+  expect(record?.link).toContain('/archives/D_U_ALI/p'); // the owner opens the exact message from Sent
   expect(record?.text).toContain('behalf while they');
   expect(record?.text).toContain('PR waits for review (pr:o/r#7:review)');
 });

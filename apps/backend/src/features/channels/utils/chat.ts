@@ -451,9 +451,10 @@ export function permalink(channel: string, ts: string): string {
   return on(channel).permalink(channel, ts);
 }
 
-// The link to a message that the owner can open: one in a channel; a DM is someone else's, so it has none ('').
+// The link to a message the app can give one for (a channel's, a thread's or a DM's); '' for a message it did not
+// send, or an app with no links (WhatsApp, a Telegram private chat with no topic, a Discord chat outside any guild).
 export function messageLink(channel: string, ts: string | null): string {
-  return ts && !on(channel).isDm(channel) ? on(channel).permalink(channel, ts) : '';
+  return ts ? on(channel).permalink(channel, ts) : '';
 }
 
 export async function threadFor(channel: string, ts: string, title: string): Promise<string> {

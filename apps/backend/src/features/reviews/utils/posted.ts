@@ -60,6 +60,7 @@ export async function tellAuthor(
     to: name,
     title: posted ? title : `${title}: ${chat.APP()} did not take the message`,
     text: plain,
+    link: chat.messageLink(dm, posted),
     ok: posted !== null,
   });
 }

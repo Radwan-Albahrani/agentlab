@@ -599,7 +599,7 @@ export async function send(task: Task, it: Item): Promise<void> {
     title: `${what} ${sent}`,
     text: post.poll ? post.poll.question : post.text,
     files: attachments.sentNames(it),
-    link,
+    link: chat.messageLink(at[0]?.[0] ?? post.channel ?? '', at[0]?.[1] ?? ts), // a DM post links its first message
   });
 }
 
@@ -643,7 +643,7 @@ async function applyEdit(task: Task, it: Item, post: Post): Promise<void> {
     to: post.where ?? '',
     title: `Message edited ${post.where ?? ''}`,
     text,
-    link,
+    link: chat.messageLink(at, ts),
   });
 }
 

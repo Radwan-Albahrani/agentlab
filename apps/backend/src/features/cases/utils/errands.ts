@@ -609,7 +609,7 @@ export async function sendToRequester(task: Task, it: Item): Promise<void> {
     if (vacation) vacationReply.failed(task, req, why || `couldn't reach ${who}`);
     return;
   }
-  if (files.length) await attachments.upload(it, [landed]); // where the message went: a failed upload never sends it twice
+  if (files.length) await attachments.upload(it, [[landed.channel, landed.thread]]); // where the message went: a failed upload never sends it twice
   const [ch, tts] = await homeOf(task, it);
   await chat.post(ch, tts, `Sent to ${who}`, {
     md: `:outbox_tray: Sent to **${who}**:\n${quote(text)}`,
@@ -623,9 +623,17 @@ export async function sendToRequester(task: Task, it: Item): Promise<void> {
     title: `Message to ${who}` + (files.length ? ` with ${plural(files.length, 'file')}` : ''),
     text,
     files: attachments.sentNames(it),
+    link: chat.messageLink(landed.channel, landed.ts),
   });
   if (vacation) vacationReply.sent(task, it);
   await closeHead(task, `:white_check_mark: Done · sent to ${who} at ${say()}`, 'white_check_mark');
+}
+
+// Where a message to a requester landed: its chat, thread and own timestamp (the link to it comes from the timestamp).
+export interface Landed {
+  channel: string;
+  thread: string | null;
+  ts: string;
 }
 
 // `text` posted for `req`: in the thread they wrote in when there is one, else (not vacation mode) by DM; where it landed, or
@@ -635,7 +643,7 @@ export async function postToRequester(
   text: string,
   req: string = machine.party(task).user,
   vacation: boolean = vacationReply.isVacation(task),
-): Promise<[string, string | null] | null> {
+): Promise<Landed | null> {
   const s = slack();
   const where = vacation ? vacationReply.whereIs(task, req) : null;
   if (vacation && !where) return null; // vacation mode answers only where the sender wrote
@@ -644,7 +652,7 @@ export async function postToRequester(
     ? []
     : [where ? [where.ch, where.thread || null] : [task.source_ch ?? '', task.source_thread ?? null]];
   const places: [string, string | null][] = vacation && !im ? targets : [...targets, ['dm', null]];
-  let landed: [string, string | null] | null = null;
+  let landed: Landed | null = null;
   for (const [target, tts] of places) {
     let ch = target;
     try {
@@ -659,7 +667,7 @@ export async function postToRequester(
         blocks: s.blocks(text, `From ${s.name(ownerIn('slack'))}'s assistant`) as never,
       });
       if (vacation) vacationReply.own(str(res.ts));
-      landed = [ch, tts];
+      landed = { channel: ch, thread: tts, ts: str(res.ts) };
       break;
     } catch (error) {
       log.warn('send to requester failed in', ch, errorText(error));
@@ -802,7 +810,7 @@ export function decideCredential(task: Task, k: string, sendIt: boolean, card: s
           note: `From ${chat.name(ownerIn('slack'))}'s assistant`,
           previews: true,
         });
-        chat.must(sent, 'it');
+        const ts = chat.must(sent, 'it');
         line = `:white_check_mark: Sent to ${who} in a private DM at ${when}`;
         ledger.move(task, it, 'sent');
         log.info('credential sent to', p.user);
@@ -812,6 +820,7 @@ export function decideCredential(task: Task, k: string, sendIt: boolean, card: s
           to: who,
           title: `${c.service || 'New'} login to ${who} (private DM)`,
           text: `username ${c.username}; password not logged`,
+          link: chat.messageLink(dm, ts),
         });
       } catch (error) {
         line = `:warning: Couldn't DM ${who}: ${errorText(error)}`.slice(0, 200);

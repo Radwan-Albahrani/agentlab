@@ -202,6 +202,7 @@ export async function moveToPrivate(task: Task, it: Item): Promise<void> {
     title: `Moved to a private thread with ${chat.name(who)}`,
     text,
     files: attachments.sentNames(it),
+    link: chat.messageLink(dm, ts),
   });
 }
 
