@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Exit, Scope, type Layer } from 'effect';
 import type { Ctx, View, ViewServices } from '#backend/src/features/display/index.ts';
+import { NotQueued, Refusal } from '#backend/src/core/answer.ts';
 import { readEnv, type Env } from '#backend/src/core/hub-env.ts';
 import { assemble, type Hub, type Parts } from '#backend/src/entry/hub.ts';
 import type { DocketApi } from '#backend/src/features/inbox/index.ts';
@@ -44,19 +45,26 @@ export class MemoryBackground implements Background {
     return Promise.resolve();
   }
 
+  refusing = ''; // the companion takes every ask and refuses it, saying why (the tap shows the reason)
+
+  down = false; // the hub's queue is down: nothing can be queued
+
   ask(companion: string, ask: HubAsk): Promise<void> {
+    if (this.down) return Promise.reject(new NotQueued('the queue is down'));
     this.asks.push([companion, ask]);
-    return Promise.resolve();
+    return this.refusing ? Promise.reject(new Refusal(this.refusing)) : Promise.resolve();
   }
 
   unreachable = false; // the companion does not take a stop within the tap's wait
 
   stop(companion: string, task: string): Promise<boolean> {
+    if (this.down) return Promise.reject(new NotQueued('the queue is down'));
     this.asks.push([companion, { type: 'stop', task }]);
-    return Promise.resolve(!this.unreachable);
+    return this.refusing ? Promise.reject(new Refusal(this.refusing)) : Promise.resolve(!this.unreachable);
   }
 
   hold(companion: string, decision: string): Promise<number> {
+    if (this.down) return Promise.reject(new NotQueued('the queue is down'));
     this.held.set(`${companion}|${decision}`, companion);
     return Promise.resolve(HOLD_MS);
   }

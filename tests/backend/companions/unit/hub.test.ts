@@ -71,6 +71,13 @@ const ITEM = ['action', 'at', 'details', 'history', 'kind', 'label', 'note', 'pr
 const TASK = [
   'app',
   'approvedBy',
+  'capabilities',
+  'capabilities.copyAgain',
+  'capabilities.copyAgain.ok',
+  'capabilities.copyAgain.reason',
+  'capabilities.stop',
+  'capabilities.stop.ok',
+  'capabilities.stop.reason',
   'caseLink',
   'clearing',
   'conversation',

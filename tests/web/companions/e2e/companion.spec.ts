@@ -146,6 +146,34 @@ test('cases: the thread as it stands in Slack, people and apps, edits and deleti
   await expect(main.getByRole('button', { name: /^Copy again/ })).toBeVisible();
 });
 
+test('cases: a refused Copy again says why in a toast, and an errand has none to offer @one-theme', async ({
+  page,
+}) => {
+  await guard(page);
+  await page.route('**/api/companions/scout/remirror', (route) =>
+    route.fulfill({ status: 422, json: { error: 'The chat app did not take the new copy’s first message.' } }),
+  );
+  await page.goto('/companions/scout/cases');
+  await settled(page);
+  const main = page.getByRole('main');
+  // it opens on what needs you: the errand is done, so it is under All
+  await main.getByRole('button', { name: /^Show: Needs you/ }).click();
+  await menuItem(page, /^All/, { role: 'menuitemradio' }).click();
+  await main.getByRole('link', { name: /^Book the meeting room Omar/ }).click();
+  await settled(page);
+  await expect(main).toContainText('Booked Room 2 and told Omar.'); // its thread has loaded
+  await expect(main.getByRole('button', { name: /^Copy again/ })).toHaveCount(0);
+  await page.goBack();
+  await settled(page);
+  await main
+    .getByRole('link', { name: /^Draft the release notes Sara/ })
+    .first()
+    .click();
+  await main.getByRole('button', { name: /^Copy again/ }).click();
+  await page.getByRole('button', { name: 'Copy again', exact: true }).last().click();
+  await expect(page.getByText('The chat app did not take the new copy’s first message.')).toBeVisible();
+});
+
 test('tasks: filter by kind, outcome and who asked; Slack links read as links @one-theme', async ({ page }) => {
   await guard(page);
   await page.goto('/companions/scout/history');

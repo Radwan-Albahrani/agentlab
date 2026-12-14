@@ -51,6 +51,7 @@ const task = (over: Partial<Task>): Task => ({
   copied: '',
   clearing: '',
   conversation: [],
+  capabilities: { copyAgain: { ok: false, reason: 'No copy.' }, stop: { ok: false, reason: 'Not running.' } },
   ...over,
 });
 

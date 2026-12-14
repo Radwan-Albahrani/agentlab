@@ -544,7 +544,7 @@ export function CaseView({ d, id }: { d: Companion; id: string }) {
       <Timeline t={t} who={who} look={look} label={`The conversation in ${where}`} />
       <Group>
         {t.route && <Row icon={<GlyphTile icon="folder" />} title={routeLine(t.route)} detail={t.route.why} wrap />}
-        {saved && (
+        {saved && t.capabilities.copyAgain.ok && (
           <Row
             icon={<GlyphTile icon="restart" />}
             title="Copy again"

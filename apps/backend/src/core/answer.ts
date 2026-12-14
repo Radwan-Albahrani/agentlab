@@ -11,6 +11,12 @@ export class Refusal extends Error {
   override readonly name = 'Refusal';
 }
 
+// An ask the hub could not put on its queue at all (the queue is down): nothing waits for the companion, so the person
+// is told to try again; one that is queued stays queued however late the companion answers.
+export class NotQueued extends Error {
+  override readonly name = 'NotQueued';
+}
+
 // A failure as a Refusal: one already is, anything else is told as it came.
 export const refusing = (error: unknown): Refusal =>
   error instanceof Refusal ? error : new Refusal(errorText(error), { cause: error });

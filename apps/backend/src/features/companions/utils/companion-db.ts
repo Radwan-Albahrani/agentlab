@@ -16,7 +16,8 @@ import {
 import { appOfId } from '@agentlab/core/chat-apps';
 import type { Phase } from '@agentlab/core/companion-model';
 import type { SentSource } from '@agentlab/core/sent-rules';
-import { TaskKindFilter, TaskOutcome as TaskOutcomes } from '@agentlab/core/hub-companions';
+import { TaskKindFilter, TaskOutcome as TaskOutcomes, type Capabilities } from '@agentlab/core/hub-companions';
+import { capabilities, type Subject } from '@/features/conversations/index.ts';
 import { and, inArray, or, sql, type SQL } from 'drizzle-orm';
 import type { pollsTable as polls } from '@/features/posts/index.ts';
 import type { pulls } from '@/features/reviews/index.ts';
@@ -63,6 +64,7 @@ export interface Task {
   clearing: string; // '700/8685': an old copy thread being deleted
   items: Json[]; // its ledger, oldest first
   conversation: Json[]; // a case's thread as it stands in the chat app, oldest first
+  capabilities: Capabilities; // what it can be asked to do
 }
 
 export interface EventRow {
@@ -175,6 +177,7 @@ export const CARD = {
   copiedTotal: tasks.copiedTotal,
   clearingN: tasks.clearingN,
   clearingTotal: tasks.clearingTotal,
+  case: tasks.case,
 };
 
 // A case: someone else's conversation with the companion.
@@ -207,6 +210,17 @@ export function escapeLike(text: string): string {
 const iso = (ms: number | null): string => (ms ? new Date(ms).toISOString() : '');
 const fraction = (n: number | null, total: number | null): string => (n === null ? '' : `${n}/${total ?? n}`);
 
+// The case a task row holds (its JSON column), null for the owner's own task or a column that does not parse.
+function caseOf(column: string | null): Subject['case'] {
+  if (!column) return null;
+  try {
+    const parsed: unknown = JSON.parse(column);
+    return typeof parsed === 'object' && parsed !== null ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export function cardOf(r: Pick<typeof tasks.$inferSelect, keyof typeof CARD>): Omit<Task, 'items' | 'conversation'> {
   const resumes = cardResumesAt(r);
   return {
@@ -236,6 +250,7 @@ export function cardOf(r: Pick<typeof tasks.$inferSelect, keyof typeof CARD>): O
     summary: r.summary,
     copied: fraction(r.copiedN, r.copiedTotal),
     clearing: fraction(r.clearingN, r.clearingTotal),
+    capabilities: capabilities({ status: r.status, case: caseOf(r.case) }),
   };
 }
 

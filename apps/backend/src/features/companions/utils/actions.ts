@@ -3,7 +3,7 @@ import type { ChatApp } from '@agentlab/core/chat-apps';
 import { companions, displayName } from '@agentlab/platform/cluster';
 import { APPS, apps } from '@/features/agents/index.ts';
 import { mineCompanion, type Ctx, type ViewServices } from '@/features/display/index.ts';
-import { Refusal } from '@/core/answer.ts';
+import { NotQueued, Refusal } from '@/core/answer.ts';
 import { whatsappPerson } from '@/features/channels/index.ts';
 import type { HubAsk } from '@/features/companions/asks.client.ts';
 import { text } from '@/core/utils/shapes.ts';
@@ -25,6 +25,15 @@ async function restartCompanion(h: ViewServices, name: string): Promise<boolean>
 
 // What the owner asks of their companion (or, for a restart, an admin of anyone's).
 export async function companion(h: ViewServices, ctx: Ctx, name: string, what: string, b: Json): Promise<string> {
+  try {
+    return await act(h, ctx, name, what, b);
+  } catch (error) {
+    if (error instanceof NotQueued) throw new Refusal(`Couldn't reach ${displayName(ctx.cluster, name)}: try again.`);
+    throw error;
+  }
+}
+
+async function act(h: ViewServices, ctx: Ctx, name: string, what: string, b: Json): Promise<string> {
   const c = ctx.cluster;
   if (!companions(c).has(name)) throw new Refusal('Unknown companion.');
   const nice = displayName(c, name);
@@ -97,7 +106,11 @@ export async function companion(h: ViewServices, ctx: Ctx, name: string, what: s
     }
     case 'remirror': {
       const task = str(b['task']);
-      if (!db.hasThread(task)) throw new Refusal('That case has no copy to make again.');
+      const found = db.task(task);
+      if (!found) throw new Refusal('That case is not there any more.');
+      const verdict = found[0].capabilities.copyAgain;
+      if (!verdict.ok) throw new Refusal(verdict.reason);
+      if (!db.hasThread(task)) throw new Refusal('Nothing of that case is saved yet, so there is nothing to copy.');
       await ask({ type: 'remirror', task });
       return `Copying the conversation again. ${nice} removes the old copy as it goes.`;
     }
@@ -105,7 +118,8 @@ export async function companion(h: ViewServices, ctx: Ctx, name: string, what: s
       if (!mineCompanion(ctx, name)) throw new Refusal('Only the person this companion works for stops its tasks.');
       const found = db.task(str(b['task']));
       if (!found) throw new Refusal('That task is not there any more.');
-      if (!['working', 'paused', 'waiting'].includes(found[0].status)) throw new Refusal('That task is not running.');
+      const verdict = found[0].capabilities.stop;
+      if (!verdict.ok) throw new Refusal(verdict.reason);
       if (!(await h.background.stop(name, found[0].id))) {
         return `${nice} isn't answering right now, maybe restarting. The hub keeps trying and stops it as soon as ${nice} is back.`;
       }

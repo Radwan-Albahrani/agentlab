@@ -105,14 +105,12 @@ export function dm(where: string | null = null): string {
   return chat.dmOwner(where || null);
 }
 
-// The hub's "Send me a test": one message in the owner's DM on `app`, recorded either way.
-export async function test(app: string): Promise<void> {
+// The hub's "Send me a test": one message in the owner's DM on `app`, recorded either way. -> why it did not go, '' when it did.
+export async function test(app: string): Promise<string> {
   if (!chat.KEYS.includes(app) || chat.PAUSED.has(app)) {
-    COMP.event('failed', 'Test message not sent', {
-      detail: `${config.NAME} does not run ${app || 'that app'} now`,
-      ok: false,
-    });
-    return;
+    const why = `${config.NAME} does not run ${app || 'that app'} now`;
+    COMP.event('failed', 'Test message not sent', { detail: why, ok: false });
+    return why;
   }
   const where = chat.dmOwner(null, app);
   const name = chat.appName(where);
@@ -127,5 +125,8 @@ export async function test(app: string): Promise<void> {
     thread: null,
     post: { md: `:wave: ${text}` },
   });
-  if (!sent) COMP.event('failed', `Test message on ${name} not sent`, { detail: chat.lastError(), ok: false });
+  if (sent) return '';
+  const why = chat.lastError() || `${name} did not take the message`;
+  COMP.event('failed', `Test message on ${name} not sent`, { detail: why, ok: false });
+  return why;
 }

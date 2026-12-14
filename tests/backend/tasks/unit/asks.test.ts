@@ -28,17 +28,19 @@ import * as posts from '#backend/src/features/posts/utils/posts.ts';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
 import {
   jobs,
+  keyOf,
   ledger,
   machine,
   settled,
   state,
+  store,
   tasking as tasks,
   type Json,
   type Poll,
   type Task,
 } from '#backend/src/features/tasks/index.ts';
 import { say } from '@agentlab/platform/chat/when';
-import { HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
+import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS, stamp } from '@agentlab/platform/utils/time';
 import { Effect } from 'effect';
 import { agentSends, receipts } from '#tests/backend/support/companion/helpers-decisions.ts';
 import { knowPeople, pythonAsk } from '#tests/backend/support/companion/helpers-routing.ts';
@@ -606,4 +608,73 @@ test('moving the closing time updates the whole message', async () => {
   expect(shown).toContain('**Where?** · closes Thu 2:30 PM');
   expect(shown).toContain('Team lunch on Thursday!');
   expect(shown.split('closes').length - 1).toBe(1);
+});
+
+// An ask that comes to nothing says why, to the hub (which shows it): never a silent no-op.
+const outcomeOf = (ask: HubAsk) => asks.take(`hub:ask:${++n}`, ask);
+
+test('an ask for a case that is not there, or has no copy, is refused with the reason', async () => {
+  expect(await outcomeOf({ type: 'remirror', task: 'nope' })).toEqual({
+    ok: false,
+    reason: 'That case is not there any more.',
+  });
+  const [task] = await started('Announce it', '', true); // the owner’s own task: not a case
+  expect(await outcomeOf({ type: 'remirror', task: keyOf(task) })).toEqual({
+    ok: false,
+    reason: 'Only a case has a copy in your DM.',
+  });
+});
+
+test('an errand has no copy to copy again: refused with why, and nothing is posted', async () => {
+  const [task] = await started('Announce it', '', true);
+  machine.setParty(task, 'errand', 'U_ALEX');
+  machine.openCase(task, 'errand', { ch: 'D_OWNER', ts: '9.1' });
+  const before = bot.messages.length;
+  const notes = () => COMP.db.select().from(events).where(eq(events.title, 'Case not copied again')).all().length;
+  const noted = notes();
+  const outcome = await outcomeOf({ type: 'remirror', task: keyOf(task) });
+  expect(outcome.ok).toBe(false);
+  expect(JSON.stringify(outcome)).toContain('answered in the sender');
+  expect(bot.messages).toHaveLength(before);
+  expect(notes()).toBe(noted + 1); // and the activity says it too
+});
+
+test('a settled task that is no longer in memory is read on demand: its ask is refused with the reason, not as gone', async () => {
+  const [task] = await started('Announce it', '', true);
+  ended(task);
+  task.start = stamp(Date.now() - 5 * DAY_MS);
+  task.ended = task.start;
+  store.save();
+  store.reload();
+  expect(keyOf(task) in state.tasks).toBe(false);
+  const copy = await outcomeOf({ type: 'remirror', task: keyOf(task) });
+  expect(JSON.stringify(copy)).toContain('Only a case');
+  const stopped = await outcomeOf({ type: 'stop', task: keyOf(task) });
+  expect(JSON.stringify(stopped)).toContain('not running');
+});
+
+test('stop says when it did nothing, and a decision that is gone says so', async () => {
+  expect(await outcomeOf({ type: 'stop', task: 'nope' })).toEqual({
+    ok: false,
+    reason: 'That task is not there any more.',
+  });
+  const [task] = await started('Announce it', '', true);
+  ended(task);
+  expect(await outcomeOf({ type: 'stop', task: keyOf(task) })).toEqual({
+    ok: false,
+    reason: 'That task is not running.',
+  });
+  const decision = await outcomeOf({ type: 'decide', decision: 'item|nope|1', approve: true });
+  expect(decision.ok).toBe(false);
+  expect(JSON.stringify(decision)).toContain('no longer waiting');
+  expect(await outcomeOf({ type: 'change', decision: 'item|nope|1', text: 'shorter' })).toMatchObject({ ok: false });
+});
+
+test('a poll the companion does not know, and a test on an app it does not run, are refused with the reason', async () => {
+  const poll = await outcomeOf({ type: 'poll', poll: 'p404', close: true });
+  expect(poll.ok).toBe(false);
+  expect(JSON.stringify(poll)).toContain('there is no poll');
+  const test = await outcomeOf({ type: 'test', app: 'signal' });
+  expect(test.ok).toBe(false);
+  expect(JSON.stringify(test)).toContain('does not run signal');
 });

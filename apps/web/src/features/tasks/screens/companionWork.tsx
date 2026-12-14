@@ -71,8 +71,6 @@ import { EventGroup } from '@/shared/components/events';
 
 const KIND_ICON: Record<string, string> = { errand: 'send', task: 'chat', review: 'branch' };
 
-const RUNNING = new Set<string>(['working', 'paused', 'waiting']);
-
 /** What stopping a task is called: a review's or a task's. */
 export const stopLabel = (kind: Task['kind']) => (kind === 'review' ? 'Stop review' : 'Stop task');
 
@@ -110,7 +108,7 @@ function taskActions(t: Task, app: string, openT3: (href: string) => () => void,
         openOutside(url);
       },
     })),
-    ...(stop && RUNNING.has(t.status)
+    ...(stop && t.capabilities.stop.ok
       ? [{ label: stopLabel(t.kind), icon: 'close', danger: true, onSelect: stop }]
       : []),
   ];
