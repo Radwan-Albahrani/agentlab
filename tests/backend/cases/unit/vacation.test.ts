@@ -433,9 +433,9 @@ test('a matter only the person can answer: the sender gets a holding reply, the 
   expect(card).toContain('go ahead and sign it.');
   expect(card).toContain('a contract only they can sign');
   expect(card).toContain('Send as is');
-  expect(card).toContain('Edit');
+  expect(card).toContain('Change it');
   expect(card).toContain("Don't reply");
-  expect(bot.actions()).toContainEqual(['reply_send', 'reply_edit', 'reply_skip']);
+  expect(bot.actions()).toContainEqual(['reply_send', 'reply_change', 'reply_skip']);
   // Needs you: the same item with the same actions
   const row = waitingRow(task);
   expect(row).toMatchObject({ kind: 'reply', yes: 'Send as is', no: "Don't reply", change: true });
@@ -493,44 +493,130 @@ test("Don't reply in Needs you does the same", async () => {
   expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('rejected');
 });
 
-test('Edit in Slack: the next message the person writes in the case is the reply that goes', async () => {
-  const task = await aContractQuestion();
-  await click('reply_edit');
-  expect(reply.editing(task)).not.toBe('');
-  expect(JSON.stringify(sentTo('D_OWNER'))).toContain('Reply here with what to send');
-  expect(sentTo('D_U_ALEX')).toHaveLength(1); // Edit alone sends nothing
+const INSTRUCTION = 'Start on the work and tell them it is deployed.';
+
+// What the agent was told, instead of the real follow-up (which would start a turn).
+function toldAgent(): string[] {
+  const told: string[] = [];
+  spyOn(tasks, 'followUp').mockImplementation((_task, msg) => {
+    told.push(msg);
+    return Promise.resolve();
+  });
+  return told;
+}
+
+// The owner writes in the case's thread, in their direct message with the companion.
+async function ownerWrites(task: Task, text: string): Promise<void> {
   await receive(
     routing.route,
-    {
-      channel: 'D_OWNER',
-      channel_type: 'im',
-      ts: '900.0001',
-      thread_ts: task.thread_ts,
-      user: OWNER,
-      text: 'I will sign on Friday.',
-    },
+    { channel: 'D_OWNER', channel_type: 'im', ts: '900.0001', thread_ts: task.thread_ts, user: OWNER, text },
     false,
   );
-  const out = sentTo('D_U_ALEX');
-  expect(out).toHaveLength(2);
-  expect(JSON.stringify(out[1])).toContain('I will sign on Friday.');
-  expect(JSON.stringify(out[1])).not.toContain(DRAFT);
-  expect(String(out[1]?.text).startsWith(VACATION_MARKER)).toBe(true);
-  expect(reply.editing(task)).toBe('');
-  expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('sent');
+  await settled();
+}
+
+test("Change it in Slack: the held draft is replaced, and the owner's next message goes to the agent as an instruction", async () => {
+  const task = await aContractQuestion();
+  const told = toldAgent();
+  bot.updates.length = 0;
+  await click('reply_change');
+  expect(JSON.stringify(sentTo('D_OWNER'))).toContain('what to change or do');
+  expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('replaced');
+  expect(JSON.stringify(bot.updates.at(-1))).not.toContain('reply_send'); // the card lost its buttons
   expect(waitingRow(task)).toBeUndefined();
+  expect(told).toEqual([]); // the prompt alone tells the agent nothing
+  await ownerWrites(task, INSTRUCTION);
+  expect(told).toHaveLength(1);
+  expect(told[0]).toContain(INSTRUCTION);
+  expect(sentTo('D_U_ALEX')).toHaveLength(1); // only the holding reply: nothing goes until a new reply passes the rules
+  // the agent's new reply is checked again, and goes only if it passes
+  machine.retakeTurn(task, 'owner', 'thread');
+  answers.push(verdict('flag', { why: 'it commits them' }));
+  await draft(task, 'Done and deployed.');
+  expect(advised).toHaveLength(2);
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  expect(waitingRow(task)).toMatchObject({ kind: 'reply' });
+  expect(JSON.stringify(sentTo('D_OWNER'))).toContain('the check flagged the text');
 });
 
-test('Edit in Needs you: the text is the reply that goes, instead of the draft', async () => {
+test('Change it in Needs you: the change goes to the agent as an instruction and nothing is sent', async () => {
   const task = await aContractQuestion();
-  await decisions.change(waitingRow(task)?.id ?? '', 'Friday works for me.');
+  const told = toldAgent();
+  await decisions.change(waitingRow(task)?.id ?? '', INSTRUCTION);
   await settled();
-  const out = sentTo('D_U_ALEX');
-  expect(out).toHaveLength(2);
-  expect(JSON.stringify(out[1])).toContain('Friday works for me.');
-  expect(JSON.stringify(out[1])).not.toContain(DRAFT);
-  expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('sent');
+  expect(told).toHaveLength(1);
+  expect(told[0]).toContain(INSTRUCTION);
+  expect(told[0]).toContain('send it through the outbox as usual');
+  expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('replaced');
+  expect(waitingRow(task)).toBeUndefined();
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
 });
+
+// The held card as an earlier release posted it: its Change it button was called Edit.
+async function pressOldEdit(): Promise<void> {
+  for (const m of bot.messages) {
+    for (const b of (m['blocks'] as Json[] | undefined) ?? []) {
+      for (const e of (b['elements'] as Json[] | undefined) ?? []) {
+        if (e['action_id'] === 'reply_change') e['action_id'] = 'reply_edit';
+      }
+    }
+  }
+  await click('reply_edit');
+}
+
+test('an old Edit button on a card posted before the upgrade works as Change it', async () => {
+  const task = await aContractQuestion();
+  await pressOldEdit();
+  expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('replaced');
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+});
+
+test('an owner message while a draft is held is an instruction: it never goes to the person, and the draft still waits', async () => {
+  const task = await aContractQuestion();
+  const told = toldAgent();
+  await ownerWrites(task, INSTRUCTION);
+  expect(told).toHaveLength(1);
+  expect(told[0]).toContain(INSTRUCTION);
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('awaiting_owner');
+});
+
+const TYPED = 'OWNER-TYPED-WORDS-4417';
+const PATHS: [string, (task: Task) => Promise<void>][] = [
+  ['a plain message in the thread', (task) => ownerWrites(task, TYPED)],
+  [
+    'Change it, then a message in the thread',
+    async (task) => {
+      await click('reply_change');
+      await ownerWrites(task, TYPED);
+    },
+  ],
+  [
+    'a change in Needs you',
+    async (task) => {
+      await decisions.change(waitingRow(task)?.id ?? '', TYPED);
+      await settled();
+    },
+  ],
+  [
+    'the old Edit button, then a message in the thread',
+    async (task) => {
+      await pressOldEdit();
+      await ownerWrites(task, TYPED);
+    },
+  ],
+];
+
+for (const [path, act] of PATHS) {
+  test(`what the owner types (${path}) reaches the agent and never the person as written`, async () => {
+    const task = await aContractQuestion();
+    const told = toldAgent();
+    await act(task);
+    expect(told.some((m) => m.includes(TYPED))).toBe(true);
+    expect(sentTo('D_U_ALEX')).toHaveLength(1); // only the holding reply
+    expect(JSON.stringify(sentTo('D_U_ALEX'))).not.toContain(TYPED);
+  });
+}
 
 // --- a reply the owner asked for is never held back by the rules that stop what goes without them ----------------------
 
@@ -588,7 +674,7 @@ test('the owner asks to approve a reply first: it goes up as a card in the threa
   await draft(task, 'Friday works for me.', { approve: true });
   expect(advised).toHaveLength(1); // only the first draft was checked
   expect(sentTo('D_U_ALEX')).toHaveLength(1);
-  expect(bot.actions().at(-1)).toEqual(['reply_send', 'reply_edit', 'reply_skip']);
+  expect(bot.actions().at(-1)).toEqual(['reply_send', 'reply_change', 'reply_skip']);
   expect(waitingRow(task)).toMatchObject({ kind: 'reply', yes: 'Send as is', no: "Don't reply" });
   expect(waitingRow(task)?.body).toContain('Friday works for me.');
   await click('reply_send');

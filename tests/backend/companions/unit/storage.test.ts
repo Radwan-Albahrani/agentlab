@@ -167,6 +167,25 @@ test('a chat started on the retired fast model hands on alike', () => {
   expect(record('C1:7.1')['model']).toBe('standard');
 });
 
+test("vacation mode's retired editing record is dropped at start, not a crash", () => {
+  const vacation = {
+    pending: {},
+    replied: {},
+    active: false,
+    since: 0,
+    digest: 0,
+    stats: {},
+    editing: { 'C1:1.1': 'i1' },
+  };
+  COMP.storePut({ vacation });
+  try {
+    const restarted = state.reload();
+    expect(restarted.vacation).toEqual({ pending: {}, replied: {}, active: false, since: 0, digest: 0, stats: {} });
+  } finally {
+    COMP.storeDelete(['vacation']);
+  }
+});
+
 test("transport rows survive a restart: Telegram's tg:* and WhatsApp's wa:*", () => {
   state.newTask('C1', '6.1', 'T6', 'Kept', 'f6', '6.1', null, ROUTE);
   const wa = {

@@ -285,7 +285,6 @@ export const VacationRecord = z.strictObject({
   context: z.record(z.string(), z.array(z.string())).optional(), // a started case's conversation, until its draft is reviewed
   tiers: z.record(z.string(), z.array(z.string())).optional(), // the tiers a started case has used so far, until its draft is handed in
   holding: z.record(z.string(), z.boolean()).optional(), // a case whose sender was already told it was passed on, until its reply is sent
-  editing: z.record(z.string(), z.string()).optional(), // a case's reply the person is writing instead, task key -> item id
   followed: z.record(z.string(), z.number()).optional(), // a case the sender wrote to again after its reply went: how many ledger items it had then
   own: z.array(z.string()).optional(), // the ts of the latest messages the companion posted to senders, to tell them from the person's own
   pending: z.record(z.string(), Request),

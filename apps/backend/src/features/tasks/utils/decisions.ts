@@ -297,16 +297,19 @@ async function redo(id: string, text: string): Promise<boolean> {
   const kind = kindOf(it);
   if (kind === null || kind === 'login') return false;
   const card = it.card.ts;
-  // a vacation reply's change is the owner's own reply, sent in place of the draft (not redone by the agent)
-  if (kind === 'reply' && task.audit?.via === VACATION_VIA) return errands.sendEdited(task, it.id, text);
   ledger.move(task, it, 'replaced', `Changed: ${text}`.slice(0, 300)); // before any await: the card decides no more
   save();
   await buttons.updateCard(task, it, card, 'Changed', `:pencil2: Changed by you at ${say()}: ${text}`);
   const owner = chat.name(chat.owner(task.channel));
   const about = kind === 'reply' ? cases.who(task) : firstSentence(String(it.action || it.text || ''), 80);
+  // a vacation reply's change is an instruction like any the owner gives: the agent's new reply is checked again
+  const again =
+    kind === 'reply' && task.audit?.via === VACATION_VIA
+      ? `Do what ${owner} says; if a reply to ${about} follows from it, send it through the outbox as usual.`
+      : `Redo it with this change and ask again the same way, so ${owner} sees the new one.`;
   const msg =
     `CHANGE asked by ${owner} instead of a yes or no on ${REDO[kind](about)}: ${text}\n` +
-    `Nothing was done or sent. Redo it with this change and ask again the same way, so ${owner} sees the new one.`;
+    `Nothing was done or sent. ${again}`;
   later('the change to the agent', () => tasks.followUp(task, msg, null, card, 'thread', null, true));
   return true;
 }

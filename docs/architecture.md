@@ -588,8 +588,10 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   they will confirm when back. Flagged: it is escalated: the sender gets a short holding reply at once (the owner is
   away and it was passed to them, nothing of the matter or the draft), and the owner is asked in two places that are one
   decision, the reply decision of the outbox: a card in the case's thread in their direct message and an item in Needs
-  you, each with who, where, what was asked, the draft and the reason, and Send as is, Edit and Don't reply (Edit: the
-  owner's next message in the thread, or the text typed in Needs you, is sent instead of the draft). Acting in either
+  you, each with who, where, what was asked, the draft and the reason, and Send as is, Change it and Don't reply (Change it:
+  the held draft is dropped and the owner's next message in the thread, or the change typed in Needs you, goes to the
+  agent as an instruction, never to the sender as written; its new reply is checked again). Nothing the owner types is
+  ever sent to the sender as is. Acting in either
   place settles both, and the real reply follows in the sender's thread or direct message. Only when the quick check is
   unsure (borderline) does the deep tier decide, once, as the tiebreaker; it is never asked by default. The code keeps
   its own rules whatever the check says (no files, short, no link to another conversation, the sender is a team member,

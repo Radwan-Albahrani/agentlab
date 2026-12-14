@@ -331,7 +331,7 @@ export function forgetHolding(task: Task): void {
   save();
 }
 
-// The person chose not to reply (or to write the reply themselves, which is `sent`).
+// The person chose not to reply.
 export function declined(task: Task): void {
   forgetHolding(task);
   const who = cases.who(task);
@@ -340,19 +340,6 @@ export function declined(task: Task): void {
     to: who,
     detail: JSON.stringify({ why: 'you chose not to reply' }),
   });
-}
-
-// The reply a person is writing instead of the draft (Edit on the card): its item id, '' when none.
-export const editing = (task: Task): string => record().editing?.[keyOf(task)] ?? '';
-
-export function startEditing(task: Task, itemId: string): void {
-  (record().editing ??= {})[keyOf(task)] = itemId;
-  save();
-}
-
-export function doneEditing(task: Task): void {
-  if (record().editing) delete record().editing?.[keyOf(task)];
-  save();
 }
 
 // A reply that could not be sent.

@@ -283,7 +283,6 @@ export function replaceWaiting(task: Task, why: string): Promise<void> {
       const toSender = it.kind === 'message' && it.to === 'requester';
       if (it.state !== 'awaiting_owner' || (it.kind !== 'approval' && !toSender)) continue;
       await closeCard(task, it, `:arrows_counterclockwise: Replaced: ${why}`);
-      if (vacationReply.editing(task) === it.id) vacationReply.doneEditing(task);
       ledger.move(task, it, 'replaced', why);
     }
   });
@@ -419,11 +418,11 @@ export async function offerReply(task: Task, it: Item): Promise<void> {
 }
 
 // Vacation mode's reply that only the owner may answer: the same reply decision as offerReply's card (the hub's Needs you
-// shows it too), with the check's reason in `md`, and Edit to write the reply instead.
+// shows it too), with the check's reason in `md`, and Change it to tell the agent what to change or do.
 export async function askOwnerReply(task: Task, it: Item, md: string, text: string): Promise<void> {
   const ts = await card(task.channel, task.thread_ts, 'Your answer is needed', md, 'Nothing more has been sent.', [
     ['reply_send', 'Send as is', keyOf(task), 'primary'],
-    ['reply_edit', 'Edit', keyOf(task), null],
+    ['reply_change', 'Change it', keyOf(task), null],
     ['reply_skip', "Don't reply", keyOf(task), null],
   ]);
   ledger.move(task, it, 'awaiting_owner', '', { card: { ch: task.channel, ts }, md, text });
@@ -498,7 +497,6 @@ export function decideReply(task: Task, k: string, sendIt: boolean, card: string
     if (it?.state !== 'awaiting_owner') return;
     const who = cases.who(task);
     const vacation = vacationReply.isVacation(task);
-    if (vacation) vacationReply.doneEditing(task);
     await buttons.updateCard(
       task,
       it,
@@ -518,41 +516,25 @@ export function decideReply(task: Task, k: string, sendIt: boolean, card: string
   });
 }
 
-// Edit on a vacation reply's card: the owner's next message in the case's thread is the reply that goes.
-export function editReply(task: Task, k: string, card: string): Promise<void> {
+// Change it on a vacation reply's card: the held draft is dropped, and the owner's next message in the case's thread is an
+// instruction for the agent like any other (it redrafts or does the work, and its reply is checked again).
+export function changeReply(task: Task, k: string, card: string): Promise<void> {
   return serial(k, async () => {
     const it = ledger.onCard(task, card);
     if (it?.state !== 'awaiting_owner') return;
-    vacationReply.startEditing(task, it.id);
-    await chat.post(task.channel, task.thread_ts, 'Write the reply', {
-      md:
-        `:pencil2: Reply here with what to send to **${cases.who(task)}**, as it should read: it goes as ` +
-        `${config.NAME}'s message, marked as written on your behalf. _Send as is_ or _Don't reply_ above still work.`,
-    });
-  });
-}
-
-// The reply the owner wrote instead (in the thread, or the hub's change): it goes in place of the draft. False when the
-// card was decided meanwhile.
-export async function sendEdited(task: Task, itemId: string, text: string): Promise<boolean> {
-  let took = false;
-  await serial(keyOf(task), async () => {
-    const it = ledger.get(task, itemId);
-    const said = text.trim();
-    if (it?.state !== 'awaiting_owner' || !it.card || !said) return;
-    took = true;
-    vacationReply.doneEditing(task);
+    ledger.move(task, it, 'replaced', 'Change it: the owner is telling the agent what to change or do'); // before any await
+    save();
     await buttons.updateCard(
       task,
       it,
-      it.card.ts,
-      'sent',
-      `:pencil2: Sent your reply to ${cases.who(task)} at ${say()}`,
+      card,
+      'Changed',
+      `:pencil2: Changed by you at ${say()}: this draft will not go.`,
     );
-    ledger.move(task, it, 'approved', 'written by the owner', { text: said });
-    await sendToRequester(task, it);
+    await chat.post(task.channel, task.thread_ts, `Tell ${config.NAME} what to change or do`, {
+      md: `:pencil2: Tell ${config.NAME} what to change or do: your next message here goes to ${config.NAME}, not to **${cases.who(task)}**.`,
+    });
   });
-  return took;
 }
 
 interface Login {
@@ -669,7 +651,8 @@ export function register(): void {
     'reply_skip',
     buttons.ownerAction((t, k, ts) => decideReply(t, k, false, ts)),
   );
-  chat.onAction('reply_edit', buttons.ownerAction(editReply));
+  chat.onAction('reply_change', buttons.ownerAction(changeReply));
+  chat.onAction('reply_edit', buttons.ownerAction(changeReply)); // a card posted before Edit became Change it
   chat.onAction(
     'cred_send',
     buttons.ownerAction((t, k, ts) => decideCredential(t, k, true, ts)),
