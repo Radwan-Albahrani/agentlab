@@ -586,7 +586,9 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   the agent can repair it alone (a claim nothing backs, a promise the owner never made, files mentioned but not
   attached, thanks for something nobody said, a wrong detail or tone): the draft is replaced and goes back to the
   agent with the check's reason as an instruction, nobody is asked and nothing goes to the sender; the new draft is
-  checked again, and one that still needs a fix is held whole for the owner (code never cuts a draft). Owner: a narrow
+  checked again, and one that still needs a fix is held whole for the owner (code never cuts a draft). Each reply has its own fix (a reply that goes out, a decline or a
+  newer message from the sender starts the next one afresh); an agent that answers a fix with no reply leaves a sender
+  nothing has reached yet with the standard away note, under the same rules, and one already told in peace. Owner: a narrow
   list only the owner may decide: granting or changing access, sharing private, production or customer data the
   sender is not plainly entitled to, changing customer or production data, a commitment on the owner's behalf about
   money, dates, contracts or hiring, and anything legal or HR. An owner verdict is escalated: the sender gets a short

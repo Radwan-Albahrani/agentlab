@@ -177,7 +177,13 @@ export function replySent(task: Task): string {
 // The sender wrote again after the reply went: what is drafted now is a new round of the case, with its own one reply.
 export function startRound(task: Task): void {
   (record().followed ??= {})[keyOf(task)] = ledger.items(task).length;
+  forgetCorrected(task); // the new round's reply gets its own fix
   save();
+}
+
+// The agent got a draft of this reply back for a fix once; the next draft that needs one is held. Each reply gets its own.
+export function forgetCorrected(task: Task): void {
+  if (record().corrected) delete record().corrected?.[keyOf(task)];
 }
 
 // The ledger items of the case's current round: all of them, or those after its latest follow-up came in.
@@ -187,6 +193,7 @@ const inRound = (task: Task): Item[] => ledger.items(task).slice(record().follow
 // (A draft waiting on the person is replaced by errands.replaceWaiting.)
 export function withdrawDraft(task: Task): void {
   const rec = record();
+  forgetCorrected(task); // the newer message makes a new reply, with its own fix
   for (const [k, r] of Object.entries(rec.reviews ?? {})) if (r.task === keyOf(task)) delete rec.reviews?.[k];
   for (const it of ledger.items(task)) {
     if (it.kind === 'message' && it.to === 'requester' && it.state === 'received') {
@@ -327,7 +334,7 @@ export const wasHeld = (task: Task): boolean => record().holding?.[keyOf(task)] 
 // Not `answered`: that runs while the case still waits for the person, right after its holding reply.
 export function forgetHolding(task: Task): void {
   if (record().holding) delete record().holding?.[keyOf(task)];
-  if (record().corrected) delete record().corrected?.[keyOf(task)];
+  forgetCorrected(task);
   save();
 }
 

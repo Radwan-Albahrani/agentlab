@@ -44,7 +44,7 @@ import {
 } from '#backend/src/features/tasks/index.ts';
 import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
 import { agentSends, knowName } from '#tests/backend/support/companion/helpers-decisions.ts';
-import { snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
+import { aSnapshot, snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 import { events as eventsTable } from '@agentlab/platform/companion/tables';
 
 const PICKED = 'C_TECH'; // a channel the companion is in
@@ -1158,6 +1158,101 @@ test('a repaired draft is checked again and goes when it is clean', async () => 
   await draft(task, 'Sam will look at it when back.');
   expect(advised).toHaveLength(2);
   expect(JSON.stringify(sentTo('D_U_ALEX'))).toContain('Sam will look at it when back.');
+});
+
+test('each reply of a case gets its own fix: the second reply is not held for the first one', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm Monday?');
+  chatOf();
+  const told = agentHears();
+  answers.push(verdict('fix', { why: 'drop the promise' }), verdict('clean'));
+  await draft(task, 'They will sort it out when back.');
+  await draft(task, 'Monday works.');
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  expect(told).toHaveLength(1);
+  // the sender writes again inside the day: a second reply of the same case
+  await hear(dm('Thanks. Could you also confirm Tuesday and book the room?'));
+  await settle();
+  answers.push(verdict('fix', { why: 'drop the claim' }), verdict('clean'));
+  await draft(task, 'Tuesday matches the brand calendar.');
+  expect(told).toHaveLength(2); // sent back again, not held
+  expect(waitingRow(task)).toBeUndefined();
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  await draft(task, 'Tuesday works.');
+  expect(sentTo('D_U_ALEX')).toHaveLength(2);
+  expect(waitingRow(task)).toBeUndefined();
+});
+
+test('a sender writing again before the reply goes starts a new reply, with its own fix', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm Monday?');
+  chatOf();
+  const told = agentHears();
+  answers.push(verdict('fix', { why: 'drop the promise' }), verdict('fix', { why: 'drop the claim' }));
+  await draft(task, 'They will sort it out when back.');
+  expect(told).toHaveLength(1);
+  await hear(dm('Also, can you confirm Tuesday?'));
+  await settle();
+  await draft(task, 'Tuesday matches the brand calendar.');
+  expect(told).toHaveLength(2);
+  expect(waitingRow(task)).toBeUndefined();
+  expect(sentTo('D_U_ALEX')).toEqual([]);
+});
+
+// The agent's turn ends (its chat finished) as the check's fix instruction had reached it.
+async function fixTurnEnds(task: Task): Promise<void> {
+  machine.retakeTurn(task, 'decision', 'thread');
+  spyOn(t3, 'snapshot').mockResolvedValue(aSnapshot('completed', 'Done.'));
+  await tasks.tick(task);
+  await settled();
+}
+
+test('a fix the agent answers with no reply gives a sender nothing has reached the standard away note', async () => {
+  on({ vacation_until: new Date(Date.UTC(2030, 11, 20, 12)).toISOString() });
+  const task = await aMessageFromAlex('can you confirm the fix?');
+  chatOf();
+  agentHears();
+  answers.push(verdict('fix', { why: 'drop the promise' }));
+  await draft(task, 'They will sort out the vendor contact when back.');
+  expect(sentTo('D_U_ALEX')).toEqual([]);
+  await fixTurnEnds(task);
+  const out = sentTo('D_U_ALEX');
+  expect(out).toHaveLength(1);
+  expect(String(out[0]?.text).startsWith(`${VACATION_MARKER} On Sam's behalf while they're away:`)).toBe(true);
+  expect(JSON.stringify(out[0])).toContain('Sam is away until Dec 20 and will see this when back.');
+  expect(JSON.stringify(out[0])).not.toContain('vendor contact');
+  expect(ledger.items(task).findLast((i) => i.kind === 'message')?.state).toBe('sent');
+  expect(waitingRow(task)).toBeUndefined();
+  expect(reply.record().corrected?.[keyOf(task)]).toBeUndefined();
+});
+
+test('a fix the agent answers with no reply leaves a sender who was already answered in peace', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm Monday?');
+  chatOf();
+  agentHears();
+  await draft(task, 'Monday works.');
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  await hear(dm('Thanks. Could you also confirm Tuesday and book the room?'));
+  await settle();
+  answers.push(verdict('fix', { why: 'drop the claim' }));
+  await draft(task, 'Tuesday matches the brand calendar.');
+  await fixTurnEnds(task);
+  expect(sentTo('D_U_ALEX')).toHaveLength(1); // nothing more: they were told already
+  expect(reply.record().corrected?.[keyOf(task)]).toBeUndefined();
+});
+
+test('a silent fix gives no away note when the gap says an answer just went to this conversation', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm the fix?');
+  chatOf();
+  agentHears();
+  answers.push(verdict('fix', { why: 'drop the promise' }));
+  await draft(task, 'They will sort out the vendor contact when back.');
+  reply.record().replied[conversationOf(task)] = Date.now(); // another case just answered this conversation
+  await fixTurnEnds(task);
+  expect(sentTo('D_U_ALEX')).toEqual([]);
+  expect(events('vacation_skipped').some((e) => e.detail?.includes('a moment ago'))).toBe(true);
 });
 
 test('an unsure quick check is no reason to hold: the deep tier chooses, and a fix goes back to the agent', async () => {

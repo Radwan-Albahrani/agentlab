@@ -245,6 +245,25 @@ async function sendBack(k: string, task: Task, it: Item, why: string): Promise<v
   );
 }
 
+// The turn that took a fix ended with no reply under way: a sender nothing has reached yet (no away note, no reply, no holding
+// reply) gets the standard away note under the person's rules; one already told is left in peace. A fix the owner asked
+// for is theirs to follow in T3, so it is left alone.
+tasks.onTurnEnd(async (task) => {
+  const k = keyOf(task);
+  if (!vacationReply.isVacation(task) || record().corrected?.[k] !== true || machine.turn(task).by !== 'decision')
+    return;
+  const replies = ledger.items(task).filter((i) => i.kind === 'message' && i.to === 'requester');
+  const underWay = replies.some((i) => ['received', 'awaiting_owner', 'approved'].includes(i.state));
+  if (underWay || Object.values(record().reviews ?? {}).some((r) => r.task === k)) return;
+  vacationReply.forgetCorrected(task);
+  save();
+  if (vacationReply.wasHeld(task) || replies.some((i) => i.state === 'sent')) return;
+  await awayNote(task, 'Away note', 'the agent sent no repaired reply: the standard away note', [
+    'draft: standard tier',
+    'check: quick tier',
+  ]);
+});
+
 // The check cleared the draft: it goes as it stands, and the owner is told.
 async function approve(k: string, task: Task, it: Item): Promise<void> {
   const r = record().reviews?.[k];
@@ -347,9 +366,18 @@ async function stopped(k: string, task: Task, it: Item, why: string): Promise<vo
 // A message that asks nothing (a greeting, thanks, an FYI): the cheap first look settled it, so there is no draft turn and
 // nothing to check. The reply is a template (the person is away, their note); the case keeps what was done and the tiers used.
 export async function acknowledge(task: Task, tiers: readonly string[]): Promise<void> {
+  machine.endTurn(task, 'answered'); // no turn is running: the first look was the whole work
+  await awayNote(task, 'Plain acknowledgement', 'a plain acknowledgement: no draft turn and no check', [
+    ...tiers,
+    'draft: none',
+    'check: none',
+  ]);
+}
+
+// The standard away note to the sender, under the person's rules (the gap, the team, the end of vacation mode).
+async function awayNote(task: Task, title: string, how: string, tiers: readonly string[]): Promise<void> {
   const who = cases.who(task);
   const text = awayText(chat.name(ownerIn('slack')), untilWord(), current().note);
-  machine.endTurn(task, 'answered'); // no turn is running: the first look was the whole work
   const it = ledger.add(task, 'message', 'received', { to: 'requester', text });
   const stop = await stopReason(task);
   if (stop) {
@@ -363,7 +391,6 @@ export async function acknowledge(task: Task, tiers: readonly string[]): Promise
     vacationReply.answered(task);
     return;
   }
-  const how = 'a plain acknowledgement: no draft turn and no check';
   ledger.move(task, it, 'approved', `${AUTO_NOTE}: ${how}`, { text });
   save();
   await errands.sendToRequester(task, it);
@@ -371,7 +398,7 @@ export async function acknowledge(task: Task, tiers: readonly string[]): Promise
   vacationReply.answered(task);
   await caseNote(
     task,
-    `**Plain acknowledgement** · ${how}\n**Tiers:** ${[...tiers, 'draft: none', 'check: none'].join(' · ')}\n` +
+    `**${title}** · ${how}\n**Tiers:** ${tiers.join(' · ')}\n` +
       (took ? `**Took:** ${took}\n` : '') +
       `**Sent:**\n${quote(text)}`,
   );
