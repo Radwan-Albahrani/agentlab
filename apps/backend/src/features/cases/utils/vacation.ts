@@ -76,6 +76,7 @@ import {
   wasReplied,
   withdrawDraft,
 } from './vacation-reply.ts';
+import * as vacationDigest from './vacation-digest.ts';
 import * as vacationTeam from './vacation-team.ts';
 import {
   key,
@@ -314,58 +315,21 @@ export function tick(): void {
     rec.active = true;
     rec.since = now;
     rec.digest = now;
+    vacationDigest.clearNotes(); // a new stay starts with none of the last one's notes
     rec.stats = {};
+    rec.needs = [];
     save();
   } else if (!on && rec.active) {
     rec.active = false;
     save();
     // an end date that passed turns the switch off itself
     if (v.on) config.setSettings({ [VACATION_ON]: false });
-    later('vacation digest', () => digest('ended'));
+    later('vacation digest', () => vacationDigest.write('ended'));
   } else if (on && now - rec.digest >= DAY_MS) {
-    later('vacation digest', () => digest('daily'));
+    later('vacation digest', () => vacationDigest.write('daily'));
   }
+  vacationDigest.tick(later);
   if (on) vacationTeam.tick(later);
-}
-
-// The owner told what came in and what was done since the last digest (nothing, nothing said).
-export async function digest(when: 'daily' | 'ended'): Promise<void> {
-  const rec = record();
-  const n = rec.stats;
-  const count = (kind: string): number => n[kind] ?? 0;
-  const left = count(VACATION_EVENTS.skipped);
-  const total = count(VACATION_EVENTS.seen) + left;
-  rec.stats = {};
-  rec.digest = Date.now();
-  save();
-  const teamLines = vacationTeam.digestLines(n);
-  const holding = count(VACATION_EVENTS.holding);
-  const stops = count(VACATION_EVENTS.reviews);
-  if (!total && !count(VACATION_EVENTS.sent) && !holding && !stops && !teamLines.length) return;
-  const lines = [
-    ...(total || count(VACATION_EVENTS.sent) || holding || stops
-      ? [
-          `${count(VACATION_EVENTS.seen)} to answer`,
-          `${count(VACATION_EVENTS.sent)} answered for you`,
-          ...(stops
-            ? [`${stops} asked to stop or pause my reviews of their pull requests, and I did (not a message for you)`]
-            : []),
-          `${holding} given a holding reply and waiting for your answer (only you could answer them)`,
-          `${left} left alone (in a place you turned off, or already answered)`,
-          ...(count(VACATION_EVENTS.failed) ? [`${count(VACATION_EVENTS.failed)} that could not be sent`] : []),
-        ]
-      : []),
-    ...teamLines,
-  ];
-  const head = when === 'ended' ? 'While you were away' : 'Vacation mode, the last day';
-  try {
-    await chat.post(slack().dmOwner(), null, head, {
-      md: `:herb: **${head}**\n${lines.map((l) => `- ${l}`).join('\n')}\nThe full list is on ${config.NAME}'s page in the hub.`,
-    });
-    event(VACATION_EVENTS.digest, head, { detail: lines.join('; ') });
-  } catch (error) {
-    log.warn('vacation: the digest failed:', errorText(error));
-  }
 }
 
 // Has the owner answered after this message (in the conversation it was written in)?

@@ -11,6 +11,7 @@ import {
   VACATION_TEAM,
   VACATION_TOKEN_NOTE,
   VACATION_UNTIL,
+  uniqueLines,
   vacationActive,
   vacationOf,
 } from '@agentlab/core/vacation-rules';
@@ -87,12 +88,26 @@ export function teamRows(events: readonly EventRow[]): Json[] {
     } else if (e.kind === TEAM_EVENTS.report) {
       const lines = Array.isArray(detail['lines']) ? (detail['lines'] as unknown[]).map(text) : [];
       rows.push({ ...base, kind: 'report', text: lines.join('\n'), why: '', keys: [], matters: '', urgent: '' });
+    } else if (e.kind === TEAM_EVENTS.note) {
+      rows.push({ ...base, kind: 'note', text: text(detail['text']), why: '', keys: [], matters: '', urgent: '' });
     }
   }
   return rows.sort((a, b) => Number(b['at']) - Number(a['at']));
 }
 
-// What the next daily digest will say of the team, from the last day's events: the progress lines and the counts.
+// The notes the person left in reply to a digest that the companion still keeps: those since the notes were last cleared
+// (the mode ended or started anew), oldest first.
+export function keptNotes(events: readonly EventRow[]): string[] {
+  const cleared = Math.max(0, ...events.filter((e) => e.kind === TEAM_EVENTS.cleared).map((e) => e.at));
+  return events
+    .filter((e) => e.kind === TEAM_EVENTS.note && e.at > cleared)
+    .sort((a, b) => a.at - b.at)
+    .map((e) => text(parsed(e.detail)['text']))
+    .filter(Boolean);
+}
+
+// What the next daily digest is written from, out of the last day's events: the progress lines (a line two looks both
+// reported once) and the counts. The digest itself is a few short lines the agent makes of this.
 export function digestPreview(rows: readonly Json[], at: number): { lines: string[]; nudged: number; held: number } {
   const day = rows.filter((r) => at - Number(r['at']) < 24 * 3_600_000);
   const lines = day
@@ -100,7 +115,7 @@ export function digestPreview(rows: readonly Json[], at: number): { lines: strin
     .flatMap((r) => text(r['text']).split('\n'))
     .filter(Boolean);
   return {
-    lines,
+    lines: uniqueLines(lines),
     nudged: day.filter((r) => r['kind'] === 'nudged').length,
     held: day.filter((r) => r['kind'] === 'held').length,
   };

@@ -49,7 +49,18 @@ import { OutboxService } from '@/features/outbox/service.ts';
 import { fetchFor } from './fetch.ts';
 import type { DeliverData } from './deliver.ts';
 import * as gate from './gate.ts';
-import { cases, config, errands, log, owner, polls, posts, vacationReply, vacationTeam } from './host.ts';
+import {
+  cases,
+  config,
+  errands,
+  log,
+  owner,
+  polls,
+  posts,
+  vacationDigest,
+  vacationReply,
+  vacationTeam,
+} from './host.ts';
 
 const deliver = () => useService(OutboxJobs, (j) => Effect.succeed(j));
 
@@ -87,6 +98,11 @@ export function resolve(task: Task, to: unknown): [string, string, string] {
   if (vacationTeam.isTeam(task)) {
     const [id, label, problem] = vacationTeam.resolve(to);
     return [problem ? '' : id === 'report' ? 'report' : 'teammate', label, problem];
+  }
+  // the turn that writes the owner's digest sends one message, to the digest
+  if (vacationDigest.isDigest(task)) {
+    const ok = str(to).trim().toLowerCase() === 'digest';
+    return ok ? ['digest', 'the digest', ''] : ['', '', '"to" is "digest" here: this turn writes the digest'];
   }
   const p = machine.party(task);
   if (Array.isArray(to)) {
@@ -319,6 +335,8 @@ async function message(task: Task, it: Item): Promise<void> {
     await vacationTeam.deliver(task, it);
   } else if (to === 'report') {
     vacationTeam.reported(task, it);
+  } else if (to === 'digest') {
+    await vacationDigest.deliver(task, it);
   } else if (to === 'owner' || to === 'thread') {
     let ch = task.channel;
     let tts: string | null = task.thread_ts;

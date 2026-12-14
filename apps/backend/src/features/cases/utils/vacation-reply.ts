@@ -96,6 +96,14 @@ export function event(
   save();
 }
 
+// Something only the person can do (a held reply, a reply that could not go): kept, one line, for the next digest.
+export function needsYou(line: string): void {
+  const rec = record();
+  rec.needs = [...(rec.needs ?? []), line.replace(/\s+/g, ' ').trim().slice(0, 200)].slice(-NEEDS_KEPT);
+  save();
+}
+const NEEDS_KEPT = 30;
+
 // A conversation as vacation mode counts replies to it: the channel and its thread (a direct message is one).
 export const convKey = (ch: string, thread: string | null, im: boolean): string =>
   `${ch} ${thread ?? (im ? 'dm' : '')}`;
@@ -480,6 +488,7 @@ export function declined(task: Task, user: string): void {
 // A reply that could not be sent.
 export function failed(task: Task, user: string, why: string): void {
   forgetHolding(task, user);
+  needsYou(`${chat.name(user)}: the reply could not be sent (${why})`);
   event(VACATION_EVENTS.failed, `Could not reply to ${chat.name(user)}`, {
     task: keyOf(task),
     to: chat.name(user),

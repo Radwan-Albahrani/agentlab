@@ -511,9 +511,9 @@ test('"snooze 5 days" is five; anyone outside the team, and other words, are not
   expect(team.team().snoozed['U_BO']).toBeUndefined();
 });
 
-// --- the digest -----------------------------------------------------------------------------------------------------
+// --- raw material for the digest ------------------------------------------------------------------------------------
 
-test('the progress report is kept for the digest, and the digest carries it with the counts', async () => {
+test('a look keeps its report lines and the reminders it sent as raw material for the digest, and posts nothing', async () => {
   on();
   const task = await look();
   await agentSends(task, [
@@ -521,15 +521,31 @@ test('the progress report is kept for the digest, and the digest carries it with
     { type: 'message', to: 'report', text: '- Ali: merged the retry PR\n- Bo: blocked on the API key' },
   ]);
   expect(team.team().report).toEqual(['Ali: merged the retry PR', 'Bo: blocked on the API key']);
-  expect(sentTo('D_OWNER').some((m) => JSON.stringify(m).includes('merged the retry PR'))).toBe(false); // nothing yet
-  reply.record().active = true;
-  await vacation.digest('daily');
-  const digest = sentTo('D_OWNER')
-    .map((m) => JSON.stringify(m))
-    .find((m) => m.includes('Vacation mode, the last day'));
-  expect(digest).toContain('Team: Ali: merged the retry PR');
-  expect(digest).toContain('1 reminder sent to the team');
-  expect(team.team().report).toEqual([]);
+  expect(team.team().reminded).toEqual([
+    { to: chat.name('U_ALI'), text: 'PR waits for review (a)', matters: 'The release must not slip' },
+  ]);
+  expect(sentTo('D_OWNER')).toEqual([]);
+});
+
+test('a look is told what earlier looks of the day reported, and asked for only what is new, in a few words', async () => {
+  on();
+  const first = await look();
+  await agentSends(first, [{ type: 'message', to: 'report', text: '- Sam: merged the retry PR' }]);
+  await team.start(MON_10 + 5 * HOUR);
+  expect(prompts).toHaveLength(2);
+  expect(prompts[0]).not.toContain('Already reported today');
+  expect(prompts[1]).toContain('Already reported today');
+  expect(prompts[1]).toContain('- Sam: merged the retry PR');
+  expect(prompts[1]).toContain('what is NEW');
+});
+
+test("the owner's notes reach the next look next to the goals", async () => {
+  on();
+  reply.record().active = true; // a stay that is under way: its first pass would clear the notes of an earlier one
+  reply.record().notes = [{ at: MON_10, text: 'Payments matter more than the docs this week' }];
+  await look();
+  expect(prompts[0]).toContain(`Notes ${chat.name(OWNER)} added`);
+  expect(prompts[0]).toContain('Payments matter more than the docs this week');
 });
 
 // --- who sees what --------------------------------------------------------------------------------------------------

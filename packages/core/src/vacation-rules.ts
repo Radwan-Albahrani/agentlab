@@ -345,11 +345,29 @@ export const TEAM_EVENTS = {
   report: 'vacation_team_report', // a run's account of the team's progress, for the digest
   run: 'vacation_team_run', // the team was looked at
   snoozed: 'vacation_team_snoozed', // a teammate asked for quiet
+  note: 'vacation_team_note', // the person replied to the digest: a note kept next to their goals
+  cleared: 'vacation_team_notes_cleared', // the notes were dropped (vacation mode ended or started anew)
 } as const;
 export const TEAM_EVENT_KINDS: readonly string[] = Object.values(TEAM_EVENTS);
 
-// A task started by the team watch says so in its audit's `via`.
+// A task started by the team watch says so in its audit's `via`; so does the one that writes the daily digest.
 export const VACATION_TEAM_VIA = 'vacation team';
+export const VACATION_DIGEST_VIA = 'vacation digest';
+
+// The lines with each told once: two looks reporting the same thing in other case or punctuation are one.
+export function uniqueLines(lines: readonly string[]): string[] {
+  const seen = new Set<string>();
+  return lines.filter((line) => {
+    const k = line.toLowerCase().replace(/\W+/g, ' ').trim();
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+// The most notes kept, and the longest one: a note is a line of guidance, not a document.
+export const NOTES_MAX = 20;
+export const NOTE_MAX_CHARS = 500;
 
 export const TEAM_RUN_GAP_MS = 4 * 3_600_000;
 export const TEAM_KEEP_DAYS = 30;

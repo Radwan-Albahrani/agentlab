@@ -300,8 +300,8 @@ function GithubSheet({
   );
 }
 
-/** The team and the goals its work is judged against; how often and when it nudges is built in, not set here. */
-export function TeamSettings({ d }: { d: Companion }) {
+/** The team and the goals its work is judged against, with the notes you added to them in reply to the digest; how often and when it nudges is built in, not set here. */
+export function TeamSettings({ d, notes }: { d: Companion; notes: string[] }) {
   const v = d.vacation;
   const [writing, setWriting] = useState(false);
   if (!v) return null;
@@ -323,6 +323,16 @@ export function TeamSettings({ d }: { d: Companion }) {
           })}
         />
       </Group>
+      {notes.length > 0 && (
+        <Group
+          header="Your notes"
+          footer={`What you replied to the digest. ${d.display} reads them next to your goals, in the team looks and the next digest, until vacation mode ends.`}
+        >
+          {notes.map((n, i) => (
+            <Row key={`${i}:${n}`} icon={<GlyphTile icon="edit" />} title={n} wrap />
+          ))}
+        </Group>
+      )}
       {writing && (
         <TextSheet
           d={d}
@@ -345,9 +355,10 @@ const KIND: Record<TeamRow['kind'], { word: string; tone: Tone; icon: string }> 
   held: { word: 'Held back', tone: 'idle', icon: 'eye' },
   snoozed: { word: 'Asked for quiet', tone: 'info', icon: 'clock' },
   report: { word: 'Progress', tone: 'info', icon: 'branch' },
+  note: { word: 'Your note', tone: 'info', icon: 'edit' },
 };
 
-/** What the team watch did, newest first, by day, and the digest the next summary will carry. */
+/** What the team watch did, newest first, by day, and what the next digest is written from. */
 export function TeamActivity({ d, rows, digest }: { d: Companion; rows: TeamRow[]; digest: TeamDigest }) {
   const empty = !rows.length;
   const days: [string, TeamRow[]][] = [];
@@ -361,7 +372,7 @@ export function TeamActivity({ d, rows, digest }: { d: Companion; rows: TeamRow[
     <>
       <Group
         header="Daily digest"
-        footer={`${d.display} sends this to you once a day, with the answers it gave. This is what it holds for the last day.`}
+        footer={`${d.display} sends you one short digest a day: what got done, who was reminded, how your goals stand and what needs you. Reply to it to leave a note. This is what it is written from, for the last day.`}
       >
         {digest.lines.length || digest.nudged || digest.held ? (
           <Row
@@ -405,7 +416,7 @@ export function TeamActivity({ d, rows, digest }: { d: Companion; rows: TeamRow[
                 <Row
                   key={r.id}
                   icon={<GlyphTile icon={k.icon} tone={k.tone === 'idle' ? undefined : k.tone} />}
-                  title={r.who || 'Team'}
+                  title={r.kind === 'note' ? 'You' : r.who || 'Team'}
                   detail={
                     <Stack gap="tight">
                       <Inline gap="sm">
@@ -416,11 +427,14 @@ export function TeamActivity({ d, rows, digest }: { d: Companion; rows: TeamRow[
                           {timeOfDay(r.at)}
                         </Text>
                       </Inline>
-                      {r.text && (
-                        <Text variant="footnote" tone="muted">
-                          {r.text}
-                        </Text>
-                      )}
+                      {r.text
+                        .split('\n')
+                        .filter(Boolean)
+                        .map((line, i) => (
+                          <Text key={`${i}:${line}`} variant="footnote" tone="muted">
+                            {line}
+                          </Text>
+                        ))}
                       {r.matters && (
                         <Text variant="footnote" tone="muted">
                           {`Because: ${r.matters}`}

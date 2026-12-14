@@ -73,6 +73,7 @@ export async function fresh(): Promise<FakeSlack> {
   delete state.review_stacks;
   delete state.review_paused;
   delete state.pulls;
+  delete state.authors_told; // a review's author is told once per commit: a test that finds them told already sees no DM
   featured = {};
   config.useSettings([]);
   spyOn(t3, 'agentUp').mockResolvedValue(true);

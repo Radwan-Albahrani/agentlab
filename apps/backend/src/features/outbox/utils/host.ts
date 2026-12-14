@@ -6,6 +6,7 @@ import { lazy, registry } from '@/core/utils/lazy.ts';
 import type {
   cases as Cases,
   errands as Errands,
+  vacationDigest as VacationDigest,
   vacationReply as VacationReply,
   vacationTeam as VacationTeam,
 } from '../../cases/index.ts';
@@ -18,6 +19,7 @@ export interface Host {
   readonly errands: typeof Errands;
   readonly polls: typeof Polls;
   readonly posts: typeof Posts;
+  readonly vacationDigest: typeof VacationDigest;
   readonly vacationReply: typeof VacationReply;
   readonly vacationTeam: typeof VacationTeam;
 }
@@ -30,5 +32,6 @@ export const cases = lazy(() => use().cases);
 export const errands = lazy(() => use().errands);
 export const polls = lazy(() => use().polls);
 export const posts = lazy(() => use().posts);
+export const vacationDigest = lazy(() => use().vacationDigest);
 export const vacationReply = lazy(() => use().vacationReply);
 export const vacationTeam = lazy(() => use().vacationTeam);

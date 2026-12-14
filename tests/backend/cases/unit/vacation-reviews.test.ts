@@ -7,12 +7,13 @@ import { COMP } from '#tests/backend/support/companion/env.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
 import * as vacation from '#backend/src/features/cases/utils/vacation.ts';
+import * as digest from '#backend/src/features/cases/utils/vacation-digest.ts';
 import * as reply from '#backend/src/features/cases/utils/vacation-reply.ts';
 import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
 import { decisions, settled, state, type Json } from '#backend/src/features/tasks/index.ts';
 import { FakeGitHub, REPO } from '#tests/backend/support/companion/fakes/github.ts';
 import { holdReviews } from '#tests/backend/support/companion/helpers-reviews.ts';
-import { knowName } from '#tests/backend/support/companion/helpers-decisions.ts';
+import { agentSends, knowName } from '#tests/backend/support/companion/helpers-decisions.ts';
 import { events as eventsTable } from '@agentlab/platform/companion/tables';
 
 const OWNER = 'U_OWNER';
@@ -99,8 +100,14 @@ test("an author's stop request while the owner is away goes to the reviews, not 
   expect(JSON.stringify(told[0])).toContain('Stopped the review of');
   expect(events('vacation_reviews')).toHaveLength(1);
   expect(events('vacation_seen')).toEqual([]);
-  await vacation.digest('daily');
+  // the stop is part of the day the digest is written from, and of the replies line the code adds to what the agent wrote
+  await digest.write('daily');
+  expect(started).toHaveLength(1);
+  expect(started[0]).toContain('asked to stop or pause my reviews');
+  const task = Object.values(state.tasks).find(digest.isDigest);
+  if (!task) throw new Error('no digest turn was started');
+  await agentSends(task, [{ type: 'message', to: 'digest', text: '**Needs you**\n- nothing' }]);
   expect(JSON.stringify(bot.messages.filter((m) => m['channel'] === 'D_OWNER'))).toContain(
-    'asked to stop or pause my reviews of their pull requests',
+    '1 asked to stop or pause my reviews',
   );
 });

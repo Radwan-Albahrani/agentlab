@@ -847,12 +847,19 @@ export interface VacationTeamAsk {
   owner: string; // the person who is away
   until: string; // "Sun Dec 20 2026" or ''
   matters: string; // the person's goals and criteria while they are away ('' when nothing)
+  notes: readonly string[]; // what the person added since, in reply to a digest
   team: readonly { id: string; name: string; github: readonly string[] }[];
   open: readonly string[]; // the team's open pull requests, a line each
   gone: readonly string[]; // pull requests the last look saw that are not open now
   recent: readonly string[]; // what was sent lately (not to be sent again)
+  reported: readonly string[]; // what earlier looks of the day already reported
   folder: string;
 }
+
+const noteLines = (owner: string, notes: readonly string[]): string =>
+  notes.length
+    ? `\n\n## Notes ${owner} added (they count like the goals)\n${notes.map((n) => `- ${n}`).join('\n')}`
+    : '';
 
 // Vacation mode's team watch: the agent looks at the team's Linear issues and GitHub pull requests and says what is worth a
 // reminder, in the person's terms.
@@ -866,7 +873,8 @@ export function vacationTeam(a: VacationTeamAsk): string {
   return (
     `${a.owner} is away${a.until ? ` until ${a.until}` : ''} and asked ${config.NAME} to keep their team moving. Look at the ` +
     `team's work now and decide who, if anyone, needs a reminder.\n\n## The team\n${who}\n\n` +
-    `## ${a.owner}'s goals and criteria while they are away\n${a.matters || '(they wrote nothing: remind only of the urgent kinds below)'}\n\n` +
+    `## ${a.owner}'s goals and criteria while they are away\n${a.matters || '(they wrote nothing: remind only of the urgent kinds below)'}` +
+    `${noteLines(a.owner, a.notes)}\n\n` +
     `## What to look at\nJudge from what you can see whether each teammate is moving: their Linear activity (Docket's tools, or ` +
     'the Linear tools you have: status changes, comments, updates, due dates, blockers), their pull requests, commits pushed ' +
     `to their branches, reviews they did, CI (your GitHub tools). This is what ${config.NAME} already knows of the open ` +
@@ -887,9 +895,14 @@ export function vacationTeam(a: VacationTeamAsk): string {
     'friendly, in English unless they write another language. Do not sign it and do not add a marker or how to snooze: ' +
     'that is added for you. ' +
     'Give every thing a stable key, e.g. "pr:owner/repo#12:review", "issue:ENG-12:due", and list them in "keys".\n' +
-    `\nThen send ONE more item, "to": "report": a short list of what the team did since the last look (merged, moved, ` +
-    `blocked), a line each starting with the teammate's name. ${a.owner} reads it in a daily digest. Leave it out when ` +
-    'nothing happened. If nothing needs saying at all, send {"type": "no_action", "why": "..."}.' +
+    `\nThen send ONE more item, "to": "report": what is NEW in the team's work since the last look (merged, moved, ` +
+    'blocked, a goal at risk), a line each starting with the teammate\'s name, a few words each ("Sam: merged #12"), no ' +
+    `paragraphs. It is raw material: another turn boils the day's reports into the short daily digest ${a.owner} reads. ` +
+    'Never retell something already reported; leave the item out when nothing is new.' +
+    (a.reported.length
+      ? ` Already reported today, so not again:\n${a.reported.map((l) => `- ${l}`).join('\n')}\n`
+      : '') +
+    ' If nothing needs saying at all, send {"type": "no_action", "why": "..."}.' +
     TOOL_CHOICE +
     sending(
       outbox(a.folder),
@@ -900,8 +913,64 @@ export function vacationTeam(a: VacationTeamAsk): string {
             `"${m.name}": {"type": "message", "to": "${m.id}", "text": "...", "nudge": {"keys": ["pr:o/r#1:review"], ` +
             '"matters": "<the goal it serves, in a few words, or empty>", "urgent": "" or "ci_main" or "blocker"}}',
         ),
-        '"report": {"type": "message", "to": "report", "text": "- Name: merged ...\\n- Name: blocked on ..."}',
+        '"report": {"type": "message", "to": "report", "text": "- Name: merged #12\\n- Name: blocked on the API key"}',
       ],
+      '',
+    )
+  );
+}
+
+export interface VacationDigestAsk {
+  owner: string; // the person who is away
+  when: 'daily' | 'ended';
+  matters: string; // their goals and criteria ('' when nothing)
+  notes: readonly string[]; // what they added in reply to earlier digests
+  report: readonly string[]; // the team looks' progress lines of the day, as they wrote them (repeats included)
+  reminded: readonly { to: string; text: string; matters: string }[]; // the reminders that really went out
+  heldBack: number; // reminders their rules held back
+  needs: readonly string[]; // what only they can do
+  replies: string; // the replies sent for them, as one line (added to the digest for you)
+  folder: string;
+}
+
+// Vacation mode's daily digest: the agent boils the day's raw material into a few short lines the person reads at a glance.
+export function vacationDigest(a: VacationDigestAsk): string {
+  const list = (lines: readonly string[]): string => (lines.length ? lines.map((l) => `- ${l}`).join('\n') : '(none)');
+  return (
+    `${a.owner} is away and asked ${config.NAME} to keep their team moving. Write ${a.owner}'s ` +
+    `${a.when === 'ended' ? 'closing summary of the whole time away' : 'daily digest of the last day'}: ONE very short ` +
+    'message they read in seconds, to keep track and maybe add a note. Brevity matters more than completeness: the ' +
+    'hub holds the full list.\n\n' +
+    `## ${a.owner}'s goals and criteria\n${a.matters || '(they wrote nothing)'}${noteLines(a.owner, a.notes)}\n\n` +
+    `## The day's raw material\nProgress lines the team looks wrote (the same thing is often told again in each look: ` +
+    `say it once):\n${list(a.report)}\n\n` +
+    `Reminders ${config.NAME} actually sent (to whom, what, the goal it served):\n` +
+    `${list(a.reminded.map((r) => `${r.to}: ${r.text.replace(/\s+/g, ' ').slice(0, 300)}${r.matters ? ` [${r.matters}]` : ''}`))}\n` +
+    (a.heldBack
+      ? `${a.heldBack} more were held back by ${a.owner}'s rules (say so in a few words under Reminded).\n`
+      : '') +
+    '\n' +
+    `What only ${a.owner} can do (held replies, replies that could not go):\n${list(a.needs)}\n\n` +
+    `Replies sent for them (${config.NAME} adds this line itself: leave it out): ${a.replies || 'none'}\n\n` +
+    '## What to write\nUse exactly these parts, in this order, each only when it has something, a bold heading on its ' +
+    'own line then one short bullet per item (a few words: name, what, the PR or issue number):\n' +
+    '- **Done**: what the team got done, a few words per person.\n' +
+    '- **Reminded**: who was reminded of what, one line each.\n' +
+    `- **Toward your goals**: progress against ${a.owner}'s goals and notes, one line per goal: on track or at risk, and ` +
+    'the reason in a few words. Map the day to the goals; a goal with no news is left out.\n' +
+    `- **Needs you**: what only ${a.owner} can do. Each line is something to act on.\n` +
+    'No greeting, no sign-off, no intro, no explanations, no part with nothing in it, nothing that is not in the material ' +
+    'or that you did not verify. Fewer than about twelve lines in all. A fact you must check before you call it a risk ' +
+    "(is that PR really still open?) you may look up with the tools you have (Docket, GitHub); don't go exploring." +
+    ` Never reveal anything from other conversations, notes or tools of ${a.owner}'s.\n` +
+    `\nSend it as ONE item to "digest". ${config.NAME} adds the replies line and the pointer to the hub after it. ` +
+    'Do not ask anything: this turn has nobody to answer.' +
+    TOOL_CHOICE +
+    sending(
+      outbox(a.folder),
+      a.owner,
+      ['"digest": the digest message for them, nobody else'],
+      '\nThis turn sends one message: {"type": "message", "to": "digest", "text": "**Done**\\n- Sam: merged #12\\n\\n**Toward your goals**\\n- Release on the 20th: on track"}.',
       '',
     )
   );
