@@ -75,6 +75,15 @@ mid-job leaves it active until stalled-job recovery hands it to the next worker 
 once). After a crash nothing is to be done by hand: start the stack and its jobs carry on. A job stuck anyway is
 cancelled or retried from the Jobs page; a queue's whole state is its `<data>/queues/<stack>/` folder.
 
+A restart is never a failure of a job whose work runs elsewhere. BullMQ fails a job that stalled more than twice (about a
+minute after the restart that left it so), and a handler that declares `resume` (`handle(def, run, resume)`) says from
+the job's data what is left of it: `continues` (a T3 chat is started and the agent runs it; the job only waits for it, as
+a review's does until the review ends) goes back in line the moment BullMQ fails it, however often its worker went away,
+and its next run follows the same chat (one that already ended completes without posting again); `again` starts over from
+its checkpoints, as many times as it has attempts; `lost` (its chat is no longer known) stays failed. The same decision
+runs on start for the jobs failed before it (`recoverStalled`, within two days). The reviews' jobs, the cases' errand and
+vacation-reply starts and the turn jobs declare it.
+
 ## Access modes
 
 How people reach the cluster and prove who they are is pluggable (`[auth]` in `cluster.toml`). Everything behind
@@ -960,7 +969,7 @@ gate, hub, edge and host services read (mounted read-only). Shape of `cluster.js
     }
   ],
   "storage": { "mode": "shared", "pool_size": "", "pool_image": "/srv/agentlab/disks/pool.img", "person_size": "80g" },
-  "limits": { "total_memory": "96g", "throttle": { "agent_gb": 12.0, "pool_gb": 96.0, "io_psi_max": 25 } },
+  "limits": { "total_memory": "96g", "service_memory": "2g", "throttle": { "agent_gb": 12.0, "pool_gb": 96.0, "io_psi_max": 25 } },
   "android": { "enabled": true, "system_image": "system-images;android-35;google_apis;x86_64" },
   "backups": { "enabled": true, "keep_days": 14, "time": "03:30" },
   "companions": [{ "name": "helper", "display_name": "Helper", "agent": "sara", "app": "slack" }],
@@ -1225,6 +1234,10 @@ an update) can take the host's other services down with it. Every safeguard belo
 
 - `agentlab.slice` caps the agents together (`limits.total_memory`; `"auto"` keeps `limits.host_reserve`, 15% and at
   least 8 GiB, for the host).
+- Every service container agentlab runs (hub, gate, edge, Docket, channels, t3-frontend, a companion and its queue, File
+  Browser, the bridges) has `mem_limit: limits.service_memory` (2 GiB by default). It is a guard that stops a runaway
+  service taking the host down, never a size for normal use, so it sits far above what a service uses: a service that
+  hits its ceiling has a leak to fix, and a service cut short by a low cap would fail the people who depend on it.
 - `system.slice` keeps `MemoryLow=6G` (`/etc/systemd/system/system.slice.d/50-agentlab-memory-low.conf`), so Docker
   and the host's own services (a media server, Coolify) stay in memory while the agents are squeezed. `apply` replaces
   a `systemctl set-property` drop-in from before, which would outrank it.
@@ -1283,7 +1296,7 @@ quiet.
 The host-wide PSI also counts tasks a cgroup's own limit holds back, so when it crosses, the watcher reads every leaf
 cgroup's `memory.pressure` under `/sys/fs/cgroup`. A cgroup that stalls while it (or a parent) sits at its own limit
 (`memory.current` ≥ 95% of `memory.max`, or above `memory.high`) gets its own quiet `memory:<container>` notice ("sara's
-File Browser is at its 256 MB memory limit"), pushed without time-sensitive and with no recovery note. When those
+File Browser is at its 2 GB memory limit"), pushed without time-sensitive and with no recovery note. When those
 cgroups hold at least 75% of the stall, it is not host pressure and "Memory pressure high" stays silent; otherwise, or
 under 10% available, the host alert goes out time-sensitive, naming the top three stalling cgroups and saying earlyoom
 stops the largest runaway if free memory falls to 6%.

@@ -4,7 +4,7 @@
 // sendToRequester use the Slack transport, slack-ref.ts). The owner's cards here (approvals, replies, credentials)
 // serve every task with a colleague, on any chat app, through chat.
 import { plural } from '@agentlab/core/text-rules';
-import { defineJob, handle } from '@agentlab/platform/queue';
+import { defineJob, handle, type Resume } from '@agentlab/platform/queue';
 import type { Job } from 'bullmq';
 import { z } from 'zod';
 import * as cases from './cases.ts';
@@ -123,6 +123,10 @@ export const vacationJob = defineJob({
   title: (d) => `Reply to ${whoOf(d)} while you are away: ${askedOf(d)}`,
 });
 
+// A start whose worker went away: once the agent's chat is started it only follows up from its checkpoints (a retry never
+// starts another chat), so no restart counts against it; before that it starts over, counted.
+export const resumeStart = (d: CaseStart): Resume => (d.thread ? 'continues' : 'again');
+
 // What a case's start has done so far (the head card's ts, the agent's chat); `keep` saves it in the job for a retry.
 export interface Head {
   ts: string;
@@ -198,15 +202,18 @@ async function retryStart(a: { value: string; channel: string; ts: string }): Pr
 }
 
 jobs.register(
-  handle(errandJob, (d, job) =>
-    running(
-      d,
-      job,
-      (head) => begin(d.request, d.what, head),
-      (why) => {
-        COMP.event('failed', `Could not start errand for ${whoOf(d)}`, { detail: why, ok: false });
-      },
-    ),
+  handle(
+    errandJob,
+    (d, job) =>
+      running(
+        d,
+        job,
+        (head) => begin(d.request, d.what, head),
+        (why) => {
+          COMP.event('failed', `Could not start errand for ${whoOf(d)}`, { detail: why, ok: false });
+        },
+      ),
+    resumeStart,
   ),
 );
 

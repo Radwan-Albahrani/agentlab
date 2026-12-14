@@ -296,7 +296,7 @@ export function edgeService(cfg: Cluster, reads: Reads): Doc {
       retries: 3,
       start_period: '10s',
     },
-    mem_limit: '256m',
+    mem_limit: cfg.limits.service_memory,
   };
   if (Object.keys(environment).length) out['environment'] = environment;
   return out;
@@ -327,7 +327,7 @@ export function cloudflaredService(cfg: Cluster, reads: Reads): Doc {
       retries: 3,
       start_period: '20s',
     },
-    mem_limit: '128m',
+    mem_limit: cfg.limits.service_memory,
   };
 }
 
@@ -366,7 +366,7 @@ export function tinyauthService(cfg: Cluster, reads: Reads): Doc {
       `${t.google_client_secret_file}:/secrets/google-client-secret:ro`,
     ],
     networks: { [EDGE_NETWORK]: { aliases: ['tinyauth'] } },
-    mem_limit: '128m',
+    mem_limit: cfg.limits.service_memory,
   };
 }
 
@@ -413,7 +413,7 @@ export function core(cfg: Cluster, reads: Reads): Doc & { services: Record<strin
     volumes: hubVolumes,
     extra_hosts: ['host.docker.internal:host-gateway'],
     networks: { [EDGE_NETWORK]: { aliases: ['hub'] }, [DOCKET_NETWORK]: { aliases: ['hub'] } },
-    mem_limit: '512m',
+    mem_limit: cfg.limits.service_memory,
     ...QUEUED,
   };
   const services: Record<string, Doc> = {
@@ -427,7 +427,7 @@ export function core(cfg: Cluster, reads: Reads): Doc & { services: Record<strin
       environment: gateEnv,
       volumes: gateMounts,
       networks: { [EDGE_NETWORK]: { aliases: ['gate'] } },
-      mem_limit: '128m',
+      mem_limit: cfg.limits.service_memory,
     },
     hub,
     queue: queue(cfg, reads, 'hub', HUB_QUEUE_UID),
@@ -500,7 +500,7 @@ function t3FrontendService(cfg: Cluster): Doc {
       // the hub's published listener is on its own network, which only this server (a published caller) joins
       ...(published ? { [HUB_PUBLISHED_NETWORK]: {} } : {}),
     },
-    mem_limit: '128m',
+    mem_limit: cfg.limits.service_memory,
   };
 }
 
@@ -544,7 +544,7 @@ export function docket(cfg: Cluster, reads: Reads): Doc {
         networks: {
           [DOCKET_NETWORK]: { aliases: ['docket'], ...(cfg.hub.publish ? { ipv4_address: DOCKET_PUBLISHED_IP } : {}) },
         },
-        mem_limit: '512m',
+        mem_limit: cfg.limits.service_memory,
         ...QUEUED,
       },
       queue: queue(cfg, reads, 'docket', DOCKET_UID),
@@ -671,7 +671,7 @@ export function files(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
       `${filesData(cfg, a)}:/home/filebrowser/data`,
     ],
     networks: { [network(a.id)]: { aliases: [`files-${a.id}`] } },
-    mem_limit: '256m',
+    mem_limit: cfg.limits.service_memory,
   };
   if (a.publish['files'] !== undefined) svc['ports'] = [`${cfg.publish_address}:${a.publish['files']}:80`];
   return svc;
@@ -717,7 +717,7 @@ export function bark(cfg: Cluster, reads: Reads): Doc {
     ports: [`${portText}:8080`],
     volumes: [`${cfg.data}/bark:/data`, '/etc/ssl/certs:/etc/ssl/certs:ro'],
     environment: { TZ: cfg.timezone },
-    mem_limit: '64m',
+    mem_limit: cfg.limits.service_memory,
     healthcheck: {
       test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:8080/ping | grep -q pong || exit 1'],
       interval: '30s',
@@ -767,7 +767,7 @@ export function companion(cfg: Cluster, reads: Reads, comp: CompanionCfg): Doc {
         [network(aid)]: { aliases: [`companion-${name}`] },
         [shape.network]: { aliases: [`companion-${name}`] },
       },
-      mem_limit: '256m',
+      mem_limit: cfg.limits.service_memory,
       healthcheck: {
         test: ['CMD-SHELL', 'test $(( $(date +%s) - $(stat -c %Y /data/heartbeat.json) )) -lt 90'],
         interval: '30s',

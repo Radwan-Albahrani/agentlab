@@ -103,6 +103,10 @@ describe('Channels stack', () => {
     });
   });
 
+  test("every service of the stack has the cluster's service ceiling, never a small fixed cap", () => {
+    expect(Object.values(services).map((svc) => rec(svc)['mem_limit'])).toEqual(['2g', '2g', '2g']);
+  });
+
   test("the queue's socket is open to the companions' group, and nothing else", () => {
     const q = rec(services['queue']);
     expect(q['user']).toBe('10003:1000');

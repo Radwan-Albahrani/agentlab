@@ -13,16 +13,16 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
 import type { RunnerStatus } from '@agentlab/platform/companion';
-import { Launcher, sha256, type Paths } from '#backend/docker/companion-launcher.ts';
+import { exitCause, Launcher, memoryCounters, sha256, type Paths } from '#backend/docker/companion-launcher.ts';
 
 let root = '';
 let paths: Paths;
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'launcher-'));
-  for (const d of ['app', 'data', 'files', 'secrets', 'modules']) mkdirSync(join(root, d));
+  for (const d of ['app', 'data', 'files', 'secrets', 'modules', 'cgroup']) mkdirSync(join(root, d));
   writeFileSync(join(root, 'app', 'package.json'), '{}');
   paths = {
     app: join(root, 'app'),
@@ -33,8 +33,22 @@ beforeEach(() => {
     baseModules: join(root, 'modules'),
     bun: process.execPath,
     id: 'helper',
+    cgroup: join(root, 'cgroup'),
   };
 });
+
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+// The container's cgroup files as the kernel writes them.
+function memory(events: { max?: number; oom?: number; oom_kill?: number }, limit = 512 * 2 ** 20, peak = 0): void {
+  const e = { max: 0, oom: 0, oom_kill: 0, ...events };
+  const lines = ['low 0', 'high 0', `max ${e.max}`, `oom ${e.oom}`, `oom_kill ${e.oom_kill}`, 'oom_group_kill 0'];
+  writeFileSync(join(root, 'cgroup', 'memory.events'), `${lines.join('\n')}\n`);
+  writeFileSync(join(root, 'cgroup', 'memory.max'), `${limit}\n`);
+  writeFileSync(join(root, 'cgroup', 'memory.peak'), `${peak}\n`);
+}
 
 function secret(name: string, value: string): void {
   writeFileSync(join(root, 'secrets', name), value);
@@ -158,6 +172,73 @@ test('a failed install is an error, not a hot loop', async () => {
   expect(await l.main()).toBe(1);
   expect(status().state).toBe('failed');
   expect(status().error).toContain('bun install');
+});
+
+// A bot that ends the way the test's script says, in a launcher whose cgroup the test writes.
+class Ending extends Launcher {
+  readonly script: string;
+  readonly during: (() => void) | undefined;
+  constructor(p: Paths, script: string, during?: () => void) {
+    super(p);
+    this.script = script;
+    this.during = during;
+  }
+  override start(): ChildProcess {
+    this.during?.();
+    return spawn(process.execPath, ['-e', this.script], { stdio: ['ignore', 'pipe', 'pipe'] });
+  }
+}
+
+test('a bot the kernel killed at its memory limit is logged with that cause, not only "exit code 1"', async () => {
+  secret('agent-key.txt', 'k');
+  templateLock();
+  memory({ max: 3 });
+  // the kernel's kill: a signal, no message of its own, and the memory counters rise while it runs
+  const l = new Ending(paths, 'process.kill(process.pid, "SIGKILL")', () => {
+    memory({ max: 210, oom: 1, oom_kill: 1 }, 512 * 2 ** 20, 510 * 2 ** 20);
+  });
+  expect(await l.main()).toBe(1);
+  const said = logText();
+  expect(said).toContain(
+    'stopped with exit code 1: killed by SIGKILL; out of memory: the kernel killed it at its 512 MiB memory limit',
+  );
+  expect(said).toContain('container peak 510 MiB');
+  expect(status().state).toBe('failed');
+  expect(status().error).toContain('out of memory');
+});
+
+test('a bot that ends with an error logs its last output beside the exit code', async () => {
+  secret('agent-key.txt', 'k');
+  templateLock();
+  memory({});
+  const l = new Ending(paths, 'console.error("first"); console.error("TypeError: boom"); process.exit(1)');
+  expect(await l.main()).toBe(1);
+  const said = logText();
+  expect(said).toMatch(/stopped with exit code 1\n/); // no memory cause: memory did not move
+  expect(said).toContain('its last output: first | TypeError: boom');
+  expect(status().error).toBe('TypeError: boom');
+});
+
+test('a bot that ends with no output and no signal says so', async () => {
+  secret('agent-key.txt', 'k');
+  templateLock();
+  expect(await new Ending(paths, 'process.exit(1)').main()).toBe(1);
+  expect(logText()).toContain('it ended with no output and no signal');
+});
+
+test('the cause names a signal, and the memory limit only when the counters rose', () => {
+  memory({ max: 5, oom: 2, oom_kill: 2 }, 256 * 2 ** 20);
+  const before = memoryCounters(paths.cgroup);
+  expect(before).toEqual({ max: 5, oom: 2, oomKill: 2 });
+  expect(exitCause('SIGTERM', before, before, paths.cgroup)).toBe('killed by SIGTERM');
+  expect(exitCause(null, before, before, paths.cgroup)).toBe('');
+  memory({ max: 9, oom: 2, oom_kill: 2 }, 256 * 2 ** 20);
+  expect(exitCause(null, before, memoryCounters(paths.cgroup), paths.cgroup)).toBe(
+    'it ran at its 256 MiB memory limit (reached 4x, container peak 0 MiB)',
+  );
+  // no cgroup v2 here: no memory cause, never a failure
+  expect(memoryCounters(join(root, 'nowhere'))).toBeNull();
+  expect(exitCause('SIGKILL', null, null, paths.cgroup)).toBe('killed by SIGKILL');
 });
 
 test('the Python virtualenv is removed after a good start', () => {

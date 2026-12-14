@@ -55,7 +55,7 @@ const program = Effect.gen(function* companionProgram() {
   const workers: Worker[] = jobs.startWorkers({ reviews: 8 });
   yield* Effect.promise(() => reviews.useSlots());
   for (const q of jobs.queues()) {
-    const ids = yield* Effect.promise(() => recoverStalled(q, reviews.resumable));
+    const ids = yield* Effect.promise(() => recoverStalled(q, jobs.resume));
     if (ids.length) log.info(`stopped by a restart, back in line: ${ids.join(', ')}`);
   }
   yield* pass.schedule;

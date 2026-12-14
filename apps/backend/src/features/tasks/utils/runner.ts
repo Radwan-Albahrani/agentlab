@@ -1,7 +1,17 @@
 // The companion's background work on its own queue (Valkey beside it, no network, a socket in /queue): each module
 // defines its jobs with defineJob and registers what runs them; main.ts starts one worker per queue. Tests run jobs
 // inline (useInline) unless they test the queue itself on a real Valkey (useQueues with AGENTLAB_TEST_QUEUE).
-import { add, queueOf, Refused, retryJob, workerOf, type Handler, type JobDef } from '@agentlab/platform/queue';
+import {
+  add,
+  queueOf,
+  Refused,
+  resumeOf,
+  retryJob,
+  workerOf,
+  type Handler,
+  type JobDef,
+  type Resumable,
+} from '@agentlab/platform/queue';
 import type { ConnectionOptions, Job, JobsOptions, Queue, Worker, WorkerOptions } from 'bullmq';
 import type { z } from 'zod';
 import { errorText } from '@agentlab/platform/utils/text';
@@ -30,6 +40,9 @@ export function registered(): Handler[] {
 export function defs(): JobDef[] {
   return registered().map((h) => h.def);
 }
+
+// What a job left failed as stalled has to do, by what its handler says (a kind that says nothing starts over, counted).
+export const resume: Resumable = (job) => resumeOf(registered())(job);
 
 // --- where jobs go ------------------------------------------------------------------------------------------------
 
