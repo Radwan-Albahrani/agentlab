@@ -405,14 +405,16 @@ export async function withdraw(task: Task, why: string): Promise<void> {
   });
 }
 
-// What waits on the owner in a case (an approval, a reply to send) is made stale by a newer message from the sender: its card
-// loses its buttons and it is replaced, so Needs you no longer offers it. One decision at a time, so a tap meanwhile finds it
-// decided.
-export function replaceWaiting(task: Task, why: string): Promise<void> {
+// What waits on the owner for this sender (a reply to send; in the sender's own errand also an approval) is made stale by a
+// newer message from them: its card loses its buttons and it is replaced, so Needs you no longer offers it. What waits for
+// another sender, or for the owner's own work in a case that is not the sender's errand, stays. One decision at a time, so a
+// tap meanwhile finds it decided.
+export function replaceWaiting(task: Task, user: string, why: string): Promise<void> {
   return serial(keyOf(task), async () => {
+    const own = vacationReply.isVacation(task) && task.party?.user === user;
     for (const it of ledger.pending(task)) {
-      const toSender = it.kind === 'message' && it.to === 'requester';
-      if (it.state !== 'awaiting_owner' || (it.kind !== 'approval' && !toSender)) continue;
+      const toSender = it.kind === 'message' && it.to === 'requester' && vacationReply.askerOf(task, it) === user;
+      if (it.state !== 'awaiting_owner' || !(toSender || (own && it.kind === 'approval'))) continue;
       await closeCard(task, it, `:arrows_counterclockwise: Replaced: ${why}`);
       ledger.move(task, it, 'replaced', why);
     }
@@ -485,7 +487,7 @@ export async function stop(task: Task, k: string): Promise<void> {
   const settled = res.ok && (await t3.settles(task.thread));
   COMP.event('stopped', `You stopped: ${task.title}`, { task: k, ok: settled });
   if (settled) {
-    vacationReply.forgetHolding(task);
+    vacationReply.forgetHoldings(task);
     await closeHead(task, ':black_square_for_stop: Stopped by you', 'black_square_for_stop');
     await chat.post(task.channel, task.thread_ts, 'Stopped', {
       md: ':black_square_for_stop: Stopped. Nothing more will be done or sent.',
@@ -504,11 +506,14 @@ export async function stop(task: Task, k: string): Promise<void> {
 // A ledger message for an errand's requester: Send / Don't send for the owner (sent at once when it answers a
 // decision the owner just approved; never sent in dry run). Its files: attachments.ts.
 export async function offerReply(task: Task, it: Item): Promise<void> {
-  const who = cases.who(task);
+  const user = vacationReply.askerOf(task, it);
+  const who = chat.name(user);
   const ok = attachments.ready(it);
   const text = it.text ?? '';
+  const vacation = vacationReply.applies(task, it);
+  const [ch, tts] = await homeOf(task, it);
   if (dryRun()) {
-    await chat.post(task.channel, task.thread_ts, `Would send to ${who}`, {
+    await chat.post(ch, tts, `Would send to ${who}`, {
       md: `:outbox_tray: Would send to **${who}**:\n${quote(text)}`,
       note: 'Dry run: nothing was sent to them.',
     });
@@ -524,10 +529,10 @@ export async function offerReply(task: Task, it: Item): Promise<void> {
   }
   // vacation mode: the draft is checked first; it goes unseen when clean, else the owner is asked
   // (vacation-review.ts); a reply the owner asked to approve first waits for them, unchecked
-  if (vacationReply.isVacation(task)) {
+  if (vacation) {
     if (it.approve) {
       const ask =
-        `:herb: You asked to approve this reply to **${who}** ${vacationReply.whereOf(task)} first.\n` +
+        `:herb: You asked to approve this reply to **${who}** ${vacationReply.whereOf(task, user)} first.\n` +
         `**The reply:**\n${quote(text)}\nSend as is sends exactly this.`;
       await askOwnerReply(task, it, ask, text);
       return;
@@ -540,24 +545,35 @@ export async function offerReply(task: Task, it: Item): Promise<void> {
     `:outbox_tray: **Send to ${who}?**\n${quote(text)}` +
     (ok.length ? `\n\nWith ${attachments.described(ok)}, shown above.` : '') +
     (held ? `\n:no_entry: Held back: ${held}` : '');
-  if (ok.length) await chat.upload(task.channel, task.thread_ts, ok, `:mag: The file(s) that would go to ${who}`);
-  const ts = await card(task.channel, task.thread_ts, `Send to ${who}?`, md, 'Nothing has been sent yet.', [
+  if (ok.length) await chat.upload(ch, tts, ok, `:mag: The file(s) that would go to ${who}`);
+  const ts = await card(ch, tts, `Send to ${who}?`, md, 'Nothing has been sent yet.', [
     ['reply_send', `Send to ${who}`, keyOf(task), 'primary'],
     ['reply_skip', "Don't send", keyOf(task), null],
   ]);
-  ledger.move(task, it, 'awaiting_owner', '', { card: { ch: task.channel, ts }, md });
+  ledger.move(task, it, 'awaiting_owner', '', { card: { ch, ts }, md });
+}
+
+// Where the owner reads and decides about a reply: a vacation reply's place (vacationReply.spot), else the case's thread.
+async function homeOf(task: Task, it: Item): Promise<[string, string | null]> {
+  return vacationReply.applies(task, it) ? vacationReply.spot(task) : [task.channel, task.thread_ts];
 }
 
 // Vacation mode's reply that only the owner may answer: the same reply decision as offerReply's card (the hub's Needs you
 // shows it too), with the check's reason in `md`, and Change it to tell the agent what to change or do. The files that
 // would go with the reply are shown to the owner above the card, and Send as is sends them.
 export async function askOwnerReply(task: Task, it: Item, reason: string, text: string): Promise<void> {
+  const [ch, tts] = await homeOf(task, it);
   const ok = attachments.ready(it);
   const held = attachments.held(it);
   let shown = '';
   if (ok.length) {
     try {
-      await chat.upload(task.channel, task.thread_ts, ok, `:mag: The file(s) that would go to ${cases.who(task)}`);
+      await chat.upload(
+        ch,
+        tts,
+        ok,
+        `:mag: The file(s) that would go to ${chat.name(vacationReply.askerOf(task, it))}`,
+      );
       shown = ', shown above';
     } catch (error) {
       log.warn('vacation: showing the files to the owner failed:', errorText(error));
@@ -567,32 +583,34 @@ export async function askOwnerReply(task: Task, it: Item, reason: string, text: 
     reason +
     (ok.length ? `\nWith ${attachments.described(ok)}${shown}.` : '') +
     (held ? `\n:no_entry: Held back: ${held}` : '');
-  const ts = await card(task.channel, task.thread_ts, 'Your answer is needed', md, 'Nothing more has been sent.', [
+  const ts = await card(ch, tts, 'Your answer is needed', md, 'Nothing more has been sent.', [
     ['reply_send', 'Send as is', keyOf(task), 'primary'],
     ['reply_change', 'Change it', keyOf(task), null],
     ['reply_skip', "Don't reply", keyOf(task), null],
   ]);
-  ledger.move(task, it, 'awaiting_owner', '', { card: { ch: task.channel, ts }, md, text });
+  ledger.move(task, it, 'awaiting_owner', '', { card: { ch, ts }, md, text });
 }
 
 // Send the reply in the requester's thread if possible, else by DM, then its ready files there; sent or failed. Vacation
 // mode's reply is always marked as written on the owner's behalf, and goes to a channel's thread or nowhere (never to the
 // sender's DM in its place: they did not write there), and to a direct message's sender in the companion's own DM.
 export async function sendToRequester(task: Task, it: Item): Promise<void> {
-  const who = cases.who(task);
-  const req = machine.party(task).user;
+  const req = vacationReply.askerOf(task, it);
+  const who = chat.name(req);
   const files = attachments.ready(it);
-  const vacation = vacationReply.isVacation(task);
-  const text = vacation ? vacationReply.frame(task, it.text ?? '') : (it.text ?? '');
-  const landed = await postToRequester(task, text);
+  const vacation = vacationReply.applies(task, it);
+  const text = vacation ? vacationReply.frame(task, req, it.text ?? '') : (it.text ?? '');
+  const landed = await postToRequester(task, text, req, vacation);
   if (!landed) {
-    const why = vacation && !task.source_im ? `${config.NAME} is not in the channel, so it can't answer there` : '';
+    const where = vacationReply.whereIs(task, req);
+    const why = vacation && !where?.im ? `${config.NAME} is not in the channel, so it can't answer there` : '';
     ledger.move(task, it, 'failed', why || `couldn't reach ${who}`);
-    if (vacation) vacationReply.failed(task, why || `couldn't reach ${who}`);
+    if (vacation) vacationReply.failed(task, req, why || `couldn't reach ${who}`);
     return;
   }
   if (files.length) await attachments.upload(it, [landed]); // where the message went: a failed upload never sends it twice
-  await chat.post(task.channel, task.thread_ts, `Sent to ${who}`, {
+  const [ch, tts] = await homeOf(task, it);
+  await chat.post(ch, tts, `Sent to ${who}`, {
     md: `:outbox_tray: Sent to **${who}**:\n${quote(text)}`,
   });
   ledger.move(task, it, 'sent');
@@ -606,14 +624,22 @@ export async function sendToRequester(task: Task, it: Item): Promise<void> {
   await closeHead(task, `:white_check_mark: Done · sent to ${who} at ${say()}`, 'white_check_mark');
 }
 
-// `text` posted for the requester: in their thread when there is one, else (not vacation mode) by DM; where it landed, or
+// `text` posted for `req`: in the thread they wrote in when there is one, else (not vacation mode) by DM; where it landed, or
 // null when it could not go anywhere.
-export async function postToRequester(task: Task, text: string): Promise<[string, string | null] | null> {
+export async function postToRequester(
+  task: Task,
+  text: string,
+  req: string = machine.party(task).user,
+  vacation: boolean = vacationReply.isVacation(task),
+): Promise<[string, string | null] | null> {
   const s = slack();
-  const req = machine.party(task).user;
-  const vacation = vacationReply.isVacation(task);
-  const targets: [string, string | null][] = task.source_im ? [] : [[task.source_ch ?? '', task.source_thread ?? null]];
-  const places: [string, string | null][] = vacation && !task.source_im ? targets : [...targets, ['dm', null]];
+  const where = vacation ? vacationReply.whereIs(task, req) : null;
+  if (vacation && !where) return null; // vacation mode answers only where the sender wrote
+  const im = where ? where.im : (task.source_im ?? false);
+  const targets: [string, string | null][] = im
+    ? []
+    : [where ? [where.ch, where.thread || null] : [task.source_ch ?? '', task.source_thread ?? null]];
+  const places: [string, string | null][] = vacation && !im ? targets : [...targets, ['dm', null]];
   let landed: [string, string | null] | null = null;
   for (const [target, tts] of places) {
     let ch = target;
@@ -642,8 +668,9 @@ export function decideReply(task: Task, k: string, sendIt: boolean, card: string
   return serial(k, async () => {
     const it = ledger.onCard(task, card);
     if (it?.state !== 'awaiting_owner') return;
-    const who = cases.who(task);
-    const vacation = vacationReply.isVacation(task);
+    const user = vacationReply.askerOf(task, it);
+    const who = chat.name(user);
+    const vacation = vacationReply.applies(task, it);
     await buttons.updateCard(
       task,
       it,
@@ -658,7 +685,7 @@ export function decideReply(task: Task, k: string, sendIt: boolean, card: string
       ledger.move(task, it, 'rejected');
       await closeHead(task, `:black_square_for_stop: Closed · nothing sent to ${who}`, 'black_square_for_stop');
       COMP.event('skipped', `You chose not to send the reply to ${who}`, { task: k, to: who });
-      if (vacation) vacationReply.declined(task);
+      if (vacation) vacationReply.declined(task, user);
     }
   });
 }
@@ -667,22 +694,25 @@ export function decideReply(task: Task, k: string, sendIt: boolean, card: string
 // arrives (replaceHeldReply), which goes to the agent like any other message of theirs.
 export function changeReply(task: Task, k: string, card: string): Promise<void> {
   return serial(k, async () => {
-    if (ledger.onCard(task, card)?.state !== 'awaiting_owner') return;
-    await chat.post(task.channel, task.thread_ts, `Tell ${config.NAME} what to change or do`, {
+    const it = ledger.onCard(task, card);
+    if (it?.state !== 'awaiting_owner') return;
+    const [ch, tts] = await homeOf(task, it);
+    await chat.post(ch, tts, `Tell ${config.NAME} what to change or do`, {
       md:
         `:pencil2: Tell ${config.NAME} what to change or do: your next message here goes to ${config.NAME}, not to ` +
-        `**${cases.who(task)}**. _Send as is_ or _Don't reply_ above still work.`,
+        `**${chat.name(vacationReply.askerOf(task, it))}**. _Send as is_ or _Don't reply_ above still work.`,
     });
   });
 }
 
-// The owner told the agent something in a vacation case (in its thread, in Needs you or in T3): a reply held for them is
-// stale, so its card loses its buttons and it is replaced; the agent's next reply is checked and held on its own.
+// The owner told the agent something in a case that answers vacation-mode senders (in its thread, in Needs you or in T3): a
+// reply held for them is stale, so its card loses its buttons and it is replaced; the agent's next reply is checked and held
+// on its own.
 export function replaceHeldReply(task: Task, why: string): Promise<void> {
-  if (!vacationReply.isVacation(task)) return Promise.resolve();
   return serial(keyOf(task), async () => {
     for (const it of ledger.pending(task)) {
       if (it.state !== 'awaiting_owner' || it.kind !== 'message' || it.to !== 'requester') continue;
+      if (!vacationReply.applies(task, it)) continue;
       await closeCard(task, it, `:arrows_counterclockwise: Replaced: ${why}`);
       ledger.move(task, it, 'replaced', why);
     }

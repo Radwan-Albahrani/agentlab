@@ -12,7 +12,9 @@ const FileState = z.enum(FILE_STATES);
 export const PARTY_KINDS = ['owner', 'colleague', 'errand'] as const;
 export const HEADS = ['own', 'card', 'errand'] as const;
 export const MODES = ['private', 'shared'] as const;
-export const PLACES = ['thread', 'case', 't3'] as const; // where a turn's message was written
+// where a turn's message was written; 'source' is the channel thread an errand's message came from (its own 'thread' is the
+// owner's DM), 'owner_dm' a task's own thread in the owner's private chat (cases.ownerDm)
+export const PLACES = ['thread', 'case', 't3', 'source', 'owner_dm'] as const;
 export const TURN_BY = ['owner', 'colleague', 'decision', 't3', 'system'] as const;
 export const OUTCOMES = ['answered', 'asked', 'silent', 'nothing_to_do', 'failed', 'stopped'] as const;
 

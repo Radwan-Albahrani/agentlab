@@ -24,14 +24,14 @@ import {
 } from './index.ts';
 import { fromRun } from './limits.ts';
 import { Message, Project, Request, Run, Thread, TurnItem } from './schema.ts';
-import { settled } from './stopped.ts';
+import { closedBy, settled } from './stopped.ts';
 
 type Json = Record<string, unknown>;
 
 export type { Snapshot };
 
 // What snapshotIn reads; the rest of a Snapshot is judged from it (chatSnapshot).
-type Read = Omit<Snapshot, 'last_cut' | 'interrupted_cut' | 'error' | 'limit'>;
+type Read = Omit<Snapshot, 'last_cut' | 'interrupted_cut' | 'error' | 'limit' | 'closed'>;
 
 // A worker chat of a lead: [thread id, title, updated_at, has an open run].
 export type Child = [string, string | null, string | null, boolean];
@@ -292,7 +292,22 @@ function chatSnapshot(
       interrupted_cut: cut(read.interrupted_at),
       error,
       limit: ended ? fromRun(error, [yield* lastAnswer(db, tid)], stopped) : [false, null],
+      closed: yield* closedIn(db, tid),
     };
+  });
+}
+
+// Why the chat is closed in T3 ('' while it is open).
+function closedIn(db: T3, tid: string): Effect.Effect<string, T3DbError> {
+  return Effect.gen(function* closedIn() {
+    const row = yield* query(() =>
+      db
+        .select({ deleted: Thread.deletedAt, payload: Thread.payload, parent: parentOf(Thread.payload) })
+        .from(Thread)
+        .where(eq(Thread.threadId, tid))
+        .get(),
+    );
+    return closedBy(row ?? null);
   });
 }
 

@@ -46,6 +46,7 @@ import * as errands from './errands.ts';
 import { notices } from '@/features/outbox/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import * as requests from './requests.ts';
+import { threadCase } from './thread.ts';
 import * as review from './vacation-review.ts';
 import {
   asked as askedOf,
@@ -58,14 +59,19 @@ import {
   newest,
   oldPlaces,
   isOwn,
-  openCase,
+  awayNoted,
+  earlierReply,
+  errandIn,
+  exchangeKey,
+  host,
+  isOpen,
   own,
   record,
-  repliedCase,
-  replySent,
+  spot,
   startRound,
   isVacation,
   untilWord,
+  wasReplied,
   withdrawDraft,
 } from './vacation-reply.ts';
 import * as vacationTeam from './vacation-team.ts';
@@ -398,10 +404,12 @@ export async function handle(p: Request, head: errands.Head = errands.noHead()):
     skip('vacation mode was turned off');
     return;
   }
-  // a case of this conversation that has not answered yet takes the message in; so does the sender's case that did
-  const open = openCase(convOf(p));
-  const answered = open ? null : repliedCase(convOf(p), p.user);
-  if (!open && !answered && Date.now() - (record().replied[convOf(p)] ?? 0) < VACATION_REPLY_GAP_MS) {
+  // a thread has one case and one chat: a message in it joins that case, whatever started it; a plain away note is no case
+  const task = caseOf(p);
+  const sent = task ? earlierReply(task, p.user) : null;
+  const noted = awayNoted(convOf(p), p.user);
+  const answering = task ? isOpen(task, p.user) || wasReplied(task, p.user) : noted;
+  if (!answering && Date.now() - (record().replied[convOf(p)] ?? 0) < VACATION_REPLY_GAP_MS) {
     skip('answered a moment ago');
     return;
   }
@@ -409,9 +417,16 @@ export async function handle(p: Request, head: errands.Head = errands.noHead()):
     skip('you already answered');
     return;
   }
-  if (open) await join(open, p, scope, null, head);
-  else if (answered?.thread) await join(answered, p, scope, replySent(answered), head);
-  else await start(p, scope, current(), answered !== null, head);
+  if (task) await join(task, p, scope, sent, head);
+  else await start(p, scope, current(), noted, head);
+}
+
+// The case a message joins: its thread's one case (a direct message's conversation has its own errand); only a case with a
+// chat is one.
+function caseOf(p: Request): Task | null {
+  if (p.im) return errandIn(convOf(p), p.user);
+  const task = threadCase(p.ch, p.thread_ts ?? p.ts);
+  return task?.thread ? task : null;
 }
 
 // One collected conversation is a job on the cases queue: a start that fails is tried again, then shown to the owner.
@@ -453,50 +468,77 @@ function cardBlocks(who: string, scope: Scope, p: Request, link: string, asked: 
   ];
 }
 
-// More from the sender joins their case. Before the reply went (`sent` null): the case's card shows all of it, the earlier
-// draft is withdrawn, and the agent drafts again with everything: still one card and one reply. After it went (`sent` is
-// that reply): the card shows the new message and the agent decides, in the same chat, whether it needs a reply of its own.
+// A message in a thread that has a case joins that case and its chat, whatever started it, as a follow-up the sender's vacation
+// rules govern (their check, holding, approvals, gap and window follow the sender, vacation-reply.ts). Before the sender's
+// reply went (`sent` null): the earlier draft is withdrawn, and the agent drafts again with everything: one reply. After it
+// went (`sent` is that reply): the agent decides, in the same chat, whether it needs a reply of its own. The sender's own
+// errand shows it on its card; any other case tells the owner in its own thread. A busy chat queues it like any follow-up.
 async function join(task: Task, p: Request, scope: Scope, sent: string | null, head: errands.Head): Promise<void> {
   const s = slack();
   const who = s.name(p.user);
   const said = p.texts.join('\n').trim();
   const k = keyOf(task);
+  const x = exchangeKey(task, p.user);
+  const own = isVacation(task) && task.party?.user === p.user;
   if (!head.joined) {
+    host(task, p.user, { ch: p.ch, thread: p.thread_ts ?? p.ts, link: s.permalink(p.ch, p.ts) });
     cases.heard(task, p.user, said, p.files, { ts: p.ts }); // recorded once, however often a failed join is retried
-    await errands.replaceWaiting(task, `${who} wrote again; a new draft follows`);
-    withdrawDraft(task);
-    if (sent !== null) {
-      startRound(task);
-      delete task.closed; // its card is working again
-    }
-    (record().arrived ??= {})[k] ??= p.first ?? Date.now();
+    await errands.replaceWaiting(task, p.user, `${who} wrote again; a new draft follows`);
+    withdrawDraft(task, p.user);
+    if (sent !== null) startRound(task, p.user);
+    if (own) delete task.closed; // its card is working again
+    (record().arrived ??= {})[x] ??= p.first ?? Date.now();
     head.joined = { task: k, sent };
     await head.keep(); // a retry goes on from here: the message is in the case, and the round is begun once
+    if (!own) await tellOwner(task, p, scope, who, said);
   }
   const [lines, files] = await errands.gather(p, task.outbox);
-  const all = askedOf(task);
-  (record().context ??= {})[k] = lines.slice(-15).map((l) => l.slice(0, 300));
-  (record().tiers ??= {})[k] = [
+  const all = askedOf(task, p.user);
+  (record().context ??= {})[x] = lines.slice(-15).map((l) => l.slice(0, 300));
+  (record().tiers ??= {})[x] = [
     sent === null ? 'a later message joined the case: draft redone' : 'a follow-up after the reply: the agent decides',
   ];
   save();
-  try {
-    await s.client.chat.update({
-      channel: task.channel,
-      ts: task.thread_ts,
-      text: `${who} wrote to you while you are away: ${firstSentence(all, 120)}`,
-      blocks: cardBlocks(who, scope, p, task.source ?? '', all, false) as never,
-    });
-  } catch (error) {
-    log.warn('vacation: the card could not be updated:', errorText(error));
+  if (own) {
+    try {
+      await s.client.chat.update({
+        channel: task.channel,
+        ts: task.thread_ts,
+        text: `${who} wrote to you while you are away: ${firstSentence(all, 120)}`,
+        blocks: cardBlocks(who, scope, p, task.source ?? '', all, false) as never,
+      });
+    } catch (error) {
+      log.warn('vacation: the card could not be updated:', errorText(error));
+    }
   }
   log.info('vacation: a message joined the case', k, shown(said));
   const owner = s.name(ownerIn('slack'));
-  const prompt =
-    sent === null
-      ? prompts.vacationMore({ who, owner, more: said, all, lines, files })
-      : prompts.vacationFollowUp({ who, owner, more: said, all, sent, lines, files });
+  let prompt: string;
+  if (!own) {
+    const where = whereOf(scope, p.ch, p.im).replace(/^in /, '');
+    prompt = prompts.vacationJoin({ who, owner, where, more: said, all, sent, lines, files, folder: task.outbox });
+  } else if (sent === null) {
+    prompt = prompts.vacationMore({ who, owner, more: said, all, lines, files });
+  } else {
+    prompt = prompts.vacationFollowUp({ who, owner, more: said, all, sent, lines, files });
+  }
   await tasks.passOn(task, prompt, p.ts, p.user);
+}
+
+// A person's message joined a case that is not theirs: the owner reads it in the case's own thread, with the way to the message.
+async function tellOwner(task: Task, p: Request, scope: Scope, who: string, said: string): Promise<void> {
+  try {
+    const [ch, tts] = await spot(task);
+    const link = slack().permalink(p.ch, p.ts);
+    await chat.post(ch, tts, `${who} wrote while you are away`, {
+      md:
+        `:herb: **${who}** wrote ${whereOf(scope, p.ch, p.im)} while you are away${link ? ` · [open](${link})` : ''}\n` +
+        quote(shown(said)),
+      note: `It joins this case: ${config.NAME} answers ${who} here, for you.`,
+    });
+  } catch (error) {
+    log.warn('vacation: the owner could not be told of the joined message:', errorText(error));
+  }
 }
 
 // --- the owner's past replies, for tone and the usual answers -------------------------------------------------------------
@@ -616,7 +658,8 @@ async function tellSender(p: Request, text: string): Promise<void> {
   }
 }
 
-// `again`: the sender already got an away note in this conversation, so the gap does not hold back this case's reply.
+// A message in a thread with no case starts one. `again`: the sender already got an away note in this conversation, so the
+// gap does not hold back this case's reply.
 async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card: errands.Head): Promise<void> {
   const s = slack();
   const who = s.name(p.user);
@@ -660,7 +703,7 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
         await review.acknowledge(task, tiers);
       } catch (error) {
         log.warn('vacation: the away note failed:', errorText(error));
-        replyFailed(task, 'the away note could not be sent');
+        replyFailed(task, p.user, 'the away note could not be sent');
       }
     }
     return;
@@ -705,7 +748,7 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
   const head = await postHead();
   await errands.track(p, dm, head, card.thread, title, folder, link, whereTo, VACATION_VIA);
   const made = state.tasks[key(dm, head)];
-  if (again && made) startRound(made); // the sender's earlier away note must not hold back this real reply
+  if (again && made) startRound(made, p.user); // the sender's earlier away note must not hold back this real reply
   (record().arrived ??= {})[key(dm, head)] = p.first ?? Date.now();
   (record().context ??= {})[key(dm, head)] = lines.slice(-15).map((l) => l.slice(0, 300)); // for the check, later
   (record().tiers ??= {})[key(dm, head)] = tiers;

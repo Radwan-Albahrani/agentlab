@@ -78,6 +78,7 @@ export const Snapshot = z.object({
   title: z.string().nullable(), // the chat's title now (it is renamed by the agent or in T3)
   error: z.string(), // its latest error turn item (T3's JSON) when its last run failed, else ''
   limit: z.tuple([z.boolean(), z.number().nullable()]), // a usage limit stopped its last run, and when it resets
+  closed: z.string().default(''), // why the chat is closed in T3 (deleted, archived, marked settled), '' while it is open
 });
 export type Snapshot = z.infer<typeof Snapshot>;
 

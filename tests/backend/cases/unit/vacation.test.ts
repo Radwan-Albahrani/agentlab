@@ -23,6 +23,7 @@ import {
 import { COMP, config, log } from '#tests/backend/support/companion/env.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { chat, slack } from '#backend/src/features/channels/index.ts';
+import { threadCase } from '#backend/src/features/cases/index.ts';
 import { outbox } from '#backend/src/features/outbox/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
 import { CompanionsSettingsService } from '#backend/src/features/companions/settings.service.ts';
@@ -33,6 +34,7 @@ import * as reply from '#backend/src/features/cases/utils/vacation-reply.ts';
 import {
   decisions,
   jobs,
+  key,
   keyOf,
   ledger,
   machine,
@@ -44,7 +46,7 @@ import {
 } from '#backend/src/features/tasks/index.ts';
 import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
 import { agentSends, knowName } from '#tests/backend/support/companion/helpers-decisions.ts';
-import { aSnapshot, snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
+import { aSnapshot, aTask, snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 import { events as eventsTable } from '@agentlab/platform/companion/tables';
 
 const PICKED = 'C_TECH'; // a channel the companion is in
@@ -1663,7 +1665,7 @@ test('a held case the owner declines leaves no holding entry', async () => {
   expect(reply.record().holding?.[keyOf(task)]).toBe(true);
   await click('reply_skip');
   expect(reply.record().holding?.[keyOf(task)]).toBeUndefined();
-  expect(reply.wasHeld(task)).toBe(false);
+  expect(reply.wasHeld(task, 'U_ALEX')).toBe(false);
 });
 
 test('a held case whose real reply is sent leaves no holding entry', async () => {
@@ -1792,7 +1794,7 @@ test('a follow-up in a channel thread long after the gap goes back into the same
   expect(sentTo(PICKED).filter((m) => JSON.stringify(m).includes('The logos are the same size now.'))).toHaveLength(1);
 });
 
-test('a different person in the thread inside the gap is handled as before, and a new case after it', async () => {
+test('a different person in the thread inside the gap is held back, and after it joins the same case and chat', async () => {
   on();
   user.rootUser = OWNER;
   await hear(inChannel(`<@${OWNER}> can you check the banner?`, { ts: '6.0002' }));
@@ -1805,13 +1807,25 @@ test('a different person in the thread inside the gap is handled as before, and 
   expect(prompts).toHaveLength(1);
   expect(sends).toEqual([]);
   expect(events('vacation_skipped')[0]?.detail).toContain('answered a moment ago');
-  // the gap over, that person's message opens a case of their own
+  // the gap over, that person's message joins the thread's one case and chat: no case of its own
   const conv = Object.keys(reply.record().replied)[0] ?? '';
   reply.record().replied[conv] = Date.now() - VACATION_REPLY_GAP_MS - 1;
   await hear(inChannel('And the footer too?', { thread_ts: '6.0002', user: 'U_ALI' }));
   await settle();
-  expect(Object.values(state.tasks).filter(reply.isVacation)).toHaveLength(2);
-  expect(sends).toEqual([]);
+  expect(vacationTasks()).toHaveLength(1);
+  expect(prompts).toHaveLength(1); // no second chat
+  expect(sends).toHaveLength(1);
+  expect(sends[0]).toContain('And the footer too?');
+  expect(threadCase(PICKED, '6.0002')).toBe(task);
+  expect(ledger.items(task).filter((i) => i.kind === 'in' && i.by === 'U_ALI')).toHaveLength(1);
+  // their reply is theirs: checked on its own, and posted in the thread they wrote in, never to the first sender
+  await agentSends(task, [say('The footer is on the list too.', { to: 'Ali' })]);
+  await review();
+  const toAli = sentTo(PICKED).filter((m) => JSON.stringify(m).includes('The footer is on the list too.'));
+  expect(toAli).toHaveLength(1);
+  expect(toAli[0]?.thread_ts).toBe('6.0002');
+  expect(sentTo(PICKED).filter((m) => JSON.stringify(m).includes('The banner is on the list.'))).toHaveLength(1);
+  expect(ledger.items(task).filter((i) => i.asker === 'U_ALI' && i.state === 'sent')).toHaveLength(1);
 });
 
 const vacationTasks = (): Task[] => Object.values(state.tasks).filter(reply.isVacation);
@@ -2037,6 +2051,7 @@ test("the gap keeps another person's message from opening a second case in a con
   await settle();
   await draft(theTask(), 'Back Monday.');
   prompts = [];
+  const sends = chatOf();
   await hear(inChannel(`<@${OWNER}> and the config?`, { user: 'U_ALI', ts: '741.0002', thread_ts: '740.0002' }));
   await settle();
   expect(prompts).toEqual([]);
@@ -2046,7 +2061,9 @@ test("the gap keeps another person's message from opening a second case in a con
   reply.record().replied[conv] = Date.now() - VACATION_REPLY_GAP_MS - 1;
   await hear(inChannel(`<@${OWNER}> and the docs?`, { user: 'U_ALI', ts: '742.0002', thread_ts: '740.0002' }));
   await settle();
-  expect(prompts).toHaveLength(1);
+  expect(prompts).toEqual([]); // the thread's chat carries on, no second chat starts
+  expect(sends).toHaveLength(1);
+  expect(sends[0]).toContain('and the docs?');
 });
 
 // --- channels -------------------------------------------------------------------------------------------------------
@@ -2112,6 +2129,209 @@ test('it switches itself off at the end date and tells the person what came in',
   expect(config.setting('vacation')).toBe(false);
   expect(reply.record().active).toBe(false);
   expect(sentTo('D_OWNER').some((m) => JSON.stringify(m).includes('While you were away'))).toBe(true);
+});
+
+// --- one case and one chat per thread ----------------------------------------------------------------------------------
+
+// The owner tags the companion in a thread: that task is the thread's one case, with its chat.
+async function anOwnerTaggedThread(ts: string) {
+  on();
+  user.rootUser = OWNER;
+  const sends = chatOf();
+  const owned = spyOn(t3, 'startThread').mockResolvedValue(['T_OWNER', '']);
+  await receive(routing.route, inChannel(`${TAG()} look at the banner`, { user: OWNER, ts }), true);
+  await settle();
+  const task = state.tasks[key(PICKED, ts)];
+  if (!task) throw new Error('the owner tag started no task');
+  expect(task.thread).toBe('T_OWNER');
+  owned.mockClear();
+  sends.length = 0;
+  return { task, sends, owned };
+}
+
+test('an owner-tagged thread then a vacation message in it: a follow-up of the same case and chat, no second case', async () => {
+  const { task, sends, owned } = await anOwnerTaggedThread('61.0002');
+  machine.endTurn(task, 'answered');
+  await hear(inChannel('is the banner done?', { thread_ts: '61.0002' }));
+  await settle();
+  expect(owned).not.toHaveBeenCalled();
+  expect(prompts).toEqual([]);
+  expect(vacationTasks()).toEqual([]);
+  expect(Object.values(state.tasks)).toHaveLength(1);
+  expect(sends).toHaveLength(1);
+  expect(sends[0]).toContain('is the banner done?');
+  expect(sends[0]).toContain('"to": "Alex"');
+  expect(threadCase(PICKED, '61.0002')).toBe(task);
+  expect(ledger.items(task).filter((i) => i.kind === 'in' && i.by === 'U_ALEX')).toHaveLength(1);
+  expect(reply.record().hosted?.[keyOf(task)]?.['U_ALEX']).toMatchObject({ ch: PICKED, thread: '61.0002' });
+});
+
+test("a hosted sender's reply goes through the vacation check and is posted in the thread they wrote in", async () => {
+  const { task } = await anOwnerTaggedThread('63.0002');
+  await hear(inChannel('is the banner done?', { thread_ts: '63.0002' }));
+  await settle();
+  await draft(task, 'It is on the list for Monday.');
+  expect(advised).toHaveLength(1);
+  expect(advised[0]).toContain('is the banner done?');
+  const out = sentTo(PICKED).filter((m) => JSON.stringify(m).includes('It is on the list for Monday.'));
+  expect(out).toHaveLength(1);
+  expect(out[0]?.thread_ts).toBe('63.0002');
+  expect(String(out[0]?.text).startsWith(`${VACATION_MARKER} On Sam's behalf while they're away:`)).toBe(true);
+  expect(sentTo('D_U_ALEX')).toEqual([]);
+  expect(events('vacation_sent')).toHaveLength(1);
+  const item = ledger.items(task).find((i) => i.kind === 'message' && i.asker === 'U_ALEX');
+  expect(item?.state).toBe('sent');
+});
+
+test("a hosted sender's reply only the owner can decide is held in the case's own place, and the case's own work is not touched", async () => {
+  const { task } = await anOwnerTaggedThread('64.0002');
+  await hear(inChannel('can you sign the contract?', { thread_ts: '64.0002' }));
+  await settle();
+  answers.push(verdict('owner', { why: 'a contract only they can sign' }));
+  await draft(task, 'Yes, I will sign it.');
+  expect(sentTo(PICKED).filter((m) => JSON.stringify(m).includes('I will sign it'))).toEqual([]);
+  const row = waitingRow(task);
+  expect(row?.title).toContain('Alex');
+  expect(row?.body).toContain('Yes, I will sign it.');
+  await click('reply_skip');
+  expect(waitingRow(task)).toBeUndefined();
+  expect(sentTo(PICKED).filter((m) => JSON.stringify(m).includes('I will sign it'))).toEqual([]);
+  expect(machine.party(task).kind).toBe('owner');
+});
+
+test("Change it on a hosted sender's held reply: the owner's next message in the case's DM thread goes to the agent, never to the sender", async () => {
+  const { task } = await anOwnerTaggedThread('65.0002');
+  await hear(inChannel('can you sign the contract?', { thread_ts: '65.0002' }));
+  await settle();
+  answers.push(verdict('owner', { why: 'a contract only they can sign' }));
+  await draft(task, 'Yes, I will sign it.');
+  expect(JSON.stringify(sentTo('D_OWNER'))).toContain('Yes, I will sign it.'); // for the owner alone, not in the thread
+  expect(task.owner_dm).toBeTruthy();
+  const told = toldAgent();
+  await click('reply_change');
+  const mine = { channel: 'D_OWNER', channel_type: 'im', ts: '901.0001', thread_ts: task.owner_dm, user: OWNER };
+  await receive(routing.route, { ...mine, text: INSTRUCTION }, false);
+  await settled();
+  expect(told).toHaveLength(1);
+  expect(told[0]).toContain(INSTRUCTION);
+  expect(ledger.items(task).find((i) => i.asker === 'U_ALEX' && i.kind === 'message')?.state).toBe('replaced');
+  expect(waitingRow(task)).toBeUndefined();
+  expect(sentTo(PICKED).filter((m) => JSON.stringify(m).includes(INSTRUCTION))).toEqual([]);
+  expect(sentTo('D_U_ALEX')).toEqual([]);
+});
+
+test("a hosted sender's draft that gets a fix goes back into the case chat about that sender, and the repaired draft with its file reaches their thread", async () => {
+  const { task } = await anOwnerTaggedThread('66.0002');
+  await hear(inChannel('is the banner fixed?', { thread_ts: '66.0002' }));
+  await settle();
+  saved(task, 'after.png');
+  const told = agentHears();
+  answers.push(verdict('fix', { why: 'it promises the screenshots separately' }));
+  await draft(task, 'Fixed. I will share the screenshots separately.');
+  expect(told).toHaveLength(1);
+  expect(told[0]).toContain('sent it back');
+  expect(told[0]).toContain('Alex');
+  expect(told[0]).toContain('it promises the screenshots separately');
+  // nothing went to them, nobody was asked, and the mark is that sender's own
+  expect(sentTo(PICKED).filter((m) => String(m.text).startsWith(VACATION_MARKER))).toEqual([]);
+  expect(waitingRow(task)).toBeUndefined();
+  expect(reply.record().corrected?.[`${keyOf(task)}~U_ALEX`]).toBe(true);
+  expect(reply.record().corrected?.[keyOf(task)]).toBeUndefined();
+  expect(ledger.items(task).find((i) => i.asker === 'U_ALEX' && i.kind === 'message')?.state).toBe('replaced');
+  // the repaired draft, with the file, is checked again and goes to their thread
+  await draft(task, 'Fixed, here is the screenshot.', { files: ['after.png'], to: 'Alex' });
+  const out = sentTo(PICKED).filter((m) => String(m.text).startsWith(VACATION_MARKER));
+  expect(out).toHaveLength(1);
+  expect(out[0]?.thread_ts).toBe('66.0002');
+  expect(JSON.stringify(out[0])).toContain('Fixed, here is the screenshot.');
+  expect(uploadedTo(PICKED)).toHaveLength(1);
+  expect(told).toHaveLength(1);
+  expect(reply.record().corrected?.[`${keyOf(task)}~U_ALEX`]).toBeUndefined();
+});
+
+test('a silent fix on a hosted sender gives that sender the away note in their thread, and a sender already answered none', async () => {
+  const { task } = await anOwnerTaggedThread('67.0002');
+  await hear(inChannel('is the banner fixed?', { thread_ts: '67.0002' }));
+  await settle();
+  agentHears();
+  answers.push(verdict('fix', { why: 'drop the promise' }));
+  await draft(task, 'They will sort out the vendor contact when back.');
+  expect(sentTo(PICKED).filter((m) => String(m.text).startsWith(VACATION_MARKER))).toEqual([]);
+  await fixTurnEnds(task);
+  const out = sentTo(PICKED).filter((m) => String(m.text).startsWith(VACATION_MARKER));
+  expect(out).toHaveLength(1);
+  expect(out[0]?.thread_ts).toBe('67.0002');
+  expect(JSON.stringify(out[0])).not.toContain('vendor contact');
+  expect(ledger.items(task).findLast((i) => i.asker === 'U_ALEX' && i.kind === 'message')?.state).toBe('sent');
+  expect(reply.record().corrected?.[`${keyOf(task)}~U_ALEX`]).toBeUndefined();
+});
+
+test('a vacation message while the thread chat runs a turn queues like any follow-up, in the same chat', async () => {
+  const { task, sends, owned } = await anOwnerTaggedThread('62.0002');
+  expect(machine.running(task)).toBe(true);
+  await hear(inChannel('is the banner done?', { thread_ts: '62.0002' }));
+  await settle();
+  expect(owned).not.toHaveBeenCalled();
+  expect(vacationTasks()).toEqual([]);
+  expect(pending()).toEqual([]); // taken up at once: it does not wait, and its request times are untouched
+  expect(ledger.items(task).filter((i) => i.kind === 'in' && i.by === 'U_ALEX')).toHaveLength(1);
+  expect(sends.length).toBeLessThanOrEqual(1);
+});
+
+test('a vacation case first, then a tag in its thread: the tag goes to that case, no new task or chat', async () => {
+  on();
+  user.rootUser = OWNER;
+  await hear(inChannel(`<@${OWNER}> can you check the banner?`, { ts: '902.0002' }));
+  await settle();
+  const kase = theTask();
+  expect(threadCase(PICKED, '902.0002')).toBe(kase);
+  const follows: [Task, string, string][] = [];
+  spyOn(tasks, 'followUp').mockImplementation((task, text, _files, _ts, place) => {
+    follows.push([task, text, place]);
+    return Promise.resolve();
+  });
+  const before = Object.keys(state.tasks);
+  await receive(routing.route, inChannel(`${TAG()} please do it`, { user: OWNER, thread_ts: '902.0002' }), true);
+  await settle();
+  expect(follows.map(([task]) => task)).toEqual([kase]);
+  expect(follows[0]?.[2]).toBe('source'); // answered in the thread the owner tagged in, not the errand's DM thread
+  expect(Object.keys(state.tasks)).toEqual(before);
+  expect(prompts).toHaveLength(1);
+});
+
+test('a thread whose chat was settled and a new tag: the same chat is written to, no new one', async () => {
+  on();
+  user.rootUser = OWNER;
+  const sends = chatOf();
+  const owned = spyOn(t3, 'startThread').mockResolvedValue(['T_OWNER', '']);
+  await receive(routing.route, inChannel(`${TAG()} look at the banner`, { user: OWNER, ts: '903.0002' }), true);
+  await settle();
+  const task = state.tasks[key(PICKED, '903.0002')];
+  if (task) machine.endTurn(task, 'answered');
+  owned.mockClear();
+  sends.length = 0;
+  await receive(routing.route, inChannel(`${TAG()} and the footer`, { user: OWNER, thread_ts: '903.0002' }), true);
+  await settle();
+  expect(owned).not.toHaveBeenCalled();
+  expect(Object.values(state.tasks)).toHaveLength(1);
+  expect(sends).toHaveLength(1);
+  expect(sends[0]).toContain('and the footer');
+});
+
+test('a thread that already has two cases: the one whose turn runs is its case, else the oldest', async () => {
+  on();
+  user.rootUser = OWNER;
+  await hear(inChannel(`<@${OWNER}> can you check the banner?`, { ts: '904.0002' }));
+  await settle();
+  const kase = theTask();
+  const old = aTask({
+    running: false,
+    extra: { channel: PICKED, thread_ts: '904.0002', thread: 'T_OLD', start: '2000-01-01T00:00:00Z' },
+  });
+  expect(machine.running(kase)).toBe(true);
+  expect(threadCase(PICKED, '904.0002')).toBe(kase);
+  machine.endTurn(kase, 'answered');
+  expect(threadCase(PICKED, '904.0002')).toBe(old);
 });
 
 // --- the switch -----------------------------------------------------------------------------------------------------
