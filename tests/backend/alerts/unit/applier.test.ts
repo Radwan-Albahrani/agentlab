@@ -681,7 +681,7 @@ describe('the disk budget and agents disks', () => {
     fake.answer = (cmd) =>
       cmd[1] === 'ps'
         ? { code: 0, out: cmd.some((c) => c.endsWith('agentlab-agent-sara')) ? 'c-sara\n' : 'c-omar\n' }
-        : accountsAnswer({ chat: 'newest' });
+        : accountsAnswer({ chat: 'newest', own: false });
     saveUsage(host.store, { budget: budgetAt(97, t) }); // usage.json keeps epoch seconds
     const first = await check(host, NO_MEMORY, t);
     expect(first.map((n) => n.key)).toEqual(['storage:budget:block']); // past both levels at once: one push
@@ -701,7 +701,8 @@ describe('the disk budget and agents disks', () => {
 
   test('a storage warning tells the agents at the crossing, with the permission to delete, not after a cleanup', async () => {
     const fake = storageHost();
-    fake.answer = (cmd) => (cmd[1] === 'ps' ? { code: 0, out: 'c-1\n' } : accountsAnswer({ chat: 'newest' }));
+    fake.answer = (cmd) =>
+      cmd[1] === 'ps' ? { code: 0, out: 'c-1\n' } : accountsAnswer({ chat: 'newest', own: false });
     const t = Date.now();
     saveUsage(fake.host.store, { at: t, budget: budgetAt(40, t, diskOf(120 * GB, 0.17 * 120 * GB)) });
     const told = (): { text: string }[] =>
@@ -718,6 +719,43 @@ describe('the disk budget and agents disks', () => {
     }
     await check(fake.host, NO_MEMORY, t + 15 * SECOND_MS);
     expect(told()).toHaveLength(2); // once per crossing
+  });
+
+  test("a notice asks with its chat's title; the chat it started is kept and the next of its kind goes there", async () => {
+    const fake = storageHost();
+    const answered = { chat: 'fresh', own: true };
+    fake.answer = (cmd) => (cmd[1] === 'ps' ? { code: 0, out: 'c-1\n' } : accountsAnswer(answered));
+    const t = Date.now();
+    const asked = (): { title: string; chat: string }[] =>
+      fake.calls
+        .filter((c) => c.cmd.at(-1)?.endsWith('/api/t3/notice'))
+        .map((c) => JSON.parse(c.cmd[c.cmd.indexOf('--data-binary') + 1] ?? '{}') as { title: string; chat: string });
+    saveUsage(fake.host.store, { at: t, budget: budgetAt(40, t, diskOf(120 * GB, 0.17 * 120 * GB)) });
+    await check(fake.host, NO_MEMORY, t);
+    const first = asked();
+    expect(first.map((a) => [a.title, a.chat])).toEqual(first.map(() => ['Disk 83% full: free space', '']));
+    expect(Object.values(load(fake.host).chats)).toEqual(first.map(() => 'fresh'));
+    const later = t + 20 * SECOND_MS;
+    saveUsage(fake.host.store, { at: later, budget: budgetAt(40, later, diskOf(120 * GB, 3.5 * GB)) });
+    await check(fake.host, NO_MEMORY, later);
+    expect(
+      asked()
+        .slice(first.length)
+        .map((a) => a.chat),
+    ).toEqual(first.map(() => 'fresh'));
+  });
+
+  test("a notice that went into a chat of the owner's keeps nothing, and drops a chat it kept that is closed", async () => {
+    const fake = storageHost();
+    fake.answer = (cmd) =>
+      cmd[1] === 'ps' ? { code: 0, out: 'c-1\n' } : accountsAnswer({ chat: 'owner', own: false });
+    const t = Date.now();
+    const file = load(fake.host);
+    file.chats = { 'sara:storage': 'closed', 'omar:storage': 'closed' };
+    fake.host.store.dump('alerts.json', file);
+    saveUsage(fake.host.store, { at: t, budget: budgetAt(40, t, diskOf(120 * GB, 0.17 * 120 * GB)) });
+    await check(fake.host, NO_MEMORY, t);
+    expect(load(fake.host).chats).toEqual({});
   });
 
   test('an alerts.json from before still has its held key and loads', () => {

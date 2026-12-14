@@ -4,7 +4,7 @@
 // makes one: reads need T3's userdata folder and database, actions its CLI, RPC and supervisord.
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { checksRoot, newestOwnerChat, readT3, type T3 as Db, type T3DbError } from './db/index.ts';
+import { checksRoot, isOpenChat, newestOwnerChat, readT3, type T3 as Db, type T3DbError } from './db/index.ts';
 import {
   childrenOf,
   hasRunGoing,
@@ -34,7 +34,7 @@ import { Context, Duration, Effect, Layer } from 'effect';
 import * as cli from './cli.ts';
 import { turnOf, type Turn } from './ended.ts';
 import { failure, NotSettled, T3Refused, T3Unreachable, WorktreeNotRemoved } from './errors.ts';
-import { addProject, notice, startInProject, type ProjectChat } from './host.ts';
+import { addProject, notice, startInProject, type NoticeAsk, type NoticeSent, type ProjectChat } from './host.ts';
 import { defaultSelection, modelArgs, modelId, type Model } from './models.ts';
 import { op } from './op.ts';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
@@ -43,7 +43,7 @@ import { environmentId, serverStarted, type Json } from './runtime.ts';
 import { restart, up } from './server.ts';
 import { providerTiers, tiers } from './tiers.ts';
 
-export type { Pending, Turn, Watched, WatchAsk, Model, Pick, ProjectChat, ChatsRead };
+export type { Pending, Turn, Watched, WatchAsk, Model, Pick, ProjectChat, ChatsRead, NoticeAsk, NoticeSent };
 export type { Exec, ExecOptions, Run } from './cli.ts';
 
 // Where T3's files are: enough for reads.
@@ -153,8 +153,9 @@ export interface T3Client extends T3Reads {
   addProject(title: string, path: string): Effect.Effect<void, T3Unreachable | T3Refused>;
   // a chat in a project (made one first) on chatModel's pick: its thread; refused when T3 has no model to run it on
   startInProject(s: ProjectChat): Effect.Effect<string, T3Unreachable | T3Refused>;
-  // a short notice into the owner's most recently active chat: the chat it went to, '' when there is none
-  notice(text: string): Effect.Effect<string, T3Unreachable | T3Refused>;
+  // a short notice that asks the agent to act: into the chat an earlier notice started while it is open, else the
+  // owner's newest open chat, else a chat of its own in the agent's workspace
+  notice(ask: NoticeAsk): Effect.Effect<NoticeSent, T3Unreachable | T3Refused>;
   // a companion's pass: its chats' snapshots by [thread, since] and the chats with an open run
   chats(chats: readonly [string, string][]): Effect.Effect<ChatsRead, T3Unreachable>;
   record(thread: string): Effect.Effect<Effect.Success<ReturnType<typeof chatRecord>>, T3Unreachable>;
@@ -560,7 +561,19 @@ export function client(c: Config): T3Client {
     projects: op('projects', {}, ifDb('its projects', projectsOf, []), 'onError'),
     addProject: (title, path) => addProject(cli.inAgent(c), title, path),
     startInProject: (s) => startInProject(cli.inAgent(c), c.userdata, s),
-    notice: (text) => notice(cli.inAgent(c), ifDb('its newest chat', newestOwnerChat, ''), text),
+    notice: (ask) =>
+      notice(
+        cli.inAgent(c),
+        {
+          userdata: c.userdata,
+          project: c.workspace,
+          chats: {
+            newest: ifDb('its newest chat', (db) => newestOwnerChat(db, checksRoot(c.state)), ''),
+            open: (chat) => ifDb('its chat', (db) => isOpenChat(db, chat, checksRoot(c.state)), false),
+          },
+        },
+        ask,
+      ),
     chats: (chats) =>
       op(
         'chats',

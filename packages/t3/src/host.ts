@@ -1,5 +1,5 @@
 // What the host asks of an agent's T3 through its Accounts app (agentctl, the watcher): a project, a chat started in
-// one on a model T3 has on, a notice into the owner's chat. Each is an Effect with one evlog wide event, like the
+// one on a model T3 has on, a notice that asks the agent to act. Each is an Effect with one evlog wide event, like the
 // client's.
 import { Effect } from 'effect';
 import * as cli from './cli.ts';
@@ -70,27 +70,56 @@ export function startInProject(
   });
 }
 
-// A short notice into the chat the owner was in last (`newest`, '' when T3 has none): the chat it went to, or ''.
+export interface NoticeAsk {
+  text: string;
+  title: string; // of the chat it starts when no chat is open
+  chat: string; // the chat an earlier notice started ('' none)
+}
+
+export interface NoticeSent {
+  chat: string; // where it went ('' when T3 did not say which chat it started)
+  own: boolean; // a chat the notice started: the caller keeps it, so the next notice of its kind goes there too
+}
+
+// What a notice reads of the agent's T3 chats: the owner's newest open one ('' none) and whether a chat is still open.
+export interface NoticeChats {
+  newest: Effect.Effect<string, T3Unreachable>;
+  open(chat: string): Effect.Effect<boolean, T3Unreachable>;
+}
+
+// A short notice that asks the agent to act: into the chat an earlier notice of its kind started while that is open,
+// else the owner's newest open chat, else a chat of its own in `project` (never a settled or archived chat).
 export function notice(
   c: cli.Cli,
-  newest: Effect.Effect<string, T3Unreachable>,
-  text: string,
-): Effect.Effect<string, T3Unreachable | T3Refused> {
+  where: { userdata: string; project: string; chats: NoticeChats },
+  ask: NoticeAsk,
+): Effect.Effect<NoticeSent, T3Unreachable | T3Refused> {
   const label = 'send a notice';
-  return Effect.flatMap(newest, (chat) =>
-    chat
-      ? op(
-          'notice',
-          { chat },
-          Effect.flatMap(
-            Effect.tryPromise({
-              try: () => cli.thread(c, cli.sendArgs(chat), text),
-              catch: (e) => failure(label, e),
-            }),
-            (t) =>
-              t.ok ? Effect.succeed(chat) : Effect.fail(failure(label, cli.threadFailure(t, 'T3 did not take it'))),
-          ),
-        )
-      : Effect.succeed(''),
-  );
+  const send = (chat: string) =>
+    op(
+      'notice',
+      { chat },
+      Effect.flatMap(
+        Effect.tryPromise({
+          try: () => cli.thread(c, cli.sendArgs(chat), ask.text),
+          catch: (e) => failure(label, e),
+        }),
+        (t) => (t.ok ? Effect.void : Effect.fail(failure(label, cli.threadFailure(t, 'T3 did not take it')))),
+      ),
+    );
+  return Effect.gen(function* telling() {
+    const kept = ask.chat && (yield* where.chats.open(ask.chat)) ? ask.chat : '';
+    const chat = kept || (yield* where.chats.newest);
+    if (chat) {
+      yield* send(chat);
+      return { chat, own: kept !== '' };
+    }
+    const started = yield* startInProject(c, where.userdata, {
+      project: where.project,
+      projectTitle: 'Workspace',
+      title: ask.title,
+      prompt: ask.text,
+    });
+    return { chat: started, own: started !== '' };
+  });
 }

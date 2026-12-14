@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite';
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +13,7 @@ import {
   isActive,
   isAsk,
   isOpen,
+  isOpenChat,
   isSubagent,
   isWorker,
   Message,
@@ -173,7 +174,82 @@ describe('the named reads', () => {
   });
 
   test("the newest chat is the owner's own, never a worker or subagent", () => {
-    expect(readSync(path, newestOwnerChat)).toBe('lead');
+    expect(readSync(path, (db) => newestOwnerChat(db, '/none'))).toBe('lead');
+  });
+});
+
+describe("the owner's newest open chat", () => {
+  const CHECKS = '/state/checks';
+  let chatsPath = '';
+  let made = 0;
+
+  beforeEach(() => {
+    chatsPath = join(dir, `chats-${made++}.sqlite`);
+    const db = new Database(chatsPath);
+    db.run(DDL);
+    db.run("insert into projection_projects values ('app', 'App', '/w/app', null), ('checks', 'Checks', ?, null)", [
+      CHECKS,
+    ]);
+    const thread = db.prepare(
+      'insert into orchestration_v2_projection_threads (thread_id, project_id, title, updated_at, deleted_at, payload_json) values (?, ?, ?, ?, ?, ?)',
+    );
+    const own = (id: string, at: string, extra: object = {}, project = 'app', deleted: string | null = null) =>
+      thread.run(id, project, id, at, deleted, JSON.stringify({ createdBy: 'user', ...extra }));
+    own('open-old', '2026-12-01T10:00:00.000Z');
+    own('settled', '2026-12-05T10:00:00.000Z', { settledOverride: 'settled' });
+    own('archived', '2026-12-06T10:00:00.000Z', { archivedAt: '2026-12-06T11:00:00.000Z' });
+    own('deleted', '2026-12-07T10:00:00.000Z', {}, 'app', '2026-12-07T11:00:00.000Z');
+    own('check', '2026-12-08T10:00:00.000Z', {}, 'checks');
+    own('worker', '2026-12-09T10:00:00.000Z', { creationSource: 'mcp' });
+    own('unsettled', '2026-12-03T10:00:00.000Z', { settledOverride: 'unsettled' });
+    thread.run(
+      'sub',
+      'app',
+      'sub',
+      '2026-12-10T10:00:00.000Z',
+      null,
+      JSON.stringify({ createdBy: 'user', lineage: { relationshipToParent: 'subagent' } }),
+    );
+    thread.run('notice', 'app', 'notice', '2026-12-11T10:00:00.000Z', null, JSON.stringify({ createdBy: 'agent' }));
+    db.close();
+  });
+
+  const newest = () => readSync(chatsPath, (db) => newestOwnerChat(db, CHECKS));
+  const settle = (thread: string, fields: object) => {
+    const db = new Database(chatsPath);
+    db.run(
+      'update orchestration_v2_projection_threads set payload_json = json_patch(payload_json, ?) where thread_id = ?',
+      [JSON.stringify(fields), thread],
+    );
+    db.close();
+  };
+
+  test('settled, archived, deleted, check, worker and subagent chats are never picked', () => {
+    expect(newest()).toBe('unsettled');
+  });
+
+  test('a chat the owner settles drops out and one they reopen is back', () => {
+    settle('unsettled', { settledOverride: 'settled' });
+    expect(newest()).toBe('open-old');
+    settle('unsettled', { settledOverride: 'unsettled' });
+    expect(newest()).toBe('unsettled');
+  });
+
+  test('a chat is open until it is settled, archived or deleted, whoever started it', () => {
+    const open = (thread: string) => readSync(chatsPath, (db) => isOpenChat(db, thread, CHECKS));
+    expect([open('notice'), open('open-old'), open('settled'), open('archived'), open('deleted')]).toEqual([
+      true,
+      true,
+      false,
+      false,
+      false,
+    ]);
+    expect([open('check'), open('sub'), open('missing')]).toEqual([false, false, false]);
+  });
+
+  test('no open chat is an empty answer', () => {
+    for (const id of ['open-old', 'unsettled']) settle(id, { archivedAt: '2026-12-12T10:00:00.000Z' });
+    expect(newest()).toBe('');
   });
 });
 

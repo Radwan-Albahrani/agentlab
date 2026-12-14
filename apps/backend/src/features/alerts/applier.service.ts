@@ -1,7 +1,7 @@
 // The host's side: one check every few seconds reads memory, autoheal, services, the watchdog and storage, moves each
 // incident's machine, and writes the notices the hub pushes (alerts.json). The rules are utils/alerts.ts; the files it
 // reads are files.service.ts.
-import type { AlertNotice } from '@agentlab/core/host';
+import type { AlertKind, AlertNotice } from '@agentlab/core/host';
 import { runtime } from '@agentlab/core/runtime';
 import { StallWatch } from '@agentlab/core/stall-rules';
 import { wide } from '@agentlab/platform/log/wide';
@@ -177,20 +177,28 @@ export class AlertsApplierService extends Context.Service<AlertsApplierService, 
         return cid ? { agentId: id, cid } : undefined;
       });
 
-    // The notice in each agent's most recently active T3 chat, through its Accounts app; one that refused is a line in the
+    // The notice in each agent's T3 through its Accounts app (an open chat, else a chat of its own); the chat one of its
+    // kind started is kept in the file, so the next goes there while it is open. One that refused is a line in the
     // activity log.
-    const tellAgents = (tell: Tell): Effect.Effect<void> =>
+    const tellAgents = (file: AlertsFile, kind: AlertKind, tell: Tell): Effect.Effect<void> =>
       Effect.gen(function* telling() {
         for (const id of tell.agents) {
           const reach = yield* reachOf(id);
           if (!reach) continue;
-          const why = yield* Effect.promise(() =>
-            askAccounts(host, reach.agentId, reach.cid, runtime.notice, { text: tell.text }).then(
-              () => '',
+          const kept = `${id}:${kind}`;
+          const ask = { text: tell.text, title: tell.title, chat: file.chats[kept] ?? '' };
+          const sent = yield* Effect.promise(() =>
+            askAccounts(host, reach.agentId, reach.cid, runtime.notice, ask).then(
+              (answer) => answer,
               (error: unknown) => errorText(error),
             ),
           );
-          if (why) host.events.record('alert', `Could not tell ${id} in T3`, why, false);
+          if (typeof sent === 'string') {
+            host.events.record('alert', `Could not tell ${id} in T3`, sent, false);
+            continue;
+          }
+          if (sent.own) file.chats[kept] = sent.chat;
+          else delete file.chats[kept];
         }
       });
 
@@ -230,13 +238,14 @@ export class AlertsApplierService extends Context.Service<AlertsApplierService, 
         for (const n of applied) host.events.record('alert', n.title, n.body, n.phase !== 'alert');
         const notices = oneCrossing(file, applied);
         forget(file);
-        const tells: Tell[] = [];
+        const tells: [AlertKind, Tell][] = [];
         for (const n of notices) {
           const tell = n.phase === 'alert' ? readings.find((r) => r.key === n.key)?.tell : undefined;
-          if (tell) tells.push(tell);
+          if (tell) tells.push([n.kind, tell]);
         }
         host.store.dump('alerts.json', file);
-        for (const tell of tells) yield* tellAgents(tell);
+        for (const [kind, tell] of tells) yield* tellAgents(file, kind, tell);
+        if (tells.length) host.store.dump('alerts.json', file);
         if (failed.length)
           return yield* Effect.fail(new CheckFailed({ check: 'alerts', why: `Error: ${failed.join('; ')}` }));
         return notices;

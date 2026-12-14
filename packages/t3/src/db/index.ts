@@ -85,12 +85,10 @@ export function outsideChecks(checks: string): SQL {
   return sql`(${Thread.projectId} is null or ${Thread.projectId} not in (select ${Project.projectId} from ${Project} where ${Project.workspaceRoot} = ${checks}))`;
 }
 
-// A pending request that waits on the owner: its chat is live (not deleted, archived, marked settled or a subagent's)
-// and outside the checks project. Over Request joined to Thread; the "needs you" count and the chat list share it.
-export function waitsOnOwner(checks: string): SQL {
+// A chat still open: not deleted, archived, marked settled or a subagent's, and outside the checks project.
+export function isLive(checks: string): SQL {
   return (
     and(
-      eq(Request.status, 'pending'),
       isNull(Thread.deletedAt),
       isNull(field(Thread.payload, 'archivedAt')),
       sql`coalesce(${field(Thread.payload, 'settledOverride')}, '') <> 'settled'`,
@@ -98,6 +96,12 @@ export function waitsOnOwner(checks: string): SQL {
       outsideChecks(checks),
     ) ?? sql`0`
   );
+}
+
+// A pending request that waits on the owner: its chat is live. Over Request joined to Thread; the "needs you" count
+// and the chat list share it.
+export function waitsOnOwner(checks: string): SQL {
+  return and(eq(Request.status, 'pending'), isLive(checks)) ?? sql`0`;
 }
 
 // A message the owner typed in T3 itself (its app or web page).
@@ -129,19 +133,32 @@ const openT3 = (path: string, timeoutMs: number) =>
     catch: dbError,
   });
 
-// The owner's most recently active chat (one they started, not deleted), or ''.
-export const newestOwnerChat = (db: T3): Effect.Effect<string, T3DbError> =>
+// The owner's most recently active chat that is still open (one they started: never settled, archived, deleted, a
+// worker's, a subagent's or a check's), or ''. Whatever agentlab does on its own may go here, nowhere else.
+export const newestOwnerChat = (db: T3, checks: string): Effect.Effect<string, T3DbError> =>
   Effect.try({
     try: () => {
       const row = db
         .select({ id: Thread.threadId })
         .from(Thread)
-        .where(and(isNull(Thread.deletedAt), eq(field(Thread.payload, 'createdBy'), 'user')))
+        .where(and(isLive(checks), eq(field(Thread.payload, 'createdBy'), 'user'), sql`coalesce(${isWorker()}, 0) = 0`))
         .orderBy(desc(Thread.updatedAt))
         .limit(1)
         .get();
       return row?.id ?? '';
     },
+    catch: dbError,
+  });
+
+// Whether the chat is still open (see isLive), whoever started it.
+export const isOpenChat = (db: T3, thread: string, checks: string): Effect.Effect<boolean, T3DbError> =>
+  Effect.try({
+    try: () =>
+      db
+        .select({ id: Thread.threadId })
+        .from(Thread)
+        .where(and(eq(Thread.threadId, thread), isLive(checks)))
+        .get() !== undefined,
     catch: dbError,
   });
 

@@ -4,7 +4,7 @@
 import { snapshotToWire, type ChatRecord, type Routing, type Snapshot } from '@agentlab/core/bridge';
 import { activityToWire, worktreeUseToWire } from '@agentlab/core/runtime';
 import type { Activity, Project, ThreadIssue, WatchAsk, Watched, WorktreeUse } from '@agentlab/core/runtime';
-import type { ProjectChat, T3Refused, T3Unreachable } from '@agentlab/t3';
+import type { NoticeAsk, NoticeSent, ProjectChat, T3Refused, T3Unreachable } from '@agentlab/t3';
 import { asScalarString as str } from '@agentlab/platform/utils/json';
 import { Context, Effect, Layer } from 'effect';
 import { AgentCtx } from '@/core/agent-ctx.ts';
@@ -21,7 +21,7 @@ export interface RuntimeApi {
   busy: Effect.Effect<boolean, T3Unreachable>;
   inflight: Effect.Effect<[string, string][], T3Unreachable>;
   worktrees: Effect.Effect<{ known: boolean; trees: Record<string, WorktreeUse> }, T3Unreachable>;
-  notice(text: string): Effect.Effect<string, T3Unreachable | T3Refused>;
+  notice(ask: NoticeAsk): Effect.Effect<NoticeSent, T3Unreachable | T3Refused>;
   projects: Effect.Effect<Project[], T3Unreachable>;
   addProject(title: string, path: string): Effect.Effect<void, T3Unreachable | T3Refused>;
   startChat(s: ProjectChat): Effect.Effect<string, T3Unreachable | T3Refused>;
@@ -63,7 +63,7 @@ export class ChatsRuntimeService extends Context.Service<ChatsRuntimeService, Ru
             trees: Object.fromEntries([...(trees ?? [])].map(([path, use]) => [path, worktreeUseToWire(use)])),
           }),
         ),
-        notice: (text) => t3().notice(text),
+        notice: (ask) => t3().notice(ask),
         projects: Effect.suspend(() => t3().projects),
         addProject: (title, path) => t3().addProject(title, path),
         startChat: (s) => t3().startInProject(s),
