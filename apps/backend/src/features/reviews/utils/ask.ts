@@ -13,13 +13,21 @@ import { show } from './card.ts';
 import { keyOf, log, machine, save, state } from './host.ts';
 import { follow, joinBatch } from './join.ts';
 import { app, latest, noApp, OFF } from './lookup.ts';
+import { resume } from './pause.ts';
 import { enqueue } from './queue.ts';
 import * as pulls from './pulls.ts';
 import { links, read, rest, short, stackLinks, type Pr } from './read.ts';
 
-// Queue a review of repo#number (origin: the chat message that asked); returns a problem or ''.
-export async function request(repo: string, number: number, origin: Origin | null = null): Promise<string> {
+// Queue a review of repo#number (origin: the chat message that asked); returns a problem or ''. Someone asking starts it at
+// once and lifts a pause on the PR's re-reviews; `auto` is the re-review after pushes settled (rereview.ts), which doesn't.
+export async function request(
+  repo: string,
+  number: number,
+  origin: Origin | null = null,
+  auto = false,
+): Promise<string> {
   if (barred(origin?.by, origin?.approved_by)) return OFF;
+  if (!auto) resume(`${repo}#${Math.trunc(number)}`);
   const a = app();
   if (!a) return noApp();
   try {
@@ -157,6 +165,7 @@ async function askAll(prs: Pr[], stacks: Pr[], origin: Origin, by: string | null
 export async function askOne(repo: string, number: number, origin: Origin, by: string | null): Promise<string> {
   const on = by ? going(`${repo}#${number}`) : null;
   if (on && by) {
+    resume(`${repo}#${number}`); // asked again: a pause on its re-reviews is over
     // already queued or running: follow that review
     await follow(on, origin, by, false);
     await show();

@@ -857,6 +857,16 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   Stop it, and stopping a run withdraws its companion review: one not taken yet is never reviewed, one queued is
   dropped, one running is stopped. A PR whose head the companion already reviewed keeps that verdict: neither the run
   nor the companion reviews an unchanged head again (the owner asking for a review still gets one).
+- **The companion's re-reviews and who may stop them** (`apps/backend/src/features/reviews`). A pull request the companion
+  already reviewed whose head moved is reviewed again only once its head has stood still for `REREVIEW_QUIET_MS` (30
+  minutes, from the first poll that saw the head), so a run of pushes makes one review; each push restarts the wait. A
+  review someone asks for (a chat message, the hub's Review button, a Docket hand-over) starts at once. The author of a
+  pull request (its GitHub login paired with them in the hub's GitHub people) can write to the companion to stop or pause
+  its reviews of their own pull requests: one quick-tier call tells that request from anything else, code resolves which
+  of their running or queued reviews it means (it asks back only when it cannot tell), a running one stops as the owner's
+  Stop does, a queued one leaves its queue, and a pause holds that PR's re-reviews until someone asks for its review
+  again. Someone else's pull request is declined. It works with vacation mode on: the vacation path hands it to the
+  reviews instead of drafting a reply for the owner, and records it in the digest and the hub's vacation list.
 - **Storage** shows each disk's real filesystem and size, live btrfs conversion progress, and disk images no agent
   uses (look inside, archive or delete, admins only; the same as `agentctl disk`).
 - The gate allows any verified user with an agent onto `hub_domain` (admins always); `coolify_domain` stays admins only.

@@ -150,6 +150,14 @@ export async function route(msg: Message): Promise<void> {
     if (chat.actsAsOwner(ch) && config.feature(chat.keyOf(ch), 'errands')) await requests.notice(ev);
     return;
   }
+  // an author asking to stop or pause the reviews of their own pull requests: the reviews take it, whatever else they may do here
+  if (user && !isOwner(user) && !dryRun() && reviews.ownsPulls(user) && (await botReads(msg))) {
+    const done = await reviews.control(user, words);
+    if (done) {
+      await chat.post(ch, tts, done.plain, { md: done.md });
+      return;
+    }
+  }
   if (
     !isOwner(user) &&
     !threadCase(ch, tts) &&
