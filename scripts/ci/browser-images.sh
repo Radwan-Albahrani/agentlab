@@ -16,7 +16,11 @@ declare -A running  # pid -> what it does
 start() {
   local what=$1
   shift
-  "$@" &
+  (
+    s=$SECONDS
+    "$@"
+    echo "$what: $((SECONDS - s)) s"
+  ) &
   running[$!]=$what
 }
 
