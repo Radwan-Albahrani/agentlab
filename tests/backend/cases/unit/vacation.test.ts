@@ -897,7 +897,7 @@ test('a message whose chat cannot start for the usage limit waits for the reset 
   expect(events('vacation_failed')).toEqual([]);
   expect(Object.values(state.tasks).filter(reply.isVacation)).toEqual([]);
   expect(pending()).toHaveLength(1);
-  expect(sentTo('D_OWNER').some((m) => JSON.stringify(m).includes('wrote to you'))).toBe(true); // the head posted, then deleted
+  expect(sentTo('D_OWNER').some((m) => JSON.stringify(m).includes('wrote to you'))).toBe(false); // no card until it can go on
   expect(sentTo('D_U_ALEX')).toHaveLength(1); // the sender was told a reply is on its way
   expect(JSON.stringify(sentTo('D_U_ALEX')[0])).toContain('A reply is on its way');
   started.mockResolvedValue(['T_VAC', '']);

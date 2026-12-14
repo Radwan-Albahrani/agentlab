@@ -4,7 +4,12 @@
 // the core's companion config. Each one is a handle that reads the registered module when it is used, so a module's spy
 // or reload is seen at once.
 import { lazy, registry } from '@/core/utils/lazy.ts';
-import type { cases as Cases, errands as Errands, inbox as Inbox } from '../../cases/index.ts';
+import type {
+  cases as Cases,
+  errands as Errands,
+  inbox as Inbox,
+  vacationTeam as VacationTeam,
+} from '../../cases/index.ts';
 import type { gate as Gate, notices as Notices } from '../../outbox/index.ts';
 import type { drafts as Drafts, polls as Polls, posts as Posts } from '../../posts/index.ts';
 
@@ -30,6 +35,7 @@ export interface Host {
   readonly notices: typeof Notices;
   readonly polls: typeof Polls;
   readonly posts: typeof Posts;
+  readonly vacationTeam: typeof VacationTeam;
 }
 
 const host = registry<Host>('the tasks are not started: the companion registers what they need at start');
@@ -44,3 +50,4 @@ export const inbox = lazy(() => use().inbox);
 export const notices = lazy(() => use().notices);
 export const polls = lazy(() => use().polls);
 export const posts = lazy(() => use().posts);
+export const vacationTeam = lazy(() => use().vacationTeam);
