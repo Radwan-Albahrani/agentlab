@@ -17,6 +17,11 @@ import * as publish from './publish.ts';
 
 const secs = (ms: number): string => (ms / SECOND_MS).toFixed(1);
 
+let doing = ''; // the step of the pass under way
+
+// What the pass is doing now ('' between passes).
+export const stepNow = (): string => doing;
+
 // One pass's clock: ms per step (the tasks' steps summed) and the slowest task, so a slow pass says where its
 // time went.
 export class Pass {
@@ -26,8 +31,10 @@ export class Pass {
 
   async step(name: string, fn: () => unknown, label = ''): Promise<number> {
     const began = performance.now();
+    doing = label || name;
     // an agent away for a restart is no failure: the next pass tries again (t3.restarting says it once, at info)
     await guarded(label || name, fn);
+    doing = '';
     const took = performance.now() - began;
     this.took.set(name, (this.took.get(name) ?? 0) + took);
     return took;
@@ -102,7 +109,7 @@ export async function poll(): Promise<never> {
     if (took > config.SLOW_POLL_MS) {
       // every answer waits for the pass that sees its turn end
       const n = Object.keys(state.tasks).length;
-      log.info(`slow poll: ${secs(took)} s for ${p.tasks} of ${n} tasks: ${p.summary()}`);
+      log.info(`slow poll: ${secs(took)} s for ${p.tasks} of ${n} live tasks: ${p.summary()}`);
     }
   }
 }

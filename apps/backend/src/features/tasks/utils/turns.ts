@@ -13,7 +13,7 @@ import { postLine, quiet, setLine, THINKING } from './lines.ts';
 import * as jobs from './runner.ts';
 import { resumeTurn, turnId, turnJob, type SendData, type StartData } from './turn-data.ts';
 import type { Place, Task, TurnBy } from './shapes.ts';
-import { keyOf, save, state } from './state.ts';
+import { keyOf, save, state, taskOf } from './state.ts';
 import { pausedLine, sayLine } from './waits.ts';
 
 function lastTry(job: Job): boolean {
@@ -36,7 +36,7 @@ async function inTurn<R>(k: string, fn: () => Promise<R>): Promise<R> {
 }
 
 async function runStart(d: StartData, job: Job): Promise<void> {
-  const task = state.tasks[d.task];
+  const task = taskOf(d.task);
   if (!task) return; // dropped meanwhile
   let tid = d.thread || task.thread;
   if (!tid) {
@@ -85,7 +85,7 @@ async function startFailed(task: Task, d: StartData, err: string): Promise<void>
 }
 
 async function runSend(d: SendData, job: Job): Promise<void> {
-  const task = state.tasks[d.task];
+  const task = taskOf(d.task);
   if (!task) return;
   if (!d.sent) {
     let res: t3.Reply = { ok: false, error: '' };
@@ -128,7 +128,7 @@ jobs.register(
     (d, job, cancelled) => {
       // cancelled by the owner: the chat this turn started or spoke to stops
       cancelled.addEventListener('abort', () => {
-        const thread = state.tasks[d.task]?.thread;
+        const thread = taskOf(d.task)?.thread;
         if (thread) void t3.stop(thread).catch(() => undefined);
       });
       return inTurn(d.task, () => (d.kind === 'start' ? runStart(d, job) : runSend(d, job)));

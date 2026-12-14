@@ -24,7 +24,7 @@ import {
   type Verdict,
 } from './batch.ts';
 import { doneMd, finished, NO_COUNTS, resetOf, show, statusLine } from './card.ts';
-import { config, COMP, jobs, keyOf, log, machine, prompts, reviewOf, save, state } from './host.ts';
+import { config, COMP, jobs, keyOf, log, machine, prompts, reviewOf, save, state, taskOf, tasksIn } from './host.ts';
 import { now, OFF } from './lookup.ts';
 import { publishing, tellAuthor, verdictFrom } from './posted.ts';
 import { batchIdOf } from './queue.ts';
@@ -48,7 +48,7 @@ export async function finish(
   Object.assign(e, { detail, link: link || e.url, ended: now() });
   delete e.paused;
   delete e.signin;
-  const t = state.tasks[e.task ?? ''];
+  const t = taskOf(e.task ?? '');
   if (verdict !== 'asked' && t?.thread) {
     // its checkouts go now (a question keeps them)
     const res = await t3.release(t.thread);
@@ -177,7 +177,7 @@ export async function followReruns(): Promise<void> {
   const reruns = state.review_reruns ?? [];
   const each = [...reruns];
   for (const e of each) {
-    const t = state.tasks[e.task ?? ''];
+    const t = taskOf(e.task ?? '');
     if (t && (publishing.has(e.task ?? '') || machine.running(t) || (await remind(e, t)))) continue;
     reruns.splice(reruns.indexOf(e), 1);
     if (t) await finish(e, ...ended(t, Boolean(e.nudged)), '', [t.channel, t.thread_ts]);
@@ -274,7 +274,7 @@ export async function reopen(b: ReviewBatch, e: ReviewEntry): Promise<void> {
 async function followBatch(b: ReviewBatch): Promise<boolean> {
   let changed = false;
   for (const e of b.prs ?? []) {
-    const t = state.tasks[e.task ?? ''];
+    const t = taskOf(e.task ?? '');
     if ((e.state === 'asked' || e.state === 'failed' || e.state === 'stopped') && t && machine.running(t)) {
       await reopen(b, e);
       changed = true;
@@ -318,9 +318,9 @@ async function followBatch(b: ReviewBatch): Promise<boolean> {
 function recoverBatch(k: string, t: Task): ReviewBatch | null {
   const card = t.trigger_ts;
   if (!card || !t.thread_ts) return null;
-  const tasks = Object.entries(state.tasks).filter(
-    ([, x]) => reviewOf(x).id && x.channel === t.channel && x.thread_ts === t.thread_ts && x.trigger_ts === card,
-  );
+  const tasks = tasksIn(t.channel, t.thread_ts)
+    .filter((x) => reviewOf(x).id && x.trigger_ts === card)
+    .map((x): [string, Task] => [keyOf(x), x]);
   if (!tasks.some(([key]) => key === k)) return null;
   const prs = tasks
     .sort(([, x], [, y]) => x.start.localeCompare(y.start))

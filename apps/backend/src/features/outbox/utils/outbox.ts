@@ -273,7 +273,7 @@ async function inOrder(k: string, fn: () => Promise<void>): Promise<void> {
 }
 
 async function runDeliver(d: DeliverData, job: Job): Promise<void> {
-  const task = store.state.tasks[d.task];
+  const task = store.taskOf(d.task);
   const it = task ? ledger.get(task, d.item) : undefined;
   if (!task || it?.state !== 'received') return; // gone, or already acted on: never twice
   const box = join(outboxFolder(), task.outbox);

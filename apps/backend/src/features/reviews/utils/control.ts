@@ -9,7 +9,7 @@ import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { z } from 'zod';
 import { run } from './batch.ts';
-import { COMP, config, log, machine, state, tasks } from './host.ts';
+import { COMP, config, log, machine, state, taskOf, tasks } from './host.ts';
 import { dropQueued } from './join.ts';
 import { isPaused, pause, resume } from './pause.ts';
 import { short } from './read.ts';
@@ -78,7 +78,7 @@ function parse(answer: string): Said | null {
 
 // Stop one review through the path the owner's Stop uses; '' when it stopped, else why not.
 async function stop(e: ReviewEntry, by: string): Promise<string> {
-  const task = state.tasks[e.task ?? ''];
+  const task = taskOf(e.task ?? '');
   if (task && machine.running(task)) return tasks.stopByOwner(task, by);
   if (e.state === 'queued' && (await dropQueued(e, `${by} stopped it`))) return '';
   return 'it is starting just now, ask again in a minute';
