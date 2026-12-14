@@ -113,6 +113,12 @@ picks the cut-off turns back up by itself). `agentctl update --resume` skips the
 
 - Nightly updates: set `[updates] agentlab = "daily"` and run `agentctl install --only units`; `"off"` stops them. A
   failed night shows in `doctor`.
+- A private GitHub repo as `origin` (a company's fork): set `[updates] git_auth = "host-agent"` and the pull uses the
+  host agent's own GitHub sign-in, so the machine keeps no deploy key or token of its own. The host agent must be on
+  (`[host_agent] enabled = true`) and signed in to GitHub, with read access to the fork: an admin signs it in on the hub
+  (Agents → host → Sign-ins). Without that, `agentctl update` stops and says so, and `agentctl doctor` flags it. The
+  token reaches git through the environment of that one fetch only; an `origin` that isn't on github.com is fetched
+  plainly, with a warning.
 - Inside each agent, T3, Claude Code and Codex keep themselves current every `agent_tools_hours` (0 turns that off),
   and a new T3 goes live at the next idle moment; the agent's `~/logs/updater.log` has the details.
 - In a hurry while someone's mid-turn: `agentctl apply --force` restarts them anyway, after you've warned them.

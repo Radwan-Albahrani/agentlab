@@ -43,6 +43,7 @@ import { UpdatesRecordsService, type UpdatesRecords } from './record.service.ts'
 import { UpdatesReloadService, type UpdatesReload } from './reload.service.ts';
 import { UpdatesRolloutService, type UpdatesRollout } from './rollout.service.ts';
 import { UpdatesSafeupdateService, type UpdatesSafeupdate } from './safeupdate.service.ts';
+import { fetchArgs, ghToken, githubRepo, hostAgentNotSignedIn, TOKEN_ENV } from './utils/gitauth.ts';
 import { HEAVY_WAIT_S } from './utils/safeupdate.ts';
 import type { Reloaded } from './utils/reload.ts';
 import type { RunFailure } from './utils/types.ts';
@@ -126,8 +127,9 @@ export interface UpdatesCommandApi {
   record(cfg: Cluster, result: UpdateRecord): Effect.Effect<UpdateRecord>;
   git(args: string[], check?: boolean): Effect.Effect<[number, string], Fails>;
   head: Effect.Effect<string, Fails>;
-  // fast-forward the checkout to origin/<branch>: [from, to]
-  pull(branch: string): Effect.Effect<[string, string], Fails>;
+  // fast-forward the checkout to origin/<branch>: [from, to]; with `cfg` and [updates] git_auth = "host-agent", a
+  // GitHub origin is fetched with the host agent's GitHub sign-in
+  pull(branch: string, cfg?: Cluster): Effect.Effect<[string, string], Fails>;
   // [[run id, thread id]] of T3 turns without a finished status, as the agent reports them; none when it is stopped or
   // can't answer
   inflight(cfg: Cluster, agent: AgentCfg): Effect.Effect<[string, string][], Fails>;
@@ -185,12 +187,44 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
     // the commit the checkout is at, '' when it can't be told
     const safeHead = Effect.catchTag(head, 'Failed', () => Effect.succeed(''));
 
-    const pull = (branch: string): Effect.Effect<[string, string], Fails> =>
+    // the host agent's GitHub token; null when it is off or not signed in to GitHub
+    const hostAgentToken = (cfg: Cluster): Effect.Effect<string | null> =>
+      Effect.gen(function* finding() {
+        const ha = cfg.host_agent;
+        if (!ha.enabled || !(yield* hostAgent.signedIn(ha.home))['gh']) return null;
+        return ghToken((yield* hostAgent.readSignIn(ha.home, 'gh')) ?? null);
+      });
+
+    // origin/<branch> fetched: plainly, or with the host agent's GitHub sign-in when [updates] git_auth = "host-agent"
+    // asks for it
+    const fetch = (branch: string, cfg?: Cluster): Effect.Effect<void, Fails> =>
+      Effect.gen(function* fetching() {
+        if (cfg?.updates.git_auth === 'host-agent') {
+          const repo = githubRepo((yield* git(['remote', 'get-url', 'origin'], false))[1]);
+          if (repo) {
+            const token = yield* hostAgentToken(cfg);
+            if (!token) return yield* new Failed(hostAgentNotSignedIn(repo, cfg.host_agent.enabled));
+            const [rc, out] = yield* util.run(['git', '-C', CHECKOUT, ...fetchArgs(repo, branch)], {
+              check: false,
+              env: { ...process.env, [TOKEN_ENV]: token, GIT_TERMINAL_PROMPT: '0' },
+            });
+            if (!rc) return;
+            return yield* new Failed(
+              `fetching ${repo} with the host agent's GitHub sign-in failed (it needs read access to the repository): ` +
+                (out.trim().split('\n').at(-1) ?? ''),
+            );
+          }
+          yield* util.warn('git_auth = "host-agent": origin is not a github.com repository; fetching without it');
+        }
+        yield* git(['fetch', '--quiet', 'origin', branch]);
+      });
+
+    const pull = (branch: string, cfg?: Cluster): Effect.Effect<[string, string], Fails> =>
       Effect.gen(function* pulling() {
         if ((yield* git(['rev-parse', '--is-inside-work-tree'], false))[0])
           return yield* new Failed(notCheckout(CHECKOUT));
         const before = yield* head;
-        yield* git(['fetch', '--quiet', 'origin', branch]);
+        yield* fetch(branch, cfg);
         const changed = (yield* git(['diff', '--name-only', 'HEAD']))[1].split('\n').filter((p) => p.trim());
         if (changed.length && (yield* git(['diff', '--quiet', `origin/${branch}`, '--', ...changed], false))[0])
           return yield* new Failed(localChanges(CHECKOUT, branch, changed.join(' ')));
@@ -491,7 +525,7 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
         const held = process.env['AGENTLAB_HELD'];
         if (held && !opts.force) {
           // the launcher judged the checkout as it was: a newer commit on the branch is a new release, so pull first
-          const [before, after] = yield* steps.run('pull code', pull(branch), pullResult);
+          const [before, after] = yield* steps.run('pull code', pull(branch, cfg), pullResult);
           if (before !== after) {
             yield* util.say(
               `  agentlab ${before} -> ${after}: release ${held} stays held; continuing with the new code`,
@@ -538,7 +572,7 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
             yield* util.say(`  ${later}`);
             return { kind: 'done', record: yield* close(later, out, 'warn') } satisfies Prepared;
           }
-          const [before, after] = yield* steps.run('pull code', pull(branch), pullResult);
+          const [before, after] = yield* steps.run('pull code', pull(branch, cfg), pullResult);
           if (before !== after) {
             yield* util.say(`  agentlab ${before} -> ${after}; continuing with the new code`);
             process.env['AGENTLAB_UPDATE_FROM'] = before;

@@ -920,6 +920,58 @@ describe('Status', () => {
     }
   });
 
+  test('a sign-in file is read only as a regular file in its home, never through a link', async () => {
+    const [home, done] = tempDir();
+    try {
+      expect(await run(ha.state.readSignIn(home, 'gh'))).toBeUndefined();
+      mkdirSync(`${home}/.config/gh`, { recursive: true });
+      writeFileSync(`${home}/elsewhere.yml`, 'github.com: {}');
+      symlinkSync(`${home}/elsewhere.yml`, `${home}/.config/gh/hosts.yml`);
+      expect(await run(ha.state.readSignIn(home, 'gh'))).toBeUndefined();
+      rmSync(`${home}/.config/gh/hosts.yml`);
+      writeFileSync(`${home}/.config/gh/hosts.yml`, 'github.com: {}');
+      expect(await run(ha.state.readSignIn(home, 'gh'))).toBe('github.com: {}');
+      expect(await run(ha.state.readSignIn(home, 'unknown'))).toBeUndefined();
+      rmSync(`${home}/.config/gh/hosts.yml`);
+      mkdirSync(`${home}/.config/gh/hosts.yml`);
+      expect(await run(ha.state.readSignIn(home, 'gh'))).toBeUndefined();
+    } finally {
+      done();
+    }
+  });
+
+  test('doctor checks the GitHub sign-in only when git_auth = "host-agent" needs it', async () => {
+    const [d, done] = tempDir();
+    try {
+      running(true);
+      ha = make({ isRoot: Effect.succeed(true) });
+      const none = new Checks();
+      await run(ha.checks.checks(on({ cluster__data: d }), none));
+      expect(none.items.some((x) => x.id === 'host-agent-github')).toBe(false);
+
+      const cfg = on({ cluster__data: d, updates__git_auth: 'host-agent' });
+      const out = new Checks();
+      await run(ha.checks.checks(cfg, out));
+      const missing = out.items.find((x) => x.id === 'host-agent-github');
+      expect(missing?.ok).toBe(false);
+      expect(missing?.message).toContain('not signed in to GitHub');
+
+      const hosts = `${cfg.host_agent.home}/${hostagent.SIGN_INS['gh']}`;
+      mkdirSync(dirname(hosts), { recursive: true });
+      writeFileSync(hosts, 'github.com:\n    oauth_token: gho_x\n');
+      const signed = new Checks();
+      await run(ha.checks.checks(cfg, signed));
+      expect(signed.items.find((x) => x.id === 'host-agent-github')?.ok).toBe(true);
+
+      const off = new Checks();
+      paths.unit = '/nonexistent';
+      await run(ha.checks.checks(resolve(ONE, { updates__git_auth: 'host-agent' }), off));
+      expect(off.items.find((x) => x.id === 'host-agent-github')?.message).toContain('host agent: off');
+    } finally {
+      done();
+    }
+  });
+
   test('doctor only speaks when it is on or left behind', async () => {
     const c = new Checks();
     paths.unit = '/nonexistent';
