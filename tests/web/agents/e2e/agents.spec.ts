@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import {
+  atRest,
   fakeKeyboard,
   group,
   guard,
@@ -410,6 +411,8 @@ test('the MCP server form on a phone at 320 and 390 rides the keyboard: its fiel
     await keyboard(page, 300);
     // the whole sheet, its fields and its Add sit above the keyboard
     await expect.poll(async () => bottom(await form.boundingBox())).toBeLessThanOrEqual(700 - 300);
+    // it can still be gliding up to its place: the keyboard met it while it opened
+    await atRest(form);
     for (const part of [
       form.getByRole('button', { name: 'Add' }),
       form.getByRole('textbox', { name: 'Name' }),
