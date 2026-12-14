@@ -14,6 +14,7 @@ import {
   VACATION_PLACES,
   TRIAGE_UNKNOWN,
   VACATION_AFTER_RESET_MS,
+  VACATION_GREETING_WAIT_MS,
   VACATION_REPLY_GAP_MS,
   VACATION_SEARCH_MS,
   VACATION_SETTLE_MS,
@@ -24,6 +25,8 @@ import {
   VACATION_VIA,
   batchReady,
   exclusionsFrom,
+  firstName,
+  greetingOnly,
   markerLine,
   waitingText,
   inPlaces,
@@ -37,24 +40,40 @@ import {
 import { DAY_MS } from '@agentlab/platform/utils/time';
 import { chat, slack } from '@/features/channels/index.ts';
 import { config, log, ownerIn } from '@/core/companion-config.ts';
+import * as cases from './cases.ts';
 import * as errands from './errands.ts';
 import { notices } from '@/features/outbox/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import * as requests from './requests.ts';
 import * as review from './vacation-review.ts';
 import {
+  asked as askedOf,
   current,
   active,
   convKey,
   event,
   memberChannels,
+  newest,
   oldPlaces,
+  openCase,
   record,
   isVacation,
   untilWord,
+  withdrawDraft,
 } from './vacation-reply.ts';
 import * as vacationTeam from './vacation-team.ts';
-import { key, later, prompts, save, state, tasking as tasks, type Json, type Request } from '@/features/tasks/index.ts';
+import {
+  key,
+  keyOf,
+  later,
+  prompts,
+  save,
+  state,
+  tasking as tasks,
+  type Json,
+  type Request,
+  type Task,
+} from '@/features/tasks/index.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 import { asString as str } from '@agentlab/platform/utils/json';
 import { errorText } from '@agentlab/platform/utils/text';
@@ -203,16 +222,31 @@ function collect(
   p.first ??= p.last;
   save();
   log.info('vacation: message seen from', user, 'in', ch);
-  settleSoon();
+  settleSoon(greeting(p) ? VACATION_GREETING_WAIT_MS : VACATION_SETTLE_MS);
 }
+
+// So far only a greeting or the person's name, and not one that already waited for a limit's reset: it waits for the real message.
+const greeting = (p: Request): boolean => !p.held && greetingOnly(p.texts, firstName(slack().name(ownerIn('slack'))));
 
 // A conversation is handled as soon as no more of it is arriving, not at some later pass: a timer for the moment it settles.
 let epoch = 0;
-function settleSoon(sleep: (ms: number) => Promise<unknown> = Bun.sleep): void {
+function settleSoon(ms: number, sleep: (ms: number) => Promise<unknown> = Bun.sleep): void {
   const mine = epoch;
-  void sleep(VACATION_SETTLE_MS + 50).then(() => {
+  void sleep(ms + 50).then(() => {
     if (mine === epoch) tick();
   });
+}
+
+// One conversation's batches are handled one after the other: a later one finds the case the earlier one opened.
+const ordered = new Map<string, Promise<void>>();
+function inOrder(conv: string, fn: () => Promise<void>): Promise<void> {
+  const run = (ordered.get(conv) ?? Promise.resolve()).then(fn, fn);
+  const kept = run.catch(() => undefined);
+  ordered.set(conv, kept);
+  void kept.then(() => {
+    if (ordered.get(conv) === kept) ordered.delete(conv);
+  });
+  return run;
 }
 
 // What waits for a conversation to settle no longer acts (a stopped companion, a test's end).
@@ -244,10 +278,10 @@ export function tick(): void {
   const now = Date.now();
   for (const [k, p] of Object.entries(rec.pending)) {
     const last = p.last ?? 0;
-    if (!batchReady(p.first ?? last, last, now)) continue;
+    if (!batchReady(p.first ?? last, last, now, greeting(p))) continue;
     delete rec.pending[k];
     save();
-    later('vacation reply', () => handle(p));
+    later('vacation reply', () => inOrder(convOf(p), () => handle(p)));
   }
   review.tick();
   const v = current();
@@ -338,8 +372,9 @@ export async function handle(p: Request): Promise<void> {
     skip('vacation mode was turned off');
     return;
   }
-  const conv = convKey(p.ch, p.thread_ts ?? (p.im ? null : p.ts), p.im);
-  if (Date.now() - (record().replied[conv] ?? 0) < VACATION_REPLY_GAP_MS) {
+  // a case of this conversation that has not answered yet takes the message in
+  const open = openCase(convOf(p));
+  if (!open && Date.now() - (record().replied[convOf(p)] ?? 0) < VACATION_REPLY_GAP_MS) {
     skip('answered a moment ago');
     return;
   }
@@ -347,7 +382,65 @@ export async function handle(p: Request): Promise<void> {
     skip('you already answered');
     return;
   }
-  await start(p, scope, current());
+  if (open) await join(open, p, scope);
+  else await start(p, scope, current());
+}
+
+// The conversation a collected request belongs to, as replies are counted.
+const convOf = (p: Request): string => convKey(p.ch, p.thread_ts ?? (p.im ? null : p.ts), p.im);
+
+// The head card in the owner's DM: who wrote, where, the messages (the newest ones when long) and what is being done.
+function cardBlocks(who: string, scope: Scope, p: Request, link: string, asked: string, trivial: boolean): unknown[] {
+  const s = slack();
+  const md =
+    `:herb: **${who}** wrote to you ${whereOf(scope, p.ch, p.im)} while you are away` +
+    (link ? ` · <${link}|open>` : '') +
+    '\n' +
+    quote(newest(asked, 400));
+  return [
+    ...s.blocks(
+      md,
+      trivial
+        ? 'A plain note that you are away goes back.'
+        : 'Working on a reply. Anything only you can answer waits for you here.',
+    ),
+    ...(trivial ? [] : [s.buttonsBlock([['errand_stop', 'Stop', 'stop', 'danger']])]),
+  ];
+}
+
+// More from the sender before the reply went: it joins their case. The case's card shows all of it, the earlier draft is
+// withdrawn, and the agent drafts again with everything: still one card and one reply.
+async function join(task: Task, p: Request, scope: Scope): Promise<void> {
+  const s = slack();
+  const who = s.name(p.user);
+  const said = p.texts.join('\n').trim();
+  const k = keyOf(task);
+  cases.heard(task, p.user, said, p.files);
+  await errands.replaceWaiting(task, `${who} wrote again; a new draft follows`);
+  withdrawDraft(task);
+  (record().arrived ??= {})[k] ??= p.first ?? Date.now();
+  const [lines, files] = await errands.gather(p, task.outbox);
+  const all = askedOf(task);
+  (record().context ??= {})[k] = lines.slice(-15).map((l) => l.slice(0, 300));
+  (record().tiers ??= {})[k] = ['a later message joined the case: draft redone'];
+  save();
+  try {
+    await s.client.chat.update({
+      channel: task.channel,
+      ts: task.thread_ts,
+      text: `${who} wrote to you while you are away: ${firstSentence(all, 120)}`,
+      blocks: cardBlocks(who, scope, p, task.source ?? '', all, false) as never,
+    });
+  } catch (error) {
+    log.warn('vacation: the card could not be updated:', errorText(error));
+  }
+  log.info('vacation: a message joined the case', k);
+  await tasks.passOn(
+    task,
+    prompts.vacationMore({ who, owner: s.name(ownerIn('slack')), more: said, all, lines, files }),
+    p.ts,
+    p.user,
+  );
 }
 
 // --- the owner's past replies, for tone and the usual answers -------------------------------------------------------------
@@ -478,23 +571,10 @@ async function start(p: Request, scope: Scope, v: Vacation): Promise<void> {
   const look = await firstLook(p, who, owner, where, asked);
   if (!look) return;
   const tiers = [`first look: quick tier (${look.trivial ? 'trivial' : 'not trivial'})`];
-  const md =
-    `:herb: **${who}** wrote to you ${where} while you are away` +
-    (link ? ` · <${link}|open>` : '') +
-    '\n' +
-    quote(firstSentence(asked, 400));
   const posted = await s.client.chat.postMessage({
     channel: dm,
     text: `${who} wrote to you while you are away: ${firstSentence(asked, 120)}`,
-    blocks: [
-      ...s.blocks(
-        md,
-        look.trivial
-          ? 'A plain note that you are away goes back.'
-          : 'Working on a reply. Anything only you can answer waits for you here.',
-      ),
-      ...(look.trivial ? [] : [s.buttonsBlock([['errand_stop', 'Stop', 'stop', 'danger']])]),
-    ] as never,
+    blocks: cardBlocks(who, scope, p, link, asked, look.trivial) as never,
   });
   const head = String(posted.ts ?? '');
   const folder = `req-${ch}-${p.ts.replace('.', '')}`;

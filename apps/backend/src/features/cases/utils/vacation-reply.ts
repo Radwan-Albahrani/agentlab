@@ -31,7 +31,7 @@ import {
   type Task,
   type VacationRecord,
 } from '@/features/tasks/index.ts';
-import { firstSentence, quote } from '@agentlab/platform/chat/text';
+import { quote } from '@agentlab/platform/chat/text';
 
 // What the ledger notes on a reply vacation mode sent without the owner's OK.
 export const AUTO_NOTE = 'vacation mode: sent without your OK';
@@ -100,9 +100,52 @@ export const convKey = (ch: string, thread: string | null, im: boolean): string 
 const taskConv = (task: Task): string =>
   convKey(task.source_ch ?? '', task.source_thread ?? null, task.source_im ?? false);
 
-// What the person asked, as the case holds it ('' when not found).
+// What the sender wrote, as the case holds it: every message of theirs, oldest first ('' when not found).
 export function asked(task: Task): string {
-  return ledger.items(task).find((i) => i.kind === 'in')?.text ?? '';
+  return ledger
+    .items(task)
+    .filter((i) => i.kind === 'in' && !i.private && i.by === task.party?.user)
+    .map((i) => i.text ?? '')
+    .filter(Boolean)
+    .join('\n');
+}
+
+// What a card quotes of the messages: all of them, or the newest ones when they are long.
+export function newest(text: string, limit: number): string {
+  const t = text.replace(/[*_`#>]/g, '').trim();
+  const all = Array.from(t);
+  return all.length <= limit
+    ? t
+    : `…${all
+        .slice(-(limit - 1))
+        .join('')
+        .trimStart()}`;
+}
+
+// The case a new message in this conversation joins: one vacation mode opened whose real reply has not gone yet. It is being
+// drafted or checked, or its draft waits for the person (a holding reply may have gone). Once the real reply went (or was
+// approved, or the person chose not to reply), a later message is its own follow-up.
+export function openCase(conv: string): Task | null {
+  for (const task of Object.values(state.tasks)) {
+    if (!isVacation(task) || taskConv(task) !== conv || task.closed) continue;
+    const replies = ledger.items(task).filter((i) => i.kind === 'message' && i.to === 'requester');
+    if (replies.some((i) => ['approved', 'sent', 'rejected'].includes(i.state))) continue;
+    if (machine.running(task) || replies.some((i) => ['received', 'awaiting_owner'].includes(i.state))) return task;
+  }
+  return null;
+}
+
+// The draft under review, or one the agent has handed in and not yet checked, is withdrawn: a newer message makes it stale.
+// (A draft waiting on the person is replaced by errands.replaceWaiting.)
+export function withdrawDraft(task: Task): void {
+  const rec = record();
+  for (const [k, r] of Object.entries(rec.reviews ?? {})) if (r.task === keyOf(task)) delete rec.reviews?.[k];
+  for (const it of ledger.items(task)) {
+    if (it.kind === 'message' && it.to === 'requester' && it.state === 'received') {
+      ledger.move(task, it, 'replaced', 'a newer message from the sender joined the case');
+    }
+  }
+  save();
 }
 
 // Where it came from, in words.
@@ -160,7 +203,7 @@ export function begin(task: Task, it: Item): void {
     draft: it.text ?? '',
     round: 0,
     deep: false,
-    held: false,
+    held: wasHeld(task),
     byOwner,
     tries: 0,
     notBefore: 0,
@@ -205,26 +248,40 @@ export function frame(task: Task, text: string): string {
   const owner = chat.name(ownerIn('slack'));
   const said = asked(task);
   const link = task.source ?? '';
-  const context = said ? `${quote(firstSentence(said, 200))}${link ? `\n<${link}|your message>` : ''}\n\n` : '';
+  const context = said ? `${quote(newest(said, 200))}${link ? `\n<${link}|your message>` : ''}\n\n` : '';
   return `${markerLine(owner)}\n${context}${text.trim()}`;
 }
 
 // A reply went: it counts against this conversation's gap, and is one of the day's sent replies.
 export function sent(task: Task, it: Item): void {
   record().replied[taskConv(task)] = Date.now();
+  forgetHolding(task);
   save();
   const who = cases.who(task);
   event(VACATION_EVENTS.sent, `Replied to ${who}`, { task: keyOf(task), to: who, detail: it.text ?? '' });
 }
 
-// The holding reply went: it counts against this conversation's gap too, so a second message there is not asked again.
+// The holding reply went: it counts against this conversation's gap too, and the case remembers the sender was told, so
+// a later draft of it is not held by the gap and the sender is not told twice.
 export function holdingSent(task: Task): void {
   record().replied[taskConv(task)] = Date.now();
+  (record().holding ??= {})[keyOf(task)] = true;
+  save();
+}
+
+// The sender of this case was already told it was passed on.
+export const wasHeld = (task: Task): boolean => record().holding?.[keyOf(task)] === true;
+
+// The case ended (its reply went, the person chose not to reply, it failed or was stopped): nothing more is drafted for it.
+// Not `answered`: that runs while the case still waits for the person, right after its holding reply.
+export function forgetHolding(task: Task): void {
+  if (record().holding) delete record().holding?.[keyOf(task)];
   save();
 }
 
 // The person chose not to reply (or to write the reply themselves, which is `sent`).
 export function declined(task: Task): void {
+  forgetHolding(task);
   const who = cases.who(task);
   event(VACATION_EVENTS.skipped, `Left alone: ${who}`, {
     task: keyOf(task),
@@ -248,6 +305,7 @@ export function doneEditing(task: Task): void {
 
 // A reply that could not be sent.
 export function failed(task: Task, why: string): void {
+  forgetHolding(task);
   event(VACATION_EVENTS.failed, `Could not reply to ${cases.who(task)}`, {
     task: keyOf(task),
     to: cases.who(task),

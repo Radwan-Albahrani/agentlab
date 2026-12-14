@@ -598,6 +598,30 @@ export function vacation(a: VacationAsk): string {
   );
 }
 
+export interface VacationMore {
+  who: string; // the sender
+  owner: string; // the person who is away
+  more: string; // what they wrote since
+  all: string; // everything they wrote, oldest first
+  lines: readonly string[]; // the conversation around it
+  files: readonly string[]; // files of the new messages, downloaded for the agent
+}
+
+// Vacation mode: the sender wrote again before the reply went. The earlier draft is withdrawn; one reply answers it all.
+export function vacationMore(a: VacationMore): string {
+  return (
+    `${a.who} wrote more to ${a.owner} in the same conversation, before any reply went:\n\n${a.more}\n\n---\n` +
+    `Everything ${a.who} wrote so far, oldest first:\n${a.all}\n\nThe conversation around it:\n` +
+    (a.lines.slice(-40).join('\n') || '(nothing else)') +
+    (a.files.length
+      ? `\n\nAttachments of the new messages, downloaded for you:\n${a.files.map((f) => `- ${f}`).join('\n')}`
+      : '') +
+    `\n\nYour earlier draft, if you made one, is withdrawn and will not go. Write one new reply to ${a.who} that answers all` +
+    ' they wrote, under the same rules as before (one message to them, "safe" and "details", nothing committed, nothing' +
+    ` invented). If nothing needs an answer, send {"type": "no_action", "why": "..."}.`
+  );
+}
+
 export interface VacationLook {
   who: string; // the sender
   owner: string; // the person who is away

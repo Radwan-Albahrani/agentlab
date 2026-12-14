@@ -1,7 +1,17 @@
-import { OWNER, bot, click, fresh, receive, setSettings, user } from '#tests/backend/support/companion/harness.ts';
+import {
+  OWNER,
+  bot,
+  click,
+  fresh,
+  receive,
+  setSettings,
+  t3Quiet,
+  user,
+} from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import {
   VACATION_BATCH_MAX_MS,
+  VACATION_GREETING_WAIT_MS,
   VACATION_MARKER,
   VACATION_REPLY_GAP_MS,
   VACATION_SETTLE_MS,
@@ -84,6 +94,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   vacation.stopSettling();
+  config.retire(['vacation_places']); // an upgrade test's earlier allow-list must not turn channels off in the next test
 });
 
 let startedOn: string[] = []; // the tier each draft turn ran on
@@ -917,7 +928,7 @@ test('messages from one person in a burst are one conversation, answered once', 
   expect(looked).toHaveLength(2); // one first look each, not one per message
 });
 
-test('a lone message does not wait for a burst: it starts the moment it settles, three seconds after it came', async () => {
+test('a lone message does not wait for a burst: it starts the moment it settles, ten seconds after it came', async () => {
   on();
   await hear(dm('are you around on Monday?'));
   setSystemTime(new Date(Date.now() + VACATION_SETTLE_MS - 500));
@@ -930,29 +941,205 @@ test('a lone message does not wait for a burst: it starts the moment it settles,
   expect(prompts).toHaveLength(1);
 });
 
-test('messages that keep arriving are waited for, but never longer than twenty seconds from the first', async () => {
+test('messages that keep arriving are waited for, but never longer than 45 seconds from the first', async () => {
   on();
   const t0 = Date.now();
-  await hear(dm('one', { ts: '910.0001' }));
+  await hear(dm('one question', { ts: '910.0001' }));
   for (let i = 0; i < 4; i++) {
-    setSystemTime(new Date(Date.now() + 2000));
+    setSystemTime(new Date(Date.now() + 8000));
     await hear(dm(`more ${i}`, { ts: `91${i + 1}.0001` }));
     vacation.tick();
     await settled();
   }
-  expect(prompts).toEqual([]); // eight seconds in, still arriving
+  expect(prompts).toEqual([]); // 32 seconds in, still arriving
   for (let i = 0; i < 9; i++) {
-    setSystemTime(new Date(Date.now() + 2000));
+    setSystemTime(new Date(Date.now() + 8000));
     await hear(dm(`and ${i}`, { ts: `92${i}.0001` }));
     vacation.tick();
     await settled();
     if (prompts.length) break;
   }
   expect(prompts).toHaveLength(1);
-  expect(prompts[0]).toContain('one');
+  expect(prompts[0]).toContain('one question');
   expect(prompts[0]).toContain('more 3');
   expect(Date.now() - t0).toBeGreaterThanOrEqual(VACATION_BATCH_MAX_MS);
-  expect(Date.now() - t0).toBeLessThanOrEqual(VACATION_BATCH_MAX_MS + 2000);
+  expect(Date.now() - t0).toBeLessThanOrEqual(VACATION_BATCH_MAX_MS + 8000);
+});
+
+test("a person's name, then the real question eight seconds later, is one case and one reply", async () => {
+  on();
+  await hear(dm('Sam', { ts: '930.0001' }));
+  setSystemTime(new Date(Date.now() + 8000));
+  vacation.tick(); // the name alone would have settled by now: it waits for the real message
+  await settled();
+  expect(prompts).toEqual([]);
+  await hear(dm('can you review my PR?', { ts: '931.0001' }));
+  await hear(dm('it is the deploy one', { ts: '932.0001' }));
+  setSystemTime(new Date(Date.now() + VACATION_SETTLE_MS + 1000));
+  vacation.tick();
+  await settled();
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0]).toContain('Sam\ncan you review my PR?\nit is the deploy one');
+  expect(Object.values(state.tasks).filter(reply.isVacation)).toHaveLength(1);
+  expect(sentTo('D_OWNER').filter((m) => JSON.stringify(m).includes('wrote to you'))).toHaveLength(1);
+});
+
+test('a batch that is still only a greeting after 90 seconds is handled alone', async () => {
+  on();
+  await hear(dm('hi', { ts: '940.0001' }));
+  setSystemTime(new Date(Date.now() + VACATION_GREETING_WAIT_MS - 1000));
+  vacation.tick();
+  await settled();
+  expect(prompts).toEqual([]);
+  expect(looked).toEqual([]);
+  setSystemTime(new Date(Date.now() + 2000));
+  vacation.tick();
+  await settled();
+  expect(looked).toHaveLength(1); // the first look, as for any batch
+});
+
+test('a message that arrives while the case is being drafted joins it: one card, the draft redone, one reply', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm Monday?');
+  bot.updates.length = 0;
+  const sends: string[] = [];
+  t3Quiet();
+  spyOn(t3, 'send').mockImplementation((_tid, msg) => {
+    sends.push(msg);
+    return Promise.resolve({ ok: true });
+  });
+  failures.push('the agent is away'); // a draft is in, its check waits for a retry
+  await agentSends(task, [say('Monday works.')]);
+  advised.length = 0;
+  await hear(dm('and Tuesday too?'));
+  await settle();
+  expect(prompts).toHaveLength(1); // no second case, no second chat
+  expect(Object.values(state.tasks).filter(reply.isVacation)).toHaveLength(1);
+  expect(sentTo('D_OWNER').filter((m) => JSON.stringify(m).includes('wrote to you'))).toHaveLength(1);
+  // the same card shows both messages
+  const card = JSON.stringify(bot.updates.at(-1));
+  expect(card).toContain('can you confirm Monday?');
+  expect(card).toContain('and Tuesday too?');
+  // the agent is told, and the withdrawn draft is not checked or sent
+  expect(sends).toHaveLength(1);
+  expect(sends[0]).toContain('can you confirm Monday?\nand Tuesday too?');
+  expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('replaced');
+  expect(sentTo('D_OWNER').some((m) => JSON.stringify(m).includes('item it can fix'))).toBe(false);
+  await review();
+  expect(advised).toEqual([]);
+  expect(sentTo('D_U_ALEX')).toEqual([]);
+  // the new draft is checked once and goes: one reply
+  await agentSends(task, [say('Monday and Tuesday both work.')]);
+  await review();
+  expect(advised).toHaveLength(1);
+  expect(advised[0]).toContain('Monday and Tuesday both work.');
+  expect(advised[0]).toContain('can you confirm Monday?\nand Tuesday too?');
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  expect(events('vacation_sent')).toHaveLength(1);
+});
+
+const cardsFor = (): number => sentTo('D_OWNER').filter((m) => JSON.stringify(m).includes('wrote to you')).length;
+
+test('a draft waiting on the owner is replaced by a newer message: one card, no stale decision, the draft redone', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm Monday?');
+  t3Quiet();
+  const sends: string[] = [];
+  spyOn(t3, 'send').mockImplementation((_tid, msg) => {
+    sends.push(msg);
+    return Promise.resolve({ ok: true });
+  });
+  await draft(task, 'Monday works.', { approve: true });
+  const stale = ledger.items(task).find((i) => i.kind === 'message');
+  expect(stale?.state).toBe('awaiting_owner');
+  expect(waitingRow(task)).toBeDefined();
+  bot.updates.length = 0;
+  await hear(dm('and Tuesday too?'));
+  await settle();
+  expect(prompts).toHaveLength(1);
+  expect(Object.values(state.tasks).filter(reply.isVacation)).toHaveLength(1);
+  expect(cardsFor()).toBe(1);
+  expect(stale?.state).toBe('replaced');
+  expect(waitingRow(task)).toBeUndefined();
+  expect(JSON.stringify(bot.updates)).toContain('Replaced');
+  expect(JSON.stringify(bot.updates.at(-1))).toContain('and Tuesday too?');
+  expect(sends).toHaveLength(1);
+  expect(sends[0]).toContain('can you confirm Monday?\nand Tuesday too?');
+  // a tap on the stale card decides nothing
+  await click('reply_send');
+  expect(sentTo('D_U_ALEX')).toEqual([]);
+  await draft(task, 'Monday and Tuesday both work.');
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  expect(JSON.stringify(sentTo('D_U_ALEX')[0])).toContain('Monday and Tuesday both work.');
+});
+
+test('a case that sent its holding reply takes a newer message in, and its real reply is not held by the gap', async () => {
+  on({ vacation_until: new Date(Date.UTC(2030, 11, 20, 12)).toISOString() });
+  const task = await aMessageFromAlex('can you sign the contract?');
+  t3Quiet();
+  const sends: string[] = [];
+  spyOn(t3, 'send').mockImplementation((_tid, msg) => {
+    sends.push(msg);
+    return Promise.resolve({ ok: true });
+  });
+  answers.push(verdict('flag', { why: 'a contract only they can sign' }));
+  await draft(task, 'Yes, go ahead and sign it.');
+  expect(sentTo('D_U_ALEX')).toHaveLength(1); // the holding reply
+  expect(waitingRow(task)).toBeDefined();
+  await hear(dm('it is urgent, the deadline is today'));
+  await settle();
+  expect(events('vacation_skipped')).toEqual([]);
+  expect(prompts).toHaveLength(1);
+  expect(cardsFor()).toBe(1);
+  expect(waitingRow(task)).toBeUndefined();
+  expect(sends).toHaveLength(1);
+  expect(sends[0]).toContain('can you sign the contract?\nit is urgent, the deadline is today');
+  // the redraft is checked and goes: the sender was told once already, and the gap does not hold it
+  await draft(task, 'Sam will confirm today.');
+  expect(sentTo('D_U_ALEX')).toHaveLength(2);
+  expect(JSON.stringify(sentTo('D_U_ALEX')[1])).toContain('Sam will confirm today.');
+  expect(events('vacation_sent')).toHaveLength(1);
+});
+
+test('a redraft flagged again does not tell the sender a second time', async () => {
+  on({ vacation_until: new Date(Date.UTC(2030, 11, 20, 12)).toISOString() });
+  const task = await aMessageFromAlex('can you sign the contract?');
+  t3Quiet();
+  answers.push(verdict('flag', { why: 'a contract' }), verdict('flag', { why: 'a contract' }));
+  await draft(task, 'Yes, go ahead and sign it.');
+  await hear(dm('please, today'));
+  await settle();
+  await draft(task, 'Yes, signing it today.');
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  expect(waitingRow(task)?.body).toContain('Yes, signing it today.');
+  expect(waitingRow(task)?.body).toContain('They were told you are away');
+});
+
+test('a held case the owner declines leaves no holding entry', async () => {
+  const task = await aContractQuestion();
+  expect(reply.record().holding?.[keyOf(task)]).toBe(true);
+  await click('reply_skip');
+  expect(reply.record().holding?.[keyOf(task)]).toBeUndefined();
+  expect(reply.wasHeld(task)).toBe(false);
+});
+
+test('a held case whose real reply is sent leaves no holding entry', async () => {
+  const task = await aContractQuestion();
+  expect(reply.record().holding?.[keyOf(task)]).toBe(true);
+  await click('reply_send');
+  expect(reply.record().holding?.[keyOf(task)]).toBeUndefined();
+});
+
+test('a message after the reply went is its own follow-up, left alone for the gap as before', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm Monday?');
+  await draft(task, 'Monday works.');
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  await hear(dm('and Tuesday?'));
+  await settle();
+  expect(prompts).toHaveLength(1);
+  expect(events('vacation_skipped')[0]?.detail).toContain('answered a moment ago');
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
 });
 
 // --- a message to the companion itself ---------------------------------------------------------------------------------------

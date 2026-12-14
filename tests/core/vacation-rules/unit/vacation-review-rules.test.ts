@@ -3,9 +3,12 @@ import {
   TRIAGE_UNKNOWN,
   VACATION_AUTO_MAX_CHARS,
   VACATION_BATCH_MAX_MS,
+  VACATION_GREETING_MAX_MS,
+  VACATION_GREETING_WAIT_MS,
   VACATION_SETTLE_MS,
   awayText,
   batchReady,
+  greetingOnly,
   holdingText,
   inPlaces,
   parseCheck,
@@ -46,14 +49,44 @@ test('the waiting reply says a reply is on its way and nothing of the matter', (
   );
 });
 
-test('a conversation is ready three seconds after its last message, and never later than twenty after its first', () => {
+test('a conversation is ready ten seconds after its last message, and never later than 45 after its first', () => {
   const t0 = 1_000_000;
+  expect(VACATION_SETTLE_MS).toBe(10_000);
+  expect(VACATION_BATCH_MAX_MS).toBe(45_000);
   expect(batchReady(t0, t0, t0 + VACATION_SETTLE_MS - 1)).toBe(false);
   expect(batchReady(t0, t0, t0 + VACATION_SETTLE_MS)).toBe(true);
-  // messages keep arriving every two seconds: it waits, until the most it may
-  expect(batchReady(t0, t0 + 10_000, t0 + 11_000)).toBe(false);
-  expect(batchReady(t0, t0 + 19_000, t0 + VACATION_BATCH_MAX_MS)).toBe(true);
-  expect(VACATION_BATCH_MAX_MS).toBeLessThanOrEqual(20_000);
+  // messages keep arriving every eight seconds: it waits, until the most it may
+  expect(batchReady(t0, t0 + 8_000, t0 + 16_000)).toBe(false);
+  expect(batchReady(t0, t0 + 40_000, t0 + 44_000)).toBe(false);
+  expect(batchReady(t0, t0 + 44_000, t0 + VACATION_BATCH_MAX_MS)).toBe(true);
+});
+
+test('a batch that only greets waits 90 seconds after its last message, and never past five minutes from its first', () => {
+  const t0 = 1_000_000;
+  expect(batchReady(t0, t0, t0 + VACATION_SETTLE_MS, true)).toBe(false);
+  expect(batchReady(t0, t0, t0 + VACATION_BATCH_MAX_MS, true)).toBe(false);
+  expect(batchReady(t0, t0, t0 + VACATION_GREETING_WAIT_MS - 1, true)).toBe(false);
+  expect(batchReady(t0, t0, t0 + VACATION_GREETING_WAIT_MS, true)).toBe(true);
+  expect(batchReady(t0, t0 + 60_000, t0 + 60_000 + VACATION_GREETING_WAIT_MS - 1, true)).toBe(false);
+  expect(batchReady(t0, t0 + 200_000, t0 + VACATION_GREETING_MAX_MS, true)).toBe(true);
+});
+
+test('only a greeting, the persons first name or both asks nothing yet', () => {
+  for (const text of ['Sam', 'sam!', 'hi', 'Hello 👋', 'salam', 'Assalamu alaikum', 'hey Sam', 'Hi Sam,', 'you there?'])
+    expect(greetingOnly([text], 'Sam')).toBe(true);
+  for (const text of ['are you around?', 'ping!!', '👋', '<@U_OWNER> hi'])
+    expect(greetingOnly([text], 'Sam')).toBe(true);
+  expect(greetingOnly(['Sam', 'hi', 'u there?'], 'Sam')).toBe(true);
+});
+
+test('a message that asks anything, or is empty, is more than a greeting', () => {
+  expect(greetingOnly([], 'Sam')).toBe(false);
+  expect(greetingOnly(['   '], 'Sam')).toBe(false);
+  expect(greetingOnly(['hi Sam can you review my PR'], 'Sam')).toBe(false);
+  expect(greetingOnly(['Sam', 'can you check the deploy?'], 'Sam')).toBe(false);
+  expect(greetingOnly(['hello Alex'], 'Sam')).toBe(false);
+  expect(greetingOnly(['hi hi hi hi hi hi'], 'Sam')).toBe(false);
+  expect(greetingOnly(['Sam'], '')).toBe(false);
 });
 
 test('the code refuses a long reply and a pointer to another conversation, whatever the check said', () => {

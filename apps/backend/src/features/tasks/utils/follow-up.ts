@@ -184,6 +184,18 @@ export async function followUp(
   );
 }
 
+// More words for a running or finished task's chat from the person it answers, written elsewhere than its thread (vacation
+// mode: the sender writes again before the reply went): the agent reads them as that person's. `ts`: the message's.
+export async function passOn(task: Task, text: string, ts: string, by: string): Promise<void> {
+  const k = keyOf(task);
+  const { turn, turnId } = queued();
+  await jobs.enqueue(
+    turn,
+    { kind: 'send', task: k, ts, text, place: 'thread', by, other: true, decision: false, private: false },
+    { jobId: turnId(k, `${ts}-more`) },
+  );
+}
+
 // A person's answer, on any chat app, to a message this task sent them: shown to the owner where the task is, then
 // handed to the agent as theirs (never as the owner's word).
 export async function answered(task: Task, msg: Message): Promise<void> {

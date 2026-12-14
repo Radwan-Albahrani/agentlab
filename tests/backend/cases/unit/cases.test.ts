@@ -511,9 +511,9 @@ function takes(kind: ItemKind, old: ItemState, next: ItemState): boolean {
 const ALLOWED_MOVES: Record<ItemKind, number> = {
   in: 0,
   final: 0,
-  message: 13,
-  edit: 12,
-  approval: 7,
+  message: 14,
+  edit: 13,
+  approval: 8,
   credential: 8,
   poll_change: 2,
   review: 2,
