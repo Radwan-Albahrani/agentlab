@@ -1,21 +1,16 @@
 // The files of a vacation reply: what the check is shown of them (images as images, small text quoted, the rest by name,
-// type and size), and the images of the case a draft promises without attaching. A reminder to a teammate carries none
-// (vacation-team.ts).
+// type and size). Only what the agent attached goes. A reminder to a teammate carries none (vacation-team.ts).
 import { basename, extname, join, relative, sep } from 'node:path';
 import { MAX_TRIAGE_IMAGES } from '@agentlab/core/bridge';
 import { bytesText } from '@agentlab/core/size-rules';
 import { config } from '@/core/companion-config.ts';
-import { fileText, folderNames, pathExists, realPathOf, statOf } from '@/core/files.ts';
+import { fileText, realPathOf, statOf } from '@/core/files.ts';
 import { IMAGE_MAX, IMAGE_TYPES } from '@/features/chats/index.ts';
-import { outbox } from '@/features/outbox/index.ts';
-import { attachments, type Item, type prompts, type Task } from '@/features/tasks/index.ts';
+import { attachments, type Item, type prompts } from '@/features/tasks/index.ts';
 
 const TEXT_TYPES = new Set(['.txt', '.md', '.csv']);
 const TEXT_MAX = 2000; // a text file is quoted to the check up to this size
 const TEXT_FILES_MAX = 3;
-
-// What a draft says when it speaks of files.
-const MENTIONS_FILES = /\b(screen ?shots?|images?|pictures?|photos?|attach\w*|files?)\b/i;
 
 export interface ReviewFiles {
   shown: prompts.VacationCheckFile[]; // what the check is told of each file
@@ -45,19 +40,4 @@ export function forReview(it: Item): ReviewFiles {
     }
   }
   return { shown, images };
-}
-
-// A draft that speaks of files and attaches none carries the images of the case's outbox: nothing else goes to the person,
-// so a reply never promises files it does not carry. The check reads them like any attached file.
-export function attachPromised(task: Task, it: Item): void {
-  if (attachments.ready(it).length || !MENTIONS_FILES.test(it.text ?? '') || !task.outbox) return;
-  const box = join(outbox.outboxFolder(), task.outbox);
-  if (!pathExists(box)) return;
-  const names = folderNames(box)
-    .filter((n) => IMAGE_TYPES[extname(n).toLowerCase()] !== undefined && !it.files?.includes(n))
-    .sort((a, b) => a.localeCompare(b))
-    .slice(0, MAX_TRIAGE_IMAGES);
-  if (!names.length) return;
-  it.files = [...(it.files ?? []), ...names];
-  attachments.check(it, box);
 }

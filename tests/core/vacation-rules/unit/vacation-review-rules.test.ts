@@ -19,11 +19,15 @@ import {
   waitingText,
 } from '#packages/core/src/vacation-rules.ts';
 
-test('the check is clean, flagged or unsure, read from the JSON in its words', () => {
+test('the check is clean, fix, owner or unsure, read from the JSON in its words', () => {
   expect(parseCheck('{"verdict": "clean", "why": "plain"}')).toEqual({ verdict: 'clean', why: 'plain' });
-  expect(parseCheck('Sure thing:\n```json\n{"verdict":"flag","why":"a contract"}\n```')).toEqual({
-    verdict: 'flag',
-    why: 'a contract',
+  expect(parseCheck('Sure thing:\n```json\n{"verdict":"owner","why":"it grants access"}\n```')).toEqual({
+    verdict: 'owner',
+    why: 'it grants access',
+  });
+  expect(parseCheck('{"verdict":"fix","why":"attach the screenshots or stop mentioning them"}')).toEqual({
+    verdict: 'fix',
+    why: 'attach the screenshots or stop mentioning them',
   });
   expect(parseCheck('{"verdict":"unsure"}')).toEqual({ verdict: 'unsure', why: '' });
 });
@@ -33,6 +37,8 @@ test('no usable check: words only, broken JSON, an unknown verdict, the old verd
   expect(parseCheck('{"verdict": "clean"')).toBeNull();
   expect(parseCheck('{"verdict": "send it"}')).toBeNull();
   expect(parseCheck('{"verdict": "approve"}')).toBeNull();
+  expect(parseCheck('{"verdict": "flag"}')).toBeNull();
+  expect(parseCheck('{"verdict": "redo"}')).toBeNull();
   expect(parseCheck('[1]')).toBeNull();
 });
 

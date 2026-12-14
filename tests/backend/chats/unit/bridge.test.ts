@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Queue } from 'bullmq';
@@ -504,6 +504,34 @@ describe('the bridge', () => {
       '-c',
       'model_reasoning_effort="xhigh"',
     ]);
+  });
+
+  test('triage on Codex with images passes each as -i, ahead of the model flags, and the prompt on stdin', async () => {
+    resetTiers();
+    const workspace = mkdtempSync(join(tmpdir(), 'agent-workspace-'));
+    stops.push(() => {
+      rmSync(workspace, { recursive: true, force: true });
+    });
+    const ctx = testCtx({ workspace });
+    const mcp = fakeT3Mcp({ orchestrator_capabilities: () => listing(CODEX) });
+    stops.push(mcp.stop);
+    t3Settings(ctx, { defaultModelSelection: { instanceId: 'codex', model: CODEX.defaultModel } });
+    writeFileSync(join(ctx.paths.t3Home, 'userdata', 'model-manifest.json'), JSON.stringify(manifestFile(CODEX)));
+    ctx.sh.answer = (argv) => (argv[0] === 'codex' ? { code: 0, stdout: '', stderr: 'no output file' } : undefined);
+    const folder = join(workspace, '.companion', 'leafy');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'a.png'), 'png');
+    writeFileSync(join(folder, 'b.jpg'), 'jpg');
+    const { post } = await bridged(ctx, mcp);
+    const images = [join(folder, 'a.png'), join(folder, 'b.jpg')];
+    await post('/api/t3/triage', { message: 'look', model: 'deep', effort: 'highest', images });
+    const call = ctx.sh.execs.findLast((e) => e.argv[0] === 'codex');
+    const argv = call?.argv ?? [];
+    const flags = argv.flatMap((a, i) => (a === '-i' ? [argv[i + 1]] : []));
+    expect(flags).toEqual(images.map((p) => realpathSync(p)));
+    expect(argv.indexOf('-i')).toBeLessThan(argv.indexOf('-m'));
+    expect(argv.at(-1)).toBe('-');
+    expect(call?.opts.input).toBe('look');
   });
 
   test("the owner's tiers and settings are read through the bridge", async () => {

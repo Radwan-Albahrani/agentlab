@@ -22,7 +22,6 @@ import {
 import { chat, slack } from '@/features/channels/index.ts';
 import { COMP, config, log, ownerIn } from '@/core/companion-config.ts';
 import * as cases from './cases.ts';
-import { attachPromised } from './vacation-files.ts';
 import {
   keyOf,
   ledger,
@@ -244,7 +243,6 @@ export function begin(task: Task, it: Item): void {
     ledger.move(task, it, 'refused', 'one reply to this message is already under review, sent or waiting for you');
     return;
   }
-  attachPromised(task, it);
   const lines = rec.context?.[keyOf(task)] ?? [];
   delete rec.context?.[keyOf(task)];
   const tiers = rec.tiers?.[keyOf(task)] ?? [];
@@ -256,6 +254,7 @@ export function begin(task: Task, it: Item): void {
     round: 0,
     deep: false,
     held: wasHeld(task),
+    corrected: rec.corrected?.[keyOf(task)] === true,
     byOwner,
     tries: 0,
     notBefore: 0,
@@ -328,6 +327,7 @@ export const wasHeld = (task: Task): boolean => record().holding?.[keyOf(task)] 
 // Not `answered`: that runs while the case still waits for the person, right after its holding reply.
 export function forgetHolding(task: Task): void {
   if (record().holding) delete record().holding?.[keyOf(task)];
+  if (record().corrected) delete record().corrected?.[keyOf(task)];
   save();
 }
 

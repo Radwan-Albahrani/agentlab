@@ -581,11 +581,16 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   runs beside the conversation's own history, is one quick search with a few results and a time limit, and the draft goes
   ahead without what is not in by then. The owner wants to be off the loop and replies to come quickly: every
   outgoing draft gets one quick check, a single call on the quick tier (the same kind of call as the companion's other
-  triage: a JSON verdict) asking whether the draft reveals anything private or from another conversation, makes a
-  commitment only the owner can make, or touches a sensitive matter (money, a contract, hiring or HR, legal, a security
-  incident, something personal, anything where a wrong answer would cause real harm). Clean: it goes at once without the
-  owner's OK. Missing information or uncertainty is no reason to ask the owner: the reply says what is known and that
-  they will confirm when back. Flagged: it is escalated: the sender gets a short holding reply at once (the owner is
+  triage: a JSON verdict), one of three. Clean: it goes at once without the owner's OK. Missing information or
+  uncertainty is no reason to ask the owner: the reply says what is known and that they will confirm when back. Fix:
+  the agent can repair it alone (a claim nothing backs, a promise the owner never made, files mentioned but not
+  attached, thanks for something nobody said, a wrong detail or tone): the draft is replaced and goes back to the
+  agent with the check's reason as an instruction, nobody is asked and nothing goes to the sender; the new draft is
+  checked again, and one that still needs a fix is held whole for the owner (code never cuts a draft). Owner: a narrow
+  list only the owner may decide: granting or changing access, sharing private, production or customer data the
+  sender is not plainly entitled to, changing customer or production data, a commitment on the owner's behalf about
+  money, dates, contracts or hiring, and anything legal or HR. An owner verdict is escalated: the sender gets a short
+  holding reply at once (the owner is
   away and it was passed to them, nothing of the matter or the draft), and the owner is asked in two places that are one
   decision, the reply decision of the outbox: a card in the case's thread in their direct message and an item in Needs
   you, each with who, where, what was asked, the draft and the reason, and Send as is, Change it and Don't reply (Change it
@@ -594,14 +599,16 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   card loses its buttons, and goes to the agent, never to the sender as written; its new reply is checked and held on
   its own. Nothing the owner types is ever sent to the sender as is. Acting in either
   place settles both, and the real reply follows in the sender's thread or direct message. Only when the quick check is
-  unsure (borderline) does the deep tier decide, once, as the tiebreaker; it is never asked by default. The code keeps
-  its own rules whatever the check says (short, no link to another conversation, the sender is a team member, one reply
-  per message, one per conversation per half hour). A reply may carry the files the agent attached (a draft that speaks
-  of files and attaches none carries the images in the case's outbox, so a reply never promises files it does not
-  carry): the check is shown them (images as images through the bridge's triage call, which reads them from the
-  companion's folder in the agent's workspace; small text files quoted; any other file by name, type and size), a file it
-  flags or cannot be shown holds the reply for the owner, whose card shows the files, and Send as is sends text and
-  files; a teammate's reminder carries none. The reply goes through the outbox like any send (recorded
+  unsure (borderline) does the deep tier decide, once, as the tiebreaker, and it must choose one of the three (a deep
+  check that cannot, is held for the owner); it is never asked by default. The owner's "approve first" setting on a
+  reply and the card's Send as is, Change it and Don't reply are unchanged: they only apply to what is held. The code
+  keeps its own rules whatever the check says (short, no link to another conversation, the sender is a team member, one
+  reply per message, one per conversation per half hour). A reply may carry the files the agent attached, and only
+  those (the agent is told to attach what it means to send; a file it mentions but does not attach is a fix): the check
+  is shown them (images as images through the bridge's triage call, which reads them from the companion's folder in
+  the agent's workspace; small text files quoted; any other file by name, type and size), a file whose content it
+  cannot be shown holds the reply for the owner, whose card shows the files, and Send as is sends text and files; a
+  teammate's reminder carries none. The reply goes through the outbox like any send (recorded
   in the ledger with a note saying it was automatic); the draft, what each check said and the time from the message to
   the reply are kept in the case, and the time is logged. A check that meets the provider's usage limit waits for its
   reset, and the sender is told at once that a reply is on its way; so does a message whose chat could not start for
