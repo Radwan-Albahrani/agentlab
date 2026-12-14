@@ -52,6 +52,7 @@ import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
 import { agentSends, knowName } from '#tests/backend/support/companion/helpers-decisions.ts';
 import { aSnapshot, aTask, snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 import { events as eventsTable } from '@agentlab/platform/companion/tables';
+import { epochMs, stamp } from '@agentlab/platform/utils/time';
 
 const PICKED = 'C_TECH'; // a channel the companion is in
 const IN_AN_HOUR = () => new Date(Date.now() + 3_600_000).toISOString();
@@ -1251,10 +1252,21 @@ test('a sender writing again before the reply goes starts a new reply, with its 
   expect(sentTo('D_U_ALEX')).toEqual([]);
 });
 
-// The agent's turn ends (its chat finished) as the check's fix instruction had reached it.
+// The agent's turn ends (its chat finished) as the check's fix instruction had reached it. A turn that handed nothing over
+// is first sent its one follow-up for an answer (nudge.ts) and ends when that run does; the first tick sends it (or, when
+// the check's card was written in the very millisecond the turn was retaken, counts that card as the agent's own and ends
+// the turn at once), the second ends the follow-up's run.
 async function fixTurnEnds(task: Task): Promise<void> {
   machine.retakeTurn(task, 'decision', 'thread');
   spyOn(t3, 'snapshot').mockResolvedValue(aSnapshot('completed', 'Done.'));
+  await tasks.tick(task);
+  await settled();
+  const nudgedAt = machine.nudgedAt(task);
+  if (!nudgedAt) return;
+  spyOn(t3, 'snapshot').mockResolvedValue({
+    ...aSnapshot('completed', 'Done.'),
+    requested: stamp(epochMs(nudgedAt) + 5),
+  });
   await tasks.tick(task);
   await settled();
 }
