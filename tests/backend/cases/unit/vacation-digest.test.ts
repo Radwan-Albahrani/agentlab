@@ -130,7 +130,14 @@ test("the digest turn is given the day's reports, reminders, held replies, count
   // the day is taken: what happens now counts toward the next digest
   expect(team.team().report).toEqual([]);
   expect(team.team().reminded).toEqual([]);
-  expect(reply.record().chats).toEqual({});
+  // the resolved conversations start over; the hold still waiting on the owner stays
+  expect(reply.record().chats).toEqual({
+    'U_PAT D3 dm': {
+      replied: false,
+      quiet: false,
+      open: { kind: 'held', line: 'Pat: a contract question only you can answer' },
+    },
+  });
   expect(reply.record().stats).toEqual({});
   expect(toOwner()).toEqual([]); // nothing is posted before the agent writes it
 
@@ -299,6 +306,49 @@ test('Needs you lists each open line once, and the plain digest follows the same
   const plain = facts ? digest.plain(facts) : '';
   expect(plain).toContain('**Needs you**\n- Pat: a contract question only you can answer');
   expect(plain).not.toContain('a pay question');
+});
+
+test('a hold still open at a digest carries into the next ones, until it is answered; resolved conversations do not', async () => {
+  on({ vacation_team: [] });
+  happen('U_PAT', 'D3 dm', SEEN, held('Pat: a contract question only you can answer'));
+  happen('U_KIM', 'D4 dm', SEEN, NOTHING);
+  const digestNow = async (): Promise<string> => {
+    await digest.write('daily');
+    await end(Object.values(state.tasks).filter(digest.isDigest).at(-1) ?? theDigestTask());
+    return prompts.at(-1) ?? '';
+  };
+  const first = await digestNow();
+  expect(first).toContain('2 conversations · 1 waiting on you · 1 needed no reply');
+  expect(first).toContain('- Pat: a contract question only you can answer');
+  // the next day: only the hold is left, and it is still Needs you and still waiting
+  const second = await digestNow();
+  expect(second).toContain('1 conversation · 1 waiting on you');
+  expect(second).not.toContain('needed no reply');
+  expect(second).toContain('- Pat: a contract question only you can answer');
+  // the owner answers it: the next digest counts it answered, and nothing waits any more
+  happen('U_PAT', 'D3 dm', SENT);
+  const third = await digestNow();
+  expect(third).toContain('1 conversation · 1 answered for you');
+  expect(third).not.toContain('waiting on you');
+  expect(third).toContain('still open now (held replies, replies that could not go):\n(none)');
+  // and after that, a day with nothing sends no digest
+  const turns = startThread.mock.calls.length;
+  await digest.write('daily');
+  expect(startThread.mock.calls.length).toBe(turns);
+});
+
+test('a hold the owner declined or that was replaced does not carry over, and none does into the closing digest', async () => {
+  on({ vacation_team: [] });
+  happen('U_SAM', 'D2 dm', SEEN, held('Sam: a pay question'));
+  reply.event(VACATION_EVENTS.skipped, 'Sam left alone', {}, { user: 'U_SAM', conv: 'D2 dm', outcome: 'declined' });
+  happen('U_PAT', 'D3 dm', SEEN, held('Pat: a contract question'));
+  reply.event(VACATION_EVENTS.skipped, 'Pat replaced', {}, { user: 'U_PAT', conv: 'D3 dm', outcome: 'unheld' });
+  happen('U_KIM', 'D4 dm', SEEN, held('Kim: a hire question'));
+  await digest.write('daily');
+  expect(Object.keys(reply.record().chats ?? {})).toEqual(['U_KIM D4 dm']); // only the open hold
+  await digest.write('ended');
+  expect(prompts.at(-1)).toContain('1 conversation · 1 waiting on you');
+  expect(reply.record().chats).toEqual({}); // the mode is over: nothing is carried
 });
 
 test('a day with only review stops still tells them', async () => {

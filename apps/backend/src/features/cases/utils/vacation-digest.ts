@@ -68,6 +68,13 @@ function tally(chats: readonly VacationChat[]): ReplyCounts {
 
 const conversations = (r: ReplyCounts): number => r.answered + r.waiting + r.quiet + r.failed + r.working;
 
+// A hold still waiting on the person stays in the next period (Needs you keeps listing it until it is answered, replaced or
+// the mode ends); every other conversation is resolved for the digest and starts over.
+function carriedOver(chats: Readonly<Record<string, VacationChat>>): Record<string, VacationChat> {
+  const held = Object.entries(chats).filter(([, c]) => c.open?.kind === 'held');
+  return Object.fromEntries(held.map(([k, c]) => [k, { replied: false, quiet: false, open: c.open }]));
+}
+
 // Everything the digest is written from, taken now: what the day holds is emptied, so what happens while the digest is
 // written counts toward the next one. The notes go with an ending mode's digest.
 function take(when: DigestFacts['when']): DigestFacts {
@@ -85,7 +92,7 @@ function take(when: DigestFacts['when']): DigestFacts {
     notes: vacationTeam.notes(),
   };
   rec.stats = {};
-  rec.chats = {};
+  rec.chats = when === 'ended' ? {} : carriedOver(rec.chats ?? {});
   t.report = [];
   t.reminded = [];
   save();

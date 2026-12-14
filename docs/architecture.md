@@ -624,7 +624,9 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   direct message), not events: each conversation of the period is counted once, in the one place it stands at the
   digest (answered for the owner, waiting on the owner, needed no reply, could not be sent, still being answered), so
   the line adds up; a person who wrote three times and got two replies is one answered conversation, and a hold the
-  owner answered is answered, not waiting. A review stop (a PR's author asking to stop or pause the reviews) is its own
+  owner answered is answered, not waiting. A hold still waiting on the owner at a digest carries into the next period,
+  so every digest lists it under Needs you and counts it as waiting until it is answered, replaced or the mode ends;
+  resolved conversations start over. A review stop (a PR's author asking to stop or pause the reviews) is its own
   count. A day with nothing in it sends none. Writing it is a quiet agent turn of its own (`audit.via` =
   `vacation digest`, the standard tier), started like a team look: it is given the day's facts (every team look's report lines, the reminders actually
   sent, the counts, the held replies, the goals and notes), may look things up, and sends one message `"to": "digest"`
