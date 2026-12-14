@@ -533,8 +533,7 @@ for (const width of [390, 320])
     await expect(dock.getByRole('toolbar', { name: 'Formatting' })).toBeVisible();
     // the tab bar steps aside while typing
     await expect(page.getByRole('navigation', { name: 'Places' })).toBeHidden();
-    const box = await dialog.boundingBox();
-    expect(box?.width).toBeGreaterThan(width - 24);
+    await expect.poll(async () => (await dialog.boundingBox())?.width ?? 0).toBeGreaterThan(width - 24);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await dialog.getByRole('textbox', { name: 'Title' }).fill('From the phone');
     await dialog.getByRole('button', { name: 'Create', exact: true }).tap();
@@ -793,9 +792,12 @@ for (const width of [390, 320])
     const composer = page.getByRole('region', { name: 'Comment on the issue' });
     await expect(composer).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'Places' })).toBeHidden();
-    const shut = await composer.boundingBox();
-    expect(shut && shut.y + shut.height).toBeGreaterThan(700 - 40);
-    expect(shut?.height).toBeLessThan(72);
+    await expect
+      .poll(async () => {
+        const shut = await composer.boundingBox();
+        return shut ? [shut.y + shut.height > 700 - 40, shut.height < 72] : null;
+      })
+      .toEqual([true, true]);
     const box = composer.getByRole('textbox', { name: 'Comment' });
     await box.tap();
     await keyboard(page, 300);

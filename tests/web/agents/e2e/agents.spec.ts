@@ -954,6 +954,8 @@ for (const width of [390, 320])
     await keyboard(page, 300);
     // the field and its Watch button sit above the keyboard
     await expect.poll(async () => bottom(await sheet.boundingBox())).toBeLessThanOrEqual(700 - 300);
+    // it can still be gliding up to its place: the keyboard met it while it opened
+    await atRest(sheet);
     for (const part of [sheet.getByRole('button', { name: 'Watch', exact: true }), field]) {
       const box = await part.boundingBox();
       expect(box?.y).toBeGreaterThanOrEqual(0);

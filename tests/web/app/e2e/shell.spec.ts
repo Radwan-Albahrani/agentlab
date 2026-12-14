@@ -1,5 +1,15 @@
 import { expect, test, type Page } from '@playwright/test';
-import { group, guard, menuItem, openSearch, settled, shots, withHostAgent } from '#tests/web/support/e2e.ts';
+import {
+  atRest,
+  group,
+  guard,
+  menuItem,
+  opened,
+  openSearch,
+  settled,
+  shots,
+  withHostAgent,
+} from '#tests/web/support/e2e.ts';
 
 // The shell around every screen: installing, live updates and new builds, search, the phone's tab bar, the theme,
 // losing the hub, and taps while a sheet or a question closes.
@@ -119,7 +129,7 @@ test.describe('a new hub build', () => {
     await expect(field).toBeFocused();
     await setVisibility(page, 'hidden'); // coming back while still typing: still no reload
     await setVisibility(page, 'visible');
-    await page.waitForTimeout(1500); // a few more notices of the same build
+    for (let notice = 0; notice < 3; notice++) await page.waitForResponse(/\/api\/events$/); // more notices of the same build
     await expect(offer).toHaveCount(1);
     expect(await sameLoad(page)).toBe(true);
     await expect(field).toHaveValue('scou');
@@ -281,8 +291,8 @@ for (const gap of [0, 80])
     if (!at) throw new Error('no bar');
     await page.getByRole('toolbar', { name: 'Actions' }).getByRole('button', { name: 'New issue' }).tap();
     const sheet = page.getByRole('dialog', { name: 'New issue' });
-    await expect(sheet).toBeVisible();
-    await page.waitForTimeout(600);
+    await opened(sheet);
+    await atRest(sheet);
     await sheet.getByRole('button', { name: 'Close' }).tap();
     if (gap) await page.waitForTimeout(gap);
     await page.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2);
@@ -293,8 +303,7 @@ for (const gap of [0, 80])
     const restart = page.getByRole('navigation', { name: 'Open' }).getByRole('button', { name: 'Restart' });
     await restart.tap();
     const confirm = page.getByRole('alertdialog', { name: /^Restart Scout\?/ });
-    await expect(confirm).toBeVisible();
-    await page.waitForTimeout(400);
+    await opened(confirm);
     await confirm.getByRole('button', { name: 'Cancel' }).tap();
     if (gap) await page.waitForTimeout(gap);
     await restart.tap({ force: true });
@@ -460,8 +469,18 @@ test('a swipe up from the tab bar, or along any page, changes nothing @phone @we
       }
       send('touchend', 60);
     });
-    // one wait for anything any of the three gestures set off, then nothing may have moved or opened
-    await page.waitForTimeout(300);
+    // frames, not a delay: anything the gestures set off has been drawn, then nothing may have moved or opened
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          let frames = 0;
+          const frame = () => {
+            if (++frames >= 12) resolve();
+            else requestAnimationFrame(frame);
+          };
+          requestAnimationFrame(frame);
+        }),
+    );
     expect(page.url()).toBe(url);
     await expect(palette).toBeHidden();
   }
