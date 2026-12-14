@@ -1,6 +1,6 @@
 // Routes each chat message (chat.onMessage: new words, deduplicated, edits and bots dropped by the transport); the
 // owner and people they gave access give work, anyone else gets one refusal.
-import { cases, inbox, requests, vacation, vacationTeam } from '@/features/cases/index.ts';
+import { cases, inbox, requests, threadCase, vacation, vacationTeam } from '@/features/cases/index.ts';
 import { chat } from '@/features/channels/index.ts';
 import { config, dryRun, isOwner } from '@/core/companion-config.ts';
 import { drafts, posts } from '@/features/posts/index.ts';
@@ -123,7 +123,7 @@ export async function route(msg: Message): Promise<void> {
     ownerTag &&
     thr &&
     !inDm &&
-    !taskIn(ch, thr) &&
+    !threadCase(ch, thr) &&
     !reviews.inThread(ch, thr) &&
     !['', chat.owner(ch)].includes((await requests.threadRootUser(ch, thr)) ?? '')
   ) {
@@ -137,7 +137,7 @@ export async function route(msg: Message): Promise<void> {
   }
   if (
     !isOwner(user) &&
-    !taskIn(ch, tts) &&
+    !threadCase(ch, tts) &&
     (await reviewsFrom(user, ch)) &&
     (await botReads(msg)) &&
     (await reviews.fromSlack(ch, tts, ts, text, { by: user, anyWords: !chat.hasAccessIn(ch, user) }))
@@ -156,7 +156,7 @@ export async function route(msg: Message): Promise<void> {
       await refuseNotAdmin(ch, tts, String(user));
       return;
     }
-    const task = taskIn(ch, tts);
+    const task = threadCase(ch, tts);
     if (!task && mentioned && chat.actsAsOwner(ch) && !(await botReads(msg))) {
       later('a guest tagged it', () => requests.guestTagged(ev));
       return;
@@ -198,7 +198,7 @@ export async function route(msg: Message): Promise<void> {
     later('draft', () => drafts.revise(dkey, draft, text, ts));
     return;
   }
-  const task = taskIn(ch, tts);
+  const task = threadCase(ch, tts);
   const review = thr && (mentioned || inDm) ? reviews.forReply(ch, thr, text, { others: Boolean(task) }) : null;
   if (review === 'which') {
     later('which review', () => reviews.which(ch, tts)); // tts is thr here: a review only answers in a thread
