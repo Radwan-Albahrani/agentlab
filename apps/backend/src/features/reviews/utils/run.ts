@@ -13,7 +13,7 @@ import { batchJob, reviewJob, ReviewData, type BatchData } from '@/features/revi
 import { barredEntry, batch, entryOfTask, keepEnded, run, verdictOf } from './batch.ts';
 import { finished } from './card.ts';
 import { finish, wrapUp } from './finish.ts';
-import { config, COMP, log, machine, reviewOf, save, state } from './host.ts';
+import { config, COMP, log, machine, reviewOf, save, state, taskOf } from './host.ts';
 import { joinBatch } from './join.ts';
 import { OFF } from './lookup.ts';
 import { openChat, PrNotOpenError, ReviewsOffError, StartFailedError } from './open.ts';
@@ -143,7 +143,7 @@ export async function runReview(data: z.output<typeof ReviewData>, job: Job, can
 // T3's database shows the chat settled, else failed with its chat still running.
 async function stopCancelled(id: string, job: Job, by: string): Promise<void> {
   try {
-    const task = state.tasks[(job.data as { task?: string }).task ?? ''];
+    const task = taskOf((job.data as { task?: string }).task ?? '');
     let why = '';
     if (task?.thread) {
       machine.stopSent(task); // the interrupt this causes is no restart's cut
@@ -169,7 +169,7 @@ export function resumable(job: Job): boolean {
   if (job.name !== reviewJob.name) return true;
   const data = ReviewData.safeParse(job.data);
   if (!data.success) return false;
-  return !data.data.task || Boolean(state.tasks[data.data.task]);
+  return !data.data.task || Boolean(taskOf(data.data.task));
 }
 
 // The batch's end, once every review in it ended (its children ran) and no stack has more to come.

@@ -99,6 +99,7 @@ import {
   prompts,
   save,
   state,
+  taskOf,
   tasking as tasks,
   type Json,
   type Message,
@@ -401,7 +402,7 @@ export async function handle(p: Request, head: errands.Head = errands.noHead()):
     );
   };
   // a retry of a message already recorded in its case goes on from there, whatever has changed since
-  const joined = head.joined && state.tasks[head.joined.task];
+  const joined = head.joined && taskOf(head.joined.task);
   if (head.joined && joined) {
     await join(joined, p, scope, head.joined.sent, head);
     return;
@@ -726,7 +727,7 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
     await errands.track(p, dm, head, '', title, folder, link, whereTo, VACATION_VIA);
     (record().arrived ??= {})[key(dm, head)] = p.first ?? Date.now();
     seen(head);
-    const task = state.tasks[key(dm, head)];
+    const task = taskOf(key(dm, head));
     if (task) {
       // the case exists now: its own failure handling, never a second start
       try {
@@ -778,7 +779,7 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
   }
   const head = await postHead();
   await errands.track(p, dm, head, card.thread, title, folder, link, whereTo, VACATION_VIA);
-  const made = state.tasks[key(dm, head)];
+  const made = taskOf(key(dm, head));
   if (again && made) startRound(made, p.user); // the sender's earlier away note must not hold back this real reply
   (record().arrived ??= {})[key(dm, head)] = p.first ?? Date.now();
   (record().context ??= {})[key(dm, head)] = lines.slice(-15).map((l) => l.slice(0, 300)); // for the check, later

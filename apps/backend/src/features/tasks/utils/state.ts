@@ -7,13 +7,14 @@ import type { JobLink } from '@agentlab/core/jobs';
 import { clip } from '@agentlab/core/text-rules';
 import { itemFromRow, ledgerRow, type LineRow } from '@agentlab/platform/companion';
 import { isRecord, stableJson } from '@agentlab/platform/utils/json';
-import { stamp } from '@agentlab/platform/utils/time';
+import { MINUTE_MS, stamp } from '@agentlab/platform/utils/time';
 import { useService } from '@/core/companion-runtime.ts';
 import { reviewFromRow, reviewRow, type Review, type ReviewInsert } from '@/features/reviews/index.ts';
-import type { ItemWrite, TasksBatch } from '@/features/tasks/repository.ts';
+import type { ItemWrite, StoredTask, TasksBatch } from '@/features/tasks/repository.ts';
 import { TasksService } from '@/features/tasks/service.ts';
 import type { CardRow } from '@/features/tasks/schema.ts';
 import { itemInsert } from './columns.ts';
+import { FOLLOW_FOR_MS, idle, settled, type Watched } from './follow.ts';
 import { COMP } from './host.ts';
 import { State, Task, type Line, type Route } from './shapes.ts';
 
@@ -99,8 +100,8 @@ export function showWith(card: (k: string, t: Task) => Shown): void {
 }
 
 // The changes of task `k` since it was last written, added to `batch`; when anything of it changed and there is a
-// `card` to make, its card's too.
-function changes(k: string, t: Record<string, unknown>, card: (() => Shown) | null, batch: TasksBatch): void {
+// `card` to make, its card's too. Whether anything changed.
+function changes(k: string, t: Record<string, unknown>, card: (() => Shown) | null, batch: TasksBatch): boolean {
   const [record, ledger, review] = parts(k, t);
   const recordText = stableJson(record);
   const before = writtenItems.get(k) ?? new Map<string, string>();
@@ -110,7 +111,7 @@ function changes(k: string, t: Record<string, unknown>, card: (() => Shown) | nu
   const reviewText = review ? stableJson(review) : undefined;
   const reviewChanged = writtenTasks.get(`review:${k}`) !== reviewText;
   const recordChanged = writtenTasks.get(`record:${k}`) !== recordText;
-  if (!recordChanged && !items.length && !goneItems.length && !reviewChanged) return;
+  if (!recordChanged && !items.length && !goneItems.length && !reviewChanged) return false;
   const { phase, ...shown } = card ? card() : { phase: undefined };
   const row = 'id' in shown ? shown : null;
   const cardText = row ? stableJson(row) : undefined;
@@ -128,11 +129,12 @@ function changes(k: string, t: Record<string, unknown>, card: (() => Shown) | nu
   batch.items.push(...items);
   batch.goneItems.push(...goneItems);
   writtenItems.set(k, now);
-  if (!reviewChanged) return;
+  if (!reviewChanged) return true;
   if (review) batch.reviews.push(review);
   else batch.goneReviews.push(k);
   if (reviewText === undefined) writtenTasks.delete(`review:${k}`);
   else writtenTasks.set(`review:${k}`, reviewText);
+  return true;
 }
 
 function forget(k: string): void {
@@ -166,6 +168,14 @@ export function writeLines(rows: readonly LineRow[], whole?: string): void {
   for (const id of stale) writtenLines.delete(id);
 }
 
+// A stored task as the record State reads: the record with its ledger and review.
+function recordOfStored(s: StoredTask): Record<string, unknown> {
+  const t: Record<string, unknown> = { ...s.record };
+  if (s.items.length) t['items'] = s.items.map(itemFromRow);
+  if (s.review) t['review'] = reviewFromRow(s.review);
+  return t;
+}
+
 // The stored records, checked against State: one that doesn't fit stops the companion here.
 export function load(): State {
   const mine = Object.entries(COMP.storeAll()).filter(
@@ -176,13 +186,13 @@ export function load(): State {
     raw[k] =
       k === 'review_batch' ? withoutRetiredEntryFields(v) : k === 'vacation' ? withoutRetiredVacationFields(v) : v;
   }
+  // only the tasks something watches or waits on: a settled one is read from the store when it is asked for (taskOf)
+  const at = Date.now();
+  const kept = useService(TasksService, (r) => r.listing)
+    .filter((l) => l.openItems || !idle(filled(l.record) as Watched, at))
+    .map((l) => l.id);
   const stored: Record<string, Record<string, unknown>> = {};
-  for (const s of useService(TasksService, (r) => r.followed)) {
-    const t: Record<string, unknown> = { ...s.record };
-    if (s.items.length) t['items'] = s.items.map(itemFromRow);
-    if (s.review) t['review'] = reviewFromRow(s.review);
-    stored[s.id] = t;
-  }
+  for (const s of useService(TasksService, (r) => r.stored(kept))) stored[s.id] = recordOfStored(s);
   raw['tasks'] = Object.fromEntries(Object.entries(stored).map(([k, t]) => [k, filled(t)]));
   const s = State.parse(raw);
   written.clear();
@@ -209,26 +219,142 @@ export const state: State = new Proxy({} as State, {
 
 // A job about task `k`, said in its titles: the task's title in quotes, or "a chat" before it has one.
 export function taskName(k: string): string {
-  const title = state.tasks[k]?.title.trim();
+  const title = taskOf(k)?.title.trim();
   return title ? `“${clip(title, 60)}”` : 'a chat';
 }
 
 // The task's T3 chat, as a job's link (the hub makes it a link into the agent's T3).
 export function taskChat(k: string | undefined): JobLink | undefined {
-  const thread = k ? state.tasks[k]?.thread : undefined;
+  const thread = k ? taskOf(k)?.thread : undefined;
   return thread ? { label: 'T3 chat', thread } : undefined;
 }
 
 // Read the store again (a test's restart; the migration after it rewrote rows).
 export function reload(): State {
   loaded = load();
+  calm.clear();
   return loaded;
+}
+
+// --- tasks not in memory ----------------------------------------------------------------------------------------------
+// state.tasks holds the tasks something watches or waits on (follow.ts). A settled one is read from the store when
+// asked for and kept in memory while it is, then dropped once nothing has asked for it for HOT_GRACE_MS.
+
+const HOT_GRACE_MS = 30 * MINUTE_MS;
+const calm = new Map<string, number>(); // task key -> when it was last asked for, or last seen not settled
+
+let restoreOf: ((task: Task) => void) | undefined;
+// How a task read from the store is made ready (its machine restored): set by the entry, as showWith is.
+export function restoreWith(restore: (task: Task) => void): void {
+  restoreOf = restore;
+}
+
+// Whether a task was written and has since been deleted in memory (its row goes with the next save).
+const deleted = (k: string): boolean => writtenTasks.has(`record:${k}`) && !(k in state.tasks);
+
+// These tasks read from the store and put in memory.
+function hydrate(ids: readonly string[]): Task[] {
+  const at = Date.now();
+  return useService(TasksService, (r) => r.stored(ids)).map((s) => {
+    const t = recordOfStored(s);
+    const task = Task.parse(filled(t));
+    state.tasks[s.id] = task;
+    changes(s.id, t, null, noChanges());
+    restoreOf?.(task);
+    calm.set(s.id, at);
+    return task;
+  });
+}
+
+// Copies of these tasks as the store holds them, for reading only: a change to one is not kept.
+function readOnly(ids: readonly string[]): Task[] {
+  return useService(TasksService, (r) => r.stored(ids)).map((s) => Task.parse(filled(recordOfStored(s))));
+}
+
+// The task kept under key `k`: in memory, else read from the store.
+export function taskOf(k: string): Task | undefined {
+  const here = state.tasks[k];
+  if (here) {
+    calm.set(k, Date.now());
+    return here;
+  }
+  return k && !deleted(k) ? hydrate([k])[0] : undefined;
+}
+
+// Every task of a chat thread, in memory or in the store.
+export function tasksIn(channel: string, threadTs: string): Task[] {
+  const here = Object.values(state.tasks).filter((t) => t.channel === channel && t.thread_ts === threadTs);
+  const away = useService(TasksService, (r) => r.inThread(channel, threadTs)).filter(
+    (id) => !(id in state.tasks) && !deleted(id),
+  );
+  return [...here, ...hydrate(away)];
+}
+
+// Every task with a message posted at this place of a chat, in memory or in the store.
+export function tasksWithMessage(channel: string, ts: string): Task[] {
+  const here = Object.values(state.tasks).filter((t) =>
+    t.items?.some((i) => i.msgs?.some(([c, m]) => c === channel && m === ts)),
+  );
+  const away = useService(TasksService, (r) => r.withMessage(channel, ts)).filter(
+    (id) => !(id in state.tasks) && !deleted(id),
+  );
+  return [...here, ...hydrate(away)];
+}
+
+// The tasks that started since `sinceMs` (and others in memory), the settled ones as copies to read only: kept apart, a
+// window that reaches back past FOLLOW_FOR_MS asks the store.
+export function tasksSince(sinceMs: number): Task[] {
+  const here = Object.values(state.tasks);
+  if (sinceMs >= Date.now() - FOLLOW_FOR_MS) return here;
+  const away = useService(TasksService, (r) => r.startedSince(stamp(sinceMs))).filter(
+    (id) => !(id in state.tasks) && !deleted(id),
+  );
+  return [...here, ...readOnly(away)];
+}
+
+// The newest review task of each of these pull requests, in memory or in the store: [key, task] by the PR's id.
+export function newestReviews(prIds: readonly string[]): Map<string, [string, Task]> {
+  const want = new Set(prIds);
+  const newest = new Map<string, { key: string; start: string }>();
+  const see = (key: string, pr: string, start: string): void => {
+    const had = newest.get(pr);
+    if (want.has(pr) && (!had || start > had.start)) newest.set(pr, { key, start });
+  };
+  for (const [k, t] of Object.entries(state.tasks)) see(k, reviewOf(t).id ?? '', t.start);
+  for (const r of useService(TasksService, (s) => s.reviewsOf(prIds))) {
+    if (!(r.id in state.tasks) && !deleted(r.id)) see(r.id, r.pr, r.start);
+  }
+  const found = new Map<string, [string, Task]>();
+  for (const [pr, { key }] of newest) {
+    const task = taskOf(key);
+    if (task) found.set(pr, [key, task]);
+  }
+  return found;
+}
+
+// Drop the settled tasks nothing has asked for lately; one changed by this save is never dropped.
+function evict(at: number, changed: ReadonlySet<string>): void {
+  for (const [k, t] of Object.entries(state.tasks)) {
+    if (changed.has(k) || !settled(t, at)) {
+      calm.set(k, at);
+      continue;
+    }
+    const since = calm.get(k) ?? at;
+    calm.set(k, since);
+    if (at - since < HOT_GRACE_MS) continue;
+    forget(k);
+    delete state.tasks[k];
+    calm.delete(k);
+  }
 }
 
 export function save(): void {
   const batch = noChanges();
   const show = cardOf;
-  for (const [k, t] of Object.entries(state.tasks)) changes(k, t, show ? () => show(k, t) : null, batch);
+  const taskChanges = new Set<string>();
+  for (const [k, t] of Object.entries(state.tasks)) {
+    if (changes(k, t, show ? () => show(k, t) : null, batch)) taskChanges.add(k);
+  }
   const keys = new Set(
     [...writtenTasks.keys()].filter((p) => p.startsWith('record:')).map((p) => p.slice('record:'.length)),
   );
@@ -249,6 +375,7 @@ export function save(): void {
   COMP.storePut(changed);
   if (gone.length) COMP.storeDelete(gone);
   for (const k of gone) written.delete(k);
+  evict(Date.now(), taskChanges);
 }
 
 export function key(channel: string, threadTs: string): string {
@@ -309,7 +436,7 @@ export function newTask(
 // of its guest conversation).
 export function taskIn(channel: string, threadTs: string): Task | undefined {
   return (
-    state.tasks[key(channel, threadTs)] ??
+    taskOf(key(channel, threadTs)) ??
     Object.values(state.tasks).find((t) => t.moved && t.channel === channel && t.thread_ts === threadTs)
   );
 }

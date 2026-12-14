@@ -4,13 +4,25 @@
 import type { DecisionRow, LineRow } from '@agentlab/platform/companion';
 import { Context, Effect, Layer } from 'effect';
 import { serve } from '@/core/companion-runtime.ts';
-import { TasksRepository, type LinesWhole, type StoredTask, type TasksBatch } from './repository.ts';
+import {
+  TasksRepository,
+  type LinesWhole,
+  type ReviewOfPr,
+  type StoredTask,
+  type TaskListing,
+  type TasksBatch,
+} from './repository.ts';
 import type { CardRow } from './schema.ts';
 
 export class TasksService extends Context.Service<
   TasksService,
   {
-    readonly followed: Effect.Effect<StoredTask[]>;
+    readonly listing: Effect.Effect<TaskListing[]>;
+    readonly stored: (ids: readonly string[]) => Effect.Effect<StoredTask[]>;
+    readonly inThread: (channel: string, threadTs: string) => Effect.Effect<string[]>;
+    readonly startedSince: (since: string) => Effect.Effect<string[]>;
+    readonly withMessage: (channel: string, ts: string) => Effect.Effect<string[]>;
+    readonly reviewsOf: (prIds: readonly string[]) => Effect.Effect<ReviewOfPr[]>;
     readonly save: (batch: TasksBatch) => Effect.Effect<void>;
     readonly cards: (rows: readonly CardRow[]) => Effect.Effect<void>;
     // the decisions now: these, every other one gone

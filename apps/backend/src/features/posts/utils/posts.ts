@@ -17,6 +17,7 @@ import {
   ledger,
   machine,
   state,
+  tasksWithMessage,
   type Item,
   type Json,
   type Message,
@@ -412,7 +413,9 @@ function sentMessages(task: Task): Map<string, Item> {
 export function repliedTo(msg: Message, access: boolean): { task: Task; item: Item } | undefined {
   if (!msg.user || msg.bot) return undefined;
   let found: { task: Task; item: Item } | undefined;
-  for (const task of Object.values(state.tasks)) {
+  // a reply in a thread is to a message at that place, of a task however old; "lately" asks only the live ones
+  const candidates = msg.thread === null ? Object.values(state.tasks) : tasksWithMessage(msg.channel, msg.thread);
+  for (const task of candidates) {
     for (const item of ledger.items(task)) {
       if (item.kind !== 'message' || item.state !== 'sent' || !item.post?.to?.includes(msg.user)) continue;
       const spots = (item.msgs ?? []).filter(([ch]) => ch === msg.channel);

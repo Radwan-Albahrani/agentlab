@@ -154,6 +154,14 @@ one remote transport per attached channel (`src/features/channels/utils/remotes.
 queue's workers and schedules, the hub's API (`features/companions/utils/api.ts`), then the 1.5 s sensing pass over followed tasks (`features/companions/utils/pass.ts`). The pass
 decides; what it decides to do runs as jobs (`src/jobs.ts`):
 
+Only live tasks are kept in memory. A task that is not followed (3 days from its start or end), has no case, mirror,
+owner DM, queue, pause, poll, question or open ledger item, and no retry under way, is settled: it stays in companion.db
+and the pass never scans it. A keyed lookup (`taskOf`) reads a settled task in when asked, and `save()` puts it back in
+the database after 30 minutes of calm; a task changed in a save is never put back in that save. Lookups by thread or
+by PR (`tasksIn`, `tasksWithMessage`, `newestReviews`) and the history (`tasksSince`) read the database, so nothing is
+deleted and the history stays complete. The heartbeat logs a line (what the pass was doing, the heap's most common
+objects) when the process's memory grows by 80 MB between two beats, so a spike names itself.
+
 - `turns`: a message to T3 for a task (start its chat or send to it), job id `turn-<task>-<message ts>`; a start
   passes its job id to the bridge as `requestId`, so a retried start gets the same chat.
 - `reviews`: `review` (start the lead chat, follow it to its verdict, post the review as the GitHub App) and

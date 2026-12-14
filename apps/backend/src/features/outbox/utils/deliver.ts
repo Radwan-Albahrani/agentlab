@@ -26,7 +26,7 @@ export const deliverJob = defineJob({
   name: 'deliver',
   schema: DeliverData,
   title: (d) => {
-    const task = store.state.tasks[d.task];
+    const task = store.taskOf(d.task);
     const it = task ? ledger.get(task, d.item) : undefined;
     return `${DELIVER_WORDS[it?.kind ?? 'message']} from ${store.taskName(d.task)}`;
   },

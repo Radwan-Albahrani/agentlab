@@ -2,10 +2,11 @@
 // asks and reaches, and ends the turn when the chat's run is over.
 import { mins } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
-import { DAY_MS, MINUTE_MS, SECOND_MS, epochMs, stamp } from '@agentlab/platform/utils/time';
+import { MINUTE_MS, SECOND_MS, epochMs, stamp } from '@agentlab/platform/utils/time';
 import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { now } from '@/core/utils/clock.ts';
+import { FOLLOW_FOR_MS, followed } from './follow.ts';
 import { where } from './follow-up.ts';
 import { finishTurn, held } from './finish.ts';
 import { config, errands, log } from './host.ts';
@@ -43,16 +44,7 @@ export async function watchLine(task: Task, at: number): Promise<void> {
   await sayLine(task, words, emoji);
 }
 
-export const FOLLOW_FOR_MS = 3 * DAY_MS; // how long a finished task's chat is watched for a turn started in T3
-
-// The sensing pass looks at this task: its turn runs, or it began or ended within FOLLOW_FOR_MS. Older finished tasks
-// are left alone; a new turn of theirs (cases.ask, followUp) makes them running again.
-export function followed(task: Task, at: number): boolean {
-  const start = task.start || '';
-  const ended = task.ended || '';
-  const last = start > ended ? start : ended;
-  return machine.running(task) || at - epochMs(last) < FOLLOW_FOR_MS;
-}
+export { FOLLOW_FOR_MS, followed };
 
 // Reactivate a finished task (under 3 days old) whose chat is running again.
 async function resumeIfRunning(task: Task): Promise<boolean> {

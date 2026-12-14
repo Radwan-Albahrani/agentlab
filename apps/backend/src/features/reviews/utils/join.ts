@@ -6,7 +6,7 @@ import type { Asker, Origin, ReviewEntry } from './shapes.ts';
 import { askers, batch, queuedEntry } from './batch.ts';
 import { progress, show } from './card.ts';
 import { finish } from './finish.ts';
-import { notices, save, state } from './host.ts';
+import { notices, save, state, taskOf } from './host.ts';
 import { jobIdFor, onQueue, origins, reviewsQueue } from './queue.ts';
 import { short, type Queued } from './read.ts';
 
@@ -58,7 +58,7 @@ export async function follow(e: ReviewEntry, origin: Origin, by: string, isNew =
   };
   e.for = [...askers(e), asker]; // before the post: a second ask meanwhile hears "Still on it"
   asker.msg = await chat.post(ch, thr, `Reviewing ${name}`, { md, note: line });
-  const t = state.tasks[e.task ?? ''];
+  const t = taskOf(e.task ?? '');
   if (t) {
     t.review ??= {};
     const r = t.review;
