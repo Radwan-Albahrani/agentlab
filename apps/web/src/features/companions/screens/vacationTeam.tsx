@@ -427,11 +427,14 @@ export function TeamActivity({ d, rows, digest }: { d: Companion; rows: TeamRow[
                           {timeOfDay(r.at)}
                         </Text>
                       </Inline>
-                      {r.text && (
-                        <Text variant="footnote" tone="muted">
-                          {r.text}
-                        </Text>
-                      )}
+                      {r.text
+                        .split('\n')
+                        .filter(Boolean)
+                        .map((line, i) => (
+                          <Text key={`${i}:${line}`} variant="footnote" tone="muted">
+                            {line}
+                          </Text>
+                        ))}
                       {r.matters && (
                         <Text variant="footnote" tone="muted">
                           {`Because: ${r.matters}`}
