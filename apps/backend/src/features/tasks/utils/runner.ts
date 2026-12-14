@@ -171,6 +171,11 @@ export async function ended(
   }
 }
 
+// A failed job taken off the list: its reason has already reached the owner (inline, tests keep it to read back).
+export async function forget(def: JobDef, id: string): Promise<void> {
+  if (mode.kind === 'queue') await (await queue(def.queue).getJob(id))?.remove();
+}
+
 // A failed job back in line (the owner's Retry); inline (tests) it runs again with the data it had kept.
 export async function retry(queueName: string, id: string, by: string): Promise<void> {
   if (mode.kind === 'queue') return retryJob(queue(queueName), id, by);

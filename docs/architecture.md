@@ -683,8 +683,11 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   task card and offers only what is ok (Copy again is not offered on an errand or vacation case, which has no copy in the
   owner's DM). Every companion ask ends ok or with a reason: the companion's `POST /api/hub/ask` waits up to 5 s for the
   job and answers 422 `{error: reason}` when it refused, the hub's queue turns that into a failed-for-good job and waits
-  up to 8 s for it, and the tap shows the reason in a toast. An ask still running or not yet reached (the companion is
-  down) answers as taken. If the
+  up to 8 s for it, and the tap shows the reason in a toast (a refusal the tap heard leaves no failed job behind). An ask
+  still running or not yet reached (the companion is down) answers as taken, and stays on a queue: one that is refused
+  or runs out of tries after that stays failed with its reason and is a Needs you item (Retry or Dismiss), and one that
+  succeeds late shows as the case's own update. An ask the hub could not queue at all (its queue is down) says
+  "Couldn't reach <companion>: try again." If the
   checkout's `bun.lock` differs from the image's, its dependencies
   are installed into the companion's data folder on start. A checkout that fails to start leaves the companion down and
   the error in its logs; it never affects other companions or agents. The hub reaches the companion's API (asks, its

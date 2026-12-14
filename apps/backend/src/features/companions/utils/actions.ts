@@ -3,7 +3,7 @@ import type { ChatApp } from '@agentlab/core/chat-apps';
 import { companions, displayName } from '@agentlab/platform/cluster';
 import { APPS, apps } from '@/features/agents/index.ts';
 import { mineCompanion, type Ctx, type ViewServices } from '@/features/display/index.ts';
-import { Refusal } from '@/core/answer.ts';
+import { NotQueued, Refusal } from '@/core/answer.ts';
 import { whatsappPerson } from '@/features/channels/index.ts';
 import type { HubAsk } from '@/features/companions/asks.client.ts';
 import { text } from '@/core/utils/shapes.ts';
@@ -25,6 +25,15 @@ async function restartCompanion(h: ViewServices, name: string): Promise<boolean>
 
 // What the owner asks of their companion (or, for a restart, an admin of anyone's).
 export async function companion(h: ViewServices, ctx: Ctx, name: string, what: string, b: Json): Promise<string> {
+  try {
+    return await act(h, ctx, name, what, b);
+  } catch (error) {
+    if (error instanceof NotQueued) throw new Refusal(`Couldn't reach ${displayName(ctx.cluster, name)}: try again.`);
+    throw error;
+  }
+}
+
+async function act(h: ViewServices, ctx: Ctx, name: string, what: string, b: Json): Promise<string> {
   const c = ctx.cluster;
   if (!companions(c).has(name)) throw new Refusal('Unknown companion.');
   const nice = displayName(c, name);

@@ -6,6 +6,7 @@ import { add, connection } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Job, Worker } from 'bullmq';
 import { Effect } from 'effect';
 import { createECDH } from 'node:crypto';
+import { NotQueued, Refusal } from '#backend/src/core/answer.ts';
 import { HOLD_MS, Queues, askJob, holdId, type Senders, workers } from '#backend/src/features/jobs/index.ts';
 import { b64, webPushJob, type Subscription } from '#backend/src/features/push/index.ts';
 import type { HubAsk } from '#backend/src/features/companions/asks.client.ts';
@@ -169,16 +170,27 @@ describe.skipIf(!conn)('the hub queue', () => {
     const queues = hubQueues();
     refusal = 'That case has no copy in your DM.';
     const taken = await queues.ask('scout', { type: 'remirror', task: 'errand' }).catch((e: unknown) => e);
-    expect(String(taken)).toContain('That case has no copy in your DM.');
+    expect(taken).toBeInstanceOf(Refusal);
+    expect((taken as Error).message).toBe('That case has no copy in your DM.'); // the companion's own words, nothing added
     expect(await queues.asks.getJobs(['failed'])).toEqual([]); // the tap has the reason: no failed job is left to dismiss
     expect(given).toEqual([]);
     const stopped = await queues.stop('scout', 'busy').catch((e: unknown) => e);
-    expect(String(stopped)).toContain('That case has no copy in your DM.');
+    expect((stopped as Error).message).toBe('That case has no copy in your DM.');
     refusal = '';
     refuse = true; // not reachable is no refusal: the ask stays queued and the tap returns
     await queues.ask('scout', { type: 'pulls' });
     expect((await queues.asks.getJobs(['delayed', 'waiting', 'active'])).length).toBe(1);
   }, 30_000);
+
+  test('an ask, a stop or a held approval the queue cannot take at all is not queued, and says so', async () => {
+    if (!conn) throw new Error('no queue');
+    const dead = new Queues(conn);
+    await dead.close();
+    const ask = await dead.ask('scout', { type: 'pulls' }).catch((e: unknown) => e);
+    const stop = await dead.stop('scout', 'busy').catch((e: unknown) => e);
+    const hold = await dead.hold('scout', 'd1').catch((e: unknown) => e);
+    for (const error of [ask, stop, hold]) expect(error).toBeInstanceOf(NotQueued);
+  });
 
   test('a push to a device the service calls gone fails at once, without retries, and forgets the device', async () => {
     const queues = hubQueues();

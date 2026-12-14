@@ -201,6 +201,15 @@ describe('what the hub derives', () => {
     t.background.refusing = '';
   });
 
+  test('an ask the hub could not queue says it could not reach the companion, whatever the ask', async () => {
+    t.background.down = true;
+    expect(await refusal(act(COMPANION, 'pulls', {}))).toBe("Couldn't reach Scout: try again.");
+    expect(await refusal(act(COMPANION, 'remirror', { task: 't1' }))).toBe("Couldn't reach Scout: try again.");
+    expect(await refusal(act(COMPANION, 'stop', { task: 't1' }))).toBe("Couldn't reach Scout: try again.");
+    expect(t.background.asks).toEqual([]); // nothing was queued
+    t.background.down = false;
+  });
+
   test('a long thread shows its newest lines, oldest first', () => {
     const lines = Array.from({ length: LINES_SHOWN + 5 }, (_, i) => ({
       id: `long|${i}`,

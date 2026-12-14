@@ -88,11 +88,14 @@ export function jobId(id: string): string {
 // the hub (and its toast) when it ends within this; a longer one (a task opening its chat) is answered as taken.
 const ASK_WAIT_MS = 5_000;
 
-// Take the hub's ask: queued once per id, then answered with how it ended (or done, when it is still going).
-export async function take(id: string, ask: HubAsk): Promise<Outcome> {
+// Take the hub's ask: queued once per id, then answered with how it ended (or done, when it is still going). A refusal
+// the hub hears within the wait is its toast, so no failed job is left for Needs you; one that ends after the wait stays
+// failed there, with its reason, since nothing else would tell the owner.
+export async function take(id: string, ask: HubAsk, waitMs = ASK_WAIT_MS): Promise<Outcome> {
   const job = jobId(id);
   await jobs.enqueue(askJob, { id, ask }, { jobId: job });
-  const ended = await jobs.ended(askJob, job, ASK_WAIT_MS);
+  const ended = await jobs.ended(askJob, job, waitMs);
+  if (ended && !ended.ok) await jobs.forget(askJob, job);
   return ended ?? done;
 }
 
@@ -154,7 +157,7 @@ export async function remirror(k: string): Promise<Outcome> {
   if (!task) return refused('That case is not there any more.');
   const verdict = capabilitiesOf(task);
   const copied = !why(verdict.copyAgain) && (await cases.rebuildCopy(task));
-  COMP.event('settings', copied ? 'Case copied again' : 'Case not copied again', { detail: k, ok: copied });
+  COMP.event('settings', copied ? 'Case copied again' : 'Case not copied again', { task: k, detail: k, ok: copied });
   if (copied) return done;
   return refused(why(verdict.copyAgain) || `${chat.APP()} did not take the new copy’s first message.`);
 }

@@ -18,12 +18,19 @@ import {
   type JobDef,
   type JobsApi,
 } from '@agentlab/platform/queue';
-import { UnrecoverableError, type ConnectionOptions, type Job, type Queue, type Worker } from 'bullmq';
+import {
+  UnrecoverableError,
+  type ConnectionOptions,
+  type Job,
+  type JobsOptions,
+  type Queue,
+  type Worker,
+} from 'bullmq';
 import { CallError } from '@agentlab/core';
 import { sha256Hex } from '@agentlab/platform/utils/hash';
 import { z } from 'zod';
 import { HubAsk, type AskBox } from '@/features/companions/index.ts';
-import { Refusal } from '@/core/answer.ts';
+import { NotQueued, Refusal } from '@/core/answer.ts';
 import { ASKS } from '@/core/queue.ts';
 import type { RunApi } from '@/core/runner.ts';
 import {
@@ -140,21 +147,34 @@ export class Queues implements Background {
   }
 
   async ask(companion: string, ask: HubAsk): Promise<void> {
-    const job = await add(this.asks, askJob, { companion, ask });
-    await this.given(job, ASK_WAIT_MS);
+    await this.given(await this.put(companion, ask), ASK_WAIT_MS);
+  }
+
+  // The ask on the queue, where it stays (tried again, and a failed one is a Needs you item) however late the companion
+  // answers; NotQueued when it could not be put there (the queue is down, or the owner cancelled that id).
+  private async put(companion: string, ask: HubAsk, opts: JobsOptions = {}): Promise<Job> {
+    let job: Job | null;
+    try {
+      job = await add(this.asks, askJob, { companion, ask }, opts);
+    } catch (error) {
+      throw new NotQueued(`${companion}'s ask was not queued`, { cause: error });
+    }
+    if (!job) throw new NotQueued(`${companion}'s ask was cancelled`);
+    return job;
   }
 
   // Waits for the companion to take `job`: true when it did, false when it is still trying (the companion is down or
   // slow: it keeps trying); a refusal is thrown with its reason, and its job is removed (the person has the reason).
-  private async given(job: Job | null, waitMs: number): Promise<boolean> {
+  private async given(job: Job, waitMs: number): Promise<boolean> {
     const end = Date.now() + waitMs;
     do {
-      const state = job ? await job.getState() : 'unknown';
+      const state = await job.getState();
       if (state === 'completed') return true;
       if (state === 'delayed') return false; // a try failed (the companion is down): it waits for the next
       if (state === 'failed') {
-        const reason = job?.failedReason ?? '';
-        await job?.remove();
+        const ended = job.id ? await this.asks.getJob(job.id) : undefined; // the job in hand has not read its failure
+        const reason = ended?.failedReason ?? '';
+        await ended?.remove();
         throw new Refusal(reason || 'The companion refused it.');
       }
       await idle(200);
@@ -163,15 +183,17 @@ export class Queues implements Background {
   }
 
   async stop(companion: string, task: string): Promise<boolean> {
-    const ask: HubAsk = { type: 'stop', task };
-    const job = await add(this.asks, askJob, { companion, ask }, STOP_TRIES);
-    return this.given(job, STOP_WAIT_MS);
+    return this.given(await this.put(companion, { type: 'stop', task }, STOP_TRIES), STOP_WAIT_MS);
   }
 
   async hold(companion: string, decision: string): Promise<number> {
-    await this.unhold(companion, decision);
+    try {
+      await this.unhold(companion, decision); // the earlier answer to it, if one is held
+    } catch (error) {
+      throw new NotQueued(`${companion}'s approval was not queued`, { cause: error });
+    }
     const ask: HubAsk = { type: 'decide', decision, approve: true };
-    await add(this.asks, askJob, { companion, ask }, { jobId: holdId(companion, decision), delay: HOLD_MS });
+    await this.put(companion, ask, { jobId: holdId(companion, decision), delay: HOLD_MS });
     return HOLD_MS;
   }
 
