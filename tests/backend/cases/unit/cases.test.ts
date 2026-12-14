@@ -30,6 +30,7 @@ import {
   newTask,
   prompts,
   settled,
+  state,
   tasking as tasks,
   type Json,
   type Message,
@@ -346,6 +347,16 @@ test.each(['colleague', 'own'])('a turn the owner starts in T3 stays in T3: %s',
   expect(bot.messages).toHaveLength(before[0]); // nothing posted in Slack, anywhere
   const head = t.case?.copy ? [t.case.copy.ch, t.case.copy.ts] : null;
   for (const u of bot.updates.slice(before[1])) expect([u.channel, u['ts']]).toEqual(head ?? []); // only its status card moves
+});
+
+test('a case a newer case took the chat over from never follows the chat again', async () => {
+  const t = await aCase();
+  await ended(t);
+  state.tasks['D_OWNER:newer'] = { ...t, start: '2999-01-01T00:00:00Z', turn: { state: 'ended' } } as unknown as Task;
+  spyOn(t3, 'hasOpenRun').mockResolvedValue(true);
+  await tasks.tick(t);
+  await settled();
+  expect(machine.running(t)).toBe(false);
 });
 
 test('approvals go in the case and a newer one replaces the old', async () => {

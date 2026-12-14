@@ -16,12 +16,12 @@ import {
   machine,
   save,
   state,
-  taskIn,
   tasking as tasks,
   type Ask,
   type Button,
   type Message,
 } from '@/features/tasks/index.ts';
+import { threadCase } from './thread.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 
 export function asks(): Record<string, Ask> {
@@ -47,7 +47,7 @@ export function route(msg: Message): boolean {
     });
     return true;
   }
-  const task = taskIn(ch, thr);
+  const task = threadCase(ch, thr);
   if (task && machine.isColleague(task) && machine.party(task).user === user) {
     later('their follow-up', () =>
       tasks.followUp(task, msg.raw_text, msg.files.length ? msg.files : null, ts, 'thread', user),

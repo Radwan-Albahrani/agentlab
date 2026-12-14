@@ -46,6 +46,7 @@ import * as errands from './errands.ts';
 import { notices } from '@/features/outbox/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import * as requests from './requests.ts';
+import { threadCase } from './thread.ts';
 import * as review from './vacation-review.ts';
 import {
   asked as askedOf,
@@ -409,9 +410,30 @@ export async function handle(p: Request, head: errands.Head = errands.noHead()):
     skip('you already answered');
     return;
   }
-  if (open) await join(open, p, scope, null, head);
-  else if (answered?.thread) await join(answered, p, scope, replySent(answered), head);
-  else await start(p, scope, current(), answered !== null, head);
+  if (open) {
+    await join(open, p, scope, null, head);
+  } else if (answered?.thread) {
+    await join(answered, p, scope, replySent(answered), head);
+  } else {
+    // a thread has one chat: a thread that already has a case gives its chat to this one
+    const base = p.im || !p.thread_ts ? undefined : threadCase(p.ch, p.thread_ts);
+    if (base?.thread && (await t3.hasOpenRun(base.thread))) {
+      waitForChat(p);
+      return;
+    }
+    await start(p, scope, current(), answered !== null, head, base?.thread ? base : null);
+  }
+}
+
+const CHAT_BUSY_MS = 60_000; // how long a message waits when its thread's chat is running a turn
+
+// The thread's chat is running a turn: the message is taken up again in a minute and goes into that chat, never a chat of its own.
+function waitForChat(p: Request): void {
+  p.last = Date.now() + CHAT_BUSY_MS - VACATION_SETTLE_MS;
+  p.first = p.last;
+  record().pending[batchKey(p)] = p;
+  save();
+  log.info("vacation: the thread's chat is busy, the message waits", p.ch);
 }
 
 // One collected conversation is a job on the cases queue: a start that fails is tried again, then shown to the owner.
@@ -617,7 +639,15 @@ async function tellSender(p: Request, text: string): Promise<void> {
 }
 
 // `again`: the sender already got an away note in this conversation, so the gap does not hold back this case's reply.
-async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card: errands.Head): Promise<void> {
+// `adopt`: the thread's earlier case, whose chat this one carries on in (the earlier case is over).
+async function start(
+  p: Request,
+  scope: Scope,
+  v: Vacation,
+  again: boolean,
+  card: errands.Head,
+  adopt: Task | null = null,
+): Promise<void> {
   const s = slack();
   const who = s.name(p.user);
   const owner = s.name(ownerIn('slack'));
@@ -679,7 +709,10 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
     similar,
   });
   prompt += tasks.instructionsFor(dm, notices.about(ch, 'errand', p.user, whereTo.project, asked));
-  if (!card.thread) {
+  if (!card.thread && adopt) {
+    card.thread = adopt.thread;
+    await card.keep(); // a retry goes on from here, in the same chat
+  } else if (!card.thread) {
     // the request names the chat, so a start repeated after a lost answer gets the one the first opened
     const [started, err, limit] = await t3.startThread(
       whereTo.project,
@@ -699,6 +732,11 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
   }
   await errands.track(p, dm, head, card.thread, title, folder, link, whereTo, VACATION_VIA);
   const made = state.tasks[key(dm, head)];
+  if (adopt && made) {
+    // the earlier case's turn ends quietly, and the new one's first message goes into its chat
+    await tasks.handOver(adopt);
+    await tasks.passOn(made, prompt, p.ts, p.user);
+  }
   if (again && made) startRound(made); // the sender's earlier away note must not hold back this real reply
   (record().arrived ??= {})[key(dm, head)] = p.first ?? Date.now();
   (record().context ??= {})[key(dm, head)] = lines.slice(-15).map((l) => l.slice(0, 300)); // for the check, later
