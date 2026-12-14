@@ -430,11 +430,63 @@ jobs:
             scripts/ci/budget.sh 60 'channels live' -- \
             bun test --path-ignore-patterns='tests/web/**' --timeout 180000 ./tests/backend/channels/e2e
 
+  # What the browser shards run on, made once for all twelve (scripts/ci/browser-images.sh): the Playwright and Bun images
+  # from a cache keyed by their tags (pulled and cached only when missing), and the hub's and Docket's images and the
+  # release folder, built with Docker's own builder (a diff that reaches them changes the layers a layer cache would keep,
+  # and setting up one costs more than it saves) and handed over as an artifact. A shard never waits on a registry.
+  browser-images:
+    name: browser (images)
+    runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with: { filter: 'blob:none', fetch-depth: 0 }
+      - id: setup
+        uses: ./.github/actions/setup
+        with: { modules: none, when: e2e }
+      - id: tags
+        if: steps.setup.outputs.needed == 'true'
+        run: scripts/ci/browser-images.sh tags >>"$GITHUB_OUTPUT"
+      - id: playwright
+        if: steps.setup.outputs.needed == 'true'
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ runner.temp }}/base-images/playwright.tar.zst
+          key: image-${{ steps.tags.outputs.playwright }}
+      - id: bun
+        if: steps.setup.outputs.needed == 'true'
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ runner.temp }}/base-images/bun.tar.zst
+          key: image-${{ steps.tags.outputs.bun }}
+      - if: steps.setup.outputs.needed == 'true'
+        run: scripts/ci/budget.sh 60 'browser base images' -- scripts/ci/browser-images.sh fetch "$RUNNER_TEMP/base-images"
+      - if: steps.setup.outputs.needed == 'true' && steps.playwright.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}/base-images/playwright.tar.zst
+          key: image-${{ steps.tags.outputs.playwright }}
+      - if: steps.setup.outputs.needed == 'true' && steps.bun.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}/base-images/bun.tar.zst
+          key: image-${{ steps.tags.outputs.bun }}
+      - if: steps.setup.outputs.needed == 'true'
+        run: scripts/ci/budget.sh 60 'browser images' -- scripts/ci/browser-images.sh build "$RUNNER_TEMP/built"
+      - if: steps.setup.outputs.needed == 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: browser-images
+          path: ${{ runner.temp }}/built
+          compression-level: 0 # already zstd
+          if-no-files-found: error
+          retention-days: 1
+
   # The hub's and Docket's images over the example data, clicked through in Playwright, the specs split over shards,
-  # each shard with hubs of its own. The images build with Docker's own builder: a diff that reaches them changes the
-  # layers a cache would keep, and setting up a cache costs more than it saves.
+  # each shard with hubs of its own, on the images the browser (images) job made.
   browser:
     name: browser (${{ matrix.shard }}/12)
+    needs: browser-images
     runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
     timeout-minutes: 5
     strategy:
@@ -449,19 +501,36 @@ jobs:
       - id: setup
         uses: ./.github/actions/setup
         with: { when: e2e }
+      - id: tags
+        if: steps.setup.outputs.needed == 'true'
+        run: scripts/ci/browser-images.sh tags >>"$GITHUB_OUTPUT"
+      # a cache that does not come fails the shard at once (the images job made them), a download that stalls after 1 min
+      - if: steps.setup.outputs.needed == 'true'
+        uses: actions/cache/restore@v6.1.0
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: 1
+        with:
+          path: ${{ runner.temp }}/base-images/playwright.tar.zst
+          key: image-${{ steps.tags.outputs.playwright }}
+          fail-on-cache-miss: true
+      - if: steps.setup.outputs.needed == 'true'
+        uses: actions/cache/restore@v6.1.0
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: 1
+        with:
+          path: ${{ runner.temp }}/base-images/bun.tar.zst
+          key: image-${{ steps.tags.outputs.bun }}
+          fail-on-cache-miss: true
+      - if: steps.setup.outputs.needed == 'true'
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: browser-images
+          path: ${{ runner.temp }}/built
       - if: steps.setup.outputs.needed == 'true'
         name: images
         run: |
-          playwright=$(sed -n 's/^PLAYWRIGHT=\([^ ]*\).*/\1/p' apps/web/test.sh)
-          docker pull -q "$playwright" >/dev/null & pids=($!)
-          # the Bun test.sh hands the Playwright container (3.7 s to pull inside the browser budget otherwise)
-          docker pull -q "oven/bun:$(cat .bun-version)" >/dev/null & pids+=($!)
-          for app in hub docket; do
-            docker build -q -t "agentlab/$app:ci" -f "apps/backend/docker/$app.Dockerfile" . >/dev/null & pids+=($!)
-          done
-          # the images hold only the runtime: the hub's and Docket's code and the web app are this checkout's release
-          scripts/ci/release.sh "$RUNNER_TEMP/release" & pids+=($!)
-          for p in "${pids[@]}"; do wait "$p"; done
+          scripts/ci/budget.sh 40 'browser images' -- \
+            scripts/ci/browser-images.sh load "$RUNNER_TEMP/base-images" "$RUNNER_TEMP/built" "$RUNNER_TEMP/release"
       - if: steps.setup.outputs.needed == 'true'
         uses: actions/cache/restore@v6.1.0
         with:
@@ -472,7 +541,7 @@ jobs:
       - if: steps.setup.outputs.needed == 'true'
         name: deal
         run: |
-          playwright=$(sed -n 's/^PLAYWRIGHT=\([^ ]*\).*/\1/p' apps/web/test.sh)
+          playwright=${{ steps.tags.outputs.playwright }}
           docker run --rm -v "$PWD:/repo" -w /repo/tests/web "$playwright" /repo/node_modules/.bin/playwright test --list \
             > /tmp/e2e-all.txt
           bun scripts/ci/e2e-shard.ts deal /tmp/e2e-all.txt .e2e-timings.json \
@@ -511,7 +580,7 @@ jobs:
   # the diff does not reach passes having run nothing), none failed or was cancelled.
   ci-ok:
     if: always()
-    needs: [lint, types, tests, web, build, images, browser]
+    needs: [lint, types, tests, web, build, images, browser-images, browser]
     runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 1
     steps:
