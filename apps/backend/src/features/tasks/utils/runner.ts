@@ -162,10 +162,10 @@ export async function ended(
   const q = queue(def.queue);
   const until = Date.now() + waitMs;
   for (;;) {
-    const job = await q.getJob(id);
-    const state = await job?.getState();
+    const state = await q.getJobState(id);
     if (state === 'completed') return { ok: true };
-    if (state === 'failed') return { ok: false, reason: job?.failedReason ?? '' };
+    // the job is read once it is known to have failed: one read before that holds no reason yet
+    if (state === 'failed') return { ok: false, reason: (await q.getJob(id))?.failedReason ?? '' };
     if (Date.now() >= until) return null;
     await idle(100);
   }
