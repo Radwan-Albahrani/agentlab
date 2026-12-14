@@ -31,7 +31,7 @@ import {
   type Task,
   type VacationRecord,
 } from '@/features/tasks/index.ts';
-import { firstSentence, quote } from '@agentlab/platform/chat/text';
+import { quote } from '@agentlab/platform/chat/text';
 
 // What the ledger notes on a reply vacation mode sent without the owner's OK.
 export const AUTO_NOTE = 'vacation mode: sent without your OK';
@@ -100,9 +100,55 @@ export const convKey = (ch: string, thread: string | null, im: boolean): string 
 const taskConv = (task: Task): string =>
   convKey(task.source_ch ?? '', task.source_thread ?? null, task.source_im ?? false);
 
-// What the person asked, as the case holds it ('' when not found).
+// What the sender wrote, as the case holds it: every message of theirs, oldest first ('' when not found).
 export function asked(task: Task): string {
-  return ledger.items(task).find((i) => i.kind === 'in')?.text ?? '';
+  return ledger
+    .items(task)
+    .filter((i) => i.kind === 'in' && !i.private && i.by === task.party?.user)
+    .map((i) => i.text ?? '')
+    .filter(Boolean)
+    .join('\n');
+}
+
+// What a card quotes of the messages: all of them, or the newest ones when they are long.
+export function newest(text: string, limit: number): string {
+  const t = text.replace(/[*_`#>]/g, '').trim();
+  const all = Array.from(t);
+  return all.length <= limit
+    ? t
+    : `…${all
+        .slice(-(limit - 1))
+        .join('')
+        .trimStart()}`;
+}
+
+// The case a new message in this conversation joins: one vacation mode opened whose reply has not gone yet (nothing sent, no
+// holding reply, not waiting for the person), and whose turn did not end on its own account.
+export function openCase(conv: string): Task | null {
+  const rec = record();
+  for (const [k, task] of Object.entries(state.tasks)) {
+    if (!isVacation(task) || taskConv(task) !== conv || rec.arrived?.[k] === undefined || task.closed) continue;
+    const answered = ledger
+      .items(task)
+      .some(
+        (i) => i.kind === 'message' && i.to === 'requester' && ['approved', 'awaiting_owner', 'sent'].includes(i.state),
+      );
+    if (!answered && machine.outcome(task) !== 'nothing_to_do') return task;
+  }
+  return null;
+}
+
+// The draft under review, or one the agent has handed in and not yet checked, is withdrawn: a newer message makes it stale.
+export function withdrawDraft(task: Task): void {
+  const rec = record();
+  for (const [k, r] of Object.entries(rec.reviews ?? {})) if (r.task === keyOf(task)) delete rec.reviews?.[k];
+  for (const it of ledger.items(task)) {
+    if (it.kind === 'message' && it.to === 'requester' && it.state === 'received') {
+      // refused, and not shown to the owner as the agent's mistake: the agent reads why in its receipts
+      ledger.muted(() => ledger.move(task, it, 'refused', 'a newer message from the sender joined the case'));
+    }
+  }
+  save();
 }
 
 // Where it came from, in words.
@@ -205,7 +251,7 @@ export function frame(task: Task, text: string): string {
   const owner = chat.name(ownerIn('slack'));
   const said = asked(task);
   const link = task.source ?? '';
-  const context = said ? `${quote(firstSentence(said, 200))}${link ? `\n<${link}|your message>` : ''}\n\n` : '';
+  const context = said ? `${quote(newest(said, 200))}${link ? `\n<${link}|your message>` : ''}\n\n` : '';
   return `${markerLine(owner)}\n${context}${text.trim()}`;
 }
 

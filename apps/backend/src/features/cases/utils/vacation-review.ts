@@ -28,7 +28,7 @@ import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import * as cases from './cases.ts';
 import * as errands from './errands.ts';
 import * as vacationReply from './vacation-reply.ts';
-import { AUTO_NOTE, asked, current, event, record, stopReason, untilWord, whereOf } from './vacation-reply.ts';
+import { AUTO_NOTE, asked, current, event, newest, record, stopReason, untilWord, whereOf } from './vacation-reply.ts';
 import {
   keyOf,
   later,
@@ -211,7 +211,7 @@ async function approve(k: string, task: Task, it: Item): Promise<void> {
   if (it.state !== 'sent') return;
   await tellOwner(
     task,
-    `:herb: **Replied for you** to **${who}** ${whereOf(task)}\n**They asked:**\n${quote(firstSentence(asked(task), 300))}\n` +
+    `:herb: **Replied for you** to **${who}** ${whereOf(task)}\n**They asked:**\n${quote(newest(asked(task), 300))}\n` +
       `**${config.NAME} said:**\n${quote(firstSentence(r.draft, 500))}\n_Check: ${how}._`,
     `Replied for you to ${who}`,
   );
@@ -232,7 +232,7 @@ async function escalate(k: string, task: Task, it: Item, why: string): Promise<v
     ? `:herb: You asked ${config.NAME} to reply to **${who}** ${whereOf(task)}, and the check flagged the text (${why}).\n` +
       `**The reply:**\n${quote(firstSentence(r.draft, 1500))}\nSend as is sends exactly this, anyway.`
     : `:herb: **${who}** ${whereOf(task)} needs an answer only you can give.\n` +
-      `**They asked:**\n${quote(firstSentence(asked(task), 500))}\n` +
+      `**They asked:**\n${quote(newest(asked(task), 500))}\n` +
       `**${config.NAME}'s draft:**\n${quote(firstSentence(r.draft, 1500))}\n**Why it is yours:** ${why}\n` +
       (landed
         ? `They were told you are away and it was passed to you.`
@@ -269,7 +269,7 @@ async function stopped(k: string, task: Task, it: Item, why: string): Promise<vo
   const who = cases.who(task);
   const md =
     `:herb: A reply to **${who}** ${whereOf(task)} was held back: ${why}.\n` +
-    `**They asked:**\n${quote(firstSentence(asked(task), 500))}\n` +
+    `**They asked:**\n${quote(newest(asked(task), 500))}\n` +
     `**${config.NAME}'s draft:**\n${quote(firstSentence(it.text ?? '', 1500))}\n` +
     `Send as is sends exactly this anyway, here or in Needs you.`;
   try {
@@ -325,7 +325,7 @@ export async function acknowledge(task: Task, tiers: readonly string[]): Promise
   if (it.state !== 'sent') return;
   await tellOwner(
     task,
-    `:herb: **Replied for you** to **${who}** ${whereOf(task)}\n**They said:**\n${quote(firstSentence(asked(task), 300))}\n` +
+    `:herb: **Replied for you** to **${who}** ${whereOf(task)}\n**They said:**\n${quote(newest(asked(task), 300))}\n` +
       `**${config.NAME} said:**\n${quote(text)}\n_${how}._`,
     `Replied for you to ${who}`,
   );

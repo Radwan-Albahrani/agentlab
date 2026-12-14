@@ -216,12 +216,70 @@ export function textProblems(text: string): string[] {
 
 // Messages from one person in one conversation are answered once. A message waits only while more are arriving: the
 // conversation is handled VACATION_SETTLE_MS after its last message, and never later than VACATION_BATCH_MAX_MS after its first.
-export const VACATION_SETTLE_MS = 3000;
-export const VACATION_BATCH_MAX_MS = 20_000;
+export const VACATION_SETTLE_MS = 10_000;
+export const VACATION_BATCH_MAX_MS = 45_000;
+// A batch that so far is only a greeting or the person's name waits this long after its last message for the real one, and
+// never longer than VACATION_GREETING_MAX_MS after its first.
+export const VACATION_GREETING_WAIT_MS = 90_000;
+export const VACATION_GREETING_MAX_MS = 5 * 60_000;
 
-// Whether a conversation collected from `first` to `last` (epoch ms) is ready to be handled at `now`.
-export function batchReady(first: number, last: number, now: number): boolean {
+// Whether a conversation collected from `first` to `last` (epoch ms) is ready to be handled at `now`. `greeting`: so far it
+// asks nothing (greetingOnly).
+export function batchReady(first: number, last: number, now: number, greeting = false): boolean {
+  if (greeting) return now - last >= VACATION_GREETING_WAIT_MS || now - first >= VACATION_GREETING_MAX_MS;
   return now - last >= VACATION_SETTLE_MS || now - first >= VACATION_BATCH_MAX_MS;
+}
+
+const GREETING_WORDS = new Set([
+  'hi',
+  'hii',
+  'hiii',
+  'hello',
+  'helo',
+  'hey',
+  'heya',
+  'hiya',
+  'yo',
+  'sup',
+  'hola',
+  'salam',
+  'salaam',
+  'salamu',
+  'assalam',
+  'assalamu',
+  'assalamualaikum',
+  'alaikum',
+  'alaykum',
+  'aleikum',
+  'peace',
+  'marhaba',
+  'ahlan',
+  'morning',
+  'afternoon',
+  'evening',
+  'good',
+  'greetings',
+  'ping',
+]);
+// "you there", "are you around", "r u free": a greeting that asks nothing of the person.
+const ARE_YOU_THERE = /\b(?:(?:are|r)\s+)?(?:you|u|ya)\s+(?:there|here|around|free|online|available)\b/gu;
+
+// Whether every message is only a greeting word, the person's first name or both ("Radwan", "hi", "salam", "hey Radwan",
+// "you there?"), with punctuation or emoji: nothing in it asks for anything yet. No model is asked.
+export function greetingOnly(texts: readonly string[], ownerFirstName: string): boolean {
+  const name = ownerFirstName.trim().toLowerCase();
+  const said = texts.map((t) => t.trim()).filter(Boolean);
+  if (!said.length) return false;
+  return said.every((text) => {
+    const words = text
+      .toLowerCase()
+      .replace(/<@[uw][a-z0-9_]+>/g, ' ')
+      .replace(ARE_YOU_THERE, ' ')
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .split(/\s+/)
+      .filter(Boolean);
+    return words.length <= 5 && words.every((w) => GREETING_WORDS.has(w) || w === name);
+  });
 }
 
 export interface Triage {

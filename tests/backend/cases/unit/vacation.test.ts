@@ -1,7 +1,17 @@
-import { OWNER, bot, click, fresh, receive, setSettings, user } from '#tests/backend/support/companion/harness.ts';
+import {
+  OWNER,
+  bot,
+  click,
+  fresh,
+  receive,
+  setSettings,
+  t3Quiet,
+  user,
+} from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import {
   VACATION_BATCH_MAX_MS,
+  VACATION_GREETING_WAIT_MS,
   VACATION_MARKER,
   VACATION_REPLY_GAP_MS,
   VACATION_SETTLE_MS,
@@ -917,7 +927,7 @@ test('messages from one person in a burst are one conversation, answered once', 
   expect(looked).toHaveLength(2); // one first look each, not one per message
 });
 
-test('a lone message does not wait for a burst: it starts the moment it settles, three seconds after it came', async () => {
+test('a lone message does not wait for a burst: it starts the moment it settles, ten seconds after it came', async () => {
   on();
   await hear(dm('are you around on Monday?'));
   setSystemTime(new Date(Date.now() + VACATION_SETTLE_MS - 500));
@@ -930,29 +940,112 @@ test('a lone message does not wait for a burst: it starts the moment it settles,
   expect(prompts).toHaveLength(1);
 });
 
-test('messages that keep arriving are waited for, but never longer than twenty seconds from the first', async () => {
+test('messages that keep arriving are waited for, but never longer than 45 seconds from the first', async () => {
   on();
   const t0 = Date.now();
-  await hear(dm('one', { ts: '910.0001' }));
+  await hear(dm('one question', { ts: '910.0001' }));
   for (let i = 0; i < 4; i++) {
-    setSystemTime(new Date(Date.now() + 2000));
+    setSystemTime(new Date(Date.now() + 8000));
     await hear(dm(`more ${i}`, { ts: `91${i + 1}.0001` }));
     vacation.tick();
     await settled();
   }
-  expect(prompts).toEqual([]); // eight seconds in, still arriving
+  expect(prompts).toEqual([]); // 32 seconds in, still arriving
   for (let i = 0; i < 9; i++) {
-    setSystemTime(new Date(Date.now() + 2000));
+    setSystemTime(new Date(Date.now() + 8000));
     await hear(dm(`and ${i}`, { ts: `92${i}.0001` }));
     vacation.tick();
     await settled();
     if (prompts.length) break;
   }
   expect(prompts).toHaveLength(1);
-  expect(prompts[0]).toContain('one');
+  expect(prompts[0]).toContain('one question');
   expect(prompts[0]).toContain('more 3');
   expect(Date.now() - t0).toBeGreaterThanOrEqual(VACATION_BATCH_MAX_MS);
-  expect(Date.now() - t0).toBeLessThanOrEqual(VACATION_BATCH_MAX_MS + 2000);
+  expect(Date.now() - t0).toBeLessThanOrEqual(VACATION_BATCH_MAX_MS + 8000);
+});
+
+test("a person's name, then the real question eight seconds later, is one case and one reply", async () => {
+  on();
+  await hear(dm('Sam', { ts: '930.0001' }));
+  setSystemTime(new Date(Date.now() + 8000));
+  vacation.tick(); // the name alone would have settled by now: it waits for the real message
+  await settled();
+  expect(prompts).toEqual([]);
+  await hear(dm('can you review my PR?', { ts: '931.0001' }));
+  await hear(dm('it is the deploy one', { ts: '932.0001' }));
+  setSystemTime(new Date(Date.now() + VACATION_SETTLE_MS + 1000));
+  vacation.tick();
+  await settled();
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0]).toContain('Sam\ncan you review my PR?\nit is the deploy one');
+  expect(Object.values(state.tasks).filter(reply.isVacation)).toHaveLength(1);
+  expect(sentTo('D_OWNER').filter((m) => JSON.stringify(m).includes('wrote to you'))).toHaveLength(1);
+});
+
+test('a batch that is still only a greeting after 90 seconds is handled alone', async () => {
+  on();
+  await hear(dm('hi', { ts: '940.0001' }));
+  setSystemTime(new Date(Date.now() + VACATION_GREETING_WAIT_MS - 1000));
+  vacation.tick();
+  await settled();
+  expect(prompts).toEqual([]);
+  expect(looked).toEqual([]);
+  setSystemTime(new Date(Date.now() + 2000));
+  vacation.tick();
+  await settled();
+  expect(looked).toHaveLength(1); // the first look, as for any batch
+});
+
+test('a message that arrives while the case is being drafted joins it: one card, the draft redone, one reply', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm Monday?');
+  bot.updates.length = 0;
+  const sends: string[] = [];
+  t3Quiet();
+  spyOn(t3, 'send').mockImplementation((_tid, msg) => {
+    sends.push(msg);
+    return Promise.resolve({ ok: true });
+  });
+  failures.push('the agent is away'); // a draft is in, its check waits for a retry
+  await agentSends(task, [say('Monday works.')]);
+  advised.length = 0;
+  await hear(dm('and Tuesday too?'));
+  await settle();
+  expect(prompts).toHaveLength(1); // no second case, no second chat
+  expect(Object.values(state.tasks).filter(reply.isVacation)).toHaveLength(1);
+  expect(sentTo('D_OWNER').filter((m) => JSON.stringify(m).includes('wrote to you'))).toHaveLength(1);
+  // the same card shows both messages
+  const card = JSON.stringify(bot.updates.at(-1));
+  expect(card).toContain('can you confirm Monday?');
+  expect(card).toContain('and Tuesday too?');
+  // the agent is told, and the withdrawn draft is not checked or sent
+  expect(sends).toHaveLength(1);
+  expect(sends[0]).toContain('can you confirm Monday?\nand Tuesday too?');
+  expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('refused');
+  await review();
+  expect(advised).toEqual([]);
+  expect(sentTo('D_U_ALEX')).toEqual([]);
+  // the new draft is checked once and goes: one reply
+  await agentSends(task, [say('Monday and Tuesday both work.')]);
+  await review();
+  expect(advised).toHaveLength(1);
+  expect(advised[0]).toContain('Monday and Tuesday both work.');
+  expect(advised[0]).toContain('can you confirm Monday?\nand Tuesday too?');
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  expect(events('vacation_sent')).toHaveLength(1);
+});
+
+test('a message after the reply went is its own follow-up, left alone for the gap as before', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm Monday?');
+  await draft(task, 'Monday works.');
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  await hear(dm('and Tuesday?'));
+  await settle();
+  expect(prompts).toHaveLength(1);
+  expect(events('vacation_skipped')[0]?.detail).toContain('answered a moment ago');
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
 });
 
 // --- a message to the companion itself ---------------------------------------------------------------------------------------
