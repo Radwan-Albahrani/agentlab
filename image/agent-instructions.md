@@ -30,9 +30,8 @@ see theirs.
 <!-- /no-gpu -->
 <!-- gpu -->
 - You have the host's NVIDIA GPU (`nvidia-smi`): CUDA, NVENC and NVDEC work, the driver's libraries are on
-  `LD_LIBRARY_PATH`. Use it for heavy work: `h264_nvenc`/`hevc_nvenc` instead of `libx264` (Homebrew's ffmpeg has no
-  NVENC; use an ffmpeg build that does), CUDA wheels for PyTorch. Memory and CPU are limited
-  (`cat /sys/fs/cgroup/memory.max`) and shared with Chrome.
+  `LD_LIBRARY_PATH`. Use it for heavy work: `h264_nvenc`/`hevc_nvenc` instead of `libx264` (with an ffmpeg built with
+  NVENC), CUDA wheels for PyTorch. Memory and CPU are limited (`cat /sys/fs/cgroup/memory.max`) and shared with Chrome.
 <!-- /gpu -->
   Big installs, builds and test runs may wait a little before they start; that's normal.
 
