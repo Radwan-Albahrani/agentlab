@@ -331,6 +331,16 @@ test('a call in a group keeps the short lead-up and its framing, with no list of
   expect(prompt).not.toContain('In this chat with');
 });
 
+test('an @mention written as a number, in the request or the lead-up, reaches the agent as a name', async () => {
+  const log = agent();
+  gowa.history[GROUP] = [stored('W1', 'ask @4917000000099 about the worker', now() - MINUTE_MS)];
+  await say('/leafy tell @4917000000099 the build is green', { chat: GROUP });
+  const [[, , prompt]] = log.started as [[string, string, string]];
+  expect(prompt).not.toContain('4917000000099');
+  expect(prompt).toContain('tell @a contact with no saved name the build is green');
+  expect(prompt).toContain('ask @a contact with no saved name about the worker');
+});
+
 test("a follow-up in a person's chat says who the chat is with", async () => {
   const log = agent();
   await say('/leafy check the queue', { chat: FRIEND });

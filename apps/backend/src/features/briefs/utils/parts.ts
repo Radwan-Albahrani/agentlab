@@ -1,10 +1,12 @@
 // The parts the briefs are made of. Each is plain text for one thing the agent (or the triage model) is told, in one
 // wording, so every brief that needs it says it the same way; kinds.ts picks them, in one order.
 import { createHash } from 'node:crypto';
+import { CONTEXT, type ContextKind } from '@agentlab/platform/chat/context';
 import { OUTBOX_FILE_TYPES } from '@agentlab/platform/chat/limits';
 import type { Channel } from '@agentlab/platform/companion';
 import { RULE, say } from '@agentlab/platform/chat/when';
 import { chat } from '@/features/channels/index.ts';
+import { placeOf } from './context.ts';
 import { config, org, workTools } from './host.ts';
 
 type Channels = readonly Channel[];
@@ -26,6 +28,11 @@ export function outbox(folder: string): string {
 // The last `cap` lines of a conversation, or the one empty placeholder.
 export function recent(lines: readonly string[], cap: number): string {
   return lines.slice(-cap).join('\n') || NONE;
+}
+
+// The messages around a request, the last of them the request itself.
+export function shownLines(kind: ContextKind, lines: readonly string[]): string {
+  return recent(lines, CONTEXT[kind].shown);
 }
 
 // Lines of what someone said before, each on one line and cut short.
@@ -357,7 +364,7 @@ export function openPolls(polls: readonly OpenPoll[]): string {
   if (!polls.length) return '';
   const lines = polls.map(
     (p) =>
-      `- ${p.id}: "${p.question}" in channel ${p.channel}, ` +
+      `- ${p.id}: "${p.question}" in ${placeOf(p.channel)}, ` +
       (p.multiple ? 'multiple choice' : 'single choice') +
       `, closes ${say(p.closes, 'date')} (${isoMinutes(new Date(p.closes)).replace(/:(\d\d)$/, '$1')})` +
       (p.here ? ' (THIS thread is under it)' : ''),

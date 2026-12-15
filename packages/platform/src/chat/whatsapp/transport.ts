@@ -817,12 +817,21 @@ export class WhatsappTransport implements WebhookTransport {
     return this.calledBy(text) !== '';
   }
 
-  // The owner's words without the trigger that called it.
+  // The owner's words without the trigger that called it, an @mention of a number by the person's name.
   ask(text: string | null | undefined): string {
     const word = this.calledBy(text ?? '');
-    return word
+    const words = word
       ? (text ?? '').replace(new RegExp(`^\\s*${escapeRegExp(word)}(\\s+|$)`, 'iu'), '').trim()
       : (text ?? '').trim();
+    return this.mentionsNamed(words);
+  }
+
+  // An @mention WhatsApp wrote as digits ("@491700000002") as the person's name: the agent never reads a number.
+  private mentionsNamed(text: string): string {
+    return text.replace(
+      /@\+?(\d{6,})(?![\w@])/g,
+      (_all, digits: string) => `@${this.nameForAgent(`${digits}${PERSON_JID}`)}`,
+    );
   }
 
   // WhatsApp markup is plain text with a few marks: read as written.
@@ -2204,7 +2213,9 @@ export class WhatsappTransport implements WebhookTransport {
         : m.replied
           ? `${name} (the message the new message replies to)`
           : name;
-      const said = (m.quoted || m.me ? m.raw_text.replace(fmt.signature(m.name), '') : m.raw_text).trim();
+      const said = this.mentionsNamed(
+        (m.quoted || m.me ? m.raw_text.replace(fmt.signature(m.name), '') : m.raw_text).trim(),
+      );
       const at = Number(m.ts) ? say(this.sentAt(m), 'stamp') : 'earlier';
       lines.push(`[${at}] ${who}:${said ? ` ${said}` : ''}`);
       if (!folder) continue;
