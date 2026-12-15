@@ -30,10 +30,21 @@ export const BACKEND = 'apps/backend';
 export const ENTRY = `${BACKEND}/src/entry/companion.ts`; // the program a companion runs
 export const README = `${BACKEND}/docs/companion.md`; // the checkout's README ("Changing your companion")
 export const TESTS = 'tests/backend';
+// Tests that check the repo's own tree (the host's release paths, the agent image's scripts), which a checkout has none of.
+export const NOT_SHIPPED = [
+  'tests/backend/core/unit/host-settings.test.ts',
+  'tests/backend/toolbox/unit/image-scripts.test.ts',
+  'tests/backend/companions/integration/template-tests.test.ts', // builds the template, from the repo
+];
+// A fixture folder outside tests/backend that a shipped test reads by path.
+export const TEST_FIXTURES = 'tests/platform/companion/fixtures';
+export const MIGRATIONS = `${BACKEND}/drizzle`; // one folder per database, read by path (src/core/database.ts)
 // What the companion's tests share, fixtures they read by path included
 export const TEST_SUPPORT = `${TESTS}/support/companion`;
 // The test guard the repo's bunfig.toml preloads, and the watch thread it starts: without them no `bun test` runs.
 export const TEST_GUARD = ['tests/support/guard.ts', 'scripts/test-watch.ts'];
+// The preload the repo's bunfig.toml adds for agentctl's tests: the template ships none of agentctl, so its bunfig.toml is the repo's without it.
+export const AGENTCTL_PRELOAD = './tests/agentctl/support/preload.ts';
 export const VIEWS = '/run/agentlab-template'; // root's, world-traversable: where an owner reaches a checkout
 
 // What the template is made of, repo-relative.

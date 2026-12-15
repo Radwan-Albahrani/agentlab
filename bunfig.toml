@@ -14,6 +14,6 @@ trailingComma = "all"
 # every test lives in tests/<app or package>/<feature>/{unit,integration,e2e}, the shared harness in tests/support
 root = "tests"
 # a run that passes its memory limit or leaves a queue open fails loudly, never the machine (tests/support/guard.ts)
-preload = ["./tests/support/guard.ts"]
+preload = ["./tests/support/guard.ts", "./tests/agentctl/support/preload.ts"]
 # the web app's tests are Vitest's and Playwright's; an e2e folder runs against built images (scripts/check.sh)
 pathIgnorePatterns = ["tests/web/**", "tests/ui/**", "tests/*/*/e2e/**"]
