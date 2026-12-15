@@ -434,7 +434,7 @@ export function decide(task: Task, k: string, approved: boolean, card: string): 
     );
     ledger.move(task, it, approved ? 'approved' : 'rejected');
     const who = cases.who(task);
-    const owner = chat.name(ownerIn('slack'));
+    const owner = chat.nameForAgent(ownerIn('slack'));
     let msg: string;
     if (approved) {
       if (it.reply && machine.party(task).kind === 'errand') {
@@ -450,7 +450,7 @@ export function decide(task: Task, k: string, approved: boolean, card: string): 
       }
       msg = briefs.decision({ answer: 'approved', owner, action: it.action ?? '' });
     } else {
-      msg = briefs.decision({ answer: 'rejected', owner, who });
+      msg = briefs.decision({ answer: 'rejected', owner, who: cases.whoForAgent(task) });
       await closeHead(task, 'done', { ended: 'rejected' });
     }
     COMP.event(approved ? 'approved' : 'rejected', `You ${it.state}: ${it.action ?? ''}`.slice(0, 200), { task: k });

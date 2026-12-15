@@ -180,7 +180,7 @@ export async function followUp(
     answer: answer === null ? null : { who: chat.nameForAgent(who), app: answer },
     reminder: colleague && task.case?.head === 'card', // stay within the approved ask
     colleague: colleague && inPrivateCase ? { guest: chat.nameForAgent(who) } : null,
-    ownerIn: !other && !decision && place === 'thread' && inPrivateCase ? { guest: cases.who(task) } : null,
+    ownerIn: !other && !decision && place === 'thread' && inPrivateCase ? { guest: cases.whoForAgent(task) } : null,
     between,
     files: paths,
     missing,

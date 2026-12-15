@@ -41,6 +41,7 @@ export function of(task: Task): [string, string] | null {
 }
 
 export const who = conversations.who;
+export const whoForAgent = conversations.whoForAgent;
 
 // A new copy thread for the case, under a fresh head, with the whole thread copied in again; the old copy thread is
 // deleted in the background. False when the case has no head of its own or the app refused the new head.
@@ -258,7 +259,7 @@ export async function ask(task: Task, text: string, files: Json[] | null, ts: st
   const rules = briefs.sendingUpdate(task.sending_rules, task.outbox, owner); // an old task, told once
   const msg = briefs.ownerPrivate(
     owner,
-    who(task),
+    whoForAgent(task),
     task.outbox,
     chat.ask(text).trim(),
     waiting.at(-1)?.action ?? '',

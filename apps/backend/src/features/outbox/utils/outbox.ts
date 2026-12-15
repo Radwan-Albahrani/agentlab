@@ -93,6 +93,11 @@ export async function tick(task: Task): Promise<void> {
   if (typeof r === 'object' && r !== null && !Array.isArray(r)) reviews.handOver(task, box, r as Json);
 }
 
+// Is `low` (a lowercase "to") this user's name, as the agent was told it: the saved name, or "a contact with no saved name".
+function named(low: string, user: string): boolean {
+  return [chat.name(user), chat.nameForAgent(user)].some((n) => n.toLowerCase() === low);
+}
+
 // [target, label, problem] for a message's "to"; the target is one of the ledger's `to` values.
 export function resolve(task: Task, to: unknown): [string, string, string] {
   // vacation mode's team look writes to the teammates it was given, and to the owner's digest
@@ -114,11 +119,11 @@ export function resolve(task: Task, to: unknown): [string, string, string] {
   if (!t && p.kind === 'owner') t = 'thread'; // the owner's own task: its thread is where the reply goes anyway
   if (!t) return ['', '', `${gate.TO_HELP}; it is required`];
   const low = handleOf(t);
-  if (low === 'owner' || low === chat.name(owner()).toLowerCase()) return ['owner', chat.name(owner()), ''];
-  if (p.kind === 'colleague' && (low === 'colleague' || low === chat.name(p.user).toLowerCase())) {
+  if (low === 'owner' || named(low, owner())) return ['owner', chat.name(owner()), ''];
+  if (p.kind === 'colleague' && (low === 'colleague' || named(low, p.user))) {
     return ['colleague', chat.name(p.user), ''];
   }
-  if (p.kind === 'errand' && (low === 'requester' || low === chat.name(p.user).toLowerCase())) {
+  if (p.kind === 'errand' && (low === 'requester' || named(low, p.user))) {
     return ['requester', chat.name(p.user), ''];
   }
   // a case that answers a vacation-mode sender: that sender's name (or "requester" when there is one) is theirs

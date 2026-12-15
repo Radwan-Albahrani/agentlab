@@ -313,12 +313,12 @@ async function redo(id: string, text: string): Promise<boolean> {
   ledger.move(task, it, 'replaced', `Changed: ${text}`.slice(0, 300)); // before any await: the card decides no more
   save();
   await buttons.updateCard(task, it, card, 'Changed', `:pencil2: Changed by you at ${say()}: ${text}`);
-  const owner = chat.name(chat.owner(task.channel));
+  const owner = chat.nameForAgent(chat.owner(task.channel));
   const about =
     kind === 'reply'
       ? it.asker
-        ? chat.name(it.asker)
-        : cases.who(task)
+        ? chat.nameForAgent(it.asker)
+        : cases.whoForAgent(task)
       : firstSentence(String(it.action || it.text || ''), 80);
   // a vacation reply's change is an instruction like any the owner gives: the agent's new reply is checked again
   const again =

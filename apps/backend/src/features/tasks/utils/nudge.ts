@@ -35,7 +35,7 @@ export function needed(task: Task, s: t3.Snapshot): boolean {
 // Send the follow-up into the chat; false when T3 refused it (the turn then ends as it stands). Stamped first, so the
 // run the follow-up starts is requested after the stamp.
 export async function send(task: Task): Promise<boolean> {
-  const waiting = machine.waitingFor(task, chat.owner(task.channel)).map((u) => chat.name(u));
+  const waiting = machine.waitingFor(task, chat.owner(task.channel)).map((u) => chat.nameForAgent(u));
   machine.nudged(task, stamp());
   const res = await t3.send(task.thread, briefs.nudge(waiting.join(' and '), task.outbox));
   if (!res.ok) {
