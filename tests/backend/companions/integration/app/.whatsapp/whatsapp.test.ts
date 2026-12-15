@@ -291,7 +291,8 @@ test("a call in a person's 1:1 chat names them, reads the whole conversation and
   ];
   await say('/leafy explain our deploy CI so my friend here can build it', { chat: FRIEND });
   const [[, , prompt]] = log.started as [[string, string, string]];
-  expect(prompt).toContain("in Sam's WhatsApp chat with +491700000002");
+  expect(prompt).toContain("in Sam's WhatsApp chat with a contact with no saved name.");
+  expect(prompt).not.toContain('+491700000002'); // the agent never reads a person's phone number
   expect(prompt).not.toContain('WhatsApp channel');
   expect(prompt.startsWith('explain our deploy CI')).toBe(true); // what Sam said to Alex before is not part of the ask
   expect(prompt).toContain('Alex: could your API return the deploy status?'); // two hours back: past the group's span
@@ -340,7 +341,8 @@ test("a follow-up in a person's chat says who the chat is with", async () => {
   await Bun.sleep(60);
   await say('right?', { chat: FRIEND, replied_to_id: answer });
   const sent = log.sent.at(-1)?.[1] ?? '';
-  expect(sent).toContain("Meanwhile in Sam's WhatsApp chat with +491700000002 (context only");
+  expect(sent).toContain("Meanwhile in Sam's WhatsApp chat with a contact with no saved name (context only");
+  expect(sent).not.toContain('+491700000002');
 });
 
 test('without the trigger only a reply to its message reaches it', async () => {

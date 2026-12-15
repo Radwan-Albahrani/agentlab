@@ -2185,11 +2185,13 @@ export class WhatsappTransport implements WebhookTransport {
     const files: string[] = [];
     for (const m of msgs) {
       if (m.me && !m.quoted && !m.replied) continue;
+      // the agent never reads a phone number for a person (the owner's rule), only their name
+      const name = /^\+\d{6,}$/.test(m.name) ? 'a contact with no saved name' : m.name;
       const who = m.quoted
-        ? `${m.name} (your own earlier message; the new message is a reply to it)`
+        ? `${name} (your own earlier message; the new message is a reply to it)`
         : m.replied
-          ? `${m.name} (the message the new message replies to)`
-          : m.name;
+          ? `${name} (the message the new message replies to)`
+          : name;
       const said = (m.quoted || m.me ? m.raw_text.replace(fmt.signature(m.name), '') : m.raw_text).trim();
       const at = Number(m.ts) ? say(this.sentAt(m), 'stamp') : 'earlier';
       lines.push(`[${at}] ${who}:${said ? ` ${said}` : ''}`);

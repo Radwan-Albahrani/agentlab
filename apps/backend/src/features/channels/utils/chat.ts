@@ -435,10 +435,16 @@ export function namedVia(channel: string): string {
   return on(channel).via(channel);
 }
 
-// The same for the agent, who is not the owner, without the "in": "Sam's WhatsApp chat with Alex (+1…)"; '' where the
-// app has none.
+// The same for the agent, who is not the owner, without the "in" and without phone numbers: "Sam's WhatsApp chat with
+// Alex"; '' where the app has none.
 export function namedForAgent(channel: string): string {
-  return namedVia(channel).replace(/^in (your )?/, (_, yours) => (yours ? `${name(owner(channel))}'s ` : ''));
+  const said = namedVia(channel).replace(/^in (your )?/, (_, yours) => (yours ? `${name(owner(channel))}'s ` : ''));
+  return withoutNumber(said);
+}
+
+// A person as the agent reads them: never their phone number (the owner's rule), only their name.
+export function withoutNumber(text: string): string {
+  return text.replace(/\s*\(\+\d[\d ]*\)/g, '').replace(/\+\d{6,}/g, 'a contact with no saved name');
 }
 
 // Where a conversation is, as a case or a task's audit reads it.

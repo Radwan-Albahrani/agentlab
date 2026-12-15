@@ -81,7 +81,13 @@ export async function start(
         : `${chat.appName(channel)} channel ${channel}, thread ${threadTs}`;
   // those who wrote in the lead-up, by name: who "my friend here" is
   const people = person
-    ? [...new Set(msgs.filter((m) => !m.me && !m.bot && m.user !== owner).map((m) => m.name || chat.name(m.user)))]
+    ? [
+        ...new Set(
+          msgs
+            .filter((m) => !m.me && !m.bot && m.user !== owner)
+            .map((m) => chat.withoutNumber(m.name || chat.name(m.user))),
+        ),
+      ]
     : [];
   // the channels it may post in: this conversation's app only (an answer goes back where it was asked)
   const member = chat.channels().filter((c) => c.member && chat.keyOf(c.id) === chat.keyOf(channel));
