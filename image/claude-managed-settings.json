@@ -17,6 +17,10 @@
       {
         "matcher": "^(Agent|Task|TeamCreate)$",
         "hooks": [{ "type": "command", "command": "/usr/local/bin/use-t3-threads", "timeout": 5 }]
+      },
+      {
+        "matcher": "^(Bash|mcp__.*)$",
+        "hooks": [{ "type": "command", "command": "/usr/local/bin/review-guard", "timeout": 10 }]
       }
     ]
   }

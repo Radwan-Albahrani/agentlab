@@ -9,6 +9,7 @@ import {
   childrenOf,
   hasRunGoing,
   lastActivity,
+  markedLineage,
   modelOf,
   modeOf,
   pendingOf,
@@ -95,6 +96,8 @@ export interface T3Reads {
   runs(thread: string): Effect.Effect<ChatRuns, T3Unreachable>;
   running(thread: string): Effect.Effect<boolean, T3Unreachable>; // a run of its own has no finished status
   children(thread: string): Effect.Effect<string[], T3Unreachable>;
+  // `mark` is in one of the first messages of the chat, or of the chat that started it, and so on up
+  marked(thread: string, mark: string): Effect.Effect<boolean, T3Unreachable>;
   activity(thread: string): Effect.Effect<number, T3Unreachable>; // its or a child's newest activity (epoch ms)
   landed(keys: readonly string[]): Effect.Effect<ReadonlySet<string>, T3Unreachable>; // keyed messages T3 has
   // the chat and the chats it started show no run going within waitMs (read each second): NotSettled when they still do
@@ -225,6 +228,13 @@ export function reads(where: Where): T3Reads {
         'children',
         { chat: thread },
         read('its children', (db) => childrenOf(db, thread)),
+        'onError',
+      ),
+    marked: (thread, mark) =>
+      op(
+        'marked',
+        { chat: thread },
+        read('its marks', (db) => markedLineage(db, thread, mark)),
         'onError',
       ),
     activity: (thread) =>

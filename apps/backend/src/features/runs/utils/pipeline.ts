@@ -32,7 +32,7 @@ import { stageOf, type Effect as Owes, type PipelineSnapshot } from '@/features/
 import { Facts, type StoredFacts } from './facts.ts';
 import type { ModelSettings } from '@agentlab/core/models';
 import { capitalize, slugify } from '@agentlab/core/text-rules';
-import type { Models } from '@agentlab/platform/review/brief';
+import { marked, type Models } from '@agentlab/platform/review/brief';
 import type { Ask as Rung } from '@agentlab/platform/review/triage';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import type { Db } from '@/core/database.ts';
@@ -252,13 +252,15 @@ export function workPrompt(d: PipelineDeps, runId: string, dispatch: Dispatch, f
 }
 
 export function reviewPrompt(d: PipelineDeps, runId: string, issue: Brief, facts: Facts, models: Models): string {
-  return reviewBrief({
-    pr: facts.pr,
-    issue,
-    box: folder(d, runId),
-    plan: facts.reviewPlan,
-    models,
-  });
+  return marked(
+    reviewBrief({
+      pr: facts.pr,
+      issue,
+      box: folder(d, runId),
+      plan: facts.reviewPlan,
+      models,
+    }),
+  );
 }
 
 export function fixPrompt(d: PipelineDeps, runId: string, facts: Facts, round: number, rounds: number): string {

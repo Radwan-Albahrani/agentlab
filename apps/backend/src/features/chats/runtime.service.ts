@@ -6,6 +6,7 @@ import { activityToWire, worktreeUseToWire } from '@agentlab/core/runtime';
 import type { Activity, Project, ThreadIssue, WatchAsk, Watched, WorktreeUse } from '@agentlab/core/runtime';
 import type { NoticeAsk, NoticeSent, ProjectChat, T3Refused, T3Unreachable } from '@agentlab/t3';
 import { asScalarString as str } from '@agentlab/platform/utils/json';
+import { REVIEW_MARK } from '@agentlab/platform/review/brief';
 import { Context, Effect, Layer } from 'effect';
 import { AgentCtx } from '@/core/agent-ctx.ts';
 import { ChatsRepository } from './repository.ts';
@@ -35,6 +36,8 @@ export interface RuntimeApi {
   record(thread: string): Effect.Effect<ChatRecord, T3Unreachable>;
   // the Docket issue the chat's run works on, or null
   issue(thread: string): Effect.Effect<ThreadIssue | null>;
+  // whether the chat is a PR review's, or was started by one (its brief carries the review mark)
+  review(thread: string): Effect.Effect<boolean, T3Unreachable>;
   settled(thread: string, waitMs: number): Effect.Effect<boolean>;
   routing: Effect.Effect<Routing, T3Unreachable>;
   model: Effect.Effect<string>; // T3's default model, '' with none
@@ -92,6 +95,7 @@ export class ChatsRuntimeService extends Context.Service<ChatsRuntimeService, Ru
             ),
           ),
         issue: (thread) => Effect.map(repo.issueOf(thread), (found) => found ?? null),
+        review: (thread) => Effect.suspend(() => t3().marked(thread, REVIEW_MARK)),
         settled: (thread, waitMs) =>
           t3()
             .settled(thread, waitMs)

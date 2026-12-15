@@ -5,11 +5,16 @@ import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
 import { DAY_MS, MINUTE_MS, stamp } from '@agentlab/platform/utils/time';
 import { posts } from '#backend/src/features/posts/index.ts';
 import { idle, settled } from '#backend/src/features/tasks/utils/follow.ts';
-import { ledger, machine, store, type Task } from '#backend/src/features/tasks/index.ts';
+import { useService } from '#backend/src/core/companion-runtime.ts';
+import { ledger, machine, store, TasksService, type Task } from '#backend/src/features/tasks/index.ts';
 
 beforeEach(fresh);
+// What a test saved stays in companion.db: every stored task is taken out, so the next test, in whatever order, starts with none.
 afterEach(() => {
   setSystemTime();
+  for (const { id } of useService(TasksService, (r) => r.listing)) store.taskOf(id);
+  for (const k of Object.keys(store.state.tasks)) delete store.state.tasks[k];
+  store.save();
 });
 
 const old = (): string => stamp(Date.now() - 5 * DAY_MS);

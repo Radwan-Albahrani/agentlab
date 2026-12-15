@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { shortSha } from '@agentlab/platform/utils/text';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { writeFileAtomic, writeJsonAtomic } from '@agentlab/platform/files';
-import { modelsOf } from '@agentlab/platform/review/brief';
+import { marked, modelsOf } from '@agentlab/platform/review/brief';
 import * as triage from '@agentlab/platform/review/triage';
 import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
@@ -109,15 +109,17 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
   const agentBox = prompts.outbox(folder);
   const plan = await size(f);
   if (barredEntry(e)) throw new ReviewsOffError();
-  const message = brief.lead(f, {
-    owner: chat.name(config.owner()),
-    box: agentBox,
-    workdir: inProject ? '' : `${agentBox}/code`,
-    project: inProject ? whereTo.project : '',
-    rereview,
-    plan,
-    models: modelsOf((await t3.models())?.tiers ?? undefined),
-  });
+  const message = marked(
+    brief.lead(f, {
+      owner: chat.name(config.owner()),
+      box: agentBox,
+      workdir: inProject ? '' : `${agentBox}/code`,
+      project: inProject ? whereTo.project : '',
+      rereview,
+      plan,
+      models: modelsOf((await t3.models())?.tiers ?? undefined),
+    }),
+  );
   const prId = `${f.repo}#${f.number}`;
   const title = `Review ${short(prId)}: ${f.title}`.slice(0, 90);
   const [tid, err] = await t3.startThread(

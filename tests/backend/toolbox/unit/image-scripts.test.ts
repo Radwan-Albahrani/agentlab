@@ -314,6 +314,24 @@ test('the managed settings deny the tools and hook them to the script, where use
   expect(docker).toContain('image/use-t3-threads /usr/local/bin/');
 });
 
+test('Claude Code and Codex hook every shell and MCP call to the review guard', () => {
+  const claude = managed().hooks.PreToolUse[1];
+  const toml = Bun.TOML.parse(readFileSync(join(IMAGE, 'codex-requirements.toml'), 'utf8')) as {
+    hooks: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] };
+  };
+  const codex = toml.hooks.PreToolUse[1];
+  for (const hooked of [claude, codex]) {
+    expect(hooked?.hooks[0]?.command).toBe('/usr/local/bin/review-guard');
+    const matches = new RegExp(hooked?.matcher ?? '');
+    expect(
+      ['Bash', 'mcp__github__merge_pull_request', 'mcp__claude_ai_Slack__slack_send_message'].every((t) =>
+        matches.test(t),
+      ),
+    ).toBe(true);
+    expect(matches.test('Read')).toBe(false);
+  }
+});
+
 test('the Codex requirements pin its multi-agent features off and hook its subagent tools to the script', () => {
   const toml = Bun.TOML.parse(readFileSync(join(IMAGE, 'codex-requirements.toml'), 'utf8')) as {
     features: Record<string, boolean>;
@@ -327,7 +345,11 @@ test('the policy and Codex config put the RTK wrappers on the tool shells only, 
   const settings = JSON.parse(readFileSync(join(IMAGE, 'claude-managed-settings.json'), 'utf8')) as {
     hooks: Record<string, { matcher?: string; hooks: { type: string; command: string }[] }[]>;
   };
-  expect(settings.hooks['PreToolUse']?.map((h) => h.matcher)).toEqual(['^(Agent|Task|TeamCreate)$']); // blocks only
+  // each only blocks
+  expect(settings.hooks['PreToolUse']?.map((h) => h.matcher)).toEqual([
+    '^(Agent|Task|TeamCreate)$',
+    '^(Bash|mcp__.*)$',
+  ]);
   expect(JSON.stringify(settings)).not.toContain('rtk');
   const start = settings.hooks['SessionStart']?.[0]?.hooks[0]?.command ?? '';
   expect(start).toContain('CLAUDE_ENV_FILE'); // Claude's Bash tool shells alone, not its MCP servers or hooks

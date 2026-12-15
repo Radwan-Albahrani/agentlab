@@ -360,6 +360,25 @@ describe('children and activity', () => {
     expect(await run(t3.activity('lead'))).toBeCloseTo(ago(100), -3);
     expect(await run(t3.runs('lead'))).toMatchObject({ going: [], last: '' });
   });
+
+  test('a mark in the brief of a chat, or of the chat that started it at any depth, and nowhere else', async () => {
+    db.startThread('lead', 'p', 'Lead', stamp(ago(600)));
+    db.startThread('kid', 'p', 'Worker', stamp(ago(500)), 'lead');
+    db.startThread('grandkid', 'p', 'Worker', stamp(ago(400)), 'kid');
+    db.startThread('other', 'p', 'Other', stamp(ago(300)));
+    db.startThread('late', 'p', 'Late', stamp(ago(300)));
+    db.say('lead', 'user', 'Review it\n\n(mark:x)', 'm1', stamp(ago(590)));
+    db.say('kid', 'user', 'Disprove this', 'm2', stamp(ago(490)));
+    db.say('grandkid', 'user', 'Look here', 'm3', stamp(ago(390)));
+    db.say('other', 'user', 'Fix the build', 'm4', stamp(ago(290)));
+    for (let i = 0; i < 6; i++) db.say('late', 'user', i === 5 ? '(mark:x)' : 'hello', `l${i}`, stamp(ago(280 - i)));
+    expect(await run(t3.marked('lead', '(mark:x)'))).toBe(true);
+    expect(await run(t3.marked('kid', '(mark:x)'))).toBe(true);
+    expect(await run(t3.marked('grandkid', '(mark:x)'))).toBe(true);
+    expect(await run(t3.marked('other', '(mark:x)'))).toBe(false);
+    expect(await run(t3.marked('late', '(mark:x)'))).toBe(false); // said far into a chat is not its brief
+    expect(await run(t3.marked('unknown', '(mark:x)'))).toBe(false);
+  });
 });
 
 describe('release', () => {
