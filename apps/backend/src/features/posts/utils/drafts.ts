@@ -340,7 +340,7 @@ export async function revise(key: string, st: Draft, text: string, ts: string): 
   await chat.react(dm, ts, 'eyes');
   const next = (st.revision ?? 0) + 1;
   const [tid, err] = await chatState.open(
-    { type: 'draft', key },
+    { type: 'draft', key: `${key}#${next}` },
     (await projects.route('draft')).project,
     `Revise product update ${key}`,
     prompts.reviseDraft(agentDraftsFolder(), key, chat.name(owner()), chat.readable(text), next, draftHasVideo(key)),
@@ -351,6 +351,7 @@ export async function revise(key: string, st: Draft, text: string, ts: string): 
     await chat.react(dm, ts, 'pencil2');
     // a pending or previewed draft just gets its next revision
     if (st.status === 'posted') st.status = moveDraft(st.status, { type: 'revise' });
+    st.chat = next; // the chats of older revisions are done with
     save();
     later('chat state', () => chatState.changed(key)); // the draft is being revised now: the chat's record moved on
     return true;

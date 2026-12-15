@@ -112,6 +112,15 @@ function expected(f: TraceFacts, lines: readonly TraceLine[]): string[] {
   return upTo;
 }
 
+// What the chat state manager did to a case's T3 chat ("Chat settled", "Chat made active"), each with why: the steps of the
+// events given that it recorded, oldest first. Any case has them, not only a review.
+export function chatSteps(events: readonly TraceEvent[]): TraceLine[] {
+  return events
+    .filter((e) => e.kind === 'trace' && detailOf(e).step === 'chat')
+    .map(lineOf)
+    .toSorted((a, b) => (a.at ?? 0) - (b.at ?? 0));
+}
+
 // The review's timeline in order, each step one line; the gaps are placeholders in the place the step belongs.
 export function trace(f: TraceFacts): TraceLine[] {
   const all = f.events.map(lineOf);

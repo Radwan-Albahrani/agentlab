@@ -133,6 +133,7 @@ interface FakeT3 {
   modes: Map<string, string>;
   models: Map<string, string>;
   settled: string[];
+  ownSettled: string[]; // the watches' own chats (not check chats) settled, in order
   live: Set<string>; // the chats not settled: a new one, or one a turn was asked in (T3 unsettles it for the message)
   compacted: Set<string>;
   responded: { thread: string; requestId: string; decision: string }[];
@@ -180,6 +181,7 @@ function fakeT3(state: string): { t3: FakeT3; chats: WatchChats; stop: (thread: 
     modes: new Map(),
     models: new Map(),
     settled: [],
+    ownSettled: [],
     live: new Set(),
     compacted: new Set(),
     responded: [],
@@ -317,6 +319,10 @@ function setup(): Rig {
     runs: () => Promise.resolve({ going: [], last: 'completed', ended: 0, restarted: 0 }),
     stop: (thread) => {
       fake.stop(thread);
+      return Promise.resolve();
+    },
+    settle: (thread) => {
+      fake.t3.ownSettled.push(thread);
       return Promise.resolve();
     },
   };
@@ -2099,6 +2105,7 @@ describe('the fix', () => {
     expect([state(id), store.hitRow(rig.d, hit.id)?.fixState]).toEqual(['watching', 'merged']);
     await windowOver(id);
     expect([state(id), rig.jobs.every.has(`check-${id}`), rig.t3.settled.at(-1)]).toEqual(['done', false, 'check-1']);
+    expect(rig.t3.ownSettled).toEqual([row(id).thread]); // the watch's own chat leaves the owner's list with it
     expect(row(id).summary).toContain('new: Card declines (fixed by https://github.com/acme/api/pull/131)'); // the hub's
     expect(notices().at(-1)?.[1]).toBe(
       `#123: Didn’t work. "stops the payment timeouts": not confirmed; 1 new issue (fixed by https://github.com/acme/api/pull/131). Details on the hub: ${HUB_LINK}`,

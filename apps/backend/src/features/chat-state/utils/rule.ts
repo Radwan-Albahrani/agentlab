@@ -30,7 +30,11 @@ export type Subject =
       waitsOnOwner: boolean; // waiting_answer: the one waited on is the owner (else a colleague or the asker)
     }
   | { record: 'review'; state: ReviewState }
-  | { record: 'draft'; status: DraftStatus | undefined };
+  | {
+      record: 'draft';
+      status: DraftStatus | undefined;
+      superseded?: boolean; // a chat of an older revision: a newer revision's chat took over
+    };
 
 const ACTIVE = 'active' as const;
 const SETTLED = 'settled' as const;
@@ -75,6 +79,7 @@ export function wanted(s: Subject): Want {
     return { state, why, sig: `review:${s.state}` };
   }
   if (s.record === 'draft') {
+    if (s.superseded) return { state: SETTLED, why: 'a newer revision took over', sig: 'draft:superseded' };
     const status = s.status ?? 'pending';
     const [state, why] = DRAFT_STATUSES_WANT[status];
     return { state, why, sig: `draft:${status}` };

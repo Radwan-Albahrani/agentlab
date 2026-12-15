@@ -116,7 +116,7 @@ source address is a peer's NetBird address, the peer has an owner, and the owner
   `X-Forwarded-For` entry, written by the edge, is the peer's address. Nothing is published on a public address.
 - _Lookup._ The gate reads `GET /api/peers` and `GET /api/users` of the management API (`[auth.netbird]
 management_url`, default `https://api.netbird.io`; self-hosted: `https://<management-domain>`, a trailing `/api` is
-  dropped when the config loads) with
+dropped when the config loads) with
   `Authorization: Token <token>`. The directory is cached for **30 s** (so a removed user or device loses access
   within that); an address it doesn't know is looked up again at most every **5 s**, so a device just added works
   within seconds; after a failed read the next waits 2 s. When the API can't be read and nothing fresh is cached,
@@ -749,7 +749,15 @@ connect | disconnect | manifest | remove | secret | settings | restart | stop | 
   show it idle), and every change is a trace step on the record. A repeatable reconcile job on the companion's queue
   fixes drift, and the first run settles the finished chats of earlier records. A chat the owner settled, unsettled or
   pinned by hand stays that way until its record changes again. Archiving is not part of it. The `auto_settle` setting
-  gates this for task and case chats (errands, away replies, reviews and drafts always settle when done).
+  gates this for task and case chats (errands, away replies, reviews and drafts always settle when done). Each look is
+  stamped (`checked_ms`) and the pass takes the longest unchecked first, so chats that stay active never crowd out the
+  rest; a chat whose record wants nothing of it, or that the agent refused, is looked at again once a day. A draft's
+  revision chats are `<draft>#<revision>`: only the newest follows the draft's status, older ones are settled. The agent's
+  own chats (a watch's, a mention's, a Docket run's) have their records in the agent's database, so the same rule is
+  applied there by `watches/utils/check-chats.ts`, the mention service and the run effects (the only other files the
+  `chat-state` rule lets open or settle a chat): a check chat is settled when its answer is read, a watch's own chat
+  when the watch is over, a mention's chat when it is answered or failed, a run's chats when the run is merged, failed or
+  stopped, each only while no run of the chat is going. These leave no trace step: the companion has no record of them.
 - **Settings and secrets** can also be edited by the owner in their hub.
 - The agentlab-managed `companion` skill (installed for Claude Code and Codex on every start) teaches the agent all of
   this; the instructions file only points at it.
@@ -1011,11 +1019,7 @@ gate, hub, edge and host services read (mounted read-only). Shape of `cluster.js
     }
   ],
   "storage": { "mode": "shared", "pool_size": "", "pool_image": "/srv/agentlab/disks/pool.img", "person_size": "80g" },
-  "limits": {
-    "total_memory": "96g",
-    "service_memory": "2g",
-    "throttle": { "agent_gb": 12.0, "pool_gb": 96.0, "io_psi_max": 25 }
-  },
+  "limits": { "total_memory": "96g", "service_memory": "2g", "throttle": { "agent_gb": 12.0, "pool_gb": 96.0, "io_psi_max": 25 } },
   "android": { "enabled": true, "system_image": "system-images;android-35;google_apis;x86_64" },
   "backups": { "enabled": true, "keep_days": 14, "time": "03:30" },
   "companions": [{ "name": "helper", "display_name": "Helper", "agent": "sara", "app": "slack" }],

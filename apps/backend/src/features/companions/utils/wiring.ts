@@ -73,9 +73,13 @@ export function useChatState(): void {
     const state = reviewing.entryOfTask(key)?.state;
     return state ? wanted({ record: 'review', state }) : chatWant(key);
   });
+  // a revision chat is `<draft>#<revision>`: only the newest revision's chat follows the draft's status
   chatState.register('draft', (key) => {
-    const draft = store.state.drafts[key];
-    return draft ? wanted({ record: 'draft', status: draft.status }) : undefined;
+    const [folder = '', revision] = key.split('#');
+    const draft = store.state.drafts[folder];
+    if (!draft) return undefined;
+    const superseded = revision !== undefined && Number(revision) < (draft.chat ?? draft.revision ?? 0);
+    return wanted({ record: 'draft', status: draft.status, superseded });
   });
   chatState.catchUpFrom(chatsOfTasks);
   machine.onPhase((task) => chatState.changed(store.keyOf(task)));

@@ -192,24 +192,35 @@ function rawPosts(file: string, root: string): Violation[] {
   ];
 }
 
-// A companion's T3 chat is opened, settled and made active by the chat-state manager alone, which ties it to the record that
-// owns it and puts it in the state that record's phase says (the chats feature is its transport to the agent, and the
-// watches' check chats are the agent's own, settled in the agent's Accounts app).
-const T3_CHAT_CALL = /(?<![.\w])(?:t3|bridgeClient)\s*\.\s*(?:settle|unsettle|startThread)\s*\(/g;
-const T3_CHAT_OWNERS = new Set(['chat-state', 'chats', 'watches']);
+// A T3 chat is opened, settled and made active by one place alone. The companion's chats go through the chat-state
+// manager, which ties each to the record that owns it and puts it in the state that record's phase says (the chats
+// feature is its transport to the agent). The agent's own chats (a watch's, a mention's, a Docket run's) have their records
+// in the agent's Accounts database, which the companion's manager does not reach: three files open and settle those, each
+// when its own record starts or ends, and no other file does.
+const T3_CHAT_CALL = /(?<![\w$])(?:t3|bridgeClient|chats)(?:\(\))?\s*\.\s*(?:settle|unsettle|start|startThread)\s*\(/g;
+const T3_CHAT_IMPORT = /import\s*\{[^}]*\b(?:startThread|settle|unsettle)\b[^}]*\}\s*from\s*'@\/features\/chats\//;
+const T3_CHAT_OWNERS = new Set(['chat-state', 'chats']);
+export const AGENT_CHAT_OWNERS: ReadonlySet<string> = new Set([
+  'watches/utils/check-chats.ts',
+  'mentions/service.ts',
+  'runs/utils/effects.ts',
+]);
 
 function t3Chats(file: string, root: string): Violation[] {
   const f = featureOf(file);
-  if (!f || T3_CHAT_OWNERS.has(f.feature)) return [];
+  if (!f || T3_CHAT_OWNERS.has(f.feature) || AGENT_CHAT_OWNERS.has(`${f.feature}/${f.inner}`)) return [];
   const text = readFileSync(join(root, file), 'utf8');
-  if (!/(?:t3|bridgeClient)\s*\.\s*(?:settle|unsettle|startThread)/.test(text)) return [];
-  const calls = transpilerFor(file).transformSync(text).match(T3_CHAT_CALL) ?? [];
-  return calls.map((call) => ({
+  if (!/(?:t3|bridgeClient|chats)(?:\(\))?\s*\.\s*(?:settle|unsettle|start|startThread)|\bstartThread\b/.test(text))
+    return [];
+  const code = transpilerFor(file).transformSync(text);
+  const calls = code.match(T3_CHAT_CALL) ?? [];
+  const imports = T3_CHAT_IMPORT.test(text) ? ['an import of the chats feature’s startThread, settle or unsettle'] : [];
+  return [...calls.map((call) => `${call.trim()} ...)`), ...imports].map((what) => ({
     place: 'apps/backend',
     feature: f.feature,
     rule: 'chat-state' as const,
     file,
-    why: `${call.trim()} ...): a T3 chat is opened, settled or made active only through chat-state`,
+    why: `${what}: a T3 chat is opened, settled or made active only through chat-state (or the agent's three owners)`,
   }));
 }
 

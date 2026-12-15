@@ -28,6 +28,7 @@ import { going, pause } from '@/core/stopping.ts';
 import { approvalRefused, CHANGED, signedApproval } from './approval.ts';
 import { checkEveryMs, LATE_EVERY_MS } from './cadence.ts';
 import type { Pending, WatchChats } from './chats.ts';
+import { settleCheckChat, settleOverWatch, startWatchChat } from './check-chats.ts';
 import { claimChecked, claimWaiting, freshClaim, restoreClaim } from '@/features/watches/claim.machine.ts';
 import { brokeBy, verdictOf } from './claims.ts';
 import { isReadTool, McpError, readTools, specOf, trustOf, type Mcp, type Tool } from './mcp-pool.ts';
@@ -427,7 +428,13 @@ async function aloneInChat<T>(d: WatchDeps, watchId: string, run: () => Promise<
 async function tell(d: WatchDeps, w: store.WatchRow, prompt: string): Promise<{ thread: string } | { error: string }> {
   await whenFree(d, w.thread);
   if (w.thread && (await d.chats.send(w.thread, prompt)).ok) return { thread: w.thread };
-  const started = await d.chats.start(await projectOf(d, w.repo), `Watch #${w.number}: ${w.title}`, prompt, 'standard');
+  const started = await startWatchChat(
+    d,
+    await projectOf(d, w.repo),
+    `Watch #${w.number}: ${w.title}`,
+    prompt,
+    'standard',
+  );
   if ('error' in started) return started;
   store.patchWatch(d, w.id, { thread: started.thread });
   return started;
@@ -960,8 +967,8 @@ export async function schedule(d: WatchDeps, id: string): Promise<void> {
   if (watchOver(w.state)) {
     await d.jobs.unschedule(releaseKey);
     await d.jobs.unschedule(checkKey);
-    const chat = store.checksOf(d, id).at(-1)?.thread; // out of the owner's way in T3, still there to read
-    if (chat) await d.t3.settle(chat).catch(() => undefined);
+    // its chats out of the owner's way in T3, still there to read
+    await settleOverWatch(d, w.thread, store.checksOf(d, id).at(-1)?.thread);
     // a fix still waiting (the owner never answered it) ends with its watch, its card no longer good
     for (const hit of store.hitsOf(d, id)) {
       if (!hit.fixState || !store.fixCan(hit, { type: 'stopped', why: '' })) continue;
@@ -1045,13 +1052,13 @@ async function sharedChat(d: WatchDeps): Promise<{ thread: string; model: string
         return { error: 'its check chat isn’t in approval-required mode' };
       return { thread: last.thread, model: (await d.t3.model(last.thread)) || last.model };
     }
-    await d.t3.settle(last.thread).catch(() => undefined);
+    await settleCheckChat(d, last.thread);
   }
   const n = store.checkChatCount(d) + 1;
   const opened = await d.t3.open(checkFolder(d), `Watch checks${n > 1 ? ` (${n})` : ''}`, prompts.checkPrimer(allowed));
   if ('error' in opened) return opened;
   if ((await d.t3.mode(opened.thread)) !== d.t3.approvalMode) {
-    await d.t3.settle(opened.thread).catch(() => undefined);
+    await settleCheckChat(d, opened.thread);
     return { error: 'T3 didn’t hold its new check chat to approval-required mode' };
   }
   store.saveCheckChat(d, opened.thread, allowed);
@@ -1065,7 +1072,7 @@ async function settleOpenChecks(d: WatchDeps): Promise<void> {
   if (swept.has(d.repo)) return;
   swept.add(d.repo);
   const threads = store.allWatches(d, 200).flatMap((w) => store.checksOf(d, w.id).map((r) => r.thread));
-  for (const thread of new Set(threads)) if (thread) await d.t3.settle(thread).catch(() => undefined);
+  for (const thread of new Set(threads)) if (thread) await settleCheckChat(d, thread);
 }
 
 // The connector and tool of a request for an MCP tool, undefined for any other request.
@@ -1187,7 +1194,7 @@ export async function check(
   const first = rows[0];
   if (!first) return;
   const came = await awaitCheck(d, rows);
-  await d.t3.settle(first.thread).catch(() => undefined); // T3 unsettles it for the next turn on its own
+  await settleCheckChat(d, first.thread); // T3 unsettles it for the next turn on its own
   if (came === STOPPED) {
     for (const r of rows) store.patchCheck(d, r.id, { state: 'missed', why: 'the watch was stopped' });
     return;
@@ -1325,7 +1332,7 @@ async function beginTurn(
   }));
   const sent = await d.t3.ask(chat.thread, prompts.checkPrompt({ items, to: now }), checkSchema());
   if ('error' in sent) {
-    await d.t3.settle(chat.thread).catch(() => undefined);
+    await settleCheckChat(d, chat.thread);
     await whenT3Returns(d, asked, sent.error, data.t3Down, checkpoint);
     await missAll(d, asked, sent.error);
     return undefined;

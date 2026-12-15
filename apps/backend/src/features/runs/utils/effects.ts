@@ -170,7 +170,7 @@ function performOne(runId: string, row: Row): Effect.Effect<Outcome, never, Serv
     const work: Effect.Effect<Outcome, Tried | IssueGone, Services> = (() => {
       switch (owed.effect) {
         case 'report':
-          return report(row);
+          return report(run, row);
         case 'split':
           return split(runId, run);
         case 'withdrawReview':
@@ -213,11 +213,22 @@ function performOne(runId: string, row: Row): Effect.Effect<Outcome, never, Serv
   });
 }
 
-function report(row: Row): Effect.Effect<Outcome, LinkDown | DocketRefused, Link> {
+const OVER = new Set<string>(['merged', 'failed', 'stopped']);
+
+function report(run: Loaded, row: Row): Effect.Effect<Outcome, LinkDown | DocketRefused, Link | T3> {
   return Effect.gen(function* report() {
     if (row.effect.effect !== 'report') return DONE;
     const link = yield* Link;
     yield* link.report(row.effect.report);
+    // a run that is over (its chats halted, if it had to halt them) has its chats out of the owner's active list, each once
+    // T3 shows no run of it going; T3 unsettles one for a next message (a run resumed, a question to it)
+    const { stage, halt } = row.effect.report;
+    if (OVER.has(stage) && (!halt || halt.state === 'halted')) {
+      const t3 = yield* T3;
+      for (const thread of new Set([run.chats.work, run.chats.plan, run.chats.review])) {
+        if (thread) yield* t3.settled(thread, 0).pipe(Effect.andThen(t3.settle(thread)), Effect.ignore);
+      }
+    }
     return DONE;
   });
 }

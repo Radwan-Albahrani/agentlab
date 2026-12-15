@@ -7,9 +7,10 @@ import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 export const OWNER_TYPES = ['task', 'review', 'draft'] as const;
 export type OwnerType = (typeof OWNER_TYPES)[number];
 
-// The state the manager last found the chat in or put it in: '' before it looked, closed (archived or deleted) and
-// refused (the agent does not let this companion settle it) are never looked at again.
-export const KEPT_STATES = ['', 'active', 'settled', 'closed', 'refused'] as const;
+// The state the manager last found the chat in or put it in: '' before it looked; ownerless (its record wants nothing of
+// it: no record yet or any more, or the owner turned settling off) and refused (the agent does not let this companion
+// settle it) are looked at again once a day; closed (archived or deleted) is never looked at again.
+export const KEPT_STATES = ['', 'active', 'settled', 'closed', 'refused', 'ownerless'] as const;
 export type Kept = (typeof KEPT_STATES)[number];
 
 export const chatStates = sqliteTable(
@@ -22,6 +23,7 @@ export const chatStates = sqliteTable(
     stateMs: integer('state_ms').notNull().default(0), // when that was
     sig: text('sig').notNull().default(''), // what its record stood at then (the rule's signature)
     ownerLeft: integer('owner_left', { mode: 'boolean' }).notNull().default(false), // the owner changed it by hand since
+    checkedMs: integer('checked_ms').notNull().default(0), // when the reconcile pass or a phase change last looked at it
     createdMs: integer('created_ms').notNull(),
   },
   (t) => [index('chat_states_owner').on(t.ownerKey), index('chat_states_state').on(t.state)],

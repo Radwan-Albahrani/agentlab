@@ -454,9 +454,19 @@ function Timeline({ t, who, look, label }: { t: Task; who: string; look: Look; l
 
 /** A review's steps in order, each with who did it, what came of it and when; a step that should be there and is not
  * recorded says so, and a re-review links to the earlier review and back. */
-function ReviewTrace({ lines, base }: { lines: TraceLine[]; base: string }) {
+function ReviewTrace({
+  lines,
+  base,
+  header = 'Trace',
+  footer = 'Every step of this review, in the order it happened.',
+}: {
+  lines: TraceLine[];
+  base: string;
+  header?: string;
+  footer?: string;
+}) {
   return (
-    <Group header="Trace" footer="Every step of this review, in the order it happened.">
+    <Group header={header} footer={footer}>
       {traceRows(lines, base).map((r, i) => {
         const open = r.to ? page(r.to) : r.link ? link(r.link) : undefined;
         return (
@@ -610,6 +620,14 @@ export function CaseView({ d, id }: { d: Companion; id: string }) {
         </Group>
       )}
       {review && <ReviewTrace lines={review} base={`/companions/${d.name}/cases`} />}
+      {!review && t.chat && t.chat.length > 0 && (
+        <ReviewTrace
+          lines={t.chat}
+          base={`/companions/${d.name}/cases`}
+          header="Its chat in T3"
+          footer="When its chat left your active list in T3 or came back to it, and why."
+        />
+      )}
       {saved && <CopyState t={t} app={app.name} />}
       <Timeline t={t} who={who} look={look} label={`The conversation in ${where}`} />
       <Group>

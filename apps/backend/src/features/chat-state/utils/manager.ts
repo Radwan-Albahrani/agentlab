@@ -45,7 +45,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const RECONCILE_LOOKS = 200; // chats one reconcile pass looks at
 const STATES_PER_READ = 500; // what one bridge read of chat states takes
 const CATCH_UP = 'chat-state-catch-up'; // the one-time step's mark in companion.db's meta table
-export const SETTLED_FOR_MS = DAY_MS; // a chat settled this recently is looked at again by the reconcile pass
+// a chat settled this recently, and one without a wish or refused that was last looked at before it, is looked at again by
+// the reconcile pass
+export const SETTLED_FOR_MS = DAY_MS;
 
 const stored = <A>(use: (s: ChatStates) => Effect.Effect<A>): A => useService(ChatStateService, use);
 
@@ -64,6 +66,7 @@ export function track(thread: string, owner: Owner, state: Kept = 'active'): voi
       stateMs: row?.stateMs ?? at,
       sig: resolvers.get(owner.type)?.(owner.key)?.sig ?? '',
       ownerLeft: false,
+      checkedMs: row?.checkedMs ?? 0,
       createdMs: row?.createdMs ?? at,
     }),
   );
@@ -80,8 +83,9 @@ export async function open(owner: Owner, ...args: Parameters<typeof t3.startThre
 const queued = new Map<string, Promise<unknown>>();
 
 // One look at a chat at a time: a phase change and the reconcile pass never both settle it.
-async function inOrder(thread: string, work: () => Promise<void>): Promise<void> {
-  const mine = (queued.get(thread) ?? Promise.resolve()).catch(() => undefined).then(work);
+async function inOrder(thread: string, work: (waited: boolean) => Promise<void>): Promise<void> {
+  const waited = queued.has(thread);
+  const mine = (queued.get(thread) ?? Promise.resolve()).catch(() => undefined).then(() => work(waited));
   const tail = mine.catch(() => undefined);
   queued.set(thread, tail);
   try {
@@ -112,10 +116,27 @@ function recorded(row: ChatStateRow, want: Want, by: By): void {
 // The state the chat should be in now: what the owner's record wants, unless the owner (or T3's own unsettle on a message)
 // put it elsewhere. `wait`: hold for T3 to show an idle chat (a phase change: its turn just ended).
 async function look(thread: string, st: t3.ChatState | undefined, by: By, wait: boolean): Promise<void> {
+  try {
+    await decide(thread, st, by, wait);
+  } finally {
+    stored((s) => s.checked(thread, Date.now())); // whatever it did: the reconcile pass takes the longest unchecked next
+  }
+}
+
+// A chat the manager has not found a state of: never looked at, without a wish of its record, or refused.
+const unseen = (row: ChatStateRow) => row.state === '' || row.state === 'ownerless' || row.state === 'refused';
+
+async function decide(thread: string, st: t3.ChatState | undefined, by: By, wait: boolean): Promise<void> {
   const row = stored((s) => s.get(thread));
-  if (!row || row.state === 'refused' || row.state === 'closed') return;
+  if (!row || row.state === 'closed') return;
+  // a refused chat is tried again once a day: the agent may be upgraded since
+  if (row.state === 'refused' && Date.now() - row.checkedMs < SETTLED_FOR_MS) return;
   const want = resolvers.get(row.ownerType)?.(row.ownerKey);
-  if (!want) return;
+  if (!want) {
+    // looked at again once a day, or when its record changes; what it was found in is found again then
+    if (row.state !== 'ownerless' && row.state !== 'refused') remember(row, { state: 'ownerless' });
+    return;
+  }
   if (!st || st.closed) {
     remember(row, { state: 'closed' }); // gone from T3, or archived: never touched again
     return;
@@ -129,16 +150,19 @@ async function look(thread: string, st: t3.ChatState | undefined, by: By, wait: 
   }
   if (want.state === 'settled' && (st.pinned || st.snoozed)) return;
   // a chat the manager never looked at is settled when finished, never woken: it may have been settled by hand long ago
-  if (row.state === '' && want.state === 'active') {
+  if (unseen(row) && want.state === 'active') {
     remember(row, { state: current, sig: want.sig, stateMs: Date.now() });
     return;
   }
   // the state the manager left it in is not the one T3 shows, and nothing ran since: the owner did it, and it stays
-  if (row.state !== '' && row.state !== current && row.sig === want.sig && st.lastRunAt <= row.stateMs) {
+  if (!unseen(row) && row.state !== current && row.sig === want.sig && st.lastRunAt <= row.stateMs) {
     remember(row, { ownerLeft: true });
     return;
   }
   if (!(await idle(thread, wait))) return;
+  // the wait for an idle chat may have been long: a record that moved on meanwhile is the next phase change's to follow
+  const now = resolvers.get(row.ownerType)?.(row.ownerKey);
+  if (now?.sig !== want.sig || now.state !== want.state) return;
   const res = want.state === 'settled' ? await t3.settle(thread) : await t3.unsettle(thread);
   if (!res.ok) {
     if (res.refused) {
@@ -159,7 +183,10 @@ async function lookAt(threads: readonly string[], by: By, wait: boolean): Promis
     const states = await t3.states(some);
     for (const thread of some) {
       try {
-        await inOrder(thread, () => look(thread, states[thread], by, wait));
+        // a look that queued behind another reads the chat again: the one before it may have changed it
+        await inOrder(thread, async (waited) =>
+          look(thread, waited ? (await t3.states([thread]))[thread] : states[thread], by, wait),
+        );
       } catch (error) {
         if (!(await t3.restarting(error))) log.warn('chat state:', thread, error);
       }

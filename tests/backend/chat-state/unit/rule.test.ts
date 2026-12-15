@@ -98,6 +98,14 @@ test('a draft keeps its revision chats active until it is posted or discarded; n
   expect(wanted({ record: 'draft', status: undefined }).state).toBe('active');
 });
 
+test('the chat of an older revision is settled whatever the draft is doing now', () => {
+  for (const status of Object.keys(DRAFT_STATUSES_WANT) as DraftStatus[])
+    expect(wanted({ record: 'draft', status, superseded: true })).toMatchObject({ state: 'settled' });
+  expect(wanted({ record: 'draft', status: 'revising', superseded: true }).sig).not.toBe(
+    wanted({ record: 'draft', status: 'posted' }).sig,
+  );
+});
+
 test('the signature changes when the record does, and only then', () => {
   const sig = (phase: Phase, kind: (typeof KINDS)[number] = 'task', waitsOnOwner = true): string =>
     wanted({ record: 'task', kind, phase, waitsOnOwner }).sig;

@@ -764,6 +764,7 @@ CREATE TABLE IF NOT EXISTS chat_states (
   state_ms INTEGER NOT NULL DEFAULT 0,
   sig TEXT NOT NULL DEFAULT '',
   owner_left INTEGER NOT NULL DEFAULT 0,
+  checked_ms INTEGER NOT NULL DEFAULT 0,
   created_ms INTEGER NOT NULL
 );
 --> statement-breakpoint

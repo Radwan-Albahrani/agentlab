@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { check, report, type Rule, type Violation } from '#scripts/arch-check.ts';
+import { AGENT_CHAT_OWNERS, check, report, type Rule, type Violation } from '#scripts/arch-check.ts';
 
 const roots: string[] = [];
 
@@ -167,14 +167,51 @@ test('a T3 chat is opened, settled and made active by chat-state alone', () => {
     'apps/backend/src/features/cases/utils/a.ts': 'export const f = () => t3.settle(a);\n',
     'apps/backend/src/features/cases/utils/b.ts': 'export const f = () => bridgeClient.unsettle(a);\n',
     'apps/backend/src/features/cases/utils/c.ts': 'export const f = () => t3.startThread(a);\n',
+    // another way to open a chat or to settle one: a chats client, a deps' t3, a call of the client, an import
+    'apps/backend/src/features/cases/utils/e.ts': 'export const f = () => chats.start(a, b, c);\n',
+    'apps/backend/src/features/cases/utils/f.ts': 'export const f = (d: D) => d.t3.settle(a);\n',
+    'apps/backend/src/features/cases/utils/g.ts': 'export const f = () => t3().start({ a });\n',
+    'apps/backend/src/features/cases/utils/h.ts':
+      "import { startThread as open } from '@/features/chats/utils/bridge-client.ts';\nexport const f = open;\n",
     // a read, another object's settle, and a comment are not a chat's state changing
     'apps/backend/src/features/cases/utils/d.ts':
-      '// t3.settle(a)\nexport const f = () => [t3.hasOpenRun(a), d.t3.settle(a), thing.settle(a)];\n',
+      '// t3.settle(a)\nexport const f = () => [t3.hasOpenRun(a), thing.settle(a), chat.startThread(a)];\n',
   });
   expect(rules(check(r), 'chat-state')).toEqual([
     'chat-state apps/backend/src/features/cases/utils/a.ts',
     'chat-state apps/backend/src/features/cases/utils/b.ts',
     'chat-state apps/backend/src/features/cases/utils/c.ts',
+    'chat-state apps/backend/src/features/cases/utils/e.ts',
+    'chat-state apps/backend/src/features/cases/utils/f.ts',
+    'chat-state apps/backend/src/features/cases/utils/g.ts',
+    'chat-state apps/backend/src/features/cases/utils/h.ts',
+  ]);
+});
+
+test('the agent-side chat owners are exactly the files of its own watch, mention and run records', () => {
+  const body = 'export const f = () => [chats.start(a, b, c), d.t3.settle(a), t3.settle(a)];\n';
+  const r = tree({
+    'apps/backend/src/features/watches/index.ts': 'export {};\n',
+    'apps/backend/src/features/watches/utils/check-chats.ts': body,
+    'apps/backend/src/features/watches/utils/engine.ts': body,
+    'apps/backend/src/features/mentions/index.ts': 'export {};\n',
+    'apps/backend/src/features/mentions/service.ts': body,
+    'apps/backend/src/features/mentions/utils/run.ts': body,
+    'apps/backend/src/features/runs/index.ts': 'export {};\n',
+    'apps/backend/src/features/runs/utils/effects.ts': body,
+  });
+  expect([...AGENT_CHAT_OWNERS].toSorted()).toEqual([
+    'mentions/service.ts',
+    'runs/utils/effects.ts',
+    'watches/utils/check-chats.ts',
+  ]);
+  expect(rules(check(r), 'chat-state')).toEqual([
+    'chat-state apps/backend/src/features/mentions/utils/run.ts',
+    'chat-state apps/backend/src/features/mentions/utils/run.ts',
+    'chat-state apps/backend/src/features/mentions/utils/run.ts',
+    'chat-state apps/backend/src/features/watches/utils/engine.ts',
+    'chat-state apps/backend/src/features/watches/utils/engine.ts',
+    'chat-state apps/backend/src/features/watches/utils/engine.ts',
   ]);
 });
 

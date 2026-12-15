@@ -13,7 +13,7 @@ import { Database, type Db } from '@/core/database.ts';
 import { Runner } from '@/core/runner.ts';
 import { settings as settingsTable } from './schema.ts';
 import { pollOptions, pollVoters, pollsTable as polls } from '@/features/posts/index.ts';
-import { trace, type Other, type TraceLine } from '@/features/conversations/index.ts';
+import { chatSteps, trace, type Other, type TraceLine } from '@/features/conversations/index.ts';
 import { pullLabels, pulls, reviews } from '@/features/reviews/index.ts';
 import { schema, TasksReaderRepository } from '@/features/tasks/index.ts';
 import {
@@ -76,6 +76,8 @@ export interface CompanionReads {
   ): TaskPage;
   // the review's timeline (conversations' trace); undefined when the task is not a review
   trace(id: string): TraceLine[] | undefined;
+  // what the chat state manager did to the task's T3 chat, oldest first (any task, empty when it did nothing)
+  chatSteps(id: string): TraceLine[];
   pull(id: string): Json | undefined;
   pollOpen(id: string): boolean;
   // the case's thread was saved: there is something to copy again
@@ -254,6 +256,20 @@ export class CompanionsReaderRepository extends Context.Service<
       }
     };
 
+    // The steps the chat state manager recorded on the task `id`: its chat settled or made active, and why.
+    const readChatSteps = (id: string) =>
+      Effect.gen(function* chatting() {
+        const db = yield* Database;
+        const rows = db
+          .select()
+          .from(events)
+          .where(and(eq(events.task, id), eq(events.kind, 'trace')))
+          .orderBy(asc(events.at), asc(events.id))
+          .all()
+          .map(eventRow);
+        return chatSteps(rows);
+      });
+
     // The review `id` as a timeline (conversations' trace): its events on its own key and on its request's, the review row
     // and the earlier and later reviews of the same pull request. None for a task that is not a review.
     const readTrace = (id: string) =>
@@ -419,6 +435,7 @@ export class CompanionsReaderRepository extends Context.Service<
             }),
           ),
         trace: (id) => read(path, undefined, readTrace(id)),
+        chatSteps: (id) => read(path, [], readChatSteps(id)),
         tasks: (kind, outcome, who, page, limit, q = '') => {
           const none: TaskPage = {
             counts: {
