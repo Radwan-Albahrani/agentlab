@@ -12,6 +12,7 @@ import {
   readKey,
   snapshotFromWire,
   type ChatRecord,
+  type ChatState,
   type Routing,
   type Snapshot,
 } from '@agentlab/core/bridge';
@@ -22,7 +23,7 @@ import type { Logger } from '@agentlab/platform/log';
 import { pause } from '@agentlab/platform/io/time';
 import { errorText } from '@agentlab/platform/utils/text';
 
-export type { Snapshot };
+export type { ChatState, Snapshot };
 
 // What the companion process tells this client when it starts (companions/utils/process.ts, from its config), so the hub and the
 // other targets that load the chats feature read none of the companion's environment.
@@ -269,6 +270,20 @@ export async function release(thread: string): Promise<Reply> {
 // A finished chat: out of the owner's way in T3, still there to read.
 export async function settle(thread: string): Promise<Reply> {
   return done(() => api().settle({ thread }));
+}
+
+// A chat that needs the owner again: back in their active list in T3.
+export async function unsettle(thread: string): Promise<Reply> {
+  return done(() => api().unsettle({ thread }));
+}
+
+// Where each of these chats stands in the owner's list (settled, pinned, snoozed, archived or deleted, when its newest
+// run was asked for in epoch ms); a chat T3 has no row for is left out.
+export async function states(threads: readonly string[]): Promise<Record<string, ChatState>> {
+  const { states: got } = await api().states({ threads: [...threads] });
+  return Object.fromEntries(
+    Object.entries(got).map(([thread, s]) => [thread, { ...s, lastRunAt: fromWireSeconds(s.lastRunAt) }]),
+  );
 }
 
 export async function escalate(thread: string): Promise<Reply> {

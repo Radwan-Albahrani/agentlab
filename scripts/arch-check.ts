@@ -19,6 +19,7 @@ export type Rule =
   | 'console'
   | 'raw-post'
   | 'review-service'
+  | 'chat-state'
   | 'entry-import'
   | 'entry-folder'
   | 'layer-up'
@@ -52,7 +53,7 @@ export const ENTRIES: Record<string, string[]> = {
   accounts: words(
     'agent-settings agents sign-ins models connectors code-index workspace pairing chats waits runs mentions reviews watches agent-link docket-mcp companions channels github keepalive',
   ),
-  companion: words('companions tasks cases posts outbox channels chats reviews github watches jobs'),
+  companion: words('companions tasks cases posts outbox channels chats chat-state reviews github watches jobs'),
   channels: words('channels'),
   gate: words('sessions pairing'),
   host: words(
@@ -189,6 +190,38 @@ function rawPosts(file: string, root: string): Violation[] {
       why: `${count} raw chat.post calls; a message goes through channels' send, so it is recorded`,
     },
   ];
+}
+
+// A T3 chat is opened, settled and made active by one place alone. The companion's chats go through the chat-state
+// manager, which ties each to the record that owns it and puts it in the state that record's phase says (the chats
+// feature is its transport to the agent). The agent's own chats (a watch's, a mention's, a Docket run's) have their records
+// in the agent's Accounts database, which the companion's manager does not reach: three files open and settle those, each
+// when its own record starts or ends, and no other file does.
+const T3_CHAT_CALL = /(?<![\w$])(?:t3|bridgeClient|chats)(?:\(\))?\s*\.\s*(?:settle|unsettle|start|startThread)\s*\(/g;
+const T3_CHAT_IMPORT = /import\s*\{[^}]*\b(?:startThread|settle|unsettle)\b[^}]*\}\s*from\s*'@\/features\/chats\//;
+const T3_CHAT_OWNERS = new Set(['chat-state', 'chats']);
+export const AGENT_CHAT_OWNERS: ReadonlySet<string> = new Set([
+  'watches/utils/check-chats.ts',
+  'mentions/service.ts',
+  'runs/utils/effects.ts',
+]);
+
+function t3Chats(file: string, root: string): Violation[] {
+  const f = featureOf(file);
+  if (!f || T3_CHAT_OWNERS.has(f.feature) || AGENT_CHAT_OWNERS.has(`${f.feature}/${f.inner}`)) return [];
+  const text = readFileSync(join(root, file), 'utf8');
+  if (!/(?:t3|bridgeClient|chats)(?:\(\))?\s*\.\s*(?:settle|unsettle|start|startThread)|\bstartThread\b/.test(text))
+    return [];
+  const code = transpilerFor(file).transformSync(text);
+  const calls = code.match(T3_CHAT_CALL) ?? [];
+  const imports = T3_CHAT_IMPORT.test(text) ? ['an import of the chats feature’s startThread, settle or unsettle'] : [];
+  return [...calls.map((call) => `${call.trim()} ...)`), ...imports].map((what) => ({
+    place: 'apps/backend',
+    feature: f.feature,
+    rule: 'chat-state' as const,
+    file,
+    why: `${what}: a T3 chat is opened, settled or made active only through chat-state (or the agent's three owners)`,
+  }));
 }
 
 // The reviews service is the only place a review is requested and a review's state is written: a review job is queued by
@@ -374,7 +407,7 @@ export function check(root: string): Violation[] {
       out.push(...imports(root, aliases, app, file));
       if (kindOf(app) === 'backend') {
         out.push(...consoleCalls(root, `apps/${app}`, file), ...entryFolder(file), ...rawPosts(file, root));
-        out.push(...reviewService(file, root));
+        out.push(...reviewService(file, root), ...t3Chats(file, root));
         out.push(...layerUp(root, aliases, file), ...runsEffect(root, file));
       }
     }

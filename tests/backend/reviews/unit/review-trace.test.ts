@@ -108,6 +108,7 @@ describe('the trace of a review', () => {
       'publishing | system | ok',
       'posted | github | ok',
       'done | system | ok',
+      'chat | system | ok', // its chat is settled
     ]);
     expect(lines.find((l) => l.step === 'gated')?.outcome).toBe('taken in turn');
     expect(lines.find((l) => l.step === 'requested')?.outcome).toBe("from the agent's review item");
@@ -169,6 +170,7 @@ describe('the trace of a review', () => {
       'resumed | system | ok', // a handed review resumes as publishing
       'posted | github | ok',
       'done | system | ok',
+      'chat | system | ok',
     ]);
     expect(lines.find((l) => l.step === 'resumed')?.outcome).toBe('posting it again from its review file');
   });
@@ -184,8 +186,8 @@ describe('the trace of a review', () => {
     await settled();
     expect(entry.state).toBe('failed');
     const lines = traceOf(task, { ending: 'failed' });
-    expect(gold(lines).slice(-3)).toEqual(['handed | agent | ok', 'resumed | system | ok', 'failed | system | ok']);
-    expect(lines.at(-1)?.outcome).toContain('its review file is gone');
+    expect(gold(lines).slice(-3)).toEqual(['resumed | system | ok', 'failed | system | ok', 'chat | system | ok']);
+    expect(lines.find((l) => l.step === 'failed')?.outcome).toContain('its review file is gone');
   });
 
   test('a review GitHub would not take', async () => {
@@ -201,6 +203,7 @@ describe('the trace of a review', () => {
       'publishing | system | ok',
       'publish_failed | github | wrong',
       'done | system | ok',
+      'chat | system | ok',
     ]);
     expect(lines.find((l) => l.step === 'publish_failed')?.outcome).toBe(
       'the review itself: GitHub 422: Unprocessable',

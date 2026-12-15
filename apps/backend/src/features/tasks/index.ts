@@ -32,6 +32,7 @@ export { useHost as useTasksHost, type Host as TasksHost } from './utils/host.ts
 export { touched, writeWith } from './utils/flush.ts';
 export { away, guarded, later, settled, whenReachable } from './utils/later.ts';
 export { isoMinutes } from './utils/prompts.ts';
+export { chatsOfTasks, chatWant } from './utils/chat-want.ts';
 export {
   key,
   keyOf,

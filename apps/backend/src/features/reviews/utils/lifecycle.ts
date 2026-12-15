@@ -1,5 +1,6 @@
 // Where a review's state changes: every move of an entry goes through `transition`, which applies the machine, keeps
 // `wait` (why it waits and since when) with the state and records the step once. Nothing else writes `e.state`.
+import { chatState } from '@/features/chat-state/index.ts';
 import {
   moveReview,
   resumedReview,
@@ -9,6 +10,7 @@ import {
 } from '@/features/reviews/review.machine.ts';
 import type { ReviewEntry, Wait } from './shapes.ts';
 import { now } from './lookup.ts';
+import { later } from './host.ts';
 import { keyOfEntry, record, type Step } from './record.ts';
 
 export interface Moved {
@@ -79,6 +81,7 @@ export function transition(e: ReviewEntry, to: ReviewState, how: Moved = {}): bo
   } else delete e.wait;
   e.state = next;
   if (same) return was?.until !== e.wait?.until;
+  if (e.task) later('chat state', () => chatState.changed(e.task ?? '')); // its chat follows the state, once T3 shows it idle
   const step = stepOf(from, next);
   record(keyOfEntry(e), step, titleOf(step, next, how, was), {
     actor: how.actor ?? 'system',

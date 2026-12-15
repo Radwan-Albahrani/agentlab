@@ -14,7 +14,7 @@ export { AskRefused, done, refused, settle, type Outcome } from './utils/outcome
 export { line, phaseOf, type Phase } from './utils/phases.ts';
 export { placement, type PlaceFacts, type Placement } from './utils/placement.ts';
 export * as conversations from './utils/threads.ts';
-export { trace, type Other, type TraceEvent, type TraceFacts, type TraceLine } from './utils/trace.ts';
+export { chatSteps, trace, type Other, type TraceEvent, type TraceFacts, type TraceLine } from './utils/trace.ts';
 export {
   FAILED_FOR_MS,
   NEEDS_TASK_PHASES,

@@ -108,6 +108,16 @@ export const ChatRecord = z.object({
 });
 export type ChatRecord = z.infer<typeof ChatRecord>;
 
+// Where a chat stands in the owner's list in T3 (times are on this wire's epoch seconds).
+export const ChatState = z.object({
+  settled: z.boolean(),
+  pinned: z.boolean(),
+  snoozed: z.boolean(),
+  closed: z.boolean(), // archived or deleted
+  lastRunAt: z.number(), // when its newest run was asked for, 0 with none
+});
+export type ChatState = z.infer<typeof ChatState>;
+
 // T3's projects and its newest chats, for routing a new chat.
 export const Routing = z.object({
   projects: z.array(z.object({ id: z.string(), title: z.string().nullable(), root: z.string().nullable() })),
@@ -132,6 +142,8 @@ export const bridge = {
   }),
   // a finished chat leaves the owner's active list in T3 (settled, still there to read; T3 unsettles it for a next turn)
   settle: call({ method: 'POST', path: '/api/t3/settle', input: Thread, output: Done }),
+  // a chat that needs the owner again is back in their active list
+  unsettle: call({ method: 'POST', path: '/api/t3/unsettle', input: Thread, output: Done }),
   // the chat's next turns run on the agent's default model, with the whole conversation
   escalate: call({ method: 'POST', path: '/api/t3/escalate', input: Thread, output: Done }),
   // what each tier runs on, on the agent's own provider (from T3's settings, manifest and live listing)
@@ -210,6 +222,13 @@ export const bridge = {
     output: z.object({ changed: z.boolean() }),
   }),
   record: call({ method: 'POST', path: '/api/t3/record', input: Thread, output: ChatRecord }),
+  // where each of these chats stands in the owner's list; a chat T3 has no row for is left out
+  states: call({
+    method: 'POST',
+    path: '/api/t3/states',
+    input: z.object({ threads: z.array(z.string().min(1)).max(500) }),
+    output: z.object({ states: z.record(z.string(), ChatState) }),
+  }),
   // after a stop: whether T3 shows the chat and the chats it started settled within waitS (read each second)
   settled: call({
     method: 'POST',

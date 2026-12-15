@@ -570,6 +570,22 @@ function companionDb(path: string): void {
   db.insert(events)
     .values(ev.map(([at, kind, title, task, to, detail, ok]) => ({ at: inMs(at), kind, title, task, to, detail, ok })))
     .run();
+  // what the chat state manager did to t2's T3 chat: settled once answered, made active when it needed the owner again
+  const chatStep = (at: number, title: string, outcome: string, by: string) => ({
+    at: inMs(at),
+    kind: 'trace',
+    title,
+    task: 't2',
+    to: 'system',
+    detail: JSON.stringify({ step: 'chat', outcome, data: { thread: 'thread-t2', by } }),
+    ok: true,
+  });
+  db.insert(events)
+    .values([
+      chatStep(NOW - 230, 'Chat settled', 'it was answered', 'phase change'),
+      chatStep(NOW - 110, 'Chat made active', 'it waits on you', 'phase change'),
+    ])
+    .run();
   // what went to people and channels: the sent and files events above, each with what produced it
   db.insert(messages)
     .values(

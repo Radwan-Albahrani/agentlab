@@ -15,6 +15,7 @@ import { begin, save, stageOf, type SavedRun } from '#backend/src/features/runs/
 import type { WorkspaceRepo } from '@agentlab/core/docket-repo';
 import {
   endedHow,
+  NotSettled,
   T3Refused,
   T3Unreachable,
   type ChatRuns,
@@ -119,6 +120,7 @@ export class FakeT3 {
   stopRefused = ''; // T3 refuses a stop, saying this
   stopIgnored = false; // T3 takes a stop, but the run goes on
   stops: string[] = []; // the chats a stop was asked for
+  settledChats: string[] = []; // the chats put out of the owner's active list, in order
   private runs = 0;
 
   private readonly now: () => number;
@@ -279,6 +281,15 @@ export class FakeT3 {
         this.stops.push(thread);
         if (!this.stopIgnored) this.settle(this.chat(thread), 'interrupted');
         return Effect.void;
+      }),
+    // no run of the chat going (it and the chats it started)
+    settled: (thread: string) =>
+      Effect.suspend(() =>
+        this.runsOf(thread).going.length ? Effect.fail(NotSettled.of('a run is going')) : Effect.void,
+      ),
+    settle: (thread: string) =>
+      Effect.sync(() => {
+        this.settledChats.push(thread);
       }),
     restarted: Effect.sync(() => this.started),
   });

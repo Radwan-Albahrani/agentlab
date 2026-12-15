@@ -1,7 +1,15 @@
 // What the rest of agentlab asks of this agent's T3 (contracts' `runtime`, and the reads of the companions' `bridge`):
 // this app is the only process that opens it, so the hub, the gate, the host, agentctl, the updater and the companions
 // ask here. Each answer is agentlab's shape, never one of T3's.
-import { readKey, snapshotToWire, type ChatRecord, type Routing, type Snapshot } from '@agentlab/core/bridge';
+import {
+  readKey,
+  snapshotToWire,
+  type ChatRecord,
+  type ChatState,
+  type Routing,
+  type Snapshot,
+} from '@agentlab/core/bridge';
+import { wireSeconds } from '@agentlab/core/wire-time';
 import { activityToWire, worktreeUseToWire } from '@agentlab/core/runtime';
 import type { Activity, Project, ThreadIssue, WatchAsk, Watched, WorktreeUse } from '@agentlab/core/runtime';
 import type { NoticeAsk, NoticeSent, ProjectChat, T3Refused, T3Unreachable } from '@agentlab/t3';
@@ -36,6 +44,8 @@ export interface RuntimeApi {
   // whether the chats read differently within waitMs (looked at each CHANGED_EVERY_MS)
   changed(chats: readonly [string, string][], waitMs: number): Effect.Effect<boolean, T3Unreachable>;
   record(thread: string): Effect.Effect<ChatRecord, T3Unreachable>;
+  // where each of these chats stands in the owner's list (a chat T3 has no row for is left out)
+  states(threads: readonly string[]): Effect.Effect<Record<string, ChatState>, T3Unreachable>;
   // the Docket issue the chat's run works on, or null
   issue(thread: string): Effect.Effect<ThreadIssue | null>;
   // whether the chat is a PR review's, or was started by one (its brief carries the review mark)
@@ -104,6 +114,14 @@ export class ChatsRuntimeService extends Context.Service<ChatsRuntimeService, Ru
               Effect.promise(() => pauseClosed(ended, cancelled, thread)),
               (closed) => ({ ...rest, pause_closed: closed }),
             ),
+          ),
+        states: (threads) =>
+          Effect.map(
+            Effect.suspend(() => t3().chatStates(threads)),
+            (states) =>
+              Object.fromEntries(
+                Object.entries(states).map(([thread, s]) => [thread, { ...s, lastRunAt: wireSeconds(s.lastRunAt) }]),
+              ),
           ),
         issue: (thread) => Effect.map(repo.issueOf(thread), (found) => found ?? null),
         review: (thread) => Effect.suspend(() => t3().marked(thread, REVIEW_MARK)),

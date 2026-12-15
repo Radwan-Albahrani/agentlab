@@ -356,8 +356,10 @@ export function companionTask(v: View, name: string, id: string): Json | undefin
     polled,
     channelNames(v.services, name),
   );
-  const trace = task.kind === 'review' ? v.services.companions.db(name).trace(id) : undefined;
-  return trace ? { ...shown, trace } : shown;
+  const db = v.services.companions.db(name);
+  const trace = task.kind === 'review' ? db.trace(id) : undefined;
+  const chat = db.chatSteps(id); // what the chat state manager did to its T3 chat, for any kind of case
+  return { ...shown, ...(trace ? { trace } : {}), ...(chat.length ? { chat } : {}) };
 }
 
 // The companion's own secrets that its owner sets, by group (secrets-map.json: what each connects it to; one in no

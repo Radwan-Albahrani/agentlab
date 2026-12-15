@@ -94,6 +94,10 @@ export class MentionsService extends Context.Service<
           atMs: ctx.now(),
         });
         const told = reportOf(after);
+        // its chat is out of the owner's active list once the mention is answered or failed, and no run of it is going
+        const { thread: mine } = after.context;
+        if (mine && state !== mentionState(before) && (state === 'answered' || state === 'failed'))
+          yield* hosted(() => chats.settle(mine)).pipe(Effect.ignore);
         if (told && state !== mentionState(before)) {
           const { thread } = after.context;
           const extra = told.reason !== undefined ? { reason: told.reason.slice(0, 2000) } : thread ? { thread } : {};

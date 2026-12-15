@@ -45,15 +45,14 @@ import {
 } from './view.ts';
 
 // Close a review's entry: edit the card, and reply in the batch thread unless the batch's done message will say it (a
-// batch of one); thread: [channel, ts] of a review whose batch already ended; running: its chat still runs in T3 (a stop
-// that did not take), so it stays in the owner's list; by: who or what ended it, for the trace.
+// batch of one); thread: [channel, ts] of a review whose batch already ended; by: who or what ended it, for the trace. Its
+// chat leaves the owner's list through chat-state (the move to the verdict tells it), once T3 shows it idle.
 export async function finish(
   e: ReviewEntry,
   verdict: ReviewState,
   detail = '',
   link = '',
   thread: [string, string | null] | null = null,
-  running = false,
   by = 'system',
 ): Promise<void> {
   if (!e.state) transition(e, 'reviewing', { note: 'run again from its thread' }); // a re-run from the thread after its batch ended: its own entry
@@ -64,11 +63,6 @@ export async function finish(
     // its checkouts go now (a question keeps them)
     const res = await t3.release(t.thread);
     if (!res.ok) log.warn('worktree release failed:', e.id, t3.replyText(res));
-    // out of the owner's way in T3, as a finished watch's chat is
-    if (!running) {
-      const settled = await t3.settle(t.thread);
-      if (!settled.ok) log.warn('settling the finished review chat failed:', e.id, t3.replyText(settled));
-    }
   }
   const asked = e.asked;
   delete e.asked;
@@ -282,7 +276,7 @@ async function followBatch(b: ReviewBatch): Promise<boolean> {
       continue;
     }
     if (t && (await remind(e, t))) continue;
-    await finish(e, ...ended(t, Boolean(e.nudged)), '', null, false, stoppedBy(t));
+    await finish(e, ...ended(t, Boolean(e.nudged)), '', null, stoppedBy(t));
   }
   return changed;
 }

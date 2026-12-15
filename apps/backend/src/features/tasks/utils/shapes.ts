@@ -223,6 +223,7 @@ export const Posted = z.strictObject({
 export const Draft = z.strictObject({
   status: z.enum(['pending', 'posted', 'revising', 'editing', 'discarded']).optional(),
   revision: z.number().int().optional(),
+  chat: z.number().int().optional(), // the newest revision a chat was opened for: older revisions' chats are settled
   dm: z.string().optional(),
   thread: z.string().nullable().optional(),
   buttons: z.string().nullable().optional(),

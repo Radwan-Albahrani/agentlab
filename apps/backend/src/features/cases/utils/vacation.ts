@@ -56,6 +56,7 @@ import * as cases from './cases.ts';
 import * as errands from './errands.ts';
 import { conversations, type HeadFacts, type Phase } from '@/features/conversations/index.ts';
 import { notices } from '@/features/outbox/index.ts';
+import { chatState } from '@/features/chat-state/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import { reviewing as reviews } from '@/features/reviews/index.ts';
 import * as requests from './requests.ts';
@@ -785,7 +786,9 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
   prompt += tasks.instructionsFor(dm, notices.about(ch, 'errand', p.user, whereTo.project, asked));
   if (!card.thread) {
     // the request names the chat, so a start repeated after a lost answer gets the one the first opened
-    const [started, err, limit] = await t3.startThread(
+    // its head card is not posted yet: the chat is tied to its case below, once the case has its key
+    const [started, err, limit] = await chatState.open(
+      { type: 'task', key: `vacation-${folder}` },
       whereTo.project,
       title,
       prompt,
@@ -804,6 +807,7 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
     await card.keep(); // a retry goes on from here, never starting another chat
   }
   const head = await postHead();
+  chatState.track(card.thread, { type: 'task', key: key(dm, head) });
   await errands.track(p, dm, head, card.thread, title, folder, link, whereTo, VACATION_VIA);
   const made = taskOf(key(dm, head));
   if (again && made) startRound(made, p.user); // the sender's earlier away note must not hold back this real reply

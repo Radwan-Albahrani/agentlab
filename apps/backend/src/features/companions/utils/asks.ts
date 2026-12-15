@@ -19,7 +19,8 @@ import {
 } from '@/features/conversations/index.ts';
 import { notices } from '@/features/outbox/index.ts';
 import { polls } from '@/features/posts/index.ts';
-import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
+import { chatState } from '@/features/chat-state/index.ts';
+import { projects } from '@/features/chats/index.ts';
 import * as publish from './publish.ts';
 import { reviewing as reviews } from '@/features/reviews/index.ts';
 import {
@@ -260,7 +261,13 @@ export async function start(ask: TaskAsk, data: AskData, job: Job): Promise<Outc
   const member = chat.channels().filter((c) => c.member);
   let prompt = prompts.hubAsk(text, chat.name(owner), channel, member, folder, review, polls.forPrompt());
   prompt += tasks.instructionsFor(dm, work);
-  const [tid, err] = await t3.startThread(whereTo.project, title, prompt, job.id ?? jobId(data.id));
+  const [tid, err] = await chatState.open(
+    { type: 'task', key: key(dm, head) },
+    whereTo.project,
+    title,
+    prompt,
+    job.id ?? jobId(data.id),
+  );
   if (!tid) {
     if (!lastTry(job)) throw new Error(`could not start: ${err}`);
     await send({

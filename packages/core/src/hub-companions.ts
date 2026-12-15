@@ -147,6 +147,7 @@ export const Task = z.object({
   did: z.array(z.string()).optional(), // what a team look or a digest did, a line each: the messages it sent
   brief: z.boolean().optional(), // an older closed task: only its last item, no conversation
   trace: z.array(TraceLine).optional(), // a review's timeline, on its own case screen
+  chat: z.array(TraceLine).optional(), // when its T3 chat was settled or made active, and why (any case)
 });
 export type Task = z.infer<typeof Task>;
 

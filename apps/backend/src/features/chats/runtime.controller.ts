@@ -52,6 +52,7 @@ export class ChatsRuntimeController extends Context.Service<
           mapped(Effect.map(r.changed(input.chats, input.waitS * SECOND_MS), (changed) => ({ changed }))),
         );
         serve(app, bridge.record, (input) => mapped(r.record(input.thread)));
+        serve(app, bridge.states, (input) => mapped(Effect.map(r.states(input.threads), (states) => ({ states }))));
         serve(app, bridge.settled, (input) =>
           run(Effect.map(r.settled(input.thread, input.waitS * SECOND_MS), (settled) => ({ settled }))),
         );

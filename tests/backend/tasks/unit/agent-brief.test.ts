@@ -69,6 +69,7 @@ test('a turn with nothing to say is told to send no_action, in every brief and i
 });
 
 test('with auto settle on, the chat is told to settle itself when a turn ends', async () => {
+  setFeatures('slack', { auto_settle: false });
   expect(await briefOf()).not.toContain('t3_thread_organize');
   setFeatures('slack', { auto_settle: true });
   const brief = await briefOf();

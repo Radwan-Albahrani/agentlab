@@ -29,6 +29,7 @@ export const STEPS = [
   'status',
   'told',
   'handed_back',
+  'chat', // the chat state manager settled the review's chat or made it active (chat-state)
 ] as const;
 export type Step = (typeof STEPS)[number];
 

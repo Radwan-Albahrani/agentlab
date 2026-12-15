@@ -741,6 +741,23 @@ connect | disconnect | manifest | remove | secret | settings | restart | stop | 
   Telegram also has guest chats, `guest_<chat>_<conversation>`: a guest mention (the bot is mentioned in a chat it is not
   in) is one conversation per mention chain, a chat id of its own with one task. `<chat>` is the Telegram chat the mention
   came from (admin checks and links use it); `<conversation>` names the mention chain or forum topic.
+- **Chat state.** Every T3 chat a companion opens is tied to its record (a task, a review or a product-update draft)
+  through the chat-state feature (`chatState.track` / `chatState.open`); only that feature settles or wakes a chat
+  (`scripts/arch-check.ts`, rule `chat-state`). One rule maps the record's phase to the state its chat should be in: active
+  while it works or waits on the owner (or is paused), settled once it is answered, done, no action, failed, stopped or
+  waits on someone else. It is applied in code when the phase changes, never while a turn runs (a busy chat waits for T3 to
+  show it idle), and every change is a trace step on the record. A repeatable reconcile job on the companion's queue
+  fixes drift, and the first run settles the finished chats of earlier records. A chat the owner settled, unsettled or
+  pinned by hand stays that way until its record changes again. Archiving is not part of it. The `auto_settle` setting
+  gates this for task and case chats (errands, away replies, reviews and drafts always settle when done). Each look is
+  stamped (`checked_ms`) and the pass takes the longest unchecked first, so chats that stay active never crowd out the
+  rest; a chat whose record wants nothing of it, or that the agent refused, is looked at again once a day. A draft's
+  revision chats are `<draft>#<revision>`: only the newest follows the draft's status, older ones are settled. The agent's
+  own chats (a watch's, a mention's, a Docket run's) have their records in the agent's database, so the same rule is
+  applied there by `watches/utils/check-chats.ts`, the mention service and the run effects (the only other files the
+  `chat-state` rule lets open or settle a chat): a check chat is settled when its answer is read, a watch's own chat
+  when the watch is over, a mention's chat when it is answered or failed, a run's chats when the run is merged, failed or
+  stopped, each only while no run of the chat is going. These leave no trace step: the companion has no record of them.
 - **Settings and secrets** can also be edited by the owner in their hub.
 - The agentlab-managed `companion` skill (installed for Claude Code and Codex on every start) teaches the agent all of
   this; the instructions file only points at it.

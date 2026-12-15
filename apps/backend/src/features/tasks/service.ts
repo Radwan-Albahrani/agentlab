@@ -12,7 +12,7 @@ import {
   type TaskListing,
   type TasksBatch,
 } from './repository.ts';
-import type { CardRow } from './schema.ts';
+import type { CardRow, TaskKind } from './schema.ts';
 
 export class TasksService extends Context.Service<
   TasksService,
@@ -21,6 +21,7 @@ export class TasksService extends Context.Service<
     readonly stored: (ids: readonly string[]) => Effect.Effect<StoredTask[]>;
     readonly inThread: (channel: string, threadTs: string) => Effect.Effect<string[]>;
     readonly startedSince: (since: string) => Effect.Effect<string[]>;
+    readonly chats: Effect.Effect<{ id: string; kind: TaskKind; thread: string }[]>;
     readonly withMessage: (channel: string, ts: string) => Effect.Effect<string[]>;
     readonly reviewsOf: (prIds: readonly string[]) => Effect.Effect<ReviewOfPr[]>;
     readonly save: (batch: TasksBatch) => Effect.Effect<void>;

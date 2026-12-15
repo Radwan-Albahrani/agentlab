@@ -5,6 +5,7 @@ import { errorText } from '@agentlab/core/text-rules';
 import { UnrecoverableError, type Job } from 'bullmq';
 import { COMP, cases, config, conversations, log } from './host.ts';
 import { chat, send } from '@/features/channels/index.ts';
+import { chatState } from '@/features/chat-state/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { at, sideReply, where } from './follow-up.ts';
 import { later } from './later.ts';
@@ -40,7 +41,8 @@ async function runStart(d: StartData, job: Job): Promise<void> {
   if (!task) return; // dropped meanwhile
   let tid = d.thread || task.thread;
   if (!tid) {
-    const [id, err, limit] = await t3.startThread(
+    const [id, err, limit] = await chatState.open(
+      { type: 'task', key: d.task },
       d.project,
       d.title,
       d.message,

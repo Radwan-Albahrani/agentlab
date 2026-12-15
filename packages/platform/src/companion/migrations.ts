@@ -752,6 +752,27 @@ CREATE INDEX IF NOT EXISTS events_task ON events (task, at_ms);
 CREATE INDEX IF NOT EXISTS messages_task ON messages (task, at_ms);
 `;
 
+// v17: the chat states table, one row for each T3 chat the companion opened or drives: the record that owns it, the state it
+// was last found or put in, and what the record stood at then (chat-state's manager keeps the owner's own choices apart
+// from its own).
+const V17 = `
+CREATE TABLE IF NOT EXISTS chat_states (
+  thread_id TEXT PRIMARY KEY NOT NULL,
+  owner_type TEXT NOT NULL,
+  owner_key TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT '',
+  state_ms INTEGER NOT NULL DEFAULT 0,
+  sig TEXT NOT NULL DEFAULT '',
+  owner_left INTEGER NOT NULL DEFAULT 0,
+  checked_ms INTEGER NOT NULL DEFAULT 0,
+  created_ms INTEGER NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS chat_states_owner ON chat_states (owner_key);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS chat_states_state ON chat_states (state);
+`;
+
 // 0000 to 0004 are what the one-time steps of columns.ts and fold.ts were written for: they run between them and 0005.
 export const LEGACY_COMPANION_MIGRATIONS: MigrationsJournal = [
   { name: '0000_baseline', timestamp: Date.UTC(2026, 11, 3), sql: BASELINE },
@@ -774,6 +795,7 @@ export const COMPANION_MIGRATIONS: MigrationsJournal = [
   { name: '0013_task_what', timestamp: Date.UTC(2026, 11, 20), sql: V14 },
   { name: '0014_messages_where', timestamp: Date.UTC(2026, 11, 21), sql: V15 },
   { name: '0015_reviews_trace', timestamp: Date.UTC(2026, 11, 22), sql: V16 },
+  { name: '0016_chat_states', timestamp: Date.UTC(2026, 11, 23), sql: V17 },
 ];
 
 // config.db as the hub makes it (the hub runs these; the companion only reads). Home, paused and the features' values are

@@ -7,6 +7,7 @@ import { writeFileAtomic, writeJsonAtomic } from '@agentlab/platform/files';
 import { marked, modelsOf } from '@agentlab/platform/review/brief';
 import * as triage from '@agentlab/platform/review/triage';
 import { chat } from '@/features/channels/index.ts';
+import { chatState } from '@/features/chat-state/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import { GitHubError } from '@/features/github/index.ts';
 import type { Review, ReviewEntry } from './shapes.ts';
@@ -171,7 +172,9 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
   );
   const prId = `${f.repo}#${f.number}`;
   const title = `Review ${short(prId)}: ${f.title}`.slice(0, 90);
-  const [tid, err] = await t3.startThread(
+  const k = `${key(ch, tts)}:${folder}`; // several reviews share the batch thread
+  const [tid, err] = await chatState.open(
+    { type: 'review', key: k },
     whereTo.project,
     title,
     message,
@@ -181,12 +184,14 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
   );
   if (!tid) throw new StartFailedError(`T3 didn't start the chat: ${err}`);
   const known = Object.entries(state.tasks).find(([, t]) => t.thread === tid);
-  if (known) return known[0]; // a run before this one opened it (the start is keyed by the job's id)
+  if (known) {
+    chatState.track(tid, { type: 'review', key: known[0] }); // a run before this one opened it (the start is keyed by the job's id)
+    return known[0];
+  }
   const origin = item.origin;
   const how = origin
     ? tasks.audit(origin.by || chat.owner(origin.channel), origin.via, origin.approved_by ?? null)
     : tasks.audit(config.owner(), 'from the hub');
-  const k = `${key(ch, tts)}:${folder}`; // several reviews share the batch thread
   const review: Review = {
     id: prId,
     repo: f.repo,

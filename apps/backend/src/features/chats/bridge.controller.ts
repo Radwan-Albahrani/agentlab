@@ -120,6 +120,15 @@ export class ChatsBridgeController extends Context.Service<
               }),
             ),
           );
+          serve(scope, bridge.unsettle, (input, req) =>
+            run(
+              Effect.gen(function* unsettle() {
+                yield* mine(req, input.thread);
+                yield* t3().unsettle(input.thread).pipe(failing());
+                return { ok: true as const };
+              }),
+            ),
+          );
           serve(scope, bridge.escalate, (input, req) =>
             run(
               Effect.gen(function* escalate() {

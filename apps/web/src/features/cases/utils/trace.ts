@@ -50,6 +50,7 @@ export function traceGlyph(l: TraceLine): [TraceGlyph, TraceTone | undefined] {
     case 'status':
     case 'told':
     case 'resumed':
+    case 'chat':
     case 'handed_back':
     case 'earlier':
     case 'later':

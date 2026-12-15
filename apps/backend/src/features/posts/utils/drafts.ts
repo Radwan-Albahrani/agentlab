@@ -11,10 +11,12 @@ import { conversations, head as headOf, type HeadFacts } from '@/features/conver
 import { say } from '@agentlab/platform/chat/when';
 import { COMP, config, log, owner, publishChannel } from '@/core/companion-config.ts';
 import { notices } from '@/features/outbox/index.ts';
-import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
+import { chatState } from '@/features/chat-state/index.ts';
+import { projects } from '@/features/chats/index.ts';
 import {
   moveDraft,
   buttons,
+  later,
   prompts,
   save,
   state,
@@ -337,7 +339,8 @@ export async function revise(key: string, st: Draft, text: string, ts: string): 
   }
   await chat.react(dm, ts, 'eyes');
   const next = (st.revision ?? 0) + 1;
-  const [tid, err] = await t3.startThread(
+  const [tid, err] = await chatState.open(
+    { type: 'draft', key: `${key}#${next}` },
     (await projects.route('draft')).project,
     `Revise product update ${key}`,
     prompts.reviseDraft(agentDraftsFolder(), key, chat.name(owner()), chat.readable(text), next, draftHasVideo(key)),
@@ -348,7 +351,9 @@ export async function revise(key: string, st: Draft, text: string, ts: string): 
     await chat.react(dm, ts, 'pencil2');
     // a pending or previewed draft just gets its next revision
     if (st.status === 'posted') st.status = moveDraft(st.status, { type: 'revise' });
+    st.chat = next; // the chats of older revisions are done with
     save();
+    later('chat state', () => chatState.changed(key)); // the draft is being revised now: the chat's record moved on
     return true;
   }
   await tell(dm, thread, "Couldn't start the revision", { md: `:warning: Couldn't start the revision: ${err}` });
@@ -438,6 +443,7 @@ export function finish(key: string, posting: boolean): Promise<void> {
     log.info('draft', key, st.status);
     if (!posting) COMP.event('skipped', 'Product update discarded', { detail: `revision ${st.revision ?? 0}` });
     save();
+    later('chat state', () => chatState.changed(key)); // every revision chat of the draft is done with
   });
 }
 
@@ -462,6 +468,7 @@ async function finishEdit(st: Draft, key: string, btn: string, updating: boolean
     });
     await settleHead(st, key, 'done', {});
     save();
+    later('chat state', () => chatState.changed(key));
     return;
   }
   const textMd = textOf(join(draftsFolder(), key));
@@ -493,6 +500,7 @@ async function finishEdit(st: Draft, key: string, btn: string, updating: boolean
     thread: null,
   });
   save();
+  later('chat state', () => chatState.changed(key));
 }
 
 export function register(): void {
