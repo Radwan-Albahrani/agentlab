@@ -20,6 +20,7 @@ export type Rule =
   | 'raw-post'
   | 'review-service'
   | 'chat-state'
+  | 'prompt-text'
   | 'entry-import'
   | 'entry-folder'
   | 'layer-up'
@@ -53,7 +54,7 @@ export const ENTRIES: Record<string, string[]> = {
   accounts: words(
     'agent-settings agents sign-ins models connectors code-index workspace pairing chats waits runs mentions reviews watches agent-link docket-mcp companions channels github keepalive',
   ),
-  companion: words('companions tasks cases posts outbox channels chats chat-state reviews github watches jobs'),
+  companion: words('companions tasks cases posts outbox channels chats chat-state reviews github watches jobs briefs'),
   channels: words('channels'),
   gate: words('sessions pairing'),
   host: words(
@@ -221,6 +222,70 @@ function t3Chats(file: string, root: string): Violation[] {
     rule: 'chat-state' as const,
     file,
     why: `${what}: a T3 chat is opened, settled or made active only through chat-state (or the agent's three owners)`,
+  }));
+}
+
+// What the agent and the triage model are told is composed in the briefs feature alone (utils/parts.ts, context.ts and
+// kinds.ts): one fixed order of named parts, one context table. A message sent to either, or a *_NUDGE or *_PROMPT
+// constant, holds no sentence of its own elsewhere. The review prompts keep their exact text in the reviews feature, and
+// the agent's own watches, runs and mentions word theirs where they open their chats.
+export const PROMPT_OWNERS: ReadonlySet<string> = new Set([
+  'reviews/utils/prompts.ts',
+  'reviews/utils/plan.ts',
+  'watches/utils/prompts.ts',
+  'watches/utils/engine.ts',
+  'watches/utils/check-chats.ts',
+  'runs/utils/effects.ts',
+  'mentions/service.ts',
+  'waits/service.ts', // the agent's own wait for a limit to reset
+  'keepalive/utils/plan.ts', // the one-word ping that keeps a sign-in alive
+]);
+const PROMPT_SINK =
+  /(?<![\w$])(?:t3|bridgeClient|chats|chatState)(?:\(\))?\s*\.\s*(?:send|triage|ask|start|startThread|open)\s*\(/g;
+const PROMPT_CONSTANT = /\bconst\s+\w*(?:NUDGE|PROMPT)\w*\s*(?::[^=]+)?=/g;
+
+// the string literals between `from` and where its call closes (or its statement ends), outermost and nested alike
+function literalsFrom(code: string, from: number, call: boolean): string[] {
+  const found: string[] = [];
+  let depth = call ? 1 : 0;
+  for (let i = from; i < code.length; i++) {
+    const c = code[i] ?? '';
+    if (c === '"' || c === "'" || c === '`') {
+      let j = i + 1;
+      while (j < code.length && code[j] !== c) j += code[j] === '\\' ? 2 : 1;
+      found.push(code.slice(i + 1, j));
+      i = j;
+    } else if ('([{'.includes(c)) depth++;
+    else if (')]}'.includes(c)) {
+      depth--;
+      if (depth < 0 || (call && depth === 0 && c === ')')) break;
+    } else if (c === ';' && depth === 0) break;
+  }
+  return found;
+}
+
+// a sentence of the companion's own: long, and with words in it
+const isProse = (literal: string): boolean => literal.length >= 30 && (literal.match(/ /g)?.length ?? 0) >= 4;
+
+function promptText(file: string, root: string): Violation[] {
+  const f = featureOf(file);
+  if (!f || f.feature === 'briefs' || PROMPT_OWNERS.has(`${f.feature}/${f.inner}`)) return [];
+  const text = readFileSync(join(root, file), 'utf8');
+  if (!/NUDGE|PROMPT|\.(?:send|triage|ask|start|startThread|open)\s*\(/.test(text)) return [];
+  const code = transpilerFor(file).transformSync(text);
+  const found: string[] = [];
+  for (const m of code.matchAll(PROMPT_SINK)) {
+    if (literalsFrom(code, m.index + m[0].length, true).some(isProse)) found.push(`${m[0].trim()} ...)`);
+  }
+  for (const m of code.matchAll(PROMPT_CONSTANT)) {
+    if (literalsFrom(code, m.index + m[0].length, false).some(isProse)) found.push(m[0].replace(/\s+/g, ' ').trim());
+  }
+  return found.map((what) => ({
+    place: 'apps/backend',
+    feature: f.feature,
+    rule: 'prompt-text' as const,
+    file,
+    why: `${what}: what the agent or the triage model is told is composed in the briefs feature alone`,
   }));
 }
 
@@ -407,7 +472,7 @@ export function check(root: string): Violation[] {
       out.push(...imports(root, aliases, app, file));
       if (kindOf(app) === 'backend') {
         out.push(...consoleCalls(root, `apps/${app}`, file), ...entryFolder(file), ...rawPosts(file, root));
-        out.push(...reviewService(file, root), ...t3Chats(file, root));
+        out.push(...reviewService(file, root), ...t3Chats(file, root), ...promptText(file, root));
         out.push(...layerUp(root, aliases, file), ...runsEffect(root, file));
       }
     }
