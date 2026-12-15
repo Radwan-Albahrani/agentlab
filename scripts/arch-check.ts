@@ -227,58 +227,133 @@ function t3Chats(file: string, root: string): Violation[] {
 
 // What the agent and the triage model are told is composed in the briefs feature alone (utils/parts.ts, context.ts and
 // kinds.ts): one fixed order of named parts, one context table. A message sent to either, or a *_NUDGE or *_PROMPT
-// constant, holds no sentence of its own elsewhere. The review prompts keep their exact text in the reviews feature, and
-// the agent's own watches, runs and mentions word theirs where they open their chats.
-export const PROMPT_OWNERS: ReadonlySet<string> = new Set([
-  'reviews/utils/prompts.ts',
-  'reviews/utils/plan.ts',
-  'watches/utils/prompts.ts',
-  'watches/utils/engine.ts',
-  'watches/utils/check-chats.ts',
-  'runs/utils/effects.ts',
-  'mentions/service.ts',
-  'waits/service.ts', // the agent's own wait for a limit to reset
-  'keepalive/utils/plan.ts', // the one-word ping that keeps a sign-in alive
-]);
+// constant, holds no sentence of its own elsewhere. A sentence counts when it reaches such a message directly, through a
+// variable or through a helper of the same file. Only the review prompts keep their own constants (their exact text is a
+// hard constraint), named here one by one, so a new prompt constant of theirs is seen.
+export const PROMPT_CONSTANTS: Readonly<Record<string, ReadonlySet<string>>> = {
+  'reviews/utils/prompts.ts': new Set(['NUDGE', 'SLOT_NUDGE']),
+};
 const PROMPT_SINK =
-  /(?<![\w$])(?:t3|bridgeClient|chats|chatState)(?:\(\))?\s*\.\s*(?:send|triage|ask|start|startThread|open)\s*\(/g;
-const PROMPT_CONSTANT = /\bconst\s+\w*(?:NUDGE|PROMPT)\w*\s*(?::[^=]+)?=/g;
+  /(?<![\w$])(?:t3|bridgeClient|chats|chatState|tasks|cases)(?:\(\))?\s*\.\s*(?:send|triage|ask|start|startThread|open|followUp)\s*\(/g;
+const PROMPT_CONSTANT = /\bconst\s+(\w*(?:NUDGE|PROMPT)\w*)\s*(?::[^=]+)?=/g;
+const NOT_VARIABLES = new Set([
+  'await',
+  'new',
+  'true',
+  'false',
+  'null',
+  'undefined',
+  'typeof',
+  'void',
+  'this',
+  'async',
+]);
 
-// the string literals between `from` and where its call closes (or its statement ends), outermost and nested alike
-function literalsFrom(code: string, from: number, call: boolean): string[] {
-  const found: string[] = [];
-  let depth = call ? 1 : 0;
+// the string literals from `from` to where its call (or block) closes, or to where its statement ends (`closing`: false),
+// outermost and nested alike, and the index it stopped at
+function scan(code: string, from: number, closing: boolean): { literals: string[]; end: number } {
+  const literals: string[] = [];
+  let depth = closing ? 1 : 0;
+  let i = from;
+  for (; i < code.length; i++) {
+    const c = code[i] ?? '';
+    if (c === '"' || c === "'" || c === '`') {
+      let j = i + 1;
+      while (j < code.length && code[j] !== c) j += code[j] === '\\' ? 2 : 1;
+      literals.push(code.slice(i + 1, j));
+      i = j;
+    } else if ('([{'.includes(c)) depth++;
+    else if (')]}'.includes(c)) {
+      depth--;
+      if (depth < 0 || (closing && depth === 0)) break;
+    } else if (c === ';' && depth === 0) break;
+  }
+  return { literals, end: i };
+}
+
+// a sentence of the companion's own: long, and with words in it
+const isProse = (literal: string): boolean => {
+  const words = literal.replace(/\$\{[^}]*\}/g, '');
+  return words.length >= 30 && (words.match(/ /g)?.length ?? 0) >= 4;
+};
+const hasProse = (code: string, from: number, closing: boolean): boolean =>
+  scan(code, from, closing).literals.some(isProse);
+
+// the names a sink call's arguments use (variables and helpers), in the arguments and inside their `${...}`
+function namesIn(code: string, from: number): Set<string> {
+  const { literals, end } = scan(code, from, true);
+  const names = new Set<string>();
+  const words = (s: string) => {
+    for (const w of s.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)(?!\s*:(?!:))/g)) names.add(w[1] ?? '');
+  };
+  words(code.slice(from, end).replace(/(["'`])(?:\\.|(?!\1).)*\1/gs, ' '));
+  for (const lit of literals) for (const e of lit.matchAll(/\$\{([^}]*)\}/g)) words(e[1] ?? '');
+  for (const n of NOT_VARIABLES) names.delete(n);
+  return names;
+}
+
+// a sentence a statement or an expression is made of itself: in the expression, a concatenation, a template or an array
+// (not one handed to a call, which is that call's business)
+function ownProse(code: string, from: number): boolean {
+  const open: string[] = [];
   for (let i = from; i < code.length; i++) {
     const c = code[i] ?? '';
     if (c === '"' || c === "'" || c === '`') {
       let j = i + 1;
       while (j < code.length && code[j] !== c) j += code[j] === '\\' ? 2 : 1;
-      found.push(code.slice(i + 1, j));
+      if (open.every((o) => o === '[') && isProse(code.slice(i + 1, j))) return true;
       i = j;
-    } else if ('([{'.includes(c)) depth++;
+    } else if ('([{'.includes(c)) open.push(c);
     else if (')]}'.includes(c)) {
-      depth--;
-      if (depth < 0 || (call && depth === 0 && c === ')')) break;
-    } else if (c === ';' && depth === 0) break;
+      if (!open.length) break;
+      open.pop();
+    } else if (c === ';' && !open.length) break;
   }
-  return found;
+  return false;
 }
 
-// a sentence of the companion's own: long, and with words in it
-const isProse = (literal: string): boolean => literal.length >= 30 && (literal.match(/ /g)?.length ?? 0) >= 4;
+// does the name hold a sentence of its own in this file: a variable (declared or appended to), or what a helper function
+// of the file returns
+function holdsProse(code: string, name: string): boolean {
+  const id = name.replace(/\$/g, '\\$');
+  const variable = new RegExp(`(?<![\\w$.])(?:(?:const|let|var)\\s+)?${id}\\s*(?::[^=;(]+)?\\+?=(?!=|>)`, 'g');
+  for (const m of code.matchAll(variable)) if (ownProse(code, m.index + m[0].length)) return true;
+  const helper = new RegExp(
+    `(?<![\\w$.])(?:function\\s+${id}\\s*\\(|(?:const|let)\\s+${id}\\s*=\\s*(?:async\\s*)?\\()`,
+    'g',
+  );
+  for (const m of code.matchAll(helper)) {
+    const params = scan(code, m.index + m[0].length, true).end;
+    const rest = code.slice(params + 1);
+    const arrow = /^\s*=>\s*(?!\{)/.exec(rest);
+    if (arrow) {
+      if (ownProse(code, params + 1 + arrow[0].length)) return true;
+      continue;
+    }
+    const open = params + 1 + (/^\s*(?:=>\s*)?\{/.exec(rest)?.[0].length ?? 0);
+    const end = scan(code, open, true).end;
+    for (const r of code.slice(open, end).matchAll(/\breturn\b/g)) if (ownProse(code, open + r.index + 6)) return true;
+  }
+  return false;
+}
 
 function promptText(file: string, root: string): Violation[] {
   const f = featureOf(file);
-  if (!f || f.feature === 'briefs' || PROMPT_OWNERS.has(`${f.feature}/${f.inner}`)) return [];
+  if (!f || f.feature === 'briefs') return [];
   const text = readFileSync(join(root, file), 'utf8');
-  if (!/NUDGE|PROMPT|\.(?:send|triage|ask|start|startThread|open)\s*\(/.test(text)) return [];
+  if (!/NUDGE|PROMPT|\.(?:send|triage|ask|start|startThread|open|followUp)\s*\(/.test(text)) return [];
   const code = transpilerFor(file).transformSync(text);
   const found: string[] = [];
   for (const m of code.matchAll(PROMPT_SINK)) {
-    if (literalsFrom(code, m.index + m[0].length, true).some(isProse)) found.push(`${m[0].trim()} ...)`);
+    const from = m.index + m[0].length;
+    const through = [...namesIn(code, from)].find((n) => holdsProse(code, n));
+    if (hasProse(code, from, true)) found.push(`${m[0].trim()} ...)`);
+    else if (through) found.push(`${m[0].trim()} ...) through ${through}`);
   }
+  const owned = PROMPT_CONSTANTS[`${f.feature}/${f.inner}`];
   for (const m of code.matchAll(PROMPT_CONSTANT)) {
-    if (literalsFrom(code, m.index + m[0].length, false).some(isProse)) found.push(m[0].replace(/\s+/g, ' ').trim());
+    if (owned?.has(m[1] ?? '')) continue;
+    if (hasProse(code, m.index + m[0].length, false)) found.push(m[0].replace(/\s+/g, ' ').trim());
   }
   return found.map((what) => ({
     place: 'apps/backend',

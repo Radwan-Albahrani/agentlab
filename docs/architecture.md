@@ -526,9 +526,15 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   and the brief's framing sentence comes from the same row. The agent reads a conversation and the people in it by name
   only, never a phone number (a WhatsApp contact with no saved name is "a contact with no saved name"; a refusal names
   one by an alias, `contact:<8 hex>`, which a later send accepts); a new task's outbox folder is `t-` and 12 hex of a
-  hash of its conversation, while a task already open keeps the folder it was told (`task.outbox`). `arch-check`'s
-  `prompt-text` rule fails prompt text composed outside the builder; the review prompts, the agent's own watches, runs
-  and mentions, the wait for a limit to reset and the keepalive ping keep their own (a named list in `scripts/arch-check.ts`).
+  hash of its conversation, while a task already open keeps the folder it was told (`task.outbox`); a number typed as an
+  @mention in a message reaches the agent as the person's name too, and the name the agent was told is accepted as an
+  outbox `"to"`. `arch-check`'s `prompt-text` rule fails prompt text composed outside the builder: a sentence handed to
+  a chat (`t3`, `chats`, `chatState`, `tasks`, `cases`), directly, through a variable or through a helper of the same
+  file. The review prompts keep their own constants (named in `scripts/arch-check.ts`); the builder also holds the
+  mention, ping, hand-over reminder and review-control briefs, and the one text a chat is told to continue after a
+  limit (`briefs.resume('limit')`, which the agent's wait for a limit to reset sends as well). The watches' and runs'
+  prompt modules (`watches/utils/prompts.ts`, `runs/utils/pipeline.ts`) are built from those features' own records and
+  stay beside them.
 
 - **A companion fetches a file it found, never one it was not called for.** An outbox item `{"type": "fetch", "file":
 "<id or link>"}` (`features/outbox/utils/fetch.ts`) saves a file the agent saw in a search or history result into
