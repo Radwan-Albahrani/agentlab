@@ -95,8 +95,15 @@ export function useStopTask(d: Companion) {
 }
 
 /** A task's ways out: its chat in the app, its T3 chat, and for its owner a Stop while it runs. */
-function taskActions(t: Task, app: string, openT3: (href: string) => () => void, stop?: () => void) {
+function taskActions(
+  t: Task,
+  app: string,
+  openT3: (href: string) => () => void,
+  stop?: () => void,
+  trace?: () => void,
+) {
   return [
+    ...(trace ? [{ label: 'Open the trace', icon: 'clock', onSelect: trace }] : []),
     ...(t.slack
       ? [{ label: `Open in ${app}`, icon: 'chat', onSelect: () => window.open(t.slack, '_blank', 'noopener') }]
       : []),
@@ -371,6 +378,7 @@ export function TaskHistory({ d }: { d: Companion }) {
   const now = useNow(60_000);
   const app = chatApp(d.app).name;
   const openT3 = useOpenT3();
+  const navigate = useNavigate();
   const [kind, setKind] = useState<TaskKindFilter>('all');
   const [outcome, setOutcome] = useState<TaskOutcome>('any');
   const [who, setWho] = useState('*');
@@ -426,6 +434,11 @@ export function TaskHistory({ d }: { d: Companion }) {
         <Group footer="Everything it took on, with who asked and how it went.">
           {got.tasks.map((t) => {
             const [label, tone] = PHASE_PILL[t.view.phase];
+            const trace =
+              t.kind === 'review'
+                ? () => void navigate(`/companions/${d.name}/cases/${encodeURIComponent(t.id)}`)
+                : undefined;
+            const actions = taskActions(t, app, openT3, undefined, trace);
             return (
               <Row
                 key={t.id}
@@ -433,9 +446,6 @@ export function TaskHistory({ d }: { d: Companion }) {
                   <GlyphTile icon={KIND_ICON[t.kind] ?? 'chat'} tone={t.status === 'working' ? 'info' : undefined} />
                 }
                 title={t.title}
-                render={
-                  t.kind === 'review' ? page(`/companions/${d.name}/cases/${encodeURIComponent(t.id)}`) : undefined
-                }
                 detail={
                   <>
                     {[capitalize(t.kind), taskWho(t), ago(t.startedAt, now), taskAge(t, now)]
@@ -455,9 +465,7 @@ export function TaskHistory({ d }: { d: Companion }) {
                     <Status tone={tone} live={t.view.phase === 'drafting'}>
                       {label}
                     </Status>
-                    {taskActions(t, app, openT3).length > 0 && (
-                      <RowMenu label={`${t.title}: open`} actions={taskActions(t, app, openT3)} />
-                    )}
+                    {actions.length > 0 && <RowMenu label={`${t.title}: open`} actions={actions} />}
                   </Inline>
                 }
               />
