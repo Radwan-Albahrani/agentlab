@@ -331,11 +331,12 @@ export function companionTasks(
   who: string,
   page: number,
   limit: number,
+  words = '',
 ): Json {
   const k: TaskKind = (TASK_KINDS as readonly string[]).includes(kind) ? (kind as TaskKind) : 'all';
   const o: TaskOutcome = (TASK_OUTCOMES as readonly string[]).includes(out) ? (out as TaskOutcome) : 'any';
   const asker = who === 'me' ? '' : who.startsWith('@') ? who.slice(1) : undefined;
-  const found = v.services.companions.db(name).tasks(k, o, asker, page, limit);
+  const found = v.services.companions.db(name).tasks(k, o, asker, page, limit, words);
   const profile = companions(v.ctx.cluster).get(name) ?? '';
   const names = channelNames(v.services, name);
   const tasks = found.tasks.map((t) => ({ ...taskView(v.services, t, profile, new Map(), names), brief: true }));
@@ -348,7 +349,15 @@ export function companionTask(v: View, name: string, id: string): Json | undefin
   if (!found) return undefined;
   const [task, polls] = found;
   const polled = new Map(polls.map((p) => [String(p['task']), String(p['id'])]));
-  return taskView(v.services, task, companions(v.ctx.cluster).get(name) ?? '', polled, channelNames(v.services, name));
+  const shown = taskView(
+    v.services,
+    task,
+    companions(v.ctx.cluster).get(name) ?? '',
+    polled,
+    channelNames(v.services, name),
+  );
+  const trace = task.kind === 'review' ? v.services.companions.db(name).trace(id) : undefined;
+  return trace ? { ...shown, trace } : shown;
 }
 
 // The companion's own secrets that its owner sets, by group (secrets-map.json: what each connects it to; one in no

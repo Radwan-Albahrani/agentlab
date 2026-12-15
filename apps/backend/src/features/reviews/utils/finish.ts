@@ -1,15 +1,13 @@
 // How a review ends and how the batch follows its reviews there: each entry closed on the card and in the thread, the
 // colleague who asked told, the one reminder to a chat that ended without handing the review over, reviews that run again
-// after their batch ended, and the batch's wrap-up.
+// after their batch ended, and the batch's wrap-up. What each message says is the review view's (view.ts).
 import { prUrl } from '@agentlab/core/pull-rules';
-import { say } from '@agentlab/platform/chat/when';
 import { stamp } from '@agentlab/platform/utils/time';
 import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import type { Outcome, Task } from '@/features/tasks/index.ts';
 import type { Asker, ReviewBatch, ReviewEntry } from './shapes.ts';
-import { batchJob } from '@/features/reviews/jobs.ts';
-import { moveReview, reviewState, type ReviewState } from '@/features/reviews/review.machine.ts';
+import { reviewState, type ReviewState, type WaitWhy } from '@/features/reviews/review.machine.ts';
 import {
   askerName,
   askers,
@@ -19,37 +17,36 @@ import {
   entryOfTask,
   keepEnded,
   threadOf,
-  VERDICTS,
   verdictOf,
-  type Verdict,
 } from './batch.ts';
-import { doneMd, finished, NO_COUNTS, resetOf, show, statusLine } from './card.ts';
-import {
-  config,
-  COMP,
-  jobs,
-  keyOf,
-  log,
-  machine,
-  prompts,
-  reviewOf,
-  save,
-  send,
-  state,
-  taskOf,
-  tasksIn,
-} from './host.ts';
+import { show, statusLine } from './card.ts';
+import { COMP, keyOf, log, machine, prompts, reviewOf, save, send, state, taskOf, tasksIn } from './host.ts';
+import { transition } from './lifecycle.ts';
 import { tell } from './tell.ts';
-import { now, OFF } from './lookup.ts';
-import { publishing, tellAuthor, verdictFrom } from './posted.ts';
-import { batchIdOf } from './queue.ts';
+import { now } from './lookup.ts';
+import { tellAuthor, verdictFrom } from './posted.ts';
+import { enqueueBatchEnd } from './queue.ts';
 import { NUDGE } from './prompts.ts';
-import { short as clip } from '@/core/utils/text.ts';
+import { keyOfEntry, record } from './record.ts';
 import { short } from './read.ts';
+import {
+  backOnIt,
+  CANCELLED,
+  cancelledMd,
+  endedLine,
+  finished,
+  limitNotice,
+  NO_COUNTS,
+  resetOf,
+  resultNotify,
+  resultOf,
+  SIGNIN_NOTICE,
+  wrapUpOf,
+} from './view.ts';
 
 // Close a review's entry: edit the card, and reply in the batch thread unless the batch's done message will say it (a
 // batch of one); thread: [channel, ts] of a review whose batch already ended; running: its chat still runs in T3 (a stop
-// that did not take), so it stays in the owner's list.
+// that did not take), so it stays in the owner's list; by: who or what ended it, for the trace.
 export async function finish(
   e: ReviewEntry,
   verdict: ReviewState,
@@ -57,12 +54,11 @@ export async function finish(
   link = '',
   thread: [string, string | null] | null = null,
   running = false,
+  by = 'system',
 ): Promise<void> {
-  if (!e.state) e.state = 'reviewing'; // a re-run from the thread after its batch ended: its own entry
-  e.state = moveReview(e.state, verdict);
+  if (!e.state) transition(e, 'reviewing', { note: 'run again from its thread' }); // a re-run from the thread after its batch ended: its own entry
+  transition(e, verdict, { actor: by, note: detail, link: link || e.url });
   Object.assign(e, { detail, link: link || e.url, ended: now() });
-  delete e.paused;
-  delete e.signin;
   const t = taskOf(e.task ?? '');
   if (verdict !== 'asked' && t?.thread) {
     // its checkouts go now (a question keeps them)
@@ -95,46 +91,29 @@ export async function finish(
   }
   if (where && verdict !== 'asked') {
     // a question is its own message
-    const prs = b?.prs ?? [];
-    const done = prs.filter((x) => verdictOf(x)).length;
-    await tell(
-      where[0],
-      where[1],
-      null,
-      `${e.id}: ${VERDICTS[verdict as Verdict][1].toLowerCase()}`,
-      doneMd(e),
-      prs.length > 1 ? `${done} of ${prs.length} reviews done` : null,
-    );
+    const [title, md, note] = endedLine(e, b?.prs ?? []);
+    await tell(where[0], where[1], null, title, md, note, keyOfEntry(e));
   }
   save();
 }
 
 // The colleague who asked hears how it ended, in their thread; what went wrong stays with the owner.
 async function tellAsker(e: ReviewEntry, asker: Asker): Promise<void> {
-  const name = short(e.id ?? '');
-  const verdict = e.state as Verdict;
-  let md: string;
-  let plain: string;
-  if (verdict === 'approved' || verdict === 'changes') {
-    md = doneMd(e);
-    plain = `${VERDICTS[verdict][1]} · ${e.detail ?? ''}`.replace(/[ ·]+$/, '');
-  } else if (e.detail === OFF) {
-    md = OFF;
-    plain = OFF;
-  } else {
-    md = `${VERDICTS[verdict][0]} The review of [${name}](${e.url}) ${verdict}; ${chat.name(config.owner())} has the details.`;
-    plain = VERDICTS[verdict][1];
-  }
+  const [md, plain] = resultOf(e);
   await send({
     source: 'review',
-    task: e.task,
+    task: keyOfEntry(e),
     to: askerName(asker),
-    title: `Review result for ${name}`,
+    title: `Review result for ${short(e.id ?? '')}`,
     text: plain,
     channel: asker.channel,
     thread: asker.thread,
-    notify: `Review of ${name}: ${VERDICTS[verdict][1].toLowerCase()}`,
+    notify: resultNotify(e),
     post: { md },
+  });
+  record(keyOfEntry(e), 'told', `Told ${askerName(asker)} how it ended`, {
+    actor: 'system',
+    outcome: plain.slice(0, 120),
   });
 }
 
@@ -173,6 +152,9 @@ async function remind(e: ReviewEntry, t: Task): Promise<boolean> {
   return true;
 }
 
+// Whether the review's review.json is being posted (handed over, or publishing).
+export const posting = (e: ReviewEntry): boolean => e.state === 'handed' || e.state === 'publishing';
+
 // A review's turn that no live batch entry follows (run again from its thread after its batch ended) gets an entry of
 // its own, which followReruns ends like a batch's.
 export function rerunEnded(task: Task, _outcome: Outcome, _completed: boolean): void {
@@ -182,8 +164,9 @@ export function rerunEnded(task: Task, _outcome: Outcome, _completed: boolean): 
   const reruns = state.review_reruns;
   const open = [batch(), ...endedBatches()].flatMap((b) => (b?.prs ?? []).filter((e) => !verdictOf(e)));
   const followed = new Set([...open, ...reruns].map((e) => e.task));
-  if (r.id && !r.published && !followed.has(k))
-    reruns.push({ id: r.id, url: r.url ?? '', title: r.title ?? '', task: k });
+  if (r.id && !r.published && !followed.has(k)) {
+    reruns.push({ id: r.id, url: r.url ?? '', title: r.title ?? '', task: k, state: 'reviewing' });
+  }
 }
 
 export async function followReruns(): Promise<void> {
@@ -191,7 +174,7 @@ export async function followReruns(): Promise<void> {
   const each = [...reruns];
   for (const e of each) {
     const t = taskOf(e.task ?? '');
-    if (t && (publishing.has(e.task ?? '') || machine.running(t) || (await remind(e, t)))) continue;
+    if (t && (posting(e) || machine.running(t) || (await remind(e, t)))) continue;
     reruns.splice(reruns.indexOf(e), 1);
     if (t) await finish(e, ...ended(t, Boolean(e.nudged)), '', [t.channel, t.thread_ts]);
   }
@@ -223,76 +206,54 @@ export async function settle(): Promise<void> {
   if (!b) return;
   if (await followBatch(b)) await show(b);
   await tellPaused(b);
-  if (batch() === b && finished(b)) await jobs.enqueue(batchJob, { first: batchIdOf(b) }, { jobId: batchIdOf(b) });
+  if (batch() === b && finished(b)) await enqueueBatchEnd(b);
 }
 
 // The batch's thread hears once that its reviews wait for sign-in, and once that they wait out the usage limit.
 async function tellPaused(b: ReviewBatch): Promise<void> {
   const prs = b.prs ?? [];
-  if (prs.some((e) => e.state === 'paused' && e.signin) && !b.signin_told) {
+  const waits = (e: ReviewEntry, why: WaitWhy): boolean => e.state === 'waiting' && e.wait?.why === why;
+  if (prs.some((e) => waits(e, 'sign_in')) && !b.signin_told) {
     b.signin_told = true;
-    await tell(
-      b.channel ?? '',
-      threadOf(b),
-      null,
-      'Waiting for you to sign in again',
-      ":double_vertical_bar: The agent's sign-in expired, so the reviews wait for you to sign in again; each carries on by itself once you do.",
-    );
+    await tell(b.channel ?? '', threadOf(b), null, ...SIGNIN_NOTICE);
     save();
   }
-  const limited = prs.some((e) => e.state === 'paused' && !e.signin);
+  const limited = prs.some((e) => waits(e, 'limit'));
   if (limited && !b.limit_told) {
     b.limit_told = true;
-    const reset = resetOf(prs);
-    const when = reset ? `at ${say(reset, 'near')}` : 'when the limit resets';
-    const ts = await tell(
-      b.channel ?? '',
-      threadOf(b),
-      null,
-      'Paused for the usage limit',
-      `:double_vertical_bar: Paused for the usage limit; reviews resume ${when}.`,
-    );
+    const [title, md] = limitNotice(resetOf(prs));
+    const ts = await tell(b.channel ?? '', threadOf(b), null, title, md);
     if (ts) b.limit_msg = ts;
     save();
   }
   // the owner cancelled the restart or settled the chat while it waited: the message says so, not a resume time
   const cancelled = prs.filter((e) => e.state === 'stopped' && e.detail?.startsWith(CANCELLED));
   if (b.limit_msg && !limited && cancelled.length) {
-    const what = cancelled.length === 1 ? `The review of ${cancelled[0]?.id ?? ''}` : `${cancelled.length} reviews`;
-    const why = cancelled[0]?.detail?.slice(CANCELLED.length) ?? '';
-    await chat.update(b.channel ?? '', b.limit_msg, 'Cancelled', {
-      md: `:black_square_for_stop: Cancelled: ${what} won't resume after the usage limit (${why}).`,
-    });
+    await chat.update(b.channel ?? '', b.limit_msg, 'Cancelled', { md: cancelledMd(cancelled) });
     delete b.limit_msg;
     save();
   }
 }
 
-const CANCELLED = 'Cancelled: '; // an ended review's detail when its usage-limit wait was cancelled (ended)
-
 // A failed or stopped review whose chat runs again (the owner continued it in T3): the card shows it reviewing and its
 // thread hears it is back on.
 export async function reopen(b: ReviewBatch, e: ReviewEntry): Promise<void> {
   const was = reviewState(e.state);
-  e.state = moveReview(e.state, 'reviewing');
+  transition(e, 'reviewing', { actor: 'owner', note: 'the chat runs again in T3' });
   delete e.detail;
   delete e.link;
   delete e.ended;
   if (was === 'asked') return; // the owner answered its question: the run goes on as before
   const [repo = '', number = ''] = (e.id ?? '').split('#');
-  const pr = `[${e.id}](${e.url || prUrl({ repo, number: Number(number) })})`;
-  await tell(
-    b.channel ?? '',
-    threadOf(b),
-    null,
-    `Back on it: ${e.id}`,
-    `:mag: **Back on it:** ${pr}${e.title ? ` ${clip(e.title, 60)}` : ''} runs again`,
-  );
+  const [title, md] = backOnIt(e, e.url || prUrl({ repo, number: Number(number) }));
+  await tell(b.channel ?? '', threadOf(b), null, title, md, null, keyOfEntry(e));
   for (const a of askers(e)) await statusLine(e, a);
   log.info('review runs again:', e.id);
   COMP.event('started', `Back on the review of ${e.id}`, { task: e.task ?? '', detail: 'it runs again in T3' });
   save();
 }
+
+const PAUSED_WHY: Readonly<Record<string, WaitWhy>> = { limit: 'limit', signin: 'sign_in', slot: 'slot' };
 
 // Follow batch b's reviews: reopen the ones that run again, keep the running ones' states current, and end the ones
 // whose chat stopped; true when the card changed.
@@ -309,34 +270,26 @@ async function followBatch(b: ReviewBatch): Promise<boolean> {
       await finishPublished(e, t); // its verdict reached GitHub, but the state machine used to refuse it here
       continue;
     }
-    if (verdictOf(e) || !e.task || publishing.has(e.task)) continue;
+    if (verdictOf(e) || !e.task || posting(e)) continue;
     if (t && machine.running(t)) {
       const paused = machine.paused(t);
-      const next: ReviewState = machine.asking(t) ? 'waiting' : paused ? 'paused' : 'reviewing';
-      if (e.state !== next) {
-        e.state = moveReview(e.state, next);
-        changed = true;
-      }
-      if (paused && e.paused !== (paused.resumes_at ?? 0)) {
-        e.paused = paused.resumes_at ?? 0; // when it resumes, for the card
-        changed = true;
-      } else if (!paused && 'paused' in e) {
-        delete e.paused;
-        changed = true;
-      }
-      const signin = paused?.why === 'signin';
-      if (signin !== Boolean(e.signin)) {
-        if (signin) e.signin = true;
-        else delete e.signin;
-        changed = true;
-      }
+      if (machine.asking(t)) changed = transition(e, 'waiting', { why: 'owner_answer' }) || changed;
+      else if (paused) {
+        const until = paused.resumes_at ?? 0; // when it resumes, for the card
+        changed =
+          transition(e, 'waiting', { why: PAUSED_WHY[paused.why] ?? 'other', ...(until ? { until } : {}) }) || changed;
+      } else changed = transition(e, 'reviewing') || changed;
       continue;
     }
     if (t && (await remind(e, t))) continue;
-    await finish(e, ...ended(t, Boolean(e.nudged)));
+    await finish(e, ...ended(t, Boolean(e.nudged)), '', null, false, stoppedBy(t));
   }
   return changed;
 }
+
+// Who stopped a review's chat, for the trace: the owner in agentlab, a person in T3, else nobody in particular.
+const stoppedBy = (t: Task | undefined): string =>
+  t?.stop_cause === 'agentlab' ? 'the owner' : t?.stop_cause === 'person' ? 'someone in T3' : 'system';
 
 // A batch that ended before ended batches were kept, rebuilt from its review tasks (they share its card's thread and
 // message), so a review continued in T3 still updates the card that said it failed; null for a review without one.
@@ -377,17 +330,6 @@ export async function followEnded(): Promise<void> {
 
 // The batch's one notifying end: top level in the DM for the hub, in the asking thread for a chat.
 export async function wrapUp(b: ReviewBatch): Promise<void> {
-  const prs = b.prs ?? [];
-  const [only] = prs;
-  if (only && prs.length === 1) {
-    const label = VERDICTS[only.state as Verdict][1].toLowerCase();
-    await tell(b.channel ?? '', b.thread ?? null, null, `Review of ${only.id}: ${label}`, doneMd(only));
-    return;
-  }
-  const lines = prs.map((e) => {
-    const [icon, label] = VERDICTS[e.state as Verdict];
-    return `${icon} [${e.id}](${e.link}) · ${label.toLowerCase()}${e.detail ? ` · ${e.detail}` : ''}`;
-  });
-  const md = `:checkered_flag: **All ${prs.length} reviews done**\n${lines.join('\n')}`;
-  await tell(b.channel ?? '', b.thread ?? null, null, `All ${prs.length} reviews done`, md);
+  const [title, md] = wrapUpOf(b.prs ?? []);
+  await tell(b.channel ?? '', b.thread ?? null, null, title, md);
 }

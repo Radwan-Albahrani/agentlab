@@ -8,11 +8,14 @@ import { SECOND_MS, stamp } from '@agentlab/platform/utils/time';
 import { DelayedError, type Job } from 'bullmq';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { HANDOVERS_QUEUE, handoverJob, type HandoverData } from '@/features/reviews/jobs.ts';
-import { request } from './ask.ts';
+import type { HandBack } from '@agentlab/core/bridge';
+import type { z } from 'zod';
 import { queued } from './batch.ts';
 import { jobs, log, machine, reviewOf, tasks } from './host.ts';
 import { unqueue } from './join.ts';
-import { headOf, latest } from './lookup.ts';
+import { latest } from './lookup.ts';
+import { record } from './record.ts';
+import { request } from './request.ts';
 
 export const FOLLOW_EVERY_MS = 15 * SECOND_MS; // between looks at a handed-over review that is still going
 
@@ -50,51 +53,65 @@ export async function withdrawn(item: HandoverData): Promise<void> {
   if (why) log.warn('docket review not stopped:', item.id, why);
 }
 
-// A hand-over of a head the companion already reviewed and published: that review's verdict is handed back, and no
-// new review starts. (The owner asking for one in chat or on the hub still gets it.)
-export async function reviewedBefore(item: HandoverData): Promise<boolean> {
-  const pr = `${item.repo}#${item.number}`;
-  const [, task] = latest(pr);
-  if (!task || queued(pr) || machine.running(task)) return false;
-  const r = reviewOf(task);
-  if (!r.published || r.published !== (await headOf(item.repo, item.number))) return false;
-  log.info('docket hand-over of an unchanged head, its review kept:', item.id, r.published);
-  await t3.handBack({ id: item.id, state: 'done', ...verdictOf(r), head: r.published });
-  return true;
-}
-
 function verdictOf(r: ReturnType<typeof reviewOf>) {
   const c = r.counts;
   const changes = Boolean(c && (c.blocking || c.open_blocking));
   return { verdict: changes ? ('changes' as const) : ('approve' as const), summary: r.summary ?? '', url: r.url ?? '' };
 }
 
-// Ask for the review; -> when it was asked (the review to wait for starts then or later), or the problem.
-export async function take(item: HandoverData): Promise<{ asked: string } | { problem: string }> {
+// Ask for the review (the one request every source makes); -> when it was asked (the review to wait for starts then or
+// later), the problem, or `kept`: a head the companion already reviewed and published, whose verdict is handed back and
+// no new review starts (the owner asking for one in chat or on the hub still gets it).
+export async function take(item: HandoverData): Promise<{ asked: string } | { problem: string } | { kept: true }> {
   const asked = stamp();
-  const problem = await request(item.repo, item.number);
-  if (!problem) return { asked };
-  if (!problem.includes('already being reviewed')) return { problem };
+  const { decision } = await request({
+    pr: { repo: item.repo, number: item.number },
+    via: 'docket',
+    handover: item.id,
+  });
+  if (decision.kind !== 'refuse') return { asked };
+  if (decision.why === 'same_head') return { kept: true };
+  if (decision.why !== 'already_going') return { problem: decision.text };
   const [, running] = latest(`${item.repo}#${item.number}`);
   return { asked: running && machine.running(running) ? running.start : asked }; // that review counts
+}
+
+// Hand the kept review's verdict back.
+async function handKept(item: HandoverData): Promise<void> {
+  const [k, task] = latest(`${item.repo}#${item.number}`);
+  const r = task ? reviewOf(task) : {};
+  log.info('docket hand-over of an unchanged head, its review kept:', item.id, r.published);
+  await answer(k ?? '', { id: item.id, state: 'done', ...verdictOf(r), head: r.published ?? '' });
+}
+
+// Hand an answer back to Docket and record it on the review it answers.
+async function answer(k: string, back: z.input<typeof HandBack>): Promise<void> {
+  await t3.handBack(back);
+  if (!k) return;
+  record(k, 'handed_back', `Handed ${back.state} back to Docket`, {
+    actor: 'docket',
+    outcome: back.state === 'done' ? back.summary : back.problem,
+    ok: back.state === 'done',
+    data: { handover: back.id },
+  });
 }
 
 // Hand the review's verdict back once it ended; false while it is queued or running, or only an older one ended.
 export async function follow(item: HandoverData, asked: string): Promise<boolean> {
   const pr = `${item.repo}#${item.number}`;
-  const [, task] = latest(pr);
+  const [k, task] = latest(pr);
   if (!task || queued(pr) || machine.running(task) || task.start < asked) return false;
   const r = reviewOf(task);
   if (!r.published && machine.outcome(task) === 'stopped') {
-    await t3.handBack({ id: item.id, state: 'withdrawn', problem: 'the owner stopped the review' });
+    await answer(k, { id: item.id, state: 'withdrawn', problem: 'the owner stopped the review' });
     return true;
   }
   if (!r.published) {
     const problem = `the review ended without publishing (${machine.outcome(task)})`;
-    await t3.handBack({ id: item.id, state: 'refused', problem });
+    await answer(k, { id: item.id, state: 'refused', problem });
     return true;
   }
-  await t3.handBack({ id: item.id, state: 'done', ...verdictOf(r), head: r.published });
+  await answer(k, { id: item.id, state: 'done', ...verdictOf(r), head: r.published });
   return true;
 }
 
@@ -107,8 +124,11 @@ async function run(data: HandoverData, job: Job): Promise<void> {
       log.info('docket hand-over no longer wanted:', data.id);
       return;
     }
-    if (await reviewedBefore(data)) return;
     const took = await take(data);
+    if ('kept' in took) {
+      await handKept(data);
+      return;
+    }
     if ('problem' in took) {
       log.info('docket review refused:', data.id, took.problem);
       await t3.handBack({ id: data.id, state: 'refused', problem: took.problem.slice(0, 2000) });

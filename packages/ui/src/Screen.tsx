@@ -74,7 +74,8 @@ export function useScreenMenu() {
 
 const styles = stylex.create({
   screen: { display: 'grid', alignContent: 'start', gap: { default: 26, [media.desktop]: space.huge }, minWidth: 0 },
-  head: { display: 'grid', gap: space.sm, minWidth: 0 },
+  // the title wraps anywhere (it is inherited): a long name with no space in it, 'owner/repo#15:', never widens a phone's page
+  head: { display: 'grid', gap: space.sm, minWidth: 0, overflowWrap: 'anywhere' },
   // whose page it is, above its title, as a contact's picture sits above their name
   mark: { display: 'flex', marginBottom: space.xs },
   // the row's left edge clips the gap before the first part of each line, which is where a part's dot hangs

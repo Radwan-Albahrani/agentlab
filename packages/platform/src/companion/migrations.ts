@@ -723,6 +723,35 @@ UPDATE messages SET
 WHERE source = 'digest' AND link != '' AND json_valid((SELECT value FROM store WHERE key = 'vacation'));
 `;
 
+// v16: what a review's trace needs of the review itself: the request that asked for it (the trace's key until its task
+// exists), how it was asked, the earlier review it asks again, the Docket hand-over it answers, when its review.json
+// was handed over and what publishing it did; and the indexes that find a review by its PR and a task's events and messages.
+const V16 = `
+ALTER TABLE reviews ADD COLUMN "request_id" TEXT;
+--> statement-breakpoint
+ALTER TABLE reviews ADD COLUMN "via" TEXT;
+--> statement-breakpoint
+ALTER TABLE reviews ADD COLUMN "rereview_of" TEXT;
+--> statement-breakpoint
+ALTER TABLE reviews ADD COLUMN "handover" TEXT;
+--> statement-breakpoint
+ALTER TABLE reviews ADD COLUMN "handed_ms" INTEGER;
+--> statement-breakpoint
+ALTER TABLE reviews ADD COLUMN "publish" JSON;
+--> statement-breakpoint
+ALTER TABLE reviews ADD COLUMN "refused_ms" INTEGER;
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS reviews_review ON reviews (review_id);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS reviews_pr ON reviews (repo, number);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS reviews_request ON reviews (request_id);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS events_task ON events (task, at_ms);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS messages_task ON messages (task, at_ms);
+`;
+
 // 0000 to 0004 are what the one-time steps of columns.ts and fold.ts were written for: they run between them and 0005.
 export const LEGACY_COMPANION_MIGRATIONS: MigrationsJournal = [
   { name: '0000_baseline', timestamp: Date.UTC(2026, 11, 3), sql: BASELINE },
@@ -744,6 +773,7 @@ export const COMPANION_MIGRATIONS: MigrationsJournal = [
   { name: '0012_messages', timestamp: Date.UTC(2026, 11, 19), sql: V13 },
   { name: '0013_task_what', timestamp: Date.UTC(2026, 11, 20), sql: V14 },
   { name: '0014_messages_where', timestamp: Date.UTC(2026, 11, 21), sql: V15 },
+  { name: '0015_reviews_trace', timestamp: Date.UTC(2026, 11, 22), sql: V16 },
 ];
 
 // config.db as the hub makes it (the hub runs these; the companion only reads). Home, paused and the features' values are

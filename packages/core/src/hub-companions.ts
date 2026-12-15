@@ -96,6 +96,20 @@ export type Verdict = z.infer<typeof Verdict>;
 export const Capabilities = z.object({ copyAgain: Verdict, stop: Verdict });
 export type Capabilities = z.infer<typeof Capabilities>;
 
+// One step of a review's timeline (conversations' trace): `at` is null for a step that should be there and is not recorded.
+export const TraceLine = z.object({
+  at: EpochMs.nullable(),
+  actor: z.string(),
+  step: z.string(),
+  title: z.string(),
+  outcome: z.string(),
+  link: z.string(),
+  ok: z.boolean(),
+  recorded: z.boolean(),
+  to: z.string().optional(), // the case of the other review a re-review links to
+});
+export type TraceLine = z.infer<typeof TraceLine>;
+
 export const Task = z.object({
   id: z.string(),
   title: z.string(),
@@ -132,6 +146,7 @@ export const Task = z.object({
   source: z.string().optional(), // the link to the message that started it ('' when none)
   did: z.array(z.string()).optional(), // what a team look or a digest did, a line each: the messages it sent
   brief: z.boolean().optional(), // an older closed task: only its last item, no conversation
+  trace: z.array(TraceLine).optional(), // a review's timeline, on its own case screen
 });
 export type Task = z.infer<typeof Task>;
 
@@ -366,6 +381,8 @@ export const PullReview = z.object({
   run: z.object({ n: z.number(), of: z.number(), done: z.boolean() }).optional(), // its place in the batch now
   resumes_at: EpochMs.nullable().optional(), // while paused
   signin: z.boolean().optional(), // paused until the agent's sign-in works again, not for a usage limit
+  wait: z.object({ why: z.string(), since: EpochMs, until: EpochMs.optional() }).optional(), // while it waits: why, since when, and until when it is known to
+  job: z.string().optional(), // the request that asked for it: its trace's key until its task exists
   detail: ReviewDetail.optional(), // only once the review is done
   plan: ReviewPlan.optional(), // none for a review of an agent that is not on Claude
 });
@@ -606,6 +623,7 @@ export const TaskQuery = z.object({
   who: z.string(),
   page: z.number(),
   limit: z.number(),
+  q: z.string().optional(), // words in the title or asker, or the pull request a review is of (owner/repo#N, its URL)
 });
 export type TaskQuery = z.infer<typeof TaskQuery>;
 

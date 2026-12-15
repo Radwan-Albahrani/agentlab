@@ -114,13 +114,19 @@ describe('what a review chat may not do', () => {
 
 describe('the hook in a review chat and outside it', () => {
   const asked: string[] = [];
+  const told: [string, string][] = [];
   let down = false;
+  let tellDown = false;
   const owner = Layer.succeed(ReviewGuardOwnerClient, {
     reviewing: (thread) => {
       asked.push(thread);
       return down
         ? Effect.fail(new ReviewLookupFailed({ message: 'unreachable' }))
         : Effect.succeed(thread.startsWith('review-'));
+    },
+    refused: (thread, why) => {
+      told.push([thread, why]);
+      return tellDown ? Effect.fail(new ReviewLookupFailed({ message: 'unreachable' })) : Effect.void;
     },
   });
   const guard = Layer.effect(ReviewGuardService, ReviewGuardService.make).pipe(Layer.provide(owner));
@@ -143,6 +149,20 @@ describe('the hook in a review chat and outside it', () => {
     ).toContain('is refused');
     for (const command of ['gh pr diff 1', 'gh api repos/x/y/pulls/1', 'git fetch origin']) {
       expect(await refused(command, 'review-1')).toBe('');
+    }
+  });
+
+  test('tells the Accounts app of each refusal in a review chat, and refuses all the same when it cannot', async () => {
+    told.length = 0;
+    expect(await refused('git push', 'review-2')).toContain('is refused');
+    expect(told).toEqual([['review-2', 'git push']]);
+    expect(await refused('git push', 'other-chat')).toBe('');
+    expect(told).toHaveLength(1);
+    tellDown = true;
+    try {
+      expect(await refused('git push', 'review-2')).toContain('is refused');
+    } finally {
+      tellDown = false;
     }
   });
 

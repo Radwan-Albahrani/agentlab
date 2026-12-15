@@ -8,7 +8,7 @@ import type { OpenPull } from '@agentlab/platform/companion';
 import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { z } from 'zod';
-import { run } from './batch.ts';
+import { notStarted, run } from './batch.ts';
 import { COMP, config, log, machine, state, taskOf, tasks } from './host.ts';
 import { dropQueued } from './join.ts';
 import { isPaused, pause, resume } from './pause.ts';
@@ -45,7 +45,7 @@ export function ownsPulls(user: string | null | undefined): boolean {
 // The review of each of these PRs that is running or queued, oldest first.
 function active(own: readonly OpenPull[]): ReviewEntry[] {
   const ids = new Set(own.map((p) => p.id));
-  return run().filter((e) => ids.has(e.id ?? '') && (e.state === 'queued' || e.state === 'reviewing'));
+  return run().filter((e) => ids.has(e.id ?? '') && (notStarted(e) || e.state === 'reviewing'));
 }
 
 function ask(name: string, own: readonly OpenPull[], going: ReadonlySet<string>, text: string): string {
@@ -80,7 +80,7 @@ function parse(answer: string): Said | null {
 async function stop(e: ReviewEntry, by: string): Promise<string> {
   const task = taskOf(e.task ?? '');
   if (task && machine.running(task)) return tasks.stopByOwner(task, by);
-  if (e.state === 'queued' && (await dropQueued(e, `${by} stopped it`))) return '';
+  if (notStarted(e) && (await dropQueued(e, `${by} stopped it`, by))) return '';
   return 'it is starting just now, ask again in a minute';
 }
 

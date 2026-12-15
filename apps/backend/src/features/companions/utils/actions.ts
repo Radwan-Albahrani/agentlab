@@ -5,6 +5,7 @@ import { APPS, apps } from '@/features/agents/index.ts';
 import { mineCompanion, type Ctx, type ViewServices } from '@/features/display/index.ts';
 import { NotQueued, Refusal } from '@/core/answer.ts';
 import { whatsappPerson } from '@/features/channels/index.ts';
+import { reviewing } from '@/features/reviews/index.ts';
 import type { HubAsk } from '@/features/companions/asks.client.ts';
 import { text } from '@/core/utils/shapes.ts';
 import { checked, DMS } from './view.ts';
@@ -134,8 +135,12 @@ async function act(h: ViewServices, ctx: Ctx, name: string, what: string, b: Jso
     case 'review': {
       const pr = db.pull(str(b['pr']));
       if (!pr) throw new Refusal('That pull request is not in the list any more; refresh it.');
-      if (h.companions.settings(name).some(([f, value]) => f.key === 'reviews' && value === false))
-        throw new Refusal('Reviews are turned off right now.');
+      const reviewsOn = !h.companions.settings(name).some(([f, value]) => f.key === 'reviews' && value === false);
+      const turnedDown = reviewing.gate(
+        { source: 'hub', by: null, approvedBy: null },
+        { id: `${str(pr['repo'])}#${str(pr['number'])}`, reviewsOn, paused: false, isAuthor: false },
+      );
+      if (turnedDown.kind === 'refuse') throw new Refusal(turnedDown.text);
       await ask({ type: 'review', repo: str(pr['repo']), number: Number(pr['number']) });
       return `Reviewing #${str(pr['number'])}. ${nice} posts the result on the pull request.`;
     }

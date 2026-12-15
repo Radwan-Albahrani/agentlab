@@ -79,6 +79,9 @@ export const Snapshot = z.object({
   error: z.string(), // its latest error turn item (T3's JSON) when its last run failed, else ''
   limit: z.tuple([z.boolean(), z.number().nullable()]), // a usage limit stopped its last run, and when it resets
   closed: z.string().default(''), // why the chat is closed in T3 (deleted, archived, marked settled), '' while it is open
+  // [epoch ms, why] of the tool calls the review guard refused in a review chat (the agent keeps the latest few; none from
+  // an agent too old to say)
+  refusals: z.array(z.tuple([z.number(), z.string()])).optional(),
 });
 export type Snapshot = z.infer<typeof Snapshot>;
 

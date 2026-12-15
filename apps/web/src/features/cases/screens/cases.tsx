@@ -9,6 +9,7 @@ import type {
   Faces,
   ItemState,
   Task,
+  TraceLine,
 } from '@agentlab/core/hub-companions';
 import { KIND_LABELS } from '@agentlab/core/conversation-rules';
 import {
@@ -27,6 +28,7 @@ import {
   type CaseFilter,
 } from '@/shared/utils/companion';
 import { ago, clock, dayLabel, plural, timeOfDay } from '@/shared/utils/format';
+import { askerOf, reviewStanding, traceRows } from '@/features/cases/utils/trace';
 import { emojify } from '@/shared/utils/markdown';
 import {
   Button,
@@ -61,6 +63,7 @@ import {
   ThreadRow,
   ThreadSeen,
   ThreadTag,
+  Wraps,
 } from '@agentlab/ui';
 import { Markdown } from '@/shared/components/Markdown';
 import { useAct } from '@/shared/hooks/act';
@@ -449,6 +452,45 @@ function Timeline({ t, who, look, label }: { t: Task; who: string; look: Look; l
   );
 }
 
+/** A review's steps in order, each with who did it, what came of it and when; a step that should be there and is not
+ * recorded says so, and a re-review links to the earlier review and back. */
+function ReviewTrace({ lines, base }: { lines: TraceLine[]; base: string }) {
+  return (
+    <Group header="Trace" footer="Every step of this review, in the order it happened.">
+      {traceRows(lines, base).map((r, i) => {
+        const open = r.to ? page(r.to) : r.link ? link(r.link) : undefined;
+        return (
+          <Row
+            key={`${i}:${r.title}`}
+            icon={<GlyphTile icon={r.icon} tone={r.tone} />}
+            title={
+              <Wraps>
+                {r.title}
+                {/* the outcome is what a trace is for: it wraps, a long address breaks, never cut to one line */}
+                {r.detail && (
+                  <Text variant="footnote" tone="muted">
+                    {r.detail}
+                  </Text>
+                )}
+              </Wraps>
+            }
+            trailing={
+              r.when ? (
+                <Text variant="footnote" tone="muted">
+                  {r.when}
+                </Text>
+              ) : undefined
+            }
+            chevron={!!open}
+            render={open}
+            wrap
+          />
+        );
+      })}
+    </Group>
+  );
+}
+
 /** How your DM copy is doing: being copied, an old copy being removed, or up to date (nothing shown). */
 function CopyState({ t, app }: { t: Task; app: string }) {
   const [copied, total] = fraction(t.copied);
@@ -502,15 +544,18 @@ export function CaseView({ d, id }: { d: Companion; id: string }) {
       </Screen>
     );
   const look = { faces: d.faces, profile: d.profile, me: d.display };
-  const who = t.requester || 'Someone';
+  const review = t.trace && t.trace.length > 0 ? t.trace : undefined;
+  // a review's asker is named when the hub knows them, else by the step that recorded the ask
+  const who = t.requester || (review && askerOf(review)) || (review ? '' : 'Someone');
   const app = chatApp(d.app);
   const waiting = waitingOnYou(t);
   const saved = t.conversation.some((l) => l.link !== '' || l.where !== '');
-  const where = (saved && t.conversation[0]?.where) || t.where || `${d.display}'s records`;
+  const where = (saved && t.conversation[0]?.where) || t.where || (review ? '' : `${d.display}'s records`);
   const out = caseLink(t);
   const quiet = t.view.kind === 'team_look' || t.view.kind === 'digest';
   const from = quiet && t.source && t.source !== out ? t.source : '';
-  const [label, tone] = PHASE_PILL[t.view.phase];
+  // a review says where it stands in its own words (approved, waiting for the usage limit...), not as a sent message
+  const [label, tone] = (review && reviewStanding(review)) ?? PHASE_PILL[t.view.phase];
   return (
     <Screen
       title={t.title || who}
@@ -564,6 +609,7 @@ export function CaseView({ d, id }: { d: Companion; id: string }) {
           <Row title={<Markdown text={t.summary} />} wrap />
         </Group>
       )}
+      {review && <ReviewTrace lines={review} base={`/companions/${d.name}/cases`} />}
       {saved && <CopyState t={t} app={app.name} />}
       <Timeline t={t} who={who} look={look} label={`The conversation in ${where}`} />
       <Group>

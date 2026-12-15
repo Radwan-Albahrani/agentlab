@@ -154,6 +154,23 @@ describe('pull requests', () => {
       reviewState(pull({ review: { ...review('done', 'old'), counts }, outcome: 'findings' }), false),
     ).toMatchObject({ detail: '1 finding · new commits', tone: 'warn' });
     expect(reviewState(pull({ review: review('done'), outcome: 'findings' }), false)?.detail).toBe('findings');
+    // a queued review says why it waits, in the companion's words, and a plain one says its place
+    const queued = { status: 'queued' as const, outcome: 'Waiting for a free slot', task: '', head: '', at: '' };
+    expect(reviewState(pull({ review: queued }), false)).toMatchObject({ word: 'Queued', detail: undefined });
+    expect(reviewState(pull({ review: { ...queued, wait: { why: 'slot', since: 1 } } }), false)).toMatchObject({
+      word: 'Queued',
+      detail: 'waiting for a free slot',
+    });
+    const limited = {
+      ...queued,
+      outcome: 'Waiting: usage limit until 2:30 PM',
+      wait: { why: 'limit', since: 1, until: 2 },
+    };
+    // a wait the companion names itself is a wait, not the queue: the same words as the card and the trace, no "Queued"
+    expect(reviewState(pull({ review: limited }), false)).toMatchObject({
+      word: 'Waiting',
+      detail: 'usage limit until 2:30 PM', // the time keeps its capitals
+    });
     expect(reviewLabel(pull({}))).toBe('Review');
     expect(reviewLabel(pull({ review: review('done') }))).toBe('Review again');
     expect(reviewLabel(pull({ review: review('done', 'old') }))).toBe('Review the new commits');

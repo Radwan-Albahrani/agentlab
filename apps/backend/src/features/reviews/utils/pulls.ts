@@ -350,17 +350,19 @@ export async function patches(app: GitHub, f: Target, paths: ReadonlySet<string>
   return out;
 }
 
-// Post one comment-only review on `head`, retrying with unplaceable comments moved to the body; returns its URL.
+// Post one comment-only review on `head`, retrying with unplaceable comments moved to the body; returns its URL and how
+// many comments moved into the body.
 export async function postReview(
   app: GitHub,
   f: Target,
   head: string,
   body: string,
   comments: Inline[],
-): Promise<string> {
+): Promise<{ url: string; moved: number }> {
   const path = `/repos/${f.repo}/pulls/${f.number}/reviews`;
   const payload = { commit_id: head, event: 'COMMENT', body, comments };
   let r: Url;
+  let movedCount = 0;
   try {
     r = await app.call<Url>('POST', path, payload, { installation: f.installation });
   } catch (error) {
@@ -368,8 +370,27 @@ export async function postReview(
     const moved = comments.map((c) => (c.body.split('\n```suggestion')[0] ?? '') + `\n\n${permalink(f.repo, head, c)}`);
     const again = { ...payload, body: [...moved, body].filter(Boolean).join('\n\n---\n\n'), comments: [] };
     r = await app.call<Url>('POST', path, again, { installation: f.installation });
+    movedCount = comments.length;
   }
-  return r.html_url ?? f.url;
+  return { url: r.html_url ?? f.url, moved: movedCount };
+}
+
+interface Submitted {
+  user?: { login?: string } | null;
+  commit_id?: string;
+  submitted_at?: string | null;
+  html_url?: string;
+}
+
+// The URL of a review the App posted on `head` at or after `since` (epoch ms), or null: what a resumed publish looks for
+// before it posts again.
+export async function postedSince(app: GitHub, f: Target, head: string, since: number): Promise<string | null> {
+  const bot = `${await app.slug()}[bot]`;
+  const all = await app.pages<Submitted>(`/repos/${f.repo}/pulls/${f.number}/reviews`, f.installation);
+  const found = all.find(
+    (x) => x.user?.login === bot && x.commit_id === head && Date.parse(x.submitted_at ?? '') >= since,
+  );
+  return found ? (found.html_url ?? f.url) : null;
 }
 
 export async function thumbsUp(app: GitHub, f: Target): Promise<void> {

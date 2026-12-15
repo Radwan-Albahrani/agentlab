@@ -18,6 +18,7 @@ export type Rule =
   | 'role-shape'
   | 'console'
   | 'raw-post'
+  | 'review-service'
   | 'entry-import'
   | 'entry-folder'
   | 'layer-up'
@@ -190,6 +191,51 @@ function rawPosts(file: string, root: string): Violation[] {
   ];
 }
 
+// The reviews service is the only place a review is requested and a review's state is written: a review job is queued by
+// queue.ts (request.ts asks it to; jobs.ts defines the jobs and run.ts handles them), a review's lifecycle state moves in
+// lifecycle.ts alone (every other file asks for it), and the review's status is posted by the service only.
+const QUEUES_REVIEWS = new Set(['queue.ts', 'jobs.ts', 'run.ts']);
+const REVIEW_STATUS_POST = /\bchat\.update\(/;
+const REVIEW_STATUS_WORDS = /\b(?:review_batch|ReviewEntry|ReviewBatch|statusNote|keepPosted)\b/;
+const REVIEW_JOB = /\b(?:reviewJob|batchJob)\b/;
+const REVIEW_STATE_WRITE = /\b(?:moveReview|resumedReview)\(|\be\.state\s*=[^=]/;
+const REVIEW_ROW_WRITE = /\b(?:insert|update|delete)\(\s*reviews\b|\binto\(\s*reviews\b/;
+// the task store saves the review rows the service hands it (what the service decided), and decides nothing
+const SAVES_REVIEW_ROWS = 'apps/backend/src/features/tasks/repository.ts';
+
+function reviewService(file: string, root: string): Violation[] {
+  const f = featureOf(file);
+  if (!f) return [];
+  const inside = f.feature === 'reviews';
+  const name = f.inner.split('/').at(-1) ?? '';
+  const text = readFileSync(join(root, file), 'utf8');
+  if (!/reviewJob|batchJob|addFlow|moveReview|resumedReview|e\.state|reviews\b|chat\.update/.test(text)) return [];
+  const code = transpilerFor(file).transformSync(text);
+  const found: string[] = [];
+  const queues = !inside || !QUEUES_REVIEWS.has(name);
+  const queued = /\bjobs\.enqueue\(|\baddFlow\(|\bimport\b[^;]*\b(?:reviewJob|batchJob)\b/;
+  if (queues && REVIEW_JOB.test(code) && queued.test(code)) {
+    found.push('queues a review job; a review is asked for through reviews.request');
+  }
+  const moves = !inside || (name !== 'lifecycle.ts' && name !== 'review.machine.ts');
+  if (moves && REVIEW_STATE_WRITE.test(code)) {
+    found.push('writes a review state; it moves through lifecycle transition');
+  }
+  if (!inside && file !== SAVES_REVIEW_ROWS && REVIEW_ROW_WRITE.test(code)) {
+    found.push('writes the reviews table; only the reviews service does');
+  }
+  if (!inside && REVIEW_STATUS_POST.test(code) && REVIEW_STATUS_WORDS.test(code)) {
+    found.push("posts a review's status; the reviews service posts it, from its one view");
+  }
+  return found.map((why) => ({
+    place: 'apps/backend',
+    feature: f.feature,
+    rule: 'review-service' as const,
+    file,
+    why,
+  }));
+}
+
 // An entry is one file per target and nothing beside it: its glue belongs to the features it composes (or to core).
 function entryFolder(file: string): Violation[] {
   const m = /^apps\/backend\/src\/entry\/([\w-]+)\/(.+)$/.exec(file);
@@ -328,6 +374,7 @@ export function check(root: string): Violation[] {
       out.push(...imports(root, aliases, app, file));
       if (kindOf(app) === 'backend') {
         out.push(...consoleCalls(root, `apps/${app}`, file), ...entryFolder(file), ...rawPosts(file, root));
+        out.push(...reviewService(file, root));
         out.push(...layerUp(root, aliases, file), ...runsEffect(root, file));
       }
     }

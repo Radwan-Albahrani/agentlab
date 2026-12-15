@@ -12,7 +12,7 @@ import * as reply from '#backend/src/features/cases/utils/vacation-reply.ts';
 import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
 import { decisions, settled, state, type Json } from '#backend/src/features/tasks/index.ts';
 import { FakeGitHub, REPO } from '#tests/backend/support/companion/fakes/github.ts';
-import { holdReviews } from '#tests/backend/support/companion/helpers-reviews.ts';
+import { askReview, holdReviews } from '#tests/backend/support/companion/helpers-reviews.ts';
 import { agentSends, knowName } from '#tests/backend/support/companion/helpers-decisions.ts';
 import { events as eventsTable } from '@agentlab/platform/companion/tables';
 
@@ -83,8 +83,8 @@ test("an author's stop request while the owner is away goes to the reviews, not 
       ci: '',
     },
   ];
-  expect(await reviews.request(REPO, 7)).toBe('');
-  expect(state.review_batch?.prs?.map((e) => e.state)).toEqual(['queued']);
+  expect(await askReview(REPO, 7)).toBe('');
+  expect(state.review_batch?.prs?.map((e) => e.state)).toEqual(['requested']);
   await hear({
     channel: 'D_ALEX',
     channel_type: 'im',
@@ -94,7 +94,7 @@ test("an author's stop request while the owner is away goes to the reviews, not 
   });
   await settle();
   expect(started).toEqual([]); // no case, no chat to draft anything
-  expect(state.review_batch?.prs?.map((e) => e.state) ?? ['ended']).not.toContain('queued');
+  expect(state.review_batch?.prs?.map((e) => e.state) ?? ['ended']).not.toContain('requested');
   const told = bot.messages.filter((m) => m['channel'] === 'D_U_ALEX');
   expect(told).toHaveLength(1);
   expect(JSON.stringify(told[0])).toContain('Stopped the review of');

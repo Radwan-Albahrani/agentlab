@@ -16,6 +16,8 @@ import { DOWN_AFTER_MS, type ChannelStatus } from '@agentlab/core/channels';
 import * as hc from '@agentlab/core/hub-companions';
 import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
+import { events } from '@agentlab/platform/companion/tables';
+import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { Effect } from 'effect';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -24,6 +26,8 @@ import { addBusyTasks, olderCompanionDb, rowsOf } from '#tests/backend/support/h
 import { storedSettings } from '#tests/backend/support/hub/companion-settings.ts';
 import { TASK_KINDS, TASK_OUTCOMES, TASKS_SHOWN } from '#backend/src/features/companions/utils/companion-db.ts';
 import { agent, agents, apps } from '#backend/src/features/agents/index.ts';
+import { reviews } from '#backend/src/features/reviews/index.ts';
+import { schema } from '#backend/src/features/tasks/index.ts';
 import {
   companionRouting,
   companionRoutingTry,
@@ -904,6 +908,161 @@ describe('cases and tasks', () => {
     expect(brief).toEqual(listed.get(last) ?? {});
     expect((await get(t, `/api/companions/${COMPANION}/tasks/t1`, ADMIN)).json).toEqual(listed.get('t1')); // its poll
     expect((await get(t, `/api/companions/${COMPANION}/tasks/no-such-task`, ADMIN)).status).toBe(404);
+  });
+
+  describe('a review on its case screen', () => {
+    const FIRST = 'C0REV:1.0:review-a-1';
+    const AGAIN = 'C0REV:2.0:review-a-1';
+    const REQUEST = 'review-a-1-100';
+    // two reviews of example-org/app#71 (the second asks again), one of another PR, and one from before the trace
+    function seed(): void {
+      const client = new Database(join(folder(COMPANION), 'companion.db'));
+      const db = drizzle({ client });
+      try {
+        const at = NOW * 1000;
+        const task = (id: string, title: string, status: 'done' | 'working', n: number) =>
+          db
+            .insert(schema.tasks)
+            .values({
+              id,
+              title,
+              kind: 'review',
+              status,
+              party: 'owner',
+              phase: 'answered',
+              updatedMs: at,
+              createdMs: at + n,
+            })
+            .run();
+        task(FIRST, 'Review app#71', 'done', 1);
+        task(AGAIN, 'Review app#71 again', 'working', 2);
+        task('C0REV:3.0:review-b-1', 'Review api#9', 'done', 3);
+        task('C0REV:4.0:review-old-1', 'Review app#12', 'done', 4);
+        const row = (taskId: string, repo: string, number: number, over: Record<string, unknown> = {}) =>
+          db
+            .insert(reviews)
+            .values({ taskId, reviewId: `${repo}#${number}`, repo, number, ...over })
+            .run();
+        row(FIRST, 'example-org/app', 71, {
+          requestId: REQUEST,
+          via: 'chat',
+          published: 'abc',
+          publish: { ok: true, url: 'https://example.test/r/1', comments: 1, moved: 0, problems: [] },
+        });
+        row(AGAIN, 'example-org/app', 71, { via: 'hub', rereviewOf: FIRST });
+        row('C0REV:3.0:review-b-1', 'example-org/api', 9);
+        row('C0REV:4.0:review-old-1', 'example-org/app', 12, { published: 'def' });
+        const step = (
+          key: string,
+          n: number,
+          kind: string,
+          title: string,
+          step: string,
+          over: Record<string, unknown> = {},
+          ok = true,
+        ) =>
+          db
+            .insert(events)
+            .values({
+              at: at + n,
+              kind,
+              title,
+              task: key,
+              to: 'system',
+              detail: JSON.stringify({ step, ...over }),
+              ok,
+            })
+            .run();
+        step(REQUEST, 1, 'trace', 'Asked for', 'requested');
+        step(REQUEST, 2, 'trace', 'Checked it could start', 'gated', { outcome: 'taken in turn' });
+        step(FIRST, 3, 'trace', 'Review started', 'started');
+        step(FIRST, 4, 'trace', 'Posted on GitHub', 'posted', { link: 'https://example.test/r/1' });
+        step(FIRST, 5, 'trace', 'Finished', 'done');
+        // an ask for the same PR the gate turned down is recorded on its newest review, and read back on its case screen
+        step(FIRST, 7, 'trace', 'Sara asked for a review', 'requested');
+        step(FIRST, 8, 'trace', 'Refused: it was already reviewed at this commit', 'gated', {}, false);
+        // an older event of the review before the trace
+        db.insert(events)
+          .values({
+            at: at + 6,
+            kind: 'started',
+            title: 'Review app#12',
+            task: 'C0REV:4.0:review-old-1',
+            detail: 'x',
+            ok: true,
+          })
+          .run();
+      } finally {
+        client.close();
+      }
+    }
+    const taskOf = async (id: string): Promise<Json> =>
+      (await get(t, `/api/companions/${COMPANION}/tasks/${encodeURIComponent(id)}`, ADMIN)).json as Json;
+    const traceOf = async (id: string): Promise<Json[]> => ((await taskOf(id))['trace'] ?? []) as Json[];
+
+    test('the case screen carries the review trace, its request included, and links a re-review both ways', async () => {
+      seed();
+      const first = await traceOf(FIRST);
+      expect(first.map((l) => [l['step'], l['recorded']])).toEqual([
+        ['requested', true],
+        ['gated', true],
+        ['later', true], // the re-review was asked for at its time, between the first review's steps
+        ['started', true],
+        ['handed', false], // recorded nowhere: the placeholder says so
+        ['posted', true],
+        ['done', true],
+        ['requested', true], // a refused ask for the PR, recorded on its newest review
+        ['gated', true],
+      ]);
+      expect(first.find((l) => l['step'] === 'later')).toMatchObject({
+        to: AGAIN,
+        outcome: 'in progress',
+        title: 'Asked again: a later review',
+      });
+      expect(first.at(-1)).toMatchObject({ ok: false, title: 'Refused: it was already reviewed at this commit' });
+      expect(first.find((l) => l['step'] === 'posted')?.['link']).toBe('https://example.test/r/1');
+      const again = await traceOf(AGAIN);
+      // the link to the first review carries when it was asked for and how it ended, and reads before this review's steps
+      expect(again[0]).toMatchObject({ step: 'earlier', to: FIRST, outcome: 'approved' });
+      expect(again[0]?.['at']).toBe(NOW * 1000 + 1);
+    });
+
+    test('a review from before the trace says what it has, and a task that is no review has no trace', async () => {
+      seed();
+      const old = await traceOf('C0REV:4.0:review-old-1');
+      expect(old.map((l) => [l['step'], l['recorded']])).toEqual([
+        ['requested', false],
+        ['gated', false],
+        ['started', true],
+        ['handed', false],
+        ['posted', false],
+        ['done', false],
+      ]);
+      expect('trace' in (await taskOf('t3'))).toBe(false);
+    });
+
+    test('search finds a review by owner/repo#N, repo#N or the PR address, and History narrows by it', async () => {
+      seed();
+      const db = t.hub.companions.db(COMPANION);
+      const ids = (words: string): string[] =>
+        db
+          .find(words, 10)
+          .map((x) => x.id)
+          .sort();
+      const both = [AGAIN, FIRST].sort();
+      expect(ids('example-org/app#71')).toEqual(both);
+      expect(ids('app#71')).toEqual(both);
+      expect(ids('https://github.com/example-org/app/pull/71')).toEqual(both);
+      expect(ids('https://github.com/example-org/app/pull/71/files')).toEqual(both);
+      expect(ids('example-org/api#9')).toEqual(['C0REV:3.0:review-b-1']);
+      expect(ids('app#9')).toEqual([]);
+      const history = async (q: string): Promise<Json> =>
+        (await get(t, `/api/companions/${COMPANION}/tasks?q=${encodeURIComponent(q)}`, ADMIN)).json as Json;
+      const found = await history('example-org/app#71');
+      expect([found['total'], (found['tasks'] as Json[]).map((x) => String(x['id'])).toSorted()]).toEqual([2, both]);
+      expect((found['counts'] as Json)['kind']).toMatchObject({ all: 2, review: 2 });
+      expect((await history('nothing like it'))['total']).toBe(0);
+    });
   });
 
   test('task history counts every task and pages them', async () => {

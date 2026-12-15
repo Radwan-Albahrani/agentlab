@@ -1,7 +1,7 @@
 // What the rest of agentlab asks of this agent's T3 (contracts' `runtime`, and the reads of the companions' `bridge`):
 // this app is the only process that opens it, so the hub, the gate, the host, agentctl, the updater and the companions
 // ask here. Each answer is agentlab's shape, never one of T3's.
-import { snapshotToWire, type ChatRecord, type Routing, type Snapshot } from '@agentlab/core/bridge';
+import { readKey, snapshotToWire, type ChatRecord, type Routing, type Snapshot } from '@agentlab/core/bridge';
 import { activityToWire, worktreeUseToWire } from '@agentlab/core/runtime';
 import type { Activity, Project, ThreadIssue, WatchAsk, Watched, WorktreeUse } from '@agentlab/core/runtime';
 import type { NoticeAsk, NoticeSent, ProjectChat, T3Refused, T3Unreachable } from '@agentlab/t3';
@@ -14,6 +14,8 @@ import { ChatsRuntimeHost } from './utils/hosts.ts';
 import { pauseClosed } from './utils/pause.ts';
 
 export const CHANGED_EVERY_MS = 500; // how often a held `wait` reads the chats it holds for
+const REFUSALS_KEPT = 20; // a review chat's latest guard refusals
+const CHATS_KEPT = 200; // the review chats whose refusals are kept
 
 // What it answers keeps the wire's seconds (the controller turns the asks' waitS into ms), whatever the app holds in ms.
 export interface RuntimeApi {
@@ -38,6 +40,8 @@ export interface RuntimeApi {
   issue(thread: string): Effect.Effect<ThreadIssue | null>;
   // whether the chat is a PR review's, or was started by one (its brief carries the review mark)
   review(thread: string): Effect.Effect<boolean, T3Unreachable>;
+  // the review guard refused a tool call in this review chat: kept (the latest few, in memory) for the companion's trace
+  refused(thread: string, why: string): Effect.Effect<void>;
   settled(thread: string, waitMs: number): Effect.Effect<boolean>;
   routing: Effect.Effect<Routing, T3Unreachable>;
   model: Effect.Effect<string>; // T3's default model, '' with none
@@ -51,6 +55,7 @@ export class ChatsRuntimeService extends Context.Service<ChatsRuntimeService, Ru
       const { cancelled } = yield* ChatsRuntimeHost;
       const repo = yield* ChatsRepository;
       const t3 = () => ctx.t3.client(); // per call: a test that moves T3 is followed
+      const refusals = new Map<string, [number, string][]>(); // by chat, oldest first
       const service: RuntimeApi = {
         activity: Effect.map(
           Effect.suspend(() => t3().live),
@@ -74,7 +79,13 @@ export class ChatsRuntimeService extends Context.Service<ChatsRuntimeService, Ru
         health: Effect.suspend(() => t3().up),
         chats: (chats) =>
           Effect.map(t3().chats(chats), ({ snapshots, open }) => ({
-            snapshots: Object.fromEntries(Object.entries(snapshots).map(([key, s]) => [key, snapshotToWire(s)])),
+            snapshots: Object.fromEntries(
+              Object.entries(snapshots).map(([key, s]) => {
+                const thread = chats.find(([tid, since]) => readKey(tid, since) === key)?.[0] ?? '';
+                const refused = refusals.get(thread);
+                return [key, { ...snapshotToWire(s), ...(refused ? { refusals: refused } : {}) }];
+              }),
+            ),
             open,
           })),
         changed: (chats, waitMs) =>
@@ -96,6 +107,13 @@ export class ChatsRuntimeService extends Context.Service<ChatsRuntimeService, Ru
           ),
         issue: (thread) => Effect.map(repo.issueOf(thread), (found) => found ?? null),
         review: (thread) => Effect.suspend(() => t3().marked(thread, REVIEW_MARK)),
+        refused: (thread, why) =>
+          Effect.sync(() => {
+            const kept = [...(refusals.get(thread) ?? []), [Date.now(), why] as [number, string]];
+            refusals.delete(thread); // the newest chats last, so the oldest is the first to go
+            refusals.set(thread, kept.slice(-REFUSALS_KEPT));
+            if (refusals.size > CHATS_KEPT) refusals.delete(refusals.keys().next().value ?? '');
+          }),
         settled: (thread, waitMs) =>
           t3()
             .settled(thread, waitMs)

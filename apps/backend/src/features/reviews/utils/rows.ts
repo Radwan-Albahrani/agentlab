@@ -6,7 +6,7 @@ import { Review } from './shapes.ts';
 export type ReviewInsert = typeof reviews.$inferInsert;
 export type ReviewRow = typeof reviews.$inferSelect;
 
-const REVIEW_TEXT = ['repo', 'url', 'head', 'rereview', 'author', 'title', 'published', 'summary'] as const;
+const REVIEW_TEXT = ['repo', 'url', 'head', 'rereview', 'author', 'title', 'published', 'summary', 'via'] as const;
 
 // A task's review as its row: each field it has, the rest null.
 export function reviewRow(taskId: string, review: Json): ReviewInsert {
@@ -20,6 +20,12 @@ export function reviewRow(taskId: string, review: Json): ReviewInsert {
     plan: r.plan ?? null,
     counts: r.counts ?? null,
     detail: r.detail ?? null,
+    requestId: r.request ?? null,
+    rereviewOf: r.rereview_of ?? null,
+    handover: r.handover ?? null,
+    handedMs: r.handed ?? null,
+    publish: r.publish ?? null,
+    refusedMs: r.refused ?? null,
   };
   for (const f of REVIEW_TEXT) row[f] = r[f] ?? null;
   return row;
@@ -35,6 +41,12 @@ export function reviewFromRow(row: ReviewRow): Json {
     plan: row.plan,
     counts: row.counts,
     detail: row.detail,
+    request: row.requestId,
+    rereview_of: row.rereviewOf,
+    handover: row.handover,
+    handed: row.handedMs,
+    publish: row.publish,
+    refused: row.refusedMs,
   };
   for (const f of REVIEW_TEXT) fields[f] = row[f];
   return Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== null && v !== undefined));

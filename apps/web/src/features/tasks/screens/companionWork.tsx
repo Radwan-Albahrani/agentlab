@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useDeferredValue, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { openOutside } from '@/shared/api/embed';
 import { useCompanionTasks } from '@/shared/api/queries';
@@ -58,6 +58,7 @@ import {
   Icon,
   Progress,
   Row,
+  SearchField,
   SegmentedControl,
   SegmentedControlItem,
   SkeletonRows,
@@ -94,8 +95,15 @@ export function useStopTask(d: Companion) {
 }
 
 /** A task's ways out: its chat in the app, its T3 chat, and for its owner a Stop while it runs. */
-function taskActions(t: Task, app: string, openT3: (href: string) => () => void, stop?: () => void) {
+function taskActions(
+  t: Task,
+  app: string,
+  openT3: (href: string) => () => void,
+  stop?: () => void,
+  trace?: () => void,
+) {
   return [
+    ...(trace ? [{ label: 'Open the trace', icon: 'clock', onSelect: trace }] : []),
     ...(t.slack
       ? [{ label: `Open in ${app}`, icon: 'chat', onSelect: () => window.open(t.slack, '_blank', 'noopener') }]
       : []),
@@ -370,11 +378,14 @@ export function TaskHistory({ d }: { d: Companion }) {
   const now = useNow(60_000);
   const app = chatApp(d.app).name;
   const openT3 = useOpenT3();
+  const navigate = useNavigate();
   const [kind, setKind] = useState<TaskKindFilter>('all');
   const [outcome, setOutcome] = useState<TaskOutcome>('any');
   const [who, setWho] = useState('*');
   const [count, setCount] = useState(PAGE);
-  const got = useCompanionTasks(d.name, { kind, outcome, who, page: 0, limit: count }).data;
+  const [words, setWords] = useState('');
+  const q = useDeferredValue(words.trim());
+  const got = useCompanionTasks(d.name, { kind, outcome, who, page: 0, limit: count, q }).data;
   if (!got) return <SkeletonRows count={6} />;
   const pick =
     <V extends string>(set: (v: V) => void) =>
@@ -383,10 +394,24 @@ export function TaskHistory({ d }: { d: Companion }) {
       setCount(PAGE);
     };
   const people = askers(got.counts.who);
-  const filtered = kind !== 'all' || outcome !== 'any' || who !== '*';
+  const filtered = kind !== 'all' || outcome !== 'any' || who !== '*' || q !== '';
   const left = got.total - got.tasks.length;
   return (
     <Stack gap="section">
+      <SearchField
+        aria-label="Search tasks"
+        placeholder="Search, or owner/repo#123"
+        value={words}
+        onChange={(e) => {
+          setWords(e.target.value);
+          setCount(PAGE);
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') return;
+          if (words) setWords('');
+          else e.currentTarget.blur();
+        }}
+      />
       <Inline gap="sm" wrap>
         <ChipMenu
           label="Kind"
@@ -409,6 +434,11 @@ export function TaskHistory({ d }: { d: Companion }) {
         <Group footer="Everything it took on, with who asked and how it went.">
           {got.tasks.map((t) => {
             const [label, tone] = PHASE_PILL[t.view.phase];
+            const trace =
+              t.kind === 'review'
+                ? () => void navigate(`/companions/${d.name}/cases/${encodeURIComponent(t.id)}`)
+                : undefined;
+            const actions = taskActions(t, app, openT3, undefined, trace);
             return (
               <Row
                 key={t.id}
@@ -435,9 +465,7 @@ export function TaskHistory({ d }: { d: Companion }) {
                     <Status tone={tone} live={t.view.phase === 'drafting'}>
                       {label}
                     </Status>
-                    {taskActions(t, app, openT3).length > 0 && (
-                      <RowMenu label={`${t.title}: open`} actions={taskActions(t, app, openT3)} />
-                    )}
+                    {actions.length > 0 && <RowMenu label={`${t.title}: open`} actions={actions} />}
                   </Inline>
                 }
               />
