@@ -620,6 +620,9 @@ export function CaseView({ d, id }: { d: Companion; id: string }) {
         </Group>
       )}
       {review && <ReviewTrace lines={review} base={`/companions/${d.name}/cases`} />}
+      {saved && <CopyState t={t} app={app.name} />}
+      <Timeline t={t} who={who} look={look} label={`The conversation in ${where}`} />
+      {/* housekeeping, so below the conversation */}
       {!review && t.chat && t.chat.length > 0 && (
         <ReviewTrace
           lines={t.chat}
@@ -628,8 +631,6 @@ export function CaseView({ d, id }: { d: Companion; id: string }) {
           footer="When its chat left your active list in T3 or came back to it, and why."
         />
       )}
-      {saved && <CopyState t={t} app={app.name} />}
-      <Timeline t={t} who={who} look={look} label={`The conversation in ${where}`} />
       <Group>
         {t.route && <Row icon={<GlyphTile icon="folder" />} title={routeLine(t.route)} detail={t.route.why} wrap />}
         {saved && t.capabilities.copyAgain.ok && (
