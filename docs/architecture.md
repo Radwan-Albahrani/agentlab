@@ -116,7 +116,7 @@ source address is a peer's NetBird address, the peer has an owner, and the owner
   `X-Forwarded-For` entry, written by the edge, is the peer's address. Nothing is published on a public address.
 - _Lookup._ The gate reads `GET /api/peers` and `GET /api/users` of the management API (`[auth.netbird]
 management_url`, default `https://api.netbird.io`; self-hosted: `https://<management-domain>`, a trailing `/api` is
-dropped when the config loads) with
+  dropped when the config loads) with
   `Authorization: Token <token>`. The directory is cached for **30 s** (so a removed user or device loses access
   within that); an address it doesn't know is looked up again at most every **5 s**, so a device just added works
   within seconds; after a failed read the next waits 2 s. When the API can't be read and nothing fresh is cached,
@@ -514,6 +514,28 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   chats. This holds the model and prompt injection to the owner's choice; it is not a sandbox (a chat is still the
   agent's user with a shell). The agent's other connectors are direct tools in every chat, which T3 can't hide per
   chat, so a companion's `connectors` are said in its prompt only.
+- **One builder writes every brief, from one context table.** What a companion tells its agent (a task, a follow-up, an
+  errand, a decision, a nudge) or the triage model is built by `features/briefs`: `utils/parts.ts` holds the named parts
+  (the outbox rules, attachments, who hears what), `utils/context.ts` the "where and who" part and the messages around a
+  request, and `utils/kinds.ts` one plain function per kind of brief, each listing the parts it needs in the one fixed
+  order. The messages around a request follow one table (`packages/platform/src/chat/context.ts`), a row per kind of
+  conversation: the self chat and a DM with the companion (3 days, 20 messages), a person's 1:1 chat on the owner's
+  account (3 days, 20, read as the conversation the request continues), a group (15 minutes, 12), a thread (all of
+  it, or as far as the app lets the companion see), a reply to the companion's own message and a reply to someone
+  else's (the replied-to message is found among the last 100 and marked). Every transport reads its lead-up by its row
+  and the brief's framing sentence comes from the same row. The agent reads a conversation and the people in it by name
+  only, never a phone number (a WhatsApp contact with no saved name is "a contact with no saved name"; a refusal names
+  one by an alias, `contact:<8 hex>`, which a later send accepts); a new task's outbox folder is `t-` and 12 hex of a
+  hash of its conversation, while a task already open keeps the folder it was told (`task.outbox`); a number typed as an
+  @mention in a message reaches the agent as the person's name too, and the name the agent was told is accepted as an
+  outbox `"to"`. `arch-check`'s `prompt-text` rule fails prompt text composed outside the builder: a sentence handed to
+  a chat (`t3`, `chats`, `chatState`, `tasks`, `cases`), directly, through a variable or through a helper of the same
+  file. The review prompts keep their own constants (named in `scripts/arch-check.ts`); the builder also holds the
+  mention, ping, hand-over reminder and review-control briefs, and the one text a chat is told to continue after a
+  limit (`briefs.resume('limit')`, which the agent's wait for a limit to reset sends as well). The watches' and runs'
+  prompt modules (`watches/utils/prompts.ts`, `runs/utils/pipeline.ts`) are built from those features' own records and
+  stay beside them.
+
 - **A companion fetches a file it found, never one it was not called for.** An outbox item `{"type": "fetch", "file":
 "<id or link>"}` (`features/outbox/utils/fetch.ts`) saves a file the agent saw in a search or history result into
   its own outbox folder and answers in `fetched.json` (fetched with its name, or refused with the reason). Only a task the
@@ -1019,7 +1041,11 @@ gate, hub, edge and host services read (mounted read-only). Shape of `cluster.js
     }
   ],
   "storage": { "mode": "shared", "pool_size": "", "pool_image": "/srv/agentlab/disks/pool.img", "person_size": "80g" },
-  "limits": { "total_memory": "96g", "service_memory": "2g", "throttle": { "agent_gb": 12.0, "pool_gb": 96.0, "io_psi_max": 25 } },
+  "limits": {
+    "total_memory": "96g",
+    "service_memory": "2g",
+    "throttle": { "agent_gb": 12.0, "pool_gb": 96.0, "io_psi_max": 25 }
+  },
   "android": { "enabled": true, "system_image": "system-images;android-35;google_apis;x86_64" },
   "backups": { "enabled": true, "keep_days": 14, "time": "03:30" },
   "companions": [{ "name": "helper", "display_name": "Helper", "agent": "sara", "app": "slack" }],

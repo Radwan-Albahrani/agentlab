@@ -9,6 +9,7 @@ import type { Job } from 'bullmq';
 import { z } from 'zod';
 import * as cases from './cases.ts';
 import * as vacationReply from './vacation-reply.ts';
+import { briefs } from '@/features/briefs/index.ts';
 import { chat, send, slack } from '@/features/channels/index.ts';
 import { conversations, type HeadFacts, type Phase } from '@/features/conversations/index.ts';
 import { COMP, config, dryRun, log, ownerIn } from '@/core/companion-config.ts';
@@ -25,7 +26,6 @@ import {
   ledger,
   machine,
   newTask,
-  prompts,
   save,
   taskOf,
   tasking as tasks,
@@ -266,7 +266,7 @@ async function begin(p: Request, what: string, head: Head): Promise<void> {
   const owner = s.name(ownerIn('slack'));
   const title = `${who}: ${firstSentence(asked, 60)}`;
   const whereTo = await projects.route('errand');
-  let prompt = prompts.errand(who, how.replace('you', owner), owner, asked, lines, files, folder);
+  let prompt = briefs.errand(who, how.replace('you', owner), owner, asked, lines, files, folder);
   prompt += tasks.instructionsFor(dm, notices.about(ch, 'errand', p.user, whereTo.project, asked));
   if (!head.thread) {
     // the request names the chat, so a start repeated after a lost answer gets the one the first opened
@@ -301,7 +301,7 @@ export async function track(
   const line = await tasks.postLine(dm, head, cases.THINKING);
   const task = newTask(dm, head, tid, title, folder, head, line, whereTo, {
     party: machine.partyOf(null, p.user),
-    sending_rules: prompts.sendingFingerprint(),
+    sending_rules: briefs.sendingFingerprint(),
     audit: tasks.audit(
       p.tagged ? ownerIn('slack') : p.user,
       via || (p.tagged ? 'by your tag on their message' : 'noticed in team mode'),
@@ -434,7 +434,7 @@ export function decide(task: Task, k: string, approved: boolean, card: string): 
     );
     ledger.move(task, it, approved ? 'approved' : 'rejected');
     const who = cases.who(task);
-    const owner = chat.name(ownerIn('slack'));
+    const owner = chat.nameForAgent(ownerIn('slack'));
     let msg: string;
     if (approved) {
       if (it.reply && machine.party(task).kind === 'errand') {
@@ -448,9 +448,9 @@ export function decide(task: Task, k: string, approved: boolean, card: string): 
         });
         ledger.move(task, r, 'approved', `with approval ${it.id}`);
       }
-      msg = `APPROVED by ${owner}: ${it.action ?? ''}. Make the change now, check it worked, and confirm in one line.`;
+      msg = briefs.decision({ answer: 'approved', owner, action: it.action ?? '' });
     } else {
-      msg = `REJECTED by ${owner}: do not make this change. Nothing is sent to ${who}. Stop here.`;
+      msg = briefs.decision({ answer: 'rejected', owner, who: cases.whoForAgent(task) });
       await closeHead(task, 'done', { ended: 'rejected' });
     }
     COMP.event(approved ? 'approved' : 'rejected', `You ${it.state}: ${it.action ?? ''}`.slice(0, 200), { task: k });

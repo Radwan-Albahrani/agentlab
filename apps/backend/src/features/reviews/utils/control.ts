@@ -5,6 +5,7 @@
 // owner's Stop does (tasks.stopByOwner), a queued one leaves its queue (join.dropQueued), and a pause (pause.ts) turns
 // down colleagues' asks for the PR's review until the author resumes it.
 import type { OpenPull } from '@agentlab/platform/companion';
+import { briefs } from '@/features/briefs/index.ts';
 import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { z } from 'zod';
@@ -48,21 +49,6 @@ function active(own: readonly OpenPull[]): ReviewEntry[] {
   return run().filter((e) => ids.has(e.id ?? '') && (notStarted(e) || e.state === 'reviewing'));
 }
 
-function ask(name: string, own: readonly OpenPull[], going: ReadonlySet<string>, text: string): string {
-  const list = own
-    .map((p) => `- #${p.number} "${p.title.slice(0, 80)}" (${going.has(p.id) ? 'being reviewed or waiting' : 'idle'})`)
-    .join('\n');
-  return (
-    `${name} wrote to a pull request review assistant. Their open pull requests, the only ones they own:\n${list}\n\n` +
-    `Their message:\n"""\n${text.slice(0, 1500)}\n"""\n\n` +
-    'Does it ask the assistant to stop, cancel, pause or resume its reviews of pull requests? Answer with one JSON object, nothing else:\n' +
-    '{"action": "none" | "stop" | "pause" | "resume", "which": "recent" | "all" | "named" | "unclear", "count": <a number, when it says how many of the latest>, "numbers": [<the PR numbers it names>], "others": <true when it names a pull request that is not in the list above, or asks about someone else\'s reviews>}\n' +
-    '"stop" cancels reviews running or waiting now ("cancel the last 2 reviews", "stop reviewing #12"). "pause" also asks for no more reviews of their pull requests until they say to resume ("stop reviewing my PRs for now", "pause your reviews"). "resume" turns paused reviews back on ("resume reviews"). ' +
-    '"none" is anything else: asking for a review, a question about reviews, a complaint that asks for nothing, any other work.\n' +
-    '"which": "recent" is the latest ones (say "count"), "all", "named" (say "numbers"), "unclear" when it is a stop but not which.'
-  );
-}
-
 // The model's answer: one JSON object somewhere in its words; null when there is none or it is not the shape.
 function parse(answer: string): Said | null {
   const open = answer.indexOf('{');
@@ -103,7 +89,9 @@ export async function control(user: string, text: string): Promise<Controlled | 
   if (!own.length || !words) return null;
   const now = active(own);
   const name = own[0]?.author ?? 'someone'; // their GitHub login: all the prompt needs to call them
-  const res = await t3.triage(ask(name, own, new Set(now.map((e) => e.id ?? '')), words), 'quick', 'lowest');
+  const going = new Set(now.map((e) => e.id ?? ''));
+  const pulls = own.map((p) => ({ number: p.number, title: p.title, going: going.has(p.id) }));
+  const res = await t3.triage(briefs.reviewControl(name, pulls, words), 'quick', 'lowest');
   const said = res.ok ? parse(res.text) : null;
   if (!said || said.action === 'none') return null;
   const by = chat.name(user) === user ? name : chat.name(user); // how a stop is told: their name in the chat, else their GitHub login

@@ -230,7 +230,7 @@ describe("the owner's tag in a DM it is not in", () => {
     expect(JSON.stringify(post)).toContain('From your DM with');
     expect(started).toHaveLength(1);
     expect(started[0]?.[0]).toBe('D_OWNER');
-    expect(started[0]?.[4]?.[0]).toContain('Slack DM with');
+    expect(started[0]?.[4]?.[0]).toMatchObject({ kind: 'dm' });
     expect(started[0]?.[4]?.[1]).toHaveLength(1); // the thread it was asked in, read with the owner's token
   });
 

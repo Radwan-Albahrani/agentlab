@@ -331,6 +331,16 @@ test('a call in a group keeps the short lead-up and its framing, with no list of
   expect(prompt).not.toContain('In this chat with');
 });
 
+test('an @mention written as a number, in the request or the lead-up, reaches the agent as a name', async () => {
+  const log = agent();
+  gowa.history[GROUP] = [stored('W1', 'ask @4917000000099 about the worker', now() - MINUTE_MS)];
+  await say('/leafy tell @4917000000099 the build is green', { chat: GROUP });
+  const [[, , prompt]] = log.started as [[string, string, string]];
+  expect(prompt).not.toContain('4917000000099');
+  expect(prompt).toContain('tell @a contact with no saved name the build is green');
+  expect(prompt).toContain('ask @a contact with no saved name about the worker');
+});
+
 test("a follow-up in a person's chat says who the chat is with", async () => {
   const log = agent();
   await say('/leafy check the queue', { chat: FRIEND });
@@ -343,6 +353,25 @@ test("a follow-up in a person's chat says who the chat is with", async () => {
   const sent = log.sent.at(-1)?.[1] ?? '';
   expect(sent).toContain("Meanwhile in Sam's WhatsApp chat with a contact with no saved name (context only");
   expect(sent).not.toContain('+491700000002');
+});
+
+test('a new task gets an outbox folder with no phone number; an open task keeps the folder it was told', async () => {
+  const log = agent();
+  await say('/leafy check the queue', { chat: FRIEND });
+  const [, task] = onlyTask();
+  expect(task.outbox).toMatch(/^t-[0-9a-f]{12}$/);
+  expect(task.outbox).not.toContain('4917');
+  const old = `${FRIEND}-51`; // a task open from before: it was told this folder
+  task.outbox = old;
+  task.sending_rules = 'older rules'; // so its next turn is told the sending rules again, with the folder
+  await finish(task, 'The queue is empty.');
+  const answer = sentIds(FRIEND)[0] ?? '';
+  gowa.history[FRIEND] = [stored('W1', 'and the dead letters?', now() + 10)];
+  await Bun.sleep(60);
+  await say('right?', { chat: FRIEND, replied_to_id: answer });
+  const sent = log.sent.at(-1)?.[1] ?? '';
+  expect(sent).toContain(`/outbox/${old}/send.json`);
+  expect(sent).not.toContain('/outbox/t-');
 });
 
 test('without the trigger only a reply to its message reaches it', async () => {
@@ -455,8 +484,11 @@ test('contacts are found by name, number or JID; an unsaved number and an email 
   const [uid, why] = chat.findUser('Sara');
   expect(uid).toBeNull();
   expect(why).toContain('"Sara" matches 2 people');
-  expect(why).toContain('Sara Khan (+491700000004)');
-  expect(why).toContain('Sara Ahmed (+491700000005)');
+  expect(why).toMatch(/Sara Khan \(contact:[0-9a-f]{8}\)/); // a name and an alias, never the number
+  expect(why).toMatch(/Sara Ahmed \(contact:[0-9a-f]{8}\)/);
+  expect(why).not.toContain('+4917');
+  const alias = /Sara Ahmed \((contact:[0-9a-f]{8})\)/.exec(why)?.[1] ?? '';
+  expect(chat.findUser(alias)).toEqual(['491700000005@s.whatsapp.net', '']); // the alias finds her back
   expect(chat.findUser('Sara', null, ['491700000005@s.whatsapp.net'])[0]).toBe('491700000005@s.whatsapp.net');
   expect((await chat.userByEmail('alex@acme.test'))[1]).toContain('does not look people up by email');
 });

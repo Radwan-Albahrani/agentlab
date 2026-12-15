@@ -24,26 +24,25 @@ import { buttonData, cap, chars, emoji, freeName, head, partly, split } from '..
 import { asRecord as rec, asRecords as arr, asString as str } from '../../utils/json.ts';
 import { canState } from '../../utils/machine.ts';
 import { say } from '../when.ts';
+import { lookback } from '../context.ts';
 import * as fmt from './format.ts';
-import {
-  type Action,
-  type Button,
-  type Json,
-  type Message,
-  type ThreadMessage,
-  DM_LINES,
-  RECENT_MS,
-  RECENT_DM_MS,
-  type AddressEntry,
-  type ChannelContext,
-  type Matcher,
-  type OnAction,
-  type OnChange,
-  type OnMessage,
-  type Person,
-  type PostOptions,
-  type Problem,
-  type Transport,
+import type {
+  Action,
+  Button,
+  Json,
+  Message,
+  ThreadMessage,
+  ConversationKind,
+  AddressEntry,
+  ChannelContext,
+  Matcher,
+  OnAction,
+  OnChange,
+  OnMessage,
+  Person,
+  PostOptions,
+  Problem,
+  Transport,
 } from '../contract.ts';
 import type { Logger } from '../../log/index.ts';
 import { escapeRegExp } from '../../utils/text.ts';
@@ -1934,6 +1933,14 @@ export class TelegramTransport implements Transport {
     return Boolean(channel) && !String(channel).startsWith('-') && !this.isGuest(channel);
   }
 
+  contextKind(channel: string): ConversationKind {
+    return this.isDm(channel) ? 'dm' : 'group';
+  }
+
+  nameForAgent(uid: string): string {
+    return this.name(uid);
+  }
+
   channels(): Channel[] {
     return [...this.chats.values()]
       .filter((c) => c.trusted)
@@ -2882,12 +2889,11 @@ export class TelegramTransport implements Transport {
       const starts = new Set([th, trigger, this.origin.get(`${cid}:${th}`)]);
       entries = [...top.filter((e) => starts.has(e.id)), ...(this.logs.get(pair(cid, th)) ?? [])];
     } else {
-      const dm = this.isDm(cid);
+      const { span, read } = lookback(this.contextKind(cid));
       const at = top.find((e) => e.id === trigger)?.at ?? now();
-      const window = dm ? RECENT_DM_MS : RECENT_MS;
       entries = top
-        .filter((e) => at - window <= e.at && e.at <= at && (!/^\d+$/.test(trigger) || Number(e.id) <= Number(trigger)))
-        .slice(-(dm ? DM_LINES : 12));
+        .filter((e) => at - span <= e.at && e.at <= at && (!/^\d+$/.test(trigger) || Number(e.id) <= Number(trigger)))
+        .slice(-read);
     }
     const msgs = this.sorted(entries);
     return Promise.resolve(since ? msgs.filter((m) => Number(m.ts) >= Number(since)) : msgs);

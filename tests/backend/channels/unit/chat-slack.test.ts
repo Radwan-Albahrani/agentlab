@@ -30,14 +30,8 @@ import * as drafts from '#backend/src/features/posts/utils/drafts.ts';
 import * as posts from '#backend/src/features/posts/utils/posts.ts';
 import * as requests from '#backend/src/features/cases/utils/requests.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
-import {
-  prompts,
-  settled,
-  tasking as tasks,
-  type Json,
-  type Message,
-  type Task,
-} from '#backend/src/features/tasks/index.ts';
+import { briefs } from '#backend/src/features/briefs/index.ts';
+import { settled, tasking as tasks, type Json, type Message, type Task } from '#backend/src/features/tasks/index.ts';
 import { knowPeople } from '#tests/backend/support/companion/helpers-routing.ts';
 
 // main.ts, chat/adapters.ts: the start, where each app's transport is made
@@ -745,26 +739,24 @@ test('draft messages link the channel and keep the hint under the buttons', asyn
 });
 
 test('the agent is told the whole thread only where the app gives it', () => {
-  const base = {
-    ask: 'x',
-    owner: 'Sam',
-    where: 'a channel',
-    lines: ['l'],
-    files: [],
-    folder: 'f',
-    channel: 'C1',
-    channels: [],
-    openPolls: '',
-  };
-  expect(prompts.task(base)).toContain('The whole thread (use your Slack tools only if you need more)');
+  const base = { ask: 'x', owner: 'Sam', lines: ['l'], files: [], folder: 'f', channels: [], openPolls: [] };
+  const inThread = (channel: string): briefs.Conversation =>
+    briefs.conversationOf(channel, '5.1', { thread: true, msgs: [] });
+  expect(briefs.task({ ...base, conversation: inThread('C1') })).toContain(
+    'The whole thread (use your Slack tools only if you need more)',
+  );
   chat.use('telegram', {
     HISTORY: false,
     APP: 'Telegram',
     isGuest: () => false,
     guestPrivate: () => false,
+    isDm: () => false,
+    contextKind: () => 'group',
+    nameForAgent: (uid: string) => uid,
+    channelName: () => '',
   } as unknown as Transport);
   try {
-    const got = prompts.task({ ...base, where: 'a group', channel: '-1', conversation: '-1' });
+    const got = briefs.task({ ...base, conversation: inThread('-1') });
     expect(got).toContain('as far as I have seen it');
     expect(got).not.toContain('whole thread');
     expect(got).not.toContain('Slack');

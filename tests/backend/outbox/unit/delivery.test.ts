@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { MESSAGE_MAX } from '@agentlab/platform/chat/text';
 import { longText } from '#tests/backend/support/companion/long-text.ts';
 import { noConfig } from '@agentlab/platform/companion';
+import { briefs } from '#backend/src/features/briefs/index.ts';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import { COMP, config } from '#tests/backend/support/companion/env.ts';
 import { gate, notices, outbox } from '#backend/src/features/outbox/index.ts';
@@ -14,7 +15,6 @@ import {
   ledger,
   machine,
   newTask,
-  prompts,
   tasking as tasks,
   type Item,
   type Json,
@@ -313,7 +313,7 @@ test('a message cannot be recorded sent while its files wait', () => {
 });
 
 test('the agent is told how to send files to anyone', () => {
-  const rules = prompts.sending('/box', 'Sam', []);
+  const rules = briefs.sending('/box', 'Sam', []);
   expect(rules).toContain('any message can carry them, whoever it is to');
   expect(rules).toContain('xlsx');
   expect(rules).toContain('50 MB');
@@ -453,15 +453,18 @@ test('refusals reach the owner alone and once per task', async () => {
   expect(JSON.stringify(refusals[0])).not.toContain(':warning:');
 });
 
-function taskPrompt(openPolls: string, guest: string | null = null, extra: Partial<prompts.TaskPrompt> = {}): string {
-  return prompts.task({
+function taskPrompt(
+  openPolls: briefs.OpenPoll[],
+  guest: string | null = null,
+  extra: Partial<briefs.TaskBrief> = {},
+): string {
+  return briefs.task({
     ask: 'x',
     owner: 'Sam',
-    where: 'Slack channel C1',
+    conversation: briefs.conversationOf('C1', '5.1', { thread: true, msgs: [] }),
     lines: [],
     files: [],
     folder: 'f',
-    channel: 'C1',
     channels: [],
     openPolls,
     guest,
@@ -469,14 +472,23 @@ function taskPrompt(openPolls: string, guest: string | null = null, extra: Parti
   });
 }
 
+const LUNCH: briefs.OpenPoll = {
+  id: 'p1',
+  question: 'Lunch?',
+  channel: 'C1',
+  multiple: false,
+  closes: Date.now() + 60_000,
+  here: false,
+};
+
 test('the prompts name only types and thread words the outbox takes', () => {
   const texts = [
-    taskPrompt('p1: Lunch?'),
-    taskPrompt('', 'Alex'),
-    prompts.errand('Alex', 'Slack', 'Sam', 'send the invoice', [], [], 'f'),
-    prompts.hubAsk('x', 'Sam', 'C1', [], 'f', true, 'p1: Lunch?'),
+    taskPrompt([LUNCH]),
+    taskPrompt([], 'Alex'),
+    briefs.errand('Alex', 'Slack', 'Sam', 'send the invoice', [], [], 'f'),
+    briefs.hubAsk('x', 'Sam', 'C1', [], 'f', true, [LUNCH]),
   ];
-  texts[0] += prompts.standardStart('f'); // a chat started on the standard model
+  texts[0] += briefs.standardStart('f'); // a chat started on the standard model
   const named = new Set(texts.flatMap((p) => [...p.matchAll(/"type": "(\w+)"/g)].map((m) => m[1] ?? '')));
   expect([...named].sort()).toEqual([...gate.ITEM_TYPES].sort()); // every type described is taken, and the reverse
   for (const p of texts) expect(p).toContain('never wrapped in another object');
@@ -489,7 +501,7 @@ test('the prompts name only types and thread words the outbox takes', () => {
 });
 
 test("a colleague's task says who hears what and what needs approval", () => {
-  const p = taskPrompt('', 'Alex', { ask: 'make it bigger' });
+  const p = taskPrompt([], 'Alex', { ask: 'make it bigger' });
   expect(p).toContain('Alex asked in');
   expect(p).toContain("Needs Sam's OK first");
   expect(p).toContain('"type": "approval"');
@@ -499,20 +511,20 @@ test("a colleague's task says who hears what and what needs approval", () => {
   expect(p).toContain('receipts.json');
   expect(p).not.toContain('work accounts'); // neither is theirs to use
   expect(p).not.toContain('poll');
-  expect(taskPrompt('')).not.toContain('Alex');
+  expect(taskPrompt([])).not.toContain('Alex');
   expect(p).not.toContain('approved this request');
 });
 
 test("the owner's instructions come labelled by layer and empty ones are left out", () => {
-  const p = prompts.instructions('Be brief.', 'Telegram', 'Answer in German.', 'Reviews', 'Name the risk first.');
+  const p = briefs.instructions('Be brief.', 'Telegram', 'Answer in German.', 'Reviews', 'Name the risk first.');
   expect(p).toContain('Your instructions (everywhere):\nBe brief.');
   expect(p).toContain('On Telegram (this conversation):\nAnswer in German.');
   expect(p).toContain('For this kind of work (your rule "Reviews"):\nName the risk first.');
-  const only = prompts.instructions('', 'Slack', 'Use threads.');
+  const only = briefs.instructions('', 'Slack', 'Use threads.');
   expect(only).toContain('On Slack (this conversation)');
   expect(only).not.toContain('everywhere');
   expect(only).not.toContain('kind of work');
-  expect(prompts.instructions('', 'Slack', '  ')).toBe(''); // nothing set: the prompt is as it was
+  expect(briefs.instructions('', 'Slack', '  ')).toBe(''); // nothing set: the prompt is as it was
 });
 
 test('new work carries the instructions for its app and its rule', () => {
@@ -533,7 +545,7 @@ test('new work carries the instructions for its app and its rule', () => {
 });
 
 test('an approved ask checks back when a follow-up leaves it or wants sensitive data', () => {
-  const p = taskPrompt('', 'Alex', { ask: 'make it bigger', approved: true });
+  const p = taskPrompt([], 'Alex', { ask: 'make it bigger', approved: true });
   expect(p).toContain('Sam approved this request as Alex asked it above, and only that');
   expect(p).toContain('clearly bigger job');
   expect(p).toContain('sensitive or confidential information');
@@ -551,10 +563,14 @@ test('a new message gets only recent context and is not called a thread', async 
   const m = got(msgs[0], 'message');
   expect([m.ts, m.text, m.native]).toEqual(['1000.0', 'hello', { ts: '1000.0', text: 'hello' }]);
   expect(Number(seen['oldest'])).toBe(1000 - 15 * 60);
-  const p = taskPrompt('', 'Alex', { ask: 'hello', lines: ['hello'], fresh: true });
+  const p = taskPrompt([], 'Alex', {
+    ask: 'hello',
+    lines: ['hello'],
+    conversation: briefs.conversationOf('C1', '5.1', { thread: false, msgs: [] }),
+  });
   expect(p).toContain('new message');
   expect(p).not.toContain('whole thread');
-  expect(taskPrompt('')).toContain('whole thread');
+  expect(taskPrompt([])).toContain('whole thread');
 });
 
 test('a sent message can be edited after a preview', async () => {
@@ -567,7 +583,7 @@ test('a sent message can be edited after a preview', async () => {
   expect(sent.state).toBe('sent');
   expect(sent.where).toBe('in #ask-tech');
   const posted = (sent.msgs as unknown[])[0];
-  expect(prompts.editing('Sam', posts.sentList(t))).toContain(`- ${sent.id}: in #ask-tech:`);
+  expect(briefs.editing('Sam', posts.sentList(t))).toContain(`- ${sent.id}: in #ask-tech:`);
   await agentSends(t, [{ type: 'edit', id: sent.id, text: "Post-mortem for today's outage" }]);
   expect(bot.messages.at(-1)?.['text']).toBe('Edit this?');
   expect(JSON.stringify(bot.messages.at(-1))).toContain('Edit it');

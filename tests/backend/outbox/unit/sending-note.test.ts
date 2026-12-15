@@ -2,14 +2,14 @@
 // the companion delivered it.
 import { fresh } from '#tests/backend/support/companion/harness.ts';
 import { beforeEach, expect, test } from 'bun:test';
-import { prompts } from '#backend/src/features/tasks/index.ts';
+import { briefs } from '#backend/src/features/briefs/index.ts';
 
 beforeEach(async () => {
   await fresh();
 });
 
 test('the sending rules ask for a note of what was done, and never invite talk of receipts or delivery', () => {
-  const rules = prompts.sending('/box', 'Sam', ['"thread": this thread']);
+  const rules = briefs.sending('/box', 'Sam', ['"thread": this thread']);
   expect(rules).toContain('say what you did or drafted');
   expect(rules).toContain('Never name a file, receipts or the outbox');
   expect(rules).toContain('never say whether');

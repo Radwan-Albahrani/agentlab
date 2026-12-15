@@ -72,6 +72,11 @@ export function who(task: Task): string {
   return chat.name(machine.party(task).user);
 }
 
+// The same person as the agent is told of them: a name, never a phone number.
+export function whoForAgent(task: Task): string {
+  return chat.nameForAgent(machine.party(task).user);
+}
+
 // What the colleague first asked: the first message of the conversation in the ledger.
 function askOf(task: Task): string {
   const mine = ledger.items(task).filter((i) => i.kind === 'in');

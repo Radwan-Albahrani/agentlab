@@ -4,6 +4,8 @@ import * as policy from '@agentlab/core/policy';
 import { firstSentence } from '@agentlab/platform/chat/text';
 import { stamp } from '@agentlab/platform/utils/time';
 import type { z } from 'zod';
+import { CONTEXT } from '@agentlab/platform/chat/context';
+import { briefs } from '@/features/briefs/index.ts';
 import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import { now } from '@/core/utils/clock.ts';
@@ -13,10 +15,9 @@ import { historyWith } from './history.ts';
 import { COMP, config, log, notices, polls } from './host.ts';
 import * as machine from './lifecycle.ts';
 import { postLine, setLine, THINKING } from './lines.ts';
-import * as prompts from './prompts.ts';
 import * as jobs from './runner.ts';
 import type { Audit, Task, ThreadMessage } from './shapes.ts';
-import { key, keyOf, newTask, save } from './state.ts';
+import { key, keyOf, newTask, outboxFolderFor, save } from './state.ts';
 
 // --- starting a task ----------------------------------------------------------------------------------------------
 
@@ -29,7 +30,7 @@ export async function start(
   threadTs: string,
   triggerTs: string,
   text: string,
-  elsewhere: [string, ThreadMessage[]] | null = null,
+  elsewhere: [briefs.Elsewhere, ThreadMessage[]] | null = null,
   guest: string | null = null,
   approved: string | boolean = false,
   via: string | null = null,
@@ -37,7 +38,7 @@ export async function start(
 ): Promise<void> {
   const fresh = !elsewhere && threadTs === triggerTs;
   await chat.react(channel, triggerTs, 'eyes');
-  const folder = `${channel}-${threadTs.replaceAll('.', '')}`;
+  const folder = outboxFolderFor(channel, threadTs);
   const dm = chat.isDm(channel);
   const read = elsewhere ? elsewhere[1] : await chat.threadMessages(channel, threadTs, triggerTs);
   // Where a private chat has topics (chat.topics) a new private message is its own task in its own topic, so the earlier
@@ -46,14 +47,12 @@ export async function start(
   const ownTask = fresh && dm && chat.topics(channel);
   const msgs = ownTask ? read.filter((m) => m.ts === triggerTs) : read;
   const [lines, files] = await chat.transcript(msgs, folder);
-  // A person's 1:1 chat on the owner's own account: the app names it ('in your WhatsApp chat with Sam (+1…)').
-  const named = elsewhere || dm ? '' : chat.namedForAgent(channel);
-  const person = named !== '';
-  // An ask written in parts before the tag only exists where a tag is needed. In a DM every message is its own ask
-  // (and already started its own task), so merging the earlier ones would redo them all. A reply to its message asks
-  // in the reply alone: the words before it were said to the chat; in a person's chat they were said to the person.
+  // An ask written in parts before the tag only exists where a tag is needed (the context table says where). In a DM
+  // every message is its own ask (and already started its own task), so merging the earlier ones would redo them all. A
+  // reply to its message asks in the reply alone: the words before it were said to the chat; in a person's chat they
+  // were said to the person.
   const lead =
-    elsewhere || dm || person || msgs.some((m) => m.quoted)
+    elsewhere || !CONTEXT[chat.contextKind(channel)].mergeLead || msgs.some((m) => m.quoted)
       ? []
       : chat.leadUp(msgs, guest || chat.owner(channel), triggerTs);
   const parts = [...lead.map((m) => m.raw_text), text].map((t) => chat.ask(t, channel).trim()).filter(Boolean);
@@ -72,44 +71,28 @@ export async function start(
   if (fresh) threadTs = await chat.threadFor(channel, triggerTs, title); // a new top-level message: maybe a topic
   const k = key(channel, threadTs);
   const owner = chat.owner(channel); // the owner as this conversation's app knows them
-  const where = elsewhere
-    ? elsewhere[0]
-    : dm
-      ? 'a DM with you'
-      : person
-        ? named
-        : `${chat.appName(channel)} channel ${channel}, thread ${threadTs}`;
-  // those who wrote in the lead-up, by name: who "my friend here" is
-  const people = person
-    ? [
-        ...new Set(
-          msgs
-            .filter((m) => !m.me && !m.bot && m.user !== owner)
-            .map((m) => chat.withoutNumber(m.name || chat.name(m.user))),
-        ),
-      ]
-    : [];
+  const conversation = briefs.conversationOf(channel, threadTs, {
+    thread: !fresh,
+    msgs,
+    ...(elsewhere ? { elsewhere: elsewhere[0] } : {}),
+  });
   // the channels it may post in: this conversation's app only (an answer goes back where it was asked)
   const member = chat.channels().filter((c) => c.member && chat.keyOf(c.id) === chat.keyOf(channel));
   const asker = chat.name(guest || owner);
   const direct = Boolean(guest) && chat.groupDirect(channel);
-  let prompt = prompts.task({
+  let prompt = briefs.task({
     ask,
-    owner: chat.name(owner),
-    where,
+    owner: conversation.owner,
+    conversation,
     lines,
     files,
     folder,
-    channel: dm ? '' : channel,
     channels: member,
-    openPolls: polls.forPrompt(channel, threadTs),
-    guest: guest ? asker : null,
-    fresh,
-    person,
-    people,
+    openPolls: polls.openFor(channel, threadTs),
+    guest: guest ? chat.nameForAgent(guest) : null,
+    people: briefs.peopleIn(msgs, owner),
     approved: Boolean(approved),
     history: fresh ? historyWith(guest || owner) : [],
-    conversation: channel,
     direct,
     ownTask,
     native: chat.featureOn(chat.keyOf(channel), 'native'),
@@ -118,14 +101,14 @@ export async function start(
   prompt += instructionsFor(channel, notices.about(channel, 'task', guest, whereTo.project, ask));
   // every task starts on the standard model; only it can hand the chat on (escalate), with a reason
   const tier = 'standard';
-  prompt += prompts.standardStart(prompts.outbox(folder));
+  prompt += briefs.standardStart(folder);
   const status = await postLine(channel, threadTs, THINKING);
-  if (elsewhere) via ||= `in ${elsewhere[0]}`;
+  if (elsewhere) via ||= `in ${briefs.elsewhereWords(elsewhere[0])}`;
   const how = audit(guest || owner, via || chat.via(channel), approved ? owner : null);
   const task = newTask(channel, threadTs, '', title, folder, triggerTs, status, whereTo, {
     audit: how,
     party: machine.partyOf(guest, null, owner),
-    sending_rules: prompts.sendingFingerprint(),
+    sending_rules: briefs.sendingFingerprint(),
   });
   if (notices.needsApproval(notices.event(task))) task.preview = true; // a routing rule: every post waits for the owner
   task.model = tier;
@@ -137,7 +120,7 @@ export async function start(
     const trigger = msgs.find((m) => m.ts === triggerTs);
     opening = {
       ask,
-      where: elsewhere ? `in ${elsewhere[0]}` : how.via,
+      where: elsewhere ? `in ${briefs.elsewhereWords(elsewhere[0])}` : how.via,
       card: typeof approved === 'string' ? approved : null,
       before,
       files: trigger?.files ?? [],
@@ -175,7 +158,7 @@ export async function escalate(task: Task, why: string): Promise<void> {
   const switched = await t3.escalate(task.thread);
   if (!switched.ok) log.info('model switch failed:', t3.replyText(switched)); // an older agent: the next turn still comes
   task.escalated = stamp();
-  const res = await t3.send(task.thread, prompts.escalated(why));
+  const res = await t3.send(task.thread, briefs.escalated(why));
   if (!res.ok) {
     delete task.escalated;
     log.info('escalation not sent:', t3.replyText(res));
@@ -194,7 +177,7 @@ export async function escalate(task: Task, why: string): Promise<void> {
 // app's, and those of the first instructions rule that matches.
 export function instructionsFor(conversation: string, work: policy.WorkEvent): string {
   const rule = policy.first(work, notices.rules(), 'instructions');
-  return prompts.instructions(
+  return briefs.instructions(
     config.instructions('companion'),
     chat.appName(conversation),
     config.instructions(chat.appOf(conversation)),

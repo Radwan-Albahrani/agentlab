@@ -2,7 +2,7 @@
 import { fresh } from '#tests/backend/support/companion/harness.ts';
 import { companionFiles, companionSource } from '#tests/backend/support/companion/source.ts';
 import { beforeEach, expect, test } from 'bun:test';
-import { prompts } from '#backend/src/features/tasks/index.ts';
+import { briefs } from '#backend/src/features/briefs/index.ts';
 import * as when from '@agentlab/platform/chat/when';
 import { DAY_MS, HOUR_MS } from '@agentlab/platform/utils/time';
 
@@ -59,17 +59,16 @@ test('the agent is told to write times with am and pm', () => {
   const base = {
     ask: 'x',
     owner: 'Sam',
-    where: 'a DM with you',
+    conversation: briefs.conversationOf('D1', '5.1', { thread: false, msgs: [] }),
     lines: [],
     files: [],
     folder: 'f',
-    channel: '',
     channels: [],
-    openPolls: '',
+    openPolls: [],
   };
-  const p = prompts.task(base);
+  const p = briefs.task(base);
   expect(p).toContain(when.RULE);
-  expect(prompts.sideAnswer('status?', 'record')).toContain(when.RULE);
-  expect(prompts.task({ ...base, guest: 'Alex' })).toContain(when.RULE);
-  expect(prompts.errand('Ali', 'asked you', 'Sam', 'x', [], [], 'f')).toContain(when.RULE);
+  expect(briefs.sideAnswer('status?', 'record')).toContain(when.RULE);
+  expect(briefs.task({ ...base, guest: 'Alex' })).toContain(when.RULE);
+  expect(briefs.errand('Ali', 'asked you', 'Sam', 'x', [], [], 'f')).toContain(when.RULE);
 });

@@ -24,6 +24,7 @@ import { COMPANION_APP } from '@agentlab/platform/chat/slack/fake';
 import { COMP, config, log } from '#tests/backend/support/companion/env.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { chat, slack } from '#backend/src/features/channels/index.ts';
+import { briefs } from '#backend/src/features/briefs/index.ts';
 import { threadCase } from '#backend/src/features/cases/index.ts';
 import { outbox } from '#backend/src/features/outbox/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
@@ -42,7 +43,6 @@ import {
   keyOf,
   ledger,
   machine,
-  prompts as promptsOf,
   settled,
   state,
   tasking as tasks,
@@ -1595,7 +1595,7 @@ test('a repaired draft is checked against the same conversation lines as the fir
 });
 
 test('a fix instruction tells the agent to resubmit and to report only what it changed, with no talk of internal files', () => {
-  const text = promptsOf.vacationFix({ who: 'Alex', why: 'drop the promise' });
+  const text = briefs.vacationFix({ who: 'Alex', why: 'drop the promise' });
   expect(text).toContain('drop the promise');
   expect(text).toContain('sends the reply after the check, so do not look at whether it went');
   expect(text).toContain('says only what you changed in the reply');

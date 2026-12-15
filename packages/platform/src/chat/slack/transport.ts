@@ -16,25 +16,24 @@ import { pickUser } from '../people.ts';
 import { CAPTION_MAX, chars, PARTLY, partly, PIECE_MAX, split, toSlack, withoutMention } from '../text.ts';
 import { asRecord as rec, asRecords as arr, asString as str } from '../../utils/json.ts';
 import { say } from '../when.ts';
-import {
-  type Action,
-  type Button,
-  type Json,
-  type Message,
-  type ThreadMessage,
-  DM_LINES,
-  RECENT_MS,
-  RECENT_DM_MS,
-  type AddressEntry,
-  type ChannelContext,
-  type Matcher,
-  type OnAction,
-  type OnChange,
-  type OnMessage,
-  type Person,
-  type PostOptions,
-  type Problem,
-  type ApiTransport,
+import { CONTEXT, lookback } from '../context.ts';
+import type {
+  Action,
+  Button,
+  Json,
+  Message,
+  ThreadMessage,
+  ConversationKind,
+  AddressEntry,
+  ChannelContext,
+  Matcher,
+  OnAction,
+  OnChange,
+  OnMessage,
+  Person,
+  PostOptions,
+  Problem,
+  ApiTransport,
 } from '../contract.ts';
 import type { Logger } from '../../log/index.ts';
 import { errorText, escapeRegExp } from '../../utils/text.ts';
@@ -448,6 +447,14 @@ export class SlackTransport implements ApiTransport {
 
   isDm(channel: string): boolean {
     return channel.startsWith('D');
+  }
+
+  contextKind(channel: string): ConversationKind {
+    return this.isDm(channel) ? 'dm' : 'group';
+  }
+
+  nameForAgent(uid: string): string {
+    return this.name(uid);
   }
 
   mention(uid: string): string {
@@ -899,7 +906,12 @@ export class SlackTransport implements ApiTransport {
         const out: Json[] = [];
         let cursor: string | undefined;
         for (;;) {
-          const r = await client.conversations.replies({ channel, ts, limit: 200, ...(cursor ? { cursor } : {}) });
+          const r = await client.conversations.replies({
+            channel,
+            ts,
+            limit: CONTEXT.thread.read,
+            ...(cursor ? { cursor } : {}),
+          });
           out.push(...arr(r.messages));
           cursor = r.response_metadata?.next_cursor || undefined;
           if (r.has_more && cursor) continue;
@@ -1071,20 +1083,20 @@ export class SlackTransport implements ApiTransport {
         const r = await this.client.conversations.replies({
           channel,
           ts: thread,
-          limit: 200,
+          limit: CONTEXT.thread.read,
           ...(since ? { oldest: since } : {}),
         });
         await this.warm(arr(r.messages));
         return arr(r.messages).map((m) => this.threadMessage(m));
       }
-      const dm = channel.startsWith('D');
-      const oldest = (Number(triggerTs) - (dm ? RECENT_DM_MS : RECENT_MS) / SECOND_MS).toFixed(6); // Slack's oldest is seconds
+      const { span, read } = lookback(this.contextKind(channel));
+      const oldest = (Number(triggerTs) - span / SECOND_MS).toFixed(6); // Slack's oldest is seconds
       const r = await this.client.conversations.history({
         channel,
         latest: triggerTs,
         oldest,
         inclusive: true,
-        limit: dm ? DM_LINES : 12,
+        limit: read,
       });
       await this.warm(arr(r.messages));
       return arr(r.messages)

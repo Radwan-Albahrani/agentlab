@@ -49,7 +49,9 @@ import {
   type Triage,
   type Vacation,
 } from '@agentlab/core/vacation-rules';
+import { ANSWERED_READ, CONTEXT } from '@agentlab/platform/chat/context';
 import { handle as jobHandler } from '@agentlab/platform/queue';
+import { briefs } from '@/features/briefs/index.ts';
 import { chat, send, slack } from '@/features/channels/index.ts';
 import { config, log, ownerIn } from '@/core/companion-config.ts';
 import * as cases from './cases.ts';
@@ -99,7 +101,6 @@ import {
   keyOf,
   later,
   ledger,
-  prompts,
   save,
   state,
   taskOf,
@@ -128,7 +129,9 @@ export async function ownerInThread(ch: string, thread: string): Promise<boolean
   const seen = threads.get(k);
   if (seen && Date.now() - seen.at < (seen.has ? WITH_OWNER_MS : WITHOUT_OWNER_MS)) return seen.has;
   try {
-    const res = await slack().ownerClient().conversations.replies({ channel: ch, ts: thread, limit: 200 });
+    const res = await slack()
+      .ownerClient()
+      .conversations.replies({ channel: ch, ts: thread, limit: CONTEXT.thread.read });
     const owner = ownerIn('slack');
     const has = ((res.messages ?? []) as Json[]).some((m) => str(m['user']) === owner);
     threads.set(k, { at: Date.now(), has });
@@ -378,8 +381,8 @@ async function ownerAnswered(p: Request): Promise<boolean> {
   try {
     const client = slack().ownerClient();
     const res = root
-      ? await client.conversations.replies({ channel: p.ch, ts: root, oldest: p.ts, limit: 30 })
-      : await client.conversations.history({ channel: p.ch, oldest: p.ts, limit: 30 });
+      ? await client.conversations.replies({ channel: p.ch, ts: root, oldest: p.ts, limit: ANSWERED_READ })
+      : await client.conversations.history({ channel: p.ch, oldest: p.ts, limit: ANSWERED_READ });
     // what the companion posted goes out as the person: it is not their answer
     return ((res.messages ?? []) as Json[]).some(
       (m) =>
@@ -544,7 +547,7 @@ async function join(task: Task, p: Request, scope: Scope, sent: string | null, h
   }
   const [lines, files] = await errands.gather(p, task.outbox);
   const all = askedOf(task, p.user);
-  (record().context ??= {})[x] = lines.slice(-15).map((l) => l.slice(0, 300));
+  (record().context ??= {})[x] = lines.slice(-briefs.CASE_READS.kept).map((l) => l.slice(0, 300));
   keepReceived(x, files);
   (record().tiers ??= {})[x] = [
     sent === null ? 'a later message joined the case: draft redone' : 'a follow-up after the reply: the agent decides',
@@ -564,12 +567,12 @@ async function join(task: Task, p: Request, scope: Scope, sent: string | null, h
   const owner = s.name(ownerIn('slack'));
   let prompt: string;
   if (!own) {
-    const where = whereOf(scope, p.ch, p.im).replace(/^in /, '');
-    prompt = prompts.vacationJoin({ who, owner, where, more: said, all, sent, lines, files, folder: task.outbox });
+    const where = whereOf(scope, p.ch, p.im);
+    prompt = briefs.vacationJoin({ who, owner, where, more: said, all, sent, lines, files, folder: task.outbox });
   } else if (sent === null) {
-    prompt = prompts.vacationMore({ who, owner, more: said, all, lines, files });
+    prompt = briefs.vacationMore({ who, owner, more: said, all, lines, files });
   } else {
-    prompt = prompts.vacationFollowUp({ who, owner, more: said, all, sent, lines, files });
+    prompt = briefs.vacationFollowUp({ who, owner, more: said, all, sent, lines, files });
   }
   await tasks.passOn(task, prompt, p.ts, p.user);
 }
@@ -669,11 +672,7 @@ export async function pastReplies(p: Request, asked: string): Promise<[string[],
 // The cheap first look (the quick tier): is this a message that asks nothing? null when the agent is out of usage: the
 // message then waits for the reset.
 async function firstLook(p: Request, who: string, owner: string, where: string, asked: string): Promise<Triage | null> {
-  const res = await t3.triage(
-    prompts.vacationLook({ who, owner, where: where.replace(/^in /, ''), asked }),
-    'quick',
-    'lowest',
-  );
+  const res = await t3.triage(briefs.vacationLook({ who, owner, where, asked }), 'quick', 'lowest');
   if (res.limited) {
     await waitForLimit(p, res.limited.resetsAt);
     return null;
@@ -770,10 +769,10 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
   const [[lines, files], [toThem, similar]] = await Promise.all([errands.gather(p, folder), pastReplies(p, asked)]);
   const day = untilDay();
   const until = day ? `until ${dayWord(day, true)}` : '';
-  let prompt = prompts.vacation({
+  let prompt = briefs.vacation({
     who,
     owner,
-    where: where.replace(/^in /, ''),
+    where,
     until,
     note: v.note,
     asked,
@@ -812,7 +811,7 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
   const made = taskOf(key(dm, head));
   if (again && made) startRound(made, p.user); // the sender's earlier away note must not hold back this real reply
   (record().arrived ??= {})[key(dm, head)] = p.first ?? Date.now();
-  (record().context ??= {})[key(dm, head)] = lines.slice(-15).map((l) => l.slice(0, 300)); // for the check, later
+  (record().context ??= {})[key(dm, head)] = lines.slice(-briefs.CASE_READS.kept).map((l) => l.slice(0, 300)); // for the check, later
   keepReceived(key(dm, head), files);
   (record().tiers ??= {})[key(dm, head)] = tiers;
   save();

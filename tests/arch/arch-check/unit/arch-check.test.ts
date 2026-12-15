@@ -215,6 +215,49 @@ test('the agent-side chat owners are exactly the files of its own watch, mention
   ]);
 });
 
+test('what the agent and the triage model are told is composed in the briefs feature alone', () => {
+  const sentence = 'You sent nothing to Alex this turn, so send it now through the outbox if there is anything to say.';
+  const r = tree({
+    'apps/backend/src/features/briefs/index.ts': 'export {};\n',
+    'apps/backend/src/features/briefs/utils/kinds.ts': `export const f = () => t3.send(a, '${sentence}');\n`,
+    'apps/backend/src/features/tasks/index.ts': 'export {};\n',
+    'apps/backend/src/features/tasks/utils/a.ts': `export const f = () => t3.send(a, '${sentence}');\n`,
+    'apps/backend/src/features/tasks/utils/b.ts': `export const f = () => d.t3.triage(\`Is this a question? \${x}: ${sentence}\`);\n`,
+    'apps/backend/src/features/tasks/utils/c.ts': `export const LIMIT_NUDGE =\n  '${sentence}';\n`,
+    'apps/backend/src/features/tasks/utils/d.ts': `export const f = () => t3.send(a, 'You sent ' + b.slice(0, 40) + '${sentence}');\n`,
+    // a sentence in a variable, a helper of the file, a list, or handed to the tasks and cases entry points
+    'apps/backend/src/features/tasks/utils/e.ts': `export function f() {\n  const msg = \`Hi \${who}: ${sentence}\`;\n  return t3.send(a, msg);\n}\n`,
+    'apps/backend/src/features/tasks/utils/g.ts': `function words(x) {\n  return 'You sent ' + x + ' ${sentence}';\n}\nexport const f = (x) => chats.send(a, words(x));\n`,
+    'apps/backend/src/features/tasks/utils/h.ts': `const words = (x) => \`\${x}: ${sentence}\`;\nexport const f = (x) => chatState.open(k, p, 'T', words(x));\n`,
+    'apps/backend/src/features/tasks/utils/i.ts': `export function f() {\n  let msg = 'ok';\n  msg += ' ${sentence}';\n  return tasks.followUp(task, msg);\n}\n`,
+    'apps/backend/src/features/tasks/utils/j.ts': `export const f = (task) => cases.ask(task, '${sentence}', null, ts);\n`,
+    // a brief from the builder, a short word, a comment, a sentence that is not sent and a call's own argument are not
+    // prompt text of its own
+    'apps/backend/src/features/cases/index.ts': 'export {};\n',
+    'apps/backend/src/features/cases/utils/a.ts':
+      "export const f = () => [t3.send(a, briefs.nudge(who, folder)), t3.send(a, 'continue'), t3.start(w, 'Title', briefs.task(t))];\n",
+    'apps/backend/src/features/cases/utils/b.ts': `// t3.send(a, '${sentence}')\nexport const note = '${sentence}';\n`,
+    'apps/backend/src/features/cases/utils/c.ts': `export function f() {\n  const ts = keep(task, '${sentence}');\n  const title = \`Revise \${a} on \${b}\`;\n  return tasks.followUp(task, briefs.x(), ts, title);\n}\n`,
+    // the review prompts keep their named constants
+    'apps/backend/src/features/reviews/index.ts': 'export {};\n',
+    'apps/backend/src/features/reviews/utils/prompts.ts': `export const NUDGE = '${sentence}';\nexport const NEW_NUDGE = '${sentence}';\n`,
+    'apps/backend/src/features/reviews/utils/finish.ts':
+      "export const f = () => t3.send(a, NUDGE.replaceAll('{box}', b));\n",
+  });
+  expect(rules(check(r), 'prompt-text')).toEqual([
+    'prompt-text apps/backend/src/features/reviews/utils/prompts.ts',
+    'prompt-text apps/backend/src/features/tasks/utils/a.ts',
+    'prompt-text apps/backend/src/features/tasks/utils/b.ts',
+    'prompt-text apps/backend/src/features/tasks/utils/c.ts',
+    'prompt-text apps/backend/src/features/tasks/utils/d.ts',
+    'prompt-text apps/backend/src/features/tasks/utils/e.ts',
+    'prompt-text apps/backend/src/features/tasks/utils/g.ts',
+    'prompt-text apps/backend/src/features/tasks/utils/h.ts',
+    'prompt-text apps/backend/src/features/tasks/utils/i.ts',
+    'prompt-text apps/backend/src/features/tasks/utils/j.ts',
+  ]);
+});
+
 test('code imports through an alias, never a path that climbs out of its folder', () => {
   const r = tree({
     'apps/backend/src/features/sessions/index.ts': 'export {};\n',

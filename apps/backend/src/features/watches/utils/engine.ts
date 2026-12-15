@@ -33,6 +33,7 @@ import { claimChecked, claimWaiting, freshClaim, restoreClaim } from '@/features
 import { brokeBy, verdictOf } from './claims.ts';
 import { isReadTool, McpError, readTools, specOf, trustOf, type Mcp, type Tool } from './mcp-pool.ts';
 import { onlyProduction, skippedWords } from './production.ts';
+import { briefs } from '@/features/briefs/index.ts';
 import * as prompts from './prompts.ts';
 import { prDiff, prInfo, releaseSeen, SignalRefused, type Gh, type PrInfo } from './release.ts';
 import type { Adopted } from '../fix.machine.ts';
@@ -382,7 +383,7 @@ async function awaitFile(
       const ended = await endOf(d, thread, path, o.sinceMs);
       if (ended?.limit !== undefined) return waitOutLimit(ended.limit);
       if (ended?.retry) return missing(ended.why, true);
-      await d.chats.send(thread, `The watch is waiting for ${path} (${o.what}). Write it now, then end your turn.`);
+      await d.chats.send(thread, briefs.waitingFor('The watch', path, o.what));
       remindedAt = d.ctx.now();
       after = remindedAt;
       await o.checkpoint({ reminded: true });
@@ -580,10 +581,7 @@ async function handOver(
   if (!parsed.success) {
     if (!o.reminded) {
       d.files.remove(file);
-      await d.chats.send(
-        thread,
-        `${file} did not parse: ${parsed.error.message.slice(0, 1500)}\nFix it and write it again, then end your turn.`,
-      );
+      await d.chats.send(thread, briefs.unparsable(file, parsed.error.message.slice(0, 1500)));
       await o.checkpoint({ reminded: true });
       return handOver(d, id, thread, file, { ...o, reminded: true });
     }

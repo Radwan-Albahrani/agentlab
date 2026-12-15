@@ -11,6 +11,7 @@ import { Context, Effect, Layer, Semaphore } from 'effect';
 import { join } from 'node:path';
 import { Stopping } from '@/core/stopping.ts';
 import { seen } from '@/core/utils/chat-runs.ts';
+import { briefs } from '@/features/briefs/index.ts';
 import type { Chats } from '@/features/chats/index.ts';
 import { MentionHostUnreachable, MentionRefused } from './errors.ts';
 import {
@@ -26,14 +27,12 @@ import { MentionHost } from './utils/host.ts';
 import {
   commentCall,
   dispatchedRow,
-  followup,
   fromOwner,
   GIVE_UP_MS,
   handoff,
   INITIALIZED,
   initializeCall,
   MAX_CHATS,
-  prompt,
   refusalOf,
   replyIn,
   rootOf,
@@ -120,7 +119,7 @@ export class MentionsService extends Context.Service<
       Effect.gen(function* earlier() {
         const thread = yield* repo.threadOf(rootOf(m), m.companion ?? '', m.mentionId);
         if (!thread) return '';
-        const sent = yield* hosted(() => chats.send(thread, followup(m, file(m.mentionId))));
+        const sent = yield* hosted(() => chats.send(thread, briefs.mentionFollowUp(m, file(m.mentionId))));
         return sent.ok ? thread : '';
       });
 
@@ -130,7 +129,7 @@ export class MentionsService extends Context.Service<
         if (!thread) {
           yield* mkdir(join(ctx.paths.handoff, 'mentions'), { recursive: true });
           const title = `@${who?.handle ?? ctx.env.agentId} on ${m.issue.identifier} ${m.issue.title}`;
-          const text = prompt(
+          const text = briefs.mention(
             ctx.env,
             file(m.mentionId),
             m,
@@ -207,9 +206,7 @@ export class MentionsService extends Context.Service<
           return replied;
         }
         if (mentionState(run) === 'started') {
-          yield* hosted(() =>
-            chats.send(thread, `Docket is waiting for ${file(m.mentionId)}. Write it now, then end your turn.`),
-          );
+          yield* hosted(() => chats.send(thread, briefs.waitingFor('Docket', file(m.mentionId))));
         }
         return yield* advance(m, { type: 'ended_silent' });
       });

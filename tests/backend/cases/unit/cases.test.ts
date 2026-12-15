@@ -19,6 +19,7 @@ import { existsSync } from 'node:fs';
 import { canState, IllegalStateError as Refused } from '@agentlab/platform/utils/machine';
 import { MINUTE_MS, epochMs, stamp } from '@agentlab/platform/utils/time';
 import { join } from 'node:path';
+import { briefs } from '#backend/src/features/briefs/index.ts';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
 import type { ItemKind, ItemState } from '@agentlab/core/companion-model';
@@ -28,7 +29,6 @@ import {
   ledger,
   machine,
   newTask,
-  prompts,
   settled,
   tasking as tasks,
   type Json,
@@ -300,7 +300,7 @@ test("an old case learns the sending rules from the owner's private word once", 
   await ownerSays(t, '90.1', 'is the engine real?');
   expect(sent.at(-1)).toContain('## How to send (updated)');
   expect(sent.at(-1)).toContain('Nothing you write at the end of a turn is posted');
-  expect(t.sending_rules as string | undefined).toBe(prompts.sendingFingerprint());
+  expect(t.sending_rules as string | undefined).toBe(briefs.sendingFingerprint());
   await tellsOwner(t, 'No.');
   await finish(t, 'No.');
   await ownerSays(t, '90.2', 'and the other one?');

@@ -20,6 +20,10 @@ function answer(t: Transport, call: LookupCall, access: readonly string[]): unkn
       return t.findUser(a, b ? b.split(',') : []);
     case 'isDm':
       return t.isDm(a);
+    case 'contextKind':
+      return t.contextKind(a);
+    case 'nameForAgent':
+      return t.nameForAgent(a);
     case 'channelName':
       return t.channelName(a);
     case 'channelRef':
@@ -70,6 +74,7 @@ export function aboutPerson(user: string): LookupCall[] {
   return user
     ? [
         ['name', user],
+        ['nameForAgent', user],
         ['avatar', user],
         ['mention', user],
       ]
@@ -81,6 +86,8 @@ export function aboutConversation(conversation: string): LookupCall[] {
   if (!conversation) return [];
   return [
     ['isDm', conversation],
+    ['contextKind', conversation],
+    ['nameForAgent', conversation],
     ['channelName', conversation],
     ['channelRef', conversation],
     ['via', conversation],

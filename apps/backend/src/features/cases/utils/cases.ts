@@ -7,6 +7,7 @@
 // colleague's thread is public and answered there. An errand has no copy: its thread is the owner's.
 import { basename } from 'node:path';
 import { stamp } from '@agentlab/platform/utils/time';
+import { briefs } from '@/features/briefs/index.ts';
 import { chat, send, sentError } from '@/features/channels/index.ts';
 import { COMP, config, log } from '@/core/companion-config.ts';
 import * as mirror from './mirror.ts';
@@ -15,7 +16,6 @@ import {
   keyOf,
   ledger,
   machine,
-  prompts,
   save,
   state,
   type Item,
@@ -41,6 +41,7 @@ export function of(task: Task): [string, string] | null {
 }
 
 export const who = conversations.who;
+export const whoForAgent = conversations.whoForAgent;
 
 // A new copy thread for the case, under a fresh head, with the whole thread copied in again; the old copy thread is
 // deleted in the background. False when the case has no head of its own or the app refused the new head.
@@ -253,18 +254,18 @@ export async function ask(task: Task, text: string, files: Json[] | null, ts: st
     return;
   }
   const waiting = ledger.pending(task, 'approval');
-  const owner = chat.name(chat.owner(task.channel));
-  let msg = prompts.ownerPrivate(
+  const owner = chat.nameForAgent(chat.owner(task.channel));
+  const paths = await chat.download(files, task.outbox);
+  const rules = briefs.sendingUpdate(task.sending_rules, task.outbox, owner); // an old task, told once
+  const msg = briefs.ownerPrivate(
     owner,
-    who(task),
-    prompts.outbox(task.outbox),
+    whoForAgent(task),
+    task.outbox,
     chat.ask(text).trim(),
     waiting.at(-1)?.action ?? '',
+    paths,
+    rules,
   );
-  const paths = await chat.download(files, `${task.channel}-${task.thread_ts.replaceAll('.', '')}`);
-  if (paths.length) msg += `\n\nFiles (saved for you):\n${paths.map((p) => `- ${p}`).join('\n')}`;
-  const rules = prompts.sendingUpdate(task.sending_rules, prompts.outbox(task.outbox), owner); // an old task, told once
-  msg += rules;
   const res = await t3.send(task.thread, msg);
   if (!res.ok) {
     await send({
@@ -294,7 +295,7 @@ export async function ask(task: Task, text: string, files: Json[] | null, ts: st
     options: {},
     last_status: '',
     last_status_at: 0,
-    ...(rules ? { sending_rules: prompts.sendingFingerprint() } : {}),
+    ...(rules ? { sending_rules: briefs.sendingFingerprint() } : {}),
   });
   const line = await chat.noteOnly(c[0], c[1], THINKING);
   task.line = line ? { ch: c[0], ts: line, since: Date.now() } : null;

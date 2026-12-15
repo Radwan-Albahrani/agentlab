@@ -2,6 +2,7 @@
 // companion.db's tasks table (its record, and its card for the hub), its ledger items and review rows of their own;
 // the rest one JSON document per key in the store. The transports of old kept their own rows there (Telegram tg:*),
 // which this leaves alone.
+import { createHash } from 'node:crypto';
 import type { Phase } from '@agentlab/core/companion-model';
 import type { JobLink } from '@agentlab/core/jobs';
 import { clip } from '@agentlab/core/text-rules';
@@ -383,6 +384,12 @@ export function save(): void {
 
 export function key(channel: string, threadTs: string): string {
   return `${channel}:${threadTs}`;
+}
+
+// A new task's outbox folder: a short stable hash of its conversation, so no phone number or id is in the path the agent
+// reads. A task already open keeps the folder it was told (task.outbox), whatever it was named then.
+export function outboxFolderFor(channel: string, threadTs: string): string {
+  return `t-${createHash('sha256').update(`${channel}\n${threadTs}`).digest('hex').slice(0, 12)}`;
 }
 
 // The task's key in state.tasks: its thread's, unless it shares the thread (reviews of one batch).

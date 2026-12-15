@@ -1,6 +1,7 @@
 // Every chat app listener and button handler, registered once the transports are in (the companion at start; the tests'
 // harness once per process): a handler registered before chat.use() would reach no app.
 import { Effect } from 'effect';
+import { briefs } from '@/features/briefs/index.ts';
 import { chat, send, slackOrNull } from '@/features/channels/index.ts';
 import {
   cases,
@@ -24,7 +25,6 @@ import {
   jobs,
   laters as later,
   machine,
-  prompts,
   showWith,
   store,
   tasking as tasks,
@@ -46,7 +46,7 @@ export function useReviews(box: BoxPlain): void {
     later,
     machine,
     notices,
-    prompts,
+    prompts: briefs,
     send,
     store,
     tasks,

@@ -20,6 +20,7 @@ import { DAY_MS } from '@agentlab/platform/utils/time';
 import { errorText } from '@agentlab/core/text-rules';
 import { useService } from '@/core/companion-runtime.ts';
 import { fileText } from '@/core/files.ts';
+import { briefs } from '@/features/briefs/index.ts';
 import { chat } from '@/features/channels/index.ts';
 import { moveDecision, type DecisionEvent } from '@/features/tasks/machine.ts';
 import { TasksService } from '@/features/tasks/service.ts';
@@ -298,14 +299,6 @@ export async function change(id: string, text: string): Promise<string> {
   return why;
 }
 
-// what the agent is told it is redoing, by the item's decision
-const REDO: Readonly<Record<Exclude<ItemDecision, 'login'>, (about: string) => string>> = {
-  approval: (about) => `your approval request (${about})`,
-  reply: (about) => `your reply to ${about}`,
-  post: (about) => `your message (${about})`,
-  edit: (about) => `your edit of a sent message (${about})`,
-};
-
 // Send decision `id` back with the owner's change `text`; true if it took (the decision left waiting).
 async function redo(id: string, text: string): Promise<boolean> {
   const [where, rest] = split(id);
@@ -320,21 +313,19 @@ async function redo(id: string, text: string): Promise<boolean> {
   ledger.move(task, it, 'replaced', `Changed: ${text}`.slice(0, 300)); // before any await: the card decides no more
   save();
   await buttons.updateCard(task, it, card, 'Changed', `:pencil2: Changed by you at ${say()}: ${text}`);
-  const owner = chat.name(chat.owner(task.channel));
+  const owner = chat.nameForAgent(chat.owner(task.channel));
   const about =
     kind === 'reply'
       ? it.asker
-        ? chat.name(it.asker)
-        : cases.who(task)
+        ? chat.nameForAgent(it.asker)
+        : cases.whoForAgent(task)
       : firstSentence(String(it.action || it.text || ''), 80);
   // a vacation reply's change is an instruction like any the owner gives: the agent's new reply is checked again
   const again =
     kind === 'reply' && (it.asker || task.audit?.via === VACATION_VIA)
       ? `Do what ${owner} says; if a reply to ${about} follows from it, send it through the outbox as usual.`
       : `Redo it with this change and ask again the same way, so ${owner} sees the new one.`;
-  const msg =
-    `CHANGE asked by ${owner} instead of a yes or no on ${REDO[kind](about)}: ${text}\n` +
-    `Nothing was done or sent. ${again}`;
+  const msg = briefs.decision({ answer: 'change', owner, redo: kind, about, text, again });
   later('the change to the agent', () => tasks.followUp(task, msg, null, card, 'thread', null, true));
   return true;
 }

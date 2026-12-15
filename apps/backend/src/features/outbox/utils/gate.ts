@@ -1,8 +1,8 @@
-// What the agent may hand over in its outbox: the item types and "to" words outbox.ts accepts (prompts.ts describes the
-// same values to the agent), and which files may leave: only files in its outbox folder, of an allowed type, under the
+// What the agent may hand over in its outbox: the item types and "to" words outbox.ts accepts (the briefs feature describes
+// the same values to the agent), and which files may leave: only files in its outbox folder, of an allowed type, under the
 // size cap.
 import { basename, extname, join, sep } from 'node:path';
-import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '@agentlab/platform/chat/limits';
+import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB, OUTBOX_FILE_TYPES } from '@agentlab/platform/chat/limits';
 import { pathExists, realPathOf, statOf } from '@/core/files.ts';
 
 export const ITEM_TYPES = [
@@ -59,25 +59,7 @@ export function itemType(raw: Record<string, unknown>): [string, string] {
   return ['', `${what}: every item names one of ${ITEM_TYPES.join(', ')}. Example: ${EXAMPLE}`];
 }
 
-export const TYPES = new Set([
-  '.pdf',
-  '.png',
-  '.jpg',
-  '.jpeg',
-  '.webp',
-  '.gif',
-  '.mp4',
-  '.mov',
-  '.webm',
-  '.csv',
-  '.xlsx',
-  '.xls',
-  '.docx',
-  '.doc',
-  '.txt',
-  '.md',
-  '.zip',
-]);
+export const TYPES = OUTBOX_FILE_TYPES;
 
 // [path, ''] for a file the agent put in `box` that may leave, else ['', why not].
 export function one(box: string, name: string): [string, string] {

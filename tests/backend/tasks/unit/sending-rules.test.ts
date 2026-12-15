@@ -4,7 +4,8 @@ import { bot, fresh, slack, t3Quiet } from '#tests/backend/support/companion/har
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { chat, useSlack } from '#backend/src/features/channels/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
-import { key, prompts, state, tasking as tasks } from '#backend/src/features/tasks/index.ts';
+import { briefs } from '#backend/src/features/briefs/index.ts';
+import { key, state, tasking as tasks } from '#backend/src/features/tasks/index.ts';
 import { aTask } from '#tests/backend/support/companion/helpers-tasks.ts';
 
 const HEADING = '## How to send (updated)';
@@ -41,7 +42,7 @@ test('an old task gets the current sending rules on its next turn, once', async 
   expect(sent[0]).toContain('no longer posted anywhere'); // the old final message and its NO_REPLY and NO_ACTION lines
   expect(sent[0]).toContain('`NO_REPLY` or `NO_ACTION` line does nothing now');
   expect(sent[1]).not.toContain(HEADING);
-  expect(task.sending_rules).toBe(prompts.sendingFingerprint());
+  expect(task.sending_rules).toBe(briefs.sendingFingerprint());
 });
 
 test('a colleague turn of an old task gets it too', async () => {
@@ -53,16 +54,16 @@ test('a colleague turn of an old task gets it too', async () => {
 
 test('a task started now was told the rules, so its turns do not repeat them', async () => {
   const sent = sentToT3();
-  const briefs: string[] = [];
+  const told: string[] = [];
   spyOn(t3, 'startThread').mockImplementation((_p, _t, message) => {
-    briefs.push(message);
+    told.push(message);
     return Promise.resolve(['T_NEW', '']);
   });
   await tasks.start('D_OWNER', '80.1', '80.1', 'how many open PRs?');
-  expect(briefs[0]).toContain('## Sending');
+  expect(told[0]).toContain('## Sending');
   const task = state.tasks[key('D_OWNER', '80.1')];
   if (!task) throw new Error('the task was not kept');
-  expect(task.sending_rules).toBe(prompts.sendingFingerprint());
+  expect(task.sending_rules).toBe(briefs.sendingFingerprint());
   await tasks.followUp(task, 'and the second?', null, '80.2', 'thread');
   expect(sent).toHaveLength(1);
   expect(sent[0]).not.toContain(HEADING);
@@ -70,7 +71,7 @@ test('a task started now was told the rules, so its turns do not repeat them', a
 
 test('a change in the rules reaches a task that was told the old ones', async () => {
   const sent = sentToT3();
-  const task = aTask({ running: false, extra: { sending_rules: prompts.sendingFingerprint() } });
+  const task = aTask({ running: false, extra: { sending_rules: briefs.sendingFingerprint() } });
   await tasks.followUp(task, 'the second one', null, '9.5', 'thread');
   expect(sent[0]).not.toContain(HEADING);
   // a second chat app connects: the rules grow the "on" field
@@ -83,8 +84,8 @@ test('a change in the rules reaches a task that was told the old ones', async ()
 });
 
 test('the fingerprint ignores the date and the task, so only a rules change moves it', () => {
-  expect(prompts.sendingFingerprint()).toBe(prompts.sendingFingerprint());
-  expect(prompts.sendingFingerprint()).toMatch(/^[0-9a-f]{12}$/);
-  expect(prompts.sendingUpdate(prompts.sendingFingerprint(), 'box', 'Sam')).toBe('');
-  expect(prompts.sendingUpdate(undefined, 'box', 'Sam')).toContain('box/send.json');
+  expect(briefs.sendingFingerprint()).toBe(briefs.sendingFingerprint());
+  expect(briefs.sendingFingerprint()).toMatch(/^[0-9a-f]{12}$/);
+  expect(briefs.sendingUpdate(briefs.sendingFingerprint(), 'box', 'Sam')).toBe('');
+  expect(briefs.sendingUpdate(undefined, 'box', 'Sam')).toContain('box/send.json');
 });

@@ -2,14 +2,15 @@
 //
 // Slack-only (chat.actsAsOwner): its callers in shared code reach it only on Slack; it reads the Slack transport
 // through slack-ref.ts, so it imports, unused, on other apps.
+import { readCap } from '@agentlab/platform/chat/context';
 import { DAY_MS, SECOND_MS } from '@agentlab/platform/utils/time';
+import { briefs } from '@/features/briefs/index.ts';
 import { chat, slack } from '@/features/channels/index.ts';
 import { COMP, config, dryRun, log, mode, ownerIn } from '@/core/companion-config.ts';
 import * as errands from './errands.ts';
 import { reviewing as reviews } from '@/features/reviews/index.ts';
 import {
   later,
-  prompts,
   save,
   state,
   tasking as tasks,
@@ -169,7 +170,7 @@ export async function taggedInDm(ev: Json): Promise<void> {
   const head = await postFrom(dm, `DM with ${who}`, asked);
   if (head) {
     log.info('tag with instructions in a DM', str(ev['channel']), '-> task');
-    await tasks.start(dm, head, head, text, [`their Slack DM with ${who}`, read(msgs)]);
+    await tasks.start(dm, head, head, text, [{ whose: null, kind: 'dm', name: who }, read(msgs)]);
   }
 }
 
@@ -179,13 +180,14 @@ async function conversation(ev: Json): Promise<[Json[], Json]> {
   const ts = str(ev['ts']);
   const thr = str(ev['thread_ts']);
   const owner = slack().ownerClient();
+  const limit = readCap(chat.contextKind(ch), Boolean(thr));
   try {
     let msgs: Json[];
     if (thr) {
-      const res = await owner.conversations.replies({ channel: ch, ts: thr, latest: ts, inclusive: true, limit: 60 });
+      const res = await owner.conversations.replies({ channel: ch, ts: thr, latest: ts, inclusive: true, limit });
       msgs = (res.messages ?? []) as Json[];
     } else {
-      const res = await owner.conversations.history({ channel: ch, latest: ts, inclusive: true, limit: 15 });
+      const res = await owner.conversations.history({ channel: ch, latest: ts, inclusive: true, limit });
       msgs = ((res.messages ?? []) as Json[]).toReversed();
     }
     const info = await owner.conversations.info({ channel: ch });
@@ -208,16 +210,25 @@ export async function guestTagged(ev: Json): Promise<void> {
   const s = slack();
   const user = str(ev['user']);
   const [msgs, c] = await conversation(ev);
+  const owner = s.name(ownerIn('slack'));
   let where: string;
-  if (c['is_im']) where = `DM with ${s.name(ownerIn('slack'))}`;
-  else if (c['is_mpim'] || !Object.keys(c).length) where = 'group DM';
-  else where = `#${str(c['name'])}`;
+  let elsewhere: briefs.Elsewhere;
+  if (c['is_im']) {
+    where = `DM with ${owner}`;
+    elsewhere = { whose: s.name(user), kind: 'dm', name: owner };
+  } else if (c['is_mpim'] || !Object.keys(c).length) {
+    where = 'group DM';
+    elsewhere = { whose: s.name(user), kind: 'group-dm', name: '' };
+  } else {
+    where = `#${str(c['name'])}`;
+    elsewhere = { whose: s.name(user), kind: 'channel', name: str(c['name']) };
+  }
   const asked = s.ask(str(ev['text'])).trim();
   const dm = await s.openDm(user);
   const head = await postFrom(dm, where, asked);
   if (head) {
     log.info('guest tag where the bot is not', str(ev['channel']), '->', dm);
-    await tasks.start(dm, head, head, str(ev['text']), [`${s.name(user)}'s Slack ${where}`, read(msgs)], user);
+    await tasks.start(dm, head, head, str(ev['text']), [elsewhere, read(msgs)], user);
   }
 }
 
@@ -228,14 +239,15 @@ export async function ownerTagged(ev: Json): Promise<void> {
   const ts = str(ev['ts']);
   const thr = str(ev['thread_ts']) || null;
   let msgs: Json[] = [];
+  const limit = readCap(chat.contextKind(ch), Boolean(thr));
   try {
     if (thr) {
       const res = await s
         .ownerClient()
-        .conversations.replies({ channel: ch, ts: thr, latest: ts, inclusive: true, limit: 50 });
+        .conversations.replies({ channel: ch, ts: thr, latest: ts, inclusive: true, limit });
       msgs = ((res.messages ?? []) as Json[]).toReversed();
     } else {
-      const res = await s.ownerClient().conversations.history({ channel: ch, latest: ts, inclusive: true, limit: 15 });
+      const res = await s.ownerClient().conversations.history({ channel: ch, latest: ts, inclusive: true, limit });
       msgs = (res.messages ?? []) as Json[];
     }
   } catch (error) {
@@ -350,15 +362,17 @@ export async function triage(p: Request): Promise<void> {
   const owner = s.name(ownerIn('slack'));
   let msgs: Json[];
   try {
-    const res = await s.ownerClient().conversations.history({ channel: p.ch, latest: p.ts, limit: 8 });
+    const res = await s
+      .ownerClient()
+      .conversations.history({ channel: p.ch, latest: p.ts, limit: briefs.CASE_READS.triage });
     msgs = ((res.messages ?? []) as Json[]).toReversed();
   } catch {
     msgs = [];
   }
-  const convo = msgs
-    .map((m) => `${s.name(str(m['user']) || '?')}: ${s.readable(str(m['text'])).slice(0, 400)}`)
-    .join('\n');
-  const res = await t3.triage(prompts.triage(owner, who, convo, p.texts));
+  const earlier = msgs.map(
+    (m) => `${s.name(str(m['user']) || '?')}: ${s.readable(str(m['text'])).slice(0, briefs.CASE_READS.earlierChars)}`,
+  );
+  const res = await t3.triage(briefs.triage(owner, who, earlier, p.texts));
   const found = /\{[\s\S]*\}/.exec(res.text);
   let verdict: Json = {};
   try {

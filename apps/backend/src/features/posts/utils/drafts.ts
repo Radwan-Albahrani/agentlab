@@ -6,6 +6,7 @@ import { errorText } from '@agentlab/platform/utils/text';
 import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { fileText, folderNames, mtimeNsOf, pathExists, statOf } from '@/core/files.ts';
 import type { PostOptions } from '@agentlab/platform/chat';
+import { briefs } from '@/features/briefs/index.ts';
 import { chat, send, sentError } from '@/features/channels/index.ts';
 import { conversations, head as headOf, type HeadFacts } from '@/features/conversations/index.ts';
 import { say } from '@agentlab/platform/chat/when';
@@ -13,17 +14,7 @@ import { COMP, config, log, owner, publishChannel } from '@/core/companion-confi
 import { notices } from '@/features/outbox/index.ts';
 import { chatState } from '@/features/chat-state/index.ts';
 import { projects } from '@/features/chats/index.ts';
-import {
-  moveDraft,
-  buttons,
-  later,
-  prompts,
-  save,
-  state,
-  type Button,
-  type Draft,
-  type Json,
-} from '@/features/tasks/index.ts';
+import { moveDraft, buttons, later, save, state, type Button, type Draft, type Json } from '@/features/tasks/index.ts';
 import { CAPTION_MAX, chars, firstSentence, quote } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 
@@ -343,7 +334,14 @@ export async function revise(key: string, st: Draft, text: string, ts: string): 
     { type: 'draft', key: `${key}#${next}` },
     (await projects.route('draft')).project,
     `Revise product update ${key}`,
-    prompts.reviseDraft(agentDraftsFolder(), key, chat.name(owner()), chat.readable(text), next, draftHasVideo(key)),
+    briefs.draftRevision(
+      agentDraftsFolder(),
+      key,
+      chat.nameForAgent(owner()),
+      chat.readable(text),
+      next,
+      draftHasVideo(key),
+    ),
     `draft-${key}-${next}-${ts}`.replaceAll(':', '-'), // the owner's message names the revision: a retry gets its chat
   );
   await chat.react(dm, ts, 'eyes', true);
