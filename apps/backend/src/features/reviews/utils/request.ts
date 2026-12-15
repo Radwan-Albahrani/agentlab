@@ -4,6 +4,7 @@
 // retry, a restart, the first start after the Python companion) re-enters through `adopt`, `requeue` and `startGate`.
 import { GitHubError } from '@/features/github/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
+import { chat } from '@/features/channels/index.ts';
 import type { Origin, ReviewEntry, Source } from './shapes.ts';
 import { askers, batch, entryOfTask, going, queuedEntry, run } from './batch.ts';
 import { show } from './card.ts';
@@ -47,7 +48,15 @@ export function problemOf(r: Requested): string {
   return r.decision.kind === 'refuse' ? r.decision.text : '';
 }
 
-const actorOf = (by: string | null | undefined): string => by ?? 'owner';
+const actorOf = (by: string | null | undefined): string => (by ? chat.name(by) : 'owner');
+
+// Where a request came from when it names no chat message.
+const SOURCE_WORDS: Readonly<Record<Source, string>> = {
+  chat: 'in chat',
+  hub: 'from the hub',
+  docket: 'from Docket',
+  agent: "from the agent's review item",
+};
 
 // The GitHub App as a request meets it.
 async function appFact(repo: string): Promise<AppFact> {
@@ -136,9 +145,9 @@ export async function request(req: ReviewRequest): Promise<Requested> {
   const keeps = decision.kind === 'refuse' && (decision.why === 'reviews_off' || decision.why === 'same_head');
   if (!keeps && (!by || base.isAuthor)) resume([id]);
   const key = keyOfRequest(decision, job, on, earlierKey);
-  record(key, 'requested', `Review of ${id} asked for`, {
+  record(key, 'requested', `${by ? chat.name(by) : 'You'} asked for a review`, {
     actor: actorOf(by),
-    outcome: origin?.via ?? req.via,
+    outcome: origin?.via ?? SOURCE_WORDS[req.via],
     at: askedAt,
     data: {
       via: req.via,
@@ -146,9 +155,10 @@ export async function request(req: ReviewRequest): Promise<Requested> {
       ...(rereviewOf ? { rereview_of: rereviewOf } : {}),
     },
   });
-  record(key, 'gated', `Gate: ${decision.kind}${decision.kind === 'refuse' ? ` (${decision.why})` : ''}`, {
+  const [gateTitle, gateOutcome] = describe(decision);
+  record(key, 'gated', gateTitle, {
     actor: 'system',
-    outcome: describe(decision),
+    outcome: gateOutcome,
     ok: decision.kind !== 'refuse',
     data: { decision: decision.kind, ...(decision.kind === 'refuse' ? { why: decision.why } : {}) },
   });
@@ -246,7 +256,7 @@ export async function wakeHeld(): Promise<void> {
       continue;
     }
     if (why === 'sign_in' && signed) continue;
-    transition(e, 'requested', { note: why === 'limit' ? 'the usage limit is over' : 'the agent is signed in again' });
+    transition(e, 'requested');
     if (onQueue() && e.job) {
       const job = await reviewsQueue().getJob(e.job);
       if (job && (await job.isDelayed())) await job.promote();

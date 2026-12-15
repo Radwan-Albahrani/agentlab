@@ -317,10 +317,24 @@ describe('the gate table', () => {
     expect([...seen].sort()).toEqual(['agent_restart', 'earlier_review', 'limit', 'sign_in', 'slot']);
   });
 
-  test('every decision reads in a line for the trace', () => {
-    for (const row of TABLE) expect(describeDecision(row.decision)).not.toBe('');
-    expect(describeDecision(GO)).toBe('taken in turn');
-    expect(describeDecision({ kind: 'queue', mode: 'follow' })).toBe('follows the review already going');
-    expect(describeDecision({ kind: 'hold', why: 'slot', retryMs: 1 })).toBe('waiting for a free slot');
+  test('every decision reads plainly in the trace: a title, and what came of it', () => {
+    for (const row of TABLE) expect(describeDecision(row.decision)[0]).not.toBe('');
+    expect(describeDecision(GO)).toEqual(['Queued', 'taken in turn']);
+    expect(describeDecision({ kind: 'queue', mode: 'follow' })).toEqual(['Queued', 'follows the review already going']);
+    expect(describeDecision({ kind: 'queue', mode: 'behind' })).toEqual(['Queued', 'behind the running one']);
+    expect(describeDecision({ kind: 'hold', why: 'slot', retryMs: 1 })).toEqual(['Held', 'waiting for a free slot']);
+    expect(describeDecision({ kind: 'hold', why: 'limit', retryMs: 1, until: 0 })[0]).toBe('Held');
+  });
+
+  test('a refusal says why in its title, and nothing more', () => {
+    expect(describeDecision(refuse('pr_closed', 'the PR is closed: nothing to review'))).toEqual([
+      'Refused: the PR is closed',
+      '',
+    ]);
+    expect(describeDecision(refuse('pr_closed', 'the PR is merged: nothing to review'))[0]).toBe(
+      'Refused: the PR is merged',
+    );
+    expect(describeDecision(refuse('author_paused', 'x'))[0]).toBe('Refused: the author paused reviews');
+    expect(describeDecision(refuse('reviews_off', 'x'))[0]).toBe('Refused: reviews are turned off');
   });
 });

@@ -93,13 +93,27 @@ export const HOLD_JOB_TEXT: Readonly<Partial<Record<WaitWhy, string>>> = {
   slot: 'a free slot',
 };
 
-// What a decision says in a line, for the trace.
-export function describe(d: Decision): string {
-  if (d.kind === 'go') return 'taken in turn';
-  if (d.kind === 'queue')
-    return d.mode === 'follow' ? 'follows the review already going' : 'queued behind the running one';
-  if (d.kind === 'hold') return waitWords(d.why, d.until);
-  return d.text;
+// Why each refusal turns a review down, in a few words for the trace.
+const REFUSED_BECAUSE: Readonly<Record<Refusal, string>> = {
+  reviews_off: 'reviews are turned off',
+  author_paused: 'the author paused reviews',
+  no_app: 'the GitHub App is not set up',
+  no_installation: 'the GitHub App is not installed on the repository',
+  github_unreachable: 'GitHub did not answer',
+  pr_closed: 'the PR is closed',
+  already_going: 'it is already being reviewed',
+  same_head: 'it was already reviewed at this commit',
+};
+
+// What a decision says in the trace: [the step's title, what came of it]; a refusal says why in its title.
+export function describe(d: Decision): [string, string] {
+  if (d.kind === 'go') return ['Queued', 'taken in turn'];
+  if (d.kind === 'queue') {
+    return ['Queued', d.mode === 'follow' ? 'follows the review already going' : 'behind the running one'];
+  }
+  if (d.kind === 'hold') return ['Held', waitWords(d.why, d.until)];
+  const merged = d.why === 'pr_closed' && d.text.includes('merged');
+  return [`Refused: ${merged ? 'the PR is merged' : REFUSED_BECAUSE[d.why]}`, ''];
 }
 
 export function gate(r: GateRequest, f: GateFacts): Decision {

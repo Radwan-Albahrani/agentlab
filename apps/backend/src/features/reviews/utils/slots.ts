@@ -72,8 +72,7 @@ export function markSlotWaits(): void {
   for (const e of run()) {
     if (e.task) continue;
     if (full && e.state === 'requested') transition(e, 'waiting', { why: 'slot' });
-    else if (!full && e.state === 'waiting' && e.wait?.why === 'slot')
-      transition(e, 'requested', { note: 'slot free' });
+    else if (!full && e.state === 'waiting' && e.wait?.why === 'slot') transition(e, 'requested');
   }
 }
 

@@ -110,7 +110,10 @@ describe('the trace of a review', () => {
       'done | system | ok',
     ]);
     expect(lines.find((l) => l.step === 'gated')?.outcome).toBe('taken in turn');
-    expect(lines.find((l) => l.step === 'requested')?.outcome).toBe('agent');
+    expect(lines.find((l) => l.step === 'requested')?.outcome).toBe("from the agent's review item");
+    expect(lines.find((l) => l.step === 'requested')?.title).toBe('You asked for a review');
+    expect(lines.find((l) => l.step === 'gated')?.title).toBe('Queued');
+    expect(lines.find((l) => l.step === 'started')?.title).toBe('Review started');
     expect(lines.every((l) => l.recorded)).toBe(true);
   });
 
@@ -135,6 +138,9 @@ describe('the trace of a review', () => {
     // the title says what it waits for once, and the reason and since are the step's facts
     const waiting = lines.find((l) => l.step === 'waiting');
     expect([waiting?.title, waiting?.outcome]).toEqual(['Waiting: usage limit', '']);
+    // its end says so once too, with no note that repeats the title
+    const waited = lines.find((l) => l.step === 'waited');
+    expect([waited?.title, waited?.outcome]).toEqual(['Limit reset, starting', '']);
     const facts = eventsOf([keyOf(task)]).find(
       (e) => e.kind === 'trace' && (JSON.parse(e.detail ?? '{}') as { step: string }).step === 'waiting',
     );
@@ -227,7 +233,7 @@ describe('the trace of a review', () => {
     expect(asked.decision.kind).toBe('refuse');
     const lines = trace({ events: eventsOf([asked.id]), ending: 'failed', published: false, link: '', later: [] });
     expect(gold(lines)).toEqual(['requested | sam | ok', 'gated | system | wrong']);
-    expect(lines.at(-1)?.outcome).toBe('Reviews are turned off right now.');
+    expect(lines.at(-1)?.title).toBe('Refused: reviews are turned off');
   });
 
   test('a review asked again links to the earlier one and back', async () => {
@@ -266,7 +272,7 @@ describe('the trace of a review', () => {
     expect(asked.decision.kind).toBe('refuse');
     const steps = gold(traceOf(first)).slice(-2);
     expect(steps).toEqual(['requested | sam | ok', 'gated | system | wrong']);
-    expect(traceOf(first).at(-1)?.outcome).toBe('Reviews are turned off right now.');
+    expect(traceOf(first).at(-1)?.title).toBe('Refused: reviews are turned off');
   });
 
   test('a colleague turned away by the Reviews switch in chat leaves a request and a refusal in the trace', async () => {
@@ -304,7 +310,7 @@ describe('the trace of a review', () => {
     expect(q.held).toHaveLength(0);
     const lines = trace({ events: eventsOf([asked.id]), ending: 'failed', published: false, link: '', later: [] });
     expect(gold(lines)).toEqual(['requested | owner | ok', 'gated | system | wrong']);
-    expect(lines.at(-1)?.outcome).toBe('the PR is closed: nothing to review');
+    expect(lines.at(-1)?.title).toBe('Refused: the PR is closed');
   });
 
   test('the ladder climbs are ordered before the hand-over, at the time the review gave', async () => {

@@ -213,7 +213,7 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
   machine.beginTurn(t, 'system', 'thread');
   Object.assign(e, { task: k, title: f.title, url: f.url, rereview, began: now() });
   transition(e, 'reviewing', {
-    note: `${prId} at ${shortSha(f.head)}`,
+    note: `at ${shortSha(f.head)}`,
     data: { request: e.job ?? '', head: f.head, ...(rereview ? { rereview } : {}) },
   });
   save();

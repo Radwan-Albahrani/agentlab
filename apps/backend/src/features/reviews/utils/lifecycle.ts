@@ -3,7 +3,6 @@
 import {
   moveReview,
   resumedReview,
-  WAIT_TEXT,
   waitWords,
   type ReviewState,
   type WaitWhy,
@@ -37,16 +36,26 @@ function stepOf(from: ReviewState | undefined, to: ReviewState): Step {
   return to; // handed, publishing, failed, stopped
 }
 
-function titleOf(e: ReviewEntry, step: Step, to: ReviewState, how: Moved, was: Wait | undefined): string {
-  const id = e.id ?? '';
+// What the end of each wait reads as in the trace.
+const WAITED_TITLE: Readonly<Record<WaitWhy, string>> = {
+  slot: 'A slot is free, starting',
+  author_paused: 'Reviews resumed, starting',
+  sign_in: 'Signed in, starting',
+  limit: 'Limit reset, starting',
+  agent_restart: 'Agent is back, starting',
+  earlier_review: 'Earlier review ended, starting',
+  owner_answer: 'Answered, going on',
+  other: 'Wait over, starting',
+};
+
+function titleOf(step: Step, to: ReviewState, how: Moved, was: Wait | undefined): string {
   if (step === 'waiting') {
-    const why = how.why ?? 'other';
-    const words = waitWords(why, how.until);
+    const words = waitWords(how.why ?? 'other', how.until);
     return words.startsWith('waiting') ? `${words.charAt(0).toUpperCase()}${words.slice(1)}` : `Waiting: ${words}`;
   }
-  if (step === 'waited') return `Waiting ended: ${WAIT_TEXT[was?.why ?? 'other']}`;
-  if (step === 'started') return `Started the review of ${id}`;
-  if (step === 'reopened') return `Back on the review of ${id}`;
+  if (step === 'waited') return WAITED_TITLE[was?.why ?? 'other'];
+  if (step === 'started') return 'Review started';
+  if (step === 'reopened') return 'Back on the review';
   if (step === 'asked_owner') return 'Asked the owner a question';
   if (step === 'done') return DONE_TITLE[to] ?? to;
   if (step === 'handed') return 'Handed over its review';
@@ -71,7 +80,7 @@ export function transition(e: ReviewEntry, to: ReviewState, how: Moved = {}): bo
   e.state = next;
   if (same) return was?.until !== e.wait?.until;
   const step = stepOf(from, next);
-  record(keyOfEntry(e), step, titleOf(e, step, next, how, was), {
+  record(keyOfEntry(e), step, titleOf(step, next, how, was), {
     actor: how.actor ?? 'system',
     ...(how.note ? { outcome: how.note } : {}), // a wait's title already says what it waits for
     ...(how.link ? { link: how.link } : {}),
