@@ -1,9 +1,10 @@
 // The companion template a release carries (dist/companion-template), built by the launcher with the release: the
-// previous release's when none of its inputs changed (--previous <the previous release's folder>).
-//   prebuild.cli.ts [--previous <release folder>]
+// previous release's when none of its inputs changed (--previous <the previous release's folder>), or in a folder of
+// its own (--to <folder>: CI builds one and runs its tests).
+//   prebuild.cli.ts [--previous <release folder> | --to <folder>]
 import { errorText } from '@agentlab/platform/utils/text';
 import { Cause, Context, Effect, Layer } from 'effect';
-import { join, relative } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { Steps } from '@/core/steps.ts';
 import { Treehash } from '@/core/treehash.ts';
 import { REPO, Util } from '@/core/util.ts';
@@ -22,21 +23,20 @@ export class CompanionsPrebuildCli extends Context.Service<CompanionsPrebuildCli
   static make(build: CompanionsBuild): CompanionsPrebuildCliApi {
     return {
       run: (args, out, err) => {
-        const [flag, previous] = args;
-        return build
-          .prebuild(PREBUILT, flag === '--previous' && previous ? join(previous, relative(REPO, PREBUILT)) : null)
-          .pipe(
-            Effect.map((made) => {
-              out(`companion template ${made}\n`);
-              return 0;
+        const [flag, value] = args;
+        const into = flag === '--to' && value ? resolve(value) : PREBUILT;
+        return build.prebuild(into, flag === '--previous' && value ? join(value, relative(REPO, PREBUILT)) : null).pipe(
+          Effect.map((made) => {
+            out(`companion template ${made}\n`);
+            return 0;
+          }),
+          Effect.catchCause((cause) =>
+            Effect.sync(() => {
+              err(`${errorText(Cause.squash(cause))}\n`);
+              return 1;
             }),
-            Effect.catchCause((cause) =>
-              Effect.sync(() => {
-                err(`${errorText(Cause.squash(cause))}\n`);
-                return 1;
-              }),
-            ),
-          );
+          ),
+        );
       },
     };
   }

@@ -12,14 +12,18 @@ import { REPO, Util, type UtilApi } from '@/core/util.ts';
 import { StacksImagesService, type StacksImages } from '@/features/stacks/index.ts';
 import type { Fails } from '@/core/utils/calling.ts';
 import {
+  AGENTCTL_PRELOAD,
   BACKEND,
   ENTRY,
   keep,
   manifestText,
+  MIGRATIONS,
+  NOT_SHIPPED,
   packageOf,
   PREBUILT,
   README,
   TEST_GUARD,
+  TEST_FIXTURES,
   TEST_SUPPORT,
   testFiles,
   TESTS,
@@ -66,12 +70,14 @@ export class CompanionsBuildService extends Context.Service<CompanionsBuildServi
         const tests = yield* Effect.sync(() =>
           testFiles(readdirSync(join(repo, TESTS), { recursive: true, encoding: 'utf8' })),
         );
+        // a file the template ships: the companion's own code, a package it imports, or a test file (the shared ones
+        // are copied below); another app's code or a script is not there
+        const shipped = (f: string): boolean =>
+          f.startsWith(`${BACKEND}/`) ? own.has(f) : packageOf(f) ? inside.has(packageOf(f)) : f.startsWith('tests/');
         for (const test of tests) {
+          if (NOT_SHIPPED.includes(test)) continue;
           const reached = graph.reach([test]);
-          const only = reached.every((f) =>
-            f.startsWith(`${BACKEND}/`) ? own.has(f) : !packageOf(f) || inside.has(packageOf(f)),
-          );
-          if (!only) continue;
+          if (!reached.every(shipped)) continue;
           for (const f of reached) if (f.startsWith('tests/') && !f.startsWith(`${TEST_SUPPORT}/`)) shared.add(f);
         }
         const versions = (
@@ -102,6 +108,8 @@ export class CompanionsBuildService extends Context.Service<CompanionsBuildServi
             ...TEST_GUARD,
             ...p.tests,
             TEST_SUPPORT,
+            TEST_FIXTURES,
+            MIGRATIONS,
             ...p.packages,
             here,
           ],
@@ -120,9 +128,19 @@ export class CompanionsBuildService extends Context.Service<CompanionsBuildServi
             mkdirSync(dirname(join(dst, as)), { recursive: true });
             cpSync(join(REPO, rel), join(dst, as));
           });
-        for (const f of [...p.code, ...p.tests, ...TEST_GUARD, 'bunfig.toml']) yield* put(f);
+        for (const f of [...p.code, ...p.tests, ...TEST_GUARD]) yield* put(f);
+        yield* Effect.sync(() => {
+          const bunfig = readFileSync(join(REPO, 'bunfig.toml'), 'utf8');
+          writeFileSync(join(dst, 'bunfig.toml'), bunfig.replace(`, "${AGENTCTL_PRELOAD}"`, ''));
+        });
         yield* put(README, 'README.md');
         yield* copyTree(join(REPO, TEST_SUPPORT), join(dst, TEST_SUPPORT));
+        yield* copyTree(join(REPO, TEST_FIXTURES), join(dst, TEST_FIXTURES));
+        // the migrations the database code reads by path, which no import reaches
+        const databases = yield* Effect.sync(() =>
+          readdirSync(join(REPO, MIGRATIONS), { withFileTypes: true }).filter((e) => e.isDirectory()),
+        );
+        for (const { name } of databases) yield* copyTree(join(REPO, MIGRATIONS, name), join(dst, MIGRATIONS, name));
         for (const dir of p.packages) yield* copyTree(join(REPO, dir), join(dst, dir));
         yield* Effect.sync(() => {
           writeFileSync(
