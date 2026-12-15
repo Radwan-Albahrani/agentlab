@@ -1,7 +1,7 @@
 // `companion test <name>` on a fresh checkout of the template: the template as a release builds it (prebuild.cli.ts),
 // then the two commands it runs (bun install --frozen-lockfile, bun test) on a few test files that between them need
-// the guard (preload), the migrations, a fixture and a package. A test that reaches what the template does not ship, or
-// a guard that imports another app, fails here, not in a companion's checkout.
+// the guard (preload), the migrations, a fixture, a package and the shared harness. A test that reaches what the
+// template does not ship, or a guard that imports another app, fails here, not in a companion's checkout.
 import { afterAll, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,6 +13,7 @@ const SUBSET = [
   'tests/backend/channels/unit/migration.test.ts', // the migrations, read by path
   'tests/backend/companions/unit/settings-service.test.ts', // a fixture, read by path
   'tests/backend/core/unit/text.test.ts', // a package
+  'tests/backend/briefs/unit/errand-harness.test.ts', // the shared harness and every support file it imports
 ];
 
 const dir = mkdtempSync(join(tmpdir(), 'companion-template-'));

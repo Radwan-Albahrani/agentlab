@@ -39,6 +39,8 @@ export const NOT_SHIPPED = [
 // A fixture folder outside tests/backend that a shipped test reads by path.
 export const TEST_FIXTURES = 'tests/platform/companion/fixtures';
 export const MIGRATIONS = `${BACKEND}/drizzle`; // one folder per database, read by path (src/core/database.ts)
+// The folders of support files a companion's own tests may use (the template ships each with what it imports)
+export const SUPPORT = ['tests/support', `${TESTS}/support`];
 // What the companion's tests share, fixtures they read by path included
 export const TEST_SUPPORT = `${TESTS}/support/companion`;
 // The test guard the repo's bunfig.toml preloads, and the watch thread it starts: without them no `bun test` runs.
