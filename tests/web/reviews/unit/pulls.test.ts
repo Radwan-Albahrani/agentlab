@@ -166,8 +166,10 @@ describe('pull requests', () => {
       outcome: 'Waiting: usage limit until 2:30 PM',
       wait: { why: 'limit', since: 1, until: 2 },
     };
+    // a wait the companion names itself is a wait, not the queue: the same words as the card and the trace, no "Queued"
     expect(reviewState(pull({ review: limited }), false)).toMatchObject({
-      detail: 'waiting: usage limit until 2:30 PM', // the time keeps its capitals
+      word: 'Waiting',
+      detail: 'usage limit until 2:30 PM', // the time keeps its capitals
     });
     expect(reviewLabel(pull({}))).toBe('Review');
     expect(reviewLabel(pull({ review: review('done') }))).toBe('Review again');

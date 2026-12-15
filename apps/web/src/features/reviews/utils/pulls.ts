@@ -155,6 +155,10 @@ export function waitWords(outcome: string): string {
   return `${outcome.charAt(0).toLowerCase()}${outcome.slice(1)}`;
 }
 
+/** A wait the companion names itself (the usage limit, the agent's sign-in): the review is waiting, not queued. */
+export const namedWait = (r: { wait?: { why: string } | undefined }): boolean =>
+  r.wait?.why === 'limit' || r.wait?.why === 'sign_in';
+
 /** Where its review stands, in the words of the row's chip; `starting`: asked for here, not yet answered. */
 export function reviewState(p: Pull, starting: boolean): StateWord | null {
   const r = p.review;
@@ -162,6 +166,9 @@ export function reviewState(p: Pull, starting: boolean): StateWord | null {
   if (!r) return null;
   const place = r.run && !r.run.done ? `${r.run.n} of ${r.run.of}` : undefined;
   // a queued review that waits says why, in the words the companion gives it ('Waiting for a free slot')
+  if (r.status === 'queued' && namedWait(r)) {
+    return { word: 'Waiting', detail: waitWords(r.outcome).replace(/^waiting: /, ''), tone: 'idle' };
+  }
   if (r.status === 'queued') return { word: 'Queued', detail: r.wait ? waitWords(r.outcome) : place, tone: 'idle' };
   if (r.status === 'paused' && r.signin) return { word: capitalize(SIGNIN_LABEL), tone: 'warn', toned: true };
   if (r.status === 'paused') return { word: 'Paused', detail: resumesLabel(r.resumes_at), tone: 'warn' };

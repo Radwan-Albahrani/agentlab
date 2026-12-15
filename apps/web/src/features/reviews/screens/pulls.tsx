@@ -20,6 +20,7 @@ import {
   sectionsOf,
   SORTS,
   sizeLine,
+  namedWait,
   waitWords,
   watchesByPull,
   watchState,
@@ -284,7 +285,7 @@ function reviewLine(p: Pull): [string, Tone] {
   if (p.outcome === 'reviewing' && r?.status === 'paused')
     return [`Paused for the usage limit · ${resumesLabel(r.resumes_at)}`, 'warn'];
   if (p.outcome === 'reviewing' && r?.status === 'queued' && r.wait)
-    return [`Queued · ${waitWords(r.outcome)}`, 'info'];
+    return [namedWait(r) ? r.outcome : `Queued · ${waitWords(r.outcome)}`, 'info'];
   if (p.outcome === 'reviewing') return [r?.status === 'queued' ? 'Queued for review' : 'Being reviewed now', 'info'];
   if (p.outcome === 'failed') return ['The review failed', 'bad'];
   return [p.draft ? 'Draft · not reviewed yet' : 'Not reviewed yet', 'idle'];

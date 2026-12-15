@@ -450,21 +450,31 @@ function Timeline({ t, who, look, label }: { t: Task; who: string; look: Look; l
   );
 }
 
+/** The glyph of a trace step: a wait is a clock, a failure or refusal an alert, a stop a cross, a gap a dot of info. */
+function traceGlyph(l: TraceLine): ['check' | 'clock' | 'alert' | 'close' | 'info', 'bad' | undefined] {
+  if (!l.recorded) return ['info', undefined];
+  if (!l.ok || l.step === 'failed') return ['alert', 'bad'];
+  if (l.step === 'waiting') return ['clock', undefined];
+  if (l.step === 'stopped') return ['close', undefined];
+  return ['check', undefined];
+}
+
 /** A review's steps in order, each with who did it, what came of it and when; a step that should be there and is not
  * recorded says so, and a re-review links to the earlier review and back. */
 function ReviewTrace({ lines, base }: { lines: TraceLine[]; base: string }) {
   return (
     <Group header="Trace" footer="Every step of this review, in the order it happened.">
       {lines.map((l, i) => {
-        const detail = l.recorded ? [l.actor, l.outcome].filter(Boolean).join(' · ') : 'Not recorded';
+        // the system is the default actor: only a person, the agent, GitHub or the guard is named
+        const who = l.actor === 'system' ? '' : l.actor;
+        const detail = l.recorded ? [who, l.outcome].filter(Boolean).join(' · ') : 'Not recorded';
+        const [icon, tone] = traceGlyph(l);
         const when = l.at === null ? '' : `${dayLabel(l.at) === 'Today' ? '' : `${dayLabel(l.at)} `}${timeOfDay(l.at)}`;
         const open = l.to ? page(`${base}/${encodeURIComponent(l.to)}`) : l.link ? link(l.link) : undefined;
         return (
           <Row
             key={`${i}:${l.step}`}
-            icon={
-              <GlyphTile icon={l.ok ? (l.recorded ? 'check' : 'clock') : 'alert'} tone={l.ok ? undefined : 'bad'} />
-            }
+            icon={<GlyphTile icon={icon} tone={tone} />}
             title={
               <>
                 {l.title}
@@ -553,6 +563,8 @@ export function CaseView({ d, id }: { d: Companion; id: string }) {
   const quiet = t.view.kind === 'team_look' || t.view.kind === 'digest';
   const from = quiet && t.source && t.source !== out ? t.source : '';
   const [label, tone] = PHASE_PILL[t.view.phase];
+  // a review's result (approved, changes requested, failed, stopped) is its trace's last ending step
+  const ended = t.trace?.findLast((l) => l.recorded && ['done', 'failed', 'stopped'].includes(l.step))?.title ?? '';
   return (
     <Screen
       title={t.title || who}
@@ -562,7 +574,7 @@ export function CaseView({ d, id }: { d: Companion; id: string }) {
           <Status tone={tone} live={running(t)}>
             {label}
           </Status>
-          <StatusPart>{[kindChip(t), partyOf(t, who), where].filter(Boolean).join(' · ')}</StatusPart>
+          <StatusPart>{[ended, kindChip(t), partyOf(t, who), where].filter(Boolean).join(' · ')}</StatusPart>
         </>
       }
     >
