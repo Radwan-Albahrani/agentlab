@@ -1,11 +1,12 @@
 // The companion under test (tests/conftest.py): fake secrets and folders (env.ts, first), the real Slack transport on
 // a recording fake Slack, T3 reached only through spies, and a fresh state before every test. Each test file imports
 // this first and calls fresh() in its beforeEach; what a module of its own keeps between tests it resets there too.
-import { OWNERS, config } from './env.ts';
+import { COMP, OWNERS, config } from './env.ts';
 import { mock, spyOn } from 'bun:test';
 import type { ChatRecord } from '@agentlab/core/bridge';
 import type { ChatApp } from '@agentlab/core/chat-apps';
 import { App } from '@slack/bolt';
+import { chatStates } from '#backend/src/features/chat-state/schema.ts';
 import { chat, useSlack } from '#backend/src/features/channels/index.ts';
 import { SlackTransport } from '@agentlab/platform/chat/slack/transport';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
@@ -59,6 +60,7 @@ export async function fresh(): Promise<FakeSlack> {
   mock.restore();
   await wire();
   await settled();
+  COMP.db.delete(chatStates).run(); // the chats a test tied to their records are not the next test's
   jobs.useInline();
   bot.reset();
   user.reset();

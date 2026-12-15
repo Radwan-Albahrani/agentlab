@@ -38,7 +38,8 @@ beforeEach(async () => {
   };
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await settled(); // a chat's settle a test set going lands in that test, not the next
   bot.conversations = originals.conversations;
   bot.files = originals.files;
   bot.filesUploadV2 = originals.upload;
