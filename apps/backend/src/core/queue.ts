@@ -57,15 +57,30 @@ export function fromHost<E extends Error>(error: E, host: string): E {
   return error;
 }
 
-export function failureLine(error: Error): string {
-  const { status, host } = error as Upstream;
-  const page = error.message.search(HTML);
+// A job can fail with anything thrown, not only an Error: a string, an object, or nothing at all.
+function messageOf(error: unknown): string {
+  if (typeof error === 'string') return error;
+  const message = (error as { message?: unknown } | null | undefined)?.message;
+  if (typeof message === 'string' && message) return message;
+  if (error === undefined || error === null) return 'it failed without saying why';
+  if (typeof error !== 'object') return String(error);
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return String(error);
+  }
+}
+
+export function failureLine(error: unknown): string {
+  const { status, host } = (error ?? {}) as Upstream;
+  const message = messageOf(error);
+  const page = message.search(HTML);
   if (typeof status === 'number' && status > 0) {
     // what the upstream said in words (a GraphQL error), when it said any and did not answer with a page
-    const first = page >= 0 ? '' : (error.message.split('\n')[0] ?? '');
+    const first = page >= 0 ? '' : (message.split('\n')[0] ?? '');
     const words = first && first.length <= LINE_MAX && !first.startsWith('GraphQL Error (Code') ? `: ${first}` : '';
     return `the upstream answered ${status}${host ? ` (${host})` : ''}${words}`;
   }
-  if (page >= 0) return `${error.message.slice(0, page).replace(/[\s:-]+$/, '')} (a page, left out)`.slice(0, LINE_MAX);
-  return (error.message.split('\n')[0] ?? '').slice(0, LINE_MAX);
+  if (page >= 0) return `${message.slice(0, page).replace(/[\s:-]+$/, '')} (a page, left out)`.slice(0, LINE_MAX);
+  return (message.split('\n')[0] ?? '').slice(0, LINE_MAX);
 }
