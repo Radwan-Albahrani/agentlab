@@ -62,12 +62,12 @@ function messageOf(error: unknown): string {
   if (typeof error === 'string') return error;
   const message = (error as { message?: unknown } | null | undefined)?.message;
   if (typeof message === 'string' && message) return message;
-  if (error === undefined || error === null) return 'it failed without saying why';
-  if (typeof error !== 'object') return String(error);
+  if (error === null) return 'it failed without saying why';
+  if (typeof error === 'number' || typeof error === 'boolean' || typeof error === 'bigint') return `${error}`;
   try {
-    return JSON.stringify(error);
+    return JSON.stringify(error) ?? 'it failed without saying why';
   } catch {
-    return String(error);
+    return 'it failed with something that cannot be shown';
   }
 }
 
