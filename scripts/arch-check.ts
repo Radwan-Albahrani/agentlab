@@ -192,8 +192,11 @@ function rawPosts(file: string, root: string): Violation[] {
 }
 
 // The reviews service is the only place a review is requested and a review's state is written: a review job is queued by
-// the request's own files, and a review's lifecycle state moves in lifecycle.ts alone (every other file asks for it).
-const QUEUES_REVIEWS = new Set(['request.ts', 'queue.ts', 'join.ts', 'run.ts', 'jobs.ts']);
+// queue.ts (request.ts asks it to; jobs.ts defines the jobs and run.ts handles them), a review's lifecycle state moves in
+// lifecycle.ts alone (every other file asks for it), and the review's status is posted by the service only.
+const QUEUES_REVIEWS = new Set(['queue.ts', 'jobs.ts', 'run.ts']);
+const REVIEW_STATUS_POST = /\bchat\.update\(/;
+const REVIEW_STATUS_WORDS = /\b(?:review_batch|ReviewEntry|ReviewBatch|statusNote|keepPosted)\b/;
 const REVIEW_JOB = /\b(?:reviewJob|batchJob)\b/;
 const REVIEW_STATE_WRITE = /\b(?:moveReview|resumedReview)\(|\be\.state\s*=[^=]/;
 const REVIEW_ROW_WRITE = /\b(?:insert|update|delete)\(\s*reviews\b|\binto\(\s*reviews\b/;
@@ -206,7 +209,7 @@ function reviewService(file: string, root: string): Violation[] {
   const inside = f.feature === 'reviews';
   const name = f.inner.split('/').at(-1) ?? '';
   const text = readFileSync(join(root, file), 'utf8');
-  if (!/reviewJob|batchJob|addFlow|moveReview|resumedReview|e\.state|reviews\b/.test(text)) return [];
+  if (!/reviewJob|batchJob|addFlow|moveReview|resumedReview|e\.state|reviews\b|chat\.update/.test(text)) return [];
   const code = transpilerFor(file).transformSync(text);
   const found: string[] = [];
   const queues = !inside || !QUEUES_REVIEWS.has(name);
@@ -220,6 +223,9 @@ function reviewService(file: string, root: string): Violation[] {
   }
   if (!inside && file !== SAVES_REVIEW_ROWS && REVIEW_ROW_WRITE.test(code)) {
     found.push('writes the reviews table; only the reviews service does');
+  }
+  if (!inside && REVIEW_STATUS_POST.test(code) && REVIEW_STATUS_WORDS.test(code)) {
+    found.push("posts a review's status; the reviews service posts it, from its one view");
   }
   return found.map((why) => ({
     place: 'apps/backend',

@@ -122,8 +122,11 @@ test('a review is requested and its state written by the reviews service alone',
   const r = tree({
     'apps/backend/src/features/reviews/index.ts': 'export {};\n',
     // the service's own files: they queue the job and move the state
-    'apps/backend/src/features/reviews/utils/request.ts':
+    'apps/backend/src/features/reviews/utils/queue.ts':
       "import { reviewJob } from '@/x';\njobs.enqueue(reviewJob, {});\n",
+    // the request asks queue.ts; it never queues itself
+    'apps/backend/src/features/reviews/utils/request.ts':
+      "import { reviewJob } from '@/x';\nexport const f = () => jobs.enqueue(reviewJob, {});\n",
     'apps/backend/src/features/reviews/utils/lifecycle.ts': 'e.state = moveReview(e.state, to);\n',
     // another file of the service: it asks, it never queues or writes the state
     'apps/backend/src/features/reviews/utils/other.ts':
@@ -138,15 +141,19 @@ test('a review is requested and its state written by the reviews service alone',
       'const reviewJob = (d) => ({ d });\nexport const f = (d) => d.jobs.add(1, 2, reviewJob(d));\n',
     'apps/backend/src/features/watches/utils/state.ts': "export const f = (e) => moveReview(e.state, 'failed');\n",
     'apps/backend/src/features/watches/utils/rows.ts': 'export const f = (db) => db.update(reviews).set({}).run();\n',
+    'apps/backend/src/features/watches/utils/status.ts':
+      'export const f = (e: ReviewEntry) => chat.update(e.channel, e.msg, cardOf(e));\n',
     'apps/backend/src/features/tasks/index.ts': 'export {};\n',
     'apps/backend/src/features/tasks/repository.ts': 'export const f = (db) => db.insert(reviews).values({}).run();\n',
   });
   expect(rules(check(r), 'review-service')).toEqual([
     'review-service apps/backend/src/features/reviews/utils/other.ts',
     'review-service apps/backend/src/features/reviews/utils/other.ts',
+    'review-service apps/backend/src/features/reviews/utils/request.ts',
     'review-service apps/backend/src/features/watches/utils/queues.ts',
     'review-service apps/backend/src/features/watches/utils/rows.ts',
     'review-service apps/backend/src/features/watches/utils/state.ts',
+    'review-service apps/backend/src/features/watches/utils/status.ts',
   ]);
 });
 
