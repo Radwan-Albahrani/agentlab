@@ -180,7 +180,7 @@ export const api = {
     get<CasePage>(`/api/companions/${name}/cases?show=${show}&limit=${limit}`),
   companionTasks: (name: string, f: TaskQuery) =>
     get<TaskPage>(
-      `/api/companions/${name}/tasks?${q({ kind: f.kind, outcome: f.outcome, who: f.who, page: String(f.page), limit: String(f.limit) })}`,
+      `/api/companions/${name}/tasks?${q({ kind: f.kind, outcome: f.outcome, who: f.who, page: String(f.page), limit: String(f.limit), q: f.q ?? '' })}`,
     ),
   companionTask: (name: string, id: string) => get<Task>(`/api/companions/${name}/tasks/${encodeURIComponent(id)}`),
   companionSecretValue: (name: string, file: string) =>

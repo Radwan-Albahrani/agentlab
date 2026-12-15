@@ -14,13 +14,6 @@ export function app(): GitHub | null {
   return github.app();
 }
 
-export function noApp(): string {
-  return 'the GitHub App is not set up yet (Secrets: github-app-id.txt and github-app-key.pem)';
-}
-
-// What anyone who asks for a review hears while the Reviews switch is off.
-export const OFF = 'Reviews are turned off right now.';
-
 // [key, task] of the newest review of this PR, or [null, null].
 export function latest(prId: string): [string, Task] | [null, null] {
   return newestReviews([prId]).get(prId) ?? [null, null];

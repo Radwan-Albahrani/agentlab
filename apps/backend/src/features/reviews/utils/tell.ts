@@ -9,10 +9,12 @@ export function tell(
   title: string,
   md?: string,
   note: string | null = null,
+  task?: string,
 ): Promise<string | null> {
   // with nobody to name it is a notice in that thread, never a message to a made-up person
   return send({
     source: by ? 'review' : 'notice',
+    ...(task ? { task } : {}),
     to: by ? chat.name(by) : chat.channelName(channel) || 'a thread',
     title: title.slice(0, 200),
     text: md ?? title,

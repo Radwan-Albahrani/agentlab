@@ -28,7 +28,7 @@ export const events = sqliteTable(
     detail: text('detail'),
     ok: integer('ok', { mode: 'boolean' }).notNull().default(true),
   },
-  (t) => [index('events_at').on(t.at), index('events_kind').on(t.kind, t.at)],
+  (t) => [index('events_at').on(t.at), index('events_kind').on(t.kind, t.at), index('events_task').on(t.task, t.at)],
 );
 
 // Every message that went to a person or channel, once, whatever produced it (CompanionStore.sent): the hub's Sent list
@@ -57,6 +57,7 @@ export const messages = sqliteTable(
     index('messages_at').on(t.at),
     index('messages_source').on(t.source, t.at),
     index('messages_ts').on(t.channel, t.ts),
+    index('messages_task').on(t.task, t.at),
   ],
 );
 
@@ -279,6 +280,7 @@ export const PullReview = z.object({
   detail: Detail.optional(),
   run: RunPos.optional(),
   job: z.string().optional(), // its review job's id: the hub reads its state (waiting, retrying, failed) from the jobs API
+  wait: z.object({ why: z.string(), since: z.number() }).optional(), // while it waits: why and since when (epoch ms)
 });
 export type PullReview = z.infer<typeof PullReview>;
 

@@ -13,7 +13,8 @@ import { Database, type Db } from '@/core/database.ts';
 import { Runner } from '@/core/runner.ts';
 import { settings as settingsTable } from './schema.ts';
 import { pollOptions, pollVoters, pollsTable as polls } from '@/features/posts/index.ts';
-import { pullLabels, pulls } from '@/features/reviews/index.ts';
+import { trace, type TraceLine } from '@/features/conversations/index.ts';
+import { pullLabels, pulls, reviews } from '@/features/reviews/index.ts';
 import { schema, TasksReaderRepository } from '@/features/tasks/index.ts';
 import {
   caseless,
@@ -64,7 +65,17 @@ export interface CompanionReads {
   task(id: string): [Task, Json[]] | undefined;
   // a page of tasks (of a kind, by how it went, asked by `who`: '' is the owner, undefined anyone) and every filter's
   // count over all of them, read with grouped COUNT queries
-  tasks(kind: TaskKind, outcome: TaskOutcome, who: string | undefined, page: number, limit: number): TaskPage;
+  // `q`: only those whose title or asker holds every word, or that review the pull request it names
+  tasks(
+    kind: TaskKind,
+    outcome: TaskOutcome,
+    who: string | undefined,
+    page: number,
+    limit: number,
+    q?: string,
+  ): TaskPage;
+  // the review's timeline (conversations' trace); undefined when the task is not a review
+  trace(id: string): TraceLine[] | undefined;
   pull(id: string): Json | undefined;
   pollOpen(id: string): boolean;
   // the case's thread was saved: there is something to copy again
@@ -110,7 +121,8 @@ export class CompanionsReaderRepository extends Context.Service<
       db.all(sql`select 1 from pragma_table_info('messages') where name = 'why'`).length > 0;
 
     // Vacation mode's and the team watch's events have a page of their own; the feed shows none of them.
-    const OWN_PAGE = [...VACATION_EVENT_KINDS, ...TEAM_EVENT_KINDS];
+    // A review's trace steps show on the review's case screen only.
+    const OWN_PAGE = [...VACATION_EVENT_KINDS, ...TEAM_EVENT_KINDS, 'trace'];
 
     // The activity feed, newest first: what happened (the events) and the messages that went out, each message one line:
     // a notice to the owner only when it did not go.
@@ -242,6 +254,63 @@ export class CompanionsReaderRepository extends Context.Service<
       }
     };
 
+    // The review `id` as a timeline (conversations' trace): its events on its own key and on its request's, the review row
+    // and the earlier and later reviews of the same pull request. None for a task that is not a review.
+    const readTrace = (id: string) =>
+      Effect.gen(function* tracing() {
+        const db = yield* Database;
+        const review = db.select().from(reviews).where(eq(reviews.taskId, id)).get();
+        const status = db.select({ s: tasks.status }).from(tasks).where(eq(tasks.id, id)).get()?.s;
+        if (!review || !status) return undefined;
+        const keys = [id, ...(review.requestId ? [review.requestId] : [])];
+        const happened = db
+          .select()
+          .from(events)
+          .where(inArray(events.task, keys))
+          .orderBy(asc(events.at), asc(events.id))
+          .all()
+          .map(eventRow);
+        const titleOf = (taskId: string): { id: string; title: string } => {
+          const t = db.select({ title: tasks.title }).from(tasks).where(eq(tasks.id, taskId)).get();
+          return { id: taskId, title: t?.title ?? taskId };
+        };
+        const later = db
+          .select({ id: reviews.taskId })
+          .from(reviews)
+          .where(eq(reviews.rereviewOf, id))
+          .all()
+          .map((r) => titleOf(r.id));
+        return trace({
+          events: happened,
+          ending: OUTCOME.done.includes(status) ? 'done' : OUTCOME.failed.includes(status) ? 'failed' : 'working',
+          published: Boolean(review.published),
+          link: review.publish?.url ?? '',
+          earlier: review.rereviewOf ? titleOf(review.rereviewOf) : undefined,
+          later,
+        });
+      });
+
+    // The tasks that are reviews of a pull request the words name: owner/repo#N, repo#N, a pull request's URL.
+    const reviewMatch = (words: string): SQL | undefined => {
+      const url = /github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)/i.exec(words);
+      const named = /^([^\s#]+)#(\d+)$/.exec(words.trim());
+      const [repo, number] = url ? [url[1], url[2]] : named ? [named[1], named[2]] : [];
+      if (!repo || !number) return undefined;
+      const same = repo.includes('/')
+        ? sql`lower(${reviews.repo}) = ${repo.toLowerCase()}`
+        : sql`lower(${reviews.repo}) like ${`%/${escapeLike(repo.toLowerCase())}`} escape '\\'`;
+      return sql`${tasks.id} in (select ${reviews.taskId} from ${reviews} where ${same} and ${reviews.number} = ${Number(number)})`;
+    };
+
+    // The tasks whose title or asker holds every word (any case), or that are a review of the pull request the words name.
+    const wordsMatch = (words: string): SQL | undefined => {
+      const text = sql`lower(coalesce(nullif(${tasks.headline}, ''), ${tasks.title}) || ' ' || coalesce(${tasks.requester}, ''))`;
+      const parts = words.split(/\s+/).filter(Boolean);
+      const match = and(...parts.map((w) => sql`${text} like ${`%${escapeLike(w.toLowerCase())}%`} escape '\\'`));
+      const review = reviewMatch(words);
+      return review ? or(match, review) : match;
+    };
+
     const open = (folder: string): CompanionReads => {
       const path = join(folder, 'companion.db');
       return {
@@ -292,12 +361,7 @@ export class CompanionsReaderRepository extends Context.Service<
               return db.select().from(decisions).orderBy(asc(decisions.atMs)).all().map(decisionRow);
             }),
           ),
-        find: (words, limit) => {
-          const text = sql`lower(coalesce(nullif(${tasks.headline}, ''), ${tasks.title}) || ' ' || coalesce(${tasks.requester}, ''))`;
-          const parts = words.split(/\s+/).filter(Boolean);
-          const match = and(...parts.map((w) => sql`${text} like ${`%${escapeLike(w.toLowerCase())}%`} escape '\\'`));
-          return read(path, [], readTasks(false, match, limit, 0));
-        },
+        find: (words, limit) => read(path, [], readTasks(false, wordsMatch(words), limit, 0)),
         cases: (show, limit) => {
           const none: CasePage = { counts: { you: 0, open: 0, all: 0 }, cases: [], total: 0 };
           return read(
@@ -338,7 +402,8 @@ export class CompanionsReaderRepository extends Context.Service<
               return found ? ([found, yield* readPolls] as [Task, Json[]]) : undefined;
             }),
           ),
-        tasks: (kind, outcome, who, page, limit) => {
+        trace: (id) => read(path, undefined, readTrace(id)),
+        tasks: (kind, outcome, who, page, limit, q = '') => {
           const none: TaskPage = {
             counts: {
               kind: { all: 0, task: 0, review: 0, errand: 0 },
@@ -358,6 +423,8 @@ export class CompanionsReaderRepository extends Context.Service<
               const byKind = kind === 'all' ? [] : [eq(tasks.kind, kind)];
               const byOutcome = outcome === 'any' ? [] : [inArray(tasks.status, OUTCOME[outcome])];
               const byWho = who === undefined ? [] : [sql`${asker} = ${who}`];
+              const found = q.trim() ? wordsMatch(q.trim()) : undefined;
+              const byWords = found ? [found] : [];
               const countBy = (column: SQL | typeof tasks.kind, where: SQL[]): Map<string, number> =>
                 new Map(
                   db
@@ -368,8 +435,8 @@ export class CompanionsReaderRepository extends Context.Service<
                     .all()
                     .map((r) => [String(r.k ?? ''), r.n]),
                 );
-              const kinds = countBy(tasks.kind, [...byOutcome, ...byWho]);
-              const statuses = countBy(sql`${tasks.status}`, [...byKind, ...byWho]);
+              const kinds = countBy(tasks.kind, [...byOutcome, ...byWho, ...byWords]);
+              const statuses = countBy(sql`${tasks.status}`, [...byKind, ...byWho, ...byWords]);
               const asked = countBy(asker, []);
               const sum = (m: Map<string, number>): number => [...m.values()].reduce((a, b) => a + b, 0);
               const counts: TaskCounts = {
@@ -391,12 +458,12 @@ export class CompanionsReaderRepository extends Context.Service<
               };
               const total = counts.kind[kind];
               const at = limit > 0 ? Math.max(0, Math.min(page, Math.floor((total - 1) / limit))) : 0;
-              const filters = [...byKind, ...byOutcome, ...byWho];
-              const found =
+              const filters = [...byKind, ...byOutcome, ...byWho, ...byWords];
+              const shown =
                 limit > 0
                   ? yield* readTasks(false, filters.length ? and(...filters) : undefined, limit, at * limit)
                   : [];
-              return { counts, tasks: found, total, page: at };
+              return { counts, tasks: shown, total, page: at };
             }),
           );
         },

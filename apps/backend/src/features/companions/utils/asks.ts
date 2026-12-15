@@ -141,7 +141,9 @@ async function perform(data: AskData, job: Job): Promise<Outcome> {
     case 'test':
       return outcomeOf(await notices.test(ask.app));
     case 'review': {
-      const problem = await reviews.request(ask.repo, ask.number);
+      const problem = reviews.problemOf(
+        await reviews.request({ pr: { repo: ask.repo, number: ask.number }, via: 'hub' }),
+      );
       if (problem) COMP.event('failed', `Could not review ${ask.repo}#${ask.number}`, { detail: problem, ok: false });
       return outcomeOf(problem);
     }

@@ -233,12 +233,12 @@ test("the Python companion's review queue and a batch's start retries don't stop
   try {
     const restarted = state.reload();
     expect('review_queue' in restarted).toBe(false);
-    expect(restarted.review_batch?.prs).toEqual([{ id: 'o/r#3', url: entry.url, state: 'queued' }]);
+    expect(restarted.review_batch?.prs).toEqual([{ id: 'o/r#3', url: entry.url, state: 'requested' }]);
     state.save();
     const rows = COMP.storeAll();
     expect(rows['review_queue']).toEqual([{ id: 'o/r#3', repo: 'o/r', number: 3, origin: null }]); // the migration's
     expect((rows['review_batch'] as { prs: unknown[] }).prs).toEqual([
-      { id: 'o/r#3', url: entry.url, state: 'queued' },
+      { id: 'o/r#3', url: entry.url, state: 'requested' },
     ]);
   } finally {
     COMP.storeDelete(['review_queue', 'review_batch']);

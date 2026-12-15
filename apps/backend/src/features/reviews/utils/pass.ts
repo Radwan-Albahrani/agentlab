@@ -2,8 +2,10 @@
 import { stacksTick } from './ask.ts';
 import { keepPosted, tidy } from './card.ts';
 import { followEnded, followReruns, settle } from './finish.ts';
+import { recordRefusals } from './guard.ts';
 import { declineQueued, requeueLost } from './run.ts';
-import { keepSlots, useSlots } from './slots.ts';
+import { resumePublishing } from './publish.ts';
+import { keepSlots, markSlotWaits, useSlots } from './slots.ts';
 
 // The 1.5 s pass's part: stacks moved on, the batch's reviews followed to their end, colleagues kept posted.
 export async function tick(): Promise<void> {
@@ -12,6 +14,9 @@ export async function tick(): Promise<void> {
   await tidy();
   await declineQueued(); // before requeueLost, which would put a lost one back in line
   await requeueLost();
+  markSlotWaits();
+  await recordRefusals();
+  await resumePublishing(); // before settle: a review handed over when the companion went away is posted again
   await settle();
   await keepSlots();
   await followEnded();

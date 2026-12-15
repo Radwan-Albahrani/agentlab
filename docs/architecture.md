@@ -926,6 +926,25 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   Someone else's pull request
   is declined. It works with vacation mode on: the vacation path hands it to the reviews instead of drafting a reply for
   the owner, and records it in the digest and the hub's vacation list.
+- **One service for a review** (`apps/backend/src/features/reviews`). Every source asks the same way:
+  `reviews.request({pr, by, via, rereview?, approvedBy?})` with `via` one of chat, hub, docket or agent (a thread reply is
+  not a request: it routes text into a running chat). Its one gate (`utils/gate.ts`) says go, queue (follow the review
+  going, or queue behind a running older head), hold (with a reason, and when to look again) or refuse (with a reason and
+  the words to tell the asker); the answer is recorded and told through the one renderer (`utils/view.ts`: the batch card,
+  a colleague's status line, the hub's rows and the case screen all read one review view, through conversations' head).
+  A request's id is its review job's id. Its lifecycle is the XState machine in `review.machine.ts`: requested, waiting
+  (why: slot, author_paused, sign_in, limit, agent_restart, earlier_review, owner_answer, other; since when), reviewing,
+  handed, publishing, then approved or changes (posted, done), or asked, failed, stopped; only `utils/lifecycle.ts`
+  moves a state, and a restart picks a review up with `resume` (a handed review goes on to publishing and is posted again
+  from its review file). Entries stored before the lifecycle map onto it when read (queued is requested, paused is
+  waiting for the sign-in or the usage limit, waiting is waiting for the owner's answer); the migration only adds columns
+  and indexes. Every transition, gate decision, ladder choice, wait, restart, publish result and review-guard refusal
+  is one `trace` event on the review's key (its request's id until its task exists), and `conversations.trace` builds the
+  review's timeline from them (an older review shows the events it has, and a step that should be there and is not
+  recorded reads "not recorded"). The hub's case screen of a review shows it, a Reviews row opens it, search finds a
+  review by `owner/repo#N` or a PR address, and a re-review links to the earlier one and back. `scripts/arch-check.ts`
+  (`review-service`) fails any file outside the service that queues a review job, moves a review's state or writes the
+  reviews table.
 - **Storage** shows each disk's real filesystem and size, live btrfs conversion progress, and disk images no agent
   uses (look inside, archive or delete, admins only; the same as `agentctl disk`).
 - The gate allows any verified user with an agent onto `hub_domain` (admins always); `coolify_domain` stays admins only.

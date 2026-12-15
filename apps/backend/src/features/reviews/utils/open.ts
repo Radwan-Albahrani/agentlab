@@ -10,11 +10,14 @@ import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import { GitHubError } from '@/features/github/index.ts';
 import type { Review, ReviewEntry } from './shapes.ts';
-import { moveReview } from '@/features/reviews/review.machine.ts';
-import { askers, barredEntry, batch, threadOf } from './batch.ts';
+import { askers, batch, threadOf } from './batch.ts';
 import { show } from './card.ts';
+import { OFF } from './gate.ts';
 import { boxes, config, key, log, machine, newTask, prompts, reviewOf, save, state, tasks, COMP } from './host.ts';
-import { app, latest, now, OFF } from './lookup.ts';
+import { transition } from './lifecycle.ts';
+import { app, latest, now } from './lookup.ts';
+import { record } from './record.ts';
+import { barredEntry, startDecision } from './request.ts';
 import * as brief from './prompts.ts';
 import * as pulls from './pulls.ts';
 import { short, type Queued } from './read.ts';
@@ -29,8 +32,8 @@ export class StartFailedError extends Error {
 
 // The PR was closed or merged before its review could start: nothing to review, and nothing for anyone to fix.
 export class PrNotOpenError extends Error {
-  constructor(prState: string) {
-    super(`the PR is ${prState}`);
+  constructor(why: string) {
+    super(why);
     this.name = 'PrNotOpenError';
   }
 }
@@ -58,14 +61,58 @@ const askRung: triage.Ask = async (prompt, rung) => {
   }
 };
 
+// Each rung the ladder asks is recorded on the review's trace (which rung, how long, whether it gave a usable answer).
+function recorded(key: string): triage.Ask {
+  return async (prompt, rung) => {
+    const began = Date.now();
+    const text = await askRung(prompt, rung);
+    if (key) {
+      record(key, 'sized', `Asked the ${rung} tier to size it`, {
+        actor: 'system',
+        outcome: text === null ? 'no usable answer: failed, too slow or the agent was away' : 'answered',
+        ok: text !== null,
+        data: { rung, ms: Date.now() - began },
+      });
+    }
+    return text;
+  };
+}
+
+// What sizing chose, in one line for the trace: who sized it, who leads and how many lanes run.
+function planData(plan: triage.Plan): Record<string, unknown> {
+  return {
+    sized: plan.sized,
+    reviewer: plan.reviewer.model,
+    lanes: plan.lanes.length,
+    ...(plan.deepWhy ? { deep_why: plan.deepWhy } : {}),
+  };
+}
+
 // The tiers and lanes the sizing ladder picks for the PR (`triage.ladder`, which always ends in a plan), or the one
 // tier the owner fixed for reviews. Null (the plain brief on the agent's default model) only when the agent's Accounts
-// reports no models.
-export async function size(f: pulls.Facts): Promise<triage.Plan | null> {
+// reports no models. `key`: the review's trace, where each rung and the choice are recorded.
+export async function size(f: pulls.Facts, key = ''): Promise<triage.Plan | null> {
   const view = await t3.models();
-  if (!view?.tiers) return null;
+  if (!view?.tiers) {
+    if (key)
+      record(key, 'sized', 'No models to size with', {
+        actor: 'system',
+        outcome: 'the plain brief on the default model',
+      });
+    return null;
+  }
   const fixed = view.settings.uses.reviews;
-  if (fixed !== 'ladder') return triage.fixed(fixed);
+  if (fixed !== 'ladder') {
+    const plan = triage.fixed(fixed);
+    if (key) {
+      record(key, 'sized', `Fixed tier: ${fixed}`, {
+        actor: 'owner',
+        outcome: triage.modelsLine(plan),
+        data: planData(plan),
+      });
+    }
+    return plan;
+  }
   const a = app();
   const diff = async (): Promise<string | null> => {
     if (!a) return null;
@@ -75,8 +122,9 @@ export async function size(f: pulls.Facts): Promise<triage.Plan | null> {
       return null; // the diff could not be read: the standard tier sizes it from the facts
     }
   };
-  const plan = await triage.ladder(f, askRung, diff);
+  const plan = await triage.ladder(f, recorded(key), diff);
   log.info('review sized', `${f.repo}#${f.number}`, triage.modelsLine(plan));
+  if (key) record(key, 'sized', 'Sized', { actor: 'system', outcome: triage.modelsLine(plan), data: planData(plan) });
   return plan;
 }
 
@@ -85,7 +133,8 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
   const a = app();
   if (!a) throw new GitHubError({ status: 0, detail: 'the GitHub App is not set up' });
   const f = await pulls.facts(a, item.repo, item.number);
-  if (f.state !== 'open') throw new PrNotOpenError(f.state);
+  const closed = startDecision(e, f.state);
+  if (closed.kind === 'refuse') throw new PrNotOpenError(closed.text);
   if (f.fork)
     throw new GitHubError({
       status: 0,
@@ -107,7 +156,7 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
   const whereTo = await projects.route('review', '', '', f.repo);
   const inProject = whereTo.by === 'repo';
   const agentBox = prompts.outbox(folder);
-  const plan = await size(f);
+  const plan = await size(f, e.job ?? '');
   if (barredEntry(e)) throw new ReviewsOffError();
   const message = marked(
     brief.lead(f, {
@@ -150,6 +199,10 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
     title: f.title,
     asked_by: askers(e).map((x) => x.user), // colleagues who asked for it (the hub's "started by")
     ...(plan ? { plan } : {}),
+    ...(e.job ? { request: e.job } : {}),
+    ...(e.via ? { via: e.via } : {}),
+    ...(e.rereview_of ? { rereview_of: e.rereview_of } : {}),
+    ...(e.handover ? { handover: e.handover } : {}),
   };
   const t = newTask(ch, tts, tid, title, folder, card, null, whereTo, {
     key: k,
@@ -159,7 +212,10 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
   });
   machine.beginTurn(t, 'system', 'thread');
   Object.assign(e, { task: k, title: f.title, url: f.url, rereview, began: now() });
-  e.state = moveReview(e.state, 'reviewing');
+  transition(e, 'reviewing', {
+    note: `${prId} at ${shortSha(f.head)}`,
+    data: { request: e.job ?? '', head: f.head, ...(rereview ? { rereview } : {}) },
+  });
   save();
   await show();
   log.info('review started', prId, tid);

@@ -43,6 +43,7 @@ import {
   Console,
   GlyphTile,
   link,
+  page,
   PageSheet,
   press,
   RowChipGroup,
@@ -281,6 +282,8 @@ function reviewLine(p: Pull): [string, Tone] {
     return ['Paused until you sign in again', 'warn'];
   if (p.outcome === 'reviewing' && r?.status === 'paused')
     return [`Paused for the usage limit · ${resumesLabel(r.resumes_at)}`, 'warn'];
+  if (p.outcome === 'reviewing' && r?.status === 'queued' && r.wait)
+    return [`Queued · ${r.outcome.toLowerCase()}`, 'info'];
   if (p.outcome === 'reviewing') return [r?.status === 'queued' ? 'Queued for review' : 'Being reviewed now', 'info'];
   if (p.outcome === 'failed') return ['The review failed', 'bad'];
   return [p.draft ? 'Draft · not reviewed yet' : 'Not reviewed yet', 'idle'];
@@ -392,6 +395,15 @@ function ReviewSheet({ p, companion, onClose }: { p: Pull | null; companion: Com
             </Group>
           )}
           <Group>
+            {p.review?.task && (
+              <Row
+                icon={<GlyphTile icon="clock" />}
+                title="Open the trace"
+                detail="Every step of this review, in order"
+                chevron
+                render={page(`/companions/${companion.name}/cases/${encodeURIComponent(p.review.task)}`)}
+              />
+            )}
             {(d?.review_url ?? p.review?.url) && (
               <Row
                 icon={<GlyphTile icon="globe" />}

@@ -9,6 +9,7 @@ import type {
   Faces,
   ItemState,
   Task,
+  TraceLine,
 } from '@agentlab/core/hub-companions';
 import { KIND_LABELS } from '@agentlab/core/conversation-rules';
 import {
@@ -449,6 +450,40 @@ function Timeline({ t, who, look, label }: { t: Task; who: string; look: Look; l
   );
 }
 
+/** A review's steps in order, each with who did it, what came of it and when; a step that should be there and is not
+ * recorded says so, and a re-review links to the earlier review and back. */
+function ReviewTrace({ lines, base }: { lines: TraceLine[]; base: string }) {
+  return (
+    <Group header="Trace" footer="Every step of this review, in the order it happened.">
+      {lines.map((l, i) => {
+        const detail = l.recorded ? [l.actor, l.outcome].filter(Boolean).join(' · ') : 'Not recorded';
+        const when = l.at === null ? '' : `${dayLabel(l.at) === 'Today' ? '' : `${dayLabel(l.at)} `}${timeOfDay(l.at)}`;
+        const open = l.to ? page(`${base}/${encodeURIComponent(l.to)}`) : l.link ? link(l.link) : undefined;
+        return (
+          <Row
+            key={`${i}:${l.step}`}
+            icon={
+              <GlyphTile icon={l.ok ? (l.recorded ? 'check' : 'clock') : 'alert'} tone={l.ok ? undefined : 'bad'} />
+            }
+            title={l.title}
+            detail={detail}
+            trailing={
+              when ? (
+                <Text variant="footnote" tone="muted">
+                  {when}
+                </Text>
+              ) : undefined
+            }
+            chevron={!!open}
+            render={open}
+            wrap
+          />
+        );
+      })}
+    </Group>
+  );
+}
+
 /** How your DM copy is doing: being copied, an old copy being removed, or up to date (nothing shown). */
 function CopyState({ t, app }: { t: Task; app: string }) {
   const [copied, total] = fraction(t.copied);
@@ -564,6 +599,7 @@ export function CaseView({ d, id }: { d: Companion; id: string }) {
           <Row title={<Markdown text={t.summary} />} wrap />
         </Group>
       )}
+      {t.trace && t.trace.length > 0 && <ReviewTrace lines={t.trace} base={`/companions/${d.name}/cases`} />}
       {saved && <CopyState t={t} app={app.name} />}
       <Timeline t={t} who={who} look={look} label={`The conversation in ${where}`} />
       <Group>

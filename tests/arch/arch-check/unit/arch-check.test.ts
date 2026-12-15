@@ -118,6 +118,38 @@ test('a raw chat.post outside channels is a violation, with no ceiling (a conver
   ]);
 });
 
+test('a review is requested and its state written by the reviews service alone', () => {
+  const r = tree({
+    'apps/backend/src/features/reviews/index.ts': 'export {};\n',
+    // the service's own files: they queue the job and move the state
+    'apps/backend/src/features/reviews/utils/request.ts':
+      "import { reviewJob } from '@/x';\njobs.enqueue(reviewJob, {});\n",
+    'apps/backend/src/features/reviews/utils/lifecycle.ts': 'e.state = moveReview(e.state, to);\n',
+    // another file of the service: it asks, it never queues or writes the state
+    'apps/backend/src/features/reviews/utils/other.ts':
+      "import { batchJob } from '@/x';\nexport const f = (e) => { jobs.enqueue(batchJob, {}); e.state = 'failed'; };\n",
+    'apps/backend/src/features/reviews/utils/comment.ts':
+      '// jobs.enqueue(reviewJob) and e.state = x are in a comment\nexport {};\n',
+    // outside the service
+    'apps/backend/src/features/watches/index.ts': 'export {};\n',
+    'apps/backend/src/features/watches/utils/queues.ts':
+      "import { reviewJob } from '@/features/reviews/index.ts';\nexport const f = () => jobs.enqueue(reviewJob, {});\n",
+    'apps/backend/src/features/watches/utils/own.ts':
+      'const reviewJob = (d) => ({ d });\nexport const f = (d) => d.jobs.add(1, 2, reviewJob(d));\n',
+    'apps/backend/src/features/watches/utils/state.ts': "export const f = (e) => moveReview(e.state, 'failed');\n",
+    'apps/backend/src/features/watches/utils/rows.ts': 'export const f = (db) => db.update(reviews).set({}).run();\n',
+    'apps/backend/src/features/tasks/index.ts': 'export {};\n',
+    'apps/backend/src/features/tasks/repository.ts': 'export const f = (db) => db.insert(reviews).values({}).run();\n',
+  });
+  expect(rules(check(r), 'review-service')).toEqual([
+    'review-service apps/backend/src/features/reviews/utils/other.ts',
+    'review-service apps/backend/src/features/reviews/utils/other.ts',
+    'review-service apps/backend/src/features/watches/utils/queues.ts',
+    'review-service apps/backend/src/features/watches/utils/rows.ts',
+    'review-service apps/backend/src/features/watches/utils/state.ts',
+  ]);
+});
+
 test('code imports through an alias, never a path that climbs out of its folder', () => {
   const r = tree({
     'apps/backend/src/features/sessions/index.ts': 'export {};\n',

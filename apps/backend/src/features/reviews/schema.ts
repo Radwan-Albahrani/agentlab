@@ -7,7 +7,7 @@ import { jsonColumn } from '@agentlab/platform/utils/json-column';
 import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { z } from 'zod';
 import { HANDOVER_STATES } from './handover.machine.ts';
-import { Counts, Detail } from './utils/shapes.ts';
+import { Counts, Detail, Publish } from './utils/shapes.ts';
 
 // The pull request a review task reviews and what it published: one per review task (its task's row, which it goes with,
 // is in the migration's foreign key).
@@ -28,6 +28,13 @@ export const reviews = sqliteTable('reviews', {
   plan: jsonColumn('plan', Plan),
   counts: jsonColumn('counts', Counts),
   detail: jsonColumn('detail', Detail),
+  requestId: text('request_id'), // the request that asked for it: its trace's key until its task existed
+  via: text('via'), // how it was asked: chat | hub | docket | agent
+  rereviewOf: text('rereview_of'), // the task key of the earlier review of the same PR this one asks again
+  handover: text('handover'), // the Docket hand-over it answers
+  handedMs: integer('handed_ms'), // when its review.json was handed over
+  publish: jsonColumn('publish', Publish), // what posting it on GitHub did
+  refusedMs: integer('refused_ms'), // the newest review-guard refusal in its chat that the trace has recorded
 });
 
 // An open pull request the companion can review: the list is replaced on each re-read. A column of the PULL_FIELDS list of

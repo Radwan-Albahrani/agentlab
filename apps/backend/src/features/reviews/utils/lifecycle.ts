@@ -1,0 +1,85 @@
+// Where a review's state changes: every move of an entry goes through `transition`, which applies the machine, keeps
+// `wait` (why it waits and since when) with the state and records the step once. Nothing else writes `e.state`.
+import {
+  moveReview,
+  resumedReview,
+  WAIT_TEXT,
+  type ReviewState,
+  type WaitWhy,
+} from '@/features/reviews/review.machine.ts';
+import type { ReviewEntry, Wait } from './shapes.ts';
+import { now } from './lookup.ts';
+import { keyOfEntry, record, type Step } from './record.ts';
+
+export interface Moved {
+  why?: WaitWhy; // waiting: why
+  until?: number; // waiting: when it is known to end (a usage limit's reset)
+  actor?: string; // who moved it (default: the system)
+  note?: string | undefined; // what came of it, for the trace
+  link?: string | undefined;
+  data?: Record<string, unknown>;
+}
+
+const DONE_TITLE: Partial<Record<ReviewState, string>> = { approved: 'Approved', changes: 'Changes requested' };
+
+// What entering `to` from `from` is called in the trace.
+function stepOf(from: ReviewState | undefined, to: ReviewState): Step {
+  if (to === 'waiting') return 'waiting';
+  if (to === 'reviewing') {
+    if (!from || from === 'requested') return 'started';
+    return from === 'waiting' ? 'waited' : 'reopened';
+  }
+  if (to === 'approved' || to === 'changes') return 'done';
+  if (to === 'asked') return 'asked_owner';
+  if (to === 'handed' || to === 'publishing' || to === 'failed' || to === 'stopped') return to;
+  return 'resumed';
+}
+
+function titleOf(e: ReviewEntry, step: Step, to: ReviewState, how: Moved, was: Wait | undefined): string {
+  const id = e.id ?? '';
+  if (step === 'waiting') return `Waiting: ${WAIT_TEXT[how.why ?? 'other']}`;
+  if (step === 'waited') return `Waiting ended: ${WAIT_TEXT[was?.why ?? 'other']}`;
+  if (step === 'started') return `Started the review of ${id}`;
+  if (step === 'reopened') return `Back on the review of ${id}`;
+  if (step === 'asked_owner') return 'Asked the owner a question';
+  if (step === 'done') return DONE_TITLE[to] ?? to;
+  if (step === 'handed') return 'Handed over its review';
+  if (step === 'publishing') return 'Posting the review';
+  if (step === 'failed') return 'Failed';
+  return 'Stopped';
+}
+
+// Move entry `e` to `to`, recording the step; a move to where it is (and, waiting, for the same reason) records nothing.
+// True when the entry's state or wait changed.
+export function transition(e: ReviewEntry, to: ReviewState, how: Moved = {}): boolean {
+  const from = e.state;
+  const next = from === to ? to : moveReview(from, to);
+  const why = to === 'waiting' ? (how.why ?? 'other') : undefined;
+  const was = e.wait;
+  const same = from === next && (why === undefined || was?.why === why);
+  const waited = was && from === 'waiting' ? now() - was.since : 0;
+  if (why) {
+    const since = was?.why === why ? was.since : now();
+    e.wait = { why, since, ...(how.until ? { until: how.until } : {}) };
+  } else delete e.wait;
+  e.state = next;
+  if (same) return was?.until !== e.wait?.until;
+  const step = stepOf(from, next);
+  record(keyOfEntry(e), step, titleOf(e, step, next, how, was), {
+    actor: how.actor ?? 'system',
+    ...(how.note || why ? { outcome: how.note ?? WAIT_TEXT[why ?? 'other'] } : {}),
+    ...(how.link ? { link: how.link } : {}),
+    data: { ...(from ? { from } : {}), ...(waited ? { waited_ms: waited } : {}), ...how.data },
+  });
+  return true;
+}
+
+// A restart picked the review up where it was: the state stays, the step is recorded, `why` says how it was picked up.
+export function resume(e: ReviewEntry, why: string): void {
+  e.state = resumedReview(e.state);
+  record(keyOfEntry(e), 'resumed', `Picked up again after a restart: ${why}`, {
+    actor: 'system',
+    outcome: why,
+    data: { state: e.state },
+  });
+}

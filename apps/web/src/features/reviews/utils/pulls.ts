@@ -156,7 +156,8 @@ export function reviewState(p: Pull, starting: boolean): StateWord | null {
   if (starting) return { word: 'Starting…', tone: 'info', live: true };
   if (!r) return null;
   const place = r.run && !r.run.done ? `${r.run.n} of ${r.run.of}` : undefined;
-  if (r.status === 'queued') return { word: 'Queued', detail: place, tone: 'idle' };
+  // a queued review that waits says why, in the words the companion gives it ('Waiting for a free slot')
+  if (r.status === 'queued') return { word: 'Queued', detail: r.wait ? r.outcome.toLowerCase() : place, tone: 'idle' };
   if (r.status === 'paused' && r.signin) return { word: capitalize(SIGNIN_LABEL), tone: 'warn', toned: true };
   if (r.status === 'paused') return { word: 'Paused', detail: resumesLabel(r.resumes_at), tone: 'warn' };
   if (r.status === 'waiting') return { word: 'Needs you', detail: place, tone: 'warn', toned: true };

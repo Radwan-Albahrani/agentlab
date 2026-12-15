@@ -1,11 +1,11 @@
 // The first start after the Python companion: its queued reviews become review jobs, once.
 import { z } from 'zod';
 import { Origin } from './shapes.ts';
-import { batch, queuedEntry, run } from './batch.ts';
-import { COMP, save } from './host.ts';
-import { joinBatch } from './join.ts';
-import { dataOf, enqueue, jobIdFor, origins } from './queue.ts';
+import { notStarted, run } from './batch.ts';
+import { COMP } from './host.ts';
+import { jobIdFor } from './queue.ts';
 import type { Queued } from './read.ts';
+import { carryOver, requeue } from './request.ts';
 
 // --- the Python companion's queue ---------------------------------------------------------------------------------
 
@@ -28,23 +28,14 @@ export async function migrateQueued(rows: unknown = COMP.storeAll()['review_queu
   let n = 0;
   for (const q of queue) {
     const item: Queued = { id: q.id, repo: q.repo, number: q.number, origin: q.origin ?? null };
-    const had = queuedEntry(q.id);
-    const e = had ?? (await joinBatch(item, jobIdFor(item, 'python')));
-    if (had) {
-      had.job ??= jobIdFor(item, 'python');
-      if (!origins.has(had.job)) origins.set(had.job, item.origin);
-    }
-    save();
-    await enqueue(e);
+    await carryOver(item, jobIdFor(item, 'python'));
     n += 1;
   }
   const entries = [...run()];
   for (const e of entries) {
     // a queued entry the Python queue had lost: it gets its job too
-    if (e.state !== 'queued' || e.task || e.job) continue;
-    e.job = jobIdFor({ ...dataOf(e, null), origin: null }, `lost-${batch()?.card ?? ''}`);
-    save();
-    await enqueue(e);
+    if (!notStarted(e) || e.job) continue;
+    await requeue(e);
     n += 1;
   }
   if (rows !== undefined) COMP.storeDelete(['review_queue']);

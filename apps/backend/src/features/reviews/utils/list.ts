@@ -6,10 +6,12 @@ import { errorText } from '@agentlab/platform/utils/text';
 import { DAY_MS, HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 import { GitHubError, type GitHub } from '@/features/github/index.ts';
 import type { CardRow, Task } from '@/features/tasks/index.ts';
-import { run, verdictOf } from './batch.ts';
+import { notStarted, run, verdictOf } from './batch.ts';
 import { config, COMP, github, log, machine, newestReviews, reviewOf, save, state } from './host.ts';
 import { app, now } from './lookup.ts';
 import * as pulls from './pulls.ts';
+import { slotsFull } from './slots.ts';
+import { waitLine } from './view.ts';
 
 const PEOPLE_EVERY_MS = HOUR_MS;
 
@@ -71,7 +73,7 @@ async function refreshPeople(a: GitHub): Promise<void> {
 export function rows(card: (k: string, t: Task) => CardRow): PullRow[] {
   const queued = new Map(
     run()
-      .filter((e) => e.state === 'queued')
+      .filter((e) => notStarted(e))
       .map((e) => [e.id ?? '', e]),
   );
   const entries = run();
@@ -85,7 +87,9 @@ export function rows(card: (k: string, t: Task) => CardRow): PullRow[] {
     let review: PullReview | null = null;
     const waiting = queued.get(p.id);
     if (waiting) {
-      review = { status: 'queued', outcome: queuedWhy(), task: '', head: '', at: '' };
+      const wait = waiting.wait?.why === 'slot' && !slotsFull() ? undefined : waiting.wait;
+      review = { status: 'queued', outcome: wait ? waitLine(wait.why) : 'Starting', task: '', head: '', at: '' };
+      if (wait) review.wait = { why: wait.why, since: wait.since };
       if (waiting.job) review.job = waiting.job;
     } else if (found) {
       const [k, t] = found;
@@ -124,16 +128,6 @@ export function rows(card: (k: string, t: Task) => CardRow): PullRow[] {
     out.push({ ...p, review });
   }
   return out;
-}
-
-// What a queued review waits for, as far as the companion knows without asking the queue: a slot, or nothing.
-function queuedWhy(): string {
-  return busy() >= config.reviewSlots() ? 'Waiting for a free slot' : 'Starting';
-}
-
-// Review chats running now.
-export function busy(): number {
-  return Object.values(state.tasks).filter((t) => reviewOf(t).id && machine.running(t)).length;
 }
 
 const PRUNE_EVERY_MS = 30 * DAY_MS;

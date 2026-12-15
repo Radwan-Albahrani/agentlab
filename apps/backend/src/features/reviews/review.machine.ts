@@ -1,23 +1,62 @@
-// The companion's review lifecycles, each a real XState machine: a review as its line on a batch card shows it, and a
-// GitHub stack under review. A state is written only as `e.state = applyState(REVIEW, e.state, { type: ... })`
-// (@agentlab/platform/utils/machine), and an event the state has no way out for throws, a bug, never something to
-// work around. The hand-over of the agent's own pull request is another one (handover.machine.ts).
+// The companion's review lifecycle, a real XState machine and the one state of a review: requested -> waiting (and why) ->
+// reviewing -> handed (its review.json taken) -> publishing -> approved | changes (posted, and done), or failed, stopped, or
+// asked (the run ended on a question). A state is written only by `transition` (utils/lifecycle.ts), which applies
+// `moveReview` and records the step; an event the state has no way out for throws, a bug, never something to work around.
+// The stack under review and the hand-over of the agent's own pull request are other machines (handover.machine.ts).
 import { applyState, IllegalStateError, known } from '@agentlab/platform/utils/machine';
 import { setup, type EventFromLogic } from 'xstate';
 
-export type ReviewState =
-  'queued' | 'reviewing' | 'waiting' | 'paused' | 'asked' | 'approved' | 'changes' | 'failed' | 'stopped';
+export const REVIEW_STATES = [
+  'requested',
+  'waiting',
+  'reviewing',
+  'handed',
+  'publishing',
+  'asked',
+  'approved',
+  'changes',
+  'failed',
+  'stopped',
+] as const;
+export type ReviewState = (typeof REVIEW_STATES)[number];
 export type StackState = 'reviewing' | 'done' | 'stopped';
 
+// Why a review waits: no free slot (before it started, or held over the cap after), its author paused it, the agent's
+// sign-in, the usage limit, the agent restarting, an earlier review of the same PR, the owner's answer, or another reason.
+export const WAIT_WHYS = [
+  'slot',
+  'author_paused',
+  'sign_in',
+  'limit',
+  'agent_restart',
+  'earlier_review',
+  'owner_answer',
+  'other',
+] as const;
+export type WaitWhy = (typeof WAIT_WHYS)[number];
+
+// How a waiting review reads in the card, the status line and the trace.
+export const WAIT_TEXT: Readonly<Record<WaitWhy, string>> = {
+  slot: 'waiting for a free slot',
+  author_paused: 'its author paused reviews',
+  sign_in: 'waiting for the agent to be signed in',
+  limit: 'waiting for the usage limit to reset',
+  agent_restart: 'waiting for the agent to restart',
+  earlier_review: 'waiting for the earlier review of it to end',
+  owner_answer: 'waiting for the owner to answer',
+  other: 'waiting',
+};
+
 export interface ReviewEvent {
-  type: 'review' | 'wait' | 'pause' | 'ask' | 'approve' | 'request_changes' | 'fail' | 'stop';
+  type: 'wait' | 'review' | 'hand' | 'publish' | 'ask' | 'approve' | 'request_changes' | 'fail' | 'stop' | 'resume';
 }
 
-// The event that moves a review to each state; nothing moves one to queued, where it starts.
+// The event that moves a review to each state; nothing moves one to requested, where it starts.
 const REVIEW_EVENT: Readonly<Partial<Record<ReviewState, ReviewEvent['type']>>> = {
-  reviewing: 'review',
   waiting: 'wait',
-  paused: 'pause',
+  reviewing: 'review',
+  handed: 'hand',
+  publishing: 'publish',
   asked: 'ask',
   approved: 'approve',
   changes: 'request_changes',
@@ -25,11 +64,12 @@ const REVIEW_EVENT: Readonly<Partial<Record<ReviewState, ReviewEvent['type']>>> 
   stopped: 'stop',
 };
 
-// A pull request in a review batch, as its card line shows it. queued: its review job waits (the job says for what);
-// reviewing: its chat is running; waiting: the chat asked the owner; paused: a usage limit; asked: the run ended on a
-// question; approved | changes: published; failed; stopped. asked, failed and stopped reopen when the chat runs again,
-// or end otherwise after all; a published review publishes again when re-run.
-const LIVE: ReviewState[] = ['reviewing', 'waiting', 'paused'];
+// requested: asked, its job waits to start it; waiting: held, the `wait` says why; reviewing: its chat is running; handed:
+// its chat handed over review.json; publishing: it is being posted on GitHub; approved | changes: posted, the verdict; asked:
+// the run ended on a question; failed; stopped. Every state but requested reopens into any other when the chat runs again or
+// the review is posted anyway; a posted review is posted again when re-run (approved <-> changes). `resume` is a restart
+// picking a review up where it was: a handed one goes on to publishing.
+export const LIVE: ReviewState[] = ['waiting', 'reviewing', 'handed', 'publishing'];
 export const REVIEW_ENDS: ReviewState[] = ['approved', 'changes', 'failed', 'stopped', 'asked'];
 
 function eventTo(state: ReviewState): ReviewEvent['type'] {
@@ -39,27 +79,29 @@ function eventTo(state: ReviewState): ReviewEvent['type'] {
 }
 
 // What a reopening state takes: any other live or end state.
-function reopens(from: ReviewState): Record<string, ReviewState> {
+function reopens(from: ReviewState, resume: ReviewState): Record<string, ReviewState> {
   const to = [...LIVE, ...REVIEW_ENDS].filter((s) => s !== from);
-  return Object.fromEntries(to.map((s) => [eventTo(s), s]));
+  return { ...Object.fromEntries(to.map((s) => [eventTo(s), s])), resume };
 }
 
-// What a published review takes: another verdict, or the same again.
-const PUBLISHED = { approve: 'approved', request_changes: 'changes' } as const;
+// What a posted review takes: another verdict, or the same again.
+const POSTED = { approve: 'approved', request_changes: 'changes' } as const;
 
 export const REVIEW = setup({ types: { events: {} as ReviewEvent } }).createMachine({
   id: 'review',
-  initial: 'queued',
+  initial: 'requested',
   states: {
-    queued: { on: { review: 'reviewing', fail: 'failed', stop: 'stopped' } }, // stopped: a Docket hand-over withdrawn before its review started
-    reviewing: { on: reopens('reviewing') },
-    waiting: { on: reopens('waiting') },
-    paused: { on: reopens('paused') },
-    asked: { on: reopens('asked') },
-    failed: { on: reopens('failed') },
-    stopped: { on: reopens('stopped') },
-    approved: { on: PUBLISHED },
-    changes: { on: PUBLISHED },
+    // stopped: a Docket hand-over withdrawn before its review started
+    requested: { on: { wait: 'waiting', review: 'reviewing', fail: 'failed', stop: 'stopped', resume: 'requested' } },
+    waiting: { on: reopens('waiting', 'waiting') },
+    reviewing: { on: reopens('reviewing', 'reviewing') },
+    handed: { on: reopens('handed', 'publishing') },
+    publishing: { on: reopens('publishing', 'publishing') },
+    asked: { on: reopens('asked', 'asked') },
+    failed: { on: reopens('failed', 'failed') },
+    stopped: { on: reopens('stopped', 'stopped') },
+    approved: { on: POSTED },
+    changes: { on: POSTED },
   },
 });
 
@@ -71,6 +113,25 @@ export function reviewState(state: string | null | undefined): ReviewState {
 // The state a review stored in `from` is in after it moves to `to`.
 export function moveReview(from: string | undefined, to: ReviewState): ReviewState {
   return applyState(REVIEW, from, { type: eventTo(to) }) as ReviewState;
+}
+
+// The state a review stored in `from` is in once a restart picked it up again.
+export function resumedReview(from: string | undefined): ReviewState {
+  return applyState(REVIEW, from, { type: 'resume' }) as ReviewState;
+}
+
+// A review state stored before the lifecycle had its waiting reasons: queued was requested, paused was waiting (for the
+// agent's sign-in, else the usage limit; a slot hold is told apart on the next pass from its task), waiting (the chat asked
+// the owner) was waiting for the owner's answer.
+export function adoptState(
+  state: string | undefined,
+  signin: boolean,
+): { state: ReviewState; why?: WaitWhy } | undefined {
+  if (state === undefined) return undefined;
+  if (state === 'queued') return { state: 'requested' };
+  if (state === 'paused') return { state: 'waiting', why: signin ? 'sign_in' : 'limit' };
+  if (state === 'waiting') return { state: 'waiting', why: 'owner_answer' };
+  return { state: reviewState(state) };
 }
 
 // A GitHub stack under review, one PR at a time, bottom up.

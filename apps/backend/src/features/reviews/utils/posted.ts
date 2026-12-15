@@ -1,5 +1,5 @@
-// What publishing a review leaves for the rest: the review tasks being posted now, the verdict a review's counts make, and
-// the PR's author told once per reviewed commit.
+// What publishing a review leaves for the rest: the verdict a review's counts make, and the PR's author told once per
+// reviewed commit.
 import type { Counts } from '@agentlab/platform/companion';
 import { errorText } from '@agentlab/platform/utils/text';
 import { prUrl } from '@agentlab/core/pull-rules';
@@ -9,8 +9,6 @@ import type { ReviewState } from '@/features/reviews/review.machine.ts';
 import { VERDICTS, type Verdict } from './batch.ts';
 import { config, COMP, log, save, send, state } from './host.ts';
 import { short } from './read.ts';
-
-export const publishing = new Set<string>(); // review tasks whose review.json is being posted; their end waits for it
 
 export function verdictFrom(counts: Counts): ReviewState {
   const blocked = counts.blocking || counts.open_blocking || counts.qa === 'fail';

@@ -7,7 +7,7 @@ import type { Queue } from 'bullmq';
 import type { z } from 'zod';
 import type { Origin, ReviewBatch, ReviewEntry } from './shapes.ts';
 import { batchJob, BatchData, reviewJob, ReviewData, REVIEWS_QUEUE } from '@/features/reviews/jobs.ts';
-import { batch, run } from './batch.ts';
+import { batch, notStarted, run } from './batch.ts';
 import { jobs, log } from './host.ts';
 import type { Queued } from './read.ts';
 
@@ -37,7 +37,7 @@ export async function jobState(e: ReviewEntry): Promise<JobState> {
     const ran = jobs.inlineRuns().find((r) => r.id === id);
     if (ran) return { state: ran.error ? 'failed' : 'completed', ahead: 0, nextTryAt: null, reason: ran.error };
     const before = run().slice(0, run().indexOf(e));
-    const ahead = before.filter((x) => x.state === 'queued' && !jobs.inlineRuns().some((r) => r.id === x.job));
+    const ahead = before.filter((x) => notStarted(x) && !jobs.inlineRuns().some((r) => r.id === x.job));
     return { state: id ? 'waiting' : 'gone', ahead: ahead.length, nextTryAt: null, reason: '' };
   }
   const q = reviewsQueue();
@@ -111,4 +111,9 @@ export async function enqueue(e: ReviewEntry): Promise<void> {
     log.warn(`${id}: not in its batch's flow (${errorText(error)})`); // a batch from before the flows
     await jobs.enqueue(reviewJob, data, opts);
   }
+}
+
+// The batch's end: once every review in it ended, its report job runs (queued again, it is a no-op).
+export async function enqueueBatchEnd(b: ReviewBatch): Promise<void> {
+  await jobs.enqueue(batchJob, { first: batchIdOf(b) }, { jobId: batchIdOf(b) });
 }

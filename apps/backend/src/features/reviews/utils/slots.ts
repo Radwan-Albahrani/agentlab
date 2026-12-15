@@ -3,7 +3,9 @@ import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import type { Queue } from 'bullmq';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import type { Task } from '@/features/tasks/index.ts';
-import { config, COMP, keyOf, log, machine, reviewOf, save, state, tasks } from './host.ts';
+import { entryOfTask, run } from './batch.ts';
+import { config, keyOf, log, machine, reviewOf, save, state, tasks } from './host.ts';
+import { transition } from './lifecycle.ts';
 import { onQueue, reviewsQueue } from './queue.ts';
 import { SLOT_NUDGE } from './prompts.ts';
 
@@ -58,6 +60,21 @@ export function held(at = Date.now()): Task[] {
     .sort(byAge);
 }
 
+// A review asked for while "Reviews at a time" is full waits for a slot, in the queue before its job starts: its entry says so.
+export function slotsFull(): boolean {
+  return working().length + held().length >= config.reviewSlots();
+}
+
+export function markSlotWaits(): void {
+  const full = slotsFull();
+  for (const e of run()) {
+    if (e.task) continue;
+    if (full && e.state === 'requested') transition(e, 'waiting', { why: 'slot' });
+    else if (!full && e.state === 'waiting' && e.wait?.why === 'slot')
+      transition(e, 'requested', { note: 'slot free' });
+  }
+}
+
 // A running review chat beyond "Reviews at a time" is stopped with its helpers and held (paused 'slot').
 async function holdOver(t: Task, at: number): Promise<void> {
   let helpers: string[] = [];
@@ -79,10 +96,13 @@ async function holdOver(t: Task, at: number): Promise<void> {
   for (const id of helpers) await t3.stop(id);
   machine.pause(t, at, null, null, 'slot');
   log.info('review held over reviews at a time:', reviewOf(t).id);
-  COMP.event('paused', `Held for a free slot: ${reviewOf(t).id}`, {
-    task: keyOf(t),
-    detail: `more reviews were working than ${config.reviewSlots()} at a time; it carries on when one ends`,
-  });
+  const e = entryOfTask(keyOf(t));
+  if (e) {
+    transition(e, 'waiting', {
+      why: 'slot',
+      note: `more reviews were working than ${config.reviewSlots()} at a time; it carries on when one ends`,
+    });
+  }
 }
 
 // "Reviews at a time", whatever let a chat past it (a limit's resume, a restart, a job that lost its slot, a lowered

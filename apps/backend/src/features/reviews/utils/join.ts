@@ -6,28 +6,30 @@ import type { Asker, Origin, ReviewEntry } from './shapes.ts';
 import { askers, batch, queuedEntry } from './batch.ts';
 import { progress, show } from './card.ts';
 import { finish } from './finish.ts';
-import { config, head, notices, save, state, taskOf } from './host.ts';
+import { notices, save, state, taskOf } from './host.ts';
 import { jobIdFor, onQueue, origins, reviewsQueue } from './queue.ts';
-import { short, type Queued } from './read.ts';
+import type { Queued } from './read.ts';
+import { keyOfEntry, record } from './record.ts';
 import { tell } from './tell.ts';
+import { addedMd, followHead, stillOn } from './view.ts';
 
 // A queued review no colleague asked for (a Docket hand-over's) that is no longer wanted: its job goes before it opens a
 // chat, and the review ends stopped. False when there is none, or someone asked for it in chat.
 export async function unqueue(prId: string, why: string): Promise<boolean> {
   const e = queuedEntry(prId);
   if (!e || askers(e).length) return false;
-  return dropQueued(e, why);
+  return dropQueued(e, why, 'docket');
 }
 
-// A queued review's job goes before it opens a chat, and the review ends stopped (whoever follows it hears why). False
-// when its job is starting.
-export async function dropQueued(e: ReviewEntry, why: string): Promise<boolean> {
+// A queued review's job goes before it opens a chat, and the review ends stopped (whoever follows it hears why; `by`
+// stopped it, for the trace). False when its job is starting.
+export async function dropQueued(e: ReviewEntry, why: string, by = 'system'): Promise<boolean> {
   if (onQueue() && e.job) {
     const job = await reviewsQueue().getJob(e.job);
     if (job && (await job.isActive())) return false; // it is starting: stopped once it runs
     await job?.remove();
   }
-  await finish(e, 'stopped', why);
+  await finish(e, 'stopped', why, '', null, false, by);
   save();
   return true;
 }
@@ -36,21 +38,14 @@ export async function dropQueued(e: ReviewEntry, why: string): Promise<boolean> 
 export async function follow(e: ReviewEntry, origin: Origin, by: string, isNew = true): Promise<void> {
   const ch = origin.channel;
   const thr = origin.thread_ts;
-  const name = short(e.id ?? '');
-  const pr = `[${name}](${e.url})`;
+  const key = keyOfEntry(e);
   if (askers(e).some((a) => a.user === by)) {
-    await tell(ch, thr, by, `Reviewing ${name}`, `:mag: Still on it: ${pr}. Updates are in your first thread.`);
+    const [title, md] = stillOn(e);
+    await tell(ch, thr, by, title, md, null, key);
     return;
   }
   const line = await progress(e);
-  const { md } = head({
-    kind: 'review',
-    me: config.NAME,
-    verb: isNew ? 'On it' : 'Already on it',
-    topic: pr,
-    name,
-    phase: 'drafting',
-  });
+  const { md, name } = followHead(e, isNew);
   const asker: Asker = {
     channel: ch,
     thread: thr,
@@ -62,7 +57,11 @@ export async function follow(e: ReviewEntry, origin: Origin, by: string, isNew =
     shown: line,
   };
   e.for = [...askers(e), asker]; // before the post: a second ask meanwhile hears "Still on it"
-  asker.msg = await tell(ch, thr, by, `Reviewing ${name}`, md, line);
+  asker.msg = await tell(ch, thr, by, `Reviewing ${name}`, md, line, key);
+  record(key, 'joined', `${chat.name(by)} follows the review`, {
+    actor: chat.name(by),
+    outcome: isNew ? 'asked for it' : 'asked for it again',
+  });
   const t = taskOf(e.task ?? '');
   if (t) {
     t.review ??= {};
@@ -73,8 +72,12 @@ export async function follow(e: ReviewEntry, origin: Origin, by: string, isNew =
 }
 
 // Add a requested review to the batch (a new batch goes in the owner's asking thread, else the owner's DM); jobId: the
-// job it is (else a new one's).
-export async function joinBatch(item: Queued, jobId: string | null = null): Promise<ReviewEntry> {
+// job it is (else a new one's); `extra`: how it was asked (via, hand-over, the review it asks again).
+export async function joinBatch(
+  item: Queued,
+  jobId: string | null = null,
+  extra: Pick<ReviewEntry, 'via' | 'handover' | 'rereview_of'> = {},
+): Promise<ReviewEntry> {
   const origin = item.origin;
   const by = origin?.by ?? null;
   let b = batch();
@@ -95,8 +98,9 @@ export async function joinBatch(item: Queued, jobId: string | null = null): Prom
     id: item.id,
     url: prUrl(item),
     title: (state.pulls ?? []).find((p) => p.id === item.id)?.title ?? '',
-    state: 'queued',
+    state: 'requested',
     job: jobId ?? jobIdFor(item),
+    ...extra,
   };
   if (!by || origin?.approved_by) e.by_owner = true;
   origins.set(e.job ?? '', origin);
@@ -107,7 +111,7 @@ export async function joinBatch(item: Queued, jobId: string | null = null): Prom
   if (origin && !by && (origin.channel !== b.channel || origin.thread_ts !== b.thread) && b.card) {
     const link = chat.link(b.channel ?? '', b.card);
     const where = link ? `[the review batch](${link})` : 'the review batch';
-    await chat.noteOnly(origin.channel, origin.thread_ts, `:mag: Added ${short(e.id ?? '')} to ${where}`);
+    await chat.noteOnly(origin.channel, origin.thread_ts, addedMd(e.id ?? '', where));
   }
   return e;
 }

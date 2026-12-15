@@ -15,6 +15,13 @@ let back: Back[];
 let waiting: Item[];
 let taken: string[];
 let gone: string[]; // hand-overs the run withdrew before the companion took them
+type Requested = Awaited<ReturnType<typeof reviews.request>>;
+const goes: Requested = { id: 'review-x', decision: { kind: 'queue', mode: 'behind' }, entry: null };
+const refused = (why: 'already_going' | 'same_head' | 'no_app', text: string): Requested => ({
+  id: 'review-x',
+  decision: { kind: 'refuse', why, text },
+  entry: null,
+});
 
 afterEach(() => {
   mock.restore();
@@ -27,9 +34,9 @@ beforeEach(async () => {
   waiting = [];
   taken = [];
   gone = [];
-  spyOn(reviews, 'request').mockImplementation((repo, number) => {
-    asked.push([repo, number]);
-    return Promise.resolve('');
+  spyOn(reviews, 'request').mockImplementation(({ pr }) => {
+    asked.push([pr.repo, pr.number]);
+    return Promise.resolve(goes);
   });
   spyOn(t3, 'takeHandover').mockImplementation((id) => {
     taken.push(id);
@@ -112,7 +119,7 @@ test('a clean published review is handed back as approve', async () => {
 });
 
 test('without a github app or a published review the agent is told to review itself', async () => {
-  spyOn(reviews, 'request').mockResolvedValue('the GitHub App is not set up yet');
+  spyOn(reviews, 'request').mockResolvedValue(refused('no_app', 'the GitHub App is not set up yet'));
   waiting = [item('card-1'), item('card-2', 1, 'review', 'not a repo')];
   await handovers.tick();
   // refused at once: the agent does not wait out any window
@@ -133,7 +140,7 @@ test('without a github app or a published review the agent is told to review its
 test('a review already going counts for the hand over', async () => {
   const going = reviewTask('2026-12-01T09:00:00.000Z', { running: true });
   latestIs(going);
-  spyOn(reviews, 'request').mockResolvedValue('acme/app#12 is already being reviewed');
+  spyOn(reviews, 'request').mockResolvedValue(refused('already_going', 'acme/app#12 is already being reviewed'));
   expect(await handovers.take(item('card-1'))).toEqual({ asked: '2026-12-01T09:00:00.000Z' });
 });
 
@@ -201,10 +208,9 @@ test('a withdrawn hand-over whose review still waits to start has it dropped, ne
 
 test('a hand-over of a head already reviewed and published hands that verdict back; a new head is reviewed', async () => {
   latestIs(reviewTask('2020-01-01T00:00:00.000Z')); // published at abc, approving
-  const head = spyOn(reviews, 'headOf').mockResolvedValue('abc');
+  const ask = spyOn(reviews, 'request').mockResolvedValue(refused('same_head', 'that head was reviewed'));
   waiting = [item('card-9')];
   await handovers.tick();
-  expect(asked).toEqual([]);
   expect(back).toEqual([
     {
       id: 'card-9',
@@ -216,8 +222,8 @@ test('a hand-over of a head already reviewed and published hands that verdict ba
     },
   ]);
 
-  head.mockResolvedValue('def'); // pushed since
+  ask.mockResolvedValue(goes); // pushed since
   waiting = [item('card-10')];
   await handovers.tick();
-  expect(asked).toEqual([['acme/app', 12]]);
+  expect(ask).toHaveBeenCalledTimes(2); // the same head is a refusal that keeps the verdict, the new head a request
 });

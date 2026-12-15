@@ -11,7 +11,7 @@ import * as requests from '#backend/src/features/cases/utils/requests.ts';
 import { reviewing as reviews, type Origin, type ReviewEntry } from '#backend/src/features/reviews/index.ts';
 import { machine, reviewOf, settled, state, type Json, type Task } from '#backend/src/features/tasks/index.ts';
 import { FakeGitHub, REPO } from '#tests/backend/support/companion/fakes/github.ts';
-import { holdReviews, type ReviewQueue } from '#tests/backend/support/companion/helpers-reviews.ts';
+import { askReview, holdReviews, type ReviewQueue } from '#tests/backend/support/companion/helpers-reviews.ts';
 import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 
 const AUTHOR = 'U_ALEX'; // the author's chat user, paired with the GitHub login below
@@ -98,7 +98,7 @@ const reviewsOf = (n: number): Task[] =>
 const batch = (): ReviewEntry[] => state.review_batch?.prs ?? [];
 
 async function started(n: number): Promise<Task> {
-  expect(await reviews.request(REPO, n)).toBe('');
+  expect(await askReview(REPO, n)).toBe('');
   await poll();
   const t = reviewsOf(n).at(-1);
   if (!t) throw new Error('not started');
@@ -180,8 +180,8 @@ describe('an author stops their own reviews', () => {
 
   test('a queued review leaves its queue', async () => {
     pulled({ 5922: LOGIN });
-    expect(await reviews.request(REPO, 5922)).toBe('');
-    expect(batch().map((e) => e.state)).toEqual(['queued']);
+    expect(await askReview(REPO, 5922)).toBe('');
+    expect(batch().map((e) => e.state)).toEqual(['requested']);
     answers.push('{"action": "stop", "which": "all"}');
     await receive(route, dm('90.2', 'please stop reviewing my PR'), false);
     expect(batch().map((e) => e.state)).toEqual(['stopped']);
@@ -229,26 +229,26 @@ describe('a paused pull request', () => {
     await receive(route, dm('91.1', 'pause the reviews of my PRs'), false);
     expect(reviews.isPaused(`${REPO}#5922`)).toBe(true);
     expect(told().at(-1)).toContain('Paused');
-    expect(await reviews.request(REPO, 5922, askedBy('U_ALI'))).toContain('paused');
+    expect(await askReview(REPO, 5922, askedBy('U_ALI'))).toContain('paused');
     expect(said).toHaveLength(1); // only the author's own message was asked about
     expect(batch()).toEqual([]);
     answers.push('{"action": "resume"}');
     await receive(route, dm('91.2', 'ok, reviews on again'), false);
     expect(reviews.isPaused(`${REPO}#5922`)).toBe(false);
     expect(told().at(-1)).toContain('on again');
-    expect(await reviews.request(REPO, 5922, askedBy('U_ALI'))).toBe('');
+    expect(await askReview(REPO, 5922, askedBy('U_ALI'))).toBe('');
   });
 
   test("is reviewed when its author asks for it, which lifts the pause, and a colleague's ask is still turned down", async () => {
     pulled({ 5922: LOGIN });
     answers.push('{"action": "pause", "which": "all"}');
     await receive(route, dm('91.4', 'pause please'), false);
-    const why = await reviews.request(REPO, 5922, askedBy('U_ALI'));
+    const why = await askReview(REPO, 5922, askedBy('U_ALI'));
     expect(why).toContain('its author paused it');
     expect(reviews.isPaused(`${REPO}#5922`)).toBe(true);
-    expect(await reviews.request(REPO, 5922, askedBy(AUTHOR))).toBe('');
+    expect(await askReview(REPO, 5922, askedBy(AUTHOR))).toBe('');
     expect(reviews.isPaused(`${REPO}#5922`)).toBe(false);
-    expect(batch().map((e) => e.state)).toEqual(['queued']);
+    expect(batch().map((e) => e.state)).toEqual(['requested']);
   });
 
   test("is reviewed when the owner asks (the hub's Review button, a hand-over), which lifts the pause", async () => {
@@ -256,9 +256,9 @@ describe('a paused pull request', () => {
     answers.push('{"action": "pause", "which": "all"}');
     await receive(route, dm('91.3', 'pause please'), false);
     expect(reviews.isPaused(`${REPO}#5922`)).toBe(true);
-    expect(await reviews.request(REPO, 5922)).toBe('');
+    expect(await askReview(REPO, 5922)).toBe('');
     expect(reviews.isPaused(`${REPO}#5922`)).toBe(false);
-    expect(batch().map((e) => e.state)).toEqual(['queued']);
+    expect(batch().map((e) => e.state)).toEqual(['requested']);
   });
 });
 
@@ -268,12 +268,12 @@ describe('a PR asked for again', () => {
     const first = await started(5922); // running, at the first head
     expect(reviewOf(first).head).toBe(A40);
     live = head('b');
-    expect(await reviews.request(REPO, 5922)).toBe(''); // pushed to meanwhile: one queued behind the running one
+    expect(await askReview(REPO, 5922)).toBe(''); // pushed to meanwhile: one queued behind the running one
     live = head('c');
-    expect(await reviews.request(REPO, 5922)).toContain('already being reviewed'); // meets that queued one
+    expect(await askReview(REPO, 5922)).toContain('already being reviewed'); // meets that queued one
     live = head('d');
-    expect(await reviews.request(REPO, 5922)).toContain('already being reviewed');
-    expect(batch().filter((e) => e.state === 'queued')).toHaveLength(1);
+    expect(await askReview(REPO, 5922)).toContain('already being reviewed');
+    expect(batch().filter((e) => e.state === 'requested')).toHaveLength(1);
     await poll();
     expect(reviewsOf(5922)).toHaveLength(1); // it waits for the running review
     setSystemTime(new Date(Date.now() + 60_000)); // a review's folder is named by the second it starts in
@@ -285,7 +285,7 @@ describe('a PR asked for again', () => {
   test('an ask while the running review is of the PR head as it stands queues nothing', async () => {
     pulled({ 5922: LOGIN });
     await started(5922);
-    expect(await reviews.request(REPO, 5922)).toContain('already being reviewed');
-    expect(batch().filter((e) => e.state === 'queued')).toEqual([]);
+    expect(await askReview(REPO, 5922)).toContain('already being reviewed');
+    expect(batch().filter((e) => e.state === 'requested')).toEqual([]);
   });
 });

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useDeferredValue, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { openOutside } from '@/shared/api/embed';
 import { useCompanionTasks } from '@/shared/api/queries';
@@ -58,6 +58,7 @@ import {
   Icon,
   Progress,
   Row,
+  SearchField,
   SegmentedControl,
   SegmentedControlItem,
   SkeletonRows,
@@ -374,7 +375,9 @@ export function TaskHistory({ d }: { d: Companion }) {
   const [outcome, setOutcome] = useState<TaskOutcome>('any');
   const [who, setWho] = useState('*');
   const [count, setCount] = useState(PAGE);
-  const got = useCompanionTasks(d.name, { kind, outcome, who, page: 0, limit: count }).data;
+  const [words, setWords] = useState('');
+  const q = useDeferredValue(words.trim());
+  const got = useCompanionTasks(d.name, { kind, outcome, who, page: 0, limit: count, q }).data;
   if (!got) return <SkeletonRows count={6} />;
   const pick =
     <V extends string>(set: (v: V) => void) =>
@@ -383,10 +386,24 @@ export function TaskHistory({ d }: { d: Companion }) {
       setCount(PAGE);
     };
   const people = askers(got.counts.who);
-  const filtered = kind !== 'all' || outcome !== 'any' || who !== '*';
+  const filtered = kind !== 'all' || outcome !== 'any' || who !== '*' || q !== '';
   const left = got.total - got.tasks.length;
   return (
     <Stack gap="section">
+      <SearchField
+        aria-label="Search tasks"
+        placeholder="Search, or owner/repo#123"
+        value={words}
+        onChange={(e) => {
+          setWords(e.target.value);
+          setCount(PAGE);
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') return;
+          if (words) setWords('');
+          else e.currentTarget.blur();
+        }}
+      />
       <Inline gap="sm" wrap>
         <ChipMenu
           label="Kind"
@@ -416,6 +433,9 @@ export function TaskHistory({ d }: { d: Companion }) {
                   <GlyphTile icon={KIND_ICON[t.kind] ?? 'chat'} tone={t.status === 'working' ? 'info' : undefined} />
                 }
                 title={t.title}
+                render={
+                  t.kind === 'review' ? page(`/companions/${d.name}/cases/${encodeURIComponent(t.id)}`) : undefined
+                }
                 detail={
                   <>
                     {[capitalize(t.kind), taskWho(t), ago(t.startedAt, now), taskAge(t, now)]
