@@ -65,7 +65,9 @@ function messageOf(error: unknown): string {
   if (error === null) return 'it failed without saying why';
   if (typeof error === 'number' || typeof error === 'boolean' || typeof error === 'bigint') return `${error}`;
   try {
-    return JSON.stringify(error) ?? 'it failed without saying why';
+    // undefined for undefined, a function or a symbol, whatever its type says
+    const text = JSON.stringify(error) as string | undefined;
+    return text ?? 'it failed without saying why';
   } catch {
     return 'it failed with something that cannot be shown';
   }
