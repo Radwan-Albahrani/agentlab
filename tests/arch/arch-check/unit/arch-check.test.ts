@@ -142,7 +142,7 @@ test('a review is requested and its state written by the reviews service alone',
     'apps/backend/src/features/watches/utils/state.ts': "export const f = (e) => moveReview(e.state, 'failed');\n",
     'apps/backend/src/features/watches/utils/rows.ts': 'export const f = (db) => db.update(reviews).set({}).run();\n',
     'apps/backend/src/features/watches/utils/status.ts':
-      'export const f = (e: ReviewEntry) => chat.update(e.channel, e.msg, cardOf(e));\n',
+      'export const f = (e) => chat.update(e.channel, e.msg, statusNote(e));\n',
     'apps/backend/src/features/tasks/index.ts': 'export {};\n',
     'apps/backend/src/features/tasks/repository.ts': 'export const f = (db) => db.insert(reviews).values({}).run();\n',
   });
