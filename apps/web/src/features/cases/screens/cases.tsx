@@ -465,8 +465,15 @@ function ReviewTrace({ lines, base }: { lines: TraceLine[]; base: string }) {
             icon={
               <GlyphTile icon={l.ok ? (l.recorded ? 'check' : 'clock') : 'alert'} tone={l.ok ? undefined : 'bad'} />
             }
-            title={l.title}
-            detail={detail}
+            title={
+              <>
+                {l.title}
+                {/* the outcome is what a trace is for: it wraps, never cut to one line */}
+                <Text variant="footnote" tone="muted">
+                  {detail}
+                </Text>
+              </>
+            }
             trailing={
               when ? (
                 <Text variant="footnote" tone="muted">
