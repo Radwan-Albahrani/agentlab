@@ -132,7 +132,7 @@ describe('the trace of a review', () => {
       'waited | system | ok',
       'resumed | system | ok',
     ]);
-    expect(lines.find((l) => l.step === 'waiting')?.outcome).toBe('waiting for the usage limit to reset');
+    expect(lines.find((l) => l.step === 'waiting')?.outcome).toBe('waiting: usage limit');
     expect(lines.find((l) => l.step === 'resumed')?.outcome).toBe('its chat carries on');
   });
 

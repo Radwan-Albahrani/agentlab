@@ -161,6 +161,14 @@ describe('pull requests', () => {
       word: 'Queued',
       detail: 'waiting for a free slot',
     });
+    const limited = {
+      ...queued,
+      outcome: 'Waiting: usage limit until 2:30 PM',
+      wait: { why: 'limit', since: 1, until: 2 },
+    };
+    expect(reviewState(pull({ review: limited }), false)).toMatchObject({
+      detail: 'waiting: usage limit until 2:30 PM', // the time keeps its capitals
+    });
     expect(reviewLabel(pull({}))).toBe('Review');
     expect(reviewLabel(pull({ review: review('done') }))).toBe('Review again');
     expect(reviewLabel(pull({ review: review('done', 'old') }))).toBe('Review the new commits');

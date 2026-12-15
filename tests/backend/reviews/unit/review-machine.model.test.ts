@@ -18,7 +18,7 @@ const other = (state: string): string[] => OPEN.filter((s) => s !== state);
 // state -> the states it can move to
 const REVIEW_TABLE: Record<string, string[]> = {
   requested: ['waiting', 'reviewing', 'failed', 'stopped', 'requested'],
-  waiting: other('waiting').concat('waiting'),
+  waiting: other('waiting').concat('waiting', 'requested'),
   reviewing: other('reviewing').concat('reviewing'),
   handed: other('handed'),
   publishing: other('publishing').concat('publishing'),
@@ -34,6 +34,7 @@ const OLD_STACK = { reviewing: ['done', 'stopped'], done: [], stopped: [] };
 const REVIEW_EVENTS: Record<string, string> = {
   review: 'reviewing',
   wait: 'waiting',
+  release: 'requested',
   hand: 'handed',
   publish: 'publishing',
   ask: 'asked',

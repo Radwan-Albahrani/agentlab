@@ -190,19 +190,19 @@ const TABLE: Row[] = [
     name: 'start: the limit lets go soon',
     request: OWNER_CHAT,
     facts: starting({ limitedUntil: 1_000_000 + 60_000 }),
-    decision: { kind: 'hold', why: 'limit', retryMs: 60_000 },
+    decision: { kind: 'hold', why: 'limit', retryMs: 60_000, until: 1_000_000 + 60_000 },
   },
   {
     name: 'start: the limit lets go in a moment',
     request: OWNER_CHAT,
     facts: starting({ limitedUntil: 1_000_000 + 10 }),
-    decision: { kind: 'hold', why: 'limit', retryMs: SLOT_LOOK_MS },
+    decision: { kind: 'hold', why: 'limit', retryMs: SLOT_LOOK_MS, until: 1_000_000 + 10 },
   },
   {
     name: 'start: the limit lets go far off',
     request: OWNER_CHAT,
     facts: starting({ limitedUntil: 1_000_000 + 3_600_000 }),
-    decision: { kind: 'hold', why: 'limit', retryMs: LIMIT_LOOK_MS },
+    decision: { kind: 'hold', why: 'limit', retryMs: LIMIT_LOOK_MS, until: 1_000_000 + 3_600_000 },
   },
   {
     name: 'start: the agent is signed out',
@@ -275,7 +275,7 @@ const TABLE: Row[] = [
     name: 'order: the limit before the sign-in',
     request: OWNER_CHAT,
     facts: starting({ limitedUntil: 2_000_000, signedOut: true, slotsFull: true }),
-    decision: { kind: 'hold', why: 'limit', retryMs: LIMIT_LOOK_MS },
+    decision: { kind: 'hold', why: 'limit', retryMs: LIMIT_LOOK_MS, until: 2_000_000 },
   },
   {
     name: 'order: sign-in before a slot',

@@ -88,8 +88,14 @@ export function rows(card: (k: string, t: Task) => CardRow): PullRow[] {
     const waiting = queued.get(p.id);
     if (waiting) {
       const wait = waiting.wait?.why === 'slot' && !slotsFull() ? undefined : waiting.wait;
-      review = { status: 'queued', outcome: wait ? waitLine(wait.why) : 'Starting', task: '', head: '', at: '' };
-      if (wait) review.wait = { why: wait.why, since: wait.since };
+      review = {
+        status: 'queued',
+        outcome: wait ? waitLine(wait.why, wait.until) : 'Starting',
+        task: '',
+        head: '',
+        at: '',
+      };
+      if (wait) review.wait = { why: wait.why, since: wait.since, ...(wait.until ? { until: wait.until } : {}) };
       if (waiting.job) review.job = waiting.job;
     } else if (found) {
       const [k, t] = found;

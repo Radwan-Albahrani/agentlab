@@ -14,6 +14,7 @@ import { boxes, config, COMP, later, keyOf, log, reviewOf, save, send, state, ta
 import { resume, transition } from './lifecycle.ts';
 import { app, now } from './lookup.ts';
 import { tellAuthor, verdictFrom } from './posted.ts';
+import { NOT_POSTED, postedNote } from './view.ts';
 import { record } from './record.ts';
 import type { Publish, ReviewEntry } from './shapes.ts';
 import * as report from './report.ts';
@@ -123,10 +124,10 @@ export async function publishReview(task: Task, box: string, data: Json): Promis
       task: keyOf(task),
       to: 'you',
       title: 'Not posted',
-      text: 'The review is ready, but the GitHub App is not set up.',
+      text: NOT_POSTED,
       channel: ch,
       thread: tts,
-      post: { md: ':warning: The review is ready, but the GitHub App is not set up.' },
+      post: { md: `:warning: ${NOT_POSTED}` },
     });
     const own = entryFor(keyOf(task));
     record(keyOf(task), 'publish_failed', 'Not posted: the GitHub App is not set up', {
@@ -199,9 +200,7 @@ export async function publishReview(task: Task, box: string, data: Json): Promis
   }
   const summary = report.summary(findings, qa, standing);
   const link = url || qaUrl || (r.url ?? '');
-  let note = `:white_check_mark: Review posted on [${r.id}](${link}) · ${summary}`;
-  if (problems.length)
-    note = `:warning: Review of [${r.id}](${r.url}) · ${summary} · trouble with ${problems.join('; ')}`;
+  const note = postedNote(r.id ?? '', link, r.url ?? '', summary, problems);
   const counts: Counts = {
     findings: findings.length,
     blocking: findings.filter((x) => x.severity === 'blocking').length,

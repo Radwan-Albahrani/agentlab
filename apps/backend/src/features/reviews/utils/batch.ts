@@ -7,7 +7,6 @@ import type { Asker, ReviewBatch, ReviewEntry, ReviewStack } from './shapes.ts';
 import { REVIEW_ENDS, reviewState } from '@/features/reviews/review.machine.ts';
 import { state } from './host.ts';
 import { now } from './lookup.ts';
-import { short } from './read.ts';
 
 // The batch's entry for this PR while it is queued or running, or null.
 export function going(prId: string): ReviewEntry | null {
@@ -109,10 +108,4 @@ export function stacksNow(): ReviewStack[] {
 
 export function stackLabel(repo: string, number: number): string {
   return `${repo.split('/').at(-1)} stack #${number}`;
-}
-
-// A stack's line on the batch card.
-export function stackLine(s: ReviewStack): string {
-  const at = s.current ? ` · now ${short(s.current)}` : '';
-  return `:books: ${stackLabel(s.repo, s.number)} · ${s.seen.length} of ${s.size} taken${at} · one at a time`;
 }

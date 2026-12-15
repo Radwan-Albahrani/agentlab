@@ -7,9 +7,9 @@ import { plural } from '@agentlab/platform/utils/text';
 import { chat } from '@/features/channels/index.ts';
 import type { HeadFacts } from '@/features/conversations/index.ts';
 import { short as clip } from '@/core/utils/text.ts';
-import { WAIT_TEXT, type WaitWhy } from '@/features/reviews/review.machine.ts';
-import type { ReviewBatch, ReviewEntry } from './shapes.ts';
-import { askerName, askers, batch, stackLine, stacksNow, VERDICTS, verdictOf, type Verdict } from './batch.ts';
+import { WAIT_TEXT, waitWords, type WaitWhy } from '@/features/reviews/review.machine.ts';
+import type { Review, ReviewBatch, ReviewEntry, ReviewStack } from './shapes.ts';
+import { askerName, askers, batch, stackLabel, stacksNow, VERDICTS, verdictOf, type Verdict } from './batch.ts';
 import { OFF } from './gate.ts';
 import { config, head, taskOf } from './host.ts';
 import type { JobState } from './queue.ts';
@@ -19,12 +19,24 @@ export type Standing = Pick<HeadFacts, 'phase' | 'status'>;
 
 // A PR's state on the batch card: [emoji, label], in the order the card lists them.
 export type Look =
-  'waiting' | 'signin' | 'reviewing' | 'paused' | 'queued' | 'changes' | 'failed' | 'stopped' | 'approved';
+  | 'waiting'
+  | 'signin'
+  | 'reviewing'
+  | 'paused'
+  | 'limited'
+  | 'signedout'
+  | 'queued'
+  | 'changes'
+  | 'failed'
+  | 'stopped'
+  | 'approved';
 const LOOK: Readonly<Record<Look, readonly [string, string]>> = {
   waiting: [':raised_hand:', 'waiting for you'],
   signin: [':double_vertical_bar:', 'waiting for you to sign in again'],
   reviewing: [':arrows_counterclockwise:', 'reviewing'],
   paused: [':double_vertical_bar:', 'paused'],
+  limited: [':hourglass_flowing_sand:', 'waiting: usage limit'], // not started, held by the usage limit
+  signedout: [':hourglass_flowing_sand:', 'waiting: sign-in'], // not started, held by the agent's sign-in
   queued: [':hourglass_flowing_sand:', 'queued'],
   changes: [':octagonal_sign:', 'changes requested'],
   failed: [':x:', 'failed'],
@@ -48,6 +60,8 @@ const WAIT_LOOK: Readonly<Record<WaitWhy, Look>> = {
 
 export function look(e: ReviewEntry): Look {
   const s = e.state ?? 'requested';
+  if (s === 'waiting' && !e.task && e.wait?.why === 'limit') return 'limited';
+  if (s === 'waiting' && !e.task && e.wait?.why === 'sign_in') return 'signedout';
   if (s === 'waiting') return WAIT_LOOK[e.wait?.why ?? 'other'];
   if (s === 'requested') return 'queued';
   if (s === 'handed' || s === 'publishing') return 'reviewing';
@@ -55,8 +69,8 @@ export function look(e: ReviewEntry): Look {
 }
 
 // Why a waiting review waits, as a sentence that starts with a capital.
-export function waitLine(why: WaitWhy): string {
-  const text = WAIT_TEXT[why];
+export function waitLine(why: WaitWhy, until?: number): string {
+  const text = waitWords(why, until);
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
@@ -65,6 +79,9 @@ export function waitLine(why: WaitWhy): string {
 export function standing(e: ReviewEntry, job: JobState | null = null): Standing {
   const st = look(e);
   const owner = chat.name(config.owner());
+  if (st === 'limited' || st === 'signedout') {
+    return { phase: 'stalled', status: { why: waitLine(st === 'limited' ? 'limit' : 'sign_in', e.wait?.until) } };
+  }
   if (st === 'queued') {
     if (e.wait && e.wait.why !== 'slot')
       return { phase: 'drafting', status: { detail: `Queued · ${WAIT_TEXT[e.wait.why]}` } };
@@ -108,7 +125,8 @@ export function line(e: ReviewEntry): string {
   const [icon, base] = LOOK[st];
   let label = base;
   const c = e.counts ?? NO_COUNTS;
-  if (st === 'changes' && c.blocking + c.open_blocking) label += ` · ${c.blocking + c.open_blocking} blocking`;
+  if (st === 'limited') label = waitWords('limit', e.wait?.until);
+  else if (st === 'changes' && c.blocking + c.open_blocking) label += ` · ${c.blocking + c.open_blocking} blocking`;
   else if (st === 'approved' && c.findings + c.open) label += ` · ${plural(c.findings + c.open, 'finding')}`;
   const pr = `[#${(e.id ?? '').split('#').at(-1)}](${e.link || e.url})`;
   const names = askers(e)
@@ -146,6 +164,8 @@ export function cardOf(b: ReviewBatch): [string, string, string] {
     ['waiting for you to sign in again', count('signin')],
     [reset ? `paused until ${say(reset, 'near')}` : 'paused for the usage limit', count('paused')],
     ['reviewing', count('reviewing')],
+    [waitWords('limit', resetOf(prs.filter((e) => look(e) === 'limited')) ?? undefined), count('limited')],
+    [waitWords('sign_in'), count('signedout')],
     ['queued', count('queued')],
     ['failed', count('failed')],
     ['stopped', count('stopped')],
@@ -165,6 +185,12 @@ export function cardOf(b: ReviewBatch): [string, string, string] {
   } else if (count('paused')) {
     phase = 'stalled';
     status = { why: 'Paused for the usage limit · the agent says "continue" to each a minute after it resets' };
+  } else if (count('limited')) {
+    phase = 'stalled';
+    status = { why: 'Waiting for the usage limit · the queued reviews start by themselves when it resets' };
+  } else if (count('signedout')) {
+    phase = 'stalled';
+    status = { why: "Waiting for the agent's sign-in · the queued reviews start by themselves once it is signed in" };
   } else if (b !== batch()) {
     hint = 'Continued in T3 · results follow in the thread';
   } else {
@@ -267,6 +293,42 @@ export function followHead(e: ReviewEntry, isNew: boolean): { md: string; name: 
     phase: 'drafting',
   });
   return { md, name };
+}
+
+// A stack's line on the batch card.
+export function stackLine(s: ReviewStack): string {
+  const at = s.current ? ` · now ${short(s.current)}` : '';
+  return `:books: ${stackLabel(s.repo, s.number)} · ${s.seen.length} of ${s.size} taken${at} · one at a time`;
+}
+
+// What the thread a stack was asked in hears when its review starts.
+export const stackStarted = (label: string, open: number): string =>
+  `:books: ${label}: ${plural(open, 'open pull request')}, reviewed one at a time from the bottom.`;
+
+// What that thread hears when it ends: stopped (`why` says where and why), or every open pull request reviewed.
+export const stackEnded = (label: string, stopped: boolean, why: string): string =>
+  stopped ? `:black_square_for_stop: ${label}: ${why}` : `:checkered_flag: ${label}: every open pull request reviewed.`;
+
+// What the PR's author hears in a DM of the review of their pull request: [md, plain].
+export function authorNote(r: Review, verdict: Verdict, url: string, link: string): [string, string] {
+  const label = VERDICTS[verdict][1];
+  const md = `:mag: ${config.NAME} reviewed your pull request [${short(r.id ?? '')}](${url}): ${label.toLowerCase()} · ${r.summary}${link !== url ? ` — [see the review](${link})` : ''}`;
+  return [md, `${label} · ${r.summary}`];
+}
+
+export const NOT_POSTED = 'The review is ready, but the GitHub App is not set up.';
+
+// What the owner hears of a review posted: all went well, or `problems` went wrong on the way.
+export function postedNote(
+  id: string,
+  link: string,
+  url: string,
+  summary: string,
+  problems: readonly string[],
+): string {
+  return problems.length
+    ? `:warning: Review of [${id}](${url}) · ${summary} · trouble with ${problems.join('; ')}`
+    : `:white_check_mark: Review posted on [${id}](${link}) · ${summary}`;
 }
 
 // What a colleague hears of the PRs a message asked for that were turned down: [title, md] for one, or a list.

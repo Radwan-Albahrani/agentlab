@@ -5,7 +5,7 @@
 import { GitHubError } from '@/features/github/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import type { Origin, ReviewEntry, Source } from './shapes.ts';
-import { askers, batch, entryOfTask, going, queuedEntry } from './batch.ts';
+import { askers, batch, entryOfTask, going, queuedEntry, run } from './batch.ts';
 import { show } from './card.ts';
 import {
   describe,
@@ -22,7 +22,7 @@ import { transition } from './lifecycle.ts';
 import { app, headOf, latest, now } from './lookup.ts';
 import { isAuthor, isPaused, resume } from './pause.ts';
 import * as pulls from './pulls.ts';
-import { dataOf, enqueue, jobIdFor, jobState, onQueue, origins } from './queue.ts';
+import { dataOf, enqueue, jobIdFor, jobState, onQueue, origins, reviewsQueue } from './queue.ts';
 import type { Queued } from './read.ts';
 import { keyOfEntry, record } from './record.ts';
 import { held, limitedUntil, working } from './slots.ts';
@@ -185,23 +185,55 @@ export async function startGate(e: ReviewEntry, jobId: string): Promise<Decision
       agentUp: await t3.agentUp(),
       earlierRunning: await earlierRunning(id, jobId),
       limitedUntil: limited,
-      signedOut: signedOut(),
+      signedOut: await signedOut(),
       slotsFull: onQueue() && working().length + held().length >= config.reviewSlots(),
       now: now(),
     },
   });
-  if (decision.kind === 'hold') {
-    transition(e, 'waiting', { why: decision.why });
+  if (
+    decision.kind === 'hold' &&
+    transition(e, 'waiting', { why: decision.why, ...(decision.until ? { until: decision.until } : {}) })
+  ) {
     save();
+    await show(); // the card says why it waits
   }
   return decision;
 }
 
-// A running review waits for the agent's sign-in: a review started now would wait too.
-function signedOut(): boolean {
-  return Object.values(state.tasks).some(
-    (t) => reviewOf(t).id && machine.running(t) && machine.paused(t)?.why === 'signin',
+// A running review waits for the agent's sign-in: a review started now would wait too. A wait that began before the
+// agent's last sign-in is over (a re-login), whatever its chat has not noticed yet.
+export async function signedOut(): Promise<boolean> {
+  const signedIn = (await t3.loginChangedAt()) ?? 0;
+  return Object.values(state.tasks).some((t) => {
+    const p = reviewOf(t).id && machine.running(t) ? machine.paused(t) : null;
+    return p?.why === 'signin' && p.at >= signedIn;
+  });
+}
+
+// A review held for the usage limit or the agent's sign-in whose hold is over: it goes back to requested and its delayed
+// job is promoted at once, not at its own next look. Reviews held for a slot or the agent look again within seconds.
+export async function wakeHeld(): Promise<void> {
+  const held = run().filter(
+    (e) => e.state === 'waiting' && !e.task && (e.wait?.why === 'limit' || e.wait?.why === 'sign_in'),
   );
+  if (!held.length) return;
+  const limited = await limitedUntil();
+  const signed = await signedOut();
+  for (const e of held) {
+    const why = e.wait?.why;
+    if (why === 'limit' && limited) {
+      transition(e, 'waiting', { why, until: limited }); // the reset moved
+      continue;
+    }
+    if (why === 'sign_in' && signed) continue;
+    transition(e, 'requested', { note: why === 'limit' ? 'the usage limit is over' : 'the agent is signed in again' });
+    if (onQueue() && e.job) {
+      const job = await reviewsQueue().getJob(e.job);
+      if (job && (await job.isDelayed())) await job.promote();
+    }
+  }
+  save();
+  await show();
 }
 
 // Whether a review of this PR other than the job's own runs: asked again while one runs, the new one waits for it to end,

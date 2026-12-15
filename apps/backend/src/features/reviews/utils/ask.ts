@@ -1,7 +1,6 @@
 // Asking for reviews: a chat message, the agent's "review" item or the hub names pull requests or stacks, each is queued (or
 // followed, when it already is) in the batch; a stack's pull requests one at a time.
 import { pyStr as str } from '@agentlab/platform/utils/json';
-import { plural } from '@agentlab/platform/utils/text';
 import { stamp } from '@agentlab/platform/utils/time';
 import { chat } from '@/features/channels/index.ts';
 import { GitHubError } from '@/features/github/index.ts';
@@ -14,7 +13,7 @@ import { keyOf, log, machine, save, state } from './host.ts';
 import { follow } from './join.ts';
 import { app, latest } from './lookup.ts';
 import { tell } from './tell.ts';
-import { notReviewing } from './view.ts';
+import { notReviewing, stackEnded, stackStarted } from './view.ts';
 import * as pulls from './pulls.ts';
 import { problemOf, request, switchedOff } from './request.ts';
 import { links, read, rest, short, stackLinks, type Pr } from './read.ts';
@@ -174,11 +173,7 @@ export async function askStack(
   };
   state.review_stacks = [...stacksNow(), s];
   const label = stackLabel(repo, number);
-  await chat.noteOnly(
-    origin.channel,
-    origin.thread_ts,
-    `:books: ${label}: ${plural(still, 'open pull request')}, reviewed one at a time from the bottom.`,
-  );
+  await chat.noteOnly(origin.channel, origin.thread_ts, stackStarted(label, still));
   await advance(s, members);
   if (s.state !== 'reviewing') await endStack(s);
   save();
@@ -264,10 +259,7 @@ async function endStack(s: ReviewStack): Promise<void> {
   const stopped = switchedOff(s.via ?? 'chat', s.origin?.by, s.origin?.approved_by)
     ? `${OFF} The pull requests not reviewed yet were left.`
     : `stopped at ${short(s.current ?? '')}; the PRs above it were left.`;
-  const md =
-    s.state === 'stopped'
-      ? `:black_square_for_stop: ${label}: ${stopped}`
-      : `:checkered_flag: ${label}: every open pull request reviewed.`;
+  const md = stackEnded(label, s.state === 'stopped', stopped);
   if (s.origin) await chat.noteOnly(s.origin.channel, s.origin.thread_ts, md);
   log.info(`${s.id}: ${s.state}`);
 }

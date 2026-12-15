@@ -150,6 +150,11 @@ const OUTCOME_TONE: Partial<Record<PullOutcome, Exclude<Tone, ''>>> = {
   clean: 'ok',
 };
 
+/** What a queued review waits for, in the companion's words with the first letter lowered ('waiting: usage limit until 2:30 PM'). */
+export function waitWords(outcome: string): string {
+  return `${outcome.charAt(0).toLowerCase()}${outcome.slice(1)}`;
+}
+
 /** Where its review stands, in the words of the row's chip; `starting`: asked for here, not yet answered. */
 export function reviewState(p: Pull, starting: boolean): StateWord | null {
   const r = p.review;
@@ -157,7 +162,7 @@ export function reviewState(p: Pull, starting: boolean): StateWord | null {
   if (!r) return null;
   const place = r.run && !r.run.done ? `${r.run.n} of ${r.run.of}` : undefined;
   // a queued review that waits says why, in the words the companion gives it ('Waiting for a free slot')
-  if (r.status === 'queued') return { word: 'Queued', detail: r.wait ? r.outcome.toLowerCase() : place, tone: 'idle' };
+  if (r.status === 'queued') return { word: 'Queued', detail: r.wait ? waitWords(r.outcome) : place, tone: 'idle' };
   if (r.status === 'paused' && r.signin) return { word: capitalize(SIGNIN_LABEL), tone: 'warn', toned: true };
   if (r.status === 'paused') return { word: 'Paused', detail: resumesLabel(r.resumes_at), tone: 'warn' };
   if (r.status === 'waiting') return { word: 'Needs you', detail: place, tone: 'warn', toned: true };

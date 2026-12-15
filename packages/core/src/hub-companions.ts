@@ -381,7 +381,7 @@ export const PullReview = z.object({
   run: z.object({ n: z.number(), of: z.number(), done: z.boolean() }).optional(), // its place in the batch now
   resumes_at: EpochMs.nullable().optional(), // while paused
   signin: z.boolean().optional(), // paused until the agent's sign-in works again, not for a usage limit
-  wait: z.object({ why: z.string(), since: EpochMs }).optional(), // while it waits: why and since when
+  wait: z.object({ why: z.string(), since: EpochMs, until: EpochMs.optional() }).optional(), // while it waits: why, since when, and until when it is known to
   job: z.string().optional(), // the request that asked for it: its trace's key until its task exists
   detail: ReviewDetail.optional(), // only once the review is done
   plan: ReviewPlan.optional(), // none for a review of an agent that is not on Claude

@@ -16,7 +16,8 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chat } from '#backend/src/features/channels/index.ts';
-import { messages as sentTable } from '@agentlab/platform/companion/tables';
+import { eq } from 'drizzle-orm';
+import { events as eventsTable, messages as sentTable } from '@agentlab/platform/companion/tables';
 import { COMP, FILES, config } from '#tests/backend/support/companion/env.ts';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
 import { publish, routing } from '#backend/src/features/companions/index.ts';
@@ -1665,6 +1666,85 @@ describe('batches', () => {
       ['waiting', 'limit'],
       ['waiting', 'limit'],
     ]);
+  });
+
+  test('a review held by the usage limit says so on the card, the colleague line and the trace, never "starting"', async () => {
+    const resets = Date.now() + HOUR_MS;
+    spyOn(t3, 'pausedUntil').mockResolvedValue(resets);
+    pullsListed(5922);
+    expect(await askReview(REPO, 5922)).toBe('');
+    await poll();
+    const [e] = batchPrs();
+    const until = say(resets, 'near');
+    expect([e?.state, e?.wait?.why, e?.wait?.until]).toEqual(['waiting', 'limit', resets]);
+    const card = cardNow(cardTs());
+    expect(card).toContain(`waiting: usage limit until ${until}`);
+    expect(card).not.toContain('starting');
+    expect(reviews.statusNote(got(e, 'entry'), null)).toContain(`Waiting: usage limit until ${until}`);
+    expect(reviews.rows(noCard).find((p) => p.number === 5922)?.review).toMatchObject({
+      status: 'queued',
+      outcome: `Waiting: usage limit until ${until}`,
+    });
+    const steps = COMP.db
+      .select()
+      .from(eventsTable)
+      .where(eq(eventsTable.task, e?.job ?? ''))
+      .all();
+    const waiting = steps.map((s) => JSON.parse(s.detail ?? '{}') as { step: string; outcome?: string });
+    expect(waiting.find((s) => s.step === 'waiting')?.outcome).toBe(`waiting: usage limit until ${until}`);
+  });
+
+  test('a review held for the sign-in says so, and starts as soon as the agent is signed in again', async () => {
+    const [signedOutAt, now] = [Date.now() - MINUTE_MS, Date.now()];
+    const a = await started(5922);
+    machine.pause(a, signedOutAt, null, null, 'signin');
+    pullsListed(5923);
+    expect(await askReview(REPO, 5923)).toBe('');
+    await poll();
+    const waiting = got(
+      batchPrs().find((x) => x.id === `${REPO}#5923`),
+      'entry',
+    );
+    expect([waiting.state, waiting.wait?.why]).toEqual(['waiting', 'sign_in']);
+    expect(cardNow(cardTs())).toContain('waiting: sign-in');
+    expect(reviews.statusNote(waiting, null)).toContain('Waiting: sign-in');
+    spyOn(t3, 'loginChangedAt').mockResolvedValue(now); // a re-login after the wait began: the hold is stale at once
+    await poll();
+    expect([waiting.state, waiting.wait]).toEqual(['requested', undefined]); // its job is promoted (the queue's test)
+    expect(cardNow(cardTs())).not.toContain('waiting: sign-in');
+  });
+
+  test('a limit that ends wakes the reviews it held on the next pass, and one that began before a re-login holds nothing', async () => {
+    let until: number | null = Date.now() + HOUR_MS;
+    spyOn(t3, 'pausedUntil').mockImplementation(() => Promise.resolve(until));
+    pullsListed(5922, 5923);
+    for (const n of [5922, 5923]) expect(await askReview(REPO, n)).toBe('');
+    await poll();
+    expect(batchPrs().map((e) => [e.state, e.wait?.why])).toEqual([
+      ['waiting', 'limit'],
+      ['waiting', 'limit'],
+    ]);
+    until = null; // the limit lifted: the pass wakes both, it does not wait for each one's own look
+    await reviews.tick();
+    expect(batchPrs().map((e) => [e.state, e.wait])).toEqual([
+      ['requested', undefined],
+      ['requested', undefined],
+    ]); // the queue promotes their jobs (reviews-queue.test.ts)
+    const steps = COMP.db
+      .select()
+      .from(eventsTable)
+      .where(eq(eventsTable.task, batchPrs()[0]?.job ?? ''))
+      .all()
+      .map((s) => (JSON.parse(s.detail ?? '{}') as { step: string }).step);
+    expect(steps).toEqual(['requested', 'gated', 'waiting', 'waited']);
+  });
+
+  test('a limit one of the own chats hit before the agent was signed in again holds nothing', async () => {
+    const a = await started(5922);
+    machine.pause(a, Date.now() - 5 * MINUTE_MS, Date.now() + HOUR_MS, null, 'limit');
+    expect(await reviews.limitedUntil()).not.toBeNull();
+    spyOn(t3, 'loginChangedAt').mockResolvedValue(Date.now() - MINUTE_MS); // signed in after the chat hit the limit
+    expect(await reviews.limitedUntil()).toBeNull();
   });
 
   test('a question goes to the batch thread and the answer to its own review', async () => {

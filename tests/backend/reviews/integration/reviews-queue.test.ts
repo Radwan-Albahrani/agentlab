@@ -120,9 +120,28 @@ describe.skipIf(!SOCKET)('the reviews queue', () => {
     await Bun.sleep(500);
     expect(told).toEqual([]); // nothing started while the agent is out of usage
     expect((await jobs.queue('reviews').getJob(id))?.attemptsMade).toBe(0);
-    expect(entry(5922)?.state).toBe('requested');
+    expect([entry(5922)?.state, entry(5922)?.wait?.why, entry(5922)?.wait?.until]).toEqual([
+      'waiting',
+      'limit',
+      resets,
+    ]);
     await until('the review started after the reset', () => told.length === 1, 20_000);
     expect(told).toEqual([id]);
+  });
+
+  test("a limit that ends wakes every review it held at once, not at each one's own look", async () => {
+    let limited: number | null = Date.now() + HOUR_MS; // far off: each held job looks again only in ten minutes
+    spyOn(t3, 'pausedUntil').mockImplementation(() => Promise.resolve(limited));
+    for (const n of [5922, 5923]) expect(await askReview(REPO, n)).toBe('');
+    const ids = [5922, 5923].map((n) => entry(n)?.job ?? '');
+    const q = jobs.queue('reviews');
+    for (const id of ids) await until('the job delayed', async () => (await q.getJobState(id)) === 'delayed');
+    expect(entry(5922)?.wait).toMatchObject({ why: 'limit', until: limited });
+    limited = null; // the re-login: the pool is free
+    await reviews.tick();
+    expect([entry(5922)?.state, entry(5923)?.state]).not.toContain('waiting');
+    await until('both started within seconds', () => told.length === 2, 5_000);
+    expect(told.sort()).toEqual([...ids].sort());
   });
 
   test('a queued review nobody asked for in chat is dropped before it starts, and its slot goes to none', async () => {
@@ -249,7 +268,7 @@ describe.skipIf(!SOCKET)('the reviews queue', () => {
     await Bun.sleep(300);
     expect(await q.getActiveCount()).toBe(4); // the limit freed no slot: the last two are still queued
     expect(told).toHaveLength(4);
-    expect(entry(5926)?.state).toBe('requested');
+    expect([entry(5926)?.state, entry(5926)?.wait?.why]).toEqual(['waiting', 'slot']); // no free slot: it says so
     for (const t of reviewing()) machine.unpause(t); // the limit reset: the nudges woke the four chats
     await reviews.tick();
     await Bun.sleep(300);

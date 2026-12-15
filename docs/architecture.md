@@ -938,7 +938,10 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   moves a state, and a restart picks a review up with `resume` (a handed review goes on to publishing and is posted again
   from its review file). Entries stored before the lifecycle map onto it when read (queued is requested, paused is
   waiting for the sign-in or the usage limit, waiting is waiting for the owner's answer); the migration only adds columns
-  and indexes. Every transition, gate decision, ladder choice, wait, restart, publish result and review-guard refusal
+  and indexes. A review held before it starts says why on the card, its status line and the trace ("waiting: usage limit
+  until 2:30 PM", "waiting: sign-in"); when the limit or the sign-in ends (a re-login included: a limit that began before
+  the agent's last sign-in holds nothing), the pass releases every review it held and promotes their delayed jobs at
+  once, not at each one's own look. Every transition, gate decision, ladder choice, wait, restart, publish result and review-guard refusal
   is one `trace` event on the review's key (its request's id until its task exists), and `conversations.trace` builds the
   review's timeline from them (an older review shows the events it has, and a step that should be there and is not
   recorded reads "not recorded"). The hub's case screen of a review shows it, a Reviews row opens it, search finds a

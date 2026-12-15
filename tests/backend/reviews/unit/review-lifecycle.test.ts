@@ -44,6 +44,7 @@ describe('transition', () => {
       ['requested', 'failed', 'failed'],
       ['requested', 'stopped', 'stopped'],
       ['waiting', 'reviewing', 'waited'],
+      ['waiting', 'requested', 'waited'],
       ['reviewing', 'waiting', 'waiting'],
       ['reviewing', 'handed', 'handed'],
       ['handed', 'publishing', 'publishing'],

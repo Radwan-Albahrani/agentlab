@@ -6,9 +6,10 @@ import { prUrl } from '@agentlab/core/pull-rules';
 import { chat } from '@/features/channels/index.ts';
 import type { Review } from './shapes.ts';
 import type { ReviewState } from '@/features/reviews/review.machine.ts';
-import { VERDICTS, type Verdict } from './batch.ts';
+import type { Verdict } from './batch.ts';
 import { config, COMP, log, save, send, state } from './host.ts';
 import { short } from './read.ts';
+import { authorNote } from './view.ts';
 
 export function verdictFrom(counts: Counts): ReviewState {
   const blocked = counts.blocking || counts.open_blocking || counts.qa === 'fail';
@@ -32,12 +33,9 @@ export async function tellAuthor(
   told[r.id ?? ''] = r.head ?? '';
   save();
   const url = prUrl({ repo: r.repo ?? '', number: r.number ?? 0 }); // r.url is the review's by now
-  const word = VERDICTS[verdict as Verdict][1].toLowerCase();
-  let md = `:mag: ${config.NAME} reviewed your pull request [${short(r.id ?? '')}](${url}): ${word}`;
-  md += ` · ${r.summary}${link !== url ? ` — [see the review](${link})` : ''}`;
+  const [md, plain] = authorNote(r, verdict as Verdict, url, link);
   const name = chat.name(who);
   const title = `Review result for ${short(r.id ?? '')}`;
-  const plain = `${VERDICTS[verdict as Verdict][1]} · ${r.summary}`;
   let dm: string;
   try {
     dm = await chat.openDm(who);

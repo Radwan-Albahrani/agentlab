@@ -3,6 +3,7 @@ import { stacksTick } from './ask.ts';
 import { keepPosted, tidy } from './card.ts';
 import { followEnded, followReruns, settle } from './finish.ts';
 import { recordRefusals } from './guard.ts';
+import { wakeHeld } from './request.ts';
 import { declineQueued, requeueLost } from './run.ts';
 import { resumePublishing } from './publish.ts';
 import { keepSlots, markSlotWaits, useSlots } from './slots.ts';
@@ -14,6 +15,7 @@ export async function tick(): Promise<void> {
   await tidy();
   await declineQueued(); // before requeueLost, which would put a lost one back in line
   await requeueLost();
+  await wakeHeld(); // a usage limit or sign-in that ended wakes the reviews it held, whatever their own look says
   markSlotWaits();
   await recordRefusals();
   await resumePublishing(); // before settle: a review handed over when the companion went away is posted again

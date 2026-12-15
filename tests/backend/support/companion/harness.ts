@@ -79,6 +79,7 @@ export async function fresh(): Promise<FakeSlack> {
   spyOn(t3, 'agentUp').mockResolvedValue(true);
   spyOn(t3, 'pauseClosed').mockResolvedValue('');
   spyOn(t3, 'pausedUntil').mockResolvedValue(null);
+  spyOn(t3, 'loginChangedAt').mockResolvedValue(null);
   spyOn(t3, 'triage').mockResolvedValue({ ok: false, text: '', error: 'no quick model in tests' });
   spyOn(t3, 'models').mockResolvedValue(claudeView());
   spyOn(t3, 'release').mockImplementation((tid: string) => {

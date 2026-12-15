@@ -4,6 +4,7 @@ import {
   moveReview,
   resumedReview,
   WAIT_TEXT,
+  waitWords,
   type ReviewState,
   type WaitWhy,
 } from '@/features/reviews/review.machine.ts';
@@ -25,19 +26,25 @@ const DONE_TITLE: Partial<Record<ReviewState, string>> = { approved: 'Approved',
 // What entering `to` from `from` is called in the trace.
 function stepOf(from: ReviewState | undefined, to: ReviewState): Step {
   if (to === 'waiting') return 'waiting';
+  if (to === 'requested') return 'waited';
   if (to === 'reviewing') {
     if (!from || from === 'requested') return 'started';
     return from === 'waiting' ? 'waited' : 'reopened';
   }
   if (to === 'approved' || to === 'changes') return 'done';
   if (to === 'asked') return 'asked_owner';
-  if (to === 'handed' || to === 'publishing' || to === 'failed' || to === 'stopped') return to;
-  return 'resumed';
+  return to; // handed, publishing, failed, stopped
 }
 
 function titleOf(e: ReviewEntry, step: Step, to: ReviewState, how: Moved, was: Wait | undefined): string {
   const id = e.id ?? '';
-  if (step === 'waiting') return `Waiting: ${WAIT_TEXT[how.why ?? 'other']}`;
+  if (step === 'waiting') {
+    const why = how.why ?? 'other';
+    const words = waitWords(why, how.until);
+    return why === 'limit' || why === 'sign_in'
+      ? `${words.charAt(0).toUpperCase()}${words.slice(1)}`
+      : `Waiting: ${words}`;
+  }
   if (step === 'waited') return `Waiting ended: ${WAIT_TEXT[was?.why ?? 'other']}`;
   if (step === 'started') return `Started the review of ${id}`;
   if (step === 'reopened') return `Back on the review of ${id}`;
@@ -67,7 +74,7 @@ export function transition(e: ReviewEntry, to: ReviewState, how: Moved = {}): bo
   const step = stepOf(from, next);
   record(keyOfEntry(e), step, titleOf(e, step, next, how, was), {
     actor: how.actor ?? 'system',
-    ...(how.note || why ? { outcome: how.note ?? WAIT_TEXT[why ?? 'other'] } : {}),
+    ...(how.note || why ? { outcome: how.note ?? waitWords(why ?? 'other', how.until) } : {}),
     ...(how.link ? { link: how.link } : {}),
     data: { ...(from ? { from } : {}), ...(waited ? { waited_ms: waited } : {}), ...how.data },
   });

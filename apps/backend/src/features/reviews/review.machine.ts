@@ -3,6 +3,7 @@
 // asked (the run ended on a question). A state is written only by `transition` (utils/lifecycle.ts), which applies
 // `moveReview` and records the step; an event the state has no way out for throws, a bug, never something to work around.
 // The stack under review and the hand-over of the agent's own pull request are other machines (handover.machine.ts).
+import { say } from '@agentlab/platform/chat/when';
 import { applyState, IllegalStateError, known } from '@agentlab/platform/utils/machine';
 import { setup, type EventFromLogic } from 'xstate';
 
@@ -47,12 +48,33 @@ export const WAIT_TEXT: Readonly<Record<WaitWhy, string>> = {
   other: 'waiting',
 };
 
-export interface ReviewEvent {
-  type: 'wait' | 'review' | 'hand' | 'publish' | 'ask' | 'approve' | 'request_changes' | 'fail' | 'stop' | 'resume';
+// How a wait reads on the card, the status line and in the trace: the usage limit and the sign-in say what holds the review
+// (and until when, for the limit), the other waits read as WAIT_TEXT.
+export function waitWords(why: WaitWhy, until?: number): string {
+  if (why === 'limit') return `waiting: usage limit${until ? ` until ${say(until, 'near')}` : ''}`;
+  if (why === 'sign_in') return 'waiting: sign-in';
+  return WAIT_TEXT[why];
 }
 
-// The event that moves a review to each state; nothing moves one to requested, where it starts.
+export interface ReviewEvent {
+  type:
+    | 'wait'
+    | 'release'
+    | 'review'
+    | 'hand'
+    | 'publish'
+    | 'ask'
+    | 'approve'
+    | 'request_changes'
+    | 'fail'
+    | 'stop'
+    | 'resume';
+}
+
+// The event that moves a review to each state; only a waiting review that was never started moves back to requested (what
+// it waited for is over and its job is woken).
 const REVIEW_EVENT: Readonly<Partial<Record<ReviewState, ReviewEvent['type']>>> = {
+  requested: 'release',
   waiting: 'wait',
   reviewing: 'review',
   handed: 'hand',
@@ -93,7 +115,7 @@ export const REVIEW = setup({ types: { events: {} as ReviewEvent } }).createMach
   states: {
     // stopped: a Docket hand-over withdrawn before its review started
     requested: { on: { wait: 'waiting', review: 'reviewing', fail: 'failed', stop: 'stopped', resume: 'requested' } },
-    waiting: { on: reopens('waiting', 'waiting') },
+    waiting: { on: { ...reopens('waiting', 'waiting'), release: 'requested' } },
     reviewing: { on: reopens('reviewing', 'reviewing') },
     handed: { on: reopens('handed', 'publishing') },
     publishing: { on: reopens('publishing', 'publishing') },

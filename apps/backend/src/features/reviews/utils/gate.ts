@@ -3,7 +3,7 @@
 // in and a job that is about to open the review's chat. Its answer is recorded and told by request.ts.
 import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import type { Source } from './shapes.ts';
-import { WAIT_TEXT, type WaitWhy } from '@/features/reviews/review.machine.ts';
+import { waitWords, type WaitWhy } from '@/features/reviews/review.machine.ts';
 
 // What anyone who asks for a review hears while the Reviews switch is off.
 export const OFF = 'Reviews are turned off right now.';
@@ -26,7 +26,7 @@ export type Refusal = (typeof REFUSALS)[number];
 export type Decision =
   | { kind: 'go' }
   | { kind: 'queue'; mode: 'follow' | 'behind' }
-  | { kind: 'hold'; why: WaitWhy; retryMs: number }
+  | { kind: 'hold'; why: WaitWhy; retryMs: number; until?: number }
   | { kind: 'refuse'; why: Refusal; text: string };
 
 // Who asks, and how: a colleague (`by`) or the owner (none); `approvedBy`: the owner approved a colleague's ask.
@@ -77,7 +77,12 @@ export const noAppText = (): string =>
   'the GitHub App is not set up yet (Secrets: github-app-id.txt and github-app-key.pem)';
 
 const refuse = (why: Refusal, text: string): Decision => ({ kind: 'refuse', why, text });
-const hold = (why: WaitWhy, retryMs: number): Decision => ({ kind: 'hold', why, retryMs });
+const hold = (why: WaitWhy, retryMs: number, until?: number): Decision => ({
+  kind: 'hold',
+  why,
+  retryMs,
+  ...(until ? { until } : {}),
+});
 
 // What a waiting review's job says while it holds (the jobs page shows it).
 export const HOLD_JOB_TEXT: Readonly<Partial<Record<WaitWhy, string>>> = {
@@ -93,7 +98,7 @@ export function describe(d: Decision): string {
   if (d.kind === 'go') return 'taken in turn';
   if (d.kind === 'queue')
     return d.mode === 'follow' ? 'follows the review already going' : 'queued behind the running one';
-  if (d.kind === 'hold') return WAIT_TEXT[d.why];
+  if (d.kind === 'hold') return waitWords(d.why, d.until);
   return d.text;
 }
 
@@ -125,7 +130,9 @@ export function gate(r: GateRequest, f: GateFacts): Decision {
   if (!s.agentUp) return hold('agent_restart', AGENT_WAIT_MS);
   if (s.earlierRunning) return hold('earlier_review', SLOT_LOOK_MS);
   // a review started now would hit the limit too: it sleeps until it resets, looking again every LIMIT_LOOK_MS
-  if (s.limitedUntil) return hold('limit', Math.min(Math.max(s.limitedUntil - s.now, SLOT_LOOK_MS), LIMIT_LOOK_MS));
+  if (s.limitedUntil) {
+    return hold('limit', Math.min(Math.max(s.limitedUntil - s.now, SLOT_LOOK_MS), LIMIT_LOOK_MS), s.limitedUntil);
+  }
   if (s.signedOut) return hold('sign_in', SLOT_LOOK_MS);
   if (s.slotsFull) return hold('slot', SLOT_LOOK_MS);
   return { kind: 'go' };
