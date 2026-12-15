@@ -23,6 +23,14 @@ test('a page in an error that has no status is left out, and any message is one 
   expect(failureLine(new Error('y'.repeat(1000))).length).toBe(300);
 });
 
+test('a job that failed with something other than an Error still gives one line', () => {
+  expect(failureLine('the board is gone')).toBe('the board is gone');
+  expect(failureLine({ message: 'no board' })).toBe('no board');
+  expect(failureLine(undefined)).toBe('it failed without saying why');
+  expect(failureLine(null)).toBe('it failed without saying why');
+  expect(failureLine({ code: 'GONE' })).toBe('{"code":"GONE"}');
+});
+
 test('the error stays what it was: marking its host changes nothing else', () => {
   class Kind extends Error {}
   const error = new Kind('x');
