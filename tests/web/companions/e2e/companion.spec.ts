@@ -112,6 +112,10 @@ test('cases: each case on its own page, the ledger like the chat, private exchan
   await expect(thread.getByRole('article', { name: 'Approval: Post the summary in #incidents' })).toContainText(
     'Needs you',
   );
+  // what happened to its T3 chat, with why
+  const chat = group(page, 'Its chat in T3');
+  await expect(chat).toContainText('Chat settled');
+  await expect(chat).toContainText('it waits on you');
   // one way to the chat app per case
   await expect(main.getByRole('link', { name: 'Open in Slack' })).toHaveCount(1);
   if (shots) await page.screenshot({ path: `${shots}/${info.project.name}_case_open.png`, fullPage: true });
