@@ -4,11 +4,18 @@ import type { ConversationKind, ThreadMessage } from '@agentlab/platform/chat';
 import { CONTEXT, spanText, type ContextKind } from '@agentlab/platform/chat/context';
 import { agentName } from '@agentlab/platform/chat/limits';
 import { chat } from '@/features/channels/index.ts';
-import { recent } from './parts.ts';
 
 // How many of a case's own lines the briefs about it show (the conversation around a message, the check's read, what is kept
 // for it, the triage model's earlier messages) and how much of a long case a summary reads.
-export const CASE_READS = { around: 40, check: 20, kept: 15, triage: 8, titleFrom: 12, summaryChars: 24000 } as const;
+export const CASE_READS = {
+  around: 40,
+  check: 20,
+  kept: 15,
+  triage: 8,
+  earlierChars: 400, // how much of each earlier message the triage model reads
+  titleFrom: 12,
+  summaryChars: 24000,
+} as const;
 
 // A conversation as a brief names it: its kind, how the call reads it, its app and the people and group by name.
 export interface Conversation {
@@ -21,7 +28,15 @@ export interface Conversation {
   person: string; // a person's 1:1 chat: that person, by name
   group: string; // a group: its name, '' when unknown
   ids: string; // the channel and thread, only for an app whose tools the agent may use to read more
-  label?: string; // a conversation the bot cannot post in: the caller's own words for it
+  elsewhere?: Elsewhere; // a conversation the bot cannot post in (the owner's tag in a DM or channel it is not in)
+}
+
+// A Slack conversation the bot cannot post in, as the caller found it: whose it is (null: the owner's), and a DM with
+// someone, a group DM or a channel by name.
+export interface Elsewhere {
+  whose: string | null;
+  kind: 'dm' | 'group-dm' | 'channel';
+  name: string; // the other person of a DM, the channel's name; '' for a group DM
 }
 
 // The row of the context table a request reads.
@@ -35,7 +50,7 @@ export function contextKind(c: Conversation): ContextKind {
 export function conversationOf(
   channel: string,
   threadTs: string,
-  opts: { thread: boolean; msgs: readonly ThreadMessage[]; label?: string },
+  opts: { thread: boolean; msgs: readonly ThreadMessage[]; elsewhere?: Elsewhere },
 ): Conversation {
   const kind = chat.contextKind(channel);
   const quoted = opts.msgs.some((m) => m.quoted);
@@ -50,13 +65,19 @@ export function conversationOf(
     person: kind === 'person' ? chat.nameForAgent(channel) : '',
     group: kind === 'group' ? chat.channelName(channel) : '',
     ids: chat.history(channel) ? ` (${channel}, thread ${threadTs})` : '',
-    ...(opts.label ? { label: opts.label } : {}),
+    ...(opts.elsewhere ? { elsewhere: opts.elsewhere } : {}),
   };
+}
+
+// A conversation the bot cannot post in, in words (the brief's, and the owner's audit line's).
+export function elsewhereWords(e: Elsewhere): string {
+  const what = e.kind === 'dm' ? `DM with ${e.name}` : e.kind === 'group-dm' ? 'group DM' : `#${e.name}`;
+  return `${e.whose ? `${e.whose}'s` : 'their'} Slack ${what}`;
 }
 
 // Where the conversation is, in words: never a phone number, a name wherever there is one.
 export function where(c: Conversation): string {
-  if (c.label) return c.label;
+  if (c.elsewhere) return elsewhereWords(c.elsewhere);
   if (c.kind === 'self' || c.kind === 'dm') return 'a DM with you';
   if (c.kind === 'person') return `${c.owner}'s ${c.app} chat with ${c.person || 'a contact with no saved name'}`;
   return `${c.group ? `the "${c.group}" ${c.app} channel` : `a ${c.app} channel`}${c.ids}`;
@@ -105,7 +126,19 @@ export function ownTaskIn(c: Conversation, who: string): string {
   );
 }
 
-// The messages around a request, the last of them the request itself.
-export function shownLines(kind: ContextKind, lines: readonly string[]): string {
-  return recent(lines, CONTEXT[kind].shown);
+// A channel named apart from the brief's own conversation (where an open poll runs), by the same words as `where`: the
+// channel's id only where the agent's tools can use it.
+export function placeOf(channel: string): string {
+  const kind = chat.contextKind(channel);
+  return where({
+    channel,
+    kind,
+    thread: false,
+    reply: null,
+    app: chat.appName(channel),
+    owner: chat.nameForAgent(chat.owner(channel)),
+    person: kind === 'person' ? chat.nameForAgent(channel) : '',
+    group: kind === 'group' ? chat.channelName(channel) : '',
+    ids: chat.history(channel) ? ` (${channel})` : '',
+  });
 }

@@ -49,6 +49,7 @@ import {
   type Triage,
   type Vacation,
 } from '@agentlab/core/vacation-rules';
+import { ANSWERED_READ, CONTEXT } from '@agentlab/platform/chat/context';
 import { handle as jobHandler } from '@agentlab/platform/queue';
 import { briefs } from '@/features/briefs/index.ts';
 import { chat, send, slack } from '@/features/channels/index.ts';
@@ -128,7 +129,9 @@ export async function ownerInThread(ch: string, thread: string): Promise<boolean
   const seen = threads.get(k);
   if (seen && Date.now() - seen.at < (seen.has ? WITH_OWNER_MS : WITHOUT_OWNER_MS)) return seen.has;
   try {
-    const res = await slack().ownerClient().conversations.replies({ channel: ch, ts: thread, limit: 200 });
+    const res = await slack()
+      .ownerClient()
+      .conversations.replies({ channel: ch, ts: thread, limit: CONTEXT.thread.read });
     const owner = ownerIn('slack');
     const has = ((res.messages ?? []) as Json[]).some((m) => str(m['user']) === owner);
     threads.set(k, { at: Date.now(), has });
@@ -378,8 +381,8 @@ async function ownerAnswered(p: Request): Promise<boolean> {
   try {
     const client = slack().ownerClient();
     const res = root
-      ? await client.conversations.replies({ channel: p.ch, ts: root, oldest: p.ts, limit: 30 })
-      : await client.conversations.history({ channel: p.ch, oldest: p.ts, limit: 30 });
+      ? await client.conversations.replies({ channel: p.ch, ts: root, oldest: p.ts, limit: ANSWERED_READ })
+      : await client.conversations.history({ channel: p.ch, oldest: p.ts, limit: ANSWERED_READ });
     // what the companion posted goes out as the person: it is not their answer
     return ((res.messages ?? []) as Json[]).some(
       (m) =>

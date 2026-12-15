@@ -1,5 +1,6 @@
 import { OWNER, bot, fresh, receive, setSettings, slack, user } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import type { briefs } from '#backend/src/features/briefs/index.ts';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import * as requests from '#backend/src/features/cases/utils/requests.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
@@ -14,7 +15,7 @@ import * as time from '@agentlab/platform/io/time';
 import { withoutMention } from '@agentlab/platform/chat/text';
 import { knowPeople } from '#tests/backend/support/companion/helpers-routing.ts';
 
-type Call = (string | null | [string, ThreadMessage[]])[];
+type Call = (string | null | [briefs.Elsewhere, ThreadMessage[]])[];
 let started: Call[] = [];
 
 afterEach(() => {
@@ -127,8 +128,8 @@ test("a tag with instructions in their DM is a task in the owner's companion DM"
   expect(kind).toBe('task');
   expect(bot.messages[0]?.channel).toBe('D_OWNER');
   expect(head).toBe('1.0');
-  const [where, msgs] = elsewhere as [string, ThreadMessage[]];
-  expect(where).toBe('their Slack DM with Alex');
+  const [where, msgs] = elsewhere as [briefs.Elsewhere, ThreadMessage[]];
+  expect(where).toEqual({ whose: null, kind: 'dm', name: 'Alex' });
   expect(msgs.map((m) => m.ts)).toEqual(['108.9', '109.1']);
 });
 
@@ -180,8 +181,8 @@ test('a colleague tagging it in their DM with the owner works in their own DM', 
   const [kind, , elsewhere, guest] = started[0] ?? [];
   expect([kind, guest]).toEqual(['task', 'U_ALEX']);
   expect(String(bot.messages[0]?.['text'])).toContain('From your DM with');
-  const [where, msgs] = elsewhere as [string, ThreadMessage[]];
-  expect(where.startsWith("Alex's Slack DM with")).toBe(true);
+  const [where, msgs] = elsewhere as [briefs.Elsewhere, ThreadMessage[]];
+  expect(where).toMatchObject({ whose: 'Alex', kind: 'dm' });
   expect(msgs.map((m) => m.ts)).toEqual(['108.9', '124.1']);
 });
 

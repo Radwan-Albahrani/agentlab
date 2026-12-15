@@ -30,7 +30,7 @@ export async function start(
   threadTs: string,
   triggerTs: string,
   text: string,
-  elsewhere: [string, ThreadMessage[]] | null = null,
+  elsewhere: [briefs.Elsewhere, ThreadMessage[]] | null = null,
   guest: string | null = null,
   approved: string | boolean = false,
   via: string | null = null,
@@ -74,7 +74,7 @@ export async function start(
   const conversation = briefs.conversationOf(channel, threadTs, {
     thread: !fresh,
     msgs,
-    ...(elsewhere ? { label: elsewhere[0] } : {}),
+    ...(elsewhere ? { elsewhere: elsewhere[0] } : {}),
   });
   // the channels it may post in: this conversation's app only (an answer goes back where it was asked)
   const member = chat.channels().filter((c) => c.member && chat.keyOf(c.id) === chat.keyOf(channel));
@@ -103,7 +103,7 @@ export async function start(
   const tier = 'standard';
   prompt += briefs.standardStart(folder);
   const status = await postLine(channel, threadTs, THINKING);
-  if (elsewhere) via ||= `in ${elsewhere[0]}`;
+  if (elsewhere) via ||= `in ${briefs.elsewhereWords(elsewhere[0])}`;
   const how = audit(guest || owner, via || chat.via(channel), approved ? owner : null);
   const task = newTask(channel, threadTs, '', title, folder, triggerTs, status, whereTo, {
     audit: how,
@@ -120,7 +120,7 @@ export async function start(
     const trigger = msgs.find((m) => m.ts === triggerTs);
     opening = {
       ask,
-      where: elsewhere ? `in ${elsewhere[0]}` : how.via,
+      where: elsewhere ? `in ${briefs.elsewhereWords(elsewhere[0])}` : how.via,
       card: typeof approved === 'string' ? approved : null,
       before,
       files: trigger?.files ?? [],

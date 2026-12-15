@@ -906,7 +906,12 @@ export class SlackTransport implements ApiTransport {
         const out: Json[] = [];
         let cursor: string | undefined;
         for (;;) {
-          const r = await client.conversations.replies({ channel, ts, limit: 200, ...(cursor ? { cursor } : {}) });
+          const r = await client.conversations.replies({
+            channel,
+            ts,
+            limit: CONTEXT.thread.read,
+            ...(cursor ? { cursor } : {}),
+          });
           out.push(...arr(r.messages));
           cursor = r.response_metadata?.next_cursor || undefined;
           if (r.has_more && cursor) continue;

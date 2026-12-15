@@ -62,6 +62,15 @@ export function lookback(kind: ConversationKind): { span: number; read: number }
   return { span: span ?? 0, read };
 }
 
+// How many messages a read up to a tag takes (the owner's tag, read with their own token): a thread's replies, else the
+// kind's own cap.
+export function readCap(kind: ConversationKind, thread: boolean): number {
+  return thread ? CONTEXT.thread.read : CONTEXT[kind].read;
+}
+
+// Not a lead-up: how many messages after a request are read to see whether the owner answered it.
+export const ANSWERED_READ = 30;
+
 // The span in words ("3 days", "15 minutes"); '' for a row with none.
 export function spanText(kind: ContextKind): string {
   const { span } = CONTEXT[kind];
