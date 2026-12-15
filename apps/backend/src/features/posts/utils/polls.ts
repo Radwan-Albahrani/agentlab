@@ -2,12 +2,12 @@
 import { randomBytes } from 'node:crypto';
 import { plural } from '@agentlab/core/text-rules';
 import type { PollRow } from '@agentlab/platform/companion';
+import type { OpenPoll } from '@/features/briefs/index.ts';
 import { chat, send, type Outgoing } from '@/features/channels/index.ts';
 import { COMP, log } from '@/core/companion-config.ts';
 import {
   movePoll,
   buttons,
-  isoMinutes,
   save,
   state,
   taskOf,
@@ -185,18 +185,18 @@ export async function vote(poll: Poll, user: string, i: number): Promise<void> {
   await show(poll);
 }
 
-// The open polls as prompt text for the agent.
-export function forPrompt(channel = '', threadTs = ''): string {
-  const open = Object.values(state.polls).filter(isOpen);
-  if (!open.length) return '';
-  const lines = open.map(
-    (p) =>
-      `- ${p.id}: "${p.question}" in channel ${p.channel}, ` +
-      (p.multiple ? 'multiple choice' : 'single choice') +
-      `, closes ${say(p.closes, 'date')} (${isoMinutes(new Date(p.closes)).replace(/:(\d\d)$/, '$1')})` +
-      (p.channel === channel && p.ts === threadTs ? ' (THIS thread is under it)' : ''),
-  );
-  return `\n\nOpen polls the companion is running:\n${lines.join('\n')}`;
+// The open polls, for the brief to tell the agent of (`here`: the thread of channel/threadTs is under it).
+export function openFor(channel = '', threadTs = ''): OpenPoll[] {
+  return Object.values(state.polls)
+    .filter(isOpen)
+    .map((p) => ({
+      id: p.id,
+      question: p.question,
+      channel: p.channel,
+      multiple: Boolean(p.multiple),
+      closes: p.closes,
+      here: p.channel === channel && p.ts === threadTs,
+    }));
 }
 
 // The poll's task thread, else the owner's DM.

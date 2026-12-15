@@ -18,6 +18,7 @@ import {
   localOf,
   uniqueLines,
 } from '@agentlab/core/vacation-rules';
+import { briefs } from '@/features/briefs/index.ts';
 import { chat, send, slack } from '@/features/channels/index.ts';
 import { COMP, config, log, ownerIn } from '@/core/companion-config.ts';
 import {
@@ -32,7 +33,6 @@ import {
   keyOf,
   ledger,
   machine,
-  prompts,
   save,
   state,
   taskOf,
@@ -187,7 +187,7 @@ export async function write(when: DigestFacts['when']): Promise<void> {
   const [task, err] = await vacationTeam.quietChat(
     'Vacation digest',
     (outboxFolder) =>
-      prompts.vacationDigest({
+      briefs.vacationDigest({
         owner: s.name(ownerIn('slack')),
         when,
         matters: vacationTeam.matters(),

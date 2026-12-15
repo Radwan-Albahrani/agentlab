@@ -28,6 +28,7 @@ import {
   textProblems,
   waitingText,
 } from '@agentlab/core/vacation-rules';
+import { briefs } from '@/features/briefs/index.ts';
 import { chat, send, slack } from '@/features/channels/index.ts';
 import { conversations } from '@/features/conversations/index.ts';
 import { config, log, ownerIn } from '@/core/companion-config.ts';
@@ -55,7 +56,6 @@ import {
   later,
   ledger,
   machine,
-  prompts,
   save,
   taskOf,
   tasking as tasks,
@@ -119,10 +119,10 @@ export async function look(k: string): Promise<void> {
   const tier = r.deep ? 'deep' : 'quick';
   const files = forReview(it, record().received?.[exchangeKey(task, user)] ?? []);
   const res = await t3.triage(
-    prompts.vacationCheck({
+    briefs.vacationCheck({
       who: chat.name(user),
       owner: chat.name(ownerIn('slack')),
-      where: whereOf(task, user).replace(/^in /, ''),
+      where: whereOf(task, user),
       until: untilWord() ? `until ${untilWord()}` : '',
       note: current().note,
       asked: askedWithFiles(task, user),
@@ -297,7 +297,7 @@ async function sendBack(k: string, task: Task, it: Item, why: string): Promise<v
   ledger.move(task, it, 'replaced', `the check sent it back to the agent: ${why}`);
   save();
   const ts = await keep(task, it, user, r, '', `sent back to the agent: ${why}`);
-  const msg = prompts.vacationFix({ who: chat.name(user), why });
+  const msg = briefs.vacationFix({ who: chat.name(user), why });
   later('the check sends a draft back', () =>
     tasks.followUp(task, msg, null, ts || task.thread_ts, 'thread', null, !r.byOwner),
   );

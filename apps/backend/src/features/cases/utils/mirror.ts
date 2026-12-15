@@ -172,7 +172,7 @@ async function syncOnce(task: Task): Promise<void> {
   }
   m.total = msgs.filter((x) => counted(m, x, task.channel)).length;
   const lines = await publish(task, msgs, there);
-  summary.maybe(task, lines, there);
+  summary.maybe(task, lines);
   chat.keep(task.channel, task.thread_ts); // a capped log must not forget what the copy is compared with
   for (const [ts, c] of Object.entries(m.copies)) {
     // only an app that reports deletions can tell "deleted" from "no longer in what was kept"
@@ -188,8 +188,7 @@ export async function backfill(): Promise<void> {
     if (!t.case || !t.channel || !t.thread_ts) continue;
     const msgs = await whenReachable(() => chat.replies(t.channel, t.thread_ts));
     if (msgs?.length) {
-      const there = whereOf(t);
-      summary.maybe(t, await publish(t, msgs, there), there);
+      summary.maybe(t, await publish(t, msgs, whereOf(t)));
     }
     await pause(1000);
   }

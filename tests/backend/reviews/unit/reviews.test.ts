@@ -15,6 +15,7 @@ import {
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { briefs } from '#backend/src/features/briefs/index.ts';
 import { chat } from '#backend/src/features/channels/index.ts';
 import { eq } from 'drizzle-orm';
 import { events as eventsTable, messages as sentTable } from '@agentlab/platform/companion/tables';
@@ -31,7 +32,6 @@ import {
   keyOf,
   machine,
   newTask,
-  prompts,
   reload,
   reviewOf,
   save,
@@ -686,7 +686,7 @@ describe('asking in a chat', () => {
     expect(theirs).toEqual(['Reviewing app#5922', 'Reviewing app#5923']);
     await agentSends(t, [{ type: 'review', prs: ['no links here'] }]);
     expect(t.items?.at(-1)?.state).toBe('refused');
-    expect(prompts.sending('/box', 'Sam', [])).toContain('"type": "review"');
+    expect(briefs.sending('/box', 'Sam', [])).toContain('"type": "review"');
   });
 });
 
@@ -1217,7 +1217,7 @@ describe('reminders', () => {
 
     spyOn(t3, 'loginChangedAt').mockResolvedValue(Date.now() + 5 * SECOND_MS); // signed in again
     await idleTick(task);
-    expect(sent).toEqual([tasks.SIGNIN_NUDGE]);
+    expect(sent).toEqual([briefs.resume('signin')]);
     leadChat(false); // the chat ran again
     await finish(task, CLEAN);
     await idleTick(task);
@@ -1278,7 +1278,7 @@ describe('reminders', () => {
     ended(task);
     await poll();
     expect(sent).toHaveLength(1);
-    expect(sent[0]).toContain(`${prompts.outbox(task.outbox)}/review.json`);
+    expect(sent[0]).toContain(`${briefs.outbox(task.outbox)}/review.json`);
     expect(sent[0]).toContain('never post, comment or approve on GitHub');
     expect(e?.nudged).toBe(true);
     expect(e?.state).toBe('reviewing');
@@ -1621,7 +1621,7 @@ describe('batches', () => {
     if (a.paused) Object.assign(a.paused, { at: Date.now() - 20 * MINUTE_MS, resumes_at: Date.now() - 19 * MINUTE_MS });
     await tasks.tick(a); // T3 never resumed it: the companion tells it to go on
     await tasks.tick(a);
-    expect(sent).toEqual([tasks.LIMIT_NUDGE]); // once, not on every pass
+    expect(sent).toEqual([briefs.resume('limit')]); // once, not on every pass
     expect([machine.running(a), a.phase]).toEqual([true, 'paused']);
     await poll();
     expect(told).toHaveLength(1); // the slot is still the paused review's

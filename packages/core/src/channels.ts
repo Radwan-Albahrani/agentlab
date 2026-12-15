@@ -151,6 +151,8 @@ export const LOOKUPS = [
   'mention',
   'findUser',
   'isDm',
+  'contextKind',
+  'nameForAgent',
   'channelName',
   'channelRef',
   'via',

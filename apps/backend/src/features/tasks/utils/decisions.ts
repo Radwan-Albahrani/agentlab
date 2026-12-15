@@ -20,6 +20,7 @@ import { DAY_MS } from '@agentlab/platform/utils/time';
 import { errorText } from '@agentlab/core/text-rules';
 import { useService } from '@/core/companion-runtime.ts';
 import { fileText } from '@/core/files.ts';
+import { briefs } from '@/features/briefs/index.ts';
 import { chat } from '@/features/channels/index.ts';
 import { moveDecision, type DecisionEvent } from '@/features/tasks/machine.ts';
 import { TasksService } from '@/features/tasks/service.ts';
@@ -298,14 +299,6 @@ export async function change(id: string, text: string): Promise<string> {
   return why;
 }
 
-// what the agent is told it is redoing, by the item's decision
-const REDO: Readonly<Record<Exclude<ItemDecision, 'login'>, (about: string) => string>> = {
-  approval: (about) => `your approval request (${about})`,
-  reply: (about) => `your reply to ${about}`,
-  post: (about) => `your message (${about})`,
-  edit: (about) => `your edit of a sent message (${about})`,
-};
-
 // Send decision `id` back with the owner's change `text`; true if it took (the decision left waiting).
 async function redo(id: string, text: string): Promise<boolean> {
   const [where, rest] = split(id);
@@ -332,9 +325,7 @@ async function redo(id: string, text: string): Promise<boolean> {
     kind === 'reply' && (it.asker || task.audit?.via === VACATION_VIA)
       ? `Do what ${owner} says; if a reply to ${about} follows from it, send it through the outbox as usual.`
       : `Redo it with this change and ask again the same way, so ${owner} sees the new one.`;
-  const msg =
-    `CHANGE asked by ${owner} instead of a yes or no on ${REDO[kind](about)}: ${text}\n` +
-    `Nothing was done or sent. ${again}`;
+  const msg = briefs.decision({ answer: 'change', owner, redo: kind, about, text, again });
   later('the change to the agent', () => tasks.followUp(task, msg, null, card, 'thread', null, true));
   return true;
 }

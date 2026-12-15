@@ -6,6 +6,7 @@ import { defineJob, handle } from '@agentlab/platform/queue';
 import type { Job } from 'bullmq';
 import { z } from 'zod';
 import { cases } from '@/features/cases/index.ts';
+import { briefs } from '@/features/briefs/index.ts';
 import { chat, send } from '@/features/channels/index.ts';
 import { COMP, config, log } from '@/core/companion-config.ts';
 import {
@@ -29,7 +30,6 @@ import {
   key,
   machine,
   newTask,
-  prompts,
   taskChat,
   taskName,
   taskOf,
@@ -259,7 +259,7 @@ export async function start(ask: TaskAsk, data: AskData, job: Job): Promise<Outc
   const title = firstSentence(text, 70).replace(/\.+$/, '');
   const folder = `ask-${head.replaceAll('.', '')}`;
   const member = chat.channels().filter((c) => c.member);
-  let prompt = prompts.hubAsk(text, chat.name(owner), channel, member, folder, review, polls.forPrompt());
+  let prompt = briefs.hubAsk(text, chat.nameForAgent(owner), channel, member, folder, review, polls.openFor());
   prompt += tasks.instructionsFor(dm, work);
   const [tid, err] = await chatState.open(
     { type: 'task', key: key(dm, head) },
@@ -286,7 +286,7 @@ export async function start(ask: TaskAsk, data: AskData, job: Job): Promise<Outc
     preview: review,
     audit: tasks.audit(owner, 'from the hub'),
     party: machine.partyOf(null, null, owner),
-    sending_rules: prompts.sendingFingerprint(),
+    sending_rules: briefs.sendingFingerprint(),
   });
   machine.beginTurn(t, 'owner', 'thread');
   log.info('ask started', tid);

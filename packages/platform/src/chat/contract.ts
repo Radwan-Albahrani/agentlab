@@ -17,15 +17,12 @@
 import type { ChatApp } from '@agentlab/core/chat-apps';
 import type { Channel, Field, WhatsappLink } from '../companion/index.ts';
 import type { Logger } from '../log/index.ts';
-import { DAY_MS, MINUTE_MS } from '../utils/time.ts';
 import type { Secret } from './secret.ts';
 
 export type Json = Record<string, unknown>;
 
-// A new message's context: the messages this long before it in a channel, and in a DM (up to DM_LINES messages).
-export const RECENT_MS = 15 * MINUTE_MS;
-export const RECENT_DM_MS = 3 * DAY_MS;
-export const DM_LINES = 20;
+// The kinds of conversation a new message can start in; the rest of the context table (context.ts) is about replies.
+export type ConversationKind = 'self' | 'dm' | 'person' | 'group';
 
 export type Style = 'primary' | 'danger' | null;
 export type Button = readonly [action: string, label: string, value: string, style: Style];
@@ -162,6 +159,8 @@ export interface Transport {
   dmOwner(): string;
   openDm(uid: string): Promise<string>;
   isDm(channel: string): boolean;
+  contextKind(channel: string): ConversationKind; // which row of the context table a new message there reads
+  nameForAgent(uid: string): string; // a person's name for the agent: never a phone number
   isAdmin(channel: string, user: string): Promise<boolean>; // an admin of the group (true where the app can't tell)
   accessIn(channel: string, user: string): boolean; // may give work in this group without being on the access list
   isGuest(channel: string): boolean; // a chat the app only answers in as a guest (Telegram guest mode; false elsewhere)

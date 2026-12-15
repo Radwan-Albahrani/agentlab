@@ -4,7 +4,8 @@ import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as drafts from '#backend/src/features/posts/utils/drafts.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
-import { prompts, settled, state, type Draft, type Json } from '#backend/src/features/tasks/index.ts';
+import { briefs } from '#backend/src/features/briefs/index.ts';
+import { settled, state, type Draft, type Json } from '#backend/src/features/tasks/index.ts';
 import * as time from '@agentlab/platform/io/time';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { longText } from '#tests/backend/support/companion/long-text.ts';
@@ -301,10 +302,10 @@ test('a preview whose upload failed is tried again in its thread, never as a new
 });
 
 test('the revision brief mentions video only when the draft has one', () => {
-  const plain = prompts.reviseDraft('/f', KEY, 'Sam', 'shorter', 2);
+  const plain = briefs.draftRevision('/f', KEY, 'Sam', 'shorter', 2);
   expect(plain).toContain('the screenshots listed in');
   expect(plain).not.toContain('video');
-  const video = prompts.reviseDraft('/f', KEY, 'Sam', 'shorter', 2, true);
+  const video = briefs.draftRevision('/f', KEY, 'Sam', 'shorter', 2, true);
   expect(video).toContain('attachments (screenshots or video)');
   expect(video).toContain('never reference them inside update.md');
 });

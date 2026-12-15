@@ -5,6 +5,7 @@
 import type { GithubStatus } from '@agentlab/platform/companion';
 import { lazy, registry } from '@/core/utils/lazy.ts';
 import type { BoxPlain } from '../box.service.ts';
+import type { briefs as Briefs } from '@/features/briefs/index.ts';
 import type { GitHub } from '@/features/github/index.ts';
 import type { head as Head } from '@/features/conversations/index.ts';
 import type { send as Send } from '@/features/channels/index.ts';
@@ -13,7 +14,6 @@ import type {
   jobs as Jobs,
   laters as Later,
   machine as Machine,
-  prompts as Prompts,
   store as Store,
   tasking as Tasks,
 } from '@/features/tasks/index.ts';
@@ -25,7 +25,7 @@ export interface Companion {
   readonly later: typeof Later;
   readonly machine: typeof Machine;
   readonly notices: typeof Notices;
-  readonly prompts: typeof Prompts;
+  readonly prompts: typeof Briefs; // only its outbox: the reviews' own text is theirs
   readonly send: typeof Send; // one message to a person, posted and recorded as sent
   readonly store: typeof Store;
   readonly tasks: typeof Tasks;

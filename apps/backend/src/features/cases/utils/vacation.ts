@@ -50,6 +50,7 @@ import {
   type Vacation,
 } from '@agentlab/core/vacation-rules';
 import { handle as jobHandler } from '@agentlab/platform/queue';
+import { briefs } from '@/features/briefs/index.ts';
 import { chat, send, slack } from '@/features/channels/index.ts';
 import { config, log, ownerIn } from '@/core/companion-config.ts';
 import * as cases from './cases.ts';
@@ -99,7 +100,6 @@ import {
   keyOf,
   later,
   ledger,
-  prompts,
   save,
   state,
   taskOf,
@@ -544,7 +544,7 @@ async function join(task: Task, p: Request, scope: Scope, sent: string | null, h
   }
   const [lines, files] = await errands.gather(p, task.outbox);
   const all = askedOf(task, p.user);
-  (record().context ??= {})[x] = lines.slice(-15).map((l) => l.slice(0, 300));
+  (record().context ??= {})[x] = lines.slice(-briefs.CASE_READS.kept).map((l) => l.slice(0, 300));
   keepReceived(x, files);
   (record().tiers ??= {})[x] = [
     sent === null ? 'a later message joined the case: draft redone' : 'a follow-up after the reply: the agent decides',
@@ -564,12 +564,12 @@ async function join(task: Task, p: Request, scope: Scope, sent: string | null, h
   const owner = s.name(ownerIn('slack'));
   let prompt: string;
   if (!own) {
-    const where = whereOf(scope, p.ch, p.im).replace(/^in /, '');
-    prompt = prompts.vacationJoin({ who, owner, where, more: said, all, sent, lines, files, folder: task.outbox });
+    const where = whereOf(scope, p.ch, p.im);
+    prompt = briefs.vacationJoin({ who, owner, where, more: said, all, sent, lines, files, folder: task.outbox });
   } else if (sent === null) {
-    prompt = prompts.vacationMore({ who, owner, more: said, all, lines, files });
+    prompt = briefs.vacationMore({ who, owner, more: said, all, lines, files });
   } else {
-    prompt = prompts.vacationFollowUp({ who, owner, more: said, all, sent, lines, files });
+    prompt = briefs.vacationFollowUp({ who, owner, more: said, all, sent, lines, files });
   }
   await tasks.passOn(task, prompt, p.ts, p.user);
 }
@@ -669,11 +669,7 @@ export async function pastReplies(p: Request, asked: string): Promise<[string[],
 // The cheap first look (the quick tier): is this a message that asks nothing? null when the agent is out of usage: the
 // message then waits for the reset.
 async function firstLook(p: Request, who: string, owner: string, where: string, asked: string): Promise<Triage | null> {
-  const res = await t3.triage(
-    prompts.vacationLook({ who, owner, where: where.replace(/^in /, ''), asked }),
-    'quick',
-    'lowest',
-  );
+  const res = await t3.triage(briefs.vacationLook({ who, owner, where, asked }), 'quick', 'lowest');
   if (res.limited) {
     await waitForLimit(p, res.limited.resetsAt);
     return null;
@@ -770,10 +766,10 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
   const [[lines, files], [toThem, similar]] = await Promise.all([errands.gather(p, folder), pastReplies(p, asked)]);
   const day = untilDay();
   const until = day ? `until ${dayWord(day, true)}` : '';
-  let prompt = prompts.vacation({
+  let prompt = briefs.vacation({
     who,
     owner,
-    where: where.replace(/^in /, ''),
+    where,
     until,
     note: v.note,
     asked,
@@ -812,7 +808,7 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
   const made = taskOf(key(dm, head));
   if (again && made) startRound(made, p.user); // the sender's earlier away note must not hold back this real reply
   (record().arrived ??= {})[key(dm, head)] = p.first ?? Date.now();
-  (record().context ??= {})[key(dm, head)] = lines.slice(-15).map((l) => l.slice(0, 300)); // for the check, later
+  (record().context ??= {})[key(dm, head)] = lines.slice(-briefs.CASE_READS.kept).map((l) => l.slice(0, 300)); // for the check, later
   keepReceived(key(dm, head), files);
   (record().tiers ??= {})[key(dm, head)] = tiers;
   save();

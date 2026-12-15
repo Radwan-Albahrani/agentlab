@@ -12,7 +12,8 @@ import { recordOf } from '#backend/src/features/tasks/utils/columns.ts';
 import { pulls } from '#backend/src/features/reviews/index.ts';
 import { publish } from '#backend/src/features/companions/index.ts';
 import { HOUR_MS } from '@agentlab/platform/utils/time';
-import { ledger, machine, prompts, schema, store as state, type Task } from '#backend/src/features/tasks/index.ts';
+import { briefs } from '#backend/src/features/briefs/index.ts';
+import { ledger, machine, schema, store as state, type Task } from '#backend/src/features/tasks/index.ts';
 
 const { decisions: decisionsTable, ledgerItems, taskPrs, tasks: taskTable } = schema;
 
@@ -149,8 +150,8 @@ test('where the owner works and the default project are live settings', async ()
   const t = state.newTask('C9', '9.3', 'T9', 'Named', 'f9', '9.3', null, projects.made('/workspace/x', 'named', 'x'));
   expect(t.route).toEqual({ project: '/workspace/x', by: 'named', why: 'x' });
   expect('project' in t).toBe(false);
-  expect(prompts.approvals('Sam', 'Ali', 'tell Ali')).toContain('outside Example Co');
-  const errand = prompts.errand('Ali', 'wrote', 'Sam', 'add me to the dashboard', [], [], '/files/x');
+  expect(briefs.approvals('Sam', 'tell Ali')).toContain('outside Example Co');
+  const errand = briefs.errand('Ali', 'wrote', 'Sam', 'add me to the dashboard', [], [], '/files/x');
   expect(errand.indexOf('connected (MCP) tools')).toBeLessThan(errand.indexOf("Needs Sam's OK first"));
   const keys = config.SCHEMA.map((f) => f.key);
   expect(keys).toContain('org');

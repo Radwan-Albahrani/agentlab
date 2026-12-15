@@ -11,6 +11,7 @@ import type { Ref, Resolution, ResolveAsk, SEEN_REASONS } from '@agentlab/core/p
 import type { Channel, Field } from '@agentlab/platform/companion';
 import type { Button, Json, ThreadMessage } from '@/features/tasks/index.ts';
 import type {
+  ConversationKind,
   Matcher,
   OnAction,
   OnChange,
@@ -435,16 +436,14 @@ export function namedVia(channel: string): string {
   return on(channel).via(channel);
 }
 
-// The same for the agent, who is not the owner, without the "in" and without phone numbers: "Sam's WhatsApp chat with
-// Alex"; '' where the app has none.
-export function namedForAgent(channel: string): string {
-  const said = namedVia(channel).replace(/^in (your )?/, (_, yours) => (yours ? `${name(owner(channel))}'s ` : ''));
-  return withoutNumber(said);
+// A person as the agent reads them: their name, never a phone number (an unnamed WhatsApp contact has none to give).
+export function nameForAgent(uid: string): string {
+  return on(uid).nameForAgent(uid);
 }
 
-// A person as the agent reads them: never their phone number (the owner's rule), only their name.
-export function withoutNumber(text: string): string {
-  return text.replace(/\s*\(\+\d[\d ]*\)/g, '').replace(/\+\d{6,}/g, 'a contact with no saved name');
+// The row of the context table a new message in `channel` reads.
+export function contextKind(channel: string): ConversationKind {
+  return on(channel).contextKind(channel);
 }
 
 // Where a conversation is, as a case or a task's audit reads it.

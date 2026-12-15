@@ -27,6 +27,7 @@ import {
   zoneOf,
 } from '@agentlab/core/vacation-rules';
 import { DAY_MS } from '@agentlab/platform/utils/time';
+import { briefs } from '@/features/briefs/index.ts';
 import { chat, send, slack } from '@/features/channels/index.ts';
 import { conversations } from '@/features/conversations/index.ts';
 import { COMP, config, log, ownerIn } from '@/core/companion-config.ts';
@@ -41,7 +42,6 @@ import {
   ledger,
   machine,
   newTask,
-  prompts,
   save,
   state,
   taskOf,
@@ -213,7 +213,7 @@ export async function start(now = Date.now()): Promise<void> {
   const [task, err] = await quietChat(
     'Team watch',
     (outboxFolder) =>
-      prompts.vacationTeam({
+      briefs.vacationTeam({
         owner,
         until: untilDay() ? dayWord(untilDay(), true) : '',
         matters: matters(),
@@ -264,7 +264,7 @@ export async function quietChat(
     key: key(dm, folder),
     audit: tasks.audit(ownerIn('slack'), via),
     party: machine.partyOf(null, null, ownerIn('slack')),
-    sending_rules: prompts.sendingFingerprint(),
+    sending_rules: briefs.sendingFingerprint(),
   });
   machine.beginTurn(task, 'system', 'thread');
   save();

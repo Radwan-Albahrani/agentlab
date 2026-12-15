@@ -2,6 +2,7 @@
 // agent's expired sign-in, a review held over "Reviews at a time".
 import { say } from '@agentlab/platform/chat/when';
 import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS, stamp } from '@agentlab/platform/utils/time';
+import { briefs } from '@/features/briefs/index.ts';
 import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { moveRetry } from '@/features/tasks/machine.ts';
@@ -34,7 +35,7 @@ export async function retryTransient(task: Task, s: t3.Snapshot, at: number): Pr
   }
   if (r.state === 'waiting') {
     if (at < r.at) return true;
-    if (!(await t3.send(task.thread, 'continue')).ok) {
+    if (!(await t3.send(task.thread, briefs.resume('continue'))).ok) {
       r.state = moveRetry(r.state, { type: 'cancel' });
       return false;
     }
@@ -68,11 +69,6 @@ export const RESUMER_AFTER_MS = MINUTE_MS; // the agent's resumer says "continue
 
 export const LIMIT_TELL_EVERY_MS = 5 * MINUTE_MS; // a review the resumer never started: between two "continue"s from here
 export const LIMIT_GIVE_UP_MS = DAY_MS; // how long past its reset a review's chat is waited for before the review ends failed
-export const LIMIT_NUDGE =
-  'Continue: the usage limit has reset (the companion carries on chats it stopped). Nothing failed: this chat and ' +
-  'every helper it started (subagents, T3 child threads, delegated tasks) stopped only because of the limit. Pick up ' +
-  'exactly where you left off. Start again, with the same brief, any helper whose run ended on the limit; do not ' +
-  "take a helper's work over yourself or treat it as failed because of that error.";
 
 // When a limit wait is due to end: the reset, never before the wait began (a notice whose reset is already behind us
 // reads as the wait's start), else the 5-hour window at most.
@@ -134,11 +130,6 @@ const SIGNIN = new RegExp(
 );
 export const SIGNIN_LIMIT_MS = 24 * HOUR_MS; // how long a turn waits for sign-in before it ends as failed after all
 export const SIGNIN_TELL_EVERY_MS = MINUTE_MS; // between two "continue"s while the chat has not started again
-export const SIGNIN_NUDGE =
-  "Continue: the agent's model sign-in had expired and works again now (the companion carries on chats it stopped). " +
-  'Nothing failed: this chat and every helper it started (subagents, T3 child threads, delegated tasks) stopped only ' +
-  'because of the sign-in. Pick up exactly where you left off. Start again, with the same brief, any helper whose run ' +
-  "ended on the sign-in error; do not take a helper's work over yourself or treat it as failed because of that error.";
 
 // What a turn waiting for sign-in says where it was asked.
 export function signinLine(task: Task): string {
@@ -170,7 +161,7 @@ export async function holdForSignIn(task: Task, s: t3.Snapshot, at: number): Pro
     const changed = await t3.loginChangedAt();
     if (changed === null || changed <= p.at) return true;
     machine.pauseTold(task, at);
-    const res = await t3.send(task.thread, SIGNIN_NUDGE);
+    const res = await t3.send(task.thread, briefs.resume('signin'));
     if (res.ok) log.info('signed in again, said continue', task.thread);
     else log.warn('signed in again, but T3 refused the continue:', task.thread, t3.replyText(res));
     COMP.event('retry', `Signed in again, said "continue": ${(task.title || '').slice(0, 80)}`, {
@@ -218,7 +209,7 @@ export async function endClosed(task: Task, why: string, what: string): Promise<
 async function tellToGoOn(task: Task, p: Pause, at: number): Promise<void> {
   if (at - (p.told ?? 0) < LIMIT_TELL_EVERY_MS) return;
   machine.pauseTold(task, at);
-  const res = await t3.send(task.thread, LIMIT_NUDGE);
+  const res = await t3.send(task.thread, briefs.resume('limit'));
   if (res.ok) log.info('the usage limit reset, said continue', task.thread);
   else log.warn('the usage limit reset, but T3 refused the continue:', task.thread, t3.replyText(res));
   COMP.event('retry', `The limit reset, said "continue": ${(task.title || '').slice(0, 80)}`, {

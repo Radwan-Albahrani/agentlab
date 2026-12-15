@@ -25,6 +25,7 @@
 // Ids: a chat is its JID; ts are minted here (WhatsApp's message ids are not numbers) and mapped to (chat, message id);
 // a thread is the ts of a reply chain's root. GOWA keeps its own store; what the companion took as a call and what it
 // sent are logged here, capped, under `wa:` in the companion store; nothing else is kept.
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import type { Server } from 'bun';
@@ -44,32 +45,31 @@ import {
   type StatusDueState,
 } from './machines.ts';
 import * as background from '../later.ts';
-import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
+import { agentName, OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
 import { pickUser } from '../people.ts';
 import { EMOJI, partly } from '../text.ts';
 import { asRecord as rec, asRecords as arr, asScalarString as str } from '../../utils/json.ts';
 import { canState } from '../../utils/machine.ts';
 import { say } from '../when.ts';
+import { CONTEXT, lookback } from '../context.ts';
 import { writer } from '../writer.ts';
 import * as fmt from './format.ts';
-import {
-  type Json,
-  type Message,
-  type ThreadMessage,
-  DM_LINES,
-  RECENT_MS,
-  RECENT_DM_MS,
-  type AddressEntry,
-  type ChannelContext,
-  type ChannelStore,
-  type Matcher,
-  type OnAction,
-  type OnChange,
-  type OnMessage,
-  type Person,
-  type PostOptions,
-  type Problem,
-  type WebhookTransport,
+import type {
+  Json,
+  Message,
+  ThreadMessage,
+  ConversationKind,
+  AddressEntry,
+  ChannelContext,
+  ChannelStore,
+  Matcher,
+  OnAction,
+  OnChange,
+  OnMessage,
+  Person,
+  PostOptions,
+  Problem,
+  WebhookTransport,
 } from '../contract.ts';
 import type { Logger } from '../../log/index.ts';
 import { errorText, escapeRegExp } from '../../utils/text.ts';
@@ -100,8 +100,9 @@ export const LOG_PER_CHAT = 500;
 export const LOG_CHATS = 200;
 export const LOG_TEXT = 4096;
 export const IDS_MAX = 5000;
-export const REPLY_CONTEXT = 15; // a reply to its message: the chat's messages before it, since its last one there
-export const REPLIED_LOOKUP = 100; // a reply to someone's message: how far back GOWA's store is read for it (its max)
+// What a refusal names a person by, in place of their number; findUser accepts it back.
+const CONTACT_ALIAS = /^contact:[0-9a-f]{8}$/;
+const aliasOf = (jid: string): string => `contact:${createHash('sha256').update(jid).digest('hex').slice(0, 8)}`;
 // GOWA's media types (its webhook's fields and its store's media_type): [extension when unnamed, what people call it]
 export const MEDIA: Readonly<Record<string, readonly [string, string]>> = {
   image: ['.jpg', 'photo'],
@@ -1243,6 +1244,17 @@ export class WhatsappTransport implements WebhookTransport {
     return this.meta.names[String(uid)] || this.contacts.names[String(uid)] || this.number(String(uid));
   }
 
+  // The name for the agent: never a phone number.
+  nameForAgent(uid: string): string {
+    return agentName(this.name(uid));
+  }
+
+  // The row of the context table a new message in this chat reads.
+  contextKind(channel: string): ConversationKind {
+    if (this.selfChats().has(String(channel))) return 'self';
+    return this.personChat(String(channel)) ? 'person' : 'group';
+  }
+
   avatar(): string {
     return '';
   }
@@ -1333,7 +1345,8 @@ export class WhatsappTransport implements WebhookTransport {
     const t = text.trim();
     const people = this.people();
     const digits = /^\+?[\d\s-]{7,20}$/.test(t) ? t.replace(/\D/g, '') : '';
-    const jid = digits ? personJid(digits) : /^\d+@(?:s\.whatsapp\.net|lid)$/.test(t) ? t : '';
+    const aliased = CONTACT_ALIAS.test(t) ? [...people.keys()].find((id) => aliasOf(id) === t) : undefined;
+    const jid = aliased ?? (digits ? personJid(digits) : /^\d+@(?:s\.whatsapp\.net|lid)$/.test(t) ? t : '');
     if (jid) {
       return people.has(jid) ? [jid, ''] : [null, `${t} is not one of your WhatsApp contacts: use a name you saved.`];
     }
@@ -1346,7 +1359,7 @@ export class WhatsappTransport implements WebhookTransport {
       t,
       hits.map((p) => ({
         id: p.id,
-        ref: p.id.endsWith('@lid') ? p.id : this.number(p.id),
+        ref: aliasOf(p.id),
         name: p.name,
         handle: '',
         title: '',
@@ -2041,12 +2054,10 @@ export class WhatsappTransport implements WebhookTransport {
   // The messages just before a new call, from GOWA's store, people's names and all: read for this turn only, never
   // kept.
   private leadUp(channel: string, call: Entry): Promise<ThreadMessage[]> {
-    // the self chat and a person's 1:1 chat are conversations the call continues; a group gets the short lead-up
-    const conversation = this.selfChats().has(channel) || this.personChat(channel);
-    const [span, most] = conversation ? [RECENT_DM_MS, DM_LINES] : [RECENT_MS, 12];
+    const { span, read } = lookback(this.contextKind(channel));
     // the message the call replies to comes once, marked, just before the call (withReplied)
     const skip = new Set(call.replied ? [call.replied.id] : []);
-    return this.storedBefore(channel, call, call.at - span, most, skip);
+    return this.storedBefore(channel, call, call.at - span, read, skip);
   }
 
   // The chat's newest `limit` messages in GOWA's store; [] when GOWA doesn't answer (logged with `what`).
@@ -2129,7 +2140,7 @@ export class WhatsappTransport implements WebhookTransport {
   // A call by a WhatsApp reply to someone else's message: that message, marked, just before the call, with its media.
   // From GOWA's store; else as the reply carried it (no time, and its media only if a download finds some).
   private async withReplied(chat: string, call: Entry, r: Replied, msgs: ThreadMessage[]): Promise<ThreadMessage[]> {
-    const page = await this.stored(chat, REPLIED_LOOKUP, 'message a call replies to');
+    const page = await this.stored(chat, CONTEXT['other-reply'].read, 'message a call replies to');
     const found = page.find((m) => str(m['id']) === r.id);
     const user = this.bare(r.from) || r.from;
     // the name WhatsApp shows for them, from another of their messages there
@@ -2157,14 +2168,16 @@ export class WhatsappTransport implements WebhookTransport {
   }
 
   // A call by a WhatsApp reply to its own message: the thread, then the chat's messages since its last message there
-  // (at most REPLY_CONTEXT, people's names and all, from GOWA's store), then the message replied to, marked, then the
+  // (at most the context table's own-reply row, people's names and all, from GOWA's store), then the message replied to, marked, then the
   // call. What others wrote is context for this turn only, never kept.
   private async withQuoted(chat: string, call: Entry, msgs: ThreadMessage[]): Promise<ThreadMessage[]> {
     const log = this.logs.get(chat) ?? [];
     const quoted = log.find((e) => e.id === call.quoted && e.me);
     const lastOwn = Math.max(0, ...log.filter((e) => e.me && e.at < call.at).map((e) => Number(e.at)));
     const thread = new Set(log.filter((e) => msgs.some((m) => m.ts === e.ts)).map((e) => String(e.id)));
-    const around = (await this.storedBefore(chat, call, lastOwn, REPLY_CONTEXT, thread)).filter((m) => !m.me);
+    const around = (await this.storedBefore(chat, call, lastOwn, CONTEXT['own-reply'].read, thread)).filter(
+      (m) => !m.me,
+    );
     const rest = msgs.filter((m) => m.ts !== call.ts && m.ts !== quoted?.ts);
     const said = msgs.find((m) => m.ts === call.ts) ?? this.threadMessage(call);
     return [...rest, ...around, ...(quoted ? [{ ...this.threadMessage(quoted), quoted: true }] : []), said];
@@ -2185,8 +2198,7 @@ export class WhatsappTransport implements WebhookTransport {
     const files: string[] = [];
     for (const m of msgs) {
       if (m.me && !m.quoted && !m.replied) continue;
-      // the agent never reads a phone number for a person (the owner's rule), only their name
-      const name = /^\+\d{6,}$/.test(m.name) ? 'a contact with no saved name' : m.name;
+      const name = agentName(m.name);
       const who = m.quoted
         ? `${name} (your own earlier message; the new message is a reply to it)`
         : m.replied

@@ -3,13 +3,13 @@
 // Slack-only (chat.actsAsOwner): its callers in shared code reach it only on Slack; it reads the Slack transport
 // through slack-ref.ts, so it imports, unused, on other apps.
 import { DAY_MS, SECOND_MS } from '@agentlab/platform/utils/time';
+import { briefs } from '@/features/briefs/index.ts';
 import { chat, slack } from '@/features/channels/index.ts';
 import { COMP, config, dryRun, log, mode, ownerIn } from '@/core/companion-config.ts';
 import * as errands from './errands.ts';
 import { reviewing as reviews } from '@/features/reviews/index.ts';
 import {
   later,
-  prompts,
   save,
   state,
   tasking as tasks,
@@ -350,15 +350,15 @@ export async function triage(p: Request): Promise<void> {
   const owner = s.name(ownerIn('slack'));
   let msgs: Json[];
   try {
-    const res = await s.ownerClient().conversations.history({ channel: p.ch, latest: p.ts, limit: 8 });
+    const res = await s
+      .ownerClient()
+      .conversations.history({ channel: p.ch, latest: p.ts, limit: briefs.CASE_READS.triage });
     msgs = ((res.messages ?? []) as Json[]).toReversed();
   } catch {
     msgs = [];
   }
-  const convo = msgs
-    .map((m) => `${s.name(str(m['user']) || '?')}: ${s.readable(str(m['text'])).slice(0, 400)}`)
-    .join('\n');
-  const res = await t3.triage(prompts.triage(owner, who, convo, p.texts));
+  const earlier = msgs.map((m) => `${s.name(str(m['user']) || '?')}: ${s.readable(str(m['text'])).slice(0, 400)}`);
+  const res = await t3.triage(briefs.triage(owner, who, earlier, p.texts));
   const found = /\{[\s\S]*\}/.exec(res.text);
   let verdict: Json = {};
   try {

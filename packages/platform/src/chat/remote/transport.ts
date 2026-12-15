@@ -14,6 +14,7 @@ import { every, type Timer } from '../../io/time.ts';
 import type {
   AddressEntry,
   Action,
+  ConversationKind,
   Json,
   Matcher,
   Message,
@@ -424,6 +425,14 @@ export class RemoteTransport implements Transport {
 
   isDm(channel: string): boolean {
     return this.answer(['isDm', this.down(channel)], false);
+  }
+
+  contextKind(channel: string): ConversationKind {
+    return this.answer(['contextKind', this.down(channel)], this.isDm(channel) ? 'dm' : 'group');
+  }
+
+  nameForAgent(uid: string): string {
+    return this.answer(['nameForAgent', this.down(uid)], this.name(uid));
   }
 
   async isAdmin(channel: string, user: string): Promise<boolean> {

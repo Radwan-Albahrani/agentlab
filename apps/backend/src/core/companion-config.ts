@@ -5,7 +5,6 @@
 // Accounts and its `watch` command load the watches) never opens the companion's files or database. Each handle reads the
 // registered config when it is used, so a spy on it is seen at once.
 import { join } from 'node:path';
-import { DM_LINES, RECENT_DM_MS, RECENT_MS } from '@agentlab/platform/chat'; // a new message's context
 import { secretsIn } from '@agentlab/platform/chat/secret';
 import { CompanionStore, normalise, type ConfigSnapshot, type GithubPair } from '@agentlab/platform/companion';
 import type { ChannelSetting } from '@agentlab/core/channels';
@@ -263,9 +262,6 @@ function build({ env, settings: kept }: CompanionConfigOptions) {
     AGENT_RESTART_MS: 5 * MINUTE_MS, // an agent gone this long is an outage, not a restart (a reload or a recreate)
     STATUS_EVERY_MS: 8 * SECOND_MS, // minimum between live edits of a thinking line
     REQ_SETTLE_MS: 20 * SECOND_MS, // wait for a burst of messages to the owner to finish
-    DM_LINES,
-    RECENT_MS,
-    RECENT_DM_MS,
     HISTORY_DAYS: 3,
     OWNER_MODES,
     ALL_MODES,
