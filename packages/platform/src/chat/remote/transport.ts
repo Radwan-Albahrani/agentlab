@@ -44,6 +44,7 @@ import {
   type Sent,
 } from '@agentlab/core/channels';
 import type { Logger } from '../../log/index.ts';
+import { agentName } from '../limits.ts';
 import { errorText } from '../../utils/text.ts';
 
 // How the RemoteTransport reaches its channel: production (link.ts) over HTTP, the queue and a worker thread; tests
@@ -428,11 +429,13 @@ export class RemoteTransport implements Transport {
   }
 
   contextKind(channel: string): ConversationKind {
-    return this.answer(['contextKind', this.down(channel)], this.isDm(channel) ? 'dm' : 'group');
+    // unanswered: WhatsApp is read as a person's chat (reading more is safe, a group row would cut a 1:1 short)
+    const unknown: ConversationKind = this.app === 'whatsapp' ? 'person' : 'group';
+    return this.answer(['contextKind', this.down(channel)], this.isDm(channel) ? 'dm' : unknown);
   }
 
   nameForAgent(uid: string): string {
-    return this.answer(['nameForAgent', this.down(uid)], this.name(uid));
+    return this.answer(['nameForAgent', this.down(uid)], agentName(this.name(uid)));
   }
 
   async isAdmin(channel: string, user: string): Promise<boolean> {

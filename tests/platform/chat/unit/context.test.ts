@@ -48,7 +48,13 @@ test("a reply to the companion's own message reads what was said since its last 
 });
 
 test('a name that is only a phone number, or a hidden one, reads as a contact with no saved name', () => {
-  for (const name of ['+49 170 0000002', '+4917000000002', '(555) 010-0000', 'a hidden number']) {
+  for (const name of [
+    '+49 170 0000002',
+    '+4917000000002',
+    '(555) 010-0000',
+    'a hidden number',
+    '4917000000002@s.whatsapp.net',
+  ]) {
     expect(agentName(name)).toBe(NO_NAME);
   }
   for (const name of ['Alex', 'Alex Rivera', 'Room 101', '']) expect(agentName(name)).toBe(name);
