@@ -57,6 +57,7 @@ export class FakeGitHub implements GitHub {
   mutations: [string, Body][] = [];
   rejectInline = false;
   comments: Body[] = []; // the PR's issue comments
+  reviews: Body[] = []; // the reviews already on the PR
   evidence: string | null = null; // evidence repo head commit; null while empty
   trees: Body[] = [];
   listing: Body[] = [];
@@ -107,6 +108,7 @@ export class FakeGitHub implements GitHub {
 
   pages<T = unknown>(path: string, _installation: number | null, _limit = 3000): Promise<T[]> {
     if (path.endsWith('/comments')) return Promise.resolve(this.comments as T[]);
+    if (path.endsWith('/reviews')) return Promise.resolve(this.reviews as T[]);
     return Promise.resolve([
       { filename: 'api/f.py', status: 'modified', additions: 3, deletions: 0, patch: PATCH },
     ] as T[]);

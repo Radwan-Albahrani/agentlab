@@ -375,6 +375,24 @@ export async function postReview(
   return { url: r.html_url ?? f.url, moved: movedCount };
 }
 
+interface Submitted {
+  user?: { login?: string } | null;
+  commit_id?: string;
+  submitted_at?: string | null;
+  html_url?: string;
+}
+
+// The URL of a review the App posted on `head` at or after `since` (epoch ms), or null: what a resumed publish looks for
+// before it posts again.
+export async function postedSince(app: GitHub, f: Target, head: string, since: number): Promise<string | null> {
+  const bot = `${await app.slug()}[bot]`;
+  const all = await app.pages<Submitted>(`/repos/${f.repo}/pulls/${f.number}/reviews`, f.installation);
+  const found = all.find(
+    (x) => x.user?.login === bot && x.commit_id === head && Date.parse(x.submitted_at ?? '') >= since,
+  );
+  return found ? (found.html_url ?? f.url) : null;
+}
+
 export async function thumbsUp(app: GitHub, f: Target): Promise<void> {
   const path = `/repos/${f.repo}/issues/${f.number}/reactions`;
   await app.call('POST', path, { content: '+1' }, { installation: f.installation });

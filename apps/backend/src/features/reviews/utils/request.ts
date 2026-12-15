@@ -16,7 +16,7 @@ import {
   type GateRequest,
   type GoingFact,
 } from './gate.ts';
-import { config, log, machine, reviewOf, save, state } from './host.ts';
+import { COMP, config, log, machine, reviewOf, save, state } from './host.ts';
 import { follow, joinBatch } from './join.ts';
 import { transition } from './lifecycle.ts';
 import { app, headOf, latest, now } from './lookup.ts';
@@ -89,8 +89,18 @@ async function goingFact(req: ReviewRequest, id: string): Promise<{ going: Going
   return { going: req.by && on ? 'running' : 'none', on };
 }
 
+// Where a request's steps are recorded so someone can read them back: a review it queues has its job's id (its task's key
+// takes over once the chat opens), one it follows is the followed review, a refused one the PR's newest review when there is
+// one. A refusal with no review to hang on is in the activity feed.
+function keyOfRequest(decision: Decision, job: string, on: ReviewEntry | null, earlierKey: string | null): string {
+  if (decision.kind === 'queue' && decision.mode === 'follow' && on) return keyOfEntry(on);
+  if (decision.kind === 'refuse' && earlierKey) return earlierKey;
+  return job;
+}
+
 // Ask for a review of a PR: decided by the gate, recorded, then queued, followed or turned down.
 export async function request(req: ReviewRequest): Promise<Requested> {
+  const askedAt = now();
   const repo = req.pr.repo;
   const number = Math.trunc(req.pr.number);
   const id = `${repo}#${number}`;
@@ -101,15 +111,6 @@ export async function request(req: ReviewRequest): Promise<Requested> {
   const asked: GateRequest = { source: req.via, by, approvedBy: req.approvedBy ?? null };
   const [earlierKey, earlier] = latest(id);
   const rereviewOf = earlier && reviewOf(earlier).published ? earlierKey : null;
-  record(job, 'requested', `Review of ${id} asked for`, {
-    actor: actorOf(by),
-    outcome: origin?.via ?? req.via,
-    data: {
-      via: req.via,
-      ...(req.handover ? { handover: req.handover } : {}),
-      ...(rereviewOf ? { rereview_of: rereviewOf } : {}),
-    },
-  });
   const base: GateFacts = {
     id,
     reviewsOn: config.reviewsOn(),
@@ -117,41 +118,60 @@ export async function request(req: ReviewRequest): Promise<Requested> {
     isAuthor: by ? isAuthor(id, by) : false,
   };
   let decision = gate(asked, base);
-  let entry: ReviewEntry | null = null;
-  if (!(decision.kind === 'refuse' && decision.why === 'reviews_off') && (!by || base.isAuthor)) resume([id]); // the owner's ask and the author's lift the pause
+  let on: ReviewEntry | null = null;
   if (decision.kind !== 'refuse') {
     const facts: GateFacts = { ...base, app: await appFact(repo) };
-    const { going: fact, on } = await goingFact(req, id);
-    const needsHead = fact === 'none' && req.via === 'docket';
-    const pr = needsHead ? await prNow(repo, number) : null;
+    const { going: fact, on: followed } = await goingFact(req, id);
+    on = followed;
+    // what the PR is now, when nothing is going: whatever asked, a closed or merged PR is turned down here
+    const pr = fact === 'none' ? await prNow(repo, number) : null;
     const reviewedAtHead = Boolean(pr && earlier && reviewOf(earlier).published === pr.head);
     decision = gate(asked, { ...facts, going: fact, ...(pr ? { prState: pr.state } : {}), reviewedAtHead });
     // an ask for a PR whose review runs where no batch entry follows it (its batch ended) has nothing to follow
     if (decision.kind === 'queue' && decision.mode === 'follow' && !on) {
       decision = { kind: 'refuse', why: 'already_going', text: `${id} is already being reviewed` };
     }
-    if (decision.kind === 'queue' && decision.mode === 'follow' && on && origin && by) {
-      entry = on;
-      await follow(on, origin, by, false);
-      await show();
-      save();
-    } else if (decision.kind === 'go' || decision.kind === 'queue') {
-      entry = await joinBatch(item, job, {
-        via: req.via,
-        ...(req.handover ? { handover: req.handover } : {}),
-        ...(rereviewOf ? { rereview_of: rereviewOf } : {}),
-      });
-      save();
-      await enqueue(entry);
-    }
   }
-  record(job, 'gated', `Gate: ${decision.kind}${decision.kind === 'refuse' ? ` (${decision.why})` : ''}`, {
+  // the owner's ask and the author's lift the pause, unless the ask is turned down for the switch or for keeping its review
+  const keeps = decision.kind === 'refuse' && (decision.why === 'reviews_off' || decision.why === 'same_head');
+  if (!keeps && (!by || base.isAuthor)) resume([id]);
+  const key = keyOfRequest(decision, job, on, earlierKey);
+  record(key, 'requested', `Review of ${id} asked for`, {
+    actor: actorOf(by),
+    outcome: origin?.via ?? req.via,
+    at: askedAt,
+    data: {
+      via: req.via,
+      ...(req.handover ? { handover: req.handover } : {}),
+      ...(rereviewOf ? { rereview_of: rereviewOf } : {}),
+    },
+  });
+  record(key, 'gated', `Gate: ${decision.kind}${decision.kind === 'refuse' ? ` (${decision.why})` : ''}`, {
     actor: 'system',
     outcome: describe(decision),
     ok: decision.kind !== 'refuse',
     data: { decision: decision.kind, ...(decision.kind === 'refuse' ? { why: decision.why } : {}) },
   });
-  if (decision.kind === 'refuse') log.info(`review of ${id} refused: ${decision.text}`);
+  let entry: ReviewEntry | null = null;
+  if (decision.kind === 'refuse') {
+    log.info(`review of ${id} refused: ${decision.text}`);
+    if (key === job) {
+      COMP.event('refused', `Review of ${id} turned down`, { to: actorOf(by), detail: decision.text, ok: false });
+    }
+  } else if (decision.kind === 'queue' && decision.mode === 'follow' && on && origin && by) {
+    entry = on;
+    await follow(on, origin, by, false);
+    await show();
+    save();
+  } else if (decision.kind === 'go' || decision.kind === 'queue') {
+    entry = await joinBatch(item, job, {
+      via: req.via,
+      ...(req.handover ? { handover: req.handover } : {}),
+      ...(rereviewOf ? { rereview_of: rereviewOf } : {}),
+    });
+    save();
+    await enqueue(entry);
+  }
   return { id: job, decision, entry };
 }
 
@@ -202,8 +222,8 @@ export async function startGate(e: ReviewEntry, jobId: string): Promise<Decision
 
 // A running review waits for the agent's sign-in: a review started now would wait too. A wait that began before the
 // agent's last sign-in is over (a re-login), whatever its chat has not noticed yet.
-export async function signedOut(): Promise<boolean> {
-  const signedIn = (await t3.loginChangedAt()) ?? 0;
+export async function signedOut(fresh = false): Promise<boolean> {
+  const signedIn = (await t3.loginChangedAt(fresh)) ?? 0;
   return Object.values(state.tasks).some((t) => {
     const p = reviewOf(t).id && machine.running(t) ? machine.paused(t) : null;
     return p?.why === 'signin' && p.at >= signedIn;
@@ -217,8 +237,8 @@ export async function wakeHeld(): Promise<void> {
     (e) => e.state === 'waiting' && !e.task && (e.wait?.why === 'limit' || e.wait?.why === 'sign_in'),
   );
   if (!held.length) return;
-  const limited = await limitedUntil();
-  const signed = await signedOut();
+  const limited = await limitedUntil(now(), true); // read the sign-in again: a re-login wakes its review at once
+  const signed = await signedOut(true);
   for (const e of held) {
     const why = e.wait?.why;
     if (why === 'limit' && limited) {

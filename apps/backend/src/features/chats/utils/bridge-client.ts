@@ -180,9 +180,9 @@ const LOGIN_FOR = 30_000; // ms one login read answers for
 let login: [number, number | null] = [-LOGIN_FOR, null];
 
 // When the agent's model login was last written (epoch ms), or null when the agent can't say; asked only while a
-// turn waits for sign-in.
-export async function loginChangedAt(): Promise<number | null> {
-  if (performance.now() - login[0] < LOGIN_FOR) return login[1];
+// turn waits for sign-in; `fresh` reads it again whatever the last read said (a wake that must see a re-login at once).
+export async function loginChangedAt(fresh = false): Promise<number | null> {
+  if (!fresh && performance.now() - login[0] < LOGIN_FOR) return login[1];
   let at: number | null;
   try {
     at = fromWireSeconds((await api().login({})).changedAt);

@@ -959,6 +959,7 @@ describe('cases and tasks', () => {
           title: string,
           step: string,
           over: Record<string, unknown> = {},
+          ok = true,
         ) =>
           db
             .insert(events)
@@ -969,7 +970,7 @@ describe('cases and tasks', () => {
               task: key,
               to: 'system',
               detail: JSON.stringify({ step, ...over }),
-              ok: true,
+              ok,
             })
             .run();
         step(REQUEST, 1, 'trace', 'Asked for', 'requested');
@@ -977,6 +978,17 @@ describe('cases and tasks', () => {
         step(FIRST, 3, 'trace', 'Review started', 'started');
         step(FIRST, 4, 'trace', 'Posted on GitHub', 'posted', { link: 'https://example.test/r/1' });
         step(FIRST, 5, 'trace', 'Finished', 'done');
+        // an ask for the same PR the gate turned down is recorded on its newest review, and read back on its case screen
+        step(FIRST, 7, 'trace', 'Review of example-org/app#71 asked for', 'requested');
+        step(
+          FIRST,
+          8,
+          'trace',
+          'Gate: refuse (same_head)',
+          'gated',
+          { outcome: 'already reviewed at its commit' },
+          false,
+        );
         // an older event of the review before the trace
         db.insert(events)
           .values({
@@ -1002,16 +1014,25 @@ describe('cases and tasks', () => {
       expect(first.map((l) => [l['step'], l['recorded']])).toEqual([
         ['requested', true],
         ['gated', true],
+        ['later', true], // the re-review was asked for at its time, between the first review's steps
         ['started', true],
         ['handed', false], // recorded nowhere: the placeholder says so
         ['posted', true],
         ['done', true],
-        ['later', true],
+        ['requested', true], // a refused ask for the PR, recorded on its newest review
+        ['gated', true],
       ]);
-      expect(first.at(-1)).toMatchObject({ step: 'later', to: AGAIN });
+      expect(first.find((l) => l['step'] === 'later')).toMatchObject({
+        to: AGAIN,
+        outcome: 'in progress',
+        title: 'Asked again: a later review',
+      });
+      expect(first.at(-1)).toMatchObject({ ok: false, outcome: 'already reviewed at its commit' });
       expect(first.find((l) => l['step'] === 'posted')?.['link']).toBe('https://example.test/r/1');
       const again = await traceOf(AGAIN);
-      expect(again[0]).toMatchObject({ step: 'earlier', to: FIRST });
+      // the link to the first review carries when it was asked for and how it ended, and reads before this review's steps
+      expect(again[0]).toMatchObject({ step: 'earlier', to: FIRST, outcome: 'approved' });
+      expect(again[0]?.['at']).toBe(NOW * 1000 + 1);
     });
 
     test('a review from before the trace says what it has, and a task that is no review has no trace', async () => {

@@ -11,7 +11,7 @@ import { jobIdFor, onQueue, origins, reviewsQueue } from './queue.ts';
 import type { Queued } from './read.ts';
 import { keyOfEntry, record } from './record.ts';
 import { tell } from './tell.ts';
-import { addedMd, followHead, stillOn } from './view.ts';
+import { addedMd, followHead, stillOn, titleOf } from './view.ts';
 
 // A queued review no colleague asked for (a Docket hand-over's) that is no longer wanted: its job goes before it opens a
 // chat, and the review ends stopped. False when there is none, or someone asked for it in chat.
@@ -45,7 +45,7 @@ export async function follow(e: ReviewEntry, origin: Origin, by: string, isNew =
     return;
   }
   const line = await progress(e);
-  const { md, name } = followHead(e, isNew);
+  const { md } = followHead(e, isNew);
   const asker: Asker = {
     channel: ch,
     thread: thr,
@@ -57,7 +57,7 @@ export async function follow(e: ReviewEntry, origin: Origin, by: string, isNew =
     shown: line,
   };
   e.for = [...askers(e), asker]; // before the post: a second ask meanwhile hears "Still on it"
-  asker.msg = await tell(ch, thr, by, `Reviewing ${name}`, md, line, key);
+  asker.msg = await tell(ch, thr, by, titleOf(e.id ?? ''), md, line, key);
   record(key, 'joined', `${chat.name(by)} follows the review`, {
     actor: chat.name(by),
     outcome: isNew ? 'asked for it' : 'asked for it again',

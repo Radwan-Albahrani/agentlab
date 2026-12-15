@@ -11,7 +11,7 @@ import { config, COMP, github, log, machine, newestReviews, reviewOf, save, stat
 import { app, now } from './lookup.ts';
 import * as pulls from './pulls.ts';
 import { slotsFull } from './slots.ts';
-import { waitLine } from './view.ts';
+import { rowOutcome } from './view.ts';
 
 const PEOPLE_EVERY_MS = HOUR_MS;
 
@@ -90,7 +90,7 @@ export function rows(card: (k: string, t: Task) => CardRow): PullRow[] {
       const wait = waiting.wait?.why === 'slot' && !slotsFull() ? undefined : waiting.wait;
       review = {
         status: 'queued',
-        outcome: wait ? waitLine(wait.why, wait.until) : 'Starting',
+        outcome: rowOutcome(waiting, !slotsFull()),
         task: '',
         head: '',
         at: '',

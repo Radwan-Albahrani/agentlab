@@ -7,7 +7,7 @@ import { plural } from '@agentlab/platform/utils/text';
 import { chat } from '@/features/channels/index.ts';
 import type { HeadFacts } from '@/features/conversations/index.ts';
 import { short as clip } from '@/core/utils/text.ts';
-import { WAIT_TEXT, waitWords, type WaitWhy } from '@/features/reviews/review.machine.ts';
+import { waitWords, type WaitWhy } from '@/features/reviews/review.machine.ts';
 import type { Review, ReviewBatch, ReviewEntry, ReviewStack } from './shapes.ts';
 import { askerName, askers, batch, stackLabel, stacksNow, VERDICTS, verdictOf, type Verdict } from './batch.ts';
 import { OFF } from './gate.ts';
@@ -74,6 +74,31 @@ export function waitLine(why: WaitWhy, until?: number): string {
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
+// What an entry says of itself in a few words, the one phrase the card line, the hub's row and the status line take their
+// wait wording from: the usage limit and the sign-in name what holds it (and until when), the other waits read as the machine
+// words them, and the rest is the card's label.
+export function reads(e: ReviewEntry): string {
+  const st = look(e);
+  if (st === 'limited') return waitWords('limit', e.wait?.until);
+  if (st === 'signedout') return waitWords('sign_in');
+  const c = e.counts ?? NO_COUNTS;
+  const blocking = c.blocking + c.open_blocking;
+  const base = LOOK[st][1];
+  if (st === 'changes' && blocking) return `${base} · ${blocking} blocking`;
+  if (st === 'approved' && c.findings + c.open) return `${base} · ${plural(c.findings + c.open, 'finding')}`;
+  return base;
+}
+
+// What the hub's row says of a review not started yet, capital first: why it waits, else that it is starting. `slotFree`:
+// a slot wait that has room now is no wait.
+export function rowOutcome(e: ReviewEntry, slotFree: boolean): string {
+  const wait = e.wait?.why === 'slot' && slotFree ? undefined : e.wait;
+  return wait ? waitLine(wait.why, wait.until) : 'Starting';
+}
+
+// What the thread a review is followed in is called: its pull request, as the review's head names a thread.
+export const titleOf = (id: string): string => head({ kind: 'review', me: config.NAME, name: short(id) }).title;
+
 // Where one review stands in the phase model: queued and reviewing are the companion at work, a wait on someone is a stall
 // (a colleague reads it, so it names who), a verdict is how it ended. `job`: what its job says while it is requested.
 export function standing(e: ReviewEntry, job: JobState | null = null): Standing {
@@ -84,7 +109,7 @@ export function standing(e: ReviewEntry, job: JobState | null = null): Standing 
   }
   if (st === 'queued') {
     if (e.wait && e.wait.why !== 'slot')
-      return { phase: 'drafting', status: { detail: `Queued · ${WAIT_TEXT[e.wait.why]}` } };
+      return { phase: 'drafting', status: { detail: waitLine(e.wait.why, e.wait.until) } };
     const detail =
       job?.state === 'retrying' && job.nextTryAt
         ? `Queued · trying again at ${say(job.nextTryAt, 'near')}`
@@ -121,13 +146,8 @@ export const NO_COUNTS: Counts = { findings: 0, blocking: 0, open: 0, open_block
 
 // One PR's short line on the card; the details are in its reply in the thread.
 export function line(e: ReviewEntry): string {
-  const st = look(e);
-  const [icon, base] = LOOK[st];
-  let label = base;
-  const c = e.counts ?? NO_COUNTS;
-  if (st === 'limited') label = waitWords('limit', e.wait?.until);
-  else if (st === 'changes' && c.blocking + c.open_blocking) label += ` · ${c.blocking + c.open_blocking} blocking`;
-  else if (st === 'approved' && c.findings + c.open) label += ` · ${plural(c.findings + c.open, 'finding')}`;
+  const [icon] = LOOK[look(e)];
+  const label = reads(e);
   const pr = `[#${(e.id ?? '').split('#').at(-1)}](${e.link || e.url})`;
   const names = askers(e)
     .map((a) => askerName(a))
@@ -278,7 +298,7 @@ export const addedMd = (id: string, where: string): string => `:mag: Added ${sho
 // A colleague who asks again for a review they follow: [title, md].
 export function stillOn(e: ReviewEntry): [string, string] {
   const name = short(e.id ?? '');
-  return [`Reviewing ${name}`, `:mag: Still on it: [${name}](${e.url}). Updates are in your first thread.`];
+  return [titleOf(e.id ?? ''), `:mag: Still on it: [${name}](${e.url}). Updates are in your first thread.`];
 }
 
 // The first message a colleague gets and the status line it keeps: the head's md, shown with the line.

@@ -132,7 +132,13 @@ describe('the trace of a review', () => {
       'waited | system | ok',
       'resumed | system | ok',
     ]);
-    expect(lines.find((l) => l.step === 'waiting')?.outcome).toBe('waiting: usage limit');
+    // the title says what it waits for once, and the reason and since are the step's facts
+    const waiting = lines.find((l) => l.step === 'waiting');
+    expect([waiting?.title, waiting?.outcome]).toEqual(['Waiting: usage limit', '']);
+    const facts = eventsOf([keyOf(task)]).find(
+      (e) => e.kind === 'trace' && (JSON.parse(e.detail ?? '{}') as { step: string }).step === 'waiting',
+    );
+    expect(JSON.parse(facts?.detail ?? '{}')).toMatchObject({ data: { why: 'limit' } });
     expect(lines.find((l) => l.step === 'resumed')?.outcome).toBe('its chat carries on');
   });
 
@@ -233,9 +239,135 @@ describe('the trace of a review', () => {
     const again = review(5922);
     expect(keyOf(again)).not.toBe(keyOf(first));
     expect(reviewOf(again).rereview_of).toBe(keyOf(first));
-    const forward = traceOf(again, { earlier: { id: keyOf(first), title: 'the first review' } });
-    expect(forward[0]).toMatchObject({ step: 'earlier', to: keyOf(first) });
-    const back = traceOf(first, { later: [{ id: keyOf(again), title: 'the second review' }] });
-    expect(back.at(-1)).toMatchObject({ step: 'later', to: keyOf(again) });
+    const firstAt = Date.now() - 60_000;
+    const forward = traceOf(again, {
+      earlier: { id: keyOf(first), title: 'the first review', at: firstAt, ending: 'changes requested' },
+    });
+    // the link reads at the time the earlier review was asked for, before this review's own first step
+    expect(forward[0]).toMatchObject({ step: 'earlier', to: keyOf(first), outcome: 'changes requested', at: firstAt });
+    const back = traceOf(first, {
+      later: [{ id: keyOf(again), title: 'the second review', at: Date.now() + 60_000, ending: 'in progress' }],
+    });
+    expect(back.at(-1)).toMatchObject({ step: 'later', to: keyOf(again), outcome: 'in progress' });
+  });
+
+  test("a refusal of an ask for a PR that has a review is in that review's trace", async () => {
+    const first = await started();
+    await finish(first, CLEAN);
+    ended(first);
+    setSettings({ reviews: false });
+    const asked = await reviews.request({
+      pr: { repo: REPO, number: 5922 },
+      by: 'sam',
+      via: 'chat',
+      origin: null,
+      approvedBy: null,
+    });
+    expect(asked.decision.kind).toBe('refuse');
+    const steps = gold(traceOf(first)).slice(-2);
+    expect(steps).toEqual(['requested | sam | ok', 'gated | system | wrong']);
+    expect(traceOf(first).at(-1)?.outcome).toBe('Reviews are turned off right now.');
+  });
+
+  test('a colleague turned away by the Reviews switch in chat leaves a request and a refusal in the trace', async () => {
+    setSettings({ reviews: false });
+    const said = await askReview(REPO, 5922, {
+      channel: 'D_SAM',
+      thread_ts: '1.0',
+      trigger_ts: '1.0',
+      via: 'dm',
+      by: 'sam',
+    });
+    expect(said).toBe('Reviews are turned off right now.');
+    const kept = COMP.db.select().from(eventsTable).all();
+    expect(
+      kept.filter((e) => e.kind === 'trace').map((e) => (JSON.parse(e.detail ?? '{}') as { step: string }).step),
+    ).toEqual(['requested', 'gated']);
+    // with no review to hang it on, the refusal is in the activity feed too
+    expect(kept.filter((e) => e.kind === 'refused').map((e) => [e.title, e.ok])).toEqual([
+      [`Review of ${REPO}#5922 turned down`, false],
+    ]);
+  });
+
+  test('a PR closed since it was asked for in chat is turned down at the request, with its reason recorded', async () => {
+    gh.onPull = (pr) => {
+      pr['state'] = 'closed';
+    };
+    const asked = await reviews.request({
+      pr: { repo: REPO, number: 5922 },
+      by: null,
+      via: 'chat',
+      origin: null,
+      approvedBy: null,
+    });
+    expect(asked.decision).toMatchObject({ kind: 'refuse', why: 'pr_closed' });
+    expect(q.held).toHaveLength(0);
+    const lines = trace({ events: eventsOf([asked.id]), ending: 'failed', published: false, link: '', later: [] });
+    expect(gold(lines)).toEqual(['requested | owner | ok', 'gated | system | wrong']);
+    expect(lines.at(-1)?.outcome).toBe('the PR is closed: nothing to review');
+  });
+
+  test('the ladder climbs are ordered before the hand-over, at the time the review gave', async () => {
+    const task = await started();
+    await finish(task, {
+      ...CLEAN,
+      advised: 2,
+      escalations: [{ to: 'deep', by: 'lane a', reason: 'a subtle race' }],
+    });
+    const lines = traceOf(task);
+    const order = lines.map((l) => l.step);
+    expect(order.indexOf('climbed')).toBeGreaterThan(order.indexOf('started'));
+    expect(order.lastIndexOf('climbed')).toBeLessThan(order.indexOf('handed'));
+    expect(lines.filter((l) => l.step === 'climbed').map((l) => l.actor)).toEqual(['lane a', 'lead']);
+  });
+
+  test('a step after the post that goes wrong is that step, and the review stays posted', async () => {
+    const task = await started();
+    spyOn(COMP, 'sent').mockImplementation(() => {
+      throw new Error('the messages table is locked');
+    });
+    await finish(task, CLEAN);
+    const lines = traceOf(task);
+    const trouble = lines.find((l) => l.step === 'publish_failed');
+    expect(trouble?.title).toBe('Review posted, but recording it as sent failed');
+    expect(trouble?.outcome).toContain('the messages table is locked');
+    expect(lines.some((l) => l.step === 'posted')).toBe(true);
+    expect(reviewOf(task).published).toBe(A40);
+    expect(state.review_batch?.prs?.at(0)?.state ?? state.review_ended?.at(-1)?.prs?.at(0)?.state).not.toBe('failed');
+  });
+
+  test('a review a restart finds already on GitHub is not posted again', async () => {
+    const task = await started();
+    const box = join(FILES, 'outbox', task.outbox);
+    mkdirSync(box, { recursive: true });
+    writeFileSync(
+      join(box, 'review-1.json'),
+      JSON.stringify({ ...CLEAN, findings: [{ title: 'A nit', severity: 'nit', body: 'Small.' }] }),
+    );
+    const entry = state.review_batch?.prs?.at(0);
+    if (!entry) throw new Error('no entry');
+    transition(entry, 'handed', { actor: 'agent' });
+    reviewOf(task).handed = Date.now();
+    // the companion died after GitHub took the review and before it kept the result
+    gh.reviews = [
+      {
+        user: { login: 'example-companion[bot]' },
+        commit_id: A40,
+        submitted_at: new Date().toISOString(),
+        html_url: 'https://github.com/review/77',
+      },
+    ];
+    const post = spyOn(pulls, 'postReview');
+    await reviews.tick();
+    await settled();
+    await poll();
+    expect(post).not.toHaveBeenCalled();
+    expect(reviewOf(task).published).toBe(A40);
+    expect(reviewOf(task).url).toBe('https://github.com/review/77');
+    const lines = traceOf(task);
+    expect(lines.find((l) => l.step === 'resumed' && l.outcome === 'resumed: already posted')?.link).toBe(
+      'https://github.com/review/77',
+    );
+    expect(lines.some((l) => l.step === 'posted')).toBe(true);
   });
 });

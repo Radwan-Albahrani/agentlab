@@ -171,6 +171,12 @@ const TABLE: Row[] = [
     facts: facts({ prState: 'merged' }),
     decision: refuse('pr_closed', 'the PR is merged: nothing to review'),
   },
+  {
+    name: "closed: a colleague's ask in chat is turned down at the request too",
+    request: COLLEAGUE,
+    facts: facts({ prState: 'closed', going: 'none', app: 'ready' }),
+    decision: refuse('pr_closed', 'the PR is closed: nothing to review'),
+  },
   { name: 'open', request: HUB, facts: facts({ prState: 'open' }), decision: GO },
   // the start of its job
   { name: 'start: all clear', request: OWNER_CHAT, facts: starting(), decision: GO },

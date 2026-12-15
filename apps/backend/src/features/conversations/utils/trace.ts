@@ -17,8 +17,16 @@ export interface TraceFacts {
   ending: 'working' | 'done' | 'failed'; // how the task stands
   published: boolean; // its review was posted on GitHub
   link: string; // where the review is on GitHub ('' when it is not)
-  earlier?: { id: string; title: string } | undefined; // the review of the same PR this one asks again
-  later: readonly { id: string; title: string }[]; // the reviews that ask this one again
+  earlier?: Other | undefined; // the review of the same PR this one asks again
+  later: readonly Other[]; // the reviews that ask this one again
+}
+
+// Another review of the same PR: when it was asked for and how it ended ('changes requested', 'approved', 'failed', ...).
+export interface Other {
+  id: string;
+  title: string;
+  at: number;
+  ending: string;
 }
 
 export interface TraceLine {
@@ -93,8 +101,11 @@ function lineOf(e: TraceEvent): TraceLine {
 // Which core steps this review should have, by how it stands: a posted review was handed over, posted and finished; one that
 // ended without posting finished or failed.
 function expected(f: TraceFacts, lines: readonly TraceLine[]): string[] {
-  // a request the gate refused never became a review: nothing more is due
-  if (lines.some((l) => l.step === 'gated' && !l.ok)) return ['requested', 'gated'];
+  // a request the gate refused never became a review: nothing more is due (a refusal of a later ask, written on a review that
+  // did start, says nothing of this one)
+  if (lines.some((l) => l.step === 'gated' && !l.ok) && !lines.some((l) => l.step === 'started')) {
+    return ['requested', 'gated'];
+  }
   const upTo = ['requested', 'gated', 'started'];
   if (f.ending === 'done') return f.published ? [...upTo, 'handed', 'posted', 'done'] : [...upTo, 'done'];
   if (f.ending === 'failed') return [...upTo, 'failed'];
@@ -133,31 +144,20 @@ export function trace(f: TraceFacts): TraceLine[] {
     const earlier = lines.findLastIndex((l) => order(l.step) !== -1 && order(l.step) <= rank);
     lines.splice(later !== -1 ? later : earlier !== -1 ? earlier + 1 : rank <= 2 ? 0 : lines.length, 0, gap);
   }
-  if (f.earlier) {
-    lines.unshift({
-      at: null,
-      actor: 'system',
-      step: 'earlier',
-      title: 'Asked again after an earlier review',
-      outcome: f.earlier.title,
-      link: '',
-      ok: true,
-      recorded: true,
-      to: f.earlier.id,
-    });
-  }
-  for (const l of f.later) {
-    lines.push({
-      at: null,
-      actor: 'system',
-      step: 'later',
-      title: 'Asked again',
-      outcome: l.title,
-      link: '',
-      ok: true,
-      recorded: true,
-      to: l.id,
-    });
-  }
+  if (f.earlier) placed(lines, linkTo('earlier', 'Earlier review of this pull request', f.earlier));
+  for (const l of f.later) placed(lines, linkTo('later', 'Asked again: a later review', l));
   return lines;
+}
+
+// A line that points at another review of the PR, at the time that one was asked for.
+function linkTo(step: 'earlier' | 'later', title: string, o: Other): TraceLine {
+  return { at: o.at, actor: 'system', step, title, outcome: o.ending, link: '', ok: true, recorded: true, to: o.id };
+}
+
+// Put `line` before the first step that came after it, else last: a link reads where it happened, not above the review. A
+// step not recorded has no time: it belongs to this review, so it comes after an earlier review and before a later one.
+function placed(lines: TraceLine[], line: TraceLine): void {
+  const next = lines.findIndex((l) => (l.at === null ? line.step === 'earlier' : l.at > (line.at ?? 0)));
+  if (next === -1) lines.push(line);
+  else lines.splice(next, 0, line);
 }

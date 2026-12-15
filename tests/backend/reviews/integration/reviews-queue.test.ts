@@ -144,6 +144,22 @@ describe.skipIf(!SOCKET)('the reviews queue', () => {
     expect(told.sort()).toEqual([...ids].sort());
   });
 
+  test("a sign-in that comes back wakes the review it held at once, not at the job's own look", async () => {
+    expect(await askReview(REPO, 5922)).toBe('');
+    await until('the first started', () => told.length === 1);
+    machine.pause(got(reviewing()[0], 'review task'), Date.now(), null, null, 'signin'); // its chat waits for the sign-in
+    expect(await askReview(REPO, 5923)).toBe('');
+    const id = entry(5923)?.job ?? '';
+    const q = jobs.queue('reviews');
+    await until('the job delayed', async () => (await q.getJobState(id)) === 'delayed');
+    expect(entry(5923)?.wait?.why).toBe('sign_in');
+    spyOn(t3, 'loginChangedAt').mockResolvedValue(Date.now() + 5_000); // signed in again after the wait began
+    await reviews.tick();
+    expect(entry(5923)?.state).not.toBe('waiting');
+    // promoted by the pass: it leaves delayed now, long before its hold's own look
+    await until('the job promoted', async () => (await q.getJobState(id)) !== 'delayed', 1_000);
+  });
+
   test('a queued review nobody asked for in chat is dropped before it starts, and its slot goes to none', async () => {
     setSettings({ review_slots: '1' });
     await reviews.useSlots();

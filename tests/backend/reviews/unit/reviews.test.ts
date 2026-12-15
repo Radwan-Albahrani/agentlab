@@ -321,15 +321,27 @@ describe('starting a review', () => {
   });
 
   test('a PR closed before its review started ends stopped, with no GitHub status in the reason', async () => {
+    let closed = false;
     gh.onPull = (pr) => {
-      pr['state'] = 'closed';
+      pr['state'] = closed ? 'closed' : 'open';
     };
-    await askReview(REPO, 5922);
+    expect(await askReview(REPO, 5922)).toBe('');
+    closed = true; // closed after it was asked for, before its job started
     await poll();
     const done = messages().at(1);
     expect(done?.['text']).toBe(`Review of ${REPO}#5922: stopped`);
     expect(blockText(done)).toContain('the PR is closed: nothing to review.');
     expect(blockText(done)).not.toContain('GitHub 0');
+    expect(told).toEqual([]);
+  });
+
+  test('a PR already closed when it is asked for in chat is turned down at once, and its asker hears why', async () => {
+    gh.onPull = (pr) => {
+      pr['state'] = 'closed';
+    };
+    expect(await askReview(REPO, 5922)).toBe('the PR is closed: nothing to review');
+    await poll();
+    expect(batchPrs()).toEqual([]);
     expect(told).toEqual([]);
   });
 
@@ -1690,8 +1702,11 @@ describe('batches', () => {
       .from(eventsTable)
       .where(eq(eventsTable.task, e?.job ?? ''))
       .all();
-    const waiting = steps.map((s) => JSON.parse(s.detail ?? '{}') as { step: string; outcome?: string });
-    expect(waiting.find((s) => s.step === 'waiting')?.outcome).toBe(`waiting: usage limit until ${until}`);
+    // the step's title says what it waits for (once); the reason and until are its facts
+    const waiting = steps.find((s) => (JSON.parse(s.detail ?? '{}') as { step: string }).step === 'waiting');
+    expect(waiting?.title).toBe(`Waiting: usage limit until ${until}`);
+    expect(JSON.parse(waiting?.detail ?? '{}')).toMatchObject({ data: { why: 'limit', until: resets } });
+    expect(JSON.parse(waiting?.detail ?? '{}')).not.toHaveProperty('outcome');
   });
 
   test('a review held for the sign-in says so, and starts as soon as the agent is signed in again', async () => {
@@ -1708,9 +1723,11 @@ describe('batches', () => {
     expect([waiting.state, waiting.wait?.why]).toEqual(['waiting', 'sign_in']);
     expect(cardNow(cardTs())).toContain('waiting: sign-in');
     expect(reviews.statusNote(waiting, null)).toContain('Waiting: sign-in');
-    spyOn(t3, 'loginChangedAt').mockResolvedValue(now); // a re-login after the wait began: the hold is stale at once
+    const login = spyOn(t3, 'loginChangedAt').mockResolvedValue(now); // a re-login after the wait began: the hold is stale at once
     await poll();
-    expect([waiting.state, waiting.wait]).toEqual(['requested', undefined]); // its job is promoted (the queue's test)
+    // the wake reads the sign-in again (not the 30 s cached answer), so a re-login wakes it on this pass
+    expect(login).toHaveBeenCalledWith(true);
+    expect([waiting.state, waiting.wait]).toEqual(['requested', undefined]); // its job is promoted (reviews-queue.test.ts)
     expect(cardNow(cardTs())).not.toContain('waiting: sign-in');
   });
 

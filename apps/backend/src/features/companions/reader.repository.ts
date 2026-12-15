@@ -13,7 +13,7 @@ import { Database, type Db } from '@/core/database.ts';
 import { Runner } from '@/core/runner.ts';
 import { settings as settingsTable } from './schema.ts';
 import { pollOptions, pollVoters, pollsTable as polls } from '@/features/posts/index.ts';
-import { trace, type TraceLine } from '@/features/conversations/index.ts';
+import { trace, type Other, type TraceLine } from '@/features/conversations/index.ts';
 import { pullLabels, pulls, reviews } from '@/features/reviews/index.ts';
 import { schema, TasksReaderRepository } from '@/features/tasks/index.ts';
 import {
@@ -270,9 +270,25 @@ export class CompanionsReaderRepository extends Context.Service<
           .orderBy(asc(events.at), asc(events.id))
           .all()
           .map(eventRow);
-        const titleOf = (taskId: string): { id: string; title: string } => {
-          const t = db.select({ title: tasks.title }).from(tasks).where(eq(tasks.id, taskId)).get();
-          return { id: taskId, title: t?.title ?? taskId };
+        // another review of the pull request: its title, when it was asked for and how it ended
+        const titleOf = (taskId: string): Other => {
+          const t = db
+            .select({ title: tasks.title, status: tasks.status, at: tasks.createdMs })
+            .from(tasks)
+            .where(eq(tasks.id, taskId))
+            .get();
+          const r = db.select().from(reviews).where(eq(reviews.taskId, taskId)).get();
+          const blocking = (r?.counts?.blocking ?? 0) + (r?.counts?.open_blocking ?? 0);
+          const ending = r?.published
+            ? blocking
+              ? 'changes requested'
+              : 'approved'
+            : t && OUTCOME.failed.includes(t.status)
+              ? 'failed'
+              : t && OUTCOME.done.includes(t.status)
+                ? 'ended without a review'
+                : 'in progress';
+          return { id: taskId, title: t?.title ?? taskId, at: t?.at ?? 0, ending };
         };
         const later = db
           .select({ id: reviews.taskId })

@@ -2,6 +2,7 @@
 // screenshots posted, the card and the thread told, the PR's author told once per commit.
 import { basename, extname, join } from 'node:path';
 import type { Counts, Detail } from '@agentlab/platform/companion';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { isRecord, pyStr as str } from '@agentlab/platform/utils/json';
 import { errorText, shortSha } from '@agentlab/platform/utils/text';
 import * as triage from '@agentlab/platform/review/triage';
@@ -22,6 +23,7 @@ import type { Finding, Severity } from './report.ts';
 import * as pulls from './pulls.ts';
 import type { Target, Thread } from './pulls.ts';
 
+const HANDED_SLACK_MS = 60 * SECOND_MS; // GitHub's clock against ours, when looking for a review posted since the hand-over
 const IMAGES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp']);
 
 // --- publishing: review.json -> GitHub as the App -----------------------------------------------------------------
@@ -40,21 +42,22 @@ export function handOver(task: Task, box: string, data: Json): void {
   const e = entryFor(k);
   const again = e?.state === 'approved' || e?.state === 'changes'; // a posted review re-run: posted again, no new phases
   if (e && !again) {
-    transition(e, 'handed', { actor: 'agent', note: 'its review.json was taken' });
-    reviewOf(task).handed = now();
+    const at = now(); // the hand-over's one moment: the step's time, and what the ladder's climbs sit just before
+    reviewOf(task).handed = at;
+    transition(e, 'handed', { actor: 'agent', note: 'its review.json was taken', at });
     save();
   }
   publish(task, box, data, again ? null : e);
 }
 
 // Publish in the background; a failure that is not GitHub's ends the review failed, recorded.
-function publish(task: Task, box: string, data: Json, e: ReviewEntry | null): void {
+function publish(task: Task, box: string, data: Json, e: ReviewEntry | null, already = ''): void {
   const k = keyOf(task);
   running.add(k);
   later(`publishing the review of ${reviewOf(task).id}`, async () => {
     try {
       if (e) transition(e, 'publishing', { actor: 'system' });
-      await publishReview(task, box, data);
+      await publishReview(task, box, data, already);
     } catch (error) {
       log.warn('publishing a review failed:', reviewOf(task).id, errorText(error));
       record(k, 'publish_failed', 'Posting the review failed', {
@@ -98,7 +101,30 @@ export async function resumePublishing(): Promise<void> {
       await finish(e, 'failed', 'The review could not be posted: its review file is gone');
       continue;
     }
-    publish(task, box, data, e);
+    const already = await postedBefore(task);
+    if (already) {
+      record(k, 'resumed', 'The review was already on GitHub: not posted again', {
+        actor: 'system',
+        outcome: 'resumed: already posted',
+        link: already,
+      });
+    }
+    publish(task, box, data, e, already);
+  }
+}
+
+// The URL of the review the App posted for this publish before the companion went away ('' when none: GitHub can't say, or
+// it was not posted). A review at the same head from before the hand-over is another review's.
+async function postedBefore(task: Task): Promise<string> {
+  const a = app();
+  const r = reviewOf(task);
+  if (!a || !r.head) return '';
+  const f: Target = { repo: r.repo ?? '', number: r.number ?? 0, installation: r.installation ?? 0, url: r.url ?? '' };
+  try {
+    return (await pulls.postedSince(a, f, r.head, (r.handed ?? 0) - HANDED_SLACK_MS)) ?? '';
+  } catch (error) {
+    if (error instanceof GitHubError) return '';
+    throw error;
   }
 }
 
@@ -112,8 +138,9 @@ function parse(text: string | null): Json | null {
   }
 }
 
-// review.json -> GitHub as the App; then recorded. Failures are reported in the thread. Exported for tests.
-export async function publishReview(task: Task, box: string, data: Json): Promise<void> {
+// review.json -> GitHub as the App; then recorded. Failures are reported in the thread. `already`: the URL of the review a
+// restart found on GitHub, so nothing is posted again: only what the companion keeps of it is recorded. Exported for tests.
+export async function publishReview(task: Task, box: string, data: Json, already = ''): Promise<void> {
   const r = reviewOf(task);
   const ch = task.channel;
   const tts = task.thread_ts;
@@ -152,9 +179,9 @@ export async function publishReview(task: Task, box: string, data: Json): Promis
   let qaText = '';
   let qaUrl = '';
   const verdicts = Array.isArray(data['threads']) ? (data['threads'] as unknown[]) : [];
-  const standing = [...(await settleThreads(a, f, head, verdicts, mine, problems)).values()];
+  const standing = already ? [] : [...(await settleThreads(a, f, head, verdicts, mine, problems)).values()];
   const held = standing.filter((s) => s === 'blocking').length;
-  if (['pass', 'fail', 'partial'].includes(str(qa['verdict'])) && qa['report']) {
+  if (!already && ['pass', 'fail', 'partial'].includes(str(qa['verdict'])) && qa['report']) {
     const found = qaReport(box, qa['report']);
     if (found === null) problems.push('the QA report file is missing');
     else [qaUrl, qaText] = await postQa(a, f, box, found, problems);
@@ -167,10 +194,20 @@ export async function publishReview(task: Task, box: string, data: Json): Promis
   const escalations = triage.escalationsOf(data['escalations']);
   if (r.plan && escalations.length) r.plan = { ...r.plan, escalations };
   const k = keyOf(task);
-  for (const x of escalations) {
-    record(k, 'climbed', `Climbed to the ${x.to} tier`, { actor: x.by, outcome: x.reason, data: { to: x.to } });
+  // review.json carries no time for a climb: they happened before the hand-over, so they sit just before it in the trace
+  const climbedAt = r.handed ? r.handed - 1 : now();
+  // a resume after the post records no climb again: the first run did
+  for (const x of already ? [] : escalations) {
+    record(k, 'climbed', `Climbed to the ${x.to} tier`, {
+      actor: x.by,
+      outcome: x.reason,
+      at: climbedAt,
+      data: { to: x.to },
+    });
   }
-  if (advised > 0) record(k, 'climbed', `The advisor was asked ${advised}×`, { actor: 'lead', data: { advised } });
+  if (advised > 0 && !already) {
+    record(k, 'climbed', `The advisor was asked ${advised}×`, { actor: 'lead', at: climbedAt, data: { advised } });
+  }
   const extra = report.closing(findings, limitation, qa['verdict'], qaUrl, r.plan ? triage.modelsLine(r.plan) : '');
   let url = '';
   let inlineCount = 0;
@@ -185,7 +222,9 @@ export async function publishReview(task: Task, box: string, data: Json): Promis
     problems.push(`reading the commented files: ${error.message}`); // the findings still post, in the review's body
   }
   try {
-    if (findings.length || limitation) {
+    if (already) {
+      url = already;
+    } else if (findings.length || limitation) {
       const [body, inline] = report.build(findings, files, r.repo ?? '', head, extra);
       const posted = await pulls.postReview(a, f, head, body, inline);
       url = posted.url;
@@ -236,23 +275,39 @@ export async function publishReview(task: Task, box: string, data: Json): Promis
   const e = entryOfTask(k);
   const rerun = rerunOf(k); // a re-run from the thread after its batch ended: closed here either way
   const asked = new Set(askers(e ?? {}).map((x) => x.user));
-  if (e) {
-    e.counts = counts;
-    await finish(e, verdict, said, link);
-  } else {
-    const own = rerun ?? { id: r.id ?? '', url: r.url ?? '', title: r.title ?? '', task: k };
-    await finish(own, verdict, said, link, [ch, tts]);
+  // the review is on GitHub and kept: a step after that going wrong is recorded as that step, never as the post failing
+  let step = 'closing the review';
+  try {
+    if (e) {
+      e.counts = counts;
+      await finish(e, verdict, said, link);
+    } else {
+      const own = rerun ?? { id: r.id ?? '', url: r.url ?? '', title: r.title ?? '', task: k };
+      await finish(own, verdict, said, link, [ch, tts]);
+    }
+    step = 'recording it as sent';
+    COMP.sent({
+      source: 'review',
+      task: k,
+      to: r.id ?? '',
+      title: `Review of ${r.id}: ${summary}`,
+      text: said,
+      link,
+      ok: !problems.length,
+    });
+    step = 'telling the author';
+    await tellAuthor(r, verdict, link, asked);
+  } catch (error) {
+    log.warn(`a review was posted, but ${step} failed:`, r.id, errorText(error));
+    record(k, 'publish_failed', `Review posted, but ${step} failed`, {
+      actor: 'system',
+      outcome: errorText(error).slice(0, 300),
+      link,
+      ok: false,
+      data: { step },
+    });
+    if (e && !verdictOf(e)) await finish(e, verdict, said, link);
   }
-  COMP.sent({
-    source: 'review',
-    task: k,
-    to: r.id ?? '',
-    title: `Review of ${r.id}: ${summary}`,
-    text: said,
-    link,
-    ok: !problems.length,
-  });
-  await tellAuthor(r, verdict, link, asked);
   save();
 }
 

@@ -19,6 +19,7 @@ export interface Moved {
   note?: string | undefined; // what came of it, for the trace
   link?: string | undefined;
   data?: Record<string, unknown>;
+  at?: number; // when it happened, when the caller has the moment (default: now)
 }
 
 const DONE_TITLE: Partial<Record<ReviewState, string>> = { approved: 'Approved', changes: 'Changes requested' };
@@ -41,9 +42,7 @@ function titleOf(e: ReviewEntry, step: Step, to: ReviewState, how: Moved, was: W
   if (step === 'waiting') {
     const why = how.why ?? 'other';
     const words = waitWords(why, how.until);
-    return why === 'limit' || why === 'sign_in'
-      ? `${words.charAt(0).toUpperCase()}${words.slice(1)}`
-      : `Waiting: ${words}`;
+    return words.startsWith('waiting') ? `${words.charAt(0).toUpperCase()}${words.slice(1)}` : `Waiting: ${words}`;
   }
   if (step === 'waited') return `Waiting ended: ${WAIT_TEXT[was?.why ?? 'other']}`;
   if (step === 'started') return `Started the review of ${id}`;
@@ -74,9 +73,15 @@ export function transition(e: ReviewEntry, to: ReviewState, how: Moved = {}): bo
   const step = stepOf(from, next);
   record(keyOfEntry(e), step, titleOf(e, step, next, how, was), {
     actor: how.actor ?? 'system',
-    ...(how.note || why ? { outcome: how.note ?? waitWords(why ?? 'other', how.until) } : {}),
+    ...(how.note ? { outcome: how.note } : {}), // a wait's title already says what it waits for
     ...(how.link ? { link: how.link } : {}),
-    data: { ...(from ? { from } : {}), ...(waited ? { waited_ms: waited } : {}), ...how.data },
+    ...(how.at ? { at: how.at } : {}),
+    data: {
+      ...(from ? { from } : {}),
+      ...(why ? { why, since: e.wait?.since, ...(how.until ? { until: how.until } : {}) } : {}),
+      ...(waited ? { waited_ms: waited } : {}),
+      ...how.data,
+    },
   });
   return true;
 }

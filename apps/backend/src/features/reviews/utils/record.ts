@@ -38,6 +38,7 @@ export interface Trace {
   link?: string | undefined; // where to look (a review, a message, a chat)
   data?: Record<string, unknown>; // the facts of the step
   ok?: boolean; // false for a step that went wrong
+  at?: number; // when it happened, for a step recorded after the fact (default: now)
 }
 
 // What `detail` holds: the step and what it did, as the trace reads it back.
@@ -61,5 +62,11 @@ export function record(key: string, step: Step, title: string, t: Trace): void {
     ...(t.link ? { link: t.link } : {}),
     ...(t.data ? { data: t.data } : {}),
   };
-  COMP.event('trace', title, { task: key, to: t.actor, detail: JSON.stringify(detail), ok: t.ok ?? true });
+  COMP.event('trace', title, {
+    task: key,
+    to: t.actor,
+    detail: JSON.stringify(detail),
+    ok: t.ok ?? true,
+    ...(t.at ? { at: t.at } : {}),
+  });
 }

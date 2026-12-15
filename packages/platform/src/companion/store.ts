@@ -242,9 +242,14 @@ export class CompanionStore {
     writeFileAtomic(path, JSON.stringify({ ...link, at: now() }), { mode: 0o600 });
   }
 
-  event(kind: string, title: string, opts: { task?: string; to?: string; detail?: unknown; ok?: boolean } = {}): void {
+  // `at`: when it happened, for a step recorded after the fact (default: now).
+  event(
+    kind: string,
+    title: string,
+    opts: { task?: string; to?: string; detail?: unknown; ok?: boolean; at?: number } = {},
+  ): void {
     const row = {
-      at: now(),
+      at: opts.at ?? now(),
       kind,
       title: title.slice(0, 200),
       task: opts.task ?? null,

@@ -22,6 +22,7 @@ export async function recordRefusals(): Promise<void> {
         actor: 'review guard',
         outcome: why,
         ok: false,
+        at,
         data: { at },
       });
     }

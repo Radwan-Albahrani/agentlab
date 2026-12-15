@@ -30,8 +30,8 @@ export function slotHeld(t: Task): boolean {
 // waits out a limit that has yet to reset (it knows at once, before the agent's own wait is written), or the agent
 // says it is paused (its waits and its account pool). A chat's limit that began before the agent's last sign-in is stale:
 // a new login is a new account, so it holds nothing back.
-export async function limitedUntil(at = Date.now()): Promise<number | null> {
-  const signedIn = (await t3.loginChangedAt()) ?? 0;
+export async function limitedUntil(at = Date.now(), fresh = false): Promise<number | null> {
+  const signedIn = (await t3.loginChangedAt(fresh)) ?? 0;
   const own = Object.values(state.tasks).flatMap((t) => {
     const p = machine.running(t) ? machine.paused(t) : null;
     return p?.why === 'limit' && p.at >= signedIn ? [tasks.limitDue(p)] : [];

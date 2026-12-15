@@ -6,8 +6,7 @@ import { askers, batch, notStarted, run } from './batch.ts';
 import { save, taskOf } from './host.ts';
 import { tell } from './tell.ts';
 import { jobState } from './queue.ts';
-import { short } from './read.ts';
-import { cardOf, statusNote } from './view.ts';
+import { cardOf, statusNote, titleOf } from './view.ts';
 
 // A colleague's live status line for a review (its job's state while it has not started).
 export async function progress(e: ReviewEntry): Promise<string> {
@@ -19,7 +18,7 @@ export async function statusLine(e: ReviewEntry, a: Asker): Promise<boolean> {
   const line = await progress(e);
   if (!a.msg || line === a.shown) return false;
   a.shown = line;
-  await chat.update(a.channel, a.msg, `Reviewing ${short(e.id ?? '')}`, { md: a.md, note: line });
+  await chat.update(a.channel, a.msg, titleOf(e.id ?? ''), { md: a.md, note: line });
   return true;
 }
 

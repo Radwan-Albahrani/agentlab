@@ -53,6 +53,7 @@ export async function fromSlack(
   log.info(`${channel} ${triggerTs}:`, wanted ? 'review' : 'task', '-', r.why);
   if (!wanted) return false;
   if (switchedOff('chat', by, opts.approvedBy)) {
+    await refuseAll(prs, stacks, by, 'chat', opts.approvedBy ?? null); // each ask is turned down by the gate, recorded
     await tell(channel, threadTs, by, OFF);
     return true;
   }
@@ -113,9 +114,7 @@ async function askAll(
 ): Promise<[string, string][]> {
   const out: [string, string][] = [];
   if (switchedOff(via, origin.by, origin.approved_by)) {
-    for (const [repo, n] of stacks) out.push([stackLabel(repo, n), OFF]);
-    for (const [repo, n] of prs) out.push([short(`${repo}#${n}`), OFF]);
-    return out;
+    return refuseAll(prs, stacks, origin.by ?? null, via, origin.approved_by ?? null);
   }
   const held = new Set<string>();
   for (const [repo, n] of stacks) {
@@ -125,6 +124,27 @@ async function askAll(
   }
   for (const [repo, n] of prs) {
     if (!held.has(`${repo}#${n}`)) out.push([short(`${repo}#${n}`), await askOne(repo, n, origin, by, via)]);
+  }
+  return out;
+}
+
+// Every stack and PR asked for while the Reviews switch is off: each goes through the gate, which turns it down and records
+// why (a stack by its own PR). Returns [label, problem] per ask.
+async function refuseAll(
+  prs: Pr[],
+  stacks: Pr[],
+  by: string | null,
+  via: Source,
+  approvedBy: string | null,
+): Promise<[string, string][]> {
+  const out: [string, string][] = [];
+  for (const [repo, n] of stacks) {
+    const asked = await request({ pr: { repo, number: n }, by, via, approvedBy });
+    out.push([stackLabel(repo, n), problemOf(asked)]);
+  }
+  for (const [repo, n] of prs) {
+    const asked = await request({ pr: { repo, number: n }, by, via, approvedBy });
+    out.push([short(`${repo}#${n}`), problemOf(asked)]);
   }
   return out;
 }
