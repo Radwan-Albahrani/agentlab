@@ -24,7 +24,7 @@ class FakeWhatsapp {
   isDm = (c: string): boolean => c === SELF;
   contextKind = (c: string): ConversationKind => (c === SELF ? 'self' : c === PERSON ? 'person' : 'group');
   name = (u: string): string => (u === PERSON ? 'Alex' : `+${u.split('@')[0] ?? ''}`);
-  nameForAgent = (u: string): string => (u === PERSON ? 'Alex' : 'a contact with no saved name');
+  nameForAgent = (u: string): string => (u === PERSON ? 'Alex' : u === 'Sam' ? 'Sam' : 'a contact with no saved name');
   channelName = (c: string): string => (c === GROUP ? 'Family' : '');
   via = (): string => 'in your WhatsApp chat with Alex (+491700000002)';
 }
@@ -103,9 +103,13 @@ test('a task', () => {
   expect(task({ conversation: convo(GROUP), folder: outboxFolderFor(GROUP, '51') })).toMatchSnapshot(
     'task: whatsapp group',
   );
-  expect(task({ conversation: convo('C7', { label: 'in Slack, elsewhere' }), lines: [], files: [] })).toMatchSnapshot(
-    'task: elsewhere',
-  );
+  expect(
+    task({
+      conversation: convo('C7', { elsewhere: { whose: 'Alex', kind: 'channel', name: 'ops' } }),
+      lines: [],
+      files: [],
+    }),
+  ).toMatchSnapshot('task: elsewhere');
 });
 
 test('what a request is told of the messages around it, by the row of the context table', () => {
@@ -223,6 +227,22 @@ test('a follow-up through the task', async () => {
   const colleague = aTask({ running: false, kind: 'colleague', who: 'U_ALEX' });
   await tasks.followUp(colleague, 'one more thing', null, '9.6', 'thread', 'U_ALEX', false, 'WhatsApp');
   expect(sent).toMatchSnapshot('follow-up: owner, then a colleague answering from WhatsApp');
+});
+
+test('open polls name their channel, and a WhatsApp one by its name, never a number or an id', () => {
+  const closes = Date.parse('2026-12-11T12:00:00Z');
+  spyOn(chat, 'owner').mockReturnValue('Sam');
+  const polls: briefs.OpenPoll[] = [
+    { id: 'p1', question: 'Lunch?', channel: GROUP, multiple: false, closes, here: false },
+    { id: 'p2', question: 'Movie?', channel: PERSON, multiple: true, closes, here: false },
+    { id: 'p3', question: 'Pizza?', channel: 'C1', multiple: false, closes, here: true },
+  ];
+  const text = briefs.hubAsk('change the poll', 'Sam', '', [], 'ask-1', false, polls);
+  expect(text).toMatchSnapshot('hub ask, polls in WhatsApp and Slack');
+  expect(text).toContain('"Lunch?" in the "Family" WhatsApp channel,');
+  expect(text).toContain('"Movie?" in Sam\'s WhatsApp chat with Alex, multiple choice');
+  expect(text).not.toContain('120363');
+  expect(text).not.toContain('491700');
 });
 
 test('the errands, the hub and the drafts', () => {

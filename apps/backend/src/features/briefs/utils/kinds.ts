@@ -4,7 +4,7 @@
 import { RULE } from '@agentlab/platform/chat/when';
 import type { Channel } from '@agentlab/platform/companion';
 import { chat } from '@/features/channels/index.ts';
-import { CASE_READS, contextKind, leadIn, ownTaskIn, people, shownLines, where, type Conversation } from './context.ts';
+import { CASE_READS, contextKind, leadIn, ownTaskIn, people, where, type Conversation } from './context.ts';
 import { config, org, workTools } from './host.ts';
 import {
   approvals,
@@ -31,6 +31,7 @@ import {
   past,
   pollChanges,
   pollsAndEdits,
+  shownLines,
   answerFrom,
   recent,
   SETTLE,
@@ -56,7 +57,18 @@ export {
   sendingUpdate,
   type OpenPoll,
 } from './parts.ts';
-export { CASE_READS, conversationOf, leadIn, peopleIn, where, type Conversation } from './context.ts';
+export {
+  CASE_READS,
+  conversationOf,
+  elsewhereWords,
+  leadIn,
+  peopleIn,
+  where,
+  type Conversation,
+  type Elsewhere,
+} from './context.ts';
+export { mention, mentionFollowUp, PING, toolsLine, type MentionAsk, type MentionRole } from './mentions.ts';
+export { attempt, reviewControl, unparsable, waitingFor, type OwnPull } from './services.ts';
 
 // --- a task the owner or a colleague gave in a chat app -----------------------------------------------------------------
 
@@ -154,18 +166,26 @@ export function nudge(who: string, folder: string): string {
   );
 }
 
-// What a chat that stopped on a limit or a sign-in, or waited to be told, is told to carry on.
+// What a chat that stopped on a limit or a sign-in, or waited to be told, is told to carry on. A limit stops the helpers
+// too, and T3 tells their chats to continue as well: the lead is told to check them first, not to redo their work.
 export function resume(why: 'limit' | 'signin' | 'continue'): string {
   if (why === 'continue') return 'continue';
-  const stopped =
-    why === 'limit' ? 'the usage limit has reset' : "the agent's model sign-in had expired and works again now";
-  const cause = why === 'limit' ? 'the limit' : 'the sign-in';
-  const ended = why === 'limit' ? 'the limit' : 'the sign-in error';
+  if (why === 'limit') {
+    return (
+      'Continue: the usage limit that stopped this chat has reset (the companion carries on chats it stopped). Nothing ' +
+      'failed: this chat and every helper it started (subagents, T3 child threads, delegated tasks) stopped only ' +
+      'because of the limit. Pick up exactly where you left off. Before anything else, check each helper you started: ' +
+      'T3 child threads are told to continue too, so wait for their reports as planned; start again, with the same ' +
+      "brief, any subagent whose run ended on the limit error. Do not take a helper's work over yourself or treat it " +
+      'as failed because of that error.'
+    );
+  }
   return (
-    `Continue: ${stopped} (the companion carries on chats it stopped). Nothing failed: this chat and ` +
-    `every helper it started (subagents, T3 child threads, delegated tasks) stopped only because of ${cause}. Pick up ` +
-    'exactly where you left off. Start again, with the same brief, any helper whose run ended on ' +
-    `${ended}; do not take a helper's work over yourself or treat it as failed because of that error.`
+    "Continue: the agent's model sign-in had expired and works again now (the companion carries on chats it stopped)." +
+    ' Nothing failed: this chat and every helper it started (subagents, T3 child threads, delegated tasks) stopped' +
+    ' only because of the sign-in. Pick up exactly where you left off. Start again, with the same brief, any helper' +
+    " whose run ended on the sign-in error; do not take a helper's work over yourself or treat it as failed because" +
+    ' of that error.'
   );
 }
 

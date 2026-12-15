@@ -13,6 +13,7 @@ import { modelsLine } from '@agentlab/platform/review/triage';
 import { RunsFolderService } from '@/features/runs/folder.service.ts';
 import { RunsRepository, type EffectRow } from '@/features/runs/repository.ts';
 import { seen } from '@/core/utils/chat-runs.ts';
+import { briefs } from '@/features/briefs/index.ts';
 import type { ChatRuns } from '@/features/chats/index.ts';
 import type { Lane, Owed } from './owed.ts';
 import { branchOf, CI_WAITS, folder, holdText, planPrompt, reviewPrompt, type Loaded } from './pipeline.ts';
@@ -261,8 +262,7 @@ function startPlan(
     const issue = yield* issueOf(runId, run.dispatch);
     let prompt = planPrompt(d, runId, issue, run.facts, d.role(run.dispatch.companion));
     const attempt = run.snapshot.context.attempt;
-    if (attempt > 1)
-      prompt += `\n\nThis is attempt ${attempt}: the last one stopped at "${run.facts.note || 'a stop'}".`;
+    if (attempt > 1) prompt += briefs.attempt(attempt, run.facts.note || 'a stop');
     const title = `${issue.identifier} ${issue.title}`;
     const project = `${d.ctx.env.workspace}/${run.facts.project}`;
     const branch = run.facts.branch || branchOf(issue);
