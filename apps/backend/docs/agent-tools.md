@@ -6,8 +6,9 @@ Bun at `/opt/agentlab/bun/bun`; each command is an entry in `src/entry/agent-too
 `agent-git-worktree` (the `git worktree add` shim's target), `agent-shim-sync` (the throttle shims), `agent-throttle-run`
 (the shims' admission client, the agent's end of the spool handshake in `features/throttle`), `agent-worker` (the agent
 queue's worker: the tool `update` schedule of `features/toolbox`, which moves each CLI to its newest release a week old
-and rolls back one that fails its check, and the idle-process janitor of `features/cleanup`), `browser-mcp-lazy`, `companion`, `docker-on-demand` and `docket-mcp` (the stdio relay to Docket's
-tools). [`image/`](../../../image/README.md) puts them in the image beside the supervisord programs that run them.
+and rolls back one that fails its check, and the idle-process janitor of `features/cleanup`), `browser-mcp-lazy`, `companion`, `docker-on-demand`, `docket-mcp` (the stdio relay to Docket's
+tools) and `review-guard` (the PreToolUse hook of Claude Code and Codex that keeps a review chat from writing to GitHub, pushing or
+messaging anyone, `features/review-guard`). [`image/`](../../../image/README.md) puts them in the image beside the supervisord programs that run them.
 
 `tests/backend/toolbox/unit/image-scripts.test.ts` tests the image's scripts that stay shell (`tools.sh`, the Docker engine wrappers,
 `use-t3-threads`, the RTK wrappers, the emulator's non-dumpable preload) and what the Dockerfile and supervisord.conf promise.

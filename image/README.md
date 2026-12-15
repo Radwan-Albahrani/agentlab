@@ -43,6 +43,12 @@ features off and hooks its `spawn_agent`, `spawn_agents_on_csv`, `send_input`, `
 `t3 thread start` outside it. The deny rules and feature pins are the
 hard block; the hook is the message, and a session started with `--bare` or `--safe-mode` skips hooks only.
 
+Review chats only read: the same two files hook every `Bash` and `mcp__*` call to `review-guard` (`features/review-guard`),
+which refuses, in a chat whose first message carries the review mark (`REVIEW_MARK`, added to every review brief) and in
+the chats it starts, `gh pr|issue review|merge|comment|edit|close|...`, `gh api` with a non-GET method, `-f`/`--field` or
+`--input`, `git push`, `curl`/`wget` that send data to GitHub or a chat service, and the write tools of the GitHub, Slack,
+mail and chat MCP servers and of T3's GitHub tools. Any other chat passes untouched; so does every read.
+
 Commands for the agents: `android-emulator` (start/stop/status/wipe) and `companion` (list/status/logs/test/restart/
 stop/start the companions whose code lives in `/workspace/companions/<name>`; start/stop/restart are requests the
 host's watcher answers through `~/.agentlab/requests/` and `~/.agentlab/results/`).
