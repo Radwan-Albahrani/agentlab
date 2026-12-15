@@ -19,6 +19,7 @@ export type Rule =
   | 'console'
   | 'raw-post'
   | 'review-service'
+  | 'chat-state'
   | 'entry-import'
   | 'entry-folder'
   | 'layer-up'
@@ -52,7 +53,7 @@ export const ENTRIES: Record<string, string[]> = {
   accounts: words(
     'agent-settings agents sign-ins models connectors code-index workspace pairing chats waits runs mentions reviews watches agent-link docket-mcp companions channels github keepalive',
   ),
-  companion: words('companions tasks cases posts outbox channels chats reviews github watches jobs'),
+  companion: words('companions tasks cases posts outbox channels chats chat-state reviews github watches jobs'),
   channels: words('channels'),
   gate: words('sessions pairing'),
   host: words(
@@ -189,6 +190,27 @@ function rawPosts(file: string, root: string): Violation[] {
       why: `${count} raw chat.post calls; a message goes through channels' send, so it is recorded`,
     },
   ];
+}
+
+// A companion's T3 chat is opened, settled and made active by the chat-state manager alone, which ties it to the record that
+// owns it and puts it in the state that record's phase says (the chats feature is its transport to the agent, and the
+// watches' check chats are the agent's own, settled in the agent's Accounts app).
+const T3_CHAT_CALL = /(?<![.\w])(?:t3|bridgeClient)\s*\.\s*(?:settle|unsettle|startThread)\s*\(/g;
+const T3_CHAT_OWNERS = new Set(['chat-state', 'chats', 'watches']);
+
+function t3Chats(file: string, root: string): Violation[] {
+  const f = featureOf(file);
+  if (!f || T3_CHAT_OWNERS.has(f.feature)) return [];
+  const text = readFileSync(join(root, file), 'utf8');
+  if (!/(?:t3|bridgeClient)\s*\.\s*(?:settle|unsettle|startThread)/.test(text)) return [];
+  const calls = transpilerFor(file).transformSync(text).match(T3_CHAT_CALL) ?? [];
+  return calls.map((call) => ({
+    place: 'apps/backend',
+    feature: f.feature,
+    rule: 'chat-state' as const,
+    file,
+    why: `${call.trim()} ...): a T3 chat is opened, settled or made active only through chat-state`,
+  }));
 }
 
 // The reviews service is the only place a review is requested and a review's state is written: a review job is queued by
@@ -374,7 +396,7 @@ export function check(root: string): Violation[] {
       out.push(...imports(root, aliases, app, file));
       if (kindOf(app) === 'backend') {
         out.push(...consoleCalls(root, `apps/${app}`, file), ...entryFolder(file), ...rawPosts(file, root));
-        out.push(...reviewService(file, root));
+        out.push(...reviewService(file, root), ...t3Chats(file, root));
         out.push(...layerUp(root, aliases, file), ...runsEffect(root, file));
       }
     }

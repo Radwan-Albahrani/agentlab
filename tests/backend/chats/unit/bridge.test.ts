@@ -247,6 +247,16 @@ describe('the bridge', () => {
     expect(mcp.calls.at(-1)).toMatchObject({ tool: 'thread.settle', arguments: { threadId: 't1' } });
   });
 
+  test("unsettle goes as T3's own thread.unsettle, and only for a chat the companion started", async () => {
+    const mcp = fakeT3Mcp({});
+    stops.push(mcp.stop);
+    const { post, own } = await bridged(testCtx(), mcp);
+    own('t1');
+    expect(await post('/api/t3/unsettle', { thread: 't1' })).toEqual({ status: 200, body: { ok: true } });
+    expect(mcp.calls.at(-1)).toMatchObject({ tool: 'thread.unsettle', arguments: { threadId: 't1' } });
+    expect((await post('/api/t3/unsettle', { thread: 'other' })).status).toBe(403);
+  });
+
   test('paused says when a usage limit holds the agent until, in epoch seconds, and null when it does not', async () => {
     const get = async (until?: number) => {
       const { app } = await bridged(testCtx(), undefined, until);

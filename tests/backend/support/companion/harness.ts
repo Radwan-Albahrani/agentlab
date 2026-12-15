@@ -36,6 +36,11 @@ const publish = config.SCHEMA.find((f) => f.key === 'publish_channel');
 if (publish) publish.default = 'C_UPDATES';
 
 export const chatsSettled: string[] = []; // the T3 chats the companion settled, in order
+export const chatsWoken: string[] = []; // the T3 chats it made active again, in order
+// Where T3 lists each chat the test names (settled, pinned...); a chat it does not name is active, no run asked for.
+export const chatLists = new Map<string, t3.ChatState>();
+export const listed = (tid: string): t3.ChatState =>
+  chatLists.get(tid) ?? { settled: false, pinned: false, snoozed: false, closed: false, lastRunAt: 0 };
 export const bot = new FakeSlack();
 export const user = new FakeUserClient();
 export const slack: SlackTransport | null = config.KEYS.includes('slack')
@@ -87,10 +92,23 @@ export async function fresh(): Promise<FakeSlack> {
     return Promise.resolve({ ok: true });
   });
   chatsSettled.length = 0;
+  chatsWoken.length = 0;
+  chatLists.clear();
   spyOn(t3, 'settle').mockImplementation((tid: string) => {
     chatsSettled.push(tid);
+    chatLists.set(tid, { ...listed(tid), settled: true });
     return Promise.resolve({ ok: true });
   });
+  spyOn(t3, 'unsettle').mockImplementation((tid: string) => {
+    chatsWoken.push(tid);
+    chatLists.set(tid, { ...listed(tid), settled: false });
+    return Promise.resolve({ ok: true });
+  });
+  spyOn(t3, 'states').mockImplementation((tids: readonly string[]) =>
+    Promise.resolve(Object.fromEntries(tids.map((tid) => [tid, listed(tid)]))),
+  );
+  spyOn(t3, 'hasOpenRun').mockResolvedValue(false);
+  spyOn(t3, 'settles').mockResolvedValue(true);
   setSettings({});
   return bot;
 }

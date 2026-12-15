@@ -274,11 +274,10 @@ export async function deliver(task: Task, it: Item): Promise<void> {
   else ledger.move(task, it, 'failed', "couldn't post the digest");
 }
 
-// A digest turn ended: if it sent no digest, the plain one goes. Then its finished chat is settled.
-tasks.onTurnEnd(async (task, outcome) => {
+// A digest turn ended: if it sent no digest, the plain one goes.
+tasks.onTurnEnd(async (task) => {
   if (!isDigest(task)) return;
   await plainFor(keyOf(task));
-  await vacationTeam.settleChat(task, outcome);
 });
 
 async function plainFor(taskKey: string): Promise<void> {

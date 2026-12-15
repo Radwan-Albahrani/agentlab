@@ -2,7 +2,7 @@
 export { fromSlack, fromTask, type FromSlack } from './ask.ts';
 export { problemOf, request, type Requested, type ReviewRequest } from './request.ts';
 export { gate, OFF, type Decision, type GateFacts, type GateRequest } from './gate.ts';
-export { queued, VERDICTS } from './batch.ts';
+export { entryOfTask, queued, VERDICTS } from './batch.ts';
 export { unqueue } from './join.ts';
 export { control, ownsPulls, type Controlled } from './control.ts';
 export { isPaused } from './pause.ts';

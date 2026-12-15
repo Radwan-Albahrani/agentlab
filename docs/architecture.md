@@ -116,7 +116,7 @@ source address is a peer's NetBird address, the peer has an owner, and the owner
   `X-Forwarded-For` entry, written by the edge, is the peer's address. Nothing is published on a public address.
 - _Lookup._ The gate reads `GET /api/peers` and `GET /api/users` of the management API (`[auth.netbird]
 management_url`, default `https://api.netbird.io`; self-hosted: `https://<management-domain>`, a trailing `/api` is
-dropped when the config loads) with
+  dropped when the config loads) with
   `Authorization: Token <token>`. The directory is cached for **30 s** (so a removed user or device loses access
   within that); an address it doesn't know is looked up again at most every **5 s**, so a device just added works
   within seconds; after a failed read the next waits 2 s. When the API can't be read and nothing fresh is cached,
@@ -741,6 +741,15 @@ connect | disconnect | manifest | remove | secret | settings | restart | stop | 
   Telegram also has guest chats, `guest_<chat>_<conversation>`: a guest mention (the bot is mentioned in a chat it is not
   in) is one conversation per mention chain, a chat id of its own with one task. `<chat>` is the Telegram chat the mention
   came from (admin checks and links use it); `<conversation>` names the mention chain or forum topic.
+- **Chat state.** Every T3 chat a companion opens is tied to its record (a task, a review or a product-update draft)
+  through the chat-state feature (`chatState.track` / `chatState.open`); only that feature settles or wakes a chat
+  (`scripts/arch-check.ts`, rule `chat-state`). One rule maps the record's phase to the state its chat should be in: active
+  while it works or waits on the owner (or is paused), settled once it is answered, done, no action, failed, stopped or
+  waits on someone else. It is applied in code when the phase changes, never while a turn runs (a busy chat waits for T3 to
+  show it idle), and every change is a trace step on the record. A repeatable reconcile job on the companion's queue
+  fixes drift, and the first run settles the finished chats of earlier records. A chat the owner settled, unsettled or
+  pinned by hand stays that way until its record changes again. Archiving is not part of it. The `auto_settle` setting
+  gates this for task and case chats (errands, away replies, reviews and drafts always settle when done).
 - **Settings and secrets** can also be edited by the owner in their hub.
 - The agentlab-managed `companion` skill (installed for Claude Code and Codex on every start) teaches the agent all of
   this; the instructions file only points at it.
@@ -1002,7 +1011,11 @@ gate, hub, edge and host services read (mounted read-only). Shape of `cluster.js
     }
   ],
   "storage": { "mode": "shared", "pool_size": "", "pool_image": "/srv/agentlab/disks/pool.img", "person_size": "80g" },
-  "limits": { "total_memory": "96g", "service_memory": "2g", "throttle": { "agent_gb": 12.0, "pool_gb": 96.0, "io_psi_max": 25 } },
+  "limits": {
+    "total_memory": "96g",
+    "service_memory": "2g",
+    "throttle": { "agent_gb": 12.0, "pool_gb": 96.0, "io_psi_max": 25 }
+  },
   "android": { "enabled": true, "system_image": "system-images;android-35;google_apis;x86_64" },
   "backups": { "enabled": true, "keep_days": 14, "time": "03:30" },
   "companions": [{ "name": "helper", "display_name": "Helper", "agent": "sara", "app": "slack" }],

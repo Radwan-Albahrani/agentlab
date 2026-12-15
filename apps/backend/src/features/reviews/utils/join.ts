@@ -29,7 +29,7 @@ export async function dropQueued(e: ReviewEntry, why: string, by = 'system'): Pr
     if (job && (await job.isActive())) return false; // it is starting: stopped once it runs
     await job?.remove();
   }
-  await finish(e, 'stopped', why, '', null, false, by);
+  await finish(e, 'stopped', why, '', null, by);
   save();
   return true;
 }

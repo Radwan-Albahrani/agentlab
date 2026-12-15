@@ -6,7 +6,16 @@ import { and, asc, eq, gte, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import { Database } from '@/core/database.ts';
 import { reviews } from '@/features/reviews/index.ts';
-import { decisions, ledgerItemMsgs, ledgerItems, taskPrs, tasks, thread, type CardRow } from './schema.ts';
+import {
+  decisions,
+  ledgerItemMsgs,
+  ledgerItems,
+  taskPrs,
+  tasks,
+  thread,
+  type CardRow,
+  type TaskKind,
+} from './schema.ts';
 import { cardColumns, lineInsert, recordColumns, recordOf, type ItemInsert } from './utils/columns.ts';
 import { OPEN_ITEMS } from './utils/follow.ts';
 
@@ -76,6 +85,8 @@ export class TasksRepository extends Context.Service<
     readonly stored: (ids: readonly string[]) => Effect.Effect<StoredTask[]>;
     readonly inThread: (channel: string, threadTs: string) => Effect.Effect<string[]>;
     readonly startedSince: (since: string) => Effect.Effect<string[]>;
+    // every task that has a T3 chat: its id, kind and thread
+    readonly chats: Effect.Effect<{ id: string; kind: TaskKind; thread: string }[]>;
     readonly withMessage: (channel: string, ts: string) => Effect.Effect<string[]>;
     readonly reviewsOf: (prIds: readonly string[]) => Effect.Effect<ReviewOfPr[]>;
     readonly save: (batch: TasksBatch) => Effect.Effect<void>;
@@ -192,6 +203,14 @@ export class TasksRepository extends Context.Service<
           .all()
           .map((r) => r.id),
       );
+
+    const chats = Effect.sync(() =>
+      db
+        .select({ id: tasks.id, kind: tasks.kind, thread: tasks.threadId })
+        .from(tasks)
+        .where(ne(tasks.threadId, ''))
+        .all(),
+    );
 
     // The followed tasks with a message posted at this place of a chat.
     const withMessage = (channel: string, ts: string) =>
@@ -349,6 +368,7 @@ export class TasksRepository extends Context.Service<
       stored,
       inThread,
       startedSince,
+      chats,
       withMessage,
       reviewsOf,
       save,

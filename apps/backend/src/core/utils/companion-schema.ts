@@ -315,10 +315,10 @@ export function featureTable(name: string, id: string): Readonly<Record<Capabili
     },
     AUTO_SETTLE: {
       key: 'auto_settle',
-      label: 'Settle each task chat when its turn ends',
-      help: "At the end of every turn, the agent settles that task's T3 chat itself (its own t3_thread_organize).",
+      label: 'Settle each task chat when it is done',
+      help: `Take a task's T3 chat out of your active list once ${name} has answered it (it comes back when you or ${name} write in it again). ${name} does it, and also tells the agent to settle the chat at the end of each turn (its own t3_thread_organize). Off: task chats stay where they are. Errands, away replies, reviews and drafts always settle when done.`,
       type: 'bool',
-      default: false,
+      default: true,
     },
     ROUTE_BY_NAME: {
       key: 'route_by_name',

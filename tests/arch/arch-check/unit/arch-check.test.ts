@@ -157,6 +157,27 @@ test('a review is requested and its state written by the reviews service alone',
   ]);
 });
 
+test('a T3 chat is opened, settled and made active by chat-state alone', () => {
+  const r = tree({
+    'apps/backend/src/features/chat-state/index.ts': 'export {};\n',
+    'apps/backend/src/features/chat-state/utils/manager.ts': 'export const f = () => t3.settle(a);\n',
+    'apps/backend/src/features/chats/index.ts': 'export {};\n',
+    'apps/backend/src/features/chats/utils/own.ts': 'export const f = () => t3.startThread(a);\n',
+    'apps/backend/src/features/cases/index.ts': 'export {};\n',
+    'apps/backend/src/features/cases/utils/a.ts': 'export const f = () => t3.settle(a);\n',
+    'apps/backend/src/features/cases/utils/b.ts': 'export const f = () => bridgeClient.unsettle(a);\n',
+    'apps/backend/src/features/cases/utils/c.ts': 'export const f = () => t3.startThread(a);\n',
+    // a read, another object's settle, and a comment are not a chat's state changing
+    'apps/backend/src/features/cases/utils/d.ts':
+      '// t3.settle(a)\nexport const f = () => [t3.hasOpenRun(a), d.t3.settle(a), thing.settle(a)];\n',
+  });
+  expect(rules(check(r), 'chat-state')).toEqual([
+    'chat-state apps/backend/src/features/cases/utils/a.ts',
+    'chat-state apps/backend/src/features/cases/utils/b.ts',
+    'chat-state apps/backend/src/features/cases/utils/c.ts',
+  ]);
+});
+
 test('code imports through an alias, never a path that climbs out of its folder', () => {
   const r = tree({
     'apps/backend/src/features/sessions/index.ts': 'export {};\n',

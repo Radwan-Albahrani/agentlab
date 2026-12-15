@@ -245,7 +245,7 @@ test('a look with nudges posts one summary to the owner, saying how many, and se
   expect(chatsSettled).toEqual(['T_TEAM']);
 });
 
-test('a failed look posts one failure message, and its chat stays open', async () => {
+test('a failed look posts one failure message, and its chat is settled like any finished one', async () => {
   on();
   const task = await look();
   await end(task, 'failed');
@@ -253,7 +253,7 @@ test('a failed look posts one failure message, and its chat stays open', async (
   expect(told).toHaveLength(1);
   expect(JSON.stringify(told[0])).toContain('The team look did not finish');
   expect(bot.deleted).toEqual([]);
-  expect(chatsSettled).toEqual([]);
+  expect(chatsSettled).toEqual(['T_TEAM']);
 });
 
 test('the agent asking the owner mid-look opens the thread then, and the look stays open until it is answered', async () => {

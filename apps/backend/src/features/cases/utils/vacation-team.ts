@@ -31,7 +31,8 @@ import { chat, send, slack } from '@/features/channels/index.ts';
 import { conversations } from '@/features/conversations/index.ts';
 import { COMP, config, log, ownerIn } from '@/core/companion-config.ts';
 import { notices } from '@/features/outbox/index.ts';
-import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
+import { chatState } from '@/features/chat-state/index.ts';
+import { projects } from '@/features/chats/index.ts';
 import { active, event, record, untilDay } from './vacation-reply.ts';
 import {
   attachments,
@@ -250,7 +251,14 @@ export async function quietChat(
   const dm = slack().dmOwner();
   const whereTo = await projects.route('errand');
   const text = prompt(folder) + tasks.instructionsFor(dm, notices.about(dm, 'errand', null, whereTo.project, ''));
-  const [tid, err] = await t3.startThread(whereTo.project, title, text, `${via.replace(' ', '-')}-${folder}`, tier);
+  const [tid, err] = await chatState.open(
+    { type: 'task', key: key(dm, folder) },
+    whereTo.project,
+    title,
+    text,
+    `${via.replace(' ', '-')}-${folder}`,
+    tier,
+  );
   if (!tid) return [null, err];
   const task = newTask(dm, '', tid, title, folder, '', null, whereTo, {
     key: key(dm, folder),
@@ -265,17 +273,8 @@ export async function quietChat(
   return [task, ''];
 }
 
-// A look that is over and waits on nobody is out of the owner's way in T3, as a finished review's chat is; one that asked
-// the owner something (a question, an approval) stays as it is until that is answered, and so does one that failed or
-// was stopped.
-export async function settleChat(task: Task, outcome: string): Promise<void> {
-  if (outcome === 'asked' || outcome === 'failed' || outcome === 'stopped' || ledger.pending(task).length) return;
-  const res = await t3.settle(task.thread);
-  if (!res.ok) log.warn('vacation team: settling the finished look failed:', t3.replyText(res));
-}
-
 // A look ended: the owner hears of it only when there is something to hear (how many reminders were sent, or that it
-// failed); a look with nothing to tell has posted nothing at all. Then its finished chat is settled.
+// failed); a look with nothing to tell has posted nothing at all.
 tasks.onTurnEnd(async (task, outcome) => {
   if (!isTeam(task)) return;
   const t = team();
@@ -306,7 +305,6 @@ tasks.onTurnEnd(async (task, outcome) => {
   } catch (error) {
     log.warn('vacation team: telling the owner failed:', errorText(error));
   }
-  await settleChat(task, outcome);
 });
 
 // --- what goes out ----------------------------------------------------------------------------------------------------

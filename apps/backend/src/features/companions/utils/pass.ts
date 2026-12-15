@@ -6,6 +6,7 @@ import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { z } from 'zod';
 import { config, COMP, log } from '@/core/companion-config.ts';
 import { chat, remotes as channels } from '@/features/channels/index.ts';
+import { chatState } from '@/features/chat-state/index.ts';
 import { mirror, requests, vacation } from '@/features/cases/index.ts';
 import { outbox } from '@/features/outbox/index.ts';
 import { drafts, polls } from '@/features/posts/index.ts';
@@ -130,6 +131,8 @@ export const SCHEDULES = {
   },
   // a hand-over is rare and the agent waits minutes for it to be picked up: once a minute is soon enough
   handovers: { everyMs: MINUTE_MS, run: () => handovers.tick(), title: 'Pick up PRs Docket cards hand over' },
+  // a missed event or a restart never leaves a finished chat active in T3
+  chatState: { everyMs: 2 * MINUTE_MS, run: () => chatState.reconcile(), title: 'Fix chats left active' },
   // a watch's hit or fix waits on the owner: soon, but the agent holds the notice until it is taken
   watches: { everyMs: watches.NOTICES_EVERY_MS, run: () => watches.tick(), title: "Post the agent's PR watch notices" },
 } as const;

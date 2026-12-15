@@ -131,8 +131,8 @@ async function stopCancelled(id: string, job: Job, by: string): Promise<void> {
     }
     const e = entryOf(id);
     if (e && !verdictOf(e) && why)
-      await finish(e, 'failed', `Cancelled by ${by}, but ${why}: stop it in T3`, '', null, true, by);
-    else if (e && !verdictOf(e)) await finish(e, 'stopped', `Cancelled by ${by}`, '', null, false, by);
+      await finish(e, 'failed', `Cancelled by ${by}, but ${why}: stop it in T3`, '', null, by);
+    else if (e && !verdictOf(e)) await finish(e, 'stopped', `Cancelled by ${by}`, '', null, by);
   } catch (error) {
     log.warn('stopping a cancelled review:', id, errorText(error));
   }

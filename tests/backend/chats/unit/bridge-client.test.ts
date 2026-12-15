@@ -110,6 +110,25 @@ test('a chat that settles within the wait is settled, one the agent still sees r
   expect(calls.at(-1)?.body).toEqual({ thread: 'T1', waitS: 5 });
 });
 
+test('chat states come with their run time in ms, a missing chat is absent, and unsettle answers like settle', async () => {
+  agent({
+    '/api/t3/states': () => ({
+      states: { T1: { settled: true, pinned: false, snoozed: false, closed: false, lastRunAt: 1_800_000_000 } },
+    }),
+    '/api/t3/unsettle': () => Response.json({ error: 'not a chat of this companion' }, { status: 403 }),
+  });
+  const states = await t3.states(['T1', 'T2']);
+  expect(states.T1).toEqual({
+    settled: true,
+    pinned: false,
+    snoozed: false,
+    closed: false,
+    lastRunAt: 1_800_000_000 * SECOND_MS,
+  });
+  expect(states.T2).toBeUndefined();
+  expect(await t3.unsettle('T1')).toMatchObject({ ok: false, refused: true });
+});
+
 test('a start the agent refuses for its usage limit says when the limit resets', async () => {
   agent({
     '/api/t3/start': () =>

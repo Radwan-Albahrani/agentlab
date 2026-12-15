@@ -16,9 +16,11 @@ import { conversations, head } from '@/features/conversations/index.ts';
 import { GithubService } from '@/features/github/index.ts';
 import { gate, notices, outbox, useOutboxHost } from '@/features/outbox/index.ts';
 import { drafts, polls, posts } from '@/features/posts/index.ts';
-import { startReviews, type BoxPlain } from '@/features/reviews/index.ts';
+import { reviewing, startReviews, type BoxPlain } from '@/features/reviews/index.ts';
 import { watchChat as watches } from '@/features/watches/index.ts';
 import {
+  chatsOfTasks,
+  chatWant,
   jobs,
   laters as later,
   machine,
@@ -28,6 +30,7 @@ import {
   tasking as tasks,
   useTasksHost,
 } from '@/features/tasks/index.ts';
+import { chatState, wanted } from '@/features/chat-state/index.ts';
 import { useService } from '@/core/companion-runtime.ts';
 import * as asks from './asks.ts';
 import * as pass from './pass.ts';
@@ -62,6 +65,22 @@ export function useHosts(): void {
   useOutboxHost({ cases, errands, polls, posts, vacationDigest, vacationReply, vacationTeam });
 }
 
+// What each record wants of its chat, and the chats the first run ties to the records from before the manager.
+export function useChatState(): void {
+  chatState.register('task', chatWant);
+  // a review follows its own state (its chat's turn ends before the review is posted), else its task's phase
+  chatState.register('review', (key) => {
+    const state = reviewing.entryOfTask(key)?.state;
+    return state ? wanted({ record: 'review', state }) : chatWant(key);
+  });
+  chatState.register('draft', (key) => {
+    const draft = store.state.drafts[key];
+    return draft ? wanted({ record: 'draft', status: draft.status }) : undefined;
+  });
+  chatState.catchUpFrom(chatsOfTasks);
+  machine.onPhase((task) => chatState.changed(store.keyOf(task)));
+}
+
 let done = false;
 
 export async function wire(box: BoxPlain): Promise<void> {
@@ -69,6 +88,7 @@ export async function wire(box: BoxPlain): Promise<void> {
   done = true;
   useReviews(box);
   useHosts();
+  useChatState();
   showWith(publish.card);
   asks.register();
   pass.register();

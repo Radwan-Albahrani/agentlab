@@ -13,6 +13,7 @@ import { chat, send, slack } from '@/features/channels/index.ts';
 import { conversations, type HeadFacts, type Phase } from '@/features/conversations/index.ts';
 import { COMP, config, dryRun, log, ownerIn } from '@/core/companion-config.ts';
 import { gate, notices } from '@/features/outbox/index.ts';
+import { chatState } from '@/features/chat-state/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import {
   attachments,
@@ -269,7 +270,13 @@ async function begin(p: Request, what: string, head: Head): Promise<void> {
   prompt += tasks.instructionsFor(dm, notices.about(ch, 'errand', p.user, whereTo.project, asked));
   if (!head.thread) {
     // the request names the chat, so a start repeated after a lost answer gets the one the first opened
-    const [started, err] = await t3.startThread(whereTo.project, title, prompt, `errand-${folder}`);
+    const [started, err] = await chatState.open(
+      { type: 'task', key: key(dm, card) },
+      whereTo.project,
+      title,
+      prompt,
+      `errand-${folder}`,
+    );
     if (!started) throw new Error(err);
     head.thread = started;
     await head.keep(); // a retry goes on from here, never starting another chat
