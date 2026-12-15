@@ -2041,8 +2041,9 @@ export class WhatsappTransport implements WebhookTransport {
   // The messages just before a new call, from GOWA's store, people's names and all: read for this turn only, never
   // kept.
   private leadUp(channel: string, call: Entry): Promise<ThreadMessage[]> {
-    const dm = this.selfChats().has(channel);
-    const [span, most] = dm ? [RECENT_DM_MS, DM_LINES] : [RECENT_MS, 12];
+    // the self chat and a person's 1:1 chat are conversations the call continues; a group gets the short lead-up
+    const conversation = this.selfChats().has(channel) || this.personChat(channel);
+    const [span, most] = conversation ? [RECENT_DM_MS, DM_LINES] : [RECENT_MS, 12];
     // the message the call replies to comes once, marked, just before the call (withReplied)
     const skip = new Set(call.replied ? [call.replied.id] : []);
     return this.storedBefore(channel, call, call.at - span, most, skip);

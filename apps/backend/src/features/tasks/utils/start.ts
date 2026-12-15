@@ -46,11 +46,16 @@ export async function start(
   const ownTask = fresh && dm && chat.topics(channel);
   const msgs = ownTask ? read.filter((m) => m.ts === triggerTs) : read;
   const [lines, files] = await chat.transcript(msgs, folder);
+  // A person's 1:1 chat on the owner's own account: the app names it ('in your WhatsApp chat with Sam (+1…)').
+  const named = elsewhere || dm ? '' : chat.namedForAgent(channel);
+  const person = named !== '';
   // An ask written in parts before the tag only exists where a tag is needed. In a DM every message is its own ask
   // (and already started its own task), so merging the earlier ones would redo them all. A reply to its message asks
-  // in the reply alone: the words before it were said to the chat.
+  // in the reply alone: the words before it were said to the chat; in a person's chat they were said to the person.
   const lead =
-    elsewhere || dm || msgs.some((m) => m.quoted) ? [] : chat.leadUp(msgs, guest || chat.owner(channel), triggerTs);
+    elsewhere || dm || person || msgs.some((m) => m.quoted)
+      ? []
+      : chat.leadUp(msgs, guest || chat.owner(channel), triggerTs);
   const parts = [...lead.map((m) => m.raw_text), text].map((t) => chat.ask(t, channel).trim()).filter(Boolean);
   const ask = parts.join('\n') || 'Look at this thread and handle it.';
   const chan = chat.channelName(channel);
@@ -66,14 +71,20 @@ export async function start(
   const title = firstSentence(ask, 70).replace(/\.+$/, '');
   if (fresh) threadTs = await chat.threadFor(channel, triggerTs, title); // a new top-level message: maybe a topic
   const k = key(channel, threadTs);
+  const owner = chat.owner(channel); // the owner as this conversation's app knows them
   const where = elsewhere
     ? elsewhere[0]
     : dm
       ? 'a DM with you'
-      : `${chat.appName(channel)} channel ${channel}, thread ${threadTs}`;
+      : person
+        ? named
+        : `${chat.appName(channel)} channel ${channel}, thread ${threadTs}`;
+  // those who wrote in the lead-up, by name: who "my friend here" is
+  const people = person
+    ? [...new Set(msgs.filter((m) => !m.me && !m.bot && m.user !== owner).map((m) => m.name || chat.name(m.user)))]
+    : [];
   // the channels it may post in: this conversation's app only (an answer goes back where it was asked)
   const member = chat.channels().filter((c) => c.member && chat.keyOf(c.id) === chat.keyOf(channel));
-  const owner = chat.owner(channel); // the owner as this conversation's app knows them
   const asker = chat.name(guest || owner);
   const direct = Boolean(guest) && chat.groupDirect(channel);
   let prompt = prompts.task({
@@ -88,6 +99,8 @@ export async function start(
     openPolls: polls.forPrompt(channel, threadTs),
     guest: guest ? asker : null,
     fresh,
+    person,
+    people,
     approved: Boolean(approved),
     history: fresh ? historyWith(guest || owner) : [],
     conversation: channel,
