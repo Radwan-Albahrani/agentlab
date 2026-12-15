@@ -429,10 +429,28 @@ export function channelRef(channel: string): string {
   return on(channel).channelRef(channel);
 }
 
+// The app's own words for where a conversation is ('in your WhatsApp chat with Sam (+1…)', a person's 1:1 chat); '' where
+// it has none.
+export function namedVia(channel: string): string {
+  return on(channel).via(channel);
+}
+
+// The same for the agent, who is not the owner, without the "in" and without phone numbers: "Sam's WhatsApp chat with
+// Alex"; '' where the app has none.
+export function namedForAgent(channel: string): string {
+  const said = namedVia(channel).replace(/^in (your )?/, (_, yours) => (yours ? `${name(owner(channel))}'s ` : ''));
+  return withoutNumber(said);
+}
+
+// A person as the agent reads them: never their phone number (the owner's rule), only their name.
+export function withoutNumber(text: string): string {
+  return text.replace(/\s*\(\+\d[\d ]*\)/g, '').replace(/\+\d{6,}/g, 'a contact with no saved name');
+}
+
 // Where a conversation is, as a case or a task's audit reads it.
 export function via(channel: string): string {
   const t = on(channel);
-  const said = t.via(channel);
+  const said = namedVia(channel);
   if (said) return said;
   if (t.isDm(channel)) return 'in a DM';
   const chan = t.channelName(channel);

@@ -2041,8 +2041,9 @@ export class WhatsappTransport implements WebhookTransport {
   // The messages just before a new call, from GOWA's store, people's names and all: read for this turn only, never
   // kept.
   private leadUp(channel: string, call: Entry): Promise<ThreadMessage[]> {
-    const dm = this.selfChats().has(channel);
-    const [span, most] = dm ? [RECENT_DM_MS, DM_LINES] : [RECENT_MS, 12];
+    // the self chat and a person's 1:1 chat are conversations the call continues; a group gets the short lead-up
+    const conversation = this.selfChats().has(channel) || this.personChat(channel);
+    const [span, most] = conversation ? [RECENT_DM_MS, DM_LINES] : [RECENT_MS, 12];
     // the message the call replies to comes once, marked, just before the call (withReplied)
     const skip = new Set(call.replied ? [call.replied.id] : []);
     return this.storedBefore(channel, call, call.at - span, most, skip);
@@ -2184,11 +2185,13 @@ export class WhatsappTransport implements WebhookTransport {
     const files: string[] = [];
     for (const m of msgs) {
       if (m.me && !m.quoted && !m.replied) continue;
+      // the agent never reads a phone number for a person (the owner's rule), only their name
+      const name = /^\+\d{6,}$/.test(m.name) ? 'a contact with no saved name' : m.name;
       const who = m.quoted
-        ? `${m.name} (your own earlier message; the new message is a reply to it)`
+        ? `${name} (your own earlier message; the new message is a reply to it)`
         : m.replied
-          ? `${m.name} (the message the new message replies to)`
-          : m.name;
+          ? `${name} (the message the new message replies to)`
+          : name;
       const said = (m.quoted || m.me ? m.raw_text.replace(fmt.signature(m.name), '') : m.raw_text).trim();
       const at = Number(m.ts) ? say(this.sentAt(m), 'stamp') : 'earlier';
       lines.push(`[${at}] ${who}:${said ? ` ${said}` : ''}`);
