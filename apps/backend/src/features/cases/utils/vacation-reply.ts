@@ -26,7 +26,7 @@ import {
 } from '@agentlab/core/vacation-rules';
 import { handleOf } from '@agentlab/core/docket-rules';
 import { chat, slack } from '@/features/channels/index.ts';
-import { COMP, config, log, ownerIn } from '@/core/companion-config.ts';
+import { COMP, config, isOwner, log, ownerIn } from '@/core/companion-config.ts';
 import { sentMarker } from './vacation-files.ts';
 import {
   keyOf,
@@ -272,9 +272,26 @@ export function newest(text: string, limit: number): string {
         .trimStart()}`;
 }
 
+// What the owner wrote in this case (their instructions, the facts they gave), oldest first: what backs a draft's claims.
+export function ownerSaid(task: Task, limit: number): string[] {
+  return ledger
+    .items(task)
+    .filter((i) => i.kind === 'in' && isOwner(i.by ?? '') && i.text)
+    .map((i) => i.text ?? '')
+    .slice(-limit);
+}
+
 // The replies to a sender in a case.
 const repliesTo = (task: Task, user: string): Item[] =>
   ledger.items(task).filter((i) => i.kind === 'message' && i.to === 'requester' && askerOf(task, i) === user);
+
+// A reply to the same sender handed in after `it` that still stands: under check, cleared, waiting for the person or sent.
+export function newerReply(task: Task, it: Item): Item | undefined {
+  const all = ledger.items(task);
+  return repliesTo(task, askerOf(task, it)).find(
+    (i) => all.indexOf(i) > all.indexOf(it) && ['received', 'approved', 'awaiting_owner', 'sent'].includes(i.state),
+  );
+}
 
 const taskConv = (task: Task): string =>
   convKey(task.source_ch ?? '', task.source_thread ?? null, task.source_im ?? false);
@@ -352,10 +369,17 @@ export function startRound(task: Task, user: string): void {
   save();
 }
 
+// A sender's message in the case's thread that reaches the agent by another way than vacation mode's intake (it tags the
+// companion and the sender may give it work): a reply that went to them is answered, so it starts a new round and its reply is allowed.
+export function wroteAgain(task: Task, user: string): void {
+  if (whereIs(task, user) && earlierReply(task, user) !== null) startRound(task, user);
+}
+
 // The agent got a draft of this sender's reply back for a fix once; the next draft that needs one is held. Each reply gets
-// its own.
+// its own; and one the deep tier sent back is checked by the deep tier again (`strict`), also only until the reply ends.
 export function forgetCorrected(task: Task, user: string): void {
   if (record().corrected) delete record().corrected?.[exchangeKey(task, user)];
+  if (record().strict) delete record().strict?.[exchangeKey(task, user)];
 }
 
 // This sender's reply items of the case's current round: all of them, or those after their latest follow-up came in.
@@ -434,12 +458,14 @@ export function begin(task: Task, it: Item): void {
   const lines = rec.context?.[x] ?? []; // kept: a repaired draft's check reads the same conversation
   const tiers = rec.tiers?.[x] ?? [];
   delete rec.tiers?.[x];
+  const strict = rec.strict?.[x] === true; // the deep tier sent the earlier draft back: the quick tier alone never clears this one
   (rec.reviews ??= {})[k] = {
     task: keyOf(task),
     item: it.id,
     draft: it.text ?? '',
     round: 0,
-    deep: false,
+    deep: strict,
+    ...(strict ? { strict } : {}),
     held: wasHeld(task, user),
     corrected: rec.corrected?.[x] === true,
     byOwner,
@@ -530,7 +556,7 @@ export function forgetHolding(task: Task, user: string): void {
 // The case was stopped: none of its senders' exchanges goes on.
 export function forgetHoldings(task: Task): void {
   const rec = record();
-  for (const marks of [rec.holding, rec.corrected, rec.received, rec.context]) {
+  for (const marks of [rec.holding, rec.corrected, rec.strict, rec.received, rec.context]) {
     for (const k of Object.keys(marks ?? {})) {
       if (k === keyOf(task) || k.startsWith(`${keyOf(task)}~`)) delete marks?.[k];
     }

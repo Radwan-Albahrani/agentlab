@@ -41,6 +41,7 @@ export const TurnData = z.discriminatedUnion('kind', [
     by: z.string(),
     other: z.boolean(),
     decision: z.boolean(),
+    check: z.boolean().default(false), // vacation mode's check sent a draft back: nobody wrote it, so no notice is posted for it
     private: z.boolean(),
     sent: z.boolean().default(false), // the checkpoint: T3 has it
     delivery: z.string().default(''),

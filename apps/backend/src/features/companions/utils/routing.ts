@@ -216,8 +216,10 @@ export async function route(msg: Message): Promise<void> {
       later('a guest tagged it', () => requests.guestTagged(ev));
       return;
     }
-    if (task) later('follow-up', () => tasks.followUp(task, text, files, ts, placeIn(task, ch), user));
-    else if (mentioned || !thr || topicDm(ch, inDm, thr)) {
+    if (task) {
+      vacationReply.wroteAgain(task, String(user)); // vacation mode: a reply that went is answered, this is a new round
+      later('follow-up', () => tasks.followUp(task, text, files, ts, placeIn(task, ch), user));
+    } else if (mentioned || !thr || topicDm(ch, inDm, thr)) {
       const via = reminder ? REMINDER_REPLY_VIA : null;
       later('task', () => tasks.start(ch, tts, ts, text, null, user, false, via, reminder));
     }

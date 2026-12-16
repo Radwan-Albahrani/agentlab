@@ -119,8 +119,11 @@ export async function answerPlace(task: Task): Promise<[string, string]> {
 
 // A new message for the task's chat, written at `place`: it is answered there. by: who wrote it (null: the owner);
 // decision: the owner's Approve / Reject passed on to the agent, not a message anyone typed. answer: the chat app a
-// person wrote on, answering a message the task sent them (`ts` is that app's, not the task's chat's). Side questions are
-// answered on the side, where they were asked, and start no turn. The message goes to T3 as a turn job.
+// person wrote on, answering a message the task sent them (`ts` is that app's, not the task's chat's). check: vacation
+// mode's check sent a draft back: nobody wrote it, so it is neither the owner's word (not recorded or traced as theirs, it
+// replaces nothing held for them) nor a message to answer; the turn it starts is still the owner's when they asked for the
+// reply. Side questions are answered on the side, where they were asked, and start no turn. The message goes to T3 as a
+// turn job.
 export async function followUp(
   task: Task,
   text: string,
@@ -130,6 +133,7 @@ export async function followUp(
   by: string | null = null,
   decision = false,
   answer: string | null = null,
+  check = false,
 ): Promise<void> {
   const ch = task.channel;
   let msg = chat.ask(text).trim();
@@ -144,16 +148,17 @@ export async function followUp(
     // a review a colleague asked for (never in a group whose asks stay in it)
     if (startedBy && !isOwner(startedBy) && !chat.groupDirect(ch)) await cases.openLate(task, who, text);
   }
-  if (task.case && (place === 'thread' || place === 'source') && !decision && answer === null) {
+  const typed = !decision && !check; // someone wrote it
+  if (task.case && (place === 'thread' || place === 'source') && typed && answer === null) {
     cases.heard(task, who, text, files ?? [], { ts }); // everyone's
   }
   const priv = keepsPrivate(task, who);
-  if (answer === null && isSideQuestion(msg) && !files?.length && !decision && !picked && !priv) {
+  if (answer === null && typed && isSideQuestion(msg) && !files?.length && !picked && !priv) {
     await sideReply(task, msg, ts, place);
     return;
   }
   // the owner's own words to the agent make a reply held for them stale
-  if (!other && !decision && answer === null) await errands.replaceHeldReply(task, 'you told the agent something new');
+  if (!other && typed && answer === null) await errands.replaceHeldReply(task, 'you told the agent something new');
   const colleague = other && machine.isColleague(task) && who === machine.party(task).user;
   if (colleague && machine.ownersTurn(task)) {
     cases.queue(task, { by: who, text, files, ts }); // the owner is talking to the agent: theirs comes next
@@ -174,13 +179,13 @@ export async function followUp(
   const inPrivateCase = machine.caseMode(task) === 'private';
   msg = briefs.followUp({
     text: msg,
-    speaker: machine.party(task).kind !== 'owner' || other ? chat.nameForAgent(who) : null,
+    speaker: !check && (machine.party(task).kind !== 'owner' || other) ? chat.nameForAgent(who) : null,
     conversation,
     owner,
     answer: answer === null ? null : { who: chat.nameForAgent(who), app: answer },
     reminder: colleague && task.case?.head === 'card', // stay within the approved ask
     colleague: colleague && inPrivateCase ? { guest: chat.nameForAgent(who) } : null,
-    ownerIn: !other && !decision && place === 'thread' && inPrivateCase ? { guest: cases.whoForAgent(task) } : null,
+    ownerIn: !other && typed && place === 'thread' && inPrivateCase ? { guest: cases.whoForAgent(task) } : null,
     between,
     files: paths,
     missing,
@@ -193,15 +198,16 @@ export async function followUp(
     task.sending_rules = briefs.sendingFingerprint();
     save();
   }
-  if (answer === null) await chat.react(ch, ts, 'eyes');
+  if (answer === null && !check) await chat.react(ch, ts, 'eyes');
   const k = keyOf(task);
   const { turn, turnId } = queued();
   // an answer keeps the task's own place in its thread (`ts` is another app's); its job is told apart by that ts
   const turnTs = answer === null ? ts : task.seen_ts || task.trigger_ts;
+  const jobTs = check ? `${ts}-check` : decision ? `${ts}-decision` : answer === null ? ts : `${ts}-answer`;
   await jobs.enqueue(
     turn,
-    { kind: 'send', task: k, ts: turnTs, text: msg, place, by: who, other, decision, private: priv },
-    { jobId: turnId(k, decision ? `${ts}-decision` : answer === null ? ts : `${ts}-answer`) },
+    { kind: 'send', task: k, ts: turnTs, text: msg, place, by: who, other, decision, check, private: priv },
+    { jobId: turnId(k, jobTs) },
   );
 }
 
