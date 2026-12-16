@@ -289,9 +289,10 @@ export function where(post: Post, md = false): string {
     const how = post.via ? ` (${VIA_WORDS[post.via]})` : '';
     return post.app ? `${who} on ${chat.appLabel(post.app)}${how}` : `${who} by DM`;
   }
-  if (post.thread) return 'the thread';
+  if (post.thread && !post.channel) return 'the thread';
   const ch = post.channel ?? '';
-  return md ? chat.channelRef(ch) : `#${chat.channelName(ch) || ch}`;
+  const ref = md ? chat.channelRef(ch) : `#${chat.channelName(ch) || ch}`;
+  return post.thread ? `a thread in ${ref}` : ref;
 }
 
 // [post, problem]: the agent's message (its own JSON) as a clean post, or why it can't be used.
@@ -397,7 +398,25 @@ function target(task: Task, it: Item, files: boolean, find: Finder): [Post | nul
   if (it.to === 'people') return direct(namesOf(it), it.text ?? '', it.poll, files, find);
   let ch = (it.label ?? '').replace(/^#+/, '');
   if (ch.startsWith('<#')) ch = ch.slice(2, -1);
-  return toChannel(ch, it.text ?? '', it.poll, '', files);
+  const [post, problem] = toChannel(ch, it.text ?? '', it.poll, '', files);
+  return post ? inThread(post, it) : [post, problem];
+}
+
+// A channel post that replies in a thread: the item holds the thread's ts and, from a message link, its channel.
+function inThread(post: Post, it: Item): [Post | null, string] {
+  const named = it.post;
+  if (!named?.thread) return [post, ''];
+  if (post.poll) return [null, "a poll can't go in a thread: post it in the channel"];
+  if (named.channel && named.channel !== post.channel)
+    return [null, '"thread" is a message in another channel than "to"'];
+  return [{ ...post, thread: named.thread }, ''];
+}
+
+// The thread's first message (a reply's ts names its thread's root), or why there is none to reply to.
+async function threadRoot(channel: string, thread: string): Promise<[string, string]> {
+  if (!chat.history(channel)) return [thread, ''];
+  const root = (await chat.replies(channel, thread))?.[0]?.ts;
+  return root ? [root, ''] : ['', `"thread" is no message of ${chat.channelRef(channel)} that I can read`];
 }
 
 // {id: item}: ledger messages that went to a channel or people (where they landed is in `msgs`).
@@ -491,6 +510,14 @@ export async function offer(task: Task, it: Item): Promise<void> {
     ledger.move(task, it, 'refused', problem + help);
     return;
   }
+  if (post.thread && post.channel) {
+    const [root, why] = await threadRoot(post.channel, post.thread);
+    if (why) {
+      ledger.move(task, it, 'refused', why);
+      return;
+    }
+    post.thread = root;
+  }
   it.post = post;
   if (it.kind === 'message' && it.to === 'people') noteSeen(namesOf(it), find);
   // its own channel goes at once, unless a routing rule asked for every post to wait (preview true)
@@ -578,7 +605,7 @@ export async function send(task: Task, it: Item): Promise<void> {
     title: `${what} ${sentTo}`,
     text,
     channel,
-    thread: null,
+    thread: post.thread ?? null,
     filesOnly: !post.text,
     notify: firstSentence(text, 200),
     post: { md: text, previews: true },
@@ -593,7 +620,7 @@ export async function send(task: Task, it: Item): Promise<void> {
       const recipients = post.to?.length ? post.to : [post.channel ?? ''];
       for (const [i, to] of recipients.entries()) {
         const destId = post.to?.length ? await chat.openDm(to) : to;
-        places.push([destId, null]);
+        places.push([destId, post.thread ?? null]);
         // the files go to every place once the last message is out, and are recorded with it
         const withFiles =
           files.length && i === recipients.length - 1

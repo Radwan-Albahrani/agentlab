@@ -318,7 +318,8 @@ export function sendingUpdate(told: string | undefined, folder: string, owner: s
 export function elsewhere(owner: string, channels: Channels, rule: string): string[] {
   const known = channels.map((c) => `#${c.name}`).join(', ') || `none: ${config.NAME} has to be invited first`;
   return [
-    `"#<channel>": a new message there (channels ${config.NAME} is in: ${known})`,
+    `"#<channel>": a new message there (channels ${config.NAME} is in: ${known}); add "thread": "<link to a message in` +
+      ' it>" to reply in that thread instead',
     `"<a person's name, id, @mention or email address>", or a list of up to 10: a DM from ${config.NAME}, in ${owner}'s` +
       ` voice as relayed by ${config.NAME} ("${owner} asked me to let you know…")`,
     `${rule}.`,

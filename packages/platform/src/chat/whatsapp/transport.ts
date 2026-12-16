@@ -1464,6 +1464,10 @@ export class WhatsappTransport implements WebhookTransport {
     return '';
   }
 
+  messageAt(): null {
+    return null; // WhatsApp has no links to messages
+  }
+
   // --- threads ----------------------------------------------------------------------------------------------------
 
   // A call starts a reply chain whose root is the call itself.

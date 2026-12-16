@@ -161,6 +161,7 @@ export const LOOKUPS = [
   'accessIn',
   'link',
   'permalink',
+  'messageAt',
   'readable',
   'ask',
 ] as const;

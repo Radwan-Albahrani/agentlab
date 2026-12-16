@@ -491,6 +491,11 @@ export class RemoteTransport implements Transport {
     return this.answer(['permalink', this.down(channel), ts], '');
   }
 
+  messageAt(link: string): [string, string, string] | null {
+    const at = this.answer<[string, string, string] | null>(['messageAt', link], null);
+    return at ? [this.up(at[0]), at[1], at[2]] : null;
+  }
+
   async threadFor(channel: string, ts: string, title: string): Promise<string> {
     return String(await this.read({ op: 'threadFor', conversation: this.down(channel), ts, title }));
   }

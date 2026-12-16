@@ -468,6 +468,16 @@ export function permalink(channel: string, ts: string): string {
   return on(channel).permalink(channel, ts);
 }
 
+// The message a link points to, in whichever connected app it is from: [channel, ts, thread ts]; null when none knows it.
+export function messageAt(link: string): [string, string, string] | null {
+  for (const [key, t] of transports) {
+    if (PAUSED.has(key)) continue;
+    const at = t.messageAt(link);
+    if (at) return at;
+  }
+  return null;
+}
+
 // The link to a message the app can give one for (a channel's, a thread's or a DM's); '' for a message it did not
 // send, or an app with no links (WhatsApp, a Telegram private chat with no topic, a Discord chat outside any guild).
 export function messageLink(channel: string, ts: string | null): string {

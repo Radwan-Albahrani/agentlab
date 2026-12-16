@@ -603,6 +603,36 @@ test('people and places helpers', async () => {
   expect(chat.findUser('Ali Example')).toEqual(['U_ALI', '']);
 });
 
+test('a message link of this workspace names its channel, its ts and its thread', () => {
+  const base = 'https://x.slack.com/archives/C1';
+  expect(chat.messageAt(`${base}/p1700000001000100`)).toEqual(['C1', '1700000001.000100', '1700000001.000100']);
+  expect(chat.messageAt(`${base}/p1700000002000200?thread_ts=1700000001.000100&cid=C1`)).toEqual([
+    'C1',
+    '1700000002.000200',
+    '1700000001.000100',
+  ]);
+  expect(chat.messageAt(` <${base}/p1700000001000100|that message> `)).toEqual([
+    'C1',
+    '1700000001.000100',
+    '1700000001.000100',
+  ]);
+  expect(chat.messageAt(chat.permalink('C1', '1700000001.000100'))?.[1]).toBe('1700000001.000100');
+});
+
+test('a link that is no message of this workspace names nothing', () => {
+  for (const text of [
+    'https://other.slack.com/archives/C1/p1700000001000100',
+    'https://x.slack.com/archives/C1',
+    'https://t.me/c/1/2',
+    'https://x.slack.com/archives/C1/p1700000001000100/more',
+    '1700000001.000100',
+    '',
+  ])
+    expect(chat.messageAt(text)).toBeNull();
+  expect(TelegramTransport.prototype.messageAt()).toBeNull();
+  expect(WhatsappTransport.prototype.messageAt()).toBeNull();
+});
+
 test('connect learns the workspace, and checkSetup names missing scopes', async () => {
   const granted = (await import('@agentlab/platform/chat/slack/transport'))
     .wantedScopes('bot')

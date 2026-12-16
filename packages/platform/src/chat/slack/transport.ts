@@ -46,6 +46,7 @@ const SLACK_PIECE = PIECE_MAX;
 const SHARE_TRIES = 30;
 const SHARE_EVERY = 2_000;
 const FILE_ID = /\bF[A-Z0-9]{8,}\b/;
+const MESSAGE_LINK = /^https?:\/\/([^/\s]+)\/archives\/([A-Z0-9_]+)\/p(\d{7,})(?:\?(\S*))?$/;
 export const MANIFEST = join(import.meta.dir, 'manifest.yml');
 export const BROADCASTS = new Set(['here', 'channel', 'everyone']);
 // code, Slack's own <…> tokens (mentions, links) and bare URLs: never tagged
@@ -538,6 +539,18 @@ export class SlackTransport implements ApiTransport {
 
   permalink(channel: string, ts: string): string {
     return this.link(channel, ts);
+  }
+
+  // A message link of this workspace (as pasted, maybe in <url|label>): a reply's carries its thread's ts.
+  messageAt(link: string): [string, string, string] | null {
+    const found = MESSAGE_LINK.exec(link.trim().replace(/^<|[|>].*$/g, ''));
+    if (!found) return null;
+    const [, host = '', channel = '', stamp = '', query = ''] = found;
+    if (!this.workspaceUrl || host !== new URL(this.workspaceUrl).host) return null;
+    const at = (digits: string): string => `${digits.slice(0, -6)}.${digits.slice(-6)}`;
+    const ts = at(stamp);
+    const root = new URLSearchParams(query).get('thread_ts');
+    return [channel, ts, root && /^\d+\.\d+$/.test(root) ? root : ts];
   }
 
   // Slack markup -> plain text: <@U1> -> @name, <url|label> -> label (url). With `ids` (what the agent reads) a mention

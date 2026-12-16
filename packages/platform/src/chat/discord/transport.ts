@@ -1093,6 +1093,10 @@ export class DiscordTransport implements Transport {
     return this.link(channel, ts);
   }
 
+  messageAt(): null {
+    return null; // a reply by message link is built for Slack only
+  }
+
   // Discord markup -> plain text: <@id> -> @name, <#id> -> #name, custom emoji -> :name:, <url> -> url.
   // With `ids` (what the agent reads) a mention keeps its id: @Alex (123456789012345678).
   readable(text: string | null | undefined, ids = false): string {
