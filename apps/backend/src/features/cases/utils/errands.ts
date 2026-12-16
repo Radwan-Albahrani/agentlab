@@ -298,7 +298,7 @@ export async function track(
   via = '',
   what = '',
 ): Promise<void> {
-  const line = await tasks.postLine(dm, head, cases.THINKING);
+  const line = await tasks.postLine(dm, head, tasks.THINKING);
   const task = newTask(dm, head, tid, title, folder, head, line, whereTo, {
     party: machine.partyOf(null, p.user),
     sending_rules: briefs.sendingFingerprint(),
