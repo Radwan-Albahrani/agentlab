@@ -465,11 +465,12 @@ async function reviewsTook(p: Request, who: string, asked: string): Promise<bool
   return true;
 }
 
-// The case a message joins: its thread's one case (a direct message's conversation has its own errand); only a case with a
-// chat is one.
+// The case a message joins: its thread's vacation case (a direct message's conversation has its own errand); only a case
+// with a chat is one. Any other case in the thread (a tag, a colleague's) is never joined: its chat holds the owner's
+// private talk and other people's, so the message gets a vacation case and chat of its own.
 function caseOf(p: Request): Task | null {
   if (p.im) return errandIn(convOf(p), p.user);
-  const task = threadCase(p.ch, p.thread_ts ?? p.ts);
+  const task = threadCase(p.ch, p.thread_ts ?? p.ts, true);
   return task?.thread ? task : null;
 }
 

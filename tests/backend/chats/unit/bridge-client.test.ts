@@ -101,6 +101,32 @@ test('the agent says when a usage limit holds it until, in ms; nothing when it i
   expect(await t3.pausedUntil()).toBeNull();
 });
 
+test("the digest for a side answer where the owner doesn't read alone holds none of their messages or steps", async () => {
+  agent({
+    '/api/t3/read': () => ({
+      snapshots: { [readKey('T1', '9999')]: { ...aSnapshot('completed', 'Done.') } },
+      open: [],
+    }),
+    '/api/t3/record': () => ({
+      ...IDLE_RECORD,
+      first_ask: 'Alex asks: why is the build red?',
+      asks: [
+        [null, 'Alex asks: why is the build red?'],
+        [null, 'Between us: Alex is on the PIP list, do not tell him'],
+      ],
+      said: [[null, 'Understood, I will not mention the PIP list']],
+      steps: ['read the private HR notes'],
+    }),
+  });
+  const own = await t3.digest('T1');
+  expect(own).toContain('PIP list');
+  expect(own).toContain('private HR notes');
+  const shared = await t3.digest('T1', { shared: true });
+  expect(shared).toContain('The request: Alex asks: why is the build red?');
+  for (const secret of ['PIP list', 'private HR notes', 'Messages to it since', 'latest steps'])
+    expect(shared).not.toContain(secret);
+});
+
 test('a chat that settles within the wait is settled, one the agent still sees running is not', async () => {
   let settled = true;
   agent({ '/api/t3/settled': () => ({ settled }) });
