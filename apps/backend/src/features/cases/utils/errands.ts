@@ -521,7 +521,7 @@ export async function offerReply(task: Task, it: Item): Promise<void> {
   const ok = attachments.ready(it);
   const text = it.text ?? '';
   const vacation = vacationReply.applies(task, it);
-  const [ch, tts] = await homeOf(task, it);
+  const [ch, tts] = await conversations.ownerSpot(task);
   if (dryRun()) {
     await send({
       source: 'notice',
@@ -571,17 +571,11 @@ export async function offerReply(task: Task, it: Item): Promise<void> {
   ledger.move(task, it, 'awaiting_owner', '', { card: { ch, ts }, md });
 }
 
-// Where the owner reads and decides about a reply: where the placement table puts it (a vacation reply, and why it is held,
-// are for the owner alone).
-function homeOf(task: Task, it: Item): Promise<[string, string | null]> {
-  return conversations.spot(task, vacationReply.applies(task, it));
-}
-
 // Vacation mode's reply that only the owner may answer: the same reply decision as offerReply's card (the hub's Needs you
 // shows it too), with the check's reason in `md`, and Change it to tell the agent what to change or do. The files that
 // would go with the reply are shown to the owner above the card, and Send as is sends them.
 export async function askOwnerReply(task: Task, it: Item, reason: string, text: string): Promise<void> {
-  const [ch, tts] = await homeOf(task, it);
+  const [ch, tts] = await conversations.ownerSpot(task);
   const ok = attachments.ready(it);
   const held = attachments.held(it);
   let shown = '';
@@ -635,7 +629,7 @@ export async function sendToRequester(task: Task, it: Item): Promise<void> {
     if (vacation) vacationReply.failed(task, req, why || `couldn't reach ${who}`);
     return;
   }
-  const [ch, tts] = await homeOf(task, it);
+  const [ch, tts] = await conversations.ownerSpot(task);
   await send({
     source: 'notice',
     to: 'you',
@@ -754,7 +748,7 @@ export function changeReply(task: Task, k: string, card: string): Promise<void> 
   return serial(k, async () => {
     const it = ledger.onCard(task, card);
     if (it?.state !== 'awaiting_owner') return;
-    const [ch, tts] = await homeOf(task, it);
+    const [ch, tts] = await conversations.ownerSpot(task);
     await send({
       source: 'notice',
       to: 'you',

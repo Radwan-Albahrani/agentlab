@@ -233,7 +233,7 @@ export async function passOn(task: Task, text: string, ts: string, by: string): 
 // handed to the agent as theirs (never as the owner's word).
 export async function answered(task: Task, msg: Message): Promise<void> {
   const app = chat.appLabel(chat.appOf(msg.channel));
-  const [ch, thread] = await conversations.spot(task);
+  const [ch, thread] = await conversations.ownerSpot(task);
   const said = msg.text.trim() || (msg.files.length ? '(files only)' : '');
   await chat.noteOnly(
     ch,

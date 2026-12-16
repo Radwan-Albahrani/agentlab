@@ -10,7 +10,7 @@ import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { at, sideReply, where } from './follow-up.ts';
 import { later } from './later.ts';
 import * as machine from './lifecycle.ts';
-import { postLine, quiet, setLine, THINKING, toOf } from './lines.ts';
+import { postLine, publicThread, quiet, setLine, THINKING, toOf } from './lines.ts';
 import * as jobs from './runner.ts';
 import { resumeTurn, turnId, turnJob, type SendData, type StartData } from './turn-data.ts';
 import type { Place, Task, TurnBy } from './shapes.ts';
@@ -158,7 +158,9 @@ async function afterSend(task: Task, d: SendData): Promise<void> {
   const queued = d.delivery === 'queued' && !d.check; // T3 can't steer for us: say so (a check's send-back is nobody's message)
   if (d.behindQuestionBox) {
     // T3 won't let the companion answer its question box: the message waits behind it
-    const [ch, tts] = at(task, d.place);
+    // the chat's title is the owner's to read: where others read the thread, it goes to the owner's private thread
+    const [ch, tts] =
+      task.case && publicThread(task, d.place) ? await conversations.ownerSpot(task) : at(task, d.place);
     await chat.noteOnly(
       ch,
       tts,

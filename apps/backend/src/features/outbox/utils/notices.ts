@@ -74,7 +74,7 @@ function appFor(kind: policy.NoticeKind, ev: policy.WorkEvent): string {
 }
 
 // [channel, thread] for a notice that moves whole (a card with its buttons): the owner's DM in the app the policy names,
-// else where its conversation's placement puts what the owner reads (no task: the owner's DM in the app of `where`).
+// else where the owner alone reads about its conversation (no task: the owner's DM in the app of `where`).
 export async function place(
   kind: policy.NoticeKind,
   task: Task | null = null,
@@ -83,7 +83,7 @@ export async function place(
 ): Promise<[string, string | null]> {
   const app = appFor(kind, ev ?? (task ? event(task) : about(where, 'task')));
   if (app) return [chat.dmOwner(null, app), null];
-  return conversations.spot(task, false, where);
+  return conversations.ownerSpot(task, where);
 }
 
 // A notice that stays in its conversation (`at`: where the owner replies to it) gets a one-line pointer in the owner's

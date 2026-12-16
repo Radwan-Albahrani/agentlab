@@ -407,8 +407,9 @@ test('a poll asked for in a channel is a new message there at once', async () =>
   expect(pollMsg && 'thread_ts' in pollMsg).toBe(false);
   expect(JSON.stringify(bot.actions())).not.toContain('post_send');
   const inThread = bot.messages.filter((m) => m.channel === 'C_RANDOM' && m['thread_ts'] === '70.1');
-  expect(JSON.stringify(inThread)).toContain('Poll posted in #');
+  expect(JSON.stringify(inThread)).not.toContain('Poll posted in #'); // the line saying what was sent is the owner's alone
   const ownerDm = bot.messages.filter((m) => m.channel === 'D_OWNER');
+  expect(JSON.stringify(ownerDm)).toContain('Poll posted in #');
   const buttons = ownerDm.map((m) =>
     ((m['blocks'] as Json[] | undefined) ?? [])
       .filter((b) => b['type'] === 'actions')
