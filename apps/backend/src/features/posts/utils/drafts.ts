@@ -7,7 +7,7 @@ import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { fileText, folderNames, mtimeNsOf, pathExists, statOf } from '@/core/files.ts';
 import type { PostOptions } from '@agentlab/platform/chat';
 import { briefs } from '@/features/briefs/index.ts';
-import { chat, send, sentError, upload, type Aim } from '@/features/channels/index.ts';
+import { aimAt, chat, send, sentError, upload } from '@/features/channels/index.ts';
 import { conversations, head as headOf, type HeadFacts } from '@/features/conversations/index.ts';
 import { say } from '@agentlab/platform/chat/when';
 import { COMP, config, log, owner, publishChannel } from '@/core/companion-config.ts';
@@ -117,7 +117,7 @@ async function deliver(
       ...message,
       filesOnly: true,
       upload: async () => {
-        const to: Aim = { channel, thread: threadTs, audience: as.audience };
+        const to = aimAt(channel, threadTs, as.audience);
         const landed = await upload(to, images, textMd, !threadTs); // a video: processed
         ts = threadTs ? null : landed || null;
         return images.map((i) => basename(i));
@@ -140,9 +140,7 @@ function tell(dm: string, thread: string | null, title: string, post: PostOption
     to: 'you',
     title,
     text: post.md ?? post.note ?? title,
-    channel: dm,
-    thread,
-    audience: 'owner',
+    ...aimAt(dm, thread, 'owner'),
     post,
   });
 }

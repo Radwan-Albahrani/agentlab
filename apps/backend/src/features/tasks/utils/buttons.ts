@@ -1,7 +1,7 @@
 // The owner's buttons: wrapped for chat.onAction (ownerOnly is the one gate every owner button passes), and a task
 // card's taken off once decided.
 import type { OnAction } from '@agentlab/platform/chat';
-import { chat, note } from '@/features/channels/index.ts';
+import { aimAt, chat, note } from '@/features/channels/index.ts';
 import { conversations, isOwner, log } from './host.ts';
 import type { Action, Item, Task } from './shapes.ts';
 import { keyOf, taskIn, taskOf } from './state.ts';
@@ -29,9 +29,10 @@ export async function updateCard(task: Task, it: Item, card: string, text: strin
   if (!at) return false;
   if (await chat.update(at.ch, card, text, { md: it.md ?? null, note: line, firstPiece: true })) return true;
   log.warn('could not update the card', keyOf(task), it.id, chat.lastError());
-  const to = await conversations.aim(task, 'owner');
+  const home = await conversations.aim(task, 'owner');
+  const to = at.ch === home.channel ? home : aimAt(at.ch, null, 'owner');
   await note({
-    ...(at.ch === to.channel ? to : { ...to, channel: at.ch, thread: null }),
+    ...to,
     line: `:warning: Couldn't update the card above, so its buttons are still there. ${line}`.slice(0, 300),
   });
   return false;

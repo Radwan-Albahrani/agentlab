@@ -7,7 +7,7 @@ import type { Job } from 'bullmq';
 import { z } from 'zod';
 import { cases } from '@/features/cases/index.ts';
 import { briefs } from '@/features/briefs/index.ts';
-import { chat, send } from '@/features/channels/index.ts';
+import { aimAt, chat, send } from '@/features/channels/index.ts';
 import { COMP, config, log } from '@/core/companion-config.ts';
 import {
   capabilities,
@@ -226,7 +226,7 @@ export async function start(ask: TaskAsk, data: AskData, job: Job): Promise<Outc
   if (!text) return refused('Write what you want first.');
   const channel = ask.channel;
   const where = channel ? chat.channelRef(channel) : 'a channel the agent picks';
-  const dm = conversations.ownerDm(channel || null); // in the app it posts to, else home
+  const dm = conversations.ownerAim({ where: channel || null }).channel; // in the app it posts to, else home
   const owner = chat.owner(dm);
   const whereTo = await projects.route('ask', text, '', '', chat.featureOn(chat.keyOf(dm), 'route_by_name'));
   // off on the hub, unless a routing rule says this work always waits for the owner
@@ -275,9 +275,7 @@ export async function start(ask: TaskAsk, data: AskData, job: Job): Promise<Outc
       to: 'you',
       title: `Couldn't start: ${err}`,
       text: `I couldn't start on it: ${err}`,
-      channel: dm,
-      thread: head,
-      audience: 'owner',
+      ...aimAt(dm, head, 'owner'),
       post: { md: `:warning: I couldn't start on it: ${err}` },
     });
     COMP.event('failed', `Could not start: ${title}`, { task: key(dm, head), detail: err, ok: false });
@@ -290,7 +288,7 @@ export async function start(ask: TaskAsk, data: AskData, job: Job): Promise<Outc
     title,
     folder,
     head,
-    await tasks.postLine({ channel: dm, thread: head, audience: 'owner' }, tasks.THINKING),
+    await tasks.postLine(aimAt(dm, head, 'owner'), tasks.THINKING),
     whereTo,
     {
       preview: review,

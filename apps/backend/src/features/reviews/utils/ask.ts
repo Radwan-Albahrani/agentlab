@@ -94,10 +94,7 @@ export async function fromTask(task: Task, given: unknown): Promise<[string[], s
     trigger_ts: task.trigger_ts || task.thread_ts,
     via: task.audit ? task.audit.via : 'from a task',
   };
-  if (by) {
-    origin.by = by;
-    chat.heard(task.channel, task.thread_ts, task.thread_ts, by); // the task's own thread is its person's
-  }
+  if (by) origin.by = by;
   const done = await askAll(prs, stacks, origin, by, 'agent');
   log.info(`${keyOf(task)}: the agent handed ${prs.length} PRs and ${stacks.length} stacks to review`);
   return [

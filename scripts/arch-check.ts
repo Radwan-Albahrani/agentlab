@@ -204,21 +204,30 @@ const OUTGOING_CAST = /\bas\s+(?:Outgoing|Aim|Note)\b/;
 
 // The text between the braces of the object that opens at `open`, without what is nested in it or quoted in it.
 function ownKeys(code: string, open: number): string {
+  return scanObject(code, open).own;
+}
+
+// The own keys of the object that opens at `open`, and what each of its spreads starts with (`...(await a.aim(`).
+function scanObject(code: string, open: number): { own: string; spreads: string[] } {
   let depth = 0;
   let own = '';
+  const spreads: string[] = [];
   for (let i = open; i < code.length; i++) {
     const c = code[i] ?? '';
     if (c === "'" || c === '"' || c === '`') {
+      const from = i;
       for (i++; i < code.length && code[i] !== c; i++) if (code[i] === '\\') i++;
+      if (depth === 1 && i - from <= 12) own += code.slice(from, i + 1); // a short word (an audience) stays readable
       continue;
     }
+    if (depth === 1 && code.startsWith('...', i)) spreads.push(code.slice(i, i + 80));
     if (c === '{' || c === '[' || c === '(') depth++;
     else if (c === '}' || c === ']' || c === ')') {
       depth--;
-      if (depth === 0) return own;
+      if (depth === 0) return { own, spreads };
     } else if (depth === 1) own += c;
   }
-  return own;
+  return { own, spreads };
 }
 
 function sendAudience(file: string, root: string): Violation[] {
@@ -228,9 +237,12 @@ function sendAudience(file: string, root: string): Violation[] {
   if (!/\b(?:send|note)\(|\bas\s+(?:Outgoing|Aim|Note)\b/.test(text)) return [];
   if (!SENDS_FROM_CHANNELS.test(text)) return []; // another `send` (a stream's) is no message
   const code = transpilerFor(file).transformSync(text);
-  const bare = [...code.matchAll(SEND_CALL)].filter(
-    (m) => !/\baudience\b|\.\.\./.test(ownKeys(code, m.index + m[0].length - 1)),
-  );
+  // a spread carries an audience only when it is an Aim: what the resolver gives (aim, aimAt, ownerAim, progress) or a
+  // variable of one; an object that also names its own channel is a hand-picked place (place-pick), whatever it spreads
+  const bare = [...code.matchAll(SEND_CALL)].filter((m) => {
+    const { own, spreads } = scanObject(code, m.index + m[0].length - 1);
+    return !/\baudience\b/.test(own) && !(spreads.some((s) => AIM_SPREAD.test(s)) && !OWN_CHANNEL.test(own));
+  });
   const casts = OUTGOING_CAST.test(text.replace(/\/\*[\s\S]*?\*\/|(^|[^:])\/\/.*$/gm, '$1')) ? 1 : 0;
   if (!bare.length && !casts) return [];
   return [
@@ -239,21 +251,40 @@ function sendAudience(file: string, root: string): Violation[] {
       feature: f.feature,
       rule: 'send-audience',
       file,
-      why: `${bare.length + casts} message${bare.length + casts === 1 ? '' : 's'} built without an audience (say 'owner', 'asker' or 'thread', or spread an Aim); no cast into an Outgoing`,
+      why: `${bare.length + casts} message${bare.length + casts === 1 ? '' : 's'} built without an audience (say 'owner', 'asker' or 'thread', or spread an Aim that has no channel of its own); no cast into an Outgoing`,
     },
   ];
 }
 
 // Where the owner's or a person's chat is, and the thread a message for them goes in, is picked by the channels and
-// conversations features alone (conversations.aim); another feature asks it, it never picks a place of its own.
-const PLACE_PICK = /(?<![\w$])(?:dmOwner|openDm|ownerSpot)\(/g;
+// conversations features alone (conversations.aim, ownerAim; aimAt for a place a message already names); another feature
+// asks them, it never picks a place of its own: no call that opens or reads the owner's chat, and no object that names a
+// `channel` and an audience other than 'thread' (a hand-built owner or asker aim).
+const PLACE_PICK = /(?<![\w$])(?:dmOwner|openDm|ownerSpot|slackOwnerDm|ownerDm)\(/g;
+const OWN_CHANNEL = /(?:^|[\s,{])channel\s*(?::|,|$)/m;
+const THREAD_AUDIENCE = /\baudience\s*:\s*["']thread["']/;
+const AIM_SPREAD =
+  /^\.\.\.\s*(?:\(\s*)?(?:await\s+)?(?:(?:[\w$]+\.)*(?:aim|aimAt|ownerAim|progress|where)\s*\(|[\w$.]+\s*(?:,|\}|$))/;
+
+// The objects of `code` that name a channel and an audience that is not 'thread'.
+function handPicked(code: string): number {
+  if (!/\baudience\b/.test(code)) return 0;
+  let count = 0;
+  for (let i = code.indexOf('{'); i !== -1; i = code.indexOf('{', i + 1)) {
+    const keys = ownKeys(code, i);
+    if (/(?:^|[\s,{])audience\s*(?::|,|$)/m.test(keys) && OWN_CHANNEL.test(keys) && !THREAD_AUDIENCE.test(keys))
+      count++;
+  }
+  return count;
+}
 
 function placePicks(file: string, root: string): Violation[] {
   const f = featureOf(file);
   if (!f || f.feature === 'channels' || f.feature === 'conversations') return [];
   const text = readFileSync(join(root, file), 'utf8');
-  if (!/\b(?:dmOwner|openDm|ownerSpot)\(/.test(text)) return [];
-  const count = transpilerFor(file).transformSync(text).match(PLACE_PICK)?.length ?? 0;
+  if (!/\b(?:dmOwner|openDm|ownerSpot|slackOwnerDm|ownerDm)\(|\baudience\b/.test(text)) return [];
+  const code = transpilerFor(file).transformSync(text);
+  const count = (code.match(PLACE_PICK)?.length ?? 0) + handPicked(code);
   if (!count) return [];
   return [
     {
@@ -261,7 +292,7 @@ function placePicks(file: string, root: string): Violation[] {
       feature: f.feature,
       rule: 'place-pick',
       file,
-      why: `${count} owner or asker chats picked here; ask conversations.aim(task, audience) for where it goes`,
+      why: `${count} owner or asker chats picked here; ask conversations.aim(task, audience) for where it goes (aimAt for a place the message names)`,
     },
   ];
 }

@@ -107,6 +107,9 @@ test('an asker message that names nobody is refused outside the owner chat', asy
 
 test('the same facts gate a note and a file on its own', async () => {
   expect(await note({ channel: 'C_TECH', thread: '300.1', audience: 'owner', line: 'for the owner' })).toBeNull();
+  expect(recorded()).toMatchObject([{ ok: false, channel: 'C_TECH', title: 'for the owner' }]); // on the Sent list
+  expect(recorded()[0]?.why).toStartWith('refused: ');
+  COMP.db.delete(messages).run();
   expect(
     await note({ channel: 'C_TECH', thread: '300.1', audience: 'thread', line: 'for everyone here' }),
   ).toBeTruthy();

@@ -18,10 +18,24 @@ export interface Want {
   at?: Place; // 'asker' and 'thread': the place of the turn, when it is not where the turn is answered
 }
 
+// The owner's own chat for what names no conversation (`app`, `here`, `where`; none: the home app's DM), as an Aim; also
+// what to read when it is only the owner's chat that is wanted (`.channel`).
+export function ownerAim(want: Want = {}): Aim {
+  if (want.app)
+    return {
+      channel: want.app === 'slack' ? slack().dmOwner() : chat.dmOwner(null, want.app),
+      thread: null,
+      audience: 'owner',
+    };
+  if (want.here && ownerChat(want.here[0])) return { channel: want.here[0], thread: want.here[1], audience: 'owner' };
+  return { channel: chat.dmOwner(want.where || want.here?.[0] || null), thread: null, audience: 'owner' };
+}
+
 async function ownerPlace(task: Task | null, want: Want): Promise<[string, string | null]> {
-  if (want.app) return [want.app === 'slack' ? slackOwnerDm() : chat.dmOwner(null, want.app), null];
-  if (!task && want.here && ownerChat(want.here[0])) return want.here;
-  if (!task) return [chat.dmOwner(want.where || want.here?.[0] || null), null];
+  if (want.app || !task) {
+    const { channel, thread } = ownerAim(want);
+    return [channel, thread];
+  }
   const c = task.case;
   if (c) return [c.private.ch, c.private.ts];
   if (placeOf(task, true) === 'dm') return [chat.dmOwner(task.channel), null];
@@ -29,16 +43,6 @@ async function ownerPlace(task: Task | null, want: Want): Promise<[string, strin
   if (machine.party(task).kind !== 'owner') return [chat.dmOwner(task.channel), null]; // another person's private chat
   await ensureThread(task);
   return [task.channel, task.thread_ts];
-}
-
-// The owner's private chat in the chat app of `where` (a conversation), else in the home app: for reading what is in it.
-export function ownerDm(where: string | null = null): string {
-  return chat.dmOwner(where || null);
-}
-
-// The owner's private chat in Slack, where errands are run.
-export function slackOwnerDm(): string {
-  return slack().dmOwner();
 }
 
 // Where a message of this audience goes for `task` (null: no conversation, the owner's DM), as an Aim to send to.
@@ -61,7 +65,7 @@ export async function aim(task: Task | null, audience: Audience, want: Want = {}
   if (audience === 'asker') {
     const person = want.person ?? machine.party(task).user;
     const [channel, thread] = want.at ? at(task, want.at) : await answerPlace(task);
-    return toPerson(task, channel, thread, person);
+    return toPerson(channel, thread, person);
   }
   const [channel, thread] = want.at ? at(task, want.at) : await answerPlace(task);
   return { channel, thread, audience };
@@ -75,16 +79,12 @@ export function where(task: Task): [string, string] {
 // Where the turn under way shows its progress, for the person whose message it answers.
 export function progress(task: Task): Aim & { thread: string } {
   const [channel, thread] = where(task);
-  return { ...toPerson(task, channel, thread, machine.turn(task).who || machine.party(task).user), thread };
+  return { ...toPerson(channel, thread, machine.turn(task).who || machine.party(task).user), thread };
 }
 
-// A message for the person a task's turn is for. The task's own thread is theirs: they began it or wrote in it (the
-// turn is theirs), which the chat layer is told so its check of who reads the thread knows them.
-function toPerson(task: Task, channel: string, thread: string | null, person: string): Aim {
-  const theirs = [machine.party(task).user, machine.turn(task).who, chat.owner(task.channel)];
-  if (channel === task.channel && thread === task.thread_ts && theirs.includes(person)) {
-    chat.heard(channel, thread, thread, person);
-  }
+// A message for the person a task's turn is for. Whether they are in the thread is the send layer's to know (from the
+// messages heard, or the chat app's replies): nothing is asserted here.
+function toPerson(channel: string, thread: string | null, person: string): Aim {
   return { channel, thread, audience: 'asker', person };
 }
 

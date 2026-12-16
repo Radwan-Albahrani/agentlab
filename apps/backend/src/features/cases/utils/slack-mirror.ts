@@ -9,7 +9,7 @@ import { moveAttachment, type Attachment, type Json, type Task } from '@/feature
 import { firstSentence } from '@agentlab/platform/chat/text';
 import { say } from '@agentlab/platform/chat/when';
 import { asRecord as rec, asRecords as arr, asString as str } from '@agentlab/platform/utils/json';
-import { chat, send, sentError, slack } from '@/features/channels/index.ts';
+import { aimAt, chat, send, sentError, slack } from '@/features/channels/index.ts';
 
 export const SKIPPED = ['channel_join', 'channel_leave', 'group_join', 'group_leave']; // Slack's notices, not words
 export const ACTING = ['actions', 'input']; // buttons and inputs belong to the original: a copy can't act for it
@@ -319,9 +319,7 @@ export async function post(
     source: 'notice',
     to: 'you',
     title: text,
-    channel: here[0],
-    thread: here[1],
-    audience: 'owner',
+    ...aimAt(here[0], here[1], 'owner'),
     blocks: [blocks, [...blocks.slice(0, 1), ...plainBlocks]].map((b) => [...b, ...filesLine(files)]),
   });
   if (ts === null) throw new Error(sentError().slice(0, 200));
@@ -363,9 +361,7 @@ export async function gone(here: readonly [string, string], copy: string, whoNam
     source: 'notice',
     to: 'you',
     title: `${whoName} deleted a message`,
-    channel: here[0],
-    thread: here[1],
-    audience: 'owner',
+    ...aimAt(here[0], here[1], 'owner'),
     blocks: [blocks],
   });
   if (ts === null) throw new Error(sentError().slice(0, 200));

@@ -3,7 +3,7 @@
 // DM, and a thread's is the thread the turn is answered in. Whatever it answers, the send layer takes it.
 import { fresh, ROUTE, slack } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
-import { chat, refusal, useSlack } from '#backend/src/features/channels/index.ts';
+import { aimAt, chat, refusal, useSlack } from '#backend/src/features/channels/index.ts';
 import { conversations } from '#backend/src/features/conversations/index.ts';
 import { machine, newTask, type Task } from '#backend/src/features/tasks/index.ts';
 
@@ -69,6 +69,27 @@ test("a thread's audience is the thread of the turn, fit for whoever reads it", 
   const to = await conversations.aim(t, 'thread');
   expect(to).toEqual({ channel: 'C_TECH', thread: '300.6', audience: 'thread' });
   expect(await refusal(to)).toBe('');
+});
+
+test("an asker's message in a colleague's thread the owner never wrote in is refused: the resolver asserts nobody is in it", async () => {
+  const t = made('C_TECH', '300.7', 'U_ALEX'); // Alex's task; nothing was heard in the thread
+  expect(await refusal(await conversations.aim(t, 'asker', { person: 'U_OWNER' }))).toContain('read by others');
+  expect(await refusal(await conversations.aim(t, 'asker'))).toContain('read by others'); // not even Alex: not heard yet
+  chat.heard('C_TECH', '300.7', '300.7', 'U_ALEX'); // the listener hears Alex's message
+  expect(await refusal(await conversations.aim(t, 'asker'))).toBe('');
+});
+
+test('a place a message names is aimed as it is, and the owner chat without a conversation needs no await', async () => {
+  expect(aimAt('C_TECH', '1.1', 'owner')).toEqual({ channel: 'C_TECH', thread: '1.1', audience: 'owner' });
+  expect(aimAt('D_U_ALEX', null, 'asker', 'U_ALEX')).toEqual({
+    channel: 'D_U_ALEX',
+    thread: null,
+    audience: 'asker',
+    person: 'U_ALEX',
+  });
+  expect(await refusal(aimAt('C_TECH', '1.1', 'owner'))).toContain('for the owner alone'); // the gate still checks it
+  expect(conversations.ownerAim({ app: 'slack' })).toEqual({ channel: 'D_OWNER', thread: null, audience: 'owner' });
+  expect(conversations.ownerAim({ here: ['C_TECH', '1.1'] })).toMatchObject({ channel: 'D_OWNER', thread: null });
 });
 
 test('a message for the asker or the thread needs the conversation it is for', async () => {

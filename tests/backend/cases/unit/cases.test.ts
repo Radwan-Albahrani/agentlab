@@ -20,7 +20,7 @@ import { canState, IllegalStateError as Refused } from '@agentlab/platform/utils
 import { MINUTE_MS, epochMs, stamp } from '@agentlab/platform/utils/time';
 import { join } from 'node:path';
 import { briefs } from '#backend/src/features/briefs/index.ts';
-import { useSlack } from '#backend/src/features/channels/index.ts';
+import { chat, useSlack } from '#backend/src/features/channels/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
 import type { ItemKind, ItemState } from '@agentlab/core/companion-model';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
@@ -627,6 +627,8 @@ test("a case opened with one thread takes the owner's words there, as before", a
 // owner's DM, and is in the case like everyone's.
 test("the owner asking in the colleague's thread is answered in that thread", async () => {
   const t = await aCase();
+  chat.heard(ALEX_DM, '60.1', '60.3', OWNER); // the owner's words in the thread, as the listener hears them
+  chat.heard(ALEX_DM, '60.1', '60.4', OWNER);
   await tasks.followUp(t, '<@BCOMPANION> bro why is there n+1', null, '60.3', 'thread');
   await settled();
   expect([t.turn?.by, t.turn?.place, machine.finalGoesTo(t)]).toEqual(['owner', 'thread', 'thread']);

@@ -10,7 +10,7 @@ import {
   vacationReply,
   vacationTeam,
 } from '@/features/cases/index.ts';
-import { chat, send, type Aim } from '@/features/channels/index.ts';
+import { aimAt, chat, send, type Aim } from '@/features/channels/index.ts';
 import { REMINDER_REPLY_VIA } from '@agentlab/core/vacation-rules';
 import { conversations } from '@/features/conversations/index.ts';
 import { config, dryRun, isOwner } from '@/core/companion-config.ts';
@@ -33,7 +33,7 @@ import { watchChat as watches } from '@/features/watches/index.ts';
 // What the companion says to a person who wrote to it, posted and recorded as sent to them.
 async function tell(channel: string, thread: string, user: string | null, text: string, md?: string): Promise<void> {
   // to the person who wrote, in the thread they wrote in; with no person, to everyone who reads it
-  const to: Aim = user ? { channel, thread, audience: 'asker', person: user } : { channel, thread, audience: 'thread' };
+  const to: Aim = user ? aimAt(channel, thread, 'asker', user) : aimAt(channel, thread, 'thread');
   await send({
     source: user ? 'message' : 'notice',
     to: user ? chat.name(user) : chat.channelName(channel) || 'a thread',

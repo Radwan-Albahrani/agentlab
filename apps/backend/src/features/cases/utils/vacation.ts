@@ -750,7 +750,7 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
   const asked = p.texts.join('\n').trim();
   const link = s.permalink(ch, p.ts);
   const where = whereOf(scope, ch, p.im);
-  const dm = conversations.slackOwnerDm();
+  const dm = conversations.ownerAim({ app: 'slack' }).channel;
   const team = scope === 'team';
   const look = await firstLook(p, who, owner, where, asked, team);
   if (!look) return;

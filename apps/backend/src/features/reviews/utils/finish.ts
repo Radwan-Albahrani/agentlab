@@ -3,7 +3,7 @@
 // after their batch ended, and the batch's wrap-up. What each message says is the review view's (view.ts).
 import { prUrl } from '@agentlab/core/pull-rules';
 import { stamp } from '@agentlab/platform/utils/time';
-import { chat } from '@/features/channels/index.ts';
+import { aimAt, chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import type { Outcome, Task } from '@/features/tasks/index.ts';
 import type { Asker, ReviewBatch, ReviewEntry } from './shapes.ts';
@@ -22,7 +22,7 @@ import {
 import { show, statusLine } from './card.ts';
 import { COMP, keyOf, log, machine, prompts, reviewOf, save, send, state, taskOf, tasksIn } from './host.ts';
 import { transition } from './lifecycle.ts';
-import { tell } from './tell.ts';
+import { tell, tellOwner } from './tell.ts';
 import { now } from './lookup.ts';
 import { tellAuthor, verdictFrom } from './posted.ts';
 import { enqueueBatchEnd } from './queue.ts';
@@ -100,10 +100,7 @@ async function tellAsker(e: ReviewEntry, asker: Asker): Promise<void> {
     to: askerName(asker),
     title: `Review result for ${short(e.id ?? '')}`,
     text: plain,
-    channel: asker.channel,
-    thread: asker.thread,
-    audience: 'asker',
-    person: asker.user,
+    ...aimAt(asker.channel, asker.thread, 'asker', asker.user),
     notify: resultNotify(e),
     post: { md },
   });
@@ -211,22 +208,26 @@ async function tellPaused(b: ReviewBatch): Promise<void> {
   const waits = (e: ReviewEntry, why: WaitWhy): boolean => e.state === 'waiting' && e.wait?.why === why;
   if (prs.some((e) => waits(e, 'sign_in')) && !b.signin_told) {
     b.signin_told = true;
-    await tell(b.channel ?? '', threadOf(b), null, ...SIGNIN_NOTICE);
+    await tellOwner(b.channel ?? '', threadOf(b), ...SIGNIN_NOTICE);
     save();
   }
   const limited = prs.some((e) => waits(e, 'limit'));
   if (limited && !b.limit_told) {
     b.limit_told = true;
     const [title, md] = limitNotice(resetOf(prs));
-    const ts = await tell(b.channel ?? '', threadOf(b), null, title, md);
-    if (ts) b.limit_msg = ts;
+    const sent = await tellOwner(b.channel ?? '', threadOf(b), title, md);
+    if (sent) {
+      b.limit_msg = sent.ts;
+      b.limit_ch = sent.channel;
+    }
     save();
   }
   // the owner cancelled the restart or settled the chat while it waited: the message says so, not a resume time
   const cancelled = prs.filter((e) => e.state === 'stopped' && e.detail?.startsWith(CANCELLED));
   if (b.limit_msg && !limited && cancelled.length) {
-    await chat.update(b.channel ?? '', b.limit_msg, 'Cancelled', { md: cancelledMd(cancelled) });
+    await chat.update(b.limit_ch ?? b.channel ?? '', b.limit_msg, 'Cancelled', { md: cancelledMd(cancelled) });
     delete b.limit_msg;
+    delete b.limit_ch;
     save();
   }
 }
@@ -242,6 +243,7 @@ export async function reopen(b: ReviewBatch, e: ReviewEntry): Promise<void> {
   if (was === 'asked') return; // the owner answered its question: the run goes on as before
   const [repo = '', number = ''] = (e.id ?? '').split('#');
   const [title, md] = backOnIt(e, e.url || prUrl({ repo, number: Number(number) }));
+  // the thread the review was asked in hears it is back on, like it heard the card and the verdict: a notice for the thread
   await tell(b.channel ?? '', threadOf(b), null, title, md, null, keyOfEntry(e));
   for (const a of askers(e)) await statusLine(e, a);
   log.info('review runs again:', e.id);

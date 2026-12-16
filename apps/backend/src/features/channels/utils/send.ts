@@ -102,7 +102,24 @@ export async function send(out: Outgoing): Promise<string | null> {
 // A line under a card or in a thread that is no message of its own (not recorded): its ts, null when it did not fit
 // where it goes or the chat app refused it.
 export async function note(n: Note): Promise<string | null> {
-  if (await fits(n, 'a note')) return null;
+  const misfit = await fits(n, 'a note');
+  if (misfit) {
+    // a note that went is no message of its own, but one that was refused is on the Sent list, with why
+    COMP.sent({
+      source: 'notice',
+      to: chat.channelName(n.channel) || n.channel,
+      title: n.line.slice(0, 200),
+      text: n.line,
+      files: [],
+      link: '',
+      ok: false,
+      channel: n.channel,
+      ts: null,
+      thread: n.thread,
+      why: `refused: ${misfit}`,
+    });
+    return null;
+  }
   return chat.noteOnly(n.channel, n.thread, n.line);
 }
 

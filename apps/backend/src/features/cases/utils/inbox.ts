@@ -3,7 +3,7 @@
 // An approved ask runs as the colleague's task in its thread (a pull request link: a review they follow); a declined
 // one is told so. The card is the ask's case (see cases.ts): while it is pending the owner's replies under it go to the
 // colleague; once taken on they are the owner talking to the companion, privately.
-import { chat, note, send, type Aim } from '@/features/channels/index.ts';
+import { aimAt, chat, note, send } from '@/features/channels/index.ts';
 import { COMP, config, dryRun, isOwner, log } from '@/core/companion-config.ts';
 import { conversations, head, type HeadFacts } from '@/features/conversations/index.ts';
 import { notices } from '@/features/outbox/index.ts';
@@ -84,7 +84,7 @@ export async function ask(msg: Message): Promise<void> {
       to: who,
       title: 'Not sent',
       text: `I couldn't pass this on to ${owner}. Try again later.`,
-      ...asker(ch, ts, user),
+      ...aimAt(ch, ts, 'asker', user),
       post: { md: `:warning: I couldn't pass this on to ${owner}. Try again later.` },
     });
     return;
@@ -95,7 +95,7 @@ export async function ask(msg: Message): Promise<void> {
   await show(a);
   await chat.react(ch, ts, 'hourglass_flowing_sand');
   a.ack = await note({
-    ...asker(ch, ts, user),
+    ...aimAt(ch, ts, 'asker', user),
     line: `:hourglass_flowing_sand: Sent to ${owner} for approval. I will reply here.`,
   });
   save();
@@ -103,14 +103,9 @@ export async function ask(msg: Message): Promise<void> {
   COMP.event('noticed', `${who} asked: ${firstSentence(text, 80)}`, { detail: 'waiting for your approval' });
 }
 
-// The thread of the ask in the requests channel, for the person who asked.
-function asker(ch: string, ts: string, person: string): Aim {
-  return { channel: ch, thread: ts, audience: 'asker', person };
-}
-
 // The owner's DM its card is in (an ask recorded before cards could move: the requests channel's app).
 function dmOf(a: Ask): string {
-  return a.dm || conversations.ownerDm(a.ch ?? '');
+  return a.dm || conversations.ownerAim({ where: a.ch ?? '' }).channel;
 }
 
 // The owner's card: the ask with Approve / Decline while pending, its outcome after.
@@ -161,9 +156,7 @@ async function added(a: Ask, text: string): Promise<void> {
     to: 'you',
     title: `${a.name ?? ''} added to a request`,
     text: more,
-    channel: dmOf(a),
-    thread: a.card ?? null,
-    audience: 'owner',
+    ...aimAt(dmOf(a), a.card ?? null, 'owner'),
     notify: `${a.name ?? ''} added: ${more.slice(0, 100)}`,
     post: { md: `**${a.name ?? ''}** added:\n${quote(more)}` },
   });
@@ -188,7 +181,7 @@ export async function decide(k: string, approve: boolean): Promise<void> {
       title: `Declined the request of ${a.name ?? ''}`,
       notify: 'Declined',
       text: said,
-      ...asker(ch, ts, a.user ?? ''),
+      ...aimAt(ch, ts, 'asker', a.user ?? ''),
       post: { md: `:no_entry_sign: ${said}` },
     });
     if (posted === null) {
@@ -202,12 +195,15 @@ export async function decide(k: string, approve: boolean): Promise<void> {
     }
     return;
   }
-  await note({ ...asker(ch, ts, a.user ?? ''), line: `:white_check_mark: ${owner} approved this. Starting now.` });
+  await note({
+    ...aimAt(ch, ts, 'asker', a.user ?? ''),
+    line: `:white_check_mark: ${owner} approved this. Starting now.`,
+  });
   const via = `in the requests channel #${chat.channelName(ch)}`;
   const user = a.user ?? '';
   if (!(await reviews.fromSlack(ch, ts, ts, text, { by: user, anyWords: true, approvedBy: chat.owner(ch), via }))) {
     // its card holds the case's copy, unless the card went to another app than the case's (notices.place)
-    const card = dmOf(a) === conversations.ownerDm(ch) ? (a.card ?? true) : true;
+    const card = dmOf(a) === conversations.ownerAim({ where: ch }).channel ? (a.card ?? true) : true;
     await tasks.start(ch, ts, ts, text, null, user, card, via);
   }
 }
@@ -230,7 +226,7 @@ export async function relay(a: Ask, text: string, ts: string): Promise<void> {
       title: `Message to ${a.name ?? ''}`,
       notify: `${owner}: ${said.slice(0, 100)}`,
       text: said,
-      ...asker(ch, a.ts ?? '', a.user ?? ''),
+      ...aimAt(ch, a.ts ?? '', 'asker', a.user ?? ''),
       post: { md: `**${owner}:** ${said}` },
     }));
   if (posted) await chat.react(dmOf(a), ts, 'white_check_mark');

@@ -36,3 +36,21 @@ export async function refusal(aim: Aim): Promise<string> {
   if (chat.dmWith(channel) === person) return '';
   return 'it is for one person and this place is read by others than them and the owner';
 }
+
+// A place a message already names (a stored card or thread, the thread an inbound message came in) aimed as it is, for the
+// audience it means. It picks no chat of its own: the send layer checks it against the place like any other aim.
+export function aimAt<T extends string | null>(
+  channel: string,
+  thread: T,
+  audience: 'owner' | 'thread',
+): Aim & { thread: T };
+export function aimAt<T extends string | null>(
+  channel: string,
+  thread: T,
+  audience: 'asker',
+  person: string,
+): Aim & { thread: T };
+export function aimAt(channel: string, thread: string | null, audience: Audience, person?: string): Aim {
+  if (audience === 'asker') return { channel, thread, audience, person: person ?? '' };
+  return { channel, thread, audience };
+}

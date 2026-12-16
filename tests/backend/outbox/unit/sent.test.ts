@@ -30,6 +30,7 @@ function taskIn(channel = 'C_TECH', thread = '300.1', guest: string | null = nul
   });
   if (guest) machine.openCase(t, 'own', { ch: 'D_OWNER', ts: '900.1' }, { ch: 'D_OWNER', ts: '899.1' });
   machine.beginTurn(t, guest ? 'colleague' : 'owner', 'thread');
+  chat.heard(channel, thread, thread, guest); // the message that started it, as the listener heard it
   mkdirSync(join(outbox.outboxFolder(), t.outbox), { recursive: true });
   return t;
 }

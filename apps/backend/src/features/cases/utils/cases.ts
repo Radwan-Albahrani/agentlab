@@ -8,7 +8,7 @@
 import { basename } from 'node:path';
 import { stamp } from '@agentlab/platform/utils/time';
 import { briefs } from '@/features/briefs/index.ts';
-import { chat, note as postNote, send, sentError } from '@/features/channels/index.ts';
+import { aimAt, chat, note as postNote, send, sentError } from '@/features/channels/index.ts';
 import { COMP, config, log } from '@/core/companion-config.ts';
 import * as mirror from './mirror.ts';
 import {
@@ -166,9 +166,7 @@ export async function moved(task: Task, text: string, ts: string): Promise<void>
   });
   const link = chat.permalink(priv.ch, priv.ts);
   await postNote({
-    channel: copy.ch,
-    thread: copy.ts,
-    audience: 'owner',
+    ...aimAt(copy.ch, copy.ts, 'owner'),
     line: link ? `↪ moved to [🔒 You ↔ ${config.NAME}](${link})` : `↪ moved to 🔒 You ↔ ${config.NAME}`,
   });
   await chat.react(copy.ch, ts, 'leftwards_arrow_with_hook');
@@ -285,7 +283,7 @@ export async function ask(task: Task, text: string, files: Json[] | null, ts: st
     last_status_at: 0,
     ...(rules ? { sending_rules: briefs.sendingFingerprint() } : {}),
   });
-  if (to.thread) await tasks.openLine(task, { ...to, thread: to.thread, audience: 'owner' });
+  if (to.thread) await tasks.openLine(task, { ...to, thread: to.thread });
   save();
 }
 

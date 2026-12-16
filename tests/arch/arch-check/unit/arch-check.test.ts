@@ -142,14 +142,23 @@ test('a message built without an audience, or cast into one, is a violation; a c
     'apps/backend/src/features/reviews/utils/note.ts': `${from}export const f = () => note({ channel: 'C1', thread: null, line: 'x' });\n`,
     'apps/backend/src/features/reviews/utils/cast.ts': `${from}export const f = (m) => m as Outgoing;\n`,
     'apps/backend/src/features/reviews/utils/comment.ts': `${from}// send({ source: 'x' }) and m as Outgoing are in a comment\nexport const f = 1;\n`,
+    // a spread of what the resolver gives is an Aim; a spread of anything else, or one beside a channel of its own, is not
+    'apps/backend/src/features/reviews/utils/resolved.ts': `${from}export const f = async (c, t) => send({ source: 'x', ...(await c.aim(t, 'owner')) });\n`,
+    'apps/backend/src/features/reviews/utils/at.ts': `${from}export const f = () => send({ source: 'x', ...aimAt('C1', null, 'owner') });\n`,
+    'apps/backend/src/features/reviews/utils/base.ts': `${from}export const f = (base) => send({ ...base, channel: 'C1', thread: null });\n`,
+    'apps/backend/src/features/reviews/utils/override.ts': `${from}export const f = (to) => send({ ...to, channel: 'C1' });\n`,
+    'apps/backend/src/features/reviews/utils/other.ts': `${from}export const f = (x) => send({ source: 'x', ...x.pick(1) });\n`,
     // a stream's own send is no message
     'apps/backend/src/features/deps/utils/stream.ts': 'export const f = (send) => send({ type: "found" });\n',
   });
   expect(rules(check(r), 'send-audience')).toEqual([
     'send-audience apps/backend/src/features/reviews/utils/bare.ts',
+    'send-audience apps/backend/src/features/reviews/utils/base.ts',
     'send-audience apps/backend/src/features/reviews/utils/cast.ts',
     'send-audience apps/backend/src/features/reviews/utils/nested.ts',
     'send-audience apps/backend/src/features/reviews/utils/note.ts',
+    'send-audience apps/backend/src/features/reviews/utils/other.ts',
+    'send-audience apps/backend/src/features/reviews/utils/override.ts',
   ]);
 });
 
@@ -162,11 +171,37 @@ test('a feature that picks the owner or an asker chat itself is a violation; cha
     'apps/backend/src/features/cases/utils/spot.ts': 'export const f = (t) => ownerSpot(t);\n',
     'apps/backend/src/features/cases/utils/comment.ts':
       '// chat.dmOwner(x) and openDm(u) are in a comment\nexport const f = 1;\n',
+    // the resolver's other owner-chat names
+    'apps/backend/src/features/cases/utils/slack-dm.ts': 'export const f = (c) => c.slackOwnerDm();\n',
+    'apps/backend/src/features/cases/utils/owner-dm.ts': 'export const f = (c, ch) => c.ownerDm(ch);\n',
+    // an owner or asker aim built by hand from a channel (send, note or a bare object), whatever else it spreads
+    'apps/backend/src/features/posts/utils/owner-literal.ts':
+      "export const f = (task) => send({ channel: task.channel, thread: task.thread_ts, audience: 'owner' });\n",
+    'apps/backend/src/features/posts/utils/asker-literal.ts':
+      "export const f = (dm, thread, who) => ({ channel: dm, thread, audience: 'asker', person: who });\n",
+    'apps/backend/src/features/posts/utils/shorthand.ts':
+      "export const f = (channel, thread) => ({ channel, thread, audience: 'owner' });\n",
+    'apps/backend/src/features/posts/utils/dynamic.ts':
+      'export const f = (channel, thread, audience) => ({ channel, thread, audience: audience });\n',
+    // a place everyone in it reads, the resolver's aims and a type's field are fine
+    'apps/backend/src/features/posts/utils/thread-literal.ts':
+      "export const f = (channel, thread) => ({ channel, thread, audience: 'thread' });\n",
+    'apps/backend/src/features/posts/utils/resolved.ts':
+      "export const f = (c, t) => send({ ...c.ownerAim({ app: 'slack' }), source: 'x', title: t });\n",
+    'apps/backend/src/features/posts/utils/at.ts': "export const f = (ch, ts) => ({ ...aimAt(ch, ts, 'owner') });\n",
+    'apps/backend/src/features/channels/utils/own.ts':
+      "export const f = (channel, thread) => ({ channel, thread, audience: 'owner' });\n",
   });
   expect(rules(check(r), 'place-pick')).toEqual([
+    'place-pick apps/backend/src/features/cases/utils/owner-dm.ts',
+    'place-pick apps/backend/src/features/cases/utils/slack-dm.ts',
     'place-pick apps/backend/src/features/cases/utils/spot.ts',
+    'place-pick apps/backend/src/features/posts/utils/asker-literal.ts',
     'place-pick apps/backend/src/features/posts/utils/dm.ts',
+    'place-pick apps/backend/src/features/posts/utils/dynamic.ts',
     'place-pick apps/backend/src/features/posts/utils/open.ts',
+    'place-pick apps/backend/src/features/posts/utils/owner-literal.ts',
+    'place-pick apps/backend/src/features/posts/utils/shorthand.ts',
   ]);
 });
 

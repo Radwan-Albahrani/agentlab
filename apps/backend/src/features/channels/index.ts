@@ -56,7 +56,7 @@ export * as reads from './utils/reads.ts';
 export { type Companion } from './utils/companion.ts';
 export * as chat from './utils/chat.ts';
 export { note, send, sentError, upload, type Note, type Outgoing } from './utils/send.ts';
-export { ownerChat, refusal, type Aim, type Audience } from './utils/audience.ts';
+export { aimAt, ownerChat, refusal, type Aim, type Audience } from './utils/audience.ts';
 export * as remotes from './utils/remotes.ts';
 export { ChannelAway, Connecting, CHANNEL_CONNECT_MS } from './utils/away.ts';
 export { slack, slackOrNull, useSlack } from './utils/slack-ref.ts';

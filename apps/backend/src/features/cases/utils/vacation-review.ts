@@ -288,9 +288,7 @@ async function tellOwner(task: Task, md: string, title: string): Promise<void> {
       to: 'you',
       task: keyOf(task),
       title,
-      channel: conversations.slackOwnerDm(),
-      thread: null,
-      audience: 'owner',
+      ...conversations.ownerAim({ app: 'slack' }),
       post: { md: `${md}${link ? `\n<${link}|Open the case>` : ''}` },
     });
   } catch (error) {

@@ -195,7 +195,7 @@ async function postMilestones(task: Task, s: t3.Snapshot): Promise<void> {
     task.workers_said = s.workers.length;
     return;
   }
-  const to = conversations.progress(task);
+  const to = conversations.progress(task); // for the person whose turn it is, where its thinking line is (asker)
   if (s.workers.length > task.workers_said) {
     const fresh = s.workers.map(([, t]) => t || 'a worker').slice(task.workers_said);
     await note({

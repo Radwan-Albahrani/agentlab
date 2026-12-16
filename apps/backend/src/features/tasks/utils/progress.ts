@@ -4,7 +4,7 @@ import * as policy from '@agentlab/core/policy';
 import { firstSentence, MESSAGE_MAX, mins, noEmoji } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { MINUTE_MS, epochMs } from '@agentlab/platform/utils/time';
-import { chat, send } from '@/features/channels/index.ts';
+import { aimAt, chat, send } from '@/features/channels/index.ts';
 import type { bridgeClient as t3 } from '@/features/chats/index.ts';
 import * as attachments from './attachments.ts';
 import { now } from '@/core/utils/clock.ts';
@@ -213,7 +213,7 @@ export async function moveToPrivate(task: Task, it: Item): Promise<void> {
     return;
   }
   const { dm, thread, ts } = opened;
-  const there = { channel: dm, thread, audience: 'asker', person: who } as const;
+  const there = aimAt(dm, thread, 'asker', who);
   if (attachments.ready(it).length) await attachments.upload(it, [there]);
   await closeLine(task, 'continued in private');
   await chat.turnEnded(oldChannel, task.trigger_ts, `↪️ ${chat.name(who)}: continued in private.`, 'answered');

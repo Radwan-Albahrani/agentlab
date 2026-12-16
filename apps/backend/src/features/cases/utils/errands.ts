@@ -10,7 +10,7 @@ import { z } from 'zod';
 import * as cases from './cases.ts';
 import * as vacationReply from './vacation-reply.ts';
 import { briefs } from '@/features/briefs/index.ts';
-import { chat, note, send, slack, upload, type Aim } from '@/features/channels/index.ts';
+import { aimAt, chat, note, send, slack, upload, type Aim } from '@/features/channels/index.ts';
 import { conversations, type HeadFacts, type Phase } from '@/features/conversations/index.ts';
 import { COMP, config, dryRun, log, ownerIn } from '@/core/companion-config.ts';
 import { gate, notices } from '@/features/outbox/index.ts';
@@ -145,12 +145,15 @@ export interface Head {
   keep: () => Promise<void>;
 }
 
+// The owner's private chat in Slack, where errands are run (what the resolver says of it).
+const slackDm = (): string => conversations.ownerAim({ app: 'slack' }).channel;
+
 export const noHead = (): Head => ({ ts: '', thread: '', joined: null, keep: () => Promise.resolve() });
 
 // The head card in the owner's DM: posted the first time, and set back to working when a retry takes it up again.
 export async function postHead(head: Head, facts: HeadFacts): Promise<string> {
   const fresh = !head.ts;
-  const opening = { dm: conversations.slackOwnerDm(), ts: head.ts };
+  const opening = { dm: slackDm(), ts: head.ts };
   await conversations.update(opening, facts);
   head.ts = opening.ts;
   if (fresh) await head.keep();
@@ -176,7 +179,7 @@ export async function running(
     },
   };
   // once the case is tracked the start is done: what fails after that is the case's own, never a second start
-  const tracked = (): boolean => head.ts !== '' && taskOf(key(conversations.slackOwnerDm(), head.ts)) !== undefined;
+  const tracked = (): boolean => head.ts !== '' && taskOf(key(slackDm(), head.ts)) !== undefined;
   if (tracked()) return;
   try {
     await begin(head);
@@ -194,7 +197,7 @@ export async function running(
         : `I couldn't start on this yet (${why}). Trying again.`;
       const retry: Button[] = last ? [['case_retry', 'Retry', job.id ?? '', 'primary']] : [];
       const facts = shown(last ? 'failed' : 'stalled', { at: say(), why: line.slice(0, 600) });
-      await conversations.update({ dm: conversations.slackOwnerDm(), ts: head.ts }, facts, retry);
+      await conversations.update({ dm: slackDm(), ts: head.ts }, facts, retry);
     }
     throw error;
   }
@@ -207,9 +210,7 @@ async function retryStart(a: { value: string; channel: string; ts: string }): Pr
   } catch (error) {
     log.warn('retry of a case start failed:', errorText(error));
     await note({
-      channel: a.channel,
-      thread: a.ts,
-      audience: 'owner',
+      ...aimAt(a.channel, a.ts, 'owner'),
       line: `:warning: Couldn't retry it: ${errorText(error)}`,
     });
   }
@@ -262,7 +263,7 @@ async function begin(p: Request, what: string, head: Head): Promise<void> {
   const asked = p.texts.join('\n').trim();
   const link = s.permalink(ch, p.ts);
   const how = howOf(p);
-  const dm = conversations.slackOwnerDm();
+  const dm = slackDm();
   const card = await postHead(head, errandFacts(p, what, 'drafting'));
   const folder = `req-${ch}-${p.ts.replace('.', '')}`;
   const [lines, files] = await gather(p, folder);
@@ -301,7 +302,7 @@ export async function track(
   via = '',
   what = '',
 ): Promise<void> {
-  const line = await tasks.postLine({ channel: dm, thread: head, audience: 'owner' }, tasks.THINKING);
+  const line = await tasks.postLine(aimAt(dm, head, 'owner'), tasks.THINKING);
   const task = newTask(dm, head, tid, title, folder, head, line, whereTo, {
     party: machine.partyOf(null, p.user),
     sending_rules: briefs.sendingFingerprint(),
@@ -677,7 +678,7 @@ export async function postToRequester(
       const to: Aim =
         target === 'dm'
           ? await conversations.aim(task, 'asker', { person: req, dm: true })
-          : { channel: target, thread: tts, audience: 'thread' };
+          : aimAt(target, tts, 'thread');
       ch = to.channel;
       const ts = chat.must(
         await send({

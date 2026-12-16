@@ -43,7 +43,7 @@ export async function ownDm(ch: string): Promise<boolean> {
   if (cached !== undefined) return cached;
   const s = slack();
   try {
-    if (ch === conversations.slackOwnerDm()) {
+    if (ch === conversations.ownerAim({ app: 'slack' }).channel) {
       known.set(ch, true);
       return true;
     }
@@ -416,9 +416,7 @@ async function headsUp(p: Request, who: string, what: string): Promise<void> {
     source: 'notice',
     to: 'you',
     title: `${who} asked you: ${what}`,
-    channel: conversations.slackOwnerDm(),
-    thread: null,
-    audience: 'owner',
+    ...conversations.ownerAim({ app: 'slack' }),
     post: {
       md: `:bulb: **${who}** asked you: ${what || '(see the message)'}${link ? ` · <${link}|open>` : ''}`,
       note: 'Looks like a bigger task, so I left it to you. Tag me there if you want me on it.',

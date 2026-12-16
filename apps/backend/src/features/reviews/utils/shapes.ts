@@ -147,7 +147,7 @@ export const ReviewBatch = z.strictObject({
   prs: z.array(ReviewEntry).optional(),
   limit_told: z.boolean().optional(),
   limit_msg: z.string().optional(), // the "paused for the usage limit" message, until it says cancelled
-
+  limit_ch: z.string().optional(), // the chat that message is in (the owner's own, whatever the batch's thread is)
   signin_told: z.boolean().optional(),
 });
 export type ReviewBatch = z.infer<typeof ReviewBatch>;

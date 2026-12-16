@@ -6,7 +6,7 @@ import { stamp } from '@agentlab/platform/utils/time';
 import type { z } from 'zod';
 import { CONTEXT } from '@agentlab/platform/chat/context';
 import { briefs } from '@/features/briefs/index.ts';
-import { chat } from '@/features/channels/index.ts';
+import { aimAt, chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import { now } from '@/core/utils/clock.ts';
 import { queued } from './queued.ts';
@@ -102,8 +102,7 @@ export async function start(
   // every task starts on the standard model; only it can hand the chat on (escalate), with a reason
   const tier = 'standard';
   prompt += briefs.standardStart(folder);
-  chat.heard(channel, threadTs, threadTs, guest || owner); // the message that starts the task is its person's
-  const status = await postLine({ channel, thread: threadTs, audience: 'asker', person: guest || owner }, THINKING);
+  const status = await postLine(aimAt(channel, threadTs, 'asker', guest || owner), THINKING);
   if (elsewhere) via ||= `in ${briefs.elsewhereWords(elsewhere[0])}`;
   const how = audit(guest || owner, via || chat.via(channel), approved ? owner : null);
   const task = newTask(channel, threadTs, '', title, folder, triggerTs, status, whereTo, {

@@ -662,7 +662,7 @@ export async function send(task: Task, it: Item): Promise<void> {
     let notice = inChannel(task)
       ? await notices.place('finished', null, task.channel)
       : await notices.place('finished', task);
-    if (inChannel(task) && notice.channel === conversations.ownerDm(task.channel)) {
+    if (inChannel(task) && notice.channel === conversations.ownerAim({ where: task.channel }).channel) {
       notice = await conversations.aim(task, 'owner');
     }
     await sendOut({
