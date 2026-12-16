@@ -13,9 +13,9 @@ export const LEADING_REF = /^\s*(?:<?https?:\/\/\S*github\.com\/\S+\/pull\/\d+\S
 // A PR or stack link as readable() leaves it, with or without its scheme:
 // "github.com/o/r/pull/1 (https://github.com/o/r/pull/1)".
 const LINK_TEXT = /\(?<?(?:https?:\/\/)?(?:www\.)?github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|stacks?)\/\d+[^\s)>]*>?\)?/g;
-// The footer Slack adds to a message sent through an AI app, whole in each form the app can be named in: "*Sent using*
-// <@U1>", "Sent using @Claude Code (U1)" (readable's mention with its id), "Sent using (U1)", "Sent using @Claude", or
-// the app's name ("Claude Code MCP").
+// The footer Slack adds to a message sent through an AI app, whole in each form the app can be named in: a raw mention,
+// "Sent using @Claude Code (U1)" (readable's mention with its id), "Sent using (U1)", "Sent using @Claude", or the app's
+// name ("Claude Code MCP").
 const APP_ID = String.raw`\([UW][A-Z0-9]{6,}\)`;
 const NAME_WORD = String.raw`[^\s()<>@*]+`;
 const FOOTER = new RegExp(
