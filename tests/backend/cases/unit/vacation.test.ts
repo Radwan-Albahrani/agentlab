@@ -196,6 +196,22 @@ test('a reply to the person in a thread they wrote in is taken in; one in a thre
   expect(pending()).toHaveLength(1);
 });
 
+test('a reply in a thread whose first message named the person is taken in, though they never wrote there', async () => {
+  on();
+  user.rootUser = 'U_ALI';
+  user.rootText = `<@${OWNER}> can you schedule these?`;
+  await hear(inChannel('any update?', { user: 'U_ALI', thread_ts: '70.0001' }));
+  expect(pending()).toHaveLength(1);
+});
+
+test('a reply in a thread where the companion already answered for the person is taken in', async () => {
+  on();
+  user.rootUser = 'U_ALI';
+  user.rootText = `${VACATION_MARKER} On Sam's behalf: all done`;
+  await hear(inChannel('show me proof', { user: 'U_ALI', thread_ts: '80.0001' }));
+  expect(pending()).toHaveLength(1);
+});
+
 test('a plain channel message, a bot, the person themselves and an @here are not', async () => {
   on();
   await hear(inChannel('lunch?'));
