@@ -79,8 +79,16 @@ test('a slow pass says which step took its time', async () => {
   const now = Date.now();
   aTask('1.1', now, 0, true);
   aTask('2.1', now, 0, true);
-  spyOn(reviews, 'tick').mockImplementation(() => Bun.sleep(300));
-  spyOn(tasks, 'tick').mockImplementation((t) => Bun.sleep(t.thread_ts === '2.1' ? 200 : 0));
+  let clock = 0; // the pass's clock moves only when a step says it took time
+  spyOn(performance, 'now').mockImplementation(() => clock);
+  spyOn(reviews, 'tick').mockImplementation(() => {
+    clock += 300;
+    return Promise.resolve();
+  });
+  spyOn(tasks, 'tick').mockImplementation((t) => {
+    if (t.thread_ts === '2.1') clock += 200;
+    return Promise.resolve();
+  });
   const said = (await main.pollOnce()).summary();
   expect(said.startsWith('reviews 0.3 s, ')).toBe(true);
   expect(said).toContain('tasks 0.2 s (slowest C9:2.1: 0.2 s)');
