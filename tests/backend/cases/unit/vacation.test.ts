@@ -1231,6 +1231,14 @@ test('a reply with an image passes the check, which is shown the image, and goes
   expect(JSON.stringify(sentTo('D_OWNER'))).toContain('shot.png sent');
 });
 
+// The agent's turn ends and the next pass gives it the check's send-back, held while the turn ran; the turn the fix starts
+// begins (the spy on followUp does not start it).
+async function turnEnds(task: Task): Promise<void> {
+  machine.endTurn(task, 'answered');
+  await review();
+  machine.beginTurn(task, 'decision', 'thread');
+}
+
 // What the agent was told, for a test that sends the check's instructions nowhere.
 function agentHears(): string[] {
   const told: string[] = [];
@@ -1248,6 +1256,7 @@ test('a draft that promises files it does not carry goes back to the agent; noth
   const told = agentHears();
   answers.push(verdict('fix', { why: 'it promises the screenshots separately' }));
   await draft(task, 'Fixed. I will share the screenshots separately.');
+  await turnEnds(task);
   expect(advised[0]).toContain('No file goes with it.');
   expect(advised[0]).toContain('a file it mentions or promises but does not carry');
   expect(shownImages[0]).toEqual([]);
@@ -1278,6 +1287,7 @@ test('a second draft that still promises files is asked of the owner, not sent b
     verdict('fix', { why: 'it points at screenshots' }),
   );
   await draft(task, 'I will share the screenshots separately.');
+  await turnEnds(task);
   expect(told).toHaveLength(1);
   expect(sentTo('D_U_ALEX')).toEqual([]);
   await draft(task, 'See the screenshots.');
@@ -1320,6 +1330,7 @@ for (const [name, text, why] of REPAIRABLE) {
     const told = agentHears();
     answers.push(verdict('fix', { why }));
     await draft(task, text);
+    await turnEnds(task);
     expect(advice).toEqual([['quick', 'lowest']]);
     expect(told).toHaveLength(1);
     expect(told[0]).toContain(why);
@@ -1350,6 +1361,7 @@ test('each reply of a case gets its own fix: the second reply is not held for th
   const told = agentHears();
   answers.push(verdict('fix', { why: 'drop the promise' }), verdict('clean'));
   await draft(task, 'They will sort it out when back.');
+  await turnEnds(task);
   await draft(task, 'Monday works.');
   expect(sentTo('D_U_ALEX')).toHaveLength(1);
   expect(told).toHaveLength(1);
@@ -1358,6 +1370,7 @@ test('each reply of a case gets its own fix: the second reply is not held for th
   await settle();
   answers.push(verdict('fix', { why: 'drop the claim' }), verdict('clean'));
   await draft(task, 'Tuesday matches the brand calendar.');
+  await turnEnds(task);
   expect(told).toHaveLength(2); // sent back again, not held
   expect(waitingRow(task)).toBeUndefined();
   expect(sentTo('D_U_ALEX')).toHaveLength(1);
@@ -1373,10 +1386,12 @@ test('a sender writing again before the reply goes starts a new reply, with its 
   const told = agentHears();
   answers.push(verdict('fix', { why: 'drop the promise' }), verdict('fix', { why: 'drop the claim' }));
   await draft(task, 'They will sort it out when back.');
+  await turnEnds(task);
   expect(told).toHaveLength(1);
   await hear(dm('Also, can you confirm Tuesday?'));
   await settle();
   await draft(task, 'Tuesday matches the brand calendar.');
+  await turnEnds(task);
   expect(told).toHaveLength(2);
   expect(waitingRow(task)).toBeUndefined();
   expect(sentTo('D_U_ALEX')).toEqual([]);
@@ -1455,6 +1470,7 @@ test('an unsure quick check is no reason to hold: the deep tier chooses, and a f
   const told = agentHears();
   answers.push(verdict('unsure'), verdict('fix', { why: 'drop the unsupported claim' }));
   await draft(task, 'It matches the brand logo.');
+  await turnEnds(task);
   expect(advice).toEqual([
     ['quick', 'lowest'],
     ['deep', 'highest'],
@@ -1482,6 +1498,7 @@ test('a draft that still needs a fix after its repair is held whole for the pers
   const told = agentHears();
   answers.push(verdict('fix', { why: 'drop the promise' }), verdict('fix', { why: 'the promise is still there' }));
   await draft(task, 'They will sort out the vendor contact when back.');
+  await turnEnds(task);
   await draft(task, 'They will sort out the vendor contact on Monday.');
   expect(told).toHaveLength(1);
   expect(waitingRow(task)?.body).toContain("the agent's second draft still needs a fix: the promise is still there");
@@ -1553,6 +1570,247 @@ test('a reply the owner asked for still goes through the check for its files, to
   expect(shownImages.at(-1)).toHaveLength(1);
   expect(sentTo('D_U_ALEX')).toHaveLength(2);
   expect(uploadedTo('D_U_ALEX')).toHaveLength(1);
+});
+
+// --- a send-back is about one draft ---------------------------------------------------------------------------------------
+
+const traced = (task: Task): string[] =>
+  events('trace')
+    .filter((e) => e.task === keyOf(task))
+    .map((e) => `${e.title}: ${e.detail}`);
+
+// What T3 is told, with T3 saying it queued each message behind the running step.
+function t3Queues(): string[] {
+  t3Quiet();
+  const sends: string[] = [];
+  spyOn(t3, 'send').mockImplementation((_tid, msg) => {
+    sends.push(msg);
+    return Promise.resolve({ ok: true, delivery: 'queued' });
+  });
+  return sends;
+}
+
+test('a send-back waits for the agent turn; a newer reply that went before the agent read it drops it, and the trace says so', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm the fix?');
+  const told = agentHears();
+  answers.push(verdict('fix', { why: 'your notes do not back these details' }), verdict('clean'));
+  await draft(task, 'All done: the fix is live in production.');
+  expect(told).toEqual([]); // held: the agent is still running and has not read anything
+  await draft(task, 'All done, the fix is in.'); // the agent hands in a newer draft; the check clears it
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  await turnEnds(task);
+  expect(told).toEqual([]); // the send-back is about the first draft: dropped, never delivered
+  expect(reply.record().backs).toBeUndefined();
+  expect(traced(task).some((l) => l.includes('superseded') && l.includes('is sent'))).toBe(true);
+  expect(advised).toHaveLength(2); // no third round of checks
+  expect(sentTo('D_U_ALEX')).toHaveLength(1); // and no second reply
+});
+
+test('a send-back goes to the agent when no newer reply stands, and a newer draft that waits for the owner drops it too', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm the fix?');
+  const told = agentHears();
+  answers.push(verdict('fix', { why: 'drop the claim' }));
+  await draft(task, 'The fix is live in production.');
+  await turnEnds(task);
+  expect(told).toHaveLength(1);
+  expect(traced(task).filter((l) => l.includes('superseded'))).toEqual([]);
+  // a second case: the newer draft waits for the owner when the send-back would be read
+  const other = await aMessageFromAlex('and Tuesday?');
+  expect(other).toBe(task);
+  answers.push(verdict('fix', { why: 'drop the promise' }), verdict('owner', { why: 'it commits them' }));
+  await draft(task, 'They will pay the invoice.');
+  await draft(task, 'I will pay the invoice on Friday.');
+  expect(ledger.items(task).findLast((i) => i.kind === 'message')?.state).toBe('awaiting_owner');
+  await turnEnds(task);
+  expect(told).toHaveLength(1); // nothing new: that send-back was dropped
+  expect(traced(task).filter((l) => l.includes('superseded'))).toHaveLength(1);
+});
+
+test('the replayed incident: the owner directs the work, a draft is sent back, a newer one goes, and nothing loops', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm the fix?');
+  const sends = t3Queues();
+  await ownerWrites(task, 'Use your MCP. Schedule everything. Say all done');
+  sends.length = 0;
+  answers.push(verdict('fix', { why: 'your notes do not back these details' }), verdict('clean'));
+  await draft(task, 'All done: all 14 posts are scheduled for Monday.');
+  await draft(task, 'All done, everything is scheduled.');
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  await tasks.finishTurn(task, { ...aSnapshot('completed', 'Done.'), asked: [] });
+  await settled();
+  await review();
+  expect(sends).toEqual([]); // the agent never reads the stale send-back
+  expect(advised).toHaveLength(2);
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  expect(waitingRow(task)).toBeUndefined(); // and the owner is not asked about a reply that went
+  expect(
+    ledger
+      .items(task)
+      .filter((i) => i.kind === 'message')
+      .map((i) => i.state),
+  ).toEqual(['replaced', 'sent']);
+});
+
+test('after the deep tier sends a draft back, the next draft to that sender is checked by the deep tier, never the quick tier alone', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm the fix?');
+  agentHears();
+  answers.push(verdict('unsure'), verdict('fix', { why: 'drop the claim' }), verdict('clean'));
+  await draft(task, 'It matches the brand logo.');
+  expect(reply.record().strict?.[keyOf(task)]).toBe(true);
+  await turnEnds(task);
+  await draft(task, 'The logo is as before.');
+  expect(advice).toEqual([
+    ['quick', 'lowest'],
+    ['deep', 'highest'],
+    ['deep', 'highest'],
+  ]);
+  expect(advised[2]).toContain('the check of a draft that follows one you sent back');
+  expect(advised[2]).not.toContain('an earlier quick check was unsure');
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  expect(reply.record().strict).toEqual({}); // the reply went: the mark is gone
+});
+
+test('after the quick tier sends a draft back, the next draft is checked by the quick tier again', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm the fix?');
+  agentHears();
+  answers.push(verdict('fix', { why: 'drop the claim' }), verdict('clean'));
+  await draft(task, 'It matches the brand logo.');
+  expect(reply.record().strict).toBeUndefined();
+  await turnEnds(task);
+  await draft(task, 'The logo is as before.');
+  expect(advice).toEqual([
+    ['quick', 'lowest'],
+    ['quick', 'lowest'],
+  ]);
+});
+
+test("the owner's words in the case thread back the draft in the check's brief, and a claim they directed is not for the owner", async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm the fix?');
+  t3Queues();
+  await draft(task, 'Monday works.');
+  expect(advised[0]).not.toContain('own words in this case');
+  const again = await aMessageFromAlex('and the posts?');
+  expect(again).toBe(task);
+  await ownerWrites(task, 'Use your MCP. Schedule everything. Say all done');
+  await draft(task, 'All done, everything is scheduled.');
+  const brief = advised.at(-1) ?? '';
+  expect(brief).toContain("Sam's own words in this case, written to the agent");
+  expect(brief).toContain('Use your MCP. Schedule everything. Say all done');
+  expect(brief).toContain('A claim Sam told the agent to make, or work Sam directed in those words, is backed');
+  expect(brief).toContain('never choose owner for it');
+  expect(brief).toContain('Send a draft back only for a real error');
+  expect(sentTo('D_U_ALEX')).toHaveLength(2);
+  expect(waitingRow(task)).toBeUndefined();
+});
+
+test("a check's send-back is the check's word: not recorded or traced as the owner writing, and no Queued notice", async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm the fix?');
+  const sends = t3Queues();
+  await ownerWrites(task, 'Say all done');
+  const fromOwner = (): number => ledger.items(task).filter((i) => i.kind === 'in' && i.by === OWNER).length;
+  const wrote = (): number =>
+    events('received').filter((e) => e.task === keyOf(task) && e.title === `${chat.name(OWNER)} wrote`).length;
+  expect([fromOwner(), wrote()]).toEqual([1, 1]);
+  sends.length = 0;
+  answers.push(verdict('fix', { why: 'drop the claim' }));
+  await draft(task, 'All done: the fix is live in production.');
+  await tasks.finishTurn(task, { ...aSnapshot('completed', 'Done.'), asked: [] });
+  await settled();
+  expect(sends).toHaveLength(1); // the agent is told, and T3 queued it
+  expect(sends[0]?.startsWith('The check read your draft')).toBe(true); // not "Sam: ..."
+  expect([fromOwner(), wrote()]).toEqual([1, 1]); // still one message of the owner's
+  expect(JSON.stringify(bot.messages)).not.toContain('Queued: the agent reads this');
+  expect(JSON.stringify(bot.messages)).not.toContain('The agent gets your decision');
+  expect(traced(task).filter((l) => l.startsWith('The check sent a draft back to the agent: '))).toHaveLength(1);
+  expect(ledger.items(task).find((i) => i.kind === 'message')?.note).toContain('the check sent it back to the agent');
+});
+
+// --- a sender who writes again after the reply went ------------------------------------------------------------------------
+
+test('a sender who tags the companion after its reply went starts a new round, so the new reply is not refused; the stale send-back rule holds inside it', async () => {
+  on({ access: ['U_ALEX'] });
+  user.rootUser = OWNER;
+  const sends = t3Queues();
+  await hear(inChannel(`<@${OWNER}> can you check the banner?`, { ts: '905.0002' }));
+  await settle();
+  const kase = theTask();
+  await draft(kase, 'The banner is fixed.');
+  const marked = (): Json[] => sentTo(PICKED).filter((m) => String(m.text).startsWith(VACATION_MARKER));
+  expect(marked()).toHaveLength(1);
+  machine.endTurn(kase, 'answered');
+  setSystemTime(new Date(Date.now() + 5_000));
+  // the sender writes again in the thread, tagging the companion: someone who may give it work, so it reaches the agent directly
+  await receive(
+    routing.route,
+    inChannel(`${TAG()} it should be now, but first show me an example`, { thread_ts: '905.0002' }),
+    true,
+  );
+  await settle();
+  expect(sends.at(-1)).toContain('first show me an example');
+  expect(reply.record().followed?.[keyOf(kase)]).toBeGreaterThan(0); // a new round began
+  await draft(kase, 'Here is an example: the banner now reads "Welcome".');
+  expect(marked()).toHaveLength(2);
+  expect(ledger.items(kase).filter((i) => i.state === 'refused')).toEqual([]);
+  // inside that round the rules of a send-back hold: a draft sent back, a newer one cleared, the send-back dropped
+  answers.push(verdict('fix', { why: 'drop the claim' }), verdict('clean'));
+  sends.length = 0;
+  machine.endTurn(kase, 'answered');
+  setSystemTime(new Date(Date.now() + 5_000));
+  await receive(
+    routing.route,
+    inChannel(`${TAG()} and a second example please`, { thread_ts: '905.0002', ts: '906.0002' }),
+    true,
+  );
+  await settle();
+  sends.length = 0;
+  await draft(kase, 'The banner matches the brand logo.');
+  await draft(kase, 'A second example: the banner reads "Hello".');
+  expect(marked()).toHaveLength(3);
+  machine.endTurn(kase, 'answered');
+  await review();
+  expect(sends).toEqual([]);
+  expect(traced(kase).filter((l) => l.includes('superseded'))).toHaveLength(1);
+});
+
+// --- a refused reply is never passed off as sent -----------------------------------------------------------------------------
+
+test('a turn that ends with the reply refused and nothing sent tells the owner plainly, by code, and leaves the case open', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm the fix?');
+  t3Queues();
+  await draft(task, 'Monday works.');
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  // a new turn: the agent drafts again (the sender wrote nothing new, so no new round) and says it re-sent the reply
+  machine.endTurn(task, 'answered');
+  setSystemTime(new Date(Date.now() + 5_000));
+  machine.beginTurn(task, 'colleague', 'thread', 'U_ALEX');
+  await draft(task, 'Monday works, as I said.');
+  expect(ledger.items(task).findLast((i) => i.kind === 'message')?.state).toBe('refused');
+  const before = sentTo('D_OWNER').length;
+  await tasks.finishTurn(task, { ...aSnapshot('completed', "I've re-sent the reply to Alex."), asked: [] });
+  await settled();
+  const told = sentTo('D_OWNER')
+    .slice(before)
+    .map((m) => JSON.stringify(m));
+  expect(
+    told.some((m) => m.includes('Nothing went to') && m.includes('Alex') && m.includes('already under review, sent')),
+  ).toBe(true);
+  expect(told.some((m) => m.includes("I've re-sent"))).toBe(false);
+  expect(task.closed).toBeUndefined();
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+});
+
+test('the vacation brief tells the agent to read what became of a reply before it says one went', async () => {
+  on();
+  await aMessageFromAlex('can you confirm the fix?');
+  expect(prompts[0]).toContain('read what became of it in receipts.json');
+  expect(prompts[0]).toContain('a reply whose receipt says refused did not go');
 });
 
 // --- what the sender sent ---------------------------------------------------------------------------------------------------
@@ -2560,6 +2818,7 @@ test("a hosted sender's draft that gets a fix goes back into the case chat about
   const told = agentHears();
   answers.push(verdict('fix', { why: 'it promises the screenshots separately' }));
   await draft(task, 'Fixed. I will share the screenshots separately.');
+  await turnEnds(task);
   expect(told).toHaveLength(1);
   expect(told[0]).toContain('sent it back');
   expect(told[0]).toContain('Alex');

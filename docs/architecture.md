@@ -618,7 +618,15 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   the agent can repair it alone (a claim nothing backs, a promise the owner never made, files mentioned but not
   attached, thanks for something nobody said, a wrong detail or tone): the draft is replaced and goes back to the
   agent with the check's reason as an instruction, nobody is asked and nothing goes to the sender; the new draft is
-  checked again, and one that still needs a fix is held whole for the owner (code never cuts a draft). Each reply has its own fix (a reply that goes out, a decline or a
+  checked again, and one that still needs a fix is held whole for the owner (code never cuts a draft). A send-back is
+  the check's word, never the owner's (nothing records or traces it as the owner writing, and no "Queued" notice is posted
+  for it) and is about one draft: while the agent's turn runs it is held, and when the turn ends it is dropped, with a
+  trace line saying so, if a newer reply to the same sender stands by then (under check, cleared, waiting for the owner or
+  sent), so the agent never reads it and drafts a duplicate. When the deep tier sent a draft back, the next draft of that
+  reply is checked by the deep tier too, never by the quick tier alone. What the owner wrote in the case's thread backs the
+  draft in the check's brief: a claim they directed is not unbacked and never held for them. A message of the sender in
+  the case's thread, tagged or not, starts a new round once a reply went, and a turn that ends with the sender's reply
+  refused and nothing sent tells the owner so in their direct message, whatever the agent said. Each reply has its own fix (a reply that goes out, a decline or a
   newer message from the sender starts the next one afresh); an agent that answers a fix with no reply leaves a sender
   nothing has reached yet with the standard away note, under the same rules, and one already told in peace. Owner: a narrow
   list only the owner may decide: granting or changing access, sharing private, production or customer data the

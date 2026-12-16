@@ -469,7 +469,9 @@ function vacationRules(who: string, owner: string): string {
     ' an approval), and never touch money, contracts, hiring or HR, legal, a security incident or anything personal:' +
     ` those are for ${owner} to answer, and the check asks them. Merely not being sure is no reason to hold back a` +
     ' reply. Say in "safe": false and "details" when you doubt it, so the check weighs it.' +
-    ` If nothing needs an answer (a thanks, a message not for ${owner}), send ${NO_ACTION}.`
+    ` If nothing needs an answer (a thanks, a message not for ${owner}), send ${NO_ACTION}.` +
+    ` Before you say in your last words that a reply went to ${who}, read what became of it in receipts.json: a reply whose` +
+    ' receipt says refused did not go, so say it was refused and why (without naming the receipts), never that you sent or re-sent it.'
   );
 }
 
@@ -777,7 +779,22 @@ export interface VacationCheck {
   byOwner: boolean; // the owner asked for this reply themselves
   agentNotes: string; // what the drafting agent said of it
   agentUnsure: boolean; // the drafting agent said it is not sure it is safe
-  final: boolean; // the tiebreaker (the quick check was unsure): it must decide, there is no "unsure"
+  ownerSaid: readonly string[]; // what the owner wrote in this case (their instructions and facts), oldest first
+  final: boolean; // the deep tier decides, there is no "unsure"
+  again: boolean; // ... because it sent the case's earlier draft back, so the quick tier alone does not clear the next
+}
+
+// What the owner wrote in the case's thread backs the draft like the conversation does: what they told the agent to say or do
+// is decided, so the check never holds it for them or calls it unbacked.
+function ownerWords(owner: string, said: readonly string[]): string {
+  if (!said.length) return '';
+  return (
+    `\n${owner}'s own words in this case, written to the agent (their instructions and the facts they gave; they back the ` +
+    `draft like the conversation above):\n${past(said)}\n` +
+    `A claim ${owner} told the agent to make, or work ${owner} directed in those words, is backed: do not send it back as ` +
+    `unbacked, and never choose owner for it, since ${owner} already decided it in this same thread. Send a draft back only ` +
+    `for a real error: a detail that contradicts those words or is plainly wrong.\n`
+  );
 }
 
 // The check of a draft reply the companion wants to send for the person who is away, without asking them: one quick call that
@@ -807,6 +824,7 @@ export function vacationCheck(a: VacationCheck): string {
       : '') +
     (a.agentNotes ? `${config.NAME}'s own notes on it: ${a.agentNotes}\n` : '') +
     (a.agentUnsure ? `${config.NAME} said it is NOT sure the draft is safe.\n` : '') +
+    ownerWords(a.owner, a.ownerSaid) +
     `\n## Your job\n${a.owner} wants to be off the loop, so as much as possible goes out without them. Decide one of ` +
     'three, in this order of preference:\n' +
     `**clean**: it may go exactly as it is. A plain answer, an acknowledgement, or a partial answer that says ${a.owner} ` +
@@ -844,8 +862,9 @@ export function vacationCheck(a: VacationCheck): string {
     `{"verdict": "owner", "why": "<one short line, for ${a.owner}: which matter of the list>"}  only ${a.owner} can ` +
     `decide (${a.owner} is asked first, and ${a.who} is told they are away meanwhile)` +
     (a.final
-      ? '.\nYou are the tiebreaker: an earlier quick check was unsure, so you decide: clean, fix or owner, never ' +
-        'anything else. Being unsure is not a reason for owner: pick clean or fix unless the matter is on the list.'
+      ? `.\nYou are ${a.again ? 'the check of a draft that follows one you sent back' : 'the tiebreaker: an earlier quick check was unsure'}, ` +
+        'so you decide: clean, fix or owner, never anything else. Being unsure is not a reason for owner: pick clean or ' +
+        'fix unless the matter is on the list.'
       : ';\n{"verdict": "unsure", "why": "<one short line>"}  borderline between these, you cannot tell: a stronger ' +
         'model decides. Unsure is never a reason to hold it back.')
   );

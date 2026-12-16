@@ -308,9 +308,17 @@ test('vacation mode', () => {
     byOwner: true,
     agentNotes: 'looked it up',
     agentUnsure: true,
+    ownerSaid: [],
     final: false,
+    again: false,
   };
   expect(briefs.vacationCheck(check)).toMatchSnapshot('vacation check');
+  expect(
+    briefs.vacationCheck({
+      ...check,
+      ownerSaid: ['Use your MCP. Schedule everything. Say all done', 'Try again'],
+    }),
+  ).toMatchSnapshot("vacation check, with the owner's words");
   expect(
     briefs.vacationCheck({
       ...check,
@@ -322,6 +330,18 @@ test('vacation mode', () => {
       final: true,
     }),
   ).toMatchSnapshot('vacation check, final');
+  expect(
+    briefs.vacationCheck({
+      ...check,
+      sent: [],
+      files: [],
+      byOwner: false,
+      agentNotes: '',
+      agentUnsure: false,
+      final: true,
+      again: true,
+    }),
+  ).toMatchSnapshot('vacation check, final, after a send-back');
   expect(briefs.vacationLook({ who: 'Ali', owner: 'Sam', where: 'a direct message', asked: 'hi' })).toMatchSnapshot(
     'vacation look',
   );

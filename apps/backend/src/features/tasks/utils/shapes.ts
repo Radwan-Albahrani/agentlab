@@ -273,6 +273,7 @@ export const VacationReview = z.strictObject({
   draft: z.string(), // the agent's own draft
   round: z.number().int(), // checks made so far
   deep: z.boolean(), // the quick check was unsure: the deep tier decides
+  strict: z.boolean().optional(), // the deep tier checks it from the start: it sent the case's earlier draft back
   held: z.boolean(), // the sender was told a reply is on its way (a usage limit made it wait)
   corrected: z.boolean().optional(), // the agent already got a draft of this case back once for files it mentions but does not carry
   byOwner: z.boolean().optional(), // the owner asked for this reply (in T3 or the case's thread): their rules do not stop it
@@ -284,6 +285,16 @@ export const VacationReview = z.strictObject({
   tiers: z.array(z.string()), // which tier did each step, for the case's cost record
 });
 export type VacationReview = z.infer<typeof VacationReview>;
+
+// A check's send-back of one draft, held while the agent's turn runs, so it is read only when still about the newest draft.
+export const SendBack = z.strictObject({
+  task: z.string(),
+  item: z.string(), // the ledger item holding the draft that was sent back
+  why: z.string(), // the check's instruction to the agent
+  ts: z.string(), // where the case's note of it is (the agent's turn is answered there)
+  byOwner: z.boolean(), // the owner asked for the reply: the turn stays theirs
+});
+export type SendBack = z.infer<typeof SendBack>;
 
 // A sender vacation mode answers in a case that is not their own errand: where they wrote.
 export const VacationAsk = z.strictObject({
@@ -344,6 +355,8 @@ export const VacationRecord = z.strictObject({
   tiers: z.record(z.string(), z.array(z.string())).optional(), // the tiers a started case has used so far, until its draft is handed in
   holding: z.record(z.string(), z.boolean()).optional(), // a case whose sender was already told it was passed on, until its reply is sent
   corrected: z.record(z.string(), z.boolean()).optional(), // a case whose draft went back to the agent for files it did not carry, until its reply ends
+  strict: z.record(z.string(), z.boolean()).optional(), // a case whose draft the deep tier sent back: its next draft is checked by the deep tier too, until its reply ends
+  backs: z.array(SendBack).optional(), // the checks' send-backs the agent has not been told yet (its turn runs)
   followed: z.record(z.string(), z.number()).optional(), // a case the sender wrote to again after its reply went: how many ledger items it had then
   own: z.array(z.string()).optional(), // the ts of the latest messages the companion posted to senders, to tell them from the person's own
   pending: z.record(z.string(), Request),

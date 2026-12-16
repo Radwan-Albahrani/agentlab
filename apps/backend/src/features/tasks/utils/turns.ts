@@ -155,7 +155,7 @@ jobs.register(
 
 // T3 has the message: say so if it waits behind the running step, and the turn is this message's now.
 async function afterSend(task: Task, d: SendData): Promise<void> {
-  const queued = d.delivery === 'queued'; // T3 can't steer for us: say so
+  const queued = d.delivery === 'queued' && !d.check; // T3 can't steer for us: say so (a check's send-back is nobody's message)
   if (d.behindQuestionBox) {
     // T3 won't let the companion answer its question box: the message waits behind it
     const [ch, tts] = at(task, d.place);

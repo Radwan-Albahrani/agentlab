@@ -2,7 +2,9 @@
 // quick tier, the way the agent triages a message elsewhere), and the verdict is one of three. Clean: it goes at once,
 // unseen. Fix: the agent can repair it alone (an unsupported claim, a promise the person never made, files mentioned but
 // not attached, a wrong detail), so it goes back to the agent with the reason as an instruction, nobody is asked and
-// nothing goes to the sender; the new draft is checked again, and one that still needs a fix is held for the person.
+// nothing goes to the sender; the new draft is checked again (by the deep tier when it sent the earlier one back), and one that
+// still needs a fix is held for the person. A send-back is held while the agent's turn runs and dropped if a newer reply to
+// the sender stands by the time the turn ends.
 // Owner: a narrow list only the person may decide (access, private or production data, changing customer data, a
 // commitment about money, dates, contracts or hiring, legal or HR): a holding reply goes to the sender at once (the
 // person is away and it was passed to them, nothing of the matter), and the person is asked in Slack and in Needs you, one
@@ -31,7 +33,7 @@ import {
 import { briefs } from '@/features/briefs/index.ts';
 import { chat, send, slack } from '@/features/channels/index.ts';
 import { conversations } from '@/features/conversations/index.ts';
-import { config, log, ownerIn } from '@/core/companion-config.ts';
+import { COMP, config, log, ownerIn } from '@/core/companion-config.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import * as errands from './errands.ts';
 import { forReview, withFileMarkers } from './vacation-files.ts';
@@ -43,7 +45,9 @@ import {
   askedWithFiles,
   current,
   event,
+  newerReply,
   newest,
+  ownerSaid,
   record,
   exchangeKey,
   stopReason,
@@ -60,12 +64,16 @@ import {
   taskOf,
   tasking as tasks,
   type Item,
+  type SendBack,
   type Task,
   type VacationReview,
 } from '@/features/tasks/index.ts';
 import { say } from '@agentlab/platform/chat/when';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 import { errorText } from '@agentlab/platform/utils/text';
+
+// How many of the owner's own last messages in the case the check is shown.
+const OWNER_LINES = 10;
 
 // The reviews being looked at now, so a pass never starts a second look at one.
 const looking = new Set<string>();
@@ -84,10 +92,12 @@ function begin(k: string): void {
 }
 vacationReply.whenBegun(begin);
 
-// Every pass: the reviews whose time has come (a retry, the reset of a usage limit, one a restart left) get their check.
+// Every pass: the reviews whose time has come (a retry, the reset of a usage limit, one a restart left) get their check, and
+// the send-backs held for a turn that is over (one a restart left) go to the agent.
 export function tick(): void {
   const now = Date.now();
   for (const [k, r] of Object.entries(record().reviews ?? {})) if (r.notBefore <= now) begin(k);
+  releaseBacks((task) => !machine.running(task));
 }
 
 function theItem(r: VacationReview): [Task, Item] | null {
@@ -133,7 +143,9 @@ export async function look(k: string): Promise<void> {
       byOwner: r.byOwner === true,
       agentNotes: it.details ?? '',
       agentUnsure: it.safe === false,
+      ownerSaid: ownerSaid(task, OWNER_LINES),
       final: r.deep,
+      again: r.strict === true,
     }),
     tier,
     r.deep ? 'highest' : 'lowest',
@@ -151,7 +163,11 @@ export async function look(k: string): Promise<void> {
   }
   r.round += 1;
   const check = parseCheck(res.text);
-  const named = r.deep ? 'tiebreak (deep tier)' : 'check (quick tier)';
+  const named = r.strict
+    ? 'check (deep tier, it sent the earlier draft back)'
+    : r.deep
+      ? 'tiebreak (deep tier)'
+      : 'check (quick tier)';
   if (check?.verdict === 'clean') {
     // a file whose content the check was not shown cannot be cleared, whatever it said
     const unseen = files.shown.filter((f) => f.kind === 'other').map((f) => f.name);
@@ -233,7 +249,7 @@ function record_(task: Task, it: Item, user: string, r: VacationReview, sentText
     `**Check of the reply** · ${how}\n**Draft:**\n${quote(r.draft)}\n` +
     (files ? `**Files:** ${files}\n` : '') +
     (r.notes.length ? `${r.notes.map((n) => `- ${n}`).join('\n')}\n` : '') +
-    `**Tiers:** ${[...r.tiers, `check: quick tier${r.deep ? ', tiebreak: deep tier' : ''}`].join(' · ')}\n` +
+    `**Tiers:** ${[...r.tiers, r.strict ? 'check: deep tier' : `check: quick tier${r.deep ? ', tiebreak: deep tier' : ''}`].join(' · ')}\n` +
     (took ? `**Took:** ${took}\n` : '') +
     (sentText ? `**Sent:**\n${quote(sentText)}` : '')
   );
@@ -285,28 +301,112 @@ async function tellOwner(task: Task, md: string, title: string): Promise<void> {
   }
 }
 
+// A step of the case the check took, for the case's trace (the events): `outcome` says what it came to.
+function trace(task: Task, title: string, outcome: string): void {
+  COMP.event('trace', title, {
+    task: keyOf(task),
+    to: 'check',
+    detail: JSON.stringify({ step: 'check', outcome }),
+  });
+}
+
 // The check says the agent can repair the draft: it is replaced and goes back to the agent as an instruction (the check's
-// reason), and nothing goes to the sender or asks the owner. A reply the owner asked for goes back as the owner's own
-// turn, so its rules hold.
+// reason), and nothing goes to the sender or asks the owner. A reply the owner asked for goes back inside the owner's own
+// turn, so its rules hold. It is the check's word, never the owner's: nothing records it as theirs. While the agent's turn
+// runs it is held (T3 would queue it, and the agent could hand in a newer draft before reading it); it goes when the turn ends.
 async function sendBack(k: string, task: Task, it: Item, why: string): Promise<void> {
   const r = record().reviews?.[k];
   if (!r) return;
   delete record().reviews?.[k];
   const user = askerOf(task, it);
-  (record().corrected ??= {})[exchangeKey(task, user)] = true;
+  const x = exchangeKey(task, user);
+  (record().corrected ??= {})[x] = true;
+  if (r.deep) (record().strict ??= {})[x] = true; // the full check sent it back: its next draft is not cleared by the quick tier alone
   ledger.move(task, it, 'replaced', `the check sent it back to the agent: ${why}`);
   save();
   const ts = await keep(task, it, user, r, '', `sent back to the agent: ${why}`);
-  const msg = briefs.vacationFix({ who: chat.name(user), why });
+  trace(task, 'The check sent a draft back to the agent', why);
+  const back: SendBack = { task: keyOf(task), item: it.id, why, ts: ts || task.thread_ts, byOwner: r.byOwner === true };
+  if (machine.running(task)) {
+    (record().backs ??= []).push(back);
+    save();
+    return;
+  }
+  tell(back);
+}
+
+// The held send-backs of the tasks `due` names go on their way (or are dropped when stale).
+function releaseBacks(due: (task: Task) => boolean): void {
+  const rec = record();
+  const held = rec.backs ?? [];
+  if (!held.length) return;
+  const go: SendBack[] = [];
+  rec.backs = held.filter((b) => {
+    const task = taskOf(b.task);
+    if (task && !due(task)) return true;
+    go.push(b);
+    return false;
+  });
+  if (!rec.backs.length) delete rec.backs;
+  save();
+  for (const b of go) tell(b);
+}
+
+// A send-back is about one draft: when a newer reply to the same sender stands (under check, cleared, waiting for the person or
+// sent) by the time the agent would read it, it is dropped, and the trace says so. Otherwise the agent is told.
+function tell(b: SendBack): void {
+  const task = taskOf(b.task);
+  const it = task ? ledger.get(task, b.item) : undefined;
+  if (!task || !it) return;
+  const user = askerOf(task, it);
+  const newer = newerReply(task, it);
+  if (newer) {
+    log.info('vacation review: a send-back dropped, a newer reply stands', b.task, b.item, newer.id);
+    trace(
+      task,
+      'The check sent a draft back, and it was superseded',
+      `superseded: a newer reply to ${chat.name(user)} is ${ledger.LABELS[newer.state]}`,
+    );
+    return;
+  }
+  const msg = briefs.vacationFix({ who: chat.name(user), why: b.why });
   later('the check sends a draft back', () =>
-    tasks.followUp(task, msg, null, ts || task.thread_ts, 'thread', null, !r.byOwner),
+    tasks.followUp(task, msg, null, b.ts, 'thread', null, !b.byOwner, null, true),
   );
 }
 
 // The turn that took a fix ended with no reply under way for a sender: one nothing has reached yet (no away note, no reply, no
 // holding reply) gets the standard away note under the person's rules; one already told is left in peace. A fix the owner
 // asked for is theirs to follow in T3, so it is left alone. Each sender of the case has a fix of their own.
+// The turn ended with the reply to a sender refused and nothing else going to them: the owner is told so plainly, by code (the
+// agent's last words may say it was sent), and the case is not left as settled.
+async function refusedReplies(task: Task): Promise<void> {
+  const mine = ledger
+    .turnItems(task)
+    .filter((i) => i.kind === 'message' && i.to === 'requester' && vacationReply.applies(task, i));
+  for (const user of new Set(mine.map((i) => askerOf(task, i)))) {
+    const theirs = mine.filter((i) => askerOf(task, i) === user);
+    if (theirs.some((i) => ['received', 'approved', 'awaiting_owner', 'sent'].includes(i.state))) continue;
+    const refused = theirs.findLast((i) => i.state === 'refused');
+    if (!refused) continue;
+    const who = chat.name(user);
+    log.info('vacation: the reply was refused and nothing went', keyOf(task), who);
+    await tellOwner(
+      task,
+      `:warning: Nothing went to **${who}**: ${refused.note || 'the reply was refused'}.`,
+      `Nothing went to ${who}`,
+    );
+    if (task.closed) {
+      delete task.closed; // its card is working again
+      save();
+      await conversations.update(task);
+    }
+  }
+}
+
 tasks.onTurnEnd(async (task) => {
+  releaseBacks((t) => keyOf(t) === keyOf(task)); // the agent's turn is over: it reads what the check sent back
+  await refusedReplies(task);
   const k = keyOf(task);
   if (machine.turn(task).by !== 'decision') return;
   for (const x of Object.keys(record().corrected ?? {})) {
@@ -335,7 +435,11 @@ tasks.onTurnEnd(async (task) => {
 async function approve(k: string, task: Task, it: Item): Promise<void> {
   const r = record().reviews?.[k];
   if (!r) return;
-  const how = r.deep ? 'cleared by the deep tier after an unsure quick check' : 'cleared by the quick check';
+  const how = r.strict
+    ? 'cleared by the deep tier, which sent the earlier draft back'
+    : r.deep
+      ? 'cleared by the deep tier after an unsure quick check'
+      : 'cleared by the quick check';
   delete record().reviews?.[k];
   ledger.move(task, it, 'approved', `${AUTO_NOTE}: ${how}`, { text: r.draft });
   save();
