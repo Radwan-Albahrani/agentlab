@@ -8,11 +8,34 @@ import { reviewOf } from './state.ts';
 
 export const THINKING = ':seedling: thinking…';
 
+// The lines being posted, by the thread they go to: callers that ask while one is on its way share it, so a thread
+// never gets two (a task stores its line only after the post answers).
+const posting = new Map<string, Promise<Line | null>>();
+
+export function resetPosting(): void {
+  posting.clear();
+}
+
 // A new thinking line: {ch, ts, since}, or null when the app refused it. It is always edited where it was posted,
-// whoever's turn it is now.
-export async function postLine(ch: string, tts: string, note: string): Promise<Line | null> {
-  const ts = await chat.noteOnly(ch, tts, note);
-  return ts ? { ch, ts, since: now() } : null;
+// whoever's turn it is now. One post at a time per thread: a second caller gets the first's line.
+export function postLine(ch: string, tts: string, note: string): Promise<Line | null> {
+  const at = `${ch}\u0000${tts}`;
+  const flying = posting.get(at);
+  if (flying) return flying;
+  const post = chat
+    .noteOnly(ch, tts, note)
+    .then((ts): Line | null => (ts ? { ch, ts, since: now() } : null))
+    .finally(() => {
+      if (posting.get(at) === post) posting.delete(at);
+    });
+  posting.set(at, post);
+  return post;
+}
+
+// A new turn's thinking line: the one standing is reused (put back to "thinking"), else one is posted.
+export async function openLine(task: Task, ch: string, tts: string): Promise<void> {
+  if (task.line) await setLine(task, 'thinking…', THINKING);
+  else task.line = await postLine(ch, tts, THINKING);
 }
 
 export async function setLine(task: Task, text: string, note: string): Promise<void> {

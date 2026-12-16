@@ -184,7 +184,7 @@ async function afterSend(task: Task, d: SendData): Promise<void> {
     machine.retakeTurn(task, turnBy, turnPlace, d.other ? d.by : '');
   } else {
     machine.beginTurn(task, turnBy, turnPlace, d.other ? d.by : '');
-    Object.assign(task, { burst_start: stamped, step_from: stamped, line: null, ended: '' });
+    Object.assign(task, { burst_start: stamped, step_from: stamped, ended: '' });
   }
   Object.assign(task, {
     trigger_ts: d.ts,

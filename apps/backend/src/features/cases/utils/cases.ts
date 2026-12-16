@@ -18,6 +18,7 @@ import {
   machine,
   save,
   state,
+  tasking as tasks,
   type Item,
   type ItemData,
   type Json,
@@ -31,7 +32,6 @@ import { firstSentence, noEmoji, quote } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { conversations } from '@/features/conversations/index.ts';
 
-export const THINKING = ':seedling: thinking…';
 export type Side = 'copy' | 'private';
 
 // [channel, ts] of the case's private thread, or null (the owner's own task).
@@ -297,8 +297,7 @@ export async function ask(task: Task, text: string, files: Json[] | null, ts: st
     last_status_at: 0,
     ...(rules ? { sending_rules: briefs.sendingFingerprint() } : {}),
   });
-  const line = await chat.noteOnly(c[0], c[1], THINKING);
-  task.line = line ? { ch: c[0], ts: line, since: Date.now() } : null;
+  await tasks.openLine(task, c[0], c[1]);
   save();
 }
 
