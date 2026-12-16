@@ -1484,3 +1484,13 @@ Question: how long?
 Record:
 it is running tests"
 `;
+
+exports[`a follow-up: follow-up: someone's tag in the public thread a private case came from 1`] = `
+"Alex: and the second one?
+
+## Where this was written
+Alex wrote this in the public channel thread this conversation came from, and everyone in that thread reads it. It is not your private chat with Sam: earlier briefs said "thread" meant Sam, but in this turn "to": "thread" would post in that public thread, so it is refused.
+- Sam, privately (a note, a question, a request for their decision): "to": "owner".
+- Alex: "to": "Alex", written to them, readable on its own.
+A request only Sam can grant (permissions or access, money, deleting, changing live data, sharing anything confidential, anything outside the company) is sent to Sam as an "approval", never granted by you; and Alex gets one short line that you are checking with Sam, with none of the reasoning."
+`;
