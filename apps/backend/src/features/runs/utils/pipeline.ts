@@ -306,16 +306,11 @@ export function fixPrompt(
         `(gh run view <run id> --log-failed ${repo}, the run id is in each link; gh pr checks ${pr}) and fix what they show.`,
     );
   }
-  const ciOnly = reviewed
-    ? ''
-    : ' If your change only made CI pass (a test, a config, a lockfile, formatting) and touches nothing the review ' +
-      'looked at, add "ci_only": true: the approval then stands and the run waits for CI. Leave it out when you ' +
-      'changed anything else: it is reviewed again.';
   return (
     `${parts.join('\n\n')}\n\n` +
     "Fix them here, in this chat's worktree on the same branch, run the tests, push, then write " +
     `${folder(d, runId)}/card.json as {"pr": "${pr}", "pr_url": "${facts.pr?.url ?? ''}", "fixed": true} and end ` +
-    `your turn.${ciOnly}`
+    'your turn.'
   );
 }
 

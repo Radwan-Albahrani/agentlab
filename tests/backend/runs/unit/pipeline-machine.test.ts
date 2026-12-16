@@ -109,7 +109,7 @@ describe('the pipeline machine', () => {
     }
   });
 
-  test('a fix that only made CI pass goes back to reviewing owing no review; any other fix owes one', () => {
+  test('every fix, also one for CI after an approval, goes back to reviewing and owes a new review', () => {
     const fixing = [
       { type: 'begin' },
       { type: 'planned', risky: false },
@@ -117,13 +117,8 @@ describe('the pipeline machine', () => {
       { type: 'review_started' },
       { type: 'reviewed', verdict: 'approve', ciFailing: true },
     ] as PipelineEvent[];
-    const owed = (event: PipelineEvent) => {
-      const snap = run(fixing);
-      return step(snap, event)[1].map((e) => e.effect);
-    };
-    expect(owed({ type: 'fixed', ciOnly: true })).toEqual([]);
-    expect(owed({ type: 'fixed' })).toEqual(['startReview']);
-    expect(stageOf(run([...fixing, { type: 'fixed', ciOnly: true }]))).toBe('reviewing');
+    expect(step(run(fixing), { type: 'fixed' })[1].map((e) => e.effect)).toEqual(['startReview']);
+    expect(stageOf(run([...fixing, { type: 'fixed' }]))).toBe('reviewing');
   });
 
   test('after the fix rounds it blocks and asks, and the answer starts a new fix round', () => {

@@ -452,14 +452,7 @@ function handedOver(
       };
       const moved = work.moved.length ? ` Moved: ${work.moved.map((m) => `${m.step} to ${m.issue}`).join(', ')}.` : '';
       if (stage === 'fixing') {
-        // a round that only had CI to fix, whose fix says it only made CI pass: the approval stands, CI is awaited
-        const ctx = run.snapshot.context;
-        const ciOnly = work.ciOnly && ctx.verdict === 'approve' && run.facts.review.open === 0;
-        const kept = ciOnly ? ', CI only: the approval stands' : '';
-        yield* event({ type: 'fixed', ciOnly }, { detail: `round ${ctx.rounds} fixed${kept}` }, (f) => {
-          change(f);
-          if (ciOnly) Object.assign(f, { holding: 'ci_fixed', ciLooks: 0, review: { ...f.review, head: '' } });
-        });
+        yield* event({ type: 'fixed' }, { detail: `round ${run.snapshot.context.rounds} fixed` }, change);
       } else {
         const pr = work.pr;
         yield* event({ type: 'pr_opened' }, { detail: `${pr.repo}#${pr.number}${moved}`, pr }, change);
@@ -560,9 +553,7 @@ function reviewed(
 function holding(d: PipelineDeps, runId: string, run: Loaded): Look {
   return Effect.gen(function* holding() {
     const pr = yield* prState(run.facts);
-    // a fix just pushed shows no checks until CI picks it up: that is not "no CI"
-    const waiting = pr?.ci === 'running' || (run.facts.holding === 'ci_fixed' && !pr?.ci);
-    if (waiting) {
+    if (pr?.ci === 'running') {
       if (run.facts.ciLooks < CI_WAITS) {
         yield* patch(runId, (f) => {
           f.ciLooks += 1;

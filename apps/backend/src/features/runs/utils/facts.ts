@@ -35,9 +35,7 @@ export const Facts = z.looseObject({
   }),
   ci: z.enum(['', 'passing', 'failing', 'running']),
   failing: z.array(z.object({ name: z.string(), url: z.string() })), // the checks that failed when the fix round began
-  // an approved review with nothing open whose merge ask waits for CI: it runs ('ci'), or it runs on a fix pushed
-  // after a CI failure ('ci_fixed': no checks yet is not "no CI")
-  holding: z.enum(['', 'ci', 'ci_fixed']),
+  holding: z.enum(['', 'ci']), // an approved review with nothing open whose merge ask waits for CI to finish
   ciLooks: z.number(), // looks at the CI a held verdict waits for
   note: z.string(),
   ended: z.string(), // what stopped or failed it, as its card says while its chats halt

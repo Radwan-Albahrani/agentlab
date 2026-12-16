@@ -40,7 +40,6 @@ const EVENTS: PipelineEvent[] = [
   { type: 'reviewed', verdict: 'approve', open: 1 },
   { type: 'reviewed', verdict: 'approve', ciFailing: true },
   { type: 'fixed' },
-  { type: 'fixed', ciOnly: true },
   { type: 'merge_answer', yes: true },
   { type: 'merge_answer', yes: false },
   { type: 'auto_merge', lowRisk: true },

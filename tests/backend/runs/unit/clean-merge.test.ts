@@ -52,7 +52,6 @@ describe('an approval is not yet a merge ask', () => {
     expect(fix).toContain('reply on its review comment');
     expect(fix).toContain('CI is failing on:\n- test (https://github.com/acme/app/actions/runs/9/job/1)');
     expect(fix).toContain('gh run view <run id> --log-failed');
-    expect(fix).not.toContain('"ci_only"'); // a round with findings is always reviewed again
   });
 
   test('approved with 1 finding and green CI is a fix round too, then the review again, then the merge ask', async () => {
@@ -131,7 +130,7 @@ describe('an approval is not yet a merge ask', () => {
     expect(asks(w, 'merge')[0]).toContain('there is no CI');
   });
 
-  test('approved clean with CI failing gets a CI fix round, and a fix that changed more is reviewed again', async () => {
+  test('approved clean with CI failing gets a CI fix round, and the fix is reviewed again whatever it changed', async () => {
     const w = await world();
     w.github.pr.statusCheckRollup = FAILED;
     await toReview(w);
@@ -140,71 +139,37 @@ describe('an approval is not yet a merge ask', () => {
     expect(w.stage()).toBe('fixing');
     const fix = w.t3.sent('t1').at(-1) ?? '';
     expect(fix).toContain('The pull request is approved (round 1 of 3), but CI is failing on:');
-    expect(fix).toContain('"ci_only": true');
     w.github.pr.statusCheckRollup = GREEN;
     w.github.pr.headRefOid = 'beef002';
     w.hand('t1', 'card.json', { pr: 'acme/app#12', fixed: true });
     await w.look();
     expect(w.stage()).toBe('reviewing');
     expect(handed(w).filter((h) => h.state === 'open')).toMatchObject([{ id: 'run1-a1-r1-review' }]);
+    expect(asks(w, 'merge')).toEqual([]);
     answer(w, 1, 'approve', 0);
     await w.look();
     expect(w.stage()).toBe('merge_ok');
     expect(w.facts()?.review.head).toBe('beef002'); // the one the new review was published at
-  });
-
-  test('a CI-only fix is not reviewed again: the approval stands once CI of the new commit is green', async () => {
-    const w = await world();
-    w.github.pr.statusCheckRollup = FAILED;
-    await toReview(w);
-    answer(w, 0, 'approve', 0);
-    await w.look();
-    expect(w.stage()).toBe('fixing');
-    w.github.pr.statusCheckRollup = []; // pushed: CI has not picked it up yet
-    w.github.pr.headRefOid = 'beef002';
-    w.hand('t1', 'card.json', { pr: 'acme/app#12', fixed: true, ci_only: true });
-    await w.look();
-    expect(w.stage()).toBe('reviewing');
-    expect(handed(w).filter((h) => h.state === 'open')).toEqual([]); // no new review
-    await w.later('3 minutes');
-    expect(w.stage()).toBe('reviewing'); // no checks yet is not "no CI"
-    w.github.pr.statusCheckRollup = RUNNING;
-    await w.later('2 minutes');
-    expect(w.stage()).toBe('reviewing');
-    w.github.pr.statusCheckRollup = GREEN;
-    await w.later('1 minute');
-    expect(w.stage()).toBe('merge_ok');
-    expect(asks(w, 'merge')).toHaveLength(1);
-    expect(w.facts()?.review.head).toBe('beef002'); // the merge is pinned to the fixed commit
     await w.do('decide', decide({ runId: 'run1', ask: 'merge', yes: true, by: 'owner' }));
     await w.look();
     expect(w.stage()).toBe('merged');
     expect(w.github.merges[0]?.at(-1)).toBe('beef002');
   });
 
-  test('a CI-only fix that still fails gets another CI round, within the rounds', async () => {
+  test('a fix that leaves CI failing, once reviewed, gets another CI round within the rounds', async () => {
     const w = await world();
     w.github.pr.statusCheckRollup = FAILED;
     await toReview(w);
     answer(w, 0, 'approve', 0);
     await w.look();
     w.github.pr.headRefOid = 'beef002';
-    w.hand('t1', 'card.json', { pr: 'acme/app#12', fixed: true, ci_only: true });
+    w.hand('t1', 'card.json', { pr: 'acme/app#12', fixed: true });
     await w.look();
-    await w.later('1 minute'); // CI of the pushed commit is still red
+    answer(w, 1, 'approve', 0);
+    await w.look();
     expect(w.stage()).toBe('fixing');
     expect(w.loaded()?.snapshot.context.rounds).toBe(2);
-  });
-
-  test('a ci_only the round with findings sends is not taken: it is reviewed again', async () => {
-    const w = await world();
-    await toReview(w);
-    answer(w, 0, 'approve', 2);
-    await w.look();
-    w.github.pr.headRefOid = 'beef002';
-    w.hand('t1', 'card.json', { pr: 'acme/app#12', fixed: true, ci_only: true });
-    await w.look();
-    expect(handed(w).filter((h) => h.state === 'open')).toMatchObject([{ id: 'run1-a1-r1-review' }]);
+    expect(asks(w, 'merge')).toEqual([]);
   });
 
   test('the rounds running out ask the owner, saying what is left', async () => {
