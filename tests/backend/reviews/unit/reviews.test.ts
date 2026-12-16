@@ -654,6 +654,8 @@ describe('asking in a chat', () => {
     [`${slackLinks(5922)} *Sent using* <@U0CLAUDE1>`, 'review', [5922]],
     [`${slackLinks(5922, 5923)}\n*Sent using* Claude Code MCP`, 'review', [5922, 5923]],
     [`${slackLinks(5922)} Sent using Claude, can you fix the failing test?`, 'task', [5922]],
+    [`${slackLinks(5922)} *Sent using* <@U0EXAMPLE1>`, 'review', [5922]],
+    [`please look at the copy in ${slackLinks(5922)} *Sent using* <@U0EXAMPLE1>`, 'task', [5922]],
     [`review ${slackLinks(5922, 5923)}`, 'review', [5922, 5923]],
     ['review this please', 'review', []],
     [`fix the failing test in ${slackLinks(5922)}`, 'task', [5922]],
