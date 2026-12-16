@@ -48,7 +48,13 @@ describe('the work (the completion guard)', () => {
       outcome: 'complete',
       pr: { repo: 'acme/app', number: 12, url: pr.pr_url },
       moved: [{ step: 3, issue: 'AGE-9', why: 'needs a design' }],
+      ciOnly: false,
     });
+  });
+
+  test('a fix says it only made CI pass with "ci_only": true', () => {
+    expect(readWork({ ...pr, fixed: true, ci_only: true }, PLAN, [1, 2, 3], 'fix')).toMatchObject({ ciOnly: true });
+    expect(readWork({ ...pr, fixed: true }, PLAN, [1, 2, 3], 'fix')).toMatchObject({ ciOnly: false });
   });
 
   test('a step neither done nor moved (or moved without why) is partial, naming each one left', () => {

@@ -47,6 +47,7 @@ export const HandBack = z.discriminatedUnion('state', [
     summary: z.string().max(20_000).default(''),
     url: z.string().default(''),
     head: z.string().max(64).default(''), // the commit the review was published at: an unchanged PR keeps its verdict
+    findings: z.number().int().min(0).default(0), // findings it leaves open: its new ones and earlier ones still standing
   }),
   z.object({ id: z.string().min(1), state: z.literal('refused'), problem: z.string().max(2000) }),
   // the owner stopped the review: the run waits on them instead of reviewing it itself

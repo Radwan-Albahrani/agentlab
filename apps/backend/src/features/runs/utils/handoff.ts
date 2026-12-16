@@ -48,6 +48,7 @@ const WorkFile = z.object({
   pr_url: z.string().max(500).catch(''),
   steps: z.array(z.unknown()).catch([]),
   fixed: z.boolean().optional().catch(undefined),
+  ci_only: z.boolean().optional().catch(undefined), // a fix that only made CI pass: the approval stands
 });
 
 export const Finding = z.object({
@@ -95,6 +96,7 @@ export function readPlan(got: Record<string, unknown>): Handed<{ plan: PlanFile;
 export interface Work {
   pr: { repo: string; number: number; url: string };
   moved: { step: number; issue: string; why: string }[];
+  ciOnly: boolean; // a fix that says it only made CI pass
 }
 
 // A work (or fix) hand-over against the plan steps the run must cover (1-based: its part's, or all). Missing names each
@@ -128,6 +130,7 @@ export function readWork(
     outcome: 'complete',
     pr: { repo: pr?.repo ?? '', number: pr?.number ?? Number.NaN, url: read.data.pr_url },
     moved,
+    ciOnly: read.data.ci_only === true,
   };
 }
 

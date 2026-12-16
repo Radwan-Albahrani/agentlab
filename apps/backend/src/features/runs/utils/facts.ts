@@ -25,8 +25,20 @@ export const Facts = z.looseObject({
   reasons: z.array(z.string()),
   touches: z.array(z.string()),
   // url: the companion's review on GitHub, where its findings are; head: the commit it reviewed, the one a merge pins
-  review: z.object({ summary: z.string(), findings: z.array(Finding), url: z.string(), head: z.string() }),
+  // open: how many findings it leaves open, blocking or not (findings holds those the agent's own review chat wrote out)
+  review: z.object({
+    summary: z.string(),
+    findings: z.array(Finding),
+    url: z.string(),
+    head: z.string(),
+    open: z.number(),
+  }),
   ci: z.enum(['', 'passing', 'failing', 'running']),
+  failing: z.array(z.object({ name: z.string(), url: z.string() })), // the checks that failed when the fix round began
+  // an approved review with nothing open whose merge ask waits for CI: it runs ('ci'), or it runs on a fix pushed
+  // after a CI failure ('ci_fixed': no checks yet is not "no CI")
+  holding: z.enum(['', 'ci', 'ci_fixed']),
+  ciLooks: z.number(), // looks at the CI a held verdict waits for
   note: z.string(),
   ended: z.string(), // what stopped or failed it, as its card says while its chats halt
   reports: z.number(), // how many reports it has made: the next one's seq

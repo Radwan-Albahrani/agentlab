@@ -8,7 +8,7 @@ import type { Handover, NewHandover } from './schema.ts';
 
 // What the companion hands back: its review, or why it can't.
 export type Answer =
-  | { state: 'done'; verdict: string; summary: string; url: string; head: string }
+  | { state: 'done'; verdict: string; summary: string; url: string; head: string; findings: number }
   | { state: 'refused' | 'withdrawn'; problem: string };
 
 const ANSWERED = { done: 'answer', refused: 'refuse', withdrawn: 'withdraw' } as const;
@@ -68,6 +68,7 @@ export class ReviewsService extends Context.Service<
             summary: kept.summary,
             url: kept.url,
             head: kept.head,
+            findings: kept.findings,
             taker: kept.taker,
             takenMs: nowMs,
             answeredMs: nowMs,
@@ -104,7 +105,13 @@ export class ReviewsService extends Context.Service<
           if (row.taker && row.taker !== caller) return 'elsewhere' as const;
           const given =
             answer.state === 'done'
-              ? { verdict: answer.verdict, summary: answer.summary, url: answer.url, head: answer.head }
+              ? {
+                  verdict: answer.verdict,
+                  summary: answer.summary,
+                  url: answer.url,
+                  head: answer.head,
+                  findings: answer.findings,
+                }
               : { problem: answer.problem };
           yield* repo.update(id, { ...given, state: moved(row.state, ANSWERED[answer.state]), answeredMs: nowMs });
           return 'ok' as const;

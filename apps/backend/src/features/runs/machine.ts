@@ -65,8 +65,10 @@ export type PipelineEvent =
   | { type: 'handed'; outcome: 'partial' | 'missing'; missing?: string[] } // not whole: sent back, then the owner asked
   | { type: 'review_started' }
   | { type: 'review_fallback' } // the companion refused, was late or was withdrawn: the agent's own review chat does it
-  | { type: 'reviewed'; verdict: 'approve' | 'changes' }
-  | { type: 'fixed' }
+  // open: findings the review leaves open, blocking or not; ciFailing: CI fails on the PR. Only an approval with neither
+  // goes to the merge; the others go to a fix round (or to the owner once the rounds ran out)
+  | { type: 'reviewed'; verdict: 'approve' | 'changes'; open?: number; ciFailing?: boolean }
+  | { type: 'fixed'; ciOnly?: boolean } // ciOnly: the fix only made CI pass, so the approval stands and CI is awaited
   | { type: 'merge_answer'; yes: boolean }
   | { type: 'auto_merge'; lowRisk: boolean } // merge setting low_risk: the agent checked CI, risk and files
   | { type: 'merged' } // by the run, or by someone on GitHub
@@ -208,7 +210,9 @@ export const pipeline = setup({
     planNeedsOk: ({ context, event }) => event.type === 'planned' && needsOk(context.settings, event.risky),
     planApproved: ({ event }) => event.type === 'plan_answer' && event.yes && !event.change,
     planChange: ({ event }) => event.type === 'plan_answer' && event.change,
-    approved: ({ event }) => event.type === 'reviewed' && event.verdict === 'approve',
+    approved: ({ event }) =>
+      event.type === 'reviewed' && event.verdict === 'approve' && !event.open && event.ciFailing !== true,
+    ciOnlyFix: ({ event }) => event.type === 'fixed' && event.ciOnly === true,
     roundsLeft: ({ context }) => context.rounds < context.settings.rounds,
     mayAutoMerge: ({ context, event }) =>
       event.type === 'auto_merge' && context.settings.merge === 'low_risk' && event.lowRisk && !context.risky,
@@ -351,7 +355,10 @@ export const pipeline = setup({
     fixing: {
       ...watched('fixing'),
       on: {
-        fixed: { target: 'reviewing', actions: owe({ effect: 'startReview' }) },
+        fixed: [
+          { guard: 'ciOnlyFix', target: 'reviewing' }, // no new review: the approval stands once CI is green
+          { target: 'reviewing', actions: owe({ effect: 'startReview' }) },
+        ],
         question: QUESTION('fixing'),
         ...STOPPABLE,
       },
