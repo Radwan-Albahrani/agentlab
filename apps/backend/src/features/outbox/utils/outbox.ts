@@ -418,16 +418,20 @@ async function message(task: Task, it: Item): Promise<void> {
   } else if (to === 'digest') {
     await vacationDigest.deliver(task, it);
   } else if (to === 'owner' || to === 'thread') {
-    let ch = task.channel;
-    let tts: string | null = task.thread_ts;
-    if (to === 'owner') {
-      // the owner's own ask in a group: its thread in their private chat, not the group
-      [ch, tts] = await conversations.ownerSpot(task);
-    } else if (machine.place(task) === 'source' && task.source_ch && task.source_thread) {
-      [ch, tts] = [task.source_ch, task.source_thread]; // a tag in the thread a case came from is answered there
-    } else if (machine.place(task) === 'owner_dm' && task.owner_dm) {
-      [ch, tts] = [chat.dmOwner(task.channel), task.owner_dm]; // the owner wrote in the task's own thread in their DM
-    }
+    const place = machine.place(task);
+    // "owner": the owner's own ask in a group has its thread in their private chat, not the group; "thread": a tag in the
+    // thread a case came from is answered there, one in the task's own thread in the owner's DM there
+    const where =
+      to === 'owner'
+        ? await conversations.aim(task, 'owner')
+        : await conversations.aim(task, 'thread', {
+            at:
+              place === 'source' && task.source_ch && task.source_thread
+                ? 'source'
+                : place === 'owner_dm' && task.owner_dm
+                  ? 'owner_dm'
+                  : 'thread',
+          });
     const held = attachments.held(it);
     const text = it.text ?? '';
     const md = text + (held ? `\n:no_entry: Held back: ${held}` : '');
@@ -442,13 +446,12 @@ async function message(task: Task, it: Item): Promise<void> {
       title: `Message to ${to === 'owner' ? 'you' : it.label || 'the thread'}`,
       notify: text.slice(0, 150) || 'Files',
       text: md,
-      channel: ch,
-      thread: tts,
+      ...where,
       filesOnly: !posts,
       post: { md },
       upload: async () => {
         cut = posts ? chat.partial() : ''; // read before the files change what the app last said
-        if (files) await attachments.upload(it, [[ch, tts]], apart ? null : md || null);
+        if (files) await attachments.upload(it, [where], apart ? null : md || null);
         return attachments.sentNames(it);
       },
     });

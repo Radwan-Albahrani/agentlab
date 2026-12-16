@@ -37,6 +37,7 @@ import {
   type Task,
   type TurnBy,
 } from '#backend/src/features/tasks/index.ts';
+import { conversations } from '#backend/src/features/conversations/index.ts';
 import { agentSends, receipts } from '#tests/backend/support/companion/helpers-decisions.ts';
 import { knowPeople } from '#tests/backend/support/companion/helpers-routing.ts';
 import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
@@ -322,13 +323,13 @@ test('a T3 turn has no place in Slack, and nothing else is at T3', async () => {
   }
   machine.beginTurn(t, 't3', 't3');
   expect(machine.finalGoesTo(t)).toBe('t3');
-  for (const lookup of [tasks.where, tasks.answerPlace, (task: Task) => tasks.at(task, 't3')]) {
+  for (const lookup of [conversations.where, conversations.answerPlace, (task: Task) => conversations.at(task, 't3')]) {
     expect(() => lookup(t)).toThrow('nothing of it goes to Slack');
   }
-  expect(tasks.at(t, 'thread')).toEqual([t.channel, t.thread_ts]); // a Slack question meanwhile is answered in Slack
+  expect(conversations.at(t, 'thread')).toEqual([t.channel, t.thread_ts]); // a Slack question meanwhile is answered in Slack
   machine.retakeTurn(t, 'owner', 'case'); // the owner writes in Slack: the turn is answered there now
   expect(machine.inT3(t)).toBe(false);
-  expect(tasks.where(t)).toEqual(tasks.at(t, 'case'));
+  expect(conversations.where(t)).toEqual(conversations.at(t, 'case'));
 });
 
 test.each(['colleague', 'own'])('a turn the owner starts in T3 stays in T3: %s', async (whose) => {

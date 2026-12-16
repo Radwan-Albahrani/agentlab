@@ -31,7 +31,7 @@ import {
   waitingText,
 } from '@agentlab/core/vacation-rules';
 import { briefs } from '@/features/briefs/index.ts';
-import { chat, send, slack } from '@/features/channels/index.ts';
+import { chat, send } from '@/features/channels/index.ts';
 import { conversations } from '@/features/conversations/index.ts';
 import { COMP, config, log, ownerIn } from '@/core/companion-config.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
@@ -227,14 +227,12 @@ async function waitForLimit(
     landed ? 'Out of usage: the sender was told a reply is on its way.' : 'Out of usage: the sender could not be told.',
   );
   const when = resetsAt ? say(resetsAt, 'near') : 'the limit resets';
-  const [ch, thread] = await conversations.spot(task, true);
   await send({
     source: 'notice',
     to: 'you',
     task: keyOf(task),
     title: 'Waiting for usage',
-    channel: ch,
-    thread,
+    ...(await conversations.aim(task, 'owner')),
     post: {
       md: `:double_vertical_bar: Out of usage until ${when}: the draft is checked then, and the reply goes after.`,
     },
@@ -263,15 +261,13 @@ async function caseNote(task: Task, md: string): Promise<string> {
     text: md.slice(0, 3000),
   });
   try {
-    const [ch, thread] = await conversations.spot(task, true);
     return (
       (await send({
         source: 'notice',
         to: 'you',
         task: keyOf(task),
         title: 'Check of the reply',
-        channel: ch,
-        thread,
+        ...(await conversations.aim(task, 'owner')),
         post: { md },
       })) ?? ''
     );
@@ -292,8 +288,9 @@ async function tellOwner(task: Task, md: string, title: string): Promise<void> {
       to: 'you',
       task: keyOf(task),
       title,
-      channel: slack().dmOwner(),
+      channel: conversations.slackOwnerDm(),
       thread: null,
+      audience: 'owner',
       post: { md: `${md}${link ? `\n<${link}|Open the case>` : ''}` },
     });
   } catch (error) {

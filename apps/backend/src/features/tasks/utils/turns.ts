@@ -4,10 +4,10 @@ import { stamp } from '@agentlab/platform/utils/time';
 import { errorText } from '@agentlab/core/text-rules';
 import { UnrecoverableError, type Job } from 'bullmq';
 import { COMP, cases, config, conversations, log } from './host.ts';
-import { chat, send } from '@/features/channels/index.ts';
+import { chat, note, send } from '@/features/channels/index.ts';
 import { chatState } from '@/features/chat-state/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
-import { at, sideReply, where } from './follow-up.ts';
+import { sideReply } from './follow-up.ts';
 import { later } from './later.ts';
 import * as machine from './lifecycle.ts';
 import { postLine, publicThread, quiet, setLine, THINKING, toOf } from './lines.ts';
@@ -83,8 +83,7 @@ async function startFailed(task: Task, d: StartData, err: string): Promise<void>
     to: toOf(task),
     task: d.task,
     title: `I couldn't start the chat in ${config.AGENT}`,
-    channel: task.channel,
-    thread: task.thread_ts,
+    ...(await conversations.aim(task, 'asker', { at: 'thread' })),
     post: { md: `:warning: I couldn't start the chat in ${config.AGENT}: ${err}` },
   });
   await chat.react(task.channel, task.trigger_ts, 'eyes', true);
@@ -121,8 +120,7 @@ async function runSend(d: SendData, job: Job): Promise<void> {
           to: toOf(task),
           task: keyOf(task),
           title: refused ? 'The chat is gone' : "I couldn't pass that on",
-          channel: task.channel,
-          thread: task.thread_ts,
+          ...(await conversations.aim(task, 'asker', { at: 'thread', person: d.by })),
           post: {
             md: refused
               ? `:warning: I can't reach this conversation's chat in ${config.AGENT} any more (${why}). Start a new conversation with me and I'll open a fresh chat.`
@@ -159,24 +157,28 @@ async function afterSend(task: Task, d: SendData): Promise<void> {
   if (d.behindQuestionBox) {
     // T3 won't let the companion answer its question box: the message waits behind it
     // the chat's title is the owner's to read: where others read the thread, it goes to the owner's private thread
-    const [ch, tts] =
-      task.case && publicThread(task, d.place) ? await conversations.ownerSpot(task) : at(task, d.place);
-    await chat.noteOnly(
-      ch,
-      tts,
+    const line =
       ":raised_hand: The agent is waiting on a question box in T3, and T3 won't let me answer it from here." +
-        ` Answer it in the T3 app (chat "${(task.title || '').slice(0, 60)}"); the agent reads your message right after.`,
-    );
+      ` Answer it in the T3 app (chat "${(task.title || '').slice(0, 60)}"); the agent reads your message right after.`;
+    const to =
+      task.case && publicThread(task, d.place)
+        ? await conversations.aim(task, 'owner')
+        : await conversations.aim(task, 'asker', { at: d.place, person: d.by });
+    await note({ ...to, line });
   } else if (queued && d.decision) {
-    const [ch, tts] = await conversations.spot(task);
-    await chat.noteOnly(ch, tts, ':inbox_tray: The agent gets your decision when its current step ends');
+    await note({
+      ...(await conversations.aim(task, 'owner')),
+      line: ':inbox_tray: The agent gets your decision when its current step ends',
+    });
   } else if (queued && d.private) {
     // a plain receipt: what the agent is doing stays with the owner
-    const [ch, tts] = at(task, d.place);
-    await chat.noteOnly(ch, tts, ":inbox_tray: Got it. I'll read this as soon as I finish the step I'm on.");
+    await note({
+      ...(await conversations.aim(task, 'asker', { at: d.place, person: d.by })),
+      line: ":inbox_tray: Got it. I'll read this as soon as I finish the step I'm on.",
+    });
   } else if (queued) {
     const lead = ':inbox_tray: Queued: the agent reads this when its current step ends.';
-    later('side reply', () => sideReply(task, 'What is it doing right now?', d.ts, d.place, lead));
+    later('side reply', () => sideReply(task, 'What is it doing right now?', d.ts, d.place, lead, d.by));
   }
   const turnBy: TurnBy = d.decision ? 'decision' : d.other ? 'colleague' : 'owner';
   const turnPlace: Place = d.decision ? 'thread' : d.place; // a decision is answered where the work is
@@ -197,11 +199,11 @@ async function afterSend(task: Task, d: SendData): Promise<void> {
     last_status_at: 0,
   });
   const line = task.line;
-  if (line && line.ch !== where(task)[0]) {
+  if (line && line.ch !== conversations.where(task)[0]) {
     // the turn moved: its progress follows it
     await setLine(task, 'Continued where the newer message was written', ':seedling: continued below a newer message');
     task.line = null;
   }
-  if (!task.line && !quiet(task)) task.line = await postLine(...where(task), THINKING);
+  if (!task.line && !quiet(task)) task.line = await postLine(conversations.progress(task), THINKING);
   save();
 }

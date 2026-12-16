@@ -7,7 +7,7 @@ import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { fileText, folderNames, mtimeNsOf, pathExists, statOf } from '@/core/files.ts';
 import type { PostOptions } from '@agentlab/platform/chat';
 import { briefs } from '@/features/briefs/index.ts';
-import { chat, send, sentError } from '@/features/channels/index.ts';
+import { chat, send, sentError, upload, type Aim } from '@/features/channels/index.ts';
 import { conversations, head as headOf, type HeadFacts } from '@/features/conversations/index.ts';
 import { say } from '@agentlab/platform/chat/when';
 import { COMP, config, log, owner, publishChannel } from '@/core/companion-config.ts';
@@ -92,11 +92,12 @@ function tooBig(paths: Iterable<string>): string {
 // What a draft's message is in the record: its preview to the owner, or the update posted to the channel.
 interface Delivery {
   source: 'notice' | 'post';
+  audience: 'owner' | 'thread'; // the preview is the owner's alone; the update is for everyone in its channel
   to: string;
   title: string;
 }
 
-const PREVIEW: Delivery = { source: 'notice', to: 'you', title: 'Draft preview' };
+const PREVIEW: Delivery = { source: 'notice', audience: 'owner', to: 'you', title: 'Draft preview' };
 
 // Post text plus screenshots (or a video) as one message, recorded once; returns where it landed.
 async function deliver(
@@ -116,7 +117,8 @@ async function deliver(
       ...message,
       filesOnly: true,
       upload: async () => {
-        const landed = await chat.upload(channel, threadTs, images, textMd, !threadTs); // a video: processed
+        const to: Aim = { channel, thread: threadTs, audience: as.audience };
+        const landed = await upload(to, images, textMd, !threadTs); // a video: processed
         ts = threadTs ? null : landed || null;
         return images.map((i) => basename(i));
       },
@@ -133,7 +135,16 @@ async function deliver(
 
 // A line to the owner in a draft's thread, recorded.
 function tell(dm: string, thread: string | null, title: string, post: PostOptions): Promise<string | null> {
-  return send({ source: 'notice', to: 'you', title, text: post.md ?? post.note ?? title, channel: dm, thread, post });
+  return send({
+    source: 'notice',
+    to: 'you',
+    title,
+    text: post.md ?? post.note ?? title,
+    channel: dm,
+    thread,
+    audience: 'owner',
+    post,
+  });
 }
 
 // draft key -> the ready.json mtime already reported as too big to preview. Exported for tests.
@@ -242,7 +253,7 @@ async function preview(key: string): Promise<void> {
   // a draft's thread stays where it began; a new one goes where approvals go, from the app it posts to
   const to = publishChannel() || null;
   const title = str(meta['title'] ?? key);
-  const dm = st?.dm ?? (await notices.place('approval', null, to, notices.about(to, 'post', null, '', title)))[0];
+  const dm = st?.dm ?? (await notices.place('approval', null, to, notices.about(to, 'post', null, '', title))).channel;
   const problem = tooBig(images);
   if (problem) {
     if (refused.get(key) !== mtime) {
@@ -415,6 +426,7 @@ export function finish(key: string, posting: boolean): Promise<void> {
       try {
         const sent = await deliver(channel, textMd, images, null, {
           source: 'post',
+          audience: 'thread',
           to: where,
           title: `Product update posted to ${where}`,
         });

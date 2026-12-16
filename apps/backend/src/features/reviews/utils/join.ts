@@ -1,7 +1,7 @@
 // Joining the batch: a requested review is added to it and its colleague kept posted on it; a queued review nobody asked for
 // that is no longer wanted leaves it.
 import { prUrl } from '@agentlab/core/pull-rules';
-import { chat } from '@/features/channels/index.ts';
+import { chat, note } from '@/features/channels/index.ts';
 import type { Asker, Origin, ReviewEntry } from './shapes.ts';
 import { askers, batch, queuedEntry } from './batch.ts';
 import { progress, show } from './card.ts';
@@ -82,16 +82,16 @@ export async function joinBatch(
   const by = origin?.by ?? null;
   let b = batch();
   if (!b) {
-    const [ch, thread] =
+    const { channel, thread } =
       origin && !by
-        ? [origin.channel, origin.thread_ts]
+        ? { channel: origin.channel, thread: origin.thread_ts }
         : await notices.place(
             'review',
             null,
             origin?.channel ?? null,
             notices.about(origin?.channel ?? null, 'review', by, '', item.id),
           );
-    b = { channel: ch, thread, card: null, prs: [] };
+    b = { channel, thread, card: null, prs: [] };
     state.review_batch = b;
   }
   const e: ReviewEntry = {
@@ -111,7 +111,12 @@ export async function joinBatch(
   if (origin && !by && (origin.channel !== b.channel || origin.thread_ts !== b.thread) && b.card) {
     const link = chat.link(b.channel ?? '', b.card);
     const where = link ? `[the review batch](${link})` : 'the review batch';
-    await chat.noteOnly(origin.channel, origin.thread_ts, addedMd(e.id ?? '', where));
+    await note({
+      channel: origin.channel,
+      thread: origin.thread_ts,
+      audience: 'thread',
+      line: addedMd(e.id ?? '', where),
+    });
   }
   return e;
 }

@@ -12,8 +12,9 @@ export { head, type Head, type HeadFacts, type HeadKind } from './utils/head.ts'
 export { kindOf, type Kind, type KindFacts } from './utils/kinds.ts';
 export { AskRefused, done, refused, settle, type Outcome } from './utils/outcome.ts';
 export { line, phaseOf, type Phase } from './utils/phases.ts';
+export { type Want } from './utils/audience.ts';
 export { placement, type PlaceFacts, type Placement } from './utils/placement.ts';
-export * as conversations from './utils/threads.ts';
+export * as conversations from './utils/conversations.ts';
 export { chatSteps, trace, type Other, type TraceEvent, type TraceFacts, type TraceLine } from './utils/trace.ts';
 export {
   FAILED_FOR_MS,

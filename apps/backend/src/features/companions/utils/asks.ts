@@ -226,7 +226,7 @@ export async function start(ask: TaskAsk, data: AskData, job: Job): Promise<Outc
   if (!text) return refused('Write what you want first.');
   const channel = ask.channel;
   const where = channel ? chat.channelRef(channel) : 'a channel the agent picks';
-  const dm = notices.dm(channel || null); // in the app it posts to, else home
+  const dm = conversations.ownerDm(channel || null); // in the app it posts to, else home
   const owner = chat.owner(dm);
   const whereTo = await projects.route('ask', text, '', '', chat.featureOn(chat.keyOf(dm), 'route_by_name'));
   // off on the hub, unless a routing rule says this work always waits for the owner
@@ -277,17 +277,28 @@ export async function start(ask: TaskAsk, data: AskData, job: Job): Promise<Outc
       text: `I couldn't start on it: ${err}`,
       channel: dm,
       thread: head,
+      audience: 'owner',
       post: { md: `:warning: I couldn't start on it: ${err}` },
     });
     COMP.event('failed', `Could not start: ${title}`, { task: key(dm, head), detail: err, ok: false });
     return refused(`Could not start it: ${err}.`);
   }
-  const t = newTask(dm, head, tid, title, folder, head, await tasks.postLine(dm, head, tasks.THINKING), whereTo, {
-    preview: review,
-    audit: tasks.audit(owner, 'from the hub'),
-    party: machine.partyOf(null, null, owner),
-    sending_rules: briefs.sendingFingerprint(),
-  });
+  const t = newTask(
+    dm,
+    head,
+    tid,
+    title,
+    folder,
+    head,
+    await tasks.postLine({ channel: dm, thread: head, audience: 'owner' }, tasks.THINKING),
+    whereTo,
+    {
+      preview: review,
+      audit: tasks.audit(owner, 'from the hub'),
+      party: machine.partyOf(null, null, owner),
+      sending_rules: briefs.sendingFingerprint(),
+    },
+  );
   machine.beginTurn(t, 'owner', 'thread');
   log.info('ask started', tid);
   COMP.event('started', title, { task: key(dm, head), detail: 'from the hub' });

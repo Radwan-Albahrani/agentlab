@@ -2,7 +2,7 @@
 // followed, when it already is) in the batch; a stack's pull requests one at a time.
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { stamp } from '@agentlab/platform/utils/time';
-import { chat } from '@/features/channels/index.ts';
+import { chat, note } from '@/features/channels/index.ts';
 import { GitHubError } from '@/features/github/index.ts';
 import type { Task } from '@/features/tasks/index.ts';
 import type { Origin, ReviewStack, Source } from './shapes.ts';
@@ -94,7 +94,10 @@ export async function fromTask(task: Task, given: unknown): Promise<[string[], s
     trigger_ts: task.trigger_ts || task.thread_ts,
     via: task.audit ? task.audit.via : 'from a task',
   };
-  if (by) origin.by = by;
+  if (by) {
+    origin.by = by;
+    chat.heard(task.channel, task.thread_ts, task.thread_ts, by); // the task's own thread is its person's
+  }
   const done = await askAll(prs, stacks, origin, by, 'agent');
   log.info(`${keyOf(task)}: the agent handed ${prs.length} PRs and ${stacks.length} stacks to review`);
   return [
@@ -193,7 +196,12 @@ export async function askStack(
   };
   state.review_stacks = [...stacksNow(), s];
   const label = stackLabel(repo, number);
-  await chat.noteOnly(origin.channel, origin.thread_ts, stackStarted(label, still));
+  await note({
+    channel: origin.channel,
+    thread: origin.thread_ts,
+    audience: 'thread',
+    line: stackStarted(label, still),
+  });
   await advance(s, members);
   if (s.state !== 'reviewing') await endStack(s);
   save();
@@ -280,6 +288,6 @@ async function endStack(s: ReviewStack): Promise<void> {
     ? `${OFF} The pull requests not reviewed yet were left.`
     : `stopped at ${short(s.current ?? '')}; the PRs above it were left.`;
   const md = stackEnded(label, s.state === 'stopped', stopped);
-  if (s.origin) await chat.noteOnly(s.origin.channel, s.origin.thread_ts, md);
+  if (s.origin) await note({ channel: s.origin.channel, thread: s.origin.thread_ts, audience: 'thread', line: md });
   log.info(`${s.id}: ${s.state}`);
 }

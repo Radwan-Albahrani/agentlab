@@ -301,7 +301,7 @@ test('a follow-up T3 refuses is not retried: the turn ends as it stands, saying 
   t3Quiet();
   spyOn(t3, 'send').mockResolvedValue({ ok: false, error: 'T3 is down' });
   snap('completed', 'Done.');
-  const t = aTask({ extra: { channel: 'D9' } });
+  const t = aTask({ extra: { channel: 'D_OWNER' } });
   await tasks.tick(t);
   expect(machine.outcome(t)).toBe('silent');
   expect(machine.nudgedAt(t)).toBe(''); // never sent: nothing waits for a run
@@ -327,7 +327,7 @@ test('a turn that stays silent after its follow-up says so only where the owner 
   t3Quiet();
   followUps();
   for (const [channel, shown] of [
-    ['D9', true], // the owner's own DM
+    ['D_OWNER', true], // the owner's own DM
     ['C9', false], // a channel thread others read
   ] as const) {
     bot.reset();
@@ -345,7 +345,7 @@ test('a turn that stays silent after its follow-up says so only where the owner 
 test('a turn that said it had nothing to say, or answered, gets no silent line', async () => {
   t3Quiet();
   followUps();
-  const quiet = aTask({ extra: { channel: 'D9', thread: 'T_Q' } });
+  const quiet = aTask({ extra: { channel: 'D_OWNER', thread: 'T_Q' } });
   await agentSends(quiet, [{ type: 'no_action', why: 'a thanks' }]);
   snap('completed', 'x');
   await tasks.tick(quiet);
@@ -801,7 +801,7 @@ test('without the quick model a status ask gets the plain summary', async () => 
   spyOn(t3, 'triage').mockResolvedValue({ ok: false, text: '', error: 'down' });
   snap('completed', 'x', { running: true });
   spyOn(t3, 'record').mockResolvedValue({ ...IDLE_RECORD, last_answer: 'Half way through the migration.' });
-  await tasks.followUp(aTask({ extra: { channel: 'D9' } }), 'status?', null, '9.6', 'thread'); // the owner's own DM
+  await tasks.followUp(aTask({ extra: { channel: 'D_OWNER' } }), 'status?', null, '9.6', 'thread'); // the owner's own DM
   expect(bot.text()).toContain('Half way through the migration');
   bot.reset();
   await tasks.followUp(aTask(), 'status?', null, '9.7', 'thread'); // a channel thread: others read it

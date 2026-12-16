@@ -105,7 +105,7 @@ test("the status reply quotes the agent's last words only where the owner alone 
   spyOn(t3, 'record').mockResolvedValue({ last_answer: 'Reading the private brief.' } as Awaited<
     ReturnType<typeof t3.record>
   >);
-  await tasks.statusReply(aTask({ extra: { channel: 'D9' } }), '9.2', 'thread');
+  await tasks.statusReply(aTask({ extra: { channel: 'D_OWNER' } }), '9.2', 'thread');
   expect(JSON.stringify(bot.messages.at(-1) ?? {})).toContain('Reading the private brief.');
   bot.reset();
   await tasks.statusReply(aTask({ extra: { channel: 'C9' } }), '9.2', 'thread');

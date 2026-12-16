@@ -7,9 +7,8 @@ import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { moveRetry } from '@/features/tasks/machine.ts';
 import { now } from '@/core/utils/clock.ts';
-import { where } from './follow-up.ts';
 import { ended, finishTurn, nextInLine } from './finish.ts';
-import { COMP, autoRetry, config, log } from './host.ts';
+import { COMP, autoRetry, config, conversations, log } from './host.ts';
 import * as machine from './lifecycle.ts';
 import { isReview, postLine, quiet, setLine } from './lines.ts';
 import { closeLine } from './progress.ts';
@@ -58,7 +57,7 @@ export async function retryTransient(task: Task, s: t3.Snapshot, at: number): Pr
   r.at = at + wait;
   const line = `:hourglass_flowing_sand: The model is busy, so I'll say "continue" in ${wait / SECOND_MS} s (${n}/${RETRY_WAITS_MS.length})`;
   if (task.line) await setLine(task, 'Retrying soon', line);
-  else if (!quiet(task)) task.line = await postLine(...where(task), line);
+  else if (!quiet(task)) task.line = await postLine(conversations.progress(task), line);
   return true;
 }
 
@@ -86,7 +85,7 @@ export function pausedLine(resumesAt: number | null): string {
 export async function sayLine(task: Task, words: string, emoji: string): Promise<void> {
   if (quiet(task)) return;
   const note = `${emoji} ${words}`;
-  task.line ??= await postLine(...where(task), note);
+  task.line ??= await postLine(conversations.progress(task), note);
   if (task.line) await chat.update(task.line.ch, task.line.ts, words, { note, aloud: words });
   Object.assign(task, { last_status: note, last_status_at: now() });
 }

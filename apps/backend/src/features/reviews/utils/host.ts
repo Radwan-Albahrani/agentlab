@@ -7,7 +7,7 @@ import { lazy, registry } from '@/core/utils/lazy.ts';
 import type { BoxPlain } from '../box.service.ts';
 import type { briefs as Briefs } from '@/features/briefs/index.ts';
 import type { GitHub } from '@/features/github/index.ts';
-import type { head as Head } from '@/features/conversations/index.ts';
+import type { conversations as Conversations, head as Head } from '@/features/conversations/index.ts';
 import type { send as Send } from '@/features/channels/index.ts';
 import type { notices as Notices } from '@/features/outbox/index.ts';
 import type {
@@ -20,6 +20,7 @@ import type {
 
 export interface Companion {
   readonly box: BoxPlain; // the files of a review outbox
+  readonly conversations: typeof Conversations; // where a message for the owner or an asker goes
   readonly head: typeof Head; // the head every conversation opens with
   readonly jobs: typeof Jobs;
   readonly later: typeof Later;
@@ -41,6 +42,7 @@ const use = companion.use;
 
 export { COMP, config, log } from '@/core/companion-config.ts';
 export const boxes = lazy(() => use().box);
+export const conversations = lazy(() => use().conversations);
 export const head = (...args: Parameters<typeof Head>): ReturnType<typeof Head> => use().head(...args);
 export const send = (...args: Parameters<typeof Send>): ReturnType<typeof Send> => use().send(...args);
 export const jobs = lazy(() => use().jobs);

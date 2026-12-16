@@ -255,7 +255,7 @@ export async function quietChat(
   via: string,
   tier: 'default' | 'standard',
 ): Promise<[Task | null, string]> {
-  const dm = slack().dmOwner();
+  const dm = conversations.slackOwnerDm();
   const whereTo = await projects.route('errand');
   const text = prompt(folder) + tasks.instructionsFor(dm, notices.about(dm, 'errand', null, whereTo.project, ''));
   const [tid, err] = await chatState.open(
@@ -418,7 +418,8 @@ export async function deliver(task: Task, it: Item): Promise<void> {
   let dm = '';
   let ts = '';
   try {
-    dm = await chat.openDm(ask.to);
+    const to = await conversations.aim(null, 'asker', { person: ask.to, dm: true });
+    dm = to.channel;
     const said = nudgeText(owner, text);
     ts = chat.must(
       await send({
@@ -428,8 +429,7 @@ export async function deliver(task: Task, it: Item): Promise<void> {
         title: `Reminded ${name}`,
         notify: firstSentence(text, 200),
         text: said,
-        channel: dm,
-        thread: null,
+        ...to,
         post: { md: said },
       }),
       'the reminder',
@@ -495,6 +495,8 @@ export async function snoozed(msg: Message): Promise<boolean> {
       text: said,
       channel: msg.channel,
       thread: null,
+      audience: 'asker',
+      person: who,
       post: { md: `:zzz: ${said}` },
     });
   } catch (error) {

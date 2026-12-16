@@ -2099,14 +2099,10 @@ function said(text: string): boolean {
 
 describe('the Reviews switch', () => {
   const OFF = 'Reviews are turned off right now.';
-  const askedBy = (by: string, extra: Partial<Origin> = {}): Origin => ({
-    channel: 'D_ALEXBOT',
-    thread_ts: '83.1',
-    trigger_ts: '83.1',
-    via: 'chat',
-    by,
-    ...extra,
-  });
+  const askedBy = (by: string, extra: Partial<Origin> = {}): Origin => {
+    chat.heard('D_ALEXBOT', '83.1', '83.1', by); // the message they asked in, as the listener hears it
+    return { channel: 'D_ALEXBOT', thread_ts: '83.1', trigger_ts: '83.1', via: 'chat', by, ...extra };
+  };
 
   test('off: the owner still starts a review by a link in chat', async () => {
     setSettings({ reviews: false });

@@ -7,7 +7,7 @@ import { compareNames, nameOf } from '@agentlab/core/people-names';
 import { emailOf } from '@agentlab/core/person-rules';
 import { REMINDER_REPLY_VIA } from '@agentlab/core/vacation-rules';
 import { cases } from '@/features/cases/index.ts';
-import { chat, send as sendOut, type Outgoing } from '@/features/channels/index.ts';
+import { chat, note, send as sendOut, type Aim, type Outgoing } from '@/features/channels/index.ts';
 import { conversations } from '@/features/conversations/index.ts';
 import { COMP, config, log } from '@/core/companion-config.ts';
 import { gate, notices } from '@/features/outbox/index.ts';
@@ -535,7 +535,7 @@ export async function offer(task: Task, it: Item): Promise<void> {
   const held = attachments.held(it);
   if (held) md += `\n:no_entry: Held back: ${held}`;
   if (machine.party(task).kind !== 'owner') md += `\n\nAsked by **${chat.name(machine.party(task).user)}**`;
-  const [at, atThread] = await notices.place('approval', task);
+  const to = await notices.place('approval', task);
   const isEdit = Boolean(post.edit);
   const k = keyOf(task);
   const card = await sendOut({
@@ -544,8 +544,7 @@ export async function offer(task: Task, it: Item): Promise<void> {
     to: 'you',
     title: isEdit ? 'Edit this?' : 'Post this?',
     text: md,
-    channel: at,
-    thread: atThread,
+    ...to,
     post: {
       md,
       note: isEdit ? 'Nothing has been changed yet.' : 'Nothing has been posted yet.',
@@ -557,7 +556,7 @@ export async function offer(task: Task, it: Item): Promise<void> {
     },
   });
   const ts = chat.must(card, 'the preview');
-  ledger.move(task, it, 'awaiting_owner', '', { card: { ch: at, ts }, md });
+  ledger.move(task, it, 'awaiting_owner', '', { card: { ch: to.channel, ts }, md });
   const what = isEdit ? `an edit of your message ${post.where ?? ''}` : `a message for ${where(post)}`;
   COMP.event('approval', `Asked you to check ${what}`, { task: k });
 }
@@ -596,20 +595,19 @@ export async function send(task: Task, it: Item): Promise<void> {
   const k = keyOf(task);
   const dest = where(post);
   const at: [string, string][] = [];
-  const places: [string, string | null][] = [];
+  const places: Aim[] = [];
   let ts = '';
   let cut = '';
   const files = attachments.ready(it);
   const what = post.poll ? 'Poll' : 'Message';
   const sentTo = post.to?.length ? `sent to ${dest}${fromOwn(post)}` : `posted in ${dest}`;
-  const row = (channel: string, text: string, upload: (() => Promise<readonly string[]>) | null): Outgoing => ({
+  const row = (to: Aim, text: string, upload: (() => Promise<readonly string[]>) | null): Outgoing => ({
     source: 'post',
     task: k,
     to: dest,
     title: `${what} ${sentTo}`,
     text,
-    channel,
-    thread: post.thread ?? null,
+    ...to,
     filesOnly: !post.text,
     notify: firstSentence(text, 200),
     post: { md: text, previews: true },
@@ -623,8 +621,11 @@ export async function send(task: Task, it: Item): Promise<void> {
     } else {
       const recipients = post.to?.length ? post.to : [post.channel ?? ''];
       for (const [i, to] of recipients.entries()) {
-        const destId = post.to?.length ? await chat.openDm(to) : to;
-        places.push([destId, post.thread ?? null]);
+        // a person named is written to in their private chat; a channel the agent named is read by everyone in it
+        const place: Aim = post.to?.length
+          ? await conversations.aim(null, 'asker', { person: to, dm: true })
+          : { channel: to, thread: post.thread ?? null, audience: 'thread' };
+        places.push({ ...place, thread: post.thread ?? null });
         // the files go to every place once the last message is out, and are recorded with it
         const withFiles =
           files.length && i === recipients.length - 1
@@ -634,11 +635,11 @@ export async function send(task: Task, it: Item): Promise<void> {
               }
             : null;
         if (post.text) {
-          ts = chat.must(await sendOut(row(destId, post.text, withFiles)), 'the message');
+          ts = chat.must(await sendOut(row(places[i] ?? place, post.text, withFiles)), 'the message');
           cut ||= chat.partial(); // the first part is out: never sent again
-          at.push([destId, ts]);
+          at.push([place.channel, ts]);
         } else if (withFiles) {
-          await sendOut(row(destId, '', withFiles));
+          await sendOut(row(places[i] ?? place, '', withFiles));
         }
       }
     }
@@ -658,18 +659,19 @@ export async function send(task: Task, it: Item): Promise<void> {
   let line = `:white_check_mark: ${what} ${sent}${link ? ` · [open](${link})` : ''}`;
   if (post.poll) {
     line += ` · closes ${say(post.poll.closes, 'day')}`;
-    let [dm, dmThread] = inChannel(task)
+    let notice = inChannel(task)
       ? await notices.place('finished', null, task.channel)
       : await notices.place('finished', task);
-    if (inChannel(task) && dm === chat.dmOwner(task.channel)) [dm, dmThread] = await conversations.ownerSpot(task);
+    if (inChannel(task) && notice.channel === conversations.ownerDm(task.channel)) {
+      notice = await conversations.aim(task, 'owner');
+    }
     await sendOut({
       source: 'notice',
       task: k,
       to: 'you',
       title: `Poll in ${dest}`,
       text: `${post.poll.question} · in ${dest}`,
-      channel: dm,
-      thread: dmThread,
+      ...notice,
       post: {
         note: `:bar_chart: ${post.poll.question} · in ${dest}${link ? ` · [open](${link})` : ''}`,
         buttons: [['poll_close', 'Close the poll now', task.poll ?? '', null]],
@@ -677,8 +679,7 @@ export async function send(task: Task, it: Item): Promise<void> {
       },
     });
   }
-  const [ch, thread] = await conversations.ownerSpot(task);
-  await chat.noteOnly(ch, thread, line);
+  await note({ ...(await conversations.aim(task, 'owner')), line });
   ledger.move(task, it, 'sent', `${what} ${sent}${cut ? ` · ${cut} (not sent again)` : ''}`.slice(0, 400), {
     where: post.to?.length ? `to ${dest}` : `in ${dest}`,
     msgs: at.length ? at : null,
@@ -714,12 +715,10 @@ async function applyEdit(task: Task, it: Item, post: Post): Promise<void> {
   if (edited) edited.text = text;
   const [at, ts] = msgs[0] ?? ['', ''];
   const link = at && !chat.isDm(at) ? chat.permalink(at, ts) : '';
-  const [ch, thread] = await conversations.ownerSpot(task);
-  await chat.noteOnly(
-    ch,
-    thread,
-    `:pencil2: Edited the message ${post.where ?? ''}${link ? ` · [open](${link})` : ''}`,
-  );
+  await note({
+    ...(await conversations.aim(task, 'owner')),
+    line: `:pencil2: Edited the message ${post.where ?? ''}${link ? ` · [open](${link})` : ''}`,
+  });
   ledger.move(task, it, 'sent', '', { where: post.where ?? '' });
   COMP.sent({
     source: 'post',

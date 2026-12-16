@@ -1,6 +1,6 @@
 // A task's thinking line in its chat thread, and the tasks whose thread stays quiet.
 import { VACATION_DIGEST_VIA, VACATION_TEAM_VIA } from '@agentlab/core/vacation-rules';
-import { chat } from '@/features/channels/index.ts';
+import { chat, note, type Aim } from '@/features/channels/index.ts';
 import { now } from '@/core/utils/clock.ts';
 import * as machine from './lifecycle.ts';
 import type { Line, Place, Task } from './shapes.ts';
@@ -18,12 +18,12 @@ export function resetPosting(): void {
 
 // A new thinking line: {ch, ts, since}, or null when the app refused it. It is always edited where it was posted,
 // whoever's turn it is now. One post at a time per thread: a second caller gets the first's line.
-export function postLine(ch: string, tts: string, note: string): Promise<Line | null> {
-  const at = `${ch}\u0000${tts}`;
+export function postLine(to: Aim & { thread: string }, line: string): Promise<Line | null> {
+  const ch = to.channel;
+  const at = `${ch}\u0000${to.thread}`;
   const flying = posting.get(at);
   if (flying) return flying;
-  const post = chat
-    .noteOnly(ch, tts, note)
+  const post = note({ ...to, line })
     .then((ts): Line | null => (ts ? { ch, ts, since: now() } : null))
     .finally(() => {
       if (posting.get(at) === post) posting.delete(at);
@@ -33,9 +33,9 @@ export function postLine(ch: string, tts: string, note: string): Promise<Line | 
 }
 
 // A new turn's thinking line: the one standing is reused (put back to "thinking"), else one is posted.
-export async function openLine(task: Task, ch: string, tts: string): Promise<void> {
+export async function openLine(task: Task, to: Aim & { thread: string }): Promise<void> {
   if (task.line) await setLine(task, 'thinking…', THINKING);
-  else task.line = await postLine(ch, tts, THINKING);
+  else task.line = await postLine(to, THINKING);
 }
 
 export async function setLine(task: Task, text: string, note: string): Promise<void> {

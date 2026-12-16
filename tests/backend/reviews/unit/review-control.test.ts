@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, mock, setSystemTime, spyOn, te
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FILES } from '#tests/backend/support/companion/env.ts';
+import { chat } from '#backend/src/features/channels/index.ts';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
 import * as requests from '#backend/src/features/cases/utils/requests.ts';
@@ -124,13 +125,10 @@ const dm = (ts: string, text: string, who = AUTHOR): Json => ({
 });
 
 // A colleague's ask in chat, as fromSlack makes its origin.
-const askedBy = (user: string): Origin => ({
-  channel: 'D_ALEXBOT',
-  thread_ts: '1.0',
-  trigger_ts: '1.0',
-  via: 'test',
-  by: user,
-});
+const askedBy = (user: string): Origin => {
+  chat.heard('D_ALEXBOT', '1.0', '1.0', user); // the message they asked in, as the listener hears it
+  return { channel: 'D_ALEXBOT', thread_ts: '1.0', trigger_ts: '1.0', via: 'test', by: user };
+};
 
 // What the companion posted in the author's direct chat with it, plain text.
 const told = (): string[] => bot.messages.filter((m) => m['channel'] === 'D_ALEXBOT').map((m) => String(m['text']));

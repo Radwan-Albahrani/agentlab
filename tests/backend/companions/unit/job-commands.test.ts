@@ -167,6 +167,14 @@ test('help, tagged in a channel too', async () => {
   expect(await say('<@BCOMPANION> help', OWNER, 'C1')).toBe(jobCommands.HELP);
 });
 
+test("a job command tagged in a channel is answered in the owner's DM, never in the channel others read", async () => {
+  await say('<@BCOMPANION> jobs', OWNER, 'C1');
+  const to = bot.messages.map((m) => m['channel']);
+  expect(to.length).toBeGreaterThan(0);
+  expect(to.every((c) => c === 'D_OWNER')).toBe(true);
+  expect(await say('cancel 2', OWNER, 'D_OWNER')).toBe('Cancelled: Review acme/app#7.'); // the listing is the DM's
+});
+
 test('the words are read by code', () => {
   expect(jobCommands.parse('Jobs')).toEqual({ kind: 'list' });
   expect(jobCommands.parse('cancel 1, 3.')).toEqual({

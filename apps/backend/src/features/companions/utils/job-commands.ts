@@ -7,6 +7,7 @@ import { jobs as jobsCalls, type JobAction, type JobView } from '@agentlab/core/
 import { clip } from '@agentlab/core/text-rules';
 import { jobsApi } from '@agentlab/platform/queue';
 import { send } from '@/features/channels/index.ts';
+import { conversations } from '@/features/conversations/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { jobs } from '@/features/tasks/index.ts';
 import { firstSentence } from '@agentlab/platform/chat/text';
@@ -223,13 +224,16 @@ async function actOn(picked: Listed[], verb: Verb, by: string): Promise<string> 
   return lines.join('\n');
 }
 
-// The owner's words, if they are a job command: it is done and answered here (true); else false, and they go on as
-// any other message.
-export async function handle(ch: string, thread: string, words: string, by: string): Promise<boolean> {
+// The owner's words, if they are a job command: it is done and answered where only they read (true): where they wrote
+// when that is their own chat, else in their DM, whatever channel they tagged the companion in; else false, and they go
+// on as any other message.
+export async function handle(written: string, thread: string, words: string, by: string): Promise<boolean> {
   const cmd = parse(words);
   if (!cmd) return false;
+  const to = await conversations.aim(null, 'owner', { here: [written, thread] });
+  const ch = to.channel; // the numbers and the yes are kept for the chat they were answered in
   const reply = (text: string) =>
-    send({ source: 'notice', to: 'you', title: firstSentence(text, 80), text, channel: ch, thread, notify: text });
+    send({ source: 'notice', to: 'you', title: firstSentence(text, 80), text, ...to, notify: text });
   switch (cmd.kind) {
     case 'help':
       await reply(HELP);

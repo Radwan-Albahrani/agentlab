@@ -321,6 +321,7 @@ export async function post(
     title: text,
     channel: here[0],
     thread: here[1],
+    audience: 'owner',
     blocks: [blocks, [...blocks.slice(0, 1), ...plainBlocks]].map((b) => [...b, ...filesLine(files)]),
   });
   if (ts === null) throw new Error(sentError().slice(0, 200));
@@ -364,6 +365,7 @@ export async function gone(here: readonly [string, string], copy: string, whoNam
     title: `${whoName} deleted a message`,
     channel: here[0],
     thread: here[1],
+    audience: 'owner',
     blocks: [blocks],
   });
   if (ts === null) throw new Error(sentError().slice(0, 200));

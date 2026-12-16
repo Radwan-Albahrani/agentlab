@@ -102,6 +102,8 @@ async function tellAsker(e: ReviewEntry, asker: Asker): Promise<void> {
     text: plain,
     channel: asker.channel,
     thread: asker.thread,
+    audience: 'asker',
+    person: asker.user,
     notify: resultNotify(e),
     post: { md },
   });

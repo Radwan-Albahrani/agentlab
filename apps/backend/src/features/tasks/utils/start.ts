@@ -102,7 +102,8 @@ export async function start(
   // every task starts on the standard model; only it can hand the chat on (escalate), with a reason
   const tier = 'standard';
   prompt += briefs.standardStart(folder);
-  const status = await postLine(channel, threadTs, THINKING);
+  chat.heard(channel, threadTs, threadTs, guest || owner); // the message that starts the task is its person's
+  const status = await postLine({ channel, thread: threadTs, audience: 'asker', person: guest || owner }, THINKING);
   if (elsewhere) via ||= `in ${briefs.elsewhereWords(elsewhere[0])}`;
   const how = audit(guest || owner, via || chat.via(channel), approved ? owner : null);
   const task = newTask(channel, threadTs, '', title, folder, triggerTs, status, whereTo, {

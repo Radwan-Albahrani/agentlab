@@ -8,7 +8,7 @@
 import { basename } from 'node:path';
 import { stamp } from '@agentlab/platform/utils/time';
 import { briefs } from '@/features/briefs/index.ts';
-import { chat, send, sentError } from '@/features/channels/index.ts';
+import { chat, note as postNote, send, sentError } from '@/features/channels/index.ts';
 import { COMP, config, log } from '@/core/companion-config.ts';
 import * as mirror from './mirror.ts';
 import {
@@ -33,12 +33,6 @@ import { pyStr as str } from '@agentlab/platform/utils/json';
 import { conversations } from '@/features/conversations/index.ts';
 
 export type Side = 'copy' | 'private';
-
-// [channel, ts] of the case's private thread, or null (the owner's own task).
-export function of(task: Task): [string, string] | null {
-  const c = task.case;
-  return c ? [c.private.ch, c.private.ts] : null;
-}
 
 export const who = conversations.who;
 export const whoForAgent = conversations.whoForAgent;
@@ -121,28 +115,24 @@ machine.onPhase(conversations.update);
 
 // Post `md` where the owner follows the task.
 export async function note(task: Task, md: string, text: string | null = null): Promise<void> {
-  const [ch, ts] = await conversations.ownerSpot(task);
   await send({
     source: 'notice',
     to: 'you',
     task: keyOf(task),
     title: text || firstSentence(noEmoji(md), 150) || 'Update',
-    channel: ch,
-    thread: ts,
+    ...(await conversations.aim(task, 'owner')),
     post: { md },
   });
 }
 
 // `md` for the owner only, where the placement table puts what is for them alone (never a thread others read).
 async function tellOwner(task: Task, md: string): Promise<void> {
-  const [ch, ts] = await conversations.ownerSpot(task);
   await send({
     source: 'notice',
     to: 'you',
     task: keyOf(task),
     title: firstSentence(noEmoji(md), 150) || 'Update',
-    channel: ch,
-    thread: ts,
+    ...(await conversations.aim(task, 'owner')),
     post: { md },
   });
 }
@@ -171,16 +161,16 @@ export async function moved(task: Task, text: string, ts: string): Promise<void>
     to: 'you',
     task: keyOf(task),
     title: 'You wrote in the copy',
-    channel: priv.ch,
-    thread: priv.ts,
+    ...(await conversations.aim(task, 'owner')),
     post: { md: `**You** (written in the copy):\n${shown}` },
   });
   const link = chat.permalink(priv.ch, priv.ts);
-  await chat.noteOnly(
-    copy.ch,
-    copy.ts,
-    link ? `↪ moved to [🔒 You ↔ ${config.NAME}](${link})` : `↪ moved to 🔒 You ↔ ${config.NAME}`,
-  );
+  await postNote({
+    channel: copy.ch,
+    thread: copy.ts,
+    audience: 'owner',
+    line: link ? `↪ moved to [🔒 You ↔ ${config.NAME}](${link})` : `↪ moved to 🔒 You ↔ ${config.NAME}`,
+  });
   await chat.react(copy.ch, ts, 'leftwards_arrow_with_hook');
 }
 
@@ -238,8 +228,8 @@ ledger.onChange(async (task, it) => {
 
 // The owner talks to the companion about a case: privately, answered in the case's private thread only.
 export async function ask(task: Task, text: string, files: Json[] | null, ts: string): Promise<void> {
-  const c = of(task);
-  if (!c) return;
+  if (!task.case) return;
+  const to = await conversations.aim(task, 'owner');
   if (machine.running(task)) {
     queue(task, { by: chat.owner(task.channel), text, files, ts });
     await send({
@@ -247,8 +237,7 @@ export async function ask(task: Task, text: string, files: Json[] | null, ts: st
       to: 'you',
       task: keyOf(task),
       title: 'Queued',
-      channel: c[0],
-      thread: c[1],
+      ...to,
       post: { md: `:hourglass_flowing_sand: ${config.NAME} is still answering ${who(task)}; it reads this next.` },
     });
     return;
@@ -273,13 +262,12 @@ export async function ask(task: Task, text: string, files: Json[] | null, ts: st
       to: 'you',
       task: keyOf(task),
       title: 'Could not ask',
-      channel: c[0],
-      thread: c[1],
+      ...to,
       post: { md: `:warning: I couldn't pass that on: ${t3.replyText(res)}` },
     });
     return;
   }
-  await chat.react(c[0], ts, 'eyes');
+  await chat.react(to.channel, ts, 'eyes');
   heard(task, chat.owner(task.channel), text, files, { private: true });
   COMP.event('private', `You asked ${config.NAME}`, { task: keyOf(task), detail: chat.ask(text).trim() });
   const now = stamp();
@@ -297,7 +285,7 @@ export async function ask(task: Task, text: string, files: Json[] | null, ts: st
     last_status_at: 0,
     ...(rules ? { sending_rules: briefs.sendingFingerprint() } : {}),
   });
-  await tasks.openLine(task, c[0], c[1]);
+  if (to.thread) await tasks.openLine(task, { ...to, thread: to.thread, audience: 'owner' });
   save();
 }
 
@@ -317,6 +305,7 @@ export async function deliver(task: Task, it: Item): Promise<void> {
   const text = it.text ?? '';
   const title = firstSentence(noEmoji(text), 200);
   let cut = '';
+  const there = await conversations.aim(task, 'asker', { at: 'thread' });
   const ts = await send({
     source: 'message',
     task: keyOf(task),
@@ -324,27 +313,25 @@ export async function deliver(task: Task, it: Item): Promise<void> {
     title: `Message to ${who(task)}`,
     notify: title,
     text,
-    channel: task.channel,
-    thread: task.thread_ts,
+    ...there,
     filesOnly: !text,
     post: { md: text },
     upload: async () => {
       cut = text ? chat.partial() : ''; // read before the files change what the app last said
-      if (attachments.ready(it).length) await attachments.upload(it, [[task.channel, task.thread_ts]]);
+      if (attachments.ready(it).length) await attachments.upload(it, [there]);
       return attachments.sentNames(it);
     },
   });
   if (text && ts === null) {
     const why = sentError() || `${chat.APP()} did not take the message`;
-    const [ch, tts] = await conversations.ownerSpot(task);
-    if (ch !== task.channel || tts !== task.thread_ts) {
+    const home = await conversations.aim(task, 'owner');
+    if (home.channel !== there.channel || home.thread !== there.thread) {
       await send({
         source: 'notice',
         to: 'you',
         task: keyOf(task),
         title,
-        channel: ch,
-        thread: tts,
+        ...home,
         post: { md: text, note: `:no_entry: Not sent to ${who(task)}: ${why}` },
       });
     }
@@ -364,6 +351,8 @@ export async function deliver(task: Task, it: Item): Promise<void> {
 // A long text that stopped partway: the first part is in the chat and is never sent again; the owner is told how far it got.
 export async function warnPartly(task: Task, how: string): Promise<void> {
   log.warn('a message went only partly:', task.thread, how);
-  const [ch, thread] = await conversations.ownerSpot(task);
-  await chat.noteOnly(ch, thread, `:warning: ${how}. What is out stays; the rest was not sent again.`);
+  await postNote({
+    ...(await conversations.aim(task, 'owner')),
+    line: `:warning: ${how}. What is out stays; the rest was not sent again.`,
+  });
 }
