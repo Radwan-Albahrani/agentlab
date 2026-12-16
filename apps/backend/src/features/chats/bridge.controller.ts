@@ -201,6 +201,7 @@ export class ChatsBridgeController extends Context.Service<
                         summary: input.summary,
                         url: input.url,
                         head: input.head,
+                        findings: input.findings,
                       }
                     : { state: input.state, problem: input.problem };
                 const handed = yield* b.features.reviews.handBack(input.id, caller(req), answer, ctx.now());

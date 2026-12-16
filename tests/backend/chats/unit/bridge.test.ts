@@ -620,9 +620,20 @@ describe('the bridge', () => {
       .values({ id: 'h2', runId: 'run1', kind: 'review', repo: 'o/r', number: 5, state: 'open', createdMs: 1000 })
       .run();
     expect((await post('/api/handovers/take', { id: 'h2' })).body).toEqual({ ok: true, taken: true });
-    const done = { id: 'h2', state: 'done', verdict: 'approve', summary: 'fine', url: 'u', head: 'abc123' };
+    const done = {
+      id: 'h2',
+      state: 'done',
+      verdict: 'approve',
+      summary: 'fine',
+      url: 'u',
+      head: 'abc123',
+      findings: 2,
+    };
     expect((await post('/api/handovers/done', done)).status).toBe(200);
-    expect(db.select().from(handovers).where(eq(handovers.id, 'h2')).get()).toMatchObject({ head: 'abc123' });
+    expect(db.select().from(handovers).where(eq(handovers.id, 'h2')).get()).toMatchObject({
+      head: 'abc123',
+      findings: 2, // the open findings of an approval, which the run fixes
+    });
   });
 
   test('a hand-over left open or taken by a run that is over is withdrawn when the companion looks', async () => {

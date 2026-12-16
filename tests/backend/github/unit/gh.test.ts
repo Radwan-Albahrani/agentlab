@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { Effect } from 'effect';
-import { checksOf, pullState, pulls } from '#backend/src/features/github/index.ts';
+import { checksOf, failedChecks, pullState, pulls } from '#backend/src/features/github/index.ts';
 
 test("gh's checks as one: a failure of any kind wins, then anything not passed yet", () => {
   expect(checksOf([])).toBe('');
@@ -10,6 +10,20 @@ test("gh's checks as one: a failure of any kind wins, then anything not passed y
   expect(checksOf([{ state: 'PENDING' }, { conclusion: 'ACTION_REQUIRED' }])).toBe('failing');
   expect(checksOf([{ conclusion: 'STARTUP_FAILURE' }])).toBe('failing');
   expect(checksOf([{ conclusion: 'STALE' }])).toBe('running'); // one it doesn't know never passes
+});
+
+test('the failed checks are named with where their log is: a check run by its name, a status by its context', () => {
+  expect(
+    failedChecks([
+      { name: 'test', conclusion: 'FAILURE', detailsUrl: 'https://github.com/acme/api/actions/runs/9/job/1' },
+      { name: 'lint', conclusion: 'SUCCESS', detailsUrl: 'https://github.com/acme/api/actions/runs/9/job/2' },
+      { context: 'ci/build', state: 'ERROR', targetUrl: 'https://ci.example/b/3' },
+    ]),
+  ).toEqual([
+    { name: 'test', url: 'https://github.com/acme/api/actions/runs/9/job/1' },
+    { name: 'ci/build', url: 'https://ci.example/b/3' },
+  ]);
+  expect(failedChecks(undefined)).toEqual([]);
 });
 
 test('a merge only takes the head that was checked', () => {
@@ -45,6 +59,7 @@ test("a pull request's state from gh: its checks as one, its files, its head; no
     files: ['a.ts', 'b.ts'],
     draft: true,
     head: 'h1',
+    failing: [],
   });
   expect(asked[0]?.slice(0, 3)).toEqual(['pr', 'view', '7']);
   expect(await Effect.runPromise(pullState(answer(1, view), pr))).toBeUndefined();

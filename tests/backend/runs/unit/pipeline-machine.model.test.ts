@@ -37,6 +37,8 @@ const EVENTS: PipelineEvent[] = [
   { type: 'review_fallback' },
   { type: 'reviewed', verdict: 'approve' },
   { type: 'reviewed', verdict: 'changes' },
+  { type: 'reviewed', verdict: 'approve', open: 1 },
+  { type: 'reviewed', verdict: 'approve', ciFailing: true },
   { type: 'fixed' },
   { type: 'merge_answer', yes: true },
   { type: 'merge_answer', yes: false },

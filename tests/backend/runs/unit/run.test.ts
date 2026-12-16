@@ -568,7 +568,8 @@ describe('prompts', () => {
     expect(a).toContain('docket/age-1-fix-login');
     expect(b).toContain('docket/age-2-fix-login');
     expect(a).toContain('Helpers you start through T3 (its delegate tool with a worktree) get checkouts of their own');
-    for (const text of [a, b, fixPrompt(w.deps, 'run1', facts, 1, 3)]) expect(text).not.toContain('worktree add');
+    for (const text of [a, b, fixPrompt(w.deps, 'run1', facts, 1, 3, 'changes')])
+      expect(text).not.toContain('worktree add');
     expect(folder(w.deps, 'run1')).not.toBe(folder(w.deps, 'run2'));
   });
 });

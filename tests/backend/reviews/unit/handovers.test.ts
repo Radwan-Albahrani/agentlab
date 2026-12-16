@@ -96,6 +96,7 @@ test('a handed pr is reviewed and its verdict handed back', async () => {
       summary: 'One bug',
       url: 'https://github.com/acme/app/pull/12#review',
       head: 'abc',
+      findings: 1,
     },
   ]);
   await handovers.tick(); // the same hand-over again: its job already ran
@@ -116,6 +117,14 @@ test('a clean published review is handed back as approve', async () => {
   expect(await handovers.follow(item('card-1'), '2020-01-01T00:00:00.000Z')).toBe(true);
   const handed = back[0];
   expect(handed?.state === 'done' && handed.verdict).toBe('approve');
+});
+
+test('an approval hands back how many findings it leaves open: its new ones and the earlier ones still standing', async () => {
+  const task = reviewTask(stamp());
+  const counts = { findings: 2, blocking: 0, open: 1, open_blocking: 0, qa: '' };
+  latestIs({ ...task, review: { ...task.review, counts } });
+  expect(await handovers.follow(item('card-1'), '2020-01-01T00:00:00.000Z')).toBe(true);
+  expect(back[0]).toMatchObject({ state: 'done', verdict: 'approve', findings: 3 });
 });
 
 test('without a github app or a published review the agent is told to review itself', async () => {
@@ -219,6 +228,7 @@ test('a hand-over of a head already reviewed and published hands that verdict ba
       summary: 'One bug',
       url: 'https://github.com/acme/app/pull/12#review',
       head: 'abc',
+      findings: 1,
     },
   ]);
 

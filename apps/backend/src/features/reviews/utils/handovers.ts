@@ -56,7 +56,12 @@ export async function withdrawn(item: HandoverData): Promise<void> {
 function verdictOf(r: ReturnType<typeof reviewOf>) {
   const c = r.counts;
   const changes = Boolean(c && (c.blocking || c.open_blocking));
-  return { verdict: changes ? ('changes' as const) : ('approve' as const), summary: r.summary ?? '', url: r.url ?? '' };
+  return {
+    verdict: changes ? ('changes' as const) : ('approve' as const),
+    summary: r.summary ?? '',
+    url: r.url ?? '',
+    findings: c ? c.findings + c.open : 0, // blocking or not: the run fixes each
+  };
 }
 
 // Ask for the review (the one request every source makes); -> when it was asked (the review to wait for starts then or

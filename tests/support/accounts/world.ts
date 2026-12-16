@@ -392,7 +392,12 @@ export class FakeGitHub {
   pr = {
     state: 'OPEN',
     isDraft: true,
-    statusCheckRollup: [{ conclusion: 'SUCCESS' }] as { conclusion: string; status?: string }[],
+    statusCheckRollup: [{ conclusion: 'SUCCESS' }] as {
+      conclusion: string;
+      status?: string;
+      name?: string;
+      detailsUrl?: string;
+    }[],
     files: [{ path: 'app/login.py' }],
     headRefOid: 'c0ffee1',
   };
