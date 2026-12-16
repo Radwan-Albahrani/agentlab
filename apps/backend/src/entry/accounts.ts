@@ -311,9 +311,15 @@ const accountsProgram = (valkey: ConnectionOptions, queues: Queues) =>
 
     const relay = Fastify();
     const channels = ChannelsMcp.make(
-      new ChannelTools(fileAsk(ctx.env.home), undefined, undefined, (name) => {
-        records.botMade(ctx, name);
-      }),
+      new ChannelTools(
+        fileAsk(ctx.env.home),
+        undefined,
+        undefined,
+        (name) => {
+          records.botMade(ctx, name);
+        },
+        async () => (await Effect.runPromise(signIns.pool.state)).accounts,
+      ),
     );
     const { link } = yield* AgentLinkAgentClient;
     yield* (yield* DocketMcpController).register(relay, chats, link, channels);
