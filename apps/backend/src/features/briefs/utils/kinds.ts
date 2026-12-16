@@ -27,6 +27,7 @@ import {
   outbox,
   ownAccount,
   ownerInThread,
+  publicSourceTurn,
   ownerReply,
   past,
   pollChanges,
@@ -200,6 +201,7 @@ export interface FollowUpBrief {
   reminder: boolean; // a colleague's follow-up on a task the owner approved
   colleague: { guest: string } | null; // the task is a private case with a colleague: who hears what
   ownerIn: { guest: string } | null; // the owner wrote in that thread
+  publicSource: { guest: string } | null; // someone else wrote in the public thread a private case came from
   between: readonly string[]; // the thread's messages since the last one acted on
   files: readonly string[]; // downloaded for the agent
   missing: readonly string[]; // files that could not be saved, each "name (why)"
@@ -215,6 +217,7 @@ export function followUp(f: FollowUpBrief): string {
   if (f.reminder) msg += followUpReminder(f.owner);
   if (f.colleague) msg += colleagueTurn(f.colleague.guest, f.owner);
   if (f.ownerIn) msg += ownerInThread(f.owner, f.ownerIn.guest);
+  if (f.publicSource) msg += publicSourceTurn(f.publicSource.guest, f.owner);
   const c = f.conversation;
   if (f.between.length) {
     const head = chat.ownAccount(c.channel)

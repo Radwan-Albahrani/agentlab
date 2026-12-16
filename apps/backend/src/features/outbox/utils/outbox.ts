@@ -140,6 +140,17 @@ export function resolve(task: Task, to: unknown): [string, string, string] {
     if (p.kind === 'colleague' && machine.caseMode(task) === 'private') {
       return ['', '', `"thread" is ${chat.name(p.user)}'s thread here: write their name as "to"`];
     }
+    // someone else's tag in the public thread a private case came from: "thread" there is read by everyone in it
+    const turn = machine.turn(task);
+    if (machine.caseMode(task) === 'private' && turn.place === 'source' && turn.by === 'colleague') {
+      const who = turn.who ? chat.name(turn.who) : 'someone';
+      return [
+        '',
+        '',
+        `"thread" is the public thread where ${who} asked, read by everyone in it: write "owner" for a note to` +
+          ` ${chat.name(owner())}, or ${who}'s name for ${who}`,
+      ];
+    }
     return ['thread', 'this thread', ''];
   }
   if (t.startsWith('#') || CHANNEL_ID.test(t) || chat.channels().some((c) => c.id === t)) {
