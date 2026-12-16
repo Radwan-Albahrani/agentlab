@@ -82,6 +82,8 @@ test('the page gets a heartbeat, the settings schema and task cards', async () =
     ['vacation', 'vacation_off'],
     ['vacation', 'vacation_team'],
     ['vacation', 'vacation_matters'],
+    ['vacation', 'vacation_channels'],
+    ['vacation', 'vacation_routes'],
     ['advanced', 'org'],
     ['advanced', 'default_project'],
     ['advanced', 'auto_retry'],

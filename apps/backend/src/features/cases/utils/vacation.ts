@@ -1,5 +1,5 @@
 // Vacation mode: while the owner is away, the messages in its scope (direct messages, group messages, and in the channels
-// the companion is in a mention of them or a reply to them in a thread they are in; the places they turned off aside) get a reply from the companion, in its own
+// the companion is in a mention of them, a reply to them in a thread they are in, or a post to the team in a team channel; the places they turned off aside) get a reply from the companion, in its own
 // name and marked as written on the owner's behalf. Each one is an errand-like case in the owner's DM: the agent drafts
 // the reply from the owner's own context, and a quick check reads the draft before it goes (vacation-review.ts): a clean
 // reply goes without the owner's OK, and what only the owner may answer is asked in Slack and Needs you. Reading uses the owner's Slack user token; nothing is written with it.
@@ -151,6 +151,7 @@ export function forgetThreads(): void {
 
 function whereOf(scope: Scope, ch: string, im: boolean): string {
   if (scope === 'dm' || scope === 'group') return `in ${SCOPE_WORDS[scope]}`;
+  if (scope === 'team') return `in ${SCOPE_WORDS[scope]} in ${chat.channelRef(ch)}`;
   return im ? `in ${privateChatWords(ch)}` : `in ${chat.channelRef(ch)}`;
 }
 
@@ -229,7 +230,8 @@ export async function noticed(msg: Message, toBot = false, reminder = ''): Promi
     bot: msg.bot,
     subtype: str(ev['subtype']),
   };
-  const scope = scopeOf({ ...base, toBot, inThread: lookup && (await ownerInThread(ch, thr)) });
+  const teamPost = isChannel(type) && v.channels.includes(ch) && (thr === null || thr === ts);
+  const scope = scopeOf({ ...base, toBot, teamPost, inThread: lookup && (await ownerInThread(ch, thr)) });
   if (!scope) return false;
   // the companion's own direct messages are its conversation with the owner, not a message to them
   if (scope === 'dm' && (await requests.ownDm(ch))) return false;
@@ -396,6 +398,18 @@ async function ownerAnswered(p: Request): Promise<boolean> {
   }
 }
 
+// A message noted as left alone, with why.
+function leftAlone(p: Request, scope: Scope, why: string): void {
+  const who = slack().name(p.user);
+  const asked = p.texts.join('\n').trim();
+  event(
+    VACATION_EVENTS.skipped,
+    heading(who, asked),
+    { to: who, detail: seenDetail(who, scope, p, asked, why) },
+    { user: p.user, conv: convOf(p), outcome: 'quiet' },
+  );
+}
+
 // One collected conversation, once it is quiet: skipped for a reason, or a turn that drafts its reply.
 export async function handle(p: Request, head: errands.Head = errands.noHead()): Promise<void> {
   const s = slack();
@@ -403,12 +417,7 @@ export async function handle(p: Request, head: errands.Head = errands.noHead()):
   const who = s.name(p.user);
   const asked = p.texts.join('\n').trim();
   const skip = (why: string): void => {
-    event(
-      VACATION_EVENTS.skipped,
-      heading(who, asked),
-      { to: who, detail: seenDetail(who, scope, p, asked, why) },
-      { user: p.user, conv: convOf(p), outcome: 'quiet' },
-    );
+    leftAlone(p, scope, why);
   };
   // a retry of a message already recorded in its case goes on from there, whatever has changed since
   const joined = head.joined && taskOf(head.joined.task);
@@ -671,8 +680,15 @@ export async function pastReplies(p: Request, asked: string): Promise<[string[],
 
 // The cheap first look (the quick tier): is this a message that asks nothing? null when the agent is out of usage: the
 // message then waits for the reset.
-async function firstLook(p: Request, who: string, owner: string, where: string, asked: string): Promise<Triage | null> {
-  const res = await t3.triage(briefs.vacationLook({ who, owner, where, asked }), 'quick', 'lowest');
+async function firstLook(
+  p: Request,
+  who: string,
+  owner: string,
+  where: string,
+  asked: string,
+  team: boolean,
+): Promise<Triage | null> {
+  const res = await t3.triage(briefs.vacationLook({ who, owner, where, asked, team }), 'quick', 'lowest');
   if (res.limited) {
     await waitForLimit(p, res.limited.resetsAt);
     return null;
@@ -727,8 +743,14 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
   const link = s.permalink(ch, p.ts);
   const where = whereOf(scope, ch, p.im);
   const dm = s.dmOwner();
-  const look = await firstLook(p, who, owner, where, asked);
+  const team = scope === 'team';
+  const look = await firstLook(p, who, owner, where, asked, team);
   if (!look) return;
+  // a post to the team that asks nothing gets no away note: nobody wrote to the owner
+  if (team && look.trivial) {
+    leftAlone(p, scope, 'nothing needed an answer');
+    return;
+  }
   const tiers = [`first look: quick tier (${look.trivial ? 'trivial' : 'not trivial'})`];
   // the head card in the owner's DM goes up only once the case can go on (a message that waits for the usage reset shows nothing)
   const postHead = (): Promise<string> =>
@@ -781,6 +803,16 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
     folder,
     toOwner: toThem,
     similar,
+    ...(team
+      ? {
+          team: {
+            channel: chat.channelRef(ch),
+            devs: vacationTeam.memberList().map((m) => ({ name: m.name, id: m.id })),
+            matters: vacationTeam.matters(),
+            routes: vacationTeam.routes(),
+          },
+        }
+      : {}),
   });
   prompt += tasks.instructionsFor(dm, notices.about(ch, 'errand', p.user, whereTo.project, asked));
   if (!card.thread) {

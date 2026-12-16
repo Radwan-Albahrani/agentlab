@@ -2,11 +2,13 @@
 // comes to settings with), the choices of its modes, and the features each chat app's transport makes possible.
 import {
   DEFAULT_DIGEST_TIME,
+  VACATION_CHANNELS,
   VACATION_DIGEST_TIME,
   VACATION_MATTERS,
   VACATION_NOTE,
   VACATION_OFF,
   VACATION_ON,
+  VACATION_ROUTES,
   VACATION_TEAM,
   VACATION_UNTIL,
 } from '@agentlab/core/vacation-rules';
@@ -113,6 +115,22 @@ function vacationTeamFields(name: string): Field[] {
       type: 'text',
       default: '',
       help: `${name} reminds someone only when the work has stalled against this (and of a broken main or a blocker), at most once a day, in their working hours.`,
+      group: 'vacation',
+    },
+    {
+      key: VACATION_CHANNELS,
+      label: 'Team channels',
+      type: 'places',
+      default: [],
+      help: `${name} also takes a post in these channels that is not a reply: it hands it to the right person, or looks into it if it is technical.`,
+      group: 'vacation',
+    },
+    {
+      key: VACATION_ROUTES,
+      label: 'Who handles what',
+      type: 'text',
+      default: '',
+      help: `Who outside your dev team takes what, with their Slack ids, for ${name} to hand a team post to.`,
       group: 'vacation',
     },
   ];

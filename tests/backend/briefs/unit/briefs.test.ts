@@ -327,6 +327,46 @@ test('vacation mode', () => {
   );
 });
 
+test('vacation mode: a post to the team', () => {
+  const team = {
+    channel: '<#C1>',
+    devs: [
+      { name: 'Alex', id: 'U2' },
+      { name: 'Jo', id: 'U3' },
+    ],
+    matters: 'Payments first.',
+    routes: 'Sam Ops (<@U1>): operations: tree records, stakeholders',
+  };
+  const post = {
+    ...ASK,
+    where: 'in a post to the team in <#C1>',
+    asked: 'Hi team, could you update these records?',
+    team,
+  };
+  const text = briefs.vacation(post);
+  expect(text).toMatchSnapshot('vacation, a post to the team');
+  expect(text).toContain('Ali posted in <#C1> while Sam is away until Dec 20');
+  expect(text).not.toContain('Ali wrote to Sam');
+  // the guidance: dev team, goals and the routes, each as the owner wrote it
+  expect(text).toContain('Dev team: Alex (<@U2>), Jo (<@U3>).');
+  expect(text).toContain('Payments first.');
+  expect(text).toContain('Sam Ops (<@U1>): operations: tree records, stakeholders');
+  // who to tag is worked out from the channel's history and the post, the guidance only hints
+  expect(text).toContain("<#C1>'s history, read-only");
+  expect(text).toContain('a hint, never a replacement for 1 and 2');
+  expect(text).toContain('never tag someone the post already tags');
+  expect(text).toContain('do not try to do the work');
+  expect(text).toContain('send {"type": "no_action"');
+  // nothing written: it says so, and a reply that is not for a team post carries none of it
+  expect(briefs.vacation({ ...post, team: { ...team, devs: [], matters: '', routes: '' } })).toContain(
+    "Who outside the dev team handles what, in Sam's words: none written",
+  );
+  expect(briefs.vacation(ASK)).not.toContain('A post to the team');
+  expect(
+    briefs.vacationLook({ who: 'Ali', owner: 'Sam', where: 'in a post to the team', asked: 'thanks', team: true }),
+  ).toMatchSnapshot('vacation look, a post to the team');
+});
+
 test('vacation team and digest', () => {
   const team = {
     owner: 'Sam',

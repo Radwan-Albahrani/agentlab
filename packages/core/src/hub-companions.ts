@@ -473,6 +473,8 @@ export const VacationInfo = z.object({
     .array(z.object({ id: z.string(), github: z.array(z.string()), missing: z.array(z.enum(['github'])) }))
     .optional(),
   matters: z.string().optional(), // the goals and criteria the team's work is judged against
+  channels: z.array(z.string()).optional(), // the team channels' ids: a top-level post there is taken as a post to the team
+  routes: z.string().optional(), // who outside the dev team handles what, with their Slack ids
 });
 export type VacationInfo = z.infer<typeof VacationInfo>;
 

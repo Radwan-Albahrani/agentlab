@@ -261,7 +261,7 @@ export const Request = z.strictObject({
   held: z.boolean().optional(), // vacation mode's: the sender was told a reply is on its way
   reminder: z.string().optional(), // the team reminder this message replies to: the case's first message
   last: z.number().optional(),
-  scope: z.enum(['dm', 'group', 'mention', 'thread', 'bot']).optional(), // vacation mode's: what kind of message it is
+  scope: z.enum(['dm', 'group', 'mention', 'team', 'thread', 'bot']).optional(), // vacation mode's: what kind of message it is
 });
 export type Request = z.infer<typeof Request>;
 
