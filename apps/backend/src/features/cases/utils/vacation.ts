@@ -123,7 +123,8 @@ const WITH_OWNER_MS = 30 * 60_000;
 const WITHOUT_OWNER_MS = 2 * 60_000;
 const threads = new Map<string, { at: number; has: boolean }>();
 
-// Whether the owner started or wrote in this channel thread (read with their token; a failed read says no, uncached).
+// Whether this channel thread is the owner's: they started or wrote in it, someone in it named them, or the companion
+// answered there for them (read with their token; a failed read says no, uncached).
 export async function ownerInThread(ch: string, thread: string): Promise<boolean> {
   const k = `${ch} ${thread}`;
   const seen = threads.get(k);
@@ -133,7 +134,13 @@ export async function ownerInThread(ch: string, thread: string): Promise<boolean
       .ownerClient()
       .conversations.replies({ channel: ch, ts: thread, limit: CONTEXT.thread.read });
     const owner = ownerIn('slack');
-    const has = ((res.messages ?? []) as Json[]).some((m) => str(m['user']) === owner);
+    // the owner wrote in it, someone in it named them, or the companion already answered there on their behalf
+    const has = ((res.messages ?? []) as Json[]).some(
+      (m) =>
+        str(m['user']) === owner ||
+        str(m['text']).includes(`<@${owner}>`) ||
+        isOwn({ ts: str(m['ts']), text: str(m['text']) }),
+    );
     threads.set(k, { at: Date.now(), has });
     return has;
   } catch (error) {
