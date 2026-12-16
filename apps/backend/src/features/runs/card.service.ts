@@ -353,11 +353,12 @@ export class RunsCardService extends Context.Service<RunsCardService, RunsCardAp
         const key = whoKey(by);
         if (isRunning(was) && ROLE_OF_STAGE[was.stage] !== role) {
           const to = (yield* boards.status(board.id, issue.status))?.name ?? 'another status';
-          // a move made in Linear never stops a run: its owner is asked, Stop or Keep
-          if (cause === 'linear') {
+          // a move made in Linear never stops a run: its owner is asked, Stop or Keep, and only a person's move asks
+          if (cause !== 'linear') yield* stopRun(issue, key, `moved to ${to}`);
+          else if (by.kind === 'person') {
             const text = `It was moved to ${to} in Linear while it works on it. Stop the run?`;
             yield* askStop(was, issue, board, text, by);
-          } else yield* stopRun(issue, key, `moved to ${to}`);
+          }
         }
         if (issue.start && role !== 'ready') yield* issues.save(issue.id, { start: null });
         if (role === 'ready') yield* readied(yield* issues.get(issue.id), board, by);
