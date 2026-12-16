@@ -480,6 +480,20 @@ test('the person already answered: left alone, nothing started', async () => {
   expect(events('vacation_skipped')[0]?.detail).toContain('you already answered');
 });
 
+test('the person writes back before the message settles: left alone, and the trace says why', async () => {
+  on();
+  await hear(dm('yo, did you watch it yet?'));
+  expect(pending()).toHaveLength(1);
+  await hear(dm('not yet, tonight', { user: OWNER }));
+  expect(pending()).toEqual([]);
+  await settle();
+  expect(prompts).toEqual([]);
+  const skipped = events('vacation_skipped');
+  expect(skipped).toHaveLength(1);
+  expect(skipped[0]?.detail).toContain('you already answered');
+  expect(skipped[0]?.detail).toContain('did you watch it yet?');
+});
+
 test('turned off before the turn starts: left alone', async () => {
   on();
   await hear(dm('are you around?'));

@@ -200,9 +200,11 @@ function ownerWrote(ev: Json): void {
   const im = ch.startsWith('D') || ch.startsWith('G') || str(ev['channel_type']) === 'mpim';
   const pending = record().pending;
   const k = convKey(ch, thr, im);
-  if (pending[k]) {
+  const p = pending[k];
+  if (p) {
     delete pending[k];
     save();
+    leftAlone(p, p.scope ?? (p.im ? 'dm' : 'mention'), 'you already answered');
   }
 }
 
