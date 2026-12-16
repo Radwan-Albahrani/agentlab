@@ -94,6 +94,7 @@ function secrets(w: World, channel: string, files: Record<string, string>): void
 
 const running: ChannelActor[] = [];
 afterEach(async () => {
+  setSystemTime();
   await settled();
   for (const a of running.splice(0)) await a.stop();
   for (const app of apps.splice(0)) await app.close();

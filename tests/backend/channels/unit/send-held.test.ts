@@ -4,7 +4,7 @@
 import { fresh, slack } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { messages } from '@agentlab/platform/companion/tables';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { chat, send, useSlack } from '#backend/src/features/channels/index.ts';
 import { needsWhere } from '#backend/src/features/companions/utils/companion-db.ts';
 import { schema } from '#backend/src/features/tasks/index.ts';
@@ -43,7 +43,7 @@ const needing = () =>
   COMP.db
     .select({ id: tasks.id })
     .from(tasks)
-    .where(needsWhere())
+    .where(and(eq(tasks.id, CASE), needsWhere()))
     .all()
     .map((t) => t.id);
 const reply = () =>
