@@ -184,11 +184,13 @@ function groupOf(e: Json): string {
   return 'agents';
 }
 
-// The feed, newest first: the viewer's companions' events and, for an admin, the server's (storage, deploys, secrets,
-// restarts; never its rescans), at most `each` of every source, each with the filter it falls under.
+// The feed, newest first: the viewer's own companions' events (an admin sees no one else's: they hold the owner's
+// private words and the messages sent) and, for an admin, the server's (storage, deploys, secrets, restarts; never its
+// rescans), at most `each` of every source, each with the filter it falls under.
 function feed(v: View, comps: Companion[], snapshot: Snapshot, each: number): Json[] {
   const events: Json[] = [];
   for (const c of comps) {
+    if (!mineCompanion(v.ctx, c.name)) continue;
     for (const e of c.events.slice(0, each)) if (e.kind !== 'live') events.push({ ...e, source: c.name });
   }
   if (shown(v.ctx, 'page.services')) {

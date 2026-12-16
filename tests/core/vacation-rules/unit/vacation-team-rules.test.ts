@@ -207,6 +207,43 @@ test('"snooze" and its forms ask for quiet; anything else does not', () => {
   expect(snoozeDays('thanks, on it')).toBeNull();
 });
 
+const NAMES = { U_ALI: 'Ali', U_BO: 'Bo' };
+const NOTES = [
+  'Payments matter more than the docs this week, so let the docs slide',
+  'Bo is struggling since the move, go easy on them',
+  'Keep it light',
+];
+const quoting = (text: string, to = 'U_ALI'): string =>
+  nudgeRefusal(emptyLedger(), ask({ to }), ['U_ALI', 'U_BO'], 'The release', MON_10, 'UTC', {
+    text,
+    notes: NOTES,
+    names: NAMES,
+  });
+
+test("a nudge repeating eight words of the person's private notes is refused, in any case and punctuation", () => {
+  expect(quoting('Payments matter more than the docs this week, please review')).toBe(
+    'it repeats a note you kept for your digest',
+  );
+  expect(quoting('PAYMENTS: matter more than the DOCS... this week')).toBe(
+    'it repeats a note you kept for your digest',
+  );
+  // seven words of it are no quote
+  expect(quoting('Payments matter more than the docs this, please review')).toBe('');
+});
+
+test('a note that names another teammate is refused on four words, and not when it is that teammate who is reminded', () => {
+  expect(quoting('FYI struggling since the move, so the PR may be late')).toBe(
+    'it repeats a private note about another teammate',
+  );
+  expect(quoting('FYI struggling since the move, so the PR may be late', 'U_BO')).toBe('');
+  expect(quoting('You are struggling, so the PR may be late')).toBe(''); // three words are not a quote
+});
+
+test('a note of a few words is never matched, and a nudge with none of the notes goes', () => {
+  expect(quoting('Keep it light, please review the PR')).toBe('');
+  expect(quoting('Your PR waits for review (pr:a/b#1:review)')).toBe('');
+});
+
 test('a nudge is marked as written on the persons behalf and says how to stop', () => {
   const text = nudgeText('Sam Rivers', 'PR #1 waits for review.');
   expect(text.startsWith("🌿 On Sam's behalf while they're away:\n")).toBe(true);

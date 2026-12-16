@@ -14,7 +14,7 @@ import {
   t3Quiet,
   taskAt,
 } from '#tests/backend/support/companion/harness.ts';
-import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { canState, IllegalStateError as Refused } from '@agentlab/platform/utils/machine';
 import { MINUTE_MS, epochMs, stamp } from '@agentlab/platform/utils/time';
@@ -641,6 +641,53 @@ test("the owner asking in the colleague's thread is answered in that thread", as
   expect(owners.map((i) => i.text)).toEqual(['@BCOMPANION bro why is there n+1', '@BCOMPANION updates?']); // as written
   expect(ledger.items(t).at(-1)?.to).toBe('colleague');
   expect(ledger.items(t).at(-1)?.side).toBeTruthy();
+});
+
+// The digest a side answer is written from holds the owner's private messages: it is asked without them wherever the
+// owner does not read alone.
+describe('a side answer where others read gets a digest without the owner private words', () => {
+  let asks: boolean[] = [];
+  const digestAsks = (): boolean[] => asks;
+  beforeEach(() => {
+    asks = [];
+    spyOn(t3, 'digest').mockImplementation((_tid, opts) => {
+      asks.push(opts?.shared === true);
+      return Promise.resolve('record');
+    });
+  });
+
+  test("the owner's status ask in the colleague's thread", async () => {
+    const t = await aCase();
+    await ended(t);
+    await tasks.followUp(t, '<@BCOMPANION> updates?', null, '60.4', 'thread');
+    await settled();
+    expect(digestAsks()).toEqual([true]);
+  });
+
+  test("the owner's queued follow-up in the colleague's thread, answered there on the side", async () => {
+    const t = await aCase();
+    spyOn(t3, 'send').mockResolvedValue({ ok: true, delivery: 'queued' });
+    await tasks.followUp(t, '<@BCOMPANION> bro why is there n+1', null, '60.3', 'thread');
+    await settled();
+    expect(digestAsks()).toEqual([true]);
+  });
+
+  test("a colleague's status ask in a shared case", async () => {
+    const t = await aCase();
+    await ended(t);
+    if (t.case) t.case.mode = 'shared';
+    await tasks.followUp(t, 'any update?', null, '60.5', 'thread', 'U_ALEX');
+    await settled();
+    expect(digestAsks()).toEqual([true]);
+  });
+
+  test('the owner asking in their private thread still gets the whole record', async () => {
+    const t = await aCase();
+    await ended(t);
+    await tasks.followUp(t, 'status?', null, '61.5', 'case');
+    await settled();
+    expect(digestAsks()).toEqual([false]);
+  });
 });
 
 test('the owner asking privately is answered privately', async () => {

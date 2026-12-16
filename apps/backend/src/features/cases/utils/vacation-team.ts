@@ -405,7 +405,11 @@ export async function deliver(task: Task, it: Item): Promise<void> {
         ? 'it has no text'
         : text.length > NUDGE_MAX_CHARS
           ? 'it is long'
-          : nudgeRefusal(team(), ask, members(), matters(), now, fallbackZone());
+          : nudgeRefusal(team(), ask, members(), matters(), now, fallbackZone(), {
+              text,
+              notes: notes(),
+              names: Object.fromEntries(members().map((id) => [id, chat.name(id)])),
+            });
   if (why) {
     hold(why);
     return;

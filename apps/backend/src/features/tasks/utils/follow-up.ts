@@ -53,7 +53,9 @@ export function keepsPrivate(task: Task, by: string): boolean {
 export async function sideReply(task: Task, question: string, ts: string, place: Place, lead = ''): Promise<void> {
   const [ch, tts] = at(task, place);
   question = question.replace(BTW, '').trim() || question;
-  const res = await t3.triage(briefs.sideAnswer(question, await t3.digest(task.thread)));
+  // where the owner doesn't read alone, the quick model never sees their private messages to the chat
+  const shared = !readByOwnerAlone(task, place);
+  const res = await t3.triage(briefs.sideAnswer(question, await t3.digest(task.thread, { shared })));
   let text = res.ok ? res.text.trim() : '';
   if (!text && !lead) {
     await statusReply(task, ts, place);

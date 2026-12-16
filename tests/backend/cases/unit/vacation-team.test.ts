@@ -467,6 +467,34 @@ test('outside the working hours or on a weekend the agents message is held', asy
   expect(ledger.items(task).every((i) => i.state === 'refused')).toBe(true);
 });
 
+test("a reminder repeating the person's private digest notes is held, and says why; one that only shares a few words goes", async () => {
+  on();
+  reply.record().active = true; // a stay that is under way: its first pass would clear the notes
+  reply.record().notes = [
+    { at: MON_10, text: 'Payments matter more than the docs this week, so let the docs slide completely' },
+    { at: MON_10, text: `${chat.name('U_BO')} is struggling since the move, go easy on them for now` },
+  ];
+  const task = await look();
+  // eight words of the first note, word for word
+  await agentSends(task, [
+    nudge('U_ALI', ['a'], { text: 'FYI: payments matter more than the docs this week, so please review' }),
+  ]);
+  // a note about Bo, quoted to Ali: held on four words
+  await agentSends(task, [
+    nudge('U_ALI', ['b'], { text: 'Heads up: struggling since the move, so the PR may be late' }),
+  ]);
+  expect(sentTo('D_U_ALI')).toEqual([]);
+  const held = ledger.items(task).filter((i) => i.state === 'refused');
+  expect(held.map((i) => i.history.at(-1)?.[2])).toEqual([
+    'it repeats a note you kept for your digest',
+    'it repeats a private note about another teammate',
+  ]);
+  expect(events('vacation_team_nudged')).toEqual([]);
+  // the reminder's own words, with the two words "payments matter" in them, go
+  await agentSends(task, [nudge('U_ALI', ['c'], { text: 'Payments matter: your PR waits for review' })]);
+  expect(sentTo('D_U_ALI')).toHaveLength(1);
+});
+
 test('instructions gate it: nothing outside them is sent unless it is urgent', async () => {
   on();
   const task = await look();

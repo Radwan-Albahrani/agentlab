@@ -639,9 +639,57 @@ export interface NudgeAsk {
   urgent: string; // '', or one of NUDGE_URGENT
 }
 
+// What a reminder's words are held against: the person's private notes (kept in reply to a digest) and the names of the
+// team (id -> name), to tell the notes that are about another teammate.
+export interface NudgeContent {
+  text: string;
+  notes: readonly string[];
+  names: Readonly<Record<string, string>>;
+}
+
+export const NOTE_SPAN = 8; // words of a note a reminder may not repeat verbatim
+export const NOTE_ABOUT_SPAN = 4; // the same for a note that names another teammate than the one reminded
+const MIN_NOTE_SPAN = 4; // a note shorter than this is never matched on its few words
+
+const wordsOf = (s: string): string[] => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+// Where `phrase` occurs whole in `words` (consecutive words).
+function hasRun(words: readonly string[], phrase: readonly string[]): boolean {
+  if (!phrase.length) return false;
+  const first = phrase[0];
+  for (let i = 0; i + phrase.length <= words.length; i++) {
+    if (words[i] === first && phrase.every((w, j) => words[i + j] === w)) return true;
+  }
+  return false;
+}
+
+// Why a reminder's text repeats a private note ('' when it does not): a verbatim run of NOTE_SPAN words of a note (the
+// whole note when it is shorter, from MIN_NOTE_SPAN words), or NOTE_ABOUT_SPAN of a note that names another teammate.
+export function noteQuoted(to: string, c: NudgeContent): string {
+  const said = wordsOf(c.text);
+  const others = Object.entries(c.names)
+    .filter(([id]) => id !== to)
+    .flatMap(([, name]) => wordsOf(name).filter((w) => w.length >= 2));
+  for (const note of c.notes) {
+    const words = wordsOf(note);
+    if (words.length < MIN_NOTE_SPAN) continue;
+    const about = others.some((n) => words.includes(n));
+    const span = Math.min(about ? NOTE_ABOUT_SPAN : NOTE_SPAN, words.length);
+    for (let i = 0; i + span <= words.length; i++) {
+      if (hasRun(said, words.slice(i, i + span))) {
+        return about
+          ? 'it repeats a private note about another teammate'
+          : 'it repeats a note you kept for your digest';
+      }
+    }
+  }
+  return '';
+}
+
 // Why a nudge may not go now ('' when it may). The agent's own reasons are never enough: these are built-in limits, the
 // same for everyone: one message to a teammate in their local day, only in their working hours, the same reminder not
-// again for NUDGE_REPEAT_DAYS, nothing while they asked for quiet.
+// again for NUDGE_REPEAT_DAYS, nothing while they asked for quiet, and never the person's private notes. `content`: the
+// words it would carry, held against those notes.
 export function nudgeRefusal(
   l: TeamLedger,
   ask: NudgeAsk,
@@ -649,9 +697,12 @@ export function nudgeRefusal(
   instructions: string,
   now: number,
   fallbackZone: string,
+  content?: NudgeContent,
 ): string {
   if (!members.includes(ask.to)) return 'that person is not on the team';
   if (!ask.keys.length) return 'it names nothing to remind of';
+  const quoted = content ? noteQuoted(ask.to, content) : '';
+  if (quoted) return quoted;
   if (ask.urgent !== '' && !(NUDGE_URGENT as readonly string[]).includes(ask.urgent)) return 'unknown urgency';
   const urgent = ask.urgent !== '';
   if (!instructions.trim() && !urgent) return 'you have not said what matters, and it is not urgent';

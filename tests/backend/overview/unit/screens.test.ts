@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { diskOf, summarize } from '@agentlab/core/storage';
+import { viewerOf } from '@agentlab/platform/auth';
 import { addT3 } from '#tests/backend/support/hub/t3db.ts';
 import { agentState, containerNames, domainOf } from '#backend/src/core/utils/stacks.ts';
 import { displaySettings } from '#backend/src/features/display/index.ts';
@@ -60,6 +61,22 @@ describe('home', () => {
     // not an admin: her companions' events only, none of the server's
     const hers = ((await activity(as('sara@example.com'), 'all', 0)) as { events: Json[] }).events;
     expect(hers.filter((e) => e['source'] === 'server')).toEqual([]);
+  });
+
+  test('an admin who does not own a companion sees none of its events in the feed or on Home', async () => {
+    const cluster = t.hub.cluster();
+    const base = viewAs(t);
+    const ops: ReturnType<typeof viewAs> = {
+      ...base,
+      ctx: { ...base.ctx, viewer: viewerOf(cluster, 'ops@example.com', true) },
+    };
+    const owner = ((await activity(as('admin@example.com'), 'all', 0)) as { events: Json[] }).events;
+    expect(owner.some((e) => e['source'] === 'scout')).toBe(true); // the owner's own feed has them
+    const feed = ((await activity(ops, 'all', 0)) as { events: Json[] }).events;
+    expect(feed.filter((e) => e['source'] !== 'server')).toEqual([]);
+    expect(feed.some((e) => e['source'] === 'server')).toBe(true); // the server's own events still show to an admin
+    const home = ((await overview(ops)) as { activity: Json[] }).activity;
+    expect(home.filter((e) => e['source'] !== 'server')).toEqual([]);
   });
 
   test('one agent state: up and answering is online, up and silent is not', async () => {

@@ -408,8 +408,10 @@ function local(iso: string | null | undefined): string {
 }
 
 // A compact record of a chat for a side answer: what was asked, its progress messages, its latest steps, workers, PRs
-// and open question. Times are local.
-export async function digest(tid: string): Promise<string> {
+// and open question. Times are local. `shared`: the answer goes where the owner does not read alone, so the digest holds
+// none of the owner's messages to the chat, the agent's replies to them or its steps: only what it runs, its request,
+// workers and PRs.
+export async function digest(tid: string, { shared = false }: { shared?: boolean } = {}): Promise<string> {
   const [snap, rec] = await Promise.all([snapshot(tid, '9999'), record(tid)]);
   const lines = [
     `Now: ${say()}`,
@@ -421,16 +423,18 @@ export async function digest(tid: string): Promise<string> {
     const request = (rec.first_ask.split('---')[0] ?? '').split(/\s+/).filter(Boolean).join(' ').slice(0, 700);
     lines.push(`The request: ${request}`);
   }
-  lines.push(
-    'Messages to it since (oldest first):',
-    ...rec.asks.slice(1).map(([at, t]) => `- [${local(at)}] ${t.slice(0, 300)}`),
-    'Its progress messages (oldest first):',
-    ...rec.said.map(([at, t]) => `- [${local(at)}] ${t.slice(0, 300)}`),
-    'Its latest steps (oldest first):',
-    ...rec.steps.map((x) => `- ${x}`),
-  );
+  if (!shared) {
+    lines.push(
+      'Messages to it since (oldest first):',
+      ...rec.asks.slice(1).map(([at, t]) => `- [${local(at)}] ${t.slice(0, 300)}`),
+      'Its progress messages (oldest first):',
+      ...rec.said.map(([at, t]) => `- [${local(at)}] ${t.slice(0, 300)}`),
+      'Its latest steps (oldest first):',
+      ...rec.steps.map((x) => `- ${x}`),
+    );
+  }
   for (const [w, title, isRunning] of snap.workers) {
-    const last = rec.worker_steps[w] ?? [];
+    const last = shared ? [] : (rec.worker_steps[w] ?? []);
     lines.push(
       `Worker "${title ?? ''}": ${isRunning ? 'running' : 'finished'}${last.length ? `; last: ${last.at(-1) ?? ''}` : ''}`,
     );
