@@ -672,6 +672,7 @@ describe('asking in a chat', () => {
       party: machine.partyOf('U_ALEX'),
     });
     t.audit = tasks.audit('U_ALEX', 'in a DM');
+    chat.heard('D_ALEXBOT', '85.1', '85.1', 'U_ALEX'); // the message that started the task, as the listener heard it
     machine.openCase(t, 'own', { ch: 'D_OWNER', ts: '900.1' }, { ch: 'D_OWNER', ts: '899.1' });
     machine.beginTurn(t, 'colleague', 'thread');
     const links = [`https://github.com/${REPO}/pull/5922`, `https://github.com/${REPO}/pull/5923`];
@@ -2099,14 +2100,10 @@ function said(text: string): boolean {
 
 describe('the Reviews switch', () => {
   const OFF = 'Reviews are turned off right now.';
-  const askedBy = (by: string, extra: Partial<Origin> = {}): Origin => ({
-    channel: 'D_ALEXBOT',
-    thread_ts: '83.1',
-    trigger_ts: '83.1',
-    via: 'chat',
-    by,
-    ...extra,
-  });
+  const askedBy = (by: string, extra: Partial<Origin> = {}): Origin => {
+    chat.heard('D_ALEXBOT', '83.1', '83.1', by); // the message they asked in, as the listener hears it
+    return { channel: 'D_ALEXBOT', thread_ts: '83.1', trigger_ts: '83.1', via: 'chat', by, ...extra };
+  };
 
   test('off: the owner still starts a review by a link in chat', async () => {
     setSettings({ reviews: false });

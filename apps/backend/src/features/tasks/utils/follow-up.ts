@@ -4,7 +4,7 @@ import { firstSentence, mins, noEmoji, quote } from '@agentlab/platform/chat/tex
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { epochMs } from '@agentlab/platform/utils/time';
 import { briefs } from '@/features/briefs/index.ts';
-import { chat, send } from '@/features/channels/index.ts';
+import { chat, note, send } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import * as attachments from './attachments.ts';
 import { now } from '@/core/utils/clock.ts';
@@ -50,8 +50,14 @@ export function keepsPrivate(task: Task, by: string): boolean {
 
 // Answer a side question with the quick model from the chat's record, without messaging the chat, at `place`: where
 // it was asked. `lead`: a line before the answer. Falls back to the plain status summary (to just `lead`, if given).
-export async function sideReply(task: Task, question: string, ts: string, place: Place, lead = ''): Promise<void> {
-  const [ch, tts] = at(task, place);
+export async function sideReply(
+  task: Task,
+  question: string,
+  ts: string,
+  place: Place,
+  lead = '',
+  by: string = chat.owner(task.channel),
+): Promise<void> {
   question = question.replace(BTW, '').trim() || question;
   // where the owner doesn't read alone, the quick model never sees their private messages to the chat
   const shared = !readByOwnerAlone(task, place);
@@ -67,8 +73,7 @@ export async function sideReply(task: Task, question: string, ts: string, place:
     task: keyOf(task),
     to: toOf(task),
     title: firstSentence(noEmoji(text), 150),
-    channel: ch,
-    thread: tts,
+    ...(await conversations.aim(task, 'asker', { person: by, at: place })),
     post: { md: text, note: "Side answer · the agent wasn't interrupted" },
   });
   if (task.case) {
@@ -78,45 +83,6 @@ export async function sideReply(task: Task, question: string, ts: string, place:
   }
   task.seen_ts = ts; // keeps the question out of sinceLast
   save();
-}
-
-// [channel, thread] the turn under way shows its progress in: where its message was written (machine.place).
-export function where(task: Task): [string, string] {
-  return at(task, machine.inT3(task) ? 't3' : machine.place(task));
-}
-
-// [channel, thread] of a chat place ('thread' | 'case'); 't3' has none: a turn the owner started in T3 is answered
-// there, and asking where to post it is a bug, refused rather than sent to the task's thread.
-export function at(task: Task, place: Place): [string, string] {
-  if (place === 't3') {
-    throw new machine.IllegalStateError(`a turn started in T3 is answered in T3: nothing of it goes to ${chat.APP()}`);
-  }
-  if (place === 'case') {
-    const c = cases.of(task);
-    if (!c) throw new Error('a case place needs a case');
-    return c;
-  }
-  if (place === 'source') {
-    if (!task.source_ch || !task.source_thread) throw new Error('a source place needs the thread the case came from');
-    return [task.source_ch, task.source_thread];
-  }
-  if (place === 'owner_dm') {
-    if (!task.owner_dm) throw new Error("an owner_dm place needs the task's thread in the owner's private chat");
-    return [chat.dmOwner(task.channel), task.owner_dm];
-  }
-  return [task.channel, task.thread_ts];
-}
-
-// A task that began without a thread in the chat app (a team look: `thread_ts` is '') gets one the first time something
-// has to reach the owner; whatever posts for such a task asks here first.
-export async function ensureThread(task: Task): Promise<void> {
-  if (!task.thread_ts) await conversations.openQuiet(task);
-}
-
-// Where the turn's reply to this thread, and the agent's questions, go (machine.finalGoesTo).
-export async function answerPlace(task: Task): Promise<[string, string]> {
-  await ensureThread(task);
-  return at(task, machine.finalGoesTo(task));
 }
 
 // A new message for the task's chat, written at `place`: it is answered there. by: who wrote it (null: the owner);
@@ -156,7 +122,7 @@ export async function followUp(
   }
   const priv = keepsPrivate(task, who);
   if (answer === null && typed && isSideQuestion(msg) && !files?.length && !picked && !priv) {
-    await sideReply(task, msg, ts, place);
+    await sideReply(task, msg, ts, place, '', who);
     return;
   }
   // the owner's own words to the agent make a reply held for them stale
@@ -233,13 +199,11 @@ export async function passOn(task: Task, text: string, ts: string, by: string): 
 // handed to the agent as theirs (never as the owner's word).
 export async function answered(task: Task, msg: Message): Promise<void> {
   const app = chat.appLabel(chat.appOf(msg.channel));
-  const [ch, thread] = await conversations.ownerSpot(task);
   const said = msg.text.trim() || (msg.files.length ? '(files only)' : '');
-  await chat.noteOnly(
-    ch,
-    thread,
-    `:speech_balloon: **${chat.name(msg.user ?? '')}** answered on ${app}:\n${quote(said)}`,
-  );
+  await note({
+    ...(await conversations.aim(task, 'owner')),
+    line: `:speech_balloon: **${chat.name(msg.user ?? '')}** answered on ${app}:\n${quote(said)}`,
+  });
   await followUp(task, msg.text, msg.files.length ? msg.files : null, msg.ts, 'thread', msg.user, false, app);
 }
 
@@ -251,7 +215,7 @@ export async function sinceLast(
   place: Place = 'thread',
 ): Promise<[string[], string[]]> {
   const seen = task.seen_ts || task.trigger_ts;
-  const [ch, thread] = place === 'source' ? at(task, place) : [task.channel, task.thread_ts];
+  const [ch, thread] = place === 'source' ? conversations.at(task, place) : [task.channel, task.thread_ts];
   const msgs = await chat.threadMessages(ch, thread, ts, seen); // from `seen`: a long thread's tail
   return chat.transcript(
     msgs.filter(
@@ -281,14 +245,12 @@ export async function statusReply(task: Task, ts: string, place: Place): Promise
     if (pr['url']) out.push(`:link: [PR #${str(pr['number'])}](${str(pr['url'])})`);
   }
   if (s.requests.length) out.push(":question: It's waiting on your answer to a question above.");
-  const [ch, tts] = at(task, place);
   await send({
     source: 'message',
     task: keyOf(task),
     to: toOf(task),
     title: `Still working${since}`,
-    channel: ch,
-    thread: tts,
+    ...(await conversations.aim(task, 'asker', { at: place })),
     post: { md: out.join('\n\n'), note: "Status from T3 · the agent wasn't interrupted" },
   });
   task.seen_ts = ts; // keeps the "status?" out of sinceLast

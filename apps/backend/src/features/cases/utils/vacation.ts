@@ -52,7 +52,7 @@ import {
 import { ANSWERED_READ, CONTEXT } from '@agentlab/platform/chat/context';
 import { handle as jobHandler } from '@agentlab/platform/queue';
 import { briefs } from '@/features/briefs/index.ts';
-import { chat, send, slack } from '@/features/channels/index.ts';
+import { chat, send, slack, type Aim } from '@/features/channels/index.ts';
 import { config, log, ownerIn } from '@/core/companion-config.ts';
 import * as cases from './cases.ts';
 import * as errands from './errands.ts';
@@ -599,15 +599,13 @@ async function join(task: Task, p: Request, scope: Scope, sent: string | null, h
 // A person's message joined a case that is not theirs: the owner reads it in the case's own thread, with the way to the message.
 async function tellOwner(task: Task, p: Request, scope: Scope, who: string, said: string): Promise<void> {
   try {
-    const [ch, tts] = await conversations.spot(task, true);
     const link = slack().permalink(p.ch, p.ts);
     await send({
       source: 'notice',
       to: 'you',
       task: keyOf(task),
       title: `${who} wrote while you are away`,
-      channel: ch,
-      thread: tts,
+      ...(await conversations.aim(task, 'owner')),
       post: {
         md:
           `:herb: **${who}** wrote ${whereOf(scope, p.ch, p.im)} while you are away${link ? ` · [open](${link})` : ''}\n` +
@@ -724,7 +722,10 @@ async function tellSender(p: Request, text: string): Promise<void> {
   const s = slack();
   try {
     const owner = s.name(ownerIn('slack'));
-    const ch = p.im ? await chat.openDm(p.user) : p.ch;
+    // the thread they wrote in is read by everyone in it; a direct message only by them
+    const to: Aim = p.im
+      ? await conversations.aim(null, 'asker', { person: p.user, dm: true })
+      : { channel: p.ch, thread: p.thread_ts ?? p.ts, audience: 'thread' };
     const body = `${markerLine(owner)}\n${text}`;
     const ts = await send({
       source: 'vacation',
@@ -732,8 +733,7 @@ async function tellSender(p: Request, text: string): Promise<void> {
       title: 'Away note',
       notify: firstSentence(body, 200),
       text: body,
-      channel: ch,
-      thread: p.im ? null : (p.thread_ts ?? p.ts),
+      ...to,
       post: { md: body, note: `From ${owner}'s assistant` },
     });
     own(chat.must(ts, 'the holding reply'));
@@ -752,7 +752,7 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
   const asked = p.texts.join('\n').trim();
   const link = s.permalink(ch, p.ts);
   const where = whereOf(scope, ch, p.im);
-  const dm = s.dmOwner();
+  const dm = conversations.ownerAim({ app: 'slack' }).channel;
   const team = scope === 'team';
   const look = await firstLook(p, who, owner, where, asked, team);
   if (!look) return;

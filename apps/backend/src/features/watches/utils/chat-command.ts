@@ -58,7 +58,7 @@ function why(error: unknown): string {
   return errorText(error);
 }
 
-// A line of the watch's, posted and recorded (the owner's words and buttons are what it answers).
+// A line of the watch's, posted and recorded: it answers in the thread the watch was asked in, read by everyone in it.
 function say(
   channel: string,
   thread: string | null,
@@ -67,11 +67,12 @@ function say(
 ): Promise<string | null> {
   return send({
     source: 'notice',
-    to: 'you',
+    to: chat.channelName(channel) || 'a thread',
     title: text.slice(0, 200),
     text,
     channel,
     thread,
+    audience: 'thread',
     ...(buttons ? { post: { buttons } } : {}),
   });
 }

@@ -6,7 +6,7 @@ import { MESSAGE_MAX } from '@agentlab/platform/chat/text';
 import { longText } from '#tests/backend/support/companion/long-text.ts';
 import { noConfig } from '@agentlab/platform/companion';
 import { briefs } from '#backend/src/features/briefs/index.ts';
-import { useSlack } from '#backend/src/features/channels/index.ts';
+import { chat, useSlack } from '#backend/src/features/channels/index.ts';
 import { COMP, config } from '#tests/backend/support/companion/env.ts';
 import { gate, notices, outbox } from '#backend/src/features/outbox/index.ts';
 import * as posts from '#backend/src/features/posts/utils/posts.ts';
@@ -49,6 +49,7 @@ function taskIn(channel = 'C_TECH', thread = '300.1', guest: string | null = nul
   });
   if (guest) machine.openCase(t, 'own', { ch: 'D_OWNER', ts: '900.1' }, { ch: 'D_OWNER', ts: '899.1' });
   machine.beginTurn(t, guest ? 'colleague' : 'owner', 'thread');
+  chat.heard(channel, thread, thread, guest); // the message that started it, as the listener heard it
   mkdirSync(join(outbox.outboxFolder(), t.outbox), { recursive: true });
   return t;
 }

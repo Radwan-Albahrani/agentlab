@@ -1,6 +1,7 @@
 // conftest.py's helpers the task and outbox suites use: the decisions and routing helpers wrote them already, so the
 // lead merges one copy into the harness; this file only names them and adds the turn suites' own.
 import { stamp } from '@agentlab/t3/db';
+import { chat } from '#backend/src/features/channels/index.ts';
 import { key, machine, state, type Outcome, type Task } from '#backend/src/features/tasks/index.ts';
 import type { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { OWNER, ROUTE } from './harness.ts';
@@ -54,6 +55,7 @@ export function aTask(o: TaskOptions = {}): Task {
   };
   machine.restoreTask(t);
   state.tasks[key(t.channel, t.thread_ts)] = t;
+  chat.heard(t.channel, t.thread_ts, t.thread_ts, t.party?.user ?? null); // the message that started it, as heard
   return t;
 }
 

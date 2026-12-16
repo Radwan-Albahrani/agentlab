@@ -3,13 +3,12 @@
 import { mins } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { MINUTE_MS, SECOND_MS, epochMs, stamp } from '@agentlab/platform/utils/time';
-import { chat } from '@/features/channels/index.ts';
+import { chat, note } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { now } from '@/core/utils/clock.ts';
 import { FOLLOW_FOR_MS, followed } from './follow.ts';
-import { where } from './follow-up.ts';
 import { finishTurn, held } from './finish.ts';
-import { config, errands, log } from './host.ts';
+import { config, conversations, errands, log } from './host.ts';
 import * as machine from './lifecycle.ts';
 import * as nudge from './nudge.ts';
 import { isReview, postLine, quiet, setLine, THINKING } from './lines.ts';
@@ -94,7 +93,7 @@ export async function tick(task: Task): Promise<void> {
     task.quiet_since = 0;
     unpause(task);
     if (quiet(task)) return;
-    task.line ??= await postLine(...where(task), THINKING);
+    task.line ??= await postLine(conversations.progress(task), THINKING);
     const line = workingLine(task, s, at);
     if (task.line && line !== task.last_status && at - task.last_status_at >= config.STATUS_EVERY_MS) {
       await setLine(task, 'thinking…', line);
@@ -196,14 +195,13 @@ async function postMilestones(task: Task, s: t3.Snapshot): Promise<void> {
     task.workers_said = s.workers.length;
     return;
   }
-  const [ch, tts] = where(task);
+  const to = conversations.progress(task); // for the person whose turn it is, where its thinking line is (asker)
   if (s.workers.length > task.workers_said) {
     const fresh = s.workers.map(([, t]) => t || 'a worker').slice(task.workers_said);
-    await chat.noteOnly(
-      ch,
-      tts,
-      `:jigsaw: Splitting this up: ${fresh.slice(0, 6).join(', ')}${fresh.length > 6 ? '…' : ''}`,
-    );
+    await note({
+      ...to,
+      line: `:jigsaw: Splitting this up: ${fresh.slice(0, 6).join(', ')}${fresh.length > 6 ? '…' : ''}`,
+    });
     task.workers_said = s.workers.length;
   }
   for (const pr of s.prs) {
@@ -212,11 +210,11 @@ async function postMilestones(task: Task, s: t3.Snapshot): Promise<void> {
       task.prs.push(url);
       const snap = (pr['snapshot'] ?? {}) as Json;
       const draft = snap['isDraft'] ? ' (draft)' : '';
-      await chat.noteOnly(
-        ch,
-        tts,
-        `:link: Opened [PR #${str(pr['number'])}](${url})${draft}` + (snap['title'] ? `: ${str(snap['title'])}` : ''),
-      );
+      await note({
+        ...to,
+        line:
+          `:link: Opened [PR #${str(pr['number'])}](${url})${draft}` + (snap['title'] ? `: ${str(snap['title'])}` : ''),
+      });
     }
   }
 }

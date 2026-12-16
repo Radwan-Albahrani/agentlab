@@ -221,7 +221,6 @@ async function post(facts: DigestFacts, body: string): Promise<boolean> {
   const head = facts.when === 'ended' ? 'While you were away' : DAILY_TITLE;
   const text = [body.trim(), repliesLine(facts)].filter(Boolean).join('\n\n');
   const hub = `The full list is on ${config.NAME}'s page in the hub.`;
-  const dm = slack().dmOwner();
   try {
     const h = headOf({
       kind: 'notice',
@@ -237,8 +236,7 @@ async function post(facts: DigestFacts, body: string): Promise<boolean> {
         to: 'you',
         title: head,
         text,
-        channel: dm,
-        thread: null,
+        ...threads.ownerAim({ app: 'slack' }),
         post: { md: h.md, note: h.note },
       }),
       'the digest',

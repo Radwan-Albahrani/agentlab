@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { readKey } from '@agentlab/core/bridge';
 import { stamp } from '@agentlab/t3/db';
 import { DAY_MS } from '@agentlab/platform/utils/time';
+import { chat } from '#backend/src/features/channels/index.ts';
 import { sensing as main } from '#backend/src/features/companions/index.ts';
 import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
@@ -21,6 +22,7 @@ const LOOP_BUDGET_MS = 250; // the longest the event loop may wait during a pass
 function aTask(ts: string, start: number, ended = 0, running = false): Task {
   const t = newTask('C9', ts, `T${ts}`, 'Check', 'x', ts, null, ROUTE, { party: machine.partyOf() });
   machine.beginTurn(t, 'owner', 'thread');
+  chat.heard('C9', ts, ts, machine.party(t).user); // the message that started it, as the listener heard it
   if (!running) machine.endTurn(t, 'answered');
   t.start = stamp(start);
   t.ended = ended ? stamp(ended) : '';

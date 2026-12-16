@@ -56,12 +56,13 @@ const SHAPES: readonly [string, () => Task][] = [
 test.each(SHAPES)("every notice kind for %s lands in the owner's DM or the case's private thread", async (_, make) => {
   for (const kind of policy.KINDS) {
     const t = make();
-    const [ch, thread] = await notices.place(kind, t);
+    const { channel: ch, thread } = await notices.place(kind, t);
     expect(ch).toBe('D_OWNER');
     if (t.case) expect(thread).toBe(t.case.private.ts);
     if (t.channel !== 'D_OWNER') expect([ch, thread]).not.toEqual([t.channel, t.thread_ts]);
     expect([ch, thread]).not.toEqual([t.source_ch, t.source_thread]);
-    expect(await conversations.ownerSpot(t)).toEqual([ch, thread]);
+    const owner = await conversations.aim(t, 'owner');
+    expect([owner.channel, owner.thread]).toEqual([ch, thread]);
   }
 });
 

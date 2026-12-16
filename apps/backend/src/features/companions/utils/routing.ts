@@ -10,7 +10,7 @@ import {
   vacationReply,
   vacationTeam,
 } from '@/features/cases/index.ts';
-import { chat, send } from '@/features/channels/index.ts';
+import { aimAt, chat, send, type Aim } from '@/features/channels/index.ts';
 import { REMINDER_REPLY_VIA } from '@agentlab/core/vacation-rules';
 import { conversations } from '@/features/conversations/index.ts';
 import { config, dryRun, isOwner } from '@/core/companion-config.ts';
@@ -32,13 +32,14 @@ import { watchChat as watches } from '@/features/watches/index.ts';
 
 // What the companion says to a person who wrote to it, posted and recorded as sent to them.
 async function tell(channel: string, thread: string, user: string | null, text: string, md?: string): Promise<void> {
+  // to the person who wrote, in the thread they wrote in; with no person, to everyone who reads it
+  const to: Aim = user ? aimAt(channel, thread, 'asker', user) : aimAt(channel, thread, 'thread');
   await send({
     source: user ? 'message' : 'notice',
     to: user ? chat.name(user) : chat.channelName(channel) || 'a thread',
     title: text.slice(0, 200),
     text,
-    channel,
-    thread,
+    ...to,
     ...(md ? { post: { md } } : {}),
   });
 }
@@ -116,6 +117,7 @@ export async function route(msg: Message): Promise<void> {
   const files = msg.files.length ? msg.files : null;
   const ev = msg.native ?? {}; // the transport's own event: only the owner-acting (Slack) features read it
   const tts = thr ?? ts;
+  chat.heard(ch, thr, ts, user); // who writes where, for the send layer's check of who reads a thread
   // what the companion posted as the owner (a vacation reply) is never the owner's word, whatever the app says it is
   if (isOwner(user) && ev['app_id'] && vacationReply.isOwn({ ts, text })) return;
   const followed = thr ? taskIn(ch, thr) : undefined;

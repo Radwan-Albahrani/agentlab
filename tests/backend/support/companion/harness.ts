@@ -62,6 +62,7 @@ export async function fresh(): Promise<FakeSlack> {
   await settled();
   COMP.db.delete(chatStates).run(); // the chats a test tied to their records are not the next test's
   jobs.useInline();
+  chat.forgetWriters();
   bot.reset();
   user.reset();
   if (slack) {

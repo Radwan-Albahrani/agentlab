@@ -708,6 +708,17 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   "To you"), and links each row to its case, the team page or the source. Migration `0012_messages` backfills it once
   from the events already kept (the events stay), and a `companion.db` not yet migrated reads as an empty Sent. The
   teammate-reminder head says how many reminders went and that their exact messages are under Sent.
+  **Every message says who may read it** (`Outgoing` in `channels/utils/send.ts`, `Aim` in `channels/utils/audience.ts`;
+  no default): `owner` (their own chat only), `asker` (one named person, in their DM or a thread they are in; the
+  owner's chat too) or `thread` (what Leafy says to a place, fit for everyone who reads it). Where it goes is picked in
+  one place, `conversations.aim(task, audience)` (`conversations/utils/audience.ts`); a sender spreads the result into
+  `send`, `note` or `upload` and never picks a channel for the owner or an asker itself (`arch-check`: `send-audience`,
+  `place-pick`). `send` checks the audience against the place again, with what the chat layer knows of it (whose private
+  chat it is; who has written in the thread, from what the listener heard, else from the app's replies, and no answer is
+  a no): an `owner` message anywhere a non-owner can read, or an `asker` one where anyone else than that person and the
+  owner can read, is refused, logged, recorded in `messages` as not sent with the reason (`refused: ...`) and returns
+  null, whoever sent it. The agent outbox's `to` words keep their meaning (`owner` is the `owner` audience, `thread`
+  the `thread` one); vacation mode's own public replies are `thread`, so they go out as before.
   **What a conversation can be asked to do** is decided once, in `features/conversations` (`capabilities`, a pure function
   over a task's status and its `case` column: `copyAgain` and `stop`, each ok or a reason). The hub reads it into every
   task card and offers only what is ok (Copy again is not offered on an errand or vacation case, which has no copy in the

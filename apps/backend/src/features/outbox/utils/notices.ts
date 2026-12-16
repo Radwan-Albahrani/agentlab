@@ -2,7 +2,7 @@
 // end, a review batch), by asking the policy with what the owner set on the hub. Answers never come here: they go
 // back where they were asked. Also the owner's DM when no conversation says, and the hub's test message.
 import * as policy from '@agentlab/core/policy';
-import { chat, send, sentError } from '@/features/channels/index.ts';
+import { chat, send, sentError, type Aim } from '@/features/channels/index.ts';
 import { machine, store, type Task } from '@/features/tasks/index.ts';
 import { conversations, head } from '@/features/conversations/index.ts';
 import { COMP, config, hasAccess, isOwner, log } from './host.ts';
@@ -73,17 +73,16 @@ function appFor(kind: policy.NoticeKind, ev: policy.WorkEvent): string {
   return to === policy.ORIGIN ? '' : to;
 }
 
-// [channel, thread] for a notice that moves whole (a card with its buttons): the owner's DM in the app the policy names,
-// else where the owner alone reads about its conversation (no task: the owner's DM in the app of `where`).
+// Where a notice that moves whole (a card with its buttons) goes, for the owner alone: their DM in the app the policy
+// names, else where they alone read about its conversation (no task: their DM in the app of `where`).
 export async function place(
   kind: policy.NoticeKind,
   task: Task | null = null,
   where: string | null = null,
   ev: policy.WorkEvent | null = null,
-): Promise<[string, string | null]> {
+): Promise<Aim> {
   const app = appFor(kind, ev ?? (task ? event(task) : about(where, 'task')));
-  if (app) return [chat.dmOwner(null, app), null];
-  return conversations.ownerSpot(task, where);
+  return conversations.aim(task, 'owner', { where, ...(app ? { app } : {}) });
 }
 
 // A notice that stays in its conversation (`at`: where the owner replies to it) gets a one-line pointer in the owner's
@@ -103,15 +102,9 @@ export async function point(
     to: 'you',
     task: store.keyOf(task),
     title: what,
-    channel: chat.dmOwner(null, app),
-    thread: null,
+    ...(await conversations.aim(null, 'owner', { app })),
     post: { md: h.md },
   });
-}
-
-// The owner's DM in the app of `where` (a conversation), else in the home app.
-export function dm(where: string | null = null): string {
-  return chat.dmOwner(where || null);
 }
 
 // The hub's "Send me a test": one message in the owner's DM on `app`, recorded either way. -> why it did not go, '' when it did.
@@ -121,8 +114,8 @@ export async function test(app: string): Promise<string> {
     COMP.event('failed', 'Test message not sent', { detail: why, ok: false });
     return why;
   }
-  const where = chat.dmOwner(null, app);
-  const name = chat.appName(where);
+  const to = await conversations.aim(null, 'owner', { app });
+  const name = chat.appName(to.channel);
   const text = `A test from the hub: ${config.NAME} reaches you here on ${name}.`;
   const h = head({ kind: 'notice', me: config.NAME, icon: ':wave:', topic: text });
   const sent = await send({
@@ -131,8 +124,7 @@ export async function test(app: string): Promise<string> {
     title: `Test message on ${name}`,
     notify: text,
     text,
-    channel: where,
-    thread: null,
+    ...to,
     post: { md: h.md },
   });
   if (sent) return '';

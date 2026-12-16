@@ -30,6 +30,7 @@ function taskIn(channel = 'C_TECH', thread = '300.1', guest: string | null = nul
   });
   if (guest) machine.openCase(t, 'own', { ch: 'D_OWNER', ts: '900.1' }, { ch: 'D_OWNER', ts: '899.1' });
   machine.beginTurn(t, guest ? 'colleague' : 'owner', 'thread');
+  chat.heard(channel, thread, thread, guest); // the message that started it, as the listener heard it
   mkdirSync(join(outbox.outboxFolder(), t.outbox), { recursive: true });
   return t;
 }
@@ -61,7 +62,7 @@ test("a message to a case's colleague is recorded once, in the case it belongs t
   await agentSends(t, [{ type: 'message', to: 'colleague', text: 'Logo is bigger now' }]);
   const [one, ...others] = recorded();
   expect(others).toEqual([]);
-  expect(one).toMatchObject({ source: 'message', task: keyOf(t), text: 'Logo is bigger now' });
+  expect(one).toMatchObject({ source: 'message', task: keyOf(t), text: 'Logo is bigger now', ok: true });
 });
 
 test('a message the owner has not approved, or that was refused, is not recorded', async () => {
@@ -72,6 +73,7 @@ test('a message the owner has not approved, or that was refused, is not recorded
 });
 
 test('send records every message, with where it is, and a refused one with why, so the owner sees what did not go', async () => {
+  await chat.openDm('U_ALI'); // Ali's private chat, as the sender opened it
   const sent = await send({
     source: 'reminder',
     to: 'Ali',
@@ -79,6 +81,8 @@ test('send records every message, with where it is, and a refused one with why, 
     text: 'The release waits',
     channel: 'D_U_ALI',
     thread: null,
+    audience: 'asker',
+    person: 'U_ALI',
     post: { md: 'The release waits' },
   });
   expect(sent).toBeTruthy();
@@ -95,6 +99,8 @@ test('send records every message, with where it is, and a refused one with why, 
     title: 'Reminded Ali',
     channel: 'D_U_ALI',
     thread: null,
+    audience: 'asker',
+    person: 'U_ALI',
   });
   expect(refused).toBeNull();
   expect(recorded()).toMatchObject([
@@ -103,12 +109,15 @@ test('send records every message, with where it is, and a refused one with why, 
 });
 
 test('a message of files alone is recorded once its files are up, and a failed upload records it as not sent', async () => {
+  await chat.openDm('U_ALI');
   const names = await send({
     source: 'post',
     to: 'Ali',
     title: 'Files for Ali',
     channel: 'D_U_ALI',
     thread: null,
+    audience: 'asker',
+    person: 'U_ALI',
     filesOnly: true,
     upload: () => Promise.resolve(['sheet.xlsx']),
   });
@@ -121,6 +130,8 @@ test('a message of files alone is recorded once its files are up, and a failed u
     title: 'Files for Ali',
     channel: 'D_U_ALI',
     thread: null,
+    audience: 'asker',
+    person: 'U_ALI',
     filesOnly: true,
     upload: () => Promise.reject(new Error('file too big')),
   }).catch((error: unknown) => error);

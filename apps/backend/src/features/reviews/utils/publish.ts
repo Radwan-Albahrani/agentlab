@@ -11,7 +11,7 @@ import type { Json, Task } from '@/features/tasks/index.ts';
 import { askers, batch, endedBatches, entryOfTask, verdictOf } from './batch.ts';
 import { finish, posting, rerunOf } from './finish.ts';
 import { noAppText } from './gate.ts';
-import { boxes, config, COMP, later, keyOf, log, reviewOf, save, send, state, taskOf } from './host.ts';
+import { boxes, config, COMP, conversations, later, keyOf, log, reviewOf, save, send, state, taskOf } from './host.ts';
 import { resume, transition } from './lifecycle.ts';
 import { app, now } from './lookup.ts';
 import { tellAuthor, verdictFrom } from './posted.ts';
@@ -152,8 +152,7 @@ export async function publishReview(task: Task, box: string, data: Json, already
       to: 'you',
       title: 'Not posted',
       text: NOT_POSTED,
-      channel: ch,
-      thread: tts,
+      ...(await conversations.aim(task, 'owner')),
       post: { md: `:warning: ${NOT_POSTED}` },
     });
     const own = entryFor(keyOf(task));

@@ -10,7 +10,7 @@ import { pause } from '@agentlab/platform/io/time';
 import { pyDumps } from '@agentlab/platform/utils/json';
 import type { LineData, LineKind, LineRow, LineSide, LineState } from '@agentlab/platform/companion';
 import type { PostOptions } from '@agentlab/platform/chat';
-import { chat, send } from '@/features/channels/index.ts';
+import { aimAt, chat, send, upload } from '@/features/channels/index.ts';
 import { config, isOwner, log } from '@/core/companion-config.ts';
 import {
   moveAttachment,
@@ -432,9 +432,8 @@ async function post(
   const ready = files.filter((a) => a.state === 'ready');
   if (ready.length) {
     try {
-      const ts = await chat.upload(
-        here[0],
-        here[1],
+      const ts = await upload(
+        aimAt(here[0], here[1], 'owner'),
         ready.map((a) => a.path),
         text,
         true,
@@ -466,8 +465,7 @@ function copyNote(
     to: 'you',
     title,
     text: post.md ?? title,
-    channel: here[0],
-    thread: here[1],
+    ...aimAt(here[0], here[1], 'owner'),
     post,
   });
 }

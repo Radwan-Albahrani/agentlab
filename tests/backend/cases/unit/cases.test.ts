@@ -20,7 +20,7 @@ import { canState, IllegalStateError as Refused } from '@agentlab/platform/utils
 import { MINUTE_MS, epochMs, stamp } from '@agentlab/platform/utils/time';
 import { join } from 'node:path';
 import { briefs } from '#backend/src/features/briefs/index.ts';
-import { useSlack } from '#backend/src/features/channels/index.ts';
+import { chat, useSlack } from '#backend/src/features/channels/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
 import type { ItemKind, ItemState } from '@agentlab/core/companion-model';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
@@ -37,6 +37,7 @@ import {
   type Task,
   type TurnBy,
 } from '#backend/src/features/tasks/index.ts';
+import { conversations } from '#backend/src/features/conversations/index.ts';
 import { agentSends, receipts } from '#tests/backend/support/companion/helpers-decisions.ts';
 import { knowPeople } from '#tests/backend/support/companion/helpers-routing.ts';
 import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
@@ -322,13 +323,13 @@ test('a T3 turn has no place in Slack, and nothing else is at T3', async () => {
   }
   machine.beginTurn(t, 't3', 't3');
   expect(machine.finalGoesTo(t)).toBe('t3');
-  for (const lookup of [tasks.where, tasks.answerPlace, (task: Task) => tasks.at(task, 't3')]) {
+  for (const lookup of [conversations.where, conversations.answerPlace, (task: Task) => conversations.at(task, 't3')]) {
     expect(() => lookup(t)).toThrow('nothing of it goes to Slack');
   }
-  expect(tasks.at(t, 'thread')).toEqual([t.channel, t.thread_ts]); // a Slack question meanwhile is answered in Slack
+  expect(conversations.at(t, 'thread')).toEqual([t.channel, t.thread_ts]); // a Slack question meanwhile is answered in Slack
   machine.retakeTurn(t, 'owner', 'case'); // the owner writes in Slack: the turn is answered there now
   expect(machine.inT3(t)).toBe(false);
-  expect(tasks.where(t)).toEqual(tasks.at(t, 'case'));
+  expect(conversations.where(t)).toEqual(conversations.at(t, 'case'));
 });
 
 test.each(['colleague', 'own'])('a turn the owner starts in T3 stays in T3: %s', async (whose) => {
@@ -626,6 +627,8 @@ test("a case opened with one thread takes the owner's words there, as before", a
 // owner's DM, and is in the case like everyone's.
 test("the owner asking in the colleague's thread is answered in that thread", async () => {
   const t = await aCase();
+  chat.heard(ALEX_DM, '60.1', '60.3', OWNER); // the owner's words in the thread, as the listener hears them
+  chat.heard(ALEX_DM, '60.1', '60.4', OWNER);
   await tasks.followUp(t, '<@BCOMPANION> bro why is there n+1', null, '60.3', 'thread');
   await settled();
   expect([t.turn?.by, t.turn?.place, machine.finalGoesTo(t)]).toEqual(['owner', 'thread', 'thread']);

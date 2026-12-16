@@ -3,11 +3,11 @@
 import type { Counts } from '@agentlab/platform/companion';
 import { errorText } from '@agentlab/platform/utils/text';
 import { prUrl } from '@agentlab/core/pull-rules';
-import { chat } from '@/features/channels/index.ts';
+import { chat, type Aim } from '@/features/channels/index.ts';
 import type { Review } from './shapes.ts';
 import type { ReviewState } from '@/features/reviews/review.machine.ts';
 import type { Verdict } from './batch.ts';
-import { config, COMP, log, save, send, state } from './host.ts';
+import { config, COMP, conversations, log, save, send, state } from './host.ts';
 import { short } from './read.ts';
 import { authorNote } from './view.ts';
 
@@ -36,9 +36,9 @@ export async function tellAuthor(
   const [md, plain] = authorNote(r, verdict as Verdict, url, link);
   const name = chat.name(who);
   const title = `Review result for ${short(r.id ?? '')}`;
-  let dm: string;
+  let to: Aim;
   try {
-    dm = await chat.openDm(who);
+    to = await conversations.aim(null, 'asker', { person: who, dm: true });
   } catch (error) {
     log.warn('author DM failed:', who, errorText(error));
     COMP.sent({
@@ -55,8 +55,7 @@ export async function tellAuthor(
     to: name,
     title,
     text: plain,
-    channel: dm,
-    thread: null,
+    ...to,
     notify: `${config.NAME} reviewed your pull request ${short(r.id ?? '')}`,
     post: { md },
   });

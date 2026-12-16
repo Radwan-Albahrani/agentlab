@@ -6,6 +6,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { connection } from '@agentlab/platform/queue';
 import type { Worker } from 'bullmq';
+import { chat } from '#backend/src/features/channels/index.ts';
 import * as cases from '#backend/src/features/cases/utils/cases.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { deliverId, deliverJob, outbox } from '#backend/src/features/outbox/index.ts';
@@ -39,6 +40,7 @@ async function until(what: string, ok: () => boolean | Promise<boolean>, ms = 10
 function starting(): Task {
   const t = newTask('C9', '9.1', '', 'Check the queue', 'C9-91', '9.1', null, ROUTE, { party: machine.partyOf() });
   machine.beginTurn(t, 'owner', 'thread');
+  chat.heard('C9', '9.1', '9.1', machine.party(t).user); // the message that started it, as the listener heard it
   return t;
 }
 
