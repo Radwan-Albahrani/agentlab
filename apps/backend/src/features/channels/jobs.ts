@@ -2,12 +2,16 @@
 // events to the attached companions' queues, and a companion's send worker on a channel.
 import { Context, Effect, Layer } from 'effect';
 import { outboundQueue, type Inbound as InboundData, type Outbound, type Sent } from '@agentlab/core/channels';
-import { add, handle, queueOf, workerOf } from '@agentlab/platform/queue';
+import { add, delayUntil, handle, queueOf, workerOf } from '@agentlab/platform/queue';
 import { UnrecoverableError, type ConnectionOptions, type Queue, type Worker } from 'bullmq';
 import { errorText } from '@agentlab/platform/utils/text';
-import { NotLive } from './errors.ts';
+import { Held, NotLive } from './errors.ts';
 import type { Sink } from './runtime.service.ts';
+import type { SendJob } from './utils/channel-actor.ts';
 import { inboundJob, outboundJob } from './utils/channel-jobs.ts';
+import { RATE_REFUSAL } from './utils/floor.ts';
+
+export const HELD_WHY = "the channel's minute is full";
 
 export interface QueueSink extends Sink {
   close(): Promise<void>;
@@ -19,12 +23,12 @@ export class ChannelsJobs extends Context.Service<
     // inbound events into each companion's queue on `connection`, one job per id
     readonly sink: (connection: ConnectionOptions) => QueueSink;
     // A companion's send worker on a channel: each job's send goes through `send`; a channel not live yet makes the job
-    // try again.
+    // try again, and a send that throws Held (the channel's minute is full) waits, delayed, for its turn.
     readonly sendWorker: (
       channel: string,
       companion: string,
       connection: ConnectionOptions,
-      send: (data: Outbound) => Promise<Sent>,
+      send: (data: Outbound, job: SendJob) => Promise<Sent>,
     ) => Worker;
   }
 >()('agentlab/channels/ChannelsJobs', {
@@ -51,11 +55,15 @@ export class ChannelsJobs extends Context.Service<
       workerOf(
         outboundQueue(channel, companion),
         [
-          handle(outboundJob(channel, companion), async (data) => {
+          handle(outboundJob(channel, companion), async (data, job) => {
             try {
-              return await send(data);
+              return await send(data, { id: job.id ?? '', started: job.attemptsStarted });
             } catch (error) {
               if (error instanceof NotLive) throw error;
+              if (error instanceof Held) {
+                await delayUntil(error.until, HELD_WHY); // in a worker this never returns: the job runs again then
+                return { ts: null, thread: null, refused: RATE_REFUSAL } satisfies Sent;
+              }
               throw new UnrecoverableError(errorText(error));
             }
           }),

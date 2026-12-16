@@ -72,8 +72,8 @@ const program = Effect.gen(function* channelsProgram() {
     hooks: new HttpHooks(log, { headers: hookHeaders }),
     paths: { secrets: env.secrets, spool },
     worker: (actor, companion) => {
-      const w = jobs.sendWorker(actor.channel.id, companion, conn, async (job) =>
-        actor.sendQueued(companion, job.send),
+      const w = jobs.sendWorker(actor.channel.id, companion, conn, async (data, job) =>
+        actor.sendQueued(companion, data.send, job),
       );
       workers.push(w);
       return w;

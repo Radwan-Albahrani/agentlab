@@ -39,7 +39,7 @@ import { every, after, type Timer } from '@agentlab/platform/io/time';
 import { makeFolder } from '@/core/files.ts';
 import type { ChannelsRepository } from '@/features/channels/repository.ts';
 import type { ChannelsConversationsService } from '@/features/channels/conversations.service.ts';
-import { ChannelRefused, NotLive } from '@/features/channels/errors.ts';
+import { ChannelRefused, Held, NotLive } from '@/features/channels/errors.ts';
 import type { ChannelsPoliciesRepository } from '@/features/channels/policies.repository.ts';
 import type { Opener, Runtime } from '@/features/channels/runtime.service.ts';
 import type { SpoolApi } from '@/features/channels/spool.service.ts';
@@ -48,7 +48,7 @@ import type { PeopleList } from '@/features/channels/utils/people.ts';
 import { fatalReason, lookOf, QUIET, threadOf, WRITES_THREAD, type Look } from '@/features/channels/utils/actor.ts';
 import { channelContext } from '@/features/channels/utils/context.ts';
 import { offered } from '@/features/channels/utils/features.ts';
-import { Floor } from '@/features/channels/utils/floor.ts';
+import { Floor, HOLD_TRIES, RATE_REFUSAL } from '@/features/channels/utils/floor.ts';
 import {
   aboutConversation,
   aboutHeard,
@@ -83,12 +83,19 @@ export interface ActorDeps extends Runtime {
   people: PeopleList;
 }
 
+// The queue job a send runs in: its id, and how many times a worker has started it.
+export interface SendJob {
+  id: string;
+  started: number;
+}
+
 export class ChannelActor {
   channel: Channel;
   readonly life: Lifecycle;
   private readonly deps: ActorDeps;
   private readonly log: Logger;
   private readonly floor = new Floor();
+  private readonly turns = new Set<string>(); // the send jobs the floor gave a turn to (Held): their id, until they run
   private readonly opened = new Map<string, number>(); // conversation -> when a companion's openDm opened it (ms)
   private transport: Transport | null = null;
   private serving: Promise<void> | null = null;
@@ -587,14 +594,16 @@ export class ChannelActor {
 
   // A send from a companion's queue, once the channel's queued sends before it are done: each companion has a queue of
   // its own, and the channel sends one at a time.
-  async sendQueued(companion: string, send: Send): Promise<Sent> {
-    const turn = this.sending.then(() => this.send(companion, send));
+  async sendQueued(companion: string, send: Send, job?: SendJob): Promise<Sent> {
+    const turn = this.sending.then(() => this.send(companion, send, job));
     this.sending = turn.catch(() => undefined);
     return turn;
   }
 
-  // A companion's send: its hooks may change or refuse it, then the floor decides, then the transport sends.
-  async send(companion: string, original: Send): Promise<Sent> {
+  // A companion's send: its hooks may change or refuse it, then the floor decides, then the transport sends. From a job
+  // (`job`), a send the channel's minute has no room for throws Held, with the time its turn comes: the job waits and
+  // runs again then, and the floor lets it through.
+  async send(companion: string, original: Send, job?: SendJob): Promise<Sent> {
     const refused = (why: string): Sent => ({ ts: null, thread: null, refused: why });
     const a = this.attachment(companion);
     if (!a) return refused(`not sent: ${companion} is not attached to ${this.channel.id}`);
@@ -612,15 +621,27 @@ export class ChannelActor {
     if (send.conversation !== original.conversation)
       return refused('not sent: a hook may not move a send to another chat');
     send = await this.rendered(a, send);
-    const why = this.floor.check({
-      app: this.channel.app,
-      state: this.life.state,
-      own: this.own(),
-      send,
-      contacted: (conversation, sinceMs) =>
-        this.deps.conversations.contactedSince(this.channel.id, conversation, sinceMs),
-      opened: (conversation, sinceMs) => (this.opened.get(conversation) ?? 0) >= sinceMs,
-    });
+    const released = job !== undefined && this.turns.delete(job.id);
+    const why = this.floor.check(
+      {
+        app: this.channel.app,
+        state: this.life.state,
+        own: this.own(),
+        send,
+        contacted: (conversation, sinceMs) =>
+          this.deps.conversations.contactedSince(this.channel.id, conversation, sinceMs),
+        opened: (conversation, sinceMs) => (this.opened.get(conversation) ?? 0) >= sinceMs,
+      },
+      Date.now(),
+      released,
+    );
+    if (why === RATE_REFUSAL && job && job.started <= HOLD_TRIES) {
+      const turn = this.floor.hold();
+      if (turn !== null) {
+        this.turns.add(job.id);
+        throw new Held({ until: turn });
+      }
+    }
     if (why) return refused(why);
     const t = this.transport;
     const sent = await writingAs(a.name, () => this.deliver(t, a, send));

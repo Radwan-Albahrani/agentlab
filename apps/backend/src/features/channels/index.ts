@@ -35,7 +35,7 @@ export {
   DIRECTORY_EVERY,
   WATCH_MS,
 } from './utils/channel-actor.ts';
-export { ChannelRefused, NotLive } from './errors.ts';
+export { ChannelRefused, Held, NotLive } from './errors.ts';
 export { ChannelsJobs, type QueueSink } from './jobs.ts';
 export { inboundJob, outboundJob } from './utils/channel-jobs.ts';
 export { backoffMs, channelMachine, Lifecycle, MAX_BACKOFF_MS, RETRY_CAP, type ChannelEvent } from './machine.ts';
