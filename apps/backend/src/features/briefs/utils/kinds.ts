@@ -404,7 +404,7 @@ export interface VacationAsk {
 
 // What to do with a post to the team: decide what kind of ask it is, then hand it on or look into it, tagging the right people.
 function vacationTeamPost(a: VacationAsk, t: TeamPost): string {
-  const devs = t.devs.map((d) => `${d.name} (<@${d.id}>)`).join(', ');
+  const devs = t.devs.map((d) => `${d.name} (${chat.mention(d.id)})`).join(', ');
   return (
     `\n\n## A post to the team\nThis is not a message to ${a.owner} alone: it is a post in ${t.channel}, a channel ` +
     `${a.owner}'s team uses, and ${config.NAME} watches it for ${a.owner} while they are away. Decide what it is:` +
@@ -413,7 +413,7 @@ function vacationTeamPost(a: VacationAsk, t: TeamPost): string {
     'the issue tracker, error monitoring), and say what you found. If it needs work, hand it to the right developer.' +
     '\n- Anything else (operations, records, customers, people, finance): do not try to do the work. Hand it to the right person.' +
     `\n\nTo hand it on, send ONE reply to ${a.who} (it lands in the post's thread): tag the person or people it is for ` +
-    'with <@ID>, give a one-line reason for each ("they fixed the last one"), and say in a few words what is asked, so ' +
+    'the way people are tagged below, give a one-line reason for each ("they fixed the last one"), and say in a few words what is asked, so ' +
     `they need not reread the post. Ask them, never commit them (no promise, no date). Never tag ${a.owner}, never tag ` +
     'someone the post already tags, and never tag a group (@channel, @here). Everyone you tag goes in this one message: ' +
     'send nothing to anyone else. Never name or link a channel in it.' +
