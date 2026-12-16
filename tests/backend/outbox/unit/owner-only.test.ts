@@ -125,7 +125,7 @@ test("an approval card for the owner's own task in a channel goes to their DM, n
 test('an approval card and a login card for a colleague without a case go to the owner, not the channel', async () => {
   const t = made('C_TECH', '312.2', 'U_ALEX');
   await agentSends(t, [{ type: 'approval', action: 'Drop the staging table', details: 'orders_staging' }]);
-  await agentSends(t, [{ type: 'credential', service: 'ExampleApp', username: 'alex', password: 'x7-secret-pw' }]);
+  await agentSends(t, [{ type: 'credential', service: 'ExampleApp', username: 'alex', password: 'x'.repeat(12) }]);
   expect(bot.messages.filter((m) => m['channel'] === 'C_TECH')).toEqual([]);
   expect(JSON.stringify(bot.messages.filter((m) => m['channel'] === 'D_OWNER'))).toContain('their ExampleApp login');
 });
