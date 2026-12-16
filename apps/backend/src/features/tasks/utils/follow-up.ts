@@ -12,7 +12,7 @@ import { queued } from './queued.ts';
 import { cases, config, conversations, errands, isOwner, polls, posts } from './host.ts';
 import * as ledger from './ledger.ts';
 import * as machine from './lifecycle.ts';
-import { quiet, readByOwnerAlone, toOf } from './lines.ts';
+import { publicThread, quiet, readByOwnerAlone, toOf } from './lines.ts';
 import * as jobs from './runner.ts';
 import type { Json, Message, Place, Task } from './shapes.ts';
 import { keyOf, save } from './state.ts';
@@ -187,7 +187,7 @@ export async function followUp(
     colleague: colleague && inPrivateCase ? { guest: chat.nameForAgent(who) } : null,
     ownerIn: !other && typed && place === 'thread' && inPrivateCase ? { guest: cases.whoForAgent(task) } : null,
     publicSource:
-      other && typed && answer === null && place === 'source' && inPrivateCase
+      other && typed && answer === null && !(colleague && inPrivateCase) && publicThread(task, place)
         ? { guest: chat.nameForAgent(who) }
         : null,
     between,

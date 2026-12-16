@@ -10,6 +10,8 @@
 //        to: the colleague's or requester's name | "owner" | "thread" (gate.THREAD_WORDS) | "#channel" | a person's
 //        name, id, @mention or email | [those] | "private" (a guest mention only: the conversation moves to a new thread in the asker's DM,
 //        tasks.moveToPrivate)
+//        public: true, with "to": "thread", in a turn someone other than the owner started in a thread others read while the
+//        owner follows the work privately: the reply is for everyone there (without it "thread" is refused, unmarkedPublic)
 //        thread: a channel message replies inside a thread there: "<link to a message in it>" (then "to" may be left
 //        out: the link's channel) or the thread's ts (with "#channel" as "to")
 //   {"type": "edit", "id": "<a message's id from receipts.json>", "text": "<the complete new text>"}
@@ -140,23 +142,26 @@ export function resolve(task: Task, to: unknown): [string, string, string] {
     if (p.kind === 'colleague' && machine.caseMode(task) === 'private') {
       return ['', '', `"thread" is ${chat.name(p.user)}'s thread here: write their name as "to"`];
     }
-    // someone else's tag in the public thread a private case came from: "thread" there is read by everyone in it
-    const turn = machine.turn(task);
-    if (machine.caseMode(task) === 'private' && turn.place === 'source' && turn.by === 'colleague') {
-      const who = turn.who ? chat.name(turn.who) : 'someone';
-      return [
-        '',
-        '',
-        `"thread" is the public thread where ${who} asked, read by everyone in it: write "owner" for a note to` +
-          ` ${chat.name(owner())}, or ${who}'s name for ${who}`,
-      ];
-    }
     return ['thread', 'this thread', ''];
   }
   if (t.startsWith('#') || CHANNEL_ID.test(t) || chat.channels().some((c) => c.id === t)) {
     return ['channel', t.startsWith('#') ? t : chat.channelRef(t), ''];
   }
   return ['people', t, ''];
+}
+
+// Why a "thread" message is refused, '' when it is fine: in a turn someone other than the owner started, in a thread others
+// read while the owner follows the work privately, "thread" is a public reply and must say so with "public": true, so a
+// note for the owner never rides on it.
+function unmarkedPublic(task: Task, target: string, raw: Json): string {
+  const turn = machine.turn(task);
+  if (target !== 'thread' || turn.by !== 'colleague' || raw['public'] === true) return '';
+  if (!tasks.publicThread(task, turn.place)) return '';
+  const who = turn.who ? chat.name(turn.who) : 'someone';
+  return (
+    `"thread" here is the public thread where ${who} asked, read by everyone in it: add "public": true to post a reply` +
+    ` there for everyone, write "owner" for a note to ${chat.name(owner())}, or ${who}'s name for ${who}`
+  );
 }
 
 // [app, ''] for a message's "on" (the chat app its people are on: one the companion is connected to), ['', ''] when it
@@ -252,7 +257,7 @@ function record(task: Task, box: string, kind: string, raw: Record<string, unkno
         : thread.channel && unnamed
           ? `that link is not a message in a channel ${config.NAME} can post in`
           : '"thread" goes only with a channel as "to" (or leave "to" out when "thread" is a link to a message in one)';
-    const problem = toProblem || onProblem || threadProblem || threadHere;
+    const problem = toProblem || unmarkedPublic(task, target, raw) || onProblem || threadProblem || threadHere;
     const fields: ItemData = { to: target, label, text, files };
     if (thread && inChannel)
       fields.post = { thread: thread.thread, ...(thread.channel ? { channel: thread.channel } : {}) };

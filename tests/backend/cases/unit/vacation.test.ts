@@ -2928,12 +2928,14 @@ test("a teammate's tag in a vacation case's channel thread: the turn is told tha
   expect(machine.turn(task)).toMatchObject({ by: 'colleague', place: 'source', who: 'U_ALI' });
   const told = sends.find((s) => s.includes(GIFTS)) ?? '';
   expect(told).toContain('Ali:');
+  expect(told).toContain('in a thread others read (the channel thread this conversation came from)');
+  expect(told).toContain('everyone in that thread reads it');
   expect(told).toContain(
-    'in the public channel thread this conversation came from, and everyone in that thread reads it',
+    '"to": "thread" posts in that public thread, so it is refused unless the item says it is a public reply',
   );
-  expect(told).toContain('"to": "thread" would post in that public thread, so it is refused');
   expect(told).toContain('"to": "owner"');
   expect(told).toContain('"to": "Ali"');
+  expect(told).toContain('"to": "thread", "public": true');
   expect(told).toContain(`is sent to ${chat.name(OWNER)} as an "approval"`);
   expect(told).toContain('one short line that you are checking with');
 });
@@ -2943,10 +2945,18 @@ test('the same turn answering the owner with "thread" posts nothing in the chann
   await agentSends(task, [{ type: 'message', to: 'thread', text: noteForOwner }]);
   const item = ledger.items(task).findLast((i) => i.kind === 'message');
   expect(item?.state).toBe('refused');
-  expect(item?.note).toContain('"thread" is the public thread where Ali asked');
+  expect(item?.note).toContain('"thread" here is the public thread where Ali asked');
+  expect(item?.note).toContain('add "public": true');
   expect(item?.note).toContain('write "owner" for a note to');
   expect(publicPosts('911.0002', 'Granting access')).toEqual([]);
   expect(JSON.stringify(bot.messages)).not.toContain('Granting access');
+});
+
+test('the same turn answering everyone with "thread" and "public": true posts the reply in the channel thread', async () => {
+  const { task } = await aTeammateTagsInTheCase('914.0002', GIFTS);
+  await agentSends(task, [{ type: 'message', to: 'thread', public: true, text: 'I am checking this.' }]);
+  expect(ledger.items(task).findLast((i) => i.kind === 'message')?.state).toBe('sent');
+  expect(publicPosts('914.0002', 'I am checking this.')).toHaveLength(1);
 });
 
 test('the same turn: a note "to": "owner" goes to the owner\'s DM thread, and a reply by name goes to that person, not the channel', async () => {
