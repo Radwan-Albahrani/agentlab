@@ -40,6 +40,8 @@ function answer(t: Transport, call: LookupCall, access: readonly string[]): unkn
       return t.link(a, b);
     case 'permalink':
       return t.permalink(a, b);
+    case 'messageAt':
+      return t.messageAt(a);
     case 'readable':
       return t.readable(a);
     case 'ask':

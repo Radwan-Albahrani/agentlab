@@ -174,6 +174,9 @@ export interface Transport {
   botIn(channel: string): boolean | Promise<boolean>;
   link(channel: string, ts: string): string;
   permalink(channel: string, ts: string): string;
+  // The message a link of this app points to: [its channel, its ts, the ts of the thread it is in (its own when it has
+  // none)]; null for any other text (another app's link, another workspace's, an app with no message links).
+  messageAt(link: string): [channel: string, ts: string, thread: string] | null;
   threadFor(channel: string, ts: string, title: string): Promise<string>;
   startThread(
     channel: string,

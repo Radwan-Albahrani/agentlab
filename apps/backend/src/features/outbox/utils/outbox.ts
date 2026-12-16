@@ -10,6 +10,8 @@
 //        to: the colleague's or requester's name | "owner" | "thread" (gate.THREAD_WORDS) | "#channel" | a person's
 //        name, id, @mention or email | [those] | "private" (a guest mention only: the conversation moves to a new thread in the asker's DM,
 //        tasks.moveToPrivate)
+//        thread: a channel message replies inside a thread there: "<link to a message in it>" (then "to" may be left
+//        out: the link's channel) or the thread's ts (with "#channel" as "to")
 //   {"type": "edit", "id": "<a message's id from receipts.json>", "text": "<the complete new text>"}
 //   {"type": "approval", "action": "...", "details": "...", "reply": "<errands: for the requester once done>",
 //    "files": [...]}
@@ -164,6 +166,22 @@ function onOnly(raw: unknown): string {
     : '"on" goes with a person\'s name, id, @mention or email as "to"; "thread", "owner" and a channel are where they are';
 }
 
+interface ThreadNamed {
+  channel: string; // the channel of a message link, '' for a bare ts (it is in the channel "to" names)
+  thread: string;
+}
+
+// [what a message's "thread" names, ''] (a message link of a chat app, or the thread's ts), [null, ''] when it names
+// none, or [null, why] for a link that is none of ours.
+function threadOf(raw: unknown): [ThreadNamed | null, string] {
+  const said = str(raw).trim();
+  if (!said) return [null, ''];
+  if (!/^<?https?:\/\//.test(said)) return [{ channel: '', thread: said }, ''];
+  const at = chat.messageAt(said);
+  if (!at) return [null, `"thread" is not a link to a message in a chat app ${config.NAME} is connected to`];
+  return [{ channel: at[0], thread: at[2] }, ''];
+}
+
 // One item from the agent: checked and recorded; a recorded one goes on as a deliver job.
 export async function take(task: Task, box: string, raw: unknown): Promise<void> {
   if (!isRecord(raw)) {
@@ -211,10 +229,22 @@ function record(task: Task, box: string, kind: string, raw: Record<string, unkno
     .filter((f) => f.trim())
     .map((f) => basename(f));
   if (kind === 'message') {
-    const [target, label, toProblem] = resolve(task, raw['to']);
+    const [thread, threadProblem] = threadOf(raw['thread']);
+    // a link to a message in a channel is the channel too, when "to" names none
+    const unnamed = !Array.isArray(raw['to']) && str(raw['to']).trim() === '';
+    const [target, label, toProblem] = resolve(task, thread?.channel && unnamed ? thread.channel : raw['to']);
     const [app, onProblem] = target === 'people' ? appOn(raw['on']) : ['', onOnly(raw['on'])];
-    const problem = toProblem || onProblem;
+    const inChannel = target === 'channel';
+    const threadHere =
+      !thread || inChannel
+        ? ''
+        : thread.channel && unnamed
+          ? `that link is not a message in a channel ${config.NAME} can post in`
+          : '"thread" goes only with a channel as "to" (or leave "to" out when "thread" is a link to a message in one)';
+    const problem = toProblem || onProblem || threadProblem || threadHere;
     const fields: ItemData = { to: target, label, text, files };
+    if (thread && inChannel)
+      fields.post = { thread: thread.thread, ...(thread.channel ? { channel: thread.channel } : {}) };
     if (target === 'requester') {
       const asker = vacationReply.askerNamed(task, str(raw['to']));
       if (asker) fields.asker = asker;

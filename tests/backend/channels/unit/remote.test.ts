@@ -239,6 +239,14 @@ describe('a channel with bare ids: the ids the companion stored keep resolving',
     expect(s.t.isDm('-100999')).toBe(false); // remembered
     expect(s.link.asked).toBe(asked + 1);
   });
+
+  test('a message link is asked of the app, which knows none on Telegram', async () => {
+    const w = world();
+    const s = await side(w, 'work-telegram', false);
+    const asked = s.link.asked;
+    expect(s.t.messageAt('https://t.me/c/1/2')).toBeNull();
+    expect(s.link.asked).toBe(asked + 1);
+  });
 });
 
 describe("looking a person up through the service, as the companion's transport does", () => {

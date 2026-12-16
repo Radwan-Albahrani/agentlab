@@ -2033,6 +2033,10 @@ export class TelegramTransport implements Transport {
     return this.link(channel, ts); // built from what the bot knows: no call needed
   }
 
+  messageAt(): null {
+    return null; // a reply by message link is built for Slack only
+  }
+
   // Telegram text is plain; user links ([Name](tg://user?id=N)) become @Name, with `ids` (what the agent reads) @Name (N).
   readable(text: string | null | undefined, ids = false): string {
     return (text ?? '').replace(/\[([^\]]*)\]\(tg:\/\/user\?id=(\d+)\)/g, (_m, label: string, id: string) => {
