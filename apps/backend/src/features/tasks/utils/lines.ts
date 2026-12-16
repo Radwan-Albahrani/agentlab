@@ -64,6 +64,14 @@ export function readByOwnerAlone(task: Task, place: Place = machine.place(task))
   return place === 'thread' && !task.case && machine.party(task).kind === 'owner' && chat.isDm(task.channel);
 }
 
+// Does "thread" in a turn someone other than the owner started post where others read, while the owner follows the work
+// privately (a case, or their own task in a shared thread)? Such a reply is public, so the agent must say so ("public").
+// Not a colleague's task without a case (a group's ask stays in it: "thread" is its whole conversation).
+export function publicThread(task: Task, place: Place = machine.place(task)): boolean {
+  if (readByOwnerAlone(task, place)) return false;
+  return Boolean(task.case) || machine.party(task).kind === 'owner';
+}
+
 // No progress or final message in the chat app: a PR review (its progress shows on the batch card, features/reviews, so its
 // thread gets only questions), a turn the owner started in T3 (machine.inT3: not even questions), or vacation mode's look at
 // the team (what it sends goes to the teammates, and the owner reads it in the digest) or the one that writes the digest.

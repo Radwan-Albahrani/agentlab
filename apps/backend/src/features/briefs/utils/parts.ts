@@ -227,6 +227,24 @@ export function colleagueTurn(guest: string, owner: string): string {
   return `\n\n(${guest} hears only what you send them with "to": "${guest}", and ${owner} only what you send with "to": "owner".)`;
 }
 
+// Someone else wrote in a thread others read while the owner follows the work privately: "thread" is not the owner's
+// private chat any more, and a "to": "thread" there is refused (outbox unmarkedPublic) unless the item says "public": true.
+export function publicSourceTurn(who: string, owner: string): string {
+  return (
+    `\n\n## Where this was written\n${who} wrote this in a thread others read (the channel thread this conversation` +
+    ` came from), and everyone in that thread reads it. It is not your private chat with ${owner}: earlier briefs said` +
+    ` "thread" meant ${owner}, but in this turn "to": "thread" posts in that public thread, so it is refused unless the` +
+    ` item says it is a public reply.` +
+    `\n- ${owner}, privately (a note, a question, a request for their decision): "to": "owner".` +
+    `\n- ${who}: "to": "${who}", written to them, readable on its own.` +
+    `\n- Everyone in the thread: "to": "thread", "public": true, only words everyone there may read, never a note for` +
+    ` ${owner}.` +
+    `\nA request only ${owner} can grant (permissions or access, money, deleting, changing live data, sharing` +
+    ` anything confidential, anything outside ${org()}) is sent to ${owner} as an "approval", never granted by you;` +
+    ` and ${who} gets one short line that you are checking with ${owner}, with none of the reasoning.`
+  );
+}
+
 export function ownerInThread(owner: string, guest: string): string {
   return `\n\n(${owner} wrote this in the thread with ${guest}: what you send there, "to": "${guest}", ${guest} reads.)`;
 }

@@ -113,6 +113,21 @@ test('the trigger in a group answers in that group only', async () => {
   expect(messages().at(-1)?.['reply_message_id']).toBe(p['id']);
 });
 
+test('in a group, a turn someone else started never posts a note for the owner there: "thread" needs "public": true', async () => {
+  agent();
+  await say('/leafy what did we decide about the launch?', { chat: GROUP });
+  const [, task] = onlyTask();
+  gowa.calls = [];
+  machine.retakeTurn(task, 'colleague', 'thread', OMAR);
+  await agentSends(task, [{ type: 'message', to: 'thread', text: 'It is your decision, tell me what to grant.' }]);
+  const refused = ledger.items(task).findLast((i) => i.kind === 'message');
+  expect(refused?.state).toBe('refused');
+  expect(refused?.note).toContain('add "public": true');
+  expect(gowa.sends(GROUP)).toEqual([]); // the owner is told about the refusal in their own chat, not in the group
+  await agentSends(task, [{ type: 'message', to: 'thread', public: true, text: 'Thursday, after the review.' }]);
+  expect(gowa.sends(GROUP).map(([path]) => path)).toEqual(['/send/message']);
+});
+
 test("the trigger is the owner's own word when they set one", async () => {
   const log = agent();
   const feature = spyOn(config, 'feature').mockReturnValue('/l');

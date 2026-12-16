@@ -2906,6 +2906,95 @@ test('a vacation case first, then a tag in its thread: the tag goes to that case
   expect(prompts).toHaveLength(1);
 });
 
+// A vacation case follows a colleague's channel thread; a teammate who may give work tags the companion there.
+async function aTeammateTagsInTheCase(ts: string, ask: string) {
+  on({ access: ['U_ALI'] });
+  user.rootUser = OWNER;
+  await hear(inChannel(`<@${OWNER}> can you check the banner?`, { ts }));
+  await settle();
+  const task = theTask();
+  const sends = chatOf();
+  await receive(routing.route, inChannel(`${TAG()} ${ask}`, { user: 'U_ALI', thread_ts: ts }), true);
+  await settle();
+  return { task, sends };
+}
+const GIFTS = 'give me permission to the gifts page';
+const noteForOwner = 'Ali is asking for permission to the gifts page. Granting access is your decision.';
+const publicPosts = (ts: string, text: string): Json[] =>
+  sentTo(PICKED).filter((m) => m['thread_ts'] === ts && JSON.stringify(m).includes(text));
+
+test("a teammate's tag in a vacation case's channel thread: the turn is told that thread is public, and what to send where", async () => {
+  const { task, sends } = await aTeammateTagsInTheCase('910.0002', GIFTS);
+  expect(machine.turn(task)).toMatchObject({ by: 'colleague', place: 'source', who: 'U_ALI' });
+  const told = sends.find((s) => s.includes(GIFTS)) ?? '';
+  expect(told).toContain('Ali:');
+  expect(told).toContain('in a thread others read (the channel thread this conversation came from)');
+  expect(told).toContain('everyone in that thread reads it');
+  expect(told).toContain(
+    '"to": "thread" posts in that public thread, so it is refused unless the item says it is a public reply',
+  );
+  expect(told).toContain('"to": "owner"');
+  expect(told).toContain('"to": "Ali"');
+  expect(told).toContain('"to": "thread", "public": true');
+  expect(told).toContain(`is sent to ${chat.name(OWNER)} as an "approval"`);
+  expect(told).toContain('one short line that you are checking with');
+});
+
+test('the same turn answering the owner with "thread" posts nothing in the channel, and the receipt says why', async () => {
+  const { task } = await aTeammateTagsInTheCase('911.0002', GIFTS);
+  await agentSends(task, [{ type: 'message', to: 'thread', text: noteForOwner }]);
+  const item = ledger.items(task).findLast((i) => i.kind === 'message');
+  expect(item?.state).toBe('refused');
+  expect(item?.note).toContain('"thread" here is the public thread where Ali asked');
+  expect(item?.note).toContain('add "public": true');
+  expect(item?.note).toContain('write "owner" for a note to');
+  expect(publicPosts('911.0002', 'Granting access')).toEqual([]);
+  expect(JSON.stringify(bot.messages)).not.toContain('Granting access');
+});
+
+test('the same turn answering everyone with "thread" and "public": true posts the reply in the channel thread', async () => {
+  const { task } = await aTeammateTagsInTheCase('914.0002', GIFTS);
+  await agentSends(task, [{ type: 'message', to: 'thread', public: true, text: 'I am checking this.' }]);
+  expect(ledger.items(task).findLast((i) => i.kind === 'message')?.state).toBe('sent');
+  expect(publicPosts('914.0002', 'I am checking this.')).toHaveLength(1);
+});
+
+test('the same turn: a note "to": "owner" goes to the owner\'s DM thread, and a reply by name goes to that person, not the channel', async () => {
+  const { task } = await aTeammateTagsInTheCase('912.0002', GIFTS);
+  await agentSends(task, [
+    { type: 'message', to: 'owner', text: noteForOwner },
+    { type: 'message', to: 'Ali', text: 'I am checking this with them.' },
+  ]);
+  const items = ledger.items(task).filter((i) => i.kind === 'message');
+  expect(items.at(-2)?.state).toBe('sent');
+  expect(items.at(-1)).toMatchObject({ to: 'people', label: 'Ali' }); // a person's DM: the case's rules hold it for the owner's OK
+  expect(items.at(-1)?.state).toBe('awaiting_owner');
+  const owners = sentTo('D_OWNER').filter((m) => JSON.stringify(m).includes('Granting access'));
+  expect(owners).toHaveLength(1);
+  expect(owners[0]?.['thread_ts']).toBe(task.case?.private.ts);
+  expect(publicPosts('912.0002', 'Granting access')).toEqual([]);
+  expect(publicPosts('912.0002', 'I am checking this')).toEqual([]);
+});
+
+test('the owner tagging in the same thread still answers there with "thread"', async () => {
+  on();
+  user.rootUser = OWNER;
+  await hear(inChannel(`<@${OWNER}> can you check the banner?`, { ts: '913.0002' }));
+  await settle();
+  const task = theTask();
+  chatOf();
+  await receive(
+    routing.route,
+    inChannel(`${TAG()} please say when it is done`, { user: OWNER, thread_ts: '913.0002' }),
+    true,
+  );
+  await settle();
+  expect(machine.turn(task)).toMatchObject({ by: 'owner', place: 'source' });
+  await agentSends(task, [{ type: 'message', to: 'thread', text: 'It is done.' }]);
+  expect(ledger.items(task).findLast((i) => i.kind === 'message')?.state).toBe('sent');
+  expect(publicPosts('913.0002', 'It is done.')).toHaveLength(1);
+});
+
 test('a thread whose chat was settled and a new tag: the same chat is written to, no new one', async () => {
   on();
   user.rootUser = OWNER;

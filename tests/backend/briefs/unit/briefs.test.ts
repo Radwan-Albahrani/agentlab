@@ -181,6 +181,7 @@ test('a follow-up', () => {
     reminder: false,
     colleague: null,
     ownerIn: null,
+    publicSource: null,
     between: [],
     files: [],
     missing: [],
@@ -190,6 +191,9 @@ test('a follow-up', () => {
     rules: '',
   };
   expect(briefs.followUp(plain)).toMatchSnapshot('follow-up: plain');
+  expect(briefs.followUp({ ...plain, speaker: 'Alex', publicSource: { guest: 'Alex' } })).toMatchSnapshot(
+    "follow-up: someone's tag in the public thread a private case came from",
+  );
   expect(
     briefs.followUp({
       ...plain,
