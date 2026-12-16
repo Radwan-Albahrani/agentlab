@@ -141,10 +141,12 @@ test('other apps say plainly that they do not look people up by email', async ()
   }
 });
 
-test('"thread" and "owner" are said to reach only the owner, here, in the tool help and in the prompt', () => {
+test('only "owner" is said to be private, "thread" to be read by everyone who reads that thread, in the tool help and in the prompt', () => {
   for (const said of [gate.TO_HELP, briefs.sending('/box', 'Sam', ['"thread": this thread'])]) {
-    expect(said).toContain('"thread" and "owner" post only to');
-    expect(said).toContain('never reach anyone else');
+    expect(said).toContain('"owner"');
+    expect(said).toContain('never reaches anyone else');
+    expect(said).not.toContain('"thread" and "owner" post only to');
+    expect(said).toContain('everyone who reads');
     expect(said).toContain('name, id');
   }
   expect(briefs.sending('/box', 'Sam', [])).toContain('"@Omar Hejazi (U087YF7QHKR)"');

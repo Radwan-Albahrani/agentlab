@@ -12,7 +12,7 @@ import { answerPlace } from './follow-up.ts';
 import { COMP, cases, config, conversations, log, notices, posts } from './host.ts';
 import * as ledger from './ledger.ts';
 import * as machine from './lifecycle.ts';
-import { isReview, postLine, readByOwnerAlone, THINKING, toOf } from './lines.ts';
+import { isReview, postLine, publicThread, readByOwnerAlone, THINKING, toOf } from './lines.ts';
 import type { Item, Json, Task } from './shapes.ts';
 import { key, keyOf, reviewOf, save } from './state.ts';
 
@@ -84,8 +84,19 @@ export async function reply(
   outcome = 'answered below',
 ): Promise<void> {
   const dest = machine.finalGoesTo(task);
+  const asked = outcome === 'asked you' || outcome === 'needs approval';
   let spot: [string, string | null];
-  if (dest === 'case' && !machine.ownersTurn(task)) {
+  if (asked && task.case && dest !== 't3' && publicThread(task, dest)) {
+    // a question for the owner, and the thread it would go to is read by others: it goes to their private thread, and
+    // the thinking line there closes with a word that says nothing of it
+    spot = await conversations.ownerSpot(task);
+    await closeLine(task, 'waiting');
+    await cases.note(
+      task,
+      `**${config.NAME} → you:**\n${clip(md, 2900)}\n_${chat.replyHere(spot[0], 'Reply here')} to answer._`,
+      `${config.NAME} to you about ${cases.who(task)}`,
+    );
+  } else if (dest === 'case' && !machine.ownersTurn(task)) {
     // a colleague's turn: they have what the agent sent them
     const told = sentToColleague(task);
     if (!told && outcome === 'failed') {
@@ -125,7 +136,6 @@ export async function reply(
     });
     await closeLine(task, `${outcome} ↓`);
   }
-  const asked = outcome === 'asked you' || outcome === 'needs approval';
   const kind: policy.NoticeKind = asked ? 'question' : outcome === 'failed' ? 'failed' : 'finished';
   await notices.point(kind, task, spot, `${config.NAME}: ${firstSentence(task.title || 'your task', 80)} · ${outcome}`);
   ledger.add(task, 'final', 'sent', {

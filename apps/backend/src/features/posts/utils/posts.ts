@@ -520,8 +520,12 @@ export async function offer(task: Task, it: Item): Promise<void> {
   }
   it.post = post;
   if (it.kind === 'message' && it.to === 'people') noteSeen(namesOf(it), find);
-  // its own channel goes at once, unless a routing rule asked for every post to wait (preview true)
-  const here = inChannel(task) && post.channel === task.channel && task.preview !== true;
+  // the owner's task's own channel goes at once, unless a routing rule asked for every post to wait (preview true)
+  const here =
+    inChannel(task) &&
+    post.channel === task.channel &&
+    machine.party(task).kind === 'owner' && // anyone else's conversation is previewed: the thread is not the owner's alone
+    task.preview !== true;
   if (here || task.preview === false) {
     ledger.move(task, it, 'approved', here ? 'this channel' : 'review is off');
     await send(task, it);
@@ -657,7 +661,7 @@ export async function send(task: Task, it: Item): Promise<void> {
     let [dm, dmThread] = inChannel(task)
       ? await notices.place('finished', null, task.channel)
       : await notices.place('finished', task);
-    if (inChannel(task) && dm === chat.dmOwner(task.channel)) [dm, dmThread] = await conversations.spot(task, true);
+    if (inChannel(task) && dm === chat.dmOwner(task.channel)) [dm, dmThread] = await conversations.ownerSpot(task);
     await sendOut({
       source: 'notice',
       task: k,
@@ -673,7 +677,7 @@ export async function send(task: Task, it: Item): Promise<void> {
       },
     });
   }
-  const [ch, thread] = await conversations.spot(task);
+  const [ch, thread] = await conversations.ownerSpot(task);
   await chat.noteOnly(ch, thread, line);
   ledger.move(task, it, 'sent', `${what} ${sent}${cut ? ` · ${cut} (not sent again)` : ''}`.slice(0, 400), {
     where: post.to?.length ? `to ${dest}` : `in ${dest}`,
@@ -710,7 +714,7 @@ async function applyEdit(task: Task, it: Item, post: Post): Promise<void> {
   if (edited) edited.text = text;
   const [at, ts] = msgs[0] ?? ['', ''];
   const link = at && !chat.isDm(at) ? chat.permalink(at, ts) : '';
-  const [ch, thread] = await conversations.spot(task);
+  const [ch, thread] = await conversations.ownerSpot(task);
   await chat.noteOnly(
     ch,
     thread,

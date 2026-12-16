@@ -282,8 +282,9 @@ export function sending(
     ' "type"s below, and a message says who it is "to".' +
     '\n- {"type": "message", "to": "<who>", "text": "<standard markdown>", "files": ["<names>"]}. "to" is one of:' +
     (who.length ? who.map((r) => `\n  - ${r}`).join('') : '\n  - the recipients you were told at the start') +
-    `\n"thread" and "owner" post only to ${owner}, here, in this thread, and never reach anyone else: to message` +
-    ' someone else, "to" is their name, id, @mention or email address. A mention in a message you read comes with' +
+    `\n"owner" (where listed above) posts only to ${owner}, privately, and never reaches anyone else. "thread" posts` +
+    " in this conversation's own thread: everyone who reads that thread reads it, so it is private only where the list" +
+    ' above says it is. To message someone else, "to" is their name, id, @mention or email address. A mention in a message you read comes with' +
     ' its id, "@Omar Hejazi (U087YF7QHKR)": write that id (or the @mention) as "to" to reach exactly that person.' +
     ' When a name matches several people, the refusal lists each with its id: write the id.' +
     onAnotherApp(owner) +

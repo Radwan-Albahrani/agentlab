@@ -26,9 +26,9 @@ export const TYPE_ALIASES: Readonly<Record<string, string>> = {
 export const THREAD_WORDS = ['thread', 'here', 'this thread', 'the thread'];
 export const EXAMPLE = '{"type": "message", "to": "thread", "text": "..."}';
 export const TO_HELP =
-  '"to" is the person\'s name, id, @mention or email address, or "#channel". "thread" and "owner" post only to the' +
-  " owner, here, in this task's own thread, and never reach anyone else: to message someone else, write their name," +
-  ' id or @mention as "to"; "on" names the chat app they are on (slack, whatsapp, telegram or discord) when it is not' +
+  '"to" is the person\'s name, id, @mention or email address, or "#channel". "owner" posts only to the owner,' +
+  ' privately, and never reaches anyone else; "thread" posts in this task\'s own thread, which everyone who reads it' +
+  ' reads: to message someone else, write their name, id or @mention as "to"; "on" names the chat app they are on (slack, whatsapp, telegram or discord) when it is not' +
   ' this one';
 
 // [one of ITEM_TYPES, ''] for an item's "type", or ['', how to fix it].

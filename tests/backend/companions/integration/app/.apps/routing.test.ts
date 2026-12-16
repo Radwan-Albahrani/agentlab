@@ -371,7 +371,7 @@ describe('notices across apps', () => {
     const cards = bot.messages.filter((m) => m['text'] === 'Post this?');
     expect(cards).toHaveLength(1);
     expect(json(cards[0])).toContain('The release notes are out.');
-    expect(cards[0]?.channel).toBe('C_TECH');
+    expect(cards[0]?.channel).toBe('D_OWNER'); // the owner's DM, never the channel thread others read
     expect(bot.messages.filter((m) => m.channel === 'C_RANDOM')).toEqual([]); // it waits for the owner
     expect(ledger.items(task).at(-1)?.state).toBe('awaiting_owner');
   });

@@ -147,8 +147,8 @@ export function placeOf(task: Task, toOwner = false): Placement {
 
 // [channel, thread] where what the owner reads about a task goes, resolved from the placement table's row for it: the
 // case's private thread, the conversation's own thread in the owner's private chat (opened on the first note), the task's
-// thread, or one message in the owner's DM (no task: where the owner is). toOwner: what is placed is for the owner alone,
-// so even an owner's own task in a group has its thread in their chat.
+// thread, or one message in the owner's DM (no task: where the owner is). toOwner: what is placed is for the owner alone
+// (ownerSpot), so even an owner's own task in a group has its thread in their chat.
 export async function spot(
   task: Task | null,
   toOwner = false,
@@ -157,9 +157,24 @@ export async function spot(
   if (!task) return [chat.dmOwner(where || null), null];
   const c = task.case;
   if (c) return [c.private.ch, c.private.ts]; // a case's own thread is where the owner reads, whatever the table says
-  const at = placeOf(task, toOwner);
+  if (toOwner) return ownerSpot(task, where);
+  const at = placeOf(task);
   if (at === 'private' && !chat.isDm(task.channel)) return ownerThread(task);
   if (at === 'dm') return [chat.dmOwner(task.channel), null];
+  await tasking.ensureThread(task);
+  return [task.channel, task.thread_ts];
+}
+
+// [channel, thread] for a card or note meant for the owner alone (an approval, a preview, a credential, a person's
+// answer, a line saying what was sent): the case's private thread, the owner's own chat, or their DM; never a place
+// others read, whatever the placement table says for the conversation (a channel's thread, a guest's chat).
+export async function ownerSpot(task: Task | null, where: string | null = null): Promise<[string, string | null]> {
+  if (!task) return [chat.dmOwner(where || null), null];
+  const c = task.case;
+  if (c) return [c.private.ch, c.private.ts];
+  if (placeOf(task, true) === 'dm') return [chat.dmOwner(task.channel), null];
+  if (!chat.isDm(task.channel)) return ownerThread(task);
+  if (machine.party(task).kind !== 'owner') return [chat.dmOwner(task.channel), null]; // another person's private chat
   await tasking.ensureThread(task);
   return [task.channel, task.thread_ts];
 }

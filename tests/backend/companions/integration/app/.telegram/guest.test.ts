@@ -492,6 +492,31 @@ test("a colleague's mention in someone's private chat stays there", async () => 
   expect(toOwner()).toEqual([]);
 });
 
+test('"to": "owner" from a mention in someone\'s private chat is refused: it would open a thread of that chat in the owner\'s', async () => {
+  agent();
+  setSettings({ access: ['3003'] });
+  await guest('@companion_bot hello', { frm: HUDA, chat: HER_CHAT });
+  const task = onlyTask();
+  api.calls.length = 0;
+  await agentSends(task, [{ type: 'message', to: 'owner', text: 'A note for you.' }]);
+  const it = task.items?.at(-1);
+  expect(it?.state).toBe('refused');
+  expect(it?.note).toContain('send an "approval"');
+  expect(JSON.stringify(api.calls)).not.toContain('A note for you.');
+});
+
+test("an approval for a guest mention is asked in the owner's chat, never in the guest's own", async () => {
+  agent();
+  setSettings({ access: ['3003'] });
+  await feed(guestMessage('@companion_bot drop the staging table', { frm: HUDA }));
+  const task = onlyTask();
+  api.calls.length = 0;
+  await agentSends(task, [{ type: 'approval', action: 'Drop the staging table', details: 'x' }]);
+  expect(JSON.stringify(toOwner().map(([, p]) => p))).toContain('Approve?');
+  const elsewhere = api.calls.filter(([, p]) => String(p['chat_id']) !== OWNER);
+  expect(JSON.stringify(elsewhere)).not.toContain('Approve?');
+});
+
 test('a guest mention in a group is not a private one', async () => {
   agent();
   await guest('@companion_bot hi');

@@ -121,7 +121,7 @@ machine.onPhase(conversations.update);
 
 // Post `md` where the owner follows the task.
 export async function note(task: Task, md: string, text: string | null = null): Promise<void> {
-  const [ch, ts] = await conversations.spot(task);
+  const [ch, ts] = await conversations.ownerSpot(task);
   await send({
     source: 'notice',
     to: 'you',
@@ -135,7 +135,7 @@ export async function note(task: Task, md: string, text: string | null = null): 
 
 // `md` for the owner only, where the placement table puts what is for them alone (never a thread others read).
 async function tellOwner(task: Task, md: string): Promise<void> {
-  const [ch, ts] = await conversations.spot(task, true);
+  const [ch, ts] = await conversations.ownerSpot(task);
   await send({
     source: 'notice',
     to: 'you',
@@ -336,7 +336,7 @@ export async function deliver(task: Task, it: Item): Promise<void> {
   });
   if (text && ts === null) {
     const why = sentError() || `${chat.APP()} did not take the message`;
-    const [ch, tts] = await conversations.spot(task);
+    const [ch, tts] = await conversations.ownerSpot(task);
     if (ch !== task.channel || tts !== task.thread_ts) {
       await send({
         source: 'notice',
@@ -364,6 +364,6 @@ export async function deliver(task: Task, it: Item): Promise<void> {
 // A long text that stopped partway: the first part is in the chat and is never sent again; the owner is told how far it got.
 export async function warnPartly(task: Task, how: string): Promise<void> {
   log.warn('a message went only partly:', task.thread, how);
-  const [ch, thread] = await conversations.spot(task);
+  const [ch, thread] = await conversations.ownerSpot(task);
   await chat.noteOnly(ch, thread, `:warning: ${how}. What is out stays; the rest was not sent again.`);
 }

@@ -102,6 +102,21 @@ function named(low: string, user: string): boolean {
   return [chat.name(user), chat.nameForAgent(user)].some((n) => n.toLowerCase() === low);
 }
 
+// Why a "to" naming the channel of a case's own conversation is refused, '' when it is fine: the channel is the thread's
+// channel, so it would post where everyone reads and skip the "thread" rules (a private case's thread is refused, a
+// public reply must say "public": true), and the owner's preview with them.
+function ownChannelRefused(task: Task, to: string): string {
+  const p = machine.party(task);
+  if (p.kind === 'owner' || !task.case) return '';
+  const ch = to.replace(/^<?#+/, '').replace(/>$/, '');
+  const own = ch === task.channel || chat.channels().some((c) => c.id === task.channel && c.name === ch);
+  if (!own) return '';
+  const who = chat.name(p.user);
+  return machine.caseMode(task) === 'private'
+    ? `${to} is ${who}'s channel here, and its thread is theirs: write their name as "to"`
+    : `${to} is the channel of ${who}'s thread: write "thread" with "public": true to reply there for everyone`;
+}
+
 // [target, label, problem] for a message's "to"; the target is one of the ledger's `to` values.
 export function resolve(task: Task, to: unknown): [string, string, string] {
   // vacation mode's team look writes to the teammates it was given, and to the owner's digest
@@ -123,7 +138,18 @@ export function resolve(task: Task, to: unknown): [string, string, string] {
   if (!t && p.kind === 'owner') t = 'thread'; // the owner's own task: its thread is where the reply goes anyway
   if (!t) return ['', '', `${gate.TO_HELP}; it is required`];
   const low = handleOf(t);
-  if (low === 'owner' || named(low, owner())) return ['owner', chat.name(owner()), ''];
+  if (low === 'owner' || named(low, owner())) {
+    // a private chat between two other people is not the owner's to follow: no thread of it opens in their DM
+    if (p.kind !== 'owner' && chat.guestPrivate(task.channel)) {
+      const who = chat.name(owner());
+      return [
+        '',
+        '',
+        `${who} does not follow this private chat, so nothing is written to them from it: send an "approval"`,
+      ];
+    }
+    return ['owner', chat.name(owner()), ''];
+  }
   if (p.kind === 'colleague' && (low === 'colleague' || named(low, p.user))) {
     return ['colleague', chat.name(p.user), ''];
   }
@@ -145,6 +171,8 @@ export function resolve(task: Task, to: unknown): [string, string, string] {
     return ['thread', 'this thread', ''];
   }
   if (t.startsWith('#') || CHANNEL_ID.test(t) || chat.channels().some((c) => c.id === t)) {
+    const own = ownChannelRefused(task, t);
+    if (own) return ['', '', own];
     return ['channel', t.startsWith('#') ? t : chat.channelRef(t), ''];
   }
   return ['people', t, ''];
@@ -394,7 +422,7 @@ async function message(task: Task, it: Item): Promise<void> {
     let tts: string | null = task.thread_ts;
     if (to === 'owner') {
       // the owner's own ask in a group: its thread in their private chat, not the group
-      [ch, tts] = await conversations.spot(task, true);
+      [ch, tts] = await conversations.ownerSpot(task);
     } else if (machine.place(task) === 'source' && task.source_ch && task.source_thread) {
       [ch, tts] = [task.source_ch, task.source_thread]; // a tag in the thread a case came from is answered there
     } else if (machine.place(task) === 'owner_dm' && task.owner_dm) {
