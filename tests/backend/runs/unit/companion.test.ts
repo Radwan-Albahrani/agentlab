@@ -1,6 +1,7 @@
 // A run's review by the owner's companion (a hand-over in runs.db the bridge serves), or by the agent's own review
 // chat on the review ladder; and the merge, always the owner's.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { decide, startRun, stopRun } from '#backend/src/features/runs/utils/owner-events.ts';
 import { CLAUDE, tiersOf } from '#tests/support/t3-models.ts';
 import { companion, handed, toReview } from '#tests/support/accounts/flows.ts';
@@ -17,6 +18,14 @@ async function world(bot = true): Promise<World> {
   const w = await World.open();
   w.bot = bot;
   worlds.push(w);
+  return w;
+}
+
+// A world whose run looks every 30 s: the pickup and answer windows run minutes, and every look of a 2 s poll costs real
+// time (hundreds of them took seconds, and past the test's timeout on a busy host). The windows end on a look.
+async function windowed(): Promise<World> {
+  const w = await world();
+  w.deps.pollMs = 30 * SECOND_MS;
   return w;
 }
 
@@ -62,7 +71,7 @@ describe('with a companion', () => {
   });
 
   test('one that never picks it up (down or stuck) leaves it to the agent after the pickup window', async () => {
-    const w = await world();
+    const w = await windowed();
     await toReview(w);
     await w.later(w.deps.pickupMs);
     expect(w.t3.chats[1]?.title.startsWith('Review ')).toBe(true);
@@ -77,7 +86,7 @@ describe('with a companion', () => {
   });
 
   test('one it picked up is waited for past the pickup window, up to the answer cap', async () => {
-    const w = await world();
+    const w = await windowed();
     await toReview(w);
     companion(w, 'run1-a1-r0-review', { type: 'take' });
     await w.later(w.deps.pickupMs * 2);
@@ -89,7 +98,7 @@ describe('with a companion', () => {
   });
 
   test('one it picked up but never answers is left to the agent after the answer cap', async () => {
-    const w = await world();
+    const w = await windowed();
     await toReview(w);
     companion(w, 'run1-a1-r0-review', { type: 'take' });
     await w.later(w.deps.companionWaitMs);
