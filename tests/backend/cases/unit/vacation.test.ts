@@ -206,6 +206,87 @@ test('a plain channel message, a bot, the person themselves and an @here are not
   expect(events('vacation_skipped')).toEqual([]);
 });
 
+// --- a post to the team ------------------------------------------------------------------------------------------------
+
+const ROUTES = 'Sam Ops (<@U0000000001>): operations: tree records, stakeholders, landowner fixes';
+const onTeam = (over: Json = {}): void => {
+  on({ vacation_channels: [PICKED], vacation_routes: ROUTES, vacation_team: ['U_ALI'], ...over });
+};
+
+test('a top-level post in a team channel is taken in whether or not it names anyone; a reply in a thread and another channel are not', async () => {
+  onTeam();
+  await hear(inChannel('Hi team, could you update these records?', { ts: '1001.0002' }));
+  await hear(inChannel('<@U_ALI> could you look at the banner?', { ts: '1002.0002' }));
+  expect(pending()).toHaveLength(1); // one person in one channel outside a thread is one conversation
+  expect(Object.values(reply.record().pending)[0]?.scope).toBe('team');
+  await hear(inChannel('and the second one?', { thread_ts: '50.0001' })); // the person is in no such thread
+  await hear(inChannel('Hi team, anyone?', { channel: 'C_ELSEWHERE', ts: '1003.0002' }));
+  expect(pending()).toHaveLength(1);
+});
+
+test('a post that names the person is a mention, and one in a team channel they turned off is left alone', async () => {
+  onTeam();
+  await hear(inChannel(`<@${OWNER}> can you review?`, { user: 'U_ALI', ts: '1004.0002' }));
+  expect(Object.values(reply.record().pending)[0]?.scope).toBe('mention');
+  onTeam({ vacation_off: [PICKED] });
+  await hear(inChannel('Hi team, could you update these records?', { ts: '1005.0002' }));
+  expect(events('vacation_skipped')).toHaveLength(1);
+  expect(events('vacation_skipped')[0]?.detail).toContain('a place you turned off');
+  expect(events('vacation_skipped')[0]?.detail).toContain('"scope":"team"');
+});
+
+test('nothing in a team channel is taken in when none is picked', async () => {
+  on();
+  await hear(inChannel('Hi team, could you update these records?', { ts: '1006.0002' }));
+  expect(pending()).toEqual([]);
+});
+
+test('a post to the team starts a case whose brief carries the routes, the dev team and the framing, and the reply goes in its thread', async () => {
+  onTeam({ vacation_matters: 'Payments first.' });
+  await knowName('U_ALI');
+  await hear(inChannel('Hi team, could you update these records?', { ts: '1010.0002' }));
+  await settle();
+  const task = theTask();
+  expect(looked[0]?.[0]).toContain('posted to the team');
+  // the team watch may run its own prompt first
+  const brief = prompts.find((p) => p.includes('could you update these records?')) ?? '';
+  expect(brief).toContain('## A post to the team');
+  expect(brief).toContain(ROUTES);
+  expect(brief).toContain('Ali (<@U_ALI>)');
+  expect(brief).toContain('Payments first.');
+  expect(events('vacation_seen')[0]?.detail).toContain('"scope":"team"');
+  expect(events('vacation_seen')[0]?.detail).toContain('a post to the team in');
+  await draft(task, 'This is for <@U0000000001> (they handled the last records update): please update the records.', {
+    to: 'Alex',
+  });
+  const there = sentTo(PICKED).filter((m) => JSON.stringify(m).includes('please update the records'));
+  expect(there).toHaveLength(1);
+  expect(there[0]?.['thread_ts']).toBe('1010.0002');
+  expect(String(there[0]?.text).startsWith(VACATION_MARKER)).toBe(true);
+  expect(events('vacation_sent')).toHaveLength(1);
+});
+
+test('a post to the team that asks nothing is left alone: no away note, no case', async () => {
+  onTeam();
+  firstLooks.push('{"trivial": true, "why": "thanks"}');
+  await hear(inChannel('Thanks all, that fixed it', { ts: '1020.0002' }));
+  await settle();
+  expect(prompts.filter((p) => p.includes('Thanks all'))).toEqual([]); // the team watch's own run is another prompt
+  expect(Object.values(state.tasks).filter(reply.isVacation)).toEqual([]);
+  expect(sentTo(PICKED)).toEqual([]);
+  expect(events('vacation_skipped')).toHaveLength(1);
+  expect(events('vacation_skipped')[0]?.detail).toContain('nothing needed an answer');
+});
+
+test('a direct message to the person never gets the team framing', async () => {
+  onTeam();
+  await aMessageFromAlex();
+  // the team watch may run its own prompt first
+  const brief = prompts.find((p) => p.includes('are you around on Monday?')) ?? '';
+  expect(brief).toContain('wrote to Sam');
+  expect(brief).not.toContain('A post to the team');
+});
+
 // What an app that posts as a person looks like: the person's user, and an app that isn't the companion's.
 const viaApp = (over: Json = {}): Json => ({
   bot_id: 'B_APP',

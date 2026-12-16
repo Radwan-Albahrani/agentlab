@@ -13,6 +13,7 @@ import {
   NUDGE_REPEAT_DAYS,
   TEAM_RUN_GAP_MS,
   VACATION_MATTERS,
+  VACATION_ROUTES,
   VACATION_TEAM,
   VACATION_TEAM_VIA,
   dayWord,
@@ -92,6 +93,12 @@ export const members = (): string[] => [...new Set(ids(config.setting(VACATION_T
 
 export const matters = (): string => {
   const v = config.setting(VACATION_MATTERS);
+  return typeof v === 'string' ? v.trim() : '';
+};
+
+// Who outside the dev team handles what, with their Slack ids, in the person's words.
+export const routes = (): string => {
+  const v = config.setting(VACATION_ROUTES);
   return typeof v === 'string' ? v.trim() : '';
 };
 

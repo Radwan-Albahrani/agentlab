@@ -197,7 +197,7 @@ function Places({ d }: { d: Companion }) {
     <>
       <Group
         header="Where it answers"
-        footer={`${d.display} answers in direct messages and in every channel it is in, now or later, unless you turn the place off. It answers only what is for you: a direct message, a group chat with you, or a channel message that names you or replies to you in a thread. In a channel it answers in that thread, as itself.`}
+        footer={`${d.display} answers in direct messages and in every channel it is in, now or later, unless you turn the place off. It answers only what is for you: a direct message, a group chat with you, or a channel message that names you or replies to you in a thread, or a post in one of your team channels. In a channel it answers in that thread, as itself.`}
       >
         {all.length > SEARCH_FROM && (
           <Row

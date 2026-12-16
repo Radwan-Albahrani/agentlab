@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   DEFAULT_DIGEST_TIME,
   PLACE_DMS,
+  SCOPE_WORDS,
   VACATION_MARKER,
   backOnFrom,
   dayWord,
@@ -60,6 +61,35 @@ describe('which messages are in scope', () => {
     expect(scopeOf(seen({ channelType: 'channel', text: '<!everyone> hi', inThread: true }))).toBe('thread');
   });
 
+  test('a top-level post in a team channel is a post to the team, whether or not it names anyone', () => {
+    const post = (over: Partial<Seen>) => seen({ channelType: 'channel', teamPost: true, ...over });
+    expect(scopeOf(post({ text: 'Hi team, could you update these records?' }))).toBe('team');
+    expect(scopeOf(post({ text: '<@U_JO> could you look at this?' }))).toBe('team');
+    expect(scopeOf(post({ channelType: 'group', text: 'any news?' }))).toBe('team');
+    expect(scopeOf(post({ text: '<!channel> deploy at five' }))).toBe('team');
+  });
+
+  test('a post that names the person is a mention, whatever the channel', () => {
+    expect(scopeOf(seen({ channelType: 'channel', teamPost: true, text: `<@${OWNER}> can you look?` }))).toBe(
+      'mention',
+    );
+  });
+
+  test('a post outside a team channel, and a reply in a thread, follow the usual rules', () => {
+    expect(scopeOf(seen({ channelType: 'channel', teamPost: false, text: 'Hi team, anyone?' }))).toBeNull();
+    // the caller sets teamPost only for a top-level post: a thread reply is the person's thread, or not in scope
+    expect(scopeOf(seen({ channelType: 'channel', text: 'and the second one?', inThread: true }))).toBe('thread');
+    expect(scopeOf(seen({ channelType: 'channel', text: 'Hi team', inThread: false }))).toBeNull();
+  });
+
+  test('a team post from a bot, from the person, an edit or a direct message is not one', () => {
+    const post = (over: Partial<Seen>) => seen({ channelType: 'channel', teamPost: true, ...over });
+    expect(scopeOf(post({ bot: true }))).toBeNull();
+    expect(scopeOf(post({ user: OWNER }))).toBeNull();
+    expect(scopeOf(post({ subtype: 'message_changed' }))).toBeNull();
+    expect(scopeOf(seen({ teamPost: true }))).toBe('dm');
+  });
+
   test('a bot, the person themselves and edits or service messages are not', () => {
     expect(scopeOf(seen({ bot: true }))).toBeNull();
     expect(scopeOf(seen({ user: OWNER }))).toBeNull();
@@ -82,6 +112,23 @@ describe('the places the person turned off', () => {
     expect(inPlaces(v, 'group', 'G1')).toBe(true);
     expect(inPlaces(v, 'mention', 'C_JOINED_LATER')).toBe(true);
     expect(inPlaces(v, 'thread', 'C_JOINED_LATER')).toBe(true);
+  });
+
+  test('a post to the team is on in its channel unless the person turned that channel off', () => {
+    const v = vacationOf(true, null, '', ['C_OFF'], 'UTC', ['C_OFF', 'C_TEAM']);
+    expect(inPlaces(v, 'team', 'C_TEAM')).toBe(true);
+    expect(inPlaces(v, 'team', 'C_OFF')).toBe(false);
+    expect(inPlaces(vacationOf(true, null, '', [PLACE_DMS]), 'team', 'C_TEAM')).toBe(true);
+  });
+
+  test('the team channels are the ids saved, text only', () => {
+    expect(vacationOf(true, null, '').channels).toEqual([]);
+    expect(vacationOf(true, null, '', [], 'UTC', ['C1', 3, '', 'C2']).channels).toEqual(['C1', 'C2']);
+    expect(vacationOf(true, null, '', [], 'UTC', 'C1').channels).toEqual([]);
+  });
+
+  test('a post to the team is called one, in the activity list', () => {
+    expect(SCOPE_WORDS.team).toBe('a post to the team');
   });
 
   test('direct and group messages are one choice', () => {

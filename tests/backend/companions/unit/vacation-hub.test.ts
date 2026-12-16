@@ -22,8 +22,16 @@ const field = (key: string, type: Field['type']): Field => ({
   group: 'vacation',
 });
 const settings = (values: Record<string, unknown>): Setting[] =>
-  ['vacation', 'vacation_until', 'vacation_note', 'vacation_off', 'vacation_digest_time'].map((k) => [
-    field(k, k === 'vacation' ? 'bool' : k === 'vacation_off' ? 'places' : 'text'),
+  [
+    'vacation',
+    'vacation_until',
+    'vacation_note',
+    'vacation_off',
+    'vacation_channels',
+    'vacation_routes',
+    'vacation_digest_time',
+  ].map((k) => [
+    field(k, k === 'vacation' ? 'bool' : k === 'vacation_off' || k === 'vacation_channels' ? 'places' : 'text'),
     values[k],
   ]);
 const slack = (features: string[]): AppLink[] =>
@@ -54,7 +62,24 @@ test('the owner sees the switch, the end, the note, the places turned off, the d
     why: '',
     team: [],
     matters: '',
+    channels: [],
+    routes: '',
   });
+});
+
+test('the owner sees the team channels and who handles what', () => {
+  const values = {
+    vacation: true,
+    vacation_channels: ['C1', 'C2'],
+    vacation_routes: 'Sam (<@U0000000001>): operations',
+  };
+  const info = VacationInfo.parse(vacationInfo(settings(values), slack(['errands']), true, 'UTC'));
+  expect(info.channels).toEqual(['C1', 'C2']);
+  expect(info.routes).toBe('Sam (<@U0000000001>): operations');
+  // an admin sees only that it is on
+  const other = VacationInfo.parse(vacationInfo(settings(values), slack(['errands']), false, 'UTC'));
+  expect(other.channels).toBeUndefined();
+  expect(other.routes).toBeUndefined();
 });
 
 test('a saved day is the day they are back: it ends at 12 am that day in their zone, and the digest time is the saved one', () => {

@@ -3,6 +3,7 @@
 // name). The reply itself goes through errands.sendToRequester like any errand's, so it is the outbox's send, recorded in
 // the ledger.
 import {
+  VACATION_CHANNELS,
   VACATION_EVENTS,
   VACATION_FOLLOW_UP_MS,
   VACATION_NOTE,
@@ -79,6 +80,7 @@ export function current(): Vacation {
     config.setting(VACATION_NOTE),
     placesOff(),
     zone(),
+    config.setting(VACATION_CHANNELS),
   );
 }
 

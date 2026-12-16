@@ -379,6 +379,14 @@ export function draftRevision(
 // How a message reached the owner ("in a direct message", "in a mention in #general"), without the leading "in".
 const how = (where: string): string => where.replace(/^in /, '');
 
+// A top-level post in one of the owner's team channels: what the agent needs to hand it to the right person.
+export interface TeamPost {
+  channel: string; // "#ask-tech"
+  devs: readonly { name: string; id: string }[]; // the owner's dev team, as saved
+  matters: string; // the owner's goals and areas for the dev team ('' when none)
+  routes: string; // who outside the dev team handles what, with their Slack ids ('' when none)
+}
+
 export interface VacationAsk {
   who: string; // the sender
   owner: string; // the person who is away
@@ -391,13 +399,45 @@ export interface VacationAsk {
   folder: string;
   toOwner: readonly string[]; // the person's own past replies to this sender
   similar: readonly string[]; // the person's own past replies to similar questions, to nobody in particular
+  team?: TeamPost; // set for a post to the team
+}
+
+// What to do with a post to the team: decide what kind of ask it is, then hand it on or look into it, tagging the right people.
+function vacationTeamPost(a: VacationAsk, t: TeamPost): string {
+  const devs = t.devs.map((d) => `${d.name} (${chat.mention(d.id)})`).join(', ');
+  return (
+    `\n\n## A post to the team\nThis is not a message to ${a.owner} alone: it is a post in ${t.channel}, a channel ` +
+    `${a.owner}'s team uses, and ${config.NAME} watches it for ${a.owner} while they are away. Decide what it is:` +
+    `\n- Not an ask or a bug report (thanks, chat, an FYI, a question someone already answered in its thread): send ${NO_ACTION}.` +
+    `\n- A technical ask or bug: you may look into it first, as you would for a direct message to ${a.owner} (the code, ` +
+    'the issue tracker, error monitoring), and say what you found. If it needs work, hand it to the right developer.' +
+    '\n- Anything else (operations, records, customers, people, finance): do not try to do the work. Hand it to the right person.' +
+    `\n\nTo hand it on, send ONE reply to ${a.who} (it lands in the post's thread): tag the person or people it is for ` +
+    'the way people are tagged below, give a one-line reason for each ("they fixed the last one"), and say in a few words what is asked, so ' +
+    `they need not reread the post. Ask them, never commit them (no promise, no date). Never tag ${a.owner}, never tag ` +
+    'someone the post already tags, and never tag a group (@channel, @here). Everyone you tag goes in this one message: ' +
+    'send nothing to anyone else. Never name or link a channel in it.' +
+    '\n\nWork out who it is for from these, in this order of weight:' +
+    `\n1. ${t.channel}'s history, read-only with the Slack tools you have: who answered or fixed similar asks or bugs ` +
+    'before, in the channel and in threads. Take only who handled it from there and never repeat what was said: this is ' +
+    'the one exception to the rule above about other conversations.' +
+    '\n2. The post itself: its product area, and whether it is an operations or a technical matter.' +
+    `\n3. ${a.owner}'s guidance (a hint, never a replacement for 1 and 2):` +
+    `\n   - Dev team: ${devs || 'none saved'}.` +
+    `\n   - Goals and areas, in ${a.owner}'s words: ${t.matters || 'none written'}` +
+    `\n   - Who outside the dev team handles what, in ${a.owner}'s words: ${t.routes || 'none written'}` +
+    '\nWhen nobody fits, tag nobody: say what is asked and that it will be looked at when ' +
+    `${a.owner} is back. In "details" say who you tagged and what backs the choice (a past thread, the post's area, the guidance).`
+  );
 }
 
 // Someone wrote to the owner while they are away; the agent drafts the reply, in the companion's own name, and says whether
 // it is safe to send without the owner's OK.
 export function vacation(a: VacationAsk): string {
   return (
-    `${a.who} wrote to ${a.owner} in ${chat.APP()} (${how(a.where)}) while ${a.owner} is away${a.until ? ` ${a.until}` : ''}:\n\n` +
+    (a.team
+      ? `${a.who} posted in ${a.team.channel} while ${a.owner} is away${a.until ? ` ${a.until}` : ''}:\n\n`
+      : `${a.who} wrote to ${a.owner} in ${chat.APP()} (${how(a.where)}) while ${a.owner} is away${a.until ? ` ${a.until}` : ''}:\n\n`) +
     `${a.asked}\n\n---\nThe conversation around it:\n` +
     recent(a.lines, CASE_READS.around) +
     attachments(a.files) +
@@ -409,6 +449,7 @@ export function vacation(a: VacationAsk): string {
         `\nNever repeat names, numbers or details from these to ${a.who}: they were said to other people.`
       : '') +
     vacationRules(a.who, a.owner) +
+    (a.team ? vacationTeamPost(a, a.team) : '') +
     vacationSending(a.folder, a.who, a.owner)
   );
 }
@@ -685,15 +726,21 @@ export interface VacationLook {
   owner: string; // the person who is away
   where: string;
   asked: string; // what the sender wrote
+  team?: boolean; // a post to the team, not a message to the owner
 }
 
 // Vacation mode's first look, on the cheapest tier: is this a message that asks nothing (a greeting, thanks, an FYI), which
-// gets a plain away note without a draft turn. Anything else gets the full process. Small on purpose.
+// gets a plain away note without a draft turn (a post to the team: nothing at all). Anything else gets the full process.
+// Small on purpose.
 export function vacationLook(a: VacationLook): string {
+  const asker = a.team ? 'anyone' : a.owner;
   return (
-    `${a.who} wrote to ${a.owner}, who is away, in ${chat.APP()} (${how(a.where)}):\n"""\n${a.asked.slice(0, 1500)}\n"""\n\n` +
-    `Is this trivial: a greeting, thanks, an FYI or "are you around?", where nothing in it asks ${a.owner} for an answer, ` +
-    'a fact, an action or a decision, so a plain "they are away" note is the whole reply? When in doubt, it is not trivial.\n' +
+    (a.team
+      ? `${a.who} posted to the team in ${chat.APP()} (${how(a.where)}) while ${a.owner} is away:`
+      : `${a.who} wrote to ${a.owner}, who is away, in ${chat.APP()} (${how(a.where)}):`) +
+    `\n"""\n${a.asked.slice(0, 1500)}\n"""\n\n` +
+    `Is this trivial: a greeting, thanks, an FYI or "are you around?", where nothing in it asks ${asker} for an answer, ` +
+    `a fact, an action or a decision${a.team ? '' : ', so a plain "they are away" note is the whole reply'}? When in doubt, it is not trivial.\n` +
     'One JSON object and nothing else: {"trivial": true or false, "why": "<one short line>"}'
   );
 }

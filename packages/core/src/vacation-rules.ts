@@ -8,6 +8,11 @@ export const VACATION_NOTE = 'vacation_note';
 // The places the owner turned off (it answers in every other: direct messages, and each channel the companion is in, now
 // or later).
 export const VACATION_OFF = 'vacation_off';
+// The team channels (Slack channel ids): a top-level post there is in scope whoever it names, as a post to the team.
+export const VACATION_CHANNELS = 'vacation_channels';
+// Who outside the dev team handles what, with their Slack ids: free text the agent reads when it hands a team post on.
+export const VACATION_ROUTES = 'vacation_routes';
+export const VACATION_ROUTES_MAX = 2000;
 // The time of day (HH:MM, the owner's zone) the daily digest goes out.
 export const VACATION_DIGEST_TIME = 'vacation_digest_time';
 export const DEFAULT_DIGEST_TIME = '20:00';
@@ -102,6 +107,7 @@ export interface Vacation {
   day: string; // the day the owner is back (2026-12-20) when the end is saved as one: the mode ends as it starts; '' otherwise
   note: string;
   off: string[]; // PLACE_DMS and channel ids the owner turned off
+  channels: string[]; // the team channels: a top-level post there is a post to the team
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -126,14 +132,25 @@ export function untilOf(value: unknown, zone = 'UTC'): number | null {
   return Number.isFinite(at) ? at : null;
 }
 
-export function vacationOf(on: unknown, until: unknown, note: unknown, off: unknown = [], zone = 'UTC'): Vacation {
+const idsOf = (list: unknown): string[] =>
+  Array.isArray(list) ? list.filter((p): p is string => typeof p === 'string' && p !== '') : [];
+
+export function vacationOf(
+  on: unknown,
+  until: unknown,
+  note: unknown,
+  off: unknown = [],
+  zone = 'UTC',
+  channels: unknown = [],
+): Vacation {
   const saved = typeof until === 'string' ? until.trim() : '';
   return {
     on: on === true,
     until: untilOf(until, zone),
     day: isDay(saved) ? saved : '',
     note: typeof note === 'string' ? note.trim() : '',
-    off: Array.isArray(off) ? off.filter((p): p is string => typeof p === 'string' && p !== '') : [],
+    off: idsOf(off),
+    channels: idsOf(channels),
   };
 }
 
@@ -145,10 +162,11 @@ export function vacationActive(v: Vacation, now: number): boolean {
 // What Slack's message event is, for vacation mode: the kind it is in scope as, or null when it is out of scope.
 // dm: a direct message to the person; group: a group DM that has them in it; mention: a channel message that names them;
 // thread: a reply in a channel thread the person started or wrote in, that is addressed to them (it names nobody else).
+// team: a top-level post in one of the team channels, whoever it names (one that names the person is a mention).
 // bot: a message to the companion itself (a tag of it, or a direct message to it) from someone who may not give it work.
 // Never: bots, the person themselves, edits and other service messages, and a channel message that only hit @channel,
-// @here or @everyone (it holds no mention of the person).
-export type Scope = 'dm' | 'group' | 'mention' | 'thread' | 'bot';
+// @here or @everyone (it holds no mention of the person) outside the team channels.
+export type Scope = 'dm' | 'group' | 'mention' | 'team' | 'thread' | 'bot';
 
 export interface Seen {
   channelType: string;
@@ -159,6 +177,7 @@ export interface Seen {
   subtype: string;
   inThread: boolean; // a reply in a thread the person is part of (started, or wrote in)
   toBot?: boolean; // it tags the companion, or is in the companion's own direct message
+  teamPost?: boolean; // a top-level post (not a thread reply) in one of the team channels
 }
 
 const PLAIN_SUBTYPES = new Set(['', 'thread_broadcast', 'file_share']);
@@ -171,6 +190,7 @@ export function scopeOf(m: Seen): Scope | null {
   if (m.channelType === 'mpim') return 'group';
   if (m.channelType !== 'channel' && m.channelType !== 'group') return null;
   if (m.text.includes(`<@${m.owner}>`)) return 'mention';
+  if (m.teamPost) return 'team';
   // a reply that names somebody else is for them, not for the person
   return m.inThread && !NAMES_SOMEONE.test(m.text) ? 'thread' : null;
 }
@@ -181,7 +201,7 @@ export function scopeOf(m: Seen): Scope | null {
 // person.
 export function inPlaces(v: Vacation, scope: Scope, channel: string): boolean {
   if (scope === 'bot') return true;
-  return !v.off.includes(scope === 'mention' || scope === 'thread' ? channel : PLACE_DMS);
+  return !v.off.includes(scope === 'mention' || scope === 'team' || scope === 'thread' ? channel : PLACE_DMS);
 }
 
 // What each scope is called in a line of the activity list.
@@ -189,6 +209,7 @@ export const SCOPE_WORDS: Record<Scope, string> = {
   dm: 'a direct message',
   group: 'a group message',
   mention: 'a mention',
+  team: 'a post to the team',
   thread: 'a reply in their thread',
   bot: 'a message to the companion',
 };
@@ -352,7 +373,12 @@ export function awayText(person: string, until: string, note: string): string {
 
 export const VACATION_TEAM = 'vacation_team';
 export const VACATION_MATTERS = 'vacation_matters';
-export const VACATION_TEAM_KEYS: readonly string[] = [VACATION_TEAM, VACATION_MATTERS];
+export const VACATION_TEAM_KEYS: readonly string[] = [
+  VACATION_TEAM,
+  VACATION_MATTERS,
+  VACATION_CHANNELS,
+  VACATION_ROUTES,
+];
 
 // The longest goals text, in characters.
 export const VACATION_MATTERS_MAX = 2000;

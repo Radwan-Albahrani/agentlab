@@ -4,11 +4,13 @@ import {
   VACATION_EVENTS,
   TEAM_EVENTS,
   VACATION_EVENT_KINDS,
+  VACATION_CHANNELS,
   VACATION_DIGEST_TIME,
   VACATION_MATTERS,
   VACATION_NOTE,
   VACATION_ON,
   VACATION_OFF,
+  VACATION_ROUTES,
   VACATION_TEAM,
   VACATION_TOKEN_NOTE,
   VACATION_UNTIL,
@@ -37,7 +39,14 @@ export function vacationInfo(
 ): Json | undefined {
   const value = (key: string): unknown => settings.find(([f]) => f.key === key)?.[1];
   if (!settings.some(([f]) => f.key === VACATION_ON)) return undefined;
-  const v = vacationOf(value(VACATION_ON), value(VACATION_UNTIL), value(VACATION_NOTE), value(VACATION_OFF), zone);
+  const v = vacationOf(
+    value(VACATION_ON),
+    value(VACATION_UNTIL),
+    value(VACATION_NOTE),
+    value(VACATION_OFF),
+    zone,
+    value(VACATION_CHANNELS),
+  );
   const brief = { on: vacationActive(v, now()), until: v.until, day: v.day };
   if (!mine) return brief;
   const can = apps.some((a) => a.id === 'slack' && a.features.some((f) => f.key === 'errands'));
@@ -51,6 +60,7 @@ export function vacationInfo(
     return { id, github, missing: github.length ? [] : ['github'] };
   });
   const matters = value(VACATION_MATTERS);
+  const routes = value(VACATION_ROUTES);
   return {
     ...brief,
     note: v.note,
@@ -60,6 +70,8 @@ export function vacationInfo(
     why: can ? '' : `Vacation mode needs your Slack user token. ${VACATION_TOKEN_NOTE}`,
     team,
     matters: typeof matters === 'string' ? matters : '',
+    channels: v.channels,
+    routes: typeof routes === 'string' ? routes : '',
   };
 }
 
