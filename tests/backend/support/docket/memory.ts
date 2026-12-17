@@ -77,6 +77,7 @@ export function clusterOf(
       mode,
       ingress: 'public',
       admins,
+      admin_open_agents: false,
       allow_domains: [],
       cloudflare: { team: '', audience: '', network: '', require_warp: false, https: false },
       tinyauth: { domain: 'auth.example.com' },
@@ -104,6 +105,7 @@ export function clusterOf(
     coolify_domain: '',
     hooks_domain: '',
     publish_via_gate: false,
+    access_log: false,
     pair_domain: '',
     short_host: '',
     short_host_set: false,
@@ -139,6 +141,8 @@ export function clusterOf(
       wait_hours: 2,
       on_busy: 'defer',
       git_auth: 'none',
+      deps: 'daily',
+      signers_file: '',
     },
   };
 }

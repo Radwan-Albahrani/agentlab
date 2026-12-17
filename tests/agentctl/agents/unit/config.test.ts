@@ -187,7 +187,17 @@ describe('Config', () => {
     }
     for (const key of PRIVATE) expect(out).not.toHaveProperty(key);
     expect(Object.keys(at(out, 'auth') as object).sort()).toEqual(
-      ['mode', 'ingress', 'admins', 'allow_domains', 'cloudflare', 'tinyauth', 'netbird', 'hub_port'].sort(),
+      [
+        'mode',
+        'ingress',
+        'admins',
+        'admin_open_agents',
+        'allow_domains',
+        'cloudflare',
+        'tinyauth',
+        'netbird',
+        'hub_port',
+      ].sort(),
     );
     expect(at(out, 'agents', 0, 'upstream')).toBe('http://agent-sara');
     expect(at(out, 'agents', 0, 'path')).toBe('/srv/agentlab/agents/sara');
@@ -338,6 +348,15 @@ google_client_secret_file = "/s/secret"
     expect([on.hooks_domain, on.publish_via_gate]).toEqual(['agents-hooks.example.com', true]);
     expect(problems(PUBLIC, { cluster__hooks_domain: 'not a host' })).toContain('hooks_domain');
     expect(problems(PUBLIC, { cluster__hooks_domain: 'agents.example.com' })).toContain('hooks_domain');
+  });
+
+  test("admins stay out of other people's agents and the edge keeps no access log, until the cluster says", () => {
+    const off = resolve(PUBLIC, {});
+    expect([off.auth.admin_open_agents, off.access_log]).toEqual([false, false]);
+    const on = resolve(PUBLIC, { auth__admin_open_agents: true, cluster__access_log: true });
+    expect([on.auth.admin_open_agents, on.access_log]).toEqual([true, true]);
+    expect(problems(PUBLIC, { auth__admin_open_agents: 'yes' })).toContain('admin_open_agents must be true or false');
+    expect(problems(PUBLIC, { cluster__access_log: 1 })).toContain('access_log must be true or false');
   });
 
   test('per-person storage', () => {

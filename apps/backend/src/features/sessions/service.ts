@@ -5,6 +5,7 @@ import { set } from 'evlog/effect';
 import { emailKey } from '@agentlab/core/person-rules';
 import { wide } from '@agentlab/platform/log/wide';
 import { PairingClient } from '@/features/pairing/index.ts';
+import { SessionsAuditService } from './audit.service.ts';
 import { SessionsConfigService } from './config.service.ts';
 import { step, type FlowState } from './machine.ts';
 import { SessionsNetbirdService } from './netbird.service.ts';
@@ -16,7 +17,7 @@ import { SessionsTokensService } from './tokens.service.ts';
 import { answer, HTML, redirect, TEXT } from './utils/answer.ts';
 import { CALLBACK, cleared, LOGOUT, PENDING, SESSION } from './utils/oidc.ts';
 import { HOOKS, hostOf, NONE, noneAllowed, portOf, type Config, type Place } from './utils/config.ts';
-import { cookie, isT3Path, safeNext, safePath, splitUri, wantsPage } from './utils/request.ts';
+import { cookie, crossSiteTool, isT3Path, safeNext, safePath, splitUri, wantsPage } from './utils/request.ts';
 import { TokenError } from './errors.ts';
 
 type Outcome = { email: string } | { answered: Answer };
@@ -35,6 +36,7 @@ export class SessionsService extends Context.Service<
     const onboarding = yield* SessionsOnboardingClient;
     const pairing = yield* PairingClient;
     const netbird = yield* SessionsNetbirdService;
+    const audit = yield* SessionsAuditService;
 
     const deny = (
       h: Headers,
@@ -151,6 +153,7 @@ export class SessionsService extends Context.Service<
         }
         if (uri.path === LOGOUT) {
           step(from, { type: 'logout' });
+          oidc.revoke(cookie(h.cookie, SESSION), host);
           const to = `https://${cfg.team}.cloudflareaccess.com/cdn-cgi/access/logout`;
           return {
             answered: redirect(302, [
@@ -227,6 +230,7 @@ export class SessionsService extends Context.Service<
         const place = cfg.where(host, portOf(host, h['x-forwarded-port']), h['x-agentlab-site']);
         if (place === 'hook' || h['x-agentlab-site']?.trim().toLowerCase() === 'hook') return yield* hook(place, h);
         if (place === 'published') return yield* published(cfg, h);
+        if (crossSiteTool(h)) return yield* deny(h, host, '-', 'cross-site request to an agent tool');
         let email: string | undefined;
         if (cfg.https && place) {
           const proto = (h['x-forwarded-proto'] ?? '').split(',')[0]?.trim().toLowerCase();
@@ -260,6 +264,16 @@ export class SessionsService extends Context.Service<
         const decision = cfg.decide(place, email, cookie(h.cookie, VIEW), admin);
         if (!decision.ok) return yield* deny(h, host, email, decision.why);
         const agent = decision.agent;
+        if (place === 'domain' && cfg.isOthers(email, agent)) {
+          const written = yield* audit.used({
+            who: email,
+            target: agent,
+            owner: cfg.agents.get(agent)?.owner ?? '',
+            from: h['x-forwarded-for'] ?? '',
+            host: hostOf(host),
+          });
+          if (!written) return yield* deny(h, host, email, 'audit log unavailable');
+        }
         if (
           place === 'domain' &&
           cfg.owned(email).includes(agent) &&
@@ -278,14 +292,20 @@ export class SessionsService extends Context.Service<
       Effect.gen(function* serving() {
         const host = h.host;
         const email = emailKey(h['x-agentlab-user'] ?? '');
-        if (!email) return yield* deny(h, host, '-', 'page request without pass 1 headers');
+        if (!email.includes('@')) return yield* deny(h, host, '-', 'page request without pass 1 headers');
         const cfg = config.current();
         if (!cfg) return yield* deny(h, host, email, 'no cluster.json yet');
         if (cfg.where(host, portOf(host, h['x-forwarded-port']), h['x-agentlab-site']) !== 'domain') {
           return yield* deny(h, host, email, 'gate pages live on the main domain only');
         }
-        const admin = h['x-agentlab-admin'] === '1';
-        const agent = (h['x-agentlab-agent'] ?? '').trim();
+        // anything on an agent's network can reach this port and send the edge's headers: only the gate's proof counts,
+        // as at the hub (auth.mode none has no proofs)
+        const said = [h['x-agentlab-admin'] ?? '', h['x-agentlab-agent'] ?? ''] as const;
+        const proven =
+          cfg.mode === 'none' ? noneAllowed() : oidc.proven(h['x-agentlab-proof'] ?? '', email, said[0], said[1]);
+        if (!proven) return yield* deny(h, host, email, 'page request without the gate\u2019s proof');
+        const admin = said[0] === '1';
+        const agent = said[1].trim();
         const current = cfg.agents.has(agent) ? agent : NONE;
         const parsed = splitUri(url);
         const secure = cfg.secure();
@@ -299,6 +319,16 @@ export class SessionsService extends Context.Service<
         if (m?.[1]) {
           const id = m[1];
           if (!cfg.mayOpen(email, admin).includes(id)) return yield* deny(h, host, email, 'not an agent you may open');
+          if (cfg.isOthers(email, id)) {
+            const written = yield* audit.opened({
+              who: email,
+              target: id,
+              owner: cfg.agents.get(id)?.owner ?? '',
+              from: h['x-forwarded-for'] ?? '',
+              host: hostOf(host),
+            });
+            if (!written) return yield* deny(h, host, email, 'audit log unavailable');
+          }
           const to = safeNext(parsed.query);
           const view = `${VIEW}=${id}; Path=/; HttpOnly; SameSite=Lax${secure}`;
           // only the owner's own browser is paired: an admin opening someone else's agent never is

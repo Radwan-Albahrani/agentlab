@@ -197,6 +197,32 @@ describe('Rendering', () => {
     expect(rec(at(agentDoc(off, 0), 'services', 'agent'))).not.toHaveProperty('pids_limit');
   });
 
+  test('the edge keeps no access log unless the cluster says, and then one without headers or paths', () => {
+    expect(strings(at(edgeServiceOf(cfg), 'command')).filter((f) => f.startsWith('--accesslog'))).toEqual([]);
+    expect(strings(at(edgeServiceOf(cfg), 'volumes')).some((v) => v.includes('/var/log/traefik'))).toBe(false);
+    const on = resolve(PUBLIC, { cluster__access_log: true });
+    const edge = edgeServiceOf(on);
+    const command = strings(at(edge, 'command'));
+    expect(command).toContain('--accesslog=true');
+    expect(command).toContain('--accesslog.filepath=/var/log/traefik/access.log');
+    expect(command).toContain('--accesslog.format=json');
+    // no header is kept (so no Cookie or Authorization), and the path (it holds the query string) is dropped
+    expect(command).toContain('--accesslog.fields.headers.defaultmode=drop');
+    expect(command.filter((f) => /accesslog\.fields\.headers\.names/i.test(f))).toEqual([]);
+    expect(command).toContain('--accesslog.fields.names.RequestPath=drop');
+    expect(strings(at(edge, 'volumes'))).toContain('/srv/agentlab/logs/edge:/var/log/traefik');
+    // the health check still runs with flags the edge has
+    for (const flag of strings(at(edge, 'healthcheck', 'test')).slice(3)) expect(command).toContain(flag);
+  });
+
+  test('the gate and the hub write the admin audit log in a folder of their own', () => {
+    const { gate, hub } = coreOf(cfg).services;
+    expect(strings(at(gate, 'volumes'))).toContain('/srv/agentlab/audit/gate:/audit');
+    expect(strings(at(hub, 'volumes'))).toContain('/srv/agentlab/audit/hub:/audit');
+    expect(at(gate, 'environment', 'GATE_AUDIT')).toBe('/audit/admin-access.jsonl');
+    expect(at(hub, 'environment', 'HUB_AUDIT')).toBe('/audit/admin-access.jsonl');
+  });
+
   test('agents publish nothing and have a fixed address', () => {
     const body = agentDoc(cfg, 0);
     const svc = rec(at(body, 'services', 'agent'));
@@ -228,6 +254,9 @@ describe('Rendering', () => {
     expect(files['image']).toBe(pinned.images.filebrowser);
     expect(files['user']).toBe('1000:1000');
     expect(Object.keys(rec(files['networks']))).toEqual(['agentlab-sara']);
+    // a fixed address beside the agent's, below the network's dynamic range (.128/25), so the firewall can name it
+    expect(at(files, 'networks', 'agentlab-sara', 'ipv4_address')).toBe('10.207.1.3');
+    expect(at(files, 'networks', 'agentlab-sara', 'aliases')).toEqual(['files-sara']);
     expect(strings(files['volumes'])).toContain('/srv/agentlab/agents/sara/home:/home-agent:ro');
     expect(strings(files['volumes'])).toContain('/srv/agentlab/agents/sara/workspace:/workspace');
     expect(files).not.toHaveProperty('ports');
@@ -343,12 +372,28 @@ google_client_secret_file = "/s/secret"
     expect(at(coreOf(c).services, 'hub', 'ports')).toEqual(['0.0.0.0:7190:8082']); // its published listener
   });
 
-  test('the firewall names every agent', () => {
+  test('the firewall names every agent and its file manager sidecar', () => {
     const rules = render.firewall(cfg);
-    expect(rules).toContain('elements = { 10.207.1.2, 10.207.2.2 }');
+    expect(rules).toContain('elements = { 10.207.1.2, 10.207.1.3, 10.207.2.2, 10.207.2.3 }');
     expect(rules).toContain('ip daddr 10.207.0.0/16 ct state new counter drop');
     expect(rules).toContain('ip saddr @agents ct state established,related accept');
     expect(rules.indexOf('delete table inet agentlab')).toBeLessThan(rules.indexOf('table inet agentlab {'));
+  });
+
+  // the edge dials the sidecar (a new connection into it, saddr the edge's): only a rule on its own new connections
+  // out may name the set, never one on traffic to it
+  test('the firewall stops a sidecar opening connections but never the edge dialling it', () => {
+    const rules = render.firewall(cfg);
+    const sidecars = ['10.207.1.3', '10.207.2.3'];
+    const dropsAndAccepts = rules.split('\n').filter((l) => /ip (saddr|daddr)/.test(l));
+    expect(dropsAndAccepts).toEqual([
+      '        ip saddr @agents ct state established,related accept',
+      '        ip saddr @agents counter drop comment "agent to host"',
+      '        ip saddr @agents ip daddr 10.207.0.0/16 ct state new counter drop comment "agent to cluster"',
+    ]);
+    // no rule reads the destination as an agent or sidecar address, so edge -> files-<id> is untouched
+    expect(rules).not.toContain('daddr @agents');
+    for (const ip of sidecars) expect(rules.replace(/elements = \{[^}]*\}/, '')).not.toContain(ip);
   });
 
   // a clean stop (Docker or WSL restarting) must not leave a service down, nor a chatty one fill the disk
@@ -428,12 +473,16 @@ google_client_secret_file = "/s/secret"
     expect(Object.keys(rec(at(core, 'gate', 'environment'))).sort()).toEqual([
       'AGENTLAB_CLUSTER',
       'GATE_ACCOUNTS_KEYS',
+      'GATE_AUDIT',
+      'GATE_CLUSTER',
+      'GATE_FROM',
       'GATE_SECRETS',
       'TZ',
     ]);
     expect(Object.keys(rec(at(core, 'hub', 'environment'))).sort()).toEqual([
       'AGENTLAB_QUEUE',
       'HUB_APPROVAL_KEY',
+      'HUB_AUDIT',
       'HUB_CONFIG',
       'HUB_DOCKET_URL',
       'TZ',
@@ -637,6 +686,32 @@ describe('Rendering: queues and Docket', () => {
     expect(OUT.changes.map((c) => c.command)).toEqual([
       ['docker', 'network', 'connect', '--alias', 'docket', 'agentlab-omar', 'd1'],
     ]);
+  });
+});
+
+describe('Rendering: inside the cluster’s range the gate answers the edge alone', () => {
+  const cfg = resolve(BASE);
+
+  test('the gate is told the edge’s fixed address and the cluster’s range, and is named `gate` on the edge network only', () => {
+    const services = coreOf(cfg).services;
+    const edgeNetwork = rec(at(services, 'edge', 'networks', render.EDGE_NETWORK));
+    expect(edgeNetwork['ipv4_address']).toBe(render.EDGE_IP);
+    expect(at(services, 'gate', 'environment', 'GATE_FROM')).toBe(render.EDGE_IP);
+    expect(at(services, 'gate', 'environment', 'GATE_CLUSTER')).toBe(render.AGENTLAB_NET);
+    expect(at(services, 'gate', 'networks')).toEqual({ [render.EDGE_NETWORK]: { aliases: ['gate'] } });
+  });
+
+  test('joining the gate to an agent network gives it no alias, so the edge never finds it there', async () => {
+    const joined = utilWith({
+      run: fakeRun((cmd) => {
+        if (cmd[1] === 'ps') return [0, String(cmd).includes('service=gate') ? 'g1' : ''];
+        return [0, `running ${JSON.stringify({ [render.EDGE_NETWORK]: {} })}`];
+      }),
+    });
+    await Effect.runPromise(stacksOver(joined).deploy.connect(cfg, new Plan(true, joined)));
+    const commands = OUT.changes.map((c) => c.command);
+    expect(commands.length).toBeGreaterThan(0);
+    for (const command of commands) expect(command).toEqual(['docker', 'network', 'connect', expect.any(String), 'g1']);
   });
 });
 

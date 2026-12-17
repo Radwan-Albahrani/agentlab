@@ -180,6 +180,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     coolify_domain: '',
     hooks_domain: '',
     publish_via_gate: false,
+    access_log: false,
     pair_domain: '',
     short_host: '', // '' finds it: the first part of a MagicDNS domain, when this machine resolves it
     timezone: 'UTC',
@@ -207,6 +208,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     mode: 'cloudflare-access',
     ingress: '',
     admins: null,
+    admin_open_agents: false,
     allow_domains: [],
     hub_port: 8443,
     cloudflare: {},
@@ -270,6 +272,8 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     wait_hours: 4,
     on_busy: 'defer',
     git_auth: 'none',
+    deps: 'daily',
+    signers_file: '', // '' : no signature check on the commit an update takes
     deps_git_home: '', // no longer read (the dependency job tests on the machine): accepted so older files still load
   },
   companion_policy: { self_service: true, max_per_agent: 0 }, // 0 = no cap
@@ -718,6 +722,7 @@ function auth(raw: Table, problems: string[]): [Table, Table, Table, Table] {
     admins = [];
   }
   a['admins'] = (admins as string[]).map((x) => x.toLowerCase());
+  if (typeof a['admin_open_agents'] !== 'boolean') problems.push('[auth] admin_open_agents must be true or false');
   let domains = a['allow_domains'];
   if (!Array.isArray(domains) || !domains.every((d) => typeof d === 'string' && DOMAIN.test(d.toLowerCase()))) {
     problems.push('[auth] allow_domains must be a list of email domains, e.g. ["example.com"]');
@@ -836,6 +841,11 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   if (updates['git_auth'] !== 'none' && updates['git_auth'] !== 'host-agent') {
     problems.push('[updates] git_auth must be "none" or "host-agent"');
   }
+  if (updates['deps'] !== 'daily' && updates['deps'] !== 'off') {
+    problems.push('[updates] deps must be "daily" or "off"');
+  }
+  const signersFile = str(updates['signers_file']);
+  if (signersFile && !signersFile.startsWith('/')) problems.push('[updates] signers_file must be an absolute path');
   for (const key of ['agent_tools_hours', 'wait_hours']) {
     const v = updates[key];
     if (!isNumber(v) || v < 0) problems.push(`[updates] ${key} must be a number of hours (0 or more)`);
@@ -895,6 +905,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     problems.push('[cluster] isolation must be "sysbox" or "unconfined"');
   }
   if (typeof c['wsl_autostart'] !== 'boolean') problems.push('[cluster] wsl_autostart must be true or false');
+  if (typeof c['access_log'] !== 'boolean') problems.push('[cluster] access_log must be true or false');
   if (!str(c['data']).startsWith('/')) problems.push('[cluster] data must be an absolute path');
   const data = str(c['data']).replace(/\/+$/, '') || '/';
 
@@ -1118,6 +1129,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       mode,
       ingress: a['ingress'] as Ingress,
       admins: a['admins'] as string[],
+      admin_open_agents: a['admin_open_agents'] === true,
       allow_domains: a['allow_domains'] as string[],
       cloudflare: {
         team: str(authCf['team']),
@@ -1161,6 +1173,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     coolify_domain: str(c['coolify_domain']),
     hooks_domain: str(c['hooks_domain']),
     publish_via_gate: c['publish_via_gate'] === true,
+    access_log: c['access_log'] === true,
     pair_domain: str(c['pair_domain']),
     short_host: shortGiven || (opts.shortHost?.(str(c['domain'])) ?? ''),
     short_host_set: Boolean(shortGiven),
@@ -1205,6 +1218,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       wait_hours: updates['wait_hours'] as number,
       on_busy: updates['on_busy'] as 'defer' | 'resume',
       git_auth: updates['git_auth'] as 'none' | 'host-agent',
+      deps: updates['deps'] as 'daily' | 'off',
+      signers_file: signersFile,
     },
     // Below: agentctl-only keys (file paths, never secrets), left out of cluster.json.
     cloudflare: {

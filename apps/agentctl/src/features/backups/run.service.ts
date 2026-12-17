@@ -137,6 +137,7 @@ export class BackupsRunService extends Context.Service<BackupsRunService, Backup
           if (yield* util.isDir(`${cfg.data}/${name}`))
             yield* copy.copyPrivate(`${cfg.data}/${name}`, `${dest}/${name}`);
         }
+        yield* sets.secure(cfg, date);
         const pruned = yield* sets.prune(cfg, today);
         const capped = yield* sets.capBackups(cfg);
         const removed = [

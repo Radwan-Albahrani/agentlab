@@ -265,6 +265,28 @@ describe('HTTPS sign-in', () => {
     expect(r.cookies()[0]).toContain(`${SESSION}=; Path=/; Max-Age=0`);
   });
 
+  test('a session cookie copied before the logout stops working at the logout', async () => {
+    const copied = await session();
+    const other = await session();
+    expect((await call('/', { [SESSION]: copied }, { navigate: false })).status).toBe(200);
+    await call('/_agentlab/oidc/logout', { [SESSION]: copied });
+    const again = await call('/', { [SESSION]: copied }, { navigate: false });
+    expect(again.status).toBe(401);
+    expect((await call('/', { [SESSION]: copied })).status).toBe(302);
+    // another session of the same person is another cookie
+    expect((await call('/', { [SESSION]: other }, { navigate: false })).status).toBe(200);
+  });
+
+  test('a logout with a junk or foreign cookie revokes nothing and costs nothing', async () => {
+    const good = await session();
+    const elsewhere = signingIn(folder);
+    const foreign = elsewhere.sessionCookie('sara@example.com', HUB).split(';')[0]?.split('=').slice(1).join('=') ?? '';
+    for (const value of ['', 'junk', foreign]) {
+      expect((await call('/_agentlab/oidc/logout', { [SESSION]: value })).status).toBe(302);
+    }
+    expect((await call('/', { [SESSION]: good }, { navigate: false })).status).toBe(200);
+  });
+
   test('no open redirect after a sign-in', async () => {
     for (const start of ['//evil.com/x', '/\\evil.com']) {
       const r = await signIn(start);

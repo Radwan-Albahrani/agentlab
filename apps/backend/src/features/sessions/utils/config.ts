@@ -71,6 +71,7 @@ export class Config {
   readonly https: boolean;
   readonly hubPort: string;
   readonly admins: ReadonlySet<string>;
+  readonly adminOpen: boolean; // admins may open agents they don't own (auth.mode none has no "someone else")
   readonly agents: ReadonlyMap<string, GateAgent>;
   readonly domain: string;
   readonly hubDomain: string;
@@ -89,6 +90,7 @@ export class Config {
     this.https = this.mode === 'cloudflare-access' && cf.https;
     this.hubPort = String(raw.auth.hub_port || 8443);
     this.admins = new Set(raw.auth.admins.map(email).filter(Boolean));
+    this.adminOpen = raw.auth.admin_open_agents || this.mode === 'none';
     const agents = raw.agents
       .filter((a) => a.id)
       .map((a) => ({ id: a.id, owner: email(a.owner), upstream: a.upstream }));
@@ -135,7 +137,12 @@ export class Config {
   }
 
   mayOpen(who: string, admin: boolean): string[] {
-    return admin ? [...this.agents.keys()] : this.owned(who);
+    return admin && this.adminOpen ? [...this.agents.keys()] : this.owned(who);
+  }
+
+  // An admin looking inside an agent that is not theirs: what the audit log records.
+  isOthers(who: string, agent: string): boolean {
+    return this.mode !== 'none' && this.agents.has(agent) && !this.owned(who).includes(agent);
   }
 
   // The agentlab_view cookie's agent if you may open it, else your only agent, else '' (the picker).

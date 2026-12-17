@@ -183,7 +183,9 @@ private names by identity, but can't add `Cf-Access-Jwt-Assertion` to an encrypt
   Access's authorization endpoint (state, nonce and PKCE verifier sealed in a short-lived `__Host-` cookie) for a
   page load, 401 for anything else; the callback checks state, exchanges the code, verifies the ID token (RS256 with
   the application's JWKS, `iss`, `aud`, `exp`, `nonce`, `email`) and sets `__Host-agentlab_session` (Fernet:
-  encrypted and signed, bound to the host, 12 hours, HttpOnly, Secure, SameSite=Lax);
+  encrypted and signed, bound to the host, 12 hours, HttpOnly, Secure, SameSite=Lax); signing out clears it and the
+  gate refuses that cookie from then on (a list of hashes kept in memory until each would have expired, so a gate
+  restart forgets it); MFA, lockout and idle timeouts are Access's;
 - the gate adds `X-Agentlab-Proof` (HMAC over its answer, two minutes) as in every signed-in mode (below);
 - every agent gets a private name from `pair_domain` (`<id>-t3.<zone>`): routed over the tunnel, an alias on the edge,
   served on 443 straight to its T3 (T3's pairing protects it, no gate), and covered by the Access application.
@@ -236,7 +238,9 @@ the agentlab release changed: `bun apps/t3-frontend/build.ts --tag v<version> --
 release, one build at a time, kept apart until whole, switched to with one rename, the last good build kept. The
 hub's _System → Use in T3 desktop_ card (a row on Needs you opens it) shows the address and the key's fingerprint, each with Copy, with the three steps,
 the build and a Rebuild button (admins). The hub page loads in the frame as `?embed=t3`: chrome hidden, framed by
-`t3code://app` alone (`frame-ancestors`; `X-Frame-Options: DENY` everywhere else), talking to it with `postMessage`
+`t3code://app` alone (`frame-ancestors`; `X-Frame-Options: DENY` everywhere else; every hub answer also carries
+`Referrer-Policy: strict-origin-when-cross-origin`, and `Strict-Transport-Security` (six months, no subdomains) only
+when the edge says the browser came in over https), talking to it with `postMessage`
 (`packages/core/src/t3-frontend.ts`). The overlay's own reads of the hub (the Needs-you count, a chat's issue) never cross
 origins from `t3code://app` (Chromium's Private Network Access blocks that to a tailnet address): the frontend server
 answers `GET /agentlab/nav` and `GET /agentlab/thread?thread=…` itself, signed and `no-store`, by asking the hub
@@ -311,6 +315,12 @@ The edge (Traefik) routes in two passes so identity-based routing works in every
    `X-Agentlab-*` header (and `Remote-*` in tinyauth mode) and stamps `X-Agentlab-Site: agent|hub|coolify` → tinyauth forwardAuth (tinyauth mode only) → **gate
    forwardAuth** `/verify` with `authResponseHeaders: [X-Agentlab-User, X-Agentlab-Admin, X-Agentlab-Agent, X-Agentlab-Proof]` →
    service `http://127.0.0.1:8089` (the edge itself, pass 2), Host header kept.
+   Containers on an agent network can reach the gate's port, and `/verify` trusts the identity headers sent to it, so
+   anyone else would get a genuine proof. A request from inside the cluster's range (`GATE_CLUSTER` = `10.207.0.0/16`) is
+   therefore answered only from the edge's fixed address (`GATE_FROM` = `10.207.0.2`); loopback (its own health check)
+   and addresses outside the range (Coolify's own network for the core stack, which holds the core services alone) are
+   answered. It is named `gate` on the edge network only (joined to the agent networks without an alias), so the edge
+   never calls it from its agent-network address.
    With NetBird ingress the same entrypoints are published on the machine's NetBird address instead of loopback, the
    gate's forwardAuth is called with `trustForwardHeader: false`, and the gate reads the peer from the last
    `X-Forwarded-For` entry (the edge's own).
@@ -342,14 +352,36 @@ reaches nothing else of the hub; the gate names the hook `local` like the webhoo
 record per agent (`<data>/computers/<agent>.json`, 0600): its id and token stay when it pairs again, so the connector
 never changes.
 
-The gate decides everything in pass 1: who you are (per mode), which agent you get (an admin's `agentlab_view` cookie
-naming an agent this person may open, else their only agent, else `gate` (the picker)), whether you may (hub: anyone
+The gate decides everything in pass 1: who you are (per mode), which agent you get (the `agentlab_view` cookie naming an
+agent this person may open, else their only agent, else `gate` (the picker)), whether you may (hub: anyone
 with an agent; coolify: admins only), and onboarding (below). Routers in pass 2 only follow its answer.
 
 **Several agents per person.** A person may own any number of agents (`owner` repeats). The agents you may open are
-the ones you own (admins: all). The `agentlab_view=<id>` cookie picks one of them; with no valid cookie and exactly one
-agent you get that one, with several you get the gate's picker (`/_agentlab/`, which also switches any time). A cookie
-naming an agent you may not open is ignored.
+the ones you own; an admin's are only their own too, unless `[auth] admin_open_agents = true` (default `false`; `auth.mode
+none` has no "someone else", so it always opens all). The `agentlab_view=<id>` cookie picks one of them; with no valid
+cookie and exactly one agent you get that one, with several you get the gate's picker (`/_agentlab/`, which also
+switches any time). A cookie naming an agent you may not open is ignored.
+
+**Admins and other people's agents.** By default an admin sees another person's agent as status only (the hub's cards:
+health, usage, counts, as under "Your hub"; the admin's Manage actions are unchanged); they cannot open its T3 chats, terminal
+(`/_agentlab/terminal/`, ttyd, writable), file manager (`/_agentlab/files/`) or browser view: the gate refuses the view
+switch (`/_agentlab/view/<id>`, `/_agentlab/t3/<id>`) and ignores a cookie that names it, so pass 2 never routes there.
+`admin_open_agents = true` gives that back, for a homelab whose admin is everyone's helper, and then every such open is
+written to the admin audit log (below). The host agent is not in the gate's agent list at all, so this switch never
+touches it.
+
+**The admin audit log** (`packages/platform/src/audit`): append-only JSON lines, one per admin act on what is someone
+else's, written before the act goes on. A line is `{at, service, action, who, target, owner, from, host}`, never a
+value, a path, a query string or a header (`from` is the request's `X-Forwarded-For` as the edge saw it, `host` the
+requested host). Actions: `agent.open` (the gate: an admin chose someone else's agent at the view switch; only with
+`admin_open_agents`), `agent.use` (the gate: their requests reached it, written again only after 10 minutes), and
+`secret.read` (the hub: an admin read a secret's value on the Secrets page; `target` is its name). It is `<data>/audit/gate/admin-access.jsonl`
+(the gate writes it, as its own uid, in a folder only that uid and root open) and `<data>/audit/hub/admin-access.jsonl`
+(the hub, root's), each file created 0600, never rewritten or truncated by agentlab; `<data>/audit` is root 0700. When
+a line cannot be written the act is refused (a 403 at the gate, a refused read at the hub), so nothing happens
+unrecorded. Rotate it with logrotate (`copytruncate`) or ship it with a host log shipper, and `chattr +a` the files if
+the file system has it. Secrets of another person's companion or channel are not on an admin's Secrets page at all
+(`mineSecret`): an admin reads only the cluster's own secrets (tokens of the cluster) and their own companions'.
 
 ## Security model
 
@@ -359,16 +391,22 @@ naming an agent you may not open is ignored.
 2. **Identity is checked on the server**, never taken from the client: in pass 1 the gate verifies the Access JWT
    (cloudflare), reads a header that `tailscale serve` / tinyauth set and that pass 1 deleted from the client
    request first, or (NetBird) resolves the connection's own source address through the management API; a
-   client-sent forwarding or identity header is never read in that mode. Pass 2 is unreachable from outside the edge container. The gate is the only place a sign-in is
+   client-sent forwarding or identity header is never read in that mode. In every mode the gate also refuses a request
+   to `/_agentlab/terminal`, `/browser` or `/files` (tools with no sign-in of their own) whose `Origin` is not the
+   request's own host, so another site's page cannot open the terminal's WebSocket from a browser the network
+   identifies (Tailscale, NetBird); a request with no `Origin` is no page. Pass 2 is unreachable from outside the edge container. The gate is the only place a sign-in is
    checked: it signs its answer with `X-Agentlab-Proof` (an HMAC with `<data>/secrets/gate/session.key`, which `apply`
    creates in every mode but `none`; `@agentlab/platform/auth`'s proof), and the hub and Docket trust `X-Agentlab-User`
-   only with a valid proof, so a request that reached them some other way can't name someone. Docket checks it with
+   only with a valid proof (so does the gate's own pass 2, whose port containers on the agent networks can reach), so a
+   request that reached them some other way can't name someone. Docket checks it with
    its own copy of the key, which `apply` keeps in `<data>/secrets/docket/gate.key`.
 3. **Agents can't see each other or open connections to shared services.** Each agent sits alone on its own Docker
    network `agentlab-<id>` with a fixed subnet; the edge, gate, hub and its companions join it. `agentctl install`
    writes nftables rules (table `agentlab`): an agent container may not open NEW connections to anything on its
    network (the edge, gate, hub and companions connect to it, never the reverse) or to the host (Docker's DNS answers inside the container, so names still resolve). Replies
-   are allowed. This is what makes trusting `tailscale serve` / tinyauth headers safe. The rules know an agent by its
+   are allowed. The agent's File Browser sidecar (`files-<id>`) is held the same way, at its own fixed address `.3` on
+   the agent's network (the agent is `.2`, both below the network's dynamic range `.128/25`): it answers the edge but
+   opens nothing. No rule names an agent or sidecar as a destination, so the edge dialling the sidecar is never stopped. This is what makes trusting `tailscale serve` / tinyauth headers safe. The rules know an agent by its
    address on `agentlab-<id>`, so an agent container is kept on that network only: Coolify connects every container
    it deploys to a network of its own, and `apply` (then the watcher, whenever Coolify recreates one) takes agents
    off it again.
@@ -399,8 +437,12 @@ naming an agent you may not open is ignored.
    out of the agent's own state (`~/.claude`, `~/.t3`, `~/.config`, ...), sources out of system folders and out of
    `<data>` except `<data>/volumes` and `<data>/shared`. A writable volume is container-writable, so the host agent
    never loads from it.
-8. **The admin sees everything.** Admins (listed in `auth.admins`) can open every agent and the hub. People should be
-   told this.
+8. **An admin sees status, not insides.** Admins (listed in `auth.admins`) see every agent's status in the hub and can
+   open the hub; they cannot open another person's agent (chats, terminal, files, browser) unless
+   `[auth] admin_open_agents = true`, which is off by default (admins always open their own agents), and they never
+   read another person's secret values (a companion's or channel's secrets are their owner's alone). Turned on, every
+   open, and every secret value an admin reads (the cluster's own), is in the admin audit log (see "Edge: two
+   passes"). People should be told which way their cluster is set.
 9. **The host agent is root on the host** (`[host_agent]`, off by default): only admins see it on the hub, T3 answers
    only devices paired from there (or `agentctl host-agent pair`), and trust flows host → containers only: it never
    reads a container-writable path or routes through a container, and containers can't reach its ports.
@@ -1028,6 +1070,7 @@ gate, hub, edge and host services read (mounted read-only). Shape of `cluster.js
   "coolify_domain": "",
   "hooks_domain": "",
   "publish_via_gate": false,
+  "access_log": false,
   "pair_domain": "{id}-t3.example.com",
   "short_host": "",
   "short_host_set": false,
@@ -1040,6 +1083,7 @@ gate, hub, edge and host services read (mounted read-only). Shape of `cluster.js
     "mode": "cloudflare-access",
     "ingress": "cloudflared",
     "admins": ["admin@example.com"],
+    "admin_open_agents": false,
     "allow_domains": [],
     "cloudflare": { "team": "example", "audience": "<AUD tag>" },
     "tinyauth": { "domain": "" },
@@ -1180,6 +1224,8 @@ tests/
                                     program, the host agent and the gate, hub, Docket and channels containers (which
                                     mount the folder read-only) run (releases/current)
 <data>/backups/<YYYY-MM-DD>/        nightly backups (T3 and companion databases, config, secrets, state, bark)
+<data>/audit/<gate|hub>/            root 0700 (gate's: its uid's): admin-access.jsonl, the admin audit log (see "Logs")
+<data>/logs/edge/access.log         root 0700: Traefik's access log, only with [cluster] access_log = true (see "Logs")
 <data>/rendered/                    generated: cluster.json, compose/<stack>/docker-compose.yml, edge/dynamic.yml,
                                     firewall/agentlab.nft
 ```
@@ -1244,7 +1290,7 @@ since the sparse pool image and the WSL disk only shrink after a trim.
 | Container            | Image                                                                                                                        | Networks                                                     | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `agent-<id>` (alias) | `agentlab/agent`                                                                                                             | `agentlab-<id>`                                              | runtime `sysbox-runc` or unconfined opts; `cgroup_parent: agentlab.slice`; mem/cpu limits; `/dev/kvm` when Android is on; env `AGENT_ID`, `AGENT_OWNER`, `AGENTLAB_DOMAIN`, `AGENTLAB_HUB_DOMAIN`, `AGENTLAB_PAIR_HOST` (empty when none), `AGENTLAB_AUTH_MODE`, `AGENTLAB_ISOLATION`, `AGENTLAB_PUBLISHED` (`t3=7101,...`) and `AGENTLAB_PUBLISHED_HUB`, `ANDROID_ENABLED`, `ANDROID_SYSTEM_IMAGE`; `/dev/net/tun` in both modes; fixed IP `.2` in its subnet; the image has its own HEALTHCHECK; `[agents.publish]` (one-person setups) maps host ports                                                                                                                                                                                                                       |
-| `files-<id>`         | `gtstef/filebrowser` (pinned in `versions.json`)                                                                             | `agentlab-<id>`                                              | in the agent's stack; uid 1000; mounts only that agent's `workspace` (and `home` read-only); config in `<data>/files/<id>` (not on the agent's disk); noauth behind the gate; `home` browsable but not indexed, so search and folder sizes cover only `workspace`; heavy folders excluded from indexing; no storage bars (File Browser can only show indexed or pool-wide sizes, so the hub's Storage page is the one place for stored sizes)                                                                                                                                                                                                                                                                                                                                   |
+| `files-<id>`         | `gtstef/filebrowser` (pinned in `versions.json`)                                                                             | `agentlab-<id>`                                              | in the agent's stack; uid 1000; mounts only that agent's `workspace` (and `home` read-only); config in `<data>/files/<id>` (not on the agent's disk); noauth behind the gate; fixed address `.3` on the agent's network, held by the firewall like the agent (answers the edge, opens no connection); `home` browsable but not indexed, so search and folder sizes cover only `workspace`; heavy folders excluded from indexing; no storage bars (File Browser can only show indexed or pool-wide sizes, so the hub's Storage page is the one place for stored sizes)                                                                                                                                                                                                           |
 | `edge`               | `traefik` (pinned in `versions.json`)                                                                                        | `agentlab-edge` (fixed `10.207.0.2`) + every `agentlab-<id>` | entrypoints `ingress` :8088 (:80 for private names; published `127.0.0.1:8088`; public ingress adds :80/:443; private HTTPS adds :443, container only), `routed` 127.0.0.1:8089, `ping` 127.0.0.1:8082 (its health check, `traefik healthcheck`); file provider `<data>/rendered/edge/`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `cloudflared`        | `cloudflare/cloudflared` (pinned in `versions.json`)                                                                         | `agentlab-edge`                                              | private names only: the tunnel, next to the edge; no host ports; `tunnel --protocol` from `[cloudflare] protocol` (default `http2`: QUIC needs outbound UDP 7844, which some networks drop, and cloudflared then retries QUIC without falling back; agentlab's traffic is all TCP to the edge, so nothing needs QUIC)                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `gate`               | `agentlab/gate`                                                                                                              | `agentlab-edge` + every `agentlab-<id>`                      | `:8080`, reads `cluster.json`; asks agents for onboarding state                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
@@ -1268,19 +1314,19 @@ Stacks (one Compose project / Coolify service each, so deploying one never resta
 | `agentlab-queue.service`    | the host's queue: Valkey on `/run/agentlab/queue.sock` (root only), data in `<data>/queues/host`                                                                                              |
 | `agentlab-throttle.service` | admission control for heavy jobs across all agents                                                                                                                                            |
 | `agentlab-watch.service`    | always-on watcher: usage, containers, events, the host API for the hub (`<data>/hub/host.sock`), agents' companion requests (within ~1 s), and the host queue's workers and schedules (below) |
-| `agentlab-firewall.service` | loads `<data>/rendered/firewall/agentlab.nft` (agents can't open connections to shared services or the host)                                                                                  |
+| `agentlab-firewall.service` | loads `<data>/rendered/firewall/agentlab.nft` (agents and their File Browser sidecars can't open connections to shared services or the host)                                                  |
 | `cloudflared.service`       | the tunnel (token in `<data>/secrets/cloudflare-tunnel.token`)                                                                                                                                |
 
 The host programs run on Bun from the current release (`/opt/agentlab/releases/current`, `bun apps/backend/src/entry/host.ts
 <command>`). The watcher's schedules are jobs in the host queue, shown and run again from the hub's Manage page:
 
-| Schedule          | What                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `janitor`         | twice a day, and at once when an agent's disk or the WSL disk reaches its warning level (80 %): finished worktrees, package caches, session scratch, agents' Docker leftovers, orphaned processes in agents, and what agentlab itself left on the host (below)                                                                                                                                                                                                                                                                         |
-| `backup`          | nightly backups (`backups.time`), keeps `backups.keep_days`; only with `backups.enabled`                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `update`          | nightly `agentctl update --scheduled` at `updates.time`; only with `updates.agentlab = "daily"`                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `janitor-preview` | only from the hub's Cleanup page: the same cleanup, dry (changes nothing) and in seconds: it walks no folder to size it (sizes come from the storage page's last scan) and leaves sharing identical package files, which reads every one, to the real run                                                                                                                                                                                                                                                                              |
-| `deps-upgrade`    | daily: the workspace's packages, Bun and the third-party pins in `versions.json` (every stack's images, the agent image's base and tools) moved to versions at least 7 days old, from the deployed release plus the accepted upgrades, tested on this machine (install, typecheck and the tests the change affects, one app or package at a time, capped; a red test is rerun with and without the upgrade before anything is held), kept only when that passes (the next `update` builds a release with them; see Staying up to date) |
+| Schedule          | What                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `janitor`         | twice a day, and at once when an agent's disk or the WSL disk reaches its warning level (80 %): finished worktrees, package caches, session scratch, agents' Docker leftovers, orphaned processes in agents, and what agentlab itself left on the host (below)                                                                                                                                                                                                                                                                                                                    |
+| `backup`          | nightly backups (`backups.time`), keeps `backups.keep_days`; only with `backups.enabled`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `update`          | nightly `agentctl update --scheduled` at `updates.time`; only with `updates.agentlab = "daily"`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `janitor-preview` | only from the hub's Cleanup page: the same cleanup, dry (changes nothing) and in seconds: it walks no folder to size it (sizes come from the storage page's last scan) and leaves sharing identical package files, which reads every one, to the real run                                                                                                                                                                                                                                                                                                                         |
+| `deps-upgrade`    | daily: the workspace's packages, Bun and the third-party pins in `versions.json` (every stack's images, the agent image's base and tools) moved to versions at least 7 days old, from the deployed release plus the accepted upgrades, tested on this machine (install, typecheck and the tests the change affects, one app or package at a time, capped; a red test is rerun with and without the upgrade before anything is held), kept only when that passes (the next `update` builds a release with them; see Staying up to date); not scheduled with `updates.deps = "off"` |
 
 **The janitor touches only what agentlab made**, found by agentlab's own labels and names, never by excluding other
 names: containers labelled `agentlab.check` (checks) once finished 6 h, and `agentlab.rendered` (stacks) stopped for a
@@ -1323,6 +1369,25 @@ Each of these is one line in the run's report with its size ("host agent: remove
 Each run, with every thing cleaned, left alone or failed and why, is kept in `<data>/hub/watch/cleanup.json` (the last 30, plus the last dry run)
 and shown on the hub's Cleanup page (admins), where another person's worktree is only "a worktree". While a cleanup
 runs, its job's progress names the step it is on ("Checking demo's processes…") and the page shows it.
+
+## Logs
+
+Where each log is, for a host log shipper (all JSON lines unless noted; all on the host):
+
+| What                       | Where                                                                                                                      | Kept                                                  |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| Admin audit log            | `<data>/audit/gate/admin-access.jsonl` and `<data>/audit/hub/admin-access.jsonl` (see "Edge: two passes")                | until you rotate it; never trimmed by agentlab        |
+| Edge access log (opt-in)   | `<data>/logs/edge/access.log`, with `[cluster] access_log = true`; no headers (no cookies, no `Authorization`) and no request path or query | until you rotate it; `docker kill -s USR1 <edge>` reopens it after |
+| Every container's output   | Docker's `json-file` logs, `/var/lib/docker/containers/<id>/<id>-json.log` (text lines); `docker logs <container>` | 3 files of 10 MB per container (`rendered`'s `LOGGING`) |
+| Agent processes            | `<agent path>/home/logs/*.log` (T3, terminal, Docker, supervisord), text                                                    | as the agent keeps them                               |
+| Companion                  | `<agent path>/workspace/.companion/<name>/logs/companion.log`, text                                                         | rotated                                               |
+| Activity page's events     | `<data>/hub/watch/events.jsonl`                                                                                             | the last 1,000 events                                 |
+| Host services              | the journal of `agentlab-watch`, `agentlab-throttle`, `agentlab-queue`, `agentlab-firewall` (`journalctl -u <unit>`)       | journald's own limit                                  |
+| Updates                    | `<data>/state/update.log`                                                                                                   | as `agentctl update` writes it                        |
+
+The edge's access log keeps the client address (`X-Forwarded-For` when there is one), host, method, status, duration
+and the router's name (which tool of which agent: `<agent>-terminal`, `<agent>-t3`, `hub`), so a request can be told
+without its path, which Traefik joins to the query string where sign-in codes and pairing tokens travel.
 
 ## Reliability
 
@@ -1410,7 +1475,7 @@ phone is linked, not muted and has that kind on (Notifications page, all on by d
 `hub.db` (what was sent) so an alert raised while the hub was down still goes out, but nothing older than 30
 minutes on a first start.
 
-**Backups** run nightly by default (`[backups] enabled = true`); `doctor` warns when the newest is two days old. Each set also holds `<data>/secrets`, `<data>/state` and `<data>/bark`, folders 0700 and files 0600 (links are skipped).
+**Backups** run nightly by default (`[backups] enabled = true`); `doctor` warns when the newest is two days old. Each set also holds `<data>/secrets`, `<data>/state` and `<data>/bark`, folders 0700 and files 0600 (links are skipped). Every set is root's alone: each run makes its folders 0700 and its files 0600 whatever the copies came with, and closes earlier nights' sets (0700) too. The Secrets page keeps a changed secret's last 5 values in `.versions` of its folder (0700; the backup copies it with the folder); deleting the secret deletes them, and the hub removes at start the copies an older hub kept of secrets it deleted. A set made before a delete holds the value until it passes `keep_days`.
 
 **Safe updates.**
 
@@ -1573,7 +1638,20 @@ the pinned version, and the host agent's unit running before its T3 projects are
 mirrors, so port 80 is not needed. `doctor` reports the same checks (`apps/agentctl/src/features/setup/readiness.service.ts`).
 
 Privileges: commands that change the host re-run themselves through sudo (`sudo -n` without a terminal or with
-`--json`; refused → exit 2, `result.needs = "sudo"`). Read-only ones run as the caller: members of the `agentlab`
+`--json`; refused → exit 2, `result.needs = "sudo"`; whether sudo allows it is asked of the launcher itself,
+`sudo -n -l <launcher>`, so a sudoers that names only the launcher works). Run through sudo, the launcher
+(`cli/agentctl`, which runs first, as root) refuses code or config the caller could change: a user whose sudo is limited
+to a rule like `<user> ALL=(root) NOPASSWD: <checkout>/cli/agentctl *` chooses the command line, so the `--config`, the
+checkout (the launcher, `.bun-version`, its `.git`), the releases and Bun folders and the package cache (`AGENTLAB_*`
+when sudo keeps them) must be root's and closed to writes by group and others, with every folder above them (a sticky
+folder like `/tmp` counts), links followed. A caller who has full sudo anyway (`sudo -l` shows a rule ending in `ALL`) is
+not limited, and root without sudo (units, the host, a root shell) is never checked. The last `--config` wins in the
+launcher as in agentctl, so the file it checks is the file agentctl reads. Such a rule needs sudo's default `env_reset`
+(no `env_keep` or `SETENV` for agentctl), since `AGENTLAB_*` variables steer what agentctl runs as root. For a limited
+caller the launcher sets `AGENTLAB_SUDO_LIMITED=1` (never set otherwise), and agentctl refuses a folder a command names
+and writes as root (`disk remove --archive`, `host-agent setup --root`) unless it, or the nearest folder above it that
+exists, is root's and closed to writes by others, as are the folders above it (`features/privileges/folders.service.ts`).
+Read-only commands run as the caller: members of the `agentlab`
 group read `/etc/agentlab/cluster.toml` (root:agentlab 0640); `<data>/rendered` stays world-readable because the
 gate and hub (non-root users) mount it, and holds no secrets; `<data>/secrets` and `<data>/backups` stay root-only.
 
@@ -1594,6 +1672,9 @@ Two layers, both of which never cut off a running T3 turn by default:
   installers. Each is then checked (it reports that version, and runs); a failed check installs the version before
   again and holds the new one until a newer release is out. `~/.config/agent/tools.json` keeps the versions and
   holds; the hub lists the holds. Claude Code's own auto-updater is off (managed settings), so it moves only this way.
+  `agent_tools_hours = 0` turns this off: no tool moves after it is installed (the entrypoint still installs a CLI
+  that is missing, so a fresh agent gets its tools once), and the host agent's Claude Code does not update itself
+  either (`DISABLE_AUTOUPDATER`).
   The CLIs use new versions on their next run. T3 is a server, so when the installed T3 differs from the running one
   (its binary path, `~/.t3/runtime/versions/<v>/t3`), only the `t3` supervisord program restarts, and only while no
   run in T3's database is in progress (no end time and a status other than
@@ -1710,8 +1791,12 @@ status` and `doctor` say the last run was tested on this machine. A machine with
   merges or discards local changes; with `updates.git_auth = "host-agent"` a private GitHub `origin` is fetched with
   the host agent's own GitHub sign-in, read from its root-only home and passed to that one `git fetch` through its
   environment, never an agent's: the host agent must be on and signed in with read access to the fork, else the update
-  fails and `doctor` says so), builds the release for the new commit (`cli/agentctl`: `git archive`, the
-  accepted dependency upgrades, `bun install --frozen-lockfile --production`, the companion template), rebuilds or
+  fails and `doctor` says so; with `updates.signers_file` naming an allowed-signers file, a commit the checkout would
+  move to must carry an SSH signature (read from the raw commit; a GPG one, GitHub's web-flow merge signature
+  included, is refused, since the file does not limit who may sign with GPG) and pass `git verify-commit` against that
+  file, else the update refuses it before anything changes; GitHub's squash and merge buttons sign with its GPG key, so
+  a fork using this merges locally with an SSH-signed commit, or fast-forwards to SSH-signed commits), builds the
+  release for the new commit (`cli/agentctl`: `git archive`, the accepted dependency upgrades, `bun install --frozen-lockfile --production`, the companion template), rebuilds or
   pulls the images, and runs `apply`. `apply` redeploys a stack when its file
   changed or when a running container's image is older than its local tag; an agent is only redeployed while idle
   (`--force` overrides). `update` then waits for busy agents, checking every 5 min for up to `updates.wait_hours`,

@@ -33,6 +33,7 @@ export function exampleCluster(): ClusterJson {
       mode: 'cloudflare-access',
       ingress: 'cloudflared',
       admins: ['Admin@example.com'],
+      admin_open_agents: false,
       allow_domains: [],
       cloudflare: { team: 'example', audience: 'aud', network: 'private', require_warp: false, https: true },
       tinyauth: { domain: '' },
@@ -60,6 +61,7 @@ export function exampleCluster(): ClusterJson {
     coolify_domain: '',
     hooks_domain: '',
     publish_via_gate: false,
+    access_log: false,
     pair_domain: '{id}-t3.example.com',
     short_host: '',
     short_host_set: false,
@@ -102,6 +104,8 @@ export function exampleCluster(): ClusterJson {
       wait_hours: 6,
       on_busy: 'defer',
       git_auth: 'none',
+      deps: 'daily',
+      signers_file: '',
     },
   };
 }

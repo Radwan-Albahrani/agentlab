@@ -82,7 +82,8 @@ RUN test -n "${CBM_VERSION}" && test -n "${CBM_SHA256}" && curl -fsSL -o /tmp/cb
  && rm -f /tmp/cbm.tar.gz /tmp/codebase-memory-mcp && codebase-memory-mcp --version
 
 # rtk-oss: compresses shell output before the model reads it (wrappers: image/rtk-shims). The Apache-2.0 edition (same
-# filters; the full `rtk` carries BUSL-1.1 code), one static binary pinned by version and checksum.
+# filters; the full `rtk` carries BUSL-1.1 code), one static binary pinned by version and checksum. Its x86_64 builds need
+# AVX2 (rtk-ai/rtk#5526): on an older CPU it is left out, and the wrappers run every command untouched.
 ARG RTK_VERSION
 ARG RTK_SHA256
 RUN test -n "${RTK_VERSION}" && test -n "${RTK_SHA256}" && curl -fsSL -o /tmp/rtk.tar.gz \
@@ -90,7 +91,8 @@ RUN test -n "${RTK_VERSION}" && test -n "${RTK_SHA256}" && curl -fsSL -o /tmp/rt
  && echo "${RTK_SHA256}  /tmp/rtk.tar.gz" | sha256sum -c - \
  && tar -xzf /tmp/rtk.tar.gz -C /tmp rtk \
  && install -m 755 /tmp/rtk /usr/local/bin/rtk \
- && rm -f /tmp/rtk.tar.gz /tmp/rtk && rtk --version
+ && rm -f /tmp/rtk.tar.gz /tmp/rtk \
+ && { rtk --version || { echo "rtk cannot run on this CPU: left out" >&2; rm /usr/local/bin/rtk; }; }
 
 # Per-agent Docker engine: root via sudo under Sysbox, rootless when unconfined (see agent-dockerd).
 RUN curl -fsSL https://download.docker.com/linux/debian/gpg | gpg --dearmor -o /usr/share/keyrings/docker.gpg \
