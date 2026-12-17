@@ -88,7 +88,7 @@ export function exampleCluster(): ClusterJson {
       throttle: { agent_gb: 12, pool_gb: 96, io_psi_max: 25 },
     },
     android: { enabled: true, system_image: 'system-images;android-35;google_apis;x86_64' },
-    backups: { enabled: true, keep_days: 14, time: '03:30' },
+    backups: { enabled: true, keep_days: 14, time: '03:30', recipient: '' },
     alerts: { watchdog_log: '' },
     companions: [
       { name: 'helper', display_name: 'Helper', agent: 'sara' },

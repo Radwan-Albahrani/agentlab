@@ -37,6 +37,7 @@ export const stepVars = (cfg: Cluster, configPath: string): Record<string, strin
     AGENTLAB_NETBIRD_URL: cfg.auth.netbird.management_url,
     AGENTLAB_ANDROID: cfg.android.enabled ? '1' : '',
     AGENTLAB_SYSTEM_IMAGE: cfg.android.system_image,
+    ...(cfg.backups.recipient ? { AGENTLAB_BACKUP_AGE: '1' } : {}), // only then: the units' key stays the same without
     AGENTLAB_MEMORY_MAX: String(total),
     AGENTLAB_MEMORY_HIGH: String(Math.max(total - 2 * 2 ** 30, Math.floor(total * 0.9))),
     AGENTLAB_SERVE: portsOnly(cfg) ? '' : '1',

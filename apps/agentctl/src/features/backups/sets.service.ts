@@ -5,10 +5,22 @@ import { chmodSync, lstatSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Cluster } from '@/core/config.ts';
 import { Util, type UtilApi } from '@/core/util.ts';
-import { backupsCap, expired, listLine, overCap, root, SET, type Backup, type Capped } from './utils/backup.ts';
+import {
+  AGE_SUFFIX,
+  backupsCap,
+  expired,
+  listLine,
+  overCap,
+  root,
+  SET,
+  setName,
+  WORK,
+  type Backup,
+  type Capped,
+} from './utils/backup.ts';
 
 export interface BackupsSets {
-  // [date, bytes on disk] of every set, oldest first
+  // [set name (its date, and .tar.age when encrypted), bytes on disk] of every set, oldest first
   setSizes(cfg: Cluster): Effect.Effect<[string, number][]>;
   // the backups folder kept under its cap (its share of [storage] budget): the oldest sets go first until the whole
   // folder fits (anything else in it counts, but only sets are removed), and the newest always stays
@@ -17,8 +29,8 @@ export interface BackupsSets {
   prune(cfg: Cluster, today?: Date): Effect.Effect<string[]>;
   // `agentctl backup list`: each day's set, said and returned
   listing(cfg: Cluster): Effect.Effect<Backup[]>;
-  // every set root's alone: its folder 0700 (an older night's too), and in `date`'s all through 0700 folders and 0600
-  // files, whatever the copies came with; links are left alone
+  // every set root's alone: its folder 0700 (an older night's too), and in `date`'s (a folder, or an encrypted file, 0600)
+  // all through 0700 folders and 0600 files, whatever the copies came with; links are left alone
   secure(cfg: Cluster, date: string): Effect.Effect<void>;
 }
 
@@ -92,9 +104,19 @@ export class BackupsSetsService extends Context.Service<BackupsSetsService, Back
           const rows: Backup[] = [];
           for (const name of yield* names(folder)) {
             const dir = join(folder, name);
+            if (name === WORK) continue; // a run's plaintext, gone when it ends
+            if (yield* util.isFile(dir)) {
+              // an encrypted set: not opened, so its agents are not listed
+              if (!name.endsWith(AGE_SUFFIX) || !SET.test(name)) continue;
+              const bytes = yield* util.fileSize(dir);
+              const row = { date: name.slice(0, -AGE_SUFFIX.length), bytes, agents: [], encrypted: true };
+              rows.push(row);
+              yield* util.say(listLine(row));
+              continue;
+            }
             const bytes = yield* Effect.sync(() => folderBytes(dir));
             const agents = yield* names(`${dir}/agents`);
-            const row = { date: name, bytes, agents };
+            const row = { date: name, bytes, agents, encrypted: false };
             rows.push(row);
             yield* util.say(listLine(row));
           }
@@ -108,7 +130,10 @@ export class BackupsSetsService extends Context.Service<BackupsSetsService, Back
               if (lstatSync(join(folder, name)).isDirectory()) chmodSync(join(folder, name), 0o700);
             });
           }
-          yield* tighten(join(folder, date));
+          // `date`'s own: its folder, its encrypted file, or the folder an encrypted set is being built in
+          for (const path of [setName(date, false), setName(date, true), `${WORK}/${date}`]) {
+            if (yield* util.exists(join(folder, path))) yield* tighten(join(folder, path));
+          }
         }),
     };
   }
