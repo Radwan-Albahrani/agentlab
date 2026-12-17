@@ -1328,6 +1328,18 @@ Stacks (one Compose project / Coolify service each, so deploying one never resta
 | `agentlab-firewall.service` | loads `<data>/rendered/firewall/agentlab.nft` (agents and their File Browser sidecars can't open connections to shared services or the host)                                                  |
 | `cloudflared.service`       | the tunnel (token in `<data>/secrets/cloudflare-tunnel.token`)                                                                                                                                |
 
+`agentlab-throttle.service` is sandboxed (systemd-analyze security 9.4 → 4.9): `ProtectSystem=strict` with write access only to
+the agents' folders (`<data>/agents`, `<data>/people`, each may be absent), `<data>/hub/watch` (the host program's
+conversion marks at its start) and `<data>/hub/throttle` (the learned peaks); `ProtectHome=yes` (`read-only` when the data
+folder is under `/home` or `/root`), `PrivateTmp`, `PrivateDevices`, `ProtectKernelTunables|Modules|Logs`,
+`ProtectControlGroups` (it only reads cgroups and `/proc/pressure`), `ProtectClock`, `ProtectHostname`, `NoNewPrivileges`,
+`RestrictSUIDSGID|Realtime|Namespaces`, `RestrictAddressFamilies=AF_UNIX` (Docker's socket, for `docker ps` and
+`docker inspect`), `LockPersonality` and `SystemCallArchitectures=native`. Left out: a capability bound (it writes into
+agents' folders as root and chowns to the agent), `MemoryDenyWriteExecute` (Bun's JIT), `ProcSubset=pid` (hides
+`/proc/pressure`) and a system call filter. `70-units.sh` makes the two hub folders, restarts what changed, and fails
+(so apply warns, and doctor shows the unit's sub-state) when a unit is not up or has restarted itself six seconds later.
+The watcher's unit is not sandboxed yet: it runs agentctl, which mounts, runs Docker and writes across the host.
+
 The host programs run on Bun from the current release (`/opt/agentlab/releases/current`, `bun apps/backend/src/entry/host.ts
 <command>`). The watcher's schedules are jobs in the host queue, shown and run again from the hub's Manage page:
 
@@ -1385,16 +1397,16 @@ runs, its job's progress names the step it is on ("Checking demo's processes…"
 
 Where each log is, for a host log shipper (all JSON lines unless noted; all on the host):
 
-| What                       | Where                                                                                                                      | Kept                                                  |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| Admin audit log            | `<data>/audit/gate/admin-access.jsonl` and `<data>/audit/hub/admin-access.jsonl` (see "Edge: two passes")                | until you rotate it; never trimmed by agentlab        |
-| Edge access log (opt-in)   | `<data>/logs/edge/access.log`, with `[cluster] access_log = true`; no headers (no cookies, no `Authorization`) and no request path or query | until you rotate it; `docker kill -s USR1 <edge>` reopens it after |
-| Every container's output   | Docker's `json-file` logs, `/var/lib/docker/containers/<id>/<id>-json.log` (text lines); `docker logs <container>` | 3 files of 10 MB per container (`rendered`'s `LOGGING`) |
-| Agent processes            | `<agent path>/home/logs/*.log` (T3, terminal, Docker, supervisord), text                                                    | as the agent keeps them                               |
-| Companion                  | `<agent path>/workspace/.companion/<name>/logs/companion.log`, text                                                         | rotated                                               |
-| Activity page's events     | `<data>/hub/watch/events.jsonl`                                                                                             | the last 1,000 events                                 |
-| Host services              | the journal of `agentlab-watch`, `agentlab-throttle`, `agentlab-queue`, `agentlab-firewall` (`journalctl -u <unit>`)       | journald's own limit                                  |
-| Updates                    | `<data>/state/update.log`                                                                                                   | as `agentctl update` writes it                        |
+| What                     | Where                                                                                                                                       | Kept                                                               |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Admin audit log          | `<data>/audit/gate/admin-access.jsonl` and `<data>/audit/hub/admin-access.jsonl` (see "Edge: two passes")                                   | until you rotate it; never trimmed by agentlab                     |
+| Edge access log (opt-in) | `<data>/logs/edge/access.log`, with `[cluster] access_log = true`; no headers (no cookies, no `Authorization`) and no request path or query | until you rotate it; `docker kill -s USR1 <edge>` reopens it after |
+| Every container's output | Docker's `json-file` logs, `/var/lib/docker/containers/<id>/<id>-json.log` (text lines); `docker logs <container>`                          | 3 files of 10 MB per container (`rendered`'s `LOGGING`)            |
+| Agent processes          | `<agent path>/home/logs/*.log` (T3, terminal, Docker, supervisord), text                                                                    | as the agent keeps them                                            |
+| Companion                | `<agent path>/workspace/.companion/<name>/logs/companion.log`, text                                                                         | rotated                                                            |
+| Activity page's events   | `<data>/hub/watch/events.jsonl`                                                                                                             | the last 1,000 events                                              |
+| Host services            | the journal of `agentlab-watch`, `agentlab-throttle`, `agentlab-queue`, `agentlab-firewall` (`journalctl -u <unit>`)                        | journald's own limit                                               |
+| Updates                  | `<data>/state/update.log`                                                                                                                   | as `agentctl update` writes it                                     |
 
 The edge's access log keeps the client address (`X-Forwarded-For` when there is one), host, method, status, duration
 and the router's name (which tool of which agent: `<agent>-terminal`, `<agent>-t3`, `hub`), so a request can be told
