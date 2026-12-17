@@ -278,14 +278,20 @@ export class SessionsService extends Context.Service<
       Effect.gen(function* serving() {
         const host = h.host;
         const email = emailKey(h['x-agentlab-user'] ?? '');
-        if (!email) return yield* deny(h, host, '-', 'page request without pass 1 headers');
+        if (!email.includes('@')) return yield* deny(h, host, '-', 'page request without pass 1 headers');
         const cfg = config.current();
         if (!cfg) return yield* deny(h, host, email, 'no cluster.json yet');
         if (cfg.where(host, portOf(host, h['x-forwarded-port']), h['x-agentlab-site']) !== 'domain') {
           return yield* deny(h, host, email, 'gate pages live on the main domain only');
         }
-        const admin = h['x-agentlab-admin'] === '1';
-        const agent = (h['x-agentlab-agent'] ?? '').trim();
+        // anything on an agent's network can reach this port and send the edge's headers: only the gate's proof counts,
+        // as at the hub (auth.mode none has no proofs)
+        const said = [h['x-agentlab-admin'] ?? '', h['x-agentlab-agent'] ?? ''] as const;
+        const proven =
+          cfg.mode === 'none' ? noneAllowed() : oidc.proven(h['x-agentlab-proof'] ?? '', email, said[0], said[1]);
+        if (!proven) return yield* deny(h, host, email, 'page request without the gate\u2019s proof');
+        const admin = said[0] === '1';
+        const agent = said[1].trim();
         const current = cfg.agents.has(agent) ? agent : NONE;
         const parsed = splitUri(url);
         const secure = cfg.secure();

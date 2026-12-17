@@ -65,7 +65,10 @@ hub and Docket trust nothing but that proof, and without the key nobody gets in.
 
 ## Pass 2: pages (main domain only)
 
-Reached only through the edge, with pass 1's headers; a request without `X-Agentlab-User` gets 403.
+Reached through the edge, with pass 1's headers; a request without `X-Agentlab-User` gets 403. The gate's port is also
+open to containers on the agent networks, so pass 2 takes the headers only with the `X-Agentlab-Proof` pass 1 made for
+exactly them, as the hub does (without it, or without a session key, 403: no menu, no view cookie, no T3 pairing).
+Under `auth.mode none` there is no proof (as at the hub) and the headers stand once `GATE_ALLOW_NONE=1`.
 
 | Path                              | What                                                                                                                                                                                          |
 | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

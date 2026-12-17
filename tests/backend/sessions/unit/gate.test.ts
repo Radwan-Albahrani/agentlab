@@ -4,14 +4,22 @@ import { createPublicKey } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readCluster } from '@agentlab/platform/cluster';
-import { check, keyBytes } from '@agentlab/platform/auth';
+import { check, keyBytes, proof, TTL_MS } from '@agentlab/platform/auth';
 import { fromEnv } from '#backend/src/entry/gate.ts';
-import { Config, hostOf, portOf, safeNext, SessionsTokensService } from '#backend/src/features/sessions/index.ts';
+import {
+  Config,
+  hostOf,
+  portOf,
+  safeNext,
+  SessionsOidcService,
+  SessionsTokensService,
+} from '#backend/src/features/sessions/index.ts';
 import {
   cluster,
   COOLIFY,
   DOMAIN,
   forged,
+  GATE_KEY,
   Harness,
   HUB,
   KEY1,
@@ -601,6 +609,82 @@ describe('pages', () => {
   });
 });
 
+describe('pass 2 takes only the gate\u2019s proof', () => {
+  const saved = process.env['GATE_ALLOW_NONE'];
+  beforeEach(() => {
+    fresh();
+  });
+  afterEach(() => {
+    if (saved === undefined) delete process.env['GATE_ALLOW_NONE'];
+    else process.env['GATE_ALLOW_NONE'] = saved;
+  });
+
+  test('headers with no proof name no one: no menu, no view cookie, no paired browser', async () => {
+    // a container on an agent's network can reach the gate's port and send the edge's headers itself
+    const admin = { user: 'admin@example.com', admin: '1', agent: 'admin', proof: null };
+    for (const path of ['/_agentlab/', '/_agentlab/view/omar', '/_agentlab/t3/sara', '/_agentlab/view/me']) {
+      const r = await g.page(path, { ...admin, user: path.includes('t3') ? 'sara@example.com' : admin.user });
+      expect(r.status).toBe(403);
+      expect(r.cookies()).toEqual([]);
+    }
+    expect(g.minted).toEqual([]); // no T3 session was asked for
+  });
+
+  test('a proof under another key, for other values, or past its time is refused', async () => {
+    const other = proof(keyBytes('ef'.repeat(32)), 'sara@example.com', '0', 'sara');
+    const asSara = proof(keyBytes(GATE_KEY), 'sara@example.com', '0', 'sara');
+    const old = proof(keyBytes(GATE_KEY), 'sara@example.com', '0', 'sara', Date.now() - TTL_MS - 1000);
+    const cases = [
+      { proof: other },
+      { proof: asSara, admin: '1' }, // sara's proof, the admin flag flipped
+      { proof: asSara, agent: 'omar' },
+      { proof: asSara, user: 'omar@example.com' },
+      { proof: old },
+      { proof: 'x'.repeat(12) },
+    ];
+    for (const c of cases) expect((await g.page('/_agentlab/t3/sara', c)).status).toBe(403);
+    expect(g.minted).toEqual([]);
+    expect((await g.page('/_agentlab/t3/sara', { proof: asSara })).status).toBe(303); // the same proof, unaltered
+  });
+
+  test('the proof pass 1 answered with is the one pass 2 takes, and only for those headers', async () => {
+    const r = await g.verify({ tok: token('admin@example.com') });
+    const sent = {
+      user: r.header('x-agentlab-user'),
+      admin: r.header('x-agentlab-admin'),
+      agent: r.header('x-agentlab-agent'),
+    };
+    const proved = { ...sent, proof: r.header('x-agentlab-proof') };
+    expect((await g.page('/_agentlab/', proved)).status).toBe(200);
+    expect((await g.page('/_agentlab/', { ...proved, user: 'sara@example.com' })).status).toBe(403);
+    expect((await g.page('/_agentlab/', { ...proved, admin: '0' })).status).toBe(403);
+  });
+
+  test('a hook proof is no person\u2019s proof', async () => {
+    const hook = proof(keyBytes(GATE_KEY), 'hook:github', '0', '-');
+    expect((await g.page('/_agentlab/', { user: 'hook:github', agent: '-', proof: hook })).status).toBe(403);
+  });
+
+  test('a gate with no session key trusts no page, as the hub trusts no answer', async () => {
+    await g.use({ oidc: SessionsOidcService.make(undefined, quiet) });
+    expect((await g.page('/_agentlab/', { proof: null })).status).toBe(403);
+    expect((await g.page('/_agentlab/')).status).toBe(403);
+  });
+
+  test('mode none, allowed: the headers stand without a proof, as at the hub; not allowed: refused', async () => {
+    g.write(cluster({ mode: 'none' }));
+    await g.use({ oidc: SessionsOidcService.make(undefined, quiet) });
+    process.env['GATE_ALLOW_NONE'] = '1';
+    expect(
+      (await g.page('/_agentlab/', { user: 'local@localhost', admin: '1', agent: 'sara', proof: null })).status,
+    ).toBe(200);
+    process.env['GATE_ALLOW_NONE'] = '';
+    expect(
+      (await g.page('/_agentlab/', { user: 'local@localhost', admin: '1', agent: 'sara', proof: null })).status,
+    ).toBe(403);
+  });
+});
+
 describe('a real server', () => {
   beforeEach(() => {
     fresh();
@@ -637,7 +721,13 @@ describe('a real server', () => {
     const address = app.server.address();
     if (!address || typeof address === 'string') throw new Error('no port');
     const base = `http://127.0.0.1:${address.port}`;
-    const pageHeaders = { Host: DOMAIN, 'X-Agentlab-User': 'sara@example.com', 'X-Agentlab-Agent': 'sara' };
+    const pageHeaders = {
+      Host: DOMAIN,
+      'X-Agentlab-User': 'sara@example.com',
+      'X-Agentlab-Agent': 'sara',
+      'X-Agentlab-Admin': '0',
+      'X-Agentlab-Proof': proof(keyBytes(GATE_KEY), 'sara@example.com', '0', 'sara'),
+    };
     const bad = await fetch(`${base}/_agentlab/%zz`, { headers: pageHeaders });
     expect([bad.status, bad.headers.get('content-type')]).toEqual([200, 'text/html; charset=utf-8']);
     expect(await bad.text()).toContain('Signed in as sara@example.com');

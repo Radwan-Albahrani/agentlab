@@ -362,7 +362,8 @@ naming an agent you may not open is ignored.
    client-sent forwarding or identity header is never read in that mode. Pass 2 is unreachable from outside the edge container. The gate is the only place a sign-in is
    checked: it signs its answer with `X-Agentlab-Proof` (an HMAC with `<data>/secrets/gate/session.key`, which `apply`
    creates in every mode but `none`; `@agentlab/platform/auth`'s proof), and the hub and Docket trust `X-Agentlab-User`
-   only with a valid proof, so a request that reached them some other way can't name someone. Docket checks it with
+   only with a valid proof (so does the gate's own pass 2, whose port containers on the agent networks can reach), so a
+   request that reached them some other way can't name someone. Docket checks it with
    its own copy of the key, which `apply` keeps in `<data>/secrets/docket/gate.key`.
 3. **Agents can't see each other or open connections to shared services.** Each agent sits alone on its own Docker
    network `agentlab-<id>` with a fixed subnet; the edge, gate, hub and its companions join it. `agentctl install`

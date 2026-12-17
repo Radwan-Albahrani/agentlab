@@ -1,7 +1,7 @@
 // Private HTTPS sign-in: the gate as an OIDC client (code flow + PKCE) of an Access for SaaS application. Its cookies
 // are Fernet tokens under keys derived from session.key, exactly as the Python gate minted them.
 import type { KeyObject } from 'node:crypto';
-import { cookieFernet, keyBytes, proof, sameKey } from '@agentlab/platform/auth';
+import { check, cookieFernet, keyBytes, proof, sameKey } from '@agentlab/platform/auth';
 import type { Logger } from '@agentlab/platform/log';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { Context, Deferred, Effect, Layer } from 'effect';
@@ -47,6 +47,8 @@ export interface SessionsOidc {
   readonly hasKey: () => boolean;
   // X-Agentlab-Proof for this answer; '' without a session key
   readonly proof: (user: string, admin: string, agent: string) => string;
+  // whether `value` is this gate's own unexpired proof for exactly these three; false without a session key
+  readonly proven: (value: string, user: string, admin: string, agent: string) => boolean;
   readonly sessionCookie: (email: string, host: string) => string;
   // the person a session cookie names, if it is ours, for this host and not expired; else ''
   readonly sessionEmail: (value: string, host: string) => string;
@@ -219,6 +221,7 @@ export class SessionsOidcService extends Context.Service<SessionsOidcService, Se
         live: () => false,
         hasKey: () => false,
         proof: () => '',
+        proven: () => false,
         sessionCookie: () => '',
         sessionEmail: () => '',
         pending: () => undefined,
@@ -252,6 +255,10 @@ export class SessionsOidcService extends Context.Service<SessionsOidcService, Se
       proof: (user, admin, agent) => {
         const key = secrets.get('key');
         return key ? proof(keyBytes(key), user, admin, agent, now() * SECOND_MS) : '';
+      },
+      proven: (value, user, admin, agent) => {
+        const key = secrets.get('key');
+        return key ? check(keyBytes(key), value, user, admin, agent, now() * SECOND_MS) : false;
       },
       sessionCookie: (email, host) =>
         cookieOf(SESSION, seal(SESSION_LABEL, { e: email, h: host, x: Math.trunc(now()) + SESSION_TTL }), SESSION_TTL),
