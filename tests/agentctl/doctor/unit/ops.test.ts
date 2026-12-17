@@ -13,7 +13,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { Lock } from '#agentctl/src/core/lock.ts';
 import { Failed, OUT, Plan, TimeoutExpired, Util, LOCK_HOLDER_ENV, type UtilApi } from '#agentctl/src/core/util.ts';
@@ -432,6 +432,23 @@ describe('Migration (operations)', () => {
         close();
       }
       expect(columnValues(`${d}/out/a.db`, 't', 'x')).toEqual([1, 2]);
+    } finally {
+      done();
+    }
+  });
+
+  test('a restore takes only a YYYY-MM-DD set, never a path out of the backups folder', async () => {
+    const [d, done] = tempDir();
+    try {
+      const { run } = backupsOver(quietHost());
+      const cfg = resolve(ONE.replace('data = "/srv/agentlab"', `data = "${d}"`));
+      mkdirSync(backup.root(cfg), { recursive: true });
+      mkdirSync(`${d}/outside/agents/sara/home/.t3`, { recursive: true });
+      writeFileSync(`${d}/outside/agents/sara/state.sqlite`, 'planted');
+      const climbing = relative(backup.root(cfg), `${d}/outside`);
+      const refused = await Effect.runPromise(Effect.flip(run.restore(cfg, climbing, 'sara', true)));
+      expect(refused.message).toContain('is no backup date');
+      expect(existsSync(`${cfg.agents[0]?.path}/home/.t3/state.sqlite`)).toBe(false);
     } finally {
       done();
     }

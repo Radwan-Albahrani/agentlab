@@ -5,7 +5,7 @@ import { Context, Effect, Layer } from 'effect';
 import { lstatSync, realpathSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { Failed, Util, type UtilApi } from '@/core/util.ts';
-import { SUDO_LIMITED } from './utils/sudo.ts';
+import { limitedSudo } from './utils/sudo.ts';
 
 export interface PrivilegesFolders {
   // fails when root runs this for a limited sudo caller and `path` is one the caller could change; any other run (root
@@ -45,7 +45,7 @@ export class PrivilegesFoldersService extends Context.Service<PrivilegesFoldersS
     return {
       requireRootOnly: (what, path) =>
         Effect.gen(function* checking() {
-          if (process.env[SUDO_LIMITED] !== '1' || !(yield* util.isRoot)) return;
+          if (!(yield* limitedSudo(util))) return;
           if (yield* Effect.sync(() => rootOnly(path))) return;
           return yield* new Failed(
             `${what} ${path} can be changed by someone other than root, and sudo runs agentctl as root for it: make ` +

@@ -8,4 +8,4 @@ export const PrivilegesLayer = Layer.mergeAll(PrivilegesService.layer, Privilege
 
 export { PrivilegesService, type Exec, type Privileges } from './service.ts';
 export { PrivilegesFoldersService, type PrivilegesFolders } from './folders.service.ts';
-export { needsSudo, quote, SUDO_LIMITED, sudoCommand } from './utils/sudo.ts';
+export { limitedSudo, needsSudo, quote, SUDO_LIMITED, sudoCommand } from './utils/sudo.ts';
