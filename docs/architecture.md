@@ -183,7 +183,9 @@ private names by identity, but can't add `Cf-Access-Jwt-Assertion` to an encrypt
   Access's authorization endpoint (state, nonce and PKCE verifier sealed in a short-lived `__Host-` cookie) for a
   page load, 401 for anything else; the callback checks state, exchanges the code, verifies the ID token (RS256 with
   the application's JWKS, `iss`, `aud`, `exp`, `nonce`, `email`) and sets `__Host-agentlab_session` (Fernet:
-  encrypted and signed, bound to the host, 12 hours, HttpOnly, Secure, SameSite=Lax);
+  encrypted and signed, bound to the host, 12 hours, HttpOnly, Secure, SameSite=Lax); signing out clears it and the
+  gate refuses that cookie from then on (a list of hashes kept in memory until each would have expired, so a gate
+  restart forgets it); MFA, lockout and idle timeouts are Access's;
 - the gate adds `X-Agentlab-Proof` (HMAC over its answer, two minutes) as in every signed-in mode (below);
 - every agent gets a private name from `pair_domain` (`<id>-t3.<zone>`): routed over the tunnel, an alias on the edge,
   served on 443 straight to its T3 (T3's pairing protects it, no gate), and covered by the Access application.
@@ -236,7 +238,9 @@ the agentlab release changed: `bun apps/t3-frontend/build.ts --tag v<version> --
 release, one build at a time, kept apart until whole, switched to with one rename, the last good build kept. The
 hub's _System → Use in T3 desktop_ card (a row on Needs you opens it) shows the address and the key's fingerprint, each with Copy, with the three steps,
 the build and a Rebuild button (admins). The hub page loads in the frame as `?embed=t3`: chrome hidden, framed by
-`t3code://app` alone (`frame-ancestors`; `X-Frame-Options: DENY` everywhere else), talking to it with `postMessage`
+`t3code://app` alone (`frame-ancestors`; `X-Frame-Options: DENY` everywhere else; every hub answer also carries
+`Referrer-Policy: strict-origin-when-cross-origin`, and `Strict-Transport-Security` (six months, no subdomains) only
+when the edge says the browser came in over https), talking to it with `postMessage`
 (`packages/core/src/t3-frontend.ts`). The overlay's own reads of the hub (the Needs-you count, a chat's issue) never cross
 origins from `t3code://app` (Chromium's Private Network Access blocks that to a tailnet address): the frontend server
 answers `GET /agentlab/nav` and `GET /agentlab/thread?thread=…` itself, signed and `no-store`, by asking the hub
@@ -359,7 +363,10 @@ naming an agent you may not open is ignored.
 2. **Identity is checked on the server**, never taken from the client: in pass 1 the gate verifies the Access JWT
    (cloudflare), reads a header that `tailscale serve` / tinyauth set and that pass 1 deleted from the client
    request first, or (NetBird) resolves the connection's own source address through the management API; a
-   client-sent forwarding or identity header is never read in that mode. Pass 2 is unreachable from outside the edge container. The gate is the only place a sign-in is
+   client-sent forwarding or identity header is never read in that mode. In every mode the gate also refuses a request
+   to `/_agentlab/terminal`, `/browser` or `/files` (tools with no sign-in of their own) whose `Origin` is not the
+   request's own host, so another site's page cannot open the terminal's WebSocket from a browser the network
+   identifies (Tailscale, NetBird); a request with no `Origin` is no page. Pass 2 is unreachable from outside the edge container. The gate is the only place a sign-in is
    checked: it signs its answer with `X-Agentlab-Proof` (an HMAC with `<data>/secrets/gate/session.key`, which `apply`
    creates in every mode but `none`; `@agentlab/platform/auth`'s proof), and the hub and Docket trust `X-Agentlab-User`
    only with a valid proof, so a request that reached them some other way can't name someone. Docket checks it with
