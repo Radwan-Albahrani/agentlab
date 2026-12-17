@@ -62,6 +62,8 @@ export const Auth = z.object({
   mode: z.enum(AUTH_MODES),
   ingress: z.enum(INGRESSES),
   admins: z.array(z.string()),
+  // an admin may open the terminal, files and chats of agents they don't own (off: they see status only)
+  admin_open_agents: z.boolean().default(false),
   allow_domains: z.array(z.string()),
   cloudflare: z.object({
     team: z.string(),
@@ -124,6 +126,8 @@ export const ClusterJson = z.object({
   hooks_domain: z.string().default(''),
   // the published port's requests pass the gate too (its published mode); off keeps the apps trusting the bind address
   publish_via_gate: z.boolean().default(false),
+  // the edge writes Traefik's access log (no cookies or auth headers) to <data>/logs/edge/access.log
+  access_log: z.boolean().default(false),
   pair_domain: z.string(),
   // the machine's short tailnet name ('box' for box.tail1234.ts.net), set in cluster.toml or found by agentctl; '' none
   short_host: z.string().default(''),

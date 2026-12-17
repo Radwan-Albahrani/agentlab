@@ -11,6 +11,7 @@
     "mode": "cloudflare-access",
     "ingress": "cloudflared",
     "admins": ["admin@example.com"],
+    "admin_open_agents": false,
     "allow_domains": [],
     "cloudflare": {
       "team": "",
@@ -50,6 +51,7 @@
   "coolify_domain": "",
   "hooks_domain": "",
   "publish_via_gate": false,
+  "access_log": false,
   "pair_domain": "",
   "short_host": "",
   "short_host_set": false,

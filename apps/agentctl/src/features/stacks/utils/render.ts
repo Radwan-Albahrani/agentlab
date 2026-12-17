@@ -51,6 +51,14 @@ export const CLOUDFLARED_UID = 65532; // the image's nonroot user
 export const GATE_SECRETS_DIR = 'secrets/gate';
 export const GATE_SECRETS = '/run/agentlab-gate';
 export const GATE_UID = 10001;
+// The admin audit log (@agentlab/platform/audit): <data>/audit/<service>/admin-access.jsonl, a folder of each service's
+// own, mounted at /audit in the gate (its uid's alone) and the hub (root's).
+export const AUDIT_DIR = 'audit';
+export const AUDIT_MOUNT = '/audit';
+export const AUDIT_ENV_FILE = '/audit/admin-access.jsonl';
+// Traefik's access log, when [cluster] access_log is on: <data>/logs/edge/access.log
+export const EDGE_LOG_DIR = 'logs/edge';
+export const EDGE_LOG_MOUNT = '/var/log/traefik';
 // The key only the hub and the gate call an agent's Accounts app with (its companions reach :8790 too): <id>.key here,
 // the agent's copy in its home.
 export const ACCOUNTS_KEYS_DIR = `secrets/${ACCOUNTS_KEYS}`;
@@ -125,6 +133,17 @@ export function tailnetServes(cfg: Cluster): TailnetServe[] {
 // same flags to find it.
 export const PING = '127.0.0.1:8082';
 const PING_FLAGS = [`--entrypoints.ping.address=${PING}`, '--ping=true', '--ping.entrypoint=ping'];
+// JSON lines of each request, with no header kept (so no cookie or Authorization) and no RequestPath: Traefik puts the
+// query string in it, where sign-in codes and pairing tokens travel. The router name says which tool of which agent.
+export const ACCESS_LOG_FLAGS = [
+  '--accesslog=true',
+  `--accesslog.filepath=${EDGE_LOG_MOUNT}/access.log`,
+  '--accesslog.format=json',
+  '--accesslog.fields.defaultmode=keep',
+  '--accesslog.fields.headers.defaultmode=drop',
+  '--accesslog.fields.names.RequestPath=drop',
+  '--accesslog.fields.names.ClientUsername=drop',
+];
 // X-Agentlab-Proof: the gate's signature over the other three, which the hub checks in every signed-in mode
 export const IDENTITY = ['X-Agentlab-User', 'X-Agentlab-Admin', 'X-Agentlab-Agent', 'X-Agentlab-Proof'];
 export const HOOK_HEADERS = ['X-Agentlab-Hook', 'X-Agentlab-Proof']; // what the gate's webhook answer carries
@@ -242,6 +261,10 @@ export function edgeService(cfg: Cluster, reads: Reads): Doc {
   const publish = (host: number, container: number): string => `${bind}:${host}:${container}`;
   const ports = [publish(overlay ? auth.netbird.port : INGRESS_PORT, ingress)];
   const volumes = [`${data}/rendered/edge:/etc/traefik/dynamic:ro`];
+  if (cfg.access_log) {
+    command.push(...ACCESS_LOG_FLAGS);
+    volumes.push(`${data}/${EDGE_LOG_DIR}:${EDGE_LOG_MOUNT}`);
+  }
   if (sharedName(cfg)) {
     command.push(`--entrypoints.hubingress.address=:${HUB_INGRESS_PORT}`);
     ports.push(publish(overlay ? auth.hub_port : HUB_INGRESS_PORT, HUB_INGRESS_PORT));
@@ -379,6 +402,8 @@ export function core(cfg: Cluster, reads: Reads): Doc & { services: Record<strin
   // each agent's Accounts key, for the onboarding check (the hub reads them in /secrets)
   let gateMounts = [...mounts, RELEASES_MOUNT, `${data}/${ACCOUNTS_KEYS_DIR}:${GATE_ACCOUNTS_KEYS}:ro`];
   gateEnv['GATE_ACCOUNTS_KEYS'] = GATE_ACCOUNTS_KEYS;
+  gateMounts.push(`${data}/${AUDIT_DIR}/gate:${AUDIT_MOUNT}`);
+  gateEnv['GATE_AUDIT'] = AUDIT_ENV_FILE;
   if (!none) {
     // the session key signs X-Agentlab-Proof, the only sign-in the hub trusts; HTTPS adds its client
     gateMounts = [...gateMounts, `${data}/${GATE_SECRETS_DIR}:${GATE_SECRETS}:ro`];
@@ -390,6 +415,7 @@ export function core(cfg: Cluster, reads: Reads): Doc & { services: Record<strin
     AGENTLAB_QUEUE: QUEUE_SOCKET,
     HUB_DOCKET_URL: 'http://docket:8080',
     HUB_APPROVAL_KEY: `/${HUB_APPROVAL_KEY}`, // in its /secrets
+    HUB_AUDIT: AUDIT_ENV_FILE,
     ...(none ? { HUB_ALLOW_NONE: '1' } : {}),
   };
   const hubVolumes = [
@@ -400,6 +426,7 @@ export function core(cfg: Cluster, reads: Reads): Doc & { services: Record<strin
     `${data}/hub:/host:ro`, // the host API's socket (host.sock), which the watcher makes again on each start
     `${data}/companions:/companions`,
     `${data}/secrets:/secrets`,
+    `${data}/${AUDIT_DIR}/hub:${AUDIT_MOUNT}`,
     `${queueDir(cfg, 'hub')}:${QUEUE_MOUNT}`,
     // each agent's companions' status and logs at their own path, and nothing else of it: its T3 is its Accounts app's
     ...cfg.agents.map((a) => `${a.path}/workspace/.companion:${a.path}/workspace/.companion:ro`),
