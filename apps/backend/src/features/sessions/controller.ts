@@ -57,7 +57,7 @@ export class SessionsController extends Context.Service<
           plain(reply, 400, 'Bad request\n');
         },
       });
-      // only the edge (and the container's own health check) is answered, whatever the path
+      // inside the cluster's range only the edge is answered (and loopback), whatever the path
       app.addHook('onRequest', (req, reply) => {
         const from = req.socket.remoteAddress;
         if (edge.allows(from)) return Promise.resolve();

@@ -12,7 +12,9 @@ import {
   noneAllowed,
   SessionsConfigService,
   SessionsController,
+  parseRange,
   SessionsEdgeService,
+  type SessionsEdge,
   SessionsLayer,
   SessionsNetbirdService,
   SessionsOidcService,
@@ -36,7 +38,7 @@ export interface Parts {
   pairing: BrowserSession; // asks the agent's Accounts app to sign a browser in to T3
   oidc: SessionsOidc; // without GATE_SECRETS: no proofs, no HTTPS sign-in
   netbird: SessionsNetbird; // auth.mode netbird: who a peer's address is, from NetBird's management API
-  edge: string | undefined; // the only address answered besides loopback (GATE_FROM); unset: every address
+  edge: SessionsEdge; // which socket addresses are answered (GATE_FROM, GATE_CLUSTER)
   log: Logger;
 }
 
@@ -65,7 +67,13 @@ export function fromEnv(env: Record<string, string | undefined> = process.env): 
   if (cfg?.https && !secrets?.ready()) {
     log.warn('HTTPS sign-in has no client yet: HTTPS requests are refused until agentctl cloudflare setup ran');
   }
-  if (!env['GATE_FROM']) log.warn('GATE_FROM is not set: every address on the network is answered, not the edge alone');
+  const cluster = parseRange(env['GATE_CLUSTER']);
+  if (env['GATE_CLUSTER']?.trim() && !cluster) {
+    log.error(`GATE_CLUSTER is not an IPv4 CIDR (${env['GATE_CLUSTER']}): refusing to start`);
+    return 2;
+  }
+  if (!cluster) log.warn('GATE_CLUSTER is not set: every address is answered, containers of the agents too');
+  const edge = SessionsEdgeService.make(env['GATE_FROM'], cluster);
   const accountsKeys = env['GATE_ACCOUNTS_KEYS'] ?? '';
   const onboarding = SessionsOnboardingClient.make(log, SessionsOnboardingClient.ask(accountsKeys));
   return {
@@ -75,7 +83,7 @@ export function fromEnv(env: Record<string, string | undefined> = process.env): 
     pairing: PairingClient.ask(accountsKeys),
     oidc: SessionsOidcService.make(secrets, log),
     netbird: SessionsNetbirdService.make(secrets, log),
-    edge: env['GATE_FROM'] || undefined,
+    edge,
     log,
   };
 }

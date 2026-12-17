@@ -19,6 +19,7 @@ export { CALLBACK, PENDING, SESSION, SESSION_TTL } from './utils/oidc.ts';
 export { LOCAL, VIEW } from './utils/types.ts';
 export { hostOf, noneAllowed, portOf, Config } from './utils/config.ts';
 export { safeNext } from './utils/request.ts';
+export { parseRange } from './utils/address.ts';
 
 // The gate's HTTP on top of its rules; the rules' parts (config, tokens, sign-in, onboarding, pairing) are provided.
 export const SessionsLayer = SessionsController.layer.pipe(Layer.provideMerge(SessionsService.layer));

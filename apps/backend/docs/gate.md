@@ -86,7 +86,8 @@ Under `auth.mode none` there is no proof (as at the hub) and the headers stand o
 | `GATE_CONFIG`     | `/etc/agentlab/cluster.json` | re-read whenever it changes; a broken file keeps the last good one                                                                                |
 | `GATE_PORT`       | `8080`                       |                                                                                                                                                   |
 | `GATE_SECRETS`    |                              | `session.key`, the HTTPS sign-in's client and `https-live`, as agentctl writes them                                                               |
-| `GATE_FROM`       | unset                        | the one address (besides loopback) the gate answers: the edge's; unset answers every address                                                      |
+| `GATE_FROM`       | unset                        | the edge's address: the one address inside `GATE_CLUSTER` that is answered                                                                        |
+| `GATE_CLUSTER`    | unset                        | the cluster's range (a CIDR); unset answers every address. A value that is no IPv4 CIDR stops the gate (exit 2)                                   |
 | `GATE_ALLOW_NONE` | unset                        | must be `1` for `auth.mode = "none"`. Without it the gate refuses to start (exit 2), and denies everything if the config switches to `none` later |
 
 `GET /health` answers `ok`.
@@ -95,12 +96,15 @@ Under `auth.mode none` there is no proof (as at the hub) and the headers stand o
 
 Every container on an agent network can reach the gate's port, and `/verify` trusts the identity headers it is sent
 (`Tailscale-User-Login`, `Remote-Email`, NetBird's last `X-Forwarded-For`), so an answer to such a container would be a
-genuine proof for any person. The gate therefore answers **the edge alone**: `GATE_FROM` is the edge's address (the
-compose sets it to its fixed address on `agentlab-edge`, `10.207.0.2`), and a request whose socket address is neither that
-(IPv4-mapped IPv6 included) nor loopback (the container's own health check) is a 403, logged as denied, before any
-rule runs. Unset (a compose not yet applied), every address is answered and the gate warns at start. The gate is named
-`gate` on the edge network alone: `agentctl apply` joins it to each agent network without that alias, so Traefik always
-reaches it from the edge's address there.
+genuine proof for any person. The threat is the containers on the cluster's own networks (companions, file sidecars and
+the agents), so a request from **inside the cluster's range** (`GATE_CLUSTER`, the compose sets `10.207.0.0/16`) is
+answered only when its socket address is the edge's (`GATE_FROM`, its fixed address on `agentlab-edge`, `10.207.0.2`);
+any other address in the range is a 403, logged as denied, before any rule runs. Loopback (the container's own health
+check) and addresses outside the range are answered: on a Coolify deploy the core stack is also on Coolify's own network
+for it, outside the range, which holds the core services alone, and the edge may reach the gate from there. IPv4-mapped
+IPv6 forms are read as the IPv4 address. Without `GATE_CLUSTER` (a compose not yet applied) every address is answered
+and the gate warns at start. The gate is named `gate` on the edge network alone: `agentctl apply` joins it to each agent
+network without that alias, so the edge never calls it from its agent-network address.
 
 ## Files
 
@@ -112,7 +116,7 @@ only), the HTTPS sign-in is an XState machine (`machine.ts`).
 | -------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | `src/entry/gate.ts`                          | the environment above; the one place the services are put together                       |
 | `src/features/sessions/controller.ts`        | the Fastify routes: `/health`, `/verify` (any method), pages (GET/HEAD, else 405)        |
-| `src/features/sessions/edge.service.ts`      | `GATE_FROM`: which socket addresses are answered (the edge, loopback)                    |
+| `src/features/sessions/edge.service.ts`      | `GATE_FROM`, `GATE_CLUSTER`: which socket addresses are answered                         |
 | `src/features/sessions/service.ts`           | pass 1 and pass 2: who, which agent, the proof; the `hook` and `published` modes         |
 | `src/features/sessions/config.service.ts`    | cluster.json re-read on change; `utils/config.ts` says hosts, sites, who may open what   |
 | `src/features/sessions/tokens.service.ts`    | Cloudflare Access tokens; signing keys cached, refetched for an unknown kid every 30 s   |

@@ -420,6 +420,7 @@ google_client_secret_file = "/s/secret"
     expect(Object.keys(rec(at(core, 'gate', 'environment'))).sort()).toEqual([
       'AGENTLAB_CLUSTER',
       'GATE_ACCOUNTS_KEYS',
+      'GATE_CLUSTER',
       'GATE_FROM',
       'GATE_SECRETS',
       'TZ',
@@ -633,14 +634,15 @@ describe('Rendering: queues and Docket', () => {
   });
 });
 
-describe('Rendering: the gate answers the edge alone', () => {
+describe('Rendering: inside the cluster’s range the gate answers the edge alone', () => {
   const cfg = resolve(BASE);
 
-  test('the gate is told the edge’s fixed address, and is named `gate` on the edge network only', () => {
+  test('the gate is told the edge’s fixed address and the cluster’s range, and is named `gate` on the edge network only', () => {
     const services = coreOf(cfg).services;
     const edgeNetwork = rec(at(services, 'edge', 'networks', render.EDGE_NETWORK));
     expect(edgeNetwork['ipv4_address']).toBe(render.EDGE_IP);
     expect(at(services, 'gate', 'environment', 'GATE_FROM')).toBe(render.EDGE_IP);
+    expect(at(services, 'gate', 'environment', 'GATE_CLUSTER')).toBe(render.AGENTLAB_NET);
     expect(at(services, 'gate', 'networks')).toEqual({ [render.EDGE_NETWORK]: { aliases: ['gate'] } });
   });
 

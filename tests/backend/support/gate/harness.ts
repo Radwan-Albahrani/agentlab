@@ -14,6 +14,8 @@ import type { FastifyInstance } from 'fastify';
 import { buildGate, type Parts } from '#backend/src/entry/gate.ts';
 import {
   SessionsConfigService,
+  parseRange,
+  SessionsEdgeService,
   SessionsNetbirdService,
   SessionsOidcService,
   SessionsOnboardingClient,
@@ -88,7 +90,8 @@ export interface ClusterOptions {
   domain?: string;
   hub?: string;
   netbird?: Partial<ClusterJson['auth']['netbird']>; // NetBird's settings (mode netbird)
-  edge?: string; // the gate's GATE_FROM: the one address it answers (unset: every address)
+  edge?: string; // the gate's GATE_FROM: the edge's address
+  cluster?: string; // the gate's GATE_CLUSTER: inside it only the edge is answered (unset: every address is)
 }
 
 export function cluster(o: ClusterOptions = {}): ClusterJson {
@@ -189,7 +192,7 @@ export class Harness {
       },
       oidc: signingIn(keys),
       netbird: SessionsNetbirdService.make(undefined, quiet),
-      edge: o.edge,
+      edge: SessionsEdgeService.make(o.edge, parseRange(o.cluster)),
       log: quiet,
     };
     this.app = buildGate(this.gate);

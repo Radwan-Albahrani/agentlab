@@ -10,7 +10,9 @@ import {
   Config,
   hostOf,
   portOf,
+  parseRange,
   safeNext,
+  SessionsEdgeService,
   SessionsOidcService,
   SessionsTokensService,
 } from '#backend/src/features/sessions/index.ts';
@@ -685,12 +687,14 @@ describe('pass 2 takes only the gate\u2019s proof', () => {
   });
 });
 
-describe('the gate answers the edge alone', () => {
+describe('inside the cluster’s range the gate answers the edge alone', () => {
   const EDGE = '10.207.0.2';
+  const CLUSTER = '10.207.0.0/16';
   const FOREIGN = '10.207.1.5'; // a companion on an agent's network
+  const COOLIFY = '10.0.13.2'; // the edge on Coolify's own network for the core stack, outside the range
 
-  test('another address is refused on /verify, pages and every other path, before any rule runs', async () => {
-    fresh({ edge: EDGE });
+  test('another address in the range is refused on /verify, pages and every other path, before any rule runs', async () => {
+    fresh({ edge: EDGE, cluster: CLUSTER });
     const via = { tok: token(), from: FOREIGN };
     expect((await g.verify(via)).status).toBe(403);
     expect((await g.verify({ ...via, method: 'POST' })).status).toBe(403);
@@ -701,38 +705,63 @@ describe('the gate answers the edge alone', () => {
   });
 
   test('the edge is answered, as IPv4 or IPv4-mapped IPv6', async () => {
-    fresh({ edge: EDGE });
+    fresh({ edge: EDGE, cluster: CLUSTER });
     expect(await g.agentOf(g.verify({ tok: token(), from: EDGE }))).toBe('sara');
     expect(await g.agentOf(g.verify({ tok: token(), from: `::ffff:${EDGE}` }))).toBe('sara');
     expect((await g.page('/_agentlab/', { from: EDGE })).status).toBe(200);
   });
 
+  test('an address outside the range is answered: Coolify’s network holds the core services alone', async () => {
+    fresh({ edge: EDGE, cluster: CLUSTER });
+    for (const from of [COOLIFY, `::ffff:${COOLIFY}`, '172.18.0.5', '10.206.255.255', '10.208.0.0']) {
+      expect(await g.agentOf(g.verify({ tok: token(), from }))).toBe('sara');
+    }
+  });
+
   test('the container’s own loopback is answered, so its health check keeps working', async () => {
-    fresh({ edge: EDGE });
+    fresh({ edge: EDGE, cluster: CLUSTER });
     for (const from of ['127.0.0.1', '::1', '::ffff:127.0.0.1']) {
       expect((await g.http('/health', {}, 'GET', from)).status).toBe(200);
     }
   });
 
-  test('a neighbour of the edge’s address is not the edge', async () => {
-    fresh({ edge: EDGE });
-    for (const from of ['10.207.0.3', '10.207.0.20', '110.207.0.2', '::ffff:10.207.0.3']) {
-      expect((await g.verify({ tok: token(), from })).status).toBe(403);
-    }
+  test('every other address in the range is refused, mapped or not, to its first and last', async () => {
+    fresh({ edge: EDGE, cluster: CLUSTER });
+    const others = [
+      '10.207.0.3',
+      '10.207.0.20',
+      '10.207.0.0',
+      '10.207.255.255',
+      '::ffff:10.207.0.3',
+      '::FFFF:10.207.2.2',
+    ];
+    for (const from of others) expect((await g.verify({ tok: token(), from })).status).toBe(403);
   });
 
-  test('without GATE_FROM every address is answered, as before the compose was applied', async () => {
+  test('a request with no socket address is refused', () => {
+    const edge = SessionsEdgeService.make(EDGE, parseRange(CLUSTER));
+    expect(edge.allows(undefined)).toBe(false);
+  });
+
+  test('without GATE_CLUSTER every address is answered, as before the compose was applied', async () => {
     fresh();
     expect(await g.agentOf(g.verify({ tok: token(), from: FOREIGN }))).toBe('sara');
     expect((await g.http('/health', {}, 'GET', FOREIGN)).status).toBe(200);
+    fresh({ edge: EDGE });
+    expect(await g.agentOf(g.verify({ tok: token(), from: FOREIGN }))).toBe('sara');
   });
 
-  test('GATE_FROM is read from the environment; empty is unset', () => {
+  test('the range is read from the environment; empty is unset and a broken one stops the gate', () => {
     fresh();
-    const parts = fromEnv({ GATE_CONFIG: g.path, GATE_FROM: EDGE });
-    expect(typeof parts === 'object' && parts.edge).toBe(EDGE);
-    const none = fromEnv({ GATE_CONFIG: g.path, GATE_FROM: '' });
-    expect(typeof none === 'object' && none.edge).toBeUndefined();
+    const parts = fromEnv({ GATE_CONFIG: g.path, GATE_FROM: EDGE, GATE_CLUSTER: CLUSTER });
+    if (typeof parts !== 'object') throw new Error('did not start');
+    expect([FOREIGN, EDGE, COOLIFY].map((from) => parts.edge.allows(from))).toEqual([false, true, true]);
+    const none = fromEnv({ GATE_CONFIG: g.path, GATE_FROM: EDGE, GATE_CLUSTER: '' });
+    if (typeof none !== 'object') throw new Error('did not start');
+    expect(none.edge.allows(FOREIGN)).toBe(true);
+    for (const broken of ['10.207.0.0', '10.207.0.0/33', 'not/16', '10.207.0/16', '10.207.0.0/']) {
+      expect(fromEnv({ GATE_CONFIG: g.path, GATE_FROM: EDGE, GATE_CLUSTER: broken })).toBe(2);
+    }
   });
 });
 
