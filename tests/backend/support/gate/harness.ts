@@ -1,9 +1,10 @@
 // The gate's test harness: a cluster.json in a scratch folder, Access tokens signed by test keys, a fake onboarding,
 // and requests through Fastify's inject (the same handlers a real request reaches).
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
-import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { keyBytes, proof } from '@agentlab/platform/auth';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { exampleCluster } from '@agentlab/platform/cluster/testing';
 import type { Logger } from '@agentlab/platform/log';
@@ -13,6 +14,8 @@ import type { FastifyInstance } from 'fastify';
 import { buildGate, type Parts } from '#backend/src/entry/gate.ts';
 import {
   SessionsConfigService,
+  parseRange,
+  SessionsEdgeService,
   SessionsNetbirdService,
   SessionsOidcService,
   SessionsOnboardingClient,
@@ -87,6 +90,8 @@ export interface ClusterOptions {
   domain?: string;
   hub?: string;
   netbird?: Partial<ClusterJson['auth']['netbird']>; // NetBird's settings (mode netbird)
+  edge?: string; // the gate's GATE_FROM: the edge's address
+  cluster?: string; // the gate's GATE_CLUSTER: inside it only the edge is answered (unset: every address is)
 }
 
 export function cluster(o: ClusterOptions = {}): ClusterJson {
@@ -122,6 +127,8 @@ export function cluster(o: ClusterOptions = {}): ClusterJson {
   };
 }
 
+export const GATE_KEY = 'cd'.repeat(32); // the session key of the harness's gate: its pass 2 pages take only a proof under it
+
 export const quiet: Logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
 // The HTTPS sign-in over a secrets folder; the provider's fetches and the clock can be faked.
@@ -155,6 +162,9 @@ export class Harness {
 
   constructor(o: ClusterOptions = {}) {
     this.write(cluster(o));
+    const keys = join(this.dir, 'harness-secrets');
+    mkdirSync(keys);
+    writeFileSync(join(keys, 'session.key'), GATE_KEY);
     this.gate = {
       config: SessionsConfigService.make(this.path, quiet),
       keys: SessionsTokensService.make(
@@ -180,8 +190,9 @@ export class Harness {
         const base = `${upstream.replace(/\/+$/, '')}:${T3_PORT}`;
         return Effect.runPromise(signIn(base, browser, mint, { fetch: this.fakeT3 }));
       },
-      oidc: SessionsOidcService.make(undefined, quiet),
+      oidc: signingIn(keys),
       netbird: SessionsNetbirdService.make(undefined, quiet),
+      edge: SessionsEdgeService.make(o.edge, parseRange(o.cluster)),
       log: quiet,
     };
     this.app = buildGate(this.gate);
@@ -231,12 +242,13 @@ export class Harness {
     rmSync(this.dir, { recursive: true, force: true });
   }
 
-  async http(path: string, headers: Record<string, string | undefined>, method = 'GET'): Promise<Reply> {
+  async http(path: string, headers: Record<string, string | undefined>, method = 'GET', from?: string): Promise<Reply> {
     const res = await (
       await this.app
     ).inject({
       method: method as 'GET',
       url: path,
+      ...(from ? { remoteAddress: from } : {}), // the socket's address; the harness's default is loopback
       headers: Object.fromEntries(Object.entries(headers).filter((e): e is [string, string] => e[1] !== undefined)),
     });
     const raw = res.headers as Record<string, string | string[] | undefined>;
@@ -277,6 +289,7 @@ export class Harness {
         Origin: o.origin,
       },
       o.method,
+      o.from,
     );
   }
 
@@ -287,20 +300,31 @@ export class Harness {
     return r.header('x-agentlab-agent');
   }
 
+  // A pass 2 call as the edge makes it: the identity headers pass 1 set, with the gate's proof over them
+  // (`proof` null: none, as when something else than the edge sends it).
   page(path = '/_agentlab/', o: PageOptions = {}): Promise<Reply> {
+    const user = o.user === null ? undefined : (o.user ?? 'sara@example.com');
+    const agent = o.agent ?? 'sara';
+    const admin = o.admin ?? '0';
+    const signed =
+      o.proof === undefined
+        ? proof(keyBytes(o.key ?? GATE_KEY), (user ?? '').trim().toLowerCase(), admin, agent)
+        : (o.proof ?? undefined);
     return this.http(
       path,
       {
         Host: o.host ?? DOMAIN,
-        'X-Agentlab-User': o.user === null ? undefined : (o.user ?? 'sara@example.com'),
-        'X-Agentlab-Agent': o.agent ?? 'sara',
-        'X-Agentlab-Admin': o.admin ?? '0',
+        'X-Agentlab-User': user,
+        'X-Agentlab-Agent': agent,
+        'X-Agentlab-Admin': admin,
+        'X-Agentlab-Proof': signed,
         'X-Agentlab-Site': o.site,
         Cookie: o.cookie,
         'User-Agent': o.userAgent,
         'X-Forwarded-For': o.forwardedFor,
       },
       o.method,
+      o.from,
     );
   }
 }
@@ -319,10 +343,12 @@ export interface VerifyOptions {
   remote?: string;
   forwardedFor?: string; // X-Forwarded-For as the edge sends it (NetBird: the peer's address, last)
   accept?: string;
+  from?: string; // the socket address the request comes from (default: loopback)
   origin?: string; // a browser's Origin on a WebSocket or a write
 }
 
 export interface PageOptions {
+  from?: string;
   user?: string | null;
   agent?: string;
   admin?: string;
@@ -332,4 +358,6 @@ export interface PageOptions {
   cookie?: string;
   userAgent?: string;
   forwardedFor?: string;
+  proof?: string | null; // X-Agentlab-Proof as sent: null leaves it out; by default the gate's key signs the headers
+  key?: string; // the session key that signs the default proof (a gate whose oidc has another key)
 }

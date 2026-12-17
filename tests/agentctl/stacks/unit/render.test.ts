@@ -439,6 +439,8 @@ google_client_secret_file = "/s/secret"
     expect(Object.keys(rec(at(core, 'gate', 'environment'))).sort()).toEqual([
       'AGENTLAB_CLUSTER',
       'GATE_ACCOUNTS_KEYS',
+      'GATE_CLUSTER',
+      'GATE_FROM',
       'GATE_SECRETS',
       'TZ',
     ]);
@@ -648,6 +650,32 @@ describe('Rendering: queues and Docket', () => {
     expect(OUT.changes.map((c) => c.command)).toEqual([
       ['docker', 'network', 'connect', '--alias', 'docket', 'agentlab-omar', 'd1'],
     ]);
+  });
+});
+
+describe('Rendering: inside the cluster’s range the gate answers the edge alone', () => {
+  const cfg = resolve(BASE);
+
+  test('the gate is told the edge’s fixed address and the cluster’s range, and is named `gate` on the edge network only', () => {
+    const services = coreOf(cfg).services;
+    const edgeNetwork = rec(at(services, 'edge', 'networks', render.EDGE_NETWORK));
+    expect(edgeNetwork['ipv4_address']).toBe(render.EDGE_IP);
+    expect(at(services, 'gate', 'environment', 'GATE_FROM')).toBe(render.EDGE_IP);
+    expect(at(services, 'gate', 'environment', 'GATE_CLUSTER')).toBe(render.AGENTLAB_NET);
+    expect(at(services, 'gate', 'networks')).toEqual({ [render.EDGE_NETWORK]: { aliases: ['gate'] } });
+  });
+
+  test('joining the gate to an agent network gives it no alias, so the edge never finds it there', async () => {
+    const joined = utilWith({
+      run: fakeRun((cmd) => {
+        if (cmd[1] === 'ps') return [0, String(cmd).includes('service=gate') ? 'g1' : ''];
+        return [0, `running ${JSON.stringify({ [render.EDGE_NETWORK]: {} })}`];
+      }),
+    });
+    await Effect.runPromise(stacksOver(joined).deploy.connect(cfg, new Plan(true, joined)));
+    const commands = OUT.changes.map((c) => c.command);
+    expect(commands.length).toBeGreaterThan(0);
+    for (const command of commands) expect(command).toEqual(['docker', 'network', 'connect', expect.any(String), 'g1']);
   });
 });
 

@@ -375,7 +375,13 @@ export function core(cfg: Cluster, reads: Reads): Doc & { services: Record<strin
   const data = cfg.data;
   const mounts = [`${data}/rendered:/etc/agentlab:ro`];
   const none = cfg.auth.mode === 'none';
-  const gateEnv: Record<string, string> = { AGENTLAB_CLUSTER: '/etc/agentlab/cluster.json', TZ: cfg.timezone };
+  const gateEnv: Record<string, string> = {
+    AGENTLAB_CLUSTER: '/etc/agentlab/cluster.json',
+    TZ: cfg.timezone,
+    // inside the cluster's range only the edge is answered: containers on an agent network can reach the gate too
+    GATE_FROM: EDGE_IP,
+    GATE_CLUSTER: AGENTLAB_NET,
+  };
   if (none) gateEnv['GATE_ALLOW_NONE'] = '1'; // local testing only: the edge is loopback-bound either way
   // each agent's Accounts key, for the onboarding check (the hub reads them in /secrets)
   let gateMounts = [...mounts, RELEASES_MOUNT, `${data}/${ACCOUNTS_KEYS_DIR}:${GATE_ACCOUNTS_KEYS}:ro`];

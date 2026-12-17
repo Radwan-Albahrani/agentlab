@@ -19,6 +19,7 @@ export const Headers = z.object({
   'x-agentlab-user': Header,
   'x-agentlab-admin': Header,
   'x-agentlab-agent': Header,
+  'x-agentlab-proof': Header,
   'cf-access-jwt-assertion': Header,
   'cf-access-authenticated-user-email': Header,
   'tailscale-user-login': Header,

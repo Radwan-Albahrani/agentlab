@@ -315,6 +315,12 @@ The edge (Traefik) routes in two passes so identity-based routing works in every
    `X-Agentlab-*` header (and `Remote-*` in tinyauth mode) and stamps `X-Agentlab-Site: agent|hub|coolify` → tinyauth forwardAuth (tinyauth mode only) → **gate
    forwardAuth** `/verify` with `authResponseHeaders: [X-Agentlab-User, X-Agentlab-Admin, X-Agentlab-Agent, X-Agentlab-Proof]` →
    service `http://127.0.0.1:8089` (the edge itself, pass 2), Host header kept.
+   Containers on an agent network can reach the gate's port, and `/verify` trusts the identity headers sent to it, so
+   anyone else would get a genuine proof. A request from inside the cluster's range (`GATE_CLUSTER` = `10.207.0.0/16`) is
+   therefore answered only from the edge's fixed address (`GATE_FROM` = `10.207.0.2`); loopback (its own health check)
+   and addresses outside the range (Coolify's own network for the core stack, which holds the core services alone) are
+   answered. It is named `gate` on the edge network only (joined to the agent networks without an alias), so the edge
+   never calls it from its agent-network address.
    With NetBird ingress the same entrypoints are published on the machine's NetBird address instead of loopback, the
    gate's forwardAuth is called with `trustForwardHeader: false`, and the gate reads the peer from the last
    `X-Forwarded-For` entry (the edge's own).
@@ -369,7 +375,8 @@ naming an agent you may not open is ignored.
    identifies (Tailscale, NetBird); a request with no `Origin` is no page. Pass 2 is unreachable from outside the edge container. The gate is the only place a sign-in is
    checked: it signs its answer with `X-Agentlab-Proof` (an HMAC with `<data>/secrets/gate/session.key`, which `apply`
    creates in every mode but `none`; `@agentlab/platform/auth`'s proof), and the hub and Docket trust `X-Agentlab-User`
-   only with a valid proof, so a request that reached them some other way can't name someone. Docket checks it with
+   only with a valid proof (so does the gate's own pass 2, whose port containers on the agent networks can reach), so a
+   request that reached them some other way can't name someone. Docket checks it with
    its own copy of the key, which `apply` keeps in `<data>/secrets/docket/gate.key`.
 3. **Agents can't see each other or open connections to shared services.** Each agent sits alone on its own Docker
    network `agentlab-<id>` with a fixed subnet; the edge, gate, hub and its companions join it. `agentctl install`
