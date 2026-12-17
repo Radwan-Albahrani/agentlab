@@ -1401,7 +1401,7 @@ phone is linked, not muted and has that kind on (Notifications page, all on by d
 `hub.db` (what was sent) so an alert raised while the hub was down still goes out, but nothing older than 30
 minutes on a first start.
 
-**Backups** run nightly by default (`[backups] enabled = true`); `doctor` warns when the newest is two days old. Each set also holds `<data>/secrets`, `<data>/state` and `<data>/bark`, folders 0700 and files 0600 (links are skipped).
+**Backups** run nightly by default (`[backups] enabled = true`); `doctor` warns when the newest is two days old. Each set also holds `<data>/secrets`, `<data>/state` and `<data>/bark`, folders 0700 and files 0600 (links are skipped). Every set is root's alone: each run makes its folders 0700 and its files 0600 whatever the copies came with, and closes earlier nights' sets (0700) too. The Secrets page keeps a changed secret's last 5 values in `.versions` of its folder (0700; the backup copies it with the folder); deleting the secret deletes them, and the hub removes at start the copies an older hub kept of secrets it deleted. A set made before a delete holds the value until it passes `keep_days`.
 
 **Safe updates.**
 

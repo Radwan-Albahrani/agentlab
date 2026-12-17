@@ -1,7 +1,7 @@
 // The backup sets on disk: how big each is, the ones that are too old or over the cap removed, and the list.
 import { du } from '@agentlab/platform/storage/measure';
 import { Context, Effect, Layer } from 'effect';
-import { readdirSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, lstatSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Cluster } from '@/core/config.ts';
 import { Util, type UtilApi } from '@/core/util.ts';
@@ -17,6 +17,9 @@ export interface BackupsSets {
   prune(cfg: Cluster, today?: Date): Effect.Effect<string[]>;
   // `agentctl backup list`: each day's set, said and returned
   listing(cfg: Cluster): Effect.Effect<Backup[]>;
+  // every set root's alone: its folder 0700 (an older night's too), and in `date`'s all through 0700 folders and 0600
+  // files, whatever the copies came with; links are left alone
+  secure(cfg: Cluster, date: string): Effect.Effect<void>;
 }
 
 export class BackupsSetsService extends Context.Service<BackupsSetsService, BackupsSets>()(
@@ -34,6 +37,21 @@ export class BackupsSetsService extends Context.Service<BackupsSetsService, Back
       }
       return total;
     };
+
+    const tighten = (path: string): Effect.Effect<void> =>
+      Effect.gen(function* tightening() {
+        const st = yield* Effect.sync(() => lstatSync(path));
+        if (st.isDirectory()) {
+          yield* Effect.sync(() => {
+            chmodSync(path, 0o700);
+          });
+          for (const name of yield* Effect.sync(() => readdirSync(path))) yield* tighten(join(path, name));
+        } else if (st.isFile()) {
+          yield* Effect.sync(() => {
+            chmodSync(path, 0o600);
+          });
+        }
+      });
 
     const setSizes = (cfg: Cluster): Effect.Effect<[string, number][]> =>
       Effect.gen(function* sizing() {
@@ -81,6 +99,16 @@ export class BackupsSetsService extends Context.Service<BackupsSetsService, Back
             yield* util.say(listLine(row));
           }
           return rows;
+        }),
+      secure: (cfg, date) =>
+        Effect.gen(function* securing() {
+          const folder = root(cfg);
+          for (const name of (yield* names(folder)).filter((n) => SET.test(n))) {
+            yield* Effect.sync(() => {
+              if (lstatSync(join(folder, name)).isDirectory()) chmodSync(join(folder, name), 0o700);
+            });
+          }
+          yield* tighten(join(folder, date));
         }),
     };
   }

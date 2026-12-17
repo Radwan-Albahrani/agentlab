@@ -59,7 +59,7 @@ export function secret(h: ViewServices, what: string, b: Json): string {
   }
   if (what === 'delete') {
     h.secrets.delete(name);
-    return `${name} deleted (a copy stays in its versions).`;
+    return `${name} deleted, with its versions.`;
   }
   if (typeof b['version'] !== 'string') throw new Refusal('Which version?');
   h.secrets.restore(name, b['version']);
