@@ -26,7 +26,8 @@ import {
 } from '@agentlab/t3';
 import { stubClient } from '#tests/support/t3/testing.ts';
 import { effects } from '#tests/support/accounts/tables.ts';
-import { Database, MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
+import { Database, MIGRATIONS } from '#backend/src/core/database.ts';
+import { openMigrated } from '#tests/support/migrated.ts';
 import { noChats, RunsRepository, type RunChats, type StoredRun } from '#backend/src/features/runs/index.ts';
 import { testCtx, type TestCtx } from './agent.ts';
 import type { Chats } from '#backend/src/features/chats/index.ts';
@@ -549,7 +550,7 @@ export class World {
     this.scope = scope;
     this.t3 = new FakeT3(() => this.nowMs());
     this.jobs = new FakeJobs(() => this.nowMs());
-    const { db, close } = openDatabase(join(this.ctx.paths.state, 'runs.db'), MIGRATIONS.accounts);
+    const { db, close } = openMigrated(join(this.ctx.paths.state, 'runs.db'), MIGRATIONS.accounts);
     this.closeDb = close;
     const stub = () => {
       throw new Error('the fake T3 layer answers this');

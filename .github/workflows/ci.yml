@@ -186,13 +186,13 @@ jobs:
   # run), a worker per core in each, every worker with a Valkey of its own; files run in random order in workers that
   # keep one global (tests/support/guard.ts resets what a file changes).
   tests:
-    name: tests (${{ matrix.shard }}/2)
+    name: tests (${{ matrix.shard }}/3)
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || vars.RUNNER_BIG || 'ubuntu-24.04' }}
     timeout-minutes: 4
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { filter: 'blob:none', fetch-depth: 0 }
