@@ -88,6 +88,7 @@ export interface ClusterOptions {
   domain?: string;
   hub?: string;
   netbird?: Partial<ClusterJson['auth']['netbird']>; // NetBird's settings (mode netbird)
+  edge?: string; // the gate's GATE_FROM: the one address it answers (unset: every address)
 }
 
 export function cluster(o: ClusterOptions = {}): ClusterJson {
@@ -188,6 +189,7 @@ export class Harness {
       },
       oidc: signingIn(keys),
       netbird: SessionsNetbirdService.make(undefined, quiet),
+      edge: o.edge,
       log: quiet,
     };
     this.app = buildGate(this.gate);
@@ -237,12 +239,13 @@ export class Harness {
     rmSync(this.dir, { recursive: true, force: true });
   }
 
-  async http(path: string, headers: Record<string, string | undefined>, method = 'GET'): Promise<Reply> {
+  async http(path: string, headers: Record<string, string | undefined>, method = 'GET', from?: string): Promise<Reply> {
     const res = await (
       await this.app
     ).inject({
       method: method as 'GET',
       url: path,
+      ...(from ? { remoteAddress: from } : {}), // the socket's address; the harness's default is loopback
       headers: Object.fromEntries(Object.entries(headers).filter((e): e is [string, string] => e[1] !== undefined)),
     });
     const raw = res.headers as Record<string, string | string[] | undefined>;
@@ -282,6 +285,7 @@ export class Harness {
         Accept: o.accept,
       },
       o.method,
+      o.from,
     );
   }
 
@@ -316,6 +320,7 @@ export class Harness {
         'X-Forwarded-For': o.forwardedFor,
       },
       o.method,
+      o.from,
     );
   }
 }
@@ -334,9 +339,11 @@ export interface VerifyOptions {
   remote?: string;
   forwardedFor?: string; // X-Forwarded-For as the edge sends it (NetBird: the peer's address, last)
   accept?: string;
+  from?: string; // the socket address the request comes from (default: loopback)
 }
 
 export interface PageOptions {
+  from?: string;
   user?: string | null;
   agent?: string;
   admin?: string;

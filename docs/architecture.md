@@ -311,6 +311,10 @@ The edge (Traefik) routes in two passes so identity-based routing works in every
    `X-Agentlab-*` header (and `Remote-*` in tinyauth mode) and stamps `X-Agentlab-Site: agent|hub|coolify` → tinyauth forwardAuth (tinyauth mode only) → **gate
    forwardAuth** `/verify` with `authResponseHeaders: [X-Agentlab-User, X-Agentlab-Admin, X-Agentlab-Agent, X-Agentlab-Proof]` →
    service `http://127.0.0.1:8089` (the edge itself, pass 2), Host header kept.
+   The gate answers the edge alone (`GATE_FROM` = the edge's fixed address `10.207.0.2`, or loopback for its own health
+   check): other containers on an agent network can reach its port, and `/verify` trusts the identity headers sent to
+   it, so anyone else would get a genuine proof. It is named `gate` on the edge network only (joined to the agent
+   networks without an alias), so the edge always reaches it from that address.
    With NetBird ingress the same entrypoints are published on the machine's NetBird address instead of loopback, the
    gate's forwardAuth is called with `trustForwardHeader: false`, and the gate reads the peer from the last
    `X-Forwarded-For` entry (the edge's own).

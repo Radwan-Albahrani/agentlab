@@ -685,6 +685,57 @@ describe('pass 2 takes only the gate\u2019s proof', () => {
   });
 });
 
+describe('the gate answers the edge alone', () => {
+  const EDGE = '10.207.0.2';
+  const FOREIGN = '10.207.1.5'; // a companion on an agent's network
+
+  test('another address is refused on /verify, pages and every other path, before any rule runs', async () => {
+    fresh({ edge: EDGE });
+    const via = { tok: token(), from: FOREIGN };
+    expect((await g.verify(via)).status).toBe(403);
+    expect((await g.verify({ ...via, method: 'POST' })).status).toBe(403);
+    expect((await g.page('/_agentlab/', { from: FOREIGN })).status).toBe(403);
+    expect((await g.http('/health', {}, 'GET', FOREIGN)).status).toBe(403);
+    expect((await g.http('/nothing', {}, 'DELETE', FOREIGN)).status).toBe(403);
+    expect(g.asked).toEqual([]); // no rule ran: not even the onboarding check
+  });
+
+  test('the edge is answered, as IPv4 or IPv4-mapped IPv6', async () => {
+    fresh({ edge: EDGE });
+    expect(await g.agentOf(g.verify({ tok: token(), from: EDGE }))).toBe('sara');
+    expect(await g.agentOf(g.verify({ tok: token(), from: `::ffff:${EDGE}` }))).toBe('sara');
+    expect((await g.page('/_agentlab/', { from: EDGE })).status).toBe(200);
+  });
+
+  test('the container’s own loopback is answered, so its health check keeps working', async () => {
+    fresh({ edge: EDGE });
+    for (const from of ['127.0.0.1', '::1', '::ffff:127.0.0.1']) {
+      expect((await g.http('/health', {}, 'GET', from)).status).toBe(200);
+    }
+  });
+
+  test('a neighbour of the edge’s address is not the edge', async () => {
+    fresh({ edge: EDGE });
+    for (const from of ['10.207.0.3', '10.207.0.20', '110.207.0.2', '::ffff:10.207.0.3']) {
+      expect((await g.verify({ tok: token(), from })).status).toBe(403);
+    }
+  });
+
+  test('without GATE_FROM every address is answered, as before the compose was applied', async () => {
+    fresh();
+    expect(await g.agentOf(g.verify({ tok: token(), from: FOREIGN }))).toBe('sara');
+    expect((await g.http('/health', {}, 'GET', FOREIGN)).status).toBe(200);
+  });
+
+  test('GATE_FROM is read from the environment; empty is unset', () => {
+    fresh();
+    const parts = fromEnv({ GATE_CONFIG: g.path, GATE_FROM: EDGE });
+    expect(typeof parts === 'object' && parts.edge).toBe(EDGE);
+    const none = fromEnv({ GATE_CONFIG: g.path, GATE_FROM: '' });
+    expect(typeof none === 'object' && none.edge).toBeUndefined();
+  });
+});
+
 describe('a real server', () => {
   beforeEach(() => {
     fresh();
