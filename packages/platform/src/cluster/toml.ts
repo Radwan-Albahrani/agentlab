@@ -139,6 +139,7 @@ export class ConfigProblems extends Error {}
 
 export const DOMAIN = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
 export const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+export const AGE_RECIPIENT = /^age1[02-9ac-hj-np-z]{58}$/; // an age public key: bech32, 62 characters
 export const TINYAUTH_IMAGE = 'ghcr.io/tinyauthapp/tinyauth:v5.1.3'; // the oldest safe: CVE-2026-77560, GHSA-r27r-rr9v-vv37
 export const COLORS = ['green', 'pink', 'violet', 'amber', 'sky', 'red', 'teal', 'indigo'] as const; // apps/web hues.ts
 export const PUBLISHABLE = ['t3', 'accounts', 'browser', 'terminal', 'files'] as const;
@@ -259,7 +260,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     throttle_io_psi_max: 25,
   },
   android: { enabled: false, system_image: 'system-images;android-35;google_apis;x86_64' },
-  backups: { enabled: true, keep_days: 14, time: '03:30' },
+  backups: { enabled: true, keep_days: 14, time: '03:30', recipient: '' }, // recipient '': sets are not encrypted
   alerts: { watchdog_log: '' }, // '' : no out-of-band watchdog log to report firings from
   cloudflare: { account_id: '', zone: '', api_token_file: '', acme_token_file: '', protocol: 'http2' },
   coolify: { url: 'http://127.0.0.1:8000', token_file: '', project: 'agentlab' },
@@ -1097,6 +1098,10 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   if (!isInt(backups['keep_days']) || backups['keep_days'] < 1) {
     problems.push('[backups] keep_days must be a whole number of days, at least 1');
   }
+  const recipient = str(backups['recipient']);
+  if (recipient && !AGE_RECIPIENT.test(recipient)) {
+    problems.push('[backups] recipient must be an age public key (age1 and 58 more characters) or empty');
+  }
   const wsl = wslSection(raw['wsl'] ?? {}, problems, [str(backups['time']), str(updates['time'])]);
   const vols = volumes(raw['volumes'] ?? {}, data, agents, problems);
   const serviceMemory = size(limits['service_memory'], '[limits] service_memory', problems);
@@ -1200,6 +1205,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       enabled: backups['enabled'] as boolean,
       keep_days: backups['keep_days'] as number,
       time: str(backups['time']),
+      recipient,
     },
     // unset on WSL: the events agentlab's own Windows watchdog writes (agentctl's wslhost.WATCHDOG_EVENTS)
     alerts: {
