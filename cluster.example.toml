@@ -169,6 +169,10 @@ on_busy = "defer" # still busy then: "defer" (next run) or "resume" (restart it,
 git_auth = "none" # "host-agent": a private GitHub checkout (a fork) is fetched with the host agent's own GitHub sign-in,
 # so the machine keeps no deploy key or token of its own; needs [host_agent] on and signed in to GitHub (an admin does
 # that on the hub: Agents → host → Sign-ins) with read access to the repo
+deps = "daily" # "off": no new dependency upgrades are tried (the daily `deps-upgrade` job; see Staying up to date)
+signers_file = "" # an allowed-signers file (absolute path): `agentctl update` takes only a commit with an SSH signature
+# by one of its keys (git verify-commit) and refuses any other, GPG signatures and GitHub's merge button included
+# (it signs with GitHub's GPG key: merge locally with an SSH-signed commit); "" = any commit
 
 [cloudflare] # only the API token is needed (agentctl secret set cloudflare-api); its five
 # permissions are listed in skills/agentlab/references/access.md

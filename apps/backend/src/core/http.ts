@@ -64,6 +64,14 @@ function takesGzip(req: FastifyRequest): boolean {
   return String(req.headers['accept-encoding'] ?? '').includes('gzip');
 }
 
+// Six months, this host only: a plain-http NetBird setup never gets the header, and agent subdomains are left alone.
+const HSTS = 'max-age=15552000';
+
+// Whether the browser reached the edge over https (the edge says so; a plain-http client never sees HSTS anyway).
+function overHttps(req: FastifyRequest): boolean {
+  return stringOf(req.headers['x-forwarded-proto'])?.split(',')[0]?.trim().toLowerCase() === 'https';
+}
+
 // One reply with the hub's headers: gzip for a text body over 1 KB a client takes it for (or a body gzipped at build
 // time), never cached unless asked, never framed (but by the T3 desktop's frontend, in embed mode: utils/embed.ts), and
 // the app's build on every reply.
@@ -86,11 +94,13 @@ export function send(
   const vary = [text ? 'Accept-Encoding' : '', varies ?? ''].filter(Boolean).join(', ');
   if (vary) reply.header('Vary', vary);
   if (zipped) reply.header('Content-Encoding', 'gzip');
+  if (overHttps(req)) reply.header('Strict-Transport-Security', HSTS);
   return reply
     .headers({ ...access, ...framing({ url: req.url, dest: stringOf(req.headers['sec-fetch-dest']) }) })
     .header('Content-Length', String(bytes.length))
     .header('Cache-Control', cache)
     .header('X-Content-Type-Options', 'nosniff')
+    .header('Referrer-Policy', 'strict-origin-when-cross-origin') // another site sees this one's origin, never a path
     .header('X-Hub-Build', h.build) // the polling page's way to see a newer app
     .send(bytes);
 }

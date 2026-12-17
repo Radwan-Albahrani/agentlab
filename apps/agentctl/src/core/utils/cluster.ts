@@ -74,6 +74,11 @@ export function agentIp(a: AgentCfg): string {
   return a.subnet.replace('.0/24', '.2');
 }
 
+// The File Browser sidecar's fixed address: next to the agent's, below the network's dynamic range (.128/25).
+export function filesIp(a: AgentCfg): string {
+  return a.subnet.replace('.0/24', '.3');
+}
+
 export function gateway(subnet: string): string {
   return subnet.replace('.0/24', '.1');
 }

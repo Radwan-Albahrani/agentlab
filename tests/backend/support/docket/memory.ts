@@ -140,6 +140,8 @@ export function clusterOf(
       wait_hours: 2,
       on_busy: 'defer',
       git_auth: 'none',
+      deps: 'daily',
+      signers_file: '',
     },
   };
 }

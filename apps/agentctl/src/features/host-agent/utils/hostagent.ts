@@ -160,6 +160,8 @@ export function environment(
     CBM_CACHE_DIR: codeIndexCache,
     AGENT_APPROVERS: approversDir(cfg),
     TEAMCLAUDE_DISABLE_AUTOUPDATE: '1',
+    // agent_tools_hours = 0: its Claude Code does not update itself either (the agents' image always sets this)
+    ...(cfg.updates.agent_tools_hours === 0 ? { DISABLE_AUTOUPDATER: '1' } : {}),
     TZ: cfg.timezone,
     ...builderEnv,
   };
