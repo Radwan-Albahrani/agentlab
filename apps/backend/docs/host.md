@@ -41,7 +41,8 @@ that never started or was lost is tried again. A secret never enters a job: the 
 
 Schedules (job schedulers in the cluster's time zone; `apply` removes the systemd timers they replaced): `janitor`
 twice a day (and at once when a disk passes 90 %), `backup` at `backups.time`,
-`update` at `updates.time` when `updates.agentlab` is `daily`, `deps-upgrade` daily. The hub lists them, runs one now,
+`update` at `updates.time` when `updates.agentlab` is `daily`, `deps-upgrade` daily unless `updates.deps` is `off`. With `updates.signers_file` set, `update` takes only a commit with an
+SSH signature by a key in that file (GPG signatures, GitHub's merge signature included, are refused). The hub lists them, runs one now,
 and retries or dismisses failed jobs through the jobs API on the same socket.
 
 `deps-upgrade` (`src/features/deps/`): every pinned npm package, Bun and the third-party pins in `versions.json` (the stacks'

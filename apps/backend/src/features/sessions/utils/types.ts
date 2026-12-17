@@ -8,6 +8,7 @@ export const Headers = z.object({
   host: Header,
   cookie: Header,
   accept: Header,
+  origin: Header,
   'sec-fetch-mode': Header,
   'x-forwarded-host': Header,
   'x-forwarded-port': Header,

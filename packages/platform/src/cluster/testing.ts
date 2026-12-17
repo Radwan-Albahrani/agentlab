@@ -101,6 +101,8 @@ export function exampleCluster(): ClusterJson {
       wait_hours: 6,
       on_busy: 'defer',
       git_auth: 'none',
+      deps: 'daily',
+      signers_file: '',
     },
   };
 }

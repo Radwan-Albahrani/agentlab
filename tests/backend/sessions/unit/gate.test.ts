@@ -299,6 +299,36 @@ describe('tailscale', () => {
     expect(await g.agentOf(g.verify({ host, port: '443', login: 'new@example.com' }))).toBe('gate');
   });
 
+  test('a page of another site cannot reach the terminal, the browser view or the files', async () => {
+    for (const tool of ['terminal/ws', 'browser/websockify', 'files/api/resources']) {
+      const uri = `/_agentlab/${tool}`;
+      for (const origin of ['https://evil.example', 'null', `https://${host}:8443`, `https://x${host}`]) {
+        const r = await g.verify({ host, uri, login: 'sara@example.com', origin });
+        expect([uri, origin, r.status]).toEqual([uri, origin, 403]);
+      }
+    }
+  });
+
+  test('its own pages, and clients that send no Origin, still reach the tools', async () => {
+    const login = 'sara@example.com';
+    for (const uri of ['/_agentlab/terminal/ws', '/_agentlab/browser/websockify', '/_agentlab/files/api/resources']) {
+      expect((await g.verify({ host, uri, login, origin: `https://${host}` })).status).toBe(200);
+      expect((await g.verify({ host, uri, login, origin: `HTTPS://${host.toUpperCase()}` })).status).toBe(200);
+      expect((await g.verify({ host, uri, login })).status).toBe(200);
+    }
+    expect(
+      (await g.verify({ host: `${host}:8443`, uri: '/_agentlab/files/', login, origin: `https://${host}:8443` }))
+        .status,
+    ).toBe(200);
+  });
+
+  test('T3 and the rest of the site are not held to the tool rule', async () => {
+    for (const uri of ['/', '/api/auth/session', '/_agentlab/terminal-other']) {
+      const r = await g.verify({ host, uri, login: 'sara@example.com', origin: 'https://evil.example' });
+      expect([uri, r.status]).toEqual([uri, 200]);
+    }
+  });
+
   test('the onboarding link uses the hub port', async () => {
     g.done['sara'] = false;
     const r = await g.verify({ host, login: 'sara@example.com' });

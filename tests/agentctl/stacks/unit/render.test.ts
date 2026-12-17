@@ -220,6 +220,9 @@ describe('Rendering', () => {
     expect(files['image']).toBe(pinned.images.filebrowser);
     expect(files['user']).toBe('1000:1000');
     expect(Object.keys(rec(files['networks']))).toEqual(['agentlab-sara']);
+    // a fixed address beside the agent's, below the network's dynamic range (.128/25), so the firewall can name it
+    expect(at(files, 'networks', 'agentlab-sara', 'ipv4_address')).toBe('10.207.1.3');
+    expect(at(files, 'networks', 'agentlab-sara', 'aliases')).toEqual(['files-sara']);
     expect(strings(files['volumes'])).toContain('/srv/agentlab/agents/sara/home:/home-agent:ro');
     expect(strings(files['volumes'])).toContain('/srv/agentlab/agents/sara/workspace:/workspace');
     expect(files).not.toHaveProperty('ports');
@@ -335,12 +338,28 @@ google_client_secret_file = "/s/secret"
     expect(at(coreOf(c).services, 'hub', 'ports')).toEqual(['0.0.0.0:7190:8082']); // its published listener
   });
 
-  test('the firewall names every agent', () => {
+  test('the firewall names every agent and its file manager sidecar', () => {
     const rules = render.firewall(cfg);
-    expect(rules).toContain('elements = { 10.207.1.2, 10.207.2.2 }');
+    expect(rules).toContain('elements = { 10.207.1.2, 10.207.1.3, 10.207.2.2, 10.207.2.3 }');
     expect(rules).toContain('ip daddr 10.207.0.0/16 ct state new counter drop');
     expect(rules).toContain('ip saddr @agents ct state established,related accept');
     expect(rules.indexOf('delete table inet agentlab')).toBeLessThan(rules.indexOf('table inet agentlab {'));
+  });
+
+  // the edge dials the sidecar (a new connection into it, saddr the edge's): only a rule on its own new connections
+  // out may name the set, never one on traffic to it
+  test('the firewall stops a sidecar opening connections but never the edge dialling it', () => {
+    const rules = render.firewall(cfg);
+    const sidecars = ['10.207.1.3', '10.207.2.3'];
+    const dropsAndAccepts = rules.split('\n').filter((l) => /ip (saddr|daddr)/.test(l));
+    expect(dropsAndAccepts).toEqual([
+      '        ip saddr @agents ct state established,related accept',
+      '        ip saddr @agents counter drop comment "agent to host"',
+      '        ip saddr @agents ip daddr 10.207.0.0/16 ct state new counter drop comment "agent to cluster"',
+    ]);
+    // no rule reads the destination as an agent or sidecar address, so edge -> files-<id> is untouched
+    expect(rules).not.toContain('daddr @agents');
+    for (const ip of sidecars) expect(rules.replace(/elements = \{[^}]*\}/, '')).not.toContain(ip);
   });
 
   // a clean stop (Docker or WSL restarting) must not leave a service down, nor a chatty one fill the disk

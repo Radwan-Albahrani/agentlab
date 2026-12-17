@@ -1,6 +1,6 @@
 // Private HTTPS sign-in: the gate as an OIDC client (code flow + PKCE) of an Access for SaaS application. Its cookies
 // are Fernet tokens under keys derived from session.key, exactly as the Python gate minted them.
-import type { KeyObject } from 'node:crypto';
+import { createHash, type KeyObject } from 'node:crypto';
 import { check, cookieFernet, keyBytes, proof, sameKey } from '@agentlab/platform/auth';
 import type { Logger } from '@agentlab/platform/log';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
@@ -52,6 +52,8 @@ export interface SessionsOidc {
   readonly sessionCookie: (email: string, host: string) => string;
   // the person a session cookie names, if it is ours, for this host and not expired; else ''
   readonly sessionEmail: (value: string, host: string) => string;
+  // a session cookie signed out of: refused from now on, even if someone copied it (until the gate restarts)
+  readonly revoke: (value: string, host: string) => void;
   // the sign-in under way on this host (its pending cookie), if any
   readonly pending: (value: string, host: string) => PendingData | undefined;
   readonly start: (team: string, host: string, next: string) => Effect.Effect<Started, SignInError>;
@@ -224,6 +226,7 @@ export class SessionsOidcService extends Context.Service<SessionsOidcService, Se
         proven: () => false,
         sessionCookie: () => '',
         sessionEmail: () => '',
+        revoke: () => undefined,
         pending: () => undefined,
         start: () => absent,
         finish: () => absent,
@@ -248,6 +251,15 @@ export class SessionsOidcService extends Context.Service<SessionsOidcService, Se
 
     const ready = (): boolean => secrets.ready();
 
+    // Signed-out cookies by their hash, each until the session would have expired anyway.
+    const revoked = new Map<string, number>();
+    const fingerprint = (value: string): string => createHash('sha256').update(value).digest('base64url');
+
+    const sessionOf = (value: string, host: string): SessionData | undefined => {
+      const data = SessionData.safeParse(open(SESSION_LABEL, value, SESSION_TTL));
+      return data.success && data.data.h === host && data.data.x >= now() ? data.data : undefined;
+    };
+
     return {
       ready,
       live: () => ready() && secrets.live(),
@@ -263,9 +275,15 @@ export class SessionsOidcService extends Context.Service<SessionsOidcService, Se
       sessionCookie: (email, host) =>
         cookieOf(SESSION, seal(SESSION_LABEL, { e: email, h: host, x: Math.trunc(now()) + SESSION_TTL }), SESSION_TTL),
       sessionEmail: (value, host) => {
-        const data = SessionData.safeParse(open(SESSION_LABEL, value, SESSION_TTL));
-        if (!data.success || data.data.h !== host || data.data.x < now()) return '';
-        return data.data.e.includes('@') ? data.data.e : '';
+        const data = sessionOf(value, host);
+        if (!data || revoked.has(fingerprint(value))) return '';
+        return data.e.includes('@') ? data.e : '';
+      },
+      revoke: (value, host) => {
+        const data = sessionOf(value, host); // only a cookie that is ours counts, so junk cannot fill the list
+        if (!data) return;
+        for (const [hash, until] of revoked) if (until < now()) revoked.delete(hash);
+        revoked.set(fingerprint(value), data.x);
       },
       pending: (value, host) => {
         const data = PendingData.safeParse(open(PENDING_LABEL, value, PENDING_TTL));
