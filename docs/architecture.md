@@ -352,14 +352,36 @@ reaches nothing else of the hub; the gate names the hook `local` like the webhoo
 record per agent (`<data>/computers/<agent>.json`, 0600): its id and token stay when it pairs again, so the connector
 never changes.
 
-The gate decides everything in pass 1: who you are (per mode), which agent you get (an admin's `agentlab_view` cookie
-naming an agent this person may open, else their only agent, else `gate` (the picker)), whether you may (hub: anyone
+The gate decides everything in pass 1: who you are (per mode), which agent you get (the `agentlab_view` cookie naming an
+agent this person may open, else their only agent, else `gate` (the picker)), whether you may (hub: anyone
 with an agent; coolify: admins only), and onboarding (below). Routers in pass 2 only follow its answer.
 
 **Several agents per person.** A person may own any number of agents (`owner` repeats). The agents you may open are
-the ones you own (admins: all). The `agentlab_view=<id>` cookie picks one of them; with no valid cookie and exactly one
-agent you get that one, with several you get the gate's picker (`/_agentlab/`, which also switches any time). A cookie
-naming an agent you may not open is ignored.
+the ones you own; an admin's are only their own too, unless `[auth] admin_open_agents = true` (default `false`; `auth.mode
+none` has no "someone else", so it always opens all). The `agentlab_view=<id>` cookie picks one of them; with no valid
+cookie and exactly one agent you get that one, with several you get the gate's picker (`/_agentlab/`, which also
+switches any time). A cookie naming an agent you may not open is ignored.
+
+**Admins and other people's agents.** By default an admin sees another person's agent as status only (the hub's cards:
+health, usage, counts, as under "Your hub"; the admin's Manage actions are unchanged); they cannot open its T3 chats, terminal
+(`/_agentlab/terminal/`, ttyd, writable), file manager (`/_agentlab/files/`) or browser view: the gate refuses the view
+switch (`/_agentlab/view/<id>`, `/_agentlab/t3/<id>`) and ignores a cookie that names it, so pass 2 never routes there.
+`admin_open_agents = true` gives that back, for a homelab whose admin is everyone's helper, and then every such open is
+written to the admin audit log (below). The host agent is not in the gate's agent list at all, so this switch never
+touches it.
+
+**The admin audit log** (`packages/platform/src/audit`): append-only JSON lines, one per admin act on what is someone
+else's, written before the act goes on. A line is `{at, service, action, who, target, owner, from, host}`, never a
+value, a path, a query string or a header (`from` is the request's `X-Forwarded-For` as the edge saw it, `host` the
+requested host). Actions: `agent.open` (the gate: an admin chose someone else's agent at the view switch; only with
+`admin_open_agents`), `agent.use` (the gate: their requests reached it, written again only after 10 minutes), and
+`secret.read` (the hub: an admin read a secret's value on the Secrets page; `target` is its name). It is `<data>/audit/gate/admin-access.jsonl`
+(the gate writes it, as its own uid, in a folder only that uid and root open) and `<data>/audit/hub/admin-access.jsonl`
+(the hub, root's), each file created 0600, never rewritten or truncated by agentlab; `<data>/audit` is root 0700. When
+a line cannot be written the act is refused (a 403 at the gate, a refused read at the hub), so nothing happens
+unrecorded. Rotate it with logrotate (`copytruncate`) or ship it with a host log shipper, and `chattr +a` the files if
+the file system has it. Secrets of another person's companion or channel are not on an admin's Secrets page at all
+(`mineSecret`): an admin reads only the cluster's own secrets (tokens of the cluster) and their own companions'.
 
 ## Security model
 
@@ -415,8 +437,12 @@ naming an agent you may not open is ignored.
    out of the agent's own state (`~/.claude`, `~/.t3`, `~/.config`, ...), sources out of system folders and out of
    `<data>` except `<data>/volumes` and `<data>/shared`. A writable volume is container-writable, so the host agent
    never loads from it.
-8. **The admin sees everything.** Admins (listed in `auth.admins`) can open every agent and the hub. People should be
-   told this.
+8. **An admin sees status, not insides.** Admins (listed in `auth.admins`) see every agent's status in the hub and can
+   open the hub; they cannot open another person's agent (chats, terminal, files, browser) unless
+   `[auth] admin_open_agents = true`, which is off by default (admins always open their own agents), and they never
+   read another person's secret values (a companion's or channel's secrets are their owner's alone). Turned on, every
+   open, and every secret value an admin reads (the cluster's own), is in the admin audit log (see "Edge: two
+   passes"). People should be told which way their cluster is set.
 9. **The host agent is root on the host** (`[host_agent]`, off by default): only admins see it on the hub, T3 answers
    only devices paired from there (or `agentctl host-agent pair`), and trust flows host → containers only: it never
    reads a container-writable path or routes through a container, and containers can't reach its ports.
@@ -1040,6 +1066,7 @@ gate, hub, edge and host services read (mounted read-only). Shape of `cluster.js
   "coolify_domain": "",
   "hooks_domain": "",
   "publish_via_gate": false,
+  "access_log": false,
   "pair_domain": "{id}-t3.example.com",
   "short_host": "",
   "short_host_set": false,
@@ -1052,6 +1079,7 @@ gate, hub, edge and host services read (mounted read-only). Shape of `cluster.js
     "mode": "cloudflare-access",
     "ingress": "cloudflared",
     "admins": ["admin@example.com"],
+    "admin_open_agents": false,
     "allow_domains": [],
     "cloudflare": { "team": "example", "audience": "<AUD tag>" },
     "tinyauth": { "domain": "" },
@@ -1191,6 +1219,8 @@ tests/
                                     program, the host agent and the gate, hub, Docket and channels containers (which
                                     mount the folder read-only) run (releases/current)
 <data>/backups/<YYYY-MM-DD>/        nightly backups (T3 and companion databases, config, secrets, state, bark)
+<data>/audit/<gate|hub>/            root 0700 (gate's: its uid's): admin-access.jsonl, the admin audit log (see "Logs")
+<data>/logs/edge/access.log         root 0700: Traefik's access log, only with [cluster] access_log = true (see "Logs")
 <data>/rendered/                    generated: cluster.json, compose/<stack>/docker-compose.yml, edge/dynamic.yml,
                                     firewall/agentlab.nft
 ```
@@ -1334,6 +1364,25 @@ Each of these is one line in the run's report with its size ("host agent: remove
 Each run, with every thing cleaned, left alone or failed and why, is kept in `<data>/hub/watch/cleanup.json` (the last 30, plus the last dry run)
 and shown on the hub's Cleanup page (admins), where another person's worktree is only "a worktree". While a cleanup
 runs, its job's progress names the step it is on ("Checking demo's processes…") and the page shows it.
+
+## Logs
+
+Where each log is, for a host log shipper (all JSON lines unless noted; all on the host):
+
+| What                       | Where                                                                                                                      | Kept                                                  |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| Admin audit log            | `<data>/audit/gate/admin-access.jsonl` and `<data>/audit/hub/admin-access.jsonl` (see "Edge: two passes")                | until you rotate it; never trimmed by agentlab        |
+| Edge access log (opt-in)   | `<data>/logs/edge/access.log`, with `[cluster] access_log = true`; no headers (no cookies, no `Authorization`) and no request path or query | until you rotate it; `docker kill -s USR1 <edge>` reopens it after |
+| Every container's output   | Docker's `json-file` logs, `/var/lib/docker/containers/<id>/<id>-json.log` (text lines); `docker logs <container>` | 3 files of 10 MB per container (`rendered`'s `LOGGING`) |
+| Agent processes            | `<agent path>/home/logs/*.log` (T3, terminal, Docker, supervisord), text                                                    | as the agent keeps them                               |
+| Companion                  | `<agent path>/workspace/.companion/<name>/logs/companion.log`, text                                                         | rotated                                               |
+| Activity page's events     | `<data>/hub/watch/events.jsonl`                                                                                             | the last 1,000 events                                 |
+| Host services              | the journal of `agentlab-watch`, `agentlab-throttle`, `agentlab-queue`, `agentlab-firewall` (`journalctl -u <unit>`)       | journald's own limit                                  |
+| Updates                    | `<data>/state/update.log`                                                                                                   | as `agentctl update` writes it                        |
+
+The edge's access log keeps the client address (`X-Forwarded-For` when there is one), host, method, status, duration
+and the router's name (which tool of which agent: `<agent>-terminal`, `<agent>-t3`, `hub`), so a request can be told
+without its path, which Traefik joins to the query string where sign-in codes and pairing tokens travel.
 
 ## Reliability
 

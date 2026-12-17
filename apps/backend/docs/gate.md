@@ -49,7 +49,8 @@ queue; runs as uid and gid 10001 (the group that reads the agents' Accounts keys
    - `hub_domain`: anyone who owns an agent, and admins.
    - `coolify_domain`: admins only.
    - `domain`: everyone verified. The agent: the `agentlab_view` cookie if it names an agent you may open (yours;
-     admins: any), else your only agent, else `gate` (the picker).
+     admins: any only with `auth.admin_open_agents`, each open written to the admin audit log), else your only agent,
+     else `gate` (the picker).
    - anything else: 403. Hostnames are always compared case-insensitively (tinyauth's CVE-2026-77560 was a
      case-sensitive host match that failed open).
 3. **Onboarding.** A T3 request (any path outside `/_agentlab`) for an agent you own whose onboarding isn't done gets
@@ -70,12 +71,12 @@ open to containers on the agent networks, so pass 2 takes the headers only with 
 exactly them, as the hub does (without it, or without a session key, 403: no menu, no view cookie, no T3 pairing).
 Under `auth.mode none` there is no proof (as at the hub) and the headers stand once `GATE_ALLOW_NONE=1`.
 
-| Path                              | What                                                                                                                                                                                          |
-| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/_agentlab/`                     | picker and switcher: your agents (current one marked), its tools (chats, accounts, browser, terminal, files), onboarding status, the hub; admins also see everyone's agents, grouped by owner |
-| `/_agentlab/view/<id>?next=/path` | switch to an agent you may open (cookie `agentlab_view`, Secure, HttpOnly, SameSite=Lax); otherwise 403                                                                                       |
-| `/_agentlab/view/me?next=/path`   | clear the choice                                                                                                                                                                              |
-| anything else routed here         | the same picker (people without an agent see "no agent yet")                                                                                                                                  |
+| Path                              | What                                                                                                                                                                                                                         |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/_agentlab/`                     | picker and switcher: your agents (current one marked), its tools (chats, accounts, browser, terminal, files), onboarding status, the hub; with `auth.admin_open_agents`, admins also see everyone's agents, grouped by owner |
+| `/_agentlab/view/<id>?next=/path` | switch to an agent you may open (cookie `agentlab_view`, Secure, HttpOnly, SameSite=Lax); otherwise 403                                                                                                                      |
+| `/_agentlab/view/me?next=/path`   | clear the choice                                                                                                                                                                                                             |
+| anything else routed here         | the same picker (people without an agent see "no agent yet")                                                                                                                                                                 |
 
 `next` must be a path on the same site (`/...`, never `//` or a backslash); anything else goes to `/`.
 

@@ -15,6 +15,7 @@ import {
   SessionsEdgeService,
   SessionsOidcService,
   SessionsTokensService,
+  USE_WINDOW_MS,
 } from '#backend/src/features/sessions/index.ts';
 import {
   cluster,
@@ -37,6 +38,11 @@ let open: Harness | undefined; // the harness this test made, if it made one
 const fresh = (o?: ConstructorParameters<typeof Harness>[0]): void => {
   g = new Harness(o);
   open = g;
+};
+// A gate where `auth.admin_open_agents` is on (the harness's default is off, as cluster.json's is).
+const adminOpens = async (): Promise<void> => {
+  await open?.close();
+  fresh({ adminOpen: true });
 };
 afterEach(async () => {
   await open?.close();
@@ -81,6 +87,7 @@ describe('cloudflare-access', () => {
   });
 
   test("an admin's view cookie", async () => {
+    await adminOpens();
     const r = await g.verify({ tok: token('admin@example.com'), view: 'sara' });
     expect(r.header('x-agentlab-admin')).toBe('1');
     expect(r.header('x-agentlab-agent')).toBe('sara');
@@ -435,6 +442,7 @@ describe('onboarding', () => {
   });
 
   test("an admin viewing someone else's agent is not sent there", async () => {
+    await adminOpens();
     g.done['sara'] = false;
     expect(await g.agentOf(g.verify({ tok: token('admin@example.com'), view: 'sara' }))).toBe('sara');
   });
@@ -541,10 +549,119 @@ describe('several agents', () => {
   });
 
   test("an admin's picker is grouped by owner", async () => {
+    const data = cluster({ adminOpen: true });
+    const first = data.agents[0];
+    if (!first) throw new Error('no agent');
+    data.agents.push({ ...first, id: 'sara-lab', owner: 'sara@example.com', upstream: 'http://agent-sara-lab' });
+    g.write(data);
     const { body } = await g.page('/_agentlab/', { user: 'boss@example.com', agent: 'gate', admin: '1' });
     expect(body).toContain('sara@example.com');
     expect(body).toContain('omar@example.com');
     expect(body).toContain('/_agentlab/view/sara-lab');
+  });
+});
+
+describe("admins and other people's agents", () => {
+  const ADMIN = 'admin@example.com';
+  const BOSS = 'boss@example.com'; // an admin with no agent
+  const ELSEWHERE = '203.0.113.7, 10.0.0.1';
+
+  describe('by default (auth.admin_open_agents off)', () => {
+    beforeEach(() => {
+      fresh();
+    });
+
+    test("a view cookie for someone else's agent is ignored, so no terminal, files or chats of theirs", async () => {
+      expect(await g.agentOf(g.verify({ tok: token(ADMIN), view: 'sara' }))).toBe('admin');
+      expect(await g.agentOf(g.verify({ tok: token(BOSS), view: 'sara' }))).toBe('gate');
+      expect(await g.agentOf(g.verify({ tok: token(BOSS), view: 'sara', uri: '/_agentlab/terminal/' }))).toBe('gate');
+      expect(g.audited).toEqual([]);
+    });
+
+    test('the view switch refuses it, for every way in', async () => {
+      const as = { user: ADMIN, agent: 'admin', admin: '1' };
+      expect((await g.page('/_agentlab/view/sara?next=/', as)).status).toBe(403);
+      expect((await g.page('/_agentlab/t3/sara', as)).status).toBe(403);
+      expect((await g.page('/_agentlab/view/sara', { ...as, user: BOSS })).status).toBe(403);
+    });
+
+    test('an admin still opens their own agent, the hub and the picker', async () => {
+      expect(await g.agentOf(g.verify({ tok: token(ADMIN), view: 'admin' }))).toBe('admin');
+      const r = await g.page('/_agentlab/view/admin?next=/', { user: ADMIN, agent: 'gate', admin: '1' });
+      expect([r.status, r.cookies()[0]?.startsWith('agentlab_view=admin;')]).toEqual([303, true]);
+      expect((await g.verify({ host: HUB, tok: token(BOSS) })).status).toBe(200);
+      const { body } = await g.page('/_agentlab/', { user: ADMIN, agent: 'admin', admin: '1' });
+      expect(body).toContain('/_agentlab/terminal/');
+      expect(body).toContain(`https://${HUB}/`);
+      expect(body).not.toContain('/_agentlab/view/sara');
+      expect(body).not.toContain('omar@example.com');
+      expect(g.audited).toEqual([]);
+    });
+
+    test('a cluster.json without the key (written before it existed) keeps them out too', async () => {
+      const { auth, ...rest } = cluster();
+      const { admin_open_agents: _, ...old } = auth;
+      g.write({ ...rest, auth: old });
+      expect(await g.agentOf(g.verify({ tok: token(ADMIN), view: 'sara' }))).toBe('admin');
+    });
+  });
+
+  describe('with auth.admin_open_agents on', () => {
+    beforeEach(() => {
+      fresh({ adminOpen: true });
+    });
+
+    test('opening is written down before the cookie is set', async () => {
+      const r = await g.page('/_agentlab/view/sara?next=/', {
+        user: ADMIN,
+        agent: 'admin',
+        admin: '1',
+        forwardedFor: ELSEWHERE,
+      });
+      expect(r.status).toBe(303);
+      expect(g.audited).toEqual([
+        {
+          service: 'gate',
+          action: 'agent.open',
+          who: ADMIN,
+          target: 'sara',
+          owner: 'sara@example.com',
+          from: ELSEWHERE,
+          host: DOMAIN,
+        },
+      ]);
+    });
+
+    test('using it is written down once per window, not per request', async () => {
+      const once = (): Promise<unknown> =>
+        g.verify({ tok: token(ADMIN), view: 'omar', forwardedFor: ELSEWHERE, uri: '/_agentlab/terminal/' });
+      for (let i = 0; i < 5; i += 1) await once();
+      expect(g.audited.map((e) => [e.action, e.who, e.target, e.from])).toEqual([
+        ['agent.use', ADMIN, 'omar', ELSEWHERE],
+      ]);
+      g.clock += USE_WINDOW_MS + 1;
+      await once();
+      expect(g.audited).toHaveLength(2);
+    });
+
+    test("one's own agent and the hub are never written down", async () => {
+      await g.verify({ tok: token(ADMIN), view: 'admin' });
+      await g.verify({ host: HUB, tok: token(ADMIN), view: 'omar' });
+      await g.page('/_agentlab/view/admin', { user: ADMIN, agent: 'gate', admin: '1' });
+      await g.verify({ tok: token('sara@example.com') });
+      expect(g.audited).toEqual([]);
+    });
+
+    test('an audit log that cannot be written lets nobody in', async () => {
+      g.auditDown = true;
+      const open = await g.page('/_agentlab/view/omar', { user: ADMIN, agent: 'gate', admin: '1' });
+      expect([open.status, open.cookies()]).toEqual([403, []]);
+      expect((await g.verify({ tok: token(ADMIN), view: 'omar' })).status).toBe(403);
+      expect((await g.verify({ tok: token(ADMIN), view: 'admin' })).status).toBe(200); // their own: nothing to write
+      g.auditDown = false;
+      expect((await g.verify({ tok: token(ADMIN), view: 'omar' })).status).toBe(200);
+      expect(g.audited).toHaveLength(1);
+    });
   });
 });
 
@@ -570,6 +687,7 @@ describe('pages', () => {
   });
 
   test('an admin sees everyone and the hub', async () => {
+    await adminOpens();
     const { body } = await g.page('/_agentlab/', { user: 'admin@example.com', agent: 'admin', admin: '1' });
     expect(body).toContain('/_agentlab/view/omar');
     expect(body).toContain(`https://${HUB}/`);
@@ -596,6 +714,7 @@ describe('pages', () => {
   });
 
   test('view sets the cookie for an admin', async () => {
+    await adminOpens();
     const r = await g.page('/_agentlab/view/omar?next=/chat/1', { user: 'admin@example.com', admin: '1' });
     expect(r.status).toBe(303);
     expect(r.header('location')).toBe('/chat/1');

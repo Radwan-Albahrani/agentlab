@@ -2,6 +2,7 @@
 // only), a one-person cluster's published port on :8082, the phone-ping, homelab-alert and web-push loops, and the
 // workers of its own queue. This file makes every feature's layer once, adds their routes to one table and starts it.
 import { HUB_KEY_FILE } from '@agentlab/core/hub-companion';
+import { auditLog } from '@agentlab/platform/audit';
 import { LOCAL } from '@agentlab/platform/auth';
 import { agentIds, ClusterFile, ownerOf, SECRETS, withHostAgent, type ClusterJson } from '@agentlab/platform/cluster';
 import { runMain } from '@agentlab/platform/io/main';
@@ -401,6 +402,7 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
     const services: ViewServices = {
       env,
       log,
+      audit: auditLog(env.audit),
       cluster,
       host: new Host(
         { base: 'http://host', unix: env.hostSocket, ...(parts.fetch ? { fetch: parts.fetch } : {}) },
@@ -587,7 +589,9 @@ const program = Effect.gen(function* hubProgram() {
             person,
           );
           // no sign-in to show Docket: only the published port's one person, on Docket's listener for them, gets its rows
-          return Promise.resolve(waitingCases({ services, ctx, identity: {}, docket: hub.docket.of(true) }, person));
+          return Promise.resolve(
+            waitingCases({ services, ctx, identity: {}, from: '', docket: hub.docket.of(true) }, person),
+          );
         },
       }).pipe(Layer.provide(pushed)),
     ),

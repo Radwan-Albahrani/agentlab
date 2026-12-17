@@ -5,6 +5,7 @@ import { SessionsController } from './controller.ts';
 import { SessionsService } from './service.ts';
 
 export { REQUEST_TIMEOUT_MS, MAX_HEADER_BYTES, SessionsController } from './controller.ts';
+export { SessionsAuditService, USE_WINDOW_MS, type SessionsAudit } from './audit.service.ts';
 export { SessionsConfigService, type SessionsConfig } from './config.service.ts';
 export { SessionsEdgeService, type SessionsEdge } from './edge.service.ts';
 export { SignInError, TokenError } from './errors.ts';

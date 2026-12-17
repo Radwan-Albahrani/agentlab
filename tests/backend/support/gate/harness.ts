@@ -4,6 +4,7 @@ import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { AuditUnavailable, type AuditEvent } from '@agentlab/platform/audit';
 import { keyBytes, proof } from '@agentlab/platform/auth';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { exampleCluster } from '@agentlab/platform/cluster/testing';
@@ -13,6 +14,7 @@ import { Effect } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { buildGate, type Parts } from '#backend/src/entry/gate.ts';
 import {
+  SessionsAuditService,
   SessionsConfigService,
   parseRange,
   SessionsEdgeService,
@@ -90,6 +92,7 @@ export interface ClusterOptions {
   domain?: string;
   hub?: string;
   netbird?: Partial<ClusterJson['auth']['netbird']>; // NetBird's settings (mode netbird)
+  adminOpen?: boolean; // auth.admin_open_agents
   edge?: string; // the gate's GATE_FROM: the edge's address
   cluster?: string; // the gate's GATE_CLUSTER: inside it only the edge is answered (unset: every address is)
 }
@@ -114,6 +117,7 @@ export function cluster(o: ClusterOptions = {}): ClusterJson {
       ...base.auth,
       mode: o.mode ?? 'cloudflare-access',
       admins: ['Admin@Example.com', 'boss@example.com'],
+      admin_open_agents: o.adminOpen ?? false,
       cloudflare: { ...base.auth.cloudflare, team: TEAM, audience: o.audience ?? AUD, https: false },
       netbird: { ...base.auth.netbird, ...o.netbird },
       hub_port: 8443,
@@ -155,6 +159,9 @@ export class Harness {
   readonly t3Sessions = new Set<string>();
   readonly minted: string[] = [];
   readonly redeemed: { url: string; credential: string; userAgent: string; ip: string }[] = [];
+  readonly audited: AuditEvent[] = []; // what the gate wrote to the admin audit log
+  auditDown = false; // the audit log cannot be written
+  clock = Date.now(); // the audit's window of "again"
   t3Down = false;
   readonly gate: Parts;
   app: Promise<FastifyInstance>; // built again by use()
@@ -192,6 +199,18 @@ export class Harness {
       },
       oidc: signingIn(keys),
       netbird: SessionsNetbirdService.make(undefined, quiet),
+      audit: SessionsAuditService.make(
+        {
+          record: (event) =>
+            this.auditDown
+              ? Effect.fail(new AuditUnavailable('/audit/admin-access.jsonl', new Error('read-only file system')))
+              : Effect.sync(() => {
+                  this.audited.push(event);
+                }),
+        },
+        quiet,
+        () => this.clock,
+      ),
       edge: SessionsEdgeService.make(o.edge, parseRange(o.cluster)),
       log: quiet,
     };

@@ -189,6 +189,32 @@ describe('Rendering', () => {
     expect(rec(coreOf(cfg).services['edge'])).toHaveProperty('healthcheck');
   });
 
+  test('the edge keeps no access log unless the cluster says, and then one without headers or paths', () => {
+    expect(strings(at(edgeServiceOf(cfg), 'command')).filter((f) => f.startsWith('--accesslog'))).toEqual([]);
+    expect(strings(at(edgeServiceOf(cfg), 'volumes')).some((v) => v.includes('/var/log/traefik'))).toBe(false);
+    const on = resolve(PUBLIC, { cluster__access_log: true });
+    const edge = edgeServiceOf(on);
+    const command = strings(at(edge, 'command'));
+    expect(command).toContain('--accesslog=true');
+    expect(command).toContain('--accesslog.filepath=/var/log/traefik/access.log');
+    expect(command).toContain('--accesslog.format=json');
+    // no header is kept (so no Cookie or Authorization), and the path (it holds the query string) is dropped
+    expect(command).toContain('--accesslog.fields.headers.defaultmode=drop');
+    expect(command.filter((f) => /accesslog\.fields\.headers\.names/i.test(f))).toEqual([]);
+    expect(command).toContain('--accesslog.fields.names.RequestPath=drop');
+    expect(strings(at(edge, 'volumes'))).toContain('/srv/agentlab/logs/edge:/var/log/traefik');
+    // the health check still runs with flags the edge has
+    for (const flag of strings(at(edge, 'healthcheck', 'test')).slice(3)) expect(command).toContain(flag);
+  });
+
+  test('the gate and the hub write the admin audit log in a folder of their own', () => {
+    const { gate, hub } = coreOf(cfg).services;
+    expect(strings(at(gate, 'volumes'))).toContain('/srv/agentlab/audit/gate:/audit');
+    expect(strings(at(hub, 'volumes'))).toContain('/srv/agentlab/audit/hub:/audit');
+    expect(at(gate, 'environment', 'GATE_AUDIT')).toBe('/audit/admin-access.jsonl');
+    expect(at(hub, 'environment', 'HUB_AUDIT')).toBe('/audit/admin-access.jsonl');
+  });
+
   test('agents publish nothing and have a fixed address', () => {
     const body = agentDoc(cfg, 0);
     const svc = rec(at(body, 'services', 'agent'));
@@ -439,6 +465,7 @@ google_client_secret_file = "/s/secret"
     expect(Object.keys(rec(at(core, 'gate', 'environment'))).sort()).toEqual([
       'AGENTLAB_CLUSTER',
       'GATE_ACCOUNTS_KEYS',
+      'GATE_AUDIT',
       'GATE_CLUSTER',
       'GATE_FROM',
       'GATE_SECRETS',
@@ -447,6 +474,7 @@ google_client_secret_file = "/s/secret"
     expect(Object.keys(rec(at(core, 'hub', 'environment'))).sort()).toEqual([
       'AGENTLAB_QUEUE',
       'HUB_APPROVAL_KEY',
+      'HUB_AUDIT',
       'HUB_CONFIG',
       'HUB_DOCKET_URL',
       'TZ',
