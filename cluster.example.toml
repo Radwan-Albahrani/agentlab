@@ -156,6 +156,7 @@ system_image = "system-images;android-35;google_apis;x86_64"
 enabled = true # nightly backups of chats and companion data; `agentctl backup run` works either way
 keep_days = 14
 time = "03:30"
+recipient = "" # an age public key (age1...): each night's set is encrypted to it, so the private key never needs to be on this host; "" = not encrypted
 
 [alerts]
 watchdog_log = "" # the freeze watchdog's events (JSON lines) whose restarts admins get pushed; on WSL agentlab's own by default

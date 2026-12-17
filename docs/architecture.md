@@ -1115,7 +1115,7 @@ gate, hub, edge and host services read (mounted read-only). Shape of `cluster.js
     "throttle": { "agent_gb": 12.0, "pool_gb": 96.0, "io_psi_max": 25 }
   },
   "android": { "enabled": true, "system_image": "system-images;android-35;google_apis;x86_64" },
-  "backups": { "enabled": true, "keep_days": 14, "time": "03:30" },
+  "backups": { "enabled": true, "keep_days": 14, "time": "03:30", "recipient": "" },
   "companions": [{ "name": "helper", "display_name": "Helper", "agent": "sara", "app": "slack" }],
   "companion_policy": { "self_service": true, "max_per_agent": 0 }
 }
@@ -1223,7 +1223,8 @@ tests/
 /opt/agentlab/                      Bun (bun/), Valkey for the host (valkey/), and releases/<commit>: what every host
                                     program, the host agent and the gate, hub, Docket and channels containers (which
                                     mount the folder read-only) run (releases/current)
-<data>/backups/<YYYY-MM-DD>/        nightly backups (T3 and companion databases, config, secrets, state, bark)
+<data>/backups/<YYYY-MM-DD>/        nightly backups (T3 and companion databases, config, secrets, state, bark); with
+                                    [backups] recipient one <YYYY-MM-DD>.tar.age file per night instead
 <data>/audit/<gate|hub>/            root 0700 (gate's: its uid's): admin-access.jsonl, the admin audit log (see "Logs")
 <data>/logs/edge/access.log         root 0700: Traefik's access log, only with [cluster] access_log = true (see "Logs")
 <data>/rendered/                    generated: cluster.json, compose/<stack>/docker-compose.yml, edge/dynamic.yml,
@@ -1476,6 +1477,10 @@ phone is linked, not muted and has that kind on (Notifications page, all on by d
 minutes on a first start.
 
 **Backups** run nightly by default (`[backups] enabled = true`); `doctor` warns when the newest is two days old. Each set also holds `<data>/secrets`, `<data>/state` and `<data>/bark`, folders 0700 and files 0600 (links are skipped). Every set is root's alone: each run makes its folders 0700 and its files 0600 whatever the copies came with, and closes earlier nights' sets (0700) too. The Secrets page keeps a changed secret's last 5 values in `.versions` of its folder (0700; the backup copies it with the folder); deleting the secret deletes them, and the hub removes at start the copies an older hub kept of secrets it deleted. A set made before a delete holds the value until it passes `keep_days`.
+
+**Encrypted backups** are optional: `[backups] recipient` is an age public key (`age1...`, checked at config load; empty is the default and changes nothing). With one, a night's set is built in `<data>/backups/.work` (root's alone, removed when the run ends, even on failure, and at the start of the next run if a run was killed) and written as one `<YYYY-MM-DD>.tar.age` (0600): the folder's tar streamed into `age -r`, so no plaintext tar is written, and the private key never needs to be on the host. One file per set keeps `list`, `prune` and the size cap as they are (a set is a name in the folder and its bytes; `prune` and the cap remove the file as they removed the folder, plain and encrypted sets side by side), and hides the file names inside; `list` shows an encrypted set's date and size but not its agents (it is not opened). A night that cannot encrypt (no `age`, a failing `age`) fails whole: no plain set is made in its place. `age` comes from apt: `host/install/17-age.sh` installs it only when a recipient is set (`agentctl install`); `doctor` warns when a recipient is set and `age` is missing. `agentctl backup restore <date> <agent> --identity <file>` decrypts the set into the work folder, takes only that agent's members out, and removes the copy when it is done; an encrypted set without `--identity` is refused with that message, an unencrypted set restores as before.
+
+**Off-box copies** are not agentlab's job: an admin's rclone or restic job reads `<data>/backups`, and should ship the sets already encrypted (set a recipient) rather than encrypt them anew, so the data is never off the host in plain form; an old plain set stays plain until it passes `keep_days`.
 
 **Safe updates.**
 

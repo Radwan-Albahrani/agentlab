@@ -133,7 +133,8 @@
   "backups": {
     "enabled": true,
     "keep_days": 14,
-    "time": "03:30"
+    "time": "03:30",
+    "recipient": ""
   },
   "companions": [],
   "channels": [],
