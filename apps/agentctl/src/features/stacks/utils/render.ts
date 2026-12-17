@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { sha256Hex } from '@agentlab/platform/utils/hash';
 import {
   agentIp,
+  filesIp,
   HOST_AGENT_ADDRESS,
   netbirdEdge,
   privateHttps,
@@ -670,7 +671,8 @@ export function files(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
       `${a.path}/home:/home-agent:ro`,
       `${filesData(cfg, a)}:/home/filebrowser/data`,
     ],
-    networks: { [network(a.id)]: { aliases: [`files-${a.id}`] } },
+    // A fixed address: the firewall treats it like the agent's (it answers the edge, never opens a connection).
+    networks: { [network(a.id)]: { aliases: [`files-${a.id}`], ipv4_address: filesIp(a) } },
     mem_limit: cfg.limits.service_memory,
   };
   if (a.publish['files'] !== undefined) svc['ports'] = [`${cfg.publish_address}:${a.publish['files']}:80`];
@@ -1006,9 +1008,10 @@ export function edge(cfg: Cluster): Doc {
   return { http: { routers, services, middlewares } };
 }
 
-// nftables rules: agents may answer but never open connections to the core, other agents, Docket or the host.
+// nftables rules: agents and their File Browser sidecars may answer but never open connections to the core, other
+// agents, Docket or the host.
 export function firewall(cfg: Cluster): string {
-  const ips = cfg.agents.map(agentIp);
+  const ips = cfg.agents.flatMap((a) => [agentIp(a), filesIp(a)]);
   const elements = ips.length ? `        elements = { ${ips.join(', ')} }\n` : '';
   // The host agent's ports take no container: its Accounts app only the edge network's (the hub), its T3 none.
   let hostAgent = '';
