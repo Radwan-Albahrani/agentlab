@@ -614,6 +614,7 @@ export function agent(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
     stop_grace_period: '40s', // supervisord's programs stop in turn; the Accounts app puts its jobs back in line
     mem_limit: a.memory,
     cpus: a.cpus,
+    ...(cfg.limits.agent_pids ? { pids_limit: cfg.limits.agent_pids } : {}),
     // A fixed address: the firewall's rules for this agent are written against it. The veth- name keeps T3 from
     // advertising this internal address to its apps as a direct route (they can't reach it and stop retrying).
     networks: {

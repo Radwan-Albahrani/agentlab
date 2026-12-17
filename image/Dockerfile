@@ -13,10 +13,15 @@ FROM ${VALKEY_IMAGE} AS valkey
 # output goes to a log whose tail is printed when it fails.
 FROM ${NODE_IMAGE} AS git
 ARG GIT_VERSION
+# The checksum kernel.org lists for the tarball (versions.json pins it with the version); empty on an install whose own pin
+# predates it, which the dependency upgrade then gives one.
+ARG GIT_SHA256
 # Debian's mirrors over https, here and below: a network that lets only 443 out builds this image (the node image has the CA list).
 RUN test -n "${GIT_VERSION}" && sed -i 's|http://|https://|' /etc/apt/sources.list.d/debian.sources \
  && apt-get update && apt-get install -y --no-install-recommends libcurl4-openssl-dev libexpat1-dev libssl-dev zlib1g-dev \
- && curl -fsSL "https://www.kernel.org/pub/software/scm/git/git-${GIT_VERSION}.tar.xz" | tar -xJ -C /tmp \
+ && curl -fsSL -o /tmp/git.tar.xz "https://www.kernel.org/pub/software/scm/git/git-${GIT_VERSION}.tar.xz" \
+ && { test -z "${GIT_SHA256}" || echo "${GIT_SHA256}  /tmp/git.tar.xz" | sha256sum -c -; } \
+ && tar -xJf /tmp/git.tar.xz -C /tmp \
  && { make -C "/tmp/git-${GIT_VERSION}" -j"$(nproc)" prefix=/usr/local NO_TCLTK=1 NO_GETTEXT=1 NO_PERL=1 NO_PYTHON=1 NO_RUST=1 \
       DESTDIR=/out install >/tmp/git-build.log 2>&1 || { tail -n 40 /tmp/git-build.log >&2; exit 1; }; }
 
@@ -25,6 +30,8 @@ FROM ${NODE_IMAGE}
 
 ARG DEBIAN_FRONTEND=noninteractive
 ARG TTYD_VERSION
+# The checksum the release lists for ttyd.x86_64 (pinned with the version; empty on an install whose own pin predates it).
+ARG TTYD_SHA256
 # The ISO week agentctl builds in: a new week fetches the system packages below afresh (gh, Chrome, Docker, fixes).
 ARG REFRESH
 
@@ -50,6 +57,7 @@ RUN test -n "${TTYD_VERSION}" && echo "system packages of ${REFRESH:-this build}
  && apt-get update && apt-get install -y --no-install-recommends gh google-chrome-stable \
  && rm -rf /var/lib/apt/lists/* \
  && curl -fsSL -o /usr/local/bin/ttyd "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64" \
+ && { test -z "${TTYD_SHA256}" || echo "${TTYD_SHA256}  /usr/local/bin/ttyd" | sha256sum -c -; } \
  && chmod 755 /usr/local/bin/ttyd
 
 # pctx: code mode's MCP server (apps/backend/src/features/connectors/utils/codemode.ts), pinned by version and checksum; its Deno sandbox is built in.

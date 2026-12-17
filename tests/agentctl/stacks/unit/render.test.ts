@@ -189,6 +189,14 @@ describe('Rendering', () => {
     expect(rec(coreOf(cfg).services['edge'])).toHaveProperty('healthcheck');
   });
 
+  test('an agent container carries the cluster’s process cap, and none when it is 0', () => {
+    expect(rec(at(agentDoc(cfg, 0), 'services', 'agent'))['pids_limit']).toBe(16384);
+    const small = resolve(PUBLIC, { limits__agent_pids: 4096 });
+    expect(rec(at(agentDoc(small, 0), 'services', 'agent'))['pids_limit']).toBe(4096);
+    const off = resolve(PUBLIC, { limits__agent_pids: 0 });
+    expect(rec(at(agentDoc(off, 0), 'services', 'agent'))).not.toHaveProperty('pids_limit');
+  });
+
   test('agents publish nothing and have a fixed address', () => {
     const body = agentDoc(cfg, 0);
     const svc = rec(at(body, 'services', 'agent'));

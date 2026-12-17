@@ -144,6 +144,8 @@ export const ClusterJson = z.object({
     host_reserve: z.string(),
     // each agentlab service's own memory ceiling (a guard against a runaway, never a reservation)
     service_memory: z.string().default('2g'),
+    // each agent container's cap on processes and threads together (a fork bomb stops there); 0: no cap of ours
+    agent_pids: z.number().int().min(0).default(16384),
     throttle: z.object({ agent_gb: z.number(), pool_gb: z.number(), io_psi_max: z.number() }),
   }),
   android: z.object({ enabled: z.boolean(), system_image: z.string() }),

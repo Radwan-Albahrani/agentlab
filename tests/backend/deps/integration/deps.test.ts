@@ -11,6 +11,7 @@ import type { Host } from '#backend/src/core/host-context.ts';
 import {
   buildCandidate,
   bunCandidate,
+  GIT_SUMS,
   GRACE_MS,
   imageCandidate,
   npmCandidate,
@@ -271,6 +272,55 @@ describe('images and build pins', () => {
     const pinned = `1.3.0@sha256:${'a'.repeat(64)}`;
     expect(await buildCandidate(src, 'rtk-oss', pinned, NOW)).toBe(`1.4.0@sha256:${'d'.repeat(64)}`);
     expect(await buildCandidate(src, 'rtk-oss', `1.4.0@sha256:${'d'.repeat(64)}`, NOW)).toBeUndefined();
+  });
+
+  // answers the project's published checksum lists (url -> text), git's tags and ttyd's releases, else as `sources` does
+  function withLists(lists: Record<string, string>, tags: { name: string; days: number }[] = []): Sources {
+    const base = sources({}, { 'tsl0922/ttyd': [{ tag_name: '1.7.8', published_at: daysAgo(10) }] });
+    return {
+      ...base,
+      fetch: (url, init) => {
+        const list = lists[url];
+        if (list !== undefined) return Promise.resolve(new Response(list));
+        if (url === 'https://gh.test/repos/git/git/tags?per_page=100')
+          return Promise.resolve(Response.json(tags.map((t) => ({ name: t.name, commit: { sha: `sha-${t.name}` } }))));
+        const commit = /^https:\/\/gh\.test\/repos\/git\/git\/commits\/sha-(.+)$/.exec(url)?.[1];
+        const tag = tags.find((t) => t.name === commit);
+        if (tag) return Promise.resolve(Response.json({ commit: { committer: { date: daysAgo(tag.days) } } }));
+        return base.fetch(url, init);
+      },
+    };
+  }
+  const GIT_LIST = (file: string, sum: string): string =>
+    `-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA256\n\n${sum}  ${file}\n${'0'.repeat(64)}  git-1.0.0.tar.xz\n`;
+
+  test('git moves on with the checksum kernel.org lists for its tarball, and none is taken without one', async () => {
+    const tags = [{ name: 'v2.52.0', days: 10 }];
+    const sum = 'a'.repeat(64);
+    const listed = withLists({ [GIT_SUMS]: GIT_LIST('git-2.52.0.tar.xz', sum) }, tags);
+    expect(await buildCandidate(listed, 'git', `2.50.1@sha256:${'b'.repeat(64)}`, NOW)).toBe(`2.52.0@sha256:${sum}`);
+    const unlisted = withLists({ [GIT_SUMS]: GIT_LIST('git-2.51.0.tar.xz', sum) }, tags);
+    expect(await buildCandidate(unlisted, 'git', `2.50.1@sha256:${'b'.repeat(64)}`, NOW)).toBeUndefined();
+    expect(await buildCandidate(withLists({}, tags), 'git', `2.50.1@sha256:${'b'.repeat(64)}`, NOW)).toBeUndefined();
+  });
+
+  test('a git pin from before checksums is offered again with its own version’s, and a checked one stays', async () => {
+    const sum = 'c'.repeat(64);
+    const src = withLists({ [GIT_SUMS]: GIT_LIST('git-2.50.1.tar.xz', sum) });
+    expect(await buildCandidate(src, 'git', '2.50.1', NOW)).toBe(`2.50.1@sha256:${sum}`);
+    expect(await buildCandidate(src, 'git', `2.50.1@sha256:${sum}`, NOW)).toBeUndefined();
+  });
+
+  test('ttyd moves on with the checksum its release lists for the x86_64 binary, and an old pin gets one', async () => {
+    const url = (v: string): string => `https://github.com/tsl0922/ttyd/releases/download/${v}/SHA256SUMS`;
+    const list = (sum: string): string => `${'0'.repeat(64)}  ttyd.aarch64\n${sum}  ttyd.x86_64\n`;
+    const src = withLists({ [url('1.7.8')]: list('d'.repeat(64)), [url('1.7.7')]: list('e'.repeat(64)) });
+    expect(await buildCandidate(src, 'ttyd', `1.7.7@sha256:${'e'.repeat(64)}`, NOW)).toBe(
+      `1.7.8@sha256:${'d'.repeat(64)}`,
+    );
+    expect(await buildCandidate(src, 'ttyd', `1.7.8@sha256:${'d'.repeat(64)}`, NOW)).toBeUndefined();
+    const same = withLists({ [url('1.7.7')]: list('e'.repeat(64)) });
+    expect(await buildCandidate(same, 'ttyd', '1.7.8', NOW)).toBeUndefined(); // no list for it: no checksum-less pin
   });
 
   test('every build pin in versions.json has a source that moves it on', async () => {

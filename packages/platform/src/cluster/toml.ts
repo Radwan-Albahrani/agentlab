@@ -249,7 +249,13 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     host_reserve: '15%',
     filesystem: 'btrfs',
   },
-  limits: { total_memory: '96g', host_reserve: 'auto', service_memory: '2g', throttle_io_psi_max: 25 },
+  limits: {
+    total_memory: '96g',
+    host_reserve: 'auto',
+    service_memory: '2g',
+    agent_pids: 16384,
+    throttle_io_psi_max: 25,
+  },
   android: { enabled: false, system_image: 'system-images;android-35;google_apis;x86_64' },
   backups: { enabled: true, keep_days: 14, time: '03:30' },
   alerts: { watchdog_log: '' }, // '' : no out-of-band watchdog log to report firings from
@@ -1083,6 +1089,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   const wsl = wslSection(raw['wsl'] ?? {}, problems, [str(backups['time']), str(updates['time'])]);
   const vols = volumes(raw['volumes'] ?? {}, data, agents, problems);
   const serviceMemory = size(limits['service_memory'], '[limits] service_memory', problems);
+  const agentPids = limits['agent_pids'];
+  if (!isInt(agentPids) || agentPids < 0) problems.push('[limits] agent_pids must be a whole number, 0 for no limit');
   const psi = limits['throttle_io_psi_max'];
   if (!isNumber(psi) || psi <= 0 || psi > 100) problems.push('[limits] throttle_io_psi_max must be a percentage');
   const secrets = `${data}/secrets`;
@@ -1171,6 +1179,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       total_memory: total,
       host_reserve: str(limits['host_reserve']),
       service_memory: serviceMemory,
+      agent_pids: agentPids as number,
       throttle: { agent_gb: gb(defaultMemory), pool_gb: gb(total), io_psi_max: psi as number },
     },
     android: { enabled: Boolean(android['enabled']), system_image: str(android['system_image']) },

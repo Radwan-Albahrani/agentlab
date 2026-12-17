@@ -249,6 +249,20 @@ export function settingsSchema(name: string, ownerModes: boolean): Field[] {
       group: 'advanced',
     },
     {
+      key: 'retention',
+      label: 'Keep its history',
+      type: 'choice',
+      options: [
+        { value: 'forever', label: 'Forever' },
+        { value: '365', label: '1 year' },
+        { value: '90', label: '90 days' },
+        { value: '30', label: '30 days' },
+      ],
+      default: 'forever',
+      help: `Deletes what ${name} sent and the activity it logged once it is older, so names and message text do not pile up. Work that is still running keeps its history.`,
+      group: 'advanced',
+    },
+    {
       key: 'auto_retry',
       label: 'Retry when the model is busy',
       type: 'bool',

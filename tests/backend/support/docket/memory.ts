@@ -122,6 +122,7 @@ export function clusterOf(
       total_memory: '',
       host_reserve: '',
       service_memory: '',
+      agent_pids: 0,
       throttle: { agent_gb: 0, pool_gb: 0, io_psi_max: 0 },
     },
     android: { enabled: false, system_image: '' },

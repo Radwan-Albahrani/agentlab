@@ -86,6 +86,7 @@ test('the page gets a heartbeat, the settings schema and task cards', async () =
     ['vacation', 'vacation_routes'],
     ['advanced', 'org'],
     ['advanced', 'default_project'],
+    ['advanced', 'retention'],
     ['advanced', 'auto_retry'],
   ]);
   const card = row('C1:3.1');

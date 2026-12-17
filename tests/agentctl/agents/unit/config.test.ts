@@ -81,6 +81,15 @@ describe('Config', () => {
     expect(json.limits.service_memory).toBe('2g');
   });
 
+  test('an agent container is capped at 16384 processes and threads unless the cluster says another, 0 for none', () => {
+    expect(resolve(BASE).limits.agent_pids).toBe(16384);
+    expect(resolve(BASE, { limits__agent_pids: 4096 }).limits.agent_pids).toBe(4096);
+    expect(resolve(BASE, { limits__agent_pids: 0 }).limits.agent_pids).toBe(0);
+    for (const bad of [-1, 1.5, '4096']) expect(problems(BASE, { limits__agent_pids: bad })).toContain('agent_pids');
+    const json = JSON.parse(config.toJson(example())) as { limits: { agent_pids: number } };
+    expect(json.limits.agent_pids).toBe(16384);
+  });
+
   test('auto memory is the RAM left after the reserve, and agents may use all of it', () => {
     const sara = BASE.replace('owner = "sara@example.com"', 'owner = "sara@example.com"\nmemory = "8g"');
     const on32 = configOn({ ramBytes: () => 32 * 2 ** 30 });

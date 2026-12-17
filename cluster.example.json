@@ -117,6 +117,7 @@
     "total_memory": "96g",
     "host_reserve": "auto",
     "service_memory": "2g",
+    "agent_pids": 16384,
     "throttle": {
       "agent_gb": 12.0,
       "pool_gb": 96.0,
