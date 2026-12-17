@@ -264,6 +264,8 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     wait_hours: 4,
     on_busy: 'defer',
     git_auth: 'none',
+    deps: 'daily',
+    signers_file: '', // '' : no signature check on the commit an update takes
     deps_git_home: '', // no longer read (the dependency job tests on the machine): accepted so older files still load
   },
   companion_policy: { self_service: true, max_per_agent: 0 }, // 0 = no cap
@@ -830,6 +832,11 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   if (updates['git_auth'] !== 'none' && updates['git_auth'] !== 'host-agent') {
     problems.push('[updates] git_auth must be "none" or "host-agent"');
   }
+  if (updates['deps'] !== 'daily' && updates['deps'] !== 'off') {
+    problems.push('[updates] deps must be "daily" or "off"');
+  }
+  const signersFile = str(updates['signers_file']);
+  if (signersFile && !signersFile.startsWith('/')) problems.push('[updates] signers_file must be an absolute path');
   for (const key of ['agent_tools_hours', 'wait_hours']) {
     const v = updates[key];
     if (!isNumber(v) || v < 0) problems.push(`[updates] ${key} must be a number of hours (0 or more)`);
@@ -1196,6 +1203,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       wait_hours: updates['wait_hours'] as number,
       on_busy: updates['on_busy'] as 'defer' | 'resume',
       git_auth: updates['git_auth'] as 'none' | 'host-agent',
+      deps: updates['deps'] as 'daily' | 'off',
+      signers_file: signersFile,
     },
     // Below: agentctl-only keys (file paths, never secrets), left out of cluster.json.
     cloudflare: {

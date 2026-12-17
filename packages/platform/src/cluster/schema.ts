@@ -163,6 +163,10 @@ export const ClusterJson = z.object({
     on_busy: z.enum(['defer', 'resume']),
     // "host-agent": fetch a private GitHub checkout with the host agent's own GitHub sign-in
     git_auth: z.enum(['none', 'host-agent']).default('none'),
+    // "off": no dependency upgrades are tried (the host's `deps-upgrade` job is not scheduled)
+    deps: z.enum(['daily', 'off']).default('daily'),
+    // an allowed-signers file: `agentctl update` takes only a commit signed by one of its keys ('' : any commit)
+    signers_file: z.string().default(''),
   }),
   // the host agent, when it is on (HostAgentJson); its folder holds its home
   host_agent: z.looseObject({ id: z.string(), folder: z.string().optional() }).optional(),

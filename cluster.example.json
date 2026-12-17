@@ -145,7 +145,9 @@
     "agent_tools_hours": 6,
     "wait_hours": 4,
     "on_busy": "defer",
-    "git_auth": "none"
+    "git_auth": "none",
+    "deps": "daily",
+    "signers_file": ""
   },
   "alerts": {
     "watchdog_log": "/mnt/c/ProgramData/agentlab/watchdog.jsonl"

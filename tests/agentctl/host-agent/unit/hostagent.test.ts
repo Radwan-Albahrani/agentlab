@@ -358,6 +358,19 @@ describe('Setup', () => {
     }
   });
 
+  test('agent_tools_hours = 0 stops its Claude Code updating itself; any other value leaves that as it is', async () => {
+    const [d, done] = tempDir();
+    try {
+      paths.unit = `${d}/unit`;
+      mocks();
+      const env = (hours: number) => run(ha.environment.environment(fresh(d, { updates__agent_tools_hours: hours })));
+      expect((await env(0))['DISABLE_AUTOUPDATER']).toBe('1');
+      expect(await env(6)).not.toHaveProperty('DISABLE_AUTOUPDATER');
+    } finally {
+      done();
+    }
+  });
+
   test("its code index's cache is a root-only folder outside its home, which codebase-memory-mcp takes", async () => {
     expect(hostagent.CODE_INDEX_CACHE).toBe('/var/cache/agentlab/host-agent/codebase-memory-mcp');
     const [d, done] = tempDir();
