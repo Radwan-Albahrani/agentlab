@@ -232,8 +232,9 @@ export async function startLogin(ctx: Ctx, name: string): Promise<boolean> {
 
 export async function loginState(ctx: Ctx, name: string): Promise<LoginState> {
   const flow = flowOf(name);
-  const active = await ctx.logins.sessions.active(flow);
-  const screen = active ? await ctx.logins.sessions.screen(flow) : '';
+  // the session stays open (15 minutes) after the login ends, so the sheet can show its result
+  const open = await ctx.logins.sessions.active(flow);
+  const screen = open ? await ctx.logins.sessions.screen(flow) : '';
   const found = [...screen.matchAll(URL_RE)].map((m) => m[0].replace(/[.,)]+$/, ''));
   // the sign-in link itself, not the auth server mcp-remote names first (https://oauth.posthog.com is empty)
   const links = found.filter((u) => u.includes('response_type='));
@@ -242,7 +243,14 @@ export async function loginState(ctx: Ctx, name: string): Promise<LoginState> {
   const finished = ok || screen.includes('[login finished]');
   if (finished) ctx.logins.finished(flow);
   if (ok) await finishLogin(ctx, name);
-  return { active, url: active ? ctx.logins.link(flow, urls[0] ?? '') : '', finished, ok, screen: screen.slice(-3000) };
+  // active: under way (the same meaning as pending); a finished one is not, though its session is still open
+  return {
+    active: open && !finished,
+    url: open ? ctx.logins.link(flow, urls[0] ?? '') : '',
+    finished,
+    ok,
+    screen: screen.slice(-3000),
+  };
 }
 
 export async function remove(ctx: Ctx, name: string): Promise<void> {

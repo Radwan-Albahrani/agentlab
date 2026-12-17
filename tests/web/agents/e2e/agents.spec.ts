@@ -154,7 +154,7 @@ async function connectorSignIns(page: Page) {
       added: true,
       custom: false,
       ready: now.flow.ok,
-      flow: { active: true, screen: SIGN_IN_SCREEN, ...now.flow },
+      flow: { active: !now.flow.finished, screen: SIGN_IN_SCREEN, ...now.flow },
     });
     await route.fulfill({ response: res, json: body });
   });
@@ -164,12 +164,19 @@ async function connectorSignIns(page: Page) {
     .getByRole('listitem')
     .filter({ hasText: 'Sentry' });
   return {
+    // A finished one is no longer under way, so its row opens nothing: the sheet is opened under way, then it finishes.
     async show(flow: typeof now.flow) {
-      now.flow = flow;
+      now.flow = flow.finished ? (SIGN_IN_STEPS[0]?.[1] ?? flow) : flow;
       await page.reload();
       await settled(page);
       await row.click();
-      return opened(page.getByRole('dialog', { name: 'Sign in to Sentry' }));
+      const sheet = await opened(page.getByRole('dialog', { name: 'Sign in to Sentry' }));
+      if (flow.finished) {
+        now.flow = flow;
+        await expect(row).toContainText(flow.ok ? 'Ready' : 'Signed out', { timeout: 10_000 });
+        await expect(row).not.toContainText('Signing in');
+      }
+      return sheet;
     },
     async close(sheet: Locator) {
       await sheet

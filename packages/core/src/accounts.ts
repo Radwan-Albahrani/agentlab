@@ -30,7 +30,7 @@ export const Flow = z.object({
 export type Flow = z.infer<typeof Flow>;
 
 export const LoginState = z.object({
-  active: z.boolean(),
+  active: z.boolean(), // under way: its session is open and has not finished (a finished one only shows its result)
   url: z.string(),
   finished: z.boolean(),
   ok: z.boolean(),
