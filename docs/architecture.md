@@ -352,6 +352,16 @@ reaches nothing else of the hub; the gate names the hook `local` like the webhoo
 record per agent (`<data>/computers/<agent>.json`, 0600): its id and token stay when it pairs again, so the connector
 never changes.
 
+**agentlab-local's release** (`.github/workflows/local-release.yml`, tag `local-v<version>`): the only release artifacts
+anything downloads (the cluster itself builds from the git checkout, never from a release asset). The release job
+attests the binaries, `SHA256SUMS` and the install scripts with GitHub build provenance
+(`actions/attest-build-provenance`, signed with the run's identity; `id-token: write` and `attestations: write` are on
+that job alone) and publishes the bundle as `attestations.jsonl`. `install.sh` and `install.ps1` check the SHA-256 first;
+then, where `gh` is 2.55 or newer, `gh attestation verify <binary> --repo <repo> --bundle attestations.jsonl
+--signer-workflow <repo>/.github/workflows/local-release.yml` (the bundle makes it offline: no GitHub sign-in needed). A
+failed verification, or a release with no bundle where `gh` could have checked it, refuses the install; with no `gh`
+(or one too old) the script warns and installs on the checksum alone, as before.
+
 The gate decides everything in pass 1: who you are (per mode), which agent you get (the `agentlab_view` cookie naming an
 agent this person may open, else their only agent, else `gate` (the picker)), whether you may (hub: anyone
 with an agent; coolify: admins only), and onboarding (below). Routers in pass 2 only follow its answer.
