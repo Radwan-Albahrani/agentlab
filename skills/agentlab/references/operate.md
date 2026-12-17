@@ -122,9 +122,11 @@ picks the cut-off turns back up by itself). `agentctl update --resume` skips the
   token reaches git through the environment of that one fetch only; an `origin` that isn't on github.com is fetched
   plainly, with a warning.
 - `[updates] deps = "off"` stops the daily dependency upgrade (`deps-upgrade`): no new versions are tried.
-- `[updates] signers_file = "/path/allowed_signers"`: `agentctl update` takes only a commit signed by a key in that
-  file (`git verify-commit`, SSH or GPG signatures) and refuses another with a message; a squash merge on GitHub is
-  signed by GitHub's own key, so add it too. Empty (the default) takes any commit.
+- `[updates] signers_file = "/path/allowed_signers"`: `agentctl update` takes only a commit with an SSH signature by a key in
+  that file (`git verify-commit`) and refuses another with a message. GPG signatures are refused (that file cannot
+  limit who signs with GPG), GitHub's web-flow merge signature included: GitHub's squash and merge buttons sign with its
+  GPG key, so merge locally with an SSH-signed commit (or fast-forward to SSH-signed commits). Empty (the default)
+  takes any commit.
 - Inside each agent, T3, Claude Code and Codex keep themselves current every `agent_tools_hours` (0 turns that off),
   and a new T3 goes live at the next idle moment; the agent's `~/logs/updater.log` has the details.
 - In a hurry while someone's mid-turn: `agentctl apply --force` restarts them anyway, after you've warned them.

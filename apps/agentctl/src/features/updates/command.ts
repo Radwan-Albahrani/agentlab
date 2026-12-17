@@ -62,6 +62,7 @@ import {
   noSignersFile,
   notCheckout,
   notSigned,
+  notSshSigned,
   OTHER_STEPS,
   pullResult,
   signInsMatter,
@@ -221,7 +222,7 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
         yield* git(['fetch', '--quiet', 'origin', branch]);
       });
 
-    // with [updates] signers_file set, a commit the checkout would move to must carry a signature from one of its keys
+    // with [updates] signers_file set, a commit the checkout would move to must carry an SSH signature from one of its keys
     const verifySigned = (branch: string, cfg: Cluster): Effect.Effect<void, Fails> =>
       Effect.gen(function* verifying() {
         const file = cfg.updates.signers_file;
@@ -230,7 +231,14 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
         const tip = (yield* git(['rev-parse', target]))[1].trim();
         if (tip === (yield* git(['rev-parse', 'HEAD']))[1].trim()) return;
         if ((yield* util.readText(file)) === undefined) return yield* new Failed(noSignersFile(file));
-        const [rc, out] = yield* git(['-c', `gpg.ssh.allowedSignersFile=${file}`, 'verify-commit', target], false);
+        // allowedSignersFile limits SSH signatures only: a GPG one would pass against root's own keyring
+        const header = (yield* git(['cat-file', 'commit', target]))[1].split('\n\n')[0] ?? '';
+        if (!/^gpgsig -----BEGIN SSH SIGNATURE-----$/m.test(header))
+          return yield* new Failed(notSshSigned(branch, tip.slice(0, 7)));
+        const [rc, out] = yield* git(
+          ['-c', 'gpg.format=ssh', '-c', `gpg.ssh.allowedSignersFile=${file}`, 'verify-commit', target],
+          false,
+        );
         if (rc) return yield* new Failed(notSigned(branch, tip.slice(0, 7), file, out.trim().split('\n').at(-1) ?? ''));
       });
 

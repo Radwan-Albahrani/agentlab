@@ -1700,7 +1700,10 @@ status` and `doctor` say the last run was tested on this machine. A machine with
   the host agent's own GitHub sign-in, read from its root-only home and passed to that one `git fetch` through its
   environment, never an agent's: the host agent must be on and signed in with read access to the fork, else the update
   fails and `doctor` says so; with `updates.signers_file` naming an allowed-signers file, a commit the checkout would
-  move to must pass `git verify-commit` against it, else the update refuses it before anything changes), builds the
+  move to must carry an SSH signature (read from the raw commit; a GPG one, GitHub's web-flow merge signature
+  included, is refused, since the file does not limit who may sign with GPG) and pass `git verify-commit` against that
+  file, else the update refuses it before anything changes; GitHub's squash and merge buttons sign with its GPG key, so
+  a fork using this merges locally with an SSH-signed commit, or fast-forwards to SSH-signed commits), builds the
   release for the new commit (`cli/agentctl`: `git archive`, the accepted dependency upgrades, `bun install --frozen-lockfile --production`, the companion template), rebuilds or
   pulls the images, and runs `apply`. `apply` redeploys a stack when its file
   changed or when a running container's image is older than its local tag; an agent is only redeployed while idle

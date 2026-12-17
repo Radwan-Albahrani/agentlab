@@ -30,15 +30,24 @@ describe('the setting', () => {
 describe('Pull with signers_file', () => {
   const on = (file = SIGNERS) => `\n[updates]\nsigners_file = "${file}"\n`;
 
-  // the checkout is at `head`, origin/main at `tip`; verify-commit exits with `verifyRc`
-  function pullWith(opts: { extra?: string; head?: string; tip?: string; verifyRc?: number }) {
-    const { extra = on(), head = 'aaa1111', tip = 'bbb2222', verifyRc = 0 } = opts;
+  const RAW = {
+    ssh: 'tree 1\nauthor a\ngpgsig -----BEGIN SSH SIGNATURE-----\n U1NIU0lH\n -----END SSH SIGNATURE-----\n\nmsg\n',
+    gpg: 'tree 1\nauthor a\ngpgsig -----BEGIN PGP SIGNATURE-----\n iQEz\n -----END PGP SIGNATURE-----\n\nmsg\n',
+    none: 'tree 1\nauthor a\n\nmsg\n',
+    // a message that only quotes the header is not a signature
+    quoted: 'tree 1\nauthor a\n\ngpgsig -----BEGIN SSH SIGNATURE-----\n',
+  };
+
+  // the checkout is at `head`, origin/main at `tip` (its raw commit is `raw`); verify-commit exits with `verifyRc`
+  function pullWith(opts: { extra?: string; head?: string; tip?: string; verifyRc?: number; raw?: string }) {
+    const { extra = on(), head = 'aaa1111', tip = 'bbb2222', verifyRc = 0, raw = RAW.ssh } = opts;
     const calls: string[][] = [];
     const run = fakeRun((cmd): Answer => {
       const args = cmd.slice(3);
       if (args[0] === 'rev-parse' && args[1] === '--short') return [0, head];
       if (args[0] === 'rev-parse' && args[1] === 'HEAD') return [0, `${head}\n`];
       if (args[0] === 'rev-parse' && args[1] === 'origin/main') return [0, `${tip}\n`];
+      if (args[0] === 'cat-file' && args[1] === 'commit') return [0, raw];
       if (args.includes('verify-commit')) {
         return [verifyRc, verifyRc ? 'error: No signature\n' : 'Good "git" signature for releaser@example.com\n'];
       }
@@ -50,16 +59,32 @@ describe('Pull with signers_file', () => {
 
   const merged = (calls: string[]) => calls.some((c) => c.includes('merge --ff-only'));
 
-  test('a commit signed by an allowed key is taken, checked against that file', async () => {
+  test('an SSH-signed commit by an allowed key is taken, checked as SSH against that file', async () => {
     const { calls, pull } = pullWith({});
     await Effect.runPromise(pull);
-    expect(calls().some((c) => c.includes(`-c gpg.ssh.allowedSignersFile=${SIGNERS} verify-commit origin/main`))).toBe(
-      true,
-    );
+    expect(
+      calls().some((c) =>
+        c.includes(`-c gpg.format=ssh -c gpg.ssh.allowedSignersFile=${SIGNERS} verify-commit origin/main`),
+      ),
+    ).toBe(true);
     expect(merged(calls())).toBe(true);
   });
 
-  test('a commit that is not signed by an allowed key is refused before anything is merged', async () => {
+  test.each([
+    ['a GPG-signed', RAW.gpg],
+    ['an unsigned', RAW.none],
+    ['an unsigned (its message only quotes the header)', RAW.quoted],
+  ])('%s commit is refused before verify-commit runs, saying SSH only, and nothing is merged', async (_, raw) => {
+    const { calls, pull } = pullWith({ raw });
+    const message = await failureOf(pull);
+    expect(message).toContain('origin/main (bbb2222) has no SSH signature');
+    expect(message).toContain('SSH-signed commits only');
+    expect(message).toContain('GPG signatures');
+    expect(calls().some((c) => c.includes('verify-commit'))).toBe(false);
+    expect(merged(calls())).toBe(false);
+  });
+
+  test('an SSH-signed commit that does not verify against the file is refused before anything is merged', async () => {
     const { calls, pull } = pullWith({ verifyRc: 1 });
     const message = await failureOf(pull);
     expect(message).toContain(`origin/main (bbb2222) is not signed by a key in ${SIGNERS}`);
@@ -82,9 +107,9 @@ describe('Pull with signers_file', () => {
   });
 
   test('without the setting no signature is checked, as before', async () => {
-    const { calls, pull } = pullWith({ extra: '', verifyRc: 1 });
+    const { calls, pull } = pullWith({ extra: '', verifyRc: 1, raw: RAW.gpg });
     await Effect.runPromise(pull);
-    expect(calls().some((c) => c.includes('verify-commit'))).toBe(false);
+    expect(calls().some((c) => c.includes('verify-commit') || c.includes('cat-file'))).toBe(false);
     expect(merged(calls())).toBe(true);
   });
 });
