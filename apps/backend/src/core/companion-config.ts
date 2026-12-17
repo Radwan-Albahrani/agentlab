@@ -184,6 +184,12 @@ function build({ env, settings: kept }: CompanionConfigOptions) {
 
   const autoRetry = (): boolean => api.setting('auto_retry') === true;
 
+  // Days its sent messages and activity are kept (hub setting, applies live); 0: forever.
+  const retentionDays = (): number => {
+    const n = Math.trunc(Number(api.setting('retention')));
+    return Number.isNaN(n) || n < 1 ? 0 : n;
+  };
+
   const org = (): string => text('org') || 'the company';
 
   const defaultProject = (): string => text('default_project') || '/workspace';
@@ -289,6 +295,7 @@ function build({ env, settings: kept }: CompanionConfigOptions) {
     hasAccess,
     giveAccess,
     autoRetry,
+    retentionDays,
     org,
     defaultProject,
     replaceChannel,

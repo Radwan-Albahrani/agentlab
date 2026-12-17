@@ -750,6 +750,10 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   "To you"), and links each row to its case, the team page or the source. Migration `0012_messages` backfills it once
   from the events already kept (the events stay), and a `companion.db` not yet migrated reads as an empty Sent. The
   teammate-reminder head says how many reminders went and that their exact messages are under Sent.
+  **History is kept forever unless the owner sets otherwise.** The companion's `retention` setting (Advanced: Forever,
+  1 year, 90 days, 30 days) makes a daily step (`history`, `CompanionStore.prune`) delete the `events` and `messages`
+  rows older than it, in batches, except those of a task still running (working, waiting or paused). The tasks
+  themselves, a case's thread and the pre-migration copies under `.pre-ts` are not touched.
   **Every message says who may read it** (`Outgoing` in `channels/utils/send.ts`, `Aim` in `channels/utils/audience.ts`;
   no default): `owner` (their own chat only), `asker` (one named person, in their DM or a thread they are in; the
   owner's chat too) or `thread` (what Leafy says to a place, fit for everyone who reads it). Where it goes is picked in
@@ -1107,6 +1111,7 @@ gate, hub, edge and host services read (mounted read-only). Shape of `cluster.js
   "limits": {
     "total_memory": "96g",
     "service_memory": "2g",
+    "agent_pids": 16384,
     "throttle": { "agent_gb": 12.0, "pool_gb": 96.0, "io_psi_max": 25 }
   },
   "android": { "enabled": true, "system_image": "system-images;android-35;google_apis;x86_64" },
@@ -1398,6 +1403,10 @@ an update) can take the host's other services down with it. Every safeguard belo
   Browser, the bridges) has `mem_limit: limits.service_memory` (2 GiB by default). It is a guard that stops a runaway
   service taking the host down, never a size for normal use, so it sits far above what a service uses: a service that
   hits its ceiling has a leak to fix, and a service cut short by a low cap would fail the people who depend on it.
+- Each agent container has `pids_limit: limits.agent_pids` (16384 by default; `0` leaves it off): processes and threads
+  together, counted over everything inside it (builds, Chrome, the emulator, its own Docker). A fork bomb stops there
+  instead of at the host's own limit. A busy agent measured peaks near 2,100. An existing agent gets it when
+  its container is next recreated (`agentctl update` waits for a busy agent as for any other change).
 - `system.slice` keeps `MemoryLow=6G` (`/etc/systemd/system/system.slice.d/50-agentlab-memory-low.conf`), so Docker
   and the host's own services (a media server, Coolify) stay in memory while the agents are squeezed. `apply` replaces
   a `systemctl set-property` drop-in from before, which would outrank it.
@@ -1672,7 +1681,12 @@ Two layers, both of which never cut off a running T3 turn by default:
   completed/cancelled/failed/interrupted/rolled_back); a T3 that doesn't answer on its port within a minute of that
   restart goes back to the version before, held.
 - **Third-party versions** (`versions.json`): every stack's images (File Browser, Traefik, cloudflared, Bark, GOWA,
-  Valkey, Tinyauth) and what the agent image builds from (its Node base, git, ttyd, pctx and rtk-oss with their checksums). The
+  Valkey, Tinyauth) and what the agent image builds from (its Node base, git, ttyd, pctx and rtk-oss with their checksums:
+  git's from kernel.org's list, ttyd's from its release's `SHA256SUMS`; an install whose own git or ttyd pin predates
+  them builds as before until the upgrade offers that version again with its checksum). Host install steps never pipe a
+  download into a shell as root: Tailscale and NetBird come from their signed apt repositories (`apt_repo` in
+  `host/install/lib.sh`), Coolify's installer (which publishes no checksum) is downloaded whole before it runs, and the
+  host agent's Bun is checked against its release's checksums, signed with the key in `cli/bun-release-key.asc`. The
   host's daily `deps-upgrade` moves each to its newest release 7 days old (the project's GitHub release date, Node's
   from nodejs.org; git's tag date), in the tag shape it runs (`2.0.2-stable` moves to `2.1.0-stable`, never a beta),
   once its registry has it (pinned by digest when it was); the next `update` deploys them. A stack whose pinned image
