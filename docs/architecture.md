@@ -1572,7 +1572,12 @@ checkout (the launcher, `.bun-version`, its `.git`), the releases and Bun folder
 when sudo keeps them) must be root's and closed to writes by group and others, with every folder above them (a sticky
 folder like `/tmp` counts), links followed. A caller who has full sudo anyway (`sudo -l` shows a rule ending in `ALL`) is
 not limited, and root without sudo (units, the host, a root shell) is never checked. The last `--config` wins in the
-launcher as in agentctl, so the file it checks is the file agentctl reads. Read-only commands run as the caller: members of the `agentlab`
+launcher as in agentctl, so the file it checks is the file agentctl reads. Such a rule needs sudo's default `env_reset`
+(no `env_keep` or `SETENV` for agentctl), since `AGENTLAB_*` variables steer what agentctl runs as root. For a limited
+caller the launcher sets `AGENTLAB_SUDO_LIMITED=1` (never set otherwise), and agentctl refuses a folder a command names
+and writes as root (`disk remove --archive`, `host-agent setup --root`) unless it, or the nearest folder above it that
+exists, is root's and closed to writes by others, as are the folders above it (`features/privileges/folders.service.ts`).
+Read-only commands run as the caller: members of the `agentlab`
 group read `/etc/agentlab/cluster.toml` (root:agentlab 0640); `<data>/rendered` stays world-readable because the
 gate and hub (non-root users) mount it, and holds no secrets; `<data>/secrets` and `<data>/backups` stay root-only.
 

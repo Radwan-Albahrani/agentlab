@@ -45,7 +45,7 @@ function rig(): void {
   writeFileSync(`${d}/rel/current/.built`, '');
   writeFileSync(
     `${d}/rel/current/apps/agentctl/src/main.ts`,
-    'process.stdout.write("ran " + process.argv.slice(2).join(" "));\n',
+    'process.stdout.write("ran " + process.argv.slice(2).join(" ") + " limited=" + (process.env.AGENTLAB_SUDO_LIMITED ?? "unset"));\n',
   );
   writeFileSync(`${d}/cluster.toml`, `[cluster]\nname = "t"\ndata = "${d}/data"\n`);
   mkdirSync(`${d}/checkout/cli`, { recursive: true });
@@ -183,6 +183,20 @@ describe.skipIf(!AS_ROOT)('Launcher through sudo', () => {
     expect(out.code).toBe(0);
     // sudo run by root itself (uid 0) is the same
     expect(viaSudo(['--config', own, 'update', '--dry-run'], { SUDO_UID: '0' }).code).toBe(0);
+  });
+
+  test('agentctl is told the caller is limited, and only then: never for full sudo or root without sudo, whatever the caller sets', () => {
+    const args = ['--config', `${d}/cluster.toml`, 'update', '--dry-run'];
+    expect(viaSudo(args).out).toContain('limited=1');
+    expect(viaSudo(args, { AGENTLAB_SUDO_LIMITED: '0' }).out).toContain('limited=1');
+    // sudo can't list what the caller may run: treated as limited
+    writeFileSync(`${d}/bin/sudo`, '#!/bin/sh\nexit 1\n');
+    expect(viaSudo(args).out).toContain('limited=1');
+    fakeSudo(UNRESTRICTED);
+    expect(viaSudo(args, { AGENTLAB_SUDO_LIMITED: '1' }).out).toContain('limited=unset');
+    const noSudo = { SUDO_UID: '', SUDO_USER: '', AGENTLAB_SUDO_LIMITED: '1' };
+    expect(viaSudo(args, noSudo).out).toContain('limited=unset');
+    expect(viaSudo(args, { ...noSudo, SUDO_UID: '0' }).out).toContain('limited=unset');
   });
 
   test('--json says so as JSON', () => {

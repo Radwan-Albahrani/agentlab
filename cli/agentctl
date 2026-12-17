@@ -10,6 +10,9 @@ set -eu
 AGENTLAB_LAUNCHED=$(date +%s.%N)
 export AGENTLAB_LAUNCHED
 
+# only this launcher says a sudo caller is limited (below), never the environment it was started with
+unset AGENTLAB_SUDO_LIMITED
+
 BUN_ROOT=${AGENTLAB_BUN_ROOT:-/opt/agentlab/bun}
 RELEASES=${AGENTLAB_RELEASES:-/opt/agentlab/releases}
 CONFIG=${AGENTLAB_CONFIG:-/etc/agentlab/cluster.toml}
@@ -118,6 +121,8 @@ if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_UID:-}" ] && [ "$SUDO_UID" != 0 ]; then
   vet "the releases folder" "$RELEASES"
   vet "Bun's folder" "$BUN_ROOT"
   [ -z "${AGENTLAB_BUN_CACHE:-}" ] || vet "Bun's package cache" "$AGENTLAB_BUN_CACHE"
+  # agentctl holds the folders a command names itself (--archive, --root) to the same rule for a limited caller
+  caller_is_root_anyway || export AGENTLAB_SUDO_LIMITED=1
 fi
 
 # Root is needed to install Bun or build a release: through sudo like any host-changing command (privileges.ts).
