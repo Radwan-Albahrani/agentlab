@@ -274,6 +274,7 @@ export class Harness {
         'Remote-Email': o.remote,
         'X-Forwarded-For': o.forwardedFor,
         Accept: o.accept,
+        Origin: o.origin,
       },
       o.method,
     );
@@ -318,6 +319,7 @@ export interface VerifyOptions {
   remote?: string;
   forwardedFor?: string; // X-Forwarded-For as the edge sends it (NetBird: the peer's address, last)
   accept?: string;
+  origin?: string; // a browser's Origin on a WebSocket or a write
 }
 
 export interface PageOptions {
