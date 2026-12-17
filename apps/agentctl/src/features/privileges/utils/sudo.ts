@@ -18,7 +18,8 @@ export function sudoCommand(config: string, argv: string[], interactive: boolean
 export function needsSudo(shown: string, why: string): Needs {
   const e = new Needs(
     `${why}: run \`${shown}\` yourself, or allow passwordless sudo for agentctl ` +
-      `(e.g. /etc/sudoers.d/agentctl: \`<user> ALL=(root) NOPASSWD: ${LAUNCHER} *\`)`,
+      `(e.g. /etc/sudoers.d/agentctl: \`<user> ALL=(root) NOPASSWD: ${LAUNCHER} *\`; with a rule like that the ` +
+      "checkout, the config and the folders above them must be root's and closed to writes by others)",
   );
   e.result = { needs: 'sudo', command: shown };
   return e;
