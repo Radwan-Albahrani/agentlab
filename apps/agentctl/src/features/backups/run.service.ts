@@ -17,6 +17,7 @@ import { BackupsCopyService, type BackupsCopy } from './copy.service.ts';
 import { BackupsSetsService, type BackupsSets } from './sets.service.ts';
 import {
   AGENT_QUEUE_DIR,
+  DAY,
   day,
   lostText,
   type Lost,
@@ -228,6 +229,8 @@ export class BackupsRunService extends Context.Service<BackupsRunService, Backup
       identity: string | undefined,
     ): Effect.Effect<{ restored: string[] }, Fails> =>
       Effect.gen(function* restoring() {
+        if (!DAY.test(date))
+          return yield* new Failed(`'${date}' is no backup date: use YYYY-MM-DD (agentctl backup list)`);
         const folder = `${root(cfg)}/${setName(date, false)}`;
         if (yield* util.isDir(folder)) return yield* restoreFrom(cfg, folder, date, agentId, yes);
         const file = `${root(cfg)}/${setName(date, true)}`;

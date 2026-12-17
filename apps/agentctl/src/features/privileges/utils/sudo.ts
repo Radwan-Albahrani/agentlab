@@ -1,11 +1,18 @@
 // What re-running a command as root looks like: the command line sudo gets, how a word is quoted, what is said when sudo
 // cannot be used.
+import { Effect } from 'effect';
 import { resolve } from 'node:path';
-import { LAUNCHER, Needs } from '@/core/util.ts';
+import { LAUNCHER, Needs, type UtilApi } from '@/core/util.ts';
 
 // Set by the launcher, only when it ran as root for a sudo caller that can't be root anyway (it unsets what it was started
 // with).
 export const SUDO_LIMITED = 'AGENTLAB_SUDO_LIMITED';
+
+// True when this is root running for a limited sudo caller (a rule that allows only the launcher): what the caller
+// chooses must never become what root runs, writes into the config or mounts. Root without sudo and a caller with full
+// sudo are not limited.
+export const limitedSudo = (util: UtilApi): Effect.Effect<boolean> =>
+  Effect.map(util.isRoot, (root) => root && process.env[SUDO_LIMITED] === '1');
 
 // shlex.quote: a word the shell reads back as it is.
 export function quote(word: string): string {

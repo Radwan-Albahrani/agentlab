@@ -61,6 +61,9 @@ export function parent(rel: string): string {
   return up === '.' ? '' : up;
 }
 
+// A set's folder name; `backup restore --date` is joined into a path, so nothing else (no `..`) may pass.
+export const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
 export function day(at: Date = new Date()): string {
   return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
 }
