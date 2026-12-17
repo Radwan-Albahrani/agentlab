@@ -79,6 +79,8 @@ export function FlowRow({
     void run({ action: 'start', p: f.key, how });
   };
   const detail = f.signedIn && f.detail ? f.detail : (BLURB[f.key] ?? f.hint);
+  // its session stays open after it is done, for the sheet's result: that is not under way
+  const underway = f.active && !f.done;
   return (
     <>
       <Row
@@ -86,7 +88,7 @@ export function FlowRow({
         title={f.name}
         detail={'mcpReady' in f && f.signedIn && f.mcpReady ? `${detail} · git, gh and MCP` : detail}
         trailing={
-          f.active ? (
+          underway ? (
             <Status tone="info" live>
               Signing in
             </Status>
@@ -154,9 +156,9 @@ export function FlowRow({
             </Button>
           )
         }
-        chevron={f.active}
+        chevron={underway}
         render={
-          f.active
+          underway
             ? press(() => {
                 setOpen(true);
               })
@@ -466,7 +468,7 @@ export function ConnectorRow({ agent, c }: { agent: string; c: Connector }) {
             : undefined
         }
       />
-      {f?.active && (
+      {f && (f.active || f.finished) && (
         <PageSheet open={open} onOpenChange={setOpen} title={`Sign in to ${c.name}`}>
           {f.finished ? (
             <Group>
@@ -790,9 +792,13 @@ export function PoolGroup({ agent, pool, keys }: { agent: string; pool: AccountP
             icon={<BrandTile name={signing.key.replace('pool-', '')} label={signing.name} />}
             title={`Adding a ${signing.name} account`}
             trailing={
-              <Status tone="info" live>
-                Signing in
-              </Status>
+              signing.done ? (
+                <Status tone="ok">Signed in</Status>
+              ) : (
+                <Status tone="info" live>
+                  Signing in
+                </Status>
+              )
             }
             chevron
             render={press(() => {

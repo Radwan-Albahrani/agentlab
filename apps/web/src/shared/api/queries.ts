@@ -263,8 +263,9 @@ export const useDisplay = () => useQuery({ queryKey: ['display'], queryFn: api.d
 export const useConfigFile = (id: string) =>
   useQuery({ queryKey: ['config', id], queryFn: () => api.config(id), refetchInterval: false });
 
+// A flow's session stays open after it is done; only one not done (a connector's: not finished) is under way.
 const signingIn = (p: AccountsPage) =>
-  [...p.ai, p.github, ...p.pool.flows].some((f) => f.active) || p.connectors.some((c) => c.flow?.active);
+  [...p.ai, p.github, ...p.pool.flows].some((f) => f.active && !f.done) || p.connectors.some((c) => c.flow?.active);
 
 export const useAccounts = (name: string) =>
   useQuery({

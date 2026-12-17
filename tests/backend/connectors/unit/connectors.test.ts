@@ -150,7 +150,7 @@ describe('connectors', () => {
     writeFileSync(join(folder, `${createHash('md5').update(url).digest('hex')}_tokens.json`), '{}');
     ctx.sessions.screens.set('mcp-axiom', 'Connected to remote server\nProxy established successfully');
     expect(await connectors.loginState(ctx, 'axiom')).toMatchObject({
-      active: true,
+      active: false, // its session is still open, but the sign-in is done
       url: link,
       finished: true,
       ok: true,
@@ -160,6 +160,18 @@ describe('connectors', () => {
     expect(shown).toMatchObject({ ready: true, flow: { finished: true, ok: true } });
     await ctx.logins.stop('mcp-axiom');
     expect((await connectors.loginState(ctx, 'axiom')).url).toBe('');
+  });
+
+  test('a sign-in whose screen says it finished is not under way, though its session is still open', async () => {
+    const ctx = home();
+    await connectors.addShared(ctx, 'axiom', connectors.CATALOG['axiom']?.url ?? '');
+    await connectors.startLogin(ctx, 'axiom');
+    expect(await connectors.loginState(ctx, 'axiom')).toMatchObject({ active: true, finished: false });
+    ctx.sessions.screens.set('mcp-axiom', 'Error\n[login finished]');
+    expect(await ctx.logins.sessions.active('mcp-axiom')).toBe(true);
+    expect(await connectors.loginState(ctx, 'axiom')).toMatchObject({ active: false, finished: true, ok: false });
+    const shown = (await page(ctx, new SignIns(ctx), [])).connectors.find((c) => c.key === 'axiom');
+    expect(shown).toMatchObject({ ready: false, flow: { active: false, finished: true, ok: false } });
   });
 
   describe('one sign-in attempt at a time', () => {
