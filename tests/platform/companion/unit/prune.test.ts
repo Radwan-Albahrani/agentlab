@@ -1,6 +1,6 @@
 // CompanionStore.prune: the history setting deletes events and sent messages past its age, except those of a task
 // still running, in batches.
-import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,11 +12,12 @@ const NOW = Date.UTC(2030, 0, 1);
 let dir: string;
 let store: CompanionStore;
 
-beforeAll(() => {
+// each test has a store of its own: tests run in any order
+beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'companion-prune-'));
   store = new CompanionStore({ name: 'leafy', agent: 'sara', dir, schema: [] });
 });
-afterAll(() => {
+afterEach(() => {
   store.close();
   rmSync(dir, { recursive: true, force: true });
 });
@@ -74,6 +75,9 @@ test('a first run over many rows removes them all, in batches', () => {
 });
 
 test('nothing is removed when nothing is old', () => {
-  expect(store.prune(0)).toBe(0);
-  expect(count('events')).toBe(5);
+  history('recent', 10, null);
+  history('older', 60, 'gone-from-tasks');
+  expect(store.prune(NOW - 90 * DAY)).toBe(0);
+  expect(count('events')).toBe(2);
+  expect(count('messages')).toBe(2);
 });

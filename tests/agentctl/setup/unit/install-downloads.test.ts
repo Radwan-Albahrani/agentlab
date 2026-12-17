@@ -2,7 +2,7 @@
 // Coolify's installer is downloaded whole before it runs, and the host agent's Bun is checked against the signed
 // checksums of its release. The scripts run for real under bash with the programs that reach the network or the
 // machine (curl, apt-get, dpkg, docker, unzip) replaced by stubs.
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,9 +20,11 @@ const stub = (name: string, body: string): void => {
 
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'agentctl-downloads-'));
-  stubs = join(dir, 'bin');
   log = join(dir, 'log');
-  mkdirSync(stubs);
+});
+// every test starts with no stubs: tests run in any order, and a stub one test replaces must not reach another
+beforeEach(() => {
+  stubs = mkdtempSync(join(dir, 'bin-'));
 });
 afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
@@ -39,7 +41,7 @@ describe('Signed apt repositories', () => {
   const keyrings = (): string => join(dir, 'keyrings');
   const sources = (): string => join(dir, 'sources');
 
-  beforeAll(() => {
+  beforeEach(() => {
     // every package is installed already, so apt_install does nothing; curl serves $KEY; gpg --dearmor copies its input
     stub('dpkg', 'echo "Status: install ok installed"');
     stub('apt-get', `echo "apt-get $*" >>"${log}"`);
@@ -161,7 +163,6 @@ describe('The host agent’s Bun', () => {
   };
 
   beforeAll(() => {
-    rmSync(join(stubs, 'gpg'), { force: true }); // the real gpg checks the signature
     tree = join(dir, 'tree');
     mkdirSync(join(tree, 'host', 'hostagent'), { recursive: true });
     mkdirSync(join(tree, 'cli'));
@@ -174,6 +175,11 @@ describe('The host agent’s Bun', () => {
     home = join(dir, 'bun-home');
     served = join(dir, 'served');
     mkdirSync(served);
+    releaseHome = release;
+  });
+
+  // the real gpg checks the signature, so it is not stubbed here
+  beforeEach(() => {
     // curl copies what the URL's file name is in $SERVED; unzip makes the folder the zip holds, whose bun says its version
     stub(
       'curl',
@@ -185,7 +191,6 @@ describe('The host agent’s Bun', () => {
         'folder="$to/$(basename "$zip" .zip)"; mkdir -p "$folder"; printf "#!/bin/sh\\necho 9.9.9\\n" >"$folder/bun"',
     );
     stub('uname', 'echo x86_64');
-    releaseHome = release;
   });
 
   // serves the zip `name` and a checksum list, signed by the key in `by`, that gives the checksum of `listed`

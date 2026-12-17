@@ -258,7 +258,7 @@ test.skipIf(!IN_GIT)('update --dry-run says what the release for HEAD would take
   const before = snapshot();
   expect((await Effect.runPromise(command.preview(cfg, join(dir, 'no-release')))).deps).toEqual([
     `deps: traefik ${overlay.short(pins.images.traefik)} -> v9.9.9`,
-    `deps: git ${pins.builds.git} -> 9.9.9`,
+    `deps: git ${overlay.short(pins.builds.git)} -> 9.9.9`,
   ]);
   expect(snapshot()).toEqual(before);
 
