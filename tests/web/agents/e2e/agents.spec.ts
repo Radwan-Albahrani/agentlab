@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Route, type TestInfo } from '@playwright/test';
 import {
   atRest,
   fakeKeyboard,
@@ -144,19 +144,32 @@ const SIGN_IN_STEPS: [string, { url: string; finished: boolean; ok: boolean }][]
 /** Sentry's row, whose sign-in is in the state `now.flow` holds; `show` opens its sheet, `close` ends it. */
 async function connectorSignIns(page: Page) {
   const now = { flow: SIGN_IN_STEPS[0]?.[1] ?? { url: '', finished: false, ok: false } };
-  await page.route(/\/api\/agents\/admin\/accounts$/, async (route) => {
-    const res = await route.fetch();
-    const body = (await res.json()) as { connectors: unknown[] };
-    body.connectors.push({
-      key: 'sentry',
-      name: 'Sentry',
-      what: 'Errors',
-      added: true,
-      custom: false,
-      ready: now.flow.ok,
-      flow: { active: !now.flow.finished, screen: SIGN_IN_SCREEN, ...now.flow },
-    });
-    await route.fulfill({ response: res, json: body });
+  // an active flow makes the page ask again every 2 s: a reload cancels a request still being answered
+  const inflight = new Set<Promise<void>>();
+  let reloading = false;
+  const serve = async (route: Route) => {
+    try {
+      const res = await route.fetch();
+      const body = (await res.json()) as { connectors: unknown[] };
+      body.connectors.push({
+        key: 'sentry',
+        name: 'Sentry',
+        what: 'Errors',
+        added: true,
+        custom: false,
+        ready: now.flow.ok,
+        flow: { active: !now.flow.finished, screen: SIGN_IN_SCREEN, ...now.flow },
+      });
+      await route.fulfill({ response: res, json: body });
+    } catch (error) {
+      // only our own reload may cancel an answer; any other failure is a real one
+      if (!reloading) throw error;
+    }
+  };
+  await page.route(/\/api\/agents\/admin\/accounts$/, (route) => {
+    const task: Promise<void> = serve(route).finally(() => inflight.delete(task));
+    inflight.add(task);
+    return task;
   });
   await page.goto('/agents/admin/accounts');
   await settled(page);
@@ -167,7 +180,11 @@ async function connectorSignIns(page: Page) {
     // A finished one is no longer under way, so its row opens nothing: the sheet is opened under way, then it finishes.
     async show(flow: typeof now.flow) {
       now.flow = flow.finished ? (SIGN_IN_STEPS[0]?.[1] ?? flow) : flow;
+      reloading = true;
       await page.reload();
+      // answers the reload cancelled have ended by now, so a later failure is not hidden
+      await Promise.all(inflight);
+      reloading = false;
       await settled(page);
       await row.click();
       const sheet = await opened(page.getByRole('dialog', { name: 'Sign in to Sentry' }));

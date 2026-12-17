@@ -103,6 +103,12 @@ agentlab-boot; Stop-ScheduledTask -TaskPath '\agentlab\' -TaskName agentlab-boot
 Each night at `backups.time` agentlab keeps the T3 databases, the companion databases and the config, for
 `keep_days`. They live on the same machine, so for real disaster recovery copy `<data>/backups/` somewhere else.
 
+To keep the sets encrypted, set `backups.recipient` to an age public key (`age1...`; `age-keygen` makes the pair, keep
+the private key off the host). Each night is then one `<date>.tar.age` file, and `agentctl backup restore <date>
+<agent> --identity <identity file>` opens it. `agentctl install` adds `age` when a recipient is set (`doctor` warns when
+it is missing). agentlab does not copy backups off the box: an rclone or restic job of your own reads `<data>/backups`,
+and with a recipient set it ships sets that are already encrypted.
+
 ## Updates
 
 `agentctl update` pulls the repo (only fast-forward: it stops on local changes rather than merging, except a local

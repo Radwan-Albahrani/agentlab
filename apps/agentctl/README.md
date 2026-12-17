@@ -19,7 +19,7 @@ agentctl agent add <id> <email> | remove <id> [--keep-data] [--yes] | list
 agentctl companion create <agent> <name> [--display-name X] | remove <agent|-> <name>
 agentctl channel add <id> --app A --owner P | remove | list | attach <id> <companion> | detach | pause | resume | restart
 agentctl cloudflare setup [--dry-run]
-agentctl backup run | list | restore <date> <agent> [--yes]
+agentctl backup run | list | restore <date> <agent> [--yes] [--identity FILE]
 agentctl images build [NAME ...] | pull [NAME ...]
 agentctl storage | disk | update [--resume] | status
 agentctl host-agent pair [--label L]    a one-time T3 pairing link for the host agent ([host_agent]; the hub has a button)

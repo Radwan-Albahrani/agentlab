@@ -23,6 +23,20 @@ Anything that lets someone do more than agentlab means to allow, for example:
 Not in scope: an admin opening other people's agents once `[auth] admin_open_agents` is turned on (off by default; by
 design, documented, and written to the admin audit log), and attacks that need root on the host already.
 
+## Verifying a release
+
+The `agentlab-local` releases (tags `local-v<version>`) carry GitHub build provenance: an attestation, signed by the
+release workflow's identity, that a file was built from this repository by `.github/workflows/local-release.yml`. The
+release publishes it as `attestations.jsonl`. The install scripts check it when `gh` (GitHub CLI 2.55 or newer) is
+installed and refuse a file that fails; without `gh` they warn and check the SHA-256 only. By hand:
+
+```sh
+gh attestation verify <file> --repo Radwan-Albahrani/agentlab --bundle attestations.jsonl \
+  --signer-workflow Radwan-Albahrani/agentlab/.github/workflows/local-release.yml
+```
+
+The cluster itself is built from the git checkout (`agentctl update`), not from a release download.
+
 ## Supported versions
 
 agentlab is early; fixes go to `main`. Run the latest `main` and `agentctl apply` to pick them up.

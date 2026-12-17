@@ -153,7 +153,13 @@ export const ClusterJson = z.object({
     throttle: z.object({ agent_gb: z.number(), pool_gb: z.number(), io_psi_max: z.number() }),
   }),
   android: z.object({ enabled: z.boolean(), system_image: z.string() }),
-  backups: z.object({ enabled: z.boolean(), keep_days: z.number().int(), time: z.string() }),
+  // recipient: an age public key each night's set is encrypted to; '' (or absent in an older cluster.json) none
+  backups: z.object({
+    enabled: z.boolean(),
+    keep_days: z.number().int(),
+    time: z.string(),
+    recipient: z.string().default(''),
+  }),
   // the out-of-band watchdog's log (a Windows host's freeze watchdog), whose firings the watcher reports; '' none
   alerts: z.object({ watchdog_log: z.string() }).default({ watchdog_log: '' }),
   companions: z.array(Companion),

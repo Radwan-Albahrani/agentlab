@@ -352,6 +352,16 @@ reaches nothing else of the hub; the gate names the hook `local` like the webhoo
 record per agent (`<data>/computers/<agent>.json`, 0600): its id and token stay when it pairs again, so the connector
 never changes.
 
+**agentlab-local's release** (`.github/workflows/local-release.yml`, tag `local-v<version>`): the only release artifacts
+anything downloads (the cluster itself builds from the git checkout, never from a release asset). The release job
+attests the binaries, `SHA256SUMS` and the install scripts with GitHub build provenance
+(`actions/attest-build-provenance`, signed with the run's identity; `id-token: write` and `attestations: write` are on
+that job alone) and publishes the bundle as `attestations.jsonl`. `install.sh` and `install.ps1` check the SHA-256 first;
+then, where `gh` is 2.55 or newer, `gh attestation verify <binary> --repo <repo> --bundle attestations.jsonl
+--signer-workflow <repo>/.github/workflows/local-release.yml` (the bundle makes it offline: no GitHub sign-in needed). A
+failed verification, or a release with no bundle where `gh` could have checked it, refuses the install; with no `gh`
+(or one too old) the script warns and installs on the checksum alone, as before.
+
 The gate decides everything in pass 1: who you are (per mode), which agent you get (the `agentlab_view` cookie naming an
 agent this person may open, else their only agent, else `gate` (the picker)), whether you may (hub: anyone
 with an agent; coolify: admins only), and onboarding (below). Routers in pass 2 only follow its answer.
@@ -1115,7 +1125,7 @@ gate, hub, edge and host services read (mounted read-only). Shape of `cluster.js
     "throttle": { "agent_gb": 12.0, "pool_gb": 96.0, "io_psi_max": 25 }
   },
   "android": { "enabled": true, "system_image": "system-images;android-35;google_apis;x86_64" },
-  "backups": { "enabled": true, "keep_days": 14, "time": "03:30" },
+  "backups": { "enabled": true, "keep_days": 14, "time": "03:30", "recipient": "" },
   "companions": [{ "name": "helper", "display_name": "Helper", "agent": "sara", "app": "slack" }],
   "companion_policy": { "self_service": true, "max_per_agent": 0 }
 }
@@ -1223,7 +1233,8 @@ tests/
 /opt/agentlab/                      Bun (bun/), Valkey for the host (valkey/), and releases/<commit>: what every host
                                     program, the host agent and the gate, hub, Docket and channels containers (which
                                     mount the folder read-only) run (releases/current)
-<data>/backups/<YYYY-MM-DD>/        nightly backups (T3 and companion databases, config, secrets, state, bark)
+<data>/backups/<YYYY-MM-DD>/        nightly backups (T3 and companion databases, config, secrets, state, bark); with
+                                    [backups] recipient one <YYYY-MM-DD>.tar.age file per night instead
 <data>/audit/<gate|hub>/            root 0700 (gate's: its uid's): admin-access.jsonl, the admin audit log (see "Logs")
 <data>/logs/edge/access.log         root 0700: Traefik's access log, only with [cluster] access_log = true (see "Logs")
 <data>/rendered/                    generated: cluster.json, compose/<stack>/docker-compose.yml, edge/dynamic.yml,
@@ -1317,6 +1328,18 @@ Stacks (one Compose project / Coolify service each, so deploying one never resta
 | `agentlab-firewall.service` | loads `<data>/rendered/firewall/agentlab.nft` (agents and their File Browser sidecars can't open connections to shared services or the host)                                                  |
 | `cloudflared.service`       | the tunnel (token in `<data>/secrets/cloudflare-tunnel.token`)                                                                                                                                |
 
+`agentlab-throttle.service` is sandboxed (systemd-analyze security 9.4 → 4.9): `ProtectSystem=strict` with write access only to
+the agents' folders (`<data>/agents`, `<data>/people`, each may be absent), `<data>/hub/watch` (the host program's
+conversion marks at its start) and `<data>/hub/throttle` (the learned peaks); `ProtectHome=yes` (`read-only` when the data
+folder is under `/home` or `/root`), `PrivateTmp`, `PrivateDevices`, `ProtectKernelTunables|Modules|Logs`,
+`ProtectControlGroups` (it only reads cgroups and `/proc/pressure`), `ProtectClock`, `ProtectHostname`, `NoNewPrivileges`,
+`RestrictSUIDSGID|Realtime|Namespaces`, `RestrictAddressFamilies=AF_UNIX` (Docker's socket, for `docker ps` and
+`docker inspect`), `LockPersonality` and `SystemCallArchitectures=native`. Left out: a capability bound (it writes into
+agents' folders as root and chowns to the agent), `MemoryDenyWriteExecute` (Bun's JIT), `ProcSubset=pid` (hides
+`/proc/pressure`) and a system call filter. `70-units.sh` makes the two hub folders, restarts what changed, and fails
+(so apply warns, and doctor shows the unit's sub-state) when a unit is not up or has restarted itself six seconds later.
+The watcher's unit is not sandboxed yet: it runs agentctl, which mounts, runs Docker and writes across the host.
+
 The host programs run on Bun from the current release (`/opt/agentlab/releases/current`, `bun apps/backend/src/entry/host.ts
 <command>`). The watcher's schedules are jobs in the host queue, shown and run again from the hub's Manage page:
 
@@ -1374,16 +1397,16 @@ runs, its job's progress names the step it is on ("Checking demo's processes…"
 
 Where each log is, for a host log shipper (all JSON lines unless noted; all on the host):
 
-| What                       | Where                                                                                                                      | Kept                                                  |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| Admin audit log            | `<data>/audit/gate/admin-access.jsonl` and `<data>/audit/hub/admin-access.jsonl` (see "Edge: two passes")                | until you rotate it; never trimmed by agentlab        |
-| Edge access log (opt-in)   | `<data>/logs/edge/access.log`, with `[cluster] access_log = true`; no headers (no cookies, no `Authorization`) and no request path or query | until you rotate it; `docker kill -s USR1 <edge>` reopens it after |
-| Every container's output   | Docker's `json-file` logs, `/var/lib/docker/containers/<id>/<id>-json.log` (text lines); `docker logs <container>` | 3 files of 10 MB per container (`rendered`'s `LOGGING`) |
-| Agent processes            | `<agent path>/home/logs/*.log` (T3, terminal, Docker, supervisord), text                                                    | as the agent keeps them                               |
-| Companion                  | `<agent path>/workspace/.companion/<name>/logs/companion.log`, text                                                         | rotated                                               |
-| Activity page's events     | `<data>/hub/watch/events.jsonl`                                                                                             | the last 1,000 events                                 |
-| Host services              | the journal of `agentlab-watch`, `agentlab-throttle`, `agentlab-queue`, `agentlab-firewall` (`journalctl -u <unit>`)       | journald's own limit                                  |
-| Updates                    | `<data>/state/update.log`                                                                                                   | as `agentctl update` writes it                        |
+| What                     | Where                                                                                                                                       | Kept                                                               |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Admin audit log          | `<data>/audit/gate/admin-access.jsonl` and `<data>/audit/hub/admin-access.jsonl` (see "Edge: two passes")                                   | until you rotate it; never trimmed by agentlab                     |
+| Edge access log (opt-in) | `<data>/logs/edge/access.log`, with `[cluster] access_log = true`; no headers (no cookies, no `Authorization`) and no request path or query | until you rotate it; `docker kill -s USR1 <edge>` reopens it after |
+| Every container's output | Docker's `json-file` logs, `/var/lib/docker/containers/<id>/<id>-json.log` (text lines); `docker logs <container>`                          | 3 files of 10 MB per container (`rendered`'s `LOGGING`)            |
+| Agent processes          | `<agent path>/home/logs/*.log` (T3, terminal, Docker, supervisord), text                                                                    | as the agent keeps them                                            |
+| Companion                | `<agent path>/workspace/.companion/<name>/logs/companion.log`, text                                                                         | rotated                                                            |
+| Activity page's events   | `<data>/hub/watch/events.jsonl`                                                                                                             | the last 1,000 events                                              |
+| Host services            | the journal of `agentlab-watch`, `agentlab-throttle`, `agentlab-queue`, `agentlab-firewall` (`journalctl -u <unit>`)                        | journald's own limit                                               |
+| Updates                  | `<data>/state/update.log`                                                                                                                   | as `agentctl update` writes it                                     |
 
 The edge's access log keeps the client address (`X-Forwarded-For` when there is one), host, method, status, duration
 and the router's name (which tool of which agent: `<agent>-terminal`, `<agent>-t3`, `hub`), so a request can be told
@@ -1476,6 +1499,10 @@ phone is linked, not muted and has that kind on (Notifications page, all on by d
 minutes on a first start.
 
 **Backups** run nightly by default (`[backups] enabled = true`); `doctor` warns when the newest is two days old. Each set also holds `<data>/secrets`, `<data>/state` and `<data>/bark`, folders 0700 and files 0600 (links are skipped). Every set is root's alone: each run makes its folders 0700 and its files 0600 whatever the copies came with, and closes earlier nights' sets (0700) too. The Secrets page keeps a changed secret's last 5 values in `.versions` of its folder (0700; the backup copies it with the folder); deleting the secret deletes them, and the hub removes at start the copies an older hub kept of secrets it deleted. A set made before a delete holds the value until it passes `keep_days`.
+
+**Encrypted backups** are optional: `[backups] recipient` is an age public key (`age1...`, checked at config load; empty is the default and changes nothing). With one, a night's set is built in `<data>/backups/.work` (root's alone, removed when the run ends, even on failure, and at the start of the next run if a run was killed) and written as one `<YYYY-MM-DD>.tar.age` (0600): the folder's tar streamed into `age -r`, so no plaintext tar is written, and the private key never needs to be on the host. One file per set keeps `list`, `prune` and the size cap as they are (a set is a name in the folder and its bytes; `prune` and the cap remove the file as they removed the folder, plain and encrypted sets side by side), and hides the file names inside; `list` shows an encrypted set's date and size but not its agents (it is not opened). A night that cannot encrypt (no `age`, a failing `age`) fails whole: no plain set is made in its place. `age` comes from apt: `host/install/17-age.sh` installs it only when a recipient is set (`agentctl install`); `doctor` warns when a recipient is set and `age` is missing. `agentctl backup restore <date> <agent> --identity <file>` decrypts the set into the work folder, takes only that agent's members out, and removes the copy when it is done; an encrypted set without `--identity` is refused with that message, an unencrypted set restores as before.
+
+**Off-box copies** are not agentlab's job: an admin's rclone or restic job reads `<data>/backups`, and should ship the sets already encrypted (set a recipient) rather than encrypt them anew, so the data is never off the host in plain form; an old plain set stays plain until it passes `keep_days`.
 
 **Safe updates.**
 
