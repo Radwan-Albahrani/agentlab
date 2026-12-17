@@ -21,6 +21,7 @@ import { accounts } from '@agentlab/core/accounts';
 import * as config from '#agentctl/src/core/config.ts';
 import { Failed, OUT, Plan, REPO, type RunOptions, type UtilApi } from '#agentctl/src/core/util.ts';
 import { hostagent } from '#agentctl/src/features/host-agent/index.ts';
+import { SUDO_LIMITED } from '#agentctl/src/features/privileges/index.ts';
 import { Checks, pins as pinned, render } from '#agentctl/src/features/stacks/index.ts';
 import { BASE, ONE, problems, quiet, resolve, type Sections, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { hostAgentWith, stoppedHost, type FakeHost } from '#tests/agentctl/support/hostagent.ts';
@@ -553,6 +554,26 @@ describe('Setup', () => {
       quiet();
       expect((await run(ha.ensure.setup(cfg, { dry: false, root }))).changes).toBe(0); // idempotent
     } finally {
+      done();
+    }
+  });
+
+  test('--root is refused through a limited sudo when others can change the folder, and runs as before otherwise', async () => {
+    const [d, done] = tempDir();
+    try {
+      const cfg = fresh(d);
+      mocks();
+      chmodSync(d, 0o777); // anyone may make or swap what is inside, and no sticky bit
+      const root = `${d}/throwaway`;
+      const asRoot = make({ isRoot: Effect.succeed(true) });
+      process.env[SUDO_LIMITED] = '1';
+      const error = await failure(asRoot.ensure.setup(cfg, { dry: false, root }));
+      expect((error as Error).message).toContain(`the --root folder ${root} can be changed by someone other than root`);
+      expect(existsSync(root)).toBe(false);
+      delete process.env[SUDO_LIMITED]; // root without sudo, or a caller with full sudo: the launcher never sets it
+      expect((await run(asRoot.ensure.setup(cfg, { dry: true, root }))).root).toBe(root);
+    } finally {
+      delete process.env[SUDO_LIMITED];
       done();
     }
   });

@@ -185,7 +185,13 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
     const git = (args: string[], check = true): Effect.Effect<[number, string], Fails> =>
       util.run(['git', '-C', CHECKOUT, ...args], { check });
 
-    const head = Effect.suspend(() => Effect.map(git(['rev-parse', '--short', 'HEAD']), ([, out]) => out.trim()));
+    // read-only on the checkout, which is root's: a caller who is not root is not told it has "dubious ownership"
+    const head = Effect.suspend(() =>
+      Effect.map(
+        util.run(['git', '-c', `safe.directory=${CHECKOUT}`, '-C', CHECKOUT, 'rev-parse', '--short', 'HEAD']),
+        ([, out]) => out.trim(),
+      ),
+    );
 
     // the commit the checkout is at, '' when it can't be told
     const safeHead = Effect.catchTag(head, 'Failed', () => Effect.succeed(''));

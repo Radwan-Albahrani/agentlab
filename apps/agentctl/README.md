@@ -53,6 +53,15 @@ before it and any a running service still loaded (`releases/.inuse`; never pruni
 host program (the watcher, the throttle broker, the disks unit, the host agent's Accounts app) runs from
 `releases/current`, so a checkout's working tree never runs as root.
 
+Run through sudo (root with `SUDO_UID` set), the launcher first checks that the checkout, the config, the releases and
+Bun folders and the package cache belong to root alone, so a user whose sudo rule names only the launcher
+(`<user> ALL=(root) NOPASSWD: <checkout>/cli/agentctl *`) can't run their own `--config` or code as root; a caller with
+full sudo is not held to it. Its git calls on the checkout name only that folder as safe, so a user who is not root can
+read the root-owned checkout (`agentctl status`, `update --dry-run`). Keep sudo's default `env_reset` for such a rule
+(no `env_keep` or `SETENV` for agentctl): `AGENTLAB_*` variables steer what agentctl runs as root. For a caller it limits,
+the launcher sets `AGENTLAB_SUDO_LIMITED=1`, and agentctl holds the folders a command names (`disk remove --archive`,
+`host-agent setup --root`) to the same rule.
+
 Run with `python3` (the last Python `agentctl update` re-executes itself that way after its pull), the launcher hands
 over to `sh`, so that update carries on into this one: the rest of the run (images, `apply`, which installs the new
 units, and the wait for busy agents) is the TypeScript agentctl's. `AGENTLAB_DEV=1` runs the checkout's code on the

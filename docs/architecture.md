@@ -1573,7 +1573,20 @@ the pinned version, and the host agent's unit running before its T3 projects are
 mirrors, so port 80 is not needed. `doctor` reports the same checks (`apps/agentctl/src/features/setup/readiness.service.ts`).
 
 Privileges: commands that change the host re-run themselves through sudo (`sudo -n` without a terminal or with
-`--json`; refused → exit 2, `result.needs = "sudo"`). Read-only ones run as the caller: members of the `agentlab`
+`--json`; refused → exit 2, `result.needs = "sudo"`; whether sudo allows it is asked of the launcher itself,
+`sudo -n -l <launcher>`, so a sudoers that names only the launcher works). Run through sudo, the launcher
+(`cli/agentctl`, which runs first, as root) refuses code or config the caller could change: a user whose sudo is limited
+to a rule like `<user> ALL=(root) NOPASSWD: <checkout>/cli/agentctl *` chooses the command line, so the `--config`, the
+checkout (the launcher, `.bun-version`, its `.git`), the releases and Bun folders and the package cache (`AGENTLAB_*`
+when sudo keeps them) must be root's and closed to writes by group and others, with every folder above them (a sticky
+folder like `/tmp` counts), links followed. A caller who has full sudo anyway (`sudo -l` shows a rule ending in `ALL`) is
+not limited, and root without sudo (units, the host, a root shell) is never checked. The last `--config` wins in the
+launcher as in agentctl, so the file it checks is the file agentctl reads. Such a rule needs sudo's default `env_reset`
+(no `env_keep` or `SETENV` for agentctl), since `AGENTLAB_*` variables steer what agentctl runs as root. For a limited
+caller the launcher sets `AGENTLAB_SUDO_LIMITED=1` (never set otherwise), and agentctl refuses a folder a command names
+and writes as root (`disk remove --archive`, `host-agent setup --root`) unless it, or the nearest folder above it that
+exists, is root's and closed to writes by others, as are the folders above it (`features/privileges/folders.service.ts`).
+Read-only commands run as the caller: members of the `agentlab`
 group read `/etc/agentlab/cluster.toml` (root:agentlab 0640); `<data>/rendered` stays world-readable because the
 gate and hub (non-root users) mount it, and holds no secrets; `<data>/secrets` and `<data>/backups` stay root-only.
 
