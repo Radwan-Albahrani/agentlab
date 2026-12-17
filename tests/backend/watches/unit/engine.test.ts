@@ -19,7 +19,8 @@ import {
   watchTools,
 } from '#tests/support/accounts/tables.ts';
 import type { Chats } from '#backend/src/features/chats/index.ts';
-import { MIGRATIONS, openDatabase, type Db } from '#backend/src/core/database.ts';
+import { MIGRATIONS, type Db } from '#backend/src/core/database.ts';
+import { openMigrated } from '#tests/support/migrated.ts';
 import { testCtx, within, type TestCtx } from '#tests/support/accounts/agent.ts';
 import { APPROVAL_REQUIRED, checksRoot } from '@agentlab/t3';
 import type { Pending, WatchChats } from '#backend/src/features/watches/utils/chats.ts';
@@ -289,7 +290,7 @@ function setup(): Rig {
     connector.set({ tools: [LOG_TOOL, PLAIN_TOOL, WRITE_TOOL], answers, ...extra });
   };
   tools();
-  const { db, close } = openDatabase(join(dir, 'runs.db'), MIGRATIONS.accounts);
+  const { db, close } = openMigrated(join(dir, 'runs.db'), MIGRATIONS.accounts);
   const recorded: Rig['jobs'] = { added: [], cancelled: [], every: new Map() };
   const sent: string[] = [];
   const asked: string[] = [];

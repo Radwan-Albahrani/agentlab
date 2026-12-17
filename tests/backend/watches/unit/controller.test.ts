@@ -12,7 +12,8 @@ import { buttonOf, signApproval, type Signer } from '@agentlab/platform/auth/app
 import { watchOwner } from '@agentlab/core/watch';
 import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { watches, watchHits } from '#tests/support/accounts/tables.ts';
-import { MIGRATIONS, openDatabase, type Db } from '#backend/src/core/database.ts';
+import { MIGRATIONS, type Db } from '#backend/src/core/database.ts';
+import { openMigrated } from '#tests/support/migrated.ts';
 import { testCtx } from '#tests/support/accounts/agent.ts';
 import { watchesOf, watchPartsOf } from '#tests/support/accounts/layers.ts';
 import type { WatchDeps } from '#backend/src/features/watches/utils/engine.ts';
@@ -57,7 +58,7 @@ beforeEach(async () => {
   mkdirSync(ctx.env.approvers, { recursive: true });
   writeFileSync(join(ctx.env.approvers, 'hub.pub'), keys.hub.public);
   writeFileSync(join(ctx.env.approvers, 'chat.pub'), keys.chat.public);
-  const opened = openDatabase(join(dir, 'runs.db'), MIGRATIONS.accounts);
+  const opened = openMigrated(join(dir, 'runs.db'), MIGRATIONS.accounts);
   close = opened.close;
   d = {
     ctx,
