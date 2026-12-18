@@ -1756,11 +1756,14 @@ typecheck` (a sandboxed unit without network, the same cap, 15 min; a failure li
     zone's), the scratch copy, Bun and Valkey bound into it. The data folder, secrets, the agents, `/opt`, `/mnt` (the
     Windows drives), `/var` and `/run` (the Docker and systemd sockets) are not there. The rest of `/etc` is left out
     rather than made inaccessible: systemd's `InaccessiblePaths` does not hold against root's `CAP_DAC_OVERRIDE`.
-    Capabilities are cut to `CAP_CHOWN`, `CAP_FOWNER` and `CAP_DAC_OVERRIDE`, the ones the failing folders fail without
-    (each checked by dropping it), with no new privileges, a `@system-service` system call filter, no namespaces, no
+    Capabilities are cut to `CAP_CHOWN`, `CAP_FOWNER`, `CAP_DAC_OVERRIDE`, `CAP_SETUID` and `CAP_SETGID`, the ones the
+    failing folders fail without (each checked by dropping it; the last two are for the tests that run a program as
+    another user), with no new privileges, a `@system-service` system call filter, no namespaces, no
     network but the unit's own loopback and Unix sockets, hidden processes and kernel settings. The trade-off: root
     reads all of `/usr` and the listed `/etc` files, so nothing secret may be left in them; `RestrictSUIDSGID` stays
-    off because the file tests make setgid folders.
+    off because the file tests make setgid folders. The sandbox has no network, so the run's Bun package cache (a
+    folder of the run's own, filled by its installs, bound writable into each test unit, removed when the run ends) is
+    what the tests that install packages from a lock install from.
   - **Only what the change can affect.** The copy's own `scripts/ci/affected.ts --deps-dirs <base> <copy>` reads its
     dependency files against the base's, with the same rules CI applies to a pull request and the files that
     otherwise reach everything read key by key. A new Bun, a lock moved with no manifest, or anything but a version
