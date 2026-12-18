@@ -205,8 +205,9 @@ describe('The host agent’s Bun', () => {
     rmSync(home, { recursive: true, force: true });
     return bash(`bash "${join(tree, 'host', 'hostagent', 'bun.sh')}"`, { SERVED: served, BUN_INSTALL: home });
   };
-  const target = (): string =>
-    /\bavx2\b/.test(readFileSync('/proc/cpuinfo', 'utf8')) ? 'linux-x64' : 'linux-x64-baseline';
+  // as bun.sh picks it: a host with no readable /proc/cpuinfo (the deps job's sandbox hides it) gets the baseline build
+  const cpuinfo = (): string => (existsSync('/proc/cpuinfo') ? readFileSync('/proc/cpuinfo', 'utf8') : '');
+  const target = (): string => (/\bavx2\b/.test(cpuinfo()) ? 'linux-x64' : 'linux-x64-baseline');
 
   test('a zip whose checksum is in the signed list is installed', () => {
     sign(`bun-${target()}`, 'the zip', 'the zip');
