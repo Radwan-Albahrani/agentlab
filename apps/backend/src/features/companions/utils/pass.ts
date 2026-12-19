@@ -15,7 +15,7 @@ import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { guarded, jobs, machine, save, state, tasking as tasks } from '@/features/tasks/index.ts';
 import { watchChat as watches } from '@/features/watches/index.ts';
 import * as publish from './publish.ts';
-import { pruneHistory } from './retention.ts';
+import { retain } from './retention.ts';
 
 const secs = (ms: number): string => (ms / SECOND_MS).toFixed(1);
 
@@ -134,8 +134,8 @@ export const SCHEDULES = {
   handovers: { everyMs: MINUTE_MS, run: () => handovers.tick(), title: 'Pick up PRs Docket cards hand over' },
   // a missed event or a restart never leaves a finished chat active in T3
   chatState: { everyMs: 2 * MINUTE_MS, run: () => chatState.reconcile(), title: 'Fix chats left active' },
-  // the owner's retention setting, once a day (the default keeps everything)
-  history: { everyMs: DAY_MS, run: () => pruneHistory(), title: 'Delete history past its retention' },
+  // the owner's retention settings, once a day: history (the default keeps everything) and finished work's outbox files
+  history: { everyMs: DAY_MS, run: () => retain(), title: 'Delete history and outbox files past their retention' },
   // a watch's hit or fix waits on the owner: soon, but the agent holds the notice until it is taken
   watches: { everyMs: watches.NOTICES_EVERY_MS, run: () => watches.tick(), title: "Post the agent's PR watch notices" },
 } as const;

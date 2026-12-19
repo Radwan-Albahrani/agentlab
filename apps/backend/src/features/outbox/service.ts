@@ -3,12 +3,14 @@
 import { Context, Effect, Layer } from 'effect';
 import { join } from 'node:path';
 import { serve } from '@/core/companion-runtime.ts';
-import { OutboxFolderService } from './folder.service.ts';
+import { OutboxFolderService, type Swept } from './folder.service.ts';
 
 export class OutboxService extends Context.Service<
   OutboxService,
   {
     readonly box: (outbox: string) => string;
+    // deletes the folders not in `running` that nothing changed in since `beforeMs` (see OutboxFolders.sweep)
+    readonly sweep: (running: ReadonlySet<string>, beforeMs: number) => Effect.Effect<Swept>;
     // the items of the folder's send.json (one item or a list), taken once
     readonly items: (box: string) => Effect.Effect<unknown[]>;
     // the items not taken yet go back for the next pass
@@ -21,6 +23,7 @@ export class OutboxService extends Context.Service<
     const folders = yield* OutboxFolderService;
     return {
       box: folders.box,
+      sweep: folders.sweep,
       items: (box) =>
         Effect.map(folders.take(box, 'send.json'), (taken) =>
           taken === null ? [] : Array.isArray(taken) ? taken.map((one: unknown) => one) : [taken],

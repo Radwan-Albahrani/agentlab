@@ -322,6 +322,20 @@ export class CompanionStore {
     return removed;
   }
 
+  // The outbox folders of the tasks and reviews still running (working, waiting or paused).
+  runningOutboxes(): Set<string> {
+    const rows = edge.sync(
+      Effect.try({
+        try: () =>
+          this.client
+            .query("select outbox from tasks where outbox <> '' and status in ('working', 'waiting', 'paused')")
+            .all() as { outbox: string }[],
+        catch: failure('prune', this.dir),
+      }),
+    );
+    return new Set(rows.map((r) => r.outbox));
+  }
+
   // Where the latest messages of a source (with this title, when given) that went out since `sinceMs` are (newest first): a
   // reply in one of their threads answers it.
   latestSent(source: SentSource, sinceMs: number, limit: number, title?: string): { channel: string; ts: string }[] {
