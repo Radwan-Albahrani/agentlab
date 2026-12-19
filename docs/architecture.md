@@ -765,10 +765,11 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   rows older than it, in batches, except those of a task still running (working, waiting or paused). The tasks
   themselves, a case's thread and the pre-migration copies under `.pre-ts` are not touched.
   **A finished task's outbox files go after a week.** The same daily step (`history`) deletes each folder under the
-  companion's `outbox/` whose task or review is done, failed or stopped (`CompanionStore.outboxFolders`) and in which
+  companion's `outbox/` whose task or review is not running (not in `CompanionStore.runningOutboxes`) and in which
   nothing changed for the `outbox_keep` setting's days (Advanced: 3 days, 1 week by default, 2 weeks, 30 days), and each
   folder no task names that has been quiet as long. A running task's folder stays however old. The sweep never follows a
-  link and stays under the real path of `outbox/` (`outbox-sweep.ts`); its log line says how many folders and how much went.
+  link and stays under the real path of `outbox/` (`OutboxFolders.sweep`, outbox/folder.service.ts); its log line says how
+  many folders and how much went.
   **Every message says who may read it** (`Outgoing` in `channels/utils/send.ts`, `Aim` in `channels/utils/audience.ts`;
   no default): `owner` (their own chat only), `asker` (one named person, in their DM or a thread they are in; the
   owner's chat too) or `thread` (what Leafy says to a place, fit for everyone who reads it). Where it goes is picked in
