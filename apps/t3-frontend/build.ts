@@ -1,7 +1,7 @@
 // Builds T3's web app with the Agentlab overlay: T3 at a tag, the overlay's files copied in, the patches applied, then
 // T3's own toolchain (pnpm, Vite+) in a pinned node image, so the host needs nothing but git and docker.
-// Usage: bun apps/t3-frontend/build.ts --tag v0.1.16 --out <dir>   (a build; prints the path and a content hash)
-//        bun apps/t3-frontend/build.ts --tag v0.1.16 --check       (only applies the patches to the tag)
+// Usage: bun apps/t3-frontend/build.ts --tag v0.1.17 --out <dir>   (a build; prints the path and a content hash)
+//        bun apps/t3-frontend/build.ts --tag v0.1.17 --check       (only applies the patches to the tag)
 // Options: --cache <dir> (default ~/.cache/agentlab/t3-frontend), --repo <url or path> (default T3's GitHub).
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';

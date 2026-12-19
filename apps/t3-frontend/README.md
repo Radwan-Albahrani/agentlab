@@ -23,7 +23,7 @@ The overlay follows T3's conventions (`~/` imports, its UI kit and its lint rule
 ## Build
 
 ```sh
-bun apps/t3-frontend/build.ts --tag v0.1.16 --out /path/to/frontend
+bun apps/t3-frontend/build.ts --tag v0.1.17 --out /path/to/frontend
 ```
 
 It shallow-fetches `https://github.com/pingdotgg/t3code` at the tag into the cache (`~/.cache/agentlab/t3-frontend`,
