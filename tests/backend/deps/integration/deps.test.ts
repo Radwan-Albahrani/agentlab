@@ -390,7 +390,7 @@ test('the typecheck runs capped in the agents’ pool, unable to reach the netwo
     'ProtectSystem=strict',
     'RootDirectory=/data/state/deps/sandbox-root',
     'NoNewPrivileges=yes',
-    'SystemCallFilter=@system-service',
+    'SystemCallFilter=@system-service @pkey',
     'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6',
     'BindPaths=/data/state/deps/scratch:/run/deps-check',
     'BindReadOnlyPaths=/data/state/deps/bun/1.4.6/bun-linux-x64:/run/deps-bun',
@@ -829,6 +829,33 @@ describe('the upgrade, checked on this machine', () => {
     expect(steps.join('\n')).not.toContain('\u001B');
     expect(steps).not.toContain('| noise 21');
     expect(steps.some((s) => s.includes('tests (tests/host) failed'))).toBe(false);
+  });
+
+  test('a red test run keeps why its first failed test failed, not only the summary that names it', async () => {
+    const fake = fakeHost();
+    const env = envOf(fake, { tests: 'tests/host tests/arch', baseRed: ['tests/arch'] });
+    const steps: string[] = [];
+    env.step = (text) => steps.push(text);
+    const answer = fake.answer;
+    const out = [
+      'error: expect(received).toBe(expected)',
+      'Received: 159',
+      '(fail) the template installs',
+      ...Array.from({ length: 30 }, (_, i) => `(pass) later ${i}`),
+      '1 tests failed:',
+      '(fail) the template installs',
+    ].join('\n');
+    fake.answer = (cmd, opts) =>
+      cmd.at(-4) === 'test' && cmd.at(-1) === './tests/arch' ? { code: 1, out } : answer(cmd, opts);
+    await reportOf(fake.host, env);
+    const heading = 'tests (tests/arch) failed, the end of its output:';
+    const at = steps.indexOf(heading);
+    expect(steps.slice(at + 1, at + 4)).toEqual([
+      '| error: expect(received).toBe(expected)',
+      '| Received: 159',
+      '| (fail) the template installs',
+    ]);
+    expect(steps).not.toContain('| (pass) later 0');
   });
 
   test('a test already red on the base this run is the base’s at once, never run again on both', async () => {

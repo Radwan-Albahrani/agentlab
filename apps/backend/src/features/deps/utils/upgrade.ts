@@ -39,13 +39,17 @@ const TAIL_LINES = 20;
 const TAIL_WIDTH = 240;
 const COLOR = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
 
-// The end of a failed check's output for the job's log: its last lines, without colors or blanks, each cut short.
+// The end of a failed check's output for the job's log, without colors or blanks, each line cut short: the lines up to
+// the first failed test (Bun prints why it failed just above it, and only its name in the summary), else the last lines.
 export function outputTail(text: string): string[] {
-  return text
+  const lines = text
     .replace(COLOR, '')
     .split('\n')
     .map((l) => l.trimEnd())
-    .filter(Boolean)
+    .filter(Boolean);
+  const failed = lines.findIndex((l) => l.startsWith('(fail) '));
+  return lines
+    .slice(0, failed === -1 ? lines.length : failed + 1)
     .slice(-TAIL_LINES)
     .map((l) => (l.length > TAIL_WIDTH ? `${l.slice(0, TAIL_WIDTH)}…` : l));
 }
@@ -142,7 +146,7 @@ const SANDBOX_ETC = [
 
 // What else a sandbox shuts out: privileges, the kernel, other processes, devices, personalities, namespaces, system
 // calls beyond a service's, and sockets but the loopback and unix ones the tests use. (RestrictSUIDSGID stays off: the
-// file tests make setgid folders.)
+// file tests make setgid folders. @pkey: Node, which installs run for package scripts, takes a memory protection key.)
 const SANDBOX_HARDENING = [
   'NoNewPrivileges=yes',
   'ProtectKernelTunables=yes',
@@ -154,7 +158,7 @@ const SANDBOX_HARDENING = [
   'PrivateDevices=yes',
   'LockPersonality=yes',
   'RestrictNamespaces=yes',
-  'SystemCallFilter=@system-service',
+  'SystemCallFilter=@system-service @pkey',
   'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6',
 ];
 
