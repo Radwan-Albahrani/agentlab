@@ -107,7 +107,11 @@ test('the script writes one JSON line per restart, and leaves the checks’ own 
 
 // Runs the autoheal script over a fake docker whose one unhealthy container is the agent sara's, with `streak` failed
 // checks; the restarts asked of docker, and what the script said.
-function heal(streak: number, stall: 'fresh' | 'old' | 'none'): { restarted: string[]; said: string } {
+function heal(
+  streak: number,
+  stall: 'fresh' | 'old' | 'none',
+  deployed: 'compose' | 'coolify' = 'compose',
+): { restarted: string[]; said: string } {
   const root = mkdtempSync(join(tmpdir(), 'heal-'));
   try {
     const bin = join(root, 'bin');
@@ -123,7 +127,9 @@ function heal(streak: number, stall: 'fresh' | 'old' | 'none'): { restarted: str
         '  inspect) case "$3" in',
         `    *FailingStreak*) echo ${streak} ;;`,
         '    *.Name*) echo /sara-agent ;;',
-        '    *compose.project*) echo agentlab-agent-sara ;;',
+        // Coolify: the project is the service's uuid, the stack's name is in coolify.resourceName
+        `    *compose.project*) echo ${deployed === 'coolify' ? 'azvccopkhmw4rzclmnmy' : 'agentlab-agent-sara'} ;;`,
+        `    *coolify.resourceName*) echo ${deployed === 'coolify' ? 'agentlab-agent-sara' : ''} ;;`,
         '    *compose.service*) echo agent ;;',
         '    *Health.Log*) printf "curl: (28) timed out\\n\\n" ;;',
         '  esac ;;',
@@ -170,6 +176,13 @@ test('an agent is restarted only after an hour of failed checks, and never while
   );
   // a verdict that is no longer fresh no longer holds a restart back
   expect(heal(90, 'old').restarted).toEqual(['abc']);
+});
+
+test('an agent deployed by Coolify, its project named by uuid, gets the same hour of failed checks', () => {
+  const early = heal(10, 'none', 'coolify');
+  expect(early.restarted).toEqual([]);
+  expect(early.said).toContain('not restarting sara-agent yet: an agent, unhealthy for 10 checks');
+  expect(heal(guards.AGENT_FAILED_CHECKS, 'none', 'coolify').restarted).toEqual(['abc']);
 });
 
 test('apply replaces the hand-made autoheal, writes its own and turns the timer on; again changes nothing', async () => {
