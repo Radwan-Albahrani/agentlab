@@ -114,6 +114,7 @@ export const Page = z.object({
   env: z.record(z.string(), Masked),
   browserUp: z.boolean(),
   codeMode: z.boolean(),
+  claudeaiConnectors: z.boolean(), // Claude Code lists the owner's claude.ai account connectors
   // detail: what the index is doing; notIndexed: the repositories whose build failed, and why
   codeIndex: z.object({
     on: z.boolean(),

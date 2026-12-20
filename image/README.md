@@ -93,6 +93,15 @@ owner's OK. A connector that doesn't answer its handshake in 30 s is left out, n
 instructions and tried again every 5 minutes; a new connector or sign-in is picked up within 10 s. Log:
 `~/logs/code-mode.log`.
 
+Claude.ai connectors (opt-in per agent, off by default; the Sign-ins page's switch, `/api/act {action: claudeai-connectors, on}`)
+decide whether Claude Code lists the connectors of the owner's claude.ai account (Gmail, Drive, Slack, Linear and so on)
+next to the agent's own. Off sets `env.ENABLE_CLAUDEAI_MCP_SERVERS` to `"false"` in `~/.claude/settings.json`; on takes
+that value out again, and no other key of the file is touched. Each new Claude session reads the file, so no restart is
+needed. The setting is `claudeai_connectors` in `~/.config/agent/settings.json` (missing means off), and the Accounts
+app applies it at every start, so a new agent is off from its first run. A value of `ENABLE_CLAUDEAI_MCP_SERVERS` the
+owner set themselves, and a settings file that is not JSON, are left alone.
+`apps/backend/src/features/connectors/utils/claudeai.ts` owns it. Codex has no claude.ai connectors and is not touched.
+
 The code index (on in every agent; the Sign-ins page's switch, `/api/act {action: code-index, on}`, turns it off)
 adds the MCP server `codebase-memory` to Claude Code and Codex:
 [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp), one static binary at

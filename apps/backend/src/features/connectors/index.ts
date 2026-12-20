@@ -9,6 +9,7 @@ export const ConnectorsLayer = Layer.mergeAll(ConnectorsService.layer, Connector
 
 export { ConnectorsCodeserviceService, type CodeConnector } from './codeservice.service.ts';
 export { ConnectorsService } from './service.ts';
+export * as claudeai from './utils/claudeai.ts';
 export * as codemode from './utils/codemode.ts';
 export * as connectors from './utils/connectors.ts';
 export { NAME } from './utils/connectors.ts';
