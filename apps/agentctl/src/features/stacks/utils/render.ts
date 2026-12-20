@@ -126,6 +126,23 @@ export const T3_FRONTEND_SECRETS = '/secrets';
 const T3_FRONTEND_PORT = 8080;
 
 export const AGENT_QUEUE_SOCKET = '/run/agent/queue.sock'; // inside the agent container (supervisord's `queue`)
+
+// T3 reads its managed policy at start: the image ships the one that turns T3 Connect off (image/t3-policy.json), and
+// every agent mounts this folder (rendered/t3, read-only) over /etc/t3code with the policy the cluster's [t3] connect asks.
+export const T3_POLICY_DIR = '/etc/t3code';
+// T3 Connect's tunnel (cloudflared) dials Cloudflare's edge on this port, TCP and UDP, whatever the address.
+export const T3_CONNECT_PORT = 7844;
+
+// T3's policy file: T3 Connect off, or (when the cluster allows it) a policy that manages nothing.
+export function t3Policy(cfg: Cluster): string {
+  const policy = {
+    schemaVersion: 1,
+    organization: 'agentlab',
+    ...(cfg.t3.connect ? {} : { limits: { connect: false } }),
+  };
+  return `${JSON.stringify(policy, null, 2)}\n`;
+}
+
 export const HUB_QUEUE_UID = 999; // the Valkey image's own user: the hub runs as root and reaches it either way
 
 // Pass-1 entrypoints: `ingress` (cloudflared / tailscale serve), `hubingress` (tailscale hub port), `t3ingress` (tailscale
@@ -663,11 +680,14 @@ export function agent(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
     AGENTLAB_UPDATE_HOURS: g(cfg.updates.agent_tools_hours),
     AGENTLAB_UPDATE_WAIT_HOURS: g(cfg.updates.wait_hours),
     AGENTLAB_ON_BUSY: cfg.updates.on_busy,
+    // whether the cluster allows T3 Connect: a change recreates the container, so T3 starts on the new policy
+    AGENTLAB_T3_CONNECT: cfg.t3.connect ? '1' : '',
     TZ: cfg.timezone,
   };
   const devices = ['/dev/fuse', '/dev/net/tun'];
   const volumes = [
     `${home}/home:/home/agent`,
+    `${data}/rendered/t3:${T3_POLICY_DIR}:ro`,
     `${home}/workspace:/workspace`,
     `${home}/linuxbrew:/home/linuxbrew`,
     `${data}/${APPROVERS_DIR}/${aid}:${APPROVERS_MOUNT}:ro`,
@@ -1108,6 +1128,13 @@ export function firewall(cfg: Cluster): string {
     const target = ha.address === '0.0.0.0' || ha.address === '::' ? 'fib daddr type local' : `ip daddr ${ha.address}`;
     forward = `        ${target} tcp dport ${ha.port} counter drop comment "host agent T3: no containers"\n`;
   }
+  // T3 Connect: its tunnel leaves an agent on one port (the relay's own name shares Cloudflare's addresses with
+  // ordinary websites, so no address list could name it), which agents may not use unless the cluster allows T3 Connect.
+  if (!cfg.t3.connect) {
+    forward +=
+      `        ip saddr @agents meta l4proto { tcp, udp } th dport ${T3_CONNECT_PORT} counter drop ` +
+      'comment "T3 Connect: its tunnel is off unless [t3] connect = true"\n';
+  }
   // NetBird ingress: the edge's ports take new connections from the NetBird interface (and the cluster's own
   // networks) alone, since the gate trusts the source address to be a peer's
   const nb = cfg.auth.netbird;
@@ -1150,6 +1177,7 @@ export function allFiles(cfg: Cluster, reads: Reads): Map<string, string> {
     ['cluster.json', toJson(cfg)],
     ['edge/dynamic.yml', dump(edge(cfg), GENERATED)],
     ['firewall/agentlab.nft', firewall(cfg)],
+    ['t3/policy.json', t3Policy(cfg)],
   ]);
   for (const [stack, [kind, key]] of stacks(cfg)) {
     out.set(

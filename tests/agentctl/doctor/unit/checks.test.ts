@@ -185,6 +185,50 @@ describe('DoctorStacks', () => {
     expect(digest?.fix).toBe(`${sara.owner} adds them on the hub (Companions → Digest), then restarts it`);
     expect([sherlock?.severity, sherlock?.fix]).toEqual(['error', 'agentctl apply']); // really down
   });
+
+  describe('T3 Connect', () => {
+    // each agent's T3 says what `t3 status --json` prints; sara's container is on, omar's off, and a third is not running
+    const status = (enabled: boolean | null): string =>
+      JSON.stringify({ connect: enabled === null ? null : { enabled } });
+    async function checked(cfg: config.Cluster, answers: Record<string, string>): Promise<Check[]> {
+      const { stacks } = doctorWith({
+        util: {
+          run: fakeRun((cmd) => {
+            const id = cmd[4] ?? '';
+            return id in answers ? [0, answers[id] ?? ''] : [1, ''];
+          }),
+        },
+        deploy: {
+          containers: (_c, stack) =>
+            Effect.succeed(
+              stack === 'agentlab-agent-sara' ? ['sara-c'] : stack === 'agentlab-agent-omar' ? ['omar-c'] : [],
+            ),
+        },
+      });
+      const c = new Checks();
+      await Effect.runPromise(stacks.t3Connect(cfg, c));
+      return c.items;
+    }
+
+    test('warns for each agent whose T3 Connect is on while the cluster does not allow it', async () => {
+      const got = await checked(resolve(BASE), { 'sara-c': status(true), 'omar-c': status(false) });
+      expect(got.map((i) => [i.id, i.ok, i.severity])).toEqual([
+        ['t3-connect-sara', false, 'warning'],
+        ['t3-connect-omar', true, 'ok'],
+      ]);
+      expect(got[0]?.message).toContain('sara: T3 Connect is on');
+      expect(got[0]?.fix).toContain('agentctl update --resume');
+    });
+
+    test('a null answer is off, and an agent whose T3 does not answer or is not running says nothing', async () => {
+      const got = await checked(resolve(BASE), { 'sara-c': status(null), 'omar-c': 'not json' });
+      expect(got.map((i) => [i.id, i.ok])).toEqual([['t3-connect-sara', true]]);
+    });
+
+    test('says nothing when the cluster allows T3 Connect', async () => {
+      expect(await checked(resolve(BASE, { t3__connect: true }), { 'sara-c': status(true) })).toEqual([]);
+    });
+  });
 });
 
 describe('DoctorHost: what setup checks first', () => {

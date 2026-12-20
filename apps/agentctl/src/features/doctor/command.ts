@@ -153,6 +153,7 @@ export class DoctorCommand extends Context.Service<DoctorCommand, DoctorRun>()('
           );
         }
         yield* stacks.stacks(cfg, c);
+        yield* stacks.t3Connect(cfg, c);
         yield* gateKeys(cfg, c);
       });
 

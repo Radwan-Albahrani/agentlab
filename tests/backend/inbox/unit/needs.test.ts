@@ -177,6 +177,19 @@ describe('needs', () => {
     expect(sara[0]?.['detail']).toBe('Open Sign-ins to see which and why');
   });
 
+  test('T3 Connect on in an agent the cluster does not allow it for is a warning; off, or allowed, is none', async () => {
+    const titles = async (): Promise<string[]> =>
+      ((await overview(as('admin@example.com'))) as { needs: Json[] }).needs
+        .map((n) => String(n['title']))
+        .filter((title) => title.includes('T3 Connect'));
+    t.up.t3Connect = {
+      admin: { on: true, allowed: false, revoked: 2 },
+      lab: { on: false, allowed: false, revoked: 0 },
+      sara: { on: true, allowed: true, revoked: 0 },
+    };
+    expect(await titles()).toEqual(['admin: T3 Connect is on']);
+  });
+
   test('one needs-you number is the sum of the counted items', async () => {
     const needs = ((await overview(local())) as { needs: Json[] }).needs;
     const asking = needs.find((n) => n['title'] === 'admin: 1 chat asking you');
