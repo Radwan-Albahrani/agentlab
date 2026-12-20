@@ -37,7 +37,13 @@ beforeEach(() => {
   mkdirSync(`${tmp}/secrets`);
   writeFileSync(`${tmp}/secrets/cf.token`, 'api-token');
   configPath = `${tmp}/cluster.toml`;
-  net = networkWith();
+  // the edge as before its first certificate: answered at once, never a real connection to its address
+  net = networkWith({
+    probe: {
+      edgeCertificate: () => Effect.succeed([null, 'no certificate yet'] as [number | null, string]),
+      edgeRedirect: () => Effect.succeed([false, 'no certificate yet'] as [boolean, string]),
+    },
+  });
   fake = new FakeCloudflare();
   spyOn(globalThis, 'fetch').mockImplementation(fake.fetch as typeof fetch);
   quiet();
