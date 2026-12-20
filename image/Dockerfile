@@ -115,7 +115,7 @@ RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/* \
 # Agent user, rootless-Docker id ranges, docker group, sudo rule, runtime dir; interactive bash loads load-env.sh.
 RUN usermod -l agent -d /home/agent -m node && groupmod -n agent node \
  && install -d -o agent -g agent /workspace /home/linuxbrew /usr/local/lib/agent-shims \
- && install -d -m 755 /etc/agent /etc/claude-code /opt/android-sdk \
+ && install -d -m 755 /etc/agent /etc/claude-code /etc/t3code /opt/android-sdk \
  && install -d -o agent -g agent -m 700 /run/user/1000 /run/agent \
  && echo 'agent:100000:65536' > /etc/subuid && echo 'agent:100000:65536' > /etc/subgid \
  && usermod -aG docker agent \
@@ -133,7 +133,7 @@ COPY --from=bun /usr/local/bin/bun /opt/agentlab/bun/bun
 COPY --from=valkey /valkey-server /valkey-cli /usr/local/bin/
 COPY --chmod=755 image/entrypoint.sh /usr/local/bin/agent-entrypoint
 COPY --chmod=755 image/agent-terminal image/browser-idle-reaper image/chrome-on-demand image/agent-dockerd \
-     image/android-emulator image/adb image/agent-teamclaude image/agent-worktree-remove /usr/local/bin/
+     image/android-emulator image/adb image/agent-teamclaude image/agent-worktree-remove image/agent-t3-connect /usr/local/bin/
 COPY --chmod=755 image/agent-dockerd-root /usr/local/sbin/
 # helpers go through T3 threads (tracked and shown in T3), not the built-in subagent tools of Claude Code and Codex
 COPY --chmod=755 image/use-t3-threads /usr/local/bin/
@@ -148,6 +148,9 @@ COPY --chmod=755 image/agent-git /usr/local/lib/agent-shims/git
 COPY --chmod=644 image/claude-managed-settings.json /etc/claude-code/managed-settings.json
 COPY --chmod=644 image/codex-requirements.toml /etc/codex/requirements.toml
 COPY --chmod=644 image/codex-config.toml /etc/codex/config.toml
+# T3's managed policy (read at its start): T3 Connect, T3's cloud relay, is off. Root-owned and read-only to the agent user;
+# every agent's container mounts the cluster's own policy over it (apps/agentctl/src/features/stacks/utils/render.ts, [t3] connect).
+COPY --chmod=644 image/t3-policy.json /etc/t3code/policy.json
 COPY --chmod=644 image/profile.sh /etc/profile.d/zz-agent.sh
 COPY --chmod=644 image/playwright-mcp.json image/agent-instructions.md image/load-env.sh image/tools.sh /etc/agent/
 COPY --chmod=644 image/supervisord.conf /etc/agent-supervisord.conf

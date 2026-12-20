@@ -159,6 +159,9 @@ export const Summary = z.object({
   }),
   browserUp: z.boolean(),
   t3Update: z.object({ installed: z.string(), running: z.string(), since: z.number() }).nullable(),
+  // T3 Connect (T3's cloud relay, which skips the gate): on now, whether the cluster allows it, and how many of its
+  // devices were revoked; null before the agent's watch reported (default: an agent on an image from before it)
+  t3Connect: z.object({ on: z.boolean(), allowed: z.boolean(), revoked: z.number().int() }).nullable().default(null),
   // its CLIs' updates that failed their check and were rolled back (default: an agent on an image from before them)
   toolsHeld: z
     .array(

@@ -197,6 +197,11 @@ project = "agentlab"
 # display_name = "Helper"           # what the bot calls itself in its chat app
 # agent = "admin"
 
+[t3]
+# true: agents may use T3 Connect (T3's cloud relay). Off by default: it reaches an agent through a personal T3 account,
+# skipping the gate (your sign-in, WARP posture, per-person rules, revocation and the audit log). Takes effect at the next apply.
+connect = false
+
 [companion_policy] # each agent creates and controls its own companions
 self_service = true
 max_per_agent = 0 # 0 = no cap

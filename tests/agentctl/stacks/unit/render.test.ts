@@ -390,6 +390,8 @@ google_client_secret_file = "/s/secret"
       '        ip saddr @agents ct state established,related accept',
       '        ip saddr @agents counter drop comment "agent to host"',
       '        ip saddr @agents ip daddr 10.207.0.0/16 ct state new counter drop comment "agent to cluster"',
+      // T3 Connect's tunnel port (tests/agentctl/stacks/unit/t3-connect.test.ts)
+      '        ip saddr @agents meta l4proto { tcp, udp } th dport 7844 counter drop comment "T3 Connect: its tunnel is off unless [t3] connect = true"',
     ]);
     // no rule reads the destination as an agent or sidecar address, so edge -> files-<id> is untouched
     expect(rules).not.toContain('daddr @agents');
@@ -499,6 +501,7 @@ google_client_secret_file = "/s/secret"
       'AGENTLAB_PUBLISHED_HUB',
       'AGENTLAB_QUEUE',
       'AGENTLAB_SCHEME',
+      'AGENTLAB_T3_CONNECT',
       'AGENTLAB_UPDATE_HOURS',
       'AGENTLAB_UPDATE_WAIT_HOURS',
       'AGENTLAB_WAIT_NETWORK',

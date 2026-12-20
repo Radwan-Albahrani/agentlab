@@ -260,6 +260,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     throttle_io_psi_max: 25,
   },
   android: { enabled: false, system_image: 'system-images;android-35;google_apis;x86_64' },
+  t3: { connect: false }, // true lets agents use T3 Connect (T3's cloud relay), which skips every agentlab sign-in rule
   backups: { enabled: true, keep_days: 14, time: '03:30', recipient: '' }, // recipient '': sets are not encrypted
   alerts: { watchdog_log: '' }, // '' : no out-of-band watchdog log to report firings from
   cloudflare: { account_id: '', zone: '', api_token_file: '', acme_token_file: '', protocol: 'http2' },
@@ -308,6 +309,7 @@ const SECTIONS = new Set([
   'storage',
   'limits',
   'android',
+  't3',
   'backups',
   'alerts',
   'cloudflare',
@@ -821,6 +823,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   }
   const limits = section(raw['limits'] ?? {}, 'limits', problems);
   const android = section(raw['android'] ?? {}, 'android', problems);
+  const t3 = section(raw['t3'] ?? {}, 't3', problems);
+  if (typeof t3['connect'] !== 'boolean') problems.push('[t3] connect must be true or false');
   const backups = section(raw['backups'] ?? {}, 'backups', problems);
   const alerts = section(raw['alerts'] ?? {}, 'alerts', problems);
   const watchdogLog = str(alerts['watchdog_log']);
@@ -1210,6 +1214,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       throttle: { agent_gb: gb(defaultMemory), pool_gb: gb(total), io_psi_max: psi as number },
     },
     android: { enabled: Boolean(android['enabled']), system_image: str(android['system_image']) },
+    t3: { connect: t3['connect'] === true },
     backups: {
       enabled: backups['enabled'] as boolean,
       keep_days: backups['keep_days'] as number,

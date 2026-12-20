@@ -128,6 +128,7 @@ export function clusterOf(
       throttle: { agent_gb: 0, pool_gb: 0, io_psi_max: 0 },
     },
     android: { enabled: false, system_image: '' },
+    t3: { connect: false },
     backups: { enabled: false, keep_days: 7, time: '03:00', recipient: '' },
     alerts: { watchdog_log: '' },
     companions: [],
