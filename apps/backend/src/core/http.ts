@@ -7,6 +7,7 @@ import { Context, Effect, Layer } from 'effect';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { NoKeys } from './errors.ts';
 import { framing, readAccess } from './utils/embed.ts';
+import { forwardedScheme } from './utils/forwarded.ts';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { extname, join, sep } from 'node:path';
@@ -69,7 +70,7 @@ const HSTS = 'max-age=15552000';
 
 // Whether the browser reached the edge over https (the edge says so; a plain-http client never sees HSTS anyway).
 function overHttps(req: FastifyRequest): boolean {
-  return stringOf(req.headers['x-forwarded-proto'])?.split(',')[0]?.trim().toLowerCase() === 'https';
+  return forwardedScheme(req.headers['x-forwarded-proto']) === 'https';
 }
 
 // One reply with the hub's headers: gzip for a text body over 1 KB a client takes it for (or a body gzipped at build
