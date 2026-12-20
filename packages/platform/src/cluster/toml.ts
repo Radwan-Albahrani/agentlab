@@ -196,6 +196,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     extra_stacks: [],
     t3_frontend_port: 7193,
     t3_frontend_https_port: 0,
+    t3_frontend_warp: undefined, // unset: on for a Cloudflare private network that set t3_frontend_https_port (the old way)
     t3_frontend_version: '',
     bark_port: 0,
     bark_url: '',
@@ -811,6 +812,9 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     hub['t3_frontend_port'] = port(hub['t3_frontend_port'], '[hub] t3_frontend_port', problems);
   if (hub['t3_frontend_https_port'])
     hub['t3_frontend_https_port'] = port(hub['t3_frontend_https_port'], '[hub] t3_frontend_https_port', problems);
+  if (hub['t3_frontend_warp'] !== undefined && typeof hub['t3_frontend_warp'] !== 'boolean') {
+    problems.push('[hub] t3_frontend_warp must be true or false');
+  }
   if (hub['t3_frontend_version'] && !/^\d+\.\d+\.\d+(?:[-+][\w.]+)?$/.test(str(hub['t3_frontend_version']))) {
     problems.push('[hub] t3_frontend_version must be a T3 version like "0.1.16" ("" follows the agents)');
   }
@@ -1006,26 +1010,28 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   if (netbirdEdge && [...published, t3FrontendOn && t3FrontendHttps].includes(authNb['port'] as number)) {
     problems.push('[auth.netbird] port is already used by a published port or t3_frontend_https_port');
   }
-  // Cloudflare's private network: the frontend listens inside the edge container, beside its own ports (80, ping, routed)
-  const edgeInside = mode === 'cloudflare-access' && authCf['network'] === 'private' ? [80, 8082, 8089] : [];
   if (
     t3FrontendOn &&
     t3FrontendHttps &&
-    [
-      443,
-      a['hub_port'],
-      ...published,
-      barkTaken,
-      t3FrontendPort,
-      ...(netbirdEdge ? [authNb['port']] : []),
-      ...edgeInside,
-    ].includes(t3FrontendHttps)
+    [443, a['hub_port'], ...published, barkTaken, t3FrontendPort, ...(netbirdEdge ? [authNb['port']] : [])].includes(
+      t3FrontendHttps,
+    )
   ) {
     problems.push(
-      '[hub] t3_frontend_https_port is already used by 443, hub_port, a published port, bark_port, [auth.netbird] port ' +
-        "or the Cloudflare edge's own ports (80, 8082, 8089)",
+      '[hub] t3_frontend_https_port is already used by 443, hub_port, a published port, bark_port or [auth.netbird] port',
     );
   }
+  // Cloudflare's private network serves the frontend (and the hub, for its frames) on two private addresses on port 80:
+  // `t3_frontend_warp`, or the way before it, t3_frontend_https_port set there (doctor says to switch)
+  const privateCloudflare = mode === 'cloudflare-access' && authCf['network'] === 'private';
+  const warpSaid = hub['t3_frontend_warp'];
+  if (warpSaid === true && !privateCloudflare) {
+    problems.push(
+      '[hub] t3_frontend_warp is for auth.mode "cloudflare-access" with [auth.cloudflare] network = "private"',
+    );
+  }
+  const warpFromPort = warpSaid === undefined && privateCloudflare && t3FrontendHttps > 0;
+  const t3FrontendWarp = Boolean(t3FrontendOn) && privateCloudflare && (warpSaid === true || warpFromPort);
   const slugs = new Map<string, string[]>();
   for (const o of new Set(agents.map((x) => x.owner).filter((o) => EMAIL.test(o)))) {
     slugs.set(person(o), [...(slugs.get(person(o)) ?? []), o]);
@@ -1170,6 +1176,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       publish: hubPublish,
       t3_frontend_port: t3FrontendOn,
       t3_frontend_https_port: t3FrontendOn ? t3FrontendHttps : 0,
+      t3_frontend_warp: t3FrontendWarp,
+      t3_frontend_warp_legacy: t3FrontendWarp && warpFromPort,
       t3_frontend_version: str(hub['t3_frontend_version']),
       extra_stacks: hub['extra_stacks'] as string[],
       extra_secrets: {

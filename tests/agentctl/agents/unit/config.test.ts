@@ -15,6 +15,7 @@ import {
   BASE,
   configOn,
   EXAMPLE,
+  HTTPS,
   NETBIRD,
   ONE,
   problems,
@@ -314,6 +315,42 @@ google_client_secret_file = "/s/secret"
     expect(problems(clash, { auth__netbird: { address: '100.64.1.5', port: 7111 } })).toBe('');
     expect(problems(NETBIRD, { hub__t3_frontend_https_port: 80 })).toContain('t3_frontend_https_port is already used');
     expect(problems(BASE, { auth__mode: 'netbird' })).toContain('address');
+  });
+
+  test('WARP: [hub] t3_frontend_warp turns the desktop route on for a Cloudflare private network with https', () => {
+    const on = resolve(HTTPS, { hub__t3_frontend_warp: true });
+    expect([on.hub.t3_frontend_warp, on.hub.t3_frontend_warp_legacy]).toEqual([true, false]);
+    expect(t3FrontendUrl(on)).toBe('http://10.207.0.2');
+    // off unless asked for, and t3_frontend_port = 0 turns the frontend off whatever else is set
+    expect(resolve(HTTPS).hub.t3_frontend_warp).toBe(false);
+    expect(resolve(HTTPS, { hub__t3_frontend_warp: true, hub__t3_frontend_port: 0 }).hub.t3_frontend_warp).toBe(false);
+    // set false beside the old port: the person opted out, nothing is turned on for them
+    const out = resolve(HTTPS, { hub__t3_frontend_warp: false, hub__t3_frontend_https_port: 8444 });
+    expect([out.hub.t3_frontend_warp, out.hub.t3_frontend_warp_legacy, t3FrontendUrl(out)]).toEqual([false, false, '']);
+  });
+
+  test('WARP: a private network that set t3_frontend_https_port keeps working, marked as the old way to switch', () => {
+    const old = resolve(HTTPS, { hub__t3_frontend_https_port: 8444 });
+    expect([old.hub.t3_frontend_warp, old.hub.t3_frontend_warp_legacy]).toEqual([true, true]);
+    expect(t3FrontendUrl(old)).toBe('http://10.207.0.2');
+    // the port is kept as written (nothing else reads it on this route) and the new flag clears the mark
+    expect(old.hub.t3_frontend_https_port).toBe(8444);
+    expect(
+      resolve(HTTPS, { hub__t3_frontend_https_port: 8444, hub__t3_frontend_warp: true }).hub.t3_frontend_warp_legacy,
+    ).toBe(false);
+    // Tailscale and NetBird never read the new flag, and no port beside the edge's own is refused for WARP
+    expect(resolve(ONE).hub.t3_frontend_warp).toBe(false);
+    expect(resolve(NETBIRD).hub.t3_frontend_warp).toBe(false);
+    expect(problems(HTTPS, { hub__t3_frontend_https_port: 80 })).toBe('');
+  });
+
+  test('WARP: without https the route is off and says what to do; the flag is for a private network only', () => {
+    const http = resolve(BASE, { hub__t3_frontend_warp: true });
+    expect(http.hub.t3_frontend_warp).toBe(true);
+    expect(t3FrontendUrl(http)).toBe('');
+    expect(problems(PUBLIC, { hub__t3_frontend_warp: true })).toContain('t3_frontend_warp is for auth.mode');
+    expect(problems(NETBIRD, { hub__t3_frontend_warp: true })).toContain('t3_frontend_warp is for auth.mode');
+    expect(problems(HTTPS, { hub__t3_frontend_warp: 'yes' })).toContain('t3_frontend_warp must be true or false');
   });
 
   test('netbird: allow_domains is not how people are let in', () => {

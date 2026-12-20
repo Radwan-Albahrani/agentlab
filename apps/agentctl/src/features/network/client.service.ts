@@ -7,7 +7,7 @@ import { NetworkApiService, type NetworkApi } from './api.service.ts';
 import type { Cloud, CloudflareApi } from './utils/cloud.ts';
 import { pyRepr, s } from './utils/json.ts';
 import { deniedAs } from './utils/denied.ts';
-import { FRONTEND_CIDR, FRONTEND_ENTRY, idpStatePath } from './utils/names.ts';
+import { FRONTEND_ENTRY, idpStatePath } from './utils/names.ts';
 import { ORG_READ_ONLY } from './utils/permissions.ts';
 import {
   frontendGaps as frontendNeeds,
@@ -91,8 +91,8 @@ export class NetworkClientService extends Context.Service<NetworkClientService, 
         return frontendNeeds(cfg, yield* profilesOf(cloudflare, account));
       });
 
-    // Include-mode profiles route the edge's address through the client while the T3 desktop's frontend is on WARP, and
-    // lose agentlab's own entry when it is not; Exclude-mode profiles are never edited (doctor says what to change).
+    // Include-mode profiles route the T3 desktop's two addresses through the client while it is on WARP, and lose
+    // agentlab's own entries when it is not; Exclude-mode profiles are never edited (doctor says what to change).
     const frontendEntries = (cloud: Cloud): Effect.Effect<void, NetworkFailure> =>
       Effect.gen(function* entering() {
         // a token that never needed the device profiles is not asked for them
@@ -100,22 +100,22 @@ export class NetworkClientService extends Context.Service<NetworkClientService, 
           Effect.catchTag('ApiError', (error) => deniedAs(error, [] as FrontendGap[])),
         );
         for (const gap of found) {
-          if (gap.add) {
+          if (gap.add.length) {
             yield* api.write(
               cloud,
-              `add ${FRONTEND_CIDR} to the Include list of the ${gap.profile} device profile (the T3 desktop's frontend is reached on it)`,
+              `add ${gap.add.join(', ')} to the Include list of the ${gap.profile} device profile (the T3 desktop reaches its frontend and the hub on them)`,
               'PUT',
               gap.path,
-              [...gap.have, { address: FRONTEND_CIDR, description: FRONTEND_ENTRY }],
+              [...gap.have, ...gap.add.map((address) => ({ address, description: FRONTEND_ENTRY }))],
             );
           }
-          if (gap.drop) {
+          if (gap.drop.length) {
             yield* api.write(
               cloud,
-              `remove ${FRONTEND_CIDR} from the Include list of the ${gap.profile} device profile (agentlab added it for the T3 desktop's frontend)`,
+              `remove ${gap.drop.join(', ')} from the Include list of the ${gap.profile} device profile (agentlab added ${gap.drop.length > 1 ? 'them' : 'it'} for the T3 desktop)`,
               'PUT',
               gap.path,
-              gap.have.filter((e) => !ownEntry(e)),
+              gap.have.filter((e) => !(ownEntry(e) && gap.drop.includes(s(e['address'])))),
             );
           }
         }

@@ -76,7 +76,12 @@ export class SessionsService extends Context.Service<
     };
 
     // The caller's verified email per auth mode, or why not.
-    const whoIs = (cfg: Config, h: Headers, onDomain: boolean): Effect.Effect<string, TokenError> => {
+    const whoIs = (
+      cfg: Config,
+      h: Headers,
+      onDomain: boolean,
+      onAddress: boolean,
+    ): Effect.Effect<string, TokenError> => {
       switch (cfg.mode) {
         case 'none':
           return noneAllowed()
@@ -91,6 +96,17 @@ export class SessionsService extends Context.Service<
           return headerEmail(h['remote-email'], 'Remote-Email');
         case 'cloudflare-access':
           return Effect.gen(function* access() {
+            // an address of the T3 desktop: only the token Access's client route adds on every request, whose email is
+            // all that counts (neither Access's cookie nor its email header, which anything on the edge network can send)
+            if (onAddress) {
+              const given = (h['cf-access-jwt-assertion'] ?? '').trim();
+              if (!given) {
+                return yield* new TokenError({
+                  why: 'no Cf-Access-Jwt-Assertion (not through the Cloudflare One client)',
+                });
+              }
+              return yield* tokens.emailOf(given, cfg.team, cfg.audience);
+            }
             const token = (h['cf-access-jwt-assertion'] ?? '').trim() || cookie(h.cookie, 'CF_Authorization');
             const email = yield* tokens.emailOf(token, cfg.team, cfg.audience);
             const said = h['cf-access-authenticated-user-email'];
@@ -233,8 +249,9 @@ export class SessionsService extends Context.Service<
         if (place === 'published') return yield* published(cfg, h);
         if (crossSiteTool(h)) return yield* deny(h, host, '-', 'cross-site request to an agent tool');
         let email: string | undefined;
-        // the frontend's own address is plain http inside the client's tunnel: Access's token, never the HTTPS sign-in
-        if (cfg.https && place && hostOf(host) !== cfg.frontendHost) {
+        // the desktop's addresses are plain http inside the client's tunnel: Access's token, never the HTTPS sign-in
+        const onAddress = cfg.frontendHosts.has(hostOf(host));
+        if (cfg.https && place && !onAddress) {
           if (forwardedScheme(h['x-forwarded-proto']) === 'https') {
             const outcome = yield* signedIn(cfg, hostOf(host), h);
             if ('answered' in outcome) return outcome.answered; // off to sign in, back from it, or refused
@@ -258,7 +275,7 @@ export class SessionsService extends Context.Service<
           groupAdmin = found.admin;
           yield* set({ gate: { netbird: { peer: found.peer, user: found.userId, listed: found.listed } } });
         } else if (email === undefined) {
-          const who = yield* whoIs(cfg, h, place === 'domain').pipe(
+          const who = yield* whoIs(cfg, h, place === 'domain', onAddress).pipe(
             Effect.match({ onFailure: (error) => ({ failed: error.message }), onSuccess: (e) => ({ email: e }) }),
           );
           if ('failed' in who) return yield* deny(h, host, '-', who.failed);
@@ -266,7 +283,10 @@ export class SessionsService extends Context.Service<
         }
         const admin = cfg.mode === 'none' || cfg.admins.has(email) || groupAdmin;
         const decision = cfg.decide(place, email, cookie(h.cookie, VIEW), admin);
-        if (!decision.ok) return yield* deny(h, host, email, decision.why);
+        if (!decision.ok) {
+          const why = onAddress ? 'unknown person (no agent of theirs, not an admin)' : decision.why;
+          return yield* deny(h, host, email, why);
+        }
         const agent = decision.agent;
         if (place === 'domain' && cfg.isOthers(email, agent)) {
           const written = yield* audit.used({
