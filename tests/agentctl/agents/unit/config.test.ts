@@ -372,6 +372,15 @@ google_client_secret_file = "/s/secret"
     expect(again.agents.map((a) => a.subnet)).toEqual(cfg.agents.map((a) => a.subnet));
   });
 
+  test("agent networks stop below the hub's, the published port's and Docket's (10.207.253-255)", () => {
+    const listed = (n: number) =>
+      Array.from({ length: n }, (_, i) => `[[agents]]\nid = "a${i}"\nowner = "sara@example.com"\n`).join('\n');
+    const head = BASE.slice(0, BASE.indexOf('[[agents]]'));
+    const full = resolve(head + listed(252));
+    expect(full.agents.map((a) => a.subnet).at(-1)).toBe('10.207.252.0/24');
+    expect(problems(head + listed(253))).toContain('at most 252 agents');
+  });
+
   test('pair_domain needs the id', () => {
     expect(problems(PUBLIC, { cluster__pair_domain: 't3.example.com' })).toContain('pair_domain');
     const cfg = resolve(PUBLIC, { cluster__pair_domain: '{id}-t3.example.com' });

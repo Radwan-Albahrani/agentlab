@@ -158,6 +158,7 @@ export const PRIVATE = [
 export const HOST_AGENT_ID = 'host'; // how the hub knows the host agent
 export const HOST_AGENT_ADDRESS = '10.207.0.1'; // the host on agentlab-edge: its Accounts app listens there
 const SUBNET = (n: number): string => `10.207.${n}.0/24`; // agent n's network; 10.207.0.0/24 is the edge's
+const AGENTS_MAX = 252; // 10.207.253-255.0/24 are the hub over WARP, the published port and Docket
 const PROJECT = /^[a-z0-9][a-z0-9_-]*$/; // what Docker Compose accepts as a project name
 const AGENT_KEYS = new Set(['id', 'owner', 'memory', 'cpus', 'publish', 'hostname', 'image', 'color']);
 const COMPANION_KEYS = new Set(['name', 'agent', 'display_name']);
@@ -1053,8 +1054,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   for (const email of Object.keys(authNb['users'] as Record<string, string>)) {
     if (!listed.has(email)) problems.push(`[auth.netbird] users: ${email} is neither an owner nor an admin`);
   }
-  if (agents.length > 254) {
-    problems.push('at most 254 agents (one /24 each in 10.207.0.0/16)');
+  if (agents.length > AGENTS_MAX) {
+    problems.push(`at most ${AGENTS_MAX} agents (one /24 each in 10.207.0.0/16)`);
   } else {
     const nets = subnets(
       agents.map((x) => x.id),
