@@ -462,6 +462,7 @@ export class Upstream {
       env: { EXAMPLE_TOKEN: { masked: 'exa…', length: 20 } },
       browserUp: agent === 'admin',
       codeMode: false,
+      claudeaiConnectors: false,
       codeIndex:
         agent === 'admin'
           ? { on: true, detail: 'Indexing is paused', paused: `${MISSING}. ${FIX}`, notIndexed: [] }

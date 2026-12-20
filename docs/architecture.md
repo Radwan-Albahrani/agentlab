@@ -504,6 +504,10 @@ People use their own Claude / Codex accounts, so a new agent starts at onboardin
 1. **Onboarding** (the person's hub, `https://<hub_domain>/agents/<id>/onboarding`, backed by the agent's Accounts API): sign in to Claude Code and/or Codex (device-code flows), add connectors /
    MCP servers, optionally GitHub (`gh auth login` device flow). At least one AI sign-in is required to finish; the
    Accounts app records completion in `~/.config/agent/onboarded` and serves `GET /api/onboarding` → `{done, steps}`.
+   Agentlab's own connectors are what an agent uses: the connectors of the owner's claude.ai account stay hidden from
+   its Claude Code (`env.ENABLE_CLAUDEAI_MCP_SERVERS=false` in `~/.claude/settings.json`) until the owner turns on the
+   Sign-ins page's "Claude.ai connectors" switch (`claudeai_connectors` in `~/.config/agent/settings.json`, off by
+   default, applied by the Accounts app at every start; see `image/README.md`).
 2. **The gate enforces it**: in pass 1, a request for T3 (`/` paths) on an agent whose onboarding isn't done gets a
    302 to `https://<hub_domain>/agents/<id>/onboarding` (the gate asks `http://agent-<id>:8790/api/onboarding` with the agent's Accounts key, caching `done`; admins
    viewing someone else are not redirected).

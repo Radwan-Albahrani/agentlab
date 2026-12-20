@@ -5,7 +5,7 @@ import type { Queue } from 'bullmq';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import { envfile } from '@/features/agent-settings/index.ts';
 import { status as codeIndexStatus } from '@/features/code-index/index.ts';
-import { codemode, connectors } from '@/features/connectors/index.ts';
+import { claudeai, codemode, connectors } from '@/features/connectors/index.ts';
 import { browserUp } from '@/core/browser.ts';
 import { takeFlash } from './flash.ts';
 import * as onboarding from './onboarding.ts';
@@ -69,6 +69,7 @@ export async function page(
     env: envfile.masked(ctx.paths.envFile),
     browserUp: await browserUp(),
     codeMode: codemode.on(ctx),
+    claudeaiConnectors: claudeai.on(ctx),
     codeIndex: codeIndexToWire(await codeIndexStatus(ctx, indexQueue)),
   };
 }

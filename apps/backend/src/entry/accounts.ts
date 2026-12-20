@@ -303,6 +303,7 @@ const accountsProgram = (valkey: ConnectionOptions, queues: Queues) =>
     );
     yield* background('the account pool sync', signIns.pool.sync);
     yield* background('code mode', connectors.codeMode.follow);
+    yield* background('the claude.ai connectors setting', connectors.claudeaiConnectors.follow);
     for (const flow of Object.keys(FLOWS))
       yield* background(
         `refreshing the ${flow} sign-in`,
