@@ -886,11 +886,25 @@ scheduled checks then judge them, each a turn of the watch's read-only check cha
   data source can ever show (`unconfirmable`) is set aside at once with its reason; one that only needs traffic (`waiting
 for traffic`) keeps the watch active, checked every 6 h once nothing else is left, until traffic shows it or the owner
   stops the watch or sets the claim aside (undoable). Their state and context are columns of the agent's runs database (`watches`, `watch_claims`,
-  `watch_checks`, `watch_hits`, `watch_signins`), restored on start. The hub and the notices read them; nothing derives
-  a state.
-- **Its jobs are the agent's queue `watch`**, run by Accounts: explore, validate, release (a scheduler: every 10 min
+  `watch_checks`, `watch_hits`), restored on start; the connectors' sign-ins are the connectors feature's
+  (`connector_signins`, below). The hub and the notices read them; nothing derives a state.
+- **Sign-in renewal belongs to the connectors feature, not to a watch.** `ConnectorsSigninService`
+  (`features/connectors/signin.service.ts`, the keeper in `utils/signin.ts`, the machine in `signin.machine.ts`, the
+  rows in `connector_signins`) covers every shared OAuth connector that is signed in, with or without a watch, and
+  watches read its state through the connectors index. A connector is registered when it is added or signed in and
+  dropped when it is signed out or removed (the Accounts page's `mcp-*` buttons sync it; so does the start of Accounts).
+  Each has a scheduler `connector-signin-<server>` on the agent queue (job `connector-signin`), every third of its
+  token's lifetime (`expires_in`, else `expires_at` minus the file's time) between 1 and 30 min. When less than half of the
+  lifetime is left, the keeper calls `tools/list` through the shared mcp-remote pool (`ConnectorsMcpService`, a token
+  of under 10 min keeps its process open so it can refresh itself); mcp-remote does the refresh and writes
+  `tokens.json`, agentlab never does. A refusal (mcp-remote asks for a browser sign-in, or the token file is gone after
+  one) moves the connector to `needs_signin`; a network error or timeout is tried again at the next check, slower each
+  time, and changes nothing until 3 in a row. The Connectors page shows a `needs_signin` connector as "Needs sign-in"
+  with its sign-in button, Needs-you lists "Sign in to X again" (no push: Needs-you pushes only companion decisions), and
+  watches that read it hold on the same state.
+- **A watch's jobs are the agent's queue `watch`**, run by Accounts: explore, validate, release (a scheduler: every 10 min
   before the merge, 2 after it, 5 once released), check (a scheduler: every 15 min for the first 2 h after release,
-  hourly to 24 h, then every 6 h), wake, fix, merge, end, and a sign-in check ahead of each OAuth token's expiry. There is no
+  hourly to 24 h, then every 6 h), wake, fix, merge, end. There is no
   cap on watches running at once. The looks into claims run on their own queue `watch-look`, one at a time, so they never hold a
   check, a release poll or a merge; a step never sends to the watch's chat while it runs (it waits a minute and tries
   again), and a watch's chat takes one wake or fix at a time (the second waits a minute and tries again; other watches

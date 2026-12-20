@@ -448,7 +448,9 @@ export function ConnectorRow({ agent, c }: { agent: string; c: Connector }) {
             </Status>
           ) : (
             <Inline gap="sm">
-              <Status tone={c.ready ? 'ok' : 'warn'}>{c.ready ? 'Ready' : 'Signed out'}</Status>
+              <Status tone={c.ready ? 'ok' : 'warn'}>
+                {c.ready ? 'Ready' : c.needsSignin ? 'Needs sign-in' : 'Signed out'}
+              </Status>
               <RowMenu
                 label={`${c.name} options`}
                 actions={[

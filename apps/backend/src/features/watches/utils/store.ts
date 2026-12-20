@@ -16,13 +16,6 @@ import {
   type FixState,
 } from '@/features/watches/fix.machine.ts';
 import {
-  freshSignin,
-  moveSignin,
-  restoreSignin,
-  type SigninEvent,
-  type SigninState,
-} from '@/features/watches/signin.machine.ts';
-import {
   askKey,
   batchSeen,
   planSeen,
@@ -217,23 +210,6 @@ export function adoptedOpen(row: HitRow): boolean {
 export function fixHolder(hits: HitRow[], hit: HitRow): HitRow {
   const by = hit.fixContext?.coveredBy;
   return (by && hits.find((h) => h.id === by)) || hit;
-}
-
-export function signinOf(s: Store, server: string) {
-  const row = s.repo.signin(server);
-  return row ? restoreSignin(row.state, row.context) : freshSignin();
-}
-
-export function moveSigninRow(s: Store, server: string, event: SigninEvent): SigninState {
-  const next = moveSignin(signinOf(s, server), event);
-  const state = next.value;
-  const values = { server, state, context: next.context, updated: s.ctx.now() };
-  s.repo.saveSignin(values);
-  return state;
-}
-
-export function signinRows(s: Store) {
-  return s.repo.signins();
 }
 
 // A notice for the chat the watch was asked from (its companion carries it). A watch started in T3 or on the hub posts

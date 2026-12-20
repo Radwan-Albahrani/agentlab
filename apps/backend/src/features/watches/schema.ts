@@ -1,5 +1,5 @@
-// The watches' tables in runs.db (the agent's Accounts app keeps them): a PR watch and its claims, checks, hits, notices, the
-// connectors' sign-ins it saw and what the owner allowed (each allowed call and read with its signed approval).
+// The watches' tables in runs.db (the agent's Accounts app keeps them): a PR watch and its claims, checks, hits, notices
+// and what the owner allowed (each allowed call and read with its signed approval).
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { jsonColumn } from '@agentlab/platform/utils/json-column';
 import {
@@ -9,7 +9,6 @@ import {
   FIX_STATES,
   NOTICE_KINDS,
   NoticeButton,
-  SIGNIN_STATES,
   WATCH_STATES,
   WatchLog,
   WatchView,
@@ -17,7 +16,6 @@ import {
 import { z } from 'zod';
 import { ClaimContext } from './claim.machine.ts';
 import { FixContext } from './fix.machine.ts';
-import { SigninContext } from './signin.machine.ts';
 import { Ask, CheckOut, Claim, Plan, ReadTools, RepoConfig, Shown } from './utils/spec.ts';
 import { WatchContext } from './watch.machine.ts';
 
@@ -135,14 +133,6 @@ export const watchHits = sqliteTable(
   },
   (t) => [index('watch_hits_watch').on(t.watchId), index('watch_hits_fix').on(t.fixState)],
 );
-
-// A connector's sign-in as the watches see it (signin.machine.ts).
-export const watchSignins = sqliteTable('watch_signins', {
-  server: text('server').primaryKey(),
-  state: text('state', { enum: SIGNIN_STATES }).notNull(),
-  context: jsonColumn('context', SigninContext).notNull(),
-  updated: integer('updated_ms').notNull(),
-});
 
 // What worked for a repository's last watch, kept for the next ones: its release signal and the exploration's notes.
 export const watchRepos = sqliteTable('watch_repos', {

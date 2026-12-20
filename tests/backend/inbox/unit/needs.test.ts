@@ -139,6 +139,24 @@ describe('needs', () => {
     t.up.hostRun = null;
   });
 
+  test('a connector whose sign-in was turned down is a Needs-you item opening the agent’s accounts', async () => {
+    const titles = async (): Promise<Json[]> =>
+      ((await overview(as('admin@example.com'))) as { needs: Json[] }).needs.filter((n) =>
+        String(n['title']).startsWith('Sign in to Linear again'),
+      );
+    t.up.signinLost.add('admin'); // the hub keeps a summary a moment, so it is set before the first look
+    const lost = await titles();
+    const open = (n: Json | undefined) => ((n?.['actions'] ?? []) as { href: string }[]).map((a) => a.href);
+    expect(lost.map((n) => [n['title'], n['tone'], open(n)])).toEqual([
+      ['Sign in to Linear again', 'warn', ['/agents/admin/accounts']],
+    ]);
+  });
+
+  test('a signed-in connector is no sign-in item', async () => {
+    const needs = ((await overview(as('admin@example.com'))) as { needs: Json[] }).needs;
+    expect(needs.filter((n) => String(n['title']) === 'Sign in to Linear again')).toEqual([]);
+  });
+
   test("an agent's code index is one calm item for its owner, opening Sign-ins, and never a failed job", async () => {
     const titles = async (email: string): Promise<Json[]> =>
       ((await overview(as(email))) as { needs: Json[] }).needs.filter((n) =>

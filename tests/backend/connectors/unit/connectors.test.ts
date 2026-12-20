@@ -156,10 +156,26 @@ describe('connectors', () => {
       ok: true,
     });
     expect(ctx.logins.phase('mcp-axiom')).toBe('finished');
-    const shown = (await page(ctx, new SignIns(ctx), [])).connectors.find((c) => c.key === 'axiom');
+    const shown = (await page(ctx, new SignIns(ctx), [], () => 'ok')).connectors.find((c) => c.key === 'axiom');
     expect(shown).toMatchObject({ ready: true, flow: { finished: true, ok: true } });
     await ctx.logins.stop('mcp-axiom');
     expect((await connectors.loginState(ctx, 'axiom')).url).toBe('');
+  });
+
+  test('a connector whose sign-in the keeper found turned down is not ready and needs sign-in, on the page and the card', async () => {
+    const ctx = home();
+    const url = connectors.CATALOG['axiom']?.url ?? '';
+    await connectors.addShared(ctx, 'axiom', url);
+    const folder = join(ctx.paths.mcpAuth, 'mcp-remote-0.1');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, `${createHash('md5').update(url).digest('hex')}_tokens.json`), '{}');
+    const shown = async (state: 'ok' | 'needs_signin') =>
+      (await page(ctx, new SignIns(ctx), [], () => state)).connectors.find((c) => c.key === 'axiom');
+    expect(await shown('ok')).toMatchObject({ ready: true });
+    expect((await shown('ok'))?.needsSignin).toBeUndefined();
+    expect(await shown('needs_signin')).toMatchObject({ ready: false, needsSignin: true });
+    const card = await cardOf(ctx, new SignIns(ctx), () => 'needs_signin');
+    expect(card.connectors['axiom']).toMatchObject({ added: true, needsSignin: true });
   });
 
   test('a sign-in whose screen says it finished is not under way, though its session is still open', async () => {
@@ -170,7 +186,7 @@ describe('connectors', () => {
     ctx.sessions.screens.set('mcp-axiom', 'Error\n[login finished]');
     expect(await ctx.logins.sessions.active('mcp-axiom')).toBe(true);
     expect(await connectors.loginState(ctx, 'axiom')).toMatchObject({ active: false, finished: true, ok: false });
-    const shown = (await page(ctx, new SignIns(ctx), [])).connectors.find((c) => c.key === 'axiom');
+    const shown = (await page(ctx, new SignIns(ctx), [], () => 'ok')).connectors.find((c) => c.key === 'axiom');
     expect(shown).toMatchObject({ ready: false, flow: { active: false, finished: true, ok: false } });
   });
 
@@ -393,7 +409,7 @@ describe('connectors', () => {
     const ctx = withServer(home(), () => status);
     await connectors.addCustom(ctx, 'laptop', 'https://laptop.example.com/mcp', 's3cret-token');
     const shown = async () => {
-      const p = await page(ctx, new SignIns(ctx), []);
+      const p = await page(ctx, new SignIns(ctx), [], () => 'ok');
       expect(JSON.stringify(p)).not.toContain('s3cret-token');
       return p.connectors.find((c) => c.key === 'laptop');
     };
@@ -411,7 +427,7 @@ describe('connectors', () => {
     expect(await shown()).toMatchObject({ ready: false, offline: true });
     status = 401;
     expect(await shown()).toMatchObject({ ready: false, offline: false });
-    const card = await cardOf(ctx, new SignIns(ctx));
+    const card = await cardOf(ctx, new SignIns(ctx), () => 'ok');
     const summary = await summaryOf(ctx, { ...card, codeIndex: await health(ctx, undefined) });
     expect(summary.connectors['laptop']).toEqual({ name: 'laptop', added: true, signedIn: true });
     expect(JSON.stringify(summary)).not.toContain('s3cret-token');

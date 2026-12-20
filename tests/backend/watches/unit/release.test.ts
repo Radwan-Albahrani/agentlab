@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { trustOf, type Mcp, type Tool } from '#backend/src/features/watches/utils/mcp-pool.ts';
+import { trustOf, type Mcp, type Tool } from '#backend/src/features/connectors/index.ts';
 import { prLinks, prRef } from '@agentlab/core/pull-rules';
 import {
   contains,

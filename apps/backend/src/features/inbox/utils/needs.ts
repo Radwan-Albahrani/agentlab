@@ -406,6 +406,30 @@ function* accountNeeds(c: ClusterJson, summaries: Map<string, Summary | null>): 
   }
 }
 
+// A connector whose sign-in the server turned down fails in every chat until the owner signs in again. One a held watch
+// already asks about is that watch's row, not a second one.
+function* connectorSignins(summaries: Map<string, Summary | null>, watches: Map<string, WatchView[]>): Generator<Need> {
+  for (const [name, s] of summaries) {
+    if (!s) continue;
+    const asked = new Set(
+      (watches.get(name) ?? []).flatMap((w) => (heldOnNeed(w) && w.need?.kind === 'signin' ? [w.need.server] : [])),
+    );
+    for (const [key, c] of Object.entries(s.connectors)) {
+      if (!c.needsSignin || asked.has(key)) continue;
+      const open = [link('Open', `/agents/${name}/accounts`, 'arrow')];
+      yield item(
+        agentKey(name),
+        'warn',
+        'key',
+        `Sign in to ${c.name} again`,
+        `${name}’s ${c.name} sign-in was turned down, so its tools fail until you do.`,
+        open,
+        { key: `connector-signin/${name}/${key}` },
+      );
+    }
+  }
+}
+
 function* t3Updates(summaries: Map<string, Summary | null>): Generator<Need> {
   for (const [name, s] of summaries) {
     const w = s?.t3Update;
@@ -812,6 +836,7 @@ export function needs(ctx: Ctx, s: NeedSources): NeedItem[] {
     ...secretNeeds(s.snapshot),
     ...containers(ctx.cluster, s.snapshot),
     ...accountNeeds(ctx.cluster, s.summaries),
+    ...connectorSignins(s.summaries, s.watches),
     ...t3Updates(s.summaries),
     ...toolsHeld(s.summaries),
     ...codeIndexNeeds(s.summaries),

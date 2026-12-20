@@ -45,6 +45,7 @@ export const Connector = z.object({
   added: z.boolean(),
   custom: z.boolean(),
   ready: z.boolean(),
+  needsSignin: z.boolean().optional(), // it was signed in and the server turned the sign-in down: sign in again
   flow: LoginState.optional(), // while it is added
   token: z.boolean().optional(), // called with a token the owner gave, so no sign-in
   offline: z.boolean().optional(), // a token one whose address answers nothing (the computer is off, the tunnel stopped)
@@ -144,7 +145,10 @@ export const Summary = z.object({
   agent: z.string(),
   owner: z.string(),
   accounts: z.record(z.string(), z.object({ signedIn: z.boolean(), detail: z.string(), active: z.boolean() })),
-  connectors: z.record(z.string(), z.object({ name: z.string(), added: z.boolean(), signedIn: z.boolean() })),
+  connectors: z.record(
+    z.string(),
+    z.object({ name: z.string(), added: z.boolean(), signedIn: z.boolean(), needsSignin: z.boolean().optional() }),
+  ),
   onboarded: z.boolean(),
   resources: z.object({
     usedMB: z.number().nullable(),

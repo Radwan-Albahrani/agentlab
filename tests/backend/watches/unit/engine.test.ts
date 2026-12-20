@@ -3,7 +3,7 @@
 // function, and the queue as a recorder.
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash, generateKeyPairSync, type KeyObject } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
@@ -27,8 +27,15 @@ import type { Pending, WatchChats } from '#backend/src/features/watches/utils/ch
 import * as engine from '#backend/src/features/watches/utils/engine.ts';
 import * as jobs from '#backend/src/features/watches/utils/watch-jobs.ts';
 import type { FixContext } from '#backend/src/features/watches/fix.machine.ts';
-import { watchPartsOf } from '#tests/support/accounts/layers.ts';
-import { isReadTool, McpError, readTools, type Mcp, type Tool } from '#backend/src/features/watches/utils/mcp-pool.ts';
+import { keeperOf, watchPartsOf } from '#tests/support/accounts/layers.ts';
+import {
+  isReadTool,
+  McpError,
+  readTools,
+  type Mcp,
+  type SigninJobs,
+  type Tool,
+} from '#backend/src/features/connectors/index.ts';
 import * as prompts from '#backend/src/features/watches/utils/prompts.ts';
 import { askKey, checkSchema, planSeen } from '#backend/src/features/watches/utils/spec.ts';
 import * as sheet from '#backend/src/features/watches/utils/batch.ts';
@@ -330,6 +337,13 @@ function setup(): Rig {
   const gh: Record<string, string> = {};
   const stopping = new AbortController();
   const { repo, files } = watchPartsOf(db, () => undefined);
+  // the keeper's own schedule is its feature's test; here it is only the state the watches read
+  const unscheduled: SigninJobs = {
+    every: () => Promise.resolve(),
+    unschedule: () => Promise.resolve(),
+    scheduled: () => Promise.resolve([]),
+  };
+  const signin = keeperOf(db, ctx, connector.mcp, unscheduled, (file) => files.mtimeMs(file));
   const d: engine.WatchDeps & { db: Db } = {
     ctx,
     db,
@@ -338,6 +352,7 @@ function setup(): Rig {
     chats,
     t3: fake.chats,
     mcp: connector.mcp,
+    signin,
     gh: (args) => {
       const line = args.join(' ');
       asked.push(line);
@@ -381,6 +396,7 @@ function setup(): Rig {
     pollMs: 2,
     stopped: stopping.signal,
   };
+  signin.onChange((server, state, detail) => engine.spreadSignin(d, server, state, detail));
   return {
     ctx,
     d,
@@ -588,7 +604,7 @@ async function signinLost(id: string): Promise<void> {
 
 async function signedIn(): Promise<void> {
   rig.tools();
-  expect(await engine.checkSignin(rig.d, 'logs')).toBe('ok');
+  expect(await rig.d.signin.check('logs')).toBe('ok');
 }
 
 // A fix waiting for the owner's Merge, with no companion to review it.
@@ -1681,7 +1697,7 @@ describe('the checks', () => {
     await signinLost(id);
     const w = row(id);
     expect([w.state, w.context.need?.kind, w.context.need?.server]).toEqual(['needs_you', 'signin', 'logs']);
-    expect(store.signinOf(rig.d, 'logs').value).toBe('needs_signin');
+    expect(rig.d.signin.state('logs')).toBe('needs_signin');
     expect(notices().at(-1)?.[1]).toBe("#123 is paused: sign in to logs again on the hub's Accounts page.");
     expect((await viewOf(rig.d, w)).signins.map((s) => [s.server, s.state])).toEqual([['logs', 'needs_signin']]);
     expect(rig.jobs.every.has(`check-${id}`)).toBe(false); // no checks while held
@@ -2946,21 +2962,34 @@ describe('notices and the owner’s controls', () => {
     ]);
   });
 
-  test('an OAuth sign-in near expiry is renewed through mcp-remote; a renewal that never came back lapses', async () => {
+  test('a sign-in the server turned down holds the watch that reads it, and a new sign-in lets it go on', async () => {
     const id = await released();
     const url = 'https://mcp.logs.example.com/mcp';
     writeFileSync(rig.ctx.paths.mcpStore, JSON.stringify({ logs: { url, shared: true } }));
     const auth = join(rig.ctx.paths.mcpAuth, 'mcp-remote-v1');
     mkdirSync(auth, { recursive: true });
     const tokens = join(auth, `${createHash('md5').update(url).digest('hex')}_tokens.json`);
-    writeFileSync(tokens, JSON.stringify({ access_token: 'a', expires_at: rig.ctx.clock + MINUTE_MS }));
-    store.moveSigninRow(rig.d, 'logs', { type: 'disconnected' });
-    expect(await engine.checkSignin(rig.d, 'logs')).toBe('ok'); // connected: it was due and the probe answered
+    const signInAgain = () => {
+      writeFileSync(
+        tokens,
+        JSON.stringify({ access_token: 'a', expires_in: 3600, expires_at: rig.ctx.clock + HOUR_MS }),
+      );
+      utimesSync(tokens, new Date(rig.ctx.clock + SECOND_MS), new Date(rig.ctx.clock + SECOND_MS));
+    };
+    signInAgain();
+    expect(await rig.d.signin.check('logs')).toBe('ok');
     expect(state(id)).toBe('watching');
-    store.moveSigninRow(rig.d, 'logs', { type: 'due' }); // a crash mid-renewal
-    rig.ctx.clock += engine.REFRESH_STUCK_MS + 1;
-    writeFileSync(tokens, JSON.stringify({ access_token: 'a', expires_at: rig.ctx.clock + HOUR_MS }));
-    expect(await engine.checkSignin(rig.d, 'logs')).toBe('expired');
+    rmSync(tokens); // mcp-remote deletes its sign-in when the server refuses to renew it
+    expect(await rig.d.signin.check('logs')).toBe('needs_signin');
+    expect([state(id), row(id).context.need?.kind, row(id).context.need?.server]).toEqual([
+      'needs_you',
+      'signin',
+      'logs',
+    ]);
+    rig.ctx.clock += MINUTE_MS;
+    signInAgain();
+    expect(await rig.d.signin.check('logs')).toBe('ok');
+    expect(state(id)).toBe('watching');
   });
 
   describe('a connector sign-in followed to its end', () => {
@@ -2992,7 +3021,7 @@ describe('notices and the owner’s controls', () => {
         if (waits === 2) writeToken();
         return Promise.resolve();
       });
-      expect([waits, state(id), store.signinOf(rig.d, 'logs').value]).toEqual([2, 'watching', 'ok']);
+      expect([waits, state(id), rig.d.signin.state('logs')]).toEqual([2, 'watching', 'ok']);
       expect(rig.ctx.sh.ran.some((c) => c.startsWith('claude mcp add-json logs'))).toBe(true);
       expect(readdirSync(auth()).sort()).toEqual([`${key}_client_info.json`, `${key}_tokens.json`]);
     });

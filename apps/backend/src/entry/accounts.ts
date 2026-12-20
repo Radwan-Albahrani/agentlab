@@ -63,7 +63,14 @@ import {
   codeIndexNightly,
 } from '@/features/code-index/index.ts';
 import { records } from '@/features/companions/index.ts';
-import { codemode, ConnectorsCodeserviceService, ConnectorsService } from '@/features/connectors/index.ts';
+import {
+  codemode,
+  ConnectorsCodeserviceService,
+  ConnectorsMcpService,
+  ConnectorsService,
+  ConnectorsSigninService,
+  signinCheck,
+} from '@/features/connectors/index.ts';
 import { DocketMcpController, DocketMcpRegisterService } from '@/features/docket-mcp/index.ts';
 import { GithubGhClient } from '@/features/github/index.ts';
 import { KeepaliveLayer, KeepaliveJobs, KeepaliveController, usagePing } from '@/features/keepalive/index.ts';
@@ -162,6 +169,8 @@ export const accountsLayer = (ctx: Ctx, db: Db, queues: Queues) => {
     ChatsBridgeService.layer,
     SignInsService.layer,
     ConnectorsService.layer,
+    ConnectorsMcpService.layer,
+    ConnectorsSigninService.layer,
     CodeIndexService.layer,
     WorkspaceService.layer,
     GithubGhClient.layer,
@@ -236,6 +245,7 @@ const accountsProgram = (valkey: ConnectionOptions, queues: Queues) =>
     const watches = yield* WatchesJobs;
     const signIns = yield* SignInsService;
     const connectors = yield* ConnectorsService;
+    const signin = yield* ConnectorsSigninService;
     const index = yield* CodeIndexService;
     const docketMcp = yield* DocketMcpRegisterService;
 
@@ -244,9 +254,12 @@ const accountsProgram = (valkey: ConnectionOptions, queues: Queues) =>
     yield* docketMcp.ensureKey;
     yield* codeIndexJobs.clear; // the index loop queues every build that is due again right away
     const running: Worker[] = [
-      workerOf(AGENT, [...waitsJobs.handlers, ...chatsJobs.handlers, ...keepalive.handlers], valkey, {
-        concurrency: 4,
-      }),
+      workerOf(
+        AGENT,
+        [...waitsJobs.handlers, ...chatsJobs.handlers, ...keepalive.handlers, ...signin.handlers],
+        valkey,
+        { concurrency: 4 },
+      ),
       // long steps mostly wait on a chat; the Docket service paces runs (WIP), mentions wait for one of MAX_CHATS
       workerOf(DOCKET, [...runs.handlers, ...mentions.handlers, ...agentLink.handlers], valkey, {
         concurrency: STEP_SLOTS,
@@ -296,11 +309,13 @@ const accountsProgram = (valkey: ConnectionOptions, queues: Queues) =>
       'setting up the MCP tools',
       Effect.gen(function* setupTools() {
         yield* connectors.migrate;
+        yield* signin.sync; // every signed-in OAuth connector is kept fresh, from now on
         const why = yield* docketMcp.register();
         if (why) ctx.log.warn(why);
         yield* index.follow;
       }),
     );
+    yield* background('taking the watches’ old sign-in checks off the queue', watches.retire);
     yield* background('the account pool sync', signIns.pool.sync);
     yield* background('code mode', connectors.codeMode.follow);
     yield* background('the claude.ai connectors setting', connectors.claudeaiConnectors.follow);
@@ -396,6 +411,7 @@ export const accountsApp = (queues: Queues) =>
           codeIndex,
           codeIndexNightly,
           usagePing,
+          signinCheck,
           ...WATCH_DEFS,
         ],
       );
