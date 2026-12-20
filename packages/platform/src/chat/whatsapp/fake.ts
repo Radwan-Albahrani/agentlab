@@ -111,22 +111,30 @@ export class FakeGOWA {
       this.devices.add(id);
       return answer({ id });
     }
-    // as GOWA: every other route names the device, and an unknown one is a 500
+    // as GOWA 10: a device's own routes name it in the path, and an unknown one is a 404
+    const own = /^\/devices\/([^/]+)(\/.+)$/.exec(path);
+    if (own) {
+      const [, id = '', rest] = own;
+      if (!this.devices.has(id)) return answer(null, 404, 'device not found', 'NOT_FOUND');
+      if (rest === '/status') {
+        if (this.loginAfter !== null) {
+          this.loginAfter -= 1;
+          this.loggedIn = this.loginAfter < 0;
+        }
+        const jid = this.loggedIn ? `${OWNER_NUMBER}:7@s.whatsapp.net` : '';
+        return answer({ device_id: id, is_connected: this.connected, is_logged_in: this.loggedIn, jid });
+      }
+      if (rest === '/login') {
+        if (this.loggedIn) return answer(null, 400, 'you are already logged in.');
+        return answer({ qr_link: 'http://whatsapp:3000/statics/qrcode/scan-qr-1.png', qr_duration: 30 });
+      }
+      // as GOWA 10: the phone goes in a JSON body; a GET is not this route
+      if (rest === '/login/code' && method === 'POST' && body?.['phone']) return answer({ pair_code: 'ABCD-EFGH' });
+      if (rest === '/login/code') return answer(null, 405, 'Method Not Allowed');
+    }
+    // every other route names the device in X-Device-Id, and an unknown one is a 500
     if (!this.devices.has(this.device))
       return answer(null, 500, `device ${this.device} not found`, 'INTERNAL_SERVER_ERROR');
-    if (path === '/app/status') {
-      if (this.loginAfter !== null) {
-        this.loginAfter -= 1;
-        this.loggedIn = this.loginAfter < 0;
-      }
-      const jid = this.loggedIn ? `${OWNER_NUMBER}:7@s.whatsapp.net` : '';
-      return answer({ is_connected: this.connected, is_logged_in: this.loggedIn, jid });
-    }
-    if (path === '/app/login') {
-      if (this.loggedIn) return answer(null, 400, 'you are already logged in.');
-      return answer({ qr_link: 'http://whatsapp:3000/statics/qrcode/scan-qr-1.png', qr_duration: 30 });
-    }
-    if (path === '/app/login-with-code') return answer({ pair_code: 'ABCD-EFGH' });
     if (path.startsWith('/send/')) {
       this.n += 1;
       const mid = `3EB0${String(this.n).padStart(12, '0')}`;

@@ -876,14 +876,14 @@ test('linking with a code shows the code', async () => {
   await wa.refresh();
   wa.linkForMs = 10;
   await wa.linkDevice('+49 170 0000001');
-  expect(gowa.of('/app/login-with-code')).toEqual([{ phone: '491700000001' }]);
+  expect(gowa.of('/devices/leafy/login/code')).toEqual([{ phone: '491700000001' }]);
   expect(links[0]).toEqual({ state: 'code', code: 'ABCD-EFGH', expires: links[0]?.expires ?? 0 });
   expect(links.at(-1)).toBeNull(); // given up after linkForMs
 });
 
 test('a failed link says why on the card', async () => {
   gowa.loggedIn = false;
-  gowa.fail['/app/login'] = [[500, 'websocket not connected']];
+  gowa.fail['/devices/leafy/login'] = [[500, 'websocket not connected']];
   await wa.linkDevice('');
   expect(links.at(-1)).toEqual({ state: 'failed', error: 'websocket not connected' });
 });
