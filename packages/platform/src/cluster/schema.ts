@@ -117,6 +117,10 @@ export const ClusterJson = z.object({
     t3_frontend_port: z.number().int().default(0),
     // the tailnet HTTPS port the frontend is given (and, with published ports, the one agentctl serves it on); 0: none
     t3_frontend_https_port: z.number().int().default(0),
+    // Cloudflare's private network: the desktop's frontend and the hub on two private addresses over plain http (WARP)
+    t3_frontend_warp: z.boolean().default(false),
+    // on only because t3_frontend_https_port was set (the way before t3_frontend_warp): doctor says to switch
+    t3_frontend_warp_legacy: z.boolean().default(false),
     // the T3 version it is built for when the owner's desktop app is not on the agents' ('' follows the agents)
     t3_frontend_version: z.string().default(''),
     extra_stacks: z.array(z.string()),
@@ -245,6 +249,10 @@ export function portsOnly(c: Pick<ClusterJson, 'hub' | 'agents'>): boolean {
 
 // The edge's fixed address on the edge network, below its .128/25 pool: cloudflared reaches the cluster's names there.
 export const EDGE_IP = '10.207.0.2';
+// The edge's second fixed address, on a network of its own that only the edge and cloudflared join (inside the cluster's
+// 10.207.0.0/16, so agents never open a connection to it): the hub over WARP. The T3 desktop's frontend and the hub both own
+// `/` and `/assets`, so each is reached on an address of its own, told apart by the Host header.
+export const HUB_WARP_IP = '10.207.253.2';
 
 // Cloudflare's private network: nothing is published, devices on the Cloudflare One client reach the names through the tunnel.
 export function isPrivateNetwork(c: Pick<ClusterJson, 'auth'>): boolean {
@@ -256,8 +264,9 @@ export function isPrivateNetwork(c: Pick<ClusterJson, 'auth'>): boolean {
 // gate); `serve`: that port again, given tailnet HTTPS by `tailscale serve` (private to the tailnet, never Funnel);
 // `edge`: Tailscale or NetBird ingress, through the edge and the gate exactly as the hub (Tailscale: the desktop's
 // requests carry the tailnet identity `tailscale serve` adds; NetBird: the peer's address is the identity);
-// `warp`: Cloudflare's private network, plain http to the edge's address, which the Cloudflare One client encrypts and
-// Access signs people in on, handing the gate its token without cookies; `off`: not served. Public Cloudflare and
+// `warp`: Cloudflare's private network, plain http on port 80 to the edge's address, which the Cloudflare One client
+// encrypts and Access signs people in on, handing the gate its token on every request without cookies (port 80 is the one
+// port where Access does that without Gateway TLS decryption); `off`: not served. Public Cloudflare and
 // tinyauth names are public hosts behind a sign-in that needs cookies: the desktop loads only private addresses and
 // sends none, so those modes get no route.
 export type T3FrontendRoute = 'off' | 'published' | 'serve' | 'edge' | 'warp';
@@ -279,7 +288,23 @@ export function t3FrontendAccess(c: FrontendSettings): T3FrontendAccess {
     note: 'Set [hub] t3_frontend_https_port: the port it is served on.',
   } as const;
   if (isPrivateNetwork(c)) {
-    return https ? { route: 'warp', url: `http://${EDGE_IP}:${https}`, note: '' } : needPort;
+    if (!c.hub.t3_frontend_warp) {
+      return {
+        route: 'off',
+        url: '',
+        note: "Set [hub] t3_frontend_warp = true to serve it over Cloudflare's private network (WARP).",
+      };
+    }
+    if (!c.auth.cloudflare.https) {
+      return {
+        route: 'off',
+        url: '',
+        note:
+          "Over Cloudflare's private network the T3 desktop's frontend needs [auth.cloudflare] https = true. " +
+          'Without it, use Tailscale or NetBird ingress or published ports.',
+      };
+    }
+    return { route: 'warp', url: `http://${EDGE_IP}`, note: '' };
   }
   if (sharedName(c) && !portsOnly(c)) {
     if (!https) return needPort;
@@ -313,6 +338,12 @@ export function t3FrontendAccess(c: FrontendSettings): T3FrontendAccess {
 // Where the T3 desktop app is pointed to use agentlab's frontend: the machine's full name (the desktop is on the tailnet,
 // not this machine); '' when it is not served.
 export const t3FrontendUrl = (c: FrontendSettings): string => t3FrontendAccess(c).url;
+
+// The hub the frontend's frames load: its own name, except over WARP, where frames can't send the HTTPS sign-in's cookie
+// and the desktop's resolver often can't resolve a private name: the hub's private address on port 80, signed in by
+// Access's token on every request.
+export const t3FrontendHub = (c: Addressed & FrontendSettings): string =>
+  t3FrontendAccess(c).route === 'warp' ? `http://${HUB_WARP_IP}` : hubUrls(c).full;
 
 // The agent a companion belongs to, by the companion's name; undefined for no such companion.
 export function companionAgent(cluster: ClusterJson, name: string): string | undefined {

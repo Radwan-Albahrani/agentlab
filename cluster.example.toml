@@ -135,6 +135,10 @@ owner = "sara@example.com"
 #                                  # ports, setting it has agentctl run `tailscale serve` (tailnet only) for it and for the
 #                                  # hub's hub_port, which the desktop's page needs. Give the app the address the hub's
 #                                  # System page shows (View > Use Custom Frontend...)
+# t3_frontend_warp = true          # Cloudflare's private network with [auth.cloudflare] https = true: serve it (and the hub, for its
+#                                  # frames) to the desktop on two private addresses over the Cloudflare One client, plain http on
+#                                  # port 80 (http://10.207.0.2 is the address the System page shows). `agentctl cloudflare setup`
+#                                  # adds their routes and Access destinations. Off unless set.
 # t3_frontend_version = "0.1.16"   # build it for this T3 version (default: the newest one an agent runs)
 # extra_stacks = ["media"]         # other stacks on this host the hub should show (status, restart, logs): Compose
 #                                  # project names, or Coolify project names (all of that project's services)

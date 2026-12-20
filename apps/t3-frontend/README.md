@@ -24,9 +24,17 @@ The overlay follows T3's conventions (`~/` imports, its UI kit and its lint rule
 
 The desktop accepts a frontend address only when its hostname is private (a tailnet or `.lan` name, or a private IP
 literal) and fetches it without cookies, so the hub's card gives the address that fits the access method: the tailnet
-name over `tailscale serve` (Tailscale), the machine's NetBird IP (NetBird), `http://10.207.0.2:<port>` over the Cloudflare
-One client (Cloudflare's private network), or the published port. A public name (Cloudflare's public network, tinyauth)
-is not served. `docs/architecture.md`, "The T3 desktop frontend", has the table and what each mode sets up.
+name over `tailscale serve` (Tailscale), the machine's NetBird IP (NetBird), `http://10.207.0.2` over the Cloudflare
+One client (Cloudflare's private network, `[hub] t3_frontend_warp = true`), or the published port. A public name
+(Cloudflare's public network, tinyauth) is not served. `docs/architecture.md`, "The T3 desktop frontend", has the table
+and what each mode sets up.
+
+Over Cloudflare's private network the address is plain http on port 80 on purpose. The client encrypts it, and port 80
+is the only port where Cloudflare Access adds its signed `Cf-Access-Jwt-Assertion` to every request without Gateway
+decrypting TLS; the gate checks that token and never redirects. The overlay's Agentlab pages are frames of the hub, and
+a frame inside `t3code://app` can't send the hub's SameSite=Lax sign-in cookie, so `/agentlab.json` gives the hub its own
+private address too (`http://10.207.253.2`, the same port and the same token). Both are IP literals because the
+desktop's resolver often can't resolve a private name.
 
 ## Build
 

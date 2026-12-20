@@ -7,7 +7,7 @@ import { NetworkApiService, type NetworkApi } from './api.service.ts';
 import type { Cloud } from './utils/cloud.ts';
 import { deniedAs, deniedNeeds } from './utils/denied.ts';
 import { obj, objs, s, same } from './utils/json.ts';
-import { frontendPort, FRONTEND_CIDR, hostnames } from './utils/names.ts';
+import { FRONTEND_CIDR, HUB_CIDR, hostnames, warpOn } from './utils/names.ts';
 import { PERMISSIONS } from './utils/permissions.ts';
 import { EDGE, type IngressState, type NetworkFailure } from './utils/types.ts';
 
@@ -202,12 +202,12 @@ export class NetworkTunnelService extends Context.Service<NetworkTunnelService, 
         }
       });
 
-    // The edge's address as a tunnel IP route (the T3 desktop's frontend is reached on it directly): made when the
-    // cluster serves the frontend over WARP, removed when it no longer does. Only agentlab's own (by comment) is touched.
+    // The edge's two addresses as tunnel IP routes (the T3 desktop reaches its frontend and the hub on them directly): made
+    // when the cluster serves the desktop over WARP, removed when it no longer does. Only agentlab's own (by comment) is touched.
     const ipRoute = (cloud: Cloud, tunnelId: string): Effect.Effect<void, NetworkFailure> =>
       Effect.gen(function* routing() {
         const path = `/accounts/${cloud.account}/teamnet/routes`;
-        const wanted = frontendPort(cloud.cfg) > 0;
+        const wanted = warpOn(cloud.cfg);
         const listed = cloud.api.list('GET', `${path}?is_deleted=false`);
         const routes = wanted
           ? yield* listed.pipe(
@@ -217,22 +217,25 @@ export class NetworkTunnelService extends Context.Service<NetworkTunnelService, 
             )
           : // a token that never needed it is not asked for it
             yield* listed.pipe(Effect.catchTag('ApiError', (error) => deniedAs(error, [] as Json[])));
-        const here = routes.filter((r) => r['network'] === FRONTEND_CIDR);
-        if (wanted && here.some((r) => r['tunnel_id'] === tunnelId)) return;
-        if (wanted && here.some((r) => r['comment'] !== cloud.name)) {
-          return yield* new Failed(
-            `${FRONTEND_CIDR} already has a tunnel route that is not agentlab's: remove it first`,
-          );
-        }
-        for (const r of here.filter((x) => x['comment'] === cloud.name)) {
-          yield* api.write(cloud, `remove the old IP route for ${FRONTEND_CIDR}`, 'DELETE', `${path}/${s(r['id'])}`);
-        }
-        if (wanted) {
-          yield* api.write(cloud, `route ${FRONTEND_CIDR} over the tunnel (T3 desktop frontend)`, 'POST', path, {
-            network: FRONTEND_CIDR,
-            tunnel_id: tunnelId,
-            comment: cloud.name,
-          });
+        for (const [cidr, what] of [
+          [FRONTEND_CIDR, 'T3 desktop frontend'],
+          [HUB_CIDR, 'hub for the T3 desktop'],
+        ] as const) {
+          const here = routes.filter((r) => r['network'] === cidr);
+          if (wanted && here.some((r) => r['tunnel_id'] === tunnelId)) continue;
+          if (wanted && here.some((r) => r['comment'] !== cloud.name)) {
+            return yield* new Failed(`${cidr} already has a tunnel route that is not agentlab's: remove it first`);
+          }
+          for (const r of here.filter((x) => x['comment'] === cloud.name)) {
+            yield* api.write(cloud, `remove the old IP route for ${cidr}`, 'DELETE', `${path}/${s(r['id'])}`);
+          }
+          if (wanted) {
+            yield* api.write(cloud, `route ${cidr} over the tunnel (${what})`, 'POST', path, {
+              network: cidr,
+              tunnel_id: tunnelId,
+              comment: cloud.name,
+            });
+          }
         }
       });
 

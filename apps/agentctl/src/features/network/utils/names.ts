@@ -30,14 +30,23 @@ export function privateHosts(cfg: Cluster): string[] {
   return [...signedInHosts(cfg), ...pairHosts(cfg)];
 }
 
-// The T3 desktop's frontend on Cloudflare's private network is the edge's own address and port: its tunnel route,
-// Access destination, Gateway port and device-profile entry. The port is 0 when the cluster has no such route.
+// The T3 desktop over Cloudflare's private network is given two private addresses, both on plain http on port 80 (the one
+// port where Access adds its token without TLS decryption): the frontend's (the edge's own address) and the hub's (the
+// edge's second address). Each has a tunnel route, an Access destination, a Gateway rule entry and a device-profile entry.
 export const FRONTEND_CIDR = `${render.EDGE_IP}/32`;
-export const FRONTEND_ENTRY = 'agentlab: T3 desktop frontend'; // the description of the Include entry setup adds
+export const HUB_CIDR = `${render.HUB_WARP_IP}/32`;
+export const FRONTEND_PORT = 80;
+export const FRONTEND_ENTRY = 'agentlab: T3 desktop frontend'; // the description of the Include entries setup adds
 
-export function frontendPort(cfg: Cluster): number {
-  return t3FrontendAccess(cfg).route === 'warp' ? cfg.hub.t3_frontend_https_port : 0;
+// Whether the cluster serves the desktop over WARP; the addresses are empty when it does not.
+export const warpOn = (cfg: Cluster): boolean => t3FrontendAccess(cfg).route === 'warp';
+
+export function frontendCidrs(cfg: Cluster): string[] {
+  return warpOn(cfg) ? [FRONTEND_CIDR, HUB_CIDR] : [];
 }
+
+// Agentlab's own addresses, whether or not the cluster serves them now (what setup removes when it no longer does).
+export const ownCidr = (address: unknown): boolean => address === FRONTEND_CIDR || address === HUB_CIDR;
 
 export function people(cfg: Cluster): string[] {
   return render.people(cfg);

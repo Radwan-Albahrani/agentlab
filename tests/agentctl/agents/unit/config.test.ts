@@ -15,6 +15,7 @@ import {
   BASE,
   configOn,
   EXAMPLE,
+  HTTPS,
   NETBIRD,
   ONE,
   problems,
@@ -316,6 +317,42 @@ google_client_secret_file = "/s/secret"
     expect(problems(BASE, { auth__mode: 'netbird' })).toContain('address');
   });
 
+  test('WARP: [hub] t3_frontend_warp turns the desktop route on for a Cloudflare private network with https', () => {
+    const on = resolve(HTTPS, { hub__t3_frontend_warp: true });
+    expect([on.hub.t3_frontend_warp, on.hub.t3_frontend_warp_legacy]).toEqual([true, false]);
+    expect(t3FrontendUrl(on)).toBe('http://10.207.0.2');
+    // off unless asked for, and t3_frontend_port = 0 turns the frontend off whatever else is set
+    expect(resolve(HTTPS).hub.t3_frontend_warp).toBe(false);
+    expect(resolve(HTTPS, { hub__t3_frontend_warp: true, hub__t3_frontend_port: 0 }).hub.t3_frontend_warp).toBe(false);
+    // set false beside the old port: the person opted out, nothing is turned on for them
+    const out = resolve(HTTPS, { hub__t3_frontend_warp: false, hub__t3_frontend_https_port: 8444 });
+    expect([out.hub.t3_frontend_warp, out.hub.t3_frontend_warp_legacy, t3FrontendUrl(out)]).toEqual([false, false, '']);
+  });
+
+  test('WARP: a private network that set t3_frontend_https_port keeps working, marked as the old way to switch', () => {
+    const old = resolve(HTTPS, { hub__t3_frontend_https_port: 8444 });
+    expect([old.hub.t3_frontend_warp, old.hub.t3_frontend_warp_legacy]).toEqual([true, true]);
+    expect(t3FrontendUrl(old)).toBe('http://10.207.0.2');
+    // the port is kept as written (nothing else reads it on this route) and the new flag clears the mark
+    expect(old.hub.t3_frontend_https_port).toBe(8444);
+    expect(
+      resolve(HTTPS, { hub__t3_frontend_https_port: 8444, hub__t3_frontend_warp: true }).hub.t3_frontend_warp_legacy,
+    ).toBe(false);
+    // Tailscale and NetBird never read the new flag, and no port beside the edge's own is refused for WARP
+    expect(resolve(ONE).hub.t3_frontend_warp).toBe(false);
+    expect(resolve(NETBIRD).hub.t3_frontend_warp).toBe(false);
+    expect(problems(HTTPS, { hub__t3_frontend_https_port: 80 })).toBe('');
+  });
+
+  test('WARP: without https the route is off and says what to do; the flag is for a private network only', () => {
+    const http = resolve(BASE, { hub__t3_frontend_warp: true });
+    expect(http.hub.t3_frontend_warp).toBe(true);
+    expect(t3FrontendUrl(http)).toBe('');
+    expect(problems(PUBLIC, { hub__t3_frontend_warp: true })).toContain('t3_frontend_warp is for auth.mode');
+    expect(problems(NETBIRD, { hub__t3_frontend_warp: true })).toContain('t3_frontend_warp is for auth.mode');
+    expect(problems(HTTPS, { hub__t3_frontend_warp: 'yes' })).toContain('t3_frontend_warp must be true or false');
+  });
+
   test('netbird: allow_domains is not how people are let in', () => {
     expect(problems(NETBIRD, { auth__allow_domains: ['x.io'] })).toContain('users_group');
   });
@@ -333,6 +370,15 @@ google_client_secret_file = "/s/secret"
     });
     const again = resolve(BASE, {}, previousSubnets(publicCluster(cfg)));
     expect(again.agents.map((a) => a.subnet)).toEqual(cfg.agents.map((a) => a.subnet));
+  });
+
+  test("agent networks stop below the hub's, the published port's and Docket's (10.207.253-255)", () => {
+    const listed = (n: number) =>
+      Array.from({ length: n }, (_, i) => `[[agents]]\nid = "a${i}"\nowner = "sara@example.com"\n`).join('\n');
+    const head = BASE.slice(0, BASE.indexOf('[[agents]]'));
+    const full = resolve(head + listed(252));
+    expect(full.agents.map((a) => a.subnet).at(-1)).toBe('10.207.252.0/24');
+    expect(problems(head + listed(253))).toContain('at most 252 agents');
   });
 
   test('pair_domain needs the id', () => {

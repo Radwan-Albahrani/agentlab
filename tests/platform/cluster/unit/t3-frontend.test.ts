@@ -3,7 +3,10 @@
 import { describe, expect, test } from 'bun:test';
 import {
   EDGE_IP,
+  HUB_WARP_IP,
+  hubUrls,
   t3FrontendAccess,
+  t3FrontendHub,
   type ClusterJson,
   type T3FrontendAccess,
 } from '#packages/platform/src/cluster/index.ts';
@@ -25,7 +28,7 @@ const made = (
 };
 
 const warp = (cloudflare: Partial<ClusterJson['auth']['cloudflare']> = {}, hub: Partial<ClusterJson['hub']> = {}) =>
-  made({ cloudflare: { ...exampleCluster().auth.cloudflare, ...cloudflare } }, hub);
+  made({ cloudflare: { ...exampleCluster().auth.cloudflare, ...cloudflare } }, { t3_frontend_warp: true, ...hub });
 
 const netbird = (address: string, hub: Partial<ClusterJson['hub']> = {}) =>
   made({ mode: 'netbird', ingress: 'netbird' }, hub, { address });
@@ -37,19 +40,38 @@ function expectOff(access: T3FrontendAccess, note: string): void {
 }
 
 describe('Cloudflare private network (WARP)', () => {
-  test.each([true, false])('with https %p: plain http to the edge address, on the frontend port', (https) => {
-    expect(t3FrontendAccess(warp({ https }))).toEqual({ route: 'warp', url: `http://${EDGE_IP}:8444`, note: '' });
-    expect(t3FrontendAccess(warp({ https }, { t3_frontend_https_port: 9001 })).url).toBe(`http://${EDGE_IP}:9001`);
+  test('with https: plain http to the edge address on port 80, whatever t3_frontend_https_port is', () => {
+    for (const port of [0, 8444, 9001]) {
+      const access = t3FrontendAccess(warp({}, { t3_frontend_https_port: port }));
+      expect(access).toEqual({ route: 'warp', url: `http://${EDGE_IP}`, note: '' });
+    }
   });
 
-  test('is the address the desktop accepts: a private IP literal, never a name', () => {
+  test('is the address the desktop accepts: a private IP literal, never a name, and no port', () => {
     expect(EDGE_IP).toBe('10.207.0.2');
-    expect(t3FrontendAccess(warp()).url).toMatch(/^http:\/\/10\.\d+\.\d+\.\d+:\d+$/);
+    expect(t3FrontendAccess(warp()).url).toMatch(/^http:\/\/10\.\d+\.\d+\.\d+$/);
   });
 
-  test('needs its port, and 0 turns it off', () => {
-    expectOff(t3FrontendAccess(warp({}, { t3_frontend_https_port: 0 })), 't3_frontend_https_port');
+  test('the hub the frames load is its own private address; every other mode keeps the hub name', () => {
+    expect(HUB_WARP_IP).toBe('10.207.253.2');
+    expect(t3FrontendHub(warp())).toBe(`http://${HUB_WARP_IP}`);
+    expect(t3FrontendHub(warp({ https: false }))).toBe(hubUrls(warp({ https: false })).full);
+    expect(t3FrontendHub(made({ mode: 'tailscale', ingress: 'tailscale' }))).toBe(
+      hubUrls(made({ mode: 'tailscale', ingress: 'tailscale' })).full,
+    );
+    expect(t3FrontendHub(warp({}, { t3_frontend_warp: false }))).toBe(hubUrls(warp()).full);
+  });
+
+  test('is opt-in: t3_frontend_https_port alone no longer turns it on, and the flag off says how', () => {
+    expectOff(t3FrontendAccess(warp({}, { t3_frontend_warp: false })), 't3_frontend_warp = true');
+    expect(t3FrontendAccess(warp({}, { t3_frontend_warp: false, t3_frontend_https_port: 0 })).route).toBe('off');
     expect(t3FrontendAccess(warp({}, { t3_frontend_port: 0 }))).toEqual({ route: 'off', url: '', note: '' });
+  });
+
+  test('without https the note says what to use instead', () => {
+    const access = t3FrontendAccess(warp({ https: false }));
+    expectOff(access, '[auth.cloudflare] https = true');
+    expect(access.note).toContain('published ports');
   });
 });
 
