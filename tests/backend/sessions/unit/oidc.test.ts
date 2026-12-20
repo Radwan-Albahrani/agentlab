@@ -314,6 +314,32 @@ describe('HTTPS sign-in', () => {
     expect([r.status, r.header('location')]).toEqual([308, `https://${DOMAIN}/x`]);
   });
 
+  test('a WebSocket over TLS (wss) is checked like https, never redirected', async () => {
+    const ws = '/_agentlab/terminal/ws';
+    expect((await call(ws, {}, { proto: 'wss', navigate: false })).status).toBe(401);
+    const good = await session();
+    const signed = await call(ws, { [SESSION]: good }, { proto: 'wss', navigate: false });
+    expect(signed.status).toBe(200);
+    expect(signed.header('x-agentlab-user')).toBe('sara@example.com');
+    const foreign = await g.http('/verify', {
+      'X-Forwarded-Host': DOMAIN,
+      'X-Forwarded-Uri': ws,
+      'X-Forwarded-Proto': 'wss',
+      Origin: 'https://evil.example.com',
+      Cookie: `${SESSION}=${good}`,
+    });
+    expect(foreign.status).toBe(403);
+  });
+
+  test('a plain-http WebSocket while HTTPS is live is refused, not redirected', async () => {
+    writeFileSync(join(folder, 'https-live'), 'now');
+    const headers = { 'X-Forwarded-Host': DOMAIN, 'X-Forwarded-Uri': '/_agentlab/terminal/ws' };
+    for (const proto of ['ws', 'ws,https']) {
+      const r = await g.http('/verify', { ...headers, 'X-Forwarded-Proto': proto, 'Cf-Access-Jwt-Assertion': token() });
+      expect(r.status).toBe(403);
+    }
+  });
+
   test('without its client, HTTPS is refused, not opened', async () => {
     rmSync(join(folder, 'oidc-client-secret'));
     expect((await call('/')).status).toBe(403);

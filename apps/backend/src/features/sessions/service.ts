@@ -4,6 +4,7 @@ import { Context, Effect, Layer } from 'effect';
 import { set } from 'evlog/effect';
 import { emailKey } from '@agentlab/core/person-rules';
 import { wide } from '@agentlab/platform/log/wide';
+import { forwardedScheme, forwardedUpgrade } from '@/core/forwarded.ts';
 import { PairingClient } from '@/features/pairing/index.ts';
 import { SessionsAuditService } from './audit.service.ts';
 import { SessionsConfigService } from './config.service.ts';
@@ -233,12 +234,14 @@ export class SessionsService extends Context.Service<
         if (crossSiteTool(h)) return yield* deny(h, host, '-', 'cross-site request to an agent tool');
         let email: string | undefined;
         if (cfg.https && place) {
-          const proto = (h['x-forwarded-proto'] ?? '').split(',')[0]?.trim().toLowerCase();
-          if (proto === 'https') {
+          if (forwardedScheme(h['x-forwarded-proto']) === 'https') {
             const outcome = yield* signedIn(cfg, hostOf(host), h);
             if ('answered' in outcome) return outcome.answered; // off to sign in, back from it, or refused
             email = outcome.email;
           } else if (oidc.live()) {
+            // a browser never follows a redirect on a WebSocket handshake
+            if (forwardedUpgrade(h['x-forwarded-proto']))
+              return yield* deny(h, host, '-', 'plain-http WebSocket while HTTPS is live');
             const uri = safePath(h['x-forwarded-uri'] ?? '/');
             return redirect(308, [['Location', `https://${hostOf(host)}${uri}`]]);
           }
