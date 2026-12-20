@@ -1,5 +1,5 @@
 // A fake GOWA for tests (tests/fake_gowa.py): the fetch the WhatsApp transport reaches its bridge with, recording every
-// request and answering like the real one (checked against the v9.11.0 image: {code, message, results}), and the
+// request and answering like the real one (checked against the v10.0.1 image: {code, message, results}), and the
 // signed webhook events GOWA would post.
 import { createHmac } from 'node:crypto';
 import type { Json } from '../contract.ts';
@@ -100,9 +100,14 @@ export class FakeGOWA {
   private route(method: string, path: string, body: Json | null): Response {
     if (path.startsWith('/statics/')) return new Response(PNG, { status: 200 });
     if (path === '/devices' && method === 'GET')
-      return answer([...this.devices].sort().map((d) => ({ id: d, state: 'disconnected' })));
+      return answer({
+        data: [...this.devices].sort().map((d) => ({ id: d, state: 'disconnected' })),
+        pagination: { limit: 0, offset: 0, total: this.devices.size },
+      });
     if (path === '/devices') {
       const id = String(body?.['device_id']);
+      // as GOWA 10: making a device it has is refused
+      if (this.devices.has(id)) return answer(null, 500, `device ${id} already exists`, 'INTERNAL_SERVER_ERROR');
       this.devices.add(id);
       return answer({ id });
     }

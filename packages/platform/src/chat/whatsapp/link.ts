@@ -170,7 +170,9 @@ export class GowaLink {
   // GOWA serves several devices: create this one once; true when it was just created.
   async ensureDevice(): Promise<boolean> {
     const devices = await this.call('GET', '/devices');
-    const list = Array.isArray(devices) ? devices.map(rec) : [];
+    // GOWA 10 lists them under `data` (beside `pagination`); GOWA 9 answered the list itself
+    const rows = Array.isArray(devices) ? devices : rec(devices)['data'];
+    const list = Array.isArray(rows) ? rows.map(rec) : [];
     if (list.some((d) => d['id'] === this.device)) return false;
     await this.call('POST', '/devices', { body: { device_id: this.device } });
     return true;
