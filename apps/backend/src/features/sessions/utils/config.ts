@@ -1,7 +1,7 @@
 // What the gate reads from cluster.json, normalised once per version: hostnames and emails lowercased, a team name
 // that can safely go into a URL, and the decisions every request makes from them.
 import { CLOUDFLARE_TEAM } from '@agentlab/core/names';
-import type { ClusterJson } from '@agentlab/platform/cluster';
+import { t3FrontendAccess, type ClusterJson } from '@agentlab/platform/cluster';
 import type { Rules } from '@agentlab/platform/netbird';
 
 export const GATE = 'gate'; // X-Agentlab-Agent for the gate's own pages
@@ -77,6 +77,9 @@ export class Config {
   readonly hubDomain: string;
   readonly coolifyDomain: string;
   readonly hooksDomain: string; // '' keeps webhooks off
+  // The address the T3 desktop's frontend is reached on when it is not a name of ours (the edge's address on Cloudflare's
+  // private network, this machine's NetBird address): it is the hub's site over plain http and never an HTTPS sign-in. '' none.
+  readonly frontendHost: string;
   readonly publishViaGate: boolean; // off keeps the published port's apps trusting their bind address
   readonly publishedOwner: string; // the person the published port serves: the first agent's owner
   readonly name: string;
@@ -110,6 +113,10 @@ export class Config {
     this.hubDomain = hostOf(raw.hub_domain);
     this.coolifyDomain = hostOf(raw.coolify_domain);
     this.hooksDomain = hostOf(raw.hooks_domain);
+    const frontend = t3FrontendAccess(raw);
+    const frontendHost =
+      frontend.route === 'edge' || frontend.route === 'warp' ? hostOf(new URL(frontend.url).host) : '';
+    this.frontendHost = frontendHost === this.domain ? '' : frontendHost;
     this.publishViaGate = raw.publish_via_gate;
     this.name = raw.name || 'agentlab';
   }
@@ -158,6 +165,7 @@ export class Config {
     const place = SITES[site?.trim().toLowerCase() ?? ''] ?? '';
     if (place === 'published') return this.publishViaGate && this.publishedOwner ? 'published' : '';
     const host = hostOf(rawHost);
+    if (host && host === this.frontendHost) return place === 'hub' ? 'hub' : '';
     const names = new Set([this.domain, this.hubDomain, this.coolifyDomain, this.hooksDomain].filter(Boolean));
     if (!host || !names.has(host)) return '';
     if (site !== undefined) {

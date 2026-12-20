@@ -1,5 +1,6 @@
 // What a resolved cluster says about itself and where its state files are: no reading, no writing.
 import {
+  isPrivateNetwork,
   portsOnly as portsOnlyCluster,
   publicCluster,
   type Agent,
@@ -47,7 +48,7 @@ export function toJson(cfg: Cluster): string {
 }
 
 export function privateNetwork(cfg: Cluster): boolean {
-  return cfg.auth.mode === 'cloudflare-access' && cfg.auth.cloudflare.network === 'private';
+  return isPrivateNetwork(cfg);
 }
 
 export function privateHttps(cfg: Cluster): boolean {

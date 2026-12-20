@@ -8,9 +8,19 @@ import { NetworkApiService, type NetworkApi } from './api.service.ts';
 import { NetworkClientService, type NetworkClient } from './client.service.ts';
 import { NetworkGateService, type NetworkGate } from './gate.service.ts';
 import { NetworkProbeService, type NetworkProbe } from './probe.service.ts';
-import { named, type Cloud, type CloudflareApi } from './utils/cloud.ts';
+import { isOurs, named, type Cloud, type CloudflareApi } from './utils/cloud.ts';
+import { wanted as gatewayRules } from './utils/gateway.ts';
 import { covered443, obj, objs, s, same } from './utils/json.ts';
-import { CALLBACK, CERT_WARN_DAYS, gateDir, GATE_FILES, privateHosts, signedInHosts } from './utils/names.ts';
+import {
+  CALLBACK,
+  CERT_WARN_DAYS,
+  frontendPort,
+  FRONTEND_CIDR,
+  gateDir,
+  GATE_FILES,
+  privateHosts,
+  signedInHosts,
+} from './utils/names.ts';
 import { parseNetwork, netText, within, type Net } from './utils/net.ts';
 import { CLIENT_SESSION_FIX, GATEWAY_PROXY_FIX, PERMISSIONS } from './utils/permissions.ts';
 import { REAUTH, routedThrough } from './utils/reauth.ts';
@@ -194,6 +204,75 @@ export class NetworkChecksService extends Context.Service<NetworkChecksService, 
         return out;
       });
 
+    // The T3 desktop's frontend on the edge's address over WARP: its tunnel route, the Access application's destination,
+    // Gateway's port, and the device profiles that must send the address through the client.
+    const frontend = (cloud: Cloud, app: Json | undefined): Effect.Effect<Fact[]> =>
+      Effect.gen(function* checking() {
+        const { cfg, api: cloudflare, account } = cloud;
+        const port = frontendPort(cfg);
+        const out: Fact[] = [];
+        const routes = yield* tryRead(cloudflare.list('GET', `/accounts/${account}/teamnet/routes?is_deleted=false`));
+        out.push([
+          'frontend-route',
+          routes === undefined || routes.some((r) => r['network'] === FRONTEND_CIDR && r['comment'] === cloud.name),
+          routes === undefined
+            ? `couldn't read the tunnel IP routes with this token: check ${FRONTEND_CIDR} is routed over the tunnel`
+            : `${FRONTEND_CIDR} is routed over the tunnel (the T3 desktop's frontend)`,
+          `agentctl cloudflare setup (add "${PERMISSIONS.routes}" to the token if it refuses)`,
+          routes === undefined ? 'info' : 'error',
+        ]);
+        const destined = objs(app?.['destinations']).some(
+          (d) => d['type'] === 'private' && d['cidr'] === FRONTEND_CIDR && d['port_range'] === String(port),
+        );
+        out.push([
+          'frontend-access',
+          destined,
+          `the Access application covers ${FRONTEND_CIDR} on port ${port} (the T3 desktop's frontend)`,
+          'agentctl cloudflare setup',
+          'error',
+        ]);
+        const rules = yield* tryRead(cloudflare.list('GET', `/accounts/${account}/gateway/rules`));
+        const want = gatewayRules(cfg)[0]?.traffic;
+        out.push([
+          'frontend-gateway',
+          rules === undefined || rules.some((r) => isOurs(cloud, r) && r['traffic'] === want),
+          rules === undefined
+            ? `couldn't read the Gateway rules with this token: check agentlab's rule allows port ${port}`
+            : `agentlab's Gateway rule allows port ${port} at the edge's address`,
+          'agentctl cloudflare setup',
+          rules === undefined ? 'info' : 'error',
+        ]);
+        const profiles = yield* tryRead(client.frontendGaps(cfg, cloudflare, account));
+        if (profiles === undefined) {
+          out.push(['frontend-profile', true, "couldn't read the device profiles with this token", '', 'info']);
+          return out;
+        }
+        const short = profiles.filter((g) => g.add);
+        out.push([
+          'frontend-profile',
+          !short.length,
+          short.length
+            ? `the ${short.map((g) => g.profile).join(', ')} device profile is in Include mode without ${FRONTEND_CIDR}: ` +
+              "the T3 desktop's frontend does not go through the client"
+            : `Include-mode device profiles send ${FRONTEND_CIDR} through the client`,
+          'agentctl cloudflare setup',
+          'error',
+        ]);
+        const excluded = profiles.filter((g) => g.excluded.length);
+        if (excluded.length) {
+          out.push([
+            'frontend-excluded',
+            false,
+            excluded.map((g) => `the ${g.profile} device profile excludes ${g.excluded.join(', ')}`).join('; ') +
+              `: ${FRONTEND_CIDR} stays outside the client, so the T3 desktop's frontend is not reached`,
+            'remove or narrow that entry in Zero Trust → Team & Resources → Devices → Device profiles → Split Tunnels ' +
+              `(agentlab never edits an Exclude list), e.g. exclude only the ranges you need around ${FRONTEND_CIDR}`,
+            'error',
+          ]);
+        }
+        return out;
+      });
+
     const clientOnly = (cfg: Cluster, fetcher?: Fetch): Effect.Effect<Fact[], NetworkFailure> =>
       Effect.gen(function* checking() {
         const cloudflare = yield* api.open(cfg, fetcher);
@@ -347,6 +426,7 @@ export class NetworkChecksService extends Context.Service<NetworkChecksService, 
             'error',
           ]);
           out.push(...(yield* enrollmentExposure(cfg, cloudflare, account, apps, cloud.name)));
+          if (frontendPort(cfg)) out.push(...(yield* frontend(cloud, app)));
         }
         if (privateHttps(cfg)) out.push(...(yield* https(cloud, apps, app, orgSignIn)));
         if (cfg.auth.cloudflare.require_warp) {

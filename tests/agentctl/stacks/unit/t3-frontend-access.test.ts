@@ -7,7 +7,7 @@ import { Effect } from 'effect';
 import { stepVars } from '#agentctl/src/features/setup/utils/install.ts';
 import { render } from '#agentctl/src/features/stacks/index.ts';
 import type * as config from '#tests/agentctl/support/config.ts';
-import { at, BASE, NETBIRD, ONE, PUBLIC, quiet, resolve } from '#tests/agentctl/support/helpers.ts';
+import { at, BASE, HTTPS, NETBIRD, ONE, problems, PUBLIC, quiet, resolve } from '#tests/agentctl/support/helpers.ts';
 import { utilWith } from '#tests/agentctl/support/layers.ts';
 import { stacksOver } from '#tests/agentctl/support/stacks.ts';
 
@@ -35,8 +35,14 @@ const ports = (text: string): string =>
   text.replace(/\[\[agents\]\]\nid = "omar"\nowner = "sara@example.com"\n/, '') +
   '\n[agents.publish]\nt3 = 7111\n\n[hub]\npublish = 7190\n';
 
+// Cloudflare's private network asks for its frontend port: opt in, over plain http or private HTTPS
+const WARP = `${BASE}\n[hub]\nt3_frontend_https_port = 8444\n`;
+const WARP_HTTPS = `${HTTPS}\n[hub]\nt3_frontend_https_port = 8444\n`;
+
 const MODES: [string, string, T3FrontendRoute][] = [
   ['Cloudflare Access, private network', BASE, 'off'],
+  ['Cloudflare Access, private network, frontend port set', WARP, 'warp'],
+  ['Cloudflare Access, private HTTPS, frontend port set', WARP_HTTPS, 'warp'],
   ['Cloudflare Access, public names', PUBLIC, 'off'],
   ['tinyauth', TINYAUTH, 'off'],
   ['Tailscale ingress', ONE, 'edge'],
@@ -55,21 +61,23 @@ describe('each access method', () => {
     const dynamic = render.edge(cfg);
     // a service exists exactly where a route does, and only a published route opens a host port
     expect(Object.keys(core).includes('t3-frontend')).toBe(route !== 'off');
-    if (route === 'edge') expect(at(core['t3-frontend'], 'ports')).toBeUndefined();
+    if (route === 'edge' || route === 'warp') expect(at(core['t3-frontend'], 'ports')).toBeUndefined();
     if (route === 'published') expect(at(core['t3-frontend'], 'ports')).toHaveLength(1);
-    // the edge has the frontend's entrypoint and routers only for the edge route
-    expect(edgeCommand.includes('t3ingress')).toBe(route === 'edge');
-    expect(JSON.stringify(dynamic).includes('t3-frontend')).toBe(route === 'edge');
-    // the address is private, and plain http appears only on a published port (tailnet or LAN)
+    // the edge has the frontend's entrypoint and routers only through the edge
+    const gated = route === 'edge' || route === 'warp';
+    expect(edgeCommand.includes('t3ingress')).toBe(gated);
+    expect(JSON.stringify(dynamic).includes('t3-frontend')).toBe(gated);
+    // the address is private, and plain http appears only on a published port (tailnet or LAN) or inside the client's tunnel
     if (route === 'off') expect(access.url).toBe('');
     if (route === 'edge') expect(access.url).toBe(`https://${cfg.domain}:8444`);
+    if (route === 'warp') expect(access.url).toBe('http://10.207.0.2:8444');
     if (route === 'published') expect(access.url).toBe(`http://${cfg.domain}:7193`);
     // a mode with no route says why, plainly
     if (route === 'off') expect(access.note).not.toBe('');
   });
 
   test('an off mode makes no route, however it is configured', () => {
-    for (const text of [BASE, PUBLIC, TINYAUTH, NONE]) {
+    for (const text of [PUBLIC, TINYAUTH, NONE]) {
       const cfg = resolve(text, { hub__t3_frontend_https_port: 9443 });
       expect(t3FrontendAccess(cfg).route).toBe('off');
       expect(render.tailnetServes(cfg)).toEqual([]);
@@ -94,7 +102,7 @@ describe('the overlay’s reads of the hub (/agentlab/nav, /agentlab/thread)', (
       const cfg = resolve(text);
       const service = coreOf(cfg).services['t3-frontend'];
       const networks = Object.keys(at(service, 'networks') as object);
-      if (route === 'edge') {
+      if (route === 'edge' || route === 'warp') {
         // behind the gate: the hub, by its own name, with the gate's identity (whose proof the hub checks) passed on
         expect(envOf(cfg)).toMatchObject({ T3_FRONTEND_HUB: 'http://hub:8080', T3_FRONTEND_HUB_IDENTITY: 'forward' });
         expect(networks).toEqual(['agentlab-edge']);
@@ -194,7 +202,8 @@ describe('with published ports (no edge)', () => {
 describe('NetBird', () => {
   test('the edge route: its own entrypoint on the NetBird address, plain http, the same gate as the hub', () => {
     const cfg = resolve(NETBIRD);
-    expect(t3FrontendAccess(cfg)).toEqual({ route: 'edge', url: 'http://agents.example.com:8444', note: '' });
+    // the desktop refuses a NetBird name, so it is given the machine's NetBird address
+    expect(t3FrontendAccess(cfg)).toEqual({ route: 'edge', url: 'http://100.64.1.5:8444', note: '' });
     expect(String(at(edgeServiceOf(cfg), 'command'))).toContain('t3ingress');
     expect(at(edgeServiceOf(cfg), 'ports')).toContain('100.64.1.5:8444:8091');
     expect(JSON.stringify(render.edge(cfg))).toContain('t3-frontend');
@@ -206,5 +215,102 @@ describe('NetBird', () => {
     const cfg = resolve(ports(NETBIRD.replace('owner = "omar@example.com"', 'owner = "sara@example.com"')));
     expect(t3FrontendAccess(cfg).route).toBe('published');
     expect(render.tailnetServes(cfg)).toEqual([]);
+  });
+
+  test('the host firewall holds the frontend’s port to the NetBird interface with the hub’s and the agents’', () => {
+    expect(render.firewall(resolve(NETBIRD))).toContain('tcp dport { 8088, 8090, 8091 } ct state new counter drop');
+  });
+});
+
+describe('Cloudflare private network (WARP)', () => {
+  const cfg = resolve(WARP);
+  const dynamic = render.edge(cfg);
+  const without = resolve(BASE); // the same cluster with no frontend port
+
+  test('the edge listens for it inside its container on the frontend port: no host port', () => {
+    const service = edgeServiceOf(cfg);
+    expect(at(service, 'command')).toContain('--entrypoints.t3ingress.address=:8444');
+    expect(at(service, 'ports')).toEqual(at(edgeServiceOf(without), 'ports'));
+    expect(JSON.stringify(at(service, 'ports'))).not.toContain('8444');
+    expect(at(service, 'networks', 'agentlab-edge', 'ipv4_address')).toBe('10.207.0.2'); // cloudflared dials this address
+  });
+
+  test('is routed through the gate as the hub’s site, then to the frontend, on its own entrypoint and no TLS', () => {
+    const entry = at(dynamic, 'http', 'routers', 'in-t3-frontend');
+    expect(at(entry, 'entryPoints')).toEqual(['t3ingress']);
+    expect(at(entry, 'middlewares')).toEqual(['site-t3-frontend', 'gate', 'to-t3-frontend']);
+    expect(at(entry, 'tls')).toBeUndefined();
+    expect(at(dynamic, 'http', 'middlewares', 'site-t3-frontend', 'headers', 'customRequestHeaders')).toMatchObject({
+      'X-Agentlab-Site': 'hub',
+      'X-Agentlab-Target': '',
+    });
+    const behind = at(dynamic, 'http', 'routers', 't3-frontend');
+    expect(at(behind, 'entryPoints')).toEqual(['routed']);
+    expect(String(at(behind, 'rule'))).toContain('X-Agentlab-Target');
+  });
+
+  test('has exactly the hub’s sign-in in front of it, with and without private HTTPS', () => {
+    for (const text of [WARP, WARP_HTTPS]) {
+      const routers = at(render.edge(resolve(text)), 'http', 'routers');
+      const signIn = (name: string) =>
+        (at(routers, name, 'middlewares') as string[]).filter((m) => !m.startsWith('site-') && !m.startsWith('to-'));
+      expect(signIn('in-t3-frontend')).toEqual(signIn('in-hub'));
+      expect(signIn('in-t3-frontend')).toContain('gate');
+    }
+  });
+
+  test('is a service on the edge network only, with the gate’s identity passed to the hub', () => {
+    const service = coreOf(cfg).services['t3-frontend'];
+    expect(at(service, 'ports')).toBeUndefined();
+    expect(Object.keys(at(service, 'networks') as object)).toEqual(['agentlab-edge']);
+  });
+
+  test('changes nothing else: the host firewall, tailscale serve, the names cloudflared dials', () => {
+    expect(render.firewall(cfg)).toBe(render.firewall(without));
+    expect(render.tailnetServes(cfg)).toEqual([]);
+    expect(stepVars(cfg, '/etc/agentlab/cluster.toml')).toEqual(stepVars(without, '/etc/agentlab/cluster.toml'));
+    expect(at(coreOf(cfg).services['cloudflared'], 'extra_hosts')).toEqual(
+      at(coreOf(without).services['cloudflared'], 'extra_hosts'),
+    );
+  });
+
+  test('without its port nothing is added to the edge', () => {
+    expect(at(edgeServiceOf(without), 'command')).not.toContain('--entrypoints.t3ingress.address=:8444');
+    expect(JSON.stringify(render.edge(without))).not.toContain('t3-frontend');
+    expect(Object.keys(coreOf(without).services)).not.toContain('t3-frontend');
+  });
+
+  test('may not take a port the edge itself listens on', () => {
+    for (const taken of [80, 443, 8082, 8089, 8443]) {
+      expect(problems(WARP, { hub__t3_frontend_https_port: taken })).toContain('t3_frontend_https_port');
+    }
+  });
+});
+
+describe('what the change leaves as it was', () => {
+  const tailscale = resolve(ONE);
+  const published = resolve(ports(ONE));
+
+  test('Tailscale ingress: the loopback entrypoint, `tailscale serve`, the hub’s sign-in', () => {
+    expect(at(edgeServiceOf(tailscale), 'ports')).toEqual([
+      '127.0.0.1:8088:8088',
+      '127.0.0.1:8090:8090',
+      '127.0.0.1:8091:8091',
+    ]);
+    expect(at(edgeServiceOf(tailscale), 'command')).toContain('--entrypoints.t3ingress.address=:8091');
+    expect(at(coreOf(tailscale).services['t3-frontend'], 'ports')).toBeUndefined();
+    expect(at(render.edge(tailscale), 'http', 'routers', 'in-t3-frontend')).toEqual({
+      entryPoints: ['t3ingress'],
+      rule: 'PathPrefix(`/`)',
+      service: 'pass2',
+      middlewares: ['site-t3-frontend', 'gate', 'to-t3-frontend'],
+    });
+    expect(render.tailnetServes(tailscale)).toEqual([{ https: 8444, target: 'http://127.0.0.1:8091' }]);
+  });
+
+  test('published ports: a host port of its own, no edge entrypoint, no route through the gate', () => {
+    expect(at(coreOf(published).services['t3-frontend'], 'ports')).toEqual(['127.0.0.1:7193:8080']);
+    expect(String(at(edgeServiceOf(published), 'command'))).not.toContain('t3ingress');
+    expect(JSON.stringify(render.edge(published))).not.toContain('t3-frontend');
   });
 });

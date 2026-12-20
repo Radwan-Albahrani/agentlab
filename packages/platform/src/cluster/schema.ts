@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import { accountProblem, CHAT_APPS } from '@agentlab/core/chat-apps';
 import { CHANNEL_ID } from '@agentlab/core/names';
+import { isPrivateAddress } from '@agentlab/platform/utils/address';
 
 export const AUTH_MODES = ['cloudflare-access', 'tailscale', 'netbird', 'tinyauth', 'none'] as const;
 export const INGRESSES = ['cloudflared', 'tailscale', 'netbird', 'public', 'loopback'] as const;
@@ -242,13 +243,24 @@ export function portsOnly(c: Pick<ClusterJson, 'hub' | 'agents'>): boolean {
   return Boolean(c.hub.publish) && c.agents.length > 0 && c.agents.every((a) => 't3' in a.publish);
 }
 
+// The edge's fixed address on the edge network, below its .128/25 pool: cloudflared reaches the cluster's names there.
+export const EDGE_IP = '10.207.0.2';
+
+// Cloudflare's private network: nothing is published, devices on the Cloudflare One client reach the names through the tunnel.
+export function isPrivateNetwork(c: Pick<ClusterJson, 'auth'>): boolean {
+  return c.auth.mode === 'cloudflare-access' && c.auth.cloudflare.network === 'private';
+}
+
 // How the T3 desktop reaches its frontend, from the same settings that decide how the hub is reached: never a route the
 // hub lacks, never one with less in front of it. `published`: the hub's own published-port exposure (tailnet or LAN, no
 // gate); `serve`: that port again, given tailnet HTTPS by `tailscale serve` (private to the tailnet, never Funnel);
-// `edge`: Tailscale ingress, through the edge and the gate exactly as the hub (the desktop's requests carry the
-// tailnet identity `tailscale serve` adds); `off`: not served. Cloudflare and tinyauth names are public hosts behind a
-// sign-in that needs cookies: the desktop loads only private addresses and sends none, so those modes get no route.
-export type T3FrontendRoute = 'off' | 'published' | 'serve' | 'edge';
+// `edge`: Tailscale or NetBird ingress, through the edge and the gate exactly as the hub (Tailscale: the desktop's
+// requests carry the tailnet identity `tailscale serve` adds; NetBird: the peer's address is the identity);
+// `warp`: Cloudflare's private network, plain http to the edge's address, which the Cloudflare One client encrypts and
+// Access signs people in on, handing the gate its token without cookies; `off`: not served. Public Cloudflare and
+// tinyauth names are public hosts behind a sign-in that needs cookies: the desktop loads only private addresses and
+// sends none, so those modes get no route.
+export type T3FrontendRoute = 'off' | 'published' | 'serve' | 'edge' | 'warp';
 
 export interface T3FrontendAccess {
   route: T3FrontendRoute;
@@ -261,17 +273,36 @@ type FrontendSettings = Pick<ClusterJson, 'domain' | 'hub' | 'auth' | 'agents'>;
 export function t3FrontendAccess(c: FrontendSettings): T3FrontendAccess {
   const { t3_frontend_port: port, t3_frontend_https_port: https, publish } = c.hub;
   if (!port) return { route: 'off', url: '', note: '' };
+  const needPort = {
+    route: 'off',
+    url: '',
+    note: 'Set [hub] t3_frontend_https_port: the port it is served on.',
+  } as const;
+  if (isPrivateNetwork(c)) {
+    return https ? { route: 'warp', url: `http://${EDGE_IP}:${https}`, note: '' } : needPort;
+  }
   if (sharedName(c) && !portsOnly(c)) {
-    return https
-      ? { route: 'edge', url: `${edgeScheme(c)}://${c.domain}:${https}`, note: '' }
-      : { route: 'off', url: '', note: 'Set [hub] t3_frontend_https_port: the port it is served on.' };
+    if (!https) return needPort;
+    if (c.auth.ingress !== 'netbird')
+      return { route: 'edge', url: `${edgeScheme(c)}://${c.domain}:${https}`, note: '' };
+    // the desktop refuses a *.netbird.cloud name but takes a private address, so it is given the machine's NetBird IP
+    const address = c.auth.netbird.address;
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(address) && isPrivateAddress(address)) {
+      return { route: 'edge', url: `http://${address}:${https}`, note: '' };
+    }
+    return {
+      route: 'off',
+      url: '',
+      note: "Set [auth.netbird] address to this machine's NetBird IP: the T3 desktop app loads only private addresses, not a NetBird name.",
+    };
   }
   if (!publish) {
     const note =
       c.auth.mode === 'none'
         ? 'Publish the hub ([hub] publish) to serve it: the T3 desktop app loads only private addresses.'
-        : 'The T3 desktop app loads only private addresses (tailnet, LAN) and sends no cookies, so a public name behind ' +
-          "a sign-in (Cloudflare Access, tinyauth) can't serve it. Use Tailscale ingress or published ports.";
+        : 'The T3 desktop app loads only private addresses (a private IP, a tailnet or .lan name) and sends no cookies, ' +
+          "so a public name behind a sign-in (Cloudflare's public network, tinyauth) can't serve it. Use Tailscale or " +
+          'NetBird ingress, Cloudflare private network (WARP) or published ports.';
     return { route: 'off', url: '', note };
   }
   // `tailscale serve` is Tailscale's: with NetBird the published port is the route

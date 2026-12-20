@@ -233,7 +233,8 @@ export class SessionsService extends Context.Service<
         if (place === 'published') return yield* published(cfg, h);
         if (crossSiteTool(h)) return yield* deny(h, host, '-', 'cross-site request to an agent tool');
         let email: string | undefined;
-        if (cfg.https && place) {
+        // the frontend's own address is plain http inside the client's tunnel: Access's token, never the HTTPS sign-in
+        if (cfg.https && place && hostOf(host) !== cfg.frontendHost) {
           if (forwardedScheme(h['x-forwarded-proto']) === 'https') {
             const outcome = yield* signedIn(cfg, hostOf(host), h);
             if ('answered' in outcome) return outcome.answered; // off to sign in, back from it, or refused

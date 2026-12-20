@@ -9,7 +9,7 @@ import { NetworkHttpsService, type NetworkHttps } from './https.service.ts';
 import { named, type Cloud } from './utils/cloud.ts';
 import { deniedNeeds } from './utils/denied.ts';
 import { destinations, hasPort443, obj, objs, rules, s, same } from './utils/json.ts';
-import { people, pairHosts, signedInHosts } from './utils/names.ts';
+import { frontendPort, FRONTEND_CIDR, people, pairHosts, signedInHosts } from './utils/names.ts';
 import { APP_READ_ONLY, PERMISSIONS } from './utils/permissions.ts';
 import { loginMethods } from './utils/reauth.ts';
 import type { NetworkFailure } from './utils/types.ts';
@@ -208,6 +208,10 @@ export class NetworkAccessService extends Context.Service<NetworkAccessService, 
           );
           if (ports.includes('443')) {
             dests.push(...pairHosts(cfg).map((h) => ({ type: 'private', hostname: h, port_range: '443' })));
+          }
+          // the T3 desktop's frontend: the edge's address itself, which the desktop is given as an IP
+          if (frontendPort(cfg)) {
+            dests.push({ type: 'private', cidr: FRONTEND_CIDR, port_range: String(frontendPort(cfg)) });
           }
         }
         const aud = yield* app(cloud, '', signedInHosts(cfg), policyId, idps, priv, dests);
