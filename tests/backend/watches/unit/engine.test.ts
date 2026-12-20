@@ -340,6 +340,7 @@ function setup(): Rig {
   // the keeper's own schedule is its feature's test; here it is only the state the watches read
   const unscheduled: SigninJobs = {
     every: () => Promise.resolve(),
+    at: () => Promise.resolve(),
     unschedule: () => Promise.resolve(),
     scheduled: () => Promise.resolve([]),
   };

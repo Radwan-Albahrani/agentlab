@@ -59,6 +59,8 @@ export {
   dueAt,
   intervalOf,
   REFRESH_STUCK_MS,
+  RENEW_LEAD_MS,
+  RENEW_WINDOW_MS,
   SigninKeeper,
   type SigninDeps,
   type SigninJobs,

@@ -17,6 +17,7 @@ export const signinCheck = defineJob({
 
 const PREFIX = 'connector-signin-';
 const keyOf = (server: string) => `${PREFIX}${server}`;
+const renewalOf = (server: string) => `connector-renewal-${server}`; // the one timed check's job id
 
 export function bullSigninJobs(queue: Queue): SigninJobs {
   return {
@@ -29,8 +30,21 @@ export function bullSigninJobs(queue: Queue): SigninJobs {
         { name: signinCheck.name, data: signinCheck.schema.parse({ server }), opts: signinCheck.options },
       );
     },
+    at: async (server, atMs) => {
+      const id = renewalOf(server);
+      const delay = Math.max(0, atMs - Date.now());
+      const found = await queue.getJob(id);
+      if (found && (await found.isDelayed()) && Math.abs(found.timestamp + found.delay - atMs) < 1000) return;
+      await found?.remove().catch(() => undefined); // a running one finishes; the next align sets the time again
+      await queue.add(signinCheck.name, signinCheck.schema.parse({ server }), {
+        ...signinCheck.options,
+        jobId: id,
+        delay,
+      });
+    },
     unschedule: async (server) => {
       await queue.removeJobScheduler(keyOf(server));
+      await (await queue.getJob(renewalOf(server)))?.remove().catch(() => undefined);
     },
     scheduled: async () =>
       (await queue.getJobSchedulers())

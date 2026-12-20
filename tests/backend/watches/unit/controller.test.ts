@@ -72,7 +72,12 @@ beforeEach(async () => {
       opened.db,
       ctx,
       mcp,
-      { every: () => Promise.resolve(), unschedule: () => Promise.resolve(), scheduled: () => Promise.resolve([]) },
+      {
+        every: () => Promise.resolve(),
+        at: () => Promise.resolve(),
+        unschedule: () => Promise.resolve(),
+        scheduled: () => Promise.resolve([]),
+      },
       () => 0,
     ),
     gh: () => Promise.resolve({ code: 1, out: 'no GitHub here' }),

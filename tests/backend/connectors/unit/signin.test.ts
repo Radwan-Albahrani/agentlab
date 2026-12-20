@@ -12,6 +12,8 @@ import {
   intervalOf,
   McpError,
   REFRESH_STUCK_MS,
+  RENEW_LEAD_MS,
+  RENEW_WINDOW_MS,
   SigninKeeper,
   type SigninJobs,
   type SigninRow,
@@ -45,13 +47,19 @@ function rig() {
     all: () => [...rows.values()],
   };
   const scheduled = new Map<string, number>();
+  const timed = new Map<string, number>(); // each connector's one timed check (its renewal)
   const jobs: SigninJobs = {
     every: (server, everyMs) => {
       scheduled.set(server, everyMs);
       return Promise.resolve();
     },
+    at: (server, atMs) => {
+      timed.set(server, atMs);
+      return Promise.resolve();
+    },
     unschedule: (server) => {
       scheduled.delete(server);
+      timed.delete(server);
       return Promise.resolve();
     },
     scheduled: () => Promise.resolve([...scheduled.keys()]),
@@ -94,7 +102,7 @@ function rig() {
   const signOut = (name: string) => {
     rmSync(tokenFile(name), { force: true });
   };
-  return { ctx, keeper, rows, scheduled, calls, pool, told, stored, signIn, signOut };
+  return { ctx, keeper, rows, scheduled, timed, calls, pool, told, stored, signIn, signOut };
 }
 
 const shared = (...names: string[]) => Object.fromEntries(names.map((n) => [n, { url: urlOf(n), shared: true }]));
@@ -118,14 +126,12 @@ describe('how often a connector is looked at', () => {
     expect(backoffOf(20 * MINUTE_MS, 5)).toBe(30 * MINUTE_MS);
   });
 
-  test('a token is due for renewal once less than half of its lifetime is left', () => {
+  test('a token is due for renewal inside the minute in which mcp-remote renews it, or past its expiry', () => {
     const t = (expiresAt: number, lifetimeMs: number): Tokens => ({ expiresAt, lifetimeMs, writtenAt: 0 });
-    expect(dueAt(t(NOW + 31 * MINUTE_MS, HOUR_MS), NOW)).toBe(false);
-    expect(dueAt(t(NOW + 29 * MINUTE_MS, HOUR_MS), NOW)).toBe(true);
+    expect(dueAt(t(NOW + RENEW_WINDOW_MS + 1, HOUR_MS), NOW)).toBe(false);
+    expect(dueAt(t(NOW + RENEW_LEAD_MS, HOUR_MS), NOW)).toBe(true);
     expect(dueAt(t(NOW - 1, HOUR_MS), NOW)).toBe(true);
-    // a lifetime nothing says: the last ten minutes
-    expect(dueAt(t(NOW + 11 * MINUTE_MS, 0), NOW)).toBe(false);
-    expect(dueAt(t(NOW + 9 * MINUTE_MS, 0), NOW)).toBe(true);
+    expect(dueAt(t(NOW + 29 * MINUTE_MS, 0), NOW)).toBe(false);
   });
 });
 
@@ -223,13 +229,17 @@ describe('what is on the schedule', () => {
 });
 
 describe('renewing a token', () => {
-  test('through the pool only when less than half of its lifetime is left, and mcp-remote’s new expiry is read back', async () => {
-    const { ctx, keeper, calls, pool, scheduled, stored, signIn } = rig();
+  test('at the check timed just before its expiry, through the pool, and mcp-remote’s new expiry is read back', async () => {
+    const { ctx, keeper, calls, pool, scheduled, timed, stored, signIn } = rig();
     stored(shared('cranl'));
     signIn('cranl', { expires_in: 3600, expires_at: NOW + 50 * MINUTE_MS });
-    expect(await keeper.check('cranl')).toBe('ok'); // connected, 50 minutes of 60 left
+    expect(await keeper.check('cranl')).toBe('ok'); // connected, 50 minutes left: nothing to renew yet
     expect(calls).toEqual([]);
-    ctx.clock += 25 * MINUTE_MS; // 25 left: more than half is spent
+    expect(timed.get('cranl')).toBe(NOW + 50 * MINUTE_MS - RENEW_LEAD_MS);
+    ctx.clock += 25 * MINUTE_MS; // a periodic check halfway: mcp-remote would not renew yet, so it is not asked
+    expect(await keeper.check('cranl')).toBe('ok');
+    expect(calls).toEqual([]);
+    ctx.clock = NOW + 50 * MINUTE_MS - RENEW_LEAD_MS; // the timed check
     pool.onCall = () => {
       signIn('cranl', { expires_in: 3600, expires_at: ctx.clock + HOUR_MS }); // mcp-remote renewed it on the way
     };
@@ -237,16 +247,27 @@ describe('renewing a token', () => {
     expect(calls).toEqual([{ server: 'cranl', keepMs: 0 }]);
     expect(keeper.snapshot('cranl').context).toMatchObject({ expiresAt: ctx.clock + HOUR_MS, failures: 0 });
     expect(scheduled.get('cranl')).toBe(20 * MINUTE_MS);
+    expect(timed.get('cranl')).toBe(ctx.clock + HOUR_MS - RENEW_LEAD_MS); // the next renewal is timed again
     // a fresh token is left alone
     expect(await keeper.check('cranl')).toBe('ok');
     expect(calls.length).toBe(1);
   });
 
+  test('a renewal that leaves the old token in the file failed', async () => {
+    const { ctx, keeper, calls, stored, signIn } = rig();
+    stored(shared('linear'));
+    signIn('linear', { expires_in: 86_100, expires_at: NOW + RENEW_LEAD_MS });
+    expect(await keeper.check('linear')).toBe('ok'); // due at once; the pool answers but nothing was renewed
+    expect(calls.length).toBe(1);
+    expect(keeper.snapshot('linear').context).toMatchObject({ failures: 1 });
+    expect(ctx.clock).toBe(NOW);
+  });
+
   test('a short-lived token keeps its pooled process open until the check after next', async () => {
     const { keeper, calls, stored, signIn } = rig();
     stored(shared('axiom'));
-    signIn('axiom', { expires_in: 300, expires_at: NOW + sec(100) });
-    await keeper.check('axiom'); // connected, and 100 s of 300 left: renewed at once
+    signIn('axiom', { expires_in: 300, expires_at: NOW + sec(30) });
+    await keeper.check('axiom'); // connected, and 30 s left: renewed at once
     expect(calls).toEqual([{ server: 'axiom', keepMs: 200_000 }]);
   });
 
@@ -270,8 +291,8 @@ describe('a refusal', () => {
   test('mcp-remote asking for a browser sign-in needs the owner; the schedule stays, and a new sign-in puts it right', async () => {
     const { ctx, keeper, calls, pool, scheduled, told, stored, signIn } = rig();
     stored(shared('cranl'));
-    signIn('cranl', { expires_in: 3600, expires_at: NOW + 20 * MINUTE_MS });
-    expect(await keeper.check('cranl')).toBe('ok'); // connected, and renewed at once: 20 of 60 minutes left
+    signIn('cranl', { expires_in: 3600, expires_at: NOW + sec(20) });
+    expect(await keeper.check('cranl')).toBe('ok'); // connected, and due at once: 20 s left
     expect(calls.length).toBe(1);
     pool.outcome = 'auth';
     ctx.clock += MINUTE_MS;
@@ -338,7 +359,7 @@ describe('a network failure', () => {
     signIn('axiom', { expires_in: 300, expires_at: NOW + sec(200) });
     await keeper.check('axiom'); // connected, 200 s of 300 left
     pool.outcome = 'down';
-    ctx.clock += sec(120); // 80 s left: due
+    ctx.clock += sec(150); // 50 s left: due
     expect(await keeper.check('axiom')).toBe('ok');
     expect([keeper.snapshot('axiom').context.failures, scheduled.get('axiom')]).toEqual([1, 200_000]);
     ctx.clock += sec(100); // past expiry now, but only the second failure
@@ -359,15 +380,14 @@ describe('a network failure', () => {
     expect(told.at(-1)).toEqual(['axiom', 'ok']);
   });
 
-  test('a long-lived token that fails three times in a row is still ok while it has not run out', async () => {
+  test('a token that fails to renew more than three times in a row is still ok while it has not run out', async () => {
     const { ctx, keeper, pool, stored, signIn } = rig();
     stored(shared('linear'));
-    signIn('linear', { expires_in: 86_100, expires_at: NOW + 10 * HOUR_MS });
-    await keeper.check('linear');
+    signIn('linear', { expires_in: 86_100, expires_at: NOW + sec(50) });
     pool.outcome = 'down';
     for (let i = 0; i < 4; i++) {
-      ctx.clock += 30 * MINUTE_MS;
       expect(await keeper.check('linear')).toBe('ok');
+      ctx.clock += sec(5);
     }
     expect(keeper.snapshot('linear').context.failures).toBe(4);
   });

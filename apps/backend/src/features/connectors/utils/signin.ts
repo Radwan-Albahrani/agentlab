@@ -1,7 +1,8 @@
-// The keeper of the connectors' OAuth sign-ins. mcp-remote renews a token only when a request goes through it, and an idle
-// one never does, so a sign-in nobody used lapses unseen. Every shared connector that is signed in is looked at on its own
-// schedule (a third of its token's lifetime, 1 to 30 minutes), and when half of the lifetime is spent a call through the
-// shared pool makes mcp-remote renew under its own lease: the keeper never writes a token file. A refusal (mcp-remote asks
+// The keeper of the connectors' OAuth sign-ins. mcp-remote renews a token only when a request goes through it within its
+// last minute, and an idle one never does, so a sign-in nobody used lapses unseen. Every shared connector that is signed in
+// is looked at on its own schedule (a third of its token's lifetime, 1 to 30 minutes), and once more RENEW_LEAD_MS before
+// its token expires, when a call through the shared pool makes mcp-remote renew under its own lease: the keeper never
+// writes a token file. A renewal that leaves the old token in the file failed. A refusal (mcp-remote asks
 // for a browser sign-in, or its sign-in file is gone) is `needs_signin`, shown on the hub; a passing failure is tried
 // again later with a growing wait and changes nothing until it has happened FAILURES_TO_GIVE_UP times in a row.
 import { readJsonLoose } from '@agentlab/platform/files';
@@ -23,7 +24,8 @@ import { McpError, specOf, type Mcp } from './mcp-pool.ts';
 export const CHECK_MIN_MS = MINUTE_MS;
 export const CHECK_MAX_MS = 30 * MINUTE_MS;
 export const CHECK_DEFAULT_MS = 5 * MINUTE_MS; // a token whose lifetime is unknown
-export const AHEAD_DEFAULT_MS = 10 * MINUTE_MS; // the renewal's lead when the lifetime is unknown
+export const RENEW_WINDOW_MS = MINUTE_MS; // mcp-remote renews a token only this close to its expiry (0.18.3)
+export const RENEW_LEAD_MS = 30 * SECOND_MS; // the timed check's lead on the expiry, inside that window
 export const SHORT_LIVED_MS = 10 * MINUTE_MS; // a token living less than this keeps its process open between checks
 export const REFRESH_STUCK_MS = 10 * MINUTE_MS; // a renewal not back after this long lapsed (a crash mid-way)
 
@@ -36,9 +38,11 @@ export interface SigninDeps {
   mtimeMs: (file: string) => number;
 }
 
-// One schedule per connector: its check runs every `everyMs` until it is taken off.
+// One schedule per connector: its check runs every `everyMs` until it is taken off, and once at `atMs` (the renewal;
+// a newer time replaces it).
 export interface SigninJobs {
   every: (server: string, everyMs: number) => Promise<void>;
+  at: (server: string, atMs: number) => Promise<void>;
   unschedule: (server: string) => Promise<void>;
   scheduled: () => Promise<string[]>; // the connectors that have one
 }
@@ -64,10 +68,9 @@ export function intervalOf(lifetimeMs: number): number {
 export const backoffOf = (everyMs: number, failures: number): number =>
   Math.min(everyMs * (1 + failures), Math.max(everyMs, CHECK_MAX_MS));
 
-// Whether a token expiring at `expiresAt` is due for a renewal: less than half of its lifetime is left.
+// Whether a token is due for a renewal: it is inside the window in which mcp-remote renews it (or past its expiry).
 export function dueAt(t: Tokens, now: number): boolean {
-  const left = t.expiresAt - now;
-  return t.lifetimeMs > 0 ? left < t.lifetimeMs / 2 : left < AHEAD_DEFAULT_MS;
+  return t.expiresAt - now < RENEW_WINDOW_MS;
 }
 
 const live = (state: SigninState) => state === 'ok' || state === 'refreshing' || state === 'expired';
@@ -185,7 +188,9 @@ export class SigninKeeper {
     const keepMs = t.lifetimeMs > 0 && t.lifetimeMs < SHORT_LIVED_MS ? 2 * intervalOf(t.lifetimeMs) : 0;
     try {
       await this.deps.mcp.tools(server, keepMs);
-      go({ type: 'refreshed', expiresAt: this.tokens(server).expiresAt });
+      const after = this.tokens(server).expiresAt;
+      if (after > t.expiresAt) go({ type: 'refreshed', expiresAt: after });
+      else go({ type: 'refresh_failed', why: 'mcp-remote kept the old token', pastExpiry: t.expiresAt <= now });
     } catch (error) {
       if (error instanceof McpError && error.kind === 'auth') go({ type: 'auth_failed', why: error.message });
       else go({ type: 'refresh_failed', why: errorText(error).slice(0, 500), pastExpiry: t.expiresAt <= now });
@@ -210,7 +215,9 @@ export class SigninKeeper {
       return;
     }
     const snap = this.snapshot(server);
-    await jobs.every(server, backoffOf(intervalOf(this.tokens(server).lifetimeMs), snap.context.failures));
+    const t = this.tokens(server);
+    await jobs.every(server, backoffOf(intervalOf(t.lifetimeMs), snap.context.failures));
+    if (t.expiresAt > 0) await jobs.at(server, Math.max(ctx.now(), t.expiresAt - RENEW_LEAD_MS));
   }
 
   // Every shared connector that is signed in is on its schedule, and every one that is not is off it.

@@ -894,10 +894,11 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   watches read its state through the connectors index. A connector is registered when it is added or signed in and
   dropped when it is signed out or removed (the Accounts page's `mcp-*` buttons sync it; so does the start of Accounts).
   Each has a scheduler `connector-signin-<server>` on the agent queue (job `connector-signin`), every third of its
-  token's lifetime (`expires_in`, else `expires_at` minus the file's time) between 1 and 30 min. When less than half of the
-  lifetime is left, the keeper calls `tools/list` through the shared mcp-remote pool (`ConnectorsMcpService`, a token
-  of under 10 min keeps its process open so it can refresh itself); mcp-remote does the refresh and writes
-  `tokens.json`, agentlab never does. A refusal (mcp-remote asks for a browser sign-in, or the token file is gone after
+  token's lifetime (`expires_in`, else `expires_at` minus the file's time) between 1 and 30 min, and one delayed job
+  `connector-renewal-<server>` 30 s before the token expires (mcp-remote 0.18.3 renews only in a token's last minute).
+  Inside that minute the keeper calls `tools/list` through the shared mcp-remote pool (`ConnectorsMcpService`, a token
+  of under 10 min keeps its process open); mcp-remote does the refresh and writes `tokens.json`, agentlab never does,
+  and a call that leaves the old expiry in the file counts as a failed renewal. A refusal (mcp-remote asks for a browser sign-in, or the token file is gone after
   one) moves the connector to `needs_signin`; a network error or timeout is tried again at the next check, slower each
   time, and changes nothing until 3 in a row. The Connectors page shows a `needs_signin` connector as "Needs sign-in"
   with its sign-in button, Needs-you lists "Sign in to X again" (no push: Needs-you pushes only companion decisions), and
