@@ -362,7 +362,14 @@ export class Upstream {
         codex: { signedIn: agent === 'admin', detail: '', active: false },
         github: { signedIn: agent === 'admin', detail: 'example-admin', active: false },
       },
-      connectors: { linear: { name: 'Linear', added: true, signedIn: true } },
+      connectors: {
+        linear: {
+          name: 'Linear',
+          added: true,
+          signedIn: true,
+          ...(this.signinLost.has(agent) && { needsSignin: true }),
+        },
+      },
       onboarded: this.onboarded.has(agent),
       resources: { usedMB: 3100, limitMB: 12288, running: ['bun test'], waiting: [], paused: 0 },
       browserUp: agent === 'admin',
@@ -371,6 +378,9 @@ export class Upstream {
       codeIndex: this.codeIndex[agent] ?? null,
     };
   }
+
+  // The agents whose Linear sign-in the server turned down (their summary says so).
+  signinLost = new Set<string>();
 
   // The code index an agent reports in its summary: none unless a test sets one (codeIndexTrouble).
   codeIndex: Record<string, CodeIndexHealth> = {};

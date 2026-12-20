@@ -92,7 +92,7 @@ describe('the Claude.ai connectors switch', () => {
   test('round-trips through the page, its button and the setting', async () => {
     const ctx = testCtx();
     const signIns = new SignIns(ctx);
-    const read = async () => (await page(ctx, signIns, [])).claudeaiConnectors;
+    const read = async () => (await page(ctx, signIns, [], () => 'ok')).claudeaiConnectors;
     expect(await read()).toBe(false);
     expect(await act(ctx, signIns, { action: 'claudeai-connectors', on: true })).toBe('');
     expect(await read()).toBe(true);

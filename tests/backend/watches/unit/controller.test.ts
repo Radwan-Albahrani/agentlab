@@ -15,7 +15,7 @@ import { watches, watchHits } from '#tests/support/accounts/tables.ts';
 import { MIGRATIONS, type Db } from '#backend/src/core/database.ts';
 import { openMigrated } from '#tests/support/migrated.ts';
 import { testCtx } from '#tests/support/accounts/agent.ts';
-import { watchesOf, watchPartsOf } from '#tests/support/accounts/layers.ts';
+import { keeperOf, watchesOf, watchPartsOf } from '#tests/support/accounts/layers.ts';
 import type { WatchDeps } from '#backend/src/features/watches/utils/engine.ts';
 import { freshFix, moveFix, type FixContext, type FixEvent } from '#backend/src/features/watches/fix.machine.ts';
 import { planSeen } from '#backend/src/features/watches/utils/spec.ts';
@@ -60,13 +60,26 @@ beforeEach(async () => {
   writeFileSync(join(ctx.env.approvers, 'chat.pub'), keys.chat.public);
   const opened = openMigrated(join(dir, 'runs.db'), MIGRATIONS.accounts);
   close = opened.close;
+  const mcp = { tools: () => Promise.resolve([]), call: () => Promise.resolve({}), close: () => Promise.resolve() };
   d = {
     ctx,
     db: opened.db,
     ...watchPartsOf(opened.db, () => undefined),
     chats: {} as WatchDeps['chats'],
     t3: {} as WatchDeps['t3'],
-    mcp: { tools: () => Promise.resolve([]), call: () => Promise.resolve({}), close: () => Promise.resolve() },
+    mcp,
+    signin: keeperOf(
+      opened.db,
+      ctx,
+      mcp,
+      {
+        every: () => Promise.resolve(),
+        at: () => Promise.resolve(),
+        unschedule: () => Promise.resolve(),
+        scheduled: () => Promise.resolve([]),
+      },
+      () => 0,
+    ),
     gh: () => Promise.resolve({ code: 1, out: 'no GitHub here' }),
     jobs: {
       add: () => Promise.resolve(),

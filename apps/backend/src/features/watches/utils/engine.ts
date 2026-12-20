@@ -10,7 +10,7 @@
 // declined and the turn stopped. Triage, the looks into
 // claims and the fix run in the watch's own chat on the standard tier's model, set on each of those turns.
 import { basename, join } from 'node:path';
-import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
+import { DAY_MS, HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 import { getDomain } from 'tldts';
 import type { ActInput, Called, Evidence, NoticeButton } from '@agentlab/core/watch';
 import { repoFolder } from '@agentlab/core/docket-repo';
@@ -18,7 +18,6 @@ import { readJsonLoose } from '@agentlab/platform/files';
 import { refuse } from '@agentlab/platform/rpc/fastify';
 import { buttonOf } from '@agentlab/platform/auth/approval';
 import { prRef, prUrl as prLink } from '@agentlab/core/pull-rules';
-import { connectors } from '@/features/connectors/index.ts';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import type { Chats } from '../../chats/index.ts';
 import { pulls, records, viewed } from '@/features/github/index.ts';
@@ -31,13 +30,24 @@ import type { Pending, WatchChats } from './chats.ts';
 import { settleCheckChat, settleOverWatch, startWatchChat } from './check-chats.ts';
 import { claimChecked, claimWaiting, freshClaim, restoreClaim } from '@/features/watches/claim.machine.ts';
 import { brokeBy, verdictOf } from './claims.ts';
-import { isReadTool, McpError, readTools, specOf, trustOf, type Mcp, type Tool } from './mcp-pool.ts';
+import {
+  connectors,
+  isReadTool,
+  McpError,
+  readTools,
+  signinUsable,
+  specOf,
+  trustOf,
+  type Mcp,
+  type SigninKeeper,
+  type SigninState,
+  type Tool,
+} from '@/features/connectors/index.ts';
 import { onlyProduction, skippedWords } from './production.ts';
 import { briefs } from '@/features/briefs/index.ts';
 import * as prompts from './prompts.ts';
 import { prDiff, prInfo, releaseSeen, SignalRefused, type Gh, type PrInfo } from './release.ts';
 import type { Adopted } from '../fix.machine.ts';
-import { signinUsable, type SigninState } from '@/features/watches/signin.machine.ts';
 import {
   AdoptReview,
   checkSchema,
@@ -69,8 +79,6 @@ export const CAPS = {
   fixMs: 45 * MINUTE_MS,
   reviewMs: 20 * MINUTE_MS,
 };
-export const REFRESH_AHEAD_MS = 10 * MINUTE_MS; // a sign-in this close to expiry is renewed
-export const REFRESH_STUCK_MS = 10 * MINUTE_MS; // a renewal not back after this long lapsed (a crash mid-way)
 export const UNDO_MS = 6000; // the owner's Merge waits this long for an Undo
 export const CHECKS_PER_CHAT = 12; // a check chat this full (or a day old, or compacted) is settled for a fresh one
 export const CHECK_CHAT_MS = DAY_MS;
@@ -96,7 +104,6 @@ export type JobName =
   | 'watch-merge'
   | 'watch-end'
   | 'watch-investigate'
-  | 'watch-signin'
   | 'watch-signin-follow';
 
 // The queue as the steps use it (jobs.ts puts BullMQ behind it; job ids make a step sent twice one job).
@@ -117,6 +124,7 @@ export interface WatchDeps extends store.Store {
   chats: Chats;
   t3: WatchChats;
   mcp: Mcp;
+  signin: SigninKeeper; // the connectors' sign-ins: it renews them, the watches read its state and are told its changes
   gh: Gh;
   jobs: WatchJobs;
   workspace: Workspace;
@@ -983,23 +991,10 @@ export async function schedule(d: WatchDeps, id: string): Promise<void> {
   await d.jobs.every(releaseKey, releaseEvery * MINUTE_MS, 'watch-release', { watchId: id });
   if (checking(w)) await d.jobs.every(checkKey, watchEveryMs(d, w), 'watch-check', { watchId: id });
   else await d.jobs.unschedule(checkKey);
-  await scheduleSignins(d);
 }
 
 const checking = (w: store.WatchRow) =>
   CHECKING.has(w.state) && w.context.releasedAt > 0 && !w.context.windowOver && !w.context.rollbackAt;
-
-// Each connector a running watch reads has its sign-in looked at every 5 minutes; one no watch reads any more, not.
-async function scheduleSignins(d: WatchDeps): Promise<void> {
-  const used = new Set(
-    store
-      .allWatches(d, 200)
-      .filter((w) => !watchOver(w.state))
-      .flatMap((w) => w.plan.reads),
-  );
-  for (const server of used) await d.jobs.every(`signin-${server}`, 5 * 60_000, 'watch-signin', { server });
-  for (const row of store.signinRows(d)) if (!used.has(row.server)) await d.jobs.unschedule(`signin-${row.server}`);
-}
 
 // --- the checks ------------------------------------------------------------------------------------------------------
 
@@ -1482,12 +1477,12 @@ async function judged(
   }
   // a connector the check says it couldn't reach is looked at here, never taken on its word
   for (const x of out.blocked) {
-    if (!w.plan.reads.includes(x.server) || !signinUsable(await checkSignin(d, x.server))) continue;
+    if (!w.plan.reads.includes(x.server) || !signinUsable(await d.signin.check(x.server))) continue;
     try {
       await d.mcp.tools(x.server);
       store.log(d, id, 'agentlab', `a check said it couldn’t reach ${x.server}, but it answers`);
     } catch (error) {
-      if (error instanceof McpError && error.kind === 'auth') await signinFailed(d, x.server, error.message);
+      if (error instanceof McpError && error.kind === 'auth') await d.signin.refused(x.server, error.message);
       else store.log(d, id, 'agentlab', `${x.server} didn’t answer: ${why(error)}`);
     }
   }
@@ -2430,22 +2425,8 @@ export async function jobFailed(
 
 // --- connector sign-ins ----------------------------------------------------------------------------------------------
 
-// The access token's expiry from mcp-remote's sign-in file, epoch ms; 0 for a connector without one. The file's
-// `expires_at` is epoch seconds or ms and its `expires_in` seconds: converted here, once.
-export function expiryOf(d: store.Store, server: string): number {
-  const { ctx } = d;
-  const s = connectors.load(ctx)[server];
-  if (!s?.shared) return 0;
-  const file = connectors.tokenFiles(ctx, s.url).find((f) => f.endsWith('_tokens.json'));
-  if (!file) return 0;
-  const got = readJsonLoose(file) as { expires_at?: unknown; expires_in?: unknown } | undefined;
-  if (typeof got?.expires_at === 'number') return got.expires_at > 1e12 ? got.expires_at : got.expires_at * SECOND_MS;
-  if (typeof got?.expires_in === 'number') return d.files.mtimeMs(file) + got.expires_in * SECOND_MS;
-  return 0;
-}
-
-// Watches held on this connector's sign-in, or freed by it.
-async function spreadSignin(d: WatchDeps, server: string, state: SigninState, detail: string): Promise<void> {
+// Watches held on a connector's sign-in, or freed by it: what the sign-in keeper tells them when its state changes.
+export async function spreadSignin(d: WatchDeps, server: string, state: SigninState, detail: string): Promise<void> {
   for (const w of store.allWatches(d, 200)) {
     if (watchOver(w.state) || !w.plan.reads.includes(server)) continue;
     if (state === 'needs_signin' && store.moveIf(d, w.id, { type: 'signin_lost', server, detail })) {
@@ -2457,63 +2438,6 @@ async function spreadSignin(d: WatchDeps, server: string, state: SigninState, de
       await retryStep(d, w.id);
     }
   }
-}
-
-async function signinFailed(d: WatchDeps, server: string, detail: string): Promise<void> {
-  const snap = store.signinOf(d, server);
-  if (!snap.can({ type: 'auth_failed', why: detail })) return;
-  store.moveSigninRow(d, server, { type: 'auth_failed', why: detail });
-  await spreadSignin(d, server, 'needs_signin', detail);
-}
-
-// Whether the connector answers now (a token connector's only sign-in check: it has no expiry).
-async function answers(d: WatchDeps, server: string): Promise<boolean> {
-  try {
-    await d.mcp.tools(server);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-// The connector's sign-in looked at, renewed through mcp-remote when it nears expiry; its state. Two checks of one
-// connector can run at once: a move its machine no longer takes is skipped, never thrown.
-export async function checkSignin(d: WatchDeps, server: string): Promise<SigninState> {
-  const before = store.signinOf(d, server).value;
-  const spec = specOf(d.ctx, server);
-  const connected = spec !== undefined && spec !== 'not_signed_in';
-  const now = d.ctx.now();
-  let state = before;
-  const go = (e: Parameters<typeof store.moveSigninRow>[2]): boolean => {
-    if (!store.signinOf(d, server).can(e)) return false;
-    state = store.moveSigninRow(d, server, e);
-    return true;
-  };
-  if (!connected) {
-    if (before !== 'not_connected') go({ type: 'disconnected' });
-  } else {
-    const exp = expiryOf(d, server);
-    const updated = store.signinRows(d).find((r) => r.server === server)?.updated ?? now;
-    if (before === 'not_connected') go({ type: 'connected', expiresAt: exp });
-    else if (before === 'needs_signin' && (exp > now || (exp === 0 && (await answers(d, server)))))
-      go({ type: 'signed_in', expiresAt: exp });
-    else if (before === 'refreshing' && now - updated > REFRESH_STUCK_MS) go({ type: 'lapsed' });
-    if ((state === 'ok' || state === 'expired') && exp && exp - now < REFRESH_AHEAD_MS && go({ type: 'due' })) {
-      try {
-        await d.mcp.tools(server); // mcp-remote renews the token under its lease on the way
-        go({ type: 'refreshed', expiresAt: expiryOf(d, server) });
-      } catch (error) {
-        if (error instanceof McpError && error.kind === 'auth') go({ type: 'auth_failed', why: error.message });
-        else go({ type: 'refresh_failed', why: why(error), pastExpiry: exp <= now });
-      }
-    }
-  }
-  if (state !== before) await spreadSignin(d, server, state, `${server}: ${state.replace('_', ' ')}`);
-  return state;
-}
-
-export async function signin(d: WatchDeps, data: { server: string }): Promise<void> {
-  await checkSignin(d, data.server);
 }
 
 // Each connector login that starts is followed to its end by a job of its own (a follower still running stays the one).
@@ -2534,7 +2458,7 @@ const FOLLOW_EVERY_MS = 2000;
 const TOKEN_AFTER_MS = 1000; // the clock of a token file against the login's start
 
 // A connector's login followed to its end: when mcp-remote writes the new token, the connector is registered with Claude
-// and Codex and its sign-in checked right away (watches held on it resume), instead of at the next 5-minute check. It
+// and Codex and its sign-in checked right away (watches held on it resume), instead of at the keeper's next check. It
 // stops when the login's session is gone (cancelled) or after FOLLOW_MS.
 export async function signinFollow(
   d: WatchDeps,
@@ -2550,7 +2474,7 @@ export async function signinFollow(
     const token = connectors.tokenFiles(ctx, stored.url).find((f) => f.endsWith('_tokens.json'));
     if (token && d.files.mtimeMs(token) >= data.since - TOKEN_AFTER_MS) {
       await connectors.finishLogin(ctx, data.server);
-      await checkSignin(d, data.server);
+      await d.signin.check(data.server);
       return;
     }
     if (!(await ctx.logins.sessions.active(flow))) return;
