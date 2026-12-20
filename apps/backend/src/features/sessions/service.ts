@@ -4,7 +4,7 @@ import { Context, Effect, Layer } from 'effect';
 import { set } from 'evlog/effect';
 import { emailKey } from '@agentlab/core/person-rules';
 import { wide } from '@agentlab/platform/log/wide';
-import { forwardedScheme, forwardedUpgrade } from '@/core/forwarded.ts';
+import { forwardedScheme, forwardedUpgrade } from '@/core/utils/forwarded.ts';
 import { PairingClient } from '@/features/pairing/index.ts';
 import { SessionsAuditService } from './audit.service.ts';
 import { SessionsConfigService } from './config.service.ts';

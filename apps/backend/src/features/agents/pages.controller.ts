@@ -6,7 +6,7 @@ import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { AgentCtx } from '@/core/agent-ctx.ts';
 import { Browser } from '@/core/browser.ts';
-import { forwardedScheme } from '@/core/forwarded.ts';
+import { forwardedScheme } from '@/core/utils/forwarded.ts';
 import { Runner } from '@/core/runner.ts';
 import { publicUrl } from '@/features/agent-settings/index.ts';
 
