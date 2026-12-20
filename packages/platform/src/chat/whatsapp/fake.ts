@@ -128,7 +128,9 @@ export class FakeGOWA {
         if (this.loggedIn) return answer(null, 400, 'you are already logged in.');
         return answer({ qr_link: 'http://whatsapp:3000/statics/qrcode/scan-qr-1.png', qr_duration: 30 });
       }
-      if (rest === '/login/code') return answer({ pair_code: 'ABCD-EFGH' });
+      // as GOWA 10: the phone goes in a JSON body; a GET is not this route
+      if (rest === '/login/code' && method === 'POST' && body?.['phone']) return answer({ pair_code: 'ABCD-EFGH' });
+      if (rest === '/login/code') return answer(null, 405, 'Method Not Allowed');
     }
     // every other route names the device in X-Device-Id, and an unknown one is a 500
     if (!this.devices.has(this.device))

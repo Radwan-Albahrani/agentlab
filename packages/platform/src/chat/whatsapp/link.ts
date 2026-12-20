@@ -19,7 +19,7 @@ export const TIMEOUT_MS = 30 * SECOND_MS;
 export const ENDPOINTS: ReadonlySet<string> = new Set([
   'GET /devices/{device}/status',
   'GET /devices/{device}/login',
-  'GET /devices/{device}/login/code',
+  'POST /devices/{device}/login/code',
   'GET /devices',
   'POST /devices',
   'GET /user/my/groups',

@@ -2254,8 +2254,8 @@ export class WhatsappTransport implements WebhookTransport {
     try {
       await this.ensureDevice();
       if (phone) {
-        const got = await this.call('GET', '/devices/{device}/login/code', {
-          query: { phone: phone.replace(/\D/g, '') },
+        const got = await this.call('POST', '/devices/{device}/login/code', {
+          body: { phone: phone.replace(/\D/g, '') },
         });
         this.comp.whatsappLink({ state: 'code', code: str(got['pair_code']), expires: end });
       }
