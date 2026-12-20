@@ -1006,15 +1006,24 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   if (netbirdEdge && [...published, t3FrontendOn && t3FrontendHttps].includes(authNb['port'] as number)) {
     problems.push('[auth.netbird] port is already used by a published port or t3_frontend_https_port');
   }
+  // Cloudflare's private network: the frontend listens inside the edge container, beside its own ports (80, ping, routed)
+  const edgeInside = mode === 'cloudflare-access' && authCf['network'] === 'private' ? [80, 8082, 8089] : [];
   if (
     t3FrontendOn &&
     t3FrontendHttps &&
-    [443, a['hub_port'], ...published, barkTaken, t3FrontendPort, ...(netbirdEdge ? [authNb['port']] : [])].includes(
-      t3FrontendHttps,
-    )
+    [
+      443,
+      a['hub_port'],
+      ...published,
+      barkTaken,
+      t3FrontendPort,
+      ...(netbirdEdge ? [authNb['port']] : []),
+      ...edgeInside,
+    ].includes(t3FrontendHttps)
   ) {
     problems.push(
-      '[hub] t3_frontend_https_port is already used by 443, hub_port, a published port, bark_port or [auth.netbird] port',
+      '[hub] t3_frontend_https_port is already used by 443, hub_port, a published port, bark_port, [auth.netbird] port ' +
+        "or the Cloudflare edge's own ports (80, 8082, 8089)",
     );
   }
   const slugs = new Map<string, string[]>();

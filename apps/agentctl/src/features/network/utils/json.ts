@@ -35,10 +35,18 @@ export function rules(policy: Json): string[][] {
   return ['include', 'require'].map((k) => objs(policy[k]).map(sortedJson).sort());
 }
 
-// An Access application's destinations as sorted JSON, without the empty fields.
+// An Access application's destinations as sorted JSON: the fields agentlab sets, without the empty ones (what
+// Cloudflare adds besides, like a protocol or network id, is not compared).
 export function destinations(app: Json): string[] {
   return objs(app['destinations'])
-    .map((d) => Object.fromEntries(Object.entries(d).filter(([, v]) => v !== null && v !== undefined && v !== '')))
+    .map((d) =>
+      Object.fromEntries(
+        Object.entries(d).filter(
+          ([k, v]) =>
+            ['type', 'uri', 'hostname', 'cidr', 'port_range'].includes(k) && v !== null && v !== undefined && v !== '',
+        ),
+      ),
+    )
     .map(sortedJson)
     .sort();
 }

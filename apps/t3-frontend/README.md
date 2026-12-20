@@ -20,6 +20,14 @@ The overlay follows T3's conventions (`~/` imports, its UI kit and its lint rule
 `overlay/` (`.oxlintrc.json`) and arch-check skips the app. `bridge.logic.ts` has no T3 imports and is tested in
 `tests/t3-frontend`.
 
+## Reaching it
+
+The desktop accepts a frontend address only when its hostname is private (a tailnet or `.lan` name, or a private IP
+literal) and fetches it without cookies, so the hub's card gives the address that fits the access method: the tailnet
+name over `tailscale serve` (Tailscale), the machine's NetBird IP (NetBird), `http://10.207.0.2:<port>` over the Cloudflare
+One client (Cloudflare's private network), or the published port. A public name (Cloudflare's public network, tinyauth)
+is not served. `docs/architecture.md`, "The T3 desktop frontend", has the table and what each mode sets up.
+
 ## Build
 
 ```sh

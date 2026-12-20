@@ -1,4 +1,5 @@
 // The names and files the Cloudflare steps work with.
+import { t3FrontendAccess } from '@agentlab/platform/cluster';
 import type { Cluster } from '@/core/config.ts';
 import { render } from '@/features/stacks/index.ts';
 
@@ -27,6 +28,15 @@ export function pairHosts(cfg: Cluster): string[] {
 // The names the people's Access application covers; render.privateNames adds Bark's, routed without Access.
 export function privateHosts(cfg: Cluster): string[] {
   return [...signedInHosts(cfg), ...pairHosts(cfg)];
+}
+
+// The T3 desktop's frontend on Cloudflare's private network is the edge's own address and port: its tunnel route,
+// Access destination, Gateway port and device-profile entry. The port is 0 when the cluster has no such route.
+export const FRONTEND_CIDR = `${render.EDGE_IP}/32`;
+export const FRONTEND_ENTRY = 'agentlab: T3 desktop frontend'; // the description of the Include entry setup adds
+
+export function frontendPort(cfg: Cluster): number {
+  return t3FrontendAccess(cfg).route === 'warp' ? cfg.hub.t3_frontend_https_port : 0;
 }
 
 export function people(cfg: Cluster): string[] {

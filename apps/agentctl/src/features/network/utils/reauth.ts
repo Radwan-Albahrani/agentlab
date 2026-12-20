@@ -3,6 +3,8 @@
 import { privateNetwork, type Cluster } from '@/core/config.ts';
 import { Failed, isObject, type Json } from '@/core/util.ts';
 import { hostOf, obj, objs, pyRepr, s } from './json.ts';
+import { frontendPort, FRONTEND_CIDR, FRONTEND_ENTRY } from './names.ts';
+import { parseNetwork, within } from './net.ts';
 
 export const REAUTH = 'agentlab: client re-authentication'; // the description of Include entries setup adds
 
@@ -128,4 +130,41 @@ export function reauthGaps(
 // Whether the client needs re-authentication help at all: the private network, or a device check on the policy.
 export function needsReauth(cfg: Cluster): boolean {
   return privateNetwork(cfg) || cfg.auth.cloudflare.require_warp;
+}
+
+export interface FrontendGap {
+  profile: string; // the device profile, as shown to people
+  path: string; // its Include list's API path
+  have: Json[]; // its Include list now
+  add: boolean; // an Include-mode profile that does not route the edge's address through the client: setup adds it
+  drop: boolean; // agentlab's own entry while the frontend is not on this route any more: setup removes it
+  excluded: string[]; // an Exclude-mode profile's entries that keep the edge's address out of the client (never edited)
+}
+
+// Agentlab's entry for the T3 desktop's frontend: the edge's address, with its description.
+export const ownEntry = (e: Json): boolean => e['address'] === FRONTEND_CIDR && e['description'] === FRONTEND_ENTRY;
+
+// What the T3 desktop's frontend on the edge's address needs in each device profile: Include mode lists it (a wider
+// entry of anyone's counts), Exclude mode must not exclude it. Only agentlab's own entry is ever removed.
+export function frontendGaps(cfg: Cluster, profiles: Profile[]): FrontendGap[] {
+  const want = frontendPort(cfg) > 0;
+  const edge = parseNetwork(FRONTEND_CIDR);
+  const covers = (e: Json): boolean => {
+    const net = parseNetwork(s(e['address']));
+    return Boolean(edge && net && within(edge, net));
+  };
+  const gaps: FrontendGap[] = [];
+  for (const [profile, path, prof] of profiles) {
+    const have = objs(prof['include']);
+    const excludes = objs(prof['exclude']);
+    const gap: FrontendGap = { profile, path, have, add: false, drop: false, excluded: [] };
+    if (excludes.length) {
+      if (want) gap.excluded = excludes.filter(covers).map((e) => s(e['address']));
+    } else if (have.length) {
+      gap.add = want && !have.some(covers);
+      gap.drop = !want && have.some(ownEntry);
+    }
+    if (gap.add || gap.drop || gap.excluded.length) gaps.push(gap);
+  }
+  return gaps;
 }
