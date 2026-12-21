@@ -453,7 +453,7 @@ describe('asking in a chat', () => {
     const tiers: string[] = [];
     const briefs: string[] = [];
     const efforts: (string | undefined)[] = [];
-    spyOn(t3, 'models').mockResolvedValue(claudeView());
+    spyOn(t3, 'models').mockResolvedValue(claudeView('ladder'));
     spyOn(t3, 'triage').mockImplementation((_prompt, model) => {
       asked.push(model);
       return Promise.resolve({ ok: true, text: 'standard', error: '' });
@@ -491,7 +491,7 @@ describe('asking in a chat', () => {
 
   test('when Sonnet fails, the review is not sized on Opus: every lane runs on Sonnet', async () => {
     const asked: (string | undefined)[] = [];
-    spyOn(t3, 'models').mockResolvedValue(claudeView());
+    spyOn(t3, 'models').mockResolvedValue(claudeView('ladder'));
     spyOn(t3, 'triage').mockImplementation((_prompt, model) => {
       asked.push(model);
       if (model === 'standard') return Promise.resolve({ ok: false, text: '', error: 'down' });
@@ -507,7 +507,7 @@ describe('asking in a chat', () => {
   test('a small review starts on Sonnet with the lanes its sizing chose, and keeps the plan', async () => {
     const tiers: string[] = [];
     const briefs: string[] = [];
-    spyOn(t3, 'models').mockResolvedValue(claudeView());
+    spyOn(t3, 'models').mockResolvedValue(claudeView('ladder'));
     spyOn(t3, 'triage').mockResolvedValue({
       ok: true,
       text: '{"complexity": "small", "risk": false, "guard": false, "runnable": true, "removes": false, "sure": true}',
@@ -529,9 +529,37 @@ describe('asking in a chat', () => {
     expect(reviewOf(t).plan?.lanes.map((l) => l.id)).toEqual(['a', 'c', 'd']);
   });
 
+  test('by default the review is orchestrated: the deep tier leads a small PR, with its lanes delegated to Sonnet', async () => {
+    const tiers: string[] = [];
+    const efforts: (string | undefined)[] = [];
+    const briefs: string[] = [];
+    spyOn(t3, 'models').mockResolvedValue(claudeView());
+    spyOn(t3, 'triage').mockResolvedValue({
+      ok: true,
+      text: '{"complexity": "small", "risk": false, "guard": false, "runnable": true, "removes": false, "sure": true}',
+      error: '',
+    });
+    spyOn(t3, 'startThread').mockImplementation((_p, _t, message, _r, tier, effort) => {
+      tiers.push(tier ?? 'default');
+      efforts.push(effort);
+      briefs.push(message);
+      return Promise.resolve(['T_ORCHESTRATED', '']);
+    });
+    const t = await started();
+    expect(tiers).toEqual(['deep']);
+    expect(efforts).toEqual(['default']);
+    expect(briefs[0]).toContain('as the orchestrator of this review');
+    expect(briefs[0]).toContain('- lane f: target.model "claude-sonnet-5-5"');
+    expect(briefs[0]).toContain('\nf. Code quality and organisation');
+    expect(briefs[0]).toContain('## Additions');
+    expect(reviewOf(t).plan).toMatchObject({ mode: 'orchestrator', complexity: 'small' });
+    expect(reviewOf(t).plan?.reviewer).toEqual({ model: 'deep', effort: 'default' });
+    expect(reviewOf(t).plan?.lanes.map((l) => l.id)).toEqual(['a', 'b', 'c', 'd', 'f']);
+  });
+
   test('an unsure quick model sends the diff to the standard tier at its default effort, which sizes it and keeps the plan', async () => {
     const calls: [string, string | undefined, string | undefined][] = [];
-    spyOn(t3, 'models').mockResolvedValue(claudeView());
+    spyOn(t3, 'models').mockResolvedValue(claudeView('ladder'));
     spyOn(t3, 'triage').mockImplementation((prompt, model, effort) => {
       calls.push([prompt, model, effort]);
       const text =

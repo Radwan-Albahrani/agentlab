@@ -1,6 +1,6 @@
 // What the companion says to a review's chats: the brief of its lead chat, and the two reminders it may send it.
 import type { Facts } from './pulls.ts';
-import { UNTRUSTED, planNote, steps, type Models } from '@agentlab/platform/review/brief';
+import { UNTRUSTED, advisedOf, planNote, steps, type Models } from '@agentlab/platform/review/brief';
 import type { Plan } from '@agentlab/platform/review/triage';
 
 const WORDING = `How a finding reads (it is posted as is):
@@ -52,7 +52,7 @@ export function lead(f: Facts, { owner, box, workdir, project, rereview, plan, m
       ? 'Do the work yourself in this chat, verify what you find, then hand the result'
       : 'Do the work through T3 child threads, verify what they find, then hand the result';
   const advised = plan
-    ? '\nAdd "advised": <the number of questions you put to the deep-tier advisor, 0 for none> and "escalations" (every climb: {"to": "deep" | "top", "by": "<the lane or child that asked>", "reason": "<why>"}, [] for none) to review.json.'
+    ? `\nAdd "advised": <${advisedOf(plan)}> and "escalations" (every climb: {"to": "deep" | "top", "by": "<the lane or child that asked>", "reason": "<why>"}, [] for none) to review.json.`
     : '';
   return `Review and QA pull request ${repo}#${n}: "${f.title}" by ${f.author}, for ${owner}. ${f.url}
 Head ${f.head} (${f.head_ref}) into ${f.base_ref} (${f.base}).${again}
