@@ -1,6 +1,6 @@
 // The Slack transport: Bolt in Socket Mode (outbound only), the bot client and the owner's read-only user token.
 // Slack-only code (requests, errands, the mirror's Slack copies, poll blocks) uses its extra methods directly.
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { App } from '@slack/bolt';
 import type { Channel } from '../../companion/index.ts';
@@ -13,7 +13,7 @@ import { ownerClient, slackApp } from './link.ts';
 import * as background from '../later.ts';
 import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
 import { pickUser } from '../people.ts';
-import { CAPTION_MAX, chars, PARTLY, partly, PIECE_MAX, split, toSlack, withoutMention } from '../text.ts';
+import { CAPTION_MAX, chars, freeName, PARTLY, partly, PIECE_MAX, split, toSlack, withoutMention } from '../text.ts';
 import { asRecord as rec, asRecords as arr, asString as str } from '../../utils/json.ts';
 import { say } from '../when.ts';
 import { CONTEXT, lookback } from '../context.ts';
@@ -132,6 +132,7 @@ export class SlackTransport implements ApiTransport {
   private readonly byEmail = new Map<string, { at: number; found: [string | null, string] }>(); // users.lookupByEmail, kept like the people list
   private chans: { at: number; list: Channel[] } = { at: 0, list: [] };
   private readonly names = new Map<string, string>();
+  private readonly saved = new Map<string, string>(); // downloaded path -> its Slack file id
   private ownerDm = '';
   private failedWhy = '';
   private seen: string[] = [];
@@ -161,6 +162,7 @@ export class SlackTransport implements ApiTransport {
     this.byEmail.clear();
     this.chans = { at: 0, list: [] };
     this.names.clear();
+    this.saved.clear();
     this.seen = [];
     this.me = '';
     this.appId = '';
@@ -961,7 +963,8 @@ export class SlackTransport implements ApiTransport {
     if (!url) return ['', 'Slack gave no link to it'];
     const fname = (str(f['name']) || str(f['id']) || 'file').replace(/[^\w.-]+/g, '_').slice(0, 80);
     const dir = join(this.ctx.files, folder);
-    const path = join(dir, fname);
+    const id = str(f['id']) || url;
+    let path = join(dir, fname);
     try {
       edge.sync(fs.mkdir(dir, { recursive: true }));
       const res = await edge.promise(
@@ -977,6 +980,10 @@ export class SlackTransport implements ApiTransport {
       const data = new Uint8Array(await res.arrayBuffer());
       if (data.length > cap)
         return ['', `it is ${Math.ceil(data.length / 1024 / 1024)} MB, over the ${cap / 1024 / 1024} MB it fetches`];
+      // the same file again keeps its name; another of that name gets a suffix
+      const taken = new Set(readdirSync(dir).filter((n) => this.saved.get(join(dir, n)) !== id));
+      path = join(dir, freeName(fname, taken));
+      this.saved.set(path, id);
       edge.sync(fs.writeReadable(path, data));
     } catch (error) {
       this.log.warn('file download failed:', fname, error);
