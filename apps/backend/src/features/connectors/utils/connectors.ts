@@ -138,9 +138,11 @@ export async function finishLogin(ctx: Ctx, name: string): Promise<void> {
   clearAttempts(ctx, s.url, 0);
 }
 
-// ok: it answered the MCP handshake; refused: it turned the token down; offline: nothing answered as an MCP server
-// (the computer is off, the tunnel stopped, or the address is wrong).
-export type Reach = 'ok' | 'refused' | 'offline';
+// ok: it answered the handshake (any 2xx); refused: it turned the token down; offline: nothing answered (the computer is
+// off, the tunnel stopped, or a gateway has nothing behind it: 502-504); { status }: it answered with another error.
+export type Reach = 'ok' | 'refused' | 'offline' | { readonly status: number };
+
+const GATEWAY_DOWN = new Set([502, 503, 504]);
 
 export async function tokenWorks(ctx: Ctx, url: string, header: string): Promise<boolean> {
   return (await reach(ctx, url, header)) === 'ok';
@@ -165,8 +167,9 @@ export async function reach(ctx: Ctx, url: string, header: string, ms = 15_000):
       signal: AbortSignal.timeout(ms),
     });
     await res.body?.cancel();
-    if (res.status === 200) return 'ok';
-    return res.status === 401 || res.status === 403 ? 'refused' : 'offline';
+    if (res.status >= 200 && res.status < 300) return 'ok';
+    if (res.status === 401 || res.status === 403) return 'refused';
+    return GATEWAY_DOWN.has(res.status) ? 'offline' : { status: res.status };
   } catch {
     return 'offline';
   }
@@ -319,6 +322,9 @@ export async function addCustom(ctx: Ctx, name: string, url: string, rawToken = 
   if (answer === 'refused') return 'The server turned the token down: copy it again from your computer.';
   if (answer === 'offline') {
     return 'Nothing answers at that address: check that the server and the way you reach it are running, and the address ends in /mcp.';
+  }
+  if (typeof answer === 'object') {
+    return `The server answered ${answer.status}, not as an MCP server: check the address ends in /mcp.`;
   }
   const added = await registerToken(ctx, name, url, header, '');
   if (added.ok) return '';

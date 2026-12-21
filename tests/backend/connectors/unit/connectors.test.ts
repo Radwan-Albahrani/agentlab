@@ -386,10 +386,17 @@ describe('connectors', () => {
 
   test.each([
     [200, 'ok'],
+    [202, 'ok'],
     [401, 'refused'],
     [403, 'refused'],
-    [404, 'offline'],
     [502, 'offline'],
+    [503, 'offline'],
+    [504, 'offline'],
+    [400, { status: 400 }],
+    [404, { status: 404 }],
+    [405, { status: 405 }],
+    [406, { status: 406 }],
+    [500, { status: 500 }],
   ] as const)('a server answering %p is %p', async (status, said) => {
     expect(
       await connectors.reach(
@@ -397,7 +404,20 @@ describe('connectors', () => {
         'https://x.example.com/mcp',
         'Bearer t',
       ),
-    ).toBe(said);
+    ).toEqual(said);
+  });
+
+  test('a token server answering an error status is told its status, and nothing is added', async () => {
+    const ctx = withServer(home(), () => 406);
+    const said = await connectors.addCustom(ctx, 'laptop', 'https://laptop.example.com/mcp', 'x'.repeat(12));
+    expect(said).toBe('The server answered 406, not as an MCP server: check the address ends in /mcp.');
+    expect(connectors.load(ctx)).toEqual({});
+  });
+
+  test('a token server answering 202 is added', async () => {
+    const ctx = withServer(home(), () => 202);
+    expect(await connectors.addCustom(ctx, 'laptop', 'https://laptop.example.com/mcp', 'x'.repeat(12))).toBe('');
+    expect(connectors.load(ctx)['laptop']).toBeDefined();
   });
 
   test('an address nothing listens on is offline', async () => {
