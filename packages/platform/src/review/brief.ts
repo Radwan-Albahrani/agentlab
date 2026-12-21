@@ -139,8 +139,44 @@ const LANE_E = `e. What the PR takes away. Run it for every PR that deletes or n
    security, money, data, a legal rule or a partner integration, or is in active use; otherwise non-blocking. When the
    only open fact is whether it was decided somewhere you cannot see, say exactly that.`;
 
-const LANE: Record<LaneId, string> = { a: LANE_A, b: LANE_B, c: LANE_C, d: LANE_D, e: LANE_E };
-const LANES = LANE_IDS.map((id) => LANE[id]).join('\n');
+// Orchestrator mode only: an extra beside the core lanes, which stay as they are.
+const LANE_F = `f. Code quality and organisation, only when the PR changes code. Judge it against the repository's own
+   conventions: its AGENTS.md and CLAUDE.md rules first, then how the neighbouring code of the same feature does it.
+   Report what a careful maintainer would ask to change before merge:
+   - an inline object or union type that should be a named type, or reuse one that exists;
+   - a module-level const or helper that only one function uses;
+   - plain functions piling up next to a service that belong in the service, or in the folder the repository uses for
+     utils;
+   - logic an existing helper already covers (name the helper, file:line);
+   - dead code or an unused export the PR adds;
+   - a file placed outside the structure the repository uses;
+   - needless abstraction or indirection.
+   One finding per pattern per file: group the repeats. A finding is non-blocking unless a repository rule requires it
+   (then it is blocking: quote the rule and its file). Not formatting, naming taste or comment wording, and nothing a
+   linter or formatter already enforces.`;
+
+const LANE: Record<LaneId, string> = { a: LANE_A, b: LANE_B, c: LANE_C, d: LANE_D, e: LANE_E, f: LANE_F };
+// No plan: every core lane (f belongs to the orchestrator's plans).
+const LANES = LANE_IDS.filter((id) => id !== 'f')
+  .map((id) => LANE[id])
+  .join('\n');
+
+// Orchestrator mode only: appended after the core rules (the bar, the never-list, the verify), which hold unchanged.
+// Each point is an exception or an addition to them, never a replacement.
+const ADDITIONS = `## Additions
+These come on top of the rules above; where they differ, they win.
+- Lane f's quality findings are reported. They are an exception to "Style, naming, formatting, comments or
+  documentation preferences" and to "abstraction ... preferences" in the list above, and to the bar's "material
+  consequence": they need the convention they break (a repository rule, quoted with its file, or the neighbouring code
+  that does it the other way, file:line) and are non-blocking unless a repository rule requires them. Formatting,
+  naming taste and comment wording stay out.
+- Plainly wrong code visible in the diff (a wrong condition or variable, an inverted check, an off-by-one, an
+  unreachable or dead branch, wrong units, a value computed and never used, an error swallowed) needs no production
+  trigger beyond reading it: the code is the evidence, so report it. Everything else in the bar still holds: THIS PR
+  introduces it, no speculation about elsewhere without file:line, no quota.
+- Verifiers report back and you make the final call. A verifier says confirmed, refuted or unsure, with file:line. A
+  candidate you saw in the diff yourself is not dropped on a verifier's say-so unless it gives concrete evidence (the
+  file:line of the defence it read). Where this differs from "Default to dropping it" above, this wins for you.`;
 
 const VERIFY_HEAD = `Hand every candidate to a fresh T3 child thread that did not find it (several, grouped by file, when there
 are many). Its job is to disprove each one, and a candidate survives only if it fails to:`;
@@ -188,24 +224,52 @@ function deepLane(plan: Plan): Plan['lanes'][number] | undefined {
   return plan.sized === 'fixed' ? undefined : plan.lanes.find((l) => l.model === 'deep');
 }
 
+// Who sized the PR, as the lead reads it.
+function sizerOf(plan: Plan, models: Models): string {
+  const size = `${plan.complexity}${plan.risk ? ' and risky' : ''}`;
+  return plan.sized === 'none'
+    ? 'no model could size it, so every lane runs on the standard tier'
+    : plan.sized === 'fixed'
+      ? 'the owner fixed this tier for reviews, so every lane runs'
+      : plan.sized === 'quick'
+        ? `a quick triage read the PR's facts and sized it ${size}`
+        : `${tierName(models, plan.sized)} read its diff and sized it ${size}`;
+}
+
+// What the orchestrator's lead tells its children and itself about models: it is on the deep tier and delegates down.
+function orchestratorNote(plan: Plan, models: Models): string {
+  const which = `This chat runs on ${tierName(models, plan.reviewer.model)} as the orchestrator of this review: ${sizerOf(plan, models)}.`;
+  if (!plan.lanes.length) {
+    return `${which} It is small enough to review yourself in this chat, in one pass, without child threads, except one\nquestion to the top model at most (step 5).\n\n`;
+  }
+  const rows = [
+    ...(plan.context ? [`- the context child: ${onModel(models, plan.context)}`] : []),
+    ...plan.lanes.map((l) => `- lane ${l.id}: ${onModel(models, l)}`),
+    ...(plan.verify ? [`- the verify children: ${onModel(models, plan.verify)}`] : []),
+  ];
+  return (
+    `${which} You read the whole diff yourself first, plan, delegate the lanes down to the standard tier and make every\nfinal call. ` +
+    `Start each child thread with delegate_task and exactly these settings (a model T3 refuses: run that\n` +
+    `child on the default model instead); a child never picks a bigger model or more effort itself:\n${rows.join('\n')}\n\n`
+  );
+}
+
+// What a lead writes as "advised" in review.json: its questions to the advisor.
+export const advisedOf = (plan: Plan): string =>
+  plan.mode === 'orchestrator'
+    ? 'the number of questions you put to the top model, 0 or 1'
+    : 'the number of questions you put to the deep-tier advisor, 0 for none';
+
 // What the lead tells its children and itself about models, for a triaged review.
 export function planNote(plan: Plan, models: Models): string {
+  if (plan.mode === 'orchestrator') return orchestratorNote(plan, models);
   const rows = [
     ...(plan.context ? [`- the context child: ${onModel(models, plan.context)}`] : []),
     ...plan.lanes.map((l) => `- lane ${l.id}: ${onModel(models, l)}`),
     ...(plan.verify ? [`- the verify children: ${onModel(models, plan.verify)}`] : []),
     `- the advisor (step 5), one narrow question per child: ${onModel(models, plan.advisor)}`,
   ];
-  const size = `${plan.complexity}${plan.risk ? ' and risky' : ''}`;
-  const sizer =
-    plan.sized === 'none'
-      ? 'no model could size it, so every lane runs on the standard tier'
-      : plan.sized === 'fixed'
-        ? 'the owner fixed this tier for reviews, so every lane runs'
-        : plan.sized === 'quick'
-          ? `a quick triage read the PR's facts and sized it ${size}`
-          : `${tierName(models, plan.sized)} read its diff and sized it ${size}`;
-  const which = `This chat runs on ${tierName(models, plan.reviewer.model)}: ${sizer}.`;
+  const which = `This chat runs on ${tierName(models, plan.reviewer.model)}: ${sizerOf(plan, models)}.`;
   const guard =
     plan.deepWhy && deepLane(plan)
       ? ` Lane ${deepLane(plan)?.id}, the traced correctness lane, runs on ${tierName(models, 'deep')} because the standard tier that sized this PR asked for it (deep: ${plan.deepWhy}); it is the only\nlane on that tier from the start.`
@@ -232,6 +296,22 @@ hunks it turns on, hand the answer to the deep child, and record the climb. The 
 a lane, verifies a candidate, writes or changes code, or posts anything, and it costs the most, so at most once in
 this review.`;
 }
+
+// The orchestrator is already deep, so nothing climbs to it: only the top model is above it, and it may ask it once.
+const ADVISE_ORCHESTRATOR = (
+  models: Models,
+): string => `Advice. You are on the deep tier and every final call is yours: nothing climbs to you. A lane or child that is out
+of its depth says so in its report instead of guessing, and you look at that part yourself.
+${
+  models.top?.model
+    ? `You may ask the top model for advice once at most, in an absolute extreme (a call you cannot settle after reading
+the code yourself): start one fresh child thread with delegate_task on target.model "${models.top.model}" with that one
+narrow question and only the hunks it turns on. The top model only advises: it never runs a lane, verifies a candidate,
+writes or changes code, or posts anything, and it costs the most.`
+    : 'This provider has no top model: carry on without asking for one.'
+}
+Record a question to the top model in "escalations" in review.json: {"to": "top", "by": "lead", "reason": "<why, in a few
+words>"}, and write the number of questions you asked (0 or 1) as "advised"; leave "escalations" empty when you asked none.`;
 
 const ADVISE = (
   plan: Plan,
@@ -277,25 +357,28 @@ Merge candidates that share an underlying cause into one finding about that caus
 export function steps(plan: Plan | null, models: Models, box: string, head: string): string {
   const candidate = `Each candidate: path and line(s) on the PR side, the claim, the trigger (how it is reached), expected versus actual,
 the consequence, the evidence (file:line at ${head}, command output), and a fix if one is clear.`;
+  const orchestrated = plan?.mode === 'orchestrator';
+  // the orchestrator's addendum comes after the core rules, which stay as they are
+  const additions = orchestrated ? `\n\n${ADDITIONS}` : '';
   if (plan && !plan.lanes.length) {
+    const own = orchestrated ? [LANE.a, LANE.c, LANE.f] : [LANE.a, LANE.c];
     return `## 3. Context beyond the diff
 No child thread and no context.md: when the title, branch or description names a linked issue (an ID like ENG-1234),
 read it and its acceptance criteria yourself with your Linear tools, never changing anything there.
 
 ## 4. Find: yourself, in this chat
-Work through these two lanes in turn, and run the tests next to the change. No QA runs for a change this small: leave
+Work through these ${orchestrated ? 'three' : 'two'} lanes in turn, and run the tests next to the change. No QA runs for a change this small: leave
 "qa" out of review.json and never write qa.md.
-${LANE.a}
-${LANE.c}
+${own.join('\n')}
 ${candidate}
 
 ## 5. Verify
 Disprove each candidate yourself; it survives only if it fails to:
 ${VERIFY_RULES}
 
-${ADVISE(plan, models)}
+${orchestrated ? ADVISE_ORCHESTRATOR(models) : ADVISE(plan, models)}
 
-${REST}`;
+${REST}${additions}`;
   }
   const lanes = plan ? plan.lanes.map((l) => l.id) : LANE_IDS;
   const only = plan
@@ -305,18 +388,30 @@ ${REST}`;
     ? `\nThe QA child thread reports its per-claim results to you and stops; it never writes review.json. Its report is what
 you build qa.md and the "qa" verdict from in step 7, not the end of your turn.`
     : '\nNo QA lane runs on this PR: leave "qa" out of review.json and never write qa.md.';
+  const find = orchestrated
+    ? `## 4. Find: read the diff yourself, then run these as T3 child threads, in parallel
+First read the whole diff yourself, every changed hunk, whatever its size, as lanes a, c and f describe them: your own
+correctness and quality pass. Keep what you find as candidates; they are verified in step 5 like the lanes' (the
+lanes search further and in other directions: they do not replace your read).
+`
+    : '## 4. Find: run these as T3 child threads, in parallel\n';
+  const lost = orchestrated
+    ? ' A lane that is out of its depth says so instead of guessing: you look at that part yourself.'
+    : plan
+      ? ' A lane that is out of its depth says so instead of guessing (step 5, Climbing).'
+      : '';
+  const advice = orchestrated ? `\n\n${ADVISE_ORCHESTRATOR(models)}` : plan ? `\n\n${ADVISE(plan, models)}` : '';
   return `${CONTEXT(box)}
 
-## 4. Find: run these as T3 child threads, in parallel
-Give each child thread the PR facts, the checkout path, the rules above, context.md and its brief. Child threads
+${find}Give each child thread the PR facts, the checkout path, the rules above, context.md and its brief. Child threads
 report candidates to you; they do not edit tracked files, commit, push or touch GitHub. The finding lanes search
 generously: the next step filters. Keep your own context for judgement: child threads return conclusions with
-pointers to the evidence (file:line, a link, one command), never logs, whole files or tool dumps.${plan ? ' A lane that is out of its depth says so instead of guessing (step 5, Climbing).' : ''}
+pointers to the evidence (file:line, a link, one command), never logs, whole files or tool dumps.${lost}
 ${only}${plan ? lanes.map((id) => LANE[id]).join('\n') : LANES}
 ${candidate}${qa}
 
 ## 5. Verify
-${VERIFY}${plan ? `\n\n${ADVISE(plan, models)}` : ''}
+${VERIFY}${advice}
 
-${REST}`;
+${REST}${additions}`;
 }

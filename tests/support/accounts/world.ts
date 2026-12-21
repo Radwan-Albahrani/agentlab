@@ -10,7 +10,7 @@ import { initLogger } from 'evlog';
 import { createMemoryDrain, readMemoryLogs } from 'evlog/memory';
 import { STALL_MS, type Stage } from '@agentlab/core/docket-model';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
-import { DEFAULT_SETTINGS, type Resolved } from '@agentlab/core/models';
+import { DEFAULT_SETTINGS, type ModelSettings, type Resolved } from '@agentlab/core/models';
 import { begin, save, stageOf, type SavedRun } from '#backend/src/features/runs/machine.ts';
 import type { WorkspaceRepo } from '@agentlab/core/docket-repo';
 import {
@@ -513,6 +513,7 @@ export class World {
   files: Record<string, string[]> = {};
   answer = ''; // what the quick model call answers
   bot = false; // the owner has a companion bot that reviews as its GitHub App
+  reviews: ModelSettings['uses']['reviews'] = 'orchestrator'; // what the owner's settings say reviews run as
   rungs: Record<string, string | null> = {};
   asked: string[] = []; // what the quick model call was asked
   asks: string[] = []; // the review ladder's rungs asked, in order
@@ -579,7 +580,7 @@ export class World {
         this.asks.push(rung);
         return Promise.resolve(this.rungs[rung] ?? null);
       },
-      modelSettings: () => DEFAULT_SETTINGS,
+      modelSettings: () => ({ ...DEFAULT_SETTINGS, uses: { ...DEFAULT_SETTINGS.uses, reviews: this.reviews } }),
       pollMs: 2000,
       pickupMs: 300 * SECOND_MS,
       companionWaitMs: 900 * SECOND_MS, // past twice the pickup window; short, as every simulated look costs real time

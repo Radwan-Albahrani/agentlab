@@ -79,6 +79,7 @@ const sized = (complexity: Size, over: Partial<Sized> = {}): Sized => ({
   guard: false,
   runnable: true,
   removes: false,
+  code: true,
   ...over,
 });
 
@@ -339,6 +340,7 @@ describe('the models and lanes for each size', () => {
                   guard,
                   runnable,
                   removes,
+                  code: true,
                   ...(escalate ? { escalate } : {}),
                 });
                 const work = [

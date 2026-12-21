@@ -89,8 +89,8 @@ function planData(plan: triage.Plan): Record<string, unknown> {
   };
 }
 
-// The tiers and lanes the sizing ladder picks for the PR (`triage.ladder`, which always ends in a plan), or the one
-// tier the owner fixed for reviews. Null (the plain brief on the agent's default model) only when the agent's Accounts
+// The tiers and lanes the sizing ladder picks for the PR (`triage.ladder`, which always ends in a plan) in the owner's
+// review mode (orchestrator or ladder), or the one tier the owner fixed for reviews. Null (the plain brief on the agent's default model) only when the agent's Accounts
 // reports no models. `key`: the review's trace, where each rung and the choice are recorded.
 export async function size(f: pulls.Facts, key = ''): Promise<triage.Plan | null> {
   const view = await t3.models();
@@ -102,11 +102,11 @@ export async function size(f: pulls.Facts, key = ''): Promise<triage.Plan | null
       });
     return null;
   }
-  const fixed = view.settings.uses.reviews;
-  if (fixed !== 'ladder') {
-    const plan = triage.fixed(fixed);
+  const mode = view.settings.uses.reviews;
+  if (mode !== 'ladder' && mode !== 'orchestrator') {
+    const plan = triage.fixed(mode);
     if (key) {
-      record(key, 'sized', `Fixed tier: ${fixed}`, {
+      record(key, 'sized', `Fixed tier: ${mode}`, {
         actor: 'owner',
         outcome: triage.modelsLine(plan),
         data: planData(plan),
@@ -123,7 +123,7 @@ export async function size(f: pulls.Facts, key = ''): Promise<triage.Plan | null
       return null; // the diff could not be read: the standard tier sizes it from the facts
     }
   };
-  const plan = await triage.ladder(f, recorded(key), diff);
+  const plan = await triage.ladder(f, recorded(key), diff, mode);
   log.info('review sized', `${f.repo}#${f.number}`, triage.modelsLine(plan));
   if (key) record(key, 'sized', 'Sized', { actor: 'system', outcome: triage.modelsLine(plan), data: planData(plan) });
   return plan;
