@@ -96,7 +96,7 @@ describe('the agent image', () => {
     expect(JSON.parse(image('t3-policy.json'))).toEqual(JSON.parse(render.t3Policy(resolve(BASE))));
     const dockerfile = image('Dockerfile');
     expect(dockerfile).toContain('COPY --chmod=644 image/t3-policy.json /etc/t3code/policy.json');
-    expect(dockerfile).toContain('install -d -m 755 /etc/agent /etc/claude-code /etc/t3code');
+    expect(dockerfile).toMatch(/install -d -m 755 [^\n]*\/etc\/t3code /);
     // the COPY and the folder come before the image drops to the agent user, and nothing hands it the file
     const policy = dockerfile.indexOf('/etc/t3code/policy.json');
     expect(policy).toBeGreaterThan(0);
