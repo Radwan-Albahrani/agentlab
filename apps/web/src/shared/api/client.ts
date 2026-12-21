@@ -129,14 +129,19 @@ function upload<R>(url: string, file: Blob, onProgress?: (done: number) => void)
 
 export const get = <R>(url: string) => request<R>(url);
 
-/** POST a JSON action; resolves to the toast text. */
-export async function post(url: string, body: Record<string, unknown> = {}): Promise<string> {
+/** POST a JSON action; resolves to the hub's word, '' when it said none. */
+export async function postWord(url: string, body: Record<string, unknown> = {}): Promise<string> {
   const r = await request<{ message?: string }>(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
-  return r.message || 'Done';
+  return r.message ?? '';
+}
+
+/** POST a JSON action; resolves to the toast text. */
+export async function post(url: string, body: Record<string, unknown> = {}): Promise<string> {
+  return (await postWord(url, body)) || 'Done';
 }
 
 /** POST and return the server's data instead of a toast text. */

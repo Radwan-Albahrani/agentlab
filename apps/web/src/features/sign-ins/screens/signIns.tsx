@@ -14,6 +14,7 @@ import {
   Mono,
   PageSheet,
   press,
+  say,
   RowMenu,
   TextField,
   type Question,
@@ -39,11 +40,19 @@ import { copyText, useAct } from '@/shared/hooks/act';
 
 type Keys = AccountsPage['keys'];
 
-/** The agent's accounts endpoint: the hub's reply is the page refreshing, so nothing is said on success. */
+/** The agent's accounts endpoint: the page refreshing is the hub's reply, so success says only `done` (when given); a
+ * word from the hub is a refusal (said as an error, or given to `refused`) and resolves false. */
 export function useAccountAct(agent: string) {
   const act = useAct();
-  return (body: Record<string, unknown>, confirm?: Question) =>
-    act(`/api/agents/${agent}/accounts/act`, body, { confirm, quiet: true });
+  return async (
+    body: Record<string, unknown>,
+    confirm?: Question,
+    how: { done?: string; refused?: (why: string) => void } = {},
+  ) => {
+    const ok = await act(`/api/agents/${agent}/accounts/act`, body, { confirm, refusal: true, refused: how.refused });
+    if (ok && how.done) say(how.done);
+    return ok;
+  };
 }
 
 const BLURB: Record<string, string> = {
@@ -416,6 +425,7 @@ export function GithubToken({ agent }: { agent: string }) {
 export function ConnectorRow({ agent, c }: { agent: string; c: Connector }) {
   const run = useAccountAct(agent);
   const [open, setOpen] = useState(false);
+  const [connecting, setConnecting] = useState(false);
   const f = c.flow;
   const remove = () =>
     void run(
@@ -425,7 +435,16 @@ export function ConnectorRow({ agent, c }: { agent: string; c: Connector }) {
         confirm: c.ready ? 'Sign out' : 'Remove',
         danger: true,
       },
+      { done: c.ready ? `Signed out of ${c.name}` : `${c.name} removed` },
     );
+  const connect = () => {
+    setConnecting(true);
+    void run({ action: 'mcp-add', p: c.key }, undefined, {
+      done: `${c.name} added. Finish its sign-in from its row.`,
+    }).finally(() => {
+      setConnecting(false);
+    });
+  };
   const login = () => {
     setOpen(true);
     void run({ action: 'mcp-login', p: c.key });
@@ -439,7 +458,7 @@ export function ConnectorRow({ agent, c }: { agent: string; c: Connector }) {
         detail={c.what}
         trailing={
           !c.added ? (
-            <Button variant="tinted" size="sm" onClick={() => void run({ action: 'mcp-add', p: c.key })}>
+            <Button variant="tinted" size="sm" loading={connecting} onClick={connect}>
               Connect
             </Button>
           ) : f?.active ? (
@@ -547,6 +566,7 @@ function TokenConnectorRow({ agent, c }: { agent: string; c: Connector }) {
                       confirm: 'Disconnect',
                       danger: true,
                     },
+                    { done: `${c.name} disconnected` },
                   ),
               },
             ]}
@@ -572,8 +592,13 @@ export function AddConnector({
   const [url, setUrl] = useState('');
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
   const plain = /^http:\/\//i.test(url.trim());
   const hint = { name: 'stripe', url: 'https://mcp.example.com/mcp', token: 'Optional' };
+  const edit = (set: (v: string) => void) => (e: { target: { value: string } }) => {
+    set(e.target.value);
+    setProblem('');
+  };
   return (
     <>
       <Row
@@ -593,7 +618,15 @@ export function AddConnector({
         canSubmit={!!name.trim() && /^https?:\/\//i.test(url.trim())}
         onSubmit={() => {
           setBusy(true);
-          void run({ action: 'mcp-custom', name: name.trim(), url: url.trim(), token: token.trim() })
+          setProblem('');
+          const added = name.trim().toLowerCase();
+          const done = token.trim()
+            ? `${added} added for Claude and Codex. Start a new chat to use it.`
+            : `${added} added. Finish its sign-in from its row.`;
+          void run({ action: 'mcp-custom', name: name.trim(), url: url.trim(), token: token.trim() }, undefined, {
+            done,
+            refused: setProblem,
+          })
             .then((ok) => {
               if (ok) {
                 setName('');
@@ -622,9 +655,7 @@ export function AddConnector({
                 placeholder={hint.name}
                 autoCapitalize="off"
                 value={name}
-                onChange={(e) => {
-                  setName(e.target.value);
-                }}
+                onChange={edit(setName)}
               />
             }
           />
@@ -637,9 +668,7 @@ export function AddConnector({
                 placeholder={hint.url}
                 autoCapitalize="off"
                 value={url}
-                onChange={(e) => {
-                  setUrl(e.target.value);
-                }}
+                onChange={edit(setUrl)}
               />
             }
           />
@@ -654,13 +683,26 @@ export function AddConnector({
                 autoCapitalize="off"
                 spellCheck={false}
                 value={token}
-                onChange={(e) => {
-                  setToken(e.target.value);
-                }}
+                onChange={edit(setToken)}
               />
             }
           />
         </Group>
+        {busy && (
+          <Group>
+            <Row
+              icon={<Spinner />}
+              title={token.trim() ? 'Checking the address and the token…' : 'Adding the server…'}
+              detail="This can take up to 15 seconds"
+              wrap
+            />
+          </Group>
+        )}
+        {problem && (
+          <Group>
+            <Row icon={<GlyphTile icon="alert" tone="bad" />} title={problem} wrap />
+          </Group>
+        )}
       </FormSheet>
     </>
   );
