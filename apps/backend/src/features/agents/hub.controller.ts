@@ -3,6 +3,7 @@
 import { ActInput } from '@agentlab/core/watch';
 import { KeepaliveSave } from '@agentlab/core/keepalive';
 import { ModelSettings } from '@agentlab/core/models';
+import { QaKitAct } from '@agentlab/core/qa-kits';
 import { asString as str } from '@agentlab/platform/utils/json';
 import { Context, Effect, Layer } from 'effect';
 import { Refusal } from '@/core/answer.ts';
@@ -53,6 +54,10 @@ export class AgentsHubController extends Context.Service<AgentsHubController, { 
           // keeping each signed-in provider's usage window running: its switch and each provider's last and next ping
           route('GET', `/api/agents/${AGENT}/keepalive`, OWN(), (v, m) =>
             v.services.agents.get(m[0] ?? '', 'keepalive', {}),
+          ),
+          // the repositories' QA kits: what each has and the chat making one
+          route('GET', `/api/agents/${AGENT}/qa-kits`, OWN(), (v, m) =>
+            v.services.agents.get(m[0] ?? '', 'qaKits', {}),
           ),
           route('GET', `/api/agents/${AGENT}/devices`, OWN(['agent.pairing']), (v, m) =>
             v.services.agents.get(m[0] ?? '', 'devices', {}),
@@ -123,6 +128,15 @@ export class AgentsHubController extends Context.Service<AgentsHubController, { 
             const saved = KeepaliveSave.safeParse(b);
             if (!saved.success) throw new Refusal('That setting is not valid.');
             return v.services.agents.post(m[0] ?? '', 'saveKeepalive', saved.data);
+          }),
+          // Make or Stop on a QA kit: '' when done, a word is why not
+          route('POST', `/api/agents/${AGENT}/qa-kits`, OWN(), (v, m, b) => {
+            const asked = QaKitAct.safeParse(b);
+            if (!asked.success) throw new Refusal('That is not a QA kit action.');
+            return Effect.map(
+              Effect.promise(() => v.services.agents.post(m[0] ?? '', 'qaKitAct', asked.data)),
+              (out) => out.message,
+            );
           }),
           // the owner's model settings saved whole
           route('POST', `/api/agents/${AGENT}/models`, OWN(), (v, m, b) => {

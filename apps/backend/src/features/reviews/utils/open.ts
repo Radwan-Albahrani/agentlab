@@ -6,6 +6,7 @@ import { shortSha } from '@agentlab/platform/utils/text';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { writeFileAtomic, writeJsonAtomic } from '@agentlab/platform/files';
 import { marked, modelsOf } from '@agentlab/platform/review/brief';
+import { reviewFolder } from '@agentlab/platform/review/kit';
 import * as triage from '@agentlab/platform/review/triage';
 import { chat } from '@/features/channels/index.ts';
 import { chatState } from '@/features/chat-state/index.ts';
@@ -182,7 +183,7 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
   const tts = threadOf(b) ?? card;
   const [, before] = lastPublished(`${f.repo}#${f.number}`);
   const rereview = before ? (reviewOf(before).published ?? '') : '';
-  const folder = freeFolder(`review-${f.repo.replaceAll('/', '-')}-${f.number}`);
+  const folder = freeFolder(reviewFolder(f.repo, f.number));
   const box = join(config.FILES, 'outbox', folder);
   boxes.make(box);
   writeFileAtomic(join(box, 'pr.md'), brief.prMd(f), { mode: 0o644 });

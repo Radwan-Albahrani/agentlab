@@ -77,6 +77,7 @@ import { KeepaliveLayer, KeepaliveJobs, KeepaliveController, usagePing } from '@
 import { MentionsService, mentionRun } from '@/features/mentions/index.ts';
 import { ModelsController, ModelsJobs, ModelsLive, ModelsService, ModelsT3Service } from '@/features/models/index.ts';
 import { PairingController } from '@/features/pairing/index.ts';
+import { QaKitsController, QaKitsJobs, QaKitsLayer } from '@/features/qa-kits/index.ts';
 import { ReviewsRunService, ReviewsService } from '@/features/reviews/index.ts';
 import { docketEffects, docketTick, pipelineStall, pipelineStep, runStagesLayer } from '@/features/runs/index.ts';
 import {
@@ -193,6 +194,7 @@ export const accountsLayer = (ctx: Ctx, db: Db, queues: Queues) => {
     ReviewsService.layer,
     ReviewsRunService.layer.pipe(Layer.provide(runStagesLayer)),
     KeepaliveLayer,
+    QaKitsLayer,
     WaitsJobs.layer,
     AgentSettingsController.layer,
     PairingController.layer,
@@ -237,6 +239,7 @@ const accountsProgram = (valkey: ConnectionOptions, queues: Queues) =>
     const chats = yield* ChatsService;
     const chatsJobs = yield* ChatsJobs;
     const keepalive = yield* KeepaliveJobs;
+    const qaKits = yield* QaKitsJobs;
     const models = yield* ModelsJobs;
     const runs = yield* AgentLinkRunsJobs;
     const mentions = yield* AgentLinkMentionsJobs;
@@ -303,6 +306,7 @@ const accountsProgram = (valkey: ConnectionOptions, queues: Queues) =>
     yield* Effect.forkScoped(keepalive.following); // the usage window pings follow their switch
     yield* Effect.forkScoped(agentLink.repositories); // the workspace's repositories, for the board settings' Repository menu
     yield* Effect.forkScoped(codeIndexJobs.indexing); // the T3 projects' repositories indexed, and updated after chat turns change them
+    yield* Effect.forkScoped(qaKits.following); // what became of the chat making a QA kit
     yield* background('scheduling the nightly code index update', codeIndexJobs.nightly);
     // each rewrites Codex's config, so one after the other
     yield* background(
@@ -373,6 +377,7 @@ export const accountsApp = (queues: Queues) =>
       yield* KeepaliveController,
       yield* AgentSettingsController,
       yield* AgentLinkCompanionsController,
+      yield* QaKitsController,
     ];
     const waitsController = yield* WaitsController;
     useCompanions(records);

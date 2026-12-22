@@ -58,6 +58,7 @@ import type {
 } from '@agentlab/core/hub-system';
 import type { PeoplePage } from '@agentlab/core/hub-people';
 import type { JobView } from '@agentlab/core/jobs';
+import type { QaKits } from '@agentlab/core/qa-kits';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -173,6 +174,7 @@ export const api = {
   agents: () => get<Agents>('/api/agents'),
   agent: (name: string) => get<AgentPage>(`/api/agents/${name}`),
   accounts: (name: string) => get<AccountsPage>(`/api/agents/${name}/accounts`),
+  qaKits: (name: string) => get<QaKits>(`/api/agents/${name}/qa-kits`),
   envValue: (name: string, key: string) =>
     get<{ value: string | null }>(`/api/agents/${name}/accounts/env-value?${q({ k: key })}`),
   devices: (name: string) => get<{ devices: Device[] }>(`/api/agents/${name}/devices`),
