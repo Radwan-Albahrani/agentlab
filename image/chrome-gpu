@@ -1,6 +1,10 @@
 #!/bin/bash
-# Stands in for Chrome's own program: with the PC's graphics card shared ([gpu] in cluster.toml) Chrome draws on it,
-# without it Chrome starts exactly as it was called. The card's libraries are for Chrome alone, not the container.
+# Stands in for Chrome's own program. WebGL needs the virtual display even when headless, so it is on first. With the
+# PC's graphics card shared ([gpu] in cluster.toml) Chrome draws on it; the card's libraries are for Chrome alone.
+if [[ "${DISPLAY:-}" == :99 && ! -S /tmp/.X11-unix/X99 ]]; then
+  supervisorctl -c /etc/agent-supervisord.conf start xvfb >/dev/null 2>&1
+  for _ in {1..50}; do [[ -S /tmp/.X11-unix/X99 ]] && break; sleep 0.1; done
+fi
 if [[ -e /dev/dxg && -d /usr/lib/wsl/lib ]]; then
   export LD_LIBRARY_PATH="/usr/lib/wsl/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" GALLIUM_DRIVER=d3d12
   set -- --ignore-gpu-blocklist --use-gl=angle --use-angle=gl "$@"
