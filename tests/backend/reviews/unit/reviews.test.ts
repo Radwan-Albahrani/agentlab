@@ -23,7 +23,7 @@ import { COMP, FILES, config } from '#tests/backend/support/companion/env.ts';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
 import { publish, routing } from '#backend/src/features/companions/index.ts';
 import * as requests from '#backend/src/features/cases/utils/requests.ts';
-import { reviewing as reviews, type Origin, type ReviewEntry } from '#backend/src/features/reviews/index.ts';
+import { handing, reviewing as reviews, type Origin, type ReviewEntry } from '#backend/src/features/reviews/index.ts';
 import { NUDGE, SLOT_NUDGE } from '#backend/src/features/reviews/utils/prompts.ts';
 import { GitHubError } from '#backend/src/features/github/index.ts';
 import * as pulls from '#backend/src/features/reviews/utils/pulls.ts';
@@ -953,7 +953,6 @@ describe('QA', () => {
     expect(gh.evidence).toBe('commit1');
     expect(gh.calls.filter((c) => c[1].includes('/git/')).every((c) => c[1].includes(EVIDENCE))).toBe(true);
     ended(task);
-    await Bun.sleep(1100); // a new review folder: another second
     const again = await started();
     qaBox(again);
     await finish(again, QA_DONE);
@@ -2149,6 +2148,199 @@ async function endReview(number: number, outcome: 'failed' | 'stopped' = 'failed
 function said(text: string): boolean {
   return bot.messages.some((m) => JSON.stringify(m).includes(text));
 }
+
+describe('asked again on a newer head', () => {
+  const C40 = 'c'.repeat(40);
+  const SAID = 'newer commits were pushed, reviewing those instead';
+
+  beforeEach(() => {
+    spyOn(requests, 'ownDm').mockResolvedValue(true);
+  });
+
+  const push = (sha = C40): void => {
+    gh.onPull = (pr) => {
+      pr['head'] = { sha, ref: 'feat/x', repo: { full_name: REPO } };
+    };
+  };
+
+  // T3 stops the chat; `queued` collects what was queued and listed at that moment.
+  function stoppable(queued: unknown[] = []): void {
+    spyOn(t3, 'snapshot').mockResolvedValue(aSnapshot('running'));
+    spyOn(t3, 'stop').mockImplementation(() => {
+      queued.push([q.held.length, batchPrs().length]);
+      return Promise.resolve({ ok: true });
+    });
+    spyOn(t3, 'settles').mockResolvedValue(true);
+  }
+
+  const askedBy = (ts: string): Promise<void> =>
+    receive(route, colleagueDm(ts, `https://github.com/${REPO}/pull/5922`), false);
+  const theirs = (): Json[] => messages().filter((m) => m['channel'] === 'D_ALEXBOT');
+
+  // Every line ever sent or edited for anyone, to read what was claimed.
+  const everything = (): string => JSON.stringify([bot.messages, bot.updates]);
+
+  async function replaced(): Promise<void> {
+    await settled();
+    await poll();
+    await poll();
+  }
+
+  test('the running review is stopped, after the new one is queued, and the new one starts', async () => {
+    const sent = t3QuietSends();
+    const old = await started();
+    const queued: unknown[] = [];
+    stoppable(queued);
+    push();
+    expect(await askReview(REPO, 5922)).toBe('');
+    await replaced();
+    expect(queued).toEqual([[1, 2]]);
+    expect(machine.running(old)).toBe(false);
+    const [first, second] = batchPrs();
+    expect([first?.state, first?.detail]).toEqual(['stopped', SAID]);
+    expect(first?.replaced_by).toBe(second?.job);
+    expect(second?.state).toBe('reviewing');
+    expect(review(5922)).not.toBe(old);
+    expect(sent).toEqual([]);
+    expect(cardNow(cardTs())).toContain('replaced: newer commits were pushed');
+    expect(cardNow(cardTs())).toContain('Reviewing 1 pull request');
+    const trace = COMP.db
+      .select()
+      .from(eventsTable)
+      .where(eq(eventsTable.task, keyOf(old)))
+      .all()
+      .map((e) => [e.title, e.to]);
+    expect(trace).toContainEqual(['Replaced by a newer review', 'A newer push']);
+    expect(everything()).not.toContain('you stopped');
+    await finish(review(5922), { ...CLEAN, head: C40 });
+    expect(second?.state).toBe('approved');
+    expect(messages().filter((m) => String(m['text']).includes('stopped'))).toEqual([]);
+  });
+
+  test('those following the old review follow the new one, and are told its end once', async () => {
+    setSettings({ github_people: [{ github: 'sam-example', slack: 'U_ALEX' }] });
+    await askedBy('90.1');
+    await poll();
+    const old = review(5922);
+    stoppable();
+    push();
+    expect(await askReview(REPO, 5922)).toBe('');
+    await replaced();
+    const [first, second] = batchPrs();
+    expect(machine.running(old)).toBe(false);
+    expect(first?.for).toBeUndefined();
+    expect(second?.for?.map((a) => a.user)).toEqual(['U_ALEX']);
+    expect(theirs()).toHaveLength(1);
+    expect(JSON.stringify(bot.updates)).toContain('Newer commits were pushed, reviewing those instead.');
+    await finish(review(5922), { ...CLEAN, head: C40 });
+    expect(theirs().map((m) => m['text'])).toEqual(['Reviewing app#5922', 'Review of app#5922: approved']);
+  });
+
+  test('a follower who asks again is on the new review once', async () => {
+    setSettings({ github_people: [{ github: 'sam-example', slack: 'U_ALEX' }] });
+    await askedBy('91.1');
+    await poll();
+    stoppable();
+    push();
+    await askedBy('91.2');
+    await replaced();
+    const [first, second] = batchPrs();
+    expect(first?.for).toBeUndefined();
+    expect(second?.for?.map((a) => a.user)).toEqual(['U_ALEX']);
+    await finish(review(5922), { ...CLEAN, head: C40 });
+    const ends = theirs().filter((m) => String(m['text']).startsWith('Review of'));
+    expect(ends.map((m) => m['text'])).toEqual(['Review of app#5922: approved']);
+  });
+
+  test("a Docket hand-over hears the new review's verdict, not the old one's stop", async () => {
+    const back = spyOn(t3, 'handBack').mockResolvedValue();
+    const item = { id: 'card-1', kind: 'review', repo: REPO, number: 5922 } as const;
+    const took = new Date().toISOString();
+    expect(await handing.take(item)).toHaveProperty('asked');
+    await poll();
+    stoppable();
+    push();
+    await askReview(REPO, 5922);
+    expect(await handing.follow(item, took)).toBe(false);
+    await replaced();
+    expect(await handing.follow(item, took)).toBe(false);
+    await finish(review(5922), { ...CLEAN, head: C40 });
+    ended(review(5922), 'answered');
+    await poll();
+    expect(await handing.follow(item, took)).toBe(true);
+    expect(back.mock.calls.map(([b]) => b.state)).toEqual(['done']);
+  });
+
+  test('a refused stop leaves both, the new one waiting behind the old', async () => {
+    const old = await started();
+    spyOn(t3, 'snapshot').mockResolvedValue(aSnapshot('running'));
+    spyOn(t3, 'stop').mockResolvedValue({ ok: false, error: 'away' });
+    push();
+    expect(await askReview(REPO, 5922)).toBe('');
+    await replaced();
+    expect(machine.running(old)).toBe(true);
+    const [first, second] = batchPrs();
+    expect([first?.state, first?.replaced_by]).toEqual(['reviewing', undefined]);
+    expect(second?.task).toBeUndefined();
+    expect(q.held).toHaveLength(1);
+  });
+
+  test('a review paused for the usage limit is replaced too', async () => {
+    const old = await started();
+    stoppable();
+    spyOn(machine, 'paused').mockImplementation((t) =>
+      t === old && machine.running(t) ? { why: 'limit', at: 0, resumes_at: 0, run: null } : null,
+    );
+    push();
+    expect(await askReview(REPO, 5922)).toBe('');
+    await replaced();
+    expect(machine.running(old)).toBe(false);
+    expect(batchPrs().map((e) => e.detail)).toEqual([SAID, undefined]);
+  });
+
+  test('one message asking again for a PR never reuses a job id', async () => {
+    const origin: Origin = { channel: 'D_OWNER', thread_ts: '92.1', trigger_ts: '92.1', via: 'dm' };
+    await askReview(REPO, 5922, origin);
+    await poll();
+    stoppable();
+    push();
+    await askReview(REPO, 5922, origin);
+    await replaced();
+    const [first, second] = batchPrs();
+    expect(second?.job).not.toBe(first?.job);
+    expect(second?.state).toBe('reviewing');
+  });
+
+  test('a review already handed over is left to post, and the new one queues behind it', async () => {
+    await started();
+    const e = batchPrs()[0];
+    if (e) e.state = 'handed';
+    const stop = spyOn(t3, 'stop');
+    push();
+    const asked = await reviews.request({ pr: { repo: REPO, number: 5922 }, via: 'hub' });
+    await settled();
+    expect(asked.decision).toEqual({ kind: 'queue', mode: 'behind' });
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  test('the new review builds on the last posted one, not on the replaced one', async () => {
+    const posted = await started();
+    await finish(posted, CLEAN);
+    ended(posted, 'answered');
+    await poll();
+    push();
+    await askReview(REPO, 5922);
+    await poll();
+    const old = review(5922);
+    push('d'.repeat(40));
+    stoppable();
+    await askReview(REPO, 5922);
+    await replaced();
+    expect(review(5922)).not.toBe(old);
+    expect(reviewOf(review(5922)).rereview).toBe(A40);
+    expect(reviewOf(review(5922)).rereview_of).toBe(keyOf(posted));
+  });
+});
 
 describe('the Reviews switch', () => {
   const OFF = 'Reviews are turned off right now.';

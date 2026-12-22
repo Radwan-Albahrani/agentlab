@@ -9,7 +9,17 @@ import type { HeadFacts } from '@/features/conversations/index.ts';
 import { short as clip } from '@/core/utils/text.ts';
 import { waitWords, type WaitWhy } from '@/features/reviews/review.machine.ts';
 import type { Review, ReviewBatch, ReviewEntry, ReviewStack } from './shapes.ts';
-import { askerName, askers, batch, stackLabel, stacksNow, VERDICTS, verdictOf, type Verdict } from './batch.ts';
+import {
+  askerName,
+  askers,
+  batch,
+  stackLabel,
+  stacksNow,
+  superseded,
+  VERDICTS,
+  verdictOf,
+  type Verdict,
+} from './batch.ts';
 import { OFF } from './gate.ts';
 import { config, head, taskOf } from './host.ts';
 import type { JobState } from './queue.ts';
@@ -29,6 +39,7 @@ export type Look =
   | 'changes'
   | 'failed'
   | 'stopped'
+  | 'replaced'
   | 'approved';
 const LOOK: Readonly<Record<Look, readonly [string, string]>> = {
   waiting: [':raised_hand:', 'waiting for you'],
@@ -41,6 +52,7 @@ const LOOK: Readonly<Record<Look, readonly [string, string]>> = {
   changes: [':octagonal_sign:', 'changes requested'],
   failed: [':x:', 'failed'],
   stopped: [':black_square_for_stop:', 'stopped'],
+  replaced: [':fast_forward:', 'replaced: newer commits were pushed'],
   approved: [':white_check_mark:', 'approved'],
 };
 const LOOK_ORDER = Object.keys(LOOK) as Look[];
@@ -65,6 +77,7 @@ export function look(e: ReviewEntry): Look {
   if (s === 'waiting') return WAIT_LOOK[e.wait?.why ?? 'other'];
   if (s === 'requested') return 'queued';
   if (s === 'handed' || s === 'publishing') return 'reviewing';
+  if (superseded(e)) return 'replaced';
   return s === 'asked' ? 'waiting' : s;
 }
 
@@ -133,6 +146,9 @@ export function standing(e: ReviewEntry, job: JobState | null = null): Standing 
   const at = say(e.ended ?? null, 'near');
   if (st === 'failed') return { phase: 'failed', status: { at } };
   if (st === 'stopped') return { phase: 'done', status: { at, ended: 'stopped' } };
+  if (st === 'replaced') {
+    return { phase: 'done', status: { at, detail: 'Newer commits were pushed', mark: LOOK.replaced[0] } };
+  }
   const [mark, label] = VERDICTS[st as Verdict];
   return { phase: 'done', status: { at, detail: label, mark } };
 }
@@ -173,7 +189,8 @@ export function cardOf(b: ReviewBatch): [string, string, string] {
   const prs = b.prs ?? [];
   const stacks = b === batch() ? stacksNow() : []; // the stacks under review belong to the live batch
   const done = prs.every((e) => verdictOf(e)) && !stacks.length;
-  const title = `${done ? 'Reviewed' : 'Reviewing'} ${plural(prs.length, 'pull request')}`;
+  const pulls = prs.filter((e) => !superseded(e)).length;
+  const title = `${done ? 'Reviewed' : 'Reviewing'} ${plural(pulls, 'pull request')}`;
   const n = new Map<Look, number>();
   for (const e of prs) n.set(look(e), (n.get(look(e)) ?? 0) + 1);
   const count = (l: Look): number => n.get(l) ?? 0;
@@ -189,6 +206,7 @@ export function cardOf(b: ReviewBatch): [string, string, string] {
     ['queued', count('queued')],
     ['failed', count('failed')],
     ['stopped', count('stopped')],
+    ['replaced', count('replaced')],
   ];
   const bits = parts.filter(([, c]) => c).map(([label, c]) => `${c} ${label}`);
   const ordered = [...prs].sort((x, y) => LOOK_ORDER.indexOf(look(x)) - LOOK_ORDER.indexOf(look(y)));
