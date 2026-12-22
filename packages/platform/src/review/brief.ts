@@ -389,7 +389,8 @@ for word in the first message of every QA child: a child sees only what you send
    and port. Servers start with \`env -u T3CODE_THREAD_ID -u T3CODE_CLAUDE_CLI\`: T3 stops what
    a chat left running when that chat ends (it knows it by either of the two), and the QA children need them after the setup child is done.
    Setting up is short: with a kit, about 3 minutes from start to report. Everything else waits for it. So it does only what
-   every group needs: up.sh (and the base's copy, when a claim compares), started in the background at once; while that runs
+   every group needs: up.sh (and the base's copy, when a claim compares), started in the background at once (then wait with
+   \`tail --pid=<its pid> -f <its log>\`, which ends the moment it does: never a loop that sleeps); while that runs
    it reads the diff and writes ${box}/qa-plan.md: every claim by number, how to reach each running copy, and the claims in
    groups. Then it opens one page of each copy, so the first slow load is over, and reports. (Without
    a kit's build: when that page takes over 5 seconds, it serves a production build instead of the dev server.)

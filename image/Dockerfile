@@ -135,6 +135,8 @@ COPY --chmod=755 image/entrypoint.sh /usr/local/bin/agent-entrypoint
 COPY --chmod=755 image/agent-terminal image/browser-idle-reaper image/chrome-on-demand image/qa-browser image/agent-dockerd \
      image/android-emulator image/adb image/agent-teamclaude image/agent-worktree-remove image/agent-t3-connect /usr/local/bin/
 COPY --chmod=755 image/agent-dockerd-root /usr/local/sbin/
+COPY --chmod=755 image/pgrep /usr/local/bin/
+RUN ln -s pgrep /usr/local/bin/pkill
 COPY --chmod=644 image/qa-shots.ts image/qa-plan.ts image/qa-page.ts /usr/local/lib/agentlab/
 # helpers go through T3 threads (tracked and shown in T3), not the built-in subagent tools of Claude Code and Codex
 COPY --chmod=755 image/use-t3-threads /usr/local/bin/
