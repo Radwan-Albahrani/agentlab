@@ -763,7 +763,8 @@ describe('the brief', () => {
       expect(extra.match(/target\.model "m-sonnet"/g)).toHaveLength(2); // the setup child and the groups
       expect(extra.indexOf('no waitForTimeout')).toBeGreaterThan(0);
       expect(extra).toContain('The kit never makes twice what did not change');
-      expect(extra).toContain('qa-browser run node'); // one shared Chrome, not one per case
+      expect(extra).toContain('qa-browser page <name>'); // things are tried on one open page, not a script per try
+      expect(extra).toContain('qa-browser run node'); // a Chrome that is open already, not one per case
       expect(extra).toContain('qa-browser shots'); // one load per page, not one per width
       expect(flat(extra)).toContain('may stop and delete everything this review itself started or made for its QA');
       expect(flat(extra)).toContain('It does not try claims, probe pages'); // setup is short, the groups run at once

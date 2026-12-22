@@ -1,0 +1,118 @@
+// image/qa-page.ts (`qa-browser page <name>`): steps against a page that stays open, over a stand-in for Playwright.
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const IMAGE = join(import.meta.dir, '..', '..', '..', '..', 'image');
+// a browser whose pages take a picture and whose Chrome ends when it is told to
+const PLAYWRIGHT = `exports.chromium = { connectOverCDP: async () => {
+  const contexts = []; const left = [];
+  const context = () => {
+    const c = { limit: 45000, pages: () => [page], setDefaultTimeout: (ms) => { c.limit = ms; } };
+    const page = { url: () => 'http://localhost/open', context: () => c, screenshot: async ({ path }) => require('fs').writeFileSync(path, 'png') };
+    contexts.push(c);
+    return page;
+  };
+  return { contexts: () => contexts, open: context, on: (name, fn) => left.push(fn), newBrowserCDPSession: async () => ({ send: async () => {} }) };
+} };`;
+
+let home = '';
+let env: Record<string, string | undefined> = {};
+beforeAll(() => {
+  home = mkdtempSync(join(tmpdir(), 'qa-page-'));
+  const playwright = join(home, '.bun/install/global/node_modules/playwright');
+  mkdirSync(playwright, { recursive: true });
+  writeFileSync(join(playwright, 'index.js'), PLAYWRIGHT);
+  writeFileSync(join(home, 'curl'), '#!/bin/sh\nexit 0\n', { mode: 0o755 }); // Chrome is up
+  writeFileSync(join(home, 'node'), `#!/bin/sh\nexec ${process.execPath} "$@"\n`, { mode: 0o755 });
+  env = {
+    ...process.env,
+    PATH: `${home}:${process.env['PATH'] ?? ''}`,
+    HOME: home,
+    QA_BROWSER_LIB: IMAGE,
+    QA_BROWSER_SLOT: join(home, 'slot'),
+    QA_PAGE_DIR: join(home, 'pages'),
+  };
+});
+const left = () => (existsSync(join(home, 'pages')) ? readdirSync(join(home, 'pages')) : []);
+const page = async (name: string, step: string, ...args: string[]) => {
+  const p = Bun.spawn([join(IMAGE, 'qa-browser'), 'page', name, ...args], {
+    env,
+    stdin: new Blob([step]),
+    stderr: 'pipe',
+    timeout: 20_000,
+  });
+  const [out, err] = await Promise.all([p.stdout.text(), p.stderr.text()]);
+  return { out: out.trim(), err, code: await p.exited };
+};
+afterAll(async () => {
+  const open = left().filter((f) => f.endsWith('.json'));
+  await Promise.all(open.map((f) => page(f.slice(0, -5), '', 'end')));
+  rmSync(home, { recursive: true, force: true });
+});
+
+describe('an open page', () => {
+  test('keeps what a step puts on state for the next ones, and prints what they log and return', async () => {
+    const first = await page('keeps', `state.page = browser.open(); state.n = 1; console.log('open', { n: state.n });`);
+    expect(first).toMatchObject({ out: 'open { n: 1 }', code: 0 });
+    expect((await page('keeps', 'state.n = n + 1; return page.url()')).out).toBe('http://localhost/open');
+    expect((await page('keeps', 'return [n, page.context().limit]')).out).toBe('[ 2, 10000 ]'); // waits are short once open
+  });
+
+  test('stays open when a step fails, which says where the page is and shows it', async () => {
+    await page('fails', 'state.page = browser.open()');
+    const failed = await page('fails', `await Promise.reject(new Error('no such button'))`);
+    expect(failed.code).toBe(1);
+    expect(failed.out).toContain('no such button\nThe page is still open at http://localhost/open, as in ');
+    expect(readFileSync(join(home, 'pages', 'fails.png'), 'utf8')).toBe('png');
+    expect((await page('fails', 'const x = ;')).code).toBe(1);
+    expect((await page('fails', 'return page.url()')).code).toBe(0);
+  });
+
+  test('only the step that opens it waits for a slot', async () => {
+    await page('slots', 'state.page = browser.open()');
+    // every slot is taken
+    const busy = Bun.spawn(
+      [
+        'bash',
+        '-c',
+        `for n in {1..64}; do eval "exec $((n + 20))>'${home}/slot-$n'"; flock -n $((n + 20)); done; echo held; sleep 9`,
+      ],
+      { stdout: 'pipe' },
+    );
+    const reader = busy.stdout.getReader();
+    await reader.read();
+    try {
+      expect(await page('slots', 'return 1')).toMatchObject({ out: '1', err: '', code: 0 });
+    } finally {
+      busy.kill();
+      await busy.exited;
+    }
+  });
+
+  test('two steps at once run one after the other', async () => {
+    await page('order', 'state.seen = []');
+    const slow = page('order', `await new Promise((r) => setTimeout(r, 400)); seen.push('slow')`);
+    await Bun.sleep(150);
+    await page('order', `seen.push('quick')`);
+    await slow;
+    expect((await page('order', 'return seen')).out).toBe(`[ 'slow', 'quick' ]`);
+  });
+
+  test('ends when told, with nothing left behind, and a new one starts from nothing', async () => {
+    await page('ends', 'state.n = 1');
+    const { pid } = JSON.parse(readFileSync(join(home, 'pages', 'ends.json'), 'utf8')) as { pid: number };
+    expect((await page('ends', '', 'end')).code).toBe(0);
+    for (let i = 0; i < 40 && existsSync(`/proc/${pid}`); i++) await Bun.sleep(50);
+    expect(existsSync(`/proc/${pid}`)).toBe(false);
+    expect(left().filter((f) => f.startsWith('ends'))).toEqual([]);
+    expect((await page('ends', 'return state.n ?? "new"')).out).toBe('new');
+  });
+
+  test('says how it is used without a step', async () => {
+    const said = await page('nothing', '');
+    expect(said.code).toBe(1);
+    expect(said.err).toContain('usage: qa-browser page <name>');
+  });
+});
