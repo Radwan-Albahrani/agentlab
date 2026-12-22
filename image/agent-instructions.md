@@ -16,7 +16,8 @@ see theirs.
   tools again; there's no need to manage it.
 - For checks of your own (Playwright), don't launch a Chrome per script. To use and try things on a page:
   `qa-browser page <name>` runs the code on its standard input against a page that stays open between steps, so a step
-  takes a second and one that fails costs only itself (without a step it says how). `qa-browser page <name> end` closes
+  takes a second and one that fails costs only itself (without a step it says how). The same check over many cases:
+  `sweep` in a step runs them in a few tabs side by side. `qa-browser page <name> end` closes
   it. For what one open page can't do: `qa-browser run node <script>` waits for a free slot, first come first served,
   and puts the address of an open headless Chrome in `QA_BROWSER`: connect with
   `chromium.connectOverCDP(process.env.QA_BROWSER)`, open a context of your own and close it when done. A script is ended

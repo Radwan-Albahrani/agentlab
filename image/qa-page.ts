@@ -9,7 +9,7 @@ import { createServer as listen, type AddressInfo } from 'node:net';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
-import type { Browser, chromium } from 'playwright';
+import type { Browser, BrowserContextOptions, chromium, Page } from 'playwright';
 
 const DIR = process.env['QA_PAGE_DIR'] ?? '/tmp/qa-page';
 const IDLE_MS = Number(process.env['QA_PAGE_IDLE'] ?? 6 * 60) * 1000; // its memory is for others then
@@ -19,6 +19,10 @@ const HELP = `usage: qa-browser page <name> <<'EOF' ... EOF    (or: page <name> 
 Runs a step of Playwright code against a page that stays open between steps. The first step opens it:
   state.page = await (await browser.newContext()).newPage(); await state.page.goto('http://localhost:5173')
 What a step puts on \`state\` is a variable of the next ones (here: page). console.log prints, and so does what it returns.
+The same check over many cases: \`return sweep(page, cases, async (tab, item) => { ... })\` hands them out to 3 tabs side by
+side, signed in like page but with a storage of their own, and gives the answers in order; a case that fails says so in
+its place. fn loads the tab. Options: { at: tabs, ready: async (tab) => { mocks }, locale, colorScheme, ... }. Cases that
+differ only in width are one case: load once, then tab.setViewportSize for each.
 Import with \`await import('/path/lib.mjs')\`. A step that fails leaves the page as it is: look, then send the next one.`;
 
 interface Session {
@@ -26,6 +30,11 @@ interface Session {
   port: number;
 }
 type State = Record<string, unknown> & { browser: Browser };
+
+interface SweepOptions extends BrowserContextOptions {
+  at?: number;
+  ready?: (tab: Page) => Promise<unknown>;
+}
 
 const file = (name: string, end: string) => join(DIR, `${name}.${end}`);
 const said = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n').slice(0, 14).join('\n');
@@ -53,6 +62,41 @@ async function connect(port: number): Promise<Browser> {
   const require = createRequire(join(homedir(), '.bun/install/global/node_modules/'));
   const playwright = require('playwright') as { chromium: typeof chromium };
   return playwright.chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+}
+
+// Runs `fn` over the items in several tabs at once. Each tab has a context of its own, since cases often set localStorage.
+async function sweep<T, R>(
+  page: Page,
+  items: readonly T[],
+  fn: (tab: Page, item: T) => Promise<R>,
+  { at = 3, ready, ...options }: SweepOptions = {},
+): Promise<(R | string)[]> {
+  const browser = page.context().browser();
+  if (!browser) throw new Error('the page has no browser');
+  const storageState = await page.context().storageState({ indexedDB: true });
+  const answers: (R | string)[] = [];
+  let next = 0;
+  const work = async () => {
+    const context = await browser.newContext({ viewport: page.viewportSize(), storageState, ...options });
+    try {
+      context.setDefaultTimeout(WAIT_MS);
+      const tab = await context.newPage();
+      await ready?.(tab);
+      while (next < items.length) {
+        const n = next++;
+        try {
+          answers[n] = await fn(tab, items[n] as T);
+        } catch (e) {
+          answers[n] = `FAILED: ${said(e)}`;
+        }
+      }
+    } finally {
+      await context.close();
+    }
+  };
+  const ended = await Promise.allSettled(Array.from({ length: Math.min(at, items.length) }, work));
+  for (const end of ended) if (end.status === 'rejected') throw end.reason;
+  return answers;
 }
 
 // Ends a session's Chrome and what it left on disk.
@@ -106,13 +150,15 @@ async function serve(name: string, port: number): Promise<void> {
     const log = (...parts: unknown[]) => {
       print(parts.map((p) => (typeof p === 'string' ? p : inspect(p, { depth: 6, breakLength: 160 }))).join(' '));
     };
-    const names = Object.keys(state).filter((k) => /^[A-Za-z_$][\w$]*$/.test(k) && k !== 'state' && k !== 'console');
+    const names = Object.keys(state).filter(
+      (k) => /^[A-Za-z_$][\w$]*$/.test(k) && !['state', 'console', 'sweep'].includes(k),
+    );
     try {
       // oxlint-disable-next-line typescript/no-implied-eval, eslint/no-new-func -- running the step it is given is what this is for
-      const make = new Function('state', 'console', ...names, `return (async () => {\n${code}\n})()`) as (
+      const make = new Function('state', 'console', 'sweep', ...names, `return (async () => {\n${code}\n})()`) as (
         ...values: unknown[]
       ) => Promise<unknown>;
-      const answer = await make(state, { log, error: log, warn: log, info: log }, ...names.map((k) => state[k]));
+      const answer = await make(state, { log, error: log, warn: log, info: log }, sweep, ...names.map((k) => state[k]));
       if (answer !== undefined) log(answer);
       return true;
     } catch (e) {

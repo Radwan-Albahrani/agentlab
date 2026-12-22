@@ -434,7 +434,9 @@ for word in the first message of every QA child: a child sees only what you send
    - Loading an address again is the slow part of a step: move inside the app by its links and its back button, and read
      many values in one go. A step is ended after 2 minutes, with its page.
    - All widths, languages and themes of a claim are checked in one go, by resizing or switching in place where the page
-     allows it instead of loading again.
+     allows it instead of loading again. The same check over many records, settings, languages or copies is one step with
+     \`sweep(page, cases, async (tab, item) => { ... })\`, which hands the cases to a few tabs side by side: never a loop
+     that loads them one after another. A case is what needs a load; its widths go inside it, by resizing the tab.
    - The group's claims come first, all of them. Extra probes from the lead come after them while the group is under 15
      minutes; the report lists those it did not get to.
    - It uses the kit's tools (what its ${KIT_FILES.manifest} lists; ${KIT_FILES.readme} when there is no ${KIT_FILES.manifest}), such as a browser helper

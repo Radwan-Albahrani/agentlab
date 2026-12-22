@@ -9,12 +9,14 @@ const IMAGE = join(import.meta.dir, '..', '..', '..', '..', 'image');
 const PLAYWRIGHT = `exports.chromium = { connectOverCDP: async () => {
   const contexts = []; const left = [];
   const context = () => {
-    const c = { limit: 45000, pages: () => [page], setDefaultTimeout: (ms) => { c.limit = ms; } };
-    const page = { url: () => 'http://localhost/open', context: () => c, screenshot: async ({ path }) => require('fs').writeFileSync(path, 'png') };
+    const c = { limit: 45000, pages: () => [page], setDefaultTimeout: (ms) => { c.limit = ms; }, browser: () => browser,
+      storageState: async () => 'signed in', newPage: async () => page, close: async () => { contexts.splice(contexts.indexOf(c), 1); } };
+    const page = { viewportSize: () => null, url: () => 'http://localhost/open', context: () => c, screenshot: async ({ path }) => require('fs').writeFileSync(path, 'png') };
     contexts.push(c);
     return page;
   };
-  return { contexts: () => contexts, open: context, on: (name, fn) => left.push(fn), newBrowserCDPSession: async () => ({ send: async () => {} }) };
+  const browser = { contexts: () => contexts, open: context, newContext: async (o) => { const p = context(); p.made = o; return p.context(); }, on: (name, fn) => left.push(fn), newBrowserCDPSession: async () => ({ send: async () => {} }) };
+  return browser;
 } };`;
 
 let home = '';
@@ -105,6 +107,24 @@ describe('an open page', () => {
     await page('order', `seen.push('quick')`);
     await slow;
     expect((await page('order', 'return seen')).out).toBe(`[ 'slow', 'quick' ]`);
+  });
+
+  test('a sweep hands its cases to tabs side by side, answers in order and goes on after one that fails', async () => {
+    await page('sweeps', 'state.page = browser.open(); state.most = 0; state.now = 0; state.made = []');
+    const { out, code } = await page(
+      'sweeps',
+      `const got = await sweep(page, [30, 5, 'bad', 1], async (tab, item) => {
+        state.most = Math.max(state.most, ++state.now);
+        await new Promise((r) => setTimeout(r, 50 + Number(item === 'bad' ? 0 : item)));
+        state.now--;
+        if (item === 'bad') throw new Error('no such tree');
+        return item * 2;
+      }, { at: 2, locale: 'ar', ready: async (tab) => made.push(tab.made) });
+      return [got, state.most, browser.contexts().length, made]`,
+    );
+    expect(code).toBe(0);
+    expect(out.replace(/\s+/g, ' ')).toContain(`[ 60, 10, 'FAILED: no such tree', 2 ], 2, 1,`);
+    expect(out.match(/storageState: 'signed in', locale: 'ar'/g)).toHaveLength(2);
   });
 
   test('ends when told, with nothing left behind, and a new one starts from nothing', async () => {
