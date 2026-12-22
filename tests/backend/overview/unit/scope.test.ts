@@ -340,6 +340,12 @@ describe('screens and routes', () => {
     expect(t.up.pairBodies.at(-1)).toEqual({ kind: 'browser', label: 'x', host: 'homebox' });
   });
 
+  test('an accounts action that is done says no word: the page reads a word as a refusal', async () => {
+    const a = await post(t, '/api/agents/admin/accounts/act', { action: 'mcp-remove', p: 'sentry' }, ADMIN);
+    expect(a.status).toBe(200);
+    expect(said(a)).toBe('');
+  });
+
   test('the agent proxy says the same for no answer, an error and a refusal', async () => {
     const unreachable = 'admin is not reachable right now.';
     // what each says when the agent doesn't answer, fails, and refuses

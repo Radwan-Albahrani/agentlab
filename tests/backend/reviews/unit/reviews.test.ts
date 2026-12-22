@@ -934,6 +934,10 @@ describe('QA', () => {
     expect(gh.comments).toHaveLength(1);
     const body = String(gh.comments[0]?.['body']);
     expect(body).toStartWith('<!-- companion-qa-report -->');
+    const order = gh.calls.map((c) => c[1]);
+    const seeded = order.findIndex((p) => p.endsWith('/contents/README.md'));
+    expect(seeded).toBeGreaterThan(-1);
+    expect(seeded).toBeLessThan(order.findIndex((p) => p.endsWith('/git/blobs'))); // an empty repo takes no blobs
     expect(gh.trees).toHaveLength(1);
     const tree = gh.trees[0]?.['tree'] as Json[];
     const runDir = String(tree[0]?.['path']).split('/').slice(0, -1).join('/');
@@ -959,6 +963,20 @@ describe('QA', () => {
     expect(gh.evidence).toBe('commit2');
   });
 
+  test('screenshots are stored on the new head when another review moves the evidence branch first', async () => {
+    setSettings({ qa_evidence_repo: EVIDENCE });
+    gh.evidence = 'commit0';
+    gh.racing = 2;
+    const task = await started();
+    qaBox(task);
+    await finish(task, QA_DONE);
+    expect(gh.trees.map((x) => x['base_tree'])).toEqual(['tree-of-commit0', 'tree-of-other1', 'tree-of-other0']);
+    expect(gh.calls.filter((c) => c[1].endsWith('/git/blobs'))).toHaveLength(2);
+    expect(gh.evidence).toBe('commit3');
+    expect(String(gh.comments[0]?.['body'])).toContain(`${EVIDENCE}/raw/commit3/`);
+    expect(bot.text()).not.toContain('could not store them');
+  });
+
   test('screenshots that cannot be stored are marked and the thread says why', async () => {
     setSettings({ qa_evidence_repo: EVIDENCE });
     spyOn(pulls, 'uploadImages').mockRejectedValue(
@@ -969,6 +987,13 @@ describe('QA', () => {
     await finish(task, QA_DONE);
     expect(String(gh.comments[0]?.['body'])).toContain('_(screenshot not attached: home-320.png)_');
     expect(bot.text()).toContain(`could not store them in ${EVIDENCE}`);
+    // the review itself went out: not a message that was not sent
+    const kept = config.COMP.db
+      .select()
+      .from(sentTable)
+      .where(eq(sentTable.to, `${REPO}#5922`))
+      .all();
+    expect(kept.filter((m) => m.task?.endsWith(`:${task.outbox}`)).map((m) => m.ok)).toEqual([true]);
   });
 
   test('without an evidence repository screenshots are marked not stored', async () => {
