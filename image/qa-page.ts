@@ -12,7 +12,7 @@ import { inspect } from 'node:util';
 import type { Browser, chromium } from 'playwright';
 
 const DIR = process.env['QA_PAGE_DIR'] ?? '/tmp/qa-page';
-const IDLE_MS = Number(process.env['QA_PAGE_IDLE'] ?? 15 * 60) * 1000;
+const IDLE_MS = Number(process.env['QA_PAGE_IDLE'] ?? 6 * 60) * 1000; // its memory is for others then
 const MOST = 12; // pages kept open at once: each holds a Chrome of a few hundred MB
 const WAIT_MS = 10_000; // what a step waits for something on an open page
 const HELP = `usage: qa-browser page <name> <<'EOF' ... EOF    (or: page <name> <file>, page <name> end)
