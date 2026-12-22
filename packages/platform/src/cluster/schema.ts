@@ -158,6 +158,8 @@ export const ClusterJson = z.object({
     throttle: z.object({ agent_gb: z.number(), pool_gb: z.number(), io_psi_max: z.number() }),
   }),
   android: z.object({ enabled: z.boolean(), system_image: z.string() }),
+  // agents' Chrome draws on this Windows PC's graphics card (WSL); off unless an admin allows it
+  gpu: z.object({ enabled: z.boolean() }).default({ enabled: false }),
   // [t3] connect: agents may use T3 Connect (T3's cloud relay, which skips the gate); off unless an admin allows it
   t3: z.object({ connect: z.boolean() }).default({ connect: false }),
   // recipient: an age public key each night's set is encrypted to; '' (or absent in an older cluster.json) none

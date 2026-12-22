@@ -12,7 +12,7 @@ import {
   type SetupPreflight,
   type SetupReadiness,
 } from '@/features/setup/index.ts';
-import type { Checks } from '@/features/stacks/index.ts';
+import { GPU_DEVICE, type Checks } from '@/features/stacks/index.ts';
 import { DoctorProbeService, type DoctorProbe } from './probe.service.ts';
 import { DoctorStorageService, type DoctorStorage } from './storage.service.ts';
 import { DoctorWslService, type DoctorWsl } from './wsl.service.ts';
@@ -33,6 +33,8 @@ export interface DoctorHost {
   readonly sysbox: (c: Checks) => Effect.Effect<void, Fails>;
   // /dev/kvm and the Android SDK, when [android] is enabled
   readonly android: (cfg: Cluster, c: Checks) => Effect.Effect<void>;
+  // the graphics card WSL offers, when [gpu] is enabled
+  readonly gpu: (cfg: Cluster, c: Checks) => Effect.Effect<void>;
 }
 
 export class DoctorHostService extends Context.Service<DoctorHostService, DoctorHost>()(
@@ -195,7 +197,18 @@ export class DoctorHostService extends Context.Service<DoctorHostService, Doctor
         );
       });
 
-    return { hostChecks, prerequisites, network, docker, sysbox, android };
+    const gpu = (cfg: Cluster, c: Checks): Effect.Effect<void> =>
+      Effect.gen(function* carding() {
+        if (!cfg.gpu.enabled) return;
+        c.add(
+          'gpu',
+          yield* util.exists(GPU_DEVICE),
+          `${GPU_DEVICE} (the graphics card agents' Chrome draws on)`,
+          'needs WSL 2 with a current graphics driver on Windows; or set [gpu] enabled = false',
+        );
+      });
+
+    return { hostChecks, prerequisites, network, docker, sysbox, android, gpu };
   }
 
   static layer: Layer.Layer<
