@@ -127,6 +127,22 @@ describe('an open page', () => {
     expect(out.match(/storageState: 'signed in', locale: 'ar'/g)).toHaveLength(2);
   });
 
+  test('go moves inside the app, and loads the address when it does not show up or could not be told apart', async () => {
+    const step = (shown: boolean, comes: boolean, to = '/two') => `
+      globalThis.history = { pushState: (a, b, href) => said.push('move ' + href) };
+      globalThis.PopStateEvent ??= Event;
+      globalThis.dispatchEvent = () => true;
+      const said = [];
+      const p = { url: () => 'http://localhost/one', evaluate: async (fn, href) => fn(href), goto: async (href) => said.push('load ' + href) };
+      const seen = { first: () => seen, isVisible: async () => ${shown}, waitFor: async () => { if (!${comes} && !said.some((s) => s.startsWith('load'))) throw new Error('late'); } };
+      return [await go(p, '${to}', seen), ...said].join(', ')`;
+    expect((await page('goes', step(false, true))).out).toBe('moved, move http://localhost/two');
+    const late = await page('goes', step(false, false));
+    expect(late.out).toBe('loaded, move http://localhost/two, load http://localhost/two');
+    expect((await page('goes', step(true, true))).out).toBe('loaded, load http://localhost/two');
+    expect((await page('goes', step(false, true, 'http://other.test/'))).out).toBe('loaded, load http://other.test/');
+  });
+
   test('ends when told, with nothing left behind, and a new one starts from nothing', async () => {
     await page('ends', 'state.n = 1');
     const { pid } = JSON.parse(readFileSync(join(home, 'pages', 'ends.json'), 'utf8')) as { pid: number };
