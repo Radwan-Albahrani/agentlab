@@ -395,11 +395,18 @@ standard. Only the waiting goes.
      itself (waitForSelector, waitForResponse, waitForFunction, a health check in a loop of half seconds) with a limit
      of 15 seconds, and a limit reached is something to look into. A fixed wait is only for something that is itself about
      time (an animation, a debounce), and as short as that.
-   - One Chrome for everyone: run every browser script with \`qa-browser run node <script>\`. It waits for a free slot (all
+   - Everything that is about how pages look goes through one \`qa-browser shots <plan.json>\`: every page, width, language,
+     theme and copy (the PR beside its base) in a single plan. It loads each page once and resizes it, checks every shot
+     for errors, failed requests, sideways scrolling and your own JS check, and leaves a picture sheet per page. LOOK at
+     every sheet, and at the single shot where something seems off. \`qa-browser shots\` without a plan prints the format; the
+     kit's run folder has a shots.json with the addresses, sign-in and variants filled in, when it was made for it. Never
+     write a script that loads the same page again for another width or language.
+   - Scripts are for what has to be used: a flow, a form, a permission. One Chrome for everyone: run every such script with \`qa-browser run node <script>\`. It waits for a free slot (all
      reviews share them) and puts the address of the shared Chrome in QA_BROWSER. The script connects to it
      (chromium.connectOverCDP(process.env.QA_BROWSER)), opens a browser context of its own (its own cookies and logins)
      and closes that context at the end. Never launch a browser per case, per width or per script: starting one costs
-     more than the check, a dozen of them stall the machine for everyone, and a fourth is refused.
+     more than the check, a dozen of them stall the machine for everyone, and a fourth is refused. A script is ended after
+     5 minutes: one claim each, printing as it goes, so nothing is lost.
    - One script does a whole claim and returns what it measured: all the widths, languages and themes in one run. It
      resizes or switches in place where the page allows it instead of loading again, and has at most two pages at work at
      the same time; one when the machine is busy (the first number of /proc/loadavg above twice what nproc prints).

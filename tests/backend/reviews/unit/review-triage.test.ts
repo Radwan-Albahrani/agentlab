@@ -764,6 +764,7 @@ describe('the brief', () => {
       expect(extra.indexOf('no waitForTimeout')).toBeGreaterThan(0);
       expect(extra).toContain('The kit never makes twice what did not change');
       expect(extra).toContain('qa-browser run node'); // one shared Chrome, not one per case
+      expect(extra).toContain('qa-browser shots'); // one load per page, not one per width
       expect(text.indexOf('d. QA, only when')).toBeLessThan(text.indexOf('## QA in parallel')); // the core lane first
     }
   });

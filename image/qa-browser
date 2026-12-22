@@ -3,6 +3,8 @@
 # (Playwright: chromium.connectOverCDP) and open a context of their own, which costs far less than a Chrome each.
 # `qa-browser run <command>` runs a script with that address in QA_BROWSER, once one of the QA_BROWSER_SLOTS is free: more
 # scripts at once than the machine can draw pages for makes every one of them slower, and their waits time out.
+# It ends the command after QA_BROWSER_LIMIT seconds: past that a script loads page after page that it could resize.
+# `qa-browser shots <plan.json>` takes pictures of pages at every width, language and theme in one go (qa-shots.ts).
 PORT=${QA_BROWSER_PORT:-9333}
 URL=http://127.0.0.1:${PORT}
 up() { curl -fs -m 2 -o /dev/null "${URL}/json/version"; }
@@ -22,10 +24,14 @@ if ! up; then
 fi
 up || { echo "qa-browser: Chrome did not start, see ~/logs/qa-browser.log" >&2; exit 1; }
 exec 9>&-
-[[ "${1:-}" == run ]] || { echo "${URL}"; exit; }
+mode=${1:-}
+[[ "${mode}" == run || "${mode}" == shots ]] || { echo "${URL}"; exit; }
 
 shift
-[[ $# -gt 0 ]] || { echo "usage: qa-browser [run <command>]" >&2; exit 2; }
+[[ "${mode}" == shots ]] && set -- node "$(dirname "$(readlink -f "$0")")/../lib/agentlab/qa-shots.ts" "$@"
+[[ $# -gt 0 ]] || { echo "usage: qa-browser [run <command> | shots <plan.json>]" >&2; exit 2; }
+limit=${QA_BROWSER_LIMIT:-300}
+[[ "${mode}" == run ]] || limit=900 # a big plan is many pages, each loaded once
 slots=${QA_BROWSER_SLOTS:-$(($(nproc) * 2 / 3))}
 ((slots > 1)) || slots=2
 since=${SECONDS}
@@ -35,7 +41,15 @@ while :; do
     if flock -n 8; then
       ((SECONDS - since < 5)) || echo "qa-browser: waited $((SECONDS - since)) s for one of ${slots} slots" >&2
       # the command holds the slot until it ends
-      QA_BROWSER=${URL} exec "$@"
+      QA_BROWSER=${URL} timeout --foreground -k 5 "${limit}" "$@" <&0 &
+      child=$!
+      trap 'kill "${child}"' TERM INT # stopped from outside, the command goes too
+      wait "${child}"
+      rc=$?
+      [[ ${rc} -ne 124 ]] || echo "qa-browser: ended after ${limit} s, others wait for this slot. Take pictures and" \
+        "measure pages at several widths, languages or copies with 'qa-browser shots <plan.json>' (without a plan it" \
+        "says how): one load each, then it resizes. Split what is left into scripts of one claim each." >&2
+      exit "${rc}"
     fi
   done
   sleep 0.3

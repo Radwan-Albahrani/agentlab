@@ -17,7 +17,10 @@ see theirs.
 - For scripted checks of your own (Playwright), don't launch a Chrome per script: run them with
   `qa-browser run node <script>`. It starts one shared headless Chrome when needed, waits for a free slot and puts the
   address in `QA_BROWSER`: connect with `chromium.connectOverCDP(process.env.QA_BROWSER)`, open a context of your own and
-  close it when done. It has none of the logins above. A fourth Chrome launched by scripts is refused.
+  close it when done. It has none of the logins above. A fourth Chrome launched by scripts is refused, and a script is
+  ended after 5 minutes.
+- To see pages at several widths, languages, themes or copies: `qa-browser shots <plan.json>` takes every picture in one
+  go, checks each for errors and leaves a sheet per page to look at. Without a plan it prints the format.
 - Your owner can watch it live from the hub ("Browser"). If a site needs a human step
   (a CAPTCHA, 2FA, a login only they can do), say so and wait.
 

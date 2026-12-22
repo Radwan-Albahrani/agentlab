@@ -38,6 +38,18 @@ describe('the shared test browser', () => {
     expect(said.filter((l) => l === url)).toHaveLength(3);
   });
 
+  test('a script that takes too long is ended, and told about the pictures in one go', () => {
+    const env = { ...browser(home), QA_BROWSER_LIMIT: '1' };
+    const p = Bun.spawnSync([join(IMAGE, 'qa-browser'), 'run', 'sh', '-c', 'echo first; exec sleep 9'], {
+      env,
+      timeout: 20_000,
+    });
+    expect([p.exitCode, lines(p)]).toEqual([124, ['first']]);
+    expect(p.stderr.toString()).toContain('qa-browser shots');
+    const own = Bun.spawnSync([join(IMAGE, 'qa-browser'), 'run', 'sh', '-c', 'exit 3'], { env, timeout: 20_000 });
+    expect(own.exitCode).toBe(3);
+  });
+
   test('a script gets a Chrome of its own until too many run, and is told how to share', () => {
     const wrapper = join(home, 'chrome');
     const real = join(home, 'chrome-bin');
