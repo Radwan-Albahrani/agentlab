@@ -153,7 +153,7 @@ export const WSL_FREE_MAX = 512 * 2 ** 20;
 // The reserve alone soon splits into small pieces: with these the kernel gives cache back earlier (in steps of 2% of the RAM,
 // not 0.1%) and keeps joining free pieces into large blocks in the background.
 export const WSL_WATERMARK = 200;
-export const WSL_COMPACTION = 60;
+export const WSL_COMPACTION = 90;
 
 export function wslFreeKb(ram: number): number {
   return Math.floor(Math.min(ram / 32, WSL_FREE_MAX) / 1024);

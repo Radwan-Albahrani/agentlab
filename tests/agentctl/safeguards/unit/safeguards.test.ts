@@ -236,7 +236,7 @@ test('on WSL the boot script keeps 512 MiB free for Windows’ connections, less
   expect(guards.wslFreeKb(8 * 2 ** 30)).toBe(262_144);
   expect(guards.zramScript(32 * 2 ** 30, true)).toContain('sysctl -q vm.min_free_kbytes=524288');
   expect(guards.zramScript(32 * 2 ** 30, true)).toContain(
-    'sysctl -qe vm.watermark_scale_factor=200 vm.compaction_proactiveness=60',
+    'sysctl -qe vm.watermark_scale_factor=200 vm.compaction_proactiveness=90',
   );
   expect(guards.zramScript(32 * 2 ** 30, false)).not.toContain('min_free_kbytes');
 });
