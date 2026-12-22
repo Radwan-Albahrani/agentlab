@@ -14,7 +14,7 @@ const FIRST = /<script type="application\/json" id="hub-first">.*?<\/script>/s;
 const KEEP_MS = 86_400_000;
 // kept answers arrive this old: past every query's staleTime, so each is read again, and short of the shell's "lost"
 const OLD_MS = 61_000;
-const QUIET_MS = 5000; // the page is kept once its own reads are over
+const QUIET_MS = 3000; // a page's own reads are over by then
 const REFUSED = new Set([401, 403]);
 
 // What the main screens show; never a form's page, a secret, a log or a message's page.
@@ -52,22 +52,22 @@ export async function dropKept(): Promise<void> {
 const pageAnswer = () =>
   fetch(location.pathname, { headers: { Accept: 'text/html' }, cache: 'no-store', redirect: 'manual' });
 
+async function keepFiles(paths: string[]): Promise<void> {
+  const assets = await caches.open(ASSET_CACHE);
+  const had = new Set((await assets.keys()).map((r) => new URL(r.url).pathname));
+  const files = new Set(paths.filter((path) => path.startsWith('/assets/') && !had.has(path)));
+  await assets.addAll([...files]);
+}
+
 // The page as the hub sent it, without the answers inside, and every script it runs, so it never opens half.
 async function keepPage(sent: Response, html: string): Promise<void> {
   if (dropped) return;
   const page = new DOMParser().parseFromString(html, 'text/html');
+  if (meta('hub-build', page) !== meta('hub-build')) return; // newer than this page and its answers: the next open keeps it
   const named = [...page.querySelectorAll('script[src], link[href]')].map(
     (el) => el.getAttribute('src') ?? el.getAttribute('href') ?? '',
   );
-  // the screens this page read since, when it is the same build
-  const read =
-    meta('hub-build', page) === meta('hub-build')
-      ? performance.getEntriesByType('resource').map((e) => new URL(e.name).pathname)
-      : [];
-  const files = [...new Set([...named, ...read])].filter((path) => path.startsWith('/assets/'));
-  const assets = await caches.open(ASSET_CACHE);
-  const had = new Set((await assets.keys()).map((r) => new URL(r.url).pathname));
-  await assets.addAll(files.filter((path) => !had.has(path)));
+  await keepFiles(named);
   const headers = new Headers(sent.headers);
   headers.delete('Content-Encoding');
   headers.delete('Content-Length');
@@ -91,6 +91,8 @@ async function keepAnswers(client: QueryClient): Promise<void> {
       .map((q) => [q.queryKey, q.state.data]),
   };
   await pages.put(ANSWERS, Response.json(kept));
+  // the scripts of the screens opened since
+  await keepFiles(performance.getEntriesByType('resource').map((e) => new URL(e.name).pathname));
 }
 
 /** Whether this page came from the device, not the hub. */
@@ -122,16 +124,29 @@ async function startOver(): Promise<void> {
   location.reload();
 }
 
-/** Keeps this page for the next open (once it is quiet), and what the screens show whenever the app is left. */
+/** Keeps this page for the next open, and what the screens show: once each is quiet, and whenever the app is left. */
 export function startKeeping(client: QueryClient): void {
   if (!('caches' in window) || !('serviceWorker' in navigator)) return;
   beforeReload(dropKept);
+  let hasPage = openedKept();
   const keep = async () => {
-    const sent = await pageAnswer();
-    if (sent.ok) await keepPage(sent, await sent.text());
+    if (!hasPage) {
+      const sent = await pageAnswer();
+      if (!sent.ok) return;
+      await keepPage(sent, await sent.text());
+      hasPage = true;
+    }
     await keepAnswers(client);
   };
-  if (!openedKept()) setTimeout(() => void keep().catch(() => undefined), QUIET_MS);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const soon = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => void keep().catch(() => undefined), QUIET_MS);
+  };
+  soon();
+  client.getQueryCache().subscribe((e) => {
+    if (e.type === 'added' && keeps(e.query.queryKey as QueryKey)) soon(); // a screen not opened before
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') void keepAnswers(client).catch(() => undefined);
   });
