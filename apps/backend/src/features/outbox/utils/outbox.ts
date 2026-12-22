@@ -525,7 +525,12 @@ export async function migrateUnsent(): Promise<string[]> {
         queued.push(deliver().idOf(store.keyOf(task), it.id));
       }
     }
-    if (pathExists(join(box, 'send.json'))) await tick(task);
+    if (!pathExists(join(box, 'send.json'))) continue;
+    try {
+      await tick(task);
+    } catch (error) {
+      log.warn('outbox of', task.outbox, 'waits for the next pass:', String(error)); // T3 may not be up yet at the start
+    }
   }
   return queued;
 }
