@@ -1100,8 +1100,12 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   nor the companion reviews an unchanged head again (the owner asking for a review still gets one).
 - **A PR asked for again, and who may stop its reviews** (`apps/backend/src/features/reviews`). Nothing starts a review
   on a push: each review is asked for. A PR asked for while its review is queued meets that one (the chat reads the PR's
-  head when it starts, so it reviews the newest). Asked for while a review runs and the PR has been pushed to since, one
-  more review queues behind it (its job waits for the running one to end) and further asks meet that queued one. The
+  head when it starts, so it reviews the newest). Asked for while a review runs and the PR has been pushed to since, the
+  running one is replaced if it is still being read and has posted nothing: the new one is queued, then the old one is
+  stopped as the owner's Stop does, and its followers follow the new one (its end reads "newer commits were pushed" and
+  tells nobody). One handed over, publishing, paused or waiting on the owner is left to finish, and one more review queues
+  behind it (its job waits for the running one to end). Further asks meet the queued one. A re-review builds on the last
+  review posted. The
   author of a pull request (its GitHub login paired with them in the hub's GitHub people) can write to the companion to
   stop, pause or resume its reviews of their own pull requests: one quick-tier call tells that request from anything
   else, code resolves which of their running or queued reviews it means (it asks back only when it cannot tell), a

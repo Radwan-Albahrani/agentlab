@@ -136,6 +136,7 @@ export const ReviewEntry = z.preprocess(
     counts: Counts.optional(),
     nudged: z.boolean().optional(),
     job: z.string().optional(),
+    replaced_by: z.string().optional(), // the job of the newer review this one is stopped for
   }),
 );
 export type ReviewEntry = z.infer<typeof ReviewEntry>;

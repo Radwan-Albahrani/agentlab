@@ -15,9 +15,23 @@ import type { Review, ReviewEntry } from './shapes.ts';
 import { askers, batch, threadOf } from './batch.ts';
 import { show } from './card.ts';
 import { OFF } from './gate.ts';
-import { boxes, config, key, log, machine, newTask, prompts, reviewOf, save, state, tasks, COMP } from './host.ts';
+import {
+  boxes,
+  config,
+  key,
+  lastPublished,
+  log,
+  machine,
+  newTask,
+  prompts,
+  reviewOf,
+  save,
+  state,
+  tasks,
+  COMP,
+} from './host.ts';
 import { transition } from './lifecycle.ts';
-import { app, latest, now } from './lookup.ts';
+import { app, now } from './lookup.ts';
 import { record } from './record.ts';
 import { barredEntry, startDecision } from './request.ts';
 import * as brief from './prompts.ts';
@@ -149,7 +163,7 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
   if (!b || !card) throw new Error(`${chat.APP()} refused the batch's message`);
   const ch = b.channel ?? '';
   const tts = threadOf(b) ?? card;
-  const [, before] = latest(`${f.repo}#${f.number}`);
+  const [, before] = lastPublished(`${f.repo}#${f.number}`);
   const rereview = before ? (reviewOf(before).published ?? '') : '';
   const folder = `review-${f.repo.replaceAll('/', '-')}-${f.number}-${Math.floor(now() / SECOND_MS)}`;
   const box = join(config.FILES, 'outbox', folder);

@@ -8,6 +8,9 @@ import { REVIEW_ENDS, reviewState } from '@/features/reviews/review.machine.ts';
 import { state } from './host.ts';
 import { now } from './lookup.ts';
 
+// Whether the entry was stopped for a newer review of its PR.
+export const superseded = (e: ReviewEntry): boolean => e.state === 'stopped' && Boolean(e.replaced_by);
+
 // The batch's entry for this PR while it is queued or running, or null.
 export function going(prId: string): ReviewEntry | null {
   return run().findLast((e) => e.id === prId && [null, 'asked'].includes(verdictOf(e))) ?? null;
