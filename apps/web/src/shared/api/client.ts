@@ -1,4 +1,5 @@
 import { seenBuild } from '@/shared/utils/newVersion';
+import { takeFirst } from './first';
 import type { T3Agent } from '@/shared/utils/t3';
 import type { AgentCompanions, Device, PairLink } from '@agentlab/core/accounts';
 import type {
@@ -33,6 +34,7 @@ import type {
   Instructions,
   Routing,
   RoutingTry,
+  SentPage,
   Task,
   TaskPage,
   TaskQuery,
@@ -127,7 +129,11 @@ function upload<R>(url: string, file: Blob, onProgress?: (done: number) => void)
   });
 }
 
-export const get = <R>(url: string) => request<R>(url);
+/** GET an answer: the one sent inside the page when it has it, else the hub's now. */
+export const get = <R>(url: string): Promise<R> => {
+  const sent = takeFirst(url);
+  return sent === undefined ? request<R>(url) : Promise.resolve(sent as R);
+};
 
 /** POST a JSON action; resolves to the hub's word, '' when it said none. */
 export async function postWord(url: string, body: Record<string, unknown> = {}): Promise<string> {
@@ -183,6 +189,7 @@ export const api = {
   companionVacation: (name: string) => get<VacationPage>(`/api/companions/${name}/vacation`),
   companionCases: (name: string, show: string, limit: number) =>
     get<CasePage>(`/api/companions/${name}/cases?show=${show}&limit=${limit}`),
+  companionSent: (name: string) => get<SentPage>(`/api/companions/${name}/sent`),
   companionTasks: (name: string, f: TaskQuery) =>
     get<TaskPage>(
       `/api/companions/${name}/tasks?${q({ kind: f.kind, outcome: f.outcome, who: f.who, page: String(f.page), limit: String(f.limit), q: f.q ?? '' })}`,

@@ -314,10 +314,14 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
     }).pipe(Effect.provide(own));
     const secrets = secretStoreOf(s.secrets);
 
+    const changes = yield* OverviewChangesService.make;
     const agents = AgentsClient.make(
       (id) => accountsUrl(cluster(), env.agentUrl, id),
       (id) => accountsKey(env.secrets, id),
       parts.fetch,
+      (id, screens) => {
+        for (const upstream of screens) changes.tell({ upstream, topic: '', id: '', to: ownerOf(cluster(), id) });
+      },
     );
     const companionApi = CompanionsAsksClient.make(
       (name) => env.companionUrl.replaceAll('{name}', name),
@@ -330,7 +334,7 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
     const shell: Shell = { build: buildId(env.static), static: env.static };
 
     const features = Layer.mergeAll(
-      OverviewChangesService.layer,
+      Layer.succeed(OverviewChangesService, changes),
       OverviewController.layer,
       AgentsHubLayer({ keyFile: env.approvalKey, log }),
       InboxController.layer,

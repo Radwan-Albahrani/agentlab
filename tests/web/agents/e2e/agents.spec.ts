@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page, type Route, type TestInfo } from '@playwright/test';
 import {
+  asksAll,
   atRest,
   fakeKeyboard,
   group,
@@ -42,6 +43,7 @@ test('a paused agent’s card opens its paused chats, each saying who continues 
   await guard(page);
   const at = Date.now();
   const idle = { chat: '', chats: [], running: 0, background: 0, waiting: 0, done: 0, failed: 0, recovered: 0 };
+  await asksAll(page);
   await page.route(/\/api\/now$/, (route) =>
     route.fulfill({ json: { agents: [{ ...idle, name: 'admin', limited: 2, resumesAt: at + 3_600_000 }], at } }),
   );
@@ -166,6 +168,7 @@ async function connectorSignIns(page: Page) {
       if (!reloading) throw error;
     }
   };
+  await asksAll(page);
   await page.route(/\/api\/agents\/admin\/accounts$/, (route) => {
     const task: Promise<void> = serve(route).finally(() => inflight.delete(task));
     inflight.add(task);
@@ -296,6 +299,7 @@ test('connect your computer: the command, then connected with the connector, off
   let answer: unknown = WAITING;
   await sheetAnswers(page, () => answer);
   const token = { added: true, custom: true, token: true };
+  await asksAll(page);
   await page.route(/\/api\/agents\/admin\/accounts$/, async (route) => {
     const res = await route.fetch();
     const body = (await res.json()) as { connectors: unknown[] };
@@ -515,6 +519,7 @@ test('onboarding: sign-in steps, Finish, then Open T3 signs this browser in (int
   await expect(group(page, '3 · GitHub · optional')).toBeVisible();
   await page.getByRole('button', { name: 'Finish setup' }).click();
   await expect.poll(() => finished).toEqual(['POST']);
+  await asksAll(page);
   await page.route(/\/api\/agents\/sara\/accounts$/, async (route) => {
     const response = await route.fetch();
     const json = (await response.json()) as { onboarding: { done: boolean } };
@@ -998,6 +1003,7 @@ test('PR watches: a tap opens the full words behind a claim, an issue, a line of
 }, info) => {
   const errors = await guard(page);
   // the fixture hub has no T3 to link: give each watch's chats a link
+  await asksAll(page);
   await page.route(/\/api\/agents\/admin\/watches$/, async (route) => {
     const response = await route.fetch();
     const body = (await response.json()) as { watches: { link: string; checks: { link: string } }[] };
@@ -1085,6 +1091,7 @@ test('PR watches: a tap opens the full words behind a claim, an issue, a line of
 
 test('PR watches: none yet says what a watch is and how to start one @one-theme', async ({ page }, info) => {
   const errors = await guard(page);
+  await asksAll(page);
   await page.route(/\/api\/agents\/admin\/watches$/, (route) =>
     route.fulfill({ json: { watches: [], connectors: [], repoHours: {}, waiting: 0 } }),
   );

@@ -130,30 +130,43 @@ export function json(h: Shell, req: FastifyRequest, reply: FastifyReply, value: 
   return send(h, req, reply, code, JSON.stringify(value ?? null));
 }
 
-export function staticFile(h: Shell, req: FastifyRequest, reply: FastifyReply, path: string): FastifyReply {
-  const root = h.static;
-  let file = '';
+// The web app's file at a path; '' when there is none.
+function fileAt(root: string, path: string): string {
   try {
     const real = realpathSync(join(root, path.replace(/^\/+/, '')));
-    if (real.startsWith(realpathSync(root) + sep) && statSync(real).isFile()) file = real;
+    return real.startsWith(realpathSync(root) + sep) && statSync(real).isFile() ? real : '';
   } catch {
-    file = '';
+    return '';
   }
-  if (file) {
-    const cache = path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache';
-    const type = TYPES[extname(file)] ?? 'application/octet-stream';
-    // the build gzips the bundle once, so a request never compresses a megabyte of script
-    const zipped = existsSync(`${file}.gz`) && takesGzip(req);
-    return send(h, req, reply, 200, readFileSync(zipped ? `${file}.gz` : file), type, cache, zipped);
-  }
-  if (path.startsWith('/assets/')) return send(h, req, reply, 404, 'not found', 'text/plain');
-  let index: Buffer;
+}
+
+// Whether a path is one of the app's pages, answered with its index.html, not a file of the build.
+export function isPage(h: Shell, path: string): boolean {
+  return !path.startsWith('/assets/') && !fileAt(h.static, path);
+}
+
+export function staticFile(h: Shell, req: FastifyRequest, reply: FastifyReply, path: string): FastifyReply {
+  const file = fileAt(h.static, path);
+  if (!file) return send(h, req, reply, 404, 'not found', 'text/plain');
+  const cache = path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache';
+  const type = TYPES[extname(file)] ?? 'application/octet-stream';
+  // the build gzips the bundle once, so a request never compresses a megabyte of script
+  const zipped = existsSync(`${file}.gz`) && takesGzip(req);
+  return send(h, req, reply, 200, readFileSync(zipped ? `${file}.gz` : file), type, cache, zipped);
+}
+
+// A page of the app, with the API's answers it opens with by path (the web app's shared/api/first.ts takes them).
+export function page(h: Shell, req: FastifyRequest, reply: FastifyReply, first: Record<string, unknown>): FastifyReply {
+  let index: string;
   try {
-    index = readFileSync(join(root, 'index.html'));
+    index = readFileSync(join(h.static, 'index.html'), 'utf8');
   } catch {
     return send(h, req, reply, 404, 'The web app is not built.', 'text/plain');
   }
-  return send(h, req, reply, 200, index, 'text/html; charset=utf-8', 'no-cache');
+  // a '<' in an answer never ends the script or starts a tag
+  const data = JSON.stringify(first).replaceAll('<', '\\u003c');
+  const html = index.replace('</head>', () => `<script type="application/json" id="hub-first">${data}</script></head>`);
+  return send(h, req, reply, 200, html, 'text/html; charset=utf-8');
 }
 
 // A refusal from a module that has its own (config.db's, the policy's).
@@ -237,7 +250,9 @@ export interface HttpApi {
   send: typeof send;
   json: typeof json;
   preflight: typeof preflight;
+  isPage: typeof isPage;
   staticFile: typeof staticFile;
+  page: typeof page;
   isRefused: typeof isRefused;
   sameOrigin: typeof sameOrigin;
   unchanged: typeof unchanged;
@@ -260,7 +275,9 @@ export class Http extends Context.Service<Http, HttpApi>()('agentlab/Http') {
       send,
       json,
       preflight,
+      isPage,
       staticFile,
+      page,
       isRefused,
       sameOrigin,
       unchanged,
