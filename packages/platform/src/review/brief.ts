@@ -353,6 +353,51 @@ ${NEVER}
 
 Merge candidates that share an underlying cause into one finding about that cause; keep independent risks separate.`;
 
+// The model a QA child runs on, as the plan has it for lane d.
+function qaSettings(plan: Plan, models: Models): string {
+  const lane = plan.lanes.find((l) => l.id === 'd');
+  return lane ? ` (${onModel(models, lane)})` : '';
+}
+
+// How lane d runs without one child waiting its way through every claim: an extra beside the core lane, which stays as it is.
+const qaPace = (settings: string, box: string): string => `## QA in parallel
+This comes on top of lane d, which holds for every QA child; where they differ, this wins. QA is most of a review's time,
+and nearly all of that is one child waiting for pages, one claim after another. Every claim is still checked, to the same
+standard. Only the waiting goes.
+1. One setup child first, started with the other lanes${settings}. It does steps 1 to 3 of lane d and nothing else: it
+   inventories the claims, brings the app up and stops with it RUNNING. It starts from this repository's QA kit,
+   ~/.agentlab/qa/<owner>-<repo>/, when there is one: up.sh <checkout> <name> <first port> (services, migrations, seed,
+   servers; prints the URLs, logins and PIDs), down.sh <name>, and README.md (what is odd about running this repository).
+   It reads the scripts before it runs them, repairs what no longer works, and leaves the kit better than it found it, or
+   makes it when there is none: local and throwaway services only, no secrets, nothing about one PR. It saves a file
+   beside the old one and renames it, since another review may be reading the kit.
+   It opens each page the claims need once, so the first slow load is over. When a page still takes over 5 seconds to
+   load, it serves a production build of the app instead of the dev server.
+   It writes ${box}/qa-plan.md: every claim by number, how to reach each running copy, and the claims in groups.
+2. The groups: two or three of about equal work; one when there are four claims or fewer. Claims that only read, or write
+   only what their own user owns, share a copy, each group with a user of its own. A group whose claims change what the
+   others see (settings of the whole app, a stopped service, a failing one, a migration) gets a copy of its own: another
+   server process on its own port, on its own database cloned from the seeded one (Postgres: createdb -T, with nothing
+   connected to the one it copies). The happy path and its misuse stay in one group.
+3. The moment the setup child reports, start one QA child per group, all at once${settings}, each with lane d, its claims
+   and its part of qa-plan.md. A setup child with one group is told to go on and check it itself. Do not wait for the
+   other lanes, and verify their candidates while QA runs.
+4. Every QA child works like this:
+   - It never waits a fixed time for a page: no waitForTimeout and no sleep to let something load. It waits for the thing
+     itself (waitForSelector, waitForResponse, waitForFunction, a health check in a loop of half seconds) with a limit
+     of 15 seconds, and a limit reached is something to look into. A fixed wait is only for something that is itself about
+     time (an animation, a debounce), and as short as that.
+   - One script does a whole claim and returns what it measured: all the widths, languages and themes in one run, each in
+     its own browser context and at the same time (Promise.all, up to 4). It resizes or switches in place where the page
+     allows it instead of loading again.
+   - It uses a browser context of its own, never another child's, and closes it.
+   - While something slow runs (a build, a test run), in the background with a log, it goes on with another claim.
+5. On a re-review, take the last QA comment on the PR. A claim that passed then is carried over, without running it again,
+   when no commit since can reach it: not its files, nor anything they import, call, read or are styled by, nor the
+   base's changes to those. Its line says "passed at <short sha>, untouched since". Everything else runs: what the new
+   commits touch, what failed or did not run, every new claim, and the PR's main flow once, always. In doubt, run it.
+6. When every group has reported, bring the copies down with the kit (down.sh) and check that nothing of yours still runs.`;
+
 // Steps 3 to 5. No plan: every lane, every child on the agent's default model. A plan with no lanes: one pass, here.
 export function steps(plan: Plan | null, models: Models, box: string, head: string): string {
   const candidate = `Each candidate: path and line(s) on the PR side, the claim, the trigger (how it is reached), expected versus actual,
@@ -386,7 +431,7 @@ ${REST}${additions}`;
     : '';
   const qa = lanes.includes('d')
     ? `\nThe QA child thread reports its per-claim results to you and stops; it never writes review.json. Its report is what
-you build qa.md and the "qa" verdict from in step 7, not the end of your turn.`
+you build qa.md and the "qa" verdict from in step 7, not the end of your turn.\n\n${qaPace(plan ? qaSettings(plan, models) : '', box)}`
     : '\nNo QA lane runs on this PR: leave "qa" out of review.json and never write qa.md.';
   const find = orchestrated
     ? `## 4. Find: read the diff yourself, then run these as T3 child threads, in parallel

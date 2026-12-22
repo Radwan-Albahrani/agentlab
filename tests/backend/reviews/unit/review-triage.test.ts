@@ -15,6 +15,7 @@ import {
   ladder,
   ladderLine,
   modelsLine,
+  orchestrate,
   parse,
   parseVerdict,
   Plan,
@@ -750,6 +751,19 @@ describe('the brief', () => {
     const text = lead(facts(), { ...opts, plan: choose(sized('small', { runnable: false })) });
     expect(text).toContain('No QA lane runs on this PR: leave "qa" out of review.json');
     expect(text).not.toContain('The QA child thread reports');
+    expect(text).not.toContain('## QA in parallel');
+  });
+
+  test('QA is set up once, then checked by several children at once on lane d’s model, in either mode', () => {
+    const plans = [choose(sized('large')), orchestrate(sized('large'))];
+    for (const plan of plans) {
+      const text = lead(facts(), { ...opts, plan });
+      const extra = text.slice(text.indexOf('## QA in parallel'), text.indexOf('## 5. Verify'));
+      expect(extra).toContain(`${opts.box}/qa-plan.md`);
+      expect(extra.match(/target\.model "m-sonnet"/g)).toHaveLength(2); // the setup child and the groups
+      expect(extra.indexOf('no waitForTimeout')).toBeGreaterThan(0);
+      expect(text.indexOf('d. QA, only when')).toBeLessThan(text.indexOf('## QA in parallel')); // the core lane first
+    }
   });
 
   test('repository instructions set the standard only, in the companion brief and in Docket brief, with or without a plan', () => {
