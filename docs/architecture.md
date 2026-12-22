@@ -1519,7 +1519,8 @@ an update) can take the host's other services down with it. Every safeguard belo
   it finds in `/proc/swaps`, its size, algorithm and what it holds, and fails when the swap is off or not ours.
 - On WSL the same script sets `vm.min_free_kbytes` to a thirty-second of the RAM, at most 512 MiB. Every connection
   Windows opens into WSL needs a free 512 KiB block; with the kernel's default (45 MiB) a full file cache leaves none,
-  `wsl.exe` times out, and after three misses the Windows watchdog restarts WSL.
+  `wsl.exe` times out, and after three misses the Windows watchdog restarts WSL. `vm.watermark_scale_factor=200`
+  and `vm.compaction_proactiveness=60` keep free memory in blocks that large: the reserve alone splits into small ones.
 - Heavy checks (full test suites, the browser suite) run on CI, not on the serving machine.
 
 **Before the kernel's OOM killer.** earlyoom (`/etc/default/earlyoom`, agentctl's) kills the largest runaway at 6%
