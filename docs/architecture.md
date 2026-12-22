@@ -1646,7 +1646,8 @@ WSL has no watchdog device, so `apply` leaves systemd's watchdog alone there; th
 
 Linux's file cache counts as the WSL VM's memory on Windows until it's dropped, so on WSL (only) `apply` installs
 `agentlab-cache-trim.timer`: every 15 minutes (from 10 minutes after boot) `/usr/local/sbin/agentlab-cache-trim`
-drops the cache when it's above 4096 MB and appends `<date> cache <before> MB -> <after> MB: released <n> MB` to
+gives back cache while it's above 8192 MB, the least used first and at most 3072 MB a run (through cgroup
+`memory.reclaim`; a kernel without its `swappiness` drops the whole cache), and appends `<date> cache <before> MB -> <after> MB: released <n> MB` to
 `/var/log/agentlab-cache-trim.log` (the last 1000 lines are kept). It replaces a hand-made `homelab-cache-trim` timer.
 `doctor` (`cache-trim`) reports when the trim last ran and its exit status, from systemd, and the last release in the
 log; it fails when the timer is off, the last run failed or is over 30 minutes old.

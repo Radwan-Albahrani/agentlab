@@ -182,7 +182,7 @@ export class SafeguardsUnitsService extends Context.Service<SafeguardsUnitsServi
                 files.trimScript,
                 trimScript(),
                 0o755,
-                `drops the file cache above ${CACHE_KEEP_MB} MB, logs what it released`,
+                `gives back file cache above ${CACHE_KEEP_MB} MB, logs what it released`,
               ],
               [files.trimService, trimService(), 0o644, 'runs the script, capped at 128M'],
               [files.trimTimer, trimTimer(), 0o644, 'every 15 minutes, from 10 minutes after boot'],
