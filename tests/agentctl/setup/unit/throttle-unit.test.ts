@@ -99,6 +99,16 @@ const writable = (text: string): string[] =>
   (directives(text).get('ReadWritePaths') ?? '').split(' ').map((p) => p.replace(/^-/, ''));
 const under = (path: string, folder: string): boolean => path === folder || path.startsWith(`${folder}/`);
 
+describe('the memory pool of the agents', () => {
+  test('ends a runaway at its cap: hardly any room to crawl below it, and a part of the swap at most', () => {
+    expect(runUnits(cluster()).rc).toBe(0);
+    const slice = directives(readFileSync(join(tmp, 'units', 'agentlab.slice'), 'utf8'));
+    const bytes = (key: string): number => Number(slice.get(key));
+    expect(bytes('MemoryHigh') / bytes('MemoryMax')).toBeCloseTo(0.98, 3);
+    expect(bytes('MemorySwapMax') / bytes('MemoryMax')).toBeCloseTo(1 / 6, 3);
+  });
+});
+
 describe('the throttle unit', () => {
   test('is rendered with its whole sandbox, and the two folders the sandbox binds exist', () => {
     const cfg = cluster();

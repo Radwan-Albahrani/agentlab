@@ -59,4 +59,18 @@ describe('the shared test browser', () => {
     expect(lines(at(`${wrapper} --headless=new --remote-debugging-port=9`))).toEqual(['started']); // the shared one
     expect(lines(at(own, { TEST_WORKER_INDEX: '0' }))).toEqual(['started']); // Playwright's test runner
   });
+
+  test('a headless Chrome has a memory cap and goes first when memory runs out, the one people see does not', () => {
+    const wrapper = join(home, 'chrome');
+    const real = join(home, 'chrome-bin');
+    writeFileSync(real, '#!/bin/bash\necho "$(ulimit -d) $(cat /proc/self/oom_score_adj)"\n', { mode: 0o755 });
+    const text = readFileSync(join(IMAGE, 'chrome-gpu'), 'utf8');
+    writeFileSync(wrapper, text.replace('/opt/google/chrome/chrome-bin', real), { mode: 0o755 });
+    const env = { ...browser(home), DISPLAY: '' };
+    const limits = (...args: string[]) => lines(Bun.spawnSync([wrapper, ...args], { env, timeout: 20_000 }))[0];
+    const plain = lines(Bun.spawnSync([real], { env, timeout: 20_000 }))[0];
+    expect(limits('--headless=new')).toBe('3145728 800');
+    expect(limits('--headless', '--remote-debugging-pipe')).toBe('3145728 800');
+    expect(limits('about:blank')).toBe(plain);
+  });
 });

@@ -28,7 +28,8 @@ for u in "${units[@]}"; do
     -e "s|@CHECKOUT@|${AGENTLAB_CHECKOUT}|g" -e "s|@BUN@|${AGENTLAB_BUN}|g" -e "s|@RELEASE@|${AGENTLAB_RELEASE}|g" \
     -e "s|@VALKEY@|${AGENTLAB_VALKEY}|g" -e "s|@PROTECT_HOME@|${protect_home}|g" \
     -e "s|@CLUSTER@|${AGENTLAB_DATA}/rendered/cluster.json|g" -e "s|@MEMORY_HIGH@|${AGENTLAB_MEMORY_HIGH}|g" \
-    -e "s|@MEMORY_MAX@|${AGENTLAB_MEMORY_MAX}|g" -e "s|@TUNNEL_PROTOCOL@|${AGENTLAB_TUNNEL_PROTOCOL:-http2}|g" \
+    -e "s|@MEMORY_MAX@|${AGENTLAB_MEMORY_MAX}|g" -e "s|@MEMORY_SWAP@|${AGENTLAB_MEMORY_SWAP}|g" \
+    -e "s|@TUNNEL_PROTOCOL@|${AGENTLAB_TUNNEL_PROTOCOL:-http2}|g" \
     "${src}/${u}")
   if [ "${new}" != "$(cat "${etc}/${u}" 2>/dev/null)" ]; then
     # AGENTLAB_DRY: only say what differs (apply --dry-run)
