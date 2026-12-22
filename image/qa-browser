@@ -1,6 +1,8 @@
 #!/bin/bash
 # Prints the address of the agent's one shared test browser, starting it when it is off: scripts connect to it
 # (Playwright: chromium.connectOverCDP) and open a context of their own, which costs far less than a Chrome each.
+# `qa-browser run <command>` runs a script with that address in QA_BROWSER, once one of the QA_BROWSER_SLOTS is free: more
+# scripts at once than the machine can draw pages for makes every one of them slower, and their waits time out.
 PORT=${QA_BROWSER_PORT:-9333}
 URL=http://127.0.0.1:${PORT}
 up() { curl -fs -m 2 -o /dev/null "${URL}/json/version"; }
@@ -19,4 +21,22 @@ if ! up; then
   for _ in {1..60}; do up && break; sleep 0.25; done
 fi
 up || { echo "qa-browser: Chrome did not start, see ~/logs/qa-browser.log" >&2; exit 1; }
-echo "${URL}"
+exec 9>&-
+[[ "${1:-}" == run ]] || { echo "${URL}"; exit; }
+
+shift
+[[ $# -gt 0 ]] || { echo "usage: qa-browser [run <command>]" >&2; exit 2; }
+slots=${QA_BROWSER_SLOTS:-$(($(nproc) * 2 / 3))}
+((slots > 1)) || slots=2
+since=${SECONDS}
+while :; do
+  for ((n = 1; n <= slots; n++)); do
+    exec 8>"/tmp/qa-browser-${PORT}.slot-${n}"
+    if flock -n 8; then
+      ((SECONDS - since < 5)) || echo "qa-browser: waited $((SECONDS - since)) s for one of ${slots} slots" >&2
+      # the command holds the slot until it ends
+      QA_BROWSER=${URL} exec "$@"
+    fi
+  done
+  sleep 0.3
+done

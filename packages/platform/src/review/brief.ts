@@ -395,10 +395,11 @@ standard. Only the waiting goes.
      itself (waitForSelector, waitForResponse, waitForFunction, a health check in a loop of half seconds) with a limit
      of 15 seconds, and a limit reached is something to look into. A fixed wait is only for something that is itself about
      time (an animation, a debounce), and as short as that.
-   - One Chrome for everyone: qa-browser prints the address of a running one that every QA child of every review shares.
-     Each script connects to it (chromium.connectOverCDP(address)), opens a browser context of its own (its own cookies
-     and logins) and closes that context at the end. Never launch a browser per case, per width or per script: starting
-     one costs more than the check, and a dozen of them stall the machine for everyone.
+   - One Chrome for everyone: run every browser script with \`qa-browser run node <script>\`. It waits for a free slot (all
+     reviews share them) and puts the address of the shared Chrome in QA_BROWSER. The script connects to it
+     (chromium.connectOverCDP(process.env.QA_BROWSER)), opens a browser context of its own (its own cookies and logins)
+     and closes that context at the end. Never launch a browser per case, per width or per script: starting one costs
+     more than the check, a dozen of them stall the machine for everyone, and a fourth is refused.
    - One script does a whole claim and returns what it measured: all the widths, languages and themes in one run. It
      resizes or switches in place where the page allows it instead of loading again, and has at most two pages at work at
      the same time; one when the machine is busy (the first number of /proc/loadavg above twice what nproc prints).
