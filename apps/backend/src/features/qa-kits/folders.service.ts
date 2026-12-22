@@ -58,7 +58,10 @@ export class QaKitsFoldersService extends Context.Service<
       },
       oldReviews: (repo) => {
         const companions = join(workspace, '.companion');
-        return names(companions).reduce((found, companion) => {
+        const folders = names(companions).filter((name) =>
+          statSync(join(companions, name), { throwIfNoEntry: false })?.isDirectory(),
+        );
+        return folders.reduce((found, companion) => {
           const outbox = join(companions, companion, 'outbox');
           const reviews = names(outbox).filter(
             (name) => isReviewFolder(repo, name) && REVIEW_NOTES.some((note) => pathExists(join(outbox, name, note))),
