@@ -3,7 +3,7 @@
 import { errorText } from '@agentlab/platform/utils/text';
 import { chat } from '@/features/channels/index.ts';
 import type { Asker, ReviewEntry } from './shapes.ts';
-import { askers, batch, endedBatches, run, verdictOf } from './batch.ts';
+import { askers, batch, endedBatches, PAUSED_WHY, run, verdictOf } from './batch.ts';
 import { statusLine } from './card.ts';
 import { replaceable, type RunningFact } from './gate.ts';
 import { log, machine, reviewOf, save, taskOf, tasks } from './host.ts';
@@ -20,15 +20,19 @@ export function runningReview(k: string): { entry: ReviewEntry; fact: RunningFac
   const task = taskOf(k);
   if (!entry || !task || !machine.running(task)) return null;
   const r = reviewOf(task);
-  const state = machine.paused(task) || machine.asking(task) ? 'waiting' : (entry.state ?? 'requested');
-  return { entry, fact: { state, published: Boolean(r.published) && r.published === r.head } };
+  const paused = machine.paused(task);
+  // the chat as it is now, ahead of the pass that writes it to the entry
+  const why = machine.asking(task) ? 'owner_answer' : paused ? (PAUSED_WHY[paused.why] ?? 'other') : entry.wait?.why;
+  const state = machine.asking(task) || paused ? 'waiting' : (entry.state ?? 'requested');
+  const published = Boolean(r.published) && r.published === r.head;
+  return { entry, fact: { state, ...(why ? { why } : {}), published } };
 }
 
 // Stop the entry `old`, its newer review already queued; a stop that does not happen leaves that one waiting behind it.
 export async function stopReplaced(old: ReviewEntry): Promise<void> {
   const task = taskOf(old.task ?? '');
   const now = runningReview(old.task ?? '');
-  let why = 'it is no longer just being read';
+  let why = 'it is past replacing';
   if (task && now && replaceable(now.fact)) {
     try {
       why = await tasks.stopByOwner(task, REPLACED_BY);

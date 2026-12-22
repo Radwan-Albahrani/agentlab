@@ -12,7 +12,7 @@ import {
   slack,
   taskAt,
 } from '#tests/backend/support/companion/harness.ts';
-import { afterEach, beforeEach, describe, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { briefs } from '#backend/src/features/briefs/index.ts';
@@ -953,7 +953,6 @@ describe('QA', () => {
     expect(gh.evidence).toBe('commit1');
     expect(gh.calls.filter((c) => c[1].includes('/git/')).every((c) => c[1].includes(EVIDENCE))).toBe(true);
     ended(task);
-    await Bun.sleep(1100); // a new review folder: another second
     const again = await started();
     qaBox(again);
     await finish(again, QA_DONE);
@@ -2159,7 +2158,6 @@ describe('asked again on a newer head', () => {
   });
 
   const push = (sha = C40): void => {
-    setSystemTime(new Date(Date.now() + MINUTE_MS)); // a review's task key holds its start, in seconds
     gh.onPull = (pr) => {
       pr['head'] = { sha, ref: 'feat/x', repo: { full_name: REPO } };
     };
@@ -2285,6 +2283,32 @@ describe('asked again on a newer head', () => {
     expect([first?.state, first?.replaced_by]).toEqual(['reviewing', undefined]);
     expect(second?.task).toBeUndefined();
     expect(q.held).toHaveLength(1);
+  });
+
+  test('a review paused for the usage limit is replaced too', async () => {
+    const old = await started();
+    stoppable();
+    spyOn(machine, 'paused').mockImplementation((t) =>
+      t === old && machine.running(t) ? { why: 'limit', at: 0, resumes_at: 0, run: null } : null,
+    );
+    push();
+    expect(await askReview(REPO, 5922)).toBe('');
+    await replaced();
+    expect(machine.running(old)).toBe(false);
+    expect(batchPrs().map((e) => e.detail)).toEqual([SAID, undefined]);
+  });
+
+  test('one message asking again for a PR never reuses a job id', async () => {
+    const origin: Origin = { channel: 'D_OWNER', thread_ts: '92.1', trigger_ts: '92.1', via: 'dm' };
+    await askReview(REPO, 5922, origin);
+    await poll();
+    stoppable();
+    push();
+    await askReview(REPO, 5922, origin);
+    await replaced();
+    const [first, second] = batchPrs();
+    expect(second?.job).not.toBe(first?.job);
+    expect(second?.state).toBe('reviewing');
   });
 
   test('a review already handed over is left to post, and the new one queues behind it', async () => {

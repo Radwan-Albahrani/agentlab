@@ -16,6 +16,7 @@ import {
   endedBatches,
   entryOfTask,
   keepEnded,
+  PAUSED_WHY,
   superseded,
   threadOf,
   verdictOf,
@@ -269,8 +270,6 @@ export async function reopen(b: ReviewBatch, e: ReviewEntry): Promise<void> {
   COMP.event('started', `Back on the review of ${e.id}`, { task: e.task ?? '', detail: 'it runs again in T3' });
   save();
 }
-
-const PAUSED_WHY: Readonly<Record<string, WaitWhy>> = { limit: 'limit', signin: 'sign_in', slot: 'slot' };
 
 // Follow batch b's reviews: reopen the ones that run again, keep the running ones' states current, and end the ones
 // whose chat stopped; true when the card changed.

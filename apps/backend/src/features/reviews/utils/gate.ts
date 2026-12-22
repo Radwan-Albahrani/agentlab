@@ -44,14 +44,21 @@ export type AppFact = 'ready' | 'none' | { notInstalled: string } | { unreachabl
 // running at an older head.
 export type GoingFact = 'none' | 'queued' | 'running' | 'running_older';
 
-// The running review: its state ('waiting' too while its chat is paused or asks), and whether it posted at its head.
+// The running review: its state ('waiting' too while its chat is paused or asks, `why` which), and whether it posted at
+// its head.
 export interface RunningFact {
   state: ReviewState;
+  why?: WaitWhy;
   published: boolean;
 }
 
-// Only a review still being read, with nothing posted, may be stopped for a newer one.
-export const replaceable = (r: RunningFact | undefined): boolean => r?.state === 'reviewing' && !r.published;
+const PAUSES: ReadonlySet<WaitWhy> = new Set(['limit', 'sign_in', 'slot']);
+
+// A review still being read or only paused, with nothing posted, may be stopped for a newer one.
+export const replaceable = (r: RunningFact | undefined): boolean => {
+  if (!r || r.published) return false;
+  return r.state === 'reviewing' || (r.state === 'waiting' && r.why !== undefined && PAUSES.has(r.why));
+};
 
 // What the start of a review has to wait for.
 export interface StartFacts {

@@ -6,7 +6,7 @@ import { GitHubError } from '@/features/github/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { chat } from '@/features/channels/index.ts';
 import type { Origin, ReviewEntry, Source } from './shapes.ts';
-import { askers, batch, entryOfTask, going, queuedEntry, run } from './batch.ts';
+import { askers, batch, endedBatches, entryOfTask, going, queuedEntry, run } from './batch.ts';
 import { show } from './card.ts';
 import {
   describe,
@@ -111,6 +111,14 @@ function keyOfRequest(decision: Decision, job: string, on: ReviewEntry | null, e
   return job;
 }
 
+// A job id no entry holds: one message asking again (a stack reaching its PR) must not reuse a review's job and chat.
+function unusedJob(id: string): string {
+  const taken = new Set([batch(), ...endedBatches()].flatMap((b) => b?.prs ?? []).map((e) => e.job));
+  let free = id;
+  for (let n = 2; taken.has(free); n++) free = `${id}-${n}`;
+  return free;
+}
+
 // Ask for a review of a PR: decided by the gate, recorded, then queued, followed or turned down.
 export async function request(req: ReviewRequest): Promise<Requested> {
   const askedAt = now();
@@ -120,7 +128,7 @@ export async function request(req: ReviewRequest): Promise<Requested> {
   const by = req.by ?? null;
   const origin = req.origin ?? null;
   const item: Queued = { id, repo, number, origin };
-  const job = jobIdFor(item);
+  const job = unusedJob(jobIdFor(item));
   const asked: GateRequest = { source: req.via, by, approvedBy: req.approvedBy ?? null };
   const [earlierKey, earlier] = latest(id);
   const [rereviewOf] = lastPublished(id);

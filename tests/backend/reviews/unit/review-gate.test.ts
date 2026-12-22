@@ -155,7 +155,19 @@ const TABLE: Row[] = [
     facts: facts({ going: 'running_older', running: { state: 'reviewing', published: false } }),
     decision: { kind: 'queue', mode: 'replace' },
   },
-  ...(['handed', 'publishing', 'asked', 'waiting'] as const).map((state): Row => ({
+  ...(['limit', 'sign_in', 'slot'] as const).map((why): Row => ({
+    name: `going at an older head, paused (${why}): replaced`,
+    request: OWNER_CHAT,
+    facts: facts({ going: 'running_older', running: { state: 'waiting', why, published: false } }),
+    decision: { kind: 'queue', mode: 'replace' },
+  })),
+  {
+    name: "going at an older head, waiting for the owner's answer: queued behind",
+    request: OWNER_CHAT,
+    facts: facts({ going: 'running_older', running: { state: 'waiting', why: 'owner_answer', published: false } }),
+    decision: { kind: 'queue', mode: 'behind' },
+  },
+  ...(['handed', 'publishing', 'asked'] as const).map((state): Row => ({
     name: `going at an older head, ${state}: queued behind`,
     request: OWNER_CHAT,
     facts: facts({ going: 'running_older', running: { state, published: false } }),

@@ -146,6 +146,23 @@ export async function size(f: pulls.Facts, key = ''): Promise<triage.Plan | null
   return plan;
 }
 
+// An outbox folder no review has had, so two started in one second never share it or their task key.
+function freeFolder(name: string): string {
+  let second = Math.floor(now() / SECOND_MS);
+  while (made(join(config.FILES, 'outbox', `${name}-${second}`))) second += 1;
+  return `${name}-${second}`;
+}
+
+// Whether the outbox folder is there (listing a missing one fails).
+function made(box: string): boolean {
+  try {
+    boxes.names(box);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // The lead chat of a review, with its brief, PR facts and a short-lived token in its outbox folder; -> the task key.
 export async function openChat(item: Queued, e: ReviewEntry, requestId: string): Promise<string> {
   const a = app();
@@ -165,7 +182,7 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
   const tts = threadOf(b) ?? card;
   const [, before] = lastPublished(`${f.repo}#${f.number}`);
   const rereview = before ? (reviewOf(before).published ?? '') : '';
-  const folder = `review-${f.repo.replaceAll('/', '-')}-${f.number}-${Math.floor(now() / SECOND_MS)}`;
+  const folder = freeFolder(`review-${f.repo.replaceAll('/', '-')}-${f.number}`);
   const box = join(config.FILES, 'outbox', folder);
   boxes.make(box);
   writeFileAtomic(join(box, 'pr.md'), brief.prMd(f), { mode: 0o644 });
