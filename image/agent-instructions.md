@@ -15,8 +15,8 @@ see theirs.
 - Chrome starts on your first browser action and closes after about 10 idle minutes. Just use the
   tools again; there's no need to manage it.
 - For scripted checks of your own (Playwright), don't launch a Chrome per script: run them with
-  `qa-browser run node <script>`. It starts one shared headless Chrome when needed, waits for a free slot and puts the
-  address in `QA_BROWSER`: connect with `chromium.connectOverCDP(process.env.QA_BROWSER)`, open a context of your own and
+  `qa-browser run node <script>`. It waits for a free slot, first come first served, and puts the address of that slot’s
+  headless Chrome, kept open between scripts, in `QA_BROWSER`: connect with `chromium.connectOverCDP(process.env.QA_BROWSER)`, open a context of your own and
   close it when done. It has none of the logins above. A fourth Chrome launched by scripts is refused, and a script is
   ended after 5 minutes.
 - To see pages at several widths, languages, themes or copies: `qa-browser shots <plan.json>` takes every picture in one
