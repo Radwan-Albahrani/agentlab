@@ -32,12 +32,14 @@ shift
 [[ $# -gt 0 ]] || { echo "usage: qa-browser [run <command> | shots <plan.json>]" >&2; exit 2; }
 limit=${QA_BROWSER_LIMIT:-300}
 [[ "${mode}" == run ]] || limit=900 # a big plan is many pages, each loaded once
-slots=${QA_BROWSER_SLOTS:-$(($(nproc) * 2 / 3))}
+# one set of slots for all scripts, whichever port they ask for: a second Chrome does not bring more processors
+slot=${QA_BROWSER_SLOT:-/tmp/qa-browser.slot}
+slots=${QA_BROWSER_SLOTS:-$(($(nproc) / 2))}
 ((slots > 1)) || slots=2
-since=${SECONDS}
+since=${SECONDS} told=''
 while :; do
   for ((n = 1; n <= slots; n++)); do
-    exec 8>"/tmp/qa-browser-${PORT}.slot-${n}"
+    exec 8>"${slot}-${n}"
     if flock -n 8; then
       ((SECONDS - since < 5)) || echo "qa-browser: waited $((SECONDS - since)) s for one of ${slots} slots" >&2
       # the command holds the slot until it ends
@@ -52,5 +54,7 @@ while :; do
       exit "${rc}"
     fi
   done
+  [[ -n "${told}" ]] || echo "qa-browser: all ${slots} slots are busy, waiting for one (the wait counts in a timeout around this)" >&2
+  told=1
   sleep 0.3
 done

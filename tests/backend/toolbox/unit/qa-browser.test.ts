@@ -17,6 +17,7 @@ describe('the shared test browser', () => {
       HOME: home,
       QA_BROWSER_PORT: `test-${basename(home)}`,
       OWN_CHROME_SLOT: join(home, 'own'),
+      QA_BROWSER_SLOT: join(home, 'slot'),
     };
   };
   let home = '';
@@ -36,6 +37,18 @@ describe('the shared test browser', () => {
     expect(said).toHaveLength(6);
     expect(said.slice(0, 3)).toEqual([url, url, 'end']); // the third starts once one ended
     expect(said.filter((l) => l === url)).toHaveLength(3);
+  });
+
+  test('a second Chrome on another port shares the same slots', () => {
+    const env = { ...browser(home), QA_BROWSER_SLOTS: '2' };
+    const run = (port: string) =>
+      `QA_BROWSER_PORT=${env.QA_BROWSER_PORT}${port} ${join(IMAGE, 'qa-browser')} run sh -c 'echo start; sleep 0.6; echo end'`;
+    const p = Bun.spawnSync(['bash', '-c', `${run('')} & ${run('-b')} & ${run('-c')} & wait`], {
+      env,
+      timeout: 20_000,
+    });
+    expect(lines(p).slice(0, 3)).toEqual(['start', 'start', 'end']);
+    expect(p.stderr.toString()).toContain('all 2 slots are busy');
   });
 
   test('a script that takes too long is ended, and told about the pictures in one go', () => {
