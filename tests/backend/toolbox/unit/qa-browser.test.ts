@@ -29,6 +29,12 @@ describe('the shared test browser', () => {
     for (const name of readdirSync('/tmp')) if (name.includes(`test-${basename(home)}`)) rmSync(join('/tmp', name));
   });
 
+  test('it is started without what T3 finds the programs of an ended chat by', () => {
+    expect(readFileSync(join(IMAGE, 'qa-browser'), 'utf8')).toContain(
+      'env -u T3CODE_THREAD_ID -u T3CODE_CLAUDE_CLI setsid /opt/google/chrome/chrome',
+    );
+  });
+
   test('scripts take turns on its slots, with its address', () => {
     const script = `for i in 1 2 3; do ${join(IMAGE, 'qa-browser')} run sh -c 'echo "start $QA_BROWSER"; sleep 0.4; echo end' & done; wait`;
     const env = { ...browser(home), QA_BROWSER_SLOTS: '2' };

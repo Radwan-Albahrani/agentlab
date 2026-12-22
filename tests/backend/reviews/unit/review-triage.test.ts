@@ -766,6 +766,7 @@ describe('the brief', () => {
       expect(extra).toContain('qa-browser run node'); // one shared Chrome, not one per case
       expect(extra).toContain('qa-browser shots'); // one load per page, not one per width
       expect(flat(extra)).toContain('may stop and delete everything this review itself started or made for its QA');
+      expect(extra).toContain('env -u T3CODE_THREAD_ID -u T3CODE_CLAUDE_CLI'); // T3 kills by either marker
       expect(flat(extra)).toContain("It does not cover another review's copies");
       expect(text.indexOf('d. QA, only when')).toBeLessThan(text.indexOf('## QA in parallel')); // the core lane first
     }
