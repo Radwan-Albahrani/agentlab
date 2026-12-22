@@ -42,7 +42,7 @@ RUN test -n "${TTYD_VERSION}" && echo "system packages of ${REFRESH:-this build}
  && apt-get install -y --no-install-recommends \
       git tmux jq ripgrep curl ca-certificates gnupg python3 python3-venv supervisor \
       openssh-client less unzip procps build-essential file \
-      nano vim htop wget zip tree rsync lsof bash-completion man-db \
+      nano vim htop wget zip tree rsync lsof bash-completion man-db btrfs-progs \
       iputils-ping dnsutils netcat-openbsd postgresql-client redis-tools sqlite3 \
       xvfb x11vnc novnc websockify fonts-liberation fonts-noto-color-emoji fonts-noto-cjk \
       libpulse0 libgl1 libegl1 libgbm1 libnss3 libxcomposite1 libxcursor1 libxi6 libxtst6 libxdamage1 libxrandr2 \

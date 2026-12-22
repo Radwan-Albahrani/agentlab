@@ -376,7 +376,9 @@ standard. Only the waiting goes.
    and seeded database (a dump, or a template) under the hash of the migrations and the seed. up.sh takes a match in
    seconds and makes only what is missing, one maker at a time per hash (flock; the others wait for its result). An
    address inside a build is a placeholder, filled in on the copy that is served. What was not used for 7 days goes.
-   A copy of the base runs only when a claim compares with it.
+   A copy of the base runs only when a claim compares with it. Another copy of any kind is up.sh again, with another name
+   and port. Servers start with \`env -u T3CODE_THREAD_ID\`: T3 stops what a chat left listening when that chat ends, and
+   the QA children need them after the setup child is done.
    It opens each page the claims need once, so the first slow load is over. When a page still takes over 5 seconds to
    load, it serves a production build of the app instead of the dev server.
    It writes ${box}/qa-plan.md: every claim by number, how to reach each running copy, and the claims in groups.
