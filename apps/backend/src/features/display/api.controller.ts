@@ -13,6 +13,7 @@ import { resolveRoute } from './utils/resolve.ts';
 import type { Json, Method, Route } from './utils/routes.ts';
 import type { View } from './utils/view.ts';
 import { DisplayViewerService } from './viewer.service.ts';
+import { createHash } from 'node:crypto';
 
 export interface ApiOptions {
   routes: readonly Route[]; // every feature's, in the order they are matched
@@ -22,7 +23,7 @@ export interface ApiOptions {
 }
 
 const NOT_JSON = 'a JSON object, please';
-const FIRST_WAIT_MS = 60; // a page never waits longer than this for the answers sent inside it
+const FIRST_WAIT_MS = 300; // a page never waits longer than this for the answers sent inside it
 
 export class DisplayApiController extends Context.Service<
   DisplayApiController,
@@ -121,12 +122,12 @@ export class DisplayApiController extends Context.Service<
             return http.send(shell, req, reply, 403, `Not allowed (${who.why}).`, 'text/plain; charset=utf-8');
           const path = new URL(req.url, 'http://hub').pathname;
           if (!http.isPage(shell, path)) return http.staticFile(shell, req, reply, path);
-          return run.promise(
-            Effect.flatMap(viewer.view(req, who.viewer, published), (v) => first(v, path)).pipe(
-              Effect.catchCause(() => Effect.succeed({})),
-              Effect.map((answers) => http.page(shell, req, reply, answers)),
-            ),
-          );
+          const answers = Effect.flatMap(viewer.view(req, who.viewer, published), (v) => first(v, path));
+          const whose = createHash('sha256')
+            .update(JSON.stringify({ ...who.viewer, agents: [...who.viewer.agents].toSorted() }))
+            .digest('hex')
+            .slice(0, 16);
+          return http.page(shell, req, reply, whose, run.promise(answers));
         });
       },
     };

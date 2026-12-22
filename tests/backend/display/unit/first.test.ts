@@ -53,6 +53,15 @@ test('a page nobody may read or that is no page of ours still opens, without tha
   expect((await get(t, '/assets/gone.js', ADMIN)).status).toBe(404);
 });
 
+test('a page says whose it is, the same for one viewer only', async () => {
+  const whose = async (as: Record<string, string>) =>
+    /<meta name="hub-viewer" content="([0-9a-f]{16})">/.exec((await get(t, '/', as)).body)?.[1];
+  const mine = await whose(ADMIN);
+  expect(mine).toBeDefined();
+  expect(await whose(ADMIN)).toBe(mine);
+  expect(await whose(proved('sara@example.com', '1'))).not.toBe(mine);
+});
+
 test('each page asks for its own answers after the shell’s', () => {
   const own = (path: string) => firstReads(path).slice(5);
   expect(firstReads('/')).toEqual(['/api/nav', '/api/overview', '/api/now', '/api/t3-apps', '/api/docket/boards']);

@@ -1,5 +1,5 @@
 import { seenBuild } from '@/shared/utils/newVersion';
-import { takeFirst } from './first';
+import { readsHeld, takeFirst } from './first';
 import type { T3Agent } from '@/shared/utils/t3';
 import type { AgentCompanions, Device, PairLink } from '@agentlab/core/accounts';
 import type {
@@ -130,9 +130,10 @@ function upload<R>(url: string, file: Blob, onProgress?: (done: number) => void)
 }
 
 /** GET an answer: the one sent inside the page when it has it, else the hub's now. */
-export const get = <R>(url: string): Promise<R> => {
+export const get = async <R>(url: string): Promise<R> => {
+  await readsHeld();
   const sent = takeFirst(url);
-  return sent === undefined ? request<R>(url) : Promise.resolve(sent as R);
+  return sent === undefined ? request<R>(url) : (sent as R);
 };
 
 /** POST a JSON action; resolves to the hub's word, '' when it said none. */
