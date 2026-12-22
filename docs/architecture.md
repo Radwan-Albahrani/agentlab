@@ -1115,6 +1115,10 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   Someone else's pull request
   is declined. It works with vacation mode on: the vacation path hands it to the reviews instead of drafting a reply for
   the owner, and records it in the digest and the hub's vacation list.
+- **QA kits** (`apps/backend/src/features/qa-kits`; contract `packages/platform/src/review/kit.ts`). A repository's kit
+  is the folder `~/.agentlab/qa/<owner>-<repo>/` whose scripts bring its app up for a review's QA, described by its
+  `kit.json`. The owner can have the agent make or remake it from the old reviews (the hub's Sign-ins page, "QA kits"): one
+  chat at a time on the standard tier, which builds in `<kit>.next` and switches only once the new kit is proven.
 - **One service for a review** (`apps/backend/src/features/reviews`). Every source asks the same way:
   `reviews.request({pr, by, via, rereview?, approvedBy?})` with `via` one of chat, hub, docket or agent (a thread reply is
   not a request: it routes text into a running chat). Its one gate (`utils/gate.ts`) says go, queue (follow the review

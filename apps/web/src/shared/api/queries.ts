@@ -295,6 +295,13 @@ export const useAccounts = (name: string) =>
     refetchInterval: (q) => (q.state.data && signingIn(q.state.data) ? 2000 : 15_000),
   });
 
+export const useQaKits = (name: string) =>
+  useQuery({
+    queryKey: ['qa-kits', name],
+    queryFn: () => api.qaKits(name),
+    refetchInterval: (q) => (q.state.data?.repos.some((r) => r.run?.state === 'making') ? 5000 : 30_000),
+  });
+
 // Revealed secret values are never kept in the cache.
 const revealed = { refetchInterval: false, staleTime: 0, gcTime: 0 } as const;
 
