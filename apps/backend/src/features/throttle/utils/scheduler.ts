@@ -1,4 +1,5 @@
 // Which queued heavy jobs may start now; with nothing running, the next job always starts.
+import type { HoldReason } from '@agentlab/platform/requests/spool';
 import { ADMIT_GAP_MS, AGENT_HEADROOM_MB, MEMORY_PRESSURE_MAX, POOL_HEADROOM_MB } from './settings.ts';
 
 export interface ThrottleJob {
@@ -13,6 +14,7 @@ export interface ThrottleJob {
   rssMb: number;
   estimateMb: number;
   known: boolean; // a measured peak exists for this signature
+  heldBy?: HoldReason; // set by toAdmit on a job it leaves waiting
 }
 
 export type MemoryUse = [used: number, limit: number]; // MB
@@ -69,22 +71,41 @@ export function toAdmit(
   sinceLastStartMs: number,
 ): ThrottleJob[] {
   const running = jobs.filter((j) => j.admitted);
-  if (running.length && (ioPressure > ioPressureMax || sinceLastStartMs < ADMIT_GAP_MS)) return [];
+  const queued = jobs.filter((j) => !j.admitted);
+  if (running.length && (ioPressure > ioPressureMax || sinceLastStartMs < ADMIT_GAP_MS)) {
+    for (const job of queued) job.heldBy = ioPressure > ioPressureMax ? 'disk pressure' : 'the gap between starts';
+    return [];
+  }
   const free = freeRoom(running, pool, agents);
   const measuring = new Set(running.filter((j) => !j.known).map((j) => j.signature));
   const heldAgents = new Set<string>();
   const admitted: ThrottleJob[] = [];
-  for (const job of fairOrder(
-    jobs.filter((j) => !j.admitted),
-    running,
-  )) {
-    if (heldAgents.has(job.agent) || (!job.known && measuring.has(job.signature))) continue;
+  let blocked: HoldReason | undefined; // holds the whole queue from here on
+  for (const job of fairOrder(queued, running)) {
+    if (blocked) {
+      job.heldBy = blocked;
+      continue;
+    }
+    if (heldAgents.has(job.agent)) {
+      job.heldBy = 'agent memory';
+      continue;
+    }
+    if (!job.known && measuring.has(job.signature)) {
+      job.heldBy = 'a first run of the same command';
+      continue;
+    }
     const idle = !running.length && !admitted.length;
-    if (admitted.length) break; // one start at a time; the next waits out ADMIT_GAP_MS
-    if (!idle && memoryPressure > MEMORY_PRESSURE_MAX) break;
-    if (!idle && job.estimateMb > (free.get('pool') ?? 0)) break;
+    if (admitted.length)
+      blocked = 'its turn'; // one start at a time; the next waits out ADMIT_GAP_MS
+    else if (!idle && memoryPressure > MEMORY_PRESSURE_MAX) blocked = 'memory pressure';
+    else if (!idle && job.estimateMb > (free.get('pool') ?? 0)) blocked = 'pool memory';
+    if (blocked) {
+      job.heldBy = blocked;
+      continue;
+    }
     if (!idle && job.estimateMb > (free.get(job.agent) ?? 0)) {
       heldAgents.add(job.agent);
+      job.heldBy = 'agent memory';
       continue;
     }
     admitted.push(job);

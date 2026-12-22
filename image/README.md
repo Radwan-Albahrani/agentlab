@@ -224,7 +224,9 @@ new TeamClaude while T3 is idle.
 
 Heavy commands (installs, builds, tests) pass through the throttle shim (`throttle/shim`, which hands the command to
 `agent-throttle-run`), which waits for the host's broker to admit them; the spool lives in
-`~/.local/state/agent-throttle/`.
+`~/.local/state/agent-throttle/`. Each finished job leaves a line in its `history.jsonl` (the newest few hundred: how
+long it waited and ran, what held it longest, whether it ran because the max wait passed), and a wait over 10 s is said
+on stderr before the command's output.
 
 ## Environment
 
