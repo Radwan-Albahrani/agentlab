@@ -198,6 +198,8 @@ async function connectorSignIns(page: Page) {
       }
       return sheet;
     },
+    /** Before the test ends: the page may still be asking, and an answer after the end has nowhere to go. */
+    end: () => page.unrouteAll({ behavior: 'ignoreErrors' }),
     async close(sheet: Locator) {
       await sheet
         .getByRole('button', { name: /^(Close|Cancel sign-in)$/ })
@@ -243,6 +245,7 @@ test('a connector’s sign-in sheet: waiting, the link, then only the result onc
     }
     await signIns.close(sheet);
   }
+  await signIns.end();
 });
 
 test('a connector’s sign-in sheet on a phone at 390 and 320: every state fits @phone', async ({ page }, info) => {
@@ -263,6 +266,7 @@ test('a connector’s sign-in sheet on a phone at 390 and 320: every state fits 
     await page.setViewportSize({ width: 390, height: 700 });
     await signIns.close(sheet);
   }
+  await signIns.end();
   expect(errors).toEqual([]);
 });
 
