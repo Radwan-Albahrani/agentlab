@@ -56,6 +56,8 @@ const OPEN_MS = 150; // a page whose code takes longer opens with its loading ro
 /** The code of the page at `path`, loaded before the app draws it. */
 export function openPage(path: string): Promise<void> {
   const page = LATER.find((p) => p.path !== '*' && matchPath(p.path, path));
-  const late = new Promise<void>((resolve) => setTimeout(resolve, OPEN_MS));
+  const late = new Promise<void>((resolve) => {
+    setTimeout(resolve, OPEN_MS);
+  });
   return page ? Promise.race([page.load().catch(() => undefined), late]) : Promise.resolve();
 }

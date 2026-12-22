@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, post } from './client';
 import { changing } from '@/shared/utils/channels';
@@ -118,15 +118,18 @@ export const useCompanion = (name: string) =>
     refetchInterval: every(5000),
   });
 /** Reads what the main pages show before anyone opens them: the agents, and the viewer's own agents and companions. */
-export async function readMain(client: QueryClient): Promise<void> {
-  const { agents } = await client.fetchQuery({ queryKey: ['agents'], queryFn: api.agents });
-  const mine = agents.filter((a) => a.mine);
-  await Promise.all([
-    ...mine.map((a) => client.prefetchQuery({ queryKey: ['agent', a.name], queryFn: () => api.agent(a.name) })),
-    ...mine
-      .flatMap((a) => a.companions ?? [])
-      .map((c) => client.prefetchQuery({ queryKey: ['companion', c.name], queryFn: () => api.companion(c.name) })),
-  ]);
+export function useReadMain(): () => Promise<void> {
+  const client = useQueryClient();
+  return useCallback(async () => {
+    const { agents } = await client.query({ queryKey: ['agents'], queryFn: api.agents });
+    const mine = agents.filter((a) => a.mine);
+    await Promise.allSettled([
+      ...mine.map((a) => client.query({ queryKey: ['agent', a.name], queryFn: () => api.agent(a.name) })),
+      ...mine
+        .flatMap((a) => a.companions ?? [])
+        .map((c) => client.query({ queryKey: ['companion', c.name], queryFn: () => api.companion(c.name) })),
+    ]);
+  }, [client]);
 }
 /** What came in while vacation mode was on and what became of it (its owner's), every 5 s. */
 export const useVacation = (name: string, enabled = true) =>

@@ -1,4 +1,3 @@
-import { useQueryClient } from '@tanstack/react-query';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Navigate,
@@ -15,7 +14,7 @@ import { Companion, Companions } from '@/features/companions';
 import { Board as Docket } from '@/features/docket';
 import { NeedsYou } from '@/features/inbox';
 import { useDecisions } from '@/shared/api/actions';
-import { readMain, useNav, useOverview } from '@/shared/api/queries';
+import { useNav, useOverview, useReadMain } from '@/shared/api/queries';
 import { useOpenT3 } from '@/shared/api/t3';
 import { HOLD } from '@/shared/utils/decision';
 import { awake, inboxRows, unreadCounts } from '@/shared/utils/inbox';
@@ -98,7 +97,7 @@ function NextMoved() {
 }
 
 export function Shell() {
-  const client = useQueryClient();
+  const readMain = useReadMain();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const navQuery = useNav();
@@ -157,7 +156,7 @@ export function Shell() {
     setUsed({ palette: used.palette || palette, issue: used.issue || issue.open });
   useEffect(() => {
     const fetchRest = () =>
-      void Promise.allSettled([readMain(client), loadPalette(), loadNewIssue(), ...LATER.map((p) => p.load())]);
+      void Promise.allSettled([readMain(), loadPalette(), loadNewIssue(), ...LATER.map((p) => p.load())]);
     // Safari has no requestIdleCallback: a timer after the first paint does there
     if (typeof requestIdleCallback !== 'function') {
       const timer = setTimeout(fetchRest, 1500);
@@ -169,7 +168,7 @@ export function Shell() {
     return () => {
       cancelIdleCallback(id);
     };
-  }, [client]);
+  }, [readMain]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {

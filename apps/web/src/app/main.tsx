@@ -6,7 +6,7 @@ import { registerWorker } from '@/features/push';
 import { boot } from './boot';
 import { openPage } from './shell/pages';
 
-const DAY_MS = 24 * 3600_000;
+const DAY_MS = 86_400_000;
 
 const queryClient = new QueryClient({
   defaultOptions: {

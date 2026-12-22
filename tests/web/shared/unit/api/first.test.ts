@@ -20,13 +20,13 @@ afterEach(() => {
 
 test('a read takes its answer from the page once, then asks the hub', async () => {
   vi.spyOn(performance, 'now').mockReturnValue(100);
-  const fetched = vi.fn(() => Promise.resolve(Response.json({ attention: 2 })));
+  const fetched = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ attention: 2 })));
   vi.stubGlobal('fetch', fetched);
   sent({ '/api/nav': { attention: 1 } });
   expect(document.querySelector('#hub-first')).toBeNull();
-  expect(await get('/api/nav')).toEqual({ attention: 1 });
+  await expect(get('/api/nav')).resolves.toEqual({ attention: 1 });
   expect(fetched).not.toHaveBeenCalled();
-  expect(await get('/api/nav')).toEqual({ attention: 2 });
+  await expect(get('/api/nav')).resolves.toEqual({ attention: 2 });
 });
 
 test('an answer not used while the page opened is old, and dropped', () => {
