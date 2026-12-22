@@ -8,9 +8,10 @@ import { ThrottleFactsService } from './facts.service.ts';
 import { ThrottlePeaksService } from './peaks.service.ts';
 import { ThrottleSpoolService } from './spool.service.ts';
 import { homes } from './utils/homes.ts';
-import { toAdmit, type MemoryUse, type ThrottleJob } from './utils/scheduler.ts';
+import { isLight, toAdmit, type MemoryUse, type ThrottleJob } from './utils/scheduler.ts';
 import { IO_PRESSURE_DEFAULT, STALE_MS } from './utils/settings.ts';
 import * as spool from './utils/spool.ts';
+import { DAEMON_TOOLS } from './utils/throttle-run.ts';
 
 type Config = Pick<ClusterJson, 'agents' | 'limits' | 'storage'>;
 
@@ -44,7 +45,7 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
         for (const [signature, peak] of ended) if (peak) yield* peaks.record(signature, peak);
         for (const job of live) {
           job.estimateMb = yield* peaks.estimateMb(job.signature, job.tool);
-          job.known = yield* peaks.known(job.signature);
+          job.known = DAEMON_TOOLS.has(job.tool) || (yield* peaks.known(job.signature));
         }
         return live;
       });
@@ -70,7 +71,7 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
             spool.admit(dir, job);
           });
           job.admitted = true;
-          lastStart = Date.now();
+          if (!isLight(job)) lastStart = Date.now(); // light jobs never hold back a heavy one
         }
       });
 

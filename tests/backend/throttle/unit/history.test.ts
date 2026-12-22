@@ -167,7 +167,7 @@ test('the scheduler says what holds each job it leaves waiting', () => {
   };
   const running = () => job('omar', 0, 100, true);
   expect(held([running(), job('sara', 1, 100)], 64_000, 50)).toEqual(['disk pressure']);
-  expect(held([running(), job('sara', 1, 100)], 64_000, 0, 0)).toEqual(['the gap between starts']);
+  expect(held([running(), job('sara', 1, 2000)], 64_000, 0, 0)).toEqual(['the gap between starts']);
   expect(held([running(), job('sara', 1, 9000), job('sara', 2, 100)], 64_000)).toEqual([
     'agent memory',
     'agent memory',
