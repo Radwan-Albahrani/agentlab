@@ -198,6 +198,7 @@ describe('screens and routes', () => {
       ['GET', `/api/companions/${OTHER}/cases`],
       ['GET', `/api/companions/${OTHER}/tasks/t1`],
       ['GET', `/api/companions/${OTHER}/tasks`],
+      ['GET', `/api/companions/${OTHER}/sent`],
       ['GET', `/api/companions/${OTHER}/secrets`],
       ['GET', `/api/companions/${OTHER}/secrets/value`],
       ['GET', `/api/companions/${OTHER}/logs`],
@@ -219,8 +220,8 @@ describe('screens and routes', () => {
     }
     const page = (await get(t, `/api/companions/${OTHER}`, ADMIN)).json as Record<string, unknown>; // health, counts
     expect(page['mine']).toBe(false);
-    expect([page['tasks'], page['events'], page['sentThisWeek']]).toEqual([[], [], []]);
-    for (const inside of ['delivered', 'polls', 'pulls', 'settings', 'channels', 'decisions', 'faces']) {
+    expect([page['tasks'], page['events']]).toEqual([[], []]);
+    for (const inside of ['sentCount', 'polls', 'pulls', 'settings', 'channels', 'decisions', 'faces']) {
       expect([inside, inside in page]).toEqual([inside, false]);
     }
     expect(((await get(t, `/api/companions/${COMPANION}`, ADMIN)).json as { mine: boolean }).mine).toBe(true);

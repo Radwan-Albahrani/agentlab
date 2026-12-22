@@ -8,13 +8,18 @@ Try again</button></div><script>addEventListener('online',()=>location.reload())
 
 // a changed worker takes over at once and reloads nothing: only a new app build does (src/lib/newVersion.ts)
 self.addEventListener('install', () => self.skipWaiting());
-self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener('activate', (e) =>
+  e.waitUntil(Promise.all([self.clients.claim(), self.registration.navigationPreload?.enable()])),
+);
 
-// a page load that fails gets the offline page; everything else goes straight to the network
+// a page load that fails gets the offline page; everything else goes straight to the network. The browser asks for the
+// page while this worker still starts (navigation preload), so the worker costs the page nothing
 self.addEventListener('fetch', (e) => {
   if (e.request.mode !== 'navigate') return;
   e.respondWith(
-    fetch(e.request).catch(() => new Response(OFFLINE, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })),
+    Promise.resolve(e.preloadResponse)
+      .then((page) => page ?? fetch(e.request))
+      .catch(() => new Response(OFFLINE, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })),
   );
 });
 

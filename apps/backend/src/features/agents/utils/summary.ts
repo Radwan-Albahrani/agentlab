@@ -126,3 +126,9 @@ export async function summary(ctx: Ctx, parts: CardParts): Promise<Summary> {
     toolsHeld: toolsHeld(ctx),
   };
 }
+
+// Whether two cards say the same but for the memory in use, which moves all the time.
+export const sameCard = (a: Summary | null, b: Summary | null): boolean => {
+  const still = (s: Summary | null) => s && { ...s, resources: { ...s.resources, usedMB: 0 } };
+  return Bun.deepEquals(still(a), still(b));
+};

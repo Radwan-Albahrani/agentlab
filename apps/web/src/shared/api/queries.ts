@@ -117,6 +117,20 @@ export const useCompanion = (name: string) =>
     enabled: !!name,
     refetchInterval: every(5000),
   });
+/** Reads what the main pages show before anyone opens them: the agents, and the viewer's own agents and companions. */
+export function useReadMain(): () => Promise<void> {
+  const client = useQueryClient();
+  return useCallback(async () => {
+    const { agents } = await client.query({ queryKey: ['agents'], queryFn: api.agents });
+    const mine = agents.filter((a) => a.mine);
+    await Promise.allSettled([
+      ...mine.map((a) => client.query({ queryKey: ['agent', a.name], queryFn: () => api.agent(a.name) })),
+      ...mine
+        .flatMap((a) => a.companions ?? [])
+        .map((c) => client.query({ queryKey: ['companion', c.name], queryFn: () => api.companion(c.name) })),
+    ]);
+  }, [client]);
+}
 /** What came in while vacation mode was on and what became of it (its owner's), every 5 s. */
 export const useVacation = (name: string, enabled = true) =>
   useQuery({
@@ -170,6 +184,13 @@ export const useCompanionTasks = (name: string, f: TaskQuery) =>
     queryFn: () => api.companionTasks(name, f),
     refetchInterval: every(5000),
     placeholderData: keepPreviousData,
+  });
+/** Every message the companion sent; its key starts as the companion's, so a change of the companion reads it again. */
+export const useCompanionSent = (name: string) =>
+  useQuery({
+    queryKey: ['companion', name, 'sent'],
+    queryFn: () => api.companionSent(name),
+    refetchInterval: every(15_000),
   });
 /** One task (a case) whole, for its own page. */
 export const useCompanionTask = (name: string, id: string) =>

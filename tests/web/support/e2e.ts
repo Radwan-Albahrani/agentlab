@@ -60,6 +60,15 @@ export async function guard(page: Page) {
   return errors;
 }
 
+/** The page asks the hub for every answer, as after its first look: a test that answers a read itself needs it, since
+ * the hub sends the first ones inside the page. */
+export async function asksAll(page: Page) {
+  // before the app's script runs, which the browser holds until the document is read
+  await page.addInitScript(() => {
+    document.addEventListener('readystatechange', () => document.querySelector('#hub-first')?.remove());
+  });
+}
+
 export async function settled(page: Page) {
   // the page's loading rows (the kit's SkeletonRows), not a button busy with its own action; the gallery shows them
   if (!new URL(page.url()).pathname.endsWith('/design'))
@@ -94,6 +103,7 @@ const HOST_CHAT = 'http://127.0.0.1:7181/';
 
 /** An admin's hub as on a homelab host: the host agent beside the container agents, added to the hub's own answers. */
 export async function withHostAgent(page: Page, state: 'online' | 'offline' = 'online') {
+  await asksAll(page);
   const online = state === 'online';
   const card = {
     name: 'host',
