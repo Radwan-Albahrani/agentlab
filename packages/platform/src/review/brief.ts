@@ -387,9 +387,17 @@ for word in the first message of every QA child: a child sees only what you send
    A copy of the base runs only when a claim compares with it. Another copy of any kind is up.sh again, with another name
    and port. Servers start with \`env -u T3CODE_THREAD_ID -u T3CODE_CLAUDE_CLI\`: T3 stops what
    a chat left running when that chat ends (it knows it by either of the two), and the QA children need them after the setup child is done.
-   It opens each page the claims need once, so the first slow load is over. When a page still takes over 5 seconds to
-   load, it serves a production build of the app instead of the dev server.
-   It writes ${box}/qa-plan.md: every claim by number, how to reach each running copy, and the claims in groups.
+   Setting up is short: with a kit, about 3 minutes from start to report. Everything else waits for it. So it does only what
+   every group needs: up.sh (and the base's copy, when a claim compares), started in the background at once; while that runs
+   it reads the diff and writes ${box}/qa-plan.md: every claim by number, how to reach each running copy, and the claims in
+   groups. Then it opens one page of each copy, so the first slow load is over, and reports. (Without
+   a kit's build: when that page takes over 5 seconds, it serves a production build instead of the dev server.)
+   It does not try claims, probe pages, measure how often something fails, or make data and scripts for a single claim:
+   the group that has the claim does that, while the others are at work too. Something odd it sees goes into the plan as
+   a line, not into an investigation.
+   What more than one group needs and the kit lacks (a signed-in browser helper, a stand-in for an outside service, common
+   test data) goes into the kit, for every review after this one, never into this review's own folder. The kit has it already? Then
+   it is used as it is and named in the plan: nobody writes a second helper.
 2. The groups: two or three of about equal work; one when there are four claims or fewer. Claims that only read, or write
    only what their own user owns, share a copy, each group with a user of its own. A group whose claims change what the
    others see (settings of the whole app, a stopped service, a failing one, a migration) gets a copy of its own: another
@@ -418,6 +426,8 @@ for word in the first message of every QA child: a child sees only what you send
    - One script does a whole claim and returns what it measured: all the widths, languages and themes in one run. It
      resizes or switches in place where the page allows it instead of loading again, and has at most two pages at work at
      the same time; one when the machine is busy (the first number of /proc/loadavg above twice what nproc prints).
+   - It uses the kit's browser helper (lib.mjs or what its README.md names: signed in, outside services answered) and
+     writes only what its claim adds.
    - While something slow runs (a build, a test run), in the background with a log, it goes on with another claim.
 5. On a re-review, take the last QA comment on the PR. A claim that passed then is carried over, without running it again,
    when no commit since can reach it: not its files, nor anything they import, call, read or are styled by, nor the
