@@ -1517,6 +1517,9 @@ an update) can take the host's other services down with it. Every safeguard belo
   host's own services: agentlab's units and check containers never swap (above), and earlyoom still acts at 6% free
   memory once half the swap is used. `apply` replaces a hand-made `homelab-zram` service; `doctor` reports the device
   it finds in `/proc/swaps`, its size, algorithm and what it holds, and fails when the swap is off or not ours.
+- On WSL the same script sets `vm.min_free_kbytes` to a thirty-second of the RAM, at most 512 MiB. Every connection
+  Windows opens into WSL needs a free 512 KiB block; with the kernel's default (45 MiB) a full file cache leaves none,
+  `wsl.exe` times out, and after three misses the Windows watchdog restarts WSL.
 - Heavy checks (full test suites, the browser suite) run on CI, not on the serving machine.
 
 **Before the kernel's OOM killer.** earlyoom (`/etc/default/earlyoom`, agentctl's) kills the largest runaway at 6%

@@ -136,20 +136,22 @@ export async function addShared(ctx: Ctx, name: string, url: string): Promise<{ 
   return signedIn(ctx, name) ? register(ctx, name) : { ok: true, out: '' };
 }
 
-export function register(ctx: Ctx, name: string): Promise<{ ok: boolean; out: string }> {
+export async function register(ctx: Ctx, name: string): Promise<{ ok: boolean; out: string }> {
   const store = load(ctx);
   const s = store[name];
-  if (!s?.shared) return Promise.resolve({ ok: true, out: '' });
+  if (!s?.shared) return { ok: true, out: '' };
   const command = commandOf(ctx, s.url);
   store[name] = { ...s, command };
   save(ctx, store);
-  return claudeAdd(
-    ctx,
-    name,
-    command === ctx.paths.connectorHeaders
-      ? { type: 'http', url: s.url, headersHelper: headersCommand(ctx, s.url) }
-      : { type: 'stdio', command, args: [s.url] },
-  );
+  if (command !== ctx.paths.connectorHeaders) return claudeAdd(ctx, name, { type: 'stdio', command, args: [s.url] });
+  await codexLogout(ctx, name);
+  return claudeAdd(ctx, name, { type: 'http', url: s.url, headersHelper: headersCommand(ctx, s.url) });
+}
+
+// Codex uses a sign-in of its own (even an expired one) over the header script, so an old one is cleared. It finds the
+// sign-in by the server's address, so its config has to have the connector; `file`: there is no keyring here.
+async function codexLogout(ctx: Ctx, name: string): Promise<void> {
+  await ctx.sh.run(`codex -c mcp_oauth_credentials_store='"file"' mcp logout ${name}`);
 }
 
 // A sign-in that just finished: the connector is registered and its attempts' files (their verifiers) are cleared.
@@ -361,7 +363,6 @@ export async function migrate(ctx: Ctx): Promise<void> {
   for (const [name, s] of Object.entries(load(ctx))) {
     if (s.oauth && !s.shared) {
       await ctx.sh.run(`claude mcp logout ${name}`);
-      await ctx.sh.run(`codex mcp logout ${name}`);
       await addShared(ctx, name, s.url);
     } else if (s.shared && !signedIn(ctx, name)) {
       if (s.command) await dropRegistration(ctx, name);

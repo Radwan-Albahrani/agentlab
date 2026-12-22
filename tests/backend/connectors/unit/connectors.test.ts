@@ -298,7 +298,10 @@ describe('connectors', () => {
     expect(ctx.sh.ran.some((c) => c.includes('mcp add-json linear') && c.includes('headersHelper'))).toBe(true);
     expect(servers(ctx)['older']).toMatchObject({ command: ctx.paths.mcpRemote, args: [sse] });
     expect(ctx.sh.ran.some((c) => c.includes('older'))).toBe(false);
-    expect(ctx.sh.ran.some((c) => c.includes('logout'))).toBe(false);
+    // Codex's own sign-in, which would win over the script, is cleared (its config has the connector by then)
+    expect(ctx.sh.ran.filter((c) => c.includes('logout'))).toEqual([
+      `codex -c mcp_oauth_credentials_store='"file"' mcp logout linear`,
+    ]);
     ctx.sh.ran = [];
     await connectors.migrate(ctx);
     expect(ctx.sh.ran).toEqual([]);
