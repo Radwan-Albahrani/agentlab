@@ -209,6 +209,7 @@ export async function publishReview(task: Task, box: string, data: Json, already
   }
   const extra = report.closing(findings, limitation, qa['verdict'], qaUrl, r.plan ? triage.modelsLine(r.plan) : '');
   let url = '';
+  let posted = true; // the review itself; trouble around it (screenshots, a thread) is said, not a failed send
   let inlineCount = 0;
   let movedCount = 0;
   let files: report.FilePatch[] = []; // the commented files' diffs only: where comments can sit, and the excerpts
@@ -225,15 +226,16 @@ export async function publishReview(task: Task, box: string, data: Json, already
       url = already;
     } else if (findings.length || limitation) {
       const [body, inline] = report.build(findings, files, r.repo ?? '', head, extra);
-      const posted = await pulls.postReview(a, f, head, body, inline);
-      url = posted.url;
-      movedCount = posted.moved;
-      inlineCount = inline.length - posted.moved;
+      const made = await pulls.postReview(a, f, head, body, inline);
+      url = made.url;
+      movedCount = made.moved;
+      inlineCount = inline.length - made.moved;
     } else if (!held) {
       await pulls.thumbsUp(a, f); // a non-blocking finding left open doesn't hold the PR back
     }
   } catch (error) {
     if (!(error instanceof GitHubError)) throw error;
+    posted = false;
     problems.push(`the review itself: ${error.message}`);
   }
   const summary = report.summary(findings, qa, standing);
@@ -292,7 +294,7 @@ export async function publishReview(task: Task, box: string, data: Json, already
       title: `Review of ${r.id}: ${summary}`,
       text: said,
       link,
-      ok: !problems.length,
+      ok: posted,
     });
     step = 'telling the author';
     await tellAuthor(r, verdict, link, asked);

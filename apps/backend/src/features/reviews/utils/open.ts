@@ -1,6 +1,7 @@
 // A review's lead chat: the sizing of its models, the PR's facts, the brief, a short-lived token in its outbox folder, and the
 // chat started in T3 with its task.
 import { join } from 'node:path';
+import { clip } from '@agentlab/core/text-rules';
 import { shortSha } from '@agentlab/platform/utils/text';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { writeFileAtomic, writeJsonAtomic } from '@agentlab/platform/files';
@@ -46,6 +47,8 @@ export class ReviewsOffError extends Error {
     this.name = 'ReviewsOffError';
   }
 }
+
+const TITLE_MAX = 90; // characters of a review's chat and task title
 
 // A rung that failed because the agent is restarting waits for it and asks the same rung again (a restart never sends the
 // review down the ladder to its all-standard fallback); a rung that failed with the agent up gives way to the next.
@@ -171,7 +174,7 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
     }),
   );
   const prId = `${f.repo}#${f.number}`;
-  const title = `Review ${short(prId)}: ${f.title}`.slice(0, 90);
+  const title = clip(`Review ${short(prId)}: ${f.title}`, TITLE_MAX);
   const k = `${key(ch, tts)}:${folder}`; // several reviews share the batch thread
   const [tid, err] = await chatState.open(
     { type: 'review', key: k },

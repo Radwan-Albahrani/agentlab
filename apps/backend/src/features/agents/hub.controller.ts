@@ -71,12 +71,13 @@ export class AgentsHubController extends Context.Service<AgentsHubController, { 
           ),
           route('GET', `/api/agents/${AGENT}/watches`, OWN(), (v, m) => watchesOf(v, m[0] ?? '')),
 
+          // '' when done; a word is a refusal, so none is made up for a done one
           route('POST', `/api/agents/${AGENT}/accounts/act`, OWN(), (v, m, b) =>
             Effect.map(
               Effect.promise(() =>
                 v.services.agents.post(m[0] ?? '', 'act', { ...b, action: str(b['action']), p: str(b['p']) }),
               ),
-              (out) => out.message || 'Done.',
+              (out) => out.message,
             ),
           ),
           route('POST', `/api/agents/${AGENT}/accounts/env/(set|delete|import)`, OWN(['agent.env']), (v, m, b) =>
