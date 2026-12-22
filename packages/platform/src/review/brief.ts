@@ -399,7 +399,7 @@ for word in the first message of every QA child: a child sees only what you send
    What more than one group needs and the kit lacks (a signed-in browser helper, a stand-in for an outside service, common
    test data) goes into the kit and its ${KIT_FILES.manifest} list, for every review after this one, never into this review's own folder. The kit has it already? Then
    it is used as it is and named in the plan: nobody writes a second helper.
-2. The groups: up to four of about equal work, three or four claims each; one when there are four claims or fewer. Claims that only read, or write
+2. The groups: two or three of about equal work; one when there are four claims or fewer. Claims that only read, or write
    only what their own user owns, share a copy, each group with a user of its own. A group whose claims change what the
    others see (settings of the whole app, a stopped service, a failing one, a migration) gets a copy of its own: another
    server process on its own port, on its own database cloned from the seeded one (Postgres: createdb -T, with nothing
@@ -421,15 +421,17 @@ for word in the first message of every QA child: a child sees only what you send
    - Everything that has to be used (a flow, a form, a permission, a key, a hover) is tried on a page that stays open:
      \`qa-browser page <name>\` runs the Playwright code on its standard input against that page and prints what it logs
      (without a step it says how). The first step opens the page signed in, with the kit's browser helper when there is one,
-     and puts what the later steps use on \`state\`. After that a step takes a second and waits for no slot. Try a few things
+     and puts what the later steps use on \`state\`. After that a step takes a second and hardly ever waits. Try a few things
      of a claim per step, read what it printed, send the next one. A step that fails leaves the page as it is, with a
      picture: look and go on from there, never open and sign in again for it. One open page per group, named after the run
-     and the group; \`qa-browser page <name> end\` when the group is done.
+     and the group (a second one only to compare with the base; each holds memory all reviews share); \`qa-browser page <name> end\` when the group is done.
    - \`qa-browser run node <script>\` is only for what one open page cannot do: several people at once, a load repeated to
      measure it. It waits for a free slot (all reviews share them, first come first served) and puts the address of a Chrome
      that is already open in QA_BROWSER: the script connects to it (chromium.connectOverCDP(process.env.QA_BROWSER)), with a
      browser context of its own that it closes at the end. It is ended after 2 minutes, so it does one thing and prints as
      it goes. Never launch a browser of your own: a few of them stall the machine for everyone, and a fourth is refused.
+   - Loading an address again is the slow part of a step: move inside the app by its links and its back button, and read
+     many values in one go. A step is ended after 2 minutes, with its page.
    - All widths, languages and themes of a claim are checked in one go, by resizing or switching in place where the page
      allows it instead of loading again.
    - The group's claims come first, all of them. Extra probes from the lead come after them while the group is under 15

@@ -7,8 +7,8 @@
 # so scripts that share one do the work of each other's pages too.
 # Scripts get a slot in the order they came. Up to QA_BROWSER_MAX run while processors sit idle: many scripts mostly wait.
 # It ends the command after QA_BROWSER_LIMIT seconds: past that a script loads page after page that it could resize.
-# `qa-browser page <name>` runs a step against a page that stays open between steps, in a Chrome of its own (qa-page.ts); only
-# the step that opens it takes a slot: the page is loaded then, and a click on it is no work to wait for.
+# `qa-browser page <name>` runs a step against a page that stays open between steps, in a Chrome of its own (qa-page.ts). The
+# step that opens it takes a slot; the ones after it only take turns when there are more of them than processors.
 # `qa-browser shots <plan.json>` takes pictures of pages at every width, language and theme in one go (qa-shots.ts).
 PORT=${QA_BROWSER_PORT:-9333}
 up() { curl -fs -m 2 -o /dev/null "http://127.0.0.1:$1/json/version"; }
@@ -45,18 +45,15 @@ export QA_BROWSER_SELF
 page_ended() { echo "qa-browser: the step ran over ${limit} s, so its page was closed. Send small steps." >&2; }
 limit=${QA_BROWSER_LIMIT:-120}
 [[ "${mode}" != shots ]] || limit=900 # a big plan is many pages, each loaded once
-# a step on a page that is open already
-if [[ "${mode}" == page && -S "${QA_PAGE_DIR:-/tmp/qa-page}/${3:-}.sock" ]]; then
-  timeout --foreground -k 5 "${limit}" "$@"
-  rc=$?
-  [[ ${rc} -ne 124 ]] || page_ended
-  exit "${rc}"
-fi
 # one set of slots for all scripts, whichever port they ask for: a second Chrome does not bring more processors
 slot=${QA_BROWSER_SLOT:-/tmp/qa-browser.slot}
 slots=${QA_BROWSER_SLOTS:-$(($(nproc) / 2))}
 ((slots > 1)) || slots=2
 max=${QA_BROWSER_MAX:-$(nproc)}
+# steps on pages that are open already take turns among themselves, one per processor: they never wait for a page to load
+if [[ "${mode}" == page && -S "${QA_PAGE_DIR:-/tmp/qa-page}/${3:-}.sock" ]]; then
+  slot+=-step slots=${QA_PAGE_STEPS:-$(nproc)} max=0
+fi
 # processor ticks so far, a hundredth of a second of one processor each: idle ones
 idle_ticks() { awk 'NR == 1 { print $5 }' "${QA_BROWSER_STAT:-/proc/stat}"; }
 since=${SECONDS} told=''

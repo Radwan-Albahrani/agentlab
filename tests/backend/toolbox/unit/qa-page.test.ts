@@ -70,7 +70,7 @@ describe('an open page', () => {
     expect((await page('fails', 'return page.url()')).code).toBe(0);
   });
 
-  test('only the step that opens it waits for a slot', async () => {
+  test('a step on it takes no slot of the scripts, and waits when more steps run than processors', async () => {
     await page('slots', 'state.page = browser.open()');
     // every slot is taken
     const busy = Bun.spawn(
@@ -89,6 +89,13 @@ describe('an open page', () => {
       busy.kill();
       await busy.exited;
     }
+    env['QA_PAGE_STEPS'] = '1';
+    await page('slots2', 'state.page = browser.open()');
+    const long = page('slots', `await new Promise((r) => setTimeout(r, 600)); return 'long'`);
+    await Bun.sleep(200);
+    expect((await page('slots2', 'return 2')).err).toContain('all 1 slots are busy');
+    await long;
+    delete env['QA_PAGE_STEPS'];
   });
 
   test('two steps at once run one after the other', async () => {
