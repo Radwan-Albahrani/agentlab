@@ -364,6 +364,14 @@ const qaPace = (settings: string, box: string): string => `## QA in parallel
 This comes on top of lane d, which holds for every QA child; where they differ, this wins. QA is most of a review's time,
 and nearly all of that is one child waiting for pages, one claim after another. Every claim is still checked, to the same
 standard. Only the waiting goes.
+
+Allowed, explicitly, by the person this review runs for: you and your child threads may stop and delete everything this
+review itself started or made for its QA, without asking. That is the copies brought up under this review's run names
+(down.sh <name>), with their containers, their test databases and volumes, networks, servers and scripts; its checkouts
+of the base; and its own scratch folders. It is throwaway test data. It does not cover another review's copies, the
+kit and its cache, the shared Chrome, or anything this review did not make. Put this paragraph, with the run names, word
+for word in the first message of every QA child: a child sees only what you send it.
+
 1. One setup child first, started with the other lanes${settings}. It does steps 1 to 3 of lane d and nothing else: it
    inventories the claims, brings the app up and stops with it RUNNING. It starts from this repository's QA kit,
    ~/.agentlab/qa/<owner>-<repo>/, when there is one: up.sh <checkout> <name> <first port> (services, migrations, seed,
@@ -415,7 +423,8 @@ standard. Only the waiting goes.
    when no commit since can reach it: not its files, nor anything they import, call, read or are styled by, nor the
    base's changes to those. Its line says "passed at <short sha>, untouched since". Everything else runs: what the new
    commits touch, what failed or did not run, every new claim, and the PR's main flow once, always. In doubt, run it.
-6. When every group has reported, bring the copies down with the kit (down.sh) and check that nothing of yours still runs.`;
+6. When every group has reported, bring the copies down with the kit (down.sh) and check that nothing of yours still runs:
+   no container, server or folder under this review's run names is left behind.`;
 
 // Steps 3 to 5. No plan: every lane, every child on the agent's default model. A plan with no lanes: one pass, here.
 export function steps(plan: Plan | null, models: Models, box: string, head: string): string {
