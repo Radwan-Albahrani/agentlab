@@ -17,6 +17,7 @@ import type { Output } from '@agentlab/core';
 import { docket } from '@agentlab/core/docket';
 import { DEFAULT_SETTINGS, type ModelSettings } from '@agentlab/core/models';
 import type { KeepaliveView } from '@agentlab/core/keepalive';
+import type { QaKits } from '@agentlab/core/qa-kits';
 import { modelsView } from './models.ts';
 import { diskOf, summarize } from '@agentlab/core/storage';
 import {
@@ -510,6 +511,22 @@ export class Upstream {
     return { db: join(userdata, 'statev2.sqlite'), environment };
   }
 
+  // The QA kits as an agent reports them: one made, one repository without.
+  private qaKits(): QaKits {
+    const tools = [{ file: 'up.sh', what: 'Starts the app and its database' }];
+    return {
+      repos: [
+        {
+          repo: 'example/shop',
+          reviews: 12,
+          kit: { made: Date.now() - 48 * HOUR_MS, reviews: 12, upSeconds: 61, tools },
+          run: null,
+        },
+        { repo: 'example/a-repository-with-a-long-name', reviews: 0, kit: null, run: null },
+      ],
+    };
+  }
+
   // The usage window pings as an agent reports them: Claude not pinged yet, Codex pinged a while ago.
   private keepaliveView(agent: string): KeepaliveView {
     const enabled = this.keepalive[agent] ?? false;
@@ -561,6 +578,11 @@ export class Upstream {
       return Promise.resolve(modelsView(this.modelSettings[agent] ?? DEFAULT_SETTINGS));
     });
     serve(app, accounts.keepalive, () => Promise.resolve(this.keepaliveView(agent)));
+    serve(app, accounts.qaKits, () => Promise.resolve(this.qaKits()));
+    serve(app, accounts.qaKitAct, (input) => {
+      did('/api/qa-kits', input);
+      return Promise.resolve({ message: 'Started.' });
+    });
     serve(app, accounts.saveKeepalive, (input) => {
       did('/api/keepalive', input);
       this.keepalive[agent] = input.enabled;
