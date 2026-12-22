@@ -1,8 +1,8 @@
-// image/qa-browser (scripts share one Chrome, a few at a time) and image/chrome-gpu's limit on Chromes of their own.
+// image/qa-browser (scripts take turns on the Chromes it keeps open) and image/chrome-gpu's limit on Chromes of their own.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 
 const IMAGE = join(import.meta.dir, '..', '..', '..', '..', 'image');
 
@@ -15,18 +15,21 @@ describe('the shared test browser', () => {
       ...process.env,
       PATH: `${home}:${process.env['PATH'] ?? ''}`,
       HOME: home,
-      QA_BROWSER_PORT: `test-${basename(home)}`,
+      QA_BROWSER_PORT: String(port),
       OWN_CHROME_SLOT: join(home, 'own'),
       QA_BROWSER_SLOT: join(home, 'slot'),
+      QA_BROWSER_MAX: '1', // no slots beyond QA_BROWSER_SLOTS, however idle the machine is
     };
   };
   let home = '';
+  let port = 0;
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), 'qa-browser-'));
+    port = 70_000 + Math.floor(Math.random() * 1e6) * 100; // no real port: curl is a stand-in, only the lock files carry it
   });
   afterEach(() => {
     rmSync(home, { recursive: true, force: true });
-    for (const name of readdirSync('/tmp')) if (name.includes(`test-${basename(home)}`)) rmSync(join('/tmp', name));
+    for (const name of readdirSync('/tmp')) if (name.startsWith(`qa-browser-${port / 100}`)) rmSync(join('/tmp', name));
   });
 
   test('it is started without what T3 finds the programs of an ended chat by', () => {
@@ -35,14 +38,30 @@ describe('the shared test browser', () => {
     );
   });
 
-  test('scripts take turns on its slots, with its address', () => {
+  test('scripts take turns on its slots, each with the address of its slot’s own Chrome', () => {
     const script = `for i in 1 2 3; do ${join(IMAGE, 'qa-browser')} run sh -c 'echo "start $QA_BROWSER"; sleep 0.4; echo end' & done; wait`;
     const env = { ...browser(home), QA_BROWSER_SLOTS: '2' };
     const said = lines(Bun.spawnSync(['bash', '-c', script], { env, timeout: 20_000 }));
-    const url = `start http://127.0.0.1:${env.QA_BROWSER_PORT}`;
+    const urls = [0, 1].map((n) => `start http://127.0.0.1:${port + n}`);
     expect(said).toHaveLength(6);
-    expect(said.slice(0, 3)).toEqual([url, url, 'end']); // the third starts once one ended
-    expect(said.filter((l) => l === url)).toHaveLength(3);
+    expect(said.slice(0, 2).toSorted()).toEqual(urls);
+    expect(said[2]).toBe('end'); // the third starts once one ended
+    expect(urls).toContain(said.filter((l) => l !== 'end')[2] ?? '');
+  });
+
+  test('a slot’s Chrome stays open for the next script and does not keep the slot', () => {
+    const env = { ...browser(home), QA_BROWSER_SLOTS: '2' };
+    mkdirSync(join(home, 'logs'));
+    // a Chrome that is up once it was started, and stays
+    writeFileSync(join(home, 'curl'), `#!/bin/sh\ntest -e ${home}/up\n`, { mode: 0o755 });
+    writeFileSync(join(home, 'chrome'), `#!/bin/sh\necho x >>${home}/up\nexec sleep 3\n`, { mode: 0o755 });
+    const script = join(home, 'qa-browser');
+    const text = readFileSync(join(IMAGE, 'qa-browser'), 'utf8');
+    writeFileSync(script, text.replace('/opt/google/chrome/chrome', join(home, 'chrome')), { mode: 0o755 });
+    const three = `for i in 1 2 3; do ${script} run sh -c 'echo $QA_BROWSER'; done`;
+    const said = lines(Bun.spawnSync(['bash', '-c', three], { env, timeout: 7000 }));
+    expect(said.slice(0, 3)).toEqual([1, 2, 3].map(() => `http://127.0.0.1:${port}`)); // the first slot is free each time
+    expect(readFileSync(join(home, 'up'), 'utf8')).toBe('x\n');
   });
 
   test('a second Chrome on another port shares the same slots', () => {
@@ -56,6 +75,42 @@ describe('the shared test browser', () => {
     expect(lines(p).slice(0, 3)).toEqual(['start', 'start', 'end']);
     expect(p.stderr.toString()).toContain('all 2 slots are busy');
   });
+
+  test('scripts get a slot in the order they came, and one stopped while it waits holds nobody up', () => {
+    const run = (n: number) => `${join(IMAGE, 'qa-browser')} run sh -c 'echo ${n}; sleep 0.5'`;
+    const script = [1, 2, 3, 4, 5, 6].map((n) => `${run(n)} & p${n}=$!; sleep 0.15`).join('; ');
+    const p = Bun.spawnSync(['bash', '-c', `${script}; kill $p4; wait`], {
+      env: { ...browser(home), QA_BROWSER_SLOTS: '2' },
+      timeout: 20_000,
+    });
+    expect(lines(p)).toEqual(['1', '2', '3', '5', '6']);
+  });
+
+  test('more scripts run while processors sit idle, and none more while they are busy', async () => {
+    const run = (last: string) => `${join(IMAGE, 'qa-browser')} run sh -c 'echo start; ${last}'`;
+    const long = run('sleep 4.2; echo end');
+    // what three scripts on two slots say while so many ticks pass idle each tenth of a second
+    const said = async (ticks: number) => {
+      const stat = join(home, `stat-${ticks}`);
+      const script = `(for ((i = 0; i < 90; i++)); do echo "cpu 0 0 0 $((i * ${ticks})) 0" >${stat}.new; mv ${stat}.new ${stat}; sleep 0.1; done) >/dev/null & w=$!
+        sleep 0.2; ${long} & ${long} & sleep 0.3; ${run('')} & wait %2 %3 %4; kill $w`;
+      const p = Bun.spawn(['bash', '-c', script], {
+        env: {
+          ...browser(home),
+          QA_BROWSER_SLOT: join(home, `slot-${ticks}`),
+          QA_BROWSER_SLOTS: '2',
+          QA_BROWSER_MAX: '3',
+          QA_BROWSER_STAT: stat,
+        },
+        stderr: 'ignore',
+        timeout: 20_000,
+      });
+      return (await p.stdout.text()).trim().split('\n').slice(0, 3);
+    };
+    const [idle, busy] = await Promise.all([said(25), said(2)]); // two processors and a half idle, a fifth of one
+    expect(idle).toEqual(['start', 'start', 'start']);
+    expect(busy).toEqual(['start', 'start', 'end']);
+  }, 20_000);
 
   test('a script that takes too long is ended, and told about the pictures in one go', () => {
     const env = { ...browser(home), QA_BROWSER_LIMIT: '1' };

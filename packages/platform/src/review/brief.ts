@@ -370,7 +370,7 @@ Allowed, explicitly, by the person this review runs for: you and your child thre
 review itself started or made for its QA, without asking. That is the copies brought up under this review's run names
 (down.sh <name>), with their containers, their test databases and volumes, networks, servers and scripts; its checkouts
 of the base; and its own scratch folders. It is throwaway test data. It does not cover another review's copies, the
-kit and its cache, the shared Chrome, or anything this review did not make. Put this paragraph, with the run names, word
+kit and its cache, the Chromes of \`qa-browser\`, or anything this review did not make. Put this paragraph, with the run names, word
 for word in the first message of every QA child: a child sees only what you send it.
 
 1. One setup child first, started with the other lanes${settings}. It does steps 1 to 3 of lane d and nothing else: it
@@ -418,8 +418,8 @@ for word in the first message of every QA child: a child sees only what you send
      every sheet, and at the single shot where something seems off. \`qa-browser shots\` without a plan prints the format; the
      kit's run folder has a shots.json with the addresses, sign-in and variants filled in, when it was made for it. Never
      write a script that loads the same page again for another width or language.
-   - Scripts are for what has to be used: a flow, a form, a permission. One Chrome for everyone: run every such script with \`qa-browser run node <script>\`. It waits for a free slot (all
-     reviews share them) and puts the address of the shared Chrome in QA_BROWSER. The script connects to it
+   - Scripts are for what has to be used: a flow, a form, a permission. Run every such script with \`qa-browser run node <script>\`. It waits for a free slot (all
+     reviews share them, first come first served) and puts the address of a Chrome that is already open in QA_BROWSER. The script connects to it
      (chromium.connectOverCDP(process.env.QA_BROWSER)), opens a browser context of its own (its own cookies and logins)
      and closes that context at the end. Never launch a browser per case, per width or per script: starting one costs
      more than the check, a dozen of them stall the machine for everyone, and a fourth is refused. A script is ended after
