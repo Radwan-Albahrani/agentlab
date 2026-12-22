@@ -210,6 +210,17 @@ describe('making', () => {
     expect((await shown(s)).run?.why).toContain('not switched');
   });
 
+  test('a kit made after its chat had failed counts, and the run is no longer failed', async () => {
+    const s = service();
+    await Effect.runPromise(s.make(REPO));
+    await launched();
+    w.outcome = 'finished';
+    await Effect.runPromise(s.follow);
+    expect((await shown(s)).run?.state).toBe('failed');
+    kit('acme-web', NOW + 1);
+    expect((await shown(s)).run).toMatchObject({ state: 'ended', why: '' });
+  });
+
   test('a chat that never ran is given a while', async () => {
     const s = service();
     await Effect.runPromise(s.make(REPO));

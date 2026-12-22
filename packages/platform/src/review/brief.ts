@@ -397,7 +397,7 @@ for word in the first message of every QA child: a child sees only what you send
    the group that has the claim does that, while the others are at work too. Something odd it sees goes into the plan as
    a line, not into an investigation.
    What more than one group needs and the kit lacks (a signed-in browser helper, a stand-in for an outside service, common
-   test data) goes into the kit, for every review after this one, never into this review's own folder. The kit has it already? Then
+   test data) goes into the kit and its ${KIT_FILES.manifest} list, for every review after this one, never into this review's own folder. The kit has it already? Then
    it is used as it is and named in the plan: nobody writes a second helper.
 2. The groups: two or three of about equal work; one when there are four claims or fewer. Claims that only read, or write
    only what their own user owns, share a copy, each group with a user of its own. A group whose claims change what the

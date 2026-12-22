@@ -45,6 +45,8 @@ export class QaKitsService extends Context.Service<
       Effect.gen(function* view() {
         const kit = folders.read(folders.dir(repo));
         const run = yield* runs.get(repo);
+        // a chat its owner carried on after it had failed may have made the kit since
+        const late = run?.state === 'failed' && folders.madeSince(folders.dir(repo), run.startedMs);
         const shown: QaKit = {
           repo,
           reviews: folders.oldReviews(repo),
@@ -57,7 +59,12 @@ export class QaKitsService extends Context.Service<
               }
             : null,
           run: run
-            ? { state: run.state, since: run.startedMs, why: run.why, chat: run.thread ? chats.link(run.thread) : '' }
+            ? {
+                state: late ? 'ended' : run.state,
+                since: run.startedMs,
+                why: late ? '' : run.why,
+                chat: run.thread ? chats.link(run.thread) : '',
+              }
             : null,
         };
         return shown;
