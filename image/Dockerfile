@@ -132,7 +132,7 @@ RUN usermod -l agent -d /home/agent -m node && groupmod -n agent node \
 COPY --from=bun /usr/local/bin/bun /opt/agentlab/bun/bun
 COPY --from=valkey /valkey-server /valkey-cli /usr/local/bin/
 COPY --chmod=755 image/entrypoint.sh /usr/local/bin/agent-entrypoint
-COPY --chmod=755 image/agent-terminal image/browser-idle-reaper image/chrome-on-demand image/agent-dockerd \
+COPY --chmod=755 image/agent-terminal image/browser-idle-reaper image/chrome-on-demand image/qa-browser image/agent-dockerd \
      image/android-emulator image/adb image/agent-teamclaude image/agent-worktree-remove image/agent-t3-connect /usr/local/bin/
 COPY --chmod=755 image/agent-dockerd-root /usr/local/sbin/
 # helpers go through T3 threads (tracked and shown in T3), not the built-in subagent tools of Claude Code and Codex
