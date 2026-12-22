@@ -230,31 +230,45 @@ test('zram is a quarter of the RAM, at most 8 GiB, and leaves a zram swap alread
   expect(p.exitCode).toBe(0);
 });
 
-test('the cache trim drops the cache only above 4 GiB and logs what it released', () => {
-  const bin = join(dir, 'bin');
-  mkdirSync(bin);
-  // a free whose cache column drops from 6000 MB to 1500 MB; the script's drop_caches write and its log go to files here
+// Runs the trim script over a free whose cache starts at `from` MB and loses `step` MB at each reading after the first;
+// reclaim, drop_caches and the log are files here. Returns the readings made, what was dropped and the log.
+function trimmed(from: number, step: number, reclaims: boolean) {
+  const at = mkdtempSync(join(dir, 'trim-'));
+  const path = (name: string) => join(at, name);
+  const read = (name: string) => (existsSync(path(name)) ? readFileSync(path(name), 'utf8') : '');
   writeFileSync(
-    join(bin, 'free'),
-    `#!/bin/bash\nf=${dir}/ran; if [ -e $f ]; then c=1500; else c=6000; touch $f; fi\necho "Mem: 1 2 3 4 $c 6"\n`,
+    path('free'),
+    `#!/bin/bash\nn=$(cat ${at}/n 2>/dev/null || echo 0); echo $((n + 1)) >${at}/n\necho "Mem: 1 2 3 4 $((${from} - n * ${step})) 6"\n`,
   );
-  writeFileSync(join(bin, 'sync'), '#!/bin/bash\n');
-  for (const f of ['free', 'sync']) chmodSync(join(bin, f), 0o755);
-  const log = join(dir, 'trim.log');
+  writeFileSync(path('sync'), '#!/bin/bash\n');
+  for (const f of ['free', 'sync']) chmodSync(path(f), 0o755);
   const text = guards
     .trimScript()
-    .replace('/proc/sys/vm/drop_caches', join(dir, 'drop'))
-    .replaceAll(guards.files.trimLog, log);
-  writeFileSync(join(dir, 'trim'), text);
-  const p = Bun.spawnSync(['bash', join(dir, 'trim')], {
-    env: { ...process.env, PATH: `${bin}:${process.env['PATH']}` },
-  });
+    .replace('/proc/sys/vm/drop_caches', path('drop'))
+    .replace(guards.files.reclaim, reclaims ? path('reclaim') : path('none/reclaim'))
+    .replaceAll(guards.files.trimLog, path('log'));
+  writeFileSync(path('trim'), text);
+  const p = Bun.spawnSync(['bash', path('trim')], { env: { ...process.env, PATH: `${at}:${process.env['PATH']}` } });
   expect(p.exitCode).toBe(0);
-  expect(readFileSync(join(dir, 'drop'), 'utf8').trim()).toBe('1');
-  expect(readFileSync(log, 'utf8')).toMatch(
-    /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d cache 6000 MB -> 1500 MB: released 4500 MB\n$/,
-  );
+  return { readings: Number(read('n')), drop: read('drop').trim(), reclaim: read('reclaim').trim(), log: read('log') };
+}
+
+test('the cache trim gives back the least used cache in steps, 3 GiB at most a run, and never drops it whole', () => {
+  const r = trimmed(20_000, 256, true);
+  expect(r).toMatchObject({ readings: 14, drop: '', reclaim: '256M swappiness=0' }); // before, 12 steps, after
+  expect(r.log).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d cache 20000 MB -> 16672 MB: released 3328 MB\n$/);
   expect(guards.trimTimer()).toContain('OnUnitActiveSec=15min');
+});
+
+test('the cache trim stops at 8 GiB, and leaves a smaller cache alone', () => {
+  expect(trimmed(8600, 256, true).readings).toBe(4); // before, 8344, 8088 (stops), after
+  expect(trimmed(8192, 256, true)).toEqual({ readings: 1, drop: '', reclaim: '', log: '' });
+});
+
+test('on a kernel that cannot reclaim by use the cache trim drops the cache whole', () => {
+  const r = trimmed(9000, 7500, false);
+  expect(r.drop).toBe('1');
+  expect(r.log).toEndWith('cache 9000 MB -> 1500 MB: released 7500 MB\n');
 });
 
 test('apply replaces the hand-made zram and cache trim with its own; the trim only on WSL', async () => {
