@@ -145,7 +145,16 @@ export function zramSize(ram: number): string {
   return `${Math.floor(Math.min(ram / 4, ZRAM_MAX) / 2 ** 20)}M`;
 }
 
-export function zramScript(ram: number): string {
+// The memory WSL's kernel keeps free: a thirty-second of the RAM, at most 512 MiB. Every connection Windows opens into
+// WSL needs a free 512 KiB block; with the kernel's own 45 MiB a full file cache leaves none, wsl.exe times out, and the
+// Windows watchdog restarts WSL.
+export const WSL_FREE_MAX = 512 * 2 ** 20;
+
+export function wslFreeKb(ram: number): number {
+  return Math.floor(Math.min(ram / 32, WSL_FREE_MAX) / 1024);
+}
+
+export function zramScript(ram: number, wsl: boolean): string {
   return [
     '#!/bin/bash',
     `# agentlab: compressed RAM swap (zram, ${zramSize(ram)}) for the host, used before any disk swap. Written by`,
@@ -162,6 +171,11 @@ export function zramScript(ram: number): string {
     '  swapon -p 100 /dev/zram$n',
     'fi',
     'sysctl -q vm.swappiness=100 vm.page-cluster=0 # zram is fast: swap idle pages early, one page at a time',
+    ...(wsl
+      ? [
+          `sysctl -q vm.min_free_kbytes=${wslFreeKb(ram)} # Windows' connections into WSL each need a free 512 KiB block`,
+        ]
+      : []),
     '',
   ].join('\n');
 }

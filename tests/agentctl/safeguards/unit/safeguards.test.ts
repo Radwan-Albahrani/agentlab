@@ -220,7 +220,7 @@ test('zram is a quarter of the RAM, at most 8 GiB, and leaves a zram swap alread
   expect(guards.zramSize(8 * 2 ** 30)).toBe('2048M');
   expect(guards.zramSize(32 * 2 ** 30)).toBe('8192M');
   expect(guards.zramSize(128 * 2 ** 30)).toBe('8192M');
-  const text = guards.zramScript(16 * 2 ** 30);
+  const text = guards.zramScript(16 * 2 ** 30, true);
   expect(text).toContain("if ! grep -q '^/\\(dev/\\)\\?zram' /proc/swaps; then");
   expect(text).toContain('--size 4096M');
   expect(text).toContain('swapon -p 100 /dev/zram$n');
@@ -228,6 +228,26 @@ test('zram is a quarter of the RAM, at most 8 GiB, and leaves a zram swap alread
   expect(guards.zramService()).toContain('WantedBy=multi-user.target');
   const p = Bun.spawnSync(['bash', '-n', '-c', text]);
   expect(p.exitCode).toBe(0);
+});
+
+test('on WSL the boot script keeps 512 MiB free for Windows’ connections, less on a small one, none elsewhere', () => {
+  expect(guards.wslFreeKb(32 * 2 ** 30)).toBe(524_288);
+  expect(guards.wslFreeKb(128 * 2 ** 30)).toBe(524_288);
+  expect(guards.wslFreeKb(8 * 2 ** 30)).toBe(262_144);
+  expect(guards.zramScript(32 * 2 ** 30, true)).toContain('sysctl -q vm.min_free_kbytes=524288');
+  expect(guards.zramScript(32 * 2 ** 30, false)).not.toContain('min_free_kbytes');
+});
+
+test('a boot script that changed runs again now, not at the next boot', async () => {
+  const { calls, files, plan, service } = hostWith({ timer: true });
+  writeFileSync(files.zramScript, guards.zramScript(32 * 2 ** 30, false));
+  writeFileSync(files.zramService, guards.zramService());
+  await Effect.runPromise(service.ensureZram(plan(false), true));
+  expect(readFileSync(files.zramScript, 'utf8')).toBe(guards.zramScript(32 * 2 ** 30, true));
+  expect(calls).toEqual([
+    ['systemctl', 'daemon-reload'],
+    ['systemctl', 'restart', 'agentlab-zram.service'],
+  ]);
 });
 
 // Runs the trim script over a free whose cache starts at `from` MB and loses `step` MB at each reading after the first;
@@ -284,12 +304,12 @@ test('apply replaces the hand-made zram and cache trim with its own; the trim on
   }
   await Effect.runPromise(service.ensureCacheTrim(plan(false), false));
   expect(calls).toEqual([]);
-  await Effect.runPromise(service.ensureZram(plan(false)));
+  await Effect.runPromise(service.ensureZram(plan(false), true));
   await Effect.runPromise(service.ensureCacheTrim(plan(false), true));
   for (const f of Object.entries(files).filter(([k]) => /^hand(Zram|Trim)/.test(k))) {
     expect(existsSync(f[1])).toBe(false);
   }
-  expect(readFileSync(files.zramScript, 'utf8')).toBe(guards.zramScript(32 * 2 ** 30));
+  expect(readFileSync(files.zramScript, 'utf8')).toBe(guards.zramScript(32 * 2 ** 30, true));
   expect(readFileSync(files.trimScript, 'utf8')).toBe(guards.trimScript());
   expect(calls).toEqual([
     ['systemctl', 'disable', '--now', 'homelab-zram.service'],
@@ -301,7 +321,7 @@ test('apply replaces the hand-made zram and cache trim with its own; the trim on
   ]);
   calls.length = 0;
   OUT.changes = [];
-  await Effect.runPromise(service.ensureZram(plan(false)));
+  await Effect.runPromise(service.ensureZram(plan(false), true));
   await Effect.runPromise(service.ensureCacheTrim(plan(false), true));
   expect(calls).toEqual([]);
   expect(OUT.changes).toEqual([]);
