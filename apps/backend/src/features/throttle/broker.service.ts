@@ -107,10 +107,9 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
       );
       for (const [agent, home] of folders) {
         yield* spools.inSpool(home, (dir) => {
-          spool.publishStatus(
-            dir,
-            jobs.filter((j) => j.agent === agent),
-          );
+          const own = jobs.filter((j) => j.agent === agent);
+          for (const job of own) spool.hold(dir, job);
+          spool.publishStatus(dir, own);
         });
       }
     });
