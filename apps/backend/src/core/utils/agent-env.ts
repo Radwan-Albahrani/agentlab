@@ -72,6 +72,7 @@ export interface Paths {
   mcpAuth: string;
   mcpRemote: string;
   mcpRemoteClient: string;
+  connectorHeaders: string; // the release's script that prints a connector's Authorization header
   codexConfig: string;
   codexAuth: string;
   claudeSettings: string;
@@ -122,6 +123,7 @@ export function pathsOf(home: string, codexHome = join(home, '.codex')): Paths {
     mcpAuth: join(home, '.mcp-auth'),
     mcpRemote: join(home, '.bun', 'bin', 'mcp-remote'),
     mcpRemoteClient: join(home, '.bun', 'bin', 'mcp-remote-client'),
+    connectorHeaders: '/opt/agentlab/releases/current/image/connector-headers',
     codexConfig: join(codexHome, 'config.toml'),
     codexAuth: join(codexHome, 'auth.json'),
     claudeSettings: join(home, '.claude', 'settings.json'),

@@ -943,6 +943,11 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   time, and changes nothing until 3 in a row. The Connectors page shows a `needs_signin` connector as "Needs sign-in"
   with its sign-in button, Needs-you lists "Sign in to X again" (no push: Needs-you pushes only companion decisions), and
   watches that read it hold on the same state.
+- **A chat calls a connector itself, with no process per connector.** Claude Code and Codex reach an OAuth connector over
+  HTTP and run `image/connector-headers <url>` (`headersHelper`, `http_headers_helper`) for its Authorization header: when
+  they connect, and once more when the server answers 401. The script reads mcp-remote's `tokens.json`, which the keeper
+  keeps fresh, and renews one that ran out through mcp-remote. mcp-remote stays for signing in, the keeper and the
+  watches' pool, code mode, and a server whose address ends in `/sse` (one per chat, as Codex can't call SSE).
 - **A watch's jobs are the agent's queue `watch`**, run by Accounts: explore, validate, release (a scheduler: every 10 min
   before the merge, 2 after it, 5 once released), check (a scheduler: every 15 min for the first 2 h after release,
   hourly to 24 h, then every 6 h), wake, fix, merge, end. There is no

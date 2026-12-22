@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { shQuote } from '#backend/src/core/shell.ts';
 import * as codeservice from '#backend/src/features/connectors/utils/codeservice.ts';
 import * as connectors from '#backend/src/features/connectors/utils/connectors.ts';
 import { act } from '#backend/src/features/sign-ins/utils/actions.ts';
@@ -65,7 +66,14 @@ describe('connectors', () => {
     await connectors.registerToken(ctx, 'github', connectors.GITHUB_MCP, 'Bearer t0k', '@me');
     expect(codex(ctx)['model']).toBe('gpt');
     expect(servers(ctx)['playwright']?.['command']).toBe('x');
-    expect(servers(ctx)['linear']?.['args']).toEqual(['https://mcp.linear.app/mcp']);
+    const helper = `sh ${ctx.paths.connectorHeaders} 'https://mcp.linear.app/mcp'`;
+    expect(servers(ctx)['linear']).toEqual({
+      url: 'https://mcp.linear.app/mcp',
+      http_headers_helper: helper,
+      startup_timeout_sec: 60,
+    });
+    const claude = JSON.stringify({ type: 'http', url: 'https://mcp.linear.app/mcp', headersHelper: helper });
+    expect(ctx.sh.ran).toContain(`claude mcp add-json linear ${shQuote(claude)} -s user`);
     expect(servers(ctx)['github']?.['http_headers']).toEqual({ Authorization: 'Bearer t0k' });
     expect(ctx.sh.ran).toContain(
       `claude mcp add-json github '${JSON.stringify({ type: 'http', url: connectors.GITHUB_MCP, headers: { Authorization: 'Bearer t0k' } })}' -s user`,
@@ -214,8 +222,8 @@ describe('connectors', () => {
       expect(readFileSync(ctx.paths.codexConfig, 'utf8')).not.toContain('axiom');
       signIn(ctx, url);
       await connectors.finishLogin(ctx, 'axiom');
-      expect(connectors.load(ctx)['axiom']?.command).toBe(ctx.paths.mcpRemote);
-      expect(servers(ctx)['axiom']?.['args']).toEqual([url]);
+      expect(connectors.load(ctx)['axiom']?.command).toBe(ctx.paths.connectorHeaders);
+      expect(servers(ctx)['axiom']?.['url']).toBe(url);
       expect(ctx.sh.ran.filter((c) => c.includes('add-json axiom'))).toHaveLength(1);
       await connectors.finishLogin(ctx, 'axiom'); // again: nothing more
       expect(ctx.sh.ran.filter((c) => c.includes('add-json axiom'))).toHaveLength(1);
@@ -250,7 +258,7 @@ describe('connectors', () => {
       ctx.sessions.screens.set('mcp-axiom', 'Connected');
       expect(await connectors.loginState(ctx, 'axiom')).toMatchObject({ ok: true, finished: true });
       expect(readdirSync(folder).sort()).toEqual([`${key}_client_info.json`, `${key}_tokens.json`]);
-      expect(connectors.load(ctx)['axiom']?.command).toBe(ctx.paths.mcpRemote);
+      expect(connectors.load(ctx)['axiom']?.command).toBe(ctx.paths.connectorHeaders);
     });
 
     test('at start, the attempts left over for more than 10 minutes are cleared, newer ones kept', async () => {
@@ -275,17 +283,21 @@ describe('connectors', () => {
     });
   });
 
-  test("shared connectors made with npm's mcp-remote move to Bun's, once, keeping their sign-in", async () => {
+  test("shared connectors with a mcp-remote per chat move to the header script, once, an SSE server's stays", async () => {
     const ctx = home();
+    const sse = 'https://mcp.example.com/sse';
     signIn(ctx, 'https://mcp.linear.app/mcp');
+    signIn(ctx, sse);
     connectors.save(ctx, {
-      linear: { url: 'https://mcp.linear.app/mcp', shared: true },
+      linear: { url: 'https://mcp.linear.app/mcp', shared: true, command: ctx.paths.mcpRemote },
+      older: { url: sse, shared: true, command: ctx.paths.mcpRemote },
       gh: { url: 'u', header: 'h' },
     });
     await connectors.migrate(ctx);
-    expect(connectors.load(ctx)['linear']?.command).toBe(ctx.paths.mcpRemote);
-    expect(ctx.paths.mcpRemote).toContain('/.bun/bin/mcp-remote');
-    expect(ctx.sh.ran.some((c) => c.includes('mcp add-json linear') && c.includes(ctx.paths.mcpRemote))).toBe(true);
+    expect(connectors.load(ctx)['linear']?.command).toBe(ctx.paths.connectorHeaders);
+    expect(ctx.sh.ran.some((c) => c.includes('mcp add-json linear') && c.includes('headersHelper'))).toBe(true);
+    expect(servers(ctx)['older']).toMatchObject({ command: ctx.paths.mcpRemote, args: [sse] });
+    expect(ctx.sh.ran.some((c) => c.includes('older'))).toBe(false);
     expect(ctx.sh.ran.some((c) => c.includes('logout'))).toBe(false);
     ctx.sh.ran = [];
     await connectors.migrate(ctx);
