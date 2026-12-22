@@ -113,7 +113,7 @@ export const ItemData = z.strictObject({
   reply: z.string().optional(),
   details: z.string().optional(),
   safe: z.boolean().optional(), // vacation mode's: the agent calls this reply safe to send without the owner's OK
-  approve: z.boolean().optional(), // vacation mode's: the owner asked to approve this reply first, so it waits for their yes
+  approve: z.boolean().optional(), // it waits for the owner's yes: they asked to approve it, or never asked for it in T3
   asker: z.string().optional(), // vacation mode's: the sender this reply answers (a case holds replies to several)
   nudge: Nudge.optional(), // the team watch's: what a message to a teammate is about
   question: z.boolean().optional(),

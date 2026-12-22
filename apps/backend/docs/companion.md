@@ -24,6 +24,11 @@ What it does:
   `case`); the one exception is a colleague's turn in a private case, where what it sends "to the owner" is yours. The thinking line knows
   where it was posted and is edited there; when a newer message moves the turn, the line moves with it. An edit that
   adds the companion's tag to a message counts as a new message.
+- **What you type in T3 is answered in T3.** Before anything from an outbox goes out, T3 is asked who wrote last in the
+  chat (never the turn's record, which can still hold the chat app's last turn). When it was you, what others would read
+  goes at once only if the item quotes the words of yours that ask for it (`"asked"`, checked against what you typed);
+  without them it waits for your yes in your private chat and in Needs you. Ask, there or in the chat app, and it deletes a
+  message it sent (`{"type": "delete", "id": "..."}`), its files too.
 - **Where a chat starts.** Every new T3 chat is routed by `src/projects.ts`: only work projects (the codebases) are
   ever chosen, never a companion's own folder (`/workspace/companions/<name>`), so its own name in an ask leads
   nowhere. Each route says why (`named`, `channel`, `thread`, `topic`, `default`; `repo` or `checkout` for reviews),
