@@ -8,8 +8,9 @@ up() { curl -fs -m 2 -o /dev/null "${URL}/json/version"; }
 exec 9>"/tmp/qa-browser-${PORT}.lock"
 flock 9
 if ! up; then
-  # the flags Playwright starts its own with, so pages that are not in front run at full speed
-  setsid /opt/google/chrome/chrome --headless=new --no-sandbox --no-first-run --no-default-browser-check \
+  # T3 stops what a chat left listening once that chat ends, found by its T3CODE_THREAD_ID: this one serves them all.
+  # The flags are the ones Playwright starts its own with, so pages that are not in front run at full speed.
+  env -u T3CODE_THREAD_ID setsid /opt/google/chrome/chrome --headless=new --no-sandbox --no-first-run --no-default-browser-check \
     --disable-dev-shm-usage --disable-extensions --disable-background-networking --disable-component-update \
     --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding \
     --disable-back-forward-cache --disable-features=Translate,PaintHolding --mute-audio --hide-scrollbars \
