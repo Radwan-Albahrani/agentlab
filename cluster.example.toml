@@ -156,6 +156,9 @@ owner = "sara@example.com"
 enabled = true # Android emulator on demand (needs /dev/kvm: bare metal or nested virt)
 system_image = "system-images;android-35;google_apis;x86_64"
 
+[gpu]
+enabled = false # true: agents' Chrome draws on this PC's graphics card (WSL 2 only), so maps and other WebGL pages don't run on the CPU
+
 [backups]
 enabled = true # nightly backups of chats and companion data; `agentctl backup run` works either way
 keep_days = 14

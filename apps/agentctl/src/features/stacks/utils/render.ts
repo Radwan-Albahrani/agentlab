@@ -31,6 +31,8 @@ import {
   external,
   fromRelease,
   GOWA_EVENTS,
+  GPU_DEVICE,
+  GPU_DRIVERS,
   GOWA_UID,
   queue,
   QUEUE_MOUNT,
@@ -731,6 +733,11 @@ export function agent(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
     env['ANDROID_SDK_ROOT'] = SDK_IN_AGENT;
     const gid = reads.kvm;
     if (cfg.isolation === 'unconfined' && gid !== null) svc['group_add'] = [String(gid)]; // Sysbox: a udev rule instead
+  }
+  // A card that is gone must not keep the agent from starting: without it Chrome draws in software.
+  if (cfg.gpu.enabled && reads.gpu) {
+    devices.push(GPU_DEVICE);
+    volumes.push(`${GPU_DRIVERS}:${GPU_DRIVERS}:ro`);
   }
   // Bind mounts, not Compose volumes: one name in every agent's stack, and writableMounts (the host agent's trust
   // rule) sees the writable ones.

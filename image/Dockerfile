@@ -139,6 +139,9 @@ COPY --chmod=755 image/agent-dockerd-root /usr/local/sbin/
 COPY --chmod=755 image/use-t3-threads /usr/local/bin/
 # one RTK wrapper per command rtk filters, first on PATH in the agents' own tool shells only (image/load-env.sh)
 COPY --chmod=755 image/rtk-shims/rtk-shim image/rtk-shims/commands /usr/local/lib/agent-rtk/
+# Every launch of Chrome (the browser tool's, an agent's own Playwright script's) goes through image/chrome-gpu.
+COPY --chmod=755 image/chrome-gpu /usr/local/lib/agent-chrome
+RUN mv /opt/google/chrome/chrome /opt/google/chrome/chrome-bin && mv /usr/local/lib/agent-chrome /opt/google/chrome/chrome
 RUN cd /usr/local/lib/agent-rtk && while read -r c; do ln -s rtk-shim "$c"; done < commands && rm commands
 # The current git (built above) ahead of Debian's, linking worktrees by relative paths; its shim, first on PATH, sends
 # `git worktree add` to agent-git-worktree, which clones the worktree on a disk that can (btrfs).

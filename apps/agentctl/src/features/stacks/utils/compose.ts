@@ -6,12 +6,17 @@ import type { PinnedImage } from './pins.ts';
 import * as release from './layout.ts';
 import type { Doc } from '@/core/utils/yaml.ts';
 
-// What rendering reads off the machine: the images the stacks run (the pins, less what a rollback holds back) and the
-// group id of kvm (null without it).
+// What rendering reads off the machine: the images the stacks run (the pins, less what a rollback holds back), the
+// group id of kvm (null without it) and whether WSL offers the PC's graphics card.
 export interface Reads {
   images: Record<PinnedImage, string>;
   kvm: number | null;
+  gpu: boolean;
 }
+
+// The PC's graphics card under WSL, and the folder with its drivers.
+export const GPU_DEVICE = '/dev/dxg';
+export const GPU_DRIVERS = '/usr/lib/wsl';
 
 export const GOWA_UID = 1000; // its storage volume's owner; the image's entrypoint (chown, then su-exec) is skipped
 export const GOWA_EVENTS =

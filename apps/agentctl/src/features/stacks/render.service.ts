@@ -7,7 +7,7 @@ import { Util, type Failed, type Plan, type TimeoutExpired, type UtilApi } from 
 import type { Doc } from '@/core/utils/yaml.ts';
 import { StacksPinsService, type StacksPins } from './pins.service.ts';
 import * as render from './utils/render.ts';
-import type { Reads } from './utils/compose.ts';
+import { GPU_DEVICE, type Reads } from './utils/compose.ts';
 
 export interface StacksRender {
   // what rendering reads off the machine: the images the stacks run and the kvm group's id
@@ -39,7 +39,7 @@ export class StacksRenderService extends Context.Service<StacksRenderService, St
 
     const reads = (cfg: Cluster): Effect.Effect<Reads> =>
       Effect.gen(function* reading() {
-        return { images: yield* pins.images(cfg), kvm: yield* kvmGid() };
+        return { images: yield* pins.images(cfg), kvm: yield* kvmGid(), gpu: yield* util.exists(GPU_DEVICE) };
       });
 
     const allFiles = (cfg: Cluster): Effect.Effect<Map<string, string>> =>

@@ -321,6 +321,24 @@ describe('Rendering', () => {
     expect(strings(svc['volumes']).some((v) => v.endsWith(':/opt/android-sdk:ro'))).toBe(true);
   });
 
+  test('the graphics card reaches the agents only when it is allowed and there', () => {
+    const agentOn = (card: boolean, enabled: boolean) => {
+      const live = utilWith();
+      const util = utilWith({ exists: (path) => (path === '/dev/dxg' ? Effect.succeed(card) : live.exists(path)) });
+      const c = resolve(BASE, { gpu__enabled: enabled });
+      const first = c.agents[0];
+      if (!first) throw new Error('no agent');
+      const rendering = StacksRenderService.make(util, StacksPinsService.make(util));
+      const svc = rec(at(Effect.runSync(rendering.agent(c, first)), 'services', 'agent'));
+      return [...strings(svc['devices']), ...strings(svc['volumes'])];
+    };
+    const card = (mounts: string[]) => mounts.filter((m) => /dxg|wsl/.test(m));
+    expect(card(agentOn(true, true))).toEqual(['/dev/dxg', '/usr/lib/wsl:/usr/lib/wsl:ro']);
+    expect(card(agentOn(true, false))).toEqual([]);
+    expect(card(agentOn(false, true))).toEqual([]);
+    expect(problems(BASE, { gpu__enabled: 'yes' })).toContain('[gpu] enabled');
+  });
+
   test('tinyauth runs before the gate', () => {
     const c = resolve(
       `${BASE.replace('mode = "cloudflare-access"', 'mode = "tinyauth"')}

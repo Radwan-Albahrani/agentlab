@@ -25,7 +25,7 @@ see theirs.
   `localhost:5432`.
 - Run the repo's own setup (databases, Redis and similar) as its docs describe.
 - Clean up afterwards: `docker compose down -v`.
-- No GPU. Memory and CPU are limited (`cat /sys/fs/cgroup/memory.max`) and shared with Chrome.
+- No GPU for your own programs (Chrome draws on one when this server shares it). Memory and CPU are limited (`cat /sys/fs/cgroup/memory.max`) and shared with Chrome.
   Big installs, builds and test runs may wait a little before they start; that's normal.
 
 <!-- android -->

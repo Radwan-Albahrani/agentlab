@@ -1,0 +1,8 @@
+#!/bin/bash
+# Stands in for Chrome's own program: with the PC's graphics card shared ([gpu] in cluster.toml) Chrome draws on it,
+# without it Chrome starts exactly as it was called. The card's libraries are for Chrome alone, not the container.
+if [[ -e /dev/dxg && -d /usr/lib/wsl/lib ]]; then
+  export LD_LIBRARY_PATH="/usr/lib/wsl/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" GALLIUM_DRIVER=d3d12
+  set -- --ignore-gpu-blocklist --use-gl=angle --use-angle=gl "$@"
+fi
+exec -a "$0" /opt/google/chrome/chrome-bin "$@"
