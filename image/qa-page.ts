@@ -66,6 +66,7 @@ async function closeChrome({ name, port }: { name: string; port: number }, brows
   for (const f of ['json', 'sock', 'png']) rmSync(file(name, f), { force: true });
   await pause(500); // Chrome writes its folder until it is gone
   rmSync(`/tmp/qa-browser-${port}.lock`, { force: true });
+  rmSync(join(homedir(), `logs/qa-browser-${port}.log`), { force: true });
   rmSync(`/tmp/qa-browser-${port}`, { recursive: true, force: true, maxRetries: 5 });
 }
 

@@ -117,6 +117,7 @@ describe('what a repository has', () => {
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, note), 'x');
     }
+    writeFileSync(join(w.workspace, '.companion/notes.md'), 'x'); // a file among the companions' folders
     expect(await shown(service())).toEqual({ repo: REPO, reviews: 2, kit: null, run: null });
   });
 
