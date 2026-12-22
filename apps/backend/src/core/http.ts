@@ -11,7 +11,8 @@ import { forwardedScheme } from './utils/forwarded.ts';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { extname, join, sep } from 'node:path';
-import { gzipSync } from 'node:zlib';
+import { PassThrough } from 'node:stream';
+import { createGzip, gzipSync } from 'node:zlib';
 
 // What a reply reads of the web app it serves: its build and its built files.
 export interface Shell {
@@ -73,9 +74,30 @@ function overHttps(req: FastifyRequest): boolean {
   return forwardedScheme(req.headers['x-forwarded-proto']) === 'https';
 }
 
+// The headers every reply of the hub has: never cached unless asked, never framed (but by the T3 desktop's frontend, in
+// embed mode: utils/embed.ts), and the app's build.
+function withHeaders(
+  h: Shell,
+  req: FastifyRequest,
+  reply: FastifyReply,
+  sent: { type: string; cache: string; zipped: boolean },
+): FastifyReply {
+  const { Vary: varies, ...access } = readAccess({ method: req.method, url: req.url, origin: req.headers.origin });
+  const vary = [textual(sent.type) ? 'Accept-Encoding' : '', varies ?? ''].filter(Boolean).join(', ');
+  if (vary) reply.header('Vary', vary);
+  if (sent.zipped) reply.header('Content-Encoding', 'gzip');
+  if (overHttps(req)) reply.header('Strict-Transport-Security', HSTS);
+  return reply
+    .header('Content-Type', sent.type)
+    .headers({ ...access, ...framing({ url: req.url, dest: stringOf(req.headers['sec-fetch-dest']) }) })
+    .header('Cache-Control', sent.cache)
+    .header('X-Content-Type-Options', 'nosniff')
+    .header('Referrer-Policy', 'strict-origin-when-cross-origin') // another site sees this one's origin, never a path
+    .header('X-Hub-Build', h.build); // the polling page's way to see a newer app
+}
+
 // One reply with the hub's headers: gzip for a text body over 1 KB a client takes it for (or a body gzipped at build
-// time), never cached unless asked, never framed (but by the T3 desktop's frontend, in embed mode: utils/embed.ts), and
-// the app's build on every reply.
+// time).
 export function send(
   h: Shell,
   req: FastifyRequest,
@@ -87,22 +109,10 @@ export function send(
   gzipped = false,
 ): FastifyReply {
   let bytes = typeof body === 'string' ? Buffer.from(body) : Buffer.from(body);
-  const text = textual(type);
-  const zipped = gzipped || (text && bytes.length > 1024 && takesGzip(req));
+  const zipped = gzipped || (textual(type) && bytes.length > 1024 && takesGzip(req));
   if (zipped && !gzipped) bytes = gzipSync(bytes, { level: 6 });
-  reply.code(code).header('Content-Type', type);
-  const { Vary: varies, ...access } = readAccess({ method: req.method, url: req.url, origin: req.headers.origin });
-  const vary = [text ? 'Accept-Encoding' : '', varies ?? ''].filter(Boolean).join(', ');
-  if (vary) reply.header('Vary', vary);
-  if (zipped) reply.header('Content-Encoding', 'gzip');
-  if (overHttps(req)) reply.header('Strict-Transport-Security', HSTS);
-  return reply
-    .headers({ ...access, ...framing({ url: req.url, dest: stringOf(req.headers['sec-fetch-dest']) }) })
+  return withHeaders(h, req, reply.code(code), { type, cache, zipped })
     .header('Content-Length', String(bytes.length))
-    .header('Cache-Control', cache)
-    .header('X-Content-Type-Options', 'nosniff')
-    .header('Referrer-Policy', 'strict-origin-when-cross-origin') // another site sees this one's origin, never a path
-    .header('X-Hub-Build', h.build) // the polling page's way to see a newer app
     .send(bytes);
 }
 
@@ -155,18 +165,37 @@ export function staticFile(h: Shell, req: FastifyRequest, reply: FastifyReply, p
   return send(h, req, reply, 200, readFileSync(zipped ? `${file}.gz` : file), type, cache, zipped);
 }
 
-// A page of the app, with the API's answers it opens with by path (the web app's shared/api/first.ts takes them).
-export function page(h: Shell, req: FastifyRequest, reply: FastifyReply, first: Record<string, unknown>): FastifyReply {
+// A page of the app. Its head goes at once, so the browser fetches the app's files while the hub still reads; then the
+// API's answers it opens with, by path (the web app's shared/api/first.ts takes them). `viewer` marks whose they are.
+export function page(
+  h: Shell,
+  req: FastifyRequest,
+  reply: FastifyReply,
+  viewer: string,
+  first: Promise<Record<string, unknown>>,
+): FastifyReply {
   let index: string;
   try {
     index = readFileSync(join(h.static, 'index.html'), 'utf8');
   } catch {
     return send(h, req, reply, 404, 'The web app is not built.', 'text/plain');
   }
-  // a '<' in an answer never ends the script or starts a tag
-  const data = JSON.stringify(first).replaceAll('<', '\\u003c');
-  const html = index.replace('</head>', () => `<script type="application/json" id="hub-first">${data}</script></head>`);
-  return send(h, req, reply, 200, html, 'text/html; charset=utf-8');
+  const at = index.indexOf('</head>');
+  const zipped = takesGzip(req);
+  const out = zipped ? createGzip({ level: 6 }) : new PassThrough();
+  out.write(`${index.slice(0, at)}<meta name="hub-viewer" content="${viewer}">`);
+  if ('flush' in out) out.flush();
+  void first
+    .catch(() => ({}))
+    .then((answers) => {
+      if (out.destroyed) return; // the browser left
+      // a '<' in an answer never ends the script or starts a tag
+      const data = JSON.stringify(answers).replaceAll('<', '\\u003c');
+      out.end(`<script type="application/json" id="hub-first">${data}</script>${index.slice(at)}`);
+    });
+  return withHeaders(h, req, reply.code(200), { type: 'text/html; charset=utf-8', cache: 'no-store', zipped }).send(
+    out,
+  );
 }
 
 // A refusal from a module that has its own (config.db's, the policy's).

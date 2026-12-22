@@ -1,8 +1,10 @@
 import { QueryClient } from '@tanstack/react-query';
 import { ApiError } from '@/shared/api/client';
 import { readFirst } from '@/shared/api/first';
+import { openedKept, openKept, startKeeping } from '@/shared/api/kept';
 import { every, startLive } from '@/shared/api/live';
-import { registerWorker } from '@/features/push';
+import { embedded } from '@/shared/api/embed';
+import { installed, registerWorker } from '@/features/push';
 import { boot } from './boot';
 import { openPage } from './shell/pages';
 
@@ -22,8 +24,10 @@ const queryClient = new QueryClient({
 });
 
 readFirst();
+if (openedKept()) await openKept(queryClient).catch(() => undefined); // unreadable: the hub is asked, as on any open
 startLive(queryClient);
 registerWorker();
+if (installed() && !embedded()) startKeeping(queryClient);
 
 const root = document.querySelector<HTMLElement>('#root');
 if (!root) throw new Error('index.html has no #root');
