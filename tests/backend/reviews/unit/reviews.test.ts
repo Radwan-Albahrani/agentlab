@@ -982,18 +982,15 @@ describe('QA', () => {
     spyOn(pulls, 'uploadImages').mockRejectedValue(
       new GitHubError({ status: 403, detail: 'Resource not accessible by integration' }),
     );
+    const before = config.COMP.db.select().from(sentTable).all().length;
     const task = await started();
     qaBox(task);
     await finish(task, QA_DONE);
     expect(String(gh.comments[0]?.['body'])).toContain('_(screenshot not attached: home-320.png)_');
     expect(bot.text()).toContain(`could not store them in ${EVIDENCE}`);
     // the review itself went out: not a message that was not sent
-    const kept = config.COMP.db
-      .select()
-      .from(sentTable)
-      .where(eq(sentTable.to, `${REPO}#5922`))
-      .all();
-    expect(kept.filter((m) => m.task?.endsWith(`:${task.outbox}`)).map((m) => m.ok)).toEqual([true]);
+    const kept = config.COMP.db.select().from(sentTable).all().slice(before);
+    expect(kept.filter((m) => m.to === `${REPO}#5922`).map((m) => m.ok)).toEqual([true]);
   });
 
   test('without an evidence repository screenshots are marked not stored', async () => {
