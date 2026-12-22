@@ -762,6 +762,7 @@ describe('the brief', () => {
       expect(extra).toContain(`${opts.box}/qa-plan.md`);
       expect(extra.match(/target\.model "m-sonnet"/g)).toHaveLength(2); // the setup child and the groups
       expect(extra.indexOf('no waitForTimeout')).toBeGreaterThan(0);
+      expect(extra).toContain('The kit never makes twice what did not change');
       expect(extra).toContain('qa-browser prints the address'); // one shared Chrome, not one per case
       expect(text.indexOf('d. QA, only when')).toBeLessThan(text.indexOf('## QA in parallel')); // the core lane first
     }
