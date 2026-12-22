@@ -1099,7 +1099,8 @@ test('a turn the owner took over in T3 sends nothing and the next call is answer
   await runDue(); // its STATUS_DELAY passes: no status either
   expect(inTheirChat(GROUP)).toEqual([['react', '👀']]);
   expect(messages()).toEqual([]);
-  // called again from the group: a message of its own (its ts is its turn job's id)
+  // called again from the group: a message of its own (its ts is its turn job's id), which T3 no longer calls typed
+  spyOn(t3, 'snapshot').mockImplementation(snapshot(null));
   await tasks.followUp(task, 'deploy it to prod', null, (Number(task.trigger_ts) + 1).toFixed(6), 'thread');
   await finish(task, 'Deployed.');
   const answers = messages(GROUP);
