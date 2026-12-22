@@ -14,11 +14,13 @@ see theirs.
   whether you're already signed in before asking your owner.
 - Chrome starts on your first browser action and closes after about 10 idle minutes. Just use the
   tools again; there's no need to manage it.
-- For scripted checks of your own (Playwright), don't launch a Chrome per script: run them with
-  `qa-browser run node <script>`. It waits for a free slot, first come first served, and puts the address of that slot’s
-  headless Chrome, kept open between scripts, in `QA_BROWSER`: connect with `chromium.connectOverCDP(process.env.QA_BROWSER)`, open a context of your own and
-  close it when done. It has none of the logins above. A fourth Chrome launched by scripts is refused, and a script is
-  ended after 5 minutes.
+- For checks of your own (Playwright), don't launch a Chrome per script. To use and try things on a page:
+  `qa-browser page <name>` runs the code on its standard input against a page that stays open between steps, so a step
+  takes a second and one that fails costs only itself (without a step it says how). `qa-browser page <name> end` closes
+  it. For what one open page can't do: `qa-browser run node <script>` waits for a free slot, first come first served,
+  and puts the address of an open headless Chrome in `QA_BROWSER`: connect with
+  `chromium.connectOverCDP(process.env.QA_BROWSER)`, open a context of your own and close it when done. A script is ended
+  after 2 minutes. Neither has the logins above. A fourth Chrome launched by scripts is refused.
 - To see pages at several widths, languages, themes or copies: `qa-browser shots <plan.json>` takes every picture in one
   go, checks each for errors and leaves a sheet per page to look at. Without a plan it prints the format.
 - Your owner can watch it live from the hub ("Browser"). If a site needs a human step

@@ -1,0 +1,228 @@
+// `qa-browser page <name>`: runs the step on its standard input against a page that stays open between steps. A script
+// opens, signs in and loads again for every try; here a step that fails costs only itself, and the page is still there
+// to look at. Each name has a process of its own (`serve`) that holds a Chrome, and ends after some idle minutes.
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, request } from 'node:http';
+import { createRequire } from 'node:module';
+import { createServer as listen, type AddressInfo } from 'node:net';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { inspect } from 'node:util';
+import type { Browser, chromium } from 'playwright';
+
+const DIR = process.env['QA_PAGE_DIR'] ?? '/tmp/qa-page';
+const IDLE_MS = Number(process.env['QA_PAGE_IDLE'] ?? 15 * 60) * 1000;
+const MOST = 12; // pages kept open at once: each holds a Chrome of a few hundred MB
+const WAIT_MS = 10_000; // what a step waits for something on an open page
+const HELP = `usage: qa-browser page <name> <<'EOF' ... EOF    (or: page <name> <file>, page <name> end)
+Runs a step of Playwright code against a page that stays open between steps. The first step opens it:
+  state.page = await (await browser.newContext()).newPage(); await state.page.goto('http://localhost:5173')
+What a step puts on \`state\` is a variable of the next ones (here: page). console.log prints, and so does what it returns.
+Import with \`await import('/path/lib.mjs')\`. A step that fails leaves the page as it is: look, then send the next one.`;
+
+interface Session {
+  pid: number;
+  port: number;
+}
+type State = Record<string, unknown> & { browser: Browser };
+
+const file = (name: string, end: string) => join(DIR, `${name}.${end}`);
+const said = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n').slice(0, 14).join('\n');
+const pause = (ms: number) =>
+  new Promise((done) => {
+    setTimeout(done, ms);
+  });
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function sessions(): (Session & { name: string })[] {
+  return readdirSync(DIR)
+    .filter((f) => f.endsWith('.json'))
+    .map((f) => ({ name: f.slice(0, -5), ...(JSON.parse(readFileSync(join(DIR, f), 'utf8')) as Session) }));
+}
+
+async function connect(port: number): Promise<Browser> {
+  const require = createRequire(join(homedir(), '.bun/install/global/node_modules/'));
+  const playwright = require('playwright') as { chromium: typeof chromium };
+  return playwright.chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+}
+
+// Ends a session's Chrome and what it left on disk.
+async function closeChrome({ name, port }: { name: string; port: number }, browser?: Browser): Promise<void> {
+  try {
+    const cdp = await (browser ?? (await connect(port))).newBrowserCDPSession();
+    await cdp.send('Browser.close');
+  } catch {
+    // gone already
+  }
+  for (const f of ['json', 'sock', 'png']) rmSync(file(name, f), { force: true });
+  await pause(500); // Chrome writes its folder until it is gone
+  rmSync(`/tmp/qa-browser-${port}.lock`, { force: true });
+  rmSync(`/tmp/qa-browser-${port}`, { recursive: true, force: true, maxRetries: 5 });
+}
+
+async function freePort(): Promise<number> {
+  const server = listen();
+  await new Promise<void>((done) => {
+    server.listen(0, '127.0.0.1', done);
+  });
+  const { port } = server.address() as AddressInfo;
+  await new Promise((done) => {
+    server.close(done);
+  });
+  return port;
+}
+
+// The process that holds the page: takes one step at a time on its socket and answers with what it printed.
+async function serve(name: string, port: number): Promise<void> {
+  const browser = await connect(port);
+  process.env['QA_BROWSER'] = `http://127.0.0.1:${port}`; // a kit's own helper connects to the same Chrome
+  const state: State = { browser };
+  const end = async () => {
+    await closeChrome({ name, port }, browser);
+    process.exit(0);
+  };
+  let idle = setTimeout(() => void end(), IDLE_MS);
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) process.on(signal, () => void end());
+  let ending = false;
+  browser.on('disconnected', () => {
+    if (!ending) void end();
+  });
+  // an event handler a step left behind may fail later: that is the step's, not the end of the page
+  process.on('unhandledRejection', (e) => {
+    console.error(said(e));
+  });
+
+  const step = async (code: string, print: (line: string) => void): Promise<boolean> => {
+    const log = (...parts: unknown[]) => {
+      print(parts.map((p) => (typeof p === 'string' ? p : inspect(p, { depth: 6, breakLength: 160 }))).join(' '));
+    };
+    const names = Object.keys(state).filter((k) => /^[A-Za-z_$][\w$]*$/.test(k) && k !== 'state' && k !== 'console');
+    try {
+      // oxlint-disable-next-line typescript/no-implied-eval, eslint/no-new-func -- running the step it is given is what this is for
+      const make = new Function('state', 'console', ...names, `return (async () => {\n${code}\n})()`) as (
+        ...values: unknown[]
+      ) => Promise<unknown>;
+      const answer = await make(state, { log, error: log, warn: log, info: log }, ...names.map((k) => state[k]));
+      if (answer !== undefined) log(answer);
+      return true;
+    } catch (e) {
+      print(said(e));
+      if (e instanceof SyntaxError && e.message.includes('import')) print("Import with: await import('/path/lib.mjs')");
+      const page = browser.contexts().at(-1)?.pages().at(-1);
+      if (page) {
+        const picture = file(name, 'png');
+        const took = await page.screenshot({ path: picture, timeout: 5000 }).then(
+          () => true,
+          () => false,
+        );
+        print(`The page is still open at ${page.url()}${took ? `, as in ${picture}` : ''}`);
+      }
+      return false;
+    } finally {
+      // opening may take long on a busy machine; on an open page a long wait is a wrong selector
+      for (const context of browser.contexts()) context.setDefaultTimeout(WAIT_MS);
+    }
+  };
+
+  let last: Promise<unknown> = Promise.resolve();
+  const server = createServer((req, res) => {
+    let code = '';
+    req.setEncoding('utf8');
+    req.on('data', (part: string) => (code += part));
+    req.on('end', () => {
+      if (req.method === 'DELETE') {
+        ending = true; // answered once it is all gone
+        void closeChrome({ name, port }, browser).then(() => {
+          res.end(() => process.exit(0));
+        });
+        return;
+      }
+      clearTimeout(idle);
+      // the caller was stopped in the middle of its step: the step cannot be, so the page goes
+      res.on('close', () => {
+        if (!res.writableFinished) void end();
+      });
+      last = last.then(async () => {
+        res.writeHead(200, { trailer: 'x-failed' });
+        res.flushHeaders();
+        const ok = await step(code, (line) => res.write(`${line}\n`));
+        res.addTrailers({ 'x-failed': ok ? '' : 'yes' });
+        res.end();
+        clearTimeout(idle);
+        idle = setTimeout(() => void end(), IDLE_MS);
+      });
+    });
+  });
+  server.listen(file(name, 'sock'));
+}
+
+// Starts the session's Chrome and process, and waits until it answers.
+async function start(name: string): Promise<void> {
+  const open: string[] = [];
+  for (const s of sessions())
+    if (alive(s.pid)) open.push(s.name);
+    else await closeChrome(s);
+  if (open.length >= MOST) throw new Error(`${MOST} pages are open already: ${open.join(', ')}. End one you made.`);
+  const port = await freePort();
+  const chrome = spawnSync(process.env['QA_BROWSER_SELF'] ?? 'qa-browser', {
+    env: { ...process.env, QA_BROWSER_PORT: String(port) },
+    encoding: 'utf8',
+  });
+  if (chrome.status !== 0) throw new Error(chrome.stderr);
+  const child = spawn(process.execPath, [import.meta.filename, 'serve', name, String(port)], {
+    detached: true,
+    stdio: 'ignore',
+  });
+  child.unref();
+  writeFileSync(file(name, 'json'), JSON.stringify({ pid: child.pid, port }));
+  const until = Date.now() + 20_000;
+  while (!existsSync(file(name, 'sock'))) {
+    if (Date.now() > until || child.exitCode !== null) throw new Error('its process did not start');
+    await pause(50);
+  }
+}
+
+function send(name: string, method: string, code: string): Promise<boolean> {
+  return new Promise((done, reject) => {
+    const req = request({ socketPath: file(name, 'sock'), method }, (res) => {
+      res.pipe(process.stdout, { end: false });
+      res.on('end', () => {
+        done(!res.trailers['x-failed']);
+      });
+      res.on('error', reject);
+    });
+    req.on('error', reject);
+    req.end(code);
+  });
+}
+
+async function main([name = '', what]: string[]): Promise<number> {
+  if (!/^[\w-]+$/.test(name)) throw new Error(HELP);
+  mkdirSync(DIR, { recursive: true });
+  const live = sessions().some((s) => s.name === name && alive(s.pid)) && existsSync(file(name, 'sock'));
+  if (what === 'end') return !live || (await send(name, 'DELETE', '')) ? 0 : 1;
+  const code = readFileSync(what ?? 0, 'utf8');
+  if (!code.trim()) throw new Error(HELP);
+  if (!live) await start(name);
+  return (await send(name, 'POST', code)) ? 0 : 1;
+}
+
+const [mode, ...args] = process.argv.slice(2);
+if (mode === 'serve') await serve(args[0] ?? '', Number(args[1]));
+else {
+  try {
+    process.exitCode = await main(process.argv.slice(2));
+  } catch (e) {
+    console.error(`qa-browser page: ${e instanceof Error ? e.message : String(e)}`);
+    process.exitCode = 1;
+  }
+}

@@ -39,7 +39,8 @@ Build in ${next}, never in ${a.kit}: running reviews use that one. Start from a 
   process ids. It keeps each running copy's state in run/<name>/.
 - ${KIT_FILES.down} <name>: takes that copy down and removes run/<name>/.
 - ${KIT_FILES.readme}: what is odd about running this repository.
-- Small general tools for what you listed, none about one pull request: a browser helper that opens a signed-in page,
+- Small general tools for what you listed, none about one pull request: a browser helper that opens a signed-in page
+  (in the \`browser\` it is given, which is how an open page of \`qa-browser page\` uses it, else in the one at QA_BROWSER),
   stand-ins, test data. When up.sh knows the addresses, sign-in and variants, it also writes run/<name>/shots.json for
   \`qa-browser shots\` (run without a plan to see the format).
 - What did not change is not made twice: keep the built app and the migrated, seeded database in cache/, under the hash
