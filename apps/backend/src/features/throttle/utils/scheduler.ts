@@ -1,6 +1,6 @@
 // Which queued heavy jobs may start now; with nothing running, the next job always starts.
 import type { HoldReason } from '@agentlab/platform/requests/spool';
-import { ADMIT_GAP_MS, AGENT_HEADROOM_MB, MEMORY_PRESSURE_MAX, POOL_HEADROOM_MB } from './settings.ts';
+import { ADMIT_GAP_MS, AGENT_HEADROOM_MB, LIGHT_MB, MEMORY_PRESSURE_MAX, POOL_HEADROOM_MB } from './settings.ts';
 
 export interface ThrottleJob {
   agent: string;
@@ -13,7 +13,7 @@ export interface ThrottleJob {
   admitted: boolean;
   rssMb: number;
   estimateMb: number;
-  known: boolean; // a measured peak exists for this signature
+  known: boolean; // a measured peak exists for this signature, or its tool never reports one
   heldBy?: HoldReason; // set by toAdmit on a job it leaves waiting
 }
 
@@ -60,6 +60,9 @@ function fairOrder(queued: ThrottleJob[], running: ThrottleJob[]): ThrottleJob[]
   return order;
 }
 
+// A job known to need little memory: it starts without waiting out ADMIT_GAP_MS.
+export const isLight = (job: ThrottleJob): boolean => job.known && job.estimateMb <= LIGHT_MB;
+
 // pool: [used, limit] MB; agents: {agent: [used, limit], or undefined while it isn't running}; the jobs to start now.
 export function toAdmit(
   jobs: ThrottleJob[],
@@ -72,10 +75,11 @@ export function toAdmit(
 ): ThrottleJob[] {
   const running = jobs.filter((j) => j.admitted);
   const queued = jobs.filter((j) => !j.admitted);
-  if (running.length && (ioPressure > ioPressureMax || sinceLastStartMs < ADMIT_GAP_MS)) {
-    for (const job of queued) job.heldBy = ioPressure > ioPressureMax ? 'disk pressure' : 'the gap between starts';
+  if (running.length && ioPressure > ioPressureMax) {
+    for (const job of queued) job.heldBy = 'disk pressure';
     return [];
   }
+  const tooSoon = running.length > 0 && sinceLastStartMs < ADMIT_GAP_MS;
   const free = freeRoom(running, pool, agents);
   const measuring = new Set(running.filter((j) => !j.known).map((j) => j.signature));
   const heldAgents = new Set<string>();
@@ -88,6 +92,10 @@ export function toAdmit(
     }
     if (heldAgents.has(job.agent)) {
       job.heldBy = 'agent memory';
+      continue;
+    }
+    if (tooSoon && !isLight(job)) {
+      job.heldBy = 'the gap between starts';
       continue;
     }
     if (!job.known && measuring.has(job.signature)) {
