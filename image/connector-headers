@@ -7,7 +7,10 @@ url=${1:?usage: connector-headers <server url>}
 key=$(printf %s "${url}" | md5sum | cut -d' ' -f1)
 WAIT_S=${CONNECTOR_HEADERS_WAIT_S:-8}
 
-newest() { ls -t "${HOME}"/.mcp-auth/mcp-remote-*/"${key}"_tokens.json 2>/dev/null | head -n 1; }
+newest() {
+  find "${HOME}/.mcp-auth" -path "*/mcp-remote-*/${key}_tokens.json" -printf '%T@ %p\n' 2>/dev/null \
+    | sort -rn | head -n 1 | cut -d' ' -f2-
+}
 
 # the header, while the token lives at least 5 more seconds (no expires_at: it does not expire)
 header() {
