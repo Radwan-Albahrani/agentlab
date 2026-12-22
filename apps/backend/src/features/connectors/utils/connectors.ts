@@ -1,5 +1,6 @@
-// MCP connectors for Claude Code and Codex. OAuth servers run through mcp-remote, so both share one sign-in (its token
-// in ~/.mcp-auth); token servers (GitHub's) are called over HTTP with the token as a header.
+// MCP connectors for Claude Code and Codex, both called over HTTP with no process of their own. OAuth servers share one
+// sign-in, mcp-remote's (its token in ~/.mcp-auth): image/connector-headers prints it when a chat connects and again when
+// the server refuses it. Token servers (GitHub's) have the token as a header.
 import { createHash } from 'node:crypto';
 import { basename, join } from 'node:path';
 import type { LoginState } from '@agentlab/core/accounts';
@@ -31,8 +32,8 @@ export const LOCAL_CALLBACK = /^(https?:\/\/)?(localhost|127\.0\.0\.1):\d+\/\S+$
 const URL_RE = /https:\/\/\S+/g;
 const CODEX_BLOCK = /\n?# BEGIN agent-connections[\s\S]*?# END agent-connections\n?/g;
 
-// shared: an OAuth server through mcp-remote, with `command` once it is registered with Claude and Codex (only when signed
-// in: a registered one signed out would start a sign-in of its own in every chat they open); header: a token server's
+// shared: an OAuth server signed in through mcp-remote, with `command` (commandOf) once it is registered with Claude and
+// Codex (only when signed in: a registered one signed out would fail in every chat they open); header: a token server's
 // Authorization header; oauth: from before the shared sign-in (migrate() converts it)
 export interface Stored {
   url: string;
@@ -67,6 +68,14 @@ export function save(ctx: Ctx, store: Store): void {
   writeCodexBlock(ctx, store);
 }
 
+// What a chat reaches an OAuth server with: the header script, or mcp-remote for a server on the older SSE transport,
+// which Codex can't call.
+function commandOf(ctx: Ctx, url: string): string {
+  return /\/sse\/?$/.test(url) ? ctx.paths.mcpRemote : ctx.paths.connectorHeaders;
+}
+
+const headersCommand = (ctx: Ctx, url: string): string => `sh ${ctx.paths.connectorHeaders} ${shQuote(url)}`;
+
 export function writeCodexBlock(ctx: Ctx, store: Store): void {
   const text = (readText(ctx.paths.codexConfig) ?? '').replace(CODEX_BLOCK, '\n');
   const block = ['# BEGIN agent-connections (managed by the Accounts page; edits are overwritten)'];
@@ -74,7 +83,13 @@ export function writeCodexBlock(ctx: Ctx, store: Store): void {
     const s = store[name];
     if (!s || (s.shared && !s.command)) continue; // signed out: Codex does not know it yet
     block.push(`[mcp_servers.${name}]`);
-    if (s.shared) {
+    if (s.shared && s.command === ctx.paths.connectorHeaders) {
+      block.push(
+        `url = ${JSON.stringify(s.url)}`,
+        `http_headers_helper = ${JSON.stringify(headersCommand(ctx, s.url))}`,
+        'startup_timeout_sec = 60',
+      );
+    } else if (s.shared) {
       block.push(
         `command = ${JSON.stringify(ctx.paths.mcpRemote)}`,
         `args = ${JSON.stringify([s.url])}`,
@@ -125,16 +140,23 @@ export function register(ctx: Ctx, name: string): Promise<{ ok: boolean; out: st
   const store = load(ctx);
   const s = store[name];
   if (!s?.shared) return Promise.resolve({ ok: true, out: '' });
-  store[name] = { ...s, command: ctx.paths.mcpRemote };
+  const command = commandOf(ctx, s.url);
+  store[name] = { ...s, command };
   save(ctx, store);
-  return claudeAdd(ctx, name, { type: 'stdio', command: ctx.paths.mcpRemote, args: [s.url] });
+  return claudeAdd(
+    ctx,
+    name,
+    command === ctx.paths.connectorHeaders
+      ? { type: 'http', url: s.url, headersHelper: headersCommand(ctx, s.url) }
+      : { type: 'stdio', command, args: [s.url] },
+  );
 }
 
 // A sign-in that just finished: the connector is registered and its attempts' files (their verifiers) are cleared.
 export async function finishLogin(ctx: Ctx, name: string): Promise<void> {
   const s = load(ctx)[name];
   if (!s?.shared || !signedIn(ctx, name)) return;
-  if (s.command !== ctx.paths.mcpRemote) await register(ctx, name);
+  if (s.command !== commandOf(ctx, s.url)) await register(ctx, name);
   clearAttempts(ctx, s.url, 0);
 }
 
@@ -332,9 +354,9 @@ export async function addCustom(ctx: Ctx, name: string, url: string, rawToken = 
   return `Could not add ${name}: ${added.out.replaceAll(token, '…').slice(0, 200)}`;
 }
 
-// Connectors from before the shared sign-in become shared ones, shared ones made with another mcp-remote (npm's, before
-// Bun) are registered again, and a signed-out one is dropped from Claude and Codex; their sign-ins in ~/.mcp-auth stay,
-// and the files of attempts left over (20 chats once started one each) are cleared.
+// Connectors from before the shared sign-in become shared ones, shared ones registered with another command (each chat's
+// own mcp-remote, before the header script) are registered again, and a signed-out one is dropped from Claude and Codex;
+// their sign-ins in ~/.mcp-auth stay, and the files of attempts left over (20 chats once started one each) are cleared.
 export async function migrate(ctx: Ctx): Promise<void> {
   for (const [name, s] of Object.entries(load(ctx))) {
     if (s.oauth && !s.shared) {
@@ -343,7 +365,7 @@ export async function migrate(ctx: Ctx): Promise<void> {
       await addShared(ctx, name, s.url);
     } else if (s.shared && !signedIn(ctx, name)) {
       if (s.command) await dropRegistration(ctx, name);
-    } else if (s.shared && s.command !== ctx.paths.mcpRemote) {
+    } else if (s.shared && s.command !== commandOf(ctx, s.url)) {
       await register(ctx, name);
     }
     if (s.shared) clearAttempts(ctx, s.url, ATTEMPT_MAX_AGE_MS);
