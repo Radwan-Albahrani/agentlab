@@ -14,6 +14,9 @@ see theirs.
   whether you're already signed in before asking your owner.
 - Chrome starts on your first browser action and closes after about 10 idle minutes. Just use the
   tools again; there's no need to manage it.
+- For scripted checks of your own (Playwright), don't launch a Chrome per script: `qa-browser` prints the address of one
+  shared headless Chrome, started when needed. Connect with `chromium.connectOverCDP(address)`, open a context of your
+  own and close it when done. It has none of the logins above.
 - Your owner can watch it live from the hub ("Browser"). If a site needs a human step
   (a CAPTCHA, 2FA, a login only they can do), say so and wait.
 

@@ -1,0 +1,21 @@
+#!/bin/bash
+# Prints the address of the agent's one shared test browser, starting it when it is off: scripts connect to it
+# (Playwright: chromium.connectOverCDP) and open a context of their own, which costs far less than a Chrome each.
+PORT=${QA_BROWSER_PORT:-9333}
+URL=http://127.0.0.1:${PORT}
+up() { curl -fs -m 2 -o /dev/null "${URL}/json/version"; }
+
+exec 9>"/tmp/qa-browser-${PORT}.lock"
+flock 9
+if ! up; then
+  # the flags Playwright starts its own with, so pages that are not in front run at full speed
+  setsid /opt/google/chrome/chrome --headless=new --no-sandbox --no-first-run --no-default-browser-check \
+    --disable-dev-shm-usage --disable-extensions --disable-background-networking --disable-component-update \
+    --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding \
+    --disable-back-forward-cache --disable-features=Translate,PaintHolding --mute-audio --hide-scrollbars \
+    --enable-unsafe-swiftshader --remote-debugging-port="${PORT}" --user-data-dir="/tmp/qa-browser-${PORT}" \
+    about:blank >"${HOME}/logs/qa-browser.log" 2>&1 9>&- &
+  for _ in {1..60}; do up && break; sleep 0.25; done
+fi
+up || { echo "qa-browser: Chrome did not start, see ~/logs/qa-browser.log" >&2; exit 1; }
+echo "${URL}"

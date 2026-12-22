@@ -387,10 +387,13 @@ standard. Only the waiting goes.
      itself (waitForSelector, waitForResponse, waitForFunction, a health check in a loop of half seconds) with a limit
      of 15 seconds, and a limit reached is something to look into. A fixed wait is only for something that is itself about
      time (an animation, a debounce), and as short as that.
-   - One script does a whole claim and returns what it measured: all the widths, languages and themes in one run, each in
-     its own browser context and at the same time (Promise.all, up to 4). It resizes or switches in place where the page
-     allows it instead of loading again.
-   - It uses a browser context of its own, never another child's, and closes it.
+   - One Chrome for everyone: qa-browser prints the address of a running one that every QA child of every review shares.
+     Each script connects to it (chromium.connectOverCDP(address)), opens a browser context of its own (its own cookies
+     and logins) and closes that context at the end. Never launch a browser per case, per width or per script: starting
+     one costs more than the check, and a dozen of them stall the machine for everyone.
+   - One script does a whole claim and returns what it measured: all the widths, languages and themes in one run. It
+     resizes or switches in place where the page allows it instead of loading again, and has at most two pages at work at
+     the same time; one when the machine is busy (the first number of /proc/loadavg above twice what nproc prints).
    - While something slow runs (a build, a test run), in the background with a log, it goes on with another claim.
 5. On a re-review, take the last QA comment on the PR. A claim that passed then is carried over, without running it again,
    when no commit since can reach it: not its files, nor anything they import, call, read or are styled by, nor the
