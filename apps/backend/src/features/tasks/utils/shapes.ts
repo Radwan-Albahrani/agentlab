@@ -408,6 +408,7 @@ export const State = z.strictObject({
   pulls: z.array(OpenPullZ).optional(),
   github_people: z.strictObject({ at: z.number(), list: z.array(GithubUser) }).optional(),
   github_repos: z.strictObject({ at: z.number(), list: z.array(z.string()) }).optional(),
+  watch_posted: z.array(z.string()).optional(), // watch notices posted that the agent has not marked taken yet: never posted again
   authors_told: z.record(z.string(), z.string()).optional(),
   awaiting_invite: z.record(z.string(), Invite).optional(),
   evidence_pruned: z.number().optional(),

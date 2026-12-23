@@ -7,13 +7,14 @@ import { CallError, type Client } from '@agentlab/core';
 import { buttonOf, partsOf } from '@agentlab/platform/auth/approval';
 import { watchBridge, type Notice, type NoticeButton } from '@agentlab/core/watch';
 import { prRef } from '@agentlab/core/pull-rules';
-import type { Action as ChatAction, Button } from '@agentlab/platform/chat';
-import { chat, send } from '@/features/channels/index.ts';
+import type { Action as ChatAction, Button, PostOptions } from '@agentlab/platform/chat';
+import { chat, ownerChat, send } from '@/features/channels/index.ts';
 import { config, log } from '@/core/companion-config.ts';
 import { conversations } from '@/features/conversations/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
-import { buttons } from '@/features/tasks/index.ts';
+import { buttons, save, state } from '@/features/tasks/index.ts';
 import { errorText } from '@agentlab/platform/utils/text';
+import { noticeCard, plain, type NoticeCard } from './notice-card.ts';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 
 export const NOTICES_EVERY_MS = 20 * SECOND_MS; // between looks for the agent's watch notices
@@ -60,22 +61,28 @@ function why(error: unknown): string {
   return errorText(error);
 }
 
+// What goes: a notice as its card, any other line as it is. Buttons go with the words, never in their place.
+type Words = NoticeCard | string;
+function dressed(words: Words, buttons: readonly Button[] = []): { title: string; post: PostOptions } {
+  if (typeof words === 'string') return { title: plain(words), post: { md: words, buttons } };
+  const { title, ...card } = words;
+  return { title, post: { ...card, buttons } };
+}
+
 // A line of the watch's, posted and recorded: it answers in the thread the watch was asked in, read by everyone in it.
 function say(
   channel: string,
   thread: string | null,
-  text: string,
+  words: Words,
   buttons?: readonly Button[],
 ): Promise<string | null> {
   return send({
     source: 'notice',
     to: chat.channelName(channel) || 'a thread',
-    title: text.slice(0, 200),
-    text,
+    ...dressed(words, buttons),
     channel,
     thread,
     audience: 'thread',
-    ...(buttons ? { post: { buttons } } : {}),
   });
 }
 
@@ -118,12 +125,10 @@ function buttonsOf(n: Notice): Button[] {
 }
 
 // A line for the owner alone, in their own chat; false when it did not go.
-async function tellOwner(text: string, buttons: readonly Button[] = []): Promise<boolean> {
+async function tellOwner(words: Words, buttons: readonly Button[] = []): Promise<boolean> {
   const to = await conversations.aim(null, 'owner');
   if (!to.channel) return false;
-  return Boolean(
-    await send({ source: 'notice', to: 'you', title: text.slice(0, 200), text, ...to, post: { buttons } }),
-  );
+  return Boolean(await send({ source: 'notice', to: 'you', ...dressed(words, buttons), ...to }));
 }
 
 const CANT_POST = /channel_not_found|not_in_channel|is_archived/;
@@ -132,10 +137,14 @@ const CANT_POST = /channel_not_found|not_in_channel|is_archived/;
 // in) in their own chat. Null: it is another companion's, or on an app this one doesn't run.
 async function posted(n: Notice): Promise<boolean | null> {
   if (!n.text) return true;
-  if (!n.called) return tellOwner(n.text, buttonsOf(n));
-  if (n.called.companion !== config.ID || !chat.KEYS.includes(n.called.app)) return null;
-  if (await say(n.called.channel, n.called.thread, n.text, buttonsOf(n))) return true;
-  return CANT_POST.test(chat.lastError()) && tellOwner(n.text, buttonsOf(n));
+  const card = noticeCard(n, n.text, true);
+  if (!n.called) return tellOwner(card, buttonsOf(n));
+  const { companion, app, channel, thread } = n.called;
+  if (companion !== config.ID || !chat.KEYS.includes(app)) return null;
+  // asked first, so a chat it isn't in (the owner's with a colleague) is no failed message each time
+  if (!(await chat.botIn(channel))) return tellOwner(card, buttonsOf(n));
+  if (await say(channel, thread, noticeCard(n, n.text, ownerChat(channel)), buttonsOf(n))) return true;
+  return CANT_POST.test(chat.lastError()) && tellOwner(card, buttonsOf(n));
 }
 
 // The PR's author hears how it goes in their own chat, when the hub links their GitHub login to a person there: not the
@@ -145,16 +154,23 @@ async function tellAuthor(n: Notice): Promise<void> {
   if (!n.author || !who || config.isOwner(who) || config.dryRun()) return;
   if (n.author.login.toLowerCase() === config.githubUser().trim().toLowerCase()) return;
   if (n.text && n.called?.thread && (await chat.wroteIn(n.called.channel, n.called.thread, who))) return;
-  const { text } = n.author;
+  const card = noticeCard(n, n.author.text, false);
   try {
     const to = await conversations.aim(null, 'asker', { person: who, dm: true });
-    await send({ source: 'notice', to: chat.name(who), title: text.slice(0, 200), text, ...to });
+    await send({ source: 'notice', to: chat.name(who), ...dressed(card), ...to });
   } catch (error) {
     log.warn("the PR's author was not told:", n.id, why(error));
   }
 }
 
-// The scheduler's run: post each waiting notice, then mark it taken. One that can't be posted stays for the next run.
+function remember(said: ReadonlySet<string>): void {
+  if (said.size) state.watch_posted = [...said];
+  else delete state.watch_posted;
+  save();
+}
+
+// The scheduler's run: post each waiting notice, then mark it taken. One that can't be posted stays for the next run; one
+// posted while the agent couldn't be told (it restarts) is only marked by the next, never posted again.
 export async function tick(): Promise<void> {
   let items: Notice[];
   try {
@@ -163,14 +179,26 @@ export async function tick(): Promise<void> {
     if (!(await t3.restarting(error))) log.warn('watch notices not read:', why(error));
     return;
   }
+  const waiting = new Set(items.map((n) => n.id));
+  const before = state.watch_posted ?? [];
+  const said = new Set(before.filter((id) => waiting.has(id)));
+  if (said.size !== before.length) remember(said);
   for (const n of items) {
-    const sent = await posted(n);
+    const sent = said.has(n.id) || (await posted(n));
     if (sent === null) continue;
     if (!sent) {
       log.warn('watch notice not posted:', n.id, chat.lastError());
       continue;
     }
-    await api().taken({ id: n.id }); // before the author's: that one is never sent twice
+    if (!said.has(n.id)) remember(said.add(n.id));
+    try {
+      await api().taken({ id: n.id }); // before the author's: that one is never sent twice
+    } catch (error) {
+      if (!(await t3.restarting(error))) log.warn('watch notice not marked:', n.id, why(error));
+      return;
+    }
+    said.delete(n.id);
+    remember(said);
     await tellAuthor(n);
   }
 }

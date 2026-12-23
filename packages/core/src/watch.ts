@@ -95,6 +95,32 @@ export type WatchLog = z.infer<typeof WatchLog>;
 export const NOTICE_KINDS = ['started', 'released', 'severe', 'hit', 'claim', 'fix', 'needs', 'summary'] as const;
 export type NoticeKind = (typeof NOTICE_KINDS)[number];
 
+// How a notice reads at a glance: a chat app shows each with an emoji and a colour of its own.
+export const NOTICE_TONES = [
+  'watch',
+  'live',
+  'good',
+  'bad',
+  'alarm',
+  'warn',
+  'look',
+  'fix',
+  'wait',
+  'ask',
+  'stop',
+] as const;
+export type NoticeTone = (typeof NOTICE_TONES)[number];
+export const TONE_OF: Record<NoticeKind, NoticeTone> = {
+  started: 'watch',
+  released: 'live',
+  severe: 'alarm',
+  hit: 'warn',
+  claim: 'bad',
+  fix: 'fix',
+  needs: 'ask',
+  summary: 'stop',
+};
+
 // What the owner may decide from a chat app (anything else is the hub's): a notice's buttons, and the Undo a companion
 // shows on its own reply to a Merge.
 export const BUTTON_ACTIONS = ['merge', 'undo', 'decline', 'confirm', 'stop'] as const;
@@ -115,7 +141,10 @@ export const Notice = z.object({
   id: z.string(),
   watch: z.string(),
   kind: z.enum(NOTICE_KINDS),
+  tone: z.enum(NOTICE_TONES),
   text: z.string(),
+  pr: z.object({ title: z.string(), url: z.string(), repo: z.string(), number: z.number().int() }), // its title made plain
+  hub: z.string(), // the watch's card on the hub, a link for the owner only ('' unknown)
   called: Called.nullable(), // null: the owner's own chat
   buttons: z.array(NoticeButton),
   author: NoticeAuthor.nullable().default(null),

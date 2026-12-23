@@ -239,7 +239,7 @@ describe('Rendering', () => {
       'AGENT_ID',
       'AGENT_OWNER',
       'AGENTLAB_DOMAIN',
-      'AGENTLAB_HUB_DOMAIN',
+      'AGENTLAB_HUB_URL',
       'AGENTLAB_PAIR_HOST',
       'AGENTLAB_AUTH_MODE',
       'ANDROID_ENABLED',
@@ -596,7 +596,7 @@ google_client_secret_file = "/s/secret"
       'AGENTLAB_AGENTS_PORT',
       'AGENTLAB_AUTH_MODE',
       'AGENTLAB_DOMAIN',
-      'AGENTLAB_HUB_DOMAIN',
+      'AGENTLAB_HUB_URL',
       'AGENTLAB_ISOLATION',
       'AGENTLAB_ON_BUSY',
       'AGENTLAB_PAIR_HOST',
@@ -730,7 +730,7 @@ describe('Rendering: NetBird ingress', () => {
       '',
       'netbird',
     ]);
-    expect(env['AGENTLAB_HUB_DOMAIN']).toBe('agents.example.com:8443');
+    expect(env['AGENTLAB_HUB_URL']).toBe('http://agents.example.com:8443');
     expect(render.tailnetServes(nb)).toEqual([]);
     const other = resolve(NETBIRD, { auth__netbird: { address: '100.64.1.5', port: 8080 } });
     expect(rec(at(agentDoc(other, 0), 'services', 'agent', 'environment'))['AGENTLAB_AGENTS_PORT']).toBe('8080');
@@ -951,12 +951,16 @@ describe('Migration (rendering)', () => {
   test("tailscale's hub address carries its port", () => {
     const one = ONE.replace('hub_domain = "agents-hub.example.com"\n', '');
     const c = resolve(one);
-    expect(at(agentDoc(c, 0), 'services', 'agent', 'environment', 'AGENTLAB_HUB_DOMAIN')).toBe(
-      'agents.example.com:8443',
+    expect(at(agentDoc(c, 0), 'services', 'agent', 'environment', 'AGENTLAB_HUB_URL')).toBe(
+      'https://agents.example.com:8443',
+    );
+    const published = agentDoc(resolve(one, { hub__publish: 7190 }), 0);
+    expect(at(published, 'services', 'agent', 'environment', 'AGENTLAB_HUB_URL')).toBe(
+      'http://agents.example.com:7190',
     );
     const cf = resolve();
-    expect(at(agentDoc(cf, 0), 'services', 'agent', 'environment', 'AGENTLAB_HUB_DOMAIN')).toBe(
-      'agents-hub.example.com',
+    expect(at(agentDoc(cf, 0), 'services', 'agent', 'environment', 'AGENTLAB_HUB_URL')).toBe(
+      'https://agents-hub.example.com',
     );
   });
 });
