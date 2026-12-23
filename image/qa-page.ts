@@ -10,6 +10,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
 import type { Browser, BrowserContextOptions, chromium, Locator, Page } from 'playwright';
+import { clock, pace, RATE } from './qa-clock.ts';
 
 const DIR = process.env['QA_PAGE_DIR'] ?? '/tmp/qa-page';
 const IDLE_MS = Number(process.env['QA_PAGE_IDLE'] ?? 6 * 60) * 1000; // its memory is for others then
@@ -20,6 +21,8 @@ const HELP = `usage: qa-browser page <name> <<'EOF' ... EOF    (or: page <name> 
 Runs a step of Playwright code against a page that stays open between steps. The first step opens it:
   state.page = await (await browser.newContext()).newPage(); await state.page.goto('http://localhost:5173')
 What a step puts on \`state\` is a variable of the next ones (here: page). console.log prints, and so does what it returns.
+The clock of its pages runs ${RATE} times as fast (animations, debounces, waitForTimeout), so nothing sits through them. A claim about
+time, speed or a gesture's motion needs the real one: \`await pace(page, 1)\`; so does a failure before it is reported.
 Another address of the same app: \`await go(page, '/?id=7', page.getByText('Tree 7'))\` moves there without loading, 4 times
 as fast, and waits for what only that address shows; it loads the address when that does not come up.
 The same check over many cases that each need a load: \`return sweep(page, cases, async (tab, item) => { ... })\` hands them out to 3 tabs side by
@@ -158,6 +161,8 @@ async function serve(name: string, port: number): Promise<void> {
   const browser = await connect(port);
   process.env['QA_BROWSER'] = `http://127.0.0.1:${port}`; // a kit's own helper connects to the same Chrome
   const state: State = { browser };
+  const open = browser.newContext.bind(browser);
+  browser.newContext = async (options) => clock(await open(options));
   const end = async () => {
     await closeChrome({ name, port }, browser);
     process.exit(0);
@@ -178,7 +183,7 @@ async function serve(name: string, port: number): Promise<void> {
       print(parts.map((p) => (typeof p === 'string' ? p : inspect(p, { depth: 6, breakLength: 160 }))).join(' '));
     };
     const names = Object.keys(state).filter(
-      (k) => /^[A-Za-z_$][\w$]*$/.test(k) && !['state', 'console', 'sweep', 'go'].includes(k),
+      (k) => /^[A-Za-z_$][\w$]*$/.test(k) && !['state', 'console', 'sweep', 'go', 'pace'].includes(k),
     );
     try {
       // oxlint-disable-next-line typescript/no-implied-eval, eslint/no-new-func -- running the step it is given is what this is for
@@ -187,6 +192,7 @@ async function serve(name: string, port: number): Promise<void> {
         'console',
         'sweep',
         'go',
+        'pace',
         ...names,
         `return (async () => {\n${code}\n})()`,
       ) as (...values: unknown[]) => Promise<unknown>;
@@ -195,6 +201,7 @@ async function serve(name: string, port: number): Promise<void> {
         { log, error: log, warn: log, info: log },
         sweep,
         go,
+        pace,
         ...names.map((k) => state[k]),
       );
       if (answer !== undefined) log(answer);
@@ -297,7 +304,10 @@ async function main([name = '', what]: string[]): Promise<number> {
   if (what === 'end') return !live || (await send(name, 'DELETE', '')) ? 0 : 1;
   const code = readFileSync(what ?? 0, 'utf8');
   if (!code.trim()) throw new Error(HELP);
-  if (!live) await start(name);
+  if (!live) {
+    await start(name);
+    console.error(`(Its pages' clock runs ${RATE} times as fast. Time, speed, gestures: await pace(page, 1) first.)`);
+  }
   return (await send(name, 'POST', code)) ? 0 : 1;
 }
 
