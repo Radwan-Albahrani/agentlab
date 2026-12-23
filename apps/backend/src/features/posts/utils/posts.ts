@@ -197,6 +197,8 @@ function appWords(apps: readonly { app: ChatApp }[]): string {
   return labels.length > 1 ? `${labels.slice(0, -1).join(', ')} and ${labels.at(-1)}` : (labels[0] ?? 'no app');
 }
 
+const SHOWN_PEOPLE = 8; // of the people who share a name
+
 // [the person, ''] or [null, why] from the people list's answer (it has at least one match): one person and the app to
 // write on, or why not: several people share the name (each with the ref to write as "to"), or they are on several apps.
 function pickPerson(name: string, res: Resolution, find: Finder): [Found | null, string] {
@@ -204,10 +206,14 @@ function pickPerson(name: string, res: Resolution, find: Finder): [Found | null,
   const [one, ...more] = res.matches;
   if (!port || !one) return [null, `no one is called ${name}`];
   if (more.length) {
-    const lines = res.matches.map((m) => `${m.name} (person:${m.person}, on ${appWords(m.apps)})`);
+    const lines = res.matches
+      .slice(0, SHOWN_PEOPLE)
+      .map((m) => `${m.name} (person:${m.person}, on ${appWords(m.apps)})`);
+    const rest = res.matches.length - lines.length;
+    const others = rest ? ` and ${rest} more (write the full name to find them)` : '';
     return [
       null,
-      `"${name}" matches ${res.matches.length} people: ${lines.join('; ')}. Write "person:<id>" of the one you mean as "to".`,
+      `"${name}" matches ${res.matches.length} people: ${lines.join('; ')}${others}. Write "person:<id>" of the one you mean as "to".`,
     ];
   }
   if (!one.pick) {
