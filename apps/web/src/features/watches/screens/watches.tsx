@@ -76,7 +76,8 @@ const ACTIVITY_SHOWN = 6;
 
 type Answering = { watch: Watch; why: 'how' | 'change' } | null;
 
-export function Watches({ agent }: { agent: string }) {
+// `one`: the finished watch a tap on its row (or a link to it) opened, as its whole card; a running one is in the list.
+export function Watches({ agent, one = '' }: { agent: string; one?: string }) {
   const read = useWatches(agent);
   const [adding, setAdding] = useState(false);
   const [answering, setAnswering] = useState<Answering>(null);
@@ -126,6 +127,8 @@ export function Watches({ agent }: { agent: string }) {
         {sheets}
       </>
     );
+  const opened = over.find((w) => w.id === one);
+  if (opened) return <WatchCard agent={agent} w={opened} together={false} />;
   // each batch started together whose one Allow is still to give, once (its sheet is the same on every member)
   const batches = [...new Set(live.flatMap((w) => (sharedSheet(w) ? [w.batch?.id ?? ''] : [])))];
   return (
@@ -163,7 +166,7 @@ export function Watches({ agent }: { agent: string }) {
                   </Wraps>
                 }
                 chevron
-                render={link(w.url)}
+                render={page(`/agents/${agent}?watch=${encodeURIComponent(w.id)}#watches`)}
               />
             );
           })}
@@ -327,7 +330,7 @@ function WatchCard({
   agent: string;
   w: Watch;
   together: boolean;
-  onAnswer: (why: 'how' | 'change') => void;
+  onAnswer?: (why: 'how' | 'change') => void;
 }) {
   const act = useAct();
   const pill = watchPill(w);
@@ -358,7 +361,8 @@ function WatchCard({
   ].filter((k) => k.claims.length > 0);
   const activity = activityOf(w);
   const summary = summaryOf(w);
-  const head = headLine(w);
+  const over = watchOver(w);
+  const head = w.state === 'done' ? '' : headLine(w); // a finished one's claims say it below
   const fixes = w.hits.filter((h) => h.fix?.state === 'waiting_owner');
   return (
     <Stack label={`#${w.number} ${w.title}`}>
@@ -402,7 +406,7 @@ function WatchCard({
             />
           </>
         )}
-        {w.need && <NeedRows agent={agent} w={w} onAnswer={onAnswer} run={run} />}
+        {w.need && onAnswer && <NeedRows agent={agent} w={w} onAnswer={onAnswer} run={run} />}
         {fixes.map((h) => (
           <FixApprove key={h.id} agent={agent} w={w} hit={h} run={run} />
         ))}
@@ -419,13 +423,24 @@ function WatchCard({
       {kept.length > 0 && (
         <Group header="Claims">
           {kept.map((c) => {
-            const chip = claimChip(c);
+            const alarm = falseAlarm(w, c);
+            const chip = alarm ? FALSE_ALARM : claimChip(c);
             return (
               <Row
                 key={c.id}
                 icon={<GlyphTile icon={chip.icon} tone={chip.tone === 'idle' ? undefined : chip.tone} />}
                 title={capitalize(c.text)}
-                detail={<Chip chip={chip} />}
+                wrap={over}
+                detail={
+                  over ? (
+                    <Wraps>
+                      <Chip chip={chip} />
+                      {` · ${alarm ?? claimLine(c)}`}
+                    </Wraps>
+                  ) : (
+                    <Chip chip={chip} />
+                  )
+                }
                 chevron
                 render={press(open({ kind: 'claim', id: c.id }))}
               />
@@ -508,6 +523,14 @@ function WatchCard({
   );
 }
 
+const FALSE_ALARM = { label: 'False alarm', tone: 'idle', icon: 'info' } as const;
+
+// What the look into a claim's failure found when it was noise.
+function falseAlarm(w: Watch, c: WatchClaim): string | undefined {
+  const fix = w.hits.find((h) => h.claim === c.id)?.fix;
+  return c.state === 'failing' && fix?.verdict === 'noise' && fix.summary ? fix.summary : undefined;
+}
+
 // A milestone has a tile in its colour; a routine check is quiet, a plain icon and muted words. A fold of checks opens
 // the ones it stands for.
 function ActivityRow({ e, onPress }: { e: Entry; onPress: () => void }) {
@@ -532,6 +555,7 @@ function ActivityRow({ e, onPress }: { e: Entry; onPress: () => void }) {
         )
       }
       detail={e.detail}
+      wrap
       value={e.ago}
       chevron={e.kind === 'fold'}
       render={press(onPress)}
@@ -579,12 +603,16 @@ function CardMenu({ w, together, run }: { w: Watch; together?: boolean; run: Run
         ...(canExtend(w)
           ? [{ label: 'Check 1 hour longer', icon: 'clock', onSelect: () => void run({ action: 'extend', hours: 1 }) }]
           : []),
-        {
-          label: 'Stop watching',
-          icon: 'close',
-          danger: true,
-          onSelect: () => void run({ action: 'stop' }, stopConfirm(w, together)),
-        },
+        ...(watchOver(w)
+          ? []
+          : [
+              {
+                label: 'Stop watching',
+                icon: 'close',
+                danger: true,
+                onSelect: () => void run({ action: 'stop' }, stopConfirm(w, together)),
+              },
+            ]),
       ]}
     />
   );
@@ -810,7 +838,7 @@ function FixDetail({ hit }: { hit: WatchHit }) {
 
 // A claim: its status, what the last check said and why, how a check sees it, then what the model found.
 function ClaimDetail({ w, c, run }: { w: Watch; c: WatchClaim; run: Run }) {
-  const chip = claimChip(c);
+  const chip = falseAlarm(w, c) ? FALSE_ALARM : claimChip(c);
   const hit = w.hits.find((h) => h.claim === c.id);
   return (
     <>

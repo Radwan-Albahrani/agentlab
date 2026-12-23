@@ -71,7 +71,7 @@ export default function Agent() {
   const part = partOf(hash);
   useEffect(() => {
     if (part) window.scrollTo({ top: 0 });
-  }, [part]);
+  }, [part, search]);
 
   if (read.isError)
     return (
@@ -81,16 +81,18 @@ export default function Agent() {
         </EmptyState>
       </Screen>
     );
+  const query = new URLSearchParams(search);
+  const watch = part === 'watches' ? (query.get('watch') ?? '') : '';
   if (part)
     return (
       <Screen
         title={part === 'resources' && d?.agent.host ? 'Memory' : PARTS[part]}
-        back={{ label: title, to: `/agents/${name}` }}
+        back={watch ? { label: PARTS.watches, to: `/agents/${name}#watches` } : { label: title, to: `/agents/${name}` }}
       >
         {!d ? (
           <SkeletonRows count={5} />
         ) : (
-          <PartView part={part} name={name} d={d} pairing={new URLSearchParams(search).has('pair')} />
+          <PartView part={part} name={name} d={d} pairing={query.has('pair')} watch={watch} />
         )}
       </Screen>
     );
@@ -115,13 +117,25 @@ function RunningPart({ own, name }: { own: boolean; name: string }) {
   );
 }
 
-function PartView({ part, name, d, pairing }: { part: Part; name: string; d: AgentPage; pairing: boolean }) {
+function PartView({
+  part,
+  name,
+  d,
+  pairing,
+  watch,
+}: {
+  part: Part;
+  name: string;
+  d: AgentPage;
+  pairing: boolean;
+  watch: string;
+}) {
   if (part === 'running') return <RunningPart own={d.mine && d.agent.online} name={name} />;
   if (part === 'devices')
     return <Devices agent={name} named={d.agent.host ? 'the host agent' : name} pairing={pairing} />;
   if (part === 'restarts') return <Restarts agent={name} />;
   if (part === 'failed') return <FailedChats agent={name} />;
-  if (part === 'watches') return <Watches agent={name} />;
+  if (part === 'watches') return <Watches key={watch} agent={name} one={watch} />;
   if (part === 'containers')
     return d.containers?.length ? (
       <>
