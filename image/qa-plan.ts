@@ -109,3 +109,25 @@ export function sheets(shots: Shot[], picture: (file: string) => string): string
     (_, i) => `<style>${style}</style>${html.slice(i * ROWS, (i + 1) * ROWS).join('')}`,
   );
 }
+
+export interface Picture {
+  file: string;
+  title: string;
+  bad: boolean;
+}
+const TILES = 12;
+
+// The sheets of `qa-browser check`: twelve pictures each under their titles, in the order of the checks.
+export function grids(pictures: Picture[], picture: (file: string) => string): string[] {
+  const style =
+    'body{margin:0;background:#888;font:13px sans-serif;display:flex;flex-wrap:wrap;gap:8px}figure{margin:0;width:calc(25% - 6px)}figcaption{background:#222;color:#fff;padding:2px 6px}.bad{background:#c00}img{max-width:100%;max-height:620px;display:block}';
+  const safe = (t: string): string => t.replaceAll('&', '&amp;').replaceAll('<', '&lt;');
+  const html = pictures.map(
+    (p) =>
+      `<figure><figcaption${p.bad ? ' class="bad"' : ''}>${safe(p.title)}</figcaption><img src="${picture(p.file)}"></figure>`,
+  );
+  return Array.from(
+    { length: Math.ceil(html.length / TILES) },
+    (_, i) => `<style>${style}</style>${html.slice(i * TILES, (i + 1) * TILES).join('')}`,
+  );
+}

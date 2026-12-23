@@ -1,0 +1,135 @@
+// image/qa-check.ts (`qa-browser check <file>`): a file of checks over a stand-in for the browser.
+import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { runChecks, type Pool } from '#image/qa-check.ts';
+
+const dir = mkdtempSync(join(tmpdir(), 'qa-check-'));
+afterAll(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+let opened: string[] = [];
+let closed = 0;
+let loads = 0;
+let sheets: string[] = [];
+let pool: Pool = { tabs: [], open: '' };
+beforeEach(() => {
+  [opened, closed, loads, sheets, pool] = [[], 0, 0, [], { tabs: [], open: '' }];
+});
+const done = Promise.resolve();
+const browser = {
+  opened: (what: string) => opened.push(what),
+  newContext: () => {
+    const context = {
+      setDefaultTimeout: () => {},
+      newPage: () => page,
+      close: () => {
+        closed++;
+        return done;
+      },
+    };
+    const page = {
+      context: () => context,
+      on: () => {},
+      url: () => 'http://app/',
+      goto: () => Promise.resolve(loads++),
+      waitForTimeout: () => done,
+      setContent: (html: string) => Promise.resolve(sheets.push(html)),
+      screenshot: ({ path }: { path: string }) => {
+        writeFileSync(path, 'jpg');
+        return done;
+      },
+    };
+    return context;
+  },
+};
+let files = 0;
+async function run(checks: string, only: string[] = [], reset = ''): Promise<string> {
+  const path = join(dir, `${files++}.mjs`);
+  writeFileSync(
+    path,
+    `export const apps = { head: 'H', base: 'B' };
+    export async function open(browser, url, as) { browser.opened(url + as); return (await browser.newContext()).newPage(); }
+    ${reset}
+    export default (check) => { ${checks} };`,
+  );
+  const lines: string[] = [];
+  await runChecks(browser as never, pool, {
+    path,
+    only,
+    out: join(dir, 'shots'),
+    go: () => done,
+    pace: () => done,
+    log: (line) => lines.push(line),
+  });
+  return lines.join('\n');
+}
+
+describe('a file of checks', () => {
+  test('runs on every app and prints one line where they agree, one each where they differ', async () => {
+    const said = await run(`
+      check('1 same', async () => 7);
+      check('2 other', async (page, { app }) => app);
+      check('3 quiet', async () => {}, { apps: ['head'] });`);
+    expect(said).toContain('ok     1 same: 7  (head = base)\n');
+    expect(said).toContain('ok     2 other  (head and base differ)\n         head: head\n         base: base\n');
+    expect(said).toContain('ok     3 quiet\n5 of 5 runs ok');
+    expect(sheets).toHaveLength(1);
+    expect(sheets[0]).toContain('2 other · base');
+    expect(existsSync(join(dir, 'shots', 'sheet_1.jpg'))).toBe(true);
+  });
+
+  test('a check that fails twice is a failure, one that passes on a new page says what happened before', async () => {
+    const said = await run(
+      `let tries = 0;
+      check('1 wrong', async (page, { same }) => same([1], [2]));
+      check('2 flaky', async () => { if (!tries++) throw new Error('late'); return 'fine'; });
+      check('3 after', async () => 'ran');`,
+    );
+    expect(said).toContain('FAILED 1 wrong: FAILED | [ 1 ], not [ 2 ] | failed twice  (head = base)');
+    expect(said).toMatch(/ok {5}2 flaky .*\n(.*\n)?.*fine \| passed on a new page at the real clock; before: late/);
+    expect(said).toContain('3 after: ran  (head = base)');
+    expect(said).toContain('Failed: 1 wrong (head, base)');
+  });
+});
+
+describe('its pages', () => {
+  test('are shared by checks of the same kind, loaded again between them, and kept for the next run', async () => {
+    const checks = `for (let i = 0; i < 9; i++) check('c' + i, async () => i, { apps: ['head'] }); check('ar', async () => 1, { apps: ['head'], as: 'ar' });`;
+    await run(checks);
+    expect(opened.filter((o) => o === 'H').length).toBeLessThanOrEqual(3);
+    expect(opened.filter((o) => o === 'Har')).toHaveLength(1);
+    expect(loads).toBe(10 - opened.length);
+    const before = opened.length;
+    await run(checks, ['c1']);
+    expect(opened).toHaveLength(before);
+  });
+
+  test('come back with reset instead of a load, and are opened again when it fails or a check asks for it', async () => {
+    const reset = (body: string) => `export const reset = async () => { ${body} };`;
+    const checks = `for (let i = 0; i < 6; i++) check('c' + i, async () => i, { apps: ['head'] });`;
+    await run(checks, [], reset(''));
+    expect([loads, opened.length]).toEqual([0, 3]);
+    await run(checks, [], reset(`throw new Error('stuck')`));
+    expect(opened).toHaveLength(9);
+    await run(`check('new', async () => 1, { apps: ['head'], fresh: true });`);
+    expect(opened).toHaveLength(10);
+  });
+
+  test('are opened again when the file opens them another way', async () => {
+    await run(`check('a', async () => 1, { apps: ['head'] });`);
+    pool.open = 'another';
+    const was = closed;
+    await run(`check('a', async () => 1, { apps: ['head'] });`);
+    expect(closed).toBe(was + 2); // the page and the one the sheets are drawn on
+    expect(opened).toHaveLength(2);
+  });
+});
+
+test('a file without checks, or a name none has, says so', async () => {
+  const why = (ran: Promise<string>) => ran.catch(String);
+  expect(await why(run(''))).toContain('the file has no checks');
+  expect(await why(run(`check('a', async () => 1)`, ['b']))).toContain('no check has b in its name');
+});

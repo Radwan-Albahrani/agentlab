@@ -12,7 +12,7 @@ const PLAYWRIGHT = `exports.chromium = { connectOverCDP: async () => {
     const c = { limit: 45000, pages: () => [page], setDefaultTimeout: (ms) => { c.limit = ms; }, browser: () => browser,
       storageState: async () => 'signed in', newPage: async () => page, close: async () => { contexts.splice(contexts.indexOf(c), 1); } };
     c.newCDPSession = async () => ({ send: async (what, how) => said.push(how?.playbackRate) });
-    const page = { on: () => {}, addInitScript: async () => {}, evaluate: async () => {}, waitForTimeout: async (ms) => said.push('wait ' + ms),
+    const page = { on: () => {}, mouse: { down: async () => {}, up: async () => {} }, addInitScript: async () => {}, evaluate: async () => {}, waitForTimeout: async (ms) => said.push('wait ' + ms),
       viewportSize: () => null, url: () => 'http://localhost/open', context: () => c, screenshot: async ({ path }) => require('fs').writeFileSync(path, 'png') };
     contexts.push(c);
     return page;
@@ -148,15 +148,44 @@ describe('an open page', () => {
   test('a page of the session has the fast clock, says so once, and takes the pace a step sets', async () => {
     const first = await page(
       'clock',
-      `state.page = await (await browser.newContext()).newPage(); await state.page.waitForTimeout(500); return browser.said`,
+      `state.page = await (await browser.newContext()).newPage(); await state.page.waitForTimeout(300); return browser.said`,
     );
-    expect(first.err).toContain('clock runs 5 times as fast');
-    expect(first.out).toBe(`[ undefined, 5, 'wait 100' ]`);
+    expect(first.err).toContain('clock runs 20 times as fast');
+    expect(first.out).toBe(`[ undefined, 20, 'wait 15' ]`);
     const next = await page(
       'clock',
-      `await pace(page, 1); await page.waitForTimeout(500); return browser.said.slice(3)`,
+      `await pace(page, 1); await page.waitForTimeout(300); return browser.said.slice(3)`,
     );
-    expect(next.out).toBe(`[ 1, 'wait 500' ]`);
+    expect(next.out).toBe(`[ 1, 'wait 300' ]`);
+  });
+
+  test('takes 15 steps, then says to write the rest as checks', async () => {
+    env['QA_PAGE_MOST'] = '1';
+    await page('many', 'return 1');
+    delete env['QA_PAGE_MOST'];
+    const over = await page('many', 'return 2');
+    expect(over.code).toBe(1);
+    expect(over.out).toContain('this one was not run');
+    expect(over.out).toContain('qa-browser check');
+  });
+
+  test('checks run in a session of their file, and say how they are written without one', async () => {
+    const file = join(home, 'all.mjs');
+    writeFileSync(
+      file,
+      `export const apps = { head: 'H' };
+      export const open = async (browser) => { const c = await browser.newContext(); const p = await c.newPage(); p.setContent = async () => {}; return { page: p }; };
+      export default (check) => { check('1 it is there', async (page, { url }) => url); };`,
+    );
+    const run = async (...args: string[]) => {
+      const p = Bun.spawn([join(IMAGE, 'qa-browser'), 'check', ...args], { env, stderr: 'pipe', timeout: 20_000 });
+      const [out, err] = await Promise.all([p.stdout.text(), p.stderr.text()]);
+      return { out, err, code: await p.exited };
+    };
+    expect((await run()).err).toContain('usage: qa-browser check <file.mjs>');
+    expect((await run('nowhere.mjs')).err).toContain('there is no file');
+    expect((await run(file)).out).toContain('ok     1 it is there: H');
+    expect((await run(file, 'other')).out).toContain('no check has other in its name');
   });
 
   test('ends when told, with nothing left behind, and a new one starts from nothing', async () => {

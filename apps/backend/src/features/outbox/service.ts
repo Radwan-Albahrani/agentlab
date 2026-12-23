@@ -17,6 +17,8 @@ export class OutboxService extends Context.Service<
     readonly putBack: (box: string, items: readonly unknown[]) => Effect.Effect<void>;
     // a PR review's hand-over (review.json), taken once; null when there is none
     readonly review: (box: string) => Effect.Effect<unknown>;
+    // its code findings, handed over ahead of it while QA still runs (code.json), taken once; null when there are none
+    readonly code: (box: string) => Effect.Effect<unknown>;
   }
 >()('agentlab/outbox/OutboxService', {
   make: Effect.gen(function* make() {
@@ -30,6 +32,7 @@ export class OutboxService extends Context.Service<
         ),
       putBack: folders.putBack,
       review: (box) => folders.take(box, 'review.json'),
+      code: (box) => folders.take(box, 'code.json'),
     };
   }),
 }) {

@@ -72,7 +72,8 @@ What it does:
   under a message linking a PR). A lead T3 chat reviews in lanes and runs the app to QA it, then the companion posts
   one review as its GitHub App: findings on their lines (one-click suggestions when small), a QA comment with
   screenshots, and on a re-review it edits its own comments and resolves the threads that were fixed. The agent only
-  hands its review to the companion (`review.json`), never posts on GitHub itself; a chat that ends without handing
+  hands its review to the companion (`review.json`; its code findings ahead of it in `code.json`, posted while QA still
+  runs), never posts on GitHub itself; a chat that ends without handing
   one over (not stopped, asking or failed) is reminded once, and fails only if it ends that way again. **Sized
   first** (on a ladder of model tiers, so a cheap model decides whenever it can; the owner can fix one tier for
   reviews instead, under Token efficiency mode in the hub). A tier is a position in the provider's regular model line

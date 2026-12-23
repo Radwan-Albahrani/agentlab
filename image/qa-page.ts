@@ -10,19 +10,24 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
 import type { Browser, BrowserContextOptions, chromium, Locator, Page } from 'playwright';
+import { CHECK_HELP, runChecks, type Pool } from './qa-check.ts';
 import { clock, pace, RATE } from './qa-clock.ts';
 
 const DIR = process.env['QA_PAGE_DIR'] ?? '/tmp/qa-page';
 const IDLE_MS = Number(process.env['QA_PAGE_IDLE'] ?? 6 * 60) * 1000; // its memory is for others then
-const MOST = 12; // pages kept open at once: each holds a Chrome of a few hundred MB
+const MOST = 16; // pages kept open at once: each holds a Chrome of a few hundred MB
 const WAIT_MS = 10_000; // what a step waits for something on an open page
 const MOVE_MS = 3000; // an app that has not shown the address by then does not follow it without a load
+const STEPS = Number(process.env['QA_PAGE_MOST'] ?? 15); // steps one page takes: what is left then belongs in a file of checks
 const HELP = `usage: qa-browser page <name> <<'EOF' ... EOF    (or: page <name> <file>, page <name> end)
+To find out how something works or why it failed. Checking claims: \`qa-browser check\`, all of them in one go; a page takes
+${STEPS} steps and no more.
 Runs a step of Playwright code against a page that stays open between steps. The first step opens it:
   state.page = await (await browser.newContext()).newPage(); await state.page.goto('http://localhost:5173')
 What a step puts on \`state\` is a variable of the next ones (here: page). console.log prints, and so does what it returns.
-The clock of its pages runs ${RATE} times as fast (animations, debounces, waitForTimeout), so nothing sits through them. A claim about
-time, speed or a gesture's motion needs the real one: \`await pace(page, 1)\`; so does a failure before it is reported.
+The clock of its pages runs ${RATE} times as fast, and waitForTimeout ends once the page has nothing left to do. Clicks, taps, keys
+and looking end up the same. Only for a claim that measures time or is about a drag, a fling or the wheel, and to confirm a
+failure: \`await pace(page, 1)\`, and \`pace(page, ${RATE})\` after it.
 Another address of the same app: \`await go(page, '/?id=7', page.getByText('Tree 7'))\` moves there without loading, 4 times
 as fast, and waits for what only that address shows; it loads the address when that does not come up.
 The same check over many cases that each need a load: \`return sweep(page, cases, async (tab, item) => { ... })\` hands them out to 3 tabs side by
@@ -137,7 +142,7 @@ async function closeChrome({ name, port }: { name: string; port: number }, brows
   } catch {
     // gone already
   }
-  for (const f of ['json', 'sock', 'png']) rmSync(file(name, f), { force: true });
+  for (const f of ['json', 'sock', 'png', 'shots']) rmSync(file(name, f), { recursive: true, force: true });
   await pause(500); // Chrome writes its folder until it is gone
   rmSync(`/tmp/qa-browser-${port}.lock`, { force: true });
   rmSync(join(homedir(), `logs/qa-browser-${port}.log`), { force: true });
@@ -159,6 +164,8 @@ async function freePort(): Promise<number> {
 // The process that holds the page: takes one step at a time on its socket and answers with what it printed.
 async function serve(name: string, port: number): Promise<void> {
   const browser = await connect(port);
+  const pool: Pool = { tabs: [], open: '' };
+  let steps = 0;
   process.env['QA_BROWSER'] = `http://127.0.0.1:${port}`; // a kit's own helper connects to the same Chrome
   const state: State = { browser };
   const open = browser.newContext.bind(browser);
@@ -225,6 +232,16 @@ async function serve(name: string, port: number): Promise<void> {
     }
   };
 
+  const check = async (what: { path: string; only: string[] }, print: (line: string) => void): Promise<boolean> => {
+    try {
+      await runChecks(browser, pool, { ...what, out: file(name, 'shots'), go, pace, log: print });
+      return true;
+    } catch (e) {
+      print(e instanceof Error ? e.message : String(e));
+      return false;
+    }
+  };
+
   let last: Promise<unknown> = Promise.resolve();
   const server = createServer((req, res) => {
     let code = '';
@@ -238,6 +255,7 @@ async function serve(name: string, port: number): Promise<void> {
         });
         return;
       }
+      const checks = req.headers['x-checks'] ? (JSON.parse(code) as { path: string; only: string[] }) : null;
       clearTimeout(idle);
       // the caller was stopped in the middle of its step: the step cannot be, so the page goes
       res.on('close', () => {
@@ -246,7 +264,14 @@ async function serve(name: string, port: number): Promise<void> {
       last = last.then(async () => {
         res.writeHead(200, { trailer: 'x-failed' });
         res.flushHeaders();
-        const ok = await step(code, (line) => res.write(`${line}\n`));
+        const print = (line: string) => res.write(`${line}\n`);
+        let ok = false;
+        if (checks) ok = await check(checks, print);
+        else if (steps++ < STEPS) ok = await step(code, print);
+        else
+          print(
+            `This page has taken its ${STEPS} steps, and this one was not run. Write every check you still have into one file and run them together: qa-browser check <file.mjs>`,
+          );
         res.addTrailers({ 'x-failed': ok ? '' : 'yes' });
         res.end();
         clearTimeout(idle);
@@ -283,9 +308,9 @@ async function start(name: string): Promise<void> {
   }
 }
 
-function send(name: string, method: string, code: string): Promise<boolean> {
+function send(name: string, method: string, code: string, headers = {}): Promise<boolean> {
   return new Promise((done, reject) => {
-    const req = request({ socketPath: file(name, 'sock'), method }, (res) => {
+    const req = request({ socketPath: file(name, 'sock'), method, headers }, (res) => {
       res.pipe(process.stdout, { end: false });
       res.on('end', () => {
         done(!res.trailers['x-failed']);
@@ -297,18 +322,23 @@ function send(name: string, method: string, code: string): Promise<boolean> {
   });
 }
 
-async function main([name = '', what]: string[]): Promise<number> {
+async function main([name = '', what, path = '', ...only]: string[]): Promise<number> {
+  const checks = what === '--check';
+  if (checks && !existsSync(path)) throw new Error(path ? `there is no file ${path}` : CHECK_HELP);
   if (!/^[\w-]+$/.test(name)) throw new Error(HELP);
   mkdirSync(DIR, { recursive: true });
   const live = sessions().some((s) => s.name === name && alive(s.pid)) && existsSync(file(name, 'sock'));
   if (what === 'end') return !live || (await send(name, 'DELETE', '')) ? 0 : 1;
-  const code = readFileSync(what ?? 0, 'utf8');
+  const code = checks ? JSON.stringify({ path, only }) : readFileSync(what ?? 0, 'utf8');
   if (!code.trim()) throw new Error(HELP);
   if (!live) {
     await start(name);
-    console.error(`(Its pages' clock runs ${RATE} times as fast. Time, speed, gestures: await pace(page, 1) first.)`);
+    if (!checks)
+      console.error(
+        `(Its pages' clock runs ${RATE} times as fast: leave it so for clicks, taps and looking. Measuring time, drag, wheel: pace(page, 1).)`,
+      );
   }
-  return (await send(name, 'POST', code)) ? 0 : 1;
+  return (await send(name, 'POST', code, checks ? { 'x-checks': '1' } : {})) ? 0 : 1;
 }
 
 const [mode, ...args] = process.argv.slice(2);
