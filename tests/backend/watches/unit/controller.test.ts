@@ -199,6 +199,23 @@ describe('the watch bridge', () => {
     expect(taken.statusCode).toBe(403);
   });
 
+  test('one companion at a time carries the notices of a watch asked from T3 or the hub, with its buttons', async () => {
+    d.db.update(watches).set({ called: null }).where(eq(watches.id, 'w-other')).run();
+    store.notify(d, 'w-other', 'started', 'from the hub');
+    const seen = async (who: string) => {
+      const r = await app.inject({ method: 'GET', url: '/api/watch/notices', headers: as(who) });
+      return r.json<{ items: { text: string }[] }>().items.some((n) => n.text === 'from the hub');
+    };
+    expect([await seen('sprout'), await seen('leafy'), await seen('sprout')]).toEqual([true, false, true]);
+    const now = d.ctx.now();
+    const clock = spyOn(d.ctx, 'now').mockReturnValue(now + 6 * 60_000);
+    expect([await seen('leafy'), await seen('sprout')]).toEqual([true, false]);
+    clock.mockRestore();
+    const stop = async (who: string) =>
+      (await act('/api/watch/act', { id: 'w-other', action: 'stop' }, as(who))).statusCode;
+    expect([await stop('sprout'), await stop('leafy')]).toEqual([403, 200]);
+  });
+
   test("it relays the owner's buttons on its own watches, nothing else", async () => {
     const answer = await act('/api/watch/act', { id: 'w-mine', action: 'answer', text: 'x' }, as('sprout'));
     expect([answer.statusCode, answer.json()]).toEqual([403, { error: 'a companion relays buttons only' }]);

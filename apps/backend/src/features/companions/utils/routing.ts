@@ -211,7 +211,9 @@ export async function route(msg: Message): Promise<void> {
   const watch = watches.parse(words);
   if (watch && (mentioned || (inDm && (await ownDm(ch)))) && (await mayWatch(ch, user))) {
     const by = isOwner(user) ? 'the owner' : chat.name(String(user)) || 'someone with access';
-    called(msg, 'watch', () => watches.start(ch, tts, watch, `${by} in ${chat.appName(ch)}`));
+    // called in a DM with someone else, where the companion can't post: answered in the owner's own chat
+    const away = ['im', 'mpim'].includes(String(ev['channel_type'])) && chat.actsAsOwner(ch) && !(await ownDm(ch));
+    called(msg, 'watch', () => watches.start(away ? null : [ch, tts], watch, `${by} in ${chat.appName(ch)}`));
     return;
   }
   const ownerTag = mentioned && isOwner(user) && chat.actsAsOwner(ch);

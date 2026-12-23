@@ -907,14 +907,48 @@ describe('a PR watch', () => {
     expect(rig.calls().some((c) => c.name === 'run_query')).toBe(true);
   });
 
-  test('a read-only plan starts at once, with no ask, and a watch started on the hub or in T3 posts to no chat app', async () => {
+  test('a read-only plan starts at once, with no ask, and one started on the hub or in T3 has notices for the owner', async () => {
     const asking = await mapped(ASKS_PLAN, null, 124);
-    expect([state(asking), notices()]).toEqual(['needs_you', []]);
+    expect([state(asking), notices().map(([kind]) => kind)]).toEqual(['needs_you', ['started', 'needs']]);
     const id = await mapped(PLAN, null);
-    expect([state(id), notices()]).toEqual(['armed', []]);
+    const mine = () => store.waitingNotices(rig.d).filter((n) => n.watchId === id);
+    expect([state(id), mine().map((n) => [n.called, n.text])]).toEqual([
+      'armed',
+      [
+        [null, expect.stringContaining('Watching #123 to production')],
+        [null, "#123 is read: 1 claim to check once it's in production."],
+      ],
+    ]);
     deployed();
     await engine.release(rig.d, { watchId: id });
     expect(state(id)).toBe('watching');
+  });
+
+  test('the PR’s author hears how it goes, with no way to the hub and nothing that waits on the owner', async () => {
+    const id = await mapped(ASKS_PLAN);
+    const heard = () =>
+      store.waitingNotices(rig.d).map((n) => ({ kind: n.kind, to: n.author?.login, text: n.author?.text ?? '' }));
+    expect(heard().map((n) => [n.kind, n.to])).toEqual([
+      ['started', 'sam'],
+      ['needs', undefined],
+    ]);
+    expect(heard()[0]?.text).toContain('Watching your pull request #123 to production');
+    store.notify(rig.d, id, 'claim', 'It works. Details on the hub: https://hub.test/x');
+    expect(heard().at(-1)).toEqual({
+      kind: 'claim',
+      to: 'sam',
+      text: 'It works. https://github.com/acme/api/pull/123',
+    });
+  });
+
+  test('a merge that has not reached production yet is said once', async () => {
+    const id = await mapped(PLAN);
+    rig.gh['pr view 123'] = PR_MERGED();
+    rig.gh['deployments?environment=production'] = '[]';
+    await engine.release(rig.d, { watchId: id });
+    await engine.release(rig.d, { watchId: id });
+    const said = notices().filter(([, text]) => text.includes('is merged'));
+    expect(said).toEqual([['released', '#123 is merged. Waiting for it to reach production.', []]]);
   });
 
   test('a claim a check can’t follow is sent back once; still not, it can’t be checked, and nothing to follow asks the owner', async () => {
@@ -3642,6 +3676,9 @@ describe('PRs watched together share one Allow and one check chat (decision 22)'
     const r = await together(numbers.map((n) => `${API}#${n}`));
     expect(r.left).toEqual([]);
     expect(r.started.map((s) => s.number)).toEqual(numbers);
+    // the owner reads one line for them all, each PR's author one of their own
+    const told = store.waitingNotices(rig.d).filter((n) => n.kind === 'started');
+    expect([told.filter((n) => n.text).length, told.filter((n) => n.author).length]).toEqual([1, 7]);
     rig.gh['pr view 208'] = prJson({ title: 'PR 208', url: `https://github.com/${API}/pull/208` });
     const eighth = await engine.start(rig.d, { pr: `${API}#208`, by: 'the owner' });
     expect(eighth.again).toBe(false);

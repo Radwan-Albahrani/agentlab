@@ -76,7 +76,7 @@ export type FixState = (typeof FIX_STATES)[number];
 
 const Repo = z.string().regex(/^[\w.-]+\/[\w.-]+$/);
 
-// Where a watch was asked for: its notices go there (an answer stays where it was asked).
+// Where a watch was asked for: its notices go there (an answer stays where it was asked); one asked from T3 or the hub has none, and its notices go to the owner's own chat.
 export const Called = z.object({
   companion: z.string().min(1), // the companion bot's container name
   app: z.string().min(1), // its chat app
@@ -106,14 +106,19 @@ export const NoticeButton = z.object({
 });
 export type NoticeButton = z.infer<typeof NoticeButton>;
 
-// Short text with checked links only: a claim's or problem's words made plain; never log lines or payloads.
+// What the PR's author hears of it, in their own chat: the same, without what only the owner can open or decide.
+export const NoticeAuthor = z.object({ login: z.string(), text: z.string() });
+export type NoticeAuthor = z.infer<typeof NoticeAuthor>;
+
+// Short text ('': only its author hears it) with checked links only: a claim's or problem's words made plain; never log lines or payloads.
 export const Notice = z.object({
   id: z.string(),
   watch: z.string(),
   kind: z.enum(NOTICE_KINDS),
   text: z.string(),
-  called: Called.nullable(),
+  called: Called.nullable(), // null: the owner's own chat
   buttons: z.array(NoticeButton),
+  author: NoticeAuthor.nullable().default(null),
 });
 export type Notice = z.infer<typeof Notice>;
 

@@ -324,10 +324,12 @@ own GitHub sign-in, and otherwise the card says "merge it on GitHub".
 companion (on WhatsApp after the trigger word; in a group that only its admins give work in, an admin) asks the agent
 to follow the PR to production and check it there: did it do what it said, and did it break anything new
 (`src/watches.ts`, read by code, no model). The agent's notices about it (a repository's first plan to allow, "in
-production", a claim confirmed or failing, something new, a fix ready to merge with 6 s to undo, the verdict) come back through the bridge and are posted only where it was asked, by the companion it
+production", a claim confirmed or failing, something new, a fix ready to merge with 6 s to undo, the verdict) come back through the bridge and are posted where it was asked, by the companion it
 was asked of, with the owner's buttons only. Their Allow, Merge and Undo carry the owner's approval signed by the
 channels service, which signs only the owner's own press; the companion holds no key, so nothing it runs can make one.
-A watch asked from T3 or the hub posts to no chat app. Anyone else's `watch` is no command: it goes the way any of
+One asked from T3, the hub or a chat the companion can't post in tells the owner in their own chat. The PR's author hears
+how it goes too (watched, read, merged, in production, a claim confirmed or failing, the verdict) in their own chat, when
+the hub links their GitHub login to a person: without buttons, nor what waits on the owner. Anyone else's `watch` is no command: it goes the way any of
 their asks goes.
 
 **QA screenshots.** GitHub doesn't let an App upload images into comments, so screenshots are committed to a separate

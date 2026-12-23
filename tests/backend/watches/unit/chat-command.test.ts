@@ -1,10 +1,11 @@
 // PR watches from chat: the owner's `watch <PR>` (code, no model) starts one on their agent; its notices come back
 // where it was asked, the owner's buttons relayed and no one else's.
 import { OWNER, bot, click, fresh, receive } from '#tests/backend/support/companion/harness.ts';
-import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import type { Client } from '@agentlab/core';
 import type { Notice, watchBridge } from '@agentlab/core/watch';
-import { ID } from '#tests/backend/support/companion/env.ts';
+import { config, ID } from '#tests/backend/support/companion/env.ts';
+import { chat } from '#backend/src/features/channels/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
 import type { Json } from '#backend/src/features/tasks/index.ts';
 import * as watches from '#backend/src/features/watches/utils/chat-command.ts';
@@ -81,6 +82,7 @@ const notice = (id: string, extra: Partial<Notice> = {}): Notice => ({
   text: `notice ${id}`,
   called: null,
   buttons: [],
+  author: null,
   ...extra,
 });
 
@@ -143,14 +145,72 @@ test('the owner starts a watch where they asked; its first notice is posted ther
   expect([said, taken]).toEqual(['Watching #7 to production.', ['n1']]);
 });
 
-test('a notice of a watch asked from T3, the hub or another companion is never posted here', async () => {
+test('a notice of a watch asked from T3 or the hub goes to the owner, another companion’s is left to it', async () => {
   waiting = [
-    notice('n1'),
+    notice('n1', { buttons: [{ action: 'confirm', label: 'Allow', hit: '', seen: 's1' }] }),
     notice('n2', { called: { companion: 'another', app: 'slack', channel: 'C_TEAM', thread: null } }),
   ];
   const before = bot.messages.length;
   await watches.tick();
-  expect([bot.messages.length - before, taken]).toEqual([0, []]);
+  const [sent, ...more] = bot.messages.slice(before);
+  expect([sent?.['channel'], sent?.['thread_ts'], sent?.['text'], more, taken]).toEqual([
+    'D_OWNER',
+    undefined,
+    'notice n1',
+    [],
+    ['n1'],
+  ]);
+  expect(JSON.stringify(sent?.['blocks'])).toContain('watch_confirm');
+});
+
+test('a notice for a chat the companion can’t post in goes to the owner instead; one refused otherwise is kept', async () => {
+  const called = { companion: ID, app: 'slack', channel: 'D_OTHERS', thread: '9.1' };
+  waiting = [notice('n1', { called })];
+  const refuse = (why: string) => {
+    const post = chat.post;
+    spyOn(chat, 'post').mockImplementation((channel, ...rest) =>
+      channel === 'D_OTHERS' ? Promise.resolve(null) : post(channel, ...rest),
+    );
+    spyOn(chat, 'lastError').mockReturnValue(why);
+  };
+  refuse('ratelimited');
+  await watches.tick();
+  expect(taken).toEqual([]);
+  mock.restore();
+  refuse('An API error occurred: channel_not_found');
+  await watches.tick();
+  expect([bot.messages.at(-1)?.['channel'], taken]).toEqual(['D_OWNER', ['n1']]);
+});
+
+test('the PR’s author hears it in their own chat, without buttons, when the hub knows them; the owner never twice', async () => {
+  const known = spyOn(config, 'slackForGithub').mockReturnValue('U_COLLEAGUE');
+  const author = { login: 'sara-gh', text: '#7 is in production. https://github.com/acme/api/pull/7' };
+  const buttons = [{ action: 'stop' as const, label: 'Stop', hit: '', seen: '' }];
+  const tick = async (id: string, extra: Partial<Notice> = {}) => {
+    waiting = [notice(id, { author, buttons, ...extra })];
+    const before = bot.messages.length;
+    await watches.tick();
+    return bot.messages.slice(before).map((m) => [m['text'], JSON.stringify(m['blocks'] ?? '').includes('watch_stop')]);
+  };
+  expect(await tick('n1')).toEqual([
+    ['notice n1', true],
+    [author.text, false],
+  ]);
+  expect(await tick('n2', { text: '' })).toEqual([[author.text, false]]);
+  known.mockReturnValue('');
+  expect(await tick('n3')).toEqual([['notice n3', true]]);
+  known.mockReturnValue(OWNER);
+  expect(await tick('n4')).toEqual([['notice n4', true]]);
+});
+
+test('a watch started with no chat to answer in tells the owner in their own', async () => {
+  again = true;
+  await watches.start(null, { prs: ['acme/api#7'], hours: 2 }, 'the owner in Slack');
+  expect(started).toEqual([{ pr: 'acme/api#7', hours: 2, by: 'the owner in Slack' }]);
+  expect([bot.messages.at(-1)?.['channel'], bot.messages.at(-1)?.['text']]).toEqual([
+    'D_OWNER',
+    'Already watching acme/api#7.',
+  ]);
 });
 
 test('a watch already going is said so', async () => {

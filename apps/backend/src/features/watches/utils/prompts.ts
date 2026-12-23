@@ -374,6 +374,8 @@ export function chatCode(args: unknown, max = 160): string {
 const hitWords = (h: ChatHit) => (h.claim ? `"${chatText(h.claim)}" isn’t working` : 'something new broke');
 const linked = (h: ChatHit) => (h.link ? ` ${h.link}` : '');
 // what a chat app never carries (a model's words, an error's text, a claim's details) is on the watch's card
+// A notice without its way to the hub, which only the owner opens.
+export const withoutHub = (text: string) => text.replace(/ Details on the hub(?:: \S+|\.)/, '');
 const onHub = (hub: string) => (hub ? ` Details on the hub: ${hub}` : ' Details on the hub.');
 
 // What a watch's plan asks the owner to allow, for its confirm: a release tool not marked read-only with its exact
@@ -473,12 +475,17 @@ export function extendWhy(
 export const say = {
   started: (w: WatchRow, hours: number) =>
     `Watching ${pr(w)} to production, then ${hours} h of checks that it does what it says. Reading it now. ${w.url}`,
+  startedAuthor: (w: WatchRow, hours: number) =>
+    `Watching your pull request ${pr(w)} to production, then ${hours} h of checks that it does what it says. I'll tell you here how it goes. ${w.url}`,
   again: (w: WatchRow) => `Already watching ${pr(w)}. ${w.url}`,
   startedBatch: (numbers: number[], hours: number) =>
     `Watching ${joined(numbers)} to production together, then ${hours} h of checks that each does what it says. Reading them now.`,
   confirmBatch: (o: Parameters<typeof confirmBatchWords>[0], hub: string) => `${confirmBatchWords(o)}${onHub(hub)}`,
   armed: (w: WatchRow, usable: number, dropped: number, hub: string) =>
-    dropped ? `${pr(w)}: ${plural(usable, 'claim')} to check, ${dropped} a check can’t follow.${onHub(hub)}` : '',
+    dropped
+      ? `${pr(w)}: ${plural(usable, 'claim')} to check, ${dropped} a check can’t follow.${onHub(hub)}`
+      : `${pr(w)} is read: ${plural(usable, 'claim')} to check once it's in production.`,
+  landed: (w: WatchRow) => `${pr(w)} is merged. Waiting for it to reach production.`,
   confirm: (w: WatchRow, hub: string) => `${confirmWords(w, w.plan.reads, w.asks, w.plan.tools ?? {})}${onHub(hub)}`,
   released: (w: WatchRow) =>
     `${pr(w)} is in production. Checking it does what it said, and that nothing new breaks, until ${clock(w.context.endsAt)}.`,
