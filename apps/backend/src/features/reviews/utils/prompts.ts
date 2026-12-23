@@ -56,11 +56,11 @@ export function lead(f: Facts, { owner, box, workdir, project, rereview, plan, m
     : '';
   const early =
     !plan || plan.lanes.some((l) => l.id === 'd')
-      ? `The moment steps 5 and 6 are done, and QA is still running, write ${box}/code.json: {"head": "${f.head}", "findings": [...], "threads": [...]}, in
+      ? `The moment steps 5 and 6 are done and nothing blocks, so QA starts, write ${box}/code.json: {"head": "${f.head}", "findings": [...], "threads": [...]}, in
 the shapes of step 7. The companion posts it at once: nobody waits for QA to read the code review. Do it with no findings
-too, never wait for QA with it, and skip it only when QA has reported already. One slow candidate holds nothing back: when
-the only ones left open are those that need the running app or more than 4 minutes of a verifier, write code.json
-without them. They are verified all the same, to the end, and go in review.json. Then go on with QA. Step 7 stays whole:
+too, and never wait for QA with it. A candidate that only the running app can settle holds nothing back: write code.json
+without it; QA checks it first, and it goes in review.json. Then go on with QA. When something blocks there is no QA and
+no code.json: go straight to step 7. Step 7 stays whole:
 review.json has every finding again, the ones of code.json word for word, and QA's beside them; what is posted already
 is not posted twice.
 
@@ -146,7 +146,8 @@ Then write ${box}/review.json LAST:
    "qa" | "removed behaviour" | "<other lane name>", "path": "<file>", "line": <PR-side line>, "start_line": <first line of a range>,
    "body": "...", "suggestion": "<exact replacement, only when it fully fixes it>"}],
  "qa": {"verdict": "pass" (every claim passed) | "fail" (any failed) | "partial" (some blocked, not run or
-   inconclusive) | "skipped" (nothing runnable changed), "report": "qa.md", "images": ["<file names>"]},
+   inconclusive) | "skipped" (nothing runnable changed) | "waiting" (something blocks, so it did not run: no report, no
+   images), "report": "qa.md", "images": ["<file names>"]},
  "threads": [{"id": "<thread id>", "action": "fixed" | "retract" | "update", "note": "<one or two sentences>",
    "finding": {"title": "...", "severity": "...", "lane": "...", "body": "..."} (only with "update")}],
  "limitation": "<only if part of the PR could not be reviewed or run: one or two plain sentences for the PR author,
@@ -162,7 +163,7 @@ threadId (it applies when your turn ends). Settle only once review.json is writt
 could not finish stays unsettled.
 
 Only then end your turn with one short line, for example "2 findings (1 blocking) · QA: 3 of 4 claims pass, 1 blocked"
-or "No findings · QA: 7 of 7 claims pass". That line is never the hand-over: if review.json is not written yet, write
+or "2 findings (1 blocking) · QA waits for the fixes". That line is never the hand-over: if review.json is not written yet, write
 it first.`;
 }
 

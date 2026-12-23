@@ -810,6 +810,23 @@ describe('publishing', () => {
     expect(task.review?.counts).toMatchObject({ findings: 3, blocking: 2, open: 0 });
   });
 
+  test('QA waits while something blocks, and the review says so', async () => {
+    const task = await started();
+    await finish(task, { head: A40, findings: FINDINGS, qa: { verdict: 'waiting' } });
+    const [post] = gh.calls.filter((c) => c[0] === 'POST' && c[1].endsWith('/reviews')).map((c) => c[2] ?? {});
+    expect(String(post?.['body'])).toContain('not run yet. Fix what blocks, ask for another review, and it runs then.');
+    expect(task.review?.summary).toContain('QA waits for the fixes');
+    expect(task.review?.summary).not.toContain('trouble');
+    expect(messages().at(-1)?.['text']).toBe(`Review of ${REPO}#5922: changes requested`);
+  });
+
+  test('QA left out although nothing blocks is said to the owner', async () => {
+    const task = await started();
+    const threads = [{ id: 'T_MINE', action: 'fixed', note: 'Guarded now.' }];
+    await finish(task, { head: A40, findings: [], threads, qa: { verdict: 'waiting' } });
+    expect(JSON.stringify(messages())).toContain('it did not run, though nothing blocks');
+  });
+
   test('when nothing is new after the code findings, no second review is posted', async () => {
     const task = await started();
     const threads = [{ id: 'T_MINE', action: 'fixed', note: 'Guarded now.' }];

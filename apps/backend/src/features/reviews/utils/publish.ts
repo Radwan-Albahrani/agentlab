@@ -267,6 +267,8 @@ export async function publishReview(task: Task, box: string, data: Json, already
     if (found === null) problems.push('the QA report file is missing');
     else [qaUrl, qaText] = await postQa(a, f, box, found, problems);
   }
+  if (qa['verdict'] === 'waiting' && !held && !findings.some((x) => x.severity === 'blocking'))
+    problems.push('QA: it did not run, though nothing blocks');
   const limitation = str(data['limitation'] ?? '')
     .trim()
     .slice(0, 500);

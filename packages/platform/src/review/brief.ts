@@ -366,6 +366,13 @@ This comes on top of lane d, which holds for every QA child; where they differ, 
 and nearly all of that is one child waiting for pages, one claim after another. Every claim is still checked, to the same
 standard. Only the waiting goes.
 
+QA comes last, and only on code that checks out. Start the other lanes without it. After steps 5 and 6, look at what
+blocks: a new finding that is blocking, or an earlier thread of yours that is and still stands. If there is one, QA does not run
+at all, not even its setup: the PR changes anyway, and what QA says of it would be about code that is on its way out. The
+"qa" verdict is "waiting", nothing else is written about QA, and the next review runs it once nothing blocks. If there
+is none, QA runs, whole. Non-blocking findings never hold it back. A candidate that would block and that only the running app
+can settle does not hold it back either: it is the first claim QA checks.
+
 Allowed, explicitly, by the person this review runs for: you and your child threads may stop and delete everything this
 review itself started or made for its QA, without asking. That is the copies brought up under this review's run names
 (down.sh <name>), with their containers, their test databases and volumes, networks, servers and scripts; its checkouts
@@ -373,7 +380,7 @@ of the base; and its own scratch folders. It is throwaway test data. It does not
 kit and its cache, the Chromes of \`qa-browser\`, or anything this review did not make. Put this paragraph, with the run names, word
 for word in the first message of every QA child: a child sees only what you send it.
 
-1. One setup child first, started with the other lanes${settings}. It does steps 1 to 3 of lane d and nothing else: it
+1. One setup child first, started the moment nothing blocks${settings}. It does steps 1 to 3 of lane d and nothing else: it
    inventories the claims, brings the app up and stops with it RUNNING. It starts from this repository's QA kit,
    ~/${KITS}/<owner>-<repo>/, when there is one: ${KIT_FILES.up} <checkout> <name> <first port> (services, migrations, seed,
    servers; prints the URLs, logins and PIDs), ${KIT_FILES.down} <name>, and ${KIT_FILES.readme} (what is odd about running this repository).
@@ -409,8 +416,7 @@ for word in the first message of every QA child: a child sees only what you send
    server process on its own port, on its own database cloned from the seeded one (Postgres: createdb -T, with nothing
    connected to the one it copies). The happy path and its misuse stay in one group.
 3. The moment the setup child reports, start one QA child per group, all at once${settings}, each with lane d, its claims
-   and its part of qa-plan.md. A setup child with one group is told to go on and check it itself. Do not wait for the
-   other lanes, and verify their candidates while QA runs.
+   and its part of qa-plan.md. A setup child with one group is told to go on and check it itself.
 4. Every QA child works like this:
    - It never waits a fixed time for a page: no waitForTimeout and no sleep to let something load. It waits for the thing
      itself (waitForSelector, waitForResponse, waitForFunction, a health check in a loop of half seconds) with a limit

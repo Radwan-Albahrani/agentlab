@@ -575,6 +575,9 @@ describe('what it says about a plan', () => {
       '**Models:** Quick sized it · Standard lead · lead lowest · one pass',
     );
     expect(closing([], '', 'pass', '')).toBe('');
+    expect(closing([], '', 'waiting', '')).toBe(
+      '**QA:** not run yet. Fix what blocks, ask for another review, and it runs then.',
+    );
   });
 });
 
@@ -774,10 +777,14 @@ describe('the brief', () => {
     }
   });
 
-  test('a slow verifier holds back neither the code review nor its own answer', () => {
-    const text = flat(lead(facts(), { ...opts, plan: choose(sized('large')) }));
-    expect(text).toContain('One slow candidate holds nothing back');
-    expect(text).toContain('They are verified all the same, to the end, and go in review.json');
+  test('QA runs last, and only when nothing blocks', () => {
+    for (const plan of [choose(sized('large')), orchestrate(sized('large'))]) {
+      const text = flat(lead(facts(), { ...opts, plan }));
+      expect(text).toContain('QA comes last, and only on code that checks out');
+      expect(text).toContain('started the moment nothing blocks');
+      expect(text).toContain('Non-blocking findings never hold it back');
+      expect(text).toContain('When something blocks there is no QA and no code.json: go straight to step 7');
+    }
   });
 
   test('repository instructions set the standard only, in the companion brief and in Docket brief, with or without a plan', () => {
