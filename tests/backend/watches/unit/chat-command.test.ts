@@ -224,6 +224,17 @@ test('a notice is a card: its words whole beside its buttons, the evidence, the 
   expect(card?.blocks[2]?.['type']).toBe('actions');
 });
 
+test('the end’s summary shows its short lines as a list with their labels in bold', async () => {
+  waiting = [
+    notice('n1', { tone: 'warn', text: '#7: 1 of 2 verified.\n- **Verified:** pages\n- **Can’t be checked:** logo' }),
+  ];
+  await watches.tick();
+  expect(cardOf(bot.messages.at(-1))?.blocks[0]).toEqual({
+    type: 'section',
+    text: { type: 'mrkdwn', text: ':warning: *#7: 1 of 2 verified.*\n• *Verified:* pages\n• *Can’t be checked:* logo' },
+  });
+});
+
 test('a notice posted while the agent restarts is only marked once it answers, never posted again', async () => {
   waiting = [notice('n1')];
   const marks = spyOn(watchCalls, 'taken').mockRejectedValue(new Error('the agent is restarting'));

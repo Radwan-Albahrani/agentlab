@@ -7,7 +7,7 @@ import { clip, plural } from '@agentlab/core/text-rules';
 import { shortSha } from '@agentlab/platform/utils/text';
 import type { ClaimRow, HitRow, WatchRow } from './store.ts';
 import { refOf, type Ask, type Claim, type ReadTools, type RepoConfig } from './spec.ts';
-import { claimChecked } from '@/features/watches/claim.machine.ts';
+import { claimChecked, type ClaimContext } from '@/features/watches/claim.machine.ts';
 import { tagLines } from './production.ts';
 import { signalWords } from './release.ts';
 
@@ -27,6 +27,7 @@ production can show:
 { "id": "board-query-faster", "kind": "performance" | "feature" | "fix", "text": "speeds up the board query",
   "how": "the board_query span's p95 in the api dataset: working when it is clearly below the same hours yesterday",
   "reads": ["<the connectors a check reads for it, from the list>"], "cannot_observe": "" }
+- "id" is its short name, which people read in chat: 2 to 4 plain words that say what it is.
 - "how" is what a later check does, on a quick model with only the connectors' read-only tools and none of this chat:
   the dataset, query, dashboard or issue search that shows it, the fields to look at, and what working looks like.
 - performance ("speeds up"): its path's duration or p95 against before the release. feature ("adds", "supports"): its
@@ -230,8 +231,10 @@ does yet, the claim is unclear: say that no install runs the release yet, and wh
 
 Claims to judge, each working, not_working or unclear, with why in a sentence and up to 5 evidence links (the
 connector's own links to the query, issue or trace). Say unclear when nothing has used it yet: it is checked again
-later. Only when no data source can ever show a claim (its evidence is gone, or it lives only in code or a database no
-connector reads), also fill "unconfirmable" with one line why; when unsure, leave it "":
+later. With unclear, say why in "unseen": "no_traffic" when nobody has used it in the window (no rows, no requests, no
+downloads yet, no install on the release): most are this, and it is checked again. Only when no data source can ever show
+it, however much it is used: "evidence_gone" (dropped, nothing left to compare) or "not_recorded" (only in code, on
+screen or in a database no connector reads). When unsure, "":
 ${claims.join('\n') || '- (none left to judge)'}
 
 Look for anything new that broke (not there before the release):
@@ -489,16 +492,15 @@ export function extendWhy(
     .join('; ');
 }
 
-const LISTED = 3; // claims a notice lists
-
-// The same for a chat: one claim by its name, several as a count and a list under it.
+// The same for a chat: one claim by its words, several as a count and their short names under it.
 export function extendTold(
-  unsure: string[],
+  unsure: { id: string; text: string }[],
   pending: { number: number; state: FixState | null }[],
-  noTraffic: string[],
+  noTraffic: { id: string; text: string }[],
 ): { why: string; list: string } {
-  const claims = [...unsure, ...noTraffic];
-  if (claims.length < 2) return { why: extendWhy(unsure, pending, noTraffic), list: '' };
+  const texts = (claims: { text: string }[]) => claims.map((c) => c.text);
+  if (unsure.length + noTraffic.length < 2)
+    return { why: extendWhy(texts(unsure), pending, texts(noTraffic)), list: '' };
   const count = (n: number) => `${n} claim${n === 1 ? '' : 's'}`;
   const waits = extendWhy([], pending);
   const why = [
@@ -506,11 +508,8 @@ export function extendTold(
     noTraffic.length ? `waiting for traffic on ${count(noTraffic.length)}` : '',
     waits,
   ];
-  const mixed = unsure.length > 0 && noTraffic.length > 0;
-  const lines = claims
-    .slice(0, LISTED)
-    .map((text, i) => `- ${chatText(text, 70)}${mixed && i < unsure.length ? ' (still unsure)' : ''}`);
-  if (claims.length > LISTED) lines.push(`- and ${claims.length - LISTED} more`);
+  const ids = (claims: { id: string }[]) => claims.map((c) => c.id);
+  const lines = [...nameList('Still unsure', ids(unsure)), ...nameList('Not used yet', ids(noTraffic))];
   return { why: why.filter(Boolean).join('; '), list: `\n${lines.join('\n')}` };
 }
 
@@ -574,6 +573,7 @@ export const say = {
 const VERDICT_WORDS: Record<Verdict, string> = {
   verified: 'Verified',
   partly: 'Partly verified',
+  unverified: 'Not verified',
   failed: 'Didn’t work',
 };
 
@@ -591,7 +591,7 @@ export interface Summary {
   number: number;
   hours: number;
   verdict: Verdict;
-  claims: { text: string; state: ClaimState; detail: string }[];
+  claims: { id: string; text: string; state: ClaimState; detail: string; aside: ClaimContext['aside'] }[];
   broke: { title: string; outcome: string; isNew: boolean }[]; // a check's title, and our words for how it ended
 }
 
@@ -601,14 +601,50 @@ export function summaryText(o: Summary): string {
   return `#${o.number}: ${VERDICT_WORDS[o.verdict]}. ${[...claims, brokeWords(o)].join('; ')}.`;
 }
 
-// The same for a chat app: each claim's state only (its why can quote a log), what broke as outcomes only (a check's
-// titles come from logs); the rest is on the hub.
+// A claim's short name for a chat: its id as words ("report-pages" is "report pages").
+export const claimName = (id: string) => chatText(id.replaceAll(/[-_]+/g, ' '), 40);
+
+const nameList = (label: string, ids: string[]) =>
+  ids.length ? [`- **${label}:** ${ids.map(claimName).join(', ')}`] : [];
+
+// The same for a chat app, to be read at a glance: how many claims were verified, then their short names by how each
+// ended (its why can quote a log, so it stays on the hub), then what broke as outcomes only (titles come from logs).
 export function chatSummary(o: Summary): string {
-  const claims = o.claims.map((c) => `- ${chatText(c.text, 70)}: ${CLAIM_WORDS[c.state]}`);
-  const broke = o.broke.length
-    ? `${plural(o.broke.length, 'new issue')} (${o.broke.map((b) => b.outcome).join('; ')})`
-    : quiet(o);
-  return `#${o.number}: ${VERDICT_WORDS[o.verdict]}.\n${[...claims, `- ${broke}`].join('\n')}`;
+  const ids = (is: (c: Summary['claims'][number]) => boolean) => o.claims.filter(is).map((c) => c.id);
+  const verified = ids((c) => c.state === 'confirmed');
+  const head =
+    o.verdict === 'partly'
+      ? `${verified.length} of ${o.claims.length} verified`
+      : o.verdict === 'unverified'
+        ? 'Nothing verified'
+        : VERDICT_WORDS[o.verdict];
+  const lines = [
+    ...nameList(
+      'Not working',
+      ids((c) => c.state === 'failing'),
+    ),
+    ...nameList('Verified', verified),
+    ...nameList(
+      'Couldn’t confirm',
+      ids((c) => c.state === 'not_confirmed'),
+    ),
+    ...nameList(
+      'Not used yet',
+      ids((c) => c.state === 'not_observable'),
+    ),
+    ...nameList(
+      'Can’t be checked',
+      ids((c) => c.state === 'set_aside' && c.aside !== 'owner'),
+    ),
+    ...nameList(
+      'Skipped',
+      ids((c) => c.state === 'set_aside' && c.aside === 'owner'),
+    ),
+    o.broke.length
+      ? `- **${plural(o.broke.length, 'new issue')}:** ${o.broke.map((b) => b.outcome).join('; ')}`
+      : `- Nothing new broke in ${o.hours} h`,
+  ];
+  return `#${o.number}: ${head}.\n${lines.join('\n')}`;
 }
 
 const quiet = (o: Summary) => `no new issues in ${o.hours} h after release`;

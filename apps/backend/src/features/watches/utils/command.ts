@@ -24,7 +24,12 @@ export function hoursOf(word: string | undefined): number | undefined {
   return Number(m[1]);
 }
 
-const VERDICT: Record<Verdict, string> = { verified: 'verified', partly: 'partly verified', failed: 'didn’t work' };
+const VERDICT: Record<Verdict, string> = {
+  verified: 'verified',
+  partly: 'partly verified',
+  unverified: 'not verified',
+  failed: 'didn’t work',
+};
 
 const ago = (at: number, now: number) => minutesAgo(now - at);
 

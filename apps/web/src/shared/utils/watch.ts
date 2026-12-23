@@ -43,6 +43,7 @@ export const WATCH_STATE: Record<WatchState, Pill> = {
 export const VERDICT: Record<Verdict, Pill> = {
   verified: { label: 'Verified', tone: 'ok', icon: 'check' },
   partly: { label: 'Partly verified', tone: 'warn', icon: 'info' },
+  unverified: { label: 'Not verified', tone: 'warn', icon: 'info' },
   failed: { label: 'Didn’t work', tone: 'bad', icon: 'alert' },
 };
 
@@ -249,7 +250,12 @@ interface Stage {
   state: 'done' | 'now' | 'next' | 'warn' | 'bad';
 }
 
-const VERDICT_STAGE: Record<Verdict, Stage['state']> = { verified: 'done', partly: 'warn', failed: 'bad' };
+const VERDICT_STAGE: Record<Verdict, Stage['state']> = {
+  verified: 'done',
+  partly: 'warn',
+  unverified: 'warn',
+  failed: 'bad',
+};
 
 const REVIEW: Record<Watch['pr']['review'], string> = {
   '': '',

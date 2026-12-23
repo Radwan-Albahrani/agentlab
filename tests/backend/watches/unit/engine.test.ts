@@ -530,6 +530,11 @@ const verdict = (v: string, why = 'payment_failed is flat', evidence: unknown[] 
   claims: [{ id: 'retry', verdict: v, why, evidence }],
 });
 
+// A check that couldn't tell, and why.
+const unseen = (kind: '' | 'no_traffic' | 'evidence_gone' | 'not_recorded', why: string) => ({
+  claims: [{ id: 'retry', verdict: 'unclear', why, unseen: kind, evidence: [] }],
+});
+
 // One scheduled check, `minutes` after the last, its turn handing back `out`.
 async function checked(id: string, out: Out = {}, minutes = 15): Promise<void> {
   rig.t3.answer = { claims: [], broke: [], blocked: [], ...out };
@@ -1024,7 +1029,7 @@ describe('a PR watch', () => {
     rig.ctx.clock = row(id).context.endsAt;
     await engine.end(rig.d, { watchId: id });
     expect([state(id), row(id).context.endsAt <= rig.ctx.clock]).toEqual(['done', true]);
-    expect((await viewOf(rig.d, row(id))).verdict).toBe('partly'); // nothing it watched was confirmed
+    expect((await viewOf(rig.d, row(id))).verdict).toBe('unverified'); // nothing it watched was confirmed
   });
 });
 
@@ -1821,7 +1826,7 @@ describe('triage, the looks and the fix run on the standard tier', () => {
     expect(rig.sent.length).toBe(sent);
   });
 
-  test('a claim not confirmed by the end is looked into on the standard tier; the verdict is partly', async () => {
+  test('a claim not confirmed by the end is looked into on the standard tier; nothing is verified', async () => {
     const id = await released();
     await checked(id, verdict('unclear', 'p95 hardly moved: 420 ms → 415 ms'));
     await windowOver(id);
@@ -1832,10 +1837,10 @@ describe('triage, the looks and the fix run on the standard tier', () => {
       'p95 hardly moved: 420 ms → 415 ms',
     ]);
     const view = await viewOf(rig.d, row(id));
-    expect([view.verdict, view.claims[0]?.verdict, view.claims[0]?.how]).toEqual(['partly', 'unclear', CLAIM.how]);
+    expect([view.verdict, view.claims[0]?.verdict, view.claims[0]?.how]).toEqual(['unverified', 'unclear', CLAIM.how]);
     expect([row(id).summary, notices().at(-1)?.[1]]).toEqual([
-      '#123: Partly verified. stops the payment timeouts: not confirmed (p95 hardly moved: 420 ms → 415 ms); no new issues in 4 h after release.',
-      `#123: Partly verified.\n- stops the payment timeouts: not confirmed\n- no new issues in 4 h after release`,
+      '#123: Not verified. stops the payment timeouts: not confirmed (p95 hardly moved: 420 ms → 415 ms); no new issues in 4 h after release.',
+      `#123: Nothing verified.\n- **Couldn’t confirm:** retry\n- Nothing new broke in 4 h`,
     ]);
     expect(job('watch-investigate')?.data).toEqual({ watchId: id, claimId: `${id}/retry` });
     rig.handOver((file) => [
@@ -2167,7 +2172,7 @@ describe('the fix', () => {
     expect(rig.t3.ownSettled).toEqual([row(id).thread]); // the watch's own chat leaves the owner's list with it
     expect(row(id).summary).toContain('new: Card declines (fixed by https://github.com/acme/api/pull/131)'); // the hub's
     expect(notices().at(-1)?.[1]).toBe(
-      `#123: Didn’t work.\n- stops the payment timeouts: not confirmed\n- 1 new issue (fixed by https://github.com/acme/api/pull/131)`,
+      `#123: Didn’t work.\n- **Couldn’t confirm:** retry\n- **1 new issue:** fixed by https://github.com/acme/api/pull/131`,
     );
     expect((await viewOf(rig.d, row(id))).verdict).toBe('failed');
   });
@@ -3199,21 +3204,13 @@ describe('notices and the owner’s controls', () => {
     expect([state(id), claim(id)?.state]).toEqual(['done', 'confirmed']);
   });
 
-  test('a claim a check says no data source can ever show is set aside with its reason, and ends nothing early or late', async () => {
+  test('a claim checks keep saying no data source can ever show is set aside with its reason, and ends nothing early or late', async () => {
     const id = await released();
-    await checked(id, {
-      claims: [
-        {
-          id: 'retry',
-          verdict: 'unclear',
-          why: 'no data',
-          unconfirmable: 'the old tables are dropped, there is nothing to compare',
-          evidence: [],
-          source: '',
-          environment: '',
-        },
-      ],
-    });
+    const never = unseen('evidence_gone', 'the old tables are dropped, there is nothing to compare');
+    // one check doesn't overrule the plan, which knew how to check it
+    for (let i = 0; i < 3; i++) await checked(id, never);
+    expect([claim(id)?.state, claim(id)?.context.aside]).toEqual(['not_observable', '']);
+    await checked(id, never);
     const c = claim(id);
     expect([c?.state, c?.context.aside, c?.context.detail]).toEqual([
       'set_aside',
@@ -3228,13 +3225,16 @@ describe('notices and the owner’s controls', () => {
     expect([state(id), extendedLogs(id)]).toEqual(['done', []]);
   });
 
-  test('a check unsure which kind leaves the claim waiting for traffic: it is only set aside when the check says so', async () => {
-    const id = await released();
-    for (let i = 0; i < 3; i++) await checked(id, verdict('unclear', 'no requests reached it yet'));
-    expect([claim(id)?.state, claim(id)?.context.aside]).toEqual(['not_observable', '']);
-    await ended(id);
-    expect([state(id), claim(id)?.state]).toEqual(['watching', 'not_observable']);
-  });
+  test.each(['', 'no_traffic'] as const)(
+    'a claim nobody used yet (%p) is never set aside: it waits for traffic',
+    async (kind) => {
+      const id = await released();
+      for (let i = 0; i < 5; i++) await checked(id, unseen(kind, 'no requests reached it yet'));
+      expect([claim(id)?.state, claim(id)?.context.aside]).toEqual(['not_observable', '']);
+      await ended(id);
+      expect([state(id), claim(id)?.state]).toEqual(['watching', 'not_observable']);
+    },
+  );
 
   test('a claim waiting for traffic keeps the watch active, checks every 6 h after the window, and moves on when traffic shows', async () => {
     const id = await released();
@@ -3300,7 +3300,7 @@ describe('notices and the owner’s controls', () => {
       'watching',
     ]);
     expect(notices().at(-1)?.[1]).toContain('false alarm');
-    expect(engine.verdictFor(rig.d, row(id))).toBe('partly');
+    expect(engine.verdictFor(rig.d, row(id))).toBe('unverified');
     await checked(id, failing);
     expect([claim(id)?.state, state(id)]).toEqual(['failing', 'hit']);
     expect(store.hitRow(rig.d, `${id}/claim/retry/2`)?.fixState).toBe('triage');
@@ -3394,19 +3394,7 @@ describe('notices and the owner’s controls', () => {
       const id = await released();
       storedBefore(id);
       await ended(id);
-      await checked(id, {
-        claims: [
-          {
-            id: 'retry',
-            verdict: 'unclear',
-            why: 'no data',
-            unconfirmable: 'the old tables are dropped, nothing to compare',
-            evidence: [],
-            source: '',
-            environment: '',
-          },
-        ],
-      });
+      await checked(id, unseen('evidence_gone', 'the old tables are dropped, nothing to compare'));
       const c = claim(id);
       expect([c?.state, c?.context.aside, c?.context.detail, state(id)]).toEqual([
         'set_aside',
@@ -3450,19 +3438,7 @@ describe('notices and the owner’s controls', () => {
     [
       'set aside by a check',
       async (id: string) => {
-        await checked(id, {
-          claims: [
-            {
-              id: 'retry',
-              verdict: 'unclear',
-              why: 'x',
-              unconfirmable: 'gone',
-              evidence: [],
-              source: '',
-              environment: '',
-            },
-          ],
-        });
+        for (let i = 0; i < 4; i++) await checked(id, unseen('evidence_gone', 'gone'));
       },
       'done',
     ],
@@ -3916,7 +3892,7 @@ describe('PRs watched together share one Allow and one check chat (decision 22)'
             id: 'retry',
             verdict: 'working',
             why: 'flat',
-            unconfirmable: '',
+            unseen: '',
             evidence: [],
             source: '',
             environment: '',
