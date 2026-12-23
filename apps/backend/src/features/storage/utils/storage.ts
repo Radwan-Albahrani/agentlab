@@ -197,8 +197,8 @@ export function scannedRows(store: WatchStore): [string, string, number][] {
 export function measureBudget(host: Host): void {
   const at = now();
   const scan = usageOf(host.store)?.scan;
-  const rows = scan?.stored ? scan.items.filter((i) => i.path === '').map((i) => i.bytes) : [];
-  const stored = scan ? freshStored(rows, scan.at, at) : undefined;
+  const rows = scan?.stored ? scan.items.filter((i) => i.path === '') : [];
+  const stored = freshStored(new Map(rows.map((i) => [i.agent, i.bytes])), scan?.at ?? 0, at);
   const budget = measure(placesOf(host.cluster()), undefined, at, stored);
   saveUsage(host.store, { ...usageOf(host.store), budget });
 }
