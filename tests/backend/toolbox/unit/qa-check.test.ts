@@ -129,7 +129,7 @@ describe('its pages', () => {
 });
 
 test('a file without checks, or a name none has, says so', async () => {
-  const why = (ran: Promise<string>) => ran.catch((error: unknown) => String(error));
+  const why = (ran: Promise<string>) => ran.catch(String);
   expect(await why(run(''))).toContain('the file has no checks');
   expect(await why(run(`check('a', async () => 1)`, ['b']))).toContain('no check has b in its name');
 });
