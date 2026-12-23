@@ -50,7 +50,7 @@ export type Evidence = z.infer<typeof Evidence>;
 
 // The answer at the end: every claim confirmed and nothing new broke; some claims not seen or not confirmed; a claim
 // failed or something broke.
-export const VERDICTS = ['verified', 'partly', 'failed'] as const;
+export const VERDICTS = ['verified', 'partly', 'unverified', 'failed'] as const;
 export type Verdict = (typeof VERDICTS)[number];
 
 export const SIGNIN_STATES = ['not_connected', 'ok', 'refreshing', 'expired', 'needs_signin'] as const;

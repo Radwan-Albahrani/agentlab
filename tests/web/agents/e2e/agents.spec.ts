@@ -871,6 +871,12 @@ test('PR watches: a finished one opens as its whole card: what each claim came t
   await settled(page);
   await page.getByRole('button', { name: 'PR watches' }).click();
   await expect(group(page, 'Finished')).toBeVisible();
+  // a chat notice's link opens a running one alone too, with what it asks
+  await page.goto('/agents/admin?watch=w-fix#watches');
+  await settled(page);
+  await expect(card(page, 409).getByRole('button', { name: /^Merge the fix/ })).toBeVisible();
+  await expect(card(page, 387)).toHaveCount(0);
+  await expect(group(page, 'Finished')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

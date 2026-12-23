@@ -76,7 +76,7 @@ const ACTIVITY_SHOWN = 6;
 
 type Answering = { watch: Watch; why: 'how' | 'change' } | null;
 
-// `one`: the finished watch a tap on its row (or a link to it) opened, as its whole card; a running one is in the list.
+// `one`: the watch a tap on its row (or a chat notice's link) opened, as its whole card alone.
 export function Watches({ agent, one = '' }: { agent: string; one?: string }) {
   const read = useWatches(agent);
   const [adding, setAdding] = useState(false);
@@ -127,8 +127,21 @@ export function Watches({ agent, one = '' }: { agent: string; one?: string }) {
         {sheets}
       </>
     );
-  const opened = over.find((w) => w.id === one);
-  if (opened) return <WatchCard agent={agent} w={opened} together={false} />;
+  const opened = watches.find((w) => w.id === one);
+  if (opened)
+    return (
+      <>
+        <WatchCard
+          agent={agent}
+          w={opened}
+          together={!watchOver(opened) && live.length > 1}
+          onAnswer={(why) => {
+            setAnswering({ watch: opened, why });
+          }}
+        />
+        {sheets}
+      </>
+    );
   // each batch started together whose one Allow is still to give, once (its sheet is the same on every member)
   const batches = [...new Set(live.flatMap((w) => (sharedSheet(w) ? [w.batch?.id ?? ''] : [])))];
   return (
@@ -330,7 +343,7 @@ function WatchCard({
   agent: string;
   w: Watch;
   together: boolean;
-  onAnswer?: (why: 'how' | 'change') => void;
+  onAnswer: (why: 'how' | 'change') => void;
 }) {
   const act = useAct();
   const pill = watchPill(w);
@@ -406,7 +419,7 @@ function WatchCard({
             />
           </>
         )}
-        {w.need && onAnswer && <NeedRows agent={agent} w={w} onAnswer={onAnswer} run={run} />}
+        {w.need && <NeedRows agent={agent} w={w} onAnswer={onAnswer} run={run} />}
         {fixes.map((h) => (
           <FixApprove key={h.id} agent={agent} w={w} hit={h} run={run} />
         ))}

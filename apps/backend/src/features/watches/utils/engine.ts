@@ -155,9 +155,10 @@ function why(error: unknown): string {
   return errorText(error).slice(0, 500);
 }
 
-// The agent's watch cards on the hub, which chat notices point at for what they never carry; '' when its address is unknown.
-export function hubOf(ctx: Ctx): string {
-  return ctx.env.hubUrl ? `${ctx.env.hubUrl}/agents/${ctx.env.agentId}#watches` : '';
+// A watch's card on the hub, which its chat notices point at for what they never carry; '' when the hub's address is unknown.
+export function hubOf(ctx: Ctx, watchId: string): string {
+  const { hubUrl, agentId } = ctx.env;
+  return hubUrl ? `${hubUrl}/agents/${agentId}?watch=${encodeURIComponent(watchId)}#watches` : '';
 }
 
 function must(d: store.Store, id: string): store.WatchRow {
@@ -1429,9 +1430,11 @@ async function judged(
   for (const v of out.claims) {
     const c = store.claimsOf(d, id).find((x) => x.spec.id === v.id);
     if (!c || !claimChecked(c.state, c.context)) continue;
-    // a check that says no data source can ever show it sets the claim aside; a check unsure which kind leaves it waiting
-    if (v.verdict === 'unclear' && v.unconfirmable && c.state !== 'confirmed' && c.state !== 'failing') {
-      setAsideUnconfirmable(d, id, c, v.unconfirmable);
+    // a check that says no data source can ever show it sets the claim aside, once enough checks couldn't tell (it waits
+    // for traffic by then): the plan knew how to check it, so one check doesn't overrule that
+    const never = v.unseen === 'evidence_gone' || v.unseen === 'not_recorded';
+    if (v.verdict === 'unclear' && never && claimWaiting(c.state, c.context)) {
+      setAsideUnconfirmable(d, id, c, v.why);
       continue;
     }
     const evidence = links(d, w, v.evidence);
@@ -2202,13 +2205,21 @@ async function extendUnsure(d: WatchDeps, w: store.WatchRow): Promise<boolean> {
   const pending = adopted.flatMap((h) =>
     h.fixContext?.pr ? [{ number: h.fixContext.pr.number, state: h.fixState }] : [],
   );
-  const about = [unsure.map((c) => c.spec.text), pending, waiting.map((c) => c.spec.text)] as const;
-  const why = prompts.extendWhy(...about);
+  const why = prompts.extendWhy(
+    unsure.map((c) => c.spec.text),
+    pending,
+    waiting.map((c) => c.spec.text),
+  );
+  const told = prompts.extendTold(
+    unsure.map((c) => c.spec),
+    pending,
+    waiting.map((c) => c.spec),
+  );
   // told in chat once for the claims waiting on traffic, not at every 6 h look
   const toldTraffic = w.log.some((e) => e.what.includes('waiting for traffic'));
   if (!(await extendTo(d, w, to, 'agentlab', `extended it by ${hours} h: ${why}`))) return false;
   if (unsure.length || adopted.length || !toldTraffic)
-    store.notify(d, w.id, 'released', prompts.say.extended(w, prompts.extendTold(...about), hours, to), [], {
+    store.notify(d, w.id, 'released', prompts.say.extended(w, told, hours, to), [], {
       tone: 'wait',
     });
   return true;
@@ -2286,12 +2297,21 @@ export function verdictFor(d: store.Store, w: store.WatchRow) {
   );
 }
 
-const SUMMARY_TONE = { verified: 'good', partly: 'warn', failed: 'bad' } as const satisfies Record<Verdict, NoticeTone>;
+const SUMMARY_TONE = { verified: 'good', partly: 'warn', unverified: 'warn', failed: 'bad' } as const satisfies Record<
+  Verdict,
+  NoticeTone
+>;
 
 // What the end's summary says, for the hub (with each claim's why) and for a chat app (without).
 export function summaryFacts(d: store.Store, w: store.WatchRow): prompts.Summary {
   const hours = w.context.releasedAt ? Math.round(((w.context.endsAt - w.context.releasedAt) / HOUR_MS) * 10) / 10 : 0;
-  const claims = store.claimsOf(d, w.id).map((c) => ({ text: c.spec.text, state: c.state, detail: c.context.detail }));
+  const claims = store.claimsOf(d, w.id).map((c) => ({
+    id: c.spec.id,
+    text: c.spec.text,
+    state: c.state,
+    detail: c.context.detail,
+    aside: c.context.aside,
+  }));
   const hits = store.hitsOf(d, w.id);
   const broke = hits
     .filter((h) => !h.claim)

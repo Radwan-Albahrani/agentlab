@@ -81,7 +81,6 @@ export class WatchesService extends Context.Service<
       noticesFor: (caller) =>
         Effect.gen(function* noticesFor() {
           const mine = carries(caller);
-          const hub = hubOf(d.ctx);
           const out: Notice[] = [];
           for (const n of yield* repo.waiting()) {
             if (n.called === null ? !mine : n.called.companion !== caller) continue;
@@ -89,6 +88,7 @@ export class WatchesService extends Context.Service<
             if (!w) continue;
             const pr = { title: chatText(w.title, 100), url: w.url, repo: w.repo, number: w.number };
             const { id, kind, tone, text, called, buttons, author } = n;
+            const hub = hubOf(d.ctx, n.watchId);
             out.push({ id, watch: n.watchId, kind, tone, text, pr, hub, called, buttons, author });
           }
           return out;

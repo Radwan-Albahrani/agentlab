@@ -202,7 +202,8 @@ describe('the verdict', () => {
     expect(verdictOf(['confirmed', 'not_observable'], false)).toBe('partly');
     expect(verdictOf(['confirmed', 'failing'], false)).toBe('failed');
     expect(verdictOf(['confirmed', 'set_aside'], false)).toBe('verified'); // a claim set aside is left out
-    expect(verdictOf(['set_aside'], false)).toBe('partly'); // nothing left was confirmed
+    expect(verdictOf(['set_aside'], false)).toBe('unverified'); // nothing left was confirmed
+    expect(verdictOf(['not_confirmed', 'set_aside'], false)).toBe('unverified');
     expect(verdictOf(['confirmed'], true)).toBe('failed');
   });
 
