@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   diskAt,
+  freshStored,
   measureParts,
   sourceOf,
   type Kept,
@@ -66,7 +67,7 @@ describe('the parts kept in the pool', () => {
   test("each counts in its part; the build cache is Docker's own until agentlab's builder holds it in the pool", () => {
     const sub = join(dir, 'pool', '.agentlab');
     for (const f of ['queues', 'releases', 'bun']) mkdirSync(join(dir, f), { recursive: true });
-    const places: Places = { budget: 100e9, pools: [], folders: [], kept: kept(sub), root: '' };
+    const places: Places = { budget: 100e9, pools: [], folders: [], btrfs: false, kept: kept(sub), root: '' };
     const sizes = {
       [join(dir, 'queues')]: 1e8,
       [join(dir, 'releases')]: 5e8,
@@ -77,6 +78,35 @@ describe('the parts kept in the pool', () => {
     expect([before.queues, before.releases, before['build-cache'], before.volumes]).toEqual([1e8, 6e8, 2e9, 3e8]);
     mkdirSync(join(sub, 'build-cache'), { recursive: true });
     expect(measureParts(places, exec(sizes))['build-cache']).toBe(7e9);
+  });
+
+  test("on btrfs the agents' folders count what the scan found stored, and du only what it has not seen", () => {
+    const agents = join(dir, 'agents');
+    for (const f of ['sara', 'omar', 'new']) mkdirSync(join(agents, f), { recursive: true });
+    const places: Places = { budget: 100e9, pools: [], folders: [agents], btrfs: true, kept: [], root: '' };
+    // du on a compressed btrfs: every copy, uncompressed
+    const sizes = {
+      [agents]: 505e9,
+      [join(agents, 'sara')]: 400e9,
+      [join(agents, 'omar')]: 98e9,
+      [join(agents, 'new')]: 7e9,
+    };
+    const pool = (p: Places, scan?: [string, number][]) => measureParts(p, exec(sizes), undefined, new Map(scan)).pool;
+    const scan: [string, number][] = [
+      ['sara', 100e9],
+      ['omar', 42e9],
+      ['gone', 9e9],
+    ];
+    expect(pool(places, scan)).toBe(149e9);
+    expect(pool(places)).toBe(505e9);
+    expect(pool({ ...places, btrfs: false }, scan)).toBe(505e9); // du is right there, and newer
+  });
+
+  test('the scan stands in only while it is under 6 h old', () => {
+    const at = 1_800_000_000_000;
+    const stored = new Map([['sara', 1]]);
+    expect(freshStored(stored, at - 5 * 3_600_000, at)).toBe(stored);
+    expect(freshStored(stored, at - 7 * 3_600_000, at).size).toBe(0);
   });
 
   test('the WSL disk only where there is one', () => {
