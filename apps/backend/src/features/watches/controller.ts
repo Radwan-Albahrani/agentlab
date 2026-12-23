@@ -54,6 +54,7 @@ export class WatchesController extends Context.Service<
                 text: n.text,
                 called: n.called,
                 buttons: n.buttons,
+                author: n.author,
               })),
             })),
           ),

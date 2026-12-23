@@ -223,7 +223,9 @@ export async function startMany(d: WatchDeps, input: StartManyIn) {
           lead.hours,
         )
       : prompts.say.started(must(d, lead.id), lead.hours);
-  store.notify(d, lead.id, 'started', words);
+  // the owner reads one line for them all; each PR's author hears of their own
+  for (const s of fresh)
+    store.notify(d, s.id, 'started', s === lead ? words : '', [], prompts.say.startedAuthor(must(d, s.id), s.hours));
   return { batch, started, left };
 }
 
@@ -248,6 +250,7 @@ async function startOne(d: WatchDeps, input: StartIn, batch: string, inBatch = f
     repo: ref.repo,
     number: ref.number,
     title: pr.title,
+    author: pr.author,
     url: pr.url,
     pr: stagesOf(pr),
     called: input.called ?? null,
@@ -261,7 +264,10 @@ async function startOne(d: WatchDeps, input: StartIn, batch: string, inBatch = f
   });
   store.log(d, id, input.by || 'the owner', `started a ${hours} h watch`);
   if (pr.state === 'MERGED') store.move(d, id, { type: 'merged', sha: pr.mergeSha });
-  if (!inBatch) store.notify(d, id, 'started', prompts.say.started(must(d, id), hours));
+  if (!inBatch) {
+    const w = must(d, id);
+    store.notify(d, id, 'started', prompts.say.started(w, hours), [], prompts.say.startedAuthor(w, hours));
+  }
   await d.jobs.add('watch-explore', { watchId: id }, { id: `explore-${id}-0` });
   await schedule(d, id);
   return { id, ...ref, hours, again: false };
@@ -800,8 +806,8 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
   const after = must(d, w.id);
   if (!confirm && after.config) store.keepConfig(d, w.repo, after.config, 'its last watch');
   const state = store.move(d, w.id, { type: 'validated', confirm });
-  const notFollowed = prompts.say.armed(after, followed.length, dropped.size, hubOf(d.ctx));
-  if (notFollowed) store.notify(d, w.id, 'started', notFollowed);
+  if (state !== 'needs_you' || dropped.size)
+    store.notify(d, w.id, 'started', prompts.say.armed(after, followed.length, dropped.size, hubOf(d.ctx)));
   if (state === 'needs_you') askConfirmOf(d, must(d, w.id));
   await afterMove(d, w.id);
 }
@@ -839,13 +845,15 @@ export async function release(d: WatchDeps, data: { watchId: string }): Promise<
   store.patchWatch(d, w.id, {
     pr: stagesOf(pr),
     ...(pr.title && pr.title !== w.title ? { title: pr.title } : {}),
+    ...(pr.author ? { author: pr.author } : {}),
   });
   if (pr.state === 'CLOSED' && store.moveIf(d, w.id, { type: 'closed' })) {
     store.notify(d, w.id, 'summary', prompts.say.expired(must(d, w.id), 'it was closed without merging'));
     await schedule(d, w.id);
     return;
   }
-  if (pr.state === 'MERGED' && !w.context.merged) store.moveIf(d, w.id, { type: 'merged', sha: pr.mergeSha });
+  const landed =
+    pr.state === 'MERGED' && !w.context.merged && Boolean(store.moveIf(d, w.id, { type: 'merged', sha: pr.mergeSha }));
   const now = must(d, w.id);
   const settled = settledConfig(now);
   if (now.context.merged && settled) {
@@ -877,6 +885,7 @@ export async function release(d: WatchDeps, data: { watchId: string }): Promise<
   }
   await followFixes(d, w.id);
   const after = must(d, w.id);
+  if (landed && !after.context.releasedAt) store.notify(d, w.id, 'released', prompts.say.landed(after));
   if (!after.context.releasedAt && d.ctx.now() - after.created > AGE_MS && store.moveIf(d, w.id, { type: 'aged' })) {
     store.notify(d, w.id, 'summary', prompts.say.expired(must(d, w.id), 'it was not released within 7 days'));
   }

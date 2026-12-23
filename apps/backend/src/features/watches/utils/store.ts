@@ -5,6 +5,7 @@ import type { NoticeButton, NoticeKind } from '@agentlab/core/watch';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import type { WatchFiles } from '@/features/watches/folder.service.ts';
 import type { CheckRow, ClaimRow, HitRow, WatchRow, WatchStore } from '@/features/watches/repository.ts';
+import { withoutHub } from './prompts.ts';
 import { signedApproval } from './approval.ts';
 import { moveClaim, restoreClaim, type ClaimEvent, type ClaimState } from '@/features/watches/claim.machine.ts';
 import {
@@ -212,13 +213,33 @@ export function fixHolder(hits: HitRow[], hit: HitRow): HitRow {
   return (by && hits.find((h) => h.id === by)) || hit;
 }
 
-// A notice for the chat the watch was asked from (its companion carries it). A watch started in T3 or on the hub posts
-// to no chat app: its card on the hub (and Needs you) and its T3 chat show it.
-export function notify(s: Store, watchId: string, kind: NoticeKind, text: string, buttons: NoticeButton[] = []): void {
+// What the PR's author hears too: how it goes, never what waits on the owner or a fix of theirs to merge.
+const FOR_AUTHOR: ReadonlySet<NoticeKind> = new Set(['started', 'released', 'severe', 'claim', 'hit', 'summary']);
+
+// A notice for the chat the watch was asked from, or the owner's own when that was T3 or the hub (a companion carries it),
+// and for the PR's author in theirs (`author`: in these words).
+export function notify(
+  s: Store,
+  watchId: string,
+  kind: NoticeKind,
+  text: string,
+  buttons: NoticeButton[] = [],
+  author = withoutHub(text),
+): void {
   const row = watchRow(s, watchId);
-  if (!row?.called) return;
+  if (!row) return;
+  const words = author.includes(row.url) ? author : `${author} ${row.url}`;
   const id = `${watchId}-${kind}-${s.ctx.now()}-${crypto.randomUUID().slice(0, 8)}`;
-  s.repo.addNotice({ id, watchId, kind, text, called: row.called, buttons, created: s.ctx.now() });
+  s.repo.addNotice({
+    id,
+    watchId,
+    kind,
+    text,
+    called: row.called,
+    author: row.author && FOR_AUTHOR.has(kind) ? { login: row.author, text: words } : null,
+    buttons,
+    created: s.ctx.now(),
+  });
 }
 
 export function waitingNotices(s: Store) {
