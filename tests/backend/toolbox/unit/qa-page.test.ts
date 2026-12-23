@@ -7,15 +7,17 @@ import { join } from 'node:path';
 const IMAGE = join(import.meta.dir, '..', '..', '..', '..', 'image');
 // a browser whose pages take a picture and whose Chrome ends when it is told to
 const PLAYWRIGHT = `exports.chromium = { connectOverCDP: async () => {
-  const contexts = []; const left = [];
+  const contexts = []; const left = []; const said = [];
   const context = () => {
     const c = { limit: 45000, pages: () => [page], setDefaultTimeout: (ms) => { c.limit = ms; }, browser: () => browser,
       storageState: async () => 'signed in', newPage: async () => page, close: async () => { contexts.splice(contexts.indexOf(c), 1); } };
-    const page = { viewportSize: () => null, url: () => 'http://localhost/open', context: () => c, screenshot: async ({ path }) => require('fs').writeFileSync(path, 'png') };
+    c.newCDPSession = async () => ({ send: async (what, how) => said.push(how?.playbackRate) });
+    const page = { on: () => {}, addInitScript: async () => {}, evaluate: async () => {}, waitForTimeout: async (ms) => said.push('wait ' + ms),
+      viewportSize: () => null, url: () => 'http://localhost/open', context: () => c, screenshot: async ({ path }) => require('fs').writeFileSync(path, 'png') };
     contexts.push(c);
     return page;
   };
-  const browser = { contexts: () => contexts, open: context, newContext: async (o) => { const p = context(); p.made = o; return p.context(); }, on: (name, fn) => left.push(fn), newBrowserCDPSession: async () => ({ send: async () => {} }) };
+  const browser = { said, contexts: () => contexts, open: context, newContext: async (o) => { const p = context(); p.made = o; return p.context(); }, on: (name, fn) => left.push(fn), newBrowserCDPSession: async () => ({ send: async () => {} }) };
   return browser;
 } };`;
 
@@ -141,6 +143,20 @@ describe('an open page', () => {
     expect(late.out).toBe('loaded, move http://localhost/two, load http://localhost/two');
     expect((await page('goes', step(true, true))).out).toBe('loaded, load http://localhost/two');
     expect((await page('goes', step(false, true, 'http://other.test/'))).out).toBe('loaded, load http://other.test/');
+  });
+
+  test('a page of the session has the fast clock, says so once, and takes the pace a step sets', async () => {
+    const first = await page(
+      'clock',
+      `state.page = await (await browser.newContext()).newPage(); await state.page.waitForTimeout(500); return browser.said`,
+    );
+    expect(first.err).toContain('clock runs 5 times as fast');
+    expect(first.out).toBe(`[ undefined, 5, 'wait 100' ]`);
+    const next = await page(
+      'clock',
+      `await pace(page, 1); await page.waitForTimeout(500); return browser.said.slice(3)`,
+    );
+    expect(next.out).toBe(`[ 1, 'wait 500' ]`);
   });
 
   test('ends when told, with nothing left behind, and a new one starts from nothing', async () => {

@@ -433,7 +433,10 @@ for word in the first message of every QA child: a child sees only what you send
      it goes. Never launch a browser of your own: a few of them stall the machine for everyone, and a fourth is refused.
    - Loading an address again is the slow part of a step: move inside the app by its links and its back button, or with
      \`await go(page, address, page.getByText(...))\` in a step, which waits for what only that address shows. Read many
-     values in one go. A failure found after moving is confirmed once on a fresh load. A step is ended after 2 minutes, with its page.
+     values in one go. A failure found after moving is confirmed once on a fresh load.
+     The clock of an open page runs faster than the real one, so animations, debounces and waitForTimeout pass quickly.
+     A claim about time, speed or the motion of a gesture runs after \`await pace(page, 1)\`, and a failure is confirmed
+     that way before it is reported. A step is ended after 2 minutes, with its page.
    - All widths, languages and themes of a claim are checked in one go, by resizing or switching in place where the page
      allows it instead of loading again. The same check over many records, settings, languages or copies is one step with
      \`sweep(page, cases, async (tab, item) => { ... })\`, which hands the cases to a few tabs side by side: never a loop
