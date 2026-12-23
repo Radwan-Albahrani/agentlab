@@ -18,18 +18,29 @@ let pool: Pool = { tabs: [], open: '' };
 beforeEach(() => {
   [opened, closed, loads, sheets, pool] = [[], 0, 0, [], { tabs: [], open: '' }];
 });
+const done = Promise.resolve();
 const browser = {
   opened: (what: string) => opened.push(what),
-  newContext: async () => {
-    const context = { setDefaultTimeout: () => {}, newPage: async () => page, close: async () => closed++ };
+  newContext: () => {
+    const context = {
+      setDefaultTimeout: () => {},
+      newPage: () => page,
+      close: () => {
+        closed++;
+        return done;
+      },
+    };
     const page = {
       context: () => context,
       on: () => {},
       url: () => 'http://app/',
-      goto: async () => loads++,
-      waitForTimeout: async () => {},
-      setContent: async (html: string) => sheets.push(html),
-      screenshot: async ({ path }: { path: string }) => writeFileSync(path, 'jpg'),
+      goto: () => Promise.resolve(loads++),
+      waitForTimeout: () => done,
+      setContent: (html: string) => Promise.resolve(sheets.push(html)),
+      screenshot: ({ path }: { path: string }) => {
+        writeFileSync(path, 'jpg');
+        return done;
+      },
     };
     return context;
   },
@@ -49,8 +60,8 @@ async function run(checks: string, only: string[] = [], reset = ''): Promise<str
     path,
     only,
     out: join(dir, 'shots'),
-    go: async () => {},
-    pace: async () => {},
+    go: () => done,
+    pace: () => done,
     log: (line) => lines.push(line),
   });
   return lines.join('\n');
@@ -118,6 +129,7 @@ describe('its pages', () => {
 });
 
 test('a file without checks, or a name none has, says so', async () => {
-  await expect(run('')).rejects.toThrow('the file has no checks');
-  await expect(run(`check('a', async () => 1)`, ['b'])).rejects.toThrow('no check has b in its name');
+  const why = (ran: Promise<string>) => ran.catch((error: unknown) => String(error));
+  expect(await why(run(''))).toContain('the file has no checks');
+  expect(await why(run(`check('a', async () => 1)`, ['b']))).toContain('no check has b in its name');
 });

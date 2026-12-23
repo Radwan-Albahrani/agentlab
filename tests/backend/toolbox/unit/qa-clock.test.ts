@@ -89,7 +89,7 @@ describe('a rest', () => {
       setInterval,
       clearTimeout,
       clearInterval,
-      Event: class {},
+      Event: { prototype: {} },
       qaRest: async (_ms: number) => {},
     };
     start(p as never, 1);
