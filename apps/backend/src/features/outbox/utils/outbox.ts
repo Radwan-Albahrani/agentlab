@@ -99,8 +99,11 @@ export async function tick(task: Task): Promise<void> {
       throw error;
     }
   }
-  const r = Object.keys(store.reviewOf(task)).length ? useService(OutboxService, (s) => s.review(box)) : null;
-  if (typeof r === 'object' && r !== null && !Array.isArray(r)) reviews.handOver(task, box, r as Json);
+  if (!Object.keys(store.reviewOf(task)).length) return;
+  const code = useService(OutboxService, (s) => s.code(box));
+  const r = useService(OutboxService, (s) => s.review(box));
+  if (isRecord(r)) reviews.handOver(task, box, r);
+  else if (isRecord(code)) reviews.handCode(task, box, code);
 }
 
 // Is `low` (a lowercase "to") this user's name, as the agent was told it: the saved name, or "a contact with no saved name".

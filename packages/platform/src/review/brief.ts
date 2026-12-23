@@ -400,7 +400,10 @@ for word in the first message of every QA child: a child sees only what you send
    What more than one group needs and the kit lacks (a signed-in browser helper, a stand-in for an outside service, common
    test data) goes into the kit and its ${KIT_FILES.manifest} list, for every review after this one, never into this review's own folder. The kit has it already? Then
    it is used as it is and named in the plan: nobody writes a second helper.
-2. The groups: two or three of about equal work; one when there are four claims or fewer. Claims that only read, or write
+2. QA is DONE, every claim of it, 10 minutes after the groups start. The way there is more hands and less waiting, never a
+   claim left out. The groups: about one for every six claims, two to four of equal work (a claim with many cases counts
+   double); one when there are four claims or fewer. A group that has more than half of its claims open after 5 minutes
+   ends its turn with what it has and names the open ones, and you start two children on those at once, on the same copy. Claims that only read, or write
    only what their own user owns, share a copy, each group with a user of its own. A group whose claims change what the
    others see (settings of the whole app, a stopped service, a failing one, a migration) gets a copy of its own: another
    server process on its own port, on its own database cloned from the seeded one (Postgres: createdb -T, with nothing
@@ -419,30 +422,31 @@ for word in the first message of every QA child: a child sees only what you send
      every sheet, and at the single shot where something seems off. \`qa-browser shots\` without a plan prints the format; the
      kit's run folder has a shots.json with the addresses, sign-in and variants filled in, when it was made for it. Never
      write a script that loads the same page again for another width or language.
-   - Everything that has to be used (a flow, a form, a permission, a key, a hover) is tried on a page that stays open:
-     \`qa-browser page <name>\` runs the Playwright code on its standard input against that page and prints what it logs
-     (without a step it says how). The first step opens the page signed in, with the kit's browser helper when there is one,
-     and puts what the later steps use on \`state\`. After that a step takes a second and hardly ever waits. Try a few things
-     of a claim per step, read what it printed, send the next one. A step that fails leaves the page as it is, with a
-     picture: look and go on from there, never open and sign in again for it. One open page per group, named after the run
-     and the group (a second one only to compare with the base; each holds memory all reviews share); \`qa-browser page <name> end\` when the group is done.
-   - \`qa-browser run node <script>\` is only for what one open page cannot do: several people at once, a load repeated to
-     measure it. It waits for a free slot (all reviews share them, first come first served) and puts the address of a Chrome
-     that is already open in QA_BROWSER: the script connects to it (chromium.connectOverCDP(process.env.QA_BROWSER)), with a
-     browser context of its own that it closes at the end. It is ended after 2 minutes, so it does one thing and prints as
-     it goes. Never launch a browser of your own: a few of them stall the machine for everyone, and a fourth is refused.
-   - Loading an address again is the slow part of a step: move inside the app by its links and its back button, or with
-     \`await go(page, address, page.getByText(...))\` in a step, which waits for what only that address shows. Read many
-     values in one go. A failure found after moving is confirmed once on a fresh load.
-     The clock of an open page runs faster than the real one, so animations, debounces and waitForTimeout pass quickly.
-     A claim about time, speed or the motion of a gesture runs after \`await pace(page, 1)\`, and a failure is confirmed
-     that way before it is reported. A step is ended after 2 minutes, with its page.
-   - All widths, languages and themes of a claim are checked in one go, by resizing or switching in place where the page
-     allows it instead of loading again. The same check over many records, settings, languages or copies is one step with
-     \`sweep(page, cases, async (tab, item) => { ... })\`, which hands the cases to a few tabs side by side: never a loop
-     that loads them one after another. A case is what needs a load; its widths go inside it, by resizing the tab.
-   - The group's claims come first, all of them. Extra probes from the lead come after them while the group is under 15
-     minutes; the report lists those it did not get to.
+   - Everything that has to be used (a flow, a form, a permission, a key, a hover) goes through \`qa-browser check <file.mjs>\`.
+     WRITE EVERY CHECK OF EVERY CLAIM FIRST, into one file, then run it ONCE: it runs them side by side, dozens in under a
+     minute, and prints one table with the head beside the base and picture sheets to LOOK at. Trying claims one after another,
+     a script or a step each, is what made QA take an hour: never do that. Run without a file it prints the format; read
+     it before you write. To know what to click, read the components and their tests, not the page. The steps are:
+     a. Read the claims and the code they touch, and write the file: per claim its normal use, its edges and its misuse, for
+        every width, language and theme it concerns (a loop over cases is one line). Open with the kit's browser helper.
+     b. Run it. Look at the table and at every sheet.
+     c. Fix the checks that were wrong themselves (a selector, a missing wait) all at once, add what the pictures made you
+        doubt, and run only those again, by a part of their name. Two or three runs are a whole group.
+     A check that fails was already run twice, the second time on a new page at the real clock: that is its confirmation. A
+     check stands alone, asserts or returns what it saw, and waits for things, not for time. A check that cannot fail is no
+     check: assert what the claim promises, and compare with the base what it says has changed.
+   - \`qa-browser page <name>\` keeps one page open and runs steps on it. It is for finding out how something works or why a
+     check fails, a few steps, never for going through claims: it takes 15 steps and then refuses. End it when you are done.
+   - \`qa-browser run node <script>\` is only for what neither can do: many people at once, a load repeated to measure it. It
+     gives the script the address of an open Chrome in QA_BROWSER (chromium.connectOverCDP) and is ended after 2 minutes.
+     Never launch a browser of your own: a few of them stall the machine for everyone, and a fourth is refused.
+   - The clock of these pages runs faster than the real one, so animations and debounces pass quickly, and waitForTimeout
+     ends as soon as the page has nothing left to do. Clicks, taps, keys, camera moves and looking end up the same. Only a claim
+     that measures time or speed, or that is about a drag, a fling or the wheel, gets \`slow: true\` on its check.
+   - The group's claims come first, all of them. Extra probes from the lead come after them, while the 10 minutes last;
+     the report lists those it did not get to.
+   - A case is run once. It is run again (three times) only when chance is what the claim is about: a race, the order
+     things load in, something that failed before.
    - It uses the kit's tools (what its ${KIT_FILES.manifest} lists; ${KIT_FILES.readme} when there is no ${KIT_FILES.manifest}), such as a browser helper
      that is signed in with outside services answered, and writes only what its claim adds.
    - While something slow runs (a build, a test run), in the background with a log, it goes on with another claim.

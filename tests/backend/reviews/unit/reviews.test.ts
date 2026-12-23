@@ -46,6 +46,7 @@ import { say } from '@agentlab/platform/chat/when';
 import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { FakeGitHub, PATCH, REPO } from '#tests/backend/support/companion/fakes/github.ts';
 import { claudeView } from '#tests/support/t3-models.ts';
+import { outboxTick } from '#tests/backend/support/companion/outbox-pass.ts';
 import { agentSends } from '#tests/backend/support/companion/helpers-decisions.ts';
 import { askReview, holdReviews, type ReviewQueue } from '#tests/backend/support/companion/helpers-reviews.ts';
 import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
@@ -783,6 +784,60 @@ describe('publishing', () => {
     expect(String(posts[1]?.['body'])).toContain('Retry duplicates the charge');
     expect(String(posts[1]?.['body'])).toContain('/api/f.py#L11-L12');
     expect(String(posts[1]?.['body'])).not.toContain('suggestion');
+  });
+
+  test('code findings are posted while qa runs, and the whole hand-over posts only what is new', async () => {
+    const task = await started();
+    const posts = () => gh.calls.filter((c) => c[0] === 'POST' && c[1].endsWith('/reviews')).map((c) => c[2] ?? {});
+    const threads = [{ id: 'T_MINE', action: 'fixed', note: 'Guarded now.' }];
+    mkdirSync(boxOf(task), { recursive: true });
+    writeFileSync(join(boxOf(task), 'code.json'), JSON.stringify({ head: A40, findings: FINDINGS, threads }));
+    await outboxTick(task);
+    await settled();
+    expect(posts()).toHaveLength(1);
+    expect(String(posts()[0]?.['body'])).toContain('QA is still running');
+    expect([batchPrs()[0]?.state, task.review?.published]).toEqual(['reviewing', undefined]);
+    expect(cardNow(cardTs())).toContain('code review done: 2 findings (1 blocking)');
+    const closed = gh.mutations.length;
+
+    const qa = { title: 'The menu covers the button', severity: 'blocking', lane: 'qa', body: 'At 320 px.' };
+    await finish(task, { head: A40, findings: [...FINDINGS, qa], threads, qa: { verdict: 'fail' } });
+    expect(posts()).toHaveLength(2);
+    expect(String(posts()[1]?.['body'])).toContain('The menu covers the button');
+    expect(String(posts()[1]?.['body'])).not.toContain('Old helper still called');
+    expect(posts()[1]?.['comments']).toEqual([]);
+    expect(gh.mutations).toHaveLength(closed);
+    expect(task.review?.counts).toMatchObject({ findings: 3, blocking: 2, open: 0 });
+  });
+
+  test('when nothing is new after the code findings, no second review is posted', async () => {
+    const task = await started();
+    const threads = [{ id: 'T_MINE', action: 'fixed', note: 'Guarded now.' }];
+    const data = { head: A40, findings: FINDINGS, threads };
+    reviews.handCode(task, boxOf(task), data);
+    await finish(task, { ...data, qa: { verdict: 'pass' } });
+    expect(gh.calls.filter((c) => c[1].endsWith('/reviews') || c[1].endsWith('/reactions'))).toHaveLength(1);
+    expect(task.review?.url).toBe(task.review?.early?.url);
+    expect(messages().at(-1)?.['text']).toBe(`Review of ${REPO}#5922: changes requested`);
+  });
+
+  test('code findings that could not be posted early are posted with the whole hand-over', async () => {
+    const task = await started();
+    spyOn(pulls, 'postReview').mockRejectedValueOnce(new GitHubError({ status: 503, detail: 'away' }));
+    reviews.handCode(task, boxOf(task), { head: A40, findings: FINDINGS });
+    await finish(task, { head: A40, findings: FINDINGS, qa: { verdict: 'pass' } });
+    const posts = gh.calls.filter((c) => c[1].endsWith('/reviews'));
+    expect(posts).toHaveLength(1);
+    expect(String(posts[0]?.[2]?.['body'])).toContain('Old helper still called');
+  });
+
+  test('clean code says so while qa runs, and approves nothing yet', async () => {
+    const task = await started();
+    reviews.handCode(task, boxOf(task), CLEAN);
+    await settled();
+    expect(gh.calls.filter((c) => c[1].endsWith('/reviews') || c[1].endsWith('/reactions'))).toEqual([]);
+    await finish(task, { ...CLEAN, qa: { verdict: 'pass' } });
+    expect(gh.calls.filter((c) => c[1].endsWith('/reactions'))).toHaveLength(1);
   });
 
   test('no thumbs up while an earlier blocking finding still stands', async () => {

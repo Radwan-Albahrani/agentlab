@@ -383,12 +383,22 @@ interface Submitted {
 }
 
 // The URL of a review the App posted on `head` at or after `since` (epoch ms), or null: what a resumed publish looks for
-// before it posts again.
-export async function postedSince(app: GitHub, f: Target, head: string, since: number): Promise<string | null> {
+// before it posts again; `but`: one it posted earlier in the same run.
+export async function postedSince(
+  app: GitHub,
+  f: Target,
+  head: string,
+  since: number,
+  but = '',
+): Promise<string | null> {
   const bot = `${await app.slug()}[bot]`;
   const all = await app.pages<Submitted>(`/repos/${f.repo}/pulls/${f.number}/reviews`, f.installation);
   const found = all.find(
-    (x) => x.user?.login === bot && x.commit_id === head && Date.parse(x.submitted_at ?? '') >= since,
+    (x) =>
+      x.user?.login === bot &&
+      x.commit_id === head &&
+      Date.parse(x.submitted_at ?? '') >= since &&
+      (!but || x.html_url !== but),
   );
   return found ? (found.html_url ?? f.url) : null;
 }

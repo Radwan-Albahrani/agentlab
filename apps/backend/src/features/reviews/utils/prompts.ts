@@ -54,6 +54,16 @@ export function lead(f: Facts, { owner, box, workdir, project, rereview, plan, m
   const advised = plan
     ? `\nAdd "advised": <${advisedOf(plan)}> and "escalations" (every climb: {"to": "deep" | "top", "by": "<the lane or child that asked>", "reason": "<why>"}, [] for none) to review.json.`
     : '';
+  const early =
+    !plan || plan.lanes.some((l) => l.id === 'd')
+      ? `The moment steps 5 and 6 are done, and QA is still running, write ${box}/code.json: {"head": "${f.head}", "findings": [...], "threads": [...]}, in
+the shapes of step 7. The companion posts it at once: nobody waits for QA to read the code review. Do it with no findings
+too, never wait for QA with it, and skip it only when QA has reported already. Then go on with QA. Step 7 stays whole:
+review.json has every finding again, the ones of code.json word for word, and QA's beside them; what is posted already
+is not posted twice.
+
+`
+      : '';
   return `Review and QA pull request ${repo}#${n}: "${f.title}" by ${f.author}, for ${owner}. ${f.url}
 Head ${f.head} (${f.head_ref}) into ${f.base_ref} (${f.base}).${again}
 
@@ -86,7 +96,7 @@ briefly), "update" (still a problem but its details changed: give the whole rewr
 comment in place), or leave it out when it stands as written. Never report one of these again as a new finding, and
 never call one fixed just because a commit message says so.
 
-## 7. Hand it to the companion
+${early}## 7. Hand it to the companion
 This step always runs and ends your turn, in this order: qa.md (when QA ran), review.json, settle, the one-line
 summary. Without review.json nothing reaches the PR and the review counts as failed, however clean it was.
 

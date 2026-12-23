@@ -9,6 +9,7 @@
 # It ends the command after QA_BROWSER_LIMIT seconds: past that a script loads page after page that it could resize.
 # `qa-browser page <name>` runs a step against a page that stays open between steps, in a Chrome of its own (qa-page.ts). The
 # step that opens it takes a slot; the ones after it only take turns when there are more of them than processors.
+# `qa-browser check <file>` runs all the checks of a file at once on pages it keeps open for the next run (qa-check.ts).
 # `qa-browser shots <plan.json>` takes pictures of pages at every width, language and theme in one go (qa-shots.ts).
 PORT=${QA_BROWSER_PORT:-9333}
 up() { curl -fs -m 2 -o /dev/null "http://127.0.0.1:$1/json/version"; }
@@ -35,15 +36,21 @@ chrome_on() {
 }
 
 mode=${1:-}
-[[ "${mode}" == run || "${mode}" == shots || "${mode}" == page ]] || { chrome_on "${PORT}"; echo "http://127.0.0.1:${PORT}"; exit; }
+[[ "${mode}" == run || "${mode}" == shots || "${mode}" == page || "${mode}" == check ]] || { chrome_on "${PORT}"; echo "http://127.0.0.1:${PORT}"; exit; }
 
 shift
 QA_BROWSER_SELF=$(readlink -f "$0")
 export QA_BROWSER_SELF
-[[ "${mode}" == run ]] || set -- node "${QA_BROWSER_LIB:-${QA_BROWSER_SELF%/*}/../lib/agentlab}/qa-${mode}.ts" "$@"
-[[ $# -gt 0 ]] || { echo "usage: qa-browser [run <command> | page <name> | shots <plan.json>]" >&2; exit 2; }
-page_ended() { echo "qa-browser: the step ran over ${limit} s, so its page was closed. Send small steps." >&2; }
 limit=${QA_BROWSER_LIMIT:-120}
+# a run of checks is a step on pages of its own, which belong to its file
+if [[ "${mode}" == check ]]; then
+  file=$(readlink -f "${1:-}") || file=
+  mode=page limit=600
+  set -- "check-$(cksum <<<"${file}" | cut -d' ' -f1)" --check "${file}" "${@:2}"
+fi
+[[ "${mode}" == run ]] || set -- node "${QA_BROWSER_LIB:-${QA_BROWSER_SELF%/*}/../lib/agentlab}/qa-${mode}.ts" "$@"
+[[ $# -gt 0 ]] || { echo "usage: qa-browser [run <command> | check <file> | page <name> | shots <plan.json>]" >&2; exit 2; }
+page_ended() { echo "qa-browser: the step ran over ${limit} s, so its page was closed. Send small steps." >&2; }
 [[ "${mode}" != shots ]] || limit=900 # a big plan is many pages, each loaded once
 # one set of slots for all scripts, whichever port they ask for: a second Chrome does not bring more processors
 slot=${QA_BROWSER_SLOT:-/tmp/qa-browser.slot}

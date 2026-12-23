@@ -87,6 +87,12 @@ export function waitLine(why: WaitWhy, until?: number): string {
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
+// What a running review says once its code findings are posted, and only QA is left.
+function codeDone(e: ReviewEntry): string {
+  const summary = taskOf(e.task ?? '')?.review?.early?.summary;
+  return summary ? `code review done: ${summary} · QA is running` : '';
+}
+
 // What an entry says of itself in a few words, the one phrase the card line, the hub's row and the status line take their
 // wait wording from: the usage limit and the sign-in name what holds it (and until when), the other waits read as the machine
 // words them, and the rest is the card's label.
@@ -97,6 +103,7 @@ export function reads(e: ReviewEntry): string {
   const c = e.counts ?? NO_COUNTS;
   const blocking = c.blocking + c.open_blocking;
   const base = LOOK[st][1];
+  if (st === 'reviewing') return codeDone(e) || base;
   if (st === 'changes' && blocking) return `${base} · ${blocking} blocking`;
   if (st === 'approved' && c.findings + c.open) return `${base} · ${plural(c.findings + c.open, 'finding')}`;
   return base;
@@ -132,7 +139,9 @@ export function standing(e: ReviewEntry, job: JobState | null = null): Standing 
   if (st === 'reviewing') {
     const bits = ['Reviewing', ...(e.began ? [`started ${say(e.began, 'near')}`] : [])];
     const n = taskOf(e.task ?? '')?.workers_said ?? 0;
-    if (n) bits.push(`${plural(n, 'reviewer')} on it`);
+    const done = codeDone(e);
+    if (done) bits.push(done);
+    else if (n) bits.push(`${plural(n, 'reviewer')} on it`);
     return { phase: 'drafting', status: { detail: bits.join(' · ') } };
   }
   if (st === 'waiting') {
