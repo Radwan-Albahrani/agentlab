@@ -93,20 +93,25 @@ function codeDone(e: ReviewEntry): string {
   return summary ? `code review done: ${summary} · QA is running` : '';
 }
 
-// What an entry says of itself in a few words, the one phrase the card line, the hub's row and the status line take their
+// What an entry says of itself in a few words, the one phrase the hub's row and the status line take their
 // wait wording from: the usage limit and the sign-in name what holds it (and until when), the other waits read as the machine
 // words them, and the rest is the card's label.
 export function reads(e: ReviewEntry): string {
   const st = look(e);
   if (st === 'limited') return waitWords('limit', e.wait?.until);
   if (st === 'signedout') return waitWords('sign_in');
-  const c = e.counts ?? NO_COUNTS;
-  const blocking = c.blocking + c.open_blocking;
   const base = LOOK[st][1];
   if (st === 'reviewing') return codeDone(e) || base;
-  if (st === 'changes' && blocking) return `${base} · ${blocking} blocking`;
-  if (st === 'approved' && c.findings + c.open) return `${base} · ${plural(c.findings + c.open, 'finding')}`;
-  return base;
+  return [base, tally(e)].filter(Boolean).join(' · ');
+}
+
+// What a review that ended found, in a few words.
+function tally(e: ReviewEntry): string {
+  const st = look(e);
+  const c = e.counts ?? NO_COUNTS;
+  const blocking = c.blocking + c.open_blocking;
+  if (st === 'changes' && blocking) return `${blocking} blocking`;
+  return st === 'approved' && c.findings + c.open ? plural(c.findings + c.open, 'finding') : '';
 }
 
 // What the hub's row says of a review not started yet, capital first: why it waits, else that it is starting. `slotFree`:
@@ -169,16 +174,27 @@ export function statusNote(e: ReviewEntry, job: JobState | null): string {
 
 export const NO_COUNTS: Counts = { findings: 0, blocking: 0, open: 0, open_blocking: 0, qa: '' };
 
-// One PR's short line on the card; the details are in its reply in the thread.
+const KIND = /^[a-z]+(?:\([^)]*\))?!?:\s*/i; // a title's "feat(api): "
+
+// One PR's short line under its group on the card; the details are in its reply in the thread.
 export function line(e: ReviewEntry): string {
-  const [icon] = LOOK[look(e)];
-  const label = reads(e);
   const pr = `[#${(e.id ?? '').split('#').at(-1)}](${e.link || e.url})`;
   const names = askers(e)
     .map((a) => askerName(a))
     .join(', ');
-  const asker = names ? ` · for ${names}` : '';
-  return `${icon} ${pr}${e.title ? ` ${clip(e.title, 40)}` : ''} · ${label}${asker}`;
+  const title = clip((e.title ?? '').replace(KIND, ''), 40);
+  const told = look(e) === 'reviewing' ? codeDone(e) : tally(e);
+  return `- ${[`${pr} ${title}`.trim(), told, names ? `for ${names}` : ''].filter(Boolean).join(' · ')}`;
+}
+
+// The card's reviews, those in the same state together under its name.
+function groups(prs: readonly ReviewEntry[]): string[] {
+  return LOOK_ORDER.flatMap((l) => {
+    const those = prs.filter((e) => look(e) === l);
+    const [icon, label] = LOOK[l];
+    if (!those.length) return [];
+    return [[`${icon} **${label.charAt(0).toUpperCase()}${label.slice(1)}**`, ...those.map(line)].join('\n')];
+  });
 }
 
 // When the paused reviews can go on: the latest reset time any of them gave, or null.
@@ -218,8 +234,7 @@ export function cardOf(b: ReviewBatch): [string, string, string] {
     ['replaced', count('replaced')],
   ];
   const bits = parts.filter(([, c]) => c).map(([label, c]) => `${c} ${label}`);
-  const ordered = [...prs].sort((x, y) => LOOK_ORDER.indexOf(look(x)) - LOOK_ORDER.indexOf(look(y)));
-  const summary = [...ordered.map(line), ...stacks.map(stackLine)].join('\n');
+  const summary = [...groups(prs), ...stacks.map(stackLine)].join('\n\n');
   let phase: Standing['phase'] = 'drafting';
   let status: Standing['status'] = {};
   let hint = '';

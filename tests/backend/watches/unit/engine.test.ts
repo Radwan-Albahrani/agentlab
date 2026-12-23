@@ -2774,7 +2774,7 @@ describe('a colleague’s fix the watch adopts', () => {
     expect([state(id), row(id).context.endsAt - ends]).toEqual(['watching', 2 * HOUR_MS]);
     expect(row(id).log.at(-1)?.what).toBe('extended it by 2 h: waiting for a release that includes #144');
     expect(notices().at(-1)?.[1]).toMatch(
-      /^#123: waiting for a release that includes #144, watching 2 h longer \(until .+\)\.$/,
+      /^#123: waiting for a release that includes #144\. Watching 2 h longer, until .+\.$/,
     );
     // a window that is over (the owner stopping the wait on it, a fix's wait) ends as before: the issue was not seen
     // fixed, so the watch did not work
@@ -2969,7 +2969,7 @@ describe('notices and the owner’s controls', () => {
     await checked(id, verdict('working'));
     await checked(id, verdict('working'));
     const said = notices().at(-1)?.[1] ?? '';
-    expect(said).toStartWith('#123 "channel urgent evil·test see sam pay errors xxx');
+    expect(said).toStartWith('#123 "channel urgent evil·test see sam pay errors…"');
     expect(said).not.toMatch(/[<>*`@|!]/);
   });
 
@@ -3159,7 +3159,7 @@ describe('notices and the owner’s controls', () => {
     });
     expect(unsureNotices().map((n) => n[0])).toEqual(['released']);
     expect(unsureNotices()[0]?.[1]).toMatch(
-      /^#123: still unsure about "stops the payment timeouts", watching 2 h longer \(until .+\)\.$/,
+      /^#123: still unsure about "stops the payment timeouts"\. Watching 2 h longer, until .+\.$/,
     );
     await ended(id); // still unsure at the new end: again
     expect([state(id), row(id).context.endsAt, extendedLogs(id).length]).toEqual(['watching', endsAt + 4 * HOUR_MS, 2]);

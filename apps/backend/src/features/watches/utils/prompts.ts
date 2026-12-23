@@ -362,7 +362,12 @@ export function chatText(s: string, max = 80): string {
     .replace(/(?<=[\p{L}\p{N}])\.(?=\p{L})/gu, '·')
     .replace(/\s+/g, ' ')
     .trim();
-  return plain.length > max ? `${plain.slice(0, max - 1).trimEnd()}…` : plain;
+  return plain.length > max
+    ? `${plain
+        .slice(0, max)
+        .replace(/\s+\S*$/, '')
+        .slice(0, max - 1)}…`
+    : plain;
 }
 
 // A call's arguments for a chat app: one line of code, without what could mention, link or close the code span.
@@ -469,7 +474,7 @@ export function extendWhy(
     .join('; ');
 }
 
-const LISTED = 6; // claims a notice lists
+const LISTED = 3; // claims a notice lists
 
 // The same for a chat: one claim by its name, several as a count and a list under it.
 export function extendTold(
@@ -489,7 +494,7 @@ export function extendTold(
   const mixed = unsure.length > 0 && noTraffic.length > 0;
   const lines = claims
     .slice(0, LISTED)
-    .map((text, i) => `- ${chatText(text, 160)}${mixed && i < unsure.length ? ' (still unsure)' : ''}`);
+    .map((text, i) => `- ${chatText(text, 70)}${mixed && i < unsure.length ? ' (still unsure)' : ''}`);
   if (claims.length > LISTED) lines.push(`- and ${claims.length - LISTED} more`);
   return { why: why.filter(Boolean).join('; '), list: `\n${lines.join('\n')}` };
 }
@@ -513,7 +518,7 @@ export const say = {
   released: (w: WatchRow) =>
     `${pr(w)} is in production. Checking it does what it said, and that nothing new breaks, until ${clock(w.context.endsAt)}.`,
   extended: (w: WatchRow, { why, list }: { why: string; list: string }, hours: number, until: number) =>
-    `${pr(w)}: ${why}, watching ${hours} h longer (until ${clock(until)}).${list}`,
+    `${pr(w)}: ${why}. Watching ${hours} h longer, until ${clock(until)}.${list}`,
   noSignal: (w: WatchRow) =>
     `I can't see production for ${w.repo}. Connect a log or error tool, or tell me how you check it (the hub's watch card takes your answer).`,
   signin: (w: WatchRow, server: string) => `${pr(w)} is paused: sign in to ${server} again on the hub's Accounts page.`,

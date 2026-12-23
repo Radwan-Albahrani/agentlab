@@ -1144,21 +1144,22 @@ describe('the report', () => {
       title: 'A title that goes on for well over forty characters',
     };
     expect(reviews.line({ ...e, task: 'k', state: 'reviewing' })).toBe(
-      ':arrows_counterclockwise: [#6129](https://x/6129) A title that goes on for well over… · reviewing',
+      '- [#6129](https://x/6129) A title that goes on for well over…',
     );
     const approved: ReviewEntry = {
       ...e,
       state: 'approved',
       counts: { findings: 2, blocking: 0, open: 0, open_blocking: 0, qa: '' },
     };
-    expect(reviews.line(approved)).toEndWith('· approved · 2 findings');
+    expect(reviews.line(approved)).toEndWith('over… · 2 findings');
     const changes: ReviewEntry = {
       ...e,
       state: 'changes',
       counts: { findings: 3, blocking: 1, open: 0, open_blocking: 0, qa: 'fail' },
       detail: 'QA found problems',
     };
-    expect(reviews.line(changes)).toEndWith('· changes requested · 1 blocking');
+    expect(reviews.line(changes)).toEndWith('over… · 1 blocking');
+    expect(reviews.line({ ...changes, title: 'feat(api)!: add photo checks' })).toContain('6129) add photo checks · ');
     expect(
       reviews.cardOf({ prs: [approved, { ...e, task: 'k', state: 'waiting', wait: { why: 'limit', since: 0 } }] })[0],
     ).toBe('Reviewing 2 pull requests · 1 done · 1 paused for the usage limit');
@@ -1520,14 +1521,15 @@ describe('batches', () => {
     const ts = cardTs();
     expect([card?.['channel'], threadOf(card), ts]).toEqual(['D_OWNER', null, '1.0']);
     expect(cardNow(ts)).toStartWith(':mag: **Reviewing 3 pull requests · 3 queued**\n\n');
-    expect(cardNow(ts)).toContain(`[#5924](https://github.com/${REPO}/pull/5924) PR 5924 · queued`);
+    expect(cardNow(ts)).toContain(`[#5924](https://github.com/${REPO}/pull/5924) PR 5924`);
+    expect(cardNow(ts)).toContain(':hourglass_flowing_sand: **Queued**\n- [#5922]');
 
     await poll();
     expect(messages()).toHaveLength(1);
     let lines = cardNow(ts).split('\n');
-    expect(lines[2]).toEndWith('· reviewing');
-    expect(lines[3]).toEndWith('· reviewing');
-    expect(lines[4]).toEndWith('· queued');
+    expect(lines[2]).toEndWith('**Reviewing**');
+    expect([lines[3], lines[4]]).toEqual([expect.stringContaining('#5922'), expect.stringContaining('#5923')]);
+    expect([lines[6], lines[7]]).toEqual([expect.stringMatching(/\*\*Queued\*\*$/), expect.stringContaining('#5924')]);
     const first = review(5922);
     const second = review(5923);
     expect([first.thread_ts, second.thread_ts]).toEqual([ts, ts]);
@@ -1540,7 +1542,7 @@ describe('batches', () => {
     const done = after.at(0);
     expect([threadOf(done), done?.['text']]).toEqual([ts, `${REPO}#5922: changes requested`]);
     expect(noteText(blocksOf(done).at(1))).toBe('1 of 3 reviews done');
-    expect(cardNow(ts).split('\n')[4]).toEndWith('· changes requested · 2 blocking'); // its new one and the open one
+    expect(cardNow(ts)).toMatch(/\*\*Changes requested\*\*\n- \[#5922\].* · 2 blocking/); // its new one and the open one
     expect(cardNow(ts)).toStartWith(':mag: **Reviewing 3 pull requests · 1 done');
     const runs = reviews.rows(() => ({ status: 'done', outcome: '' }) as CardRow).map((p) => p.review?.run);
     expect(runs).toEqual([
@@ -1677,8 +1679,9 @@ describe('batches', () => {
     const [head, , ...lines] = md.split('\n');
     const resumes = say(a.paused?.resumes_at, 'near');
     expect(head).toBe(`:mag: **Reviewing 3 pull requests · 1 done · 2 paused until ${resumes}**`);
-    expect(lines.map((l) => l.split(' · ').slice(1)[0])).toEqual(['paused', 'paused', 'approved']);
-    expect(lines[0]).toStartWith(':double_vertical_bar: [#5922](');
+    expect(lines[0]).toBe(':double_vertical_bar: **Paused**');
+    expect(lines[1]).toStartWith('- [#5922](');
+    expect(lines[4]).toBe(':white_check_mark: **Approved**');
     expect(md).not.toContain('resets');
     const toldOnce = messages().filter((m) => m['text'] === 'Paused for the usage limit');
     expect(toldOnce).toHaveLength(1);
@@ -1930,8 +1933,7 @@ describe('batches', () => {
     expect(question?.['reply_broadcast']).toBeFalsy();
     expect(blockText(question)).toStartWith(`:mag: **[${REPO}#5922](https://github.com/${REPO}/pull/5922)**\n`);
     expect(blockText(question)).toContain('Which base branch?');
-    expect(cardNow(ts).split('\n')[2]).toEndWith('· waiting for you');
-    expect(cardNow(ts).split('\n')[3]).toEndWith('· reviewing');
+    expect(cardNow(ts)).toMatch(/\*\*Waiting for you\*\*\n- \[#5922\][^\n]*\n\n\S+ \*\*Reviewing\*\*\n- \[#5923\]/);
 
     const reply = async (at: string, text: string): Promise<void> => {
       const dm = { channel: 'D_OWNER', channel_type: 'im', thread_ts: ts, ts: at, user: OWNER, text };
@@ -2274,7 +2276,7 @@ describe('asked again on a newer head', () => {
     expect(second?.state).toBe('reviewing');
     expect(review(5922)).not.toBe(old);
     expect(sent).toEqual([]);
-    expect(cardNow(cardTs())).toContain('replaced: newer commits were pushed');
+    expect(cardNow(cardTs())).toContain('**Replaced: newer commits were pushed**\n- [#');
     expect(cardNow(cardTs())).toContain('Reviewing 1 pull request');
     const trace = COMP.db
       .select()
