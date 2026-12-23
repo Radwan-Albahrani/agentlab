@@ -2190,16 +2190,15 @@ async function extendUnsure(d: WatchDeps, w: store.WatchRow): Promise<boolean> {
   const pending = adopted.flatMap((h) =>
     h.fixContext?.pr ? [{ number: h.fixContext.pr.number, state: h.fixState }] : [],
   );
-  const why = prompts.extendWhy(
-    unsure.map((c) => c.spec.text),
-    pending,
-    waiting.map((c) => c.spec.text),
-  );
+  const about = [unsure.map((c) => c.spec.text), pending, waiting.map((c) => c.spec.text)] as const;
+  const why = prompts.extendWhy(...about);
   // told in chat once for the claims waiting on traffic, not at every 6 h look
   const toldTraffic = w.log.some((e) => e.what.includes('waiting for traffic'));
   if (!(await extendTo(d, w, to, 'agentlab', `extended it by ${hours} h: ${why}`))) return false;
   if (unsure.length || adopted.length || !toldTraffic)
-    store.notify(d, w.id, 'released', prompts.say.extended(w, why, hours, to), [], { tone: 'wait' });
+    store.notify(d, w.id, 'released', prompts.say.extended(w, prompts.extendTold(...about), hours, to), [], {
+      tone: 'wait',
+    });
   return true;
 }
 
