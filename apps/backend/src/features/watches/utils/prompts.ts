@@ -69,12 +69,19 @@ export function explorePrompt(o: {
   const listed = o.connectors.length
     ? o.connectors.map((c) => `- ${c.name}${c.what ? `: ${c.what}` : ''}`).join('\n')
     : '- (none connected)';
+  const shapes = `{"kind": "github-deployment", "environment": "production"}, {"kind": "workflow",
+"workflow": "deploy.yml", "branch": "main"}, {"kind": "github-release", "prefix": ""}, {"kind": "tag", "prefix": "v"}, or a connected
+read-only tool that lists deploys: {"kind": "mcp", "server", "tool", "args", "rows": [...], "sha": [...], "at": [...]}.
+A repository that ships several apps has releases of each: name the signal of the app this PR changes, with the "prefix"
+its release tags start with, so another app's release never counts as this one's.`;
   const live = o.config
-    ? `It knows the PR is live when ${signalWords(o.config.release)}.`
+    ? o.config.release.kind === 'mcp'
+      ? `It knows the PR is live when ${signalWords(o.config.release)}.`
+      : `It knows the PR is live when ${signalWords(o.config.release)}: what an earlier watch of this repository used. Check
+that this is how the app this PR changes ships. Only when it is not, name the right one as "release" in the hand-over:
+${shapes}`
     : `Find how this repository's production deploys show (its CI and deploy files, what is connected) and propose it as
-"release" in the hand-over: {"kind": "github-deployment", "environment": "production"}, {"kind": "workflow",
-"workflow": "deploy.yml", "branch": "main"}, {"kind": "github-release"}, {"kind": "tag", "prefix": "v"}, or a connected
-read-only tool that lists deploys: {"kind": "mcp", "server", "tool", "args", "rows": [...], "sha": [...], "at": [...]}.`;
+"release" in the hand-over: ${shapes}`;
   const notes = o.config?.learned
     ? `\nNotes from earlier watches of this repository:\n${quoted(o.config.learned)}\n`
     : '';

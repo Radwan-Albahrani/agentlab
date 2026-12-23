@@ -871,6 +871,15 @@ describe('a PR watch', () => {
     expect(rig.calls()).toEqual([]); // Accounts called no tool of the connector itself
   });
 
+  test('the next PR of a repository with several apps may follow its own app’s releases', async () => {
+    const id = await mapped({ ...PLAN, release: { kind: 'github-release' } });
+    expect(row(id).config?.release).toEqual({ kind: 'github-release', prefix: '' });
+    await engine.act(rig.d, { id, action: 'stop', by: 'the owner' });
+    const app = { kind: 'github-release', prefix: 'app-v' };
+    const next = await mapped({ ...PLAN, release: app }, FROM_SLACK, 124);
+    expect(row(next).config?.release).toEqual({ kind: 'github-release', prefix: 'app-v' });
+  });
+
   test('an approved release tool its server later marks destructive is not called: the repository follows GitHub deployments', async () => {
     const signal = {
       kind: 'mcp',
