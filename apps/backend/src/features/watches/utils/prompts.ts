@@ -469,6 +469,31 @@ export function extendWhy(
     .join('; ');
 }
 
+const LISTED = 6; // claims a notice lists
+
+// The same for a chat: one claim by its name, several as a count and a list under it.
+export function extendTold(
+  unsure: string[],
+  pending: { number: number; state: FixState | null }[],
+  noTraffic: string[],
+): { why: string; list: string } {
+  const claims = [...unsure, ...noTraffic];
+  if (claims.length < 2) return { why: extendWhy(unsure, pending, noTraffic), list: '' };
+  const count = (n: number) => `${n} claim${n === 1 ? '' : 's'}`;
+  const waits = extendWhy([], pending);
+  const why = [
+    unsure.length ? `still unsure about ${count(unsure.length)}` : '',
+    noTraffic.length ? `waiting for traffic on ${count(noTraffic.length)}` : '',
+    waits,
+  ];
+  const mixed = unsure.length > 0 && noTraffic.length > 0;
+  const lines = claims
+    .slice(0, LISTED)
+    .map((text, i) => `- ${chatText(text, 160)}${mixed && i < unsure.length ? ' (still unsure)' : ''}`);
+  if (claims.length > LISTED) lines.push(`- and ${claims.length - LISTED} more`);
+  return { why: why.filter(Boolean).join('; '), list: `\n${lines.join('\n')}` };
+}
+
 // The notices, each short, with links where there are some.
 export const say = {
   started: (w: WatchRow, hours: number) =>
@@ -487,8 +512,8 @@ export const say = {
   confirm: (w: WatchRow) => confirmWords(w, w.plan.reads, w.asks, w.plan.tools ?? {}),
   released: (w: WatchRow) =>
     `${pr(w)} is in production. Checking it does what it said, and that nothing new breaks, until ${clock(w.context.endsAt)}.`,
-  extended: (w: WatchRow, why: string, hours: number, until: number) =>
-    `${pr(w)}: ${why}, watching ${hours} h longer (until ${clock(until)}).`,
+  extended: (w: WatchRow, { why, list }: { why: string; list: string }, hours: number, until: number) =>
+    `${pr(w)}: ${why}, watching ${hours} h longer (until ${clock(until)}).${list}`,
   noSignal: (w: WatchRow) =>
     `I can't see production for ${w.repo}. Connect a log or error tool, or tell me how you check it (the hub's watch card takes your answer).`,
   signin: (w: WatchRow, server: string) => `${pr(w)} is paused: sign in to ${server} again on the hub's Accounts page.`,
