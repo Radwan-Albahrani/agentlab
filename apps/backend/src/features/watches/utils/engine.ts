@@ -606,9 +606,12 @@ async function handOver(
   }
   const h = parsed.data;
   const w = must(d, id);
-  // the signal that worked for this repository stays; the exploration proposes one only when there is none
-  const config: RepoConfig | null =
-    w.config ?? (h.release ? { release: h.release, hours: w.context.hours, learned: '', production: [] } : null);
+  // the signal that worked for this repository stays, but for GitHub's own the exploration may name the one of this
+  // PR's app; a connected tool's, which the owner approved, is never swapped nor swapped in
+  const own = w.config?.release;
+  const release = own && (own.kind === 'mcp' || h.release?.kind === 'mcp') ? own : (h.release ?? own);
+  const known = w.config ?? { hours: w.context.hours, learned: '', production: [] };
+  const config: RepoConfig | null = release ? { ...known, release } : null;
   // how production is named: this exploration's word, else what the repository's earlier watches learned
   const production = h.production.length ? h.production : (config?.production ?? []);
   store.patchWatch(d, id, {
