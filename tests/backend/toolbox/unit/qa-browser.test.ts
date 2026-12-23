@@ -32,6 +32,14 @@ describe('the shared test browser', () => {
     for (const name of readdirSync('/tmp')) if (name.startsWith(`qa-browser-${port / 100}`)) rmSync(join('/tmp', name));
   });
 
+  test('a run of checks inside a timeout is refused at once', () => {
+    const file = join(home, 'checks.mjs');
+    writeFileSync(file, '');
+    const run = Bun.spawnSync(['timeout', '15', join(IMAGE, 'qa-browser'), 'check', file], { env: browser(home) });
+    expect(run.exitCode).toBe(2);
+    expect(run.stderr.toString()).toContain('Start it again without `timeout`');
+  });
+
   test('it is started without what T3 finds the programs of an ended chat by', () => {
     expect(readFileSync(join(IMAGE, 'qa-browser'), 'utf8')).toContain(
       'env -u T3CODE_THREAD_ID -u T3CODE_CLAUDE_CLI setsid /opt/google/chrome/chrome',
