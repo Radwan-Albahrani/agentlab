@@ -568,7 +568,36 @@ export function fakeWatches(now: number): WatchView[] {
       ...watch('w-failed', 387, 'Drop the legacy price column', 'done', now),
       ...ended(44),
       verdict: 'failed',
+      claims: [
+        claim('fewer-prices', 'performance', 'loads only the prices on screen', {
+          how: 'price list requests for each user',
+          state: 'failing',
+          verdict: 'not_working',
+          checkedAt: now - 41 * H,
+          detail: 'one user made 116 price list requests in the hour',
+          evidence: [logs('price list requests')],
+        }),
+        claim('no-legacy-read', 'fix', 'stops reading the old price column', {
+          how: 'reads of price_legacy',
+          state: 'confirmed',
+          verdict: 'working',
+          checkedAt: now - 40 * H,
+          detail: 'no reads of the column in 3 hours',
+        }),
+      ],
       hits: [
+        hit('h10', {
+          claim: 'fewer-prices',
+          title: 'loads only the prices on screen',
+          why: 'one user made 116 price list requests in the hour',
+          severe: false,
+          evidence: [logs('price list requests')],
+          models: { triage: STRONG, fix: '' },
+          fix: fixOf('dismissed', {
+            verdict: 'noise',
+            summary: 'That user’s app was still on the version before this one, so it never ran the change',
+          }),
+        }),
         hit('h9', {
           title: 'DrizzleQueryError: column "price_legacy" does not exist',
           why: '12 errors since release from the nightly price report, never seen before',

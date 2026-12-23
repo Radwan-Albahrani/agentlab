@@ -803,7 +803,9 @@ test('PR watches: a card per PR on its way to production: a summary, claims and 
   const finished = group(page, 'Finished');
   await expect(finished).toContainText('Verified · acme/shop · No new issues in 4 h after release');
   await expect(finished).toContainText('Partly verified');
-  await expect(finished).toContainText('Didn’t work · acme/shop · 1 new issue since release');
+  await expect(finished).toContainText(
+    'Didn’t work · acme/shop · Loads only the prices on screen: not working · 1 new issue since release',
+  );
   if (shots) {
     await page.screenshot({ path: shotName(info, '/agents/admin#watches'), fullPage: true });
     await cardShots(page, info, 'desktop');
@@ -831,6 +833,44 @@ test('PR watches: a card per PR on its way to production: a summary, claims and 
     expect.objectContaining({ action: 'undo', seen: 'c415' }),
     expect.objectContaining({ action: 'confirm', seen: 'a403' }),
   ]);
+  expect(errors).toEqual([]);
+});
+
+test('PR watches: a finished one opens as its whole card: what each claim came to and why, and back to the list', async ({
+  page,
+}, info) => {
+  const errors = await guard(page);
+  await page.goto('/agents/admin#watches');
+  await settled(page);
+  await group(page, 'Finished').getByRole('link', { name: /#387 / }).click();
+  await expect(page).toHaveURL(/\/agents\/admin\?watch=w-failed#watches$/);
+  await settled(page);
+  const watch = card(page, 387);
+  // a false alarm says what it was in place of the failure it looked like
+  await expect(watch).toContainText('False alarm · That user’s app was still on the version before this one');
+  await expect(watch).toContainText('Confirmed · No reads of the column in 3 hours');
+  await expect(watch).toContainText('DrizzleQueryError');
+  await expect(page.getByRole('main')).not.toContainText('Watching together');
+  if (shots) {
+    for (const width of [320, 390, 1440]) {
+      await page.setViewportSize({ width, height: 1000 });
+      await page.screenshot({ path: shotName(info, `/agents/admin#watch-finished-open-${width}`), fullPage: true });
+    }
+  }
+  await watch
+    .getByRole('button', { name: /^Loads only the prices on screen/ })
+    .first()
+    .click();
+  await expect(detail(page)).toContainText('One user made 116 price list requests in the hour');
+  await expect(detail(page)).toContainText('Not this PR · That user’s app was still');
+  if (shots) {
+    await still(detail(page));
+    await page.screenshot({ path: shotName(info, '/agents/admin#watch-finished-claim') });
+  }
+  await page.goto('/agents/admin?watch=w-failed#watches');
+  await settled(page);
+  await page.getByRole('button', { name: 'PR watches' }).click();
+  await expect(group(page, 'Finished')).toBeVisible();
   expect(errors).toEqual([]);
 });
 

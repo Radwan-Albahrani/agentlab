@@ -341,7 +341,7 @@ describe('a watch in words', () => {
       ['issue', 'Looking into NODE-API-208', '13m'],
       ['line', 'Check: 2 working, 1 not working, 4 new issues', '15m'],
       ['line', 'Check missed: the chat did not answer in time', '30m'],
-      ['issue', 'the cache isn’t working', '33m'],
+      ['issue', 'The cache isn’t working', '33m'],
       ['line', 'Check: 3 working', '1h'],
       ['issue', 'RangeError', '1h'],
       ['line', 'In production: v3.183.5', '1h'],

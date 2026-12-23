@@ -53,6 +53,9 @@ environments, e.g. 1-api-prod and 1-treemap-prod), and write one entry per sourc
   "release": "<how its release or version shows there: a release field, tags like v1.2.3>" }
 - Local machines, preview deploys (PR previews, curl clients), staging, dev and test also write to the same projects and
   datasets: find which values they use, and make sure "value" is production's alone. The checks filter every query on it.
+- An app people install keeps its old code until it updates, and an update over the air may never reach some installs
+  (another build or runtime version). When this PR changes one, "release" says which field shows the version or update
+  an install runs, and each claim's "how" counts only installs that run this release or a later one.
 - A source that doesn't tag production at all gets an entry with an empty "value" (its "release" still says how its
   versions show). Never leave a connector the checks read out.`;
 
@@ -219,6 +222,11 @@ Never raise an issue or a verdict for local, preview, staging, dev or test envir
 environment or no version where production is tagged. Leave out releases named by a commit hash. Say which filter you
 used in "filter", and set "source" and "environment" on every claim and every broke to the connector you read it from
 and the environment value its events carry, exactly as the source shows it ("" only when it shows none).
+
+Released is not running: an installed app keeps its old code until it updates. For a claim about one, see which version
+or update each install you count reports (when a source doesn't show it, look the same user up in one that does), and
+judge the claim only on installs that run this release or a later one, whether they show it working or not. When none
+does yet, the claim is unclear: say that no install runs the release yet, and which versions you saw.
 
 Claims to judge, each working, not_working or unclear, with why in a sentence and up to 5 evidence links (the
 connector's own links to the query, issue or trace). Say unclear when nothing has used it yet: it is checked again

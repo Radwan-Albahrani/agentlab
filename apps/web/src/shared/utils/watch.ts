@@ -153,7 +153,7 @@ function cadenceWords(everyMs: number): string {
 /** The checks' settings in one line: "Checks hourly · next 16:17 · reads Axiom, Sentry, treemap". */
 export function checksLine(w: Watch, now = Date.now()): string {
   return [
-    `Checks ${cadenceWords(w.checks.every)}`,
+    `${watchOver(w) ? 'Checked' : 'Checks'} ${cadenceWords(w.checks.every)}`,
     w.next.check ? `next ${upcoming(w.next.check, now)}` : '',
     w.plan.reads.length ? `reads ${w.plan.reads.join(', ')}` : '',
   ]
@@ -514,7 +514,10 @@ export function activityOf(w: Watch, now = Date.now()): Entry[] {
       return line({
         key: `hit-${h.id}`,
         at: h.first,
-        text: h.fix?.state === 'triage' ? `Looking into ${h.title}` : `${h.title}${h.fix ? ` · ${chip.label}` : ''}`,
+        text:
+          h.fix?.state === 'triage'
+            ? `Looking into ${h.title}`
+            : `${capitalize(h.title)}${h.fix ? ` · ${chip.label}` : ''}`,
         icon: h.fix?.state === 'triage' ? 'search' : 'alert',
         tone: isOpenIssue(h) ? (h.severe ? 'bad' : 'warn') : 'idle',
         quiet: false,
