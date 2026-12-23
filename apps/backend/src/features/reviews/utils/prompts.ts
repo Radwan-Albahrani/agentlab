@@ -58,7 +58,9 @@ export function lead(f: Facts, { owner, box, workdir, project, rereview, plan, m
     !plan || plan.lanes.some((l) => l.id === 'd')
       ? `The moment steps 5 and 6 are done, and QA is still running, write ${box}/code.json: {"head": "${f.head}", "findings": [...], "threads": [...]}, in
 the shapes of step 7. The companion posts it at once: nobody waits for QA to read the code review. Do it with no findings
-too, never wait for QA with it, and skip it only when QA has reported already. Then go on with QA. Step 7 stays whole:
+too, never wait for QA with it, and skip it only when QA has reported already. One slow candidate holds nothing back: when
+the only ones left open are those that need the running app or more than 4 minutes of a verifier, write code.json
+without them. They are verified all the same, to the end, and go in review.json. Then go on with QA. Step 7 stays whole:
 review.json has every finding again, the ones of code.json word for word, and QA's beside them; what is posted already
 is not posted twice.
 
