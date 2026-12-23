@@ -1528,8 +1528,9 @@ describe('batches', () => {
     expect(messages()).toHaveLength(1);
     let lines = cardNow(ts).split('\n');
     expect(lines[2]).toEndWith('**Reviewing**');
-    expect([lines[3], lines[4]]).toEqual([expect.stringContaining('#5922'), expect.stringContaining('#5923')]);
-    expect([lines[6], lines[7]]).toEqual([expect.stringMatching(/\*\*Queued\*\*$/), expect.stringContaining('#5924')]);
+    expect(lines.slice(3, 5).map((l) => /#\d+/.exec(l)?.[0])).toEqual(['#5922', '#5923']);
+    expect(lines[6]).toEndWith('**Queued**');
+    expect(lines[7]).toContain('#5924');
     const first = review(5922);
     const second = review(5923);
     expect([first.thread_ts, second.thread_ts]).toEqual([ts, ts]);
