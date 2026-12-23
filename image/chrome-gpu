@@ -31,6 +31,8 @@ if [[ " $* " == *" --headless"* ]]; then
 fi
 if [[ -e /dev/dxg && -d /usr/lib/wsl/lib ]]; then
   export LD_LIBRARY_PATH="/usr/lib/wsl/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" GALLIUM_DRIVER=d3d12
+  # Only WebGL is worth the card when nobody watches: every call to it waits for Windows, one at a time for all tabs.
+  [[ " $* " != *" --headless"* ]] || set -- --disable-gpu-compositing "$@"
   set -- --ignore-gpu-blocklist --use-gl=angle --use-angle=gl "$@"
 fi
 exec -a "$0" /opt/google/chrome/chrome-bin "$@"
