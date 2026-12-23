@@ -7,7 +7,9 @@ function page() {
     t: 1000,
     started: [] as [string, number][],
     performance: { now: () => p.t },
-    requestAnimationFrame: (run: (t: number) => void) => run(p.t),
+    requestAnimationFrame: (run: (t: number) => void) => {
+      run(p.t);
+    },
     setTimeout: (_run: unknown, ms: number) => p.started.push(['timeout', ms]),
     setInterval: (_run: unknown, ms: number) => p.started.push(['interval', ms]),
     Event: class {
@@ -18,7 +20,9 @@ function page() {
   };
   return p;
 }
-const start = (p: ReturnType<typeof page>, rate: number) => speedUp(rate, p as never);
+const start = (p: ReturnType<typeof page>, rate: number) => {
+  speedUp(rate, p as never);
+};
 
 test('the clock, the frames and the events of a page run faster together', () => {
   const p = page();
