@@ -1,11 +1,10 @@
 // The watches' rows in runs.db and the machines they keep: every change of state goes through a machine's move (a move
 // it does not allow throws), is saved with its context, and what a person did is logged on the watch with who.
 import { partsOf } from '@agentlab/platform/auth/approval';
-import type { NoticeButton, NoticeKind } from '@agentlab/core/watch';
+import { TONE_OF, type NoticeButton, type NoticeKind, type NoticeTone } from '@agentlab/core/watch';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import type { WatchFiles } from '@/features/watches/folder.service.ts';
 import type { CheckRow, ClaimRow, HitRow, WatchRow, WatchStore } from '@/features/watches/repository.ts';
-import { withoutHub } from './prompts.ts';
 import { signedApproval } from './approval.ts';
 import { moveClaim, restoreClaim, type ClaimEvent, type ClaimState } from '@/features/watches/claim.machine.ts';
 import {
@@ -217,26 +216,26 @@ export function fixHolder(hits: HitRow[], hit: HitRow): HitRow {
 const FOR_AUTHOR: ReadonlySet<NoticeKind> = new Set(['started', 'released', 'severe', 'claim', 'hit', 'summary']);
 
 // A notice for the chat the watch was asked from, or the owner's own when that was T3 or the hub (a companion carries it),
-// and for the PR's author in theirs (`author`: in these words).
+// and for the PR's author in theirs (`author`: in other words).
 export function notify(
   s: Store,
   watchId: string,
   kind: NoticeKind,
   text: string,
   buttons: NoticeButton[] = [],
-  author = withoutHub(text),
+  more: { author?: string; tone?: NoticeTone } = {},
 ): void {
   const row = watchRow(s, watchId);
   if (!row) return;
-  const words = author.includes(row.url) ? author : `${author} ${row.url}`;
   const id = `${watchId}-${kind}-${s.ctx.now()}-${crypto.randomUUID().slice(0, 8)}`;
   s.repo.addNotice({
     id,
     watchId,
     kind,
+    tone: more.tone ?? TONE_OF[kind],
     text,
     called: row.called,
-    author: row.author && FOR_AUTHOR.has(kind) ? { login: row.author, text: words } : null,
+    author: row.author && FOR_AUTHOR.has(kind) ? { login: row.author, text: more.author ?? text } : null,
     buttons,
     created: s.ctx.now(),
   });

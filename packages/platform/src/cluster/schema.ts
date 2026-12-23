@@ -232,7 +232,7 @@ export function agentsUrl(c: Pick<ClusterJson, 'domain' | 'auth'>): string {
 }
 
 // host[:port] people reach the hub on: its own name, or on Tailscale and NetBird the shared name on hub_port.
-export function hubAddress(c: Addressed): string {
+function hubAddress(c: Addressed): string {
   if (sharedName(c) && c.hub_domain === c.domain) return `${c.hub_domain}:${c.auth.hub_port}`;
   return c.hub_domain;
 }

@@ -8,6 +8,7 @@ import {
   Evidence,
   FIX_STATES,
   NOTICE_KINDS,
+  NOTICE_TONES,
   NoticeAuthor,
   NoticeButton,
   WATCH_STATES,
@@ -184,6 +185,7 @@ export const watchNotices = sqliteTable(
       .notNull()
       .references(() => watches.id, { onDelete: 'cascade' }),
     kind: text('kind', { enum: NOTICE_KINDS }).notNull(),
+    tone: text('tone', { enum: NOTICE_TONES }).notNull().default('watch'),
     text: text('text').notNull(),
     called: jsonColumn('called', Called.nullable()),
     author: jsonColumn('author', NoticeAuthor.nullable()),

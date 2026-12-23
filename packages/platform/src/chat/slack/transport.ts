@@ -528,7 +528,7 @@ export class SlackTransport implements ApiTransport {
     try {
       const c = rec((await this.client.conversations.info({ channel })).channel);
       if (c['name']) this.names.set(channel, str(c['name']));
-      return Boolean(c['is_member']);
+      return Boolean(c['is_member']) || Boolean(c['is_im']) || Boolean(c['is_mpim']); // a direct chat is found only when it is in it
     } catch {
       return false;
     }
@@ -613,9 +613,10 @@ export class SlackTransport implements ApiTransport {
     note: string | null | undefined,
     items: readonly Button[] | null | undefined,
     noteBelow = false,
+    sections = false, // mrkdwn sections from the start
   ): Promise<Json | null> {
     this.failedWhy = '';
-    for (const legacy of [false, true]) {
+    for (const legacy of sections ? [true] : [false, true]) {
       try {
         const body = this.blocks(md, null, legacy);
         const foot = this.blocks(null, note, legacy);
@@ -667,12 +668,14 @@ export class SlackTransport implements ApiTransport {
         rec(
           await this.client.chat.postMessage({
             channel,
-            text: t.slice(0, 3000),
+            // a card's words are in its blocks: a text beside them would be shown twice, so a notification reads the fallback
+            ...(opts.color && blocks
+              ? { attachments: [{ color: opts.color, fallback: t.slice(0, 3000), blocks }] }
+              : { text: t.slice(0, 3000), ...(blocks ? { blocks: blocks as never } : {}) }),
             unfurl_links: false,
             ...(opts.previews ? {} : { unfurl_media: false }),
             ...(thread ? { thread_ts: thread } : {}),
             ...(opts.broadcast && thread ? { reply_broadcast: true } : {}),
-            ...(blocks ? { blocks: blocks as never } : {}),
           } as ChatPostMessageArguments),
         ),
       text,
@@ -680,7 +683,12 @@ export class SlackTransport implements ApiTransport {
       opts.note,
       opts.buttons,
       opts.noteBelow,
+      Boolean(opts.color), // a card (an attachment) holds sections
     );
+    // a card Slack doesn't take goes as a plain message
+    if (!r && opts.color && this.failedWhy.includes('invalid_')) {
+      return this.post(channel, thread, text, { ...opts, color: null }, opening);
+    }
     if (!r) return null;
     const ts = str(r['ts']);
     this.changed(channel, thread ?? ts);
@@ -1305,7 +1313,7 @@ export class SlackTransport implements ApiTransport {
       user: str(rec(body['user'])['id']),
       channel: str(rec(body['channel'])['id']),
       ts: str(rec(body['container'])['message_ts']) || str(msg['ts']),
-      thread: str(msg['thread_ts']) || null,
+      thread: str(msg['thread_ts']) || str(rec(body['container'])['thread_ts']) || null,
     };
   }
 

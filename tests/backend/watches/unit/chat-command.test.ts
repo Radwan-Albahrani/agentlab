@@ -7,7 +7,7 @@ import type { Notice, watchBridge } from '@agentlab/core/watch';
 import { config, ID } from '#tests/backend/support/companion/env.ts';
 import { chat } from '#backend/src/features/channels/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
-import type { Json } from '#backend/src/features/tasks/index.ts';
+import { reload, type Json } from '#backend/src/features/tasks/index.ts';
 import * as watches from '#backend/src/features/watches/utils/chat-command.ts';
 
 type Calls = Client<typeof watchBridge>;
@@ -18,6 +18,7 @@ let acted: Parameters<Calls['act']>[0][];
 let taken: string[];
 let waiting: Notice[];
 let again: boolean;
+let watchCalls: Pick<Calls, 'taken'>;
 
 beforeEach(async () => {
   await fresh();
@@ -54,6 +55,7 @@ beforeEach(async () => {
       return Promise.resolve({ message: 'Merging.' });
     },
   };
+  watchCalls = fake;
   watches.useCalls(fake);
 });
 
@@ -61,6 +63,15 @@ afterEach(() => {
   watches.useCalls(null);
   mock.restore();
 });
+
+// A posted message's words: a notice is a card, any other line a text.
+interface Card {
+  color: string;
+  fallback: string;
+  blocks: Json[];
+}
+const cardOf = (m: Json | undefined) => (m?.['attachments'] as Card[] | undefined)?.[0];
+const wordsOf = (m: Json | undefined) => cardOf(m)?.fallback ?? m?.['text'];
 
 let seq = 300;
 async function say(text: string, who: string = OWNER, channel = 'D_OWNER'): Promise<string> {
@@ -71,7 +82,7 @@ async function say(text: string, who: string = OWNER, channel = 'D_OWNER'): Prom
   await Bun.sleep(5);
   return bot.messages
     .slice(before)
-    .map((m) => String(m['text']))
+    .map((m) => String(wordsOf(m)))
     .join('\n');
 }
 
@@ -79,6 +90,9 @@ const notice = (id: string, extra: Partial<Notice> = {}): Notice => ({
   id,
   watch: 'w1',
   kind: 'hit',
+  tone: 'warn',
+  pr: { title: 'Retry payments', url: 'https://github.com/acme/api/pull/7', repo: 'acme/api', number: 7 },
+  hub: 'http://hub.example.com:7190/agents/sara#watches',
   text: `notice ${id}`,
   called: null,
   buttons: [],
@@ -153,14 +167,14 @@ test('a notice of a watch asked from T3 or the hub goes to the owner, another co
   const before = bot.messages.length;
   await watches.tick();
   const [sent, ...more] = bot.messages.slice(before);
-  expect([sent?.['channel'], sent?.['thread_ts'], sent?.['text'], more, taken]).toEqual([
+  expect([sent?.['channel'], sent?.['thread_ts'], wordsOf(sent), more, taken]).toEqual([
     'D_OWNER',
     undefined,
     'notice n1',
     [],
     ['n1'],
   ]);
-  expect(JSON.stringify(sent?.['blocks'])).toContain('watch_confirm');
+  expect(JSON.stringify(cardOf(sent)?.blocks)).toContain('watch_confirm');
 });
 
 test('a notice for a chat the companion can’t post in goes to the owner instead; one refused otherwise is kept', async () => {
@@ -182,15 +196,63 @@ test('a notice for a chat the companion can’t post in goes to the owner instea
   expect([bot.messages.at(-1)?.['channel'], taken]).toEqual(['D_OWNER', ['n1']]);
 });
 
+test('a notice is a card: its words whole beside its buttons, the evidence, the PR and the hub as links', async () => {
+  const link = `https://logs.example.com/query?q=${'x'.repeat(400)}`;
+  const text = `#7: something new broke. Fixed by https://github.com/acme/api/pull/9. [See the evidence](${link})`;
+  waiting = [notice('n1', { text, buttons: [{ action: 'stop', label: 'Stop', hit: '', seen: '' }] })];
+  await watches.tick();
+  const card = cardOf(bot.messages.at(-1));
+  expect([card?.color, card?.fallback]).toEqual(['#ecb22e', '#7: something new broke. Fixed by #9. See the evidence']);
+  expect(card?.blocks.slice(0, 2)).toEqual([
+    {
+      type: 'section',
+      text: {
+        type: 'mrkdwn',
+        text: `:warning: *#7: something new broke.*\nFixed by <https://github.com/acme/api/pull/9|#9>. <${link}|See the evidence>`,
+      },
+    },
+    {
+      type: 'context',
+      elements: [
+        {
+          type: 'mrkdwn',
+          text: '<https://github.com/acme/api/pull/7|Retry payments> · acme/api · <http://hub.example.com:7190/agents/sara#watches|Open on the hub>',
+        },
+      ],
+    },
+  ]);
+  expect(card?.blocks[2]?.['type']).toBe('actions');
+});
+
+test('a notice posted while the agent restarts is only marked once it answers, never posted again', async () => {
+  waiting = [notice('n1')];
+  const marks = spyOn(watchCalls, 'taken').mockRejectedValue(new Error('the agent is restarting'));
+  const before = bot.messages.length;
+  await watches.tick();
+  expect([bot.messages.length - before, taken]).toEqual([1, []]);
+  reload(); // the companion restarts too
+  marks.mockRestore();
+  await watches.tick();
+  await watches.tick();
+  expect([bot.messages.length - before, taken]).toEqual([1, ['n1']]);
+});
+
+test('a notice for the owner’s DM with a colleague goes to the owner’s own, with nothing refused on the way', async () => {
+  waiting = [notice('n1', { called: { companion: ID, app: 'slack', channel: 'D_ALEX', thread: '9.1' } })];
+  const post = spyOn(chat, 'post');
+  await watches.tick();
+  expect([post.mock.calls.map(([channel]) => channel), taken]).toEqual([['D_OWNER'], ['n1']]);
+});
+
 test('the PR’s author hears it in their own chat, without buttons, when the hub knows them; the owner never twice', async () => {
   const known = spyOn(config, 'slackForGithub').mockReturnValue('U_COLLEAGUE');
-  const author = { login: 'sara-gh', text: '#7 is in production. https://github.com/acme/api/pull/7' };
+  const author = { login: 'sara-gh', text: '#7 is in production.' };
   const buttons = [{ action: 'stop' as const, label: 'Stop', hit: '', seen: '' }];
   const tick = async (id: string, extra: Partial<Notice> = {}) => {
     waiting = [notice(id, { author, buttons, ...extra })];
     const before = bot.messages.length;
     await watches.tick();
-    return bot.messages.slice(before).map((m) => [m['text'], JSON.stringify(m['blocks'] ?? '').includes('watch_stop')]);
+    return bot.messages.slice(before).map((m) => [wordsOf(m), JSON.stringify(m).includes('watch_stop')]);
   };
   expect(await tick('n1')).toEqual([
     ['notice n1', true],
@@ -239,14 +301,14 @@ test('notices go where their watch was asked, with the owner buttons; only the o
   ];
   await watches.tick();
   const last = bot.messages.at(-1);
-  expect([last?.['channel'], last?.['thread_ts'], last?.['text'], taken]).toEqual([
+  expect([last?.['channel'], last?.['thread_ts'], wordsOf(last), taken]).toEqual([
     'C_TEAM',
     '50.1',
     'Fix for #7 is ready. Merge it?',
     ['n2'],
   ]);
   // the Merge button's value names the commit it shows, which its approval is signed with
-  expect(JSON.stringify(last?.['blocks'])).toContain('"value":"w1|h1|c1"');
+  expect(JSON.stringify(cardOf(last)?.blocks)).toContain('"value":"w1|h1|c1"');
   await click('watch_merge', 'U_COLLEAGUE');
   expect(acted).toEqual([]);
   await click('watch_merge');
