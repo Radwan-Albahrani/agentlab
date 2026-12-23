@@ -136,13 +136,14 @@ async function sweep<T, R>(
 
 // Ends a session's Chrome and what it left on disk.
 async function closeChrome({ name, port }: { name: string; port: number }, browser?: Browser): Promise<void> {
+  // first of all, so the next call opens a page of its own instead of finding this one on its way out
+  for (const f of ['json', 'sock', 'png', 'shots']) rmSync(file(name, f), { recursive: true, force: true });
   try {
     const cdp = await (browser ?? (await connect(port))).newBrowserCDPSession();
     await cdp.send('Browser.close');
   } catch {
     // gone already
   }
-  for (const f of ['json', 'sock', 'png', 'shots']) rmSync(file(name, f), { recursive: true, force: true });
   await pause(500); // Chrome writes its folder until it is gone
   rmSync(`/tmp/qa-browser-${port}.lock`, { force: true });
   rmSync(join(homedir(), `logs/qa-browser-${port}.log`), { force: true });
@@ -170,16 +171,16 @@ async function serve(name: string, port: number): Promise<void> {
   const state: State = { browser };
   const open = browser.newContext.bind(browser);
   browser.newContext = async (options) => clock(await open(options));
+  let ending = false;
   const end = async () => {
+    if (ending) return;
+    ending = true;
     await closeChrome({ name, port }, browser);
     process.exit(0);
   };
   let idle = setTimeout(() => void end(), IDLE_MS);
   for (const signal of ['SIGTERM', 'SIGINT'] as const) process.on(signal, () => void end());
-  let ending = false;
-  browser.on('disconnected', () => {
-    if (!ending) void end();
-  });
+  browser.on('disconnected', () => void end());
   // an event handler a step left behind may fail later: that is the step's, not the end of the page
   process.on('unhandledRejection', (e) => {
     console.error(said(e));
