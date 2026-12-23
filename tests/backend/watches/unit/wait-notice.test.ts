@@ -26,6 +26,6 @@ test('unsure ones are marked among those waiting for traffic, and a pull request
 
 test('a long list is cut, and a claim brings no link into the chat', () => {
   const { list } = extendTold([], [], ['see https://example.com/x', ...Array.from({ length: 8 }, (_, i) => `c${i}`)]);
-  expect(list).toContain('- and 3 more');
+  expect(list).toContain('- and 6 more');
   expect(list).not.toContain('https://');
 });
