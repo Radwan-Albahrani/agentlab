@@ -21,6 +21,7 @@ import { handoverOver, ReviewsService } from '@/features/reviews/index.ts';
 import {
   chatOf,
   folder,
+  CI_WAITS,
   holdText,
   lowRisk,
   resumeTo,
@@ -130,7 +131,7 @@ function queued(d: PipelineDeps, runId: string, run: Loaded): Look {
         (f, chats) => {
           const { project, picked, plan: steps, parts, risk, reasons, touches } = facts;
           Object.assign(f, { project, picked, plan: steps, parts, risk, reasons, touches, resumed: true });
-          Object.assign(f, { approved: back.approved, turns: {} });
+          Object.assign(f, { approved: back.approved, turns: {}, holding: '' });
           Object.assign(chats, { work: back.thread, plan: '' }); // its plan is in the chat it went back to
           f.branch = facts.branch; // its chat's worktree stays on it, whatever the issue is called now
           if (to === 'review') Object.assign(f, { pr: facts.pr, handed: 'complete' });
@@ -158,6 +159,7 @@ function queued(d: PipelineDeps, runId: string, run: Loaded): Look {
       { picked: found.why },
       (f) => {
         Object.assign(f, { project: found.folder, picked: found.why, note: '', plan: [], parts: [], approved: false });
+        f.holding = '';
       },
       'queued',
     );
@@ -238,6 +240,7 @@ function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
     const until = yield* Effect.promise(() => d.pausedUntil());
     const limit = until !== undefined && until > now ? until : undefined;
     yield* usageWait(runId, run, limit);
+    if (stage === 'reviewing' && run.facts.holding) return yield* holding(d, runId, run);
     if (stage === 'reviewing' && run.facts.reviewBy === 'companion')
       return yield* companionReview(d, runId, run, limit);
     const thread = chatOf(run);
@@ -468,14 +471,21 @@ function handedOver(
       if (f.reviewPlan && review.escalations.length) {
         f.reviewPlan = { ...f.reviewPlan, escalations: review.escalations };
       }
-      f.review = { summary: review.summary, findings: review.findings, url: '', head: '' };
+      f.review = {
+        summary: review.summary,
+        findings: review.findings,
+        url: '',
+        head: '',
+        open: review.findings.length,
+      };
     });
     yield* done;
   });
 }
 
-// A verdict moves the run: approved, to the merge (its ask says what GitHub shows of the PR); changes, to a fix round,
-// or to its owner once the rounds ran out.
+// A verdict moves the run. Only an approval with no open finding and CI not failing goes to the merge (its ask says what
+// GitHub shows of the PR); with CI still running it holds until CI is done (`holding`). Findings left open and failing
+// CI go to a fix round, or to the owner once the rounds ran out; changes asked, the same.
 function reviewed(
   runId: string,
   run: Loaded,
@@ -484,39 +494,86 @@ function reviewed(
   change: (f: Facts) => void,
 ): Effect.Effect<void, GitHubFailed, Services> {
   return Effect.gen(function* reviewed() {
-    const word = verdict === 'approve' ? 'Review: approved.' : 'Review: changes asked.';
     const after = structuredClone(run.facts); // the ladder line says what this verdict adds (who advised)
     change(after);
+    const open = after.review.open;
     const plan = after.reviewBy === 'agent' ? after.reviewPlan : null;
-    const pr = verdict === 'approve' ? yield* prState(run.facts) : undefined;
-    const ci = { passing: 'CI is green', failing: 'CI is failing', running: 'CI is still running', '': 'no CI' }[
-      pr?.ci ?? ''
-    ];
+    const read = prState(run.facts);
+    const pr = verdict === 'approve' ? yield* read : yield* read.pipe(Effect.orElseSucceed(() => undefined));
+    const ci = pr?.ci ?? '';
+    const clean = verdict === 'approve' && open === 0;
+    const ladder = plan ? `\n${ladderLine(plan)}` : '';
+    if (clean && ci === 'running') {
+      const detail = `Review: approved. ${summary}${ladder}\nCI is still running: the merge waits for it`;
+      yield* note(runId, { detail: detail.slice(0, 2000) }, (f) => {
+        change(f);
+        Object.assign(f, { holding: 'ci', ciLooks: 0, ci, autoTried: false });
+        if (!f.review.head) f.review.head = pr?.head ?? '';
+      });
+      return;
+    }
+    const failing = ci === 'failing';
+    const word = verdict === 'changes' ? 'Review: changes asked.' : `Review: approved${open ? `, ${open} open` : ''}.`;
+    const said = `${word} ${summary}${ladder}${failing && verdict === 'approve' ? '\nCI is failing' : ''}`;
     const name = run.facts.pr ? `${run.facts.pr.repo}#${run.facts.pr.number}` : 'it';
     const rounds = run.snapshot.context.rounds;
+    const left = [
+      verdict === 'changes' && 'changes asked',
+      open > 0 && `${open} open finding${open === 1 ? '' : 's'}`,
+      failing && 'CI failing',
+    ].filter(Boolean);
     const ask =
-      verdict === 'approve'
+      clean && !failing
         ? {
             kind: 'merge' as const,
-            text: `Merge ${name}? The review approved it, ${ci}, risk ${run.facts.risk}, ${pr?.files.length ?? 0} files changed.`,
+            text: `Merge ${name}? The review approved it with no open findings, ${ci === 'passing' ? 'CI is green' : 'there is no CI'}, risk ${run.facts.risk}, ${pr?.files.length ?? 0} files changed.`,
           }
         : {
             kind: 'question' as const,
-            text: `Still changes asked after ${rounds} fix rounds: take a look, then answer to go on.`,
+            text: `Still ${left.join(' and ')} after ${rounds} fix rounds: take a look, then answer to go on.`,
           };
     yield* apply(
       runId,
-      { type: 'reviewed', verdict },
-      { detail: `${word} ${summary}${plan ? `\n${ladderLine(plan)}` : ''}`.slice(0, 2000), ask },
+      { type: 'reviewed', verdict, open, ciFailing: failing },
+      { detail: said.slice(0, 2000), ask },
       (f) => {
         change(f);
         // the agent's own review chat read the PR as it was at the verdict
         if (verdict === 'approve' && !f.review.head) f.review.head = pr?.head ?? '';
-        f.ci = pr?.ci ?? f.ci;
-        f.autoTried = false;
+        Object.assign(f, { ci, failing: pr?.failing ?? [], holding: '', autoTried: false });
       },
       'reviewing',
     );
+  });
+}
+
+// An approved review with nothing open whose merge ask waits for CI: looked at each minute until CI is done, then it
+// goes on as a verdict just read (green or none: the merge ask; failing: a CI fix round). A CI that never finishes
+// is the owner's to look at, after CI_WAITS looks.
+function holding(d: PipelineDeps, runId: string, run: Loaded): Look {
+  return Effect.gen(function* holding() {
+    const pr = yield* prState(run.facts);
+    if (pr?.ci === 'running') {
+      if (run.facts.ciLooks < CI_WAITS) {
+        yield* patch(runId, (f) => {
+          f.ciLooks += 1;
+        }).pipe(Effect.ignore);
+        return MERGE_LOOK_MS;
+      }
+      const text = `CI has not finished in ${CI_WAITS} minutes: take a look, then answer to go on.`;
+      yield* apply(
+        runId,
+        { type: 'question' },
+        { detail: text, ask: { kind: 'question', text } },
+        (f) => {
+          Object.assign(f, { holding: '', note: text });
+        },
+        'reviewing',
+      );
+      return OWNER_LOOK_MS;
+    }
+    yield* reviewed(runId, run, 'approve', run.facts.review.summary, () => undefined);
+    return d.pollMs;
   });
 }
 
@@ -562,9 +619,9 @@ function companionReview(d: PipelineDeps, runId: string, run: Loaded, limit: num
       return HELD_LOOK_MS;
     }
     if (row.state === 'done' && (row.verdict === 'approve' || row.verdict === 'changes')) {
-      const { summary, url, head } = row;
+      const { summary, url, head, findings } = row;
       yield* reviewed(runId, run, row.verdict, summary, (f) => {
-        f.review = { summary, findings: [], url, head }; // its findings are on GitHub, in its published review
+        f.review = { summary, findings: [], url, head, open: findings }; // they are on GitHub, in its published review
       });
       return d.pollMs;
     }

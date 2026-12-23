@@ -1,11 +1,15 @@
 // The agent's runtime routes as the hub, the host and the companions call them: each decodes, asks T3 and answers in
 // agentlab's shape; a T3 that was never run answers its empty values.
 import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { runtime } from '@agentlab/core/runtime';
+import { marked } from '@agentlab/platform/review/brief';
 import { useContracts } from '@agentlab/platform/rpc/fastify';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { chatsRoutesOf } from '#tests/support/accounts/layers.ts';
 import { testCtx, type TestCtx } from '#tests/support/accounts/agent.ts';
+import { writeMessages, writeRuns, writeThreads } from '#tests/support/accounts/t3-fixture.ts';
 
 const stops: (() => unknown)[] = [];
 afterEach(async () => {
@@ -37,6 +41,32 @@ describe('a T3 that never ran', () => {
     const live = await call('GET', runtime.activity.path);
     expect(live.status).toBe(200);
     expect(live.body).toMatchObject({ environment: '', newest: '', running: 0 });
+  });
+});
+
+describe('whether a chat is a review', () => {
+  test('is true for a chat whose brief carries the review mark and for the chats it started, false for any other', async () => {
+    const ctx = testCtx();
+    mkdirSync(dirname(ctx.paths.t3Db), { recursive: true });
+    const created = { updated: '2026-12-01T10:00:00.000Z', deleted: null, createdBy: 'mcp' };
+    writeThreads(ctx.paths.t3Db, [
+      { id: 'lead', ...created },
+      { id: 'plain', ...created },
+    ]);
+    writeRuns(ctx.paths.t3Db, [], [['kid', 'lead']]);
+    const at = '2026-12-01T10:00:00.000Z';
+    writeMessages(ctx.paths.t3Db, [
+      ['lead', at, marked('Review pull request example/repo#1')],
+      ['kid', at, 'Disprove this'],
+      ['plain', at, 'Fix the build'],
+    ]);
+    const { call } = await served(ctx);
+    const review = (thread: string) => call('GET', `${runtime.review.path}?thread=${thread}`);
+    expect(await review('lead')).toEqual({ status: 200, body: { review: true } });
+    expect(await review('kid')).toEqual({ status: 200, body: { review: true } });
+    expect(await review('plain')).toEqual({ status: 200, body: { review: false } });
+    expect(await review('unknown')).toEqual({ status: 200, body: { review: false } });
+    expect((await call('GET', runtime.review.path)).status).toBe(400);
   });
 });
 

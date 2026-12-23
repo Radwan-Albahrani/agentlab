@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Queue } from 'bullmq';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -15,7 +16,8 @@ import type { Stage } from '@agentlab/core/docket-model';
 import { chats, handovers, runs } from '#tests/support/accounts/tables.ts';
 import { dispatch, savedAt } from '#tests/support/accounts/world.ts';
 import { appFeaturesOf, chatsRoutesOf, featuresOf } from '#tests/support/accounts/layers.ts';
-import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
+import { MIGRATIONS } from '#backend/src/core/database.ts';
+import { openMigrated } from '#tests/support/migrated.ts';
 import { fakeT3Mcp, t3Sessions, testCtx, type FakeMcp, type TestCtx } from '#tests/support/accounts/agent.ts';
 import { writeProjects, writeRuns, writeThreads } from '#tests/support/accounts/t3-fixture.ts';
 import { resetTiers } from '#packages/t3/src/tiers.ts';
@@ -42,11 +44,11 @@ function companionKeys(ctx: TestCtx, keys: Record<string, string>): void {
   for (const [name, key] of Object.entries(keys)) writeFileSync(join(ctx.paths.bridgeKeys, `${name}.key`), `${key}\n`);
 }
 
-async function bridged(ctx: TestCtx, mcp?: FakeMcp) {
+async function bridged(ctx: TestCtx, mcp?: FakeMcp, pausedUntil?: number) {
   companionKeys(ctx, { leafy: 's3cret', sage: 'sage-key' });
   if (mcp) ctx.env.t3Mcp = mcp.url;
   t3Sessions(ctx.sh);
-  const { db, close } = openDatabase(join(ctx.paths.state, 'runs.db'), MIGRATIONS.accounts);
+  const { db, close } = openMigrated(join(ctx.paths.state, 'runs.db'), MIGRATIONS.accounts);
   stops.push(close);
   const added: unknown[] = [];
   const agentQueue = {
@@ -59,7 +61,7 @@ async function bridged(ctx: TestCtx, mcp?: FakeMcp) {
   const features = featuresOf(db, agentQueue, ctx.t3.client(), ctx);
   const app: FastifyInstance = Fastify();
   useContracts(app);
-  chatsRoutesOf(ctx, () => Promise.resolve([])).bridge.routes(app, {
+  chatsRoutesOf(ctx, () => Promise.resolve([]), undefined, pausedUntil).bridge.routes(app, {
     features,
     releasing: async (thread) => {
       await add(agentQueue, release, { thread }, { jobId: `release-${thread.replaceAll(':', '_')}` });
@@ -146,6 +148,7 @@ describe('the bridge', () => {
       ['/api/t3/stop', {}],
       ['/api/t3/archive', {}],
       ['/api/t3/release', {}],
+      ['/api/t3/settle', {}],
       ['/api/t3/escalate', {}],
     ] as const) {
       // leafy's chat and the owner's own chat (no record): never sage's
@@ -234,6 +237,35 @@ describe('the bridge', () => {
     const revoked = ctx.sh.execs.filter((e) => e.argv[1] === 'auth' && e.argv[3] === 'revoke');
     expect(revoked).toHaveLength(4);
     expect(revoked.every((e) => e.opts.cwd === ctx.env.workspace)).toBe(true);
+  });
+
+  test("settle goes as T3's own thread.settle, for a chat the companion started", async () => {
+    const mcp = fakeT3Mcp({});
+    stops.push(mcp.stop);
+    const { post, own } = await bridged(testCtx(), mcp);
+    own('t1');
+    expect(await post('/api/t3/settle', { thread: 't1' })).toEqual({ status: 200, body: { ok: true } });
+    expect(mcp.calls.at(-1)).toMatchObject({ tool: 'thread.settle', arguments: { threadId: 't1' } });
+  });
+
+  test("unsettle goes as T3's own thread.unsettle, and only for a chat the companion started", async () => {
+    const mcp = fakeT3Mcp({});
+    stops.push(mcp.stop);
+    const { post, own } = await bridged(testCtx(), mcp);
+    own('t1');
+    expect(await post('/api/t3/unsettle', { thread: 't1' })).toEqual({ status: 200, body: { ok: true } });
+    expect(mcp.calls.at(-1)).toMatchObject({ tool: 'thread.unsettle', arguments: { threadId: 't1' } });
+    expect((await post('/api/t3/unsettle', { thread: 'other' })).status).toBe(403);
+  });
+
+  test('paused says when a usage limit holds the agent until, in epoch seconds, and null when it does not', async () => {
+    const get = async (until?: number) => {
+      const { app } = await bridged(testCtx(), undefined, until);
+      const res = await app.inject({ method: 'GET', url: '/api/t3/paused', headers: KEY });
+      return [res.statusCode, res.json<Record<string, unknown>>()];
+    };
+    expect(await get()).toEqual([200, { until: null }]);
+    expect(await get(1_800_000_000_000)).toEqual([200, { until: 1_800_000_000 }]);
   });
 
   test('a question nobody asked is a 409', async () => {
@@ -403,6 +435,50 @@ describe('the bridge', () => {
     expect((await post('/api/t3/triage', { message: 'x'.repeat(80_001) })).status).toBe(400);
   });
 
+  test("triage with images gives Claude one stream-json message with them, read only from the companions' folder", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'agent-workspace-'));
+    stops.push(() => {
+      rmSync(workspace, { recursive: true, force: true });
+    });
+    const ctx = testCtx({ workspace });
+    const mcp = claudeT3(ctx);
+    const result = { type: 'result', is_error: false, result: ' {"verdict":"clean"} ' };
+    ctx.sh.answer = (argv) =>
+      argv[0] === 'claude'
+        ? { code: 0, stdout: `{"type":"system"}\n${JSON.stringify(result)}\n`, stderr: '' }
+        : undefined;
+    const folder = join(workspace, '.companion', 'leafy');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'shot.png'), 'png');
+    writeFileSync(join(workspace, 'secret.png'), 'png');
+    writeFileSync(join(folder, 'notes.txt'), 'text');
+    const { post } = await bridged(ctx, mcp);
+    const images = [join(folder, 'shot.png')];
+    expect(await post('/api/t3/triage', { message: 'check this', images })).toEqual({
+      status: 200,
+      body: { text: '{"verdict":"clean"}' },
+    });
+    const call = ctx.sh.execs.findLast((e) => e.argv[0] === 'claude');
+    expect(call?.argv).toContain('--input-format');
+    expect(call?.argv).toContain('stream-json');
+    const sent = JSON.parse(String(call?.opts.input)) as { message: { content: Record<string, unknown>[] } };
+    expect(sent.message.content[0]).toEqual({ type: 'text', text: 'check this' });
+    expect(sent.message.content[1]).toMatchObject({
+      type: 'image',
+      source: { type: 'base64', media_type: 'image/png' },
+    });
+    // a file outside the folder, one that is no image, a missing one, and too many are refused, with no call made
+    const calls = () => ctx.sh.execs.filter((e) => e.argv[0] === 'claude').length;
+    const before = calls();
+    for (const refused of [join(workspace, 'secret.png'), join(folder, 'notes.txt'), join(folder, 'none.png')]) {
+      expect((await post('/api/t3/triage', { message: 'x', images: [refused] })).status).toBe(502);
+    }
+    expect(
+      (await post('/api/t3/triage', { message: 'x', images: Array.from({ length: 7 }, () => images[0]) })).status,
+    ).toBe(400);
+    expect(calls()).toBe(before);
+  });
+
   test('triage can run on another tier at a relative effort, for the sizing ladder', async () => {
     const ctx = testCtx();
     const mcp = claudeT3(ctx);
@@ -439,6 +515,34 @@ describe('the bridge', () => {
       '-c',
       'model_reasoning_effort="xhigh"',
     ]);
+  });
+
+  test('triage on Codex with images passes each as -i, ahead of the model flags, and the prompt on stdin', async () => {
+    resetTiers();
+    const workspace = mkdtempSync(join(tmpdir(), 'agent-workspace-'));
+    stops.push(() => {
+      rmSync(workspace, { recursive: true, force: true });
+    });
+    const ctx = testCtx({ workspace });
+    const mcp = fakeT3Mcp({ orchestrator_capabilities: () => listing(CODEX) });
+    stops.push(mcp.stop);
+    t3Settings(ctx, { defaultModelSelection: { instanceId: 'codex', model: CODEX.defaultModel } });
+    writeFileSync(join(ctx.paths.t3Home, 'userdata', 'model-manifest.json'), JSON.stringify(manifestFile(CODEX)));
+    ctx.sh.answer = (argv) => (argv[0] === 'codex' ? { code: 0, stdout: '', stderr: 'no output file' } : undefined);
+    const folder = join(workspace, '.companion', 'leafy');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'a.png'), 'png');
+    writeFileSync(join(folder, 'b.jpg'), 'jpg');
+    const { post } = await bridged(ctx, mcp);
+    const images = [join(folder, 'a.png'), join(folder, 'b.jpg')];
+    await post('/api/t3/triage', { message: 'look', model: 'deep', effort: 'highest', images });
+    const call = ctx.sh.execs.findLast((e) => e.argv[0] === 'codex');
+    const argv = call?.argv ?? [];
+    const flags = argv.flatMap((a, i) => (a === '-i' ? [argv[i + 1]] : []));
+    expect(flags).toEqual(images.map((p) => realpathSync(p)));
+    expect(argv.indexOf('-i')).toBeLessThan(argv.indexOf('-m'));
+    expect(argv.at(-1)).toBe('-');
+    expect(call?.opts.input).toBe('look');
   });
 
   test("the owner's tiers and settings are read through the bridge", async () => {
@@ -517,9 +621,20 @@ describe('the bridge', () => {
       .values({ id: 'h2', runId: 'run1', kind: 'review', repo: 'o/r', number: 5, state: 'open', createdMs: 1000 })
       .run();
     expect((await post('/api/handovers/take', { id: 'h2' })).body).toEqual({ ok: true, taken: true });
-    const done = { id: 'h2', state: 'done', verdict: 'approve', summary: 'fine', url: 'u', head: 'abc123' };
+    const done = {
+      id: 'h2',
+      state: 'done',
+      verdict: 'approve',
+      summary: 'fine',
+      url: 'u',
+      head: 'abc123',
+      findings: 2,
+    };
     expect((await post('/api/handovers/done', done)).status).toBe(200);
-    expect(db.select().from(handovers).where(eq(handovers.id, 'h2')).get()).toMatchObject({ head: 'abc123' });
+    expect(db.select().from(handovers).where(eq(handovers.id, 'h2')).get()).toMatchObject({
+      head: 'abc123',
+      findings: 2, // the open findings of an approval, which the run fixes
+    });
   });
 
   test('a hand-over left open or taken by a run that is over is withdrawn when the companion looks', async () => {

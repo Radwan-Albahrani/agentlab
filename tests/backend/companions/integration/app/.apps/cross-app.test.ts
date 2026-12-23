@@ -142,7 +142,7 @@ test('a name the own app has once wins even when another app has two of it', asy
   expect(gowa.sends()).toEqual([]);
 });
 
-test('two people of that name on the other app are refused with the app, name and number of each', async () => {
+test('two people of that name on the other app are refused with the app, name and alias of each', async () => {
   spyOn(bot.users, 'list').mockResolvedValue({ ok: true, members: [DANA] });
   await got(slack, 'Slack').refreshPeople();
   const t = slackTask();
@@ -150,8 +150,9 @@ test('two people of that name on the other app are refused with the app, name an
   expect(last(t)?.state).toBe('refused');
   const note = last(t)?.note ?? '';
   expect(note).toContain('"Sara" matches 2 people');
-  expect(note).toContain('Sara Khan (+491700000004)');
-  expect(note).toContain('Sara Ahmed (+491700000005)');
+  expect(note).toMatch(/Sara Khan \(contact:[0-9a-f]{8}\)/); // each by name and an alias, never the number
+  expect(note).toMatch(/Sara Ahmed \(contact:[0-9a-f]{8}\)/);
+  expect(note).not.toContain('+4917');
   expect(note).toContain('on WhatsApp');
   expect(gowa.sends()).toEqual([]);
   await agentSends(t, [{ type: 'message', to: SARA_AHMED_WA, on: 'whatsapp', text: 'Hello' }]);

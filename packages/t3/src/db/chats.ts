@@ -1,8 +1,19 @@
 // One chat as T3's database shows it, for the services that drive chats (through @agentlab/t3): its runs and its
 // workers', its activity, the approvals it waits on, what a check run handed back, its model and mode.
-import { and, desc, eq, inArray, isNull, like, max, notInArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, like, max, notInArray, sql } from 'drizzle-orm';
 import { Effect } from 'effect';
-import { dbError, epochMs, field, parentOf, query, SETTLED, type T3, type T3DbError } from './index.ts';
+import {
+  dbError,
+  epochMs,
+  field,
+  parentOf,
+  query,
+  SETTLED,
+  startedBy,
+  textOf,
+  type T3,
+  type T3DbError,
+} from './index.ts';
 import { asString as str, isRecord } from '@agentlab/platform/utils/json';
 import { limitStops } from './stopped.ts';
 import { Message, Project, Request, Run, Thread, TurnItem } from './schema.ts';
@@ -14,9 +25,38 @@ export const childrenOf = (db: T3, thread: string): Effect.Effect<string[], T3Db
       db
         .select({ id: Thread.threadId })
         .from(Thread)
-        .where(eq(parentOf(Thread.payload), thread))
+        .where(startedBy(Thread.payload, [thread]))
         .all()
         .map((t) => t.id),
+    catch: dbError,
+  });
+
+const FIRST_MESSAGES = 5; // a chat's brief is its first message; a few more in case T3 puts a note before it
+const MAX_LINEAGE = 8; // a lead, its children and theirs
+
+// Whether `mark` is in one of the first messages of the chat or of the chat that started it, and so on up.
+export const markedLineage = (db: T3, thread: string, mark: string): Effect.Effect<boolean, T3DbError> =>
+  Effect.try({
+    try: () => {
+      let id: string | null = thread;
+      for (let depth = 0; id && depth < MAX_LINEAGE; depth++) {
+        const first = db
+          .select({ text: textOf(Message.payload) })
+          .from(Message)
+          .where(eq(Message.threadId, id))
+          .orderBy(asc(Message.createdAt))
+          .limit(FIRST_MESSAGES)
+          .all();
+        if (first.some((m) => (m.text ?? '').includes(mark))) return true;
+        id =
+          db
+            .select({ parent: parentOf(Thread.payload) })
+            .from(Thread)
+            .where(eq(Thread.threadId, id))
+            .get()?.parent ?? null;
+      }
+      return false;
+    },
     catch: dbError,
   });
 

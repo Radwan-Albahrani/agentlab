@@ -225,19 +225,18 @@ describe("the owner's tag in a DM it is not in", () => {
   test("it takes the task and says in the owner's DM with it where it was called", async () => {
     await routing.route(asked);
     await settled();
-    const post = SLACK_LINK.sends.find((s) => s.op === 'slackApi' && s.method === 'chat.postMessage');
-    expect(post).toMatchObject({ conversation: 'D_OWNER', args: { channel: 'D_OWNER' } });
+    const post = SLACK_LINK.sends.find((s) => s.op === 'post');
+    expect(post).toMatchObject({ conversation: 'D_OWNER' });
     expect(JSON.stringify(post)).toContain('From your DM with');
     expect(started).toHaveLength(1);
     expect(started[0]?.[0]).toBe('D_OWNER');
-    expect(started[0]?.[4]?.[0]).toContain('Slack DM with');
+    expect(started[0]?.[4]?.[0]).toMatchObject({ kind: 'dm' });
     expect(started[0]?.[4]?.[1]).toHaveLength(1); // the thread it was asked in, read with the owner's token
   });
 
   test('a refused first line is tried again and the task still starts', async () => {
     let tries = 0;
-    SLACK_LINK.posted = () =>
-      ++tries < 3 ? { ts: null, thread: null, refused: null, answer: { ok: false, error: 'ratelimited' } } : null;
+    SLACK_LINK.posted = () => (++tries < 3 ? { ts: null, thread: null, refused: 'ratelimited' } : null);
     await routing.route(asked);
     await settled();
     expect(tries).toBe(3);
@@ -248,8 +247,7 @@ describe("the owner's tag in a DM it is not in", () => {
     SLACK_LINK.posted = () => ({
       ts: null,
       thread: null,
-      refused: null,
-      answer: { ok: false, error: 'channel_not_found' },
+      refused: 'channel_not_found',
     });
     const event = spyOn(config.COMP, 'event');
     await routing.route(asked);

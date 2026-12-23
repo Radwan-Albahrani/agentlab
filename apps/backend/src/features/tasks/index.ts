@@ -19,7 +19,9 @@ export {
   TasksRepository,
   type ItemWrite,
   type LinesWhole,
+  type ReviewOfPr,
   type StoredTask,
+  type TaskListing,
   type TaskWrite,
   type TasksBatch,
 } from './repository.ts';
@@ -29,12 +31,16 @@ export * from './utils/shapes.ts';
 export { useHost as useTasksHost, type Host as TasksHost } from './utils/host.ts';
 export { touched, writeWith } from './utils/flush.ts';
 export { away, guarded, later, settled, whenReachable } from './utils/later.ts';
-export { isoMinutes } from './utils/prompts.ts';
+export { chatsOfTasks, chatWant } from './utils/chat-want.ts';
 export {
   key,
   keyOf,
+  lastPublished,
+  outboxFolderFor,
+  newestReviews,
   newTask,
   reload,
+  restoreWith,
   reviewOf,
   save,
   showWith,
@@ -43,6 +49,10 @@ export {
   taskChat,
   taskIn,
   taskName,
+  taskOf,
+  tasksIn,
+  tasksSince,
+  tasksWithMessage,
   writeCards,
   writeLines,
 } from './utils/state.ts';
@@ -53,7 +63,6 @@ export * as flush from './utils/flush.ts';
 export * as laters from './utils/later.ts';
 export * as ledger from './utils/ledger.ts';
 export * as machine from './utils/lifecycle.ts';
-export * as prompts from './utils/prompts.ts';
 export * as jobs from './utils/runner.ts';
 export * as store from './utils/state.ts';
 export * as tasking from './utils/api.ts';

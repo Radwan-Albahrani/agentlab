@@ -106,6 +106,22 @@ test('the manifests and lock come along only when packages moved', () => {
   expect(readFileSync(join(release, 'bun.lock'), 'utf8')).toContain('"zod": "4.7.0"');
 });
 
+test('an upgrade changes only the versions: what else the commit changed in a manifest stays', () => {
+  write(over, 'apps/host/package.json', '{"dependencies": {"zod": "4.7.0"}}\n');
+  write(over, 'bun.lock', '{"lockfileVersion": 1, "zod": "4.7.0"}\n');
+  write(
+    release,
+    'apps/host/package.json',
+    '{"exports": {"./map.json": "./map.json"}, "dependencies": {"zod": "4.6.7", "other": "1.0.0"}}\n',
+  );
+  accepted({ npm: { zod: '4.7.0' } });
+  apply(release, over);
+  expect(JSON.parse(readFileSync(join(release, 'apps/host/package.json'), 'utf8'))).toEqual({
+    exports: { './map.json': './map.json' },
+    dependencies: { zod: '4.7.0', other: '1.0.0' },
+  });
+});
+
 test('made against another bun.lock: the pins and Bun still apply, the packages are left out and named', async () => {
   write(over, 'apps/host/package.json', '{"dependencies": {"zod": "4.7.0"}}\n');
   write(over, 'bun.lock', '{"lockfileVersion": 1, "zod": "4.7.0"}\n');
@@ -169,6 +185,29 @@ test('packages left out of the release: the watcher is asked to run the deps job
   }
   await Effect.runPromise(command.depsAgain(cfg, release)); // the watcher is down: never a failure
   expect(asked).toHaveLength(1);
+});
+
+test('packages left out with [updates] deps = "off": the watcher is not asked to run the deps job', async () => {
+  const cfg: Cluster = resolve(
+    BASE.replace('data = "/srv/agentlab"', `data = "${dir}"`) + '\n[updates]\ndeps = "off"\n',
+  );
+  mkdirSync(join(dir, 'hub'), { recursive: true });
+  const asked: unknown[] = [];
+  const server = Bun.serve({
+    unix: hostSocket(cfg),
+    fetch: (req) => {
+      asked.push(new URL(req.url).pathname);
+      return Response.json({ queue: 'host', id: '1' });
+    },
+  });
+  try {
+    accepted({ npm: { zod: '4.7.0' }, images: { traefik: 'traefik:v3.8.0' } }, overlay.lockHash('an older lock'));
+    apply(release, over);
+    await Effect.runPromise(updating().depsAgain(cfg, release));
+    expect(asked).toEqual([]);
+  } finally {
+    await server.stop(true);
+  }
 });
 
 test('packages left out: said once for the same state, said again when the overlay or the lock changes', () => {
@@ -242,7 +281,7 @@ test.skipIf(!IN_GIT)('update --dry-run says what the release for HEAD would take
   const before = snapshot();
   expect((await Effect.runPromise(command.preview(cfg, join(dir, 'no-release')))).deps).toEqual([
     `deps: traefik ${overlay.short(pins.images.traefik)} -> v9.9.9`,
-    `deps: git ${pins.builds.git} -> 9.9.9`,
+    `deps: git ${overlay.short(pins.builds.git)} -> 9.9.9`,
   ]);
   expect(snapshot()).toEqual(before);
 

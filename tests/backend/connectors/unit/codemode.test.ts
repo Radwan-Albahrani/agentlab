@@ -50,7 +50,9 @@ describe('code mode', () => {
 
   test('turning it off stops the service and removes code but keeps the connectors', async () => {
     const { ctx, state } = home();
-    await connectors.addShared(ctx, 'linear', connectors.CATALOG['linear']?.url ?? '');
+    connectors.save(ctx, {
+      linear: { url: connectors.CATALOG['linear']?.url ?? '', shared: true, command: ctx.paths.mcpRemote },
+    });
     await codemode.turn(ctx, true);
     await codemode.turn(ctx, true); // once, however often it is turned on
     expect(readFileSync(ctx.paths.codexConfig, 'utf8').split('[mcp_servers.code]')).toHaveLength(2);

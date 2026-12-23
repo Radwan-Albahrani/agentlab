@@ -2,6 +2,7 @@
 import { CHAT_APPS } from '@agentlab/core/chat-apps';
 import { initWideEvents } from '@agentlab/platform/log';
 import { Cause, Effect, Exit, Layer } from 'effect';
+import { resolve } from 'node:path';
 import { AgentsCommand } from '@/features/agents/command.ts';
 import { AgentsLayer } from '@/features/agents/index.ts';
 import { ApplyCommand } from '@/features/apply/command.ts';
@@ -115,6 +116,21 @@ export const CLI: Command = {
         { flag: '--people', kind: 'value', help: 'who gets agents: "sara@example.com=2, omar@example.com"' },
         { flag: '--agents', kind: 'value', help: 'just me: your agents\' names, e.g. "work, personal"' },
         { flag: '--allow-domains', kind: 'value', help: 'also let everyone at these email domains sign in' },
+        {
+          flag: '--netbird-address',
+          kind: 'value',
+          help: "netbird: this machine's NetBird address (found if it is up)",
+        },
+        {
+          flag: '--netbird-url',
+          kind: 'value',
+          help: 'netbird: the management address (default https://api.netbird.io)',
+        },
+        {
+          flag: '--netbird-users-group',
+          kind: 'value',
+          help: 'netbird: a NetBird group whose peers may sign in without being listed (optional)',
+        },
         { flag: '--storage', kind: 'value', choices: ['shared', 'per-person'] },
         { flag: '--android', kind: 'toggle' },
         { flag: '--deploy', kind: 'value', choices: ['compose', 'coolify'] },
@@ -143,7 +159,7 @@ export const CLI: Command = {
           pos: [
             {
               name: 'name',
-              help: 'e.g. cloudflare-api, coolify, tailscale-authkey, companion/<name>/work-tools.md',
+              help: 'e.g. cloudflare-api, coolify, tailscale-authkey, netbird-token, companion/<name>/work-tools.md',
             },
           ],
         },
@@ -279,7 +295,14 @@ export const CLI: Command = {
         restore: {
           help: "restore one agent's T3 databases from a backup",
           pos: [{ name: 'date' }, { name: 'agent' }],
-          opts: [yes("confirm overwriting the agent's current chats")],
+          opts: [
+            yes("confirm overwriting the agent's current chats"),
+            {
+              flag: '--identity',
+              kind: 'value',
+              help: 'the age identity file (private key) that opens an encrypted backup ([backups] recipient)',
+            },
+          ],
         },
       },
     },
@@ -542,6 +565,9 @@ const setupFlags = (args: Args): Flags => ({
   people: args.value('people'),
   agents: args.value('agents'),
   allow_domains: args.value('allow_domains'),
+  netbird_address: args.value('netbird_address'),
+  netbird_url: args.value('netbird_url'),
+  netbird_users_group: args.value('netbird_users_group'),
   storage: args.value('storage'),
   android: args.toggle('android'),
   deploy: args.value('deploy'),
@@ -757,11 +783,13 @@ export const dispatch = (args: Args, argv: string[]) =>
     if (cmd === 'backup') {
       if (action === 'run') return result(yield* (yield* BackupsRunService).runBackup(cfg, path));
       if (action === 'list') return { backups: yield* (yield* BackupsSetsService).listing(cfg) };
+      const identity = args.value('identity');
       const restored = yield* (yield* BackupsRunService).restore(
         cfg,
         yield* need(args, 'date'),
         yield* need(args, 'agent'),
         args.flag('yes'),
+        identity === null ? undefined : resolve(identity),
       );
       return result(restored);
     }

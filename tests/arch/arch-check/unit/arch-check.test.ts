@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { check, report, type Rule, type Violation } from '#scripts/arch-check.ts';
+import { AGENT_CHAT_OWNERS, check, report, type Rule, type Violation } from '#scripts/arch-check.ts';
 
 const roots: string[] = [];
 
@@ -92,6 +92,257 @@ test('console in backend code is a violation, a comment about it is not', () => 
   expect(rules(check(r), 'console')).toEqual([
     'console apps/backend/src/core/a.ts',
     'console packages/platform/src/log.ts',
+  ]);
+});
+
+test('a raw chat.post outside channels is a violation, with no ceiling (a conversation may open its head thread)', () => {
+  const r = tree({
+    'apps/backend/src/features/channels/utils/send.ts': 'export const f = (chat) => chat.post(1);\n',
+    'apps/backend/src/features/conversations/utils/a.ts': 'export const f = (chat) => chat.startThread(1);\n',
+    'apps/backend/src/features/conversations/utils/b.ts': 'export const f = (chat) => chat.post(1);\n',
+    'apps/backend/src/features/outbox/utils/c.ts': 'export const f = (chat) => chat.post(1);\n',
+    'apps/backend/src/features/reviews/utils/new.ts': 'export const f = (chat) => chat.post(1);\n',
+    'apps/backend/src/features/reviews/utils/join.ts': '// chat.post(x)\nexport const f = (chat) => 1;\n',
+    'apps/backend/src/features/reviews/utils/card.ts': 'export const f = (chat) => [chat.post(1), chat.post(2)];\n',
+    // a thread opened or a message posted straight through the client is a raw post too
+    'apps/backend/src/features/reviews/utils/opens.ts': 'export const f = (chat) => chat.startThread(1);\n',
+    'apps/backend/src/features/reviews/utils/direct.ts': 'export const f = (s) => s.client.chat.postMessage(1);\n',
+  });
+  expect(rules(check(r), 'raw-post')).toEqual([
+    'raw-post apps/backend/src/features/conversations/utils/b.ts',
+    'raw-post apps/backend/src/features/outbox/utils/c.ts',
+    'raw-post apps/backend/src/features/reviews/utils/card.ts',
+    'raw-post apps/backend/src/features/reviews/utils/direct.ts',
+    'raw-post apps/backend/src/features/reviews/utils/new.ts',
+    'raw-post apps/backend/src/features/reviews/utils/opens.ts',
+  ]);
+});
+
+test('a note or a file posted raw outside channels is a raw post too, a comment about it is not', () => {
+  const r = tree({
+    'apps/backend/src/features/channels/utils/send.ts': 'export const f = (chat) => chat.noteOnly(1);\n',
+    'apps/backend/src/features/reviews/utils/note.ts': 'export const f = (chat) => chat.noteOnly(1, 2, 3);\n',
+    'apps/backend/src/features/reviews/utils/file.ts': 'export const f = (chat) => chat.upload(1, 2);\n',
+    'apps/backend/src/features/reviews/utils/comment.ts': '// chat.noteOnly(x) chat.upload(y)\nexport const f = 1;\n',
+  });
+  expect(rules(check(r), 'raw-post')).toEqual([
+    'raw-post apps/backend/src/features/reviews/utils/file.ts',
+    'raw-post apps/backend/src/features/reviews/utils/note.ts',
+  ]);
+});
+
+test('a message built without an audience, or cast into one, is a violation; a comment about it is not', () => {
+  const from = "import { send, note, type Outgoing } from '@/features/channels/index.ts';\n";
+  const r = tree({
+    'apps/backend/src/features/reviews/utils/ok.ts': `${from}export const f = (to) => send({ source: 'x', audience: 'owner', ...to });\n`,
+    'apps/backend/src/features/reviews/utils/spread.ts': `${from}export const f = (aim) => send({ source: 'x', ...aim });\n`,
+    'apps/backend/src/features/reviews/utils/bare.ts': `${from}export const f = () => send({ source: 'x', channel: 'C1', thread: null });\n`,
+    // an audience that is only inside a nested object is no audience of the message
+    'apps/backend/src/features/reviews/utils/nested.ts': `${from}export const f = () => send({ source: 'x', post: { audience: 'owner' } });\n`,
+    'apps/backend/src/features/reviews/utils/note.ts': `${from}export const f = () => note({ channel: 'C1', thread: null, line: 'x' });\n`,
+    'apps/backend/src/features/reviews/utils/cast.ts': `${from}export const f = (m) => m as Outgoing;\n`,
+    'apps/backend/src/features/reviews/utils/comment.ts': `${from}// send({ source: 'x' }) and m as Outgoing are in a comment\nexport const f = 1;\n`,
+    // a spread of what the resolver gives is an Aim; a spread of anything else, or one beside a channel of its own, is not
+    'apps/backend/src/features/reviews/utils/resolved.ts': `${from}export const f = async (c, t) => send({ source: 'x', ...(await c.aim(t, 'owner')) });\n`,
+    'apps/backend/src/features/reviews/utils/at.ts': `${from}export const f = () => send({ source: 'x', ...aimAt('C1', null, 'owner') });\n`,
+    'apps/backend/src/features/reviews/utils/base.ts': `${from}export const f = (base) => send({ ...base, channel: 'C1', thread: null });\n`,
+    'apps/backend/src/features/reviews/utils/override.ts': `${from}export const f = (to) => send({ ...to, channel: 'C1' });\n`,
+    'apps/backend/src/features/reviews/utils/other.ts': `${from}export const f = (x) => send({ source: 'x', ...x.pick(1) });\n`,
+    // a stream's own send is no message
+    'apps/backend/src/features/deps/utils/stream.ts': 'export const f = (send) => send({ type: "found" });\n',
+  });
+  expect(rules(check(r), 'send-audience')).toEqual([
+    'send-audience apps/backend/src/features/reviews/utils/bare.ts',
+    'send-audience apps/backend/src/features/reviews/utils/base.ts',
+    'send-audience apps/backend/src/features/reviews/utils/cast.ts',
+    'send-audience apps/backend/src/features/reviews/utils/nested.ts',
+    'send-audience apps/backend/src/features/reviews/utils/note.ts',
+    'send-audience apps/backend/src/features/reviews/utils/other.ts',
+    'send-audience apps/backend/src/features/reviews/utils/override.ts',
+  ]);
+});
+
+test('a feature that picks the owner or an asker chat itself is a violation; channels, conversations and a comment are not', () => {
+  const r = tree({
+    'apps/backend/src/features/channels/utils/audience.ts': 'export const f = (chat, c) => chat.dmOwner(c);\n',
+    'apps/backend/src/features/conversations/utils/audience.ts': 'export const f = (chat, u) => chat.openDm(u);\n',
+    'apps/backend/src/features/posts/utils/dm.ts': 'export const f = (chat, c) => chat.dmOwner(c);\n',
+    'apps/backend/src/features/posts/utils/open.ts': 'export const f = (s, u) => s.openDm(u);\n',
+    'apps/backend/src/features/cases/utils/spot.ts': 'export const f = (t) => ownerSpot(t);\n',
+    'apps/backend/src/features/cases/utils/comment.ts':
+      '// chat.dmOwner(x) and openDm(u) are in a comment\nexport const f = 1;\n',
+    // the resolver's other owner-chat names
+    'apps/backend/src/features/cases/utils/slack-dm.ts': 'export const f = (c) => c.slackOwnerDm();\n',
+    'apps/backend/src/features/cases/utils/owner-dm.ts': 'export const f = (c, ch) => c.ownerDm(ch);\n',
+    // an owner or asker aim built by hand from a channel (send, note or a bare object), whatever else it spreads
+    'apps/backend/src/features/posts/utils/owner-literal.ts':
+      "export const f = (task) => send({ channel: task.channel, thread: task.thread_ts, audience: 'owner' });\n",
+    'apps/backend/src/features/posts/utils/asker-literal.ts':
+      "export const f = (dm, thread, who) => ({ channel: dm, thread, audience: 'asker', person: who });\n",
+    'apps/backend/src/features/posts/utils/shorthand.ts':
+      "export const f = (channel, thread) => ({ channel, thread, audience: 'owner' });\n",
+    'apps/backend/src/features/posts/utils/dynamic.ts':
+      'export const f = (channel, thread, audience) => ({ channel, thread, audience: audience });\n',
+    // a place everyone in it reads, the resolver's aims and a type's field are fine
+    'apps/backend/src/features/posts/utils/thread-literal.ts':
+      "export const f = (channel, thread) => ({ channel, thread, audience: 'thread' });\n",
+    'apps/backend/src/features/posts/utils/resolved.ts':
+      "export const f = (c, t) => send({ ...c.ownerAim({ app: 'slack' }), source: 'x', title: t });\n",
+    'apps/backend/src/features/posts/utils/at.ts': "export const f = (ch, ts) => ({ ...aimAt(ch, ts, 'owner') });\n",
+    'apps/backend/src/features/channels/utils/own.ts':
+      "export const f = (channel, thread) => ({ channel, thread, audience: 'owner' });\n",
+  });
+  expect(rules(check(r), 'place-pick')).toEqual([
+    'place-pick apps/backend/src/features/cases/utils/owner-dm.ts',
+    'place-pick apps/backend/src/features/cases/utils/slack-dm.ts',
+    'place-pick apps/backend/src/features/cases/utils/spot.ts',
+    'place-pick apps/backend/src/features/posts/utils/asker-literal.ts',
+    'place-pick apps/backend/src/features/posts/utils/dm.ts',
+    'place-pick apps/backend/src/features/posts/utils/dynamic.ts',
+    'place-pick apps/backend/src/features/posts/utils/open.ts',
+    'place-pick apps/backend/src/features/posts/utils/owner-literal.ts',
+    'place-pick apps/backend/src/features/posts/utils/shorthand.ts',
+  ]);
+});
+
+test('a review is requested and its state written by the reviews service alone', () => {
+  const r = tree({
+    'apps/backend/src/features/reviews/index.ts': 'export {};\n',
+    // the service's own files: they queue the job and move the state
+    'apps/backend/src/features/reviews/utils/queue.ts':
+      "import { reviewJob } from '@/x';\njobs.enqueue(reviewJob, {});\n",
+    // the request asks queue.ts; it never queues itself
+    'apps/backend/src/features/reviews/utils/request.ts':
+      "import { reviewJob } from '@/x';\nexport const f = () => jobs.enqueue(reviewJob, {});\n",
+    'apps/backend/src/features/reviews/utils/lifecycle.ts': 'e.state = moveReview(e.state, to);\n',
+    // another file of the service: it asks, it never queues or writes the state
+    'apps/backend/src/features/reviews/utils/other.ts':
+      "import { batchJob } from '@/x';\nexport const f = (e) => { jobs.enqueue(batchJob, {}); e.state = 'failed'; };\n",
+    'apps/backend/src/features/reviews/utils/comment.ts':
+      '// jobs.enqueue(reviewJob) and e.state = x are in a comment\nexport {};\n',
+    // outside the service
+    'apps/backend/src/features/watches/index.ts': 'export {};\n',
+    'apps/backend/src/features/watches/utils/queues.ts':
+      "import { reviewJob } from '@/features/reviews/index.ts';\nexport const f = () => jobs.enqueue(reviewJob, {});\n",
+    'apps/backend/src/features/watches/utils/own.ts':
+      'const reviewJob = (d) => ({ d });\nexport const f = (d) => d.jobs.add(1, 2, reviewJob(d));\n',
+    'apps/backend/src/features/watches/utils/state.ts': "export const f = (e) => moveReview(e.state, 'failed');\n",
+    'apps/backend/src/features/watches/utils/rows.ts': 'export const f = (db) => db.update(reviews).set({}).run();\n',
+    'apps/backend/src/features/watches/utils/status.ts':
+      'export const f = (e) => chat.update(e.channel, e.msg, statusNote(e));\n',
+    'apps/backend/src/features/tasks/index.ts': 'export {};\n',
+    'apps/backend/src/features/tasks/repository.ts': 'export const f = (db) => db.insert(reviews).values({}).run();\n',
+  });
+  expect(rules(check(r), 'review-service')).toEqual([
+    'review-service apps/backend/src/features/reviews/utils/other.ts',
+    'review-service apps/backend/src/features/reviews/utils/other.ts',
+    'review-service apps/backend/src/features/reviews/utils/request.ts',
+    'review-service apps/backend/src/features/watches/utils/queues.ts',
+    'review-service apps/backend/src/features/watches/utils/rows.ts',
+    'review-service apps/backend/src/features/watches/utils/state.ts',
+    'review-service apps/backend/src/features/watches/utils/status.ts',
+  ]);
+});
+
+test('a T3 chat is opened, settled and made active by chat-state alone', () => {
+  const r = tree({
+    'apps/backend/src/features/chat-state/index.ts': 'export {};\n',
+    'apps/backend/src/features/chat-state/utils/manager.ts': 'export const f = () => t3.settle(a);\n',
+    'apps/backend/src/features/chats/index.ts': 'export {};\n',
+    'apps/backend/src/features/chats/utils/own.ts': 'export const f = () => t3.startThread(a);\n',
+    'apps/backend/src/features/cases/index.ts': 'export {};\n',
+    'apps/backend/src/features/cases/utils/a.ts': 'export const f = () => t3.settle(a);\n',
+    'apps/backend/src/features/cases/utils/b.ts': 'export const f = () => bridgeClient.unsettle(a);\n',
+    'apps/backend/src/features/cases/utils/c.ts': 'export const f = () => t3.startThread(a);\n',
+    // another way to open a chat or to settle one: a chats client, a deps' t3, a call of the client, an import
+    'apps/backend/src/features/cases/utils/e.ts': 'export const f = () => chats.start(a, b, c);\n',
+    'apps/backend/src/features/cases/utils/f.ts': 'export const f = (d: D) => d.t3.settle(a);\n',
+    'apps/backend/src/features/cases/utils/g.ts': 'export const f = () => t3().start({ a });\n',
+    'apps/backend/src/features/cases/utils/h.ts':
+      "import { startThread as open } from '@/features/chats/utils/bridge-client.ts';\nexport const f = open;\n",
+    // a read, another object's settle, and a comment are not a chat's state changing
+    'apps/backend/src/features/cases/utils/d.ts':
+      '// t3.settle(a)\nexport const f = () => [t3.hasOpenRun(a), thing.settle(a), chat.startThread(a)];\n',
+  });
+  expect(rules(check(r), 'chat-state')).toEqual([
+    'chat-state apps/backend/src/features/cases/utils/a.ts',
+    'chat-state apps/backend/src/features/cases/utils/b.ts',
+    'chat-state apps/backend/src/features/cases/utils/c.ts',
+    'chat-state apps/backend/src/features/cases/utils/e.ts',
+    'chat-state apps/backend/src/features/cases/utils/f.ts',
+    'chat-state apps/backend/src/features/cases/utils/g.ts',
+    'chat-state apps/backend/src/features/cases/utils/h.ts',
+  ]);
+});
+
+test('the agent-side chat owners are exactly the files of its own watch, mention, run and QA kit records', () => {
+  const body = 'export const f = () => [chats.start(a, b, c), d.t3.settle(a), t3.settle(a)];\n';
+  const r = tree({
+    'apps/backend/src/features/watches/index.ts': 'export {};\n',
+    'apps/backend/src/features/watches/utils/check-chats.ts': body,
+    'apps/backend/src/features/watches/utils/engine.ts': body,
+    'apps/backend/src/features/mentions/index.ts': 'export {};\n',
+    'apps/backend/src/features/mentions/service.ts': body,
+    'apps/backend/src/features/mentions/utils/run.ts': body,
+    'apps/backend/src/features/runs/index.ts': 'export {};\n',
+    'apps/backend/src/features/runs/utils/effects.ts': body,
+  });
+  expect([...AGENT_CHAT_OWNERS].toSorted()).toEqual([
+    'mentions/service.ts',
+    'qa-kits/service.ts',
+    'runs/utils/effects.ts',
+    'watches/utils/check-chats.ts',
+  ]);
+  expect(rules(check(r), 'chat-state')).toEqual([
+    'chat-state apps/backend/src/features/mentions/utils/run.ts',
+    'chat-state apps/backend/src/features/mentions/utils/run.ts',
+    'chat-state apps/backend/src/features/mentions/utils/run.ts',
+    'chat-state apps/backend/src/features/watches/utils/engine.ts',
+    'chat-state apps/backend/src/features/watches/utils/engine.ts',
+    'chat-state apps/backend/src/features/watches/utils/engine.ts',
+  ]);
+});
+
+test('what the agent and the triage model are told is composed in the briefs feature alone', () => {
+  const sentence = 'You sent nothing to Alex this turn, so send it now through the outbox if there is anything to say.';
+  const r = tree({
+    'apps/backend/src/features/briefs/index.ts': 'export {};\n',
+    'apps/backend/src/features/briefs/utils/kinds.ts': `export const f = () => t3.send(a, '${sentence}');\n`,
+    'apps/backend/src/features/tasks/index.ts': 'export {};\n',
+    'apps/backend/src/features/tasks/utils/a.ts': `export const f = () => t3.send(a, '${sentence}');\n`,
+    'apps/backend/src/features/tasks/utils/b.ts': `export const f = () => d.t3.triage(\`Is this a question? \${x}: ${sentence}\`);\n`,
+    'apps/backend/src/features/tasks/utils/c.ts': `export const LIMIT_NUDGE =\n  '${sentence}';\n`,
+    'apps/backend/src/features/tasks/utils/d.ts': `export const f = () => t3.send(a, 'You sent ' + b.slice(0, 40) + '${sentence}');\n`,
+    // a sentence in a variable, a helper of the file, a list, or handed to the tasks and cases entry points
+    'apps/backend/src/features/tasks/utils/e.ts': `export function f() {\n  const msg = \`Hi \${who}: ${sentence}\`;\n  return t3.send(a, msg);\n}\n`,
+    'apps/backend/src/features/tasks/utils/g.ts': `function words(x) {\n  return 'You sent ' + x + ' ${sentence}';\n}\nexport const f = (x) => chats.send(a, words(x));\n`,
+    'apps/backend/src/features/tasks/utils/h.ts': `const words = (x) => \`\${x}: ${sentence}\`;\nexport const f = (x) => chatState.open(k, p, 'T', words(x));\n`,
+    'apps/backend/src/features/tasks/utils/i.ts': `export function f() {\n  let msg = 'ok';\n  msg += ' ${sentence}';\n  return tasks.followUp(task, msg);\n}\n`,
+    'apps/backend/src/features/tasks/utils/j.ts': `export const f = (task) => cases.ask(task, '${sentence}', null, ts);\n`,
+    // a brief from the builder, a short word, a comment, a sentence that is not sent and a call's own argument are not
+    // prompt text of its own
+    'apps/backend/src/features/cases/index.ts': 'export {};\n',
+    'apps/backend/src/features/cases/utils/a.ts':
+      "export const f = () => [t3.send(a, briefs.nudge(who, folder)), t3.send(a, 'continue'), t3.start(w, 'Title', briefs.task(t))];\n",
+    'apps/backend/src/features/cases/utils/b.ts': `// t3.send(a, '${sentence}')\nexport const note = '${sentence}';\n`,
+    'apps/backend/src/features/cases/utils/c.ts': `export function f() {\n  const ts = keep(task, '${sentence}');\n  const title = \`Revise \${a} on \${b}\`;\n  return tasks.followUp(task, briefs.x(), ts, title);\n}\n`,
+    // the review prompts keep their named constants
+    'apps/backend/src/features/reviews/index.ts': 'export {};\n',
+    'apps/backend/src/features/reviews/utils/prompts.ts': `export const NUDGE = '${sentence}';\nexport const NEW_NUDGE = '${sentence}';\n`,
+    'apps/backend/src/features/reviews/utils/finish.ts':
+      "export const f = () => t3.send(a, NUDGE.replaceAll('{box}', b));\n",
+  });
+  expect(rules(check(r), 'prompt-text')).toEqual([
+    'prompt-text apps/backend/src/features/reviews/utils/prompts.ts',
+    'prompt-text apps/backend/src/features/tasks/utils/a.ts',
+    'prompt-text apps/backend/src/features/tasks/utils/b.ts',
+    'prompt-text apps/backend/src/features/tasks/utils/c.ts',
+    'prompt-text apps/backend/src/features/tasks/utils/d.ts',
+    'prompt-text apps/backend/src/features/tasks/utils/e.ts',
+    'prompt-text apps/backend/src/features/tasks/utils/g.ts',
+    'prompt-text apps/backend/src/features/tasks/utils/h.ts',
+    'prompt-text apps/backend/src/features/tasks/utils/i.ts',
+    'prompt-text apps/backend/src/features/tasks/utils/j.ts',
   ]);
 });
 

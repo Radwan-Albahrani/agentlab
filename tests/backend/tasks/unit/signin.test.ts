@@ -3,6 +3,7 @@
 import { bot, fresh, t3Quiet } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
+import { briefs } from '#backend/src/features/briefs/index.ts';
 import { publish } from '#backend/src/features/companions/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { machine, tasking as tasks } from '#backend/src/features/tasks/index.ts';
@@ -66,7 +67,7 @@ test('an expired sign-in waits instead of failing and goes on once the login is 
 
   loginWritten(Date.now() + 5 * SECOND_MS); // the owner signed in again
   await tasks.tick(t);
-  expect(sent).toEqual([tasks.SIGNIN_NUDGE]);
+  expect(sent).toEqual([briefs.resume('signin')]);
   await tasks.tick(t); // said once, not every pass
   expect(sent).toHaveLength(1);
 

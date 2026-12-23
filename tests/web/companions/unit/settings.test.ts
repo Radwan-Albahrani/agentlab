@@ -116,3 +116,25 @@ describe('who can use it, by chat app', () => {
     ]);
   });
 });
+
+describe('vacation mode settings', () => {
+  const vacation: SettingField = {
+    key: 'vacation',
+    label: 'Vacation mode',
+    type: 'bool',
+    value: true,
+    group: 'vacation',
+  };
+  const places: SettingField = {
+    key: 'vacation_off',
+    label: 'Where it does not answer',
+    type: 'places',
+    value: [],
+    group: 'vacation',
+  };
+
+  it('keeps them off the generic settings pages: they have a page of their own', () => {
+    const d = { settings: [mode, vacation, places] } as unknown as Companion;
+    expect(visible(d, {}).map((f) => f.key)).toEqual(['mode']);
+  });
+});

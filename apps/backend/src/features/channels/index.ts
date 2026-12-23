@@ -35,7 +35,7 @@ export {
   DIRECTORY_EVERY,
   WATCH_MS,
 } from './utils/channel-actor.ts';
-export { ChannelRefused, NotLive } from './errors.ts';
+export { ChannelRefused, Held, NotLive } from './errors.ts';
 export { ChannelsJobs, type QueueSink } from './jobs.ts';
 export { inboundJob, outboundJob } from './utils/channel-jobs.ts';
 export { backoffMs, channelMachine, Lifecycle, MAX_BACKOFF_MS, RETRY_CAP, type ChannelEvent } from './machine.ts';
@@ -55,6 +55,8 @@ export * as reads from './utils/reads.ts';
 // the companion's side: its chat apps, the channels it is attached to and how it reaches the service
 export { type Companion } from './utils/companion.ts';
 export * as chat from './utils/chat.ts';
+export { note, send, sentError, upload, type Note, type Outgoing } from './utils/send.ts';
+export { aimAt, ownerChat, refusal, type Aim, type Audience } from './utils/audience.ts';
 export * as remotes from './utils/remotes.ts';
 export { ChannelAway, Connecting, CHANNEL_CONNECT_MS } from './utils/away.ts';
 export { slack, slackOrNull, useSlack } from './utils/slack-ref.ts';

@@ -114,6 +114,7 @@ export function place(task: Task): Place {
 // Where what the agent sends "to": "thread" or "owner" goes: 'case' (the owner, privately), 'thread' or 't3' (nowhere in the chat app).
 export function finalGoesTo(task: Task): Place {
   if (inT3(task)) return 't3';
+  if (place(task) === 'source' || place(task) === 'owner_dm') return place(task);
   const c = task.case;
   if (!c || c.head === 'errand') return 'thread';
   const by = turn(task).by;
@@ -348,9 +349,12 @@ export function restoreTask(task: Task): void {
 // After a restart: a turn that is not running has no live thinking line, and each task's machine is restored from its
 // record, its phase shown as it stands.
 export function prepareAll(tasks: Iterable<Task>): void {
-  for (const t of tasks) {
-    if (!running(t)) t.line = null;
-    restoreTask(t);
-  }
+  for (const t of tasks) prepareOne(t);
   log.info('tasks prepared');
+}
+
+// One task read from the store after the start (state.taskOf), made ready as the others were.
+export function prepareOne(task: Task): void {
+  if (!running(task)) task.line = null;
+  restoreTask(task);
 }

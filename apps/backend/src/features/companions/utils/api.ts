@@ -13,6 +13,7 @@ import { refuse, serve, useContracts } from '@agentlab/platform/rpc/fastify';
 import { serveJobs } from '@agentlab/platform/queue/fastify';
 import * as asks from './asks.ts';
 import * as channelHooks from './channel-hooks.ts';
+import { vacation } from '@/features/cases/index.ts';
 import { config, log } from '@/core/companion-config.ts';
 import { jobs } from '@/features/tasks/index.ts';
 
@@ -44,9 +45,15 @@ export function build(): FastifyInstance {
     if (!answered) throw refuse(404, `${ask.hook} is not served here`);
     return answered;
   });
-  serve(app, hubCompanion.settings, (change) => Promise.resolve({ version: config.patchSettings(change) }));
+  serve(app, hubCompanion.settings, (change) => {
+    // vacation mode: turned on only with the owner's Slack token and places the companion can answer in
+    const why = vacation.refusal(change.values);
+    if (why) throw refuse(422, why);
+    return Promise.resolve({ version: config.patchSettings(change) });
+  });
   serve(app, hubCompanion.ask, async ({ id, ask }) => {
-    await asks.take(id, ask);
+    const outcome = await asks.take(id, ask);
+    if (!outcome.ok) throw refuse(422, outcome.reason); // the hub shows the reason
     return { ok: true as const };
   });
   serveJobs(app, jobs.queues(), jobs.defs());

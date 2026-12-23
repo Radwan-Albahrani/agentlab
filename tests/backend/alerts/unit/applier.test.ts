@@ -681,7 +681,7 @@ describe('the disk budget and agents disks', () => {
     fake.answer = (cmd) =>
       cmd[1] === 'ps'
         ? { code: 0, out: cmd.some((c) => c.endsWith('agentlab-agent-sara')) ? 'c-sara\n' : 'c-omar\n' }
-        : accountsAnswer({ chat: 'newest' });
+        : accountsAnswer({ chat: 'newest', own: false });
     saveUsage(host.store, { budget: budgetAt(97, t) }); // usage.json keeps epoch seconds
     const first = await check(host, NO_MEMORY, t);
     expect(first.map((n) => n.key)).toEqual(['storage:budget:block']); // past both levels at once: one push
@@ -699,78 +699,69 @@ describe('the disk budget and agents disks', () => {
     expect(fake.calls.filter((c) => c.cmd.at(-1)?.endsWith('/api/t3/notice'))).toHaveLength(3);
   });
 
-  describe('a warning to agents waits for the cleanup its crossing started', () => {
-    const WSL_FREE = (pct: number): Disk => diskOf(120 * GB, ((100 - pct) / 100) * 120 * GB);
-
-    // A host whose disk reads `pct` % full (the WSL disk), and the notices told to agents so far.
-    function setup(
-      pct: number,
-      at: number,
-    ): { fake: Fake; told: () => number; read: (pct: number, at: number) => void } {
-      const fake = storageHost();
-      fake.answer = (cmd) => (cmd[1] === 'ps' ? { code: 0, out: 'c-1\n' } : accountsAnswer({ chat: 'newest' }));
-      const read = (p: number, t: number): void => {
-        saveUsage(fake.host.store, { at: t, budget: budgetAt(40, t, WSL_FREE(p)) });
-      };
-      read(pct, at);
-      const told = (): number => fake.calls.filter((c) => c.cmd.at(-1)?.endsWith('/api/t3/notice')).length;
-      return { fake, told, read };
+  test('a storage warning tells the agents at the crossing, with the permission to delete, not after a cleanup', async () => {
+    const fake = storageHost();
+    fake.answer = (cmd) =>
+      cmd[1] === 'ps' ? { code: 0, out: 'c-1\n' } : accountsAnswer({ chat: 'newest', own: false });
+    const t = Date.now();
+    saveUsage(fake.host.store, { at: t, budget: budgetAt(40, t, diskOf(120 * GB, 0.17 * 120 * GB)) });
+    const told = (): { text: string }[] =>
+      fake.calls
+        .filter((c) => c.cmd.at(-1)?.endsWith('/api/t3/notice'))
+        .map((c) => JSON.parse(c.cmd[c.cmd.indexOf('--data-binary') + 1] ?? '{}') as { text: string });
+    const first = await check(fake.host, NO_MEMORY, t);
+    expect(first.map((n) => n.key)).toEqual(['storage:wsl']);
+    expect(told()).toHaveLength(2); // both agents, the same look
+    for (const { text } of told()) {
+      expect(text).toStartWith("Notice from agentlab: the machine's disk is 83% full.");
+      expect(text).toContain("You have the owner's permission to start deleting right away, without asking.");
+      expect(text).toContain('Never delete anything with unsaved work');
     }
+    await check(fake.host, NO_MEMORY, t + 15 * SECOND_MS);
+    expect(told()).toHaveLength(2); // once per crossing
+  });
 
-    test('the push goes out at once, the agents are told only if the disk is still that full after the cleanup', async () => {
-      const t0 = Date.now() - 20 * SECOND_MS;
-      const { fake, told, read } = setup(83, t0);
-      const first = await check(fake.host, NO_MEMORY, t0);
-      expect(first.map((n) => n.key)).toEqual(['storage:wsl']); // the admins' push is not held
-      expect(told()).toBe(0);
-      expect(load(fake.host).held['storage:wsl']?.tell.text).toContain("the machine's disk is 83% full");
-      await check(fake.host, NO_MEMORY, t0 + 15 * SECOND_MS); // no cleanup has finished
-      expect(told()).toBe(0);
-      fake.host.events.record('cleanup', 'Cleanup freed 3.0 GB');
-      await check(fake.host, NO_MEMORY, t0 + 16 * SECOND_MS); // finished, but the disks are not measured again yet
-      expect(told()).toBe(0);
-      const measured = Date.now() + 1000;
-      read(83, measured);
-      await check(fake.host, NO_MEMORY, measured);
-      expect(told()).toBe(2);
-      expect(load(fake.host).held).toEqual({});
-      await check(fake.host, NO_MEMORY, measured + 15 * SECOND_MS);
-      expect(told()).toBe(2);
-    });
+  test("a notice asks with its chat's title; the chat it started is kept and the next of its kind goes there", async () => {
+    const fake = storageHost();
+    const answered = { chat: 'fresh', own: true };
+    fake.answer = (cmd) => (cmd[1] === 'ps' ? { code: 0, out: 'c-1\n' } : accountsAnswer(answered));
+    const t = Date.now();
+    const asked = (): { title: string; chat: string }[] =>
+      fake.calls
+        .filter((c) => c.cmd.at(-1)?.endsWith('/api/t3/notice'))
+        .map((c) => JSON.parse(c.cmd[c.cmd.indexOf('--data-binary') + 1] ?? '{}') as { title: string; chat: string });
+    saveUsage(fake.host.store, { at: t, budget: budgetAt(40, t, diskOf(120 * GB, 0.17 * 120 * GB)) });
+    await check(fake.host, NO_MEMORY, t);
+    const first = asked();
+    expect(first.map((a) => [a.title, a.chat])).toEqual(first.map(() => ['Disk 83% full: free space', '']));
+    expect(Object.values(load(fake.host).chats)).toEqual(first.map(() => 'fresh'));
+    const later = t + 20 * SECOND_MS;
+    saveUsage(fake.host.store, { at: later, budget: budgetAt(40, later, diskOf(120 * GB, 3.5 * GB)) });
+    await check(fake.host, NO_MEMORY, later);
+    expect(
+      asked()
+        .slice(first.length)
+        .map((a) => a.chat),
+    ).toEqual(first.map(() => 'fresh'));
+  });
 
-    test('nobody is told when the cleanup brought the disk under its level', async () => {
-      for (const after of [70, 78]) {
-        // 78 %: the incident stays open a few points under its level, but the disk is no longer at it
-        const t0 = Date.now() - 20 * SECOND_MS;
-        const { fake, told, read } = setup(83, t0);
-        await check(fake.host, NO_MEMORY, t0);
-        fake.host.events.record('cleanup', 'Cleanup freed 15.0 GB');
-        const measured = Date.now() + 1000;
-        read(after, measured);
-        await check(fake.host, NO_MEMORY, measured);
-        expect([after, told(), load(fake.host).held]).toEqual([after, 0, {}]);
-      }
-    });
+  test("a notice that went into a chat of the owner's keeps nothing, and drops a chat it kept that is closed", async () => {
+    const fake = storageHost();
+    fake.answer = (cmd) =>
+      cmd[1] === 'ps' ? { code: 0, out: 'c-1\n' } : accountsAnswer({ chat: 'owner', own: false });
+    const t = Date.now();
+    const file = load(fake.host);
+    file.chats = { 'sara:storage': 'closed', 'omar:storage': 'closed' };
+    fake.host.store.dump('alerts.json', file);
+    saveUsage(fake.host.store, { at: t, budget: budgetAt(40, t, diskOf(120 * GB, 0.17 * 120 * GB)) });
+    await check(fake.host, NO_MEMORY, t);
+    expect(load(fake.host).chats).toEqual({});
+  });
 
-    test('a cleanup that never finishes holds the notice for half an hour at most', async () => {
-      const t0 = Date.now() - HOUR_MS;
-      const { fake, told, read } = setup(83, t0);
-      await check(fake.host, NO_MEMORY, t0);
-      read(83, t0 + 29 * MINUTE_MS);
-      await check(fake.host, NO_MEMORY, t0 + 29 * MINUTE_MS);
-      expect(told()).toBe(0);
-      read(83, t0 + 31 * MINUTE_MS);
-      await check(fake.host, NO_MEMORY, t0 + 31 * MINUTE_MS);
-      expect(told()).toBe(2);
-    });
-
-    test('the block level is told at once: new builds are refused already', async () => {
-      const t0 = Date.now();
-      const { fake, told } = setup(97, t0);
-      await check(fake.host, NO_MEMORY, t0);
-      expect(told()).toBe(2);
-      expect(load(fake.host).held).toEqual({});
-    });
+  test('an alerts.json from before still has its held key and loads', () => {
+    const file = alerts.loadFile({ machines: {}, held: { 'storage:wsl': { at: 1, tell: { agents: [], text: '' } } } });
+    expect(file.machines).toEqual({});
+    expect('held' in file).toBe(false);
   });
 });
 

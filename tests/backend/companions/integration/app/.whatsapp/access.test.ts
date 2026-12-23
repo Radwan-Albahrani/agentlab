@@ -25,7 +25,9 @@ import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/
 import { config } from '#tests/backend/support/companion/env.ts';
 import * as mirror from '#backend/src/features/cases/utils/mirror.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
-import { machine, settled, state, tasking as tasks, type Json } from '#backend/src/features/tasks/index.ts';
+import { cases } from '#backend/src/features/cases/index.ts';
+import { outbox } from '#backend/src/features/outbox/index.ts';
+import { decisions, machine, settled, state, tasking as tasks, type Json } from '#backend/src/features/tasks/index.ts';
 import { FRIEND, GROUP, OWNER, payload } from '@agentlab/platform/chat/whatsapp/fake';
 
 const STRANGER = '491700000003@s.whatsapp.net';
@@ -402,6 +404,28 @@ describe('after it was down an hour', () => {
     expect(String(moved[0]?.['message'])).toContain('Not sent to Alex');
     expect(String(moved[0]?.['message'])).toContain('writes only in a chat you called it from');
   });
+});
+
+test('a colleague with no saved name is never a number in what the agent is told, in any brief about them', async () => {
+  setSettings({ access: [STRANGER] });
+  const log = agent();
+  wa.meta.names[OWNER] = 'Sam';
+  await theirs('/leafy when is the invoice due?', { chat: STRANGER, sender: STRANGER, from_name: '' });
+  const [, task] = onlyTask();
+  expect(cases.who(task)).toContain('+491700000003'); // the owner's own cards name them as the app does
+  expect(cases.whoForAgent(task)).toBe('a contact with no saved name');
+  expect(outbox.resolve(task, 'a contact with no saved name')[0]).toBe('colleague'); // the name it was told works as "to"
+  await finish(task, 'On the 15th.', 'owner');
+  await agentSends(task, [{ type: 'approval', action: 'Pay the invoice', details: 'to the supplier' }]);
+  await cases.ask(task, 'ask for the invoice number too', null, '1.1'); // the owner writes in the case's private thread
+  await tasks.followUp(task, 'and the date', null, '1.2', 'thread', null); // a follow-up of the owner there
+  const [row] = decisions.waiting();
+  if (!row) throw new Error('no decision waits for the owner');
+  expect(await decisions.change(row.id, 'make it shorter')).toBe('');
+  await settled();
+  const told = [...log.started.map(([, , m]) => m), ...log.sent.map(([, m]) => m)].join('\n');
+  expect(told).toContain('a contact with no saved name');
+  expect(told).not.toMatch(/\+?4917000000/); // no phone number, nor the outbox folder made of one
 });
 
 test('the hub lists them by name and number', async () => {

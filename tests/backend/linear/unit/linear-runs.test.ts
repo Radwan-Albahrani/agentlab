@@ -2,7 +2,8 @@
 // must not undo the move (nor stop the run), and no move made in Linear stops a run: its owner is asked Stop or Keep.
 import { describe, expect, test } from 'bun:test';
 import type { Stage } from '@agentlab/core/docket-model';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
+import { statuses } from '#backend/src/features/boards/index.ts';
 import { setPipeline } from '#tests/backend/support/docket/legacy/boards.ts';
 import { createIssue, historyOf, moveIssue } from '#tests/backend/support/docket/legacy/issues.ts';
 import { history } from '#backend/src/features/issues/index.ts';
@@ -18,10 +19,18 @@ import {
   repair,
 } from '#tests/backend/support/docket/linear-fake.ts';
 
-async function running() {
+// `review`: how the board has its Review status, as when it was made before Linear was connected (no link to a state).
+async function running(review?: { name: string; linear: string }) {
   const s = await connected('');
   const { w, deps, linear, board } = s;
   await setPipeline(w.ctx, person(SARA), board, { repo: 'acme/app' });
+  if (review) {
+    w.ctx.db
+      .update(statuses)
+      .set(review)
+      .where(and(eq(statuses.board, board), eq(statuses.role, 'review')))
+      .run();
+  }
   const role = (r: string) => w.ctx.boards.statuses(board).find((st) => st.role === r)?.id ?? '';
   const made = await createIssue(w.ctx, person(OMAR), boardOf(w, board), {
     title: 'Fix login',
@@ -159,5 +168,40 @@ describe('Linear moves and a running run', () => {
     await pull(s.w.ctx, s.deps, s.board);
     expect(s.w.ctx.issues.get(s.issue).status).toBe(s.role('review'));
     expect(stage(s)).toBe('pr_open');
+  });
+
+  test('a Review that shares Working’s Linear state is pushed as it: read back, it is no move and no question', async () => {
+    const s = await running({ name: 'Checking', linear: 's-doing' });
+    await push(s.w.ctx, s.deps, s.board, s.issue); // sent as In Progress: nothing changes in Linear
+    const sent = s.linear.issues.get(s.lin);
+    expect(sent?.stateId).toBe('s-doing');
+    // Linear's history entry for that state is the older one, made a moment after the issue's own time then
+    changeInLinear(s.linear, s.lin, {
+      stateChange: {
+        at: new Date(Date.parse(sent?.updatedAt ?? '') + 50).toISOString(),
+        person: { id: 'u-me', email: 'sara@work.example' },
+      },
+    });
+    await pull(s.w.ctx, s.deps, s.board);
+    expect(s.w.ctx.issues.get(s.issue).status).toBe(s.role('review'));
+    expect(stage(s)).toBe('pr_open');
+    expect(runOf(s.w.ctx, s.w.ctx.issues.get(s.issue))?.ask ?? null).toBeNull();
+    expect(historyOf(s.w.ctx, s.issue).some((h) => h.kind === 'moved' && h.by === 'Linear')).toBe(false);
+  });
+
+  test('Linear’s In Review is Docket’s Review, where the run is: no move back, no question', async () => {
+    const s = await running({ name: 'Review', linear: '' });
+    await push(s.w.ctx, s.deps, s.board, s.issue);
+    expect(s.linear.issues.get(s.lin)?.stateId).toBe('s-review'); // Review is pushed as In Review, not In Progress
+    changeInLinear(s.linear, s.lin, {
+      stateId: 's-review',
+      stateType: 'started',
+      stateName: 'In Review',
+      stateChange: { at: new Date(s.w.clock.now + 5_000).toISOString(), person: null },
+    });
+    await pull(s.w.ctx, s.deps, s.board);
+    expect(s.w.ctx.issues.get(s.issue).status).toBe(s.role('review'));
+    expect(stage(s)).toBe('pr_open');
+    expect(runOf(s.w.ctx, s.w.ctx.issues.get(s.issue))?.ask ?? null).toBeNull();
   });
 });

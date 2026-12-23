@@ -1,43 +1,22 @@
 // Asking for reviews: a chat message, the agent's "review" item or the hub names pull requests or stacks, each is queued (or
 // followed, when it already is) in the batch; a stack's pull requests one at a time.
 import { pyStr as str } from '@agentlab/platform/utils/json';
-import { plural } from '@agentlab/platform/utils/text';
 import { stamp } from '@agentlab/platform/utils/time';
-import { chat } from '@/features/channels/index.ts';
+import { chat, note } from '@/features/channels/index.ts';
 import { GitHubError } from '@/features/github/index.ts';
 import type { Task } from '@/features/tasks/index.ts';
-import type { Origin, ReviewStack } from './shapes.ts';
+import type { Origin, ReviewStack, Source } from './shapes.ts';
 import { moveStack } from '@/features/reviews/review.machine.ts';
-import { barred, going, queuedEntry, run, stackLabel, stacksNow, verdictOf } from './batch.ts';
-import { show } from './card.ts';
+import { going, queuedEntry, run, stackLabel, stacksNow, verdictOf } from './batch.ts';
+import { OFF, noAppText } from './gate.ts';
 import { keyOf, log, machine, save, state } from './host.ts';
-import { follow, joinBatch } from './join.ts';
-import { app, latest, noApp, OFF } from './lookup.ts';
-import { enqueue } from './queue.ts';
+import { follow } from './join.ts';
+import { app, latest } from './lookup.ts';
+import { tell } from './tell.ts';
+import { notReviewing, stackEnded, stackStarted } from './view.ts';
 import * as pulls from './pulls.ts';
+import { problemOf, request, switchedOff } from './request.ts';
 import { links, read, rest, short, stackLinks, type Pr } from './read.ts';
-
-// Queue a review of repo#number (origin: the chat message that asked); returns a problem or ''.
-export async function request(repo: string, number: number, origin: Origin | null = null): Promise<string> {
-  if (barred(origin?.by, origin?.approved_by)) return OFF;
-  const a = app();
-  if (!a) return noApp();
-  try {
-    if ((await a.installationFor(repo)) === null) {
-      return `I can't see ${repo}: the GitHub App is not installed on ${repo.split('/')[0]}`;
-    }
-  } catch (error) {
-    if (error instanceof GitHubError) return `GitHub did not answer (${error.message})`;
-    throw error;
-  }
-  const prId = `${repo}#${number}`;
-  const [, t] = latest(prId);
-  if ((t && machine.running(t)) || queuedEntry(prId)) return `${prId} is already being reviewed`;
-  const e = await joinBatch({ id: prId, repo, number: Math.trunc(number), origin });
-  save();
-  await enqueue(e);
-  return '';
-}
 
 export interface FromSlack {
   by?: string | null; // a colleague asking (questions go to the owner, the result back to them)
@@ -73,8 +52,9 @@ export async function fromSlack(
   const wanted = r.kind === 'review' && Boolean(prs.length || stacks.length);
   log.info(`${channel} ${triggerTs}:`, wanted ? 'review' : 'task', '-', r.why);
   if (!wanted) return false;
-  if (barred(by, opts.approvedBy)) {
-    await chat.post(channel, threadTs, OFF);
+  if (switchedOff('chat', by, opts.approvedBy)) {
+    await refuseAll(prs, stacks, by, 'chat', opts.approvedBy ?? null); // each ask is turned down by the gate, recorded
+    await tell(channel, threadTs, by, OFF);
     return true;
   }
   const via = opts.via || chat.via(channel);
@@ -91,19 +71,10 @@ export async function fromSlack(
   const origin: Origin = { channel, thread_ts: thread, trigger_ts: triggerTs, via };
   if (by) origin.by = by;
   if (opts.approvedBy) origin.approved_by = opts.approvedBy;
-  const asked = await askAll(prs, stacks, origin, by);
+  const asked = await askAll(prs, stacks, origin, by, 'chat');
   const refused = asked.filter(([, p]) => p);
-  const [only] = refused;
-  if (only && refused.length === 1 && asked.length === 1) {
-    await chat.post(channel, thread, only[1], { md: `:warning: Not reviewing: ${only[1]}.` });
-  } else if (refused.length) {
-    const why = new Map<string, string[]>();
-    for (const [label, p] of refused) why.set(p, [...(why.get(p) ?? []), label]);
-    const lines = [...why].map(([p, names]) => `- ${names.join(', ')}: ${p}`).join('\n');
-    await chat.post(channel, thread, `Not reviewing ${refused.length} of them`, {
-      md: `:warning: Not reviewing:\n${lines}`,
-    });
-  }
+  const turnedDown = notReviewing(refused, asked.length);
+  if (turnedDown) await tell(channel, thread, by, turnedDown[0], turnedDown[1]);
   if (refused.length < asked.length) await chat.react(channel, triggerTs, 'eyes');
   return true;
 }
@@ -124,7 +95,7 @@ export async function fromTask(task: Task, given: unknown): Promise<[string[], s
     via: task.audit ? task.audit.via : 'from a task',
   };
   if (by) origin.by = by;
-  const done = await askAll(prs, stacks, origin, by);
+  const done = await askAll(prs, stacks, origin, by, 'agent');
   log.info(`${keyOf(task)}: the agent handed ${prs.length} PRs and ${stacks.length} stacks to review`);
   return [
     done.filter(([, why]) => !why).map(([label]) => label),
@@ -134,45 +105,68 @@ export async function fromTask(task: Task, given: unknown): Promise<[string[], s
 
 // Ask for each stack, then for each PR none of those stacks holds: a PR sent beside its own stack is reviewed once, in
 // the stack's turn. Returns [label, problem or ''] per stack and PR asked for.
-async function askAll(prs: Pr[], stacks: Pr[], origin: Origin, by: string | null): Promise<[string, string][]> {
+async function askAll(
+  prs: Pr[],
+  stacks: Pr[],
+  origin: Origin,
+  by: string | null,
+  via: Source,
+): Promise<[string, string][]> {
   const out: [string, string][] = [];
-  if (barred(origin.by, origin.approved_by)) {
-    for (const [repo, n] of stacks) out.push([stackLabel(repo, n), OFF]);
-    for (const [repo, n] of prs) out.push([short(`${repo}#${n}`), OFF]);
-    return out;
+  if (switchedOff(via, origin.by, origin.approved_by)) {
+    return refuseAll(prs, stacks, origin.by ?? null, via, origin.approved_by ?? null);
   }
   const held = new Set<string>();
   for (const [repo, n] of stacks) {
-    const [problem, members] = await askStack(repo, n, origin);
+    const [problem, members] = await askStack(repo, n, origin, via);
     for (const m of members) held.add(m);
     out.push([stackLabel(repo, n), problem]);
   }
   for (const [repo, n] of prs) {
-    if (!held.has(`${repo}#${n}`)) out.push([short(`${repo}#${n}`), await askOne(repo, n, origin, by)]);
+    if (!held.has(`${repo}#${n}`)) out.push([short(`${repo}#${n}`), await askOne(repo, n, origin, by, via)]);
   }
   return out;
 }
 
-// Queue (or follow) one asked-for review; returns a problem or ''.
-export async function askOne(repo: string, number: number, origin: Origin, by: string | null): Promise<string> {
-  const on = by ? going(`${repo}#${number}`) : null;
-  if (on && by) {
-    // already queued or running: follow that review
-    await follow(on, origin, by, false);
-    await show();
-    save();
-    return '';
+// Every stack and PR asked for while the Reviews switch is off: each goes through the gate, which turns it down and records
+// why (a stack by its own PR). Returns [label, problem] per ask.
+async function refuseAll(
+  prs: Pr[],
+  stacks: Pr[],
+  by: string | null,
+  via: Source,
+  approvedBy: string | null,
+): Promise<[string, string][]> {
+  const out: [string, string][] = [];
+  for (const [repo, n] of stacks) {
+    const asked = await request({ pr: { repo, number: n }, by, via, approvedBy });
+    out.push([stackLabel(repo, n), problemOf(asked)]);
   }
-  return request(repo, number, origin);
+  for (const [repo, n] of prs) {
+    const asked = await request({ pr: { repo, number: n }, by, via, approvedBy });
+    out.push([short(`${repo}#${n}`), problemOf(asked)]);
+  }
+  return out;
+}
+
+// Ask for one pull request's review of the chat message `origin`; returns a problem or ''.
+async function askOne(repo: string, number: number, origin: Origin, by: string | null, via: Source): Promise<string> {
+  const asked = await request({ pr: { repo, number }, by, via, origin, approvedBy: origin.approved_by ?? null });
+  return problemOf(asked);
 }
 
 // --- a GitHub stack under review: its pull requests one at a time from the bottom, each asked for when the one before it ended.
 
 // Start reviewing a stack, one PR at a time from the bottom. Returns [problem or '', the ids of its PRs, so the same
 // message's links to them aren't reviewed twice].
-export async function askStack(repo: string, number: number, origin: Origin): Promise<[string, Set<string>]> {
+export async function askStack(
+  repo: string,
+  number: number,
+  origin: Origin,
+  via: Source = 'chat',
+): Promise<[string, Set<string>]> {
   const a = app();
-  if (!a) return [noApp(), new Set()];
+  if (!a) return [noAppText(), new Set()];
   let members: pulls.StackPull[];
   try {
     members = await pulls.stack(a, repo, number);
@@ -191,6 +185,7 @@ export async function askStack(repo: string, number: number, origin: Origin): Pr
     number,
     state: 'reviewing',
     origin,
+    via,
     current: null,
     seen: [],
     size: members.length,
@@ -198,11 +193,12 @@ export async function askStack(repo: string, number: number, origin: Origin): Pr
   };
   state.review_stacks = [...stacksNow(), s];
   const label = stackLabel(repo, number);
-  await chat.noteOnly(
-    origin.channel,
-    origin.thread_ts,
-    `:books: ${label}: ${plural(still, 'open pull request')}, reviewed one at a time from the bottom.`,
-  );
+  await note({
+    channel: origin.channel,
+    thread: origin.thread_ts,
+    audience: 'thread',
+    line: stackStarted(label, still),
+  });
   await advance(s, members);
   if (s.state !== 'reviewing') await endStack(s);
   save();
@@ -213,7 +209,7 @@ export async function askStack(repo: string, number: number, origin: Origin): Pr
 // Take the stack's next PR: the lowest open one not taken yet. One under review already (asked for on its own) is
 // waited for, not run again; one reviewed since the stack started is skipped. None left: done.
 async function advance(s: ReviewStack, given: pulls.StackPull[] | null = null): Promise<void> {
-  if (barred(s.origin?.by, s.origin?.approved_by)) {
+  if (switchedOff(s.via ?? 'chat', s.origin?.by, s.origin?.approved_by)) {
     s.state = moveStack(s.state, { type: 'stop' }); // the review running now finishes; no next one starts
     return;
   }
@@ -242,7 +238,10 @@ async function advance(s: ReviewStack, given: pulls.StackPull[] | null = null): 
     } else if (!m.open || reviewedSince(prId, s.started)) {
       continue;
     } else {
-      const problem = origin ? await askOne(s.repo, m.number, origin, by) : await request(s.repo, m.number);
+      const via = s.via ?? 'chat';
+      const problem = origin
+        ? await askOne(s.repo, m.number, origin, by, via)
+        : problemOf(await request({ pr: { repo: s.repo, number: m.number }, via }));
       if (problem) {
         log.info(`${s.id}: skipping ${prId}: ${problem}`);
         continue;
@@ -282,13 +281,10 @@ export async function stacksTick(): Promise<void> {
 async function endStack(s: ReviewStack): Promise<void> {
   state.review_stacks = stacksNow().filter((x) => x.id !== s.id);
   const label = stackLabel(s.repo, s.number);
-  const stopped = barred(s.origin?.by, s.origin?.approved_by)
+  const stopped = switchedOff(s.via ?? 'chat', s.origin?.by, s.origin?.approved_by)
     ? `${OFF} The pull requests not reviewed yet were left.`
     : `stopped at ${short(s.current ?? '')}; the PRs above it were left.`;
-  const md =
-    s.state === 'stopped'
-      ? `:black_square_for_stop: ${label}: ${stopped}`
-      : `:checkered_flag: ${label}: every open pull request reviewed.`;
-  if (s.origin) await chat.noteOnly(s.origin.channel, s.origin.thread_ts, md);
+  const md = stackEnded(label, s.state === 'stopped', stopped);
+  if (s.origin) await note({ channel: s.origin.channel, thread: s.origin.thread_ts, audience: 'thread', line: md });
   log.info(`${s.id}: ${s.state}`);
 }

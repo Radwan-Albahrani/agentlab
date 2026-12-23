@@ -1,23 +1,36 @@
 // Every chat app listener and button handler, registered once the transports are in (the companion at start; the tests'
 // harness once per process): a handler registered before chat.use() would reach no app.
 import { Effect } from 'effect';
-import { chat, slackOrNull } from '@/features/channels/index.ts';
-import { cases, errands, inbox, loadSlackMirror, mirror } from '@/features/cases/index.ts';
+import { briefs } from '@/features/briefs/index.ts';
+import { chat, send, slackOrNull } from '@/features/channels/index.ts';
+import {
+  cases,
+  errands,
+  inbox,
+  loadSlackMirror,
+  mirror,
+  vacationDigest,
+  vacationReply,
+  vacationTeam,
+} from '@/features/cases/index.ts';
+import { conversations, head } from '@/features/conversations/index.ts';
 import { GithubService } from '@/features/github/index.ts';
 import { gate, notices, outbox, useOutboxHost } from '@/features/outbox/index.ts';
 import { drafts, polls, posts } from '@/features/posts/index.ts';
-import { startReviews, type BoxPlain } from '@/features/reviews/index.ts';
+import { reviewing, startReviews, type BoxPlain } from '@/features/reviews/index.ts';
 import { watchChat as watches } from '@/features/watches/index.ts';
 import {
+  chatsOfTasks,
+  chatWant,
   jobs,
   laters as later,
   machine,
-  prompts,
   showWith,
   store,
   tasking as tasks,
   useTasksHost,
 } from '@/features/tasks/index.ts';
+import { chatState, wanted } from '@/features/chat-state/index.ts';
 import { useService } from '@/core/companion-runtime.ts';
 import * as asks from './asks.ts';
 import * as pass from './pass.ts';
@@ -28,11 +41,14 @@ import * as routing from './routing.ts';
 export function useReviews(box: BoxPlain): void {
   startReviews({
     box,
+    conversations,
+    head,
     jobs,
     later,
     machine,
     notices,
-    prompts,
+    prompts: briefs,
+    send,
     store,
     tasks,
     github: {
@@ -46,8 +62,28 @@ export function useReviews(box: BoxPlain): void {
 
 // The tasks and the outbox get what they need of the companion; before anything asks for either.
 export function useHosts(): void {
-  useTasksHost({ cases, drafts, errands, gate, inbox, notices, polls, posts });
-  useOutboxHost({ cases, errands, polls, posts });
+  useTasksHost({ cases, conversations, drafts, errands, gate, inbox, notices, polls, posts });
+  useOutboxHost({ cases, errands, polls, posts, vacationDigest, vacationReply, vacationTeam });
+}
+
+// What each record wants of its chat, and the chats the first run ties to the records from before the manager.
+export function useChatState(): void {
+  chatState.register('task', chatWant);
+  // a review follows its own state (its chat's turn ends before the review is posted), else its task's phase
+  chatState.register('review', (key) => {
+    const state = reviewing.entryOfTask(key)?.state;
+    return state ? wanted({ record: 'review', state }) : chatWant(key);
+  });
+  // a revision chat is `<draft>#<revision>`: only the newest revision's chat follows the draft's status
+  chatState.register('draft', (key) => {
+    const [folder = '', revision] = key.split('#');
+    const draft = store.state.drafts[folder];
+    if (!draft) return undefined;
+    const superseded = revision !== undefined && Number(revision) < (draft.chat ?? draft.revision ?? 0);
+    return wanted({ record: 'draft', status: draft.status, superseded });
+  });
+  chatState.catchUpFrom(chatsOfTasks);
+  machine.onPhase((task) => chatState.changed(store.keyOf(task)));
 }
 
 let done = false;
@@ -57,6 +93,7 @@ export async function wire(box: BoxPlain): Promise<void> {
   done = true;
   useReviews(box);
   useHosts();
+  useChatState();
   showWith(publish.card);
   asks.register();
   pass.register();

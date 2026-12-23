@@ -4,7 +4,7 @@
 // same way. Its sign-ins live only in its own root-only HOME and nothing it loads comes from a path a container can
 // write. `apply` installs its tools and runs it as a systemd unit; turned off, the unit goes and its files stay. What
 // it is made of (paths, rendered files, the rules for merging T3's settings) is here; the services do the work.
-import { hubAddress } from '@agentlab/platform/cluster';
+import { agentsPort, edgeScheme, hubAddress } from '@agentlab/platform/cluster';
 import { serverArgs } from '@agentlab/platform/queue';
 import type { Project } from '@agentlab/core/runtime';
 import { dirname, join } from 'node:path';
@@ -150,6 +150,8 @@ export function environment(
     ACCOUNTS_BIND: HOST_AGENT_ADDRESS, // the edge network's side on the host: the hub reaches it there
     AGENTLAB_DOMAIN: cfg.domain,
     AGENTLAB_HUB_DOMAIN: hubAddress(cfg),
+    AGENTLAB_SCHEME: edgeScheme(cfg),
+    AGENTLAB_AGENTS_PORT: agentsPort(cfg),
     AGENTLAB_PUBLISHED: `t3=${ha.port}`,
     AGENTLAB_PUBLISHED_HUB: cfg.hub.publish ? String(cfg.hub.publish) : '',
     AGENTLAB_AUTH_MODE: cfg.auth.mode,
@@ -158,6 +160,8 @@ export function environment(
     CBM_CACHE_DIR: codeIndexCache,
     AGENT_APPROVERS: approversDir(cfg),
     TEAMCLAUDE_DISABLE_AUTOUPDATE: '1',
+    // agent_tools_hours = 0: its Claude Code does not update itself either (the agents' image always sets this)
+    ...(cfg.updates.agent_tools_hours === 0 ? { DISABLE_AUTOUPDATER: '1' } : {}),
     TZ: cfg.timezone,
     ...builderEnv,
   };
@@ -472,3 +476,7 @@ export function inUnitCgroup(cgroupFile: string): boolean {
 
 // Time a step may take before it is worth saying (a host agent that needs nothing should take no time).
 export const SLOW_S = 1;
+
+// A host agent started by this run takes a while to answer (T3 makes its database first): polled every 2 s for 3 min.
+export const ACCOUNTS_POLL_S = 2;
+export const ACCOUNTS_POLLS = 90;

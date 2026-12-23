@@ -24,6 +24,11 @@ What it does:
   `case`); the one exception is a colleague's turn in a private case, where what it sends "to the owner" is yours. The thinking line knows
   where it was posted and is edited there; when a newer message moves the turn, the line moves with it. An edit that
   adds the companion's tag to a message counts as a new message.
+- **What you type in T3 is answered in T3.** Before anything from an outbox goes out, T3 is asked who wrote last in the
+  chat (never the turn's record, which can still hold the chat app's last turn). When it was you, what others would read
+  goes at once only if the item quotes the words of yours that ask for it (`"asked"`, checked against what you typed);
+  without them it waits for your yes in your private chat and in Needs you. Ask, there or in the chat app, and it deletes a
+  message it sent (`{"type": "delete", "id": "..."}`), its files too.
 - **Where a chat starts.** Every new T3 chat is routed by `src/projects.ts`: only work projects (the codebases) are
   ever chosen, never a companion's own folder (`/workspace/companions/<name>`), so its own name in an ask leads
   nowhere. Each route says why (`named`, `channel`, `thread`, `topic`, `default`; `repo` or `checkout` for reviews),
@@ -67,7 +72,8 @@ What it does:
   under a message linking a PR). A lead T3 chat reviews in lanes and runs the app to QA it, then the companion posts
   one review as its GitHub App: findings on their lines (one-click suggestions when small), a QA comment with
   screenshots, and on a re-review it edits its own comments and resolves the threads that were fixed. The agent only
-  hands its review to the companion (`review.json`), never posts on GitHub itself; a chat that ends without handing
+  hands its review to the companion (`review.json`; its code findings ahead of it in `code.json`, posted while QA still
+  runs), never posts on GitHub itself; a chat that ends without handing
   one over (not stopped, asking or failed) is reminded once, and fails only if it ends that way again. **Sized
   first** (on a ladder of model tiers, so a cheap model decides whenever it can; the owner can fix one tier for
   reviews instead, under Token efficiency mode in the hub). A tier is a position in the provider's regular model line
@@ -75,7 +81,8 @@ What it does:
   (or T3's text-generation model) and standard the one between, and the hub shows what each runs now and why. A model
   above that line (a premium one with a limit of its own, such as Fable on Claude: `LINES` in `packages/t3/src/tiers.ts`,
   the one table of what T3 does not say) is the top model, never a tier; a family the line does not name is never picked
-  up by itself, and a missing tier falls back down. Only the owner's pin puts a tier on the top model. The ladder is
+  up by itself, and a missing tier falls back down. Only the owner's pin puts a tier on the top model. Reviews run in
+  one of two modes (below); in the **ladder** mode the ladder is
   hard to climb: quick sizes the work and never picks deep; standard does it and alone can ask for deep, with a reason;
   only deep can ask the top model, for advice alone, in an extreme case, once per review, and a provider with no top
   model declines the request. Every climb is recorded (who asked, why) and shown. The quick tier (lowest effort) reads only the PR's
@@ -94,7 +101,7 @@ What it does:
   chat). Effort ceilings: the quick tier lowest, the standard tier default (lowest for trivial and small diffs, docs
   and tests), the deep tier default; highest exists only as the second step of an advisor consult, for a confirmed
   serious finding default could not settle. The standard tier leads, runs the lanes and the verify, and the quick tier
-  the context and the rules lane (the context of a large PR: standard). The deep tier is the exception, never the
+  the context and the rules lane (the context of a large PR: standard). In ladder mode the deep tier is the exception, never the
   default: the lead, every lane and the verify run on the standard tier (the quick tier where it is today), however
   risky the PR (the path rules and either model's guard call mark it guarded, which only shows). Two things put work on
   the deep tier, both a request from the standard tier with a reason: a lane that is out of its depth says so in its
@@ -103,11 +110,29 @@ What it does:
   exact model and options its brief names; at sizing, the standard tier's own `escalate` starts one lane, b (the
   traced correctness lane), on deep. A trivial PR stays one pass on the standard tier. The lead records every climb in
   `escalations` of `review.json` ("lane b asked Deep: ...", "deep lane b asked the top model: ..."), on the review
-  card, in the log and in the GitHub review's "Models" line. The owner can still force a tier for every review under
-  Token efficiency mode in the hub (every pick on it; forcing deep puts everything on the deep tier). The plan is kept on
-  the review (the hub shows "Standard sized it · Standard lead · Deep advised 2×") and the GitHub review ends with a
+  card, in the log and in the GitHub review's "Models" line. **Orchestrator mode** (the default, `uses.reviews` under
+  Token efficiency mode in the hub; settings saved while "ladder" was the default read as it, a ladder or a fixed tier
+  chosen since stays) keeps the sizing above (quick reads the facts, standard reads the diff when unsure; it decides the
+  size and which lanes apply) but turns the tiers around: the deep tier leads at its default effort. It reads the whole
+  diff itself first (its own correctness and quality pass, at every size), plans, delegates the lanes down to the
+  standard tier at its default effort (no finding lane runs at the lowest effort) and makes every final call. The
+  lanes: a and b for every non-trivial PR, c (the repository's rules) always, f (code quality and organisation, judged
+  against the repository's own conventions: named types, one-use module constants, helpers beside a service, existing
+  helpers, dead code, misplaced files, needless abstraction; non-blocking unless a rule requires it) whenever a file
+  is not docs, d (QA) and e (removals) as in the ladder; the context child stays quick. A trivial PR is the deep lead
+  alone, in one pass (lanes a, c and f itself). The standard verify children try to disprove each candidate with
+  evidence and report back; the deep lead decides, and a candidate it saw in the diff itself is not dropped on a
+  verifier's say-so without the file:line of the defence. Nothing climbs to the lead: it may ask the top model once
+  ("lead asked the top model: ..."). The brief's core (the bar, the never-list, lanes a to e, the verify, the
+  context) is the same in both modes, word for word; the orchestrator's brief adds lane f and an "Additions" block
+  (quality findings are reported, plainly wrong code in the diff needs no production trigger beyond reading it, the
+  lead's call on verifier drops). The owner can still pick the ladder, or force a tier for every review (every pick on
+  it; forcing deep puts everything on the deep tier). The plan is kept on
+  the review (the hub shows "Standard sized it · Standard lead · Deep advised 2×", or "Standard sized it · Deep lead
+  (orchestrator)") and the GitHub review ends with a
   "Models" line, for example "Quick sized it · Standard lead · lead default · Quick/lowest context · lanes
-  Standard/default a b d, Quick/lowest c · Standard/default verify". Reviews asked
+  Standard/default a b d, Quick/lowest c · Standard/default verify", or in orchestrator mode "Standard sized it · Deep
+  lead (orchestrator) · Quick/lowest context · lanes Standard/default a b c d f · Standard/default verify". Reviews asked
   for while others are still going form a batch with one Slack card (in your DM for the hub, in the asking thread for
   Slack), edited as each PR moves from queued to reviewing to its outcome; each finished PR is a reply in the card's
   thread, and the batch ends with one "All N reviews done" message. A review's questions come in that thread too:
@@ -146,6 +171,10 @@ the launcher:
   writing its output to `docker logs` and to `/files/<name>/logs/companion.log` (5 MB x 3), and
   keeps `/files/<name>/status.json` current: `state` (starting, installing, running, not configured, failed,
   stopped), `heartbeat`, `version` (the checkout's commit) and `error`.
+  When the bot ends with a non-zero code it logs why on the same line: the signal that stopped it, and, when the
+  container's cgroup `memory.events` counters (`max`, `oom`, `oom_kill`) rose while it ran, that the kernel's memory
+  limit did it (a process the kernel kills at the limit has no message of its own and shows as exit code 1), with the
+  limit and the container's peak; then its last lines of output.
 
 A companion's chat apps are the channels it is attached to on its person's channels service (`entry/channels.ts`): it
 holds no chat connection or chat secret of its own. `entry/companion.ts` builds the companion's layers (its config, `core/companion-config.ts`)
@@ -153,6 +182,14 @@ and runs the first start's migration (`features/companions/migrations/`),
 one remote transport per attached channel (`src/features/channels/utils/remotes.ts`, behind `src/features/channels/utils/chat.ts`), every handler (`features/companions/utils/wiring.ts`), the
 queue's workers and schedules, the hub's API (`features/companions/utils/api.ts`), then the 1.5 s sensing pass over followed tasks (`features/companions/utils/pass.ts`). The pass
 decides; what it decides to do runs as jobs (`src/jobs.ts`):
+
+Only live tasks are kept in memory. A task that is not followed (3 days from its start or end), has no case, mirror,
+owner DM, queue, pause, poll, question or open ledger item, and no retry under way, is settled: it stays in companion.db
+and the pass never scans it. A keyed lookup (`taskOf`) reads a settled task in when asked, and `save()` puts it back in
+the database after 30 minutes of calm; a task changed in a save is never put back in that save. Lookups by thread or
+by PR (`tasksIn`, `tasksWithMessage`, `newestReviews`) and the history (`tasksSince`) read the database, so nothing is
+deleted and the history stays complete. The heartbeat logs a line (what the pass was doing, the heap's most common
+objects) when the process's memory grows by 80 MB between two beats, so a spike names itself.
 
 - `turns`: a message to T3 for a task (start its chat or send to it), job id `turn-<task>-<message ts>`; a start
   passes its job id to the bridge as `requestId`, so a retried start gets the same chat.
@@ -287,10 +324,12 @@ own GitHub sign-in, and otherwise the card says "merge it on GitHub".
 companion (on WhatsApp after the trigger word; in a group that only its admins give work in, an admin) asks the agent
 to follow the PR to production and check it there: did it do what it said, and did it break anything new
 (`src/watches.ts`, read by code, no model). The agent's notices about it (a repository's first plan to allow, "in
-production", a claim confirmed or failing, something new, a fix ready to merge with 6 s to undo, the verdict) come back through the bridge and are posted only where it was asked, by the companion it
+production", a claim confirmed or failing, something new, a fix ready to merge with 6 s to undo, the verdict) come back through the bridge and are posted where it was asked, by the companion it
 was asked of, with the owner's buttons only. Their Allow, Merge and Undo carry the owner's approval signed by the
 channels service, which signs only the owner's own press; the companion holds no key, so nothing it runs can make one.
-A watch asked from T3 or the hub posts to no chat app. Anyone else's `watch` is no command: it goes the way any of
+One asked from T3, the hub or a chat the companion can't post in tells the owner in their own chat. The PR's author hears
+how it goes too (watched, read, merged, in production, a claim confirmed or failing, the verdict) in their own chat, when
+the hub links their GitHub login to a person: without buttons, nor what waits on the owner. Anyone else's `watch` is no command: it goes the way any of
 their asks goes.
 
 **QA screenshots.** GitHub doesn't let an App upload images into comments, so screenshots are committed to a separate
@@ -325,7 +364,7 @@ Where things are:
 
 | What                                                                                                                                                                                                                                                                                                                                                                 | Where                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Persona, wording of everything it tells you (the agent)                                                                                                                                                                                                                                                                                                              | `src/prompts.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Persona, wording of everything it tells you (the agent)                                                                                                                                                                                                                                                                                                              | `src/features/briefs/`                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | Its name                                                                                                                                                                                                                                                                                                                                                             | `COMPANION_NAME` (set by the cluster config; ask the owner)                                                                                                                                                                                                                                                                                                                                                                                                               |
 | The company name, the default project                                                                                                                                                                                                                                                                                                                                | settings `org` and `default_project`: `companion settings <name> '{"org": "..."}'` or the hub                                                                                                                                                                                                                                                                                                                                                                             |
 | The chat app itself (Slack; Telegram; WhatsApp; Discord): one interface, ids, buttons, what comes in                                                                                                                                                                                                                                                                 | `src/chat/index.ts` and `src/chat/service.ts` (one remote transport per attached channel); the transports themselves are `@agentlab/platform/chat` (`contract.ts`, `slack/`, `telegram/`, `whatsapp/` with `maySend`, `discord/`), run by the channels service; a new app: one entry in `packages/core/src/chat-apps.ts` and its transport in `packages/platform/src/chat/registry.ts`                                                                                    |

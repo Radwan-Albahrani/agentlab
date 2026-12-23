@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stamp } from '#packages/t3/src/db/index.ts';
 import { readSync } from '#tests/support/t3/read.ts';
-import { settled, SETTLED_BY } from '#packages/t3/src/db/stopped.ts';
+import { closedBy, settled, SETTLED_BY } from '#packages/t3/src/db/stopped.ts';
 
 const DDL = `
 create table orchestration_v2_projection_threads (thread_id text primary key, project_id text, title text,
@@ -89,6 +89,20 @@ test('a stopped chat is settled when archived, deleted, marked settled, written 
     's-started': 'started again since',
     gone: SETTLED_BY.deleted,
   });
+});
+
+test('a chat is closed when deleted, archived or marked settled (a child chat is not), else open', () => {
+  const chat = (payload: Record<string, unknown>, deleted: string | null = null, parent: string | null = null) => ({
+    deleted,
+    payload,
+    parent,
+  });
+  expect(closedBy(null)).toBe(SETTLED_BY.deleted);
+  expect(closedBy(chat({}, stamp(STOP)))).toBe(SETTLED_BY.deleted);
+  expect(closedBy(chat({ archivedAt: stamp(STOP) }))).toBe(SETTLED_BY.archived);
+  expect(closedBy(chat({ settledOverride: 'settled' }))).toBe(SETTLED_BY.marked);
+  expect(closedBy(chat({ settledOverride: 'settled' }, null, 'lead'))).toBe('');
+  expect(closedBy(chat({ settledOverride: 'active' }))).toBe('');
 });
 
 test('no runs asked, nothing settled', () => {

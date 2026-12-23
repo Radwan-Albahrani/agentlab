@@ -71,6 +71,7 @@ test('the companion only waits and ends the turn if nothing starts the chat agai
   const t = aTask();
   await tasks.tick(t);
   if (!t.paused) throw new Error('not paused');
+  t.paused.at -= 2 * HOUR_MS; // paused long ago, for a reset that has passed since
   t.paused.resumes_at = epochMs(stamp()) - 14 * MINUTE_MS;
   await tasks.tick(t);
   expect(machine.running(t)).toBe(true); // within the 15 minutes the agent's resumer gets

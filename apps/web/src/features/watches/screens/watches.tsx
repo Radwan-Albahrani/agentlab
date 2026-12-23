@@ -18,6 +18,7 @@ import {
   FIX_STATE,
   groupLine,
   headLine,
+  limitLine,
   hourChoices,
   isOpenIssue,
   issueChip,
@@ -29,6 +30,7 @@ import {
   stagesOf,
   summaryOf,
   toolsLine,
+  trafficLine,
   watchLine,
   watchOver,
   watchPill,
@@ -334,12 +336,26 @@ function WatchCard({
   const [detail, setDetail] = useState<Detail>({ kind: 'checks' });
   const [shown, setShown] = useState(false);
   const [all, setAll] = useState(false);
+  const [asideShown, setAsideShown] = useState<string[]>([]);
   const [unfolded, setUnfolded] = useState<string[]>([]);
   const open = (d: Detail) => () => {
     setDetail(d);
     setShown(true);
   };
   const issues = w.hits.filter((h) => !h.claim);
+  const kept = w.claims.filter((c) => c.state !== 'set_aside');
+  const asideKinds = [
+    {
+      kind: 'unconfirmable',
+      title: 'Set aside (can’t be checked from production)',
+      claims: w.claims.filter((c) => c.state === 'set_aside' && c.setAside === 'unconfirmable'),
+    },
+    {
+      kind: 'owner',
+      title: 'Set aside by you',
+      claims: w.claims.filter((c) => c.state === 'set_aside' && c.setAside !== 'unconfirmable'),
+    },
+  ].filter((k) => k.claims.length > 0);
   const activity = activityOf(w);
   const summary = summaryOf(w);
   const head = headLine(w);
@@ -374,6 +390,18 @@ function WatchCard({
             wrap
           />
         )}
+        {limitLine(w) && <Row icon={<GlyphTile icon="clock" tone="warn" />} title={limitLine(w)} wrap />}
+        {trafficLine(w) && (
+          <>
+            <Row icon={<GlyphTile icon="clock" tone="info" />} title={trafficLine(w)} wrap />
+            <Row
+              icon={<GlyphTile icon="close" />}
+              title="Stop watching"
+              variant="action"
+              render={press(() => void run({ action: 'stop' }, stopConfirm(w, together)))}
+            />
+          </>
+        )}
         {w.need && <NeedRows agent={agent} w={w} onAnswer={onAnswer} run={run} />}
         {fixes.map((h) => (
           <FixApprove key={h.id} agent={agent} w={w} hit={h} run={run} />
@@ -388,9 +416,9 @@ function WatchCard({
           />
         )}
       </Group>
-      {w.claims.length > 0 && (
+      {kept.length > 0 && (
         <Group header="Claims">
-          {w.claims.map((c) => {
+          {kept.map((c) => {
             const chip = claimChip(c);
             return (
               <Row
@@ -405,6 +433,30 @@ function WatchCard({
           })}
         </Group>
       )}
+      {asideKinds.map(({ kind, title, claims }) => (
+        <Group key={kind}>
+          <Row
+            icon={<GlyphTile icon="close" />}
+            title={title}
+            detail={plural(claims.length, 'claim')}
+            chevron
+            render={press(() => {
+              setAsideShown((was) => (was.includes(kind) ? was.filter((k) => k !== kind) : [...was, kind]));
+            })}
+          />
+          {asideShown.includes(kind) &&
+            claims.map((c) => (
+              <Row
+                key={c.id}
+                title={capitalize(c.text)}
+                detail={<Wraps>{claimLine(c)}</Wraps>}
+                wrap
+                chevron
+                render={press(open({ kind: 'claim', id: c.id }))}
+              />
+            ))}
+        </Group>
+      ))}
       {issues.length > 0 && (
         <Group header="New issues">
           {issues.map((h) => {
@@ -451,7 +503,7 @@ function WatchCard({
           )}
         </Group>
       )}
-      <DetailSheet w={w} detail={detail} activity={activity} open={shown} onOpenChange={setShown} />
+      <DetailSheet w={w} detail={detail} activity={activity} open={shown} onOpenChange={setShown} run={run} />
     </Stack>
   );
 }
@@ -495,6 +547,17 @@ function Chip({ chip }: { chip: { label: string; tone: 'idle' | 'info' | 'ok' | 
   );
 }
 
+const stopConfirm = (w: Watch, together?: boolean) => ({
+  confirm: {
+    title: `Stop watching #${w.number}?`,
+    text: together
+      ? 'Its checks stop; the other pull requests keep going. A fix already opened stays open.'
+      : 'Its checks stop. A fix already opened stays open.',
+    confirm: 'Stop',
+    danger: true,
+  },
+});
+
 function CardMenu({ w, together, run }: { w: Watch; together?: boolean; run: Run }) {
   const openT3 = useOpenT3();
   return (
@@ -520,20 +583,7 @@ function CardMenu({ w, together, run }: { w: Watch; together?: boolean; run: Run
           label: 'Stop watching',
           icon: 'close',
           danger: true,
-          onSelect: () =>
-            void run(
-              { action: 'stop' },
-              {
-                confirm: {
-                  title: `Stop watching #${w.number}?`,
-                  text: together
-                    ? 'Its checks stop; the other pull requests keep going. A fix already opened stays open.'
-                    : 'Its checks stop. A fix already opened stays open.',
-                  confirm: 'Stop',
-                  danger: true,
-                },
-              },
-            ),
+          onSelect: () => void run({ action: 'stop' }, stopConfirm(w, together)),
         },
       ]}
     />
@@ -686,12 +736,14 @@ function DetailSheet({
   activity,
   open,
   onOpenChange,
+  run,
 }: {
   w: Watch;
   detail: Detail;
   activity: Entry[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  run: Run;
 }) {
   const claim = detail.kind === 'claim' ? w.claims.find((c) => c.id === detail.id) : undefined;
   const hit = detail.kind === 'issue' ? w.hits.find((h) => h.id === detail.id) : undefined;
@@ -710,7 +762,7 @@ function DetailSheet({
           : '';
   return (
     <PageSheet open={open} onOpenChange={onOpenChange} title={title}>
-      {claim && <ClaimDetail w={w} c={claim} />}
+      {claim && <ClaimDetail w={w} c={claim} run={run} />}
       {hit && <IssueDetail hit={hit} />}
       {entry && <EntryDetail w={w} e={entry} />}
       {detail.kind === 'checks' && <ChecksDetail w={w} />}
@@ -757,7 +809,7 @@ function FixDetail({ hit }: { hit: WatchHit }) {
 }
 
 // A claim: its status, what the last check said and why, how a check sees it, then what the model found.
-function ClaimDetail({ w, c }: { w: Watch; c: WatchClaim }) {
+function ClaimDetail({ w, c, run }: { w: Watch; c: WatchClaim; run: Run }) {
   const chip = claimChip(c);
   const hit = w.hits.find((h) => h.claim === c.id);
   return (
@@ -768,6 +820,26 @@ function ClaimDetail({ w, c }: { w: Watch; c: WatchClaim }) {
         {c.how && <Row title="Checked in" detail={<Wraps>{c.how}</Wraps>} wrap />}
         {c.report && <Row title="What I found" detail={<Wraps>{`${c.report}${on(w.models.look)}`}</Wraps>} wrap />}
       </Group>
+      {c.waiting && !watchOver(w) && (
+        <Group footer="For a claim production can never show, such as tables that were dropped. The watch stops waiting for it; you can put it back.">
+          <Row
+            icon={<GlyphTile icon="close" />}
+            title="Set aside"
+            variant="action"
+            render={press(() => void run({ action: 'aside', claim: c.id }))}
+          />
+        </Group>
+      )}
+      {c.state === 'set_aside' && !watchOver(w) && (
+        <Group>
+          <Row
+            icon={<GlyphTile icon="restart" />}
+            title="Put it back"
+            variant="action"
+            render={press(() => void run({ action: 'aside', claim: c.id, undo: true }))}
+          />
+        </Group>
+      )}
       <Evidence items={c.evidence} />
       {hit && <FixDetail hit={hit} />}
     </>

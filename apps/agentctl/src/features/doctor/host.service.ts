@@ -6,8 +6,13 @@ import { constants } from 'node:fs';
 import * as config from '@/core/config.ts';
 import type { Cluster } from '@/core/config.ts';
 import { sizeBytes, Util, type UtilApi } from '@/core/util.ts';
-import { SetupPreflightService, type SetupPreflight } from '@/features/setup/index.ts';
-import type { Checks } from '@/features/stacks/index.ts';
+import {
+  SetupPreflightService,
+  SetupReadinessService,
+  type SetupPreflight,
+  type SetupReadiness,
+} from '@/features/setup/index.ts';
+import { GPU_DEVICE, type Checks } from '@/features/stacks/index.ts';
 import { DoctorProbeService, type DoctorProbe } from './probe.service.ts';
 import { DoctorStorageService, type DoctorStorage } from './storage.service.ts';
 import { DoctorWslService, type DoctorWsl } from './wsl.service.ts';
@@ -19,12 +24,17 @@ export interface DoctorHost {
   readonly hostChecks: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
   // what the install steps need on this host, and the base packages
   readonly prerequisites: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
+  // the checks setup runs first: names and ports from the host and from a container, the auth backend, daemon.json,
+  // Sysbox's version and fuse3
+  readonly network: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
   // Docker and its compose plugin (and Sysbox); false when Docker is not usable, so nothing of the cluster can be checked
   readonly docker: (cfg: Cluster, c: Checks) => Effect.Effect<boolean, Fails>;
   // the Sysbox runtime, and no leftover sysbox-mgr options
   readonly sysbox: (c: Checks) => Effect.Effect<void, Fails>;
   // /dev/kvm and the Android SDK, when [android] is enabled
   readonly android: (cfg: Cluster, c: Checks) => Effect.Effect<void>;
+  // the graphics card WSL offers, when [gpu] is enabled
+  readonly gpu: (cfg: Cluster, c: Checks) => Effect.Effect<void>;
 }
 
 export class DoctorHostService extends Context.Service<DoctorHostService, DoctorHost>()(
@@ -36,6 +46,7 @@ export class DoctorHostService extends Context.Service<DoctorHostService, Doctor
     wsl: DoctorWsl,
     storage: DoctorStorage,
     preflight: SetupPreflight,
+    readiness: SetupReadiness,
   ): DoctorHost {
     const hostChecks = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* hosting() {
@@ -119,6 +130,13 @@ export class DoctorHostService extends Context.Service<DoctorHostService, Doctor
         );
       });
 
+    // what setup checks first: names and ports from the host and from a container, the auth backend, daemon.json, Sysbox
+    // and fuse3 (a test container is run, but nothing is pulled or changed)
+    const network = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
+      Effect.gen(function* networking() {
+        for (const f of yield* readiness.inspect(cfg)) c.add(f.id, f.ok, f.message, f.fix, f.level);
+      });
+
     const sysbox = (c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* boxing() {
         const [, runtimes] = yield* util.run(['docker', 'info', '--format', '{{json .Runtimes}}'], { check: false });
@@ -179,13 +197,24 @@ export class DoctorHostService extends Context.Service<DoctorHostService, Doctor
         );
       });
 
-    return { hostChecks, prerequisites, docker, sysbox, android };
+    const gpu = (cfg: Cluster, c: Checks): Effect.Effect<void> =>
+      Effect.gen(function* carding() {
+        if (!cfg.gpu.enabled) return;
+        c.add(
+          'gpu',
+          yield* util.exists(GPU_DEVICE),
+          `${GPU_DEVICE} (the graphics card agents' Chrome draws on)`,
+          'needs WSL 2 with a current graphics driver on Windows; or set [gpu] enabled = false',
+        );
+      });
+
+    return { hostChecks, prerequisites, network, docker, sysbox, android, gpu };
   }
 
   static layer: Layer.Layer<
     DoctorHostService,
     never,
-    Util | DoctorProbeService | DoctorWslService | DoctorStorageService | SetupPreflightService
+    Util | DoctorProbeService | DoctorWslService | DoctorStorageService | SetupPreflightService | SetupReadinessService
   > = Layer.effect(
     DoctorHostService,
     Effect.gen(function* made() {
@@ -196,6 +225,7 @@ export class DoctorHostService extends Context.Service<DoctorHostService, Doctor
           yield* DoctorWslService,
           yield* DoctorStorageService,
           yield* SetupPreflightService,
+          yield* SetupReadinessService,
         ),
       );
     }),

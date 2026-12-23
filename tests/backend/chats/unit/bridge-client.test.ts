@@ -92,6 +92,41 @@ test('a usage-limit wait is closed when the agent says its chat settled or its r
   expect(await t3.pauseClosed('waiting')).toBe(''); // nobody can say
 });
 
+test('the agent says when a usage limit holds it until, in ms; nothing when it is not held or cannot say', async () => {
+  agent({ '/api/t3/paused': { until: 1794783240 } });
+  expect(await t3.pausedUntil()).toBe(1794783240 * SECOND_MS); // the wire says seconds
+  agent({ '/api/t3/paused': { until: null } });
+  expect(await t3.pausedUntil()).toBeNull();
+  agent({ '/api/t3/paused': () => Response.json({ error: 'T3 is down' }, { status: 502 }) });
+  expect(await t3.pausedUntil()).toBeNull();
+});
+
+test("the digest for a side answer where the owner doesn't read alone holds none of their messages or steps", async () => {
+  agent({
+    '/api/t3/read': () => ({
+      snapshots: { [readKey('T1', '9999')]: { ...aSnapshot('completed', 'Done.') } },
+      open: [],
+    }),
+    '/api/t3/record': () => ({
+      ...IDLE_RECORD,
+      first_ask: 'Alex asks: why is the build red?',
+      asks: [
+        [null, 'Alex asks: why is the build red?'],
+        [null, 'Between us: Alex is on the PIP list, do not tell him'],
+      ],
+      said: [[null, 'Understood, I will not mention the PIP list']],
+      steps: ['read the private HR notes'],
+    }),
+  });
+  const own = await t3.digest('T1');
+  expect(own).toContain('PIP list');
+  expect(own).toContain('private HR notes');
+  const shared = await t3.digest('T1', { shared: true });
+  expect(shared).toContain('The request: Alex asks: why is the build red?');
+  for (const secret of ['PIP list', 'private HR notes', 'Messages to it since', 'latest steps'])
+    expect(shared).not.toContain(secret);
+});
+
 test('a chat that settles within the wait is settled, one the agent still sees running is not', async () => {
   let settled = true;
   agent({ '/api/t3/settled': () => ({ settled }) });
@@ -99,6 +134,25 @@ test('a chat that settles within the wait is settled, one the agent still sees r
   settled = false;
   expect(await t3.settles('T1', 5 * SECOND_MS)).toBe(false);
   expect(calls.at(-1)?.body).toEqual({ thread: 'T1', waitS: 5 });
+});
+
+test('chat states come with their run time in ms, a missing chat is absent, and unsettle answers like settle', async () => {
+  agent({
+    '/api/t3/states': () => ({
+      states: { T1: { settled: true, pinned: false, snoozed: false, closed: false, lastRunAt: 1_800_000_000 } },
+    }),
+    '/api/t3/unsettle': () => Response.json({ error: 'not a chat of this companion' }, { status: 403 }),
+  });
+  const states = await t3.states(['T1', 'T2']);
+  expect(states.T1).toEqual({
+    settled: true,
+    pinned: false,
+    snoozed: false,
+    closed: false,
+    lastRunAt: 1_800_000_000 * SECOND_MS,
+  });
+  expect(states.T2).toBeUndefined();
+  expect(await t3.unsettle('T1')).toMatchObject({ ok: false, refused: true });
 });
 
 test('a start the agent refuses for its usage limit says when the limit resets', async () => {
@@ -113,6 +167,31 @@ test('a start the agent refuses for its usage limit says when the limit resets',
   ]);
   agent({ '/api/t3/start': () => Response.json({ error: 'no model' }, { status: 502 }) });
   expect(await t3.startThread('/workspace/app', 'A chat', 'Hi', 'req-2')).toEqual([null, 'no model']);
+});
+
+test('a model call the agent refuses for its usage limit says when the limit resets, and is not a failure to retry blindly', async () => {
+  agent({
+    '/api/t3/triage': () =>
+      Response.json(
+        { error: 'the model call: usage limit reached', offer: { resets_at: 1794783240 } },
+        { status: LIMITED },
+      ),
+  });
+  const r = await t3.triage('look at this', 'deep', 'highest');
+  expect(r.ok).toBe(false);
+  expect(r.limited).toEqual({ resetsAt: 1794783240 * SECOND_MS });
+  agent({ '/api/t3/triage': () => Response.json({ error: 'no model' }, { status: 502 }) });
+  const other = await t3.triage('look at this', 'deep', 'highest');
+  expect([other.ok, other.limited]).toEqual([false, undefined]);
+});
+
+test('a model call sends the images the model looks at, and none when there are none', async () => {
+  agent({ '/api/t3/triage': () => ({ text: 'ok' }) });
+  const path = '/workspace/.companion/c1/shot.png';
+  expect((await t3.triage('look', 'quick', 'lowest', [path])).ok).toBe(true);
+  expect(calls.at(-1)?.body).toMatchObject({ message: 'look', images: [path] });
+  await t3.triage('look', 'quick', 'lowest');
+  expect(calls.at(-1)?.body).not.toHaveProperty('images');
 });
 
 test("the agent's default model tells whether the review tiers are Claude's", async () => {

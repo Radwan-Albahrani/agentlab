@@ -41,6 +41,8 @@ const local = (): ReturnType<typeof viewAs> => viewAs(t);
 const act = (name: string, what: string, b: Json = {}): Promise<string> =>
   actions.companion(t.hub, local().ctx, name, what, b);
 
+const COPY = { ch: 'D0OWNER', ts: '2.1', md: '📋 Sara' };
+
 function card(id: string, at: number, over: Partial<Card> = {}): Card {
   return {
     id,
@@ -51,6 +53,7 @@ function card(id: string, at: number, over: Partial<Card> = {}): Card {
     phase: 'answered',
     createdMs: Date.parse(iso(at)),
     updatedMs: at * SECOND_MS,
+    case: JSON.stringify({ head: 'own', mode: 'private', copy: COPY, private: COPY }), // a case with its copy thread
     ...over,
   };
 }
@@ -163,6 +166,50 @@ describe('what the hub derives', () => {
     expect(t.background.asks.at(-1)).toEqual(['window', { type: 'stop', task: 'busy' }]);
   });
 
+  test('copy again is offered on a case with a copy, and refused with why on an errand', async () => {
+    editCluster(t, (conf) => {
+      (conf['companions'] as Json[]).push({ name: 'window', display_name: 'Window', agent: 'admin' });
+    });
+    const errand = JSON.stringify({ head: 'errand', mode: 'private', copy: null, private: COPY });
+    companionDb('window', {
+      tasks: [
+        card('shared', NOW),
+        card('errand', NOW - 10, { kind: 'errand', party: 'errand', case: errand }),
+        card('own', NOW - 20, { party: 'owner', case: null, status: 'working' }),
+      ],
+      lines: ['shared', 'errand'].map((task) => ({ id: `${task}|1.1`, task, at: NOW - 5000, ts: '1.1', text: 'hi' })),
+    });
+    const [shared, gone, own] = ['shared', 'errand', 'own'].map((id) => t.hub.companions.db('window').task(id)?.[0]);
+    expect(shared?.capabilities.copyAgain).toEqual({ ok: true });
+    expect(gone?.capabilities.copyAgain.ok).toBe(false);
+    expect(own?.capabilities.copyAgain.ok).toBe(false);
+    expect(own?.capabilities.stop).toEqual({ ok: true });
+    expect(await refusal(act('window', 'remirror', { task: 'errand' }))).toContain('answered in the sender');
+    expect(await refusal(act('window', 'remirror', { task: 'own' }))).toContain('Only a case');
+    expect(t.background.asks).toEqual([]); // nothing was queued for either
+    await act('window', 'remirror', { task: 'shared' });
+    expect(t.background.asks).toEqual([['window', { type: 'remirror', task: 'shared' }]]);
+  });
+
+  test("a companion's refusal of an ask is the reason the tap shows, whatever the ask", async () => {
+    t.background.refusing = 'The chat app did not take it.';
+    expect(await refusal(act(COMPANION, 'pulls', {}))).toContain('did not take it');
+    expect(await refusal(act(COMPANION, 'channels', {}))).toContain('did not take it');
+    expect(await refusal(act(COMPANION, 'test', { app: 'slack' }))).toContain('did not take it');
+    expect(await refusal(act(COMPANION, 'remirror', { task: 't1' }))).toContain('did not take it');
+    expect(await refusal(act(COMPANION, 'poll', { poll: 'p1', close: true }))).toContain('did not take it');
+    t.background.refusing = '';
+  });
+
+  test('an ask the hub could not queue says it could not reach the companion, whatever the ask', async () => {
+    t.background.down = true;
+    expect(await refusal(act(COMPANION, 'pulls', {}))).toBe("Couldn't reach Scout: try again.");
+    expect(await refusal(act(COMPANION, 'remirror', { task: 't1' }))).toBe("Couldn't reach Scout: try again.");
+    expect(await refusal(act(COMPANION, 'stop', { task: 't1' }))).toBe("Couldn't reach Scout: try again.");
+    expect(t.background.asks).toEqual([]); // nothing was queued
+    t.background.down = false;
+  });
+
   test('a long thread shows its newest lines, oldest first', () => {
     const lines = Array.from({ length: LINES_SHOWN + 5 }, (_, i) => ({
       id: `long|${i}`,
@@ -186,8 +233,8 @@ describe('what the hub derives', () => {
       'in the future',
     );
     await act(COMPANION, 'poll', { poll: 'p1', multiple: 1, close: true });
-    expect(await refusal(act(COMPANION, 'remirror', { task: 't2' }))).toContain('no copy to make again'); // no saved thread
-    expect(await refusal(act(COMPANION, 'remirror', { task: 'nope' }))).toContain('no copy to make again');
+    expect(await refusal(act(COMPANION, 'remirror', { task: 't2' }))).toContain('nothing to copy'); // no saved thread
+    expect(await refusal(act(COMPANION, 'remirror', { task: 'nope' }))).toContain('not there any more');
     await act(COMPANION, 'remirror', { task: 't1' });
     expect(t.background.asks.map(([, a]) => a)).toEqual([
       { type: 'review', repo: 'example/app', number: 13 },

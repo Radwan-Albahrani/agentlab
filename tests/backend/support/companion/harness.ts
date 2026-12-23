@@ -1,11 +1,12 @@
 // The companion under test (tests/conftest.py): fake secrets and folders (env.ts, first), the real Slack transport on
 // a recording fake Slack, T3 reached only through spies, and a fresh state before every test. Each test file imports
 // this first and calls fresh() in its beforeEach; what a module of its own keeps between tests it resets there too.
-import { OWNERS, config } from './env.ts';
+import { COMP, OWNERS, config } from './env.ts';
 import { mock, spyOn } from 'bun:test';
 import type { ChatRecord } from '@agentlab/core/bridge';
 import type { ChatApp } from '@agentlab/core/chat-apps';
 import { App } from '@slack/bolt';
+import { chatStates } from '#backend/src/features/chat-state/schema.ts';
 import { chat, useSlack } from '#backend/src/features/channels/index.ts';
 import { SlackTransport } from '@agentlab/platform/chat/slack/transport';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
@@ -35,6 +36,12 @@ export const OWNER = OWNERS.slack;
 const publish = config.SCHEMA.find((f) => f.key === 'publish_channel');
 if (publish) publish.default = 'C_UPDATES';
 
+export const chatsSettled: string[] = []; // the T3 chats the companion settled, in order
+export const chatsWoken: string[] = []; // the T3 chats it made active again, in order
+// Where T3 lists each chat the test names (settled, pinned...); a chat it does not name is active, no run asked for.
+export const chatLists = new Map<string, t3.ChatState>();
+export const listed = (tid: string): t3.ChatState =>
+  chatLists.get(tid) ?? { settled: false, pinned: false, snoozed: false, closed: false, lastRunAt: 0 };
 export const bot = new FakeSlack();
 export const user = new FakeUserClient();
 export const slack: SlackTransport | null = config.KEYS.includes('slack')
@@ -53,7 +60,9 @@ export async function fresh(): Promise<FakeSlack> {
   mock.restore();
   await wire();
   await settled();
+  COMP.db.delete(chatStates).run(); // the chats a test tied to their records are not the next test's
   jobs.useInline();
+  chat.forgetWriters();
   bot.reset();
   user.reset();
   if (slack) {
@@ -70,17 +79,39 @@ export async function fresh(): Promise<FakeSlack> {
   delete state.review_ended;
   delete state.review_reruns;
   delete state.review_stacks;
+  delete state.review_paused;
   delete state.pulls;
+  delete state.authors_told; // a review's author is told once per commit: a test that finds them told already sees no DM
   featured = {};
   config.useSettings([]);
   spyOn(t3, 'agentUp').mockResolvedValue(true);
   spyOn(t3, 'pauseClosed').mockResolvedValue('');
+  spyOn(t3, 'pausedUntil').mockResolvedValue(null);
+  spyOn(t3, 'loginChangedAt').mockResolvedValue(null);
   spyOn(t3, 'triage').mockResolvedValue({ ok: false, text: '', error: 'no quick model in tests' });
   spyOn(t3, 'models').mockResolvedValue(claudeView());
   spyOn(t3, 'release').mockImplementation((tid: string) => {
     bot.released.push(tid);
     return Promise.resolve({ ok: true });
   });
+  chatsSettled.length = 0;
+  chatsWoken.length = 0;
+  chatLists.clear();
+  spyOn(t3, 'settle').mockImplementation((tid: string) => {
+    chatsSettled.push(tid);
+    chatLists.set(tid, { ...listed(tid), settled: true });
+    return Promise.resolve({ ok: true });
+  });
+  spyOn(t3, 'unsettle').mockImplementation((tid: string) => {
+    chatsWoken.push(tid);
+    chatLists.set(tid, { ...listed(tid), settled: false });
+    return Promise.resolve({ ok: true });
+  });
+  spyOn(t3, 'states').mockImplementation((tids: readonly string[]) =>
+    Promise.resolve(Object.fromEntries(tids.map((tid) => [tid, listed(tid)]))),
+  );
+  spyOn(t3, 'hasOpenRun').mockResolvedValue(false);
+  spyOn(t3, 'settles').mockResolvedValue(true);
   setSettings({});
   return bot;
 }

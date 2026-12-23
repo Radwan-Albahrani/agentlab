@@ -5,6 +5,7 @@ import type { NoticeButton, NoticeKind } from '@agentlab/core/watch';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import type { WatchFiles } from '@/features/watches/folder.service.ts';
 import type { CheckRow, ClaimRow, HitRow, WatchRow, WatchStore } from '@/features/watches/repository.ts';
+import { withoutHub } from './prompts.ts';
 import { signedApproval } from './approval.ts';
 import { moveClaim, restoreClaim, type ClaimEvent, type ClaimState } from '@/features/watches/claim.machine.ts';
 import {
@@ -15,13 +16,6 @@ import {
   type FixEvent,
   type FixState,
 } from '@/features/watches/fix.machine.ts';
-import {
-  freshSignin,
-  moveSignin,
-  restoreSignin,
-  type SigninEvent,
-  type SigninState,
-} from '@/features/watches/signin.machine.ts';
 import {
   askKey,
   batchSeen,
@@ -219,30 +213,33 @@ export function fixHolder(hits: HitRow[], hit: HitRow): HitRow {
   return (by && hits.find((h) => h.id === by)) || hit;
 }
 
-export function signinOf(s: Store, server: string) {
-  const row = s.repo.signin(server);
-  return row ? restoreSignin(row.state, row.context) : freshSignin();
-}
+// What the PR's author hears too: how it goes, never what waits on the owner or a fix of theirs to merge.
+const FOR_AUTHOR: ReadonlySet<NoticeKind> = new Set(['started', 'released', 'severe', 'claim', 'hit', 'summary']);
 
-export function moveSigninRow(s: Store, server: string, event: SigninEvent): SigninState {
-  const next = moveSignin(signinOf(s, server), event);
-  const state = next.value;
-  const values = { server, state, context: next.context, updated: s.ctx.now() };
-  s.repo.saveSignin(values);
-  return state;
-}
-
-export function signinRows(s: Store) {
-  return s.repo.signins();
-}
-
-// A notice for the chat the watch was asked from (its companion carries it). A watch started in T3 or on the hub posts
-// to no chat app: its card on the hub (and Needs you) and its T3 chat show it.
-export function notify(s: Store, watchId: string, kind: NoticeKind, text: string, buttons: NoticeButton[] = []): void {
+// A notice for the chat the watch was asked from, or the owner's own when that was T3 or the hub (a companion carries it),
+// and for the PR's author in theirs (`author`: in these words).
+export function notify(
+  s: Store,
+  watchId: string,
+  kind: NoticeKind,
+  text: string,
+  buttons: NoticeButton[] = [],
+  author = withoutHub(text),
+): void {
   const row = watchRow(s, watchId);
-  if (!row?.called) return;
+  if (!row) return;
+  const words = author.includes(row.url) ? author : `${author} ${row.url}`;
   const id = `${watchId}-${kind}-${s.ctx.now()}-${crypto.randomUUID().slice(0, 8)}`;
-  s.repo.addNotice({ id, watchId, kind, text, called: row.called, buttons, created: s.ctx.now() });
+  s.repo.addNotice({
+    id,
+    watchId,
+    kind,
+    text,
+    called: row.called,
+    author: row.author && FOR_AUTHOR.has(kind) ? { login: row.author, text: words } : null,
+    buttons,
+    created: s.ctx.now(),
+  });
 }
 
 export function waitingNotices(s: Store) {
@@ -282,9 +279,24 @@ export function approvedTool(s: Store, repo: string, a: Ask): boolean {
 export function approvedRead(s: Store, repo: string, server: string): { tools: string[]; at: number } | undefined {
   const row = s.repo.read(`${repo} ${server}`);
   const tools = row?.plan.tools?.[server];
-  return row && tools && row.plan.reads.includes(server) && allowed(s, repo, row.approval, row.plan)
-    ? { tools, at: row.at }
-    : undefined;
+  if (!row || !tools || !row.plan.reads.includes(server)) return undefined;
+  // a read-only connector is allowed by the watch itself, with no signed Allow; a release call never is
+  const auto = row.by === AUTO_READ && row.approval === '' && row.plan.asks.length === 0;
+  return auto || allowed(s, repo, row.approval, row.plan) ? { tools, at: row.at } : undefined;
+}
+
+export const AUTO_READ = 'automatically, read-only';
+
+// A connector's read tools (the ones a check may call, never one that can write) allowed by the watch itself, kept as
+// such: it is no owner's signed Allow, and a release call that isn't read-only still needs one.
+export function approveReads(s: Store, repo: string, server: string, tools: string[]): void {
+  const kept = {
+    approval: '',
+    plan: { reads: [server], asks: [], tools: { [server]: tools } },
+    by: AUTO_READ,
+    at: s.ctx.now(),
+  };
+  s.repo.saveRead({ key: `${repo} ${server}`, repo, server, ...kept }, kept);
 }
 
 // The owner approved a watch's plan on its confirm: the connectors its checks read with their read tools, and the

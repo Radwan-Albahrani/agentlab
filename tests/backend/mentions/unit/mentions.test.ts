@@ -19,7 +19,8 @@ import { MentionHost } from '#backend/src/features/mentions/utils/host.ts';
 import { fromOwner, handoff, MAX_CHATS } from '#backend/src/features/mentions/utils/run.ts';
 import type { Mention, MentionHostApi } from '#backend/src/features/mentions/utils/types.ts';
 import { Stopping } from '#backend/src/core/stopping.ts';
-import { Database, MIGRATIONS, openDatabase, type Db } from '#backend/src/core/database.ts';
+import { Database, MIGRATIONS, type Db } from '#backend/src/core/database.ts';
+import { openMigrated } from '#tests/support/migrated.ts';
 import { Effect, Layer } from 'effect';
 import { stopAll, testCtx, until, within, type TestCtx } from '#tests/support/accounts/agent.ts';
 
@@ -34,6 +35,7 @@ class World implements Chats {
   started: { thread: string; project: string; title: string; message: string; tier: Tier | undefined }[] = [];
   sent: [string, string][] = [];
   stopped: string[] = [];
+  settled: string[] = [];
   live = new Set<string>();
   reports: { id: string; state: string; extra: { thread?: string; reason?: string } }[] = [];
   mcp: { thread: string; companion: string | undefined; message: Message }[] = [];
@@ -52,7 +54,7 @@ class World implements Chats {
 
   constructor() {
     this.ctx = testCtx();
-    const { db, close } = openDatabase(join(this.ctx.paths.state, 'runs.db'), MIGRATIONS.accounts);
+    const { db, close } = openMigrated(join(this.ctx.paths.state, 'runs.db'), MIGRATIONS.accounts);
     closers.push(() => stopAll(this.stopping, this.jobs, close));
     this.owners = Effect.runSync(
       ChatsService.pipe(Effect.provide(ChatsService.layer), Effect.provide(Database.layer(db))),
@@ -169,6 +171,11 @@ class World implements Chats {
     const live = this.live.has(thread);
     const last = live ? 'running' : this.stopped.includes(thread) ? 'interrupted' : 'completed';
     return Promise.resolve({ going: live ? [{ thread, status: 'running' }] : [], last, ended: 0, restarted: 0 });
+  }
+
+  settle(thread: string) {
+    this.settled.push(thread);
+    return Promise.resolve();
   }
 
   stop(thread: string) {
@@ -316,6 +323,7 @@ describe('mention runs', () => {
       },
     });
     expect(w.reports.at(-1)).toEqual({ id: 'm1', state: 'answered', extra: { thread: 't1' } });
+    expect(w.settled).toEqual(['t1']); // an answered mention's chat leaves the owner's active list
   });
 
   test('two companions’ chats work at once; a third mention waits for a slot', async () => {
@@ -410,6 +418,7 @@ describe('mention runs', () => {
       state: 'failed',
       extra: { reason: 'the chat ended without an answer' },
     });
+    expect(w.settled).toEqual(['t1']);
   });
 
   test('a run waits for a usage limit to lift', async () => {
@@ -481,6 +490,7 @@ describe('mention runs', () => {
     await run;
     expect(w.stopped).toEqual(Array.from({ length: HALT_TRIES }, () => 't1'));
     expect(w.state('m1')).toBe('stuck');
+    expect(w.settled).toEqual([]); // its chat still runs: it stays in the owner's list until they stop it
     expect(w.reports.at(-1)?.extra.reason).toBe(
       'it took over an hour, and its T3 chat is still running (T3 still shows running: the chat (status running)): ' +
         'stop it in T3',

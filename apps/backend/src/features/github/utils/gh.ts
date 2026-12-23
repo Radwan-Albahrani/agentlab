@@ -36,6 +36,12 @@ export interface PullState {
   files: string[];
   draft: boolean;
   head: string; // its head commit
+  failing: FailedCheck[]; // the checks that failed
+}
+
+export interface FailedCheck {
+  name: string;
+  url: string; // its run's page, where its log is
 }
 
 const PULL_FIELDS = ['state', 'statusCheckRollup', 'files', 'isDraft', 'headRefOid'];
@@ -55,6 +61,7 @@ export function pullState<E>(
         files: records(data['files']).map((f) => str(f['path'])),
         draft: data['isDraft'] === true,
         head: str(data['headRefOid']),
+        failing: failedChecks(data['statusCheckRollup']),
       };
     }),
   );
@@ -62,6 +69,17 @@ export function pullState<E>(
 
 const FAILED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
 const PASSED = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
+
+// The failed checks of gh's statusCheckRollup: a check run has a name and detailsUrl, a status context a context and
+// targetUrl.
+export function failedChecks(rollup: unknown): FailedCheck[] {
+  return records(rollup)
+    .filter((c) => FAILED.has((str(c['conclusion']) || str(c['state']) || str(c['status'])).toUpperCase()))
+    .map((c) => ({
+      name: str(c['name']) || str(c['context']) || 'a check',
+      url: str(c['detailsUrl']) || str(c['targetUrl']),
+    }));
+}
 
 // gh's statusCheckRollup as one: any check failed, else any not passed yet (running, or a result it doesn't know), else
 // passing; '' with no checks.

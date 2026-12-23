@@ -13,10 +13,12 @@ import {
 import { companionFiles, companionSource } from '#tests/backend/support/companion/source.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { AGENT_FILES, FILES } from '#tests/backend/support/companion/env.ts';
 import { asks, publish, routing } from '#backend/src/features/companions/index.ts';
 import { chat, useSlack } from '#backend/src/features/channels/index.ts';
 import { channelContext } from '#backend/src/features/channels/utils/companion-context.ts';
+import { COMPANION_APP } from '@agentlab/platform/chat/slack/fake';
 import { App } from '@slack/bolt';
 import { WebClient } from '@slack/web-api';
 import * as time from '@agentlab/platform/io/time';
@@ -29,14 +31,8 @@ import * as drafts from '#backend/src/features/posts/utils/drafts.ts';
 import * as posts from '#backend/src/features/posts/utils/posts.ts';
 import * as requests from '#backend/src/features/cases/utils/requests.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
-import {
-  prompts,
-  settled,
-  tasking as tasks,
-  type Json,
-  type Message,
-  type Task,
-} from '#backend/src/features/tasks/index.ts';
+import { briefs } from '#backend/src/features/briefs/index.ts';
+import { settled, tasking as tasks, type Json, type Message, type Task } from '#backend/src/features/tasks/index.ts';
 import { knowPeople } from '#tests/backend/support/companion/helpers-routing.ts';
 
 // main.ts, chat/adapters.ts: the start, where each app's transport is made
@@ -47,6 +43,9 @@ const SLACK_ONLY = new Set([
   'features/channels/utils/remote-slack.ts',
   'features/cases/utils/requests.ts',
   'features/cases/utils/errands.ts',
+  'features/cases/utils/vacation.ts',
+  'features/cases/utils/vacation-reply.ts',
+  'features/cases/utils/vacation-review.ts',
   'chat/adapters.ts',
   'features/channels/utils/chat.ts',
   'main.ts',
@@ -221,6 +220,67 @@ test('duplicates, bots and edits are dropped before the handler', async () => {
   await incoming(add, event({ ts: '13.1', subtype: 'message_changed' }), false);
   await incoming(add, { channel: 'C1', subtype: 'message_deleted', deleted_ts: '10.1' }, false);
   expect(got).toHaveLength(1);
+});
+
+// A message an app posts as a person (a user-token app): the person's user, an app that isn't the companion's.
+const viaApp = (more: Json = {}): Json =>
+  event({ ts: '16.1', bot_id: 'B_APP', app_id: 'A_THIRD_PARTY', bot_profile: { name: 'Some Assistant' }, ...more });
+
+test("a person's message sent through an app acting as them is delivered as theirs", async () => {
+  const got: Message[] = [];
+  await incoming((m) => got.push(m), viaApp(), false);
+  await incoming((m) => got.push(m), viaApp({ ts: '16.2', user: OWNER }), false);
+  expect(got.map((m) => [m.user, m.bot])).toEqual([
+    ['U_ALEX', false],
+    [OWNER, false],
+  ]);
+});
+
+test("the companion's own app posting with the owner's token is dropped", async () => {
+  const got: Message[] = [];
+  await incoming((m) => got.push(m), viaApp({ user: OWNER, bot_id: 'B_COMPANION', app_id: COMPANION_APP }), false);
+  expect(got).toEqual([]);
+});
+
+test("a bot user's message and an app's without a person are dropped", async () => {
+  const got: Message[] = [];
+  const add = (m: Message) => got.push(m);
+  await incoming(add, viaApp({ ts: '17.1', user: 'U_INTEGRATION_BOT', app_id: 'A_INTEGRATION' }), false); // a synced comment
+  await incoming(add, viaApp({ ts: '17.2', user: 'BCOMPANION' }), false);
+  await incoming(add, viaApp({ ts: '17.3', user: undefined }), false);
+  await incoming(add, viaApp({ ts: '17.4', app_id: undefined }), false);
+  expect(got).toEqual([]);
+});
+
+test('a user Slack cannot describe is taken for a bot, and each user is read once', async () => {
+  const got: Message[] = [];
+  await incoming((m) => got.push(m), viaApp({ ts: '18.0' }), false); // the app's own id is known now
+  got.length = 0;
+  const info = spyOn(bot.users, 'info');
+  info.mockRejectedValueOnce(new Error('ratelimited'));
+  await incoming((m) => got.push(m), viaApp({ ts: '18.1', user: 'U_NEW' }), false);
+  expect(got).toEqual([]);
+  info.mockClear();
+  await incoming((m) => got.push(m), viaApp({ ts: '18.2', user: 'U_NEW' }), false);
+  await incoming((m) => got.push(m), viaApp({ ts: '18.3', user: 'U_NEW' }), false);
+  expect(got.map((m) => m.ts)).toEqual(['18.2', '18.3']);
+  expect(info.mock.calls.map(([a]) => a.user).filter((u) => u === 'U_NEW')).toHaveLength(1);
+});
+
+test("a thread read back names the person who wrote through an app, and the app's own posts stay bots", async () => {
+  bot
+    .thread('C1', '1.0')
+    .push(
+      viaApp({ ts: '1.1', thread_ts: '1.0' }),
+      { ts: '1.2', thread_ts: '1.0', user: OWNER, bot_id: 'B_COMPANION', app_id: COMPANION_APP, text: 'a reply' },
+      { ts: '1.3', thread_ts: '1.0', bot_id: 'B9', app_id: 'A9', bot_profile: { name: 'Sentry' }, text: 'Error' },
+    );
+  const read = (await s().replies('C1', '1.0')) ?? [];
+  expect(read.map((m) => [m.ts, m.name, m.bot])).toEqual([
+    ['1.1', 'Alex', false],
+    ['1.2', 'Sam', true],
+    ['1.3', 'Sentry', true],
+  ]);
 });
 
 test('an edit that adds the tag arrives once as a new tagged message', async () => {
@@ -544,6 +604,36 @@ test('people and places helpers', async () => {
   expect(chat.findUser('Ali Example')).toEqual(['U_ALI', '']);
 });
 
+test('a message link of this workspace names its channel, its ts and its thread', () => {
+  const base = 'https://x.slack.com/archives/C1';
+  expect(chat.messageAt(`${base}/p1700000001000100`)).toEqual(['C1', '1700000001.000100', '1700000001.000100']);
+  expect(chat.messageAt(`${base}/p1700000002000200?thread_ts=1700000001.000100&cid=C1`)).toEqual([
+    'C1',
+    '1700000002.000200',
+    '1700000001.000100',
+  ]);
+  expect(chat.messageAt(` <${base}/p1700000001000100|that message> `)).toEqual([
+    'C1',
+    '1700000001.000100',
+    '1700000001.000100',
+  ]);
+  expect(chat.messageAt(chat.permalink('C1', '1700000001.000100'))?.[1]).toBe('1700000001.000100');
+});
+
+test('a link that is no message of this workspace names nothing', () => {
+  for (const text of [
+    'https://other.slack.com/archives/C1/p1700000001000100',
+    'https://x.slack.com/archives/C1',
+    'https://t.me/c/1/2',
+    'https://x.slack.com/archives/C1/p1700000001000100/more',
+    '1700000001.000100',
+    '',
+  ])
+    expect(chat.messageAt(text)).toBeNull();
+  expect(TelegramTransport.prototype.messageAt()).toBeNull();
+  expect(WhatsappTransport.prototype.messageAt()).toBeNull();
+});
+
 test('connect learns the workspace, and checkSetup names missing scopes', async () => {
   const granted = (await import('@agentlab/platform/chat/slack/transport'))
     .wantedScopes('bot')
@@ -591,6 +681,7 @@ test('the heartbeat has every key the hub reads', async () => {
       'workspace',
       'channels',
       'people',
+      'zone',
       'github',
       'agent_up',
     ]),
@@ -679,26 +770,24 @@ test('draft messages link the channel and keep the hint under the buttons', asyn
 });
 
 test('the agent is told the whole thread only where the app gives it', () => {
-  const base = {
-    ask: 'x',
-    owner: 'Sam',
-    where: 'a channel',
-    lines: ['l'],
-    files: [],
-    folder: 'f',
-    channel: 'C1',
-    channels: [],
-    openPolls: '',
-  };
-  expect(prompts.task(base)).toContain('The whole thread (use your Slack tools only if you need more)');
+  const base = { ask: 'x', owner: 'Sam', lines: ['l'], files: [], folder: 'f', channels: [], openPolls: [] };
+  const inThread = (channel: string): briefs.Conversation =>
+    briefs.conversationOf(channel, '5.1', { thread: true, msgs: [] });
+  expect(briefs.task({ ...base, conversation: inThread('C1') })).toContain(
+    'The whole thread (use your Slack tools only if you need more)',
+  );
   chat.use('telegram', {
     HISTORY: false,
     APP: 'Telegram',
     isGuest: () => false,
     guestPrivate: () => false,
+    isDm: () => false,
+    contextKind: () => 'group',
+    nameForAgent: (uid: string) => uid,
+    channelName: () => '',
   } as unknown as Transport);
   try {
-    const got = prompts.task({ ...base, where: 'a group', channel: '-1', conversation: '-1' });
+    const got = briefs.task({ ...base, conversation: inThread('-1') });
     expect(got).toContain('as far as I have seen it');
     expect(got).not.toContain('whole thread');
     expect(got).not.toContain('Slack');
@@ -710,3 +799,47 @@ test('the agent is told the whole thread only where the app gives it', () => {
 function noTelegram(): void {
   chat.unuse('telegram');
 }
+
+// --- files --------------------------------------------------------------------------------------------------------
+
+function pasted(id: string, name = 'image.png'): Json {
+  return { id, name, url_private: `https://files.example.com/${id}` };
+}
+
+function serveBytes(): void {
+  spyOn(globalThis, 'fetch').mockImplementation(((url: string) =>
+    Promise.resolve(
+      new Response(`bytes of ${url.split('/').pop()}`, { headers: { 'content-type': 'image/png' } }),
+    )) as unknown as typeof fetch);
+}
+
+test('two files of one name in a thread are both kept, the second with a suffix', async () => {
+  serveBytes();
+  const msg = s().threadMessage({
+    ts: '1.0',
+    user: 'U_ALEX',
+    text: 'two shots',
+    files: [pasted('F1'), pasted('F2')],
+  });
+  const [lines, paths] = await chat.transcript([msg], 'same-name');
+  expect(paths).toEqual([`${AGENT_FILES}/same-name/image.png`, `${AGENT_FILES}/same-name/image_2.png`]);
+  expect(lines.at(-1)).toBe('    attached: image.png, image_2.png');
+  expect(readFileSync(join(FILES, 'same-name', 'image.png'), 'utf8')).toBe('bytes of F1');
+  expect(readFileSync(join(FILES, 'same-name', 'image_2.png'), 'utf8')).toBe('bytes of F2');
+});
+
+test('same-named files of two messages in one transcript stay apart', async () => {
+  serveBytes();
+  const first = s().threadMessage({ ts: '1.0', user: 'U_ALEX', text: 'a', files: [pasted('F1')] });
+  const second = s().threadMessage({ ts: '2.0', user: 'U_ALEX', text: 'b', files: [pasted('F2')] });
+  const [, paths] = await chat.transcript([first, second], 'two-messages');
+  expect(paths).toEqual([`${AGENT_FILES}/two-messages/image.png`, `${AGENT_FILES}/two-messages/image_2.png`]);
+});
+
+test('a file fetched again keeps its copy, not a new one', async () => {
+  serveBytes();
+  const [first] = await s().fetchFile(pasted('F1'), 'again');
+  const [again] = await s().fetchFile(pasted('F1'), 'again');
+  const [other] = await s().fetchFile(pasted('F2'), 'again');
+  expect([basename(first), basename(again), basename(other)]).toEqual(['image.png', 'image.png', 'image_2.png']);
+});

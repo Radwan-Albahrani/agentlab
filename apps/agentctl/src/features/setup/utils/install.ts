@@ -3,6 +3,7 @@ import { basename, resolve } from 'node:path';
 import { portsOnly, privateNetwork, type Cluster } from '@/core/config.ts';
 import { CHECKOUT, REPO, sizeBytes } from '@/core/util.ts';
 import { render } from '@/features/stacks/index.ts';
+import { SYSBOX_VERSION } from './preflight.ts';
 
 // Where the host runs agentctl and the host programs from (cli/agentctl, the launcher, keeps these current).
 export const BUN = '/opt/agentlab/bun/current/bun';
@@ -29,13 +30,17 @@ export const stepVars = (cfg: Cluster, configPath: string): Record<string, strin
     AGENTLAB_DATA: cfg.data,
     AGENTLAB_DEPLOY: cfg.deploy,
     AGENTLAB_ISOLATION: cfg.isolation,
+    AGENTLAB_SYSBOX_VERSION: SYSBOX_VERSION,
     AGENTLAB_INGRESS: cfg.auth.ingress,
     AGENTLAB_CF_NETWORK: privateNetwork(cfg) ? 'private' : '',
     AGENTLAB_HUB_PORT: String(cfg.auth.hub_port),
+    AGENTLAB_NETBIRD_URL: cfg.auth.netbird.management_url,
     AGENTLAB_ANDROID: cfg.android.enabled ? '1' : '',
     AGENTLAB_SYSTEM_IMAGE: cfg.android.system_image,
+    ...(cfg.backups.recipient ? { AGENTLAB_BACKUP_AGE: '1' } : {}), // only then: the units' key stays the same without
     AGENTLAB_MEMORY_MAX: String(total),
-    AGENTLAB_MEMORY_HIGH: String(Math.max(total - 2 * 2 ** 30, Math.floor(total * 0.9))),
+    AGENTLAB_MEMORY_SWAP: String(Math.floor(total / 6)),
+    AGENTLAB_MEMORY_HIGH: String(Math.floor(total * 0.98)), // further below, a runaway crawls there and is never killed
     AGENTLAB_SERVE: portsOnly(cfg) ? '' : '1',
     AGENTLAB_SERVE_EXTRA: render
       .tailnetServes(cfg)

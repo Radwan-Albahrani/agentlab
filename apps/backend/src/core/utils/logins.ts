@@ -68,6 +68,7 @@ export const loginMachine = setup({
 // The machines of every flow this process started; a flow it never started is idle, started the default way.
 export class Logins {
   private readonly actors = new Map<string, Actor<typeof loginMachine>>();
+  private readonly starts: ((flow: string, at: number) => void)[] = [];
   readonly sessions: Sessions;
 
   constructor(sessions: Sessions) {
@@ -86,6 +87,12 @@ export class Logins {
   async start(flow: string, cmd: string, how = 'default'): Promise<void> {
     this.actor(flow).send({ type: 'START', how });
     await this.sessions.start(flow, cmd);
+    for (const listener of this.starts) listener(flow, Date.now());
+  }
+
+  // `listener` is told of each login that starts (its flow and when), for what follows it to its end
+  onStart(listener: (flow: string, at: number) => void): void {
+    this.starts.push(listener);
   }
 
   async stop(flow: string): Promise<void> {

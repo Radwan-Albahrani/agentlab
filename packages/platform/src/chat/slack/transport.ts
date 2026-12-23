@@ -1,6 +1,6 @@
 // The Slack transport: Bolt in Socket Mode (outbound only), the bot client and the owner's read-only user token.
 // Slack-only code (requests, errands, the mirror's Slack copies, poll blocks) uses its extra methods directly.
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { App } from '@slack/bolt';
 import type { Channel } from '../../companion/index.ts';
@@ -13,28 +13,27 @@ import { ownerClient, slackApp } from './link.ts';
 import * as background from '../later.ts';
 import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
 import { pickUser } from '../people.ts';
-import { CAPTION_MAX, chars, PARTLY, partly, PIECE_MAX, split, toSlack, withoutMention } from '../text.ts';
+import { CAPTION_MAX, chars, freeName, PARTLY, partly, PIECE_MAX, split, toSlack, withoutMention } from '../text.ts';
 import { asRecord as rec, asRecords as arr, asString as str } from '../../utils/json.ts';
 import { say } from '../when.ts';
-import {
-  type Action,
-  type Button,
-  type Json,
-  type Message,
-  type ThreadMessage,
-  DM_LINES,
-  RECENT_MS,
-  RECENT_DM_MS,
-  type AddressEntry,
-  type ChannelContext,
-  type Matcher,
-  type OnAction,
-  type OnChange,
-  type OnMessage,
-  type Person,
-  type PostOptions,
-  type Problem,
-  type ApiTransport,
+import { CONTEXT, lookback } from '../context.ts';
+import type {
+  Action,
+  Button,
+  Json,
+  Message,
+  ThreadMessage,
+  ConversationKind,
+  AddressEntry,
+  ChannelContext,
+  Matcher,
+  OnAction,
+  OnChange,
+  OnMessage,
+  Person,
+  PostOptions,
+  Problem,
+  ApiTransport,
 } from '../contract.ts';
 import type { Logger } from '../../log/index.ts';
 import { errorText, escapeRegExp } from '../../utils/text.ts';
@@ -47,6 +46,7 @@ const SLACK_PIECE = PIECE_MAX;
 const SHARE_TRIES = 30;
 const SHARE_EVERY = 2_000;
 const FILE_ID = /\bF[A-Z0-9]{8,}\b/;
+const MESSAGE_LINK = /^https?:\/\/([^/\s]+)\/archives\/([A-Z0-9_]+)\/p(\d{7,})(?:\?(\S*))?$/;
 export const MANIFEST = join(import.meta.dir, 'manifest.yml');
 export const BROADCASTS = new Set(['here', 'channel', 'everyone']);
 // code, Slack's own <…> tokens (mentions, links) and bare URLs: never tagged
@@ -75,8 +75,9 @@ export function wantedScopes(kind: string, path = MANIFEST): string[] {
   return out;
 }
 
-// Scopes the manifest asks for that nothing breaks without: only an email lookup is refused, and says so.
-const OPTIONAL_SCOPES = new Set(['users:read.email']);
+// Scopes the manifest asks for that nothing breaks without: an email lookup is refused, and vacation mode drafts its
+// replies without the owner's past ones, and each says so.
+const OPTIONAL_SCOPES = new Set(['users:read.email', 'search:read']);
 
 // Scopes the manifest asks for that a token wasn't granted (its auth.test's x-oauth-scopes); [] when unknown.
 export function missingScopes(granted: string | null | undefined, kind: string): string[] {
@@ -124,12 +125,14 @@ export class SlackTransport implements ApiTransport {
   readonly user: WebClient | null; // the owner's read-only token: errands, team mode, tags on others' messages
   private workspaceUrl = '';
   private me = '';
+  private appId = ''; // this app's own id, read from its bot user's profile on the first app-posted message
   private scopes: Record<string, string | null> = {};
   private people: { at: number; list: Json[]; byId: Map<string, Json> } = { at: 0, list: [], byId: new Map() };
   private readonly others = new Map<string, Json>();
   private readonly byEmail = new Map<string, { at: number; found: [string | null, string] }>(); // users.lookupByEmail, kept like the people list
   private chans: { at: number; list: Channel[] } = { at: 0, list: [] };
   private readonly names = new Map<string, string>();
+  private readonly saved = new Map<string, string>(); // downloaded path -> its Slack file id
   private ownerDm = '';
   private failedWhy = '';
   private seen: string[] = [];
@@ -159,8 +162,10 @@ export class SlackTransport implements ApiTransport {
     this.byEmail.clear();
     this.chans = { at: 0, list: [] };
     this.names.clear();
+    this.saved.clear();
     this.seen = [];
     this.me = '';
+    this.appId = '';
     this.ownerDm = '';
     this.failedWhy = '';
     this.tags = { from: null, ids: new Map(), pattern: null };
@@ -269,6 +274,43 @@ export class SlackTransport implements ApiTransport {
       if (res.user) this.others.set(uid, rec(res.user));
     });
     return { id: uid };
+  }
+
+  // One user, read (once, then cached) before answering; null when Slack can't say.
+  private async lookup(uid: string): Promise<Json | null> {
+    this.peopleList();
+    const known = this.people.byId.get(uid) ?? this.others.get(uid);
+    if (known) return known;
+    try {
+      const res = await this.client.users.info({ user: uid });
+      if (!res.user) return null;
+      this.others.set(uid, rec(res.user));
+      return rec(res.user);
+    } catch (error) {
+      this.log.warn('user unreadable:', uid, errorOf(error).slice(0, 80));
+      return null;
+    }
+  }
+
+  // Whether a Slack message is a bot's. A message with a bot id is one unless an app posted it as a person (a user-token
+  // app): its user is a person and its app isn't this one. This app's own posts with the owner's token (the vacation
+  // replies) carry the owner as user and this app's id, so they stay bots. Reads the caches only (`warm` fills them);
+  // what it can't tell counts as a bot.
+  botMessage(m: Json): boolean {
+    if (!m['bot_id']) return false;
+    const user = str(m['user']);
+    const app = str(m['app_id']);
+    if (!user || !app || !this.appId || app === this.appId || user === this.botUser()) return true;
+    const who = this.people.byId.get(user) ?? this.others.get(user);
+    return !who || Boolean(who['is_bot']);
+  }
+
+  // Reads what `botMessage` needs for these messages: this app's id and the users of the ones an app posted.
+  async warm(msgs: readonly Json[]): Promise<void> {
+    const posted = msgs.filter((m) => m['bot_id'] && m['user'] && m['app_id']);
+    if (!posted.length) return;
+    if (!this.appId) this.appId = str(rec((await this.lookup(this.botUser()))?.['profile'])['api_app_id']);
+    for (const uid of new Set(posted.map((m) => str(m['user'])))) await this.lookup(uid);
   }
 
   name(uid: string): string {
@@ -410,6 +452,14 @@ export class SlackTransport implements ApiTransport {
     return channel.startsWith('D');
   }
 
+  contextKind(channel: string): ConversationKind {
+    return this.isDm(channel) ? 'dm' : 'group';
+  }
+
+  nameForAgent(uid: string): string {
+    return this.name(uid);
+  }
+
   mention(uid: string): string {
     return `<@${uid}>`;
   }
@@ -491,6 +541,18 @@ export class SlackTransport implements ApiTransport {
 
   permalink(channel: string, ts: string): string {
     return this.link(channel, ts);
+  }
+
+  // A message link of this workspace (as pasted, maybe in <url|label>): a reply's carries its thread's ts.
+  messageAt(link: string): [string, string, string] | null {
+    const found = MESSAGE_LINK.exec(link.trim().replace(/^<|[|>].*$/g, ''));
+    if (!found) return null;
+    const [, host = '', channel = '', stamp = '', query = ''] = found;
+    if (!this.workspaceUrl || host !== new URL(this.workspaceUrl).host) return null;
+    const at = (digits: string): string => `${digits.slice(0, -6)}.${digits.slice(-6)}`;
+    const ts = at(stamp);
+    const root = new URLSearchParams(query).get('thread_ts');
+    return [channel, ts, root && /^\d+\.\d+$/.test(root) ? root : ts];
   }
 
   // Slack markup -> plain text: <@U1> -> @name, <url|label> -> label (url). With `ids` (what the agent reads) a mention
@@ -830,7 +892,9 @@ export class SlackTransport implements ApiTransport {
     const user = str(m['user']);
     const raw = str(m['text']);
     const me = Boolean(user) && user === this.botUser();
-    const who = str(rec(m['bot_profile'])['name']) || (user ? this.name(user) : '') || str(m['username']) || 'An app';
+    const bot = this.botMessage(m) || me;
+    const app = str(rec(m['bot_profile'])['name']);
+    const who = (bot ? app : '') || (user ? this.name(user) : '') || app || str(m['username']) || 'An app';
     const subtype = typeof m['subtype'] === 'string' ? m['subtype'] : undefined;
     return {
       ts: str(m['ts']),
@@ -839,7 +903,7 @@ export class SlackTransport implements ApiTransport {
       text: this.ask(raw).trim(),
       raw_text: raw,
       files: arr(m['files']),
-      bot: Boolean(m['bot_id']) || me,
+      bot,
       me,
       mentioned: raw.includes(`<@${this.botUser()}>`),
       edited: Boolean(m['edited']),
@@ -857,10 +921,17 @@ export class SlackTransport implements ApiTransport {
         const out: Json[] = [];
         let cursor: string | undefined;
         for (;;) {
-          const r = await client.conversations.replies({ channel, ts, limit: 200, ...(cursor ? { cursor } : {}) });
+          const r = await client.conversations.replies({
+            channel,
+            ts,
+            limit: CONTEXT.thread.read,
+            ...(cursor ? { cursor } : {}),
+          });
           out.push(...arr(r.messages));
           cursor = r.response_metadata?.next_cursor || undefined;
-          if (!r.has_more || !cursor) return out.map((m) => this.threadMessage(m));
+          if (r.has_more && cursor) continue;
+          await this.warm(out);
+          return out.map((m) => this.threadMessage(m));
         }
       } catch (error) {
         this.log.warn('thread unreadable:', channel, ts, errorOf(error).slice(0, 120));
@@ -892,7 +963,8 @@ export class SlackTransport implements ApiTransport {
     if (!url) return ['', 'Slack gave no link to it'];
     const fname = (str(f['name']) || str(f['id']) || 'file').replace(/[^\w.-]+/g, '_').slice(0, 80);
     const dir = join(this.ctx.files, folder);
-    const path = join(dir, fname);
+    const id = str(f['id']) || url;
+    let path = join(dir, fname);
     try {
       edge.sync(fs.mkdir(dir, { recursive: true }));
       const res = await edge.promise(
@@ -908,6 +980,10 @@ export class SlackTransport implements ApiTransport {
       const data = new Uint8Array(await res.arrayBuffer());
       if (data.length > cap)
         return ['', `it is ${Math.ceil(data.length / 1024 / 1024)} MB, over the ${cap / 1024 / 1024} MB it fetches`];
+      // the same file again keeps its name; another of that name gets a suffix
+      const taken = new Set(readdirSync(dir).filter((n) => this.saved.get(join(dir, n)) !== id));
+      path = join(dir, freeName(fname, taken));
+      this.saved.set(path, id);
       edge.sync(fs.writeReadable(path, data));
     } catch (error) {
       this.log.warn('file download failed:', fname, error);
@@ -997,8 +1073,8 @@ export class SlackTransport implements ApiTransport {
     for (const t of msgs) {
       const m = this.raw(t);
       if (m['user'] === me) continue;
-      let who = str(rec(m['bot_profile'])['name']) || this.name(str(m['user']) || '?');
-      if (m['bot_id']) who += ' (app)';
+      let who = (t.bot ? str(rec(m['bot_profile'])['name']) : '') || this.name(str(m['user']) || '?');
+      if (t.bot && m['bot_id']) who += ' (app)';
       let text = str(m['text']);
       for (const a of arr(m['attachments'])) text += `\n${str(a['text']) || str(a['fallback'])}`;
       lines.push(`[${say(this.sentAt(t), 'stamp')}] ${who}: ${this.readable(text.trim(), true)}`);
@@ -1027,20 +1103,22 @@ export class SlackTransport implements ApiTransport {
         const r = await this.client.conversations.replies({
           channel,
           ts: thread,
-          limit: 200,
+          limit: CONTEXT.thread.read,
           ...(since ? { oldest: since } : {}),
         });
+        await this.warm(arr(r.messages));
         return arr(r.messages).map((m) => this.threadMessage(m));
       }
-      const dm = channel.startsWith('D');
-      const oldest = (Number(triggerTs) - (dm ? RECENT_DM_MS : RECENT_MS) / SECOND_MS).toFixed(6); // Slack's oldest is seconds
+      const { span, read } = lookback(this.contextKind(channel));
+      const oldest = (Number(triggerTs) - span / SECOND_MS).toFixed(6); // Slack's oldest is seconds
       const r = await this.client.conversations.history({
         channel,
         latest: triggerTs,
         oldest,
         inclusive: true,
-        limit: dm ? DM_LINES : 12,
+        limit: read,
       });
+      await this.warm(arr(r.messages));
       return arr(r.messages)
         .toReversed()
         .map((m) => this.threadMessage(m));
@@ -1143,7 +1221,7 @@ export class SlackTransport implements ApiTransport {
     const now = rec(ev['message']);
     const old = rec(ev['previous_message']);
     const tag = `<@${this.botUser()}>`;
-    if (now['bot_id'] || !str(now['text']).includes(tag) || str(old['text']).includes(tag)) return null;
+    if (this.botMessage(now) || !str(now['text']).includes(tag) || str(old['text']).includes(tag)) return null;
     return { ...now, channel: ev['channel'], channel_type: ev['channel_type'] };
   }
 
@@ -1160,7 +1238,7 @@ export class SlackTransport implements ApiTransport {
       files: arr(ev['files']),
       mentioned,
       dm: this.isDm(ch),
-      bot: Boolean(ev['bot_id']),
+      bot: this.botMessage(ev),
       native: ev,
     };
   }
@@ -1169,6 +1247,7 @@ export class SlackTransport implements ApiTransport {
   // counts as a new tagged message.
   async incoming(handler: OnMessage, event: Json, mentioned: boolean): Promise<void> {
     this.noticed(event);
+    await this.warm([event, rec(event['message'])]);
     const edited = this.taggedByEdit(event);
     let ev = event;
     let tagged = mentioned;
@@ -1179,7 +1258,7 @@ export class SlackTransport implements ApiTransport {
       tagged = true;
       once = `${str(edited['ts'])}:tagged`;
     }
-    if (ev['bot_id'] || IGNORED.includes(str(ev['subtype']))) return;
+    if (this.botMessage(ev) || IGNORED.includes(str(ev['subtype']))) return;
     if (this.once(once)) await handler(this.message(ev, tagged));
   }
 
@@ -1199,8 +1278,10 @@ export class SlackTransport implements ApiTransport {
   // Hand on a DM's messages since the companion's last reply, oldest first: ones it missed.
   async replay(channel: string): Promise<void> {
     const missed: Json[] = [];
-    for (const m of arr((await this.client.conversations.history({ channel, limit: 20 })).messages)) {
-      if (m['bot_id'] || m['user'] === this.botUser()) break;
+    const recent = arr((await this.client.conversations.history({ channel, limit: 20 })).messages);
+    await this.warm(recent);
+    for (const m of recent) {
+      if (this.botMessage(m) || m['user'] === this.botUser()) break;
       missed.push(m);
     }
     for (const m of missed.toReversed()) {

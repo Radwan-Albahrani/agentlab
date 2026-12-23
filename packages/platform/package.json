@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./audit": "./src/audit/index.ts",
     "./auth": "./src/auth/index.ts",
     "./auth/approval": "./src/auth/approval.ts",
     "./changes": "./src/changes/index.ts",
@@ -25,6 +26,7 @@
     "./imports": "./src/imports.ts",
     "./io/*": "./src/io/*.ts",
     "./log": "./src/log/index.ts",
+    "./netbird": "./src/netbird/index.ts",
     "./log/wide": "./src/log/wide.ts",
     "./queue": "./src/queue/index.ts",
     "./queue/fastify": "./src/queue/fastify.ts",

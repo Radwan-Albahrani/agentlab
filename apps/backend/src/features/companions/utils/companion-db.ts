@@ -9,13 +9,24 @@ import {
   fromColumns,
   type DecisionRow,
   type Label,
+  type messages,
   type PollOption,
   type TaskStatus,
 } from '@agentlab/platform/companion';
 import { appOfId } from '@agentlab/core/chat-apps';
 import type { Phase } from '@agentlab/core/companion-model';
-import { TaskKindFilter, TaskOutcome as TaskOutcomes } from '@agentlab/core/hub-companions';
-import { and, inArray, or, sql, type SQL } from 'drizzle-orm';
+import type { SentSource } from '@agentlab/core/sent-rules';
+import { TaskKindFilter, TaskOutcome as TaskOutcomes, type Capabilities } from '@agentlab/core/hub-companions';
+import {
+  capabilities,
+  FAILED_FOR_MS,
+  NEEDS_TASK_PHASES,
+  view,
+  type Subject,
+  type View,
+} from '@/features/conversations/index.ts';
+import { and, eq, gte, inArray, or, sql, type SQL } from 'drizzle-orm';
+import { VACATION_DIGEST_VIA, VACATION_TEAM_VIA } from '@agentlab/core/vacation-rules';
 import type { pollsTable as polls } from '@/features/posts/index.ts';
 import type { pulls } from '@/features/reviews/index.ts';
 import { LINES_SHOWN, schema } from '@/features/tasks/index.ts';
@@ -23,6 +34,7 @@ import { LINES_SHOWN, schema } from '@/features/tasks/index.ts';
 export { LINES_SHOWN };
 export const TASKS_SHOWN = 300;
 export const EVENTS_SHOWN = 600;
+export const MESSAGES_SHOWN = 500;
 export const POLLS_SHOWN = 20;
 
 const { decisions, ledgerItems, tasks } = schema;
@@ -60,6 +72,9 @@ export interface Task {
   clearing: string; // '700/8685': an old copy thread being deleted
   items: Json[]; // its ledger, oldest first
   conversation: Json[]; // a case's thread as it stands in the chat app, oldest first
+  capabilities: Capabilities; // what it can be asked to do
+  view: View; // what kind of conversation it is and where it stands
+  needs_you: boolean; // it waits on the owner or went wrong lately (conversations' needsYou, read by needsWhere)
 }
 
 export interface EventRow {
@@ -72,10 +87,25 @@ export interface EventRow {
   ok: boolean;
 }
 
+// A message that went to a person or channel (the messages table), as Sent lists it.
+export interface SentRow {
+  at: number;
+  source: SentSource;
+  task: string | null;
+  to: string;
+  title: string;
+  text: string;
+  files: string[];
+  link: string;
+  ok: boolean;
+}
+
 // What the companion's database holds, newest first.
 export interface Board {
   tasks: Task[];
-  events: EventRow[];
+  events: EventRow[]; // the activity feed: what happened, and the messages that went (a notice only when it did not)
+  vacation: EventRow[]; // vacation mode's and the team watch's events, for their page (the feed carries none of them)
+  sent: SentRow[];
   polls: Json[];
   pulls: Json[];
   decisions: DecisionRow[]; // on the owner now (one being acted on still counts), oldest first
@@ -85,6 +115,8 @@ export interface Board {
 export const EMPTY: Board = {
   tasks: [],
   events: [],
+  vacation: [],
+  sent: [],
   polls: [],
   pulls: [],
   decisions: [],
@@ -157,18 +189,37 @@ export const CARD = {
   copiedTotal: tasks.copiedTotal,
   clearingN: tasks.clearingN,
   clearingTotal: tasks.clearingTotal,
+  case: tasks.case,
 };
 
 // A case: someone else's conversation with the companion.
-const CASES = inArray(tasks.party, ['colleague', 'errand']);
-const ASKING: Phase[] = ['waiting_owner', 'waiting_answer'];
+// (and vacation mode's team looks and digests, which show on the same screen with a kind chip)
+const CASES =
+  or(inArray(tasks.party, ['colleague', 'errand']), inArray(tasks.via, [VACATION_TEAM_VIA, VACATION_DIGEST_VIA])) ??
+  inArray(tasks.party, ['colleague', 'errand']);
 const OPEN: Phase[] = ['working', 'waiting_owner', 'waiting_answer', 'paused'];
+
+// What needs the owner, as SQL over the tasks table: conversations' needsYou says it for a task record and reads the same
+// phases (NEEDS_TASK_PHASES) and window (FAILED_FOR_MS). A task whose phase asks them or stalled; a failed one for
+// FAILED_FOR_MS after it ended (an old failure is history); an item waiting on them; a failed item or message that no
+// later message to the same person made up for.
+export function needsWhere(): SQL {
+  const cutoff = Date.now() - FAILED_FOR_MS;
+  const items = (state: string, ...more: SQL[]): SQL =>
+    sql`${tasks.id} in (select ${ledgerItems.taskId} from ${ledgerItems} where ${ledgerItems.state} = ${state} ${sql.join(more, sql` `)})`;
+  const waiting = items('awaiting_owner');
+  const failedItem = items('failed', sql`and ${ledgerItems.updatedMs} >= ${cutoff}`);
+  const unsent = sql`${tasks.id} in (select m.task from messages m where m.ok = 0 and m.at_ms >= ${cutoff}
+    and not exists (select 1 from messages n where n.task = m.task and n."to" = m."to" and n.ok = 1 and n.id > m.id))`;
+  const failed = and(eq(tasks.phase, 'failed'), gte(tasks.endedMs, cutoff));
+  return or(inArray(tasks.phase, [...NEEDS_TASK_PHASES]), failed, waiting, failedItem, unsent) ?? waiting;
+}
 
 // The cases a filter shows: needs you (asking you, or an item waiting on you), open (also working, or its DM copy
 // still being made or cleared), or all.
 export function caseWhere(show: CaseShow): SQL {
   const waiting = sql`${tasks.id} in (select ${ledgerItems.taskId} from ${ledgerItems} where ${ledgerItems.state} = 'awaiting_owner')`;
-  if (show === 'you') return and(CASES, or(inArray(tasks.phase, ASKING), waiting)) ?? CASES;
+  if (show === 'you') return and(CASES, needsWhere()) ?? CASES;
   if (show === 'open') {
     const filling = sql`${tasks.copiedN} != ${tasks.copiedTotal}`;
     const busy = or(sql`${tasks.clearingN} is not null`, filling);
@@ -189,7 +240,30 @@ export function escapeLike(text: string): string {
 const iso = (ms: number | null): string => (ms ? new Date(ms).toISOString() : '');
 const fraction = (n: number | null, total: number | null): string => (n === null ? '' : `${n}/${total ?? n}`);
 
-export function cardOf(r: Pick<typeof tasks.$inferSelect, keyof typeof CARD>): Omit<Task, 'items' | 'conversation'> {
+// The case a task row holds (its JSON column), null for the owner's own task or a column that does not parse.
+function caseOf(column: string | null): Subject['case'] {
+  if (!column) return null;
+  try {
+    const parsed: unknown = JSON.parse(column);
+    return typeof parsed === 'object' && parsed !== null ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+// How a case's head is kept ('own', 'errand'), null when the row holds no case.
+function caseHeadOf(column: string | null): { head: string } | null {
+  const c = caseOf(column);
+  if (!c) return null;
+  const head = 'head' in c ? c.head : '';
+  return { head: typeof head === 'string' ? head : '' };
+}
+
+// A task row as its card; `needs`: the row's needsWhere, read in the same select.
+export function cardOf(
+  r: Pick<typeof tasks.$inferSelect, keyof typeof CARD>,
+  needs = false,
+): Omit<Task, 'items' | 'conversation'> {
   const resumes = cardResumesAt(r);
   return {
     id: r.id,
@@ -218,6 +292,15 @@ export function cardOf(r: Pick<typeof tasks.$inferSelect, keyof typeof CARD>): O
     summary: r.summary,
     copied: fraction(r.copiedN, r.copiedTotal),
     clearing: fraction(r.clearingN, r.clearingTotal),
+    capabilities: capabilities({ status: r.status, case: caseOf(r.case) }),
+    view: view({
+      kind: r.kind,
+      via: r.via,
+      case: caseHeadOf(r.case),
+      party: r.party,
+      phase: r.phase,
+    }),
+    needs_you: needs,
   };
 }
 
@@ -238,6 +321,33 @@ export function eventRow(e: {
     to: e.to,
     detail: e.detail,
     ok: Boolean(e.ok),
+  };
+}
+
+// A message as a line of the activity feed: its title, who it went to and what it said; a failed one says why.
+export function sentEvent(m: typeof messages.$inferSelect): EventRow {
+  return {
+    at: m.at,
+    kind: 'sent',
+    title: m.title,
+    task: m.task,
+    to: m.to,
+    detail: (m.ok || !m.why ? m.text : `${m.why}\n${m.text}`).slice(0, 4000),
+    ok: m.ok,
+  };
+}
+
+export function sentRow(m: typeof messages.$inferSelect): SentRow {
+  return {
+    at: m.at,
+    source: m.source,
+    task: m.task,
+    to: m.to,
+    title: m.title,
+    text: m.text,
+    files: m.files,
+    link: m.link,
+    ok: m.ok,
   };
 }
 

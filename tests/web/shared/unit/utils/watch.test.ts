@@ -15,6 +15,7 @@ import {
   isOpenIssue,
   issueChip,
   issuesLine,
+  limitLine,
   modelName,
   summaryOf,
   NBSP,
@@ -24,16 +25,19 @@ import {
   readPulls,
   sharedSheet,
   toolsLine,
+  trafficLine,
   stagesOf,
   watchesLine,
   watchLine,
   watchPill,
   WATCH_STATE,
 } from '@/shared/utils/watch';
-import { timeOfDay } from '@/shared/utils/format';
+import { timeOfDay, upcoming } from '@/shared/utils/format';
 import { HOUR, MINUTE, NOW, SECOND, watch } from '#tests/web/support/watch.ts';
 
 const claim = (extra: Partial<WatchClaim>): WatchClaim => ({
+  waiting: false,
+  setAside: '',
   id: 'c',
   kind: 'performance',
   text: 'speeds up the board query',
@@ -101,12 +105,13 @@ describe('a watch in words', () => {
       ...need('confirm'),
       plan: { reads: ['errors', 'logs'], tools: { errors: ['get_issue', 'search_issues'], logs: [] }, watchFor: [] },
     };
+    // a confirm from before reads were allowed by the watch itself
     expect(askLine(reads)).toBe(
-      '#7’s watch asks first. Its checks will read errors, logs with only the read tools named below, on a quick model, every 15 minutes at first. Allow?',
+      '#7’s watch asks first. Its checks read errors, logs with only the read tools named below, on a quick model, every 15 minutes at first. Allow?',
     );
     const confirm = { ...reads, asks: [{ server: 'deploys', tool: 'run_query', args: '{"q": "x"}' }] };
     expect(askLine(confirm)).toBe(
-      '#7’s watch asks first. Its checks will read errors, logs with only the read tools named below, on a quick model, every 15 minutes at first. To see the release it calls deploys/run_query, which isn’t marked read-only, so it could change data. Allow?',
+      '#7’s watch needs your OK for a call that isn’t read-only. To see the release it calls deploys/run_query, which isn’t marked read-only, so it could change data. Its checks read errors, logs with only the read tools named below (allowed on their own), on a quick model, every 15 minutes at first. Allow?',
     );
     const two = {
       ...confirm,
@@ -114,7 +119,7 @@ describe('a watch in words', () => {
       asks: [...confirm.asks, { server: 'ci', tool: 'runs', args: '{}' }],
     };
     expect(askLine(two)).toBe(
-      '#7’s watch asks first. To see the release it calls deploys/run_query, ci/runs, which aren’t marked read-only, so they could change data. Allow?',
+      '#7’s watch needs your OK for a call that isn’t read-only. To see the release it calls deploys/run_query, ci/runs, which aren’t marked read-only, so they could change data. Allow?',
     );
     expect([watchLine(confirm, NOW), NEED.confirm.action]).toEqual([askLine(confirm), 'Allow']);
     expect(Object.keys(NEED)).toHaveLength(5);
@@ -491,12 +496,71 @@ describe('PRs watched together', () => {
     expect(hourChoices(3)).toEqual([2, 3, 4, 6, 12, 24]);
   });
 
-  it('offers one more hour only while the window stays within 24 h of the release', () => {
+  it('offers one more hour while it checks, however long it has run: a window has no limit', () => {
     const live = { releasedAt: NOW, endsAt: NOW + 12 * HOUR };
     expect(canExtend(watch('watching', live))).toBe(true);
-    expect(canExtend(watch('watching', { ...live, endsAt: NOW + 23 * HOUR }))).toBe(true);
-    expect(canExtend(watch('watching', { ...live, endsAt: NOW + 24 * HOUR }))).toBe(false);
+    expect(canExtend(watch('watching', { ...live, endsAt: NOW + 24 * HOUR }))).toBe(true);
+    expect(canExtend(watch('watching', { ...live, endsAt: NOW + 30 * 24 * HOUR }))).toBe(true);
     expect(canExtend(watch('done', live))).toBe(false);
+  });
+
+  it('says a usage limit’s wait plainly: when it resumes and how far the window moved out', () => {
+    const held = watch('watching', { releasedAt: NOW - HOUR, endsAt: NOW + 3 * HOUR, limitUntil: NOW + 90 * MINUTE });
+    expect(limitLine(held, NOW)).toBe(
+      `Waiting for the usage limit · resumes ${timeOfDay(NOW + 90 * MINUTE)} · window extended to ${upcoming(NOW + 3 * HOUR, NOW)}`,
+    );
+    // once the reset is past, or when it is not checking, there is no such line
+    expect(limitLine({ ...held, limitUntil: NOW - MINUTE }, NOW)).toBe('');
+    expect(limitLine({ ...held, state: 'done' }, NOW)).toBe('');
+    expect(limitLine({ ...held, limitUntil: 0 }, NOW)).toBe('');
+  });
+
+  it('says a watch waiting for traffic plainly, and stops saying “until” when it has no end', () => {
+    const waiting = claim({ id: 'old', state: 'not_observable', waiting: true, detail: 'no requests reached it' });
+    const w = watch('watching', {
+      hours: 4,
+      releasedAt: NOW - 5 * HOUR,
+      endsAt: NOW + 7 * HOUR,
+      checks: { ...watch('watching').checks, every: 6 * HOUR },
+      claims: [
+        waiting,
+        claim({ id: 'b', state: 'not_observable', waiting: true }),
+        claim({ id: 'c', state: 'confirmed' }),
+      ],
+    });
+    expect(trafficLine(w, NOW)).toBe('Waiting for traffic on 2 claims · checks every 6 h');
+    expect(summaryOf(w)).toEqual({
+      line: '1 of 3 claims working · 2 waiting for traffic · no new issues',
+      tone: 'info',
+    });
+    expect(watchLine(w, NOW)).toContain('waiting for traffic');
+    expect(watchLine(w, NOW)).not.toContain('until');
+    expect(headLine(w, NOW)).not.toContain('until');
+    // inside its first window: the usual card
+    expect(trafficLine({ ...w, releasedAt: NOW - HOUR }, NOW)).toBe('');
+    expect(watchLine({ ...w, releasedAt: NOW - HOUR }, NOW)).toContain('until');
+    // a claim still being judged is not waiting: the card goes back to its cadence's words
+    const judged = { ...w, claims: [...w.claims, claim({ id: 'd', state: 'watching', verdict: 'working' })] };
+    expect(trafficLine({ ...judged, claims: judged.claims.slice(2) }, NOW)).toBe('');
+    expect(claimChip(waiting)).toEqual({ label: 'Waiting for traffic', tone: 'info', icon: 'clock' });
+    expect(claimLine(waiting, NOW)).toBe('No requests reached it · checks go on until traffic shows it');
+  });
+
+  it('shows a claim set aside by the watch with its reason, one set aside by the owner as theirs, and leaves both out of the count', () => {
+    const never = claim({
+      id: 'n',
+      state: 'set_aside',
+      setAside: 'unconfirmable',
+      detail: 'the old tables are dropped',
+    });
+    const mine = claim({ id: 'm', state: 'set_aside', setAside: 'owner' });
+    expect(claimLine(never, NOW)).toBe('Can’t be checked from production: the old tables are dropped');
+    expect(claimLine(mine, NOW)).toBe('Set aside by you: the watch no longer waits for it');
+    expect(claimChip(never).label).toBe('Set aside');
+    const w = watch('watching', {
+      claims: [claim({ id: 'a', state: 'confirmed', verdict: 'working' }), never, mine],
+    });
+    expect(summaryOf(w).line).toBe('1 of 1 claim working · no new issues');
   });
 
   it('says the read tools of each connector, and the shared chat', () => {

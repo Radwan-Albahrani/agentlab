@@ -9,7 +9,9 @@ import type {
   Faces,
   ItemState,
   Task,
+  TraceLine,
 } from '@agentlab/core/hub-companions';
+import { KIND_LABELS } from '@agentlab/core/conversation-rules';
 import {
   audienceLabel,
   chatApp,
@@ -26,6 +28,7 @@ import {
   type CaseFilter,
 } from '@/shared/utils/companion';
 import { ago, clock, dayLabel, plural, timeOfDay } from '@/shared/utils/format';
+import { askerOf, reviewStanding, traceRows } from '@/features/cases/utils/trace';
 import { emojify } from '@/shared/utils/markdown';
 import {
   Button,
@@ -60,6 +63,7 @@ import {
   ThreadRow,
   ThreadSeen,
   ThreadTag,
+  Wraps,
 } from '@agentlab/ui';
 import { Markdown } from '@/shared/components/Markdown';
 import { useAct } from '@/shared/hooks/act';
@@ -109,9 +113,15 @@ function Face({ name, src, look }: { name: string; src?: string; look: Look }) {
   return <PersonMark name={name} src={known || undefined} />;
 }
 
+/** What kind of conversation it is, said where it is not the plain case every row here is. */
+const kindChip = (t: Task) => (t.view.kind === 'case' ? '' : KIND_LABELS[t.view.kind].toLowerCase());
+
+/** The person it is with; a team look or a digest is with nobody, its kind chip says what it is. */
+const partyOf = (t: Task, who: string) => (t.view.kind === 'team_look' || t.view.kind === 'digest' ? '' : who);
+
 /** A case in the list: who asked, about what and where it stands. */
 function CaseRow({ to, t, look }: { to: string; t: Case; look: Look }) {
-  const [label, tone] = t.phase ? PHASE_PILL[t.phase] : (['Unknown', 'idle'] as const);
+  const [label, tone] = PHASE_PILL[t.view.phase];
   const who = t.requester || 'Someone';
   const waiting = waitingOnYou(t).length;
   const copying = copyLabel(t);
@@ -121,7 +131,7 @@ function CaseRow({ to, t, look }: { to: string; t: Case; look: Look }) {
     <Row
       icon={<Face name={who} src={face} look={look} />}
       title={t.title || firstAsk(t).split('\n')[0]}
-      detail={[who, where, t.party === 'errand' && 'errand', copying, ago(lastAt(t))].filter(Boolean).join(' · ')}
+      detail={[partyOf(t, who), where, kindChip(t), copying, ago(lastAt(t))].filter(Boolean).join(' · ')}
       trailing={
         waiting > 0 && t.phase !== 'waiting_owner' ? (
           <Status tone="warn" toned>{`${waiting} need you`}</Status>
@@ -442,6 +452,55 @@ function Timeline({ t, who, look, label }: { t: Task; who: string; look: Look; l
   );
 }
 
+/** A review's steps in order, each with who did it, what came of it and when; a step that should be there and is not
+ * recorded says so, and a re-review links to the earlier review and back. */
+function ReviewTrace({
+  lines,
+  base,
+  header = 'Trace',
+  footer = 'Every step of this review, in the order it happened.',
+}: {
+  lines: TraceLine[];
+  base: string;
+  header?: string;
+  footer?: string;
+}) {
+  return (
+    <Group header={header} footer={footer}>
+      {traceRows(lines, base).map((r, i) => {
+        const open = r.to ? page(r.to) : r.link ? link(r.link) : undefined;
+        return (
+          <Row
+            key={`${i}:${r.title}`}
+            icon={<GlyphTile icon={r.icon} tone={r.tone} />}
+            title={
+              <Wraps>
+                {r.title}
+                {/* the outcome is what a trace is for: it wraps, a long address breaks, never cut to one line */}
+                {r.detail && (
+                  <Text variant="footnote" tone="muted">
+                    {r.detail}
+                  </Text>
+                )}
+              </Wraps>
+            }
+            trailing={
+              r.when ? (
+                <Text variant="footnote" tone="muted">
+                  {r.when}
+                </Text>
+              ) : undefined
+            }
+            chevron={!!open}
+            render={open}
+            wrap
+          />
+        );
+      })}
+    </Group>
+  );
+}
+
 /** How your DM copy is doing: being copied, an old copy being removed, or up to date (nothing shown). */
 function CopyState({ t, app }: { t: Task; app: string }) {
   const [copied, total] = fraction(t.copied);
@@ -495,13 +554,18 @@ export function CaseView({ d, id }: { d: Companion; id: string }) {
       </Screen>
     );
   const look = { faces: d.faces, profile: d.profile, me: d.display };
-  const who = t.requester || 'Someone';
+  const review = t.trace && t.trace.length > 0 ? t.trace : undefined;
+  // a review's asker is named when the hub knows them, else by the step that recorded the ask
+  const who = t.requester || (review && askerOf(review)) || (review ? '' : 'Someone');
   const app = chatApp(d.app);
   const waiting = waitingOnYou(t);
   const saved = t.conversation.some((l) => l.link !== '' || l.where !== '');
-  const where = (saved && t.conversation[0]?.where) || t.where || `${d.display}'s records`;
+  const where = (saved && t.conversation[0]?.where) || t.where || (review ? '' : `${d.display}'s records`);
   const out = caseLink(t);
-  const [label, tone] = t.phase ? PHASE_PILL[t.phase] : (['Unknown', 'idle'] as const);
+  const quiet = t.view.kind === 'team_look' || t.view.kind === 'digest';
+  const from = quiet && t.source && t.source !== out ? t.source : '';
+  // a review says where it stands in its own words (approved, waiting for the usage limit...), not as a sent message
+  const [label, tone] = (review && reviewStanding(review)) ?? PHASE_PILL[t.view.phase];
   return (
     <Screen
       title={t.title || who}
@@ -511,14 +575,29 @@ export function CaseView({ d, id }: { d: Companion; id: string }) {
           <Status tone={tone} live={running(t)}>
             {label}
           </Status>
-          <StatusPart>{[who, where].join(' · ')}</StatusPart>
+          <StatusPart>{[kindChip(t), partyOf(t, who), where].filter(Boolean).join(' · ')}</StatusPart>
         </>
       }
     >
-      {(out || t.t3) && (
+      {(out || from || t.t3) && (
         <Group>
           {out && <Row icon={<GlyphTile icon="chat" />} title={`Open in ${app.name}`} chevron render={link(out)} />}
+          {from && (
+            <Row
+              icon={<GlyphTile icon="chat" />}
+              title={`Where it started in ${app.name}`}
+              chevron
+              render={link(from)}
+            />
+          )}
           {t.t3 && <Row icon={<GlyphTile icon="terminal" />} title="Open in T3" chevron render={press(openT3(t.t3))} />}
+        </Group>
+      )}
+      {quiet && t.did && t.did.length > 0 && (
+        <Group header="What I did">
+          {t.did.map((line) => (
+            <Row key={line} icon={<GlyphTile icon="send" />} title={line} wrap />
+          ))}
         </Group>
       )}
       {waiting.length > 0 && (
@@ -540,11 +619,21 @@ export function CaseView({ d, id }: { d: Companion; id: string }) {
           <Row title={<Markdown text={t.summary} />} wrap />
         </Group>
       )}
+      {review && <ReviewTrace lines={review} base={`/companions/${d.name}/cases`} />}
       {saved && <CopyState t={t} app={app.name} />}
       <Timeline t={t} who={who} look={look} label={`The conversation in ${where}`} />
+      {/* housekeeping, so below the conversation */}
+      {!review && t.chat && t.chat.length > 0 && (
+        <ReviewTrace
+          lines={t.chat}
+          base={`/companions/${d.name}/cases`}
+          header="Its chat in T3"
+          footer="When its chat left your active list in T3 or came back to it, and why."
+        />
+      )}
       <Group>
         {t.route && <Row icon={<GlyphTile icon="folder" />} title={routeLine(t.route)} detail={t.route.why} wrap />}
-        {saved && (
+        {saved && t.capabilities.copyAgain.ok && (
           <Row
             icon={<GlyphTile icon="restart" />}
             title="Copy again"

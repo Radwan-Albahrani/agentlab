@@ -235,6 +235,15 @@ export const Addresses = z.object({
 });
 export type Addresses = z.infer<typeof Addresses>;
 
+// With NetBird: which NetBird user each listed person is. A pinned id is the person's identity; without one the NetBird
+// user whose email matches is (`agentctl doctor` prints the line that pins it).
+export const NetbirdLinks = z.object({
+  people: z.array(z.object({ email: z.string(), userId: z.string() })), // userId '' = matched by email
+  usersGroup: z.string(),
+  adminsGroup: z.string(),
+});
+export type NetbirdLinks = z.infer<typeof NetbirdLinks>;
+
 export const Manage = z.object({
   agents: z.array(ManagedAgent),
   owners: z.array(z.string()),
@@ -256,6 +265,7 @@ export const Manage = z.object({
     fixedOwner: z.string(), // set when every agent here is this person's
   }),
   address: Addresses.optional(), // on a tailnet only
+  netbird: NetbirdLinks.optional(), // with NetBird only
 });
 export type Manage = z.infer<typeof Manage>;
 

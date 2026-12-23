@@ -139,6 +139,7 @@ export class ConfigProblems extends Error {}
 
 export const DOMAIN = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
 export const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+export const AGE_RECIPIENT = /^age1[02-9ac-hj-np-z]{58}$/; // an age public key: bech32, 62 characters
 export const TINYAUTH_IMAGE = 'ghcr.io/tinyauthapp/tinyauth:v5.1.3'; // the oldest safe: CVE-2026-77560, GHSA-r27r-rr9v-vv37
 export const COLORS = ['green', 'pink', 'violet', 'amber', 'sky', 'red', 'teal', 'indigo'] as const; // apps/web hues.ts
 export const PUBLISHABLE = ['t3', 'accounts', 'browser', 'terminal', 'files'] as const;
@@ -157,6 +158,7 @@ export const PRIVATE = [
 export const HOST_AGENT_ID = 'host'; // how the hub knows the host agent
 export const HOST_AGENT_ADDRESS = '10.207.0.1'; // the host on agentlab-edge: its Accounts app listens there
 const SUBNET = (n: number): string => `10.207.${n}.0/24`; // agent n's network; 10.207.0.0/24 is the edge's
+const AGENTS_MAX = 252; // 10.207.253-255.0/24 are the hub over WARP, the published port and Docket
 const PROJECT = /^[a-z0-9][a-z0-9_-]*$/; // what Docker Compose accepts as a project name
 const AGENT_KEYS = new Set(['id', 'owner', 'memory', 'cpus', 'publish', 'hostname', 'image', 'color']);
 const COMPANION_KEYS = new Set(['name', 'agent', 'display_name']);
@@ -166,6 +168,7 @@ const T3_FRONTEND_HTTPS_PORT = 8444; // Tailscale ingress: beside the hub's 8443
 const MODES: Record<AuthMode, [Ingress, Ingress[]]> = {
   'cloudflare-access': ['cloudflared', ['cloudflared']],
   tailscale: ['tailscale', ['tailscale']],
+  netbird: ['netbird', ['netbird']],
   tinyauth: ['public', ['public', 'cloudflared']],
   none: ['loopback', ['loopback']],
 };
@@ -179,6 +182,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     coolify_domain: '',
     hooks_domain: '',
     publish_via_gate: false,
+    access_log: false,
     pair_domain: '',
     short_host: '', // '' finds it: the first part of a MagicDNS domain, when this machine resolves it
     timezone: 'UTC',
@@ -193,6 +197,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     extra_stacks: [],
     t3_frontend_port: 7193,
     t3_frontend_https_port: 0,
+    t3_frontend_warp: undefined, // unset: on for a Cloudflare private network that set t3_frontend_https_port (the old way)
     t3_frontend_version: '',
     bark_port: 0,
     bark_url: '',
@@ -206,10 +211,12 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     mode: 'cloudflare-access',
     ingress: '',
     admins: null,
+    admin_open_agents: false,
     allow_domains: [],
     hub_port: 8443,
     cloudflare: {},
     tinyauth: {},
+    netbird: {},
   },
   'auth.cloudflare': {
     team: '',
@@ -220,6 +227,15 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     client_session: '24h',
     tunnel_idp: false,
     https: false,
+  },
+  'auth.netbird': {
+    management_url: 'https://api.netbird.io',
+    address: '', // this machine's NetBird address: the edge's ports bind to it, so only the tunnel reaches them
+    port: 80, // the edge's port for `domain`; the hub is on hub_port, plain http over the tunnel
+    interface: 'wt0', // the NetBird interface: the firewall lets the edge's ports take traffic from it alone; '' none (WSL)
+    users_group: '', // peers in this NetBird group may sign in without an agent; '' lets only the people listed
+    admins_group: '', // peers in this NetBird group are admins, beside [auth] admins
+    users: {}, // person's email = NetBird user id: the id is who they are, the email may change
   },
   'auth.tinyauth': {
     domain: '',
@@ -238,9 +254,17 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     host_reserve: '15%',
     filesystem: 'btrfs',
   },
-  limits: { total_memory: '96g', host_reserve: 'auto', throttle_io_psi_max: 25 },
+  limits: {
+    total_memory: '96g',
+    host_reserve: 'auto',
+    service_memory: '2g',
+    agent_pids: 16384,
+    throttle_io_psi_max: 25,
+  },
   android: { enabled: false, system_image: 'system-images;android-35;google_apis;x86_64' },
-  backups: { enabled: true, keep_days: 14, time: '03:30' },
+  gpu: { enabled: false }, // true lets agents' Chrome draw on the PC's graphics card (WSL only)
+  t3: { connect: false }, // true lets agents use T3 Connect (T3's cloud relay), which skips every agentlab sign-in rule
+  backups: { enabled: true, keep_days: 14, time: '03:30', recipient: '' }, // recipient '': sets are not encrypted
   alerts: { watchdog_log: '' }, // '' : no out-of-band watchdog log to report firings from
   cloudflare: { account_id: '', zone: '', api_token_file: '', acme_token_file: '', protocol: 'http2' },
   coolify: { url: 'http://127.0.0.1:8000', token_file: '', project: 'agentlab' },
@@ -252,6 +276,9 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     agent_tools_hours: 6,
     wait_hours: 4,
     on_busy: 'defer',
+    git_auth: 'none',
+    deps: 'daily',
+    signers_file: '', // '' : no signature check on the commit an update takes
     deps_git_home: '', // no longer read (the dependency job tests on the machine): accepted so older files still load
   },
   companion_policy: { self_service: true, max_per_agent: 0 }, // 0 = no cap
@@ -285,6 +312,8 @@ const SECTIONS = new Set([
   'storage',
   'limits',
   'android',
+  'gpu',
+  't3',
   'backups',
   'alerts',
   'cloudflare',
@@ -484,9 +513,9 @@ function hostAgent(given: unknown, c: Table, mode: AuthMode, taken: number[], pr
   out.projects = hostAgentProjects(s['projects'], problems);
   if (!out.enabled) return out;
   out.port = port(s['port'], '[host_agent] port', problems);
-  if (mode !== 'tailscale' && mode !== 'none') {
+  if (mode !== 'tailscale' && mode !== 'netbird' && mode !== 'none') {
     // reached on its own port: the gate and edge are not in its path
-    problems.push('[host_agent] is reached on its own port, so it needs auth.mode "tailscale" or "none"');
+    problems.push('[host_agent] is reached on its own port, so it needs auth.mode "tailscale", "netbird" or "none"');
   }
   if (taken.includes(out.port)) problems.push(`[host_agent] port ${out.port} is already a published port`);
   if (!isIp(out.address)) problems.push(`[host_agent] address ${repr(out.address)} must be an IP address`);
@@ -614,12 +643,70 @@ function subnets(ids: string[], previous: Record<string, number>): Record<string
   return out;
 }
 
-function auth(raw: Table, problems: string[]): [Table, Table, Table] {
+const NETBIRD_INTERFACE = /^[A-Za-z0-9_.-]{1,15}$/; // what Linux accepts as an interface name
+const NETBIRD_GROUP = /^[^\p{Cc}]{1,128}$/u;
+
+// The management API's base, as the readers use it (they add `/api/peers`): NetBird's docs name a self-hosted API as
+// `https://<domain>/api`, so a trailing `/api` is accepted and dropped here, once, for every reader.
+const netbirdBase = (url: string): string =>
+  url
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/api$/i, '')
+    .replace(/\/+$/, '');
+
+// [auth.netbird]: the management API's address, the group names, the pinned users; every value checked once here.
+function netbird(nb: Table, problems: string[]): void {
+  const url = netbirdBase(str(nb['management_url']));
+  if (!/^https?:\/\/[^\s/@?#]+(\/[^\s?#]*)?$/.test(url)) {
+    problems.push(
+      '[auth.netbird] management_url must be an http(s) address with no login, e.g. "https://api.netbird.io"',
+    );
+  }
+  nb['management_url'] = url;
+  const address = str(nb['address']).trim();
+  if (address && !isIp(address)) problems.push(`[auth.netbird] address ${repr(address)} must be an IP address`);
+  nb['address'] = address;
+  nb['port'] = port(nb['port'], '[auth.netbird] port', problems);
+  const device = str(nb['interface']).trim();
+  if (device && !NETBIRD_INTERFACE.test(device)) {
+    problems.push('[auth.netbird] interface must be a network interface name, e.g. "wt0" ("" for none)');
+  }
+  nb['interface'] = device;
+  for (const key of ['users_group', 'admins_group']) {
+    const group = str(nb[key]).trim();
+    if (group && !NETBIRD_GROUP.test(group)) problems.push(`[auth.netbird] ${key} must be a NetBird group name`);
+    nb[key] = group;
+  }
+  const given = nb['users'];
+  if (!isTable(given)) {
+    problems.push('[auth.netbird] users must be a table of "email" = "NetBird user id"');
+    nb['users'] = {};
+    return;
+  }
+  const users: Record<string, string> = {};
+  for (const [email, value] of Object.entries(given)) {
+    const who = email.trim().toLowerCase();
+    const id = typeof value === 'string' ? value.trim() : '';
+    if (!EMAIL.test(who)) problems.push(`[auth.netbird] users: ${repr(email)} must be an email address`);
+    else if (!id || /[\s\p{Cc}]/u.test(id)) {
+      problems.push(`[auth.netbird] users ${who}: the NetBird user id must be a string with no spaces`);
+    } else users[who] = id;
+  }
+  if (new Set(Object.values(users)).size !== Object.keys(users).length) {
+    problems.push('[auth.netbird] users: a NetBird user id is pinned to two people');
+  }
+  nb['users'] = users;
+}
+
+function auth(raw: Table, problems: string[]): [Table, Table, Table, Table] {
   const a = section(raw['auth'] ?? {}, 'auth', problems);
   const cf = section(a['cloudflare'] || {}, 'auth.cloudflare', problems);
   const ta = section(a['tinyauth'] || {}, 'auth.tinyauth', problems);
+  const nb = section(a['netbird'] || {}, 'auth.netbird', problems);
   delete a['cloudflare'];
   delete a['tinyauth'];
+  delete a['netbird'];
   let mode = str(a['mode']) as AuthMode;
   if (!(mode in MODES)) {
     problems.push(`[auth] mode must be one of ${Object.keys(MODES).join(', ')}`);
@@ -642,6 +729,7 @@ function auth(raw: Table, problems: string[]): [Table, Table, Table] {
     admins = [];
   }
   a['admins'] = (admins as string[]).map((x) => x.toLowerCase());
+  if (typeof a['admin_open_agents'] !== 'boolean') problems.push('[auth] admin_open_agents must be true or false');
   let domains = a['allow_domains'];
   if (!Array.isArray(domains) || !domains.every((d) => typeof d === 'string' && DOMAIN.test(d.toLowerCase()))) {
     problems.push('[auth] allow_domains must be a list of email domains, e.g. ["example.com"]');
@@ -649,7 +737,10 @@ function auth(raw: Table, problems: string[]): [Table, Table, Table] {
   }
   const list = domains as string[];
   if (list.length && mode !== 'cloudflare-access' && mode !== 'tinyauth') {
-    problems.push('[auth] allow_domains works with cloudflare-access and tinyauth (Tailscale: use the tailnet ACL)');
+    problems.push(
+      '[auth] allow_domains works with cloudflare-access and tinyauth (Tailscale: use the tailnet ACL; NetBird: ' +
+        '[auth.netbird] users_group)',
+    );
   }
   a['allow_domains'] = [...new Set(list.map((d) => d.toLowerCase()))].sort();
   if (cf['network'] !== 'private' && cf['network'] !== 'public') {
@@ -684,7 +775,11 @@ function auth(raw: Table, problems: string[]): [Table, Table, Table] {
   if (!isInt(hubPort) || hubPort < 1 || hubPort > 65535 || hubPort === 443) {
     problems.push('[auth] hub_port must be a port number other than 443');
   }
-  return [a, cf, ta];
+  if (mode === 'netbird') {
+    netbird(nb, problems);
+    if (nb['port'] === hubPort) problems.push('[auth.netbird] port and [auth] hub_port must differ');
+  }
+  return [a, cf, ta, nb];
 }
 
 export interface ResolveOptions {
@@ -702,7 +797,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   const problems: string[] = [];
   for (const k of Object.keys(raw).sort()) if (!SECTIONS.has(k)) problems.push(`unknown section [${k}]`);
   const c = section(raw['cluster'] ?? {}, 'cluster', problems);
-  const [a, authCf, authTa] = auth(raw, problems);
+  const [a, authCf, authTa, authNb] = auth(raw, problems);
   const defaults = section(raw['defaults'] ?? {}, 'defaults', problems);
   const st = storage(raw, problems);
   const hub = section(raw['hub'] ?? {}, 'hub', problems);
@@ -722,6 +817,9 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     hub['t3_frontend_port'] = port(hub['t3_frontend_port'], '[hub] t3_frontend_port', problems);
   if (hub['t3_frontend_https_port'])
     hub['t3_frontend_https_port'] = port(hub['t3_frontend_https_port'], '[hub] t3_frontend_https_port', problems);
+  if (hub['t3_frontend_warp'] !== undefined && typeof hub['t3_frontend_warp'] !== 'boolean') {
+    problems.push('[hub] t3_frontend_warp must be true or false');
+  }
   if (hub['t3_frontend_version'] && !/^\d+\.\d+\.\d+(?:[-+][\w.]+)?$/.test(str(hub['t3_frontend_version']))) {
     problems.push('[hub] t3_frontend_version must be a T3 version like "0.1.16" ("" follows the agents)');
   }
@@ -732,6 +830,10 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   }
   const limits = section(raw['limits'] ?? {}, 'limits', problems);
   const android = section(raw['android'] ?? {}, 'android', problems);
+  const gpu = section(raw['gpu'] ?? {}, 'gpu', problems);
+  if (typeof gpu['enabled'] !== 'boolean') problems.push('[gpu] enabled must be true or false');
+  const t3 = section(raw['t3'] ?? {}, 't3', problems);
+  if (typeof t3['connect'] !== 'boolean') problems.push('[t3] connect must be true or false');
   const backups = section(raw['backups'] ?? {}, 'backups', problems);
   const alerts = section(raw['alerts'] ?? {}, 'alerts', problems);
   const watchdogLog = str(alerts['watchdog_log']);
@@ -750,6 +852,14 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   if (updates['on_busy'] !== 'defer' && updates['on_busy'] !== 'resume') {
     problems.push('[updates] on_busy must be "defer" or "resume"');
   }
+  if (updates['git_auth'] !== 'none' && updates['git_auth'] !== 'host-agent') {
+    problems.push('[updates] git_auth must be "none" or "host-agent"');
+  }
+  if (updates['deps'] !== 'daily' && updates['deps'] !== 'off') {
+    problems.push('[updates] deps must be "daily" or "off"');
+  }
+  const signersFile = str(updates['signers_file']);
+  if (signersFile && !signersFile.startsWith('/')) problems.push('[updates] signers_file must be an absolute path');
   for (const key of ['agent_tools_hours', 'wait_hours']) {
     const v = updates[key];
     if (!isNumber(v) || v < 0) problems.push(`[updates] ${key} must be a number of hours (0 or more)`);
@@ -764,10 +874,10 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   images['registry'] = str(images['registry']).replace(/\/+$/, '');
   const mode = a['mode'] as AuthMode;
 
-  const local = mode === 'tailscale' || mode === 'none';
+  const local = mode === 'tailscale' || mode === 'netbird' || mode === 'none';
   c['domain'] = hostname(c['domain'], '[cluster] domain', problems, true, local);
   c['hub_domain'] =
-    mode === 'tailscale'
+    mode === 'tailscale' || mode === 'netbird'
       ? hostname(c['hub_domain'] || c['domain'], '[cluster] hub_domain', problems, true, true)
       : hostname(c['hub_domain'], '[cluster] hub_domain', problems, true, local);
   c['coolify_domain'] = hostname(c['coolify_domain'], '[cluster] coolify_domain', problems, false);
@@ -784,7 +894,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     str(c['hooks_domain']),
     mode === 'tinyauth' ? str(authTa['domain']) : '',
   ];
-  if (mode !== 'tailscale') hosts.push(str(c['hub_domain']));
+  if (mode !== 'tailscale' && mode !== 'netbird') hosts.push(str(c['hub_domain']));
   hosts = hosts.filter(Boolean);
   if (new Set(hosts).size !== hosts.length) {
     problems.push('domain, hub_domain, coolify_domain, hooks_domain and the tinyauth domain must all differ');
@@ -809,6 +919,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     problems.push('[cluster] isolation must be "sysbox" or "unconfined"');
   }
   if (typeof c['wsl_autostart'] !== 'boolean') problems.push('[cluster] wsl_autostart must be true or false');
+  if (typeof c['access_log'] !== 'boolean') problems.push('[cluster] access_log must be true or false');
   if (!str(c['data']).startsWith('/')) problems.push('[cluster] data must be an absolute path');
   const data = str(c['data']).replace(/\/+$/, '') || '/';
 
@@ -879,10 +990,10 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   if (published.length) {
     port(hubPublish || 1, '[hub] publish', problems);
     const owners = new Set(agents.map((x) => x.owner));
-    if ((mode !== 'tailscale' && mode !== 'none') || owners.size > 1) {
+    if ((mode !== 'tailscale' && mode !== 'netbird' && mode !== 'none') || owners.size > 1) {
       problems.push(
         'published ports (agents.publish, hub.publish) bypass the gate: they are allowed only ' +
-          'with auth.mode "tailscale" or "none" and a single owner',
+          'with auth.mode "tailscale", "netbird" or "none" and a single owner',
       );
     }
     if (published.length !== new Set(published).size) problems.push('a published port is used twice');
@@ -896,17 +1007,40 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     problems.push('[hub] t3_frontend_port is already used by a published port or bark_port');
   }
   const throughEdge =
-    a['ingress'] === 'tailscale' && !(hubPublish && agents.length > 0 && agents.every((x) => 't3' in x.publish));
+    (a['ingress'] === 'tailscale' || a['ingress'] === 'netbird') &&
+    !(hubPublish && agents.length > 0 && agents.every((x) => 't3' in x.publish));
   const t3FrontendHttps =
     (isInt(hub['t3_frontend_https_port']) ? hub['t3_frontend_https_port'] : 0) ||
     (t3FrontendOn && throughEdge ? T3_FRONTEND_HTTPS_PORT : 0);
+  const netbirdEdge = mode === 'netbird' && throughEdge;
+  if (netbirdEdge && !authNb['address']) {
+    problems.push("[auth.netbird] address is this machine's NetBird address (agentctl setup finds it)");
+  }
+  if (netbirdEdge && [...published, t3FrontendOn && t3FrontendHttps].includes(authNb['port'] as number)) {
+    problems.push('[auth.netbird] port is already used by a published port or t3_frontend_https_port');
+  }
   if (
     t3FrontendOn &&
     t3FrontendHttps &&
-    [443, a['hub_port'], ...published, barkTaken, t3FrontendPort].includes(t3FrontendHttps)
+    [443, a['hub_port'], ...published, barkTaken, t3FrontendPort, ...(netbirdEdge ? [authNb['port']] : [])].includes(
+      t3FrontendHttps,
+    )
   ) {
-    problems.push('[hub] t3_frontend_https_port is already used by 443, hub_port, a published port or bark_port');
+    problems.push(
+      '[hub] t3_frontend_https_port is already used by 443, hub_port, a published port, bark_port or [auth.netbird] port',
+    );
   }
+  // Cloudflare's private network serves the frontend (and the hub, for its frames) on two private addresses on port 80:
+  // `t3_frontend_warp`, or the way before it, t3_frontend_https_port set there (doctor says to switch)
+  const privateCloudflare = mode === 'cloudflare-access' && authCf['network'] === 'private';
+  const warpSaid = hub['t3_frontend_warp'];
+  if (warpSaid === true && !privateCloudflare) {
+    problems.push(
+      '[hub] t3_frontend_warp is for auth.mode "cloudflare-access" with [auth.cloudflare] network = "private"',
+    );
+  }
+  const warpFromPort = warpSaid === undefined && privateCloudflare && t3FrontendHttps > 0;
+  const t3FrontendWarp = Boolean(t3FrontendOn) && privateCloudflare && (warpSaid === true || warpFromPort);
   const slugs = new Map<string, string[]>();
   for (const o of new Set(agents.map((x) => x.owner).filter((o) => EMAIL.test(o)))) {
     slugs.set(person(o), [...(slugs.get(person(o)) ?? []), o]);
@@ -924,8 +1058,12 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   for (const email of Object.keys(personSizes)) {
     if (!owners.has(email)) problems.push(`[storage] person_sizes: ${email} owns no agent`);
   }
-  if (agents.length > 254) {
-    problems.push('at most 254 agents (one /24 each in 10.207.0.0/16)');
+  const listed = new Set([...owners, ...(a['admins'] as string[])]);
+  for (const email of Object.keys(authNb['users'] as Record<string, string>)) {
+    if (!listed.has(email)) problems.push(`[auth.netbird] users: ${email} is neither an owner nor an admin`);
+  }
+  if (agents.length > AGENTS_MAX) {
+    problems.push(`at most ${AGENTS_MAX} agents (one /24 each in 10.207.0.0/16)`);
   } else {
     const nets = subnets(
       agents.map((x) => x.id),
@@ -984,8 +1122,15 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   if (!isInt(backups['keep_days']) || backups['keep_days'] < 1) {
     problems.push('[backups] keep_days must be a whole number of days, at least 1');
   }
+  const recipient = str(backups['recipient']);
+  if (recipient && !AGE_RECIPIENT.test(recipient)) {
+    problems.push('[backups] recipient must be an age public key (age1 and 58 more characters) or empty');
+  }
   const wsl = wslSection(raw['wsl'] ?? {}, problems, [str(backups['time']), str(updates['time'])]);
   const vols = volumes(raw['volumes'] ?? {}, data, agents, problems);
+  const serviceMemory = size(limits['service_memory'], '[limits] service_memory', problems);
+  const agentPids = limits['agent_pids'];
+  if (!isInt(agentPids) || agentPids < 0) problems.push('[limits] agent_pids must be a whole number, 0 for no limit');
   const psi = limits['throttle_io_psi_max'];
   if (!isNumber(psi) || psi <= 0 || psi > 100) problems.push('[limits] throttle_io_psi_max must be a percentage');
   const secrets = `${data}/secrets`;
@@ -1013,6 +1158,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       mode,
       ingress: a['ingress'] as Ingress,
       admins: a['admins'] as string[],
+      admin_open_agents: a['admin_open_agents'] === true,
       allow_domains: a['allow_domains'] as string[],
       cloudflare: {
         team: str(authCf['team']),
@@ -1022,6 +1168,15 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
         https: authCf['https'] === true && mode === 'cloudflare-access' && network === 'private',
       },
       tinyauth: { domain: mode === 'tinyauth' ? str(authTa['domain']) : '' },
+      netbird: {
+        management_url: str(authNb['management_url']),
+        address: str(authNb['address']),
+        port: authNb['port'] as number,
+        interface: str(authNb['interface']),
+        users_group: str(authNb['users_group']),
+        admins_group: str(authNb['admins_group']),
+        users: mode === 'netbird' ? (authNb['users'] as Record<string, string>) : {},
+      },
       hub_port: a['hub_port'] as number,
     },
     hub_domain: str(c['hub_domain']),
@@ -1030,6 +1185,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       publish: hubPublish,
       t3_frontend_port: t3FrontendOn,
       t3_frontend_https_port: t3FrontendOn ? t3FrontendHttps : 0,
+      t3_frontend_warp: t3FrontendWarp,
+      t3_frontend_warp_legacy: t3FrontendWarp && warpFromPort,
       t3_frontend_version: str(hub['t3_frontend_version']),
       extra_stacks: hub['extra_stacks'] as string[],
       extra_secrets: {
@@ -1047,6 +1204,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     coolify_domain: str(c['coolify_domain']),
     hooks_domain: str(c['hooks_domain']),
     publish_via_gate: c['publish_via_gate'] === true,
+    access_log: c['access_log'] === true,
     pair_domain: str(c['pair_domain']),
     short_host: shortGiven || (opts.shortHost?.(str(c['domain'])) ?? ''),
     short_host_set: Boolean(shortGiven),
@@ -1064,13 +1222,18 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     limits: {
       total_memory: total,
       host_reserve: str(limits['host_reserve']),
+      service_memory: serviceMemory,
+      agent_pids: agentPids as number,
       throttle: { agent_gb: gb(defaultMemory), pool_gb: gb(total), io_psi_max: psi as number },
     },
     android: { enabled: Boolean(android['enabled']), system_image: str(android['system_image']) },
+    gpu: { enabled: gpu['enabled'] === true },
+    t3: { connect: t3['connect'] === true },
     backups: {
       enabled: backups['enabled'] as boolean,
       keep_days: backups['keep_days'] as number,
       time: str(backups['time']),
+      recipient,
     },
     // unset on WSL: the events agentlab's own Windows watchdog writes (agentctl's wslhost.WATCHDOG_EVENTS)
     alerts: {
@@ -1088,6 +1251,9 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       agent_tools_hours: updates['agent_tools_hours'] as number,
       wait_hours: updates['wait_hours'] as number,
       on_busy: updates['on_busy'] as 'defer' | 'resume',
+      git_auth: updates['git_auth'] as 'none' | 'host-agent',
+      deps: updates['deps'] as 'daily' | 'off',
+      signers_file: signersFile,
     },
     // Below: agentctl-only keys (file paths, never secrets), left out of cluster.json.
     cloudflare: {

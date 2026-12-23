@@ -14,6 +14,7 @@ import { every, type Timer } from '../../io/time.ts';
 import type {
   AddressEntry,
   Action,
+  ConversationKind,
   Json,
   Matcher,
   Message,
@@ -43,6 +44,7 @@ import {
   type Sent,
 } from '@agentlab/core/channels';
 import type { Logger } from '../../log/index.ts';
+import { agentName } from '../limits.ts';
 import { errorText } from '../../utils/text.ts';
 
 // How the RemoteTransport reaches its channel: production (link.ts) over HTTP, the queue and a worker thread; tests
@@ -426,6 +428,16 @@ export class RemoteTransport implements Transport {
     return this.answer(['isDm', this.down(channel)], false);
   }
 
+  contextKind(channel: string): ConversationKind {
+    // unanswered: WhatsApp is read as a person's chat (reading more is safe, a group row would cut a 1:1 short)
+    const unknown: ConversationKind = this.app === 'whatsapp' ? 'person' : 'group';
+    return this.answer(['contextKind', this.down(channel)], this.isDm(channel) ? 'dm' : unknown);
+  }
+
+  nameForAgent(uid: string): string {
+    return this.answer(['nameForAgent', this.down(uid)], agentName(this.name(uid)));
+  }
+
   async isAdmin(channel: string, user: string): Promise<boolean> {
     return Boolean(await this.read({ op: 'isAdmin', conversation: this.down(channel), user: this.down(user) }));
   }
@@ -477,6 +489,11 @@ export class RemoteTransport implements Transport {
 
   permalink(channel: string, ts: string): string {
     return this.answer(['permalink', this.down(channel), ts], '');
+  }
+
+  messageAt(link: string): [string, string, string] | null {
+    const at = this.answer<[string, string, string] | null>(['messageAt', link], null);
+    return at ? [this.up(at[0]), at[1], at[2]] : null;
   }
 
   async threadFor(channel: string, ts: string, title: string): Promise<string> {

@@ -1,14 +1,15 @@
-// MCP connectors for Claude Code and Codex. OAuth servers run through mcp-remote, so both share one sign-in (its token
-// in ~/.mcp-auth); token servers (GitHub's) are called over HTTP with the token as a header.
+// MCP connectors for Claude Code and Codex, both called over HTTP with no process of their own. OAuth servers share one
+// sign-in, mcp-remote's (its token in ~/.mcp-auth): image/connector-headers prints it when a chat connects and again when
+// the server refuses it. Token servers (GitHub's) have the token as a header.
 import { createHash } from 'node:crypto';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { LoginState } from '@agentlab/core/accounts';
 import { CONNECTOR_NAME } from '@agentlab/core/local-rules';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import { readJsonLoose, readText } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
 import { isPrivateAddress } from '@agentlab/platform/utils/address';
-import { removeTree, writeText } from '@/core/files.ts';
+import { removeTree, statOf, writeText } from '@/core/files.ts';
 import { shQuote } from '@/core/shell.ts';
 
 export const GITHUB_MCP = 'https://api.githubcopilot.com/mcp/';
@@ -31,8 +32,9 @@ export const LOCAL_CALLBACK = /^(https?:\/\/)?(localhost|127\.0\.0\.1):\d+\/\S+$
 const URL_RE = /https:\/\/\S+/g;
 const CODEX_BLOCK = /\n?# BEGIN agent-connections[\s\S]*?# END agent-connections\n?/g;
 
-// shared: an OAuth server through mcp-remote; header: a token server's Authorization header; oauth: from before the
-// shared sign-in (migrate() converts it)
+// shared: an OAuth server signed in through mcp-remote, with `command` (commandOf) once it is registered with Claude and
+// Codex (only when signed in: a registered one signed out would fail in every chat they open); header: a token server's
+// Authorization header; oauth: from before the shared sign-in (migrate() converts it)
 export interface Stored {
   url: string;
   shared?: boolean;
@@ -66,14 +68,28 @@ export function save(ctx: Ctx, store: Store): void {
   writeCodexBlock(ctx, store);
 }
 
+// What a chat reaches an OAuth server with: the header script, or mcp-remote for a server on the older SSE transport,
+// which Codex can't call.
+function commandOf(ctx: Ctx, url: string): string {
+  return /\/sse\/?$/.test(url) ? ctx.paths.mcpRemote : ctx.paths.connectorHeaders;
+}
+
+const headersCommand = (ctx: Ctx, url: string): string => `sh ${ctx.paths.connectorHeaders} ${shQuote(url)}`;
+
 export function writeCodexBlock(ctx: Ctx, store: Store): void {
   const text = (readText(ctx.paths.codexConfig) ?? '').replace(CODEX_BLOCK, '\n');
   const block = ['# BEGIN agent-connections (managed by the Accounts page; edits are overwritten)'];
   for (const name of Object.keys(store).sort()) {
     const s = store[name];
-    if (!s) continue;
+    if (!s || (s.shared && !s.command)) continue; // signed out: Codex does not know it yet
     block.push(`[mcp_servers.${name}]`);
-    if (s.shared) {
+    if (s.shared && s.command === ctx.paths.connectorHeaders) {
+      block.push(
+        `url = ${JSON.stringify(s.url)}`,
+        `http_headers_helper = ${JSON.stringify(headersCommand(ctx, s.url))}`,
+        'startup_timeout_sec = 60',
+      );
+    } else if (s.shared) {
       block.push(
         `command = ${JSON.stringify(ctx.paths.mcpRemote)}`,
         `args = ${JSON.stringify([s.url])}`,
@@ -111,16 +127,46 @@ export async function unregister(ctx: Ctx, name: string): Promise<void> {
   await ctx.sh.run(`claude mcp remove ${name} -s user`);
 }
 
-export function addShared(ctx: Ctx, name: string, url: string) {
+// An OAuth connector is kept; Claude and Codex learn it once it is signed in (register), so a chat they open never starts
+// a sign-in of its own for it. One already signed in (its token is still in ~/.mcp-auth) is registered at once.
+export async function addShared(ctx: Ctx, name: string, url: string): Promise<{ ok: boolean; out: string }> {
   const store = load(ctx);
-  store[name] = { url, shared: true, command: ctx.paths.mcpRemote };
+  store[name] = { url, shared: true };
   save(ctx, store);
-  return claudeAdd(ctx, name, { type: 'stdio', command: ctx.paths.mcpRemote, args: [url] });
+  return signedIn(ctx, name) ? register(ctx, name) : { ok: true, out: '' };
 }
 
-// ok: it answered the MCP handshake; refused: it turned the token down; offline: nothing answered as an MCP server
-// (the computer is off, the tunnel stopped, or the address is wrong).
-export type Reach = 'ok' | 'refused' | 'offline';
+export async function register(ctx: Ctx, name: string): Promise<{ ok: boolean; out: string }> {
+  const store = load(ctx);
+  const s = store[name];
+  if (!s?.shared) return { ok: true, out: '' };
+  const command = commandOf(ctx, s.url);
+  store[name] = { ...s, command };
+  save(ctx, store);
+  if (command !== ctx.paths.connectorHeaders) return claudeAdd(ctx, name, { type: 'stdio', command, args: [s.url] });
+  await codexLogout(ctx, name);
+  return claudeAdd(ctx, name, { type: 'http', url: s.url, headersHelper: headersCommand(ctx, s.url) });
+}
+
+// Codex uses a sign-in of its own (even an expired one) over the header script, so an old one is cleared. It finds the
+// sign-in by the server's address, so its config has to have the connector; `file`: there is no keyring here.
+async function codexLogout(ctx: Ctx, name: string): Promise<void> {
+  await ctx.sh.run(`codex -c mcp_oauth_credentials_store='"file"' mcp logout ${name}`);
+}
+
+// A sign-in that just finished: the connector is registered and its attempts' files (their verifiers) are cleared.
+export async function finishLogin(ctx: Ctx, name: string): Promise<void> {
+  const s = load(ctx)[name];
+  if (!s?.shared || !signedIn(ctx, name)) return;
+  if (s.command !== commandOf(ctx, s.url)) await register(ctx, name);
+  clearAttempts(ctx, s.url, 0);
+}
+
+// ok: it answered the handshake (any 2xx); refused: it turned the token down; offline: nothing answered (the computer is
+// off, the tunnel stopped, or a gateway has nothing behind it: 502-504); { status }: it answered with another error.
+export type Reach = 'ok' | 'refused' | 'offline' | { readonly status: number };
+
+const GATEWAY_DOWN = new Set([502, 503, 504]);
 
 export async function tokenWorks(ctx: Ctx, url: string, header: string): Promise<boolean> {
   return (await reach(ctx, url, header)) === 'ok';
@@ -145,8 +191,9 @@ export async function reach(ctx: Ctx, url: string, header: string, ms = 15_000):
       signal: AbortSignal.timeout(ms),
     });
     await res.body?.cancel();
-    if (res.status === 200) return 'ok';
-    return res.status === 401 || res.status === 403 ? 'refused' : 'offline';
+    if (res.status >= 200 && res.status < 300) return 'ok';
+    if (res.status === 401 || res.status === 403) return 'refused';
+    return GATEWAY_DOWN.has(res.status) ? 'offline' : { status: res.status };
   } catch {
     return 'offline';
   }
@@ -178,15 +225,43 @@ export function flowOf(name: string): string {
   return `mcp-${name}`;
 }
 
-export async function startLogin(ctx: Ctx, name: string): Promise<void> {
+// mcp-remote files each sign-in attempt's PKCE verifier and discovery next to the tokens, and itself drops the ones
+// older than this when it starts another.
+export const ATTEMPT_MAX_AGE_MS = 10 * 60_000;
+const ATTEMPT_FILE = /_(code_verifier|discovery_state)_/;
+
+// The files of sign-in attempts older than `olderThanMs` (all with 0); the tokens and the client info are never touched.
+export function clearAttempts(ctx: Ctx, url: string, olderThanMs: number): void {
+  const now = ctx.now();
+  for (const f of tokenFiles(ctx, url)) {
+    if (!ATTEMPT_FILE.test(basename(f))) continue;
+    if (olderThanMs > 0 && now - statOf(f).mtimeMs < olderThanMs) continue;
+    removeTree(f);
+  }
+}
+
+// A sign-in under way: its session is open and its screen has not said it finished.
+async function pending(ctx: Ctx, name: string): Promise<boolean> {
+  const flow = flowOf(name);
+  if (!(await ctx.logins.sessions.active(flow))) return false;
+  return !(await ctx.logins.sessions.screen(flow)).includes('[login finished]');
+}
+
+// One sign-in attempt at a time: one still pending is the one the sheet follows (a second tap, a reopened sheet or a
+// reload starts nothing). A new attempt first clears the old ones' files. True when it started one.
+export async function startLogin(ctx: Ctx, name: string): Promise<boolean> {
+  if (await pending(ctx, name)) return false;
   const url = load(ctx)[name]?.url ?? '';
+  clearAttempts(ctx, url, 0);
   await ctx.logins.start(flowOf(name), `BROWSER=true ${ctx.paths.mcpRemoteClient} ${shQuote(url)}`);
+  return true;
 }
 
 export async function loginState(ctx: Ctx, name: string): Promise<LoginState> {
   const flow = flowOf(name);
-  const active = await ctx.logins.sessions.active(flow);
-  const screen = active ? await ctx.logins.sessions.screen(flow) : '';
+  // the session stays open (15 minutes) after the login ends, so the sheet can show its result
+  const open = await ctx.logins.sessions.active(flow);
+  const screen = open ? await ctx.logins.sessions.screen(flow) : '';
   const found = [...screen.matchAll(URL_RE)].map((m) => m[0].replace(/[.,)]+$/, ''));
   // the sign-in link itself, not the auth server mcp-remote names first (https://oauth.posthog.com is empty)
   const links = found.filter((u) => u.includes('response_type='));
@@ -194,7 +269,15 @@ export async function loginState(ctx: Ctx, name: string): Promise<LoginState> {
   const ok = signedIn(ctx, name) && Boolean(screen);
   const finished = ok || screen.includes('[login finished]');
   if (finished) ctx.logins.finished(flow);
-  return { active, url: active ? ctx.logins.link(flow, urls[0] ?? '') : '', finished, ok, screen: screen.slice(-3000) };
+  if (ok) await finishLogin(ctx, name);
+  // active: under way (the same meaning as pending); a finished one is not, though its session is still open
+  return {
+    active: open && !finished,
+    url: open ? ctx.logins.link(flow, urls[0] ?? '') : '',
+    finished,
+    ok,
+    screen: screen.slice(-3000),
+  };
 }
 
 export async function remove(ctx: Ctx, name: string): Promise<void> {
@@ -264,22 +347,38 @@ export async function addCustom(ctx: Ctx, name: string, url: string, rawToken = 
   if (answer === 'offline') {
     return 'Nothing answers at that address: check that the server and the way you reach it are running, and the address ends in /mcp.';
   }
+  if (typeof answer === 'object') {
+    return `The server answered ${answer.status}, not as an MCP server: check the address ends in /mcp.`;
+  }
   const added = await registerToken(ctx, name, url, header, '');
   if (added.ok) return '';
   await unregister(ctx, name);
   return `Could not add ${name}: ${added.out.replaceAll(token, '…').slice(0, 200)}`;
 }
 
-// Connectors from before the shared sign-in become shared ones, and shared ones made with another mcp-remote (npm's,
-// before Bun) are registered again; their sign-ins in ~/.mcp-auth stay.
+// Connectors from before the shared sign-in become shared ones, shared ones registered with another command (each chat's
+// own mcp-remote, before the header script) are registered again, and a signed-out one is dropped from Claude and Codex;
+// their sign-ins in ~/.mcp-auth stay, and the files of attempts left over (20 chats once started one each) are cleared.
 export async function migrate(ctx: Ctx): Promise<void> {
   for (const [name, s] of Object.entries(load(ctx))) {
     if (s.oauth && !s.shared) {
       await ctx.sh.run(`claude mcp logout ${name}`);
-      await ctx.sh.run(`codex mcp logout ${name}`);
       await addShared(ctx, name, s.url);
-    } else if (s.shared && s.command !== ctx.paths.mcpRemote) {
-      await addShared(ctx, name, s.url);
+    } else if (s.shared && !signedIn(ctx, name)) {
+      if (s.command) await dropRegistration(ctx, name);
+    } else if (s.shared && s.command !== commandOf(ctx, s.url)) {
+      await register(ctx, name);
     }
+    if (s.shared) clearAttempts(ctx, s.url, ATTEMPT_MAX_AGE_MS);
   }
+}
+
+// A signed-out connector is no longer known to Claude and Codex (it stays in the store for the page to sign in).
+async function dropRegistration(ctx: Ctx, name: string): Promise<void> {
+  const store = load(ctx);
+  const s = store[name];
+  if (!s) return;
+  delete s.command;
+  save(ctx, store);
+  await ctx.sh.run(`claude mcp remove ${name} -s user`);
 }

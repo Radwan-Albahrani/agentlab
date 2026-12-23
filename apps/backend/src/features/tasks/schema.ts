@@ -91,6 +91,7 @@ export const tasks = sqliteTable(
     source_ch: text('source_ch'),
     source_im: integer('source_im'),
     source_thread: text('source_thread'),
+    what: text('what'),
     mirror: text('mirror'),
     owner_dm: text('owner_dm'),
     headline: text('headline'),
@@ -221,6 +222,10 @@ export const ledgerItems = sqliteTable(
     change: text('change'),
     note: text('note'),
     history: text('history'),
+    safe: integer('safe'), // vacation mode: the agent called this reply safe to send without the owner's OK (before 0008: NULL)
+    nudge: text('nudge'), // vacation mode's team watch: what a message to a teammate is about, as JSON (before 0009: NULL)
+    approve: integer('approve'), // vacation mode: the owner asked to approve this reply first (before 0010: NULL)
+    asker: text('asker'), // vacation mode: the person a reply to a sender answers (before 0011: NULL, the case's own party)
   },
   (t) => [index('ledger_items_task').on(t.taskId, t.seq), index('ledger_items_state').on(t.state, t.taskId)],
 );

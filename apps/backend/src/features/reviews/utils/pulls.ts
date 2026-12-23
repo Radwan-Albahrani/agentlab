@@ -350,17 +350,19 @@ export async function patches(app: GitHub, f: Target, paths: ReadonlySet<string>
   return out;
 }
 
-// Post one comment-only review on `head`, retrying with unplaceable comments moved to the body; returns its URL.
+// Post one comment-only review on `head`, retrying with unplaceable comments moved to the body; returns its URL and how
+// many comments moved into the body.
 export async function postReview(
   app: GitHub,
   f: Target,
   head: string,
   body: string,
   comments: Inline[],
-): Promise<string> {
+): Promise<{ url: string; moved: number }> {
   const path = `/repos/${f.repo}/pulls/${f.number}/reviews`;
   const payload = { commit_id: head, event: 'COMMENT', body, comments };
   let r: Url;
+  let movedCount = 0;
   try {
     r = await app.call<Url>('POST', path, payload, { installation: f.installation });
   } catch (error) {
@@ -368,8 +370,37 @@ export async function postReview(
     const moved = comments.map((c) => (c.body.split('\n```suggestion')[0] ?? '') + `\n\n${permalink(f.repo, head, c)}`);
     const again = { ...payload, body: [...moved, body].filter(Boolean).join('\n\n---\n\n'), comments: [] };
     r = await app.call<Url>('POST', path, again, { installation: f.installation });
+    movedCount = comments.length;
   }
-  return r.html_url ?? f.url;
+  return { url: r.html_url ?? f.url, moved: movedCount };
+}
+
+interface Submitted {
+  user?: { login?: string } | null;
+  commit_id?: string;
+  submitted_at?: string | null;
+  html_url?: string;
+}
+
+// The URL of a review the App posted on `head` at or after `since` (epoch ms), or null: what a resumed publish looks for
+// before it posts again; `but`: one it posted earlier in the same run.
+export async function postedSince(
+  app: GitHub,
+  f: Target,
+  head: string,
+  since: number,
+  but = '',
+): Promise<string | null> {
+  const bot = `${await app.slug()}[bot]`;
+  const all = await app.pages<Submitted>(`/repos/${f.repo}/pulls/${f.number}/reviews`, f.installation);
+  const found = all.find(
+    (x) =>
+      x.user?.login === bot &&
+      x.commit_id === head &&
+      Date.parse(x.submitted_at ?? '') >= since &&
+      (!but || x.html_url !== but),
+  );
+  return found ? (found.html_url ?? f.url) : null;
 }
 
 export async function thumbsUp(app: GitHub, f: Target): Promise<void> {
@@ -404,6 +435,7 @@ export async function updateComment(app: GitHub, f: Target, commentId: string, b
 
 export const EVIDENCE_BRANCH = 'main';
 export const KEEP_DAYS = 60;
+const MOVED_MAX = 8; // commits tried when other reviews move the branch in between
 
 // The evidence branch head; seeds an empty repo with a README (the Git Data API needs a first commit).
 async function evidenceHead(app: GitHub, evidence: string, inst: number): Promise<string> {
@@ -439,6 +471,26 @@ async function treeOf(app: GitHub, evidence: string, commit: string, inst: numbe
   return c.tree.sha;
 }
 
+// Commit `tree` on top of the evidence branch. Reviews that end together write to it at once: GitHub refuses a commit whose
+// parent is no longer the head, so it is made again on the new head.
+async function commitOnHead(app: GitHub, evidence: string, inst: number, tree: Entry[], message: string) {
+  const on = { installation: inst };
+  for (let tried = 1; ; tried += 1) {
+    const head = await evidenceHead(app, evidence, inst);
+    const base = await treeOf(app, evidence, head, inst);
+    const made = await app.call<Sha>('POST', `/repos/${evidence}/git/trees`, { tree, base_tree: base }, on);
+    const body = { message, tree: made.sha, parents: [head] };
+    const commit = (await app.call<Sha>('POST', `/repos/${evidence}/git/commits`, body, on)).sha;
+    try {
+      await app.call('PATCH', `/repos/${evidence}/git/refs/heads/${EVIDENCE_BRANCH}`, { sha: commit }, on);
+      return commit;
+    } catch (error) {
+      const moved = error instanceof GitHubError && error.status === 422 && /fast.forward/i.test(error.detail);
+      if (!moved || tried === MOVED_MAX) throw error;
+    }
+  }
+}
+
 // Commit screenshots to the `evidence` repo (never the product repo); returns {file name: commit-pinned raw url}.
 export async function uploadImages(
   app: GitHub,
@@ -450,21 +502,14 @@ export async function uploadImages(
   const inst = await app.installationFor(evidence);
   if (inst === null) throw new GitHubError({ status: 404, detail: `the App is not installed on ${evidence}` });
   const on = { installation: inst };
-  const head = await evidenceHead(app, evidence, inst);
+  await evidenceHead(app, evidence, inst); // an empty repo takes no blobs: its first commit is made before them
   const tree: Entry[] = [];
   for (const p of paths) {
     const content = boxes.base64(p);
     const blob = await app.call<Sha>('POST', `/repos/${evidence}/git/blobs`, { content, encoding: 'base64' }, on);
     tree.push({ path: `${folder}/${basename(p)}`, mode: '100644', type: 'blob', sha: blob.sha });
   }
-  const base = await treeOf(app, evidence, head, inst);
-  const made = await app.call<Sha>('POST', `/repos/${evidence}/git/trees`, { tree, base_tree: base }, on);
-  const message = `QA evidence for ${f.repo}#${f.number}`;
-  const parents = [head];
-  const commit = (
-    await app.call<Sha>('POST', `/repos/${evidence}/git/commits`, { message, tree: made.sha, parents }, on)
-  ).sha;
-  await app.call('PATCH', `/repos/${evidence}/git/refs/heads/${EVIDENCE_BRANCH}`, { sha: commit }, on);
+  const commit = await commitOnHead(app, evidence, inst, tree, `QA evidence for ${f.repo}#${f.number}`);
   return Object.fromEntries(
     tree.map((t) => [basename(t.path), `https://github.com/${evidence}/raw/${commit}/${t.path}`]),
   );

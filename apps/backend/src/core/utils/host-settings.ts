@@ -13,14 +13,15 @@ export const CURRENT_RELEASE = process.env['AGENTLAB_RELEASE'] ?? '/opt/agentlab
 // the host's own Valkey (host/install/15-valkey.sh): the dependency job's queue tests each start one of their own
 export const HOST_VALKEY = process.env['AGENTLAB_VALKEY'] ?? '/opt/agentlab/valkey/valkey-server';
 // the registry of secret files and what to do when one changes (agentctl's, in @agentlab/platform/cluster)
+// a path, never a module lookup: a service imports this file at start, and a missing map only fails the secrets check
 export const SECRETS_MAP =
-  process.env['AGENTLAB_SECRETS_MAP'] ?? join(RELEASE, 'packages', 'cluster', 'src', 'secrets-map.json');
+  process.env['AGENTLAB_SECRETS_MAP'] ?? join(RELEASE, 'packages', 'platform', 'src', 'cluster', 'secrets-map.json');
 
 export const ALERT_LEVELS = [80, 90, 95] as const; // % full
 export const REARM_BELOW = 5; // points below a level before it alerts again
 export const JANITOR_AT = WARN_AT; // % full: the cleanup runs now rather than at its next scheduled time, before agents are told
-export const HOLD_NOTICE_MS = 30 * MINUTE_MS; // a storage warning to agents waits this long at most for the cleanup it started
 export const SCAN_EVERY_MS = 3 * HOUR_MS; // per-folder breakdown of what each agent stores
+export const SCAN_HOLD_MS = 24 * HOUR_MS; // how old the breakdown may get while the server is busy
 export const SCAN_MIN_BYTES = 200_000_000; // smaller folders are left out of the breakdown
 export const SCAN_DEPTH = 4; // deep enough to name what fills a folder (home/.local/share/docker)
 export const BUDGET_EVERY_MS = 10 * MINUTE_MS; // the disk budget ([storage] budget) is measured again this often, and after a cleanup

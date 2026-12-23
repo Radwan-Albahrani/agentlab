@@ -29,26 +29,25 @@ import { pickUser } from '../people.ts';
 import { EMOJI, buttonData, cap, freeName, head, partly, emoji as shortcodes } from '../text.ts';
 import { asRecord as rec, asRecords as arr, asScalarString as str } from '../../utils/json.ts';
 import { say } from '../when.ts';
+import { lookback } from '../context.ts';
 import * as fmt from './format.ts';
-import {
-  type Action,
-  type Button,
-  type Json,
-  type Message,
-  type ThreadMessage,
-  DM_LINES,
-  RECENT_MS,
-  RECENT_DM_MS,
-  type AddressEntry,
-  type ChannelContext,
-  type Matcher,
-  type OnAction,
-  type OnChange,
-  type OnMessage,
-  type Person,
-  type PostOptions,
-  type Problem,
-  type Transport,
+import type {
+  Action,
+  Button,
+  Json,
+  Message,
+  ThreadMessage,
+  ConversationKind,
+  AddressEntry,
+  ChannelContext,
+  Matcher,
+  OnAction,
+  OnChange,
+  OnMessage,
+  Person,
+  PostOptions,
+  Problem,
+  Transport,
 } from '../contract.ts';
 import type { Logger } from '../../log/index.ts';
 import { errorText } from '../../utils/text.ts';
@@ -963,6 +962,14 @@ export class DiscordTransport implements Transport {
     return this.dms.has(rawId(channel));
   }
 
+  contextKind(channel: string): ConversationKind {
+    return this.isDm(channel) ? 'dm' : 'group';
+  }
+
+  nameForAgent(uid: string): string {
+    return this.name(uid);
+  }
+
   // The text channels of every server the owner is in, the bot's reach marked (member: it can read and post there).
   channels(): Channel[] {
     if (now() - this.list.at > 5 * MINUTE_MS) {
@@ -1084,6 +1091,10 @@ export class DiscordTransport implements Transport {
 
   permalink(channel: string, ts: string): string {
     return this.link(channel, ts);
+  }
+
+  messageAt(): null {
+    return null; // a reply by message link is built for Slack only
   }
 
   // Discord markup -> plain text: <@id> -> @name, <#id> -> #name, custom emoji -> :name:, <url> -> url.
@@ -1607,10 +1618,10 @@ export class DiscordTransport implements Transport {
         return since ? msgs.filter((m) => cmp(m.ts, since) >= 0) : msgs;
       }
       const ch = rawId(channel);
-      const dm = this.dms.has(ch);
-      const oldest = madeAt(triggerTs) - (dm ? RECENT_DM_MS : RECENT_MS);
+      const { span, read } = lookback(this.contextKind(channel));
+      const oldest = madeAt(triggerTs) - span;
       const got = await this.list_(`/channels/${ch}/messages`, {
-        limit: String(dm ? DM_LINES : 12),
+        limit: String(read),
         before: String(BigInt(triggerTs) + 1n), // the trigger included
       });
       return this.sorted(got.filter((m) => madeAt(str(m['id'])) >= oldest));

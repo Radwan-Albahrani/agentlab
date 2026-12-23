@@ -11,6 +11,13 @@ export class ChannelRefused extends Schema.TaggedError<ChannelRefused>()('Channe
   }
 }
 
+// A send the channel's minute has no room for yet: it may go at `until` (epoch ms), its job waits till then.
+export class Held extends Schema.TaggedError<Held>()('Held', { until: Schema.Number }) {
+  override get message(): string {
+    return `the channel's minute is full; the send waits until ${new Date(this.until).toISOString()}`;
+  }
+}
+
 export class NotLive extends Schema.TaggedError<NotLive>()('NotLive', { state: Schema.String }) {
   override get message(): string {
     return `the channel is ${this.state}; try again once it is live`;

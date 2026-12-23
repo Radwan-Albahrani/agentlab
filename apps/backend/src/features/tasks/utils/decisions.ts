@@ -11,6 +11,7 @@
 // Ids name where the decision lives: item|<task key>|<item id>, ask|<ask key>, draft|<draft key>.
 import { join } from 'node:path';
 import type { DecisionKind } from '@agentlab/core/companion-model';
+import { VACATION_VIA } from '@agentlab/core/vacation-rules';
 import { firstSentence } from '@agentlab/platform/chat/text';
 import { say } from '@agentlab/platform/chat/when';
 import type { DecisionRow } from '@agentlab/platform/companion';
@@ -19,6 +20,7 @@ import { DAY_MS } from '@agentlab/platform/utils/time';
 import { errorText } from '@agentlab/core/text-rules';
 import { useService } from '@/core/companion-runtime.ts';
 import { fileText } from '@/core/files.ts';
+import { briefs } from '@/features/briefs/index.ts';
 import { chat } from '@/features/channels/index.ts';
 import { moveDecision, type DecisionEvent } from '@/features/tasks/machine.ts';
 import { TasksService } from '@/features/tasks/service.ts';
@@ -28,7 +30,7 @@ import { later } from './later.ts';
 import * as ledger from './ledger.ts';
 import type { Draft, Item, Json, Task } from './shapes.ts';
 import { now } from '@/core/utils/clock.ts';
-import { save, state } from './state.ts';
+import { save, state, taskOf } from './state.ts';
 import * as tasks from './api.ts';
 
 export const KEEP_MS = DAY_MS; // how long a hub answer's outcome stays listed
@@ -99,7 +101,7 @@ export function kindOf(it: Item): ItemDecision | null {
 }
 
 function itemRow(k: string, task: Task, it: Item): DecisionRow | null {
-  const who = cases.who(task);
+  const who = it.asker ? chat.name(it.asker) : cases.who(task);
   const at = Number(it.updated || it.at);
   const id = `item|${k}|${it.id}`;
   const md = it.md || it.text || '';
@@ -109,6 +111,7 @@ function itemRow(k: string, task: Task, it: Item): DecisionRow | null {
     case 'login':
       return row(id, 'login', at, `Send ${it.label || who} their login?`, md, who, k, 'Send login', "Don't send");
     case 'edit':
+      if (it.change?.['delete']) return row(id, 'edit', at, 'Delete your message?', md, who, k, 'Delete it', 'Keep it');
       return row(id, 'edit', at, 'Edit your message?', md, who, k, 'Edit it', "Don't edit");
     case 'post': {
       const toPeople = Boolean(it.post?.to?.length);
@@ -118,6 +121,9 @@ function itemRow(k: string, task: Task, it: Item): DecisionRow | null {
       return row(id, 'post', at, title, md, who, k, yes, no);
     }
     case 'reply':
+      if (it.asker || task.audit?.via === VACATION_VIA) {
+        return row(id, 'reply', at, `Reply to ${who} for you?`, md, who, k, 'Send as is', "Don't reply");
+      }
       return row(id, 'reply', at, `Send to ${who}?`, md, who, k, `Send to ${who}`, "Don't send");
     case null:
       return null;
@@ -240,54 +246,66 @@ function itemOf(rest: string): [string, string] {
   return at < 0 ? ['', rest] : [rest.slice(0, at), rest.slice(at + 1)];
 }
 
-// The hub's yes or no on decision `id`: the chat app's own handler runs it, and the outcome is kept for the hub.
-export async function answer(id: string, approve: boolean): Promise<void> {
+// Why `begin` acted on nothing: '' for a double tap (it is being acted on), else what it kept saying.
+function notActed(id: string): string {
+  const r = answers.get(id);
+  return r?.state === 'deciding' ? '' : (r?.result ?? '');
+}
+
+// The hub's yes or no on decision `id`: the chat app's own handler runs it, and the outcome is kept for the hub. -> why it
+// came to nothing, '' when it was done.
+export async function answer(id: string, approve: boolean): Promise<string> {
   const r = begin(id, approve ? 'Yes' : 'No');
-  if (!r) return;
+  if (!r) return notActed(id);
   let took: boolean;
   try {
     took = await run(id, approve);
   } catch (error) {
     log.warn('hub decision failed:', id, errorText(error));
-    move(r, 'fail', `It could not be done: ${errorText(error).slice(0, 200)}. It still waits in the chat app.`);
-    return;
+    const why = `It could not be done: ${errorText(error).slice(0, 200)}. It still waits in the chat app.`;
+    move(r, 'fail', why);
+    return why;
   }
-  if (took) move(r, approve ? 'approve' : 'decline', `${approve ? r.yes : r.no}: done.`);
-  else move(r, 'stale', 'It was decided in the chat app first: nothing more was done.');
+  if (took) {
+    move(r, approve ? 'approve' : 'decline', `${approve ? r.yes : r.no}: done.`);
+    return '';
+  }
+  const why = 'It was decided in the chat app first: nothing more was done.';
+  move(r, 'stale', why);
+  return why;
 }
 
 // The hub's one-line change to decision `id` instead of a yes or no: the draft or the item is redone with it, which
-// raises a new decision; this one ends declined, saying what was asked.
-export async function change(id: string, text: string): Promise<void> {
+// raises a new decision; this one ends declined, saying what was asked. -> why it came to nothing, '' when it was done.
+export async function change(id: string, text: string): Promise<string> {
   const said = String(text).split(/\s+/).filter(Boolean).join(' ').slice(0, 500);
-  const r = said ? begin(id, `Change: ${said}`, true) : null;
-  if (!r) return;
+  if (!said) return 'Say what to change first.';
+  const r = begin(id, `Change: ${said}`, true);
+  if (!r) return notActed(id);
   let took: boolean;
   try {
     took = await redo(id, said);
   } catch (error) {
     log.warn('hub change failed:', id, errorText(error));
-    move(r, 'fail', `It could not be changed: ${errorText(error).slice(0, 200)}. It still waits in the chat app.`);
-    return;
+    const why = `It could not be changed: ${errorText(error).slice(0, 200)}. It still waits in the chat app.`;
+    move(r, 'fail', why);
+    return why;
   }
-  if (took) move(r, 'decline', `Changed: ${said}`);
-  else move(r, 'stale', 'It was decided in the chat app first: nothing was changed.');
+  if (took) {
+    move(r, 'decline', `Changed: ${said}`);
+    return '';
+  }
+  const why = 'It was decided in the chat app first: nothing was changed.';
+  move(r, 'stale', why);
+  return why;
 }
-
-// what the agent is told it is redoing, by the item's decision
-const REDO: Readonly<Record<Exclude<ItemDecision, 'login'>, (about: string) => string>> = {
-  approval: (about) => `your approval request (${about})`,
-  reply: (about) => `your reply to ${about}`,
-  post: (about) => `your message (${about})`,
-  edit: (about) => `your edit of a sent message (${about})`,
-};
 
 // Send decision `id` back with the owner's change `text`; true if it took (the decision left waiting).
 async function redo(id: string, text: string): Promise<boolean> {
   const [where, rest] = split(id);
   if (where === 'draft') return drafts.change(rest, text);
   const [k, itemId] = itemOf(rest);
-  const task = state.tasks[k];
+  const task = taskOf(k);
   const it = task ? ledger.get(task, itemId) : undefined;
   if (!task || it?.state !== 'awaiting_owner' || !it.card) return false;
   const kind = kindOf(it);
@@ -296,11 +314,19 @@ async function redo(id: string, text: string): Promise<boolean> {
   ledger.move(task, it, 'replaced', `Changed: ${text}`.slice(0, 300)); // before any await: the card decides no more
   save();
   await buttons.updateCard(task, it, card, 'Changed', `:pencil2: Changed by you at ${say()}: ${text}`);
-  const owner = chat.name(chat.owner(task.channel));
-  const about = kind === 'reply' ? cases.who(task) : firstSentence(String(it.action || it.text || ''), 80);
-  const msg =
-    `CHANGE asked by ${owner} instead of a yes or no on ${REDO[kind](about)}: ${text}\n` +
-    `Nothing was done or sent. Redo it with this change and ask again the same way, so ${owner} sees the new one.`;
+  const owner = chat.nameForAgent(chat.owner(task.channel));
+  const about =
+    kind === 'reply'
+      ? it.asker
+        ? chat.nameForAgent(it.asker)
+        : cases.whoForAgent(task)
+      : firstSentence(String(it.action || it.text || ''), 80);
+  // a vacation reply's change is an instruction like any the owner gives: the agent's new reply is checked again
+  const again =
+    kind === 'reply' && (it.asker || task.audit?.via === VACATION_VIA)
+      ? `Do what ${owner} says; if a reply to ${about} follows from it, send it through the outbox as usual.`
+      : `Redo it with this change and ask again the same way, so ${owner} sees the new one.`;
+  const msg = briefs.decision({ answer: 'change', owner, redo: kind, about, text, again });
   later('the change to the agent', () => tasks.followUp(task, msg, null, card, 'thread', null, true));
   return true;
 }
@@ -318,7 +344,7 @@ async function run(id: string, approve: boolean): Promise<boolean> {
     return !(rest in drafts.waiting());
   }
   const [k, itemId] = itemOf(rest);
-  const task = state.tasks[k];
+  const task = taskOf(k);
   const it = task ? ledger.get(task, itemId) : undefined;
   if (!task || it?.state !== 'awaiting_owner' || !it.card) return false;
   const card = it.card.ts;

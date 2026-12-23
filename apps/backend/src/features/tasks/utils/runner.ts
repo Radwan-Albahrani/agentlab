@@ -1,7 +1,18 @@
 // The companion's background work on its own queue (Valkey beside it, no network, a socket in /queue): each module
 // defines its jobs with defineJob and registers what runs them; main.ts starts one worker per queue. Tests run jobs
 // inline (useInline) unless they test the queue itself on a real Valkey (useQueues with AGENTLAB_TEST_QUEUE).
-import { add, queueOf, workerOf, type Handler, type JobDef } from '@agentlab/platform/queue';
+import {
+  add,
+  idle,
+  queueOf,
+  Refused,
+  resumeOf,
+  retryJob,
+  workerOf,
+  type Handler,
+  type JobDef,
+  type Resumable,
+} from '@agentlab/platform/queue';
 import type { ConnectionOptions, Job, JobsOptions, Queue, Worker, WorkerOptions } from 'bullmq';
 import type { z } from 'zod';
 import { errorText } from '@agentlab/platform/utils/text';
@@ -30,6 +41,9 @@ export function registered(): Handler[] {
 export function defs(): JobDef[] {
   return registered().map((h) => h.def);
 }
+
+// What a job left failed as stalled has to do, by what its handler says (a kind that says nothing starts over, counted).
+export const resume: Resumable = (job) => resumeOf(registered())(job);
 
 // --- where jobs go ------------------------------------------------------------------------------------------------
 
@@ -80,7 +94,7 @@ export function queues(): Queue[] {
 }
 
 // A job as an inline run sees it: its id and data, a checkpoint kept in memory.
-function inlineJob(def: JobDef, id: string, data: unknown): Job {
+function inlineJob(def: JobDef, id: string, data: unknown, kept: (next: unknown) => void): Job {
   const job = {
     id,
     name: def.name,
@@ -89,6 +103,7 @@ function inlineJob(def: JobDef, id: string, data: unknown): Job {
     opts: def.options,
     updateData: (next: unknown) => {
       job.data = next;
+      kept(next);
       return Promise.resolve();
     },
     updateProgress: () => Promise.resolve(),
@@ -121,12 +136,55 @@ export async function enqueue<S extends z.ZodType>(
   const run: InlineRun = { name: def.name, id, data: checked, error: '' };
   mode.runs.push(run);
   try {
-    await handler.run(checked, inlineJob(def, id, checked), new AbortController().signal);
+    const job = inlineJob(def, id, checked, (next) => {
+      run.data = next;
+    });
+    await handler.run(checked, job, new AbortController().signal);
   } catch (error) {
     run.error = errorText(error);
     if (!(await away(error))) log.warn(`${def.name} ${id} failed:`, run.error);
   }
   return id;
+}
+
+// How job `id` of `def` ended, waiting up to `waitMs` for it; null while it is still going (running, or waiting for
+// another try).
+export async function ended(
+  def: JobDef,
+  id: string,
+  waitMs: number,
+): Promise<{ ok: true } | { ok: false; reason: string } | null> {
+  if (mode.kind === 'inline') {
+    const run = mode.runs.find((r) => r.id === id);
+    if (!run) return null;
+    return run.error ? { ok: false, reason: run.error } : { ok: true };
+  }
+  const q = queue(def.queue);
+  const until = Date.now() + waitMs;
+  for (;;) {
+    const state = await q.getJobState(id);
+    if (state === 'completed') return { ok: true };
+    // the job is read once it is known to have failed: one read before that holds no reason yet
+    if (state === 'failed') return { ok: false, reason: (await q.getJob(id))?.failedReason ?? '' };
+    if (Date.now() >= until) return null;
+    await idle(100);
+  }
+}
+
+// A failed job taken off the list: its reason has already reached the owner (inline, tests keep it to read back).
+export async function forget(def: JobDef, id: string): Promise<void> {
+  if (mode.kind === 'queue') await (await queue(def.queue).getJob(id))?.remove();
+}
+
+// A failed job back in line (the owner's Retry); inline (tests) it runs again with the data it had kept.
+export async function retry(queueName: string, id: string, by: string): Promise<void> {
+  if (mode.kind === 'queue') return retryJob(queue(queueName), id, by);
+  const run = mode.runs.find((r) => r.id === id && r.error);
+  const def = run && handlers.get(run.name)?.def;
+  if (!run || !def) throw new Refused('Only a failed job can be retried.');
+  run.error = '';
+  mode.ids.delete(id);
+  await enqueue(def, run.data, { jobId: id });
 }
 
 // One worker per queue for the registered handlers. Concurrency per queue (reviews also get a queue-wide limit).

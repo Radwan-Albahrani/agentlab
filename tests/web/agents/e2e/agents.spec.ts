@@ -1,5 +1,7 @@
-import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Route, type TestInfo } from '@playwright/test';
 import {
+  asksAll,
+  atRest,
   fakeKeyboard,
   group,
   guard,
@@ -41,6 +43,7 @@ test('a paused agent’s card opens its paused chats, each saying who continues 
   await guard(page);
   const at = Date.now();
   const idle = { chat: '', chats: [], running: 0, background: 0, waiting: 0, done: 0, failed: 0, recovered: 0 };
+  await asksAll(page);
   await page.route(/\/api\/now$/, (route) =>
     route.fulfill({ json: { agents: [{ ...idle, name: 'admin', limited: 2, resumesAt: at + 3_600_000 }], at } }),
   );
@@ -143,19 +146,33 @@ const SIGN_IN_STEPS: [string, { url: string; finished: boolean; ok: boolean }][]
 /** Sentry's row, whose sign-in is in the state `now.flow` holds; `show` opens its sheet, `close` ends it. */
 async function connectorSignIns(page: Page) {
   const now = { flow: SIGN_IN_STEPS[0]?.[1] ?? { url: '', finished: false, ok: false } };
-  await page.route(/\/api\/agents\/admin\/accounts$/, async (route) => {
-    const res = await route.fetch();
-    const body = (await res.json()) as { connectors: unknown[] };
-    body.connectors.push({
-      key: 'sentry',
-      name: 'Sentry',
-      what: 'Errors',
-      added: true,
-      custom: false,
-      ready: now.flow.ok,
-      flow: { active: true, screen: SIGN_IN_SCREEN, ...now.flow },
-    });
-    await route.fulfill({ response: res, json: body });
+  // an active flow makes the page ask again every 2 s: a reload cancels a request still being answered
+  const inflight = new Set<Promise<void>>();
+  let reloading = false;
+  const serve = async (route: Route) => {
+    try {
+      const res = await route.fetch();
+      const body = (await res.json()) as { connectors: unknown[] };
+      body.connectors.push({
+        key: 'sentry',
+        name: 'Sentry',
+        what: 'Errors',
+        added: true,
+        custom: false,
+        ready: now.flow.ok,
+        flow: { active: !now.flow.finished, screen: SIGN_IN_SCREEN, ...now.flow },
+      });
+      await route.fulfill({ response: res, json: body });
+    } catch (error) {
+      // only our own reload may cancel an answer; any other failure is a real one
+      if (!reloading) throw error;
+    }
+  };
+  await asksAll(page);
+  await page.route(/\/api\/agents\/admin\/accounts$/, (route) => {
+    const task: Promise<void> = serve(route).finally(() => inflight.delete(task));
+    inflight.add(task);
+    return task;
   });
   await page.goto('/agents/admin/accounts');
   await settled(page);
@@ -163,13 +180,26 @@ async function connectorSignIns(page: Page) {
     .getByRole('listitem')
     .filter({ hasText: 'Sentry' });
   return {
+    // A finished one is no longer under way, so its row opens nothing: the sheet is opened under way, then it finishes.
     async show(flow: typeof now.flow) {
-      now.flow = flow;
+      now.flow = flow.finished ? (SIGN_IN_STEPS[0]?.[1] ?? flow) : flow;
+      reloading = true;
       await page.reload();
+      // answers the reload cancelled have ended by now, so a later failure is not hidden
+      await Promise.all(inflight);
+      reloading = false;
       await settled(page);
       await row.click();
-      return opened(page.getByRole('dialog', { name: 'Sign in to Sentry' }));
+      const sheet = await opened(page.getByRole('dialog', { name: 'Sign in to Sentry' }));
+      if (flow.finished) {
+        now.flow = flow;
+        await expect(row).toContainText(flow.ok ? 'Ready' : 'Signed out', { timeout: 10_000 });
+        await expect(row).not.toContainText('Signing in');
+      }
+      return sheet;
     },
+    /** Before the test ends: the page may still be asking, and an answer after the end has nowhere to go. */
+    end: () => page.unrouteAll({ behavior: 'ignoreErrors' }),
     async close(sheet: Locator) {
       await sheet
         .getByRole('button', { name: /^(Close|Cancel sign-in)$/ })
@@ -215,6 +245,7 @@ test('a connector’s sign-in sheet: waiting, the link, then only the result onc
     }
     await signIns.close(sheet);
   }
+  await signIns.end();
 });
 
 test('a connector’s sign-in sheet on a phone at 390 and 320: every state fits @phone', async ({ page }, info) => {
@@ -235,6 +266,7 @@ test('a connector’s sign-in sheet on a phone at 390 and 320: every state fits 
     await page.setViewportSize({ width: 390, height: 700 });
     await signIns.close(sheet);
   }
+  await signIns.end();
   expect(errors).toEqual([]);
 });
 
@@ -271,6 +303,7 @@ test('connect your computer: the command, then connected with the connector, off
   let answer: unknown = WAITING;
   await sheetAnswers(page, () => answer);
   const token = { added: true, custom: true, token: true };
+  await asksAll(page);
   await page.route(/\/api\/agents\/admin\/accounts$/, async (route) => {
     const res = await route.fetch();
     const body = (await res.json()) as { connectors: unknown[] };
@@ -410,6 +443,8 @@ test('the MCP server form on a phone at 320 and 390 rides the keyboard: its fiel
     await keyboard(page, 300);
     // the whole sheet, its fields and its Add sit above the keyboard
     await expect.poll(async () => bottom(await form.boundingBox())).toBeLessThanOrEqual(700 - 300);
+    // it can still be gliding up to its place: the keyboard met it while it opened
+    await atRest(form);
     for (const part of [
       form.getByRole('button', { name: 'Add' }),
       form.getByRole('textbox', { name: 'Name' }),
@@ -488,6 +523,7 @@ test('onboarding: sign-in steps, Finish, then Open T3 signs this browser in (int
   await expect(group(page, '3 · GitHub · optional')).toBeVisible();
   await page.getByRole('button', { name: 'Finish setup' }).click();
   await expect.poll(() => finished).toEqual(['POST']);
+  await asksAll(page);
   await page.route(/\/api\/agents\/sara\/accounts$/, async (route) => {
     const response = await route.fetch();
     const json = (await response.json()) as { onboarding: { done: boolean } };
@@ -654,6 +690,8 @@ async function cardShots(page: Page, info: TestInfo, tag: string) {
     ['fix', 409],
     ['issue', 412],
     ['fresh', 395],
+    ['limit', 411],
+    ['traffic', 410],
   ] as const)
     await shot(name, card(page, n));
   await shot('finished', group(page, 'Finished'));
@@ -671,7 +709,7 @@ test('PR watches: a card per PR on its way to production: a summary, claims and 
   await page.goto('/agents/admin');
   await settled(page);
   const row = page.getByRole('main').getByRole('link', { name: /^PR watches/ });
-  await expect(row).toContainText(/17 running: #412 .+ \+16 · 8 need you/);
+  await expect(row).toContainText(/19 running: #412 .+ \+18 · 8 need you/);
   await row.click();
   await expect(page).toHaveURL(/\/agents\/admin#watches$/);
   await settled(page);
@@ -694,6 +732,33 @@ test('PR watches: a card per PR on its way to production: a summary, claims and 
   await expect(
     card(page, 400).getByRole('button', { name: /^Serves repeat board loads from cache\s*Unclear$/ }),
   ).toBeVisible();
+  // a usage limit holds its checks: the card says when they resume, and the window waits
+  await expect(card(page, 411)).toContainText(/Waiting for the usage limit · resumes .+ · window extended to /);
+  // past its window with claims only traffic can show, it waits for them, and the owner can stop it from there
+  await expect(card(page, 410)).toContainText('Waiting for traffic on 2 claims · checks every 6 h');
+  await expect(card(page, 410).getByRole('button', { name: /^Stop watching/ })).toBeVisible();
+  await expect(
+    card(page, 410).getByRole('button', { name: /^Sends a receipt to the gift recipient\s*Waiting for traffic$/ }),
+  ).toBeVisible();
+  await expect(card(page, 410)).toContainText('Set aside (can’t be checked from production)');
+  await expect(card(page, 410)).toContainText('Set aside by you');
+  // both set-aside rows are collapsed, and open and close the same way
+  const asideRows = [
+    {
+      row: /^Set aside \(can’t be checked from production\)/,
+      words: 'Can’t be checked from production: an email’s words can’t be seen in production logs',
+    },
+    { row: /^Set aside by you/, words: 'Set aside by you: the watch no longer waits for it' },
+  ];
+  for (const { words } of asideRows) await expect(card(page, 410)).not.toContainText(words);
+  for (const { row, words } of asideRows) {
+    await card(page, 410).getByRole('button', { name: row }).click();
+    await expect(card(page, 410)).toContainText(words);
+  }
+  for (const { row, words } of asideRows) {
+    await card(page, 410).getByRole('button', { name: row }).click();
+    await expect(card(page, 410)).not.toContainText(words);
+  }
   await expect(card(page, 400)).not.toContainText('p95 is 315 ms');
   await expect(card(page, 400)).not.toContainText('Checked in');
   await expect(card(page, 409)).toContainText(
@@ -722,7 +787,7 @@ test('PR watches: a card per PR on its way to production: a summary, claims and 
   );
   // a confirm shows the plan: what its checks read and a release call that isn't marked read-only, with its arguments
   await expect(card(page, 403)).toContainText(
-    '#403’s watch asks first. Its checks will read errors, logs, metrics with only the read tools named below, on a quick model, every 15 minutes at first. To see the release it calls deploys/run_query, which isn’t marked read-only, so it could change data. Allow?',
+    '#403’s watch needs your OK for a call that isn’t read-only. To see the release it calls deploys/run_query, which isn’t marked read-only, so it could change data. Its checks read errors, logs, metrics with only the read tools named below (allowed on their own), on a quick model, every 15 minutes at first. Allow?',
   );
   // and each connector's read tools by name, which the Allow covers
   await expect(card(page, 403)).toContainText('Reads logs');
@@ -822,6 +887,53 @@ test('PR watches: PRs watched together are one group card with one Allow, and on
   expect(errors).toEqual([]);
 });
 
+test('PR watches: a claim waiting for traffic is set aside from its sheet, and one set aside is put back (intercepted)', async ({
+  page,
+}, info) => {
+  const errors = await guard(page);
+  const acted: unknown[] = [];
+  await page.route(/\/api\/agents\/admin\/watches\/act$/, async (route) => {
+    acted.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ok: true, message: '(test) not sent' } });
+  });
+  await page.goto('/agents/admin#watches');
+  await settled(page);
+  await card(page, 410)
+    .getByRole('button', { name: /^Sends a receipt to the gift recipient/ })
+    .click();
+  const sheet = detail(page);
+  await expect(sheet).toContainText(
+    'No order with a gift flag has been placed yet · checks go on until traffic shows it',
+  );
+  await expect(sheet).toContainText('The watch stops waiting for it; you can put it back.');
+  if (shots) {
+    await still(sheet);
+    await page.screenshot({ path: shotName(info, '/agents/admin#watches-claim-waiting') });
+  }
+  await sheet.getByRole('button', { name: 'Set aside', exact: true }).click();
+  await expect.poll(() => acted.length).toBe(1);
+  await page.keyboard.press('Escape');
+  await expect(sheet).toBeHidden();
+  await card(page, 410)
+    .getByRole('button', { name: /^Set aside by you/ })
+    .click();
+  await card(page, 410)
+    .getByRole('button', { name: /^Attaches the receipt as a PDF/ })
+    .click();
+  await expect(sheet).toContainText('Set aside by you: the watch no longer waits for it');
+  if (shots) {
+    await still(sheet);
+    await page.screenshot({ path: shotName(info, '/agents/admin#watches-claim-aside') });
+  }
+  await sheet.getByRole('button', { name: 'Put it back' }).click();
+  await expect.poll(() => acted.length).toBe(2);
+  expect(acted).toEqual([
+    { id: 'w-traffic', action: 'aside', claim: 'receipt-gift' },
+    { id: 'w-traffic', action: 'aside', claim: 'receipt-pdf', undo: true },
+  ]);
+  expect(errors).toEqual([]);
+});
+
 test('PR watches: several pull requests, one a line, start together (intercepted) @one-theme', async ({
   page,
 }, info) => {
@@ -875,6 +987,8 @@ for (const width of [390, 320])
     await keyboard(page, 300);
     // the field and its Watch button sit above the keyboard
     await expect.poll(async () => bottom(await sheet.boundingBox())).toBeLessThanOrEqual(700 - 300);
+    // it can still be gliding up to its place: the keyboard met it while it opened
+    await atRest(sheet);
     for (const part of [sheet.getByRole('button', { name: 'Watch', exact: true }), field]) {
       const box = await part.boundingBox();
       expect(box?.y).toBeGreaterThanOrEqual(0);
@@ -893,6 +1007,7 @@ test('PR watches: a tap opens the full words behind a claim, an issue, a line of
 }, info) => {
   const errors = await guard(page);
   // the fixture hub has no T3 to link: give each watch's chats a link
+  await asksAll(page);
   await page.route(/\/api\/agents\/admin\/watches$/, async (route) => {
     const response = await route.fetch();
     const body = (await response.json()) as { watches: { link: string; checks: { link: string } }[] };
@@ -980,6 +1095,7 @@ test('PR watches: a tap opens the full words behind a claim, an issue, a line of
 
 test('PR watches: none yet says what a watch is and how to start one @one-theme', async ({ page }, info) => {
   const errors = await guard(page);
+  await asksAll(page);
   await page.route(/\/api\/agents\/admin\/watches$/, (route) =>
     route.fulfill({ json: { watches: [], connectors: [], repoHours: {}, waiting: 0 } }),
   );

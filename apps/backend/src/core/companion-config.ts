@@ -5,7 +5,6 @@
 // Accounts and its `watch` command load the watches) never opens the companion's files or database. Each handle reads the
 // registered config when it is used, so a spy on it is seen at once.
 import { join } from 'node:path';
-import { DM_LINES, RECENT_DM_MS, RECENT_MS } from '@agentlab/platform/chat'; // a new message's context
 import { secretsIn } from '@agentlab/platform/chat/secret';
 import { CompanionStore, normalise, type ConfigSnapshot, type GithubPair } from '@agentlab/platform/companion';
 import type { ChannelSetting } from '@agentlab/core/channels';
@@ -15,7 +14,14 @@ import { logger } from '@agentlab/platform/log';
 import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { Context, Layer } from 'effect';
 import { provide } from './companion-runtime.ts';
-import { Attached, allModes, featureTable, keyFor, settingsSchema } from './utils/companion-schema.ts';
+import {
+  Attached,
+  OUTBOX_KEEP_DEFAULT_DAYS,
+  allModes,
+  featureTable,
+  keyFor,
+  settingsSchema,
+} from './utils/companion-schema.ts';
 import { lazy, registry } from './utils/lazy.ts';
 
 // What the companion reads of the process, and how its settings are kept (the companions feature's settings service).
@@ -24,6 +30,8 @@ export interface CompanionConfigOptions {
   settings: {
     value(key: string): unknown; // a setting's value as the settings rule reads it (else its default)
     set(values: Record<string, unknown>): void; // the companion's own change of its settings
+    stored(key: string): unknown; // what is saved under a key as it was saved, undefined when nothing is
+    retire(keys: readonly string[]): void; // takes retired keys out of the saved settings
     // the hub's or the host's change (contracts' hubCompanion.settings): -> the new version; throws a refusal's reason
     patch(change: SettingsPatch): number;
   };
@@ -104,6 +112,12 @@ function build({ env, settings: kept }: CompanionConfigOptions) {
     kept.set(values);
   };
 
+  // What is saved under a key as it was saved (undefined when nothing is), and taking a retired key out: for an upgrade.
+  const stored = (key: string): unknown => kept.stored(key);
+  const retire = (keys: readonly string[]): void => {
+    kept.retire(keys);
+  };
+
   // The hub's or the host's change of its settings, checked first.
   const patchSettings = (change: SettingsPatch): number => kept.patch(change);
 
@@ -176,6 +190,18 @@ function build({ env, settings: kept }: CompanionConfigOptions) {
   };
 
   const autoRetry = (): boolean => api.setting('auto_retry') === true;
+
+  // Days its sent messages and activity are kept (hub setting, applies live); 0: forever.
+  const retentionDays = (): number => {
+    const n = Math.trunc(Number(api.setting('retention')));
+    return Number.isNaN(n) || n < 1 ? 0 : n;
+  };
+
+  // Days a finished task's or review's outbox files are kept (hub setting, applies live); the default when it reads wrong.
+  const outboxKeepDays = (): number => {
+    const n = Math.trunc(Number(api.setting('outbox_keep')));
+    return Number.isNaN(n) || n < 1 ? OUTBOX_KEEP_DEFAULT_DAYS : n;
+  };
 
   const org = (): string => text('org') || 'the company';
 
@@ -255,9 +281,6 @@ function build({ env, settings: kept }: CompanionConfigOptions) {
     AGENT_RESTART_MS: 5 * MINUTE_MS, // an agent gone this long is an outage, not a restart (a reload or a recreate)
     STATUS_EVERY_MS: 8 * SECOND_MS, // minimum between live edits of a thinking line
     REQ_SETTLE_MS: 20 * SECOND_MS, // wait for a burst of messages to the owner to finish
-    DM_LINES,
-    RECENT_MS,
-    RECENT_DM_MS,
     HISTORY_DAYS: 3,
     OWNER_MODES,
     ALL_MODES,
@@ -266,6 +289,8 @@ function build({ env, settings: kept }: CompanionConfigOptions) {
     log,
     setting,
     setSettings,
+    stored,
+    retire,
     patchSettings,
     mode,
     config,
@@ -283,6 +308,8 @@ function build({ env, settings: kept }: CompanionConfigOptions) {
     hasAccess,
     giveAccess,
     autoRetry,
+    retentionDays,
+    outboxKeepDays,
     org,
     defaultProject,
     replaceChannel,

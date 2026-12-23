@@ -122,6 +122,7 @@ describe('a run', () => {
     await w.look();
     expect(w.stage()).toBe('merged');
     expect(w.github.calls).toContainEqual(['pr', 'merge']);
+    expect(w.t3.settledChats.toSorted()).toEqual(['t1', 't2']); // a merged run's chats leave the owner's active list
 
     // every report reached Docket once, in order
     const seqs = w.link.got.map((r) => r.seq ?? 0);
@@ -412,6 +413,7 @@ describe('stopping', () => {
       detail: 'stopped by owner',
       halt: { state: 'halted', why: "T3 shows the chat's run settled (status interrupted)" },
     });
+    expect(w.t3.settledChats).toEqual(['t1']); // settled once its stop was seen: never while it was halting
     const reports = w.link.got.length;
     await w.do('stop', stopRun('run1', 'owner')); // a stopped run stays as it is
     await w.look();
@@ -566,7 +568,8 @@ describe('prompts', () => {
     expect(a).toContain('docket/age-1-fix-login');
     expect(b).toContain('docket/age-2-fix-login');
     expect(a).toContain('Helpers you start through T3 (its delegate tool with a worktree) get checkouts of their own');
-    for (const text of [a, b, fixPrompt(w.deps, 'run1', facts, 1, 3)]) expect(text).not.toContain('worktree add');
+    for (const text of [a, b, fixPrompt(w.deps, 'run1', facts, 1, 3, 'changes')])
+      expect(text).not.toContain('worktree add');
     expect(folder(w.deps, 'run1')).not.toBe(folder(w.deps, 'run2'));
   });
 });

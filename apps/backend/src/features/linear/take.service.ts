@@ -74,6 +74,10 @@ export class LinearTakeService extends Context.Service<LinearTakeService, Linear
         const change = remote.stateChange;
         const at = Date.parse(change?.at ?? remote.updatedAt);
         if (yield* issues.isOurs(issue.id, 'state', at)) return issue;
+        // Linear still shows the state Docket pushed for the status it has now (a push that changed nothing there, as
+        // when the status shares its state with another, leaves an older history entry): that is no move
+        const last = yield* issues.lastPush(issue.id, 'state');
+        if (last && last.value === remote.stateId && last.pushedMs >= issue.entered) return issue;
         const waiting = issue.linearSync.state === 'pending';
         if (waiting && (at <= issue.updated || change?.person?.id === me.id)) return issue;
         const email = change?.person
@@ -177,7 +181,11 @@ export class LinearTakeService extends Context.Service<LinearTakeService, Linear
         const local = yield* issues.ofLinear(board.id, remote.id);
         if (isStale(local?.linearSeen ?? 0, remote, fromPull)) return false;
         const fields = fieldsOf(board, remote, yield* projectFor(board, remote.project));
-        const status = statusFor(yield* boards.statuses(board.id), { id: remote.stateId, type: remote.stateType });
+        const status = statusFor(yield* boards.statuses(board.id), {
+          id: remote.stateId,
+          name: remote.stateName,
+          type: remote.stateType,
+        });
         const who: PersonWho = { kind: 'person', email: board.owner, admin: false };
         let issue: IssueRow;
         if (!local) {

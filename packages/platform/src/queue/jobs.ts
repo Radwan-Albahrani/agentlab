@@ -34,6 +34,7 @@ import {
   SYSTEM,
   whichCancelled,
 } from './control.ts';
+import { recoverJob, type Resumable, type Resume } from './stalled.ts';
 import type { Named } from './view.ts';
 import { JOB_DEFAULTS, RELEASE_AFTER_MS, WORKER_DEFAULTS } from './defaults.ts';
 
@@ -114,15 +115,38 @@ export async function add<S extends z.ZodType>(
 export interface Handler {
   readonly def: JobDef;
   readonly run: (data: unknown, job: Job, cancelled: AbortSignal) => Promise<unknown>;
+  // what a job of this kind has left to do once its worker kept going away (stalled.ts); none: it starts over, counted
+  readonly resume?: Resumable;
 }
 
 // A job kind and what runs it; its data reaches `run` already checked against its schema. `cancelled` aborts when a
-// person cancels the job: the handler stops what it started (a chat, a process) and returns or throws.
+// person cancels the job: the handler stops what it started (a chat, a process) and returns or throws. `resume` says,
+// from the job's data, whether its work goes on without it (a started chat) once its worker went away: the job then
+// goes back in line however often that happens, the moment BullMQ fails it as stalled and again on the next start.
 export function handle<S extends z.ZodType>(
   def: JobDef<S>,
   run: (data: z.output<S>, job: Job, cancelled: AbortSignal) => Promise<unknown>,
+  resume?: (data: z.output<S>, job: Job) => Resume | Promise<Resume>,
 ): Handler {
-  return { def, run: (data, job, cancelled) => run(data as z.output<S>, job, cancelled) };
+  const parsed = (job: Job): z.ZodSafeParseResult<z.output<S>> => def.schema.safeParse(job.data);
+  return {
+    def,
+    run: (data, job, cancelled) => run(data as z.output<S>, job, cancelled),
+    ...(resume
+      ? {
+          resume: (job: Job) => {
+            const data = parsed(job);
+            return data.success ? resume(data.data, job) : 'lost'; // data that does not fit is a bug no retry fixes
+          },
+        }
+      : {}),
+  };
+}
+
+// The `resume` of a queue's handlers as one function of the job (a kind with none starts over, counted).
+export function resumeOf(handlers: readonly Handler[]): Resumable {
+  const by = new Map(handlers.map((h) => [h.def.name, h.resume]));
+  return (job) => by.get(job.name)?.(job) ?? 'again';
 }
 
 // --- a job's run, its cancel and its worker's stop -------------------------------------------------------------------
@@ -315,6 +339,13 @@ export function workerOf(
       job.remove().catch(() => undefined);
     }
     if (job?.repeatJobKey) scheduleRan(worker, job.repeatJobKey, false, error.message).catch(() => undefined);
+    // BullMQ fails a stalled job a minute after the restart that left it so, after the start's look at the failed ones:
+    // one whose work goes on is put back in line now, not at the next restart
+    const resume = job ? byName.get(job.name)?.resume : undefined;
+    if (job && resume && !worker.closing) {
+      runs ??= queueOf(queue, connection);
+      recoverJob(runs, job, resume).catch(() => undefined);
+    }
   });
   worker.on('completed', (job) => {
     if (!job.repeatJobKey) return;

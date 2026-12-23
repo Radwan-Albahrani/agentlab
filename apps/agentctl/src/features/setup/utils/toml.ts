@@ -1,5 +1,5 @@
 // cluster.toml for setup's answers, and the summary shown before it is written.
-import { FIRST_PORT, HUB_PORT, PORT_STEP, REACH, TOOLS, type Answers } from './setup.ts';
+import { DEFAULT_NETBIRD_URL, FIRST_PORT, HUB_PORT, PORT_STEP, REACH, TOOLS, type Answers } from './setup.ts';
 
 const q = (v: unknown): string => JSON.stringify(v);
 
@@ -33,6 +33,16 @@ export const tomlText = (a: Answers): string => {
   lines.push('', '[auth]', `mode = ${q(mode)}`, `admins = [${q(a.admin ?? null)}]`);
   if (a.allow_domains?.length) lines.push(`allow_domains = ${pyList(a.allow_domains)}`);
   if (mode === 'tinyauth') lines.push('', '[auth.tinyauth]', `domain = ${q(a.tinyauth_domain ?? null)}`);
+  if (mode === 'netbird') {
+    lines.push('', '[auth.netbird]', `address = ${q(a.netbird_address ?? '')}   # this machine on the NetBird network`);
+    if (a.netbird_url && a.netbird_url !== DEFAULT_NETBIRD_URL) lines.push(`management_url = ${q(a.netbird_url)}`);
+    if (a.netbird_users_group) lines.push(`users_group = ${q(a.netbird_users_group)}`);
+    lines.push(
+      '# pin each person to their NetBird user (agentctl doctor prints the lines):',
+      '# [auth.netbird.users]',
+      '# "sara@example.com" = "<NetBird user id>"',
+    );
+  }
   if (mode === 'cloudflare-access') {
     const note = a.network === 'private' ? '   # only through the Cloudflare One client' : '';
     lines.push('', '[auth.cloudflare]', `network = ${q(a.network)}${note}`);

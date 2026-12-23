@@ -1,4 +1,5 @@
 import { seenBuild } from '@/shared/utils/newVersion';
+import { readsHeld, takeFirst } from './first';
 import type { T3Agent } from '@/shared/utils/t3';
 import type { AgentCompanions, Device, PairLink } from '@agentlab/core/accounts';
 import type {
@@ -33,9 +34,11 @@ import type {
   Instructions,
   Routing,
   RoutingTry,
+  SentPage,
   Task,
   TaskPage,
   TaskQuery,
+  VacationPage,
 } from '@agentlab/core/hub-companions';
 import type { ActivityFilter } from '@agentlab/core/hub-parts';
 import type {
@@ -55,6 +58,7 @@ import type {
 } from '@agentlab/core/hub-system';
 import type { PeoplePage } from '@agentlab/core/hub-people';
 import type { JobView } from '@agentlab/core/jobs';
+import type { QaKits } from '@agentlab/core/qa-kits';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -126,16 +130,26 @@ function upload<R>(url: string, file: Blob, onProgress?: (done: number) => void)
   });
 }
 
-export const get = <R>(url: string) => request<R>(url);
+/** GET an answer: the one sent inside the page when it has it, else the hub's now. */
+export const get = async <R>(url: string): Promise<R> => {
+  await readsHeld();
+  const sent = takeFirst(url);
+  return sent === undefined ? request<R>(url) : (sent as R);
+};
 
-/** POST a JSON action; resolves to the toast text. */
-export async function post(url: string, body: Record<string, unknown> = {}): Promise<string> {
+/** POST a JSON action; resolves to the hub's word, '' when it said none. */
+export async function postWord(url: string, body: Record<string, unknown> = {}): Promise<string> {
   const r = await request<{ message?: string }>(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
-  return r.message || 'Done';
+  return r.message ?? '';
+}
+
+/** POST a JSON action; resolves to the toast text. */
+export async function post(url: string, body: Record<string, unknown> = {}): Promise<string> {
+  return (await postWord(url, body)) || 'Done';
 }
 
 /** POST and return the server's data instead of a toast text. */
@@ -160,6 +174,7 @@ export const api = {
   agents: () => get<Agents>('/api/agents'),
   agent: (name: string) => get<AgentPage>(`/api/agents/${name}`),
   accounts: (name: string) => get<AccountsPage>(`/api/agents/${name}/accounts`),
+  qaKits: (name: string) => get<QaKits>(`/api/agents/${name}/qa-kits`),
   envValue: (name: string, key: string) =>
     get<{ value: string | null }>(`/api/agents/${name}/accounts/env-value?${q({ k: key })}`),
   devices: (name: string) => get<{ devices: Device[] }>(`/api/agents/${name}/devices`),
@@ -174,11 +189,13 @@ export const api = {
   people: (find: string) => get<PeoplePage>(`/api/people${find ? `?find=${encodeURIComponent(find)}` : ''}`),
   companion: (name: string) => get<Companion>(`/api/companions/${name}`),
   companionSecrets: (name: string) => get<CompanionSecrets>(`/api/companions/${name}/secrets`),
+  companionVacation: (name: string) => get<VacationPage>(`/api/companions/${name}/vacation`),
   companionCases: (name: string, show: string, limit: number) =>
     get<CasePage>(`/api/companions/${name}/cases?show=${show}&limit=${limit}`),
+  companionSent: (name: string) => get<SentPage>(`/api/companions/${name}/sent`),
   companionTasks: (name: string, f: TaskQuery) =>
     get<TaskPage>(
-      `/api/companions/${name}/tasks?${q({ kind: f.kind, outcome: f.outcome, who: f.who, page: String(f.page), limit: String(f.limit) })}`,
+      `/api/companions/${name}/tasks?${q({ kind: f.kind, outcome: f.outcome, who: f.who, page: String(f.page), limit: String(f.limit), q: f.q ?? '' })}`,
     ),
   companionTask: (name: string, id: string) => get<Task>(`/api/companions/${name}/tasks/${encodeURIComponent(id)}`),
   companionSecretValue: (name: string, file: string) =>

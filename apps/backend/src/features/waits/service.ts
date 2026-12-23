@@ -27,6 +27,7 @@ import { T3 } from '@agentlab/t3';
 import { isRecord } from '@agentlab/platform/utils/json';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { AgentQueue } from '@/core/queue.ts';
+import { briefs } from '@/features/briefs/index.ts';
 import { WaitsRepository } from './repository.ts';
 import { jobId } from './utils/ids.ts';
 import { moveWait } from './utils/moves.ts';
@@ -36,15 +37,6 @@ import { isOpen } from './machine.ts';
 import { MAX_TRIES, resume } from './utils/resume.ts';
 import { settledIn, stoppedIn, type Stopped } from './utils/stopped.ts';
 
-// What a stopped chat is told: a bare "continue" let a lead read its helpers' limit errors as failures and redo their
-// work alone.
-export const NUDGE =
-  'Continue: the usage limit that stopped this chat has reset (agentlab restarts chats a limit stopped). Nothing ' +
-  'failed: this chat and every helper it started (subagents, T3 child threads, delegated tasks) stopped only because ' +
-  'of the limit. Pick up exactly where you left off. Before anything else, check each helper you started: T3 child ' +
-  'threads are told to continue too, so wait for their reports as planned; start again, with the same brief, any ' +
-  "subagent whose run ended on the limit error. Do not take a helper's work over yourself or treat it as failed " +
-  'because of that error.';
 export const DROPPED = 'started again before it was due';
 // {run: {data, at}}: the nudges the owner cancelled, as the Accounts app kept them before (carryOverCancelled)
 export const CANCELLED = `${PREFIX}:resumer:cancelled`;
@@ -201,7 +193,8 @@ export class WaitsService extends Context.Service<
       stoppedNow,
       settledNow,
       sayContinue: (thread) =>
-        t3.nudge(thread, NUDGE).pipe(
+        // what a stopped chat is told: a bare "continue" let a lead read its helpers' limit errors as failures
+        t3.nudge(thread, briefs.resume('limit')).pipe(
           Effect.as({ ok: true, detail: '' }),
           Effect.catch((e) => Effect.succeed({ ok: false, detail: e.why })),
         ),

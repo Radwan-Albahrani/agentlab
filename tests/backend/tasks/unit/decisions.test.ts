@@ -93,7 +93,7 @@ test('a yes from the hub runs the buttons own handler', async () => {
   await answer(only(task).id, true);
   expect(approvals(task)).toEqual(['approved']);
   expect(followed[0]).toStartWith('APPROVED'); // as if the button was pressed
-  const card = JSON.stringify(bot.updates.at(-1)); // the card in Slack: its buttons gone, saying who decided
+  const card = JSON.stringify(bot.updates.findLast((u) => JSON.stringify(u).includes('Approved'))); // the card in Slack: its buttons gone, saying who decided
   expect(card).toContain('Approved');
   expect(card).not.toContain('errand_approve');
   const done = only(task);
@@ -414,6 +414,8 @@ const OWNER_BUTTONS = [
   'errand_stop',
   'reply_send',
   'reply_skip',
+  'reply_change',
+  'reply_edit',
   'cred_send',
   'cred_skip',
   'post_send',

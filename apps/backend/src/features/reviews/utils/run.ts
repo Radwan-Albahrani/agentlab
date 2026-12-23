@@ -1,7 +1,8 @@
 // What the reviews queue runs: a `review` job (its start retried with backoff, a restarted job continuing the chat it
 // started) holds one of the queue's slots until the review ends, and the batch's one "All N reviews done" is its
-// `review-batch` job, the parent of the batch's review jobs (a flow). The jobs themselves are in queue.ts.
-import { delayUntil, handle, idle } from '@agentlab/platform/queue';
+// `review-batch` job, the parent of the batch's review jobs (a flow). The jobs themselves are in queue.ts; whether one
+// may start now is the gate's (request.ts startGate).
+import { delayUntil, handle, idle, type Resume } from '@agentlab/platform/queue';
 import { errorText } from '@agentlab/platform/utils/text';
 import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { DelayedError, UnrecoverableError, type Job } from 'bullmq';
@@ -9,21 +10,17 @@ import type { z } from 'zod';
 import { GitHubError } from '@/features/github/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import type { ReviewEntry } from './shapes.ts';
-import { batchJob, reviewJob, ReviewData, type BatchData } from '@/features/reviews/jobs.ts';
-import { barredEntry, batch, keepEnded, run, verdictOf } from './batch.ts';
-import { finished } from './card.ts';
+import { batchJob, reviewJob, type BatchData, type ReviewData } from '@/features/reviews/jobs.ts';
+import { batch, keepEnded, notStarted, run, verdictOf } from './batch.ts';
+import { finished } from './view.ts';
 import { finish, wrapUp } from './finish.ts';
-import { config, COMP, log, machine, save, state } from './host.ts';
-import { joinBatch } from './join.ts';
-import { OFF } from './lookup.ts';
+import { HOLD_JOB_TEXT, OFF } from './gate.ts';
+import { COMP, config, log, machine, save, state, taskOf } from './host.ts';
+import { resume } from './lifecycle.ts';
 import { openChat, PrNotOpenError, ReviewsOffError, StartFailedError } from './open.ts';
-import { publishing } from './posted.ts';
-import { batchIdOf, dataOf, enqueue, jobIdFor, jobState, onQueue, reviewsQueue } from './queue.ts';
+import { batchIdOf, jobState, onQueue, reviewsQueue } from './queue.ts';
 import type { Queued } from './read.ts';
-import { held, working } from './slots.ts';
-
-const AGENT_WAIT_MS = 15 * SECOND_MS; // a start waits this long while the agent restarts, without using up a try
-const SLOT_LOOK_MS = 3 * SECOND_MS; // a start waits this long for "Reviews at a time" to have room, without using up a try
+import { adopt, barredEntry, requeue, startGate } from './request.ts';
 
 // The entry a review job runs, in the current batch.
 function entryOf(jobId: string): ReviewEntry | null {
@@ -57,7 +54,7 @@ async function declined(e: ReviewEntry): Promise<string> {
 // The PR closed before its review started: the review ends stopped (whoever asked for it hears why), not failed, and its
 // job completes, so nothing lands in Needs you.
 async function notOpen(e: ReviewEntry, error: PrNotOpenError): Promise<string> {
-  await finish(e, 'stopped', `${error.message}: nothing to review.`);
+  await finish(e, 'stopped', `${error.message}.`);
   return 'stopped';
 }
 
@@ -66,7 +63,7 @@ async function notOpen(e: ReviewEntry, error: PrNotOpenError): Promise<string> {
 export async function declineQueued(): Promise<void> {
   if (config.reviewsOn()) return;
   for (const e of run()) {
-    if (e.state !== 'queued' || e.task || !barredEntry(e)) continue;
+    if (!notStarted(e) || !barredEntry(e)) continue;
     if (onQueue() && e.job) {
       const job = await reviewsQueue().getJob(e.job);
       if (job && (await job.isActive())) continue;
@@ -84,12 +81,10 @@ export async function runReview(data: z.output<typeof ReviewData>, job: Job, can
   const item: Queued = { id: data.id, repo: data.repo, number: data.number, origin: data.origin };
   if (!data.task) {
     let e = entryOf(id);
-    if (!e || verdictOf(e)) e = await joinBatch(item, id); // retried after it failed, or its batch ended
-    if (barredEntry(e)) return declined(e);
-    if (!(await t3.agentUp())) await later_(job, AGENT_WAIT_MS, 'the agent is restarting');
-    // a slot of the queue is not enough: reviews working (or held, and first in line) fill "Reviews at a time" too
-    if (onQueue() && working().length + held().length >= config.reviewSlots())
-      await later_(job, SLOT_LOOK_MS, 'a free slot');
+    if (!e || verdictOf(e)) e = await adopt(item, id); // retried after it failed, or its batch ended
+    const decision = await startGate(e, id);
+    if (decision.kind === 'refuse') return declined(e);
+    if (decision.kind === 'hold') await later_(job, decision.retryMs, HOLD_JOB_TEXT[decision.why] ?? decision.why);
     try {
       const k = await openChat(item, e, id);
       await job.updateData({ ...data, task: k });
@@ -112,10 +107,11 @@ export async function runReview(data: z.output<typeof ReviewData>, job: Job, can
   for (;;) {
     const x = entryOf(id);
     const v = x ? verdictOf(x) : 'gone';
-    if (v && !publishing.has(x?.task ?? '')) return v;
+    if (v) return v;
     // a review paused on a limit or a sign-in keeps its slot: its chat is woken outside this queue, so a freed slot would
     // let another review start beside the resumed ones
-    if (x?.state === 'waiting') await delayUntil(Date.now() + LOOK_AGAIN_MS, 'an answer');
+    if (x?.state === 'waiting' && x.wait?.why === 'owner_answer')
+      await delayUntil(Date.now() + LOOK_AGAIN_MS, 'an answer');
     await idle(config.POLL_MS);
   }
 }
@@ -124,7 +120,7 @@ export async function runReview(data: z.output<typeof ReviewData>, job: Job, can
 // T3's database shows the chat settled, else failed with its chat still running.
 async function stopCancelled(id: string, job: Job, by: string): Promise<void> {
   try {
-    const task = state.tasks[(job.data as { task?: string }).task ?? ''];
+    const task = taskOf((job.data as { task?: string }).task ?? '');
     let why = '';
     if (task?.thread) {
       machine.stopSent(task); // the interrupt this causes is no restart's cut
@@ -134,8 +130,9 @@ async function stopCancelled(id: string, job: Job, by: string): Promise<void> {
         why = `T3 still shows it running after ${t3.SETTLE_WAIT_MS / SECOND_MS} s`;
     }
     const e = entryOf(id);
-    if (e && !verdictOf(e) && why) await finish(e, 'failed', `Cancelled by ${by}, but ${why}: stop it in T3`);
-    else if (e && !verdictOf(e)) await finish(e, 'stopped', `Cancelled by ${by}`);
+    if (e && !verdictOf(e) && why)
+      await finish(e, 'failed', `Cancelled by ${by}, but ${why}: stop it in T3`, '', null, by);
+    else if (e && !verdictOf(e)) await finish(e, 'stopped', `Cancelled by ${by}`, '', null, by);
   } catch (error) {
     log.warn('stopping a cancelled review:', id, errorText(error));
   }
@@ -143,13 +140,20 @@ async function stopCancelled(id: string, job: Job, by: string): Promise<void> {
 
 const LOOK_AGAIN_MS = MINUTE_MS; // between looks at a review that waits on the owner
 
-// Whether a review job that failed only because restarts left it stalled can go on: it has not opened its chat yet,
-// or that chat is still known here (the run again follows it, never opens another).
-export function resumable(job: Job): boolean {
-  if (job.name !== reviewJob.name) return true;
-  const data = ReviewData.safeParse(job.data);
-  if (!data.success) return false;
-  return !data.data.task || Boolean(state.tasks[data.data.task]);
+// What a review job has left to do once its worker went away (a restart, a crash): the review's chat runs in the agent and
+// the companion's pass follows it, so a job that opened its chat only holds the review's slot until it ends, and its
+// run again picks that up (a review that ended meanwhile completes it, never posting again): no restart counts against
+// it. One that has not opened its chat starts over, and the chat's start is keyed by the job's id, so it is never
+// opened twice. The pick-up is recorded on the review.
+export function resumeReview(data: z.output<typeof ReviewData>, job?: Job): Resume {
+  const how: Resume = !data.task ? 'again' : taskOf(data.task) ? 'continues' : 'lost';
+  const e = entryOf(job?.id ?? '');
+  if (e)
+    resume(
+      e,
+      how === 'again' ? 'its start begins again' : how === 'continues' ? 'its chat carries on' : 'its chat is gone',
+    );
+  return how;
 }
 
 // The batch's end, once every review in it ended (its children ran) and no stack has more to come.
@@ -166,18 +170,15 @@ export async function runBatch(_data: z.output<typeof BatchData>, job: Job): Pro
   save();
 }
 
-export const reviewHandlers = [handle(reviewJob, runReview), handle(batchJob, runBatch)];
+export const reviewHandlers = [handle(reviewJob, runReview, resumeReview), handle(batchJob, runBatch)];
 
-// A batch entry still queued whose job is gone (or that never had one: queued by the Python companion) goes back in
+// A batch entry not started whose job is gone (or that never had one: queued by the Python companion) goes back in
 // line: nothing else would ever start it.
 export async function requeueLost(): Promise<void> {
   const entries = [...run()];
   for (const e of entries) {
-    if (e.state !== 'queued' || e.task) continue;
+    if (!notStarted(e)) continue;
     if (e.job && (await jobState(e)).state !== 'gone') continue;
-    e.job ??= jobIdFor({ ...dataOf(e, null), origin: null }, `lost-${batch()?.card ?? ''}`);
-    save();
-    log.info('review back in the queue:', e.id);
-    await enqueue(e);
+    await requeue(e);
   }
 }

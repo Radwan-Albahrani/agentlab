@@ -370,11 +370,14 @@ function utilsFile(root: string, file: string, feature: string): Found[] {
       ];
 }
 
+// Features that only build text from what they are given (the utils files are pure): they need no service.
+const TEXT_ONLY: ReadonlySet<string> = new Set(['briefs']);
+
 function featureShape(root: string, f: Feature): Found[] {
   const out: Found[] = [];
   const own = f.roleFiles.filter((file) => roleOf(file) !== 'index');
   const classRoles = own.filter((file) => roleOf(file) in CLASS_ROLES);
-  if (!own.some((file) => roleOf(file) === 'service'))
+  if (!own.some((file) => roleOf(file) === 'service') && !TEXT_ONLY.has(f.name))
     out.push({ feature: f.name, rule: 'effect-feature', file: f.dir, why: 'the feature has no service' });
   for (const file of own) {
     const role = roleOf(file);

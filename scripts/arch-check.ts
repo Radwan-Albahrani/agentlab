@@ -17,6 +17,12 @@ export type Rule =
   | 'effect-errors'
   | 'role-shape'
   | 'console'
+  | 'raw-post'
+  | 'send-audience'
+  | 'place-pick'
+  | 'review-service'
+  | 'chat-state'
+  | 'prompt-text'
   | 'entry-import'
   | 'entry-folder'
   | 'layer-up'
@@ -48,19 +54,23 @@ export const ENTRIES: Record<string, string[]> = {
   ),
   docket: words('people boards issues comments files linear agent-link runs mentions companions inbox docket-mcp'),
   accounts: words(
-    'agent-settings agents sign-ins models connectors code-index workspace pairing chats waits runs mentions reviews watches agent-link docket-mcp companions channels github keepalive',
+    'agent-settings agents sign-ins models connectors code-index workspace pairing chats waits runs mentions reviews watches agent-link docket-mcp companions channels github keepalive qa-kits',
   ),
-  companion: words('companions tasks cases posts outbox channels chats reviews github watches jobs'),
+  companion: words('companions tasks cases posts outbox channels chats chat-state reviews github watches jobs briefs'),
   channels: words('channels'),
   gate: words('sessions pairing'),
   host: words(
     'alerts channels cleanup companions deps deploys events jobs secrets stacks storage t3-frontend throttle',
   ),
   't3-frontend': words('t3-frontend'),
-  'agent-tools': words('agent-settings cleanup throttle toolbox watches channels companions'),
+  'agent-tools': words('agent-settings cleanup throttle toolbox watches channels companions review-guard'),
 };
 
 const CONSOLE = /\bconsole\.\w+/;
+const RAW_POST = /\bchat\.(?:post|startThread|postMessage|noteOnly|upload)\(/g;
+const RAW_POST_HEAD = /\bchat\.startThread\(/g;
+// a message to a person goes through channels' send, which records it; only the chat apps' own feature posts raw, and the
+// conversations feature opens a thread (a conversation's head) itself
 // an Effect is run only by an entry (or a CLI's main.ts); a feature or core file runs none (the entry's Runner does)
 const RUN_EFFECT =
   /\b(?:Effect|Runtime)\s*\.\s*run(?:Promise|Sync|Fork|SyncExit|PromiseExit|Callback)\b|\.\s*run(?:Promise|Sync|Fork|SyncExit|PromiseExit)\s*\(/;
@@ -163,6 +173,345 @@ function consoleCalls(root: string, place: string, file: string): Violation[] {
       ];
     return [];
   });
+}
+
+function rawPosts(file: string, root: string): Violation[] {
+  const f = featureOf(file);
+  if (!f || f.feature === 'channels') return [];
+  const text = readFileSync(join(root, file), 'utf8');
+  if (!/chat\.(?:post|startThread|postMessage|noteOnly|upload)\(/.test(text)) return [];
+  const code = transpilerFor(file).transformSync(text);
+  const opens = f.feature === 'conversations' ? (code.match(RAW_POST_HEAD)?.length ?? 0) : 0;
+  const count = (code.match(RAW_POST)?.length ?? 0) - opens;
+  if (count <= 0) return [];
+  return [
+    {
+      place: 'apps/backend',
+      feature: f.feature,
+      rule: 'raw-post',
+      file,
+      why: `${count} raw chat.post calls; a message goes through channels' send, so it is recorded`,
+    },
+  ];
+}
+
+// Every message says who may read it. A `send({...})` object names its `audience` (or spreads an Aim, which carries it),
+// and nothing casts a message into an Outgoing to get round the type.
+const SEND_CALL = /(?<![\w$.])(?:send|note)\(\s*\{/g;
+const SENDS_FROM_CHANNELS =
+  /import\s*\{[^}]*\b(?:send|note|Outgoing|Aim|Note)\b[^}]*\}\s*from\s*'@\/features\/channels\//;
+const OUTGOING_CAST = /\bas\s+(?:Outgoing|Aim|Note)\b/;
+
+// The text between the braces of the object that opens at `open`, without what is nested in it or quoted in it.
+function ownKeys(code: string, open: number): string {
+  return scanObject(code, open).own;
+}
+
+// The own keys of the object that opens at `open`, and what each of its spreads starts with (`...(await a.aim(`).
+function scanObject(code: string, open: number): { own: string; spreads: string[] } {
+  let depth = 0;
+  let own = '';
+  const spreads: string[] = [];
+  for (let i = open; i < code.length; i++) {
+    const c = code[i] ?? '';
+    if (c === "'" || c === '"' || c === '`') {
+      const from = i;
+      for (i++; i < code.length && code[i] !== c; i++) if (code[i] === '\\') i++;
+      if (depth === 1 && i - from <= 12) own += code.slice(from, i + 1); // a short word (an audience) stays readable
+      continue;
+    }
+    if (depth === 1 && code.startsWith('...', i)) spreads.push(code.slice(i, i + 80));
+    if (c === '{' || c === '[' || c === '(') depth++;
+    else if (c === '}' || c === ']' || c === ')') {
+      depth--;
+      if (depth === 0) return { own, spreads };
+    } else if (depth === 1) own += c;
+  }
+  return { own, spreads };
+}
+
+function sendAudience(file: string, root: string): Violation[] {
+  const f = featureOf(file);
+  if (!f) return [];
+  const text = readFileSync(join(root, file), 'utf8');
+  if (!/\b(?:send|note)\(|\bas\s+(?:Outgoing|Aim|Note)\b/.test(text)) return [];
+  if (!SENDS_FROM_CHANNELS.test(text)) return []; // another `send` (a stream's) is no message
+  const code = transpilerFor(file).transformSync(text);
+  // a spread carries an audience only when it is an Aim: what the resolver gives (aim, aimAt, ownerAim, progress) or a
+  // variable of one; an object that also names its own channel is a hand-picked place (place-pick), whatever it spreads
+  const bare = [...code.matchAll(SEND_CALL)].filter((m) => {
+    const { own, spreads } = scanObject(code, m.index + m[0].length - 1);
+    return !/\baudience\b/.test(own) && !(spreads.some((s) => AIM_SPREAD.test(s)) && !OWN_CHANNEL.test(own));
+  });
+  const casts = OUTGOING_CAST.test(text.replace(/\/\*[\s\S]*?\*\/|(^|[^:])\/\/.*$/gm, '$1')) ? 1 : 0;
+  if (!bare.length && !casts) return [];
+  return [
+    {
+      place: 'apps/backend',
+      feature: f.feature,
+      rule: 'send-audience',
+      file,
+      why: `${bare.length + casts} message${bare.length + casts === 1 ? '' : 's'} built without an audience (say 'owner', 'asker' or 'thread', or spread an Aim that has no channel of its own); no cast into an Outgoing`,
+    },
+  ];
+}
+
+// Where the owner's or a person's chat is, and the thread a message for them goes in, is picked by the channels and
+// conversations features alone (conversations.aim, ownerAim; aimAt for a place a message already names); another feature
+// asks them, it never picks a place of its own: no call that opens or reads the owner's chat, and no object that names a
+// `channel` and an audience other than 'thread' (a hand-built owner or asker aim).
+const PLACE_PICK = /(?<![\w$])(?:dmOwner|openDm|ownerSpot|slackOwnerDm|ownerDm)\(/g;
+const OWN_CHANNEL = /(?:^|[\s,{])channel\s*(?::|,|$)/m;
+const THREAD_AUDIENCE = /\baudience\s*:\s*["']thread["']/;
+const AIM_SPREAD =
+  /^\.\.\.\s*(?:\(\s*)?(?:await\s+)?(?:(?:[\w$]+\.)*(?:aim|aimAt|ownerAim|progress|where)\s*\(|[\w$.]+\s*(?:,|\}|$))/;
+
+// The objects of `code` that name a channel and an audience that is not 'thread'.
+function handPicked(code: string): number {
+  if (!/\baudience\b/.test(code)) return 0;
+  let count = 0;
+  for (let i = code.indexOf('{'); i !== -1; i = code.indexOf('{', i + 1)) {
+    const keys = ownKeys(code, i);
+    if (/(?:^|[\s,{])audience\s*(?::|,|$)/m.test(keys) && OWN_CHANNEL.test(keys) && !THREAD_AUDIENCE.test(keys))
+      count++;
+  }
+  return count;
+}
+
+function placePicks(file: string, root: string): Violation[] {
+  const f = featureOf(file);
+  if (!f || f.feature === 'channels' || f.feature === 'conversations') return [];
+  const text = readFileSync(join(root, file), 'utf8');
+  if (!/\b(?:dmOwner|openDm|ownerSpot|slackOwnerDm|ownerDm)\(|\baudience\b/.test(text)) return [];
+  const code = transpilerFor(file).transformSync(text);
+  const count = (code.match(PLACE_PICK)?.length ?? 0) + handPicked(code);
+  if (!count) return [];
+  return [
+    {
+      place: 'apps/backend',
+      feature: f.feature,
+      rule: 'place-pick',
+      file,
+      why: `${count} owner or asker chats picked here; ask conversations.aim(task, audience) for where it goes (aimAt for a place the message names)`,
+    },
+  ];
+}
+
+// A T3 chat is opened, settled and made active by one place alone. The companion's chats go through the chat-state
+// manager, which ties each to the record that owns it and puts it in the state that record's phase says (the chats
+// feature is its transport to the agent). The agent's own chats (a watch's, a mention's, a Docket run's) have their records
+// in the agent's Accounts database, which the companion's manager does not reach: four files open and settle those, each
+// when its own record starts or ends, and no other file does.
+const T3_CHAT_CALL = /(?<![\w$])(?:t3|bridgeClient|chats)(?:\(\))?\s*\.\s*(?:settle|unsettle|start|startThread)\s*\(/g;
+const T3_CHAT_IMPORT = /import\s*\{[^}]*\b(?:startThread|settle|unsettle)\b[^}]*\}\s*from\s*'@\/features\/chats\//;
+const T3_CHAT_OWNERS = new Set(['chat-state', 'chats']);
+export const AGENT_CHAT_OWNERS: ReadonlySet<string> = new Set([
+  'watches/utils/check-chats.ts',
+  'mentions/service.ts',
+  'runs/utils/effects.ts',
+  'qa-kits/service.ts',
+]);
+
+function t3Chats(file: string, root: string): Violation[] {
+  const f = featureOf(file);
+  if (!f || T3_CHAT_OWNERS.has(f.feature) || AGENT_CHAT_OWNERS.has(`${f.feature}/${f.inner}`)) return [];
+  const text = readFileSync(join(root, file), 'utf8');
+  if (!/(?:t3|bridgeClient|chats)(?:\(\))?\s*\.\s*(?:settle|unsettle|start|startThread)|\bstartThread\b/.test(text))
+    return [];
+  const code = transpilerFor(file).transformSync(text);
+  const calls = code.match(T3_CHAT_CALL) ?? [];
+  const imports = T3_CHAT_IMPORT.test(text) ? ['an import of the chats feature’s startThread, settle or unsettle'] : [];
+  return [...calls.map((call) => `${call.trim()} ...)`), ...imports].map((what) => ({
+    place: 'apps/backend',
+    feature: f.feature,
+    rule: 'chat-state' as const,
+    file,
+    why: `${what}: a T3 chat is opened, settled or made active only through chat-state (or the agent's four owners)`,
+  }));
+}
+
+// What the agent and the triage model are told is composed in the briefs feature alone (utils/parts.ts, context.ts and
+// kinds.ts): one fixed order of named parts, one context table. A message sent to either, or a *_NUDGE or *_PROMPT
+// constant, holds no sentence of its own elsewhere. A sentence counts when it reaches such a message directly, through a
+// variable or through a helper of the same file. Only the review prompts keep their own constants (their exact text is a
+// hard constraint), named here one by one, so a new prompt constant of theirs is seen.
+export const PROMPT_CONSTANTS: Readonly<Record<string, ReadonlySet<string>>> = {
+  'reviews/utils/prompts.ts': new Set(['NUDGE', 'SLOT_NUDGE']),
+};
+const PROMPT_SINK =
+  /(?<![\w$])(?:t3|bridgeClient|chats|chatState|tasks|cases)(?:\(\))?\s*\.\s*(?:send|triage|ask|start|startThread|open|followUp)\s*\(/g;
+const PROMPT_CONSTANT = /\bconst\s+(\w*(?:NUDGE|PROMPT)\w*)\s*(?::[^=]+)?=/g;
+const NOT_VARIABLES = new Set([
+  'await',
+  'new',
+  'true',
+  'false',
+  'null',
+  'undefined',
+  'typeof',
+  'void',
+  'this',
+  'async',
+]);
+
+// the string literals from `from` to where its call (or block) closes, or to where its statement ends (`closing`: false),
+// outermost and nested alike, and the index it stopped at
+function scan(code: string, from: number, closing: boolean): { literals: string[]; end: number } {
+  const literals: string[] = [];
+  let depth = closing ? 1 : 0;
+  let i = from;
+  for (; i < code.length; i++) {
+    const c = code[i] ?? '';
+    if (c === '"' || c === "'" || c === '`') {
+      let j = i + 1;
+      while (j < code.length && code[j] !== c) j += code[j] === '\\' ? 2 : 1;
+      literals.push(code.slice(i + 1, j));
+      i = j;
+    } else if ('([{'.includes(c)) depth++;
+    else if (')]}'.includes(c)) {
+      depth--;
+      if (depth < 0 || (closing && depth === 0)) break;
+    } else if (c === ';' && depth === 0) break;
+  }
+  return { literals, end: i };
+}
+
+// a sentence of the companion's own: long, and with words in it
+const isProse = (literal: string): boolean => {
+  const words = literal.replace(/\$\{[^}]*\}/g, '');
+  return words.length >= 30 && (words.match(/ /g)?.length ?? 0) >= 4;
+};
+const hasProse = (code: string, from: number, closing: boolean): boolean =>
+  scan(code, from, closing).literals.some(isProse);
+
+// the names a sink call's arguments use (variables and helpers), in the arguments and inside their `${...}`
+function namesIn(code: string, from: number): Set<string> {
+  const { literals, end } = scan(code, from, true);
+  const names = new Set<string>();
+  const words = (s: string) => {
+    for (const w of s.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)(?!\s*:(?!:))/g)) names.add(w[1] ?? '');
+  };
+  words(code.slice(from, end).replace(/(["'`])(?:\\.|(?!\1).)*\1/gs, ' '));
+  for (const lit of literals) for (const e of lit.matchAll(/\$\{([^}]*)\}/g)) words(e[1] ?? '');
+  for (const n of NOT_VARIABLES) names.delete(n);
+  return names;
+}
+
+// a sentence a statement or an expression is made of itself: in the expression, a concatenation, a template or an array
+// (not one handed to a call, which is that call's business)
+function ownProse(code: string, from: number): boolean {
+  const open: string[] = [];
+  for (let i = from; i < code.length; i++) {
+    const c = code[i] ?? '';
+    if (c === '"' || c === "'" || c === '`') {
+      let j = i + 1;
+      while (j < code.length && code[j] !== c) j += code[j] === '\\' ? 2 : 1;
+      if (open.every((o) => o === '[') && isProse(code.slice(i + 1, j))) return true;
+      i = j;
+    } else if ('([{'.includes(c)) open.push(c);
+    else if (')]}'.includes(c)) {
+      if (!open.length) break;
+      open.pop();
+    } else if (c === ';' && !open.length) break;
+  }
+  return false;
+}
+
+// does the name hold a sentence of its own in this file: a variable (declared or appended to), or what a helper function
+// of the file returns
+function holdsProse(code: string, name: string): boolean {
+  const id = name.replace(/\$/g, '\\$');
+  const variable = new RegExp(`(?<![\\w$.])(?:(?:const|let|var)\\s+)?${id}\\s*(?::[^=;(]+)?\\+?=(?!=|>)`, 'g');
+  for (const m of code.matchAll(variable)) if (ownProse(code, m.index + m[0].length)) return true;
+  const helper = new RegExp(
+    `(?<![\\w$.])(?:function\\s+${id}\\s*\\(|(?:const|let)\\s+${id}\\s*=\\s*(?:async\\s*)?\\()`,
+    'g',
+  );
+  for (const m of code.matchAll(helper)) {
+    const params = scan(code, m.index + m[0].length, true).end;
+    const rest = code.slice(params + 1);
+    const arrow = /^\s*=>\s*(?!\{)/.exec(rest);
+    if (arrow) {
+      if (ownProse(code, params + 1 + arrow[0].length)) return true;
+      continue;
+    }
+    const open = params + 1 + (/^\s*(?:=>\s*)?\{/.exec(rest)?.[0].length ?? 0);
+    const end = scan(code, open, true).end;
+    for (const r of code.slice(open, end).matchAll(/\breturn\b/g)) if (ownProse(code, open + r.index + 6)) return true;
+  }
+  return false;
+}
+
+function promptText(file: string, root: string): Violation[] {
+  const f = featureOf(file);
+  if (!f || f.feature === 'briefs') return [];
+  const text = readFileSync(join(root, file), 'utf8');
+  if (!/NUDGE|PROMPT|\.(?:send|triage|ask|start|startThread|open|followUp)\s*\(/.test(text)) return [];
+  const code = transpilerFor(file).transformSync(text);
+  const found: string[] = [];
+  for (const m of code.matchAll(PROMPT_SINK)) {
+    const from = m.index + m[0].length;
+    const through = [...namesIn(code, from)].find((n) => holdsProse(code, n));
+    if (hasProse(code, from, true)) found.push(`${m[0].trim()} ...)`);
+    else if (through) found.push(`${m[0].trim()} ...) through ${through}`);
+  }
+  const owned = PROMPT_CONSTANTS[`${f.feature}/${f.inner}`];
+  for (const m of code.matchAll(PROMPT_CONSTANT)) {
+    if (owned?.has(m[1] ?? '')) continue;
+    if (hasProse(code, m.index + m[0].length, false)) found.push(m[0].replace(/\s+/g, ' ').trim());
+  }
+  return found.map((what) => ({
+    place: 'apps/backend',
+    feature: f.feature,
+    rule: 'prompt-text' as const,
+    file,
+    why: `${what}: what the agent or the triage model is told is composed in the briefs feature alone`,
+  }));
+}
+
+// The reviews service is the only place a review is requested and a review's state is written: a review job is queued by
+// queue.ts (request.ts asks it to; jobs.ts defines the jobs and run.ts handles them), a review's lifecycle state moves in
+// lifecycle.ts alone (every other file asks for it), and the review's status is posted by the service only.
+const QUEUES_REVIEWS = new Set(['queue.ts', 'jobs.ts', 'run.ts']);
+const REVIEW_STATUS_POST = /\bchat\.update\(/;
+const REVIEW_STATUS_WORDS = /\b(?:review_batch|ReviewEntry|ReviewBatch|statusNote|keepPosted)\b/;
+const REVIEW_JOB = /\b(?:reviewJob|batchJob)\b/;
+const REVIEW_STATE_WRITE = /\b(?:moveReview|resumedReview)\(|\be\.state\s*=[^=]/;
+const REVIEW_ROW_WRITE = /\b(?:insert|update|delete)\(\s*reviews\b|\binto\(\s*reviews\b/;
+// the task store saves the review rows the service hands it (what the service decided), and decides nothing
+const SAVES_REVIEW_ROWS = 'apps/backend/src/features/tasks/repository.ts';
+
+function reviewService(file: string, root: string): Violation[] {
+  const f = featureOf(file);
+  if (!f) return [];
+  const inside = f.feature === 'reviews';
+  const name = f.inner.split('/').at(-1) ?? '';
+  const text = readFileSync(join(root, file), 'utf8');
+  if (!/reviewJob|batchJob|addFlow|moveReview|resumedReview|e\.state|reviews\b|chat\.update/.test(text)) return [];
+  const code = transpilerFor(file).transformSync(text);
+  const found: string[] = [];
+  const queues = !inside || !QUEUES_REVIEWS.has(name);
+  const queued = /\bjobs\.enqueue\(|\baddFlow\(|\bimport\b[^;]*\b(?:reviewJob|batchJob)\b/;
+  if (queues && REVIEW_JOB.test(code) && queued.test(code)) {
+    found.push('queues a review job; a review is asked for through reviews.request');
+  }
+  const moves = !inside || (name !== 'lifecycle.ts' && name !== 'review.machine.ts');
+  if (moves && REVIEW_STATE_WRITE.test(code)) {
+    found.push('writes a review state; it moves through lifecycle transition');
+  }
+  if (!inside && file !== SAVES_REVIEW_ROWS && REVIEW_ROW_WRITE.test(code)) {
+    found.push('writes the reviews table; only the reviews service does');
+  }
+  if (!inside && REVIEW_STATUS_POST.test(code) && REVIEW_STATUS_WORDS.test(code)) {
+    found.push("posts a review's status; the reviews service posts it, from its one view");
+  }
+  return found.map((why) => ({
+    place: 'apps/backend',
+    feature: f.feature,
+    rule: 'review-service' as const,
+    file,
+    why,
+  }));
 }
 
 // An entry is one file per target and nothing beside it: its glue belongs to the features it composes (or to core).
@@ -302,7 +651,9 @@ export function check(root: string): Violation[] {
       if (v) out.push(v);
       out.push(...imports(root, aliases, app, file));
       if (kindOf(app) === 'backend') {
-        out.push(...consoleCalls(root, `apps/${app}`, file), ...entryFolder(file));
+        out.push(...consoleCalls(root, `apps/${app}`, file), ...entryFolder(file), ...rawPosts(file, root));
+        out.push(...sendAudience(file, root), ...placePicks(file, root));
+        out.push(...reviewService(file, root), ...t3Chats(file, root), ...promptText(file, root));
         out.push(...layerUp(root, aliases, file), ...runsEffect(root, file));
       }
     }

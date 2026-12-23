@@ -153,6 +153,19 @@ part_types() {
     bun run boundaries
     bun run arch-check'
 }
+# Removes the test Valkeys (and volumes) of runs whose script is gone: one killed before its traps could run leaves them.
+# The run's name carries its script's pid: agentlab-check-tests-<pid>-<n>[-bun].
+reap_stale_tests() {
+  local name pid
+  for name in $(docker ps -a --filter name='^agentlab-check-tests-' --format '{{.Names}}'); do
+    pid=${name#agentlab-check-tests-}
+    pid=${pid%%-*}
+    [[ "$pid" =~ ^[0-9]+$ ]] || continue
+    kill -0 "$pid" 2>/dev/null && continue
+    docker rm -f -v "$name" >/dev/null 2>&1
+    docker volume rm "${name%-bun}" >/dev/null 2>&1
+  done
+}
 part_tests() {
   local run="agentlab-check-tests-$$-$RANDOM" targets
   local scope='^(tests/[^/[:space:]]+(/[^/[:space:]]+)?/?|tests/[^[:space:]]+\.test\.ts)$'  # in a variable: bash 3.2 parses it
@@ -163,10 +176,11 @@ part_tests() {
   fi
   targets=$(test_targets | tr '\n' ' ')
   # shellcheck disable=SC2064  # the name is fixed now; each part runs in a subshell of its own, so this trap is its own
-  trap "docker rm -f '$run' >/dev/null 2>&1; docker volume rm '$run' >/dev/null 2>&1" EXIT
+  trap "docker rm -f -v '$run' '$run-bun' >/dev/null 2>&1; docker volume rm '$run' >/dev/null 2>&1" EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
   trap 'exit 129' HUP
+  reap_stale_tests
   docker volume create --label agentlab.check=1 "$run" >/dev/null
   docker run ${POOL[@]+"${POOL[@]}"} -d --rm --name "$run" --label agentlab.check=1 --network none -v "$run:/data" "$VALKEY_IMAGE" \
     valkey-server --port 0 --unixsocket /data/valkey.sock --unixsocketperm 777 --save '' --appendonly no >/dev/null
@@ -174,15 +188,17 @@ part_tests() {
   # (a setDefaultTimeout in a shared helper only reaches the first file that imports it). Each folder in a process of
   # its own, so one app's leak never stacks on another's; timeout 0 is none (CI has its job's own)
   # the test guard (tests/support/guard.ts) kills a bun test past AGENTLAB_TEST_RSS_MB, well before the container's cap
-  in_ts -v "$run:/queue" -e AGENTLAB_TEST_QUEUE=/queue/valkey.sock -e TARGETS="$targets" -e LIMIT_S="${LIMIT_S:-0}" \
-    -e AGENTLAB_TEST_RSS_MB="${AGENTLAB_TEST_RSS_MB:-1536}" -- '
+  # in the background and waited for: a signal's trap runs at once, not after the container ends (the trap removes it by name)
+  in_ts --name "$run-bun" -v "$run:/queue" -e AGENTLAB_TEST_QUEUE=/queue/valkey.sock -e TARGETS="$targets" \
+    -e LIMIT_S="${LIMIT_S:-0}" -e AGENTLAB_TEST_RSS_MB="${AGENTLAB_TEST_RSS_MB:-1536}" -- '
     for _ in $(seq 50); do [ -S /queue/valkey.sock ] && break; sleep 0.1; done
     rc=0
     for t in $TARGETS; do
       echo "== bun test $t"
       timeout "$LIMIT_S" bun test --timeout 30000 "$t" 2>&1 || rc=1
     done
-    exit $rc'
+    exit $rc' &
+  wait $!
 }
 
 parts=("$@")
@@ -192,13 +208,16 @@ if [ ${#parts[@]} -eq 0 ]; then
 fi
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
+# a stop reaches the parts (background jobs ignore SIGINT) so each one's trap removes its containers
+trap 'kill -TERM $(jobs -p) 2>/dev/null; wait; exit 143' INT TERM HUP
 failed=()
 run() { "part_$1" >"$out/$1.log" 2>&1; echo $? >"$out/$1.rc"; }
 for p in "${parts[@]}"; do  # types alone first: with FIX it rewrites what the other parts read
   [ "$p" = types ] && [ -n "${FIX:-}" ] && run types
 done
 for p in "${parts[@]}"; do
-  { [ "$p" != types ] || [ -z "${FIX:-}" ]; } && run "$p" &
+  # an `if`, not `a && run &`: that list's subshell would ignore the stop's TERM before the part's trap could run
+  if [ "$p" != types ] || [ -z "${FIX:-}" ]; then run "$p" & fi
 done
 wait
 for p in "${parts[@]}"; do

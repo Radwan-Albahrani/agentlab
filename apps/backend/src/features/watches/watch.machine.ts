@@ -14,7 +14,7 @@
 //   see production, an error) and goes back where it was; paused_rollback while production runs a deploy without the PR (noted in hit and
 //   fixing, which pause their checks and go there once over). Ends: done, stopped (the owner), expired (closed unmerged, or never released in
 //   7 days). Every state that isn't over takes stop, and the window's end and the 7 days reach every state they apply to.
-import { MAX_HOURS, NEEDS, type NeedKind, type WatchState } from '@agentlab/core/watch';
+import { NEEDS, type NeedKind, type WatchState } from '@agentlab/core/watch';
 import { DAY_MS, HOUR_MS } from '@agentlab/platform/utils/time';
 import { and, assign, initialTransition, not, setup, transition, type SnapshotFrom } from 'xstate';
 import { z } from 'zod';
@@ -43,6 +43,7 @@ export const WatchContext = z.looseObject({
   mergeSha: z.string(),
   releasedAt: z.number(), // epoch ms, 0 before release
   endsAt: z.number(), // epoch ms, 0 before release
+  limitUntil: z.number().default(0), // epoch ms the window was last moved out to for a usage limit's reset, 0 if never
   wakes: z.number(), // triages started; names each one's job and file
   repairs: z.number(),
   windowOver: z.boolean(), // the window ended while a wake or fix ran
@@ -75,7 +76,8 @@ export type WatchEvent =
   | { type: 'rolled_back'; at: number }
   | { type: 'redeployed' }
   | { type: 'window_over'; at: number }
-  | { type: 'extend'; endsAt: number }
+  | { type: 'extend'; endsAt: number; limitUntil?: number | undefined } // limitUntil: moved out by a usage limit's wait
+  | { type: 'close_window'; at: number } // nothing is left to wait for: the window ends now
   | { type: 'stop'; by: string };
 
 const AGED = {
@@ -133,10 +135,9 @@ export const watchMachine = setup({
     windowWasOver: ({ context }) => context.windowOver,
     rolledBack: ({ context }) => context.rollbackAt > 0,
     inWindow: ({ context, event }) =>
-      event.type === 'extend' &&
-      context.releasedAt > 0 &&
-      event.endsAt > context.endsAt &&
-      event.endsAt <= context.releasedAt + MAX_HOURS * HOUR_MS,
+      event.type === 'extend' && context.releasedAt > 0 && event.endsAt > context.endsAt,
+    closable: ({ context, event }) =>
+      event.type === 'close_window' && context.releasedAt > 0 && event.at < context.endsAt,
     needIs: ({ context }, params: { kind: NeedKind[] }) =>
       context.need !== null && params.kind.includes(context.need.kind),
     resumeIs: ({ context }, params: { to: Resumable }) => context.resumeTo === params.to,
@@ -148,7 +149,16 @@ export const watchMachine = setup({
     ),
     repaired: assign({ repairs: ({ context }) => context.repairs + 1 }),
     woke: assign({ wakes: ({ context }) => context.wakes + 1 }),
-    extend: assign(({ event }) => (event.type === 'extend' ? { endsAt: event.endsAt, windowOver: false } : {})),
+    extend: assign(({ event }) =>
+      event.type === 'extend'
+        ? {
+            endsAt: event.endsAt,
+            windowOver: false,
+            ...(event.limitUntil === undefined ? {} : { limitUntil: event.limitUntil }),
+          }
+        : {},
+    ),
+    closeWindow: assign(({ event }) => (event.type === 'close_window' ? { endsAt: event.at } : {})),
     windowOver: assign({ windowOver: true }),
     rolledBack: assign(({ event }) => (event.type === 'rolled_back' ? { rollbackAt: event.at } : {})),
     redeployed: assign({ rollbackAt: 0 }),
@@ -176,6 +186,7 @@ export const watchMachine = setup({
     mergeSha: '',
     releasedAt: 0,
     endsAt: 0,
+    limitUntil: 0,
     wakes: 0,
     repairs: 0,
     windowOver: false,
@@ -234,6 +245,7 @@ export const watchMachine = setup({
         rolled_back: { guard: 'released', target: 'paused_rollback', actions: 'rolledBack' },
         window_over: DONE,
         extend: { guard: 'inWindow', actions: 'extend' },
+        close_window: { guard: 'closable', actions: 'closeWindow' },
         ...holds('watching'),
       },
     },
@@ -242,6 +254,7 @@ export const watchMachine = setup({
         triaged: [{ guard: 'fixesOpen', target: 'fixing' }, { target: 'watching' }],
         window_over: { guard: 'windowEnded', actions: 'windowOver' },
         extend: { guard: 'inWindow', actions: 'extend' },
+        close_window: { guard: 'closable', actions: 'closeWindow' },
         rolled_back: { actions: 'rolledBack' }, // its checks pause; it goes to paused_rollback once triaged
         redeployed: { actions: 'redeployed' },
         ...holds('hit'),
@@ -261,6 +274,7 @@ export const watchMachine = setup({
           { guard: 'windowEnded', actions: 'windowOver' },
         ],
         extend: { guard: 'inWindow', actions: 'extend' },
+        close_window: { guard: 'closable', actions: 'closeWindow' },
         rolled_back: { actions: 'rolledBack' },
         redeployed: { actions: 'redeployed' },
         ...holds('fixing'),
@@ -271,6 +285,7 @@ export const watchMachine = setup({
         redeployed: { target: 'watching', actions: 'redeployed' },
         window_over: DONE,
         extend: { guard: 'inWindow', actions: 'extend' },
+        close_window: { guard: 'closable', actions: 'closeWindow' },
         ...holds('paused_rollback'),
       },
     },
@@ -300,6 +315,7 @@ export const watchMachine = setup({
         rolled_back: { guard: 'released', actions: 'rolledBack' },
         redeployed: { actions: 'redeployed' },
         extend: { guard: 'inWindow', actions: 'extend' },
+        close_window: { guard: 'closable', actions: 'closeWindow' },
         closed: CLOSED,
         aged: AGED,
         window_over: DONE,

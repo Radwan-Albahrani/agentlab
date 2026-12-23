@@ -6,10 +6,12 @@ import { errorText } from '@agentlab/platform/utils/text';
 import { DAY_MS, HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 import { GitHubError, type GitHub } from '@/features/github/index.ts';
 import type { CardRow, Task } from '@/features/tasks/index.ts';
-import { run, verdictOf } from './batch.ts';
-import { config, COMP, github, log, machine, reviewOf, save, state } from './host.ts';
+import { notStarted, run, verdictOf } from './batch.ts';
+import { config, COMP, github, log, machine, newestReviews, reviewOf, save, state } from './host.ts';
 import { app, now } from './lookup.ts';
 import * as pulls from './pulls.ts';
+import { slotsFull } from './slots.ts';
+import { rowOutcome } from './view.ts';
 
 const PEOPLE_EVERY_MS = HOUR_MS;
 
@@ -71,26 +73,29 @@ async function refreshPeople(a: GitHub): Promise<void> {
 export function rows(card: (k: string, t: Task) => CardRow): PullRow[] {
   const queued = new Map(
     run()
-      .filter((e) => e.state === 'queued')
+      .filter((e) => notStarted(e))
       .map((e) => [e.id ?? '', e]),
   );
   const entries = run();
   const runPos = new Map<string, RunPos>(
     entries.map((e, i) => [e.id ?? '', { n: i + 1, of: entries.length, done: Boolean(verdictOf(e)) }]),
   );
-  const newest = new Map<string, [string, Task]>();
-  for (const [tk, task] of Object.entries(state.tasks)) {
-    const pr = reviewOf(task).id;
-    const had = pr ? newest.get(pr) : undefined;
-    if (pr && (!had || task.start > had[1].start)) newest.set(pr, [tk, task]);
-  }
+  const newest = newestReviews((state.pulls ?? []).map((p) => p.id));
   const out: PullRow[] = [];
   for (const p of state.pulls ?? []) {
     const found = newest.get(p.id);
     let review: PullReview | null = null;
     const waiting = queued.get(p.id);
     if (waiting) {
-      review = { status: 'queued', outcome: queuedWhy(), task: '', head: '', at: '' };
+      const wait = waiting.wait?.why === 'slot' && !slotsFull() ? undefined : waiting.wait;
+      review = {
+        status: 'queued',
+        outcome: rowOutcome(waiting, !slotsFull()),
+        task: '',
+        head: '',
+        at: '',
+      };
+      if (wait) review.wait = { why: wait.why, since: wait.since, ...(wait.until ? { until: wait.until } : {}) };
       if (waiting.job) review.job = waiting.job;
     } else if (found) {
       const [k, t] = found;
@@ -106,13 +111,14 @@ export function rows(card: (k: string, t: Task) => CardRow): PullRow[] {
       };
       if (r.counts) review.counts = r.counts;
       if (r.plan) {
-        const { complexity, risk, guard, sized, reviewer, advised, escalations } = r.plan;
+        const { complexity, risk, guard, sized, reviewer, mode, advised, escalations } = r.plan;
         review.plan = {
           complexity,
           risk,
           guard,
           sized,
           reviewer: reviewer.model,
+          ...(mode ? { mode } : {}),
           ...(advised ? { advised } : {}),
           ...(escalations?.length ? { escalations: escalations.map(triage.escalationLine) } : {}),
           lanes: r.plan.lanes.length,
@@ -129,16 +135,6 @@ export function rows(card: (k: string, t: Task) => CardRow): PullRow[] {
     out.push({ ...p, review });
   }
   return out;
-}
-
-// What a queued review waits for, as far as the companion knows without asking the queue: a slot, or nothing.
-function queuedWhy(): string {
-  return busy() >= config.reviewSlots() ? 'Waiting for a free slot' : 'Starting';
-}
-
-// Review chats running now.
-export function busy(): number {
-  return Object.values(state.tasks).filter((t) => reviewOf(t).id && machine.running(t)).length;
 }
 
 const PRUNE_EVERY_MS = 30 * DAY_MS;

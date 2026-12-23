@@ -2,14 +2,16 @@
 import { randomBytes } from 'node:crypto';
 import { plural } from '@agentlab/core/text-rules';
 import type { PollRow } from '@agentlab/platform/companion';
-import { chat } from '@/features/channels/index.ts';
+import type { OpenPoll } from '@/features/briefs/index.ts';
+import { chat, note, send, type Aim, type Outgoing } from '@/features/channels/index.ts';
+import { conversations } from '@/features/conversations/index.ts';
 import { COMP, log } from '@/core/companion-config.ts';
 import {
   movePoll,
   buttons,
-  isoMinutes,
   save,
   state,
+  taskOf,
   type Action,
   type Button,
   type Json,
@@ -29,7 +31,6 @@ export type Row = [line: string, voters: [string, string][], names: string];
 // Slack shows a poll as blocks (each option's voters with their pictures); set while Slack runs.
 export interface SlackPolls {
   pollBlocks(intro: string, rows: Row[], note: string, buttons: Button[]): Json[];
-  postBlocks(channel: string, text: string, blocks: Json[]): Promise<string>;
   updateBlocks(channel: string, ts: string, text: string, blocks: Json[]): Promise<void>;
 }
 
@@ -110,6 +111,11 @@ function md(poll: Poll): string {
   return [intro, ...rows.map(([line, , names]) => line + (names ? `\n_${names}_` : ''))].join('\n\n');
 }
 
+// A warning in the thread that asked for a change to a poll, recorded.
+function warn(to: Aim, title: string, why: string): Promise<string | null> {
+  return send({ source: 'notice', to: 'you', title, text: why, ...to, post: { md: `:warning: ${why}` } });
+}
+
 // Post the poll (no ts yet) or bring its message up to date; its ts.
 async function show(poll: Poll): Promise<string> {
   const sm = chat.slackTransport(poll.channel) ? slackPolls : null;
@@ -120,18 +126,31 @@ async function show(poll: Poll): Promise<string> {
       await sm.updateBlocks(poll.channel, poll.ts, poll.question, blocks);
       return poll.ts;
     }
-    return sm.postBlocks(poll.channel, poll.question, blocks);
+    return chat.must(await startOf(poll, { blocks: [blocks] }), 'the poll');
   }
   if (poll.ts) {
     await chat.update(poll.channel, poll.ts, poll.question, { md: md(poll), note, buttons: btns.length ? btns : null });
     return poll.ts;
   }
-  const ts = await chat.post(poll.channel, null, poll.question, {
-    md: md(poll),
-    note,
-    buttons: btns.length ? btns : null,
+  const post = { md: md(poll), note, buttons: btns.length ? btns : null };
+  return chat.must(await startOf(poll, { post }), 'the poll');
+}
+
+// The poll's first message in its channel, recorded.
+function startOf(poll: Poll, how: Pick<Outgoing, 'blocks' | 'post'>): Promise<string | null> {
+  const where = `#${chat.channelName(poll.channel) || poll.channel}`;
+  return send({
+    source: 'post',
+    task: poll.task,
+    to: where,
+    title: `Poll posted in ${where}`,
+    text: poll.question,
+    channel: poll.channel,
+    thread: null,
+    audience: 'thread',
+    notify: poll.question,
+    ...how,
   });
-  return chat.must(ts, 'the poll');
 }
 
 // Post the poll in its channel; it comes back with its message ts.
@@ -168,24 +187,23 @@ export async function vote(poll: Poll, user: string, i: number): Promise<void> {
   await show(poll);
 }
 
-// The open polls as prompt text for the agent.
-export function forPrompt(channel = '', threadTs = ''): string {
-  const open = Object.values(state.polls).filter(isOpen);
-  if (!open.length) return '';
-  const lines = open.map(
-    (p) =>
-      `- ${p.id}: "${p.question}" in channel ${p.channel}, ` +
-      (p.multiple ? 'multiple choice' : 'single choice') +
-      `, closes ${say(p.closes, 'date')} (${isoMinutes(new Date(p.closes)).replace(/:(\d\d)$/, '$1')})` +
-      (p.channel === channel && p.ts === threadTs ? ' (THIS thread is under it)' : ''),
-  );
-  return `\n\nOpen polls the companion is running:\n${lines.join('\n')}`;
+// The open polls, for the brief to tell the agent of (`here`: the thread of channel/threadTs is under it).
+export function openFor(channel = '', threadTs = ''): OpenPoll[] {
+  return Object.values(state.polls)
+    .filter(isOpen)
+    .map((p) => ({
+      id: p.id,
+      question: p.question,
+      channel: p.channel,
+      multiple: Boolean(p.multiple),
+      closes: p.closes,
+      here: p.channel === channel && p.ts === threadTs,
+    }));
 }
 
-// The poll's task thread, else the owner's DM.
-function threadFor(poll: Poll): [string, string | null] {
-  const task = state.tasks[poll.task];
-  return task ? [task.channel, task.thread_ts] : [chat.dmOwner(poll.channel), null];
+// Where the owner reads about a change to the poll: its task's place for them, else their DM.
+function ownerNote(poll: Poll, task: Task | null): Promise<Aim> {
+  return conversations.aim(task ?? taskOf(poll.task) ?? null, 'owner', { where: poll.channel });
 }
 
 function parseTime(value: unknown): number {
@@ -200,20 +218,20 @@ export async function change(c: Readonly<Record<string, unknown>>, task: Task | 
   const pid = typeof c['poll'] === 'string' ? c['poll'] : str(c['poll']);
   const poll = state.polls[pid];
   if (!poll) return `there is no poll '${str(c['poll'] ?? 'None')}'`;
-  const [ch, tts] = task ? [task.channel, task.thread_ts] : threadFor(poll);
+  const to = await ownerNote(poll, task);
   if (c['close'] && isOpen(poll)) {
     await close(poll, chat.owner(poll.channel));
     return '';
   }
   if (!isOpen(poll)) {
-    await chat.post(ch, tts, 'Poll not changed', { md: ':warning: That poll is already closed.' });
+    await warn(to, 'Poll not changed', 'That poll is already closed.');
     return 'that poll is already closed';
   }
   let closes: number | null = null;
   if (c['closes']) {
     closes = parseTime(c['closes']); // epoch ms from the hub, ISO 8601 from the agent
     if (closes <= Date.now()) {
-      await chat.post(ch, tts, 'Poll not changed', { md: ':warning: The new closing time must be in the future.' });
+      await warn(to, 'Poll not changed', 'The new closing time must be in the future.');
       return 'the new closing time must be in the future';
     }
   }
@@ -249,23 +267,22 @@ export async function change(c: Readonly<Record<string, unknown>>, task: Task | 
   if (typeof v === 'object' && v !== null && !Array.isArray(v)) {
     const [line, ok] = voteFor(poll, v as Json);
     if (!ok) {
-      await chat.post(ch, tts, 'Vote not added', { md: `:warning: ${line}` });
+      await warn(to, 'Vote not added', line);
       return line;
     }
     done.push(line);
   }
   if (!done.length) {
-    await chat.noteOnly(ch, tts, `:bar_chart: "${poll.question}" already is like that; nothing changed.`);
+    await note({ ...to, line: `:bar_chart: "${poll.question}" already is like that; nothing changed.` });
     return '';
   }
   save();
   await show(poll);
   const where = `#${chat.channelName(poll.channel) || poll.channel}`;
-  await chat.noteOnly(
-    ch,
-    tts,
-    `:bar_chart: Poll in ${where} updated: ${done.join('; ')}${task ? '' : ' (from the hub)'}`,
-  );
+  await note({
+    ...to,
+    line: `:bar_chart: Poll in ${where} updated: ${done.join('; ')}${task ? '' : ' (from the hub)'}`,
+  });
   COMP.event('settings', `Poll changed: ${done.join(' and ')}`, { task: poll.task, to: where, detail: poll.question });
   log.info('poll changed', poll.id, done);
   return '';
@@ -336,15 +353,25 @@ export async function close(poll: Poll, by = ''): Promise<void> {
   await show(poll);
   const text = result(poll);
   const first = text.split('\n')[0] ?? '';
-  await chat.post(poll.channel, poll.ts, first.replace(/[*_:]/g, ''), { md: text, broadcast: true, previews: true });
   const where = `#${chat.channelName(poll.channel) || poll.channel}`;
-  const task = state.tasks[poll.task];
+  await send({
+    source: 'post',
+    task: poll.task,
+    to: where,
+    title: `Poll result in ${where}`,
+    text,
+    channel: poll.channel,
+    thread: poll.ts,
+    audience: 'thread',
+    notify: first.replace(/[*_:]/g, ''),
+    post: { md: text, broadcast: true, previews: true },
+  });
+  const task = taskOf(poll.task);
   const line = `:bar_chart: Poll closed in ${where}${by ? ' by you' : ''}: ${first}`;
   if (task) {
-    await chat.noteOnly(task.channel, task.thread_ts, line);
+    await note({ ...(await conversations.aim(task, 'owner')), line });
     task.closed = line;
   }
-  COMP.event('sent', `Poll result in ${where}`, { task: poll.task, to: where, detail: text });
   log.info('poll closed', poll.id);
   save();
 }

@@ -24,6 +24,14 @@ export class HostAgentChecksService extends Context.Service<HostAgentChecksServi
         const ha = cfg.host_agent;
         const paths = yield* host.paths;
         if (!ha.enabled) {
+          if (cfg.updates.git_auth === 'host-agent') {
+            c.add(
+              'host-agent-github',
+              false,
+              'host agent: off, so agentctl update (git_auth = "host-agent") cannot fetch the private origin',
+              'set [host_agent] enabled = true, agentctl apply, then an admin signs it in to GitHub on the hub',
+            );
+          }
           if (yield* util.exists(paths.unit)) {
             c.add('host-agent', false, `${UNIT} is installed but [host_agent] is off`, 'agentctl apply', 'warning');
           }
@@ -73,7 +81,8 @@ export class HostAgentChecksService extends Context.Service<HostAgentChecksServi
         );
         // its code index (host-agent-code-index) is codeindex.ts's, with every other place a coding agent runs
         const codexOff = yield* state.codexOff(ha.home);
-        const out = Object.entries(yield* state.signedIn(ha.home))
+        const signedIn = yield* state.signedIn(ha.home);
+        const out = Object.entries(signedIn)
           .filter(([name, ok]) => !ok && !(name === 'codex' && codexOff))
           .map(([name]) => name);
         c.add(
@@ -83,6 +92,16 @@ export class HostAgentChecksService extends Context.Service<HostAgentChecksServi
           'an admin signs it in on the hub: Agents → host → Sign-ins',
           'warning',
         );
+        if (cfg.updates.git_auth === 'host-agent') {
+          c.add(
+            'host-agent-github',
+            signedIn['gh'] === true,
+            signedIn['gh']
+              ? 'host agent: signed in to GitHub, which agentctl update fetches the private origin with'
+              : 'host agent: not signed in to GitHub, so agentctl update (git_auth = "host-agent") cannot fetch the private origin',
+            'an admin signs it in to GitHub on the hub: Agents → host → Sign-ins',
+          );
+        }
         const settings = yield* util.loadObject(`${ha.home}/${T3_SETTINGS}`);
         c.add(
           'host-agent-bypass',
@@ -107,11 +126,12 @@ export class HostAgentChecksService extends Context.Service<HostAgentChecksServi
           'agentctl host-agent setup --dry-run, then without it',
           'warning',
         );
-        if (cfg.auth.mode === 'tailscale') {
+        if (cfg.auth.mode === 'tailscale' || cfg.auth.mode === 'netbird') {
+          const network = cfg.auth.mode === 'netbird' ? 'NetBird access' : 'tailnet';
           c.add(
             'host-agent-reach',
             true,
-            `host agent: who reaches port ${ha.port} is the tailnet policy's call; T3 answers paired devices only`,
+            `host agent: who reaches port ${ha.port} is the ${network} policy's call; T3 answers paired devices only`,
           );
         }
       });

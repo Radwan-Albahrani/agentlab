@@ -14,12 +14,13 @@ import {
   t3Quiet,
   taskAt,
 } from '#tests/backend/support/companion/harness.ts';
-import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { canState, IllegalStateError as Refused } from '@agentlab/platform/utils/machine';
 import { MINUTE_MS, epochMs, stamp } from '@agentlab/platform/utils/time';
 import { join } from 'node:path';
-import { useSlack } from '#backend/src/features/channels/index.ts';
+import { briefs } from '#backend/src/features/briefs/index.ts';
+import { chat, useSlack } from '#backend/src/features/channels/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
 import type { ItemKind, ItemState } from '@agentlab/core/companion-model';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
@@ -28,7 +29,6 @@ import {
   ledger,
   machine,
   newTask,
-  prompts,
   settled,
   tasking as tasks,
   type Json,
@@ -37,6 +37,7 @@ import {
   type Task,
   type TurnBy,
 } from '#backend/src/features/tasks/index.ts';
+import { conversations } from '#backend/src/features/conversations/index.ts';
 import { agentSends, receipts } from '#tests/backend/support/companion/helpers-decisions.ts';
 import { knowPeople } from '#tests/backend/support/companion/helpers-routing.ts';
 import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
@@ -135,6 +136,17 @@ test("a colleague's message opens a case with every state named", async () => {
   expect(priv).toContain('You ↔ Leafy'); // the private thread, below it
   expect(priv).toContain('steer');
   for (const k of ['guest', 'active', 'outcome', 'answer_to']) expect(k in t).toBe(false);
+});
+
+test('a head posted before the conversations service keeps its words and only its status line moves', async () => {
+  const t = await aCase();
+  const old = ':clipboard: **Alex ↔ Leafy** · live copy below\n> I fixed them';
+  if (t.case?.copy) t.case.copy.md = old;
+  const before = bot.updates.length;
+  await ended(t);
+  const moved = bot.updates.slice(before).filter((u) => u['ts'] === t.case?.copy?.ts);
+  expect(moved.length).toBeGreaterThan(0);
+  expect(JSON.stringify(moved.at(-1))).toContain('Alex ↔ Leafy** · live copy below');
 });
 
 test('the colleague hears only what the agent sends them, and the owner only what it sends the owner', async () => {
@@ -289,7 +301,7 @@ test("an old case learns the sending rules from the owner's private word once", 
   await ownerSays(t, '90.1', 'is the engine real?');
   expect(sent.at(-1)).toContain('## How to send (updated)');
   expect(sent.at(-1)).toContain('Nothing you write at the end of a turn is posted');
-  expect(t.sending_rules as string | undefined).toBe(prompts.sendingFingerprint());
+  expect(t.sending_rules as string | undefined).toBe(briefs.sendingFingerprint());
   await tellsOwner(t, 'No.');
   await finish(t, 'No.');
   await ownerSays(t, '90.2', 'and the other one?');
@@ -311,13 +323,13 @@ test('a T3 turn has no place in Slack, and nothing else is at T3', async () => {
   }
   machine.beginTurn(t, 't3', 't3');
   expect(machine.finalGoesTo(t)).toBe('t3');
-  for (const lookup of [tasks.where, tasks.answerPlace, (task: Task) => tasks.at(task, 't3')]) {
+  for (const lookup of [conversations.where, conversations.answerPlace, (task: Task) => conversations.at(task, 't3')]) {
     expect(() => lookup(t)).toThrow('nothing of it goes to Slack');
   }
-  expect(tasks.at(t, 'thread')).toEqual([t.channel, t.thread_ts]); // a Slack question meanwhile is answered in Slack
+  expect(conversations.at(t, 'thread')).toEqual([t.channel, t.thread_ts]); // a Slack question meanwhile is answered in Slack
   machine.retakeTurn(t, 'owner', 'case'); // the owner writes in Slack: the turn is answered there now
   expect(machine.inT3(t)).toBe(false);
-  expect(tasks.where(t)).toEqual(tasks.at(t, 'case'));
+  expect(conversations.where(t)).toEqual(conversations.at(t, 'case'));
 });
 
 test.each(['colleague', 'own'])('a turn the owner starts in T3 stays in T3: %s', async (whose) => {
@@ -344,8 +356,32 @@ test.each(['colleague', 'own'])('a turn the owner starts in T3 stays in T3: %s',
   await finish(t, 'Neem, Poinciana, Glaucous Cassia, ...');
   expect(machine.outcome(t)).toBe('answered');
   expect(bot.messages).toHaveLength(before[0]); // nothing posted in Slack, anywhere
-  const head = t.case?.copy ? [t.case.copy.ch, t.case.copy.ts] : null;
-  for (const u of bot.updates.slice(before[1])) expect([u.channel, u['ts']]).toEqual(head ?? []); // only its status card moves
+  // only the status of its two heads moves: the copy's and the private thread's
+  const heads = [t.case?.copy, t.case?.private].filter((h) => h !== undefined && h !== null);
+  const places = heads.map((h) => `${h.ch}:${h.ts}`);
+  for (const u of bot.updates.slice(before[1])) expect(places).toContain(`${u.channel}:${String(u['ts'])}`);
+});
+
+test('a turn whose chat was closed in T3 with a question still open ends stopped, and a new message reopens it', async () => {
+  const t = await aCase();
+  const before = bot.messages.length;
+  const asked: t3.Snapshot['requests'] = [['R1', 'user_input', { questions: [{ question: 'Update them?' }] }]];
+  await finish(t, '', 'stopped', { closed: 'marked settled in T3', requests: asked });
+  expect(machine.running(t)).toBe(false);
+  expect(t.turn?.outcome).toBe('stopped');
+  expect(posted(t.channel, t.thread_ts).slice(before)).toEqual([]);
+  // a new message reopens the same chat and begins a new turn
+  spyOn(t3, 'snapshot').mockResolvedValue(snapshot('completed', ''));
+  spyOn(t3, 'send').mockResolvedValue({ ok: true });
+  await tasks.followUp(t, 'are you still there?', null, '991.0001', 'thread', 'U_ALEX');
+  await settled();
+  expect(machine.running(t)).toBe(true);
+});
+
+test('a chat closed in T3 with nothing open still ends through its normal finish, not as stopped', async () => {
+  const t = await aCase();
+  await finish(t, 'All done.', 'completed', { closed: 'marked settled in T3' });
+  expect(t.turn?.outcome).not.toBe('stopped');
 });
 
 test('approvals go in the case and a newer one replaces the old', async () => {
@@ -511,9 +547,9 @@ function takes(kind: ItemKind, old: ItemState, next: ItemState): boolean {
 const ALLOWED_MOVES: Record<ItemKind, number> = {
   in: 0,
   final: 0,
-  message: 13,
-  edit: 12,
-  approval: 7,
+  message: 14,
+  edit: 13,
+  approval: 8,
   credential: 8,
   poll_change: 2,
   review: 2,
@@ -591,6 +627,8 @@ test("a case opened with one thread takes the owner's words there, as before", a
 // owner's DM, and is in the case like everyone's.
 test("the owner asking in the colleague's thread is answered in that thread", async () => {
   const t = await aCase();
+  chat.heard(ALEX_DM, '60.1', '60.3', OWNER); // the owner's words in the thread, as the listener hears them
+  chat.heard(ALEX_DM, '60.1', '60.4', OWNER);
   await tasks.followUp(t, '<@BCOMPANION> bro why is there n+1', null, '60.3', 'thread');
   await settled();
   expect([t.turn?.by, t.turn?.place, machine.finalGoesTo(t)]).toEqual(['owner', 'thread', 'thread']);
@@ -606,6 +644,53 @@ test("the owner asking in the colleague's thread is answered in that thread", as
   expect(owners.map((i) => i.text)).toEqual(['@BCOMPANION bro why is there n+1', '@BCOMPANION updates?']); // as written
   expect(ledger.items(t).at(-1)?.to).toBe('colleague');
   expect(ledger.items(t).at(-1)?.side).toBeTruthy();
+});
+
+// The digest a side answer is written from holds the owner's private messages: it is asked without them wherever the
+// owner does not read alone.
+describe('a side answer where others read gets a digest without the owner private words', () => {
+  let asks: boolean[] = [];
+  const digestAsks = (): boolean[] => asks;
+  beforeEach(() => {
+    asks = [];
+    spyOn(t3, 'digest').mockImplementation((_tid, opts) => {
+      asks.push(opts?.shared === true);
+      return Promise.resolve('record');
+    });
+  });
+
+  test("the owner's status ask in the colleague's thread", async () => {
+    const t = await aCase();
+    await ended(t);
+    await tasks.followUp(t, '<@BCOMPANION> updates?', null, '60.4', 'thread');
+    await settled();
+    expect(digestAsks()).toEqual([true]);
+  });
+
+  test("the owner's queued follow-up in the colleague's thread, answered there on the side", async () => {
+    const t = await aCase();
+    spyOn(t3, 'send').mockResolvedValue({ ok: true, delivery: 'queued' });
+    await tasks.followUp(t, '<@BCOMPANION> bro why is there n+1', null, '60.3', 'thread');
+    await settled();
+    expect(digestAsks()).toEqual([true]);
+  });
+
+  test("a colleague's status ask in a shared case", async () => {
+    const t = await aCase();
+    await ended(t);
+    if (t.case) t.case.mode = 'shared';
+    await tasks.followUp(t, 'any update?', null, '60.5', 'thread', 'U_ALEX');
+    await settled();
+    expect(digestAsks()).toEqual([true]);
+  });
+
+  test('the owner asking in their private thread still gets the whole record', async () => {
+    const t = await aCase();
+    await ended(t);
+    await tasks.followUp(t, 'status?', null, '61.5', 'case');
+    await settled();
+    expect(digestAsks()).toEqual([false]);
+  });
 });
 
 test('the owner asking privately is answered privately', async () => {

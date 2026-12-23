@@ -26,6 +26,7 @@ export function watch(state: WatchState, extra: Partial<Watch> = {}): Watch {
     pr: { openedAt: NOW - 2 * HOUR, mergedAt: 0, review: 'pending', checks: 'pending' },
     releasedAt: 0,
     endsAt: NOW + HOUR,
+    limitUntil: 0,
     rollbackAt: 0,
     why: '',
     thread: '',

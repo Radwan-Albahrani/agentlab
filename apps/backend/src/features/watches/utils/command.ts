@@ -1,5 +1,5 @@
 // The `watch` command: the owner's PR watches from T3, through the Accounts app on loopback with the agent's Accounts
-// key (the same owner routes the hub uses). A watch started here posts to no chat app. Allowing a watch's plan (the
+// key (the same owner routes the hub uses). A watch started here tells the owner in their own chat. Allowing a watch's plan (the
 // connectors its checks read, a release call that isn't read-only), a merge or an undo is the owner's, signed by the hub
 // or their chat app, so never from here.
 import { CallError, type Client } from '@agentlab/core';
@@ -13,7 +13,7 @@ export const USAGE = `watch <PR link or owner/repo#N> [hours]    watch a PR to p
 watch <PR> <PR> ... [hours]               several PRs at once: one Allow, one shared check
 watch list                                show the watches and what each is doing
 watch stop|check|retry <watch>            stop it, check now, retry after an error
-watch extend <watch> <hours>              watch longer (until 24 h after release at most)
+watch extend <watch> <hours>              watch longer (no limit; it also waits out a usage limit)
 watch answer <watch> <how you check production>
 <watch> is a watch's id, its PR link, or owner/repo#N.`;
 

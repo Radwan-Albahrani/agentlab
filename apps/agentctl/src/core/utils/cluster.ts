@@ -1,5 +1,6 @@
 // What a resolved cluster says about itself and where its state files are: no reading, no writing.
 import {
+  isPrivateNetwork,
   portsOnly as portsOnlyCluster,
   publicCluster,
   type Agent,
@@ -47,7 +48,7 @@ export function toJson(cfg: Cluster): string {
 }
 
 export function privateNetwork(cfg: Cluster): boolean {
-  return cfg.auth.mode === 'cloudflare-access' && cfg.auth.cloudflare.network === 'private';
+  return isPrivateNetwork(cfg);
 }
 
 export function privateHttps(cfg: Cluster): boolean {
@@ -59,6 +60,11 @@ export function portsOnly(cfg: Cluster): boolean {
   return portsOnlyCluster(cfg);
 }
 
+// NetBird ingress with the edge's ports on this machine's NetBird address (not a one-person setup on published ports)
+export function netbirdEdge(cfg: Cluster): boolean {
+  return cfg.auth.ingress === 'netbird' && Boolean(cfg.auth.netbird.address) && !portsOnlyCluster(cfg);
+}
+
 export function agent(cfg: Cluster, agentId: string): AgentCfg {
   const found = cfg.agents.find((a) => a.id === agentId);
   if (!found) throw new Failed(`no agent '${agentId}' in the config (agentctl agent list)`);
@@ -67,6 +73,11 @@ export function agent(cfg: Cluster, agentId: string): AgentCfg {
 
 export function agentIp(a: AgentCfg): string {
   return a.subnet.replace('.0/24', '.2');
+}
+
+// The File Browser sidecar's fixed address: next to the agent's, below the network's dynamic range (.128/25).
+export function filesIp(a: AgentCfg): string {
+  return a.subnet.replace('.0/24', '.3');
 }
 
 export function gateway(subnet: string): string {

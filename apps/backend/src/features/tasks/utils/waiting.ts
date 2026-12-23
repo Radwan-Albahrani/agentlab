@@ -4,12 +4,12 @@ import { followUp } from './follow-up.ts';
 import { cases, isOwner } from './host.ts';
 import * as machine from './lifecycle.ts';
 import * as jobs from './runner.ts';
-import { save, state } from './state.ts';
+import { save, state, taskOf } from './state.ts';
 import { waitingId, waitingJob } from './turn-data.ts';
 
 jobs.register(
   handle(waitingJob, async ({ task: k, waiting }) => {
-    const task = state.tasks[k];
+    const task = taskOf(k);
     if (!task) return;
     if (isOwner(waiting.by)) await cases.ask(task, waiting.text, waiting.files, waiting.ts);
     else await followUp(task, waiting.text, waiting.files, waiting.ts, 'thread', waiting.by);

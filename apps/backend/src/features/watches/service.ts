@@ -3,12 +3,15 @@
 // press) comes out as the Error it threw, with its HTTP status (the controller answers it).
 import type { ActInput, GroupView, WatchView } from '@agentlab/core/watch';
 import { Context, Effect, Layer } from 'effect';
+import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { WatchStepFailed } from './errors.ts';
 import { WatchesRepository, type WaitingNotice } from './repository.ts';
 import { act, asksOf, connectorList, start, startMany, type StartIn, type StartManyIn } from './utils/engine.ts';
 import { WatchesHostService } from './host.service.ts';
 import { groupOf, shownView } from './utils/view.ts';
 import { watchOver } from './watch.machine.ts';
+
+const CARRIER_GONE_MS = 5 * MINUTE_MS; // companions look every 20 s
 
 export type Started = Awaited<ReturnType<typeof start>>;
 export type StartedMany = Awaited<ReturnType<typeof startMany>>;
@@ -33,9 +36,10 @@ export class WatchesService extends Context.Service<
     // several PRs started together: one plan, one Allow
     readonly startMany: (input: StartManyIn) => Effect.Effect<StartedMany, Error>;
     readonly act: (input: ActInput) => Effect.Effect<string, Error>;
-    // the watch's row; its companion is the one it was asked from
-    readonly companionOf: (id: string) => Effect.Effect<{ companion: string | undefined; over: boolean } | undefined>;
-    // the notices waiting for the companion `caller`: its own and those of watches asked from nowhere
+    // the watch's row; its companion is the one it was asked from, or the one carrying the notices of a watch from T3 or the hub
+    readonly companionOf: (id: string) => Effect.Effect<{ companion: string; over: boolean } | undefined>;
+    // the notices waiting for the companion `caller`: its own and, for one companion at a time, those of watches asked from
+    // T3 or the hub
     readonly noticesFor: (caller: string) => Effect.Effect<WaitingNotice[]>;
     // the companion posted a notice; false (nothing marked) when it is another companion's
     readonly taken: (id: string, caller: string) => Effect.Effect<boolean>;
@@ -44,6 +48,14 @@ export class WatchesService extends Context.Service<
   make: Effect.gen(function* make() {
     const d = yield* WatchesHostService;
     const repo = yield* WatchesRepository;
+    // the companion that carries what none was asked for: the first to look, until it stops looking
+    let carrier = { id: '', at: 0 };
+    const carries = (caller: string): boolean => {
+      const now = d.ctx.now();
+      if (carrier.id !== caller && now - carrier.at < CARRIER_GONE_MS) return false;
+      carrier = { id: caller, at: now };
+      return true;
+    };
     return {
       list: Effect.gen(function* list() {
         const rows = yield* repo.all();
@@ -61,9 +73,15 @@ export class WatchesService extends Context.Service<
       startMany: (input) => Effect.tryPromise({ try: () => startMany(d, input), catch: failed }),
       act: (input) => Effect.tryPromise({ try: () => act(d, input), catch: failed }),
       companionOf: (id) =>
-        Effect.map(repo.get(id), (w) => w && { companion: w.called?.companion, over: watchOver(w.state) }),
+        Effect.map(
+          repo.get(id),
+          (w) => w && { companion: w.called?.companion ?? carrier.id, over: watchOver(w.state) },
+        ),
       noticesFor: (caller) =>
-        Effect.map(repo.waiting(), (all) => all.filter((n) => n.called === null || n.called.companion === caller)),
+        Effect.map(repo.waiting(), (all) => {
+          const mine = carries(caller);
+          return all.filter((n) => (n.called === null ? mine : n.called.companion === caller));
+        }),
       taken: (id, caller) =>
         Effect.gen(function* taken() {
           const n = (yield* repo.waiting()).find((x) => x.id === id);

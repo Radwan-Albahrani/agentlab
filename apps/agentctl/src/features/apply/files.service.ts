@@ -44,6 +44,8 @@ export interface ApplyFiles {
   readonly coreFiles: (cfg: Cluster, plan: Plan) => Step;
   // the root-only tunnel token, readable by cloudflared's uid
   readonly tunnelTokenCopy: (cfg: Cluster, plan: Plan) => Step;
+  // the root-only NetBird API token, readable by the gate's uid
+  readonly netbirdTokenCopy: (cfg: Cluster, plan: Plan) => Step;
   // where the companion's checkout takes its updates from
   readonly upstreamRef: Effect.Effect<string, ApplyFailure>;
   // the agent's companion checkout, made from the template
@@ -108,6 +110,20 @@ export class ApplyFilesService extends Context.Service<ApplyFilesService, ApplyF
             }),
           );
         }
+        // the gate writes its audit log as its own uid, in a folder of its own that nothing else can open
+        const gateAudit = `${data}/${render.AUDIT_DIR}/gate`;
+        const audit = yield* Effect.sync(() => lstatSync(gateAudit, { throwIfNoEntry: false }));
+        if ((yield* util.isRoot) && audit?.isDirectory() && audit.uid !== render.GATE_UID)
+          yield* plan.change(
+            `give ${gateAudit} to the gate`,
+            null,
+            Effect.gen(function* giving() {
+              yield* util.chown(gateAudit, render.GATE_UID);
+              yield* Effect.sync(() => {
+                chmodSync(gateAudit, 0o700);
+              });
+            }),
+          );
         // earlier applies made it the agent user's; it holds every agent's File Browser folder, so it is root's
         const files = yield* Effect.sync(() => lstatSync(`${data}/files`, { throwIfNoEntry: false }));
         if (files?.isDirectory() && files.uid !== 0)
@@ -316,6 +332,19 @@ export class ApplyFilesService extends Context.Service<ApplyFilesService, ApplyF
         );
       });
 
+    // the gate reads NetBird's API with the token `agentctl secret set netbird-token` saved (root's); its copy is the
+    // gate's uid's alone
+    const netbirdTokenCopy = (cfg: Cluster, plan: Plan): Step =>
+      Effect.gen(function* copying() {
+        const token = ((yield* util.readText(`${cfg.data}/secrets/netbird-token`)) ?? '').trim();
+        if (!token || (yield* gate.secret(cfg, 'netbird-token')) === token) return;
+        yield* plan.change(
+          'give the gate its copy of the NetBird token',
+          null,
+          Effect.asVoid(gate.save(cfg, 'netbird-token', token)),
+        );
+      });
+
     const coreFiles = (cfg: Cluster, plan: Plan): Step =>
       Effect.gen(function* coring() {
         if (cfg.auth.mode === 'tinyauth') {
@@ -328,6 +357,7 @@ export class ApplyFilesService extends Context.Service<ApplyFilesService, ApplyF
             );
         }
         if (privateNetwork(cfg)) yield* tunnelTokenCopy(cfg, plan);
+        if (cfg.auth.mode === 'netbird') yield* netbirdTokenCopy(cfg, plan);
         if (cfg.auth.mode !== 'none' && !(yield* gate.secret(cfg, 'key'))) {
           // before the core deploys: without it the hub lets nobody in; rotating it signs everyone out
           yield* plan.change(
@@ -503,6 +533,7 @@ export class ApplyFilesService extends Context.Service<ApplyFilesService, ApplyF
       docketFiles,
       coreFiles,
       tunnelTokenCopy,
+      netbirdTokenCopy,
       upstreamRef,
       seedCompanion,
       companionFiles,

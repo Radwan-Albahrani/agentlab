@@ -1,15 +1,16 @@
 // A reply in a review's thread: which of the thread's reviews it is for, and how it reaches it.
 import { chat } from '@/features/channels/index.ts';
 import type { Json, Task } from '@/features/tasks/index.ts';
-import { machine, reviewOf, state, tasks } from './host.ts';
+import { machine, reviewOf, tasks, tasksIn } from './host.ts';
 import { LEADING_REF, PR_REF } from './read.ts';
+import { tell } from './tell.ts';
 
 // PR id -> newest review task posting into this thread.
 export function here(channel: string, threadTs: string): Map<string, Task> {
   const found = new Map<string, Task>();
-  for (const t of Object.values(state.tasks)) {
+  for (const t of tasksIn(channel, threadTs)) {
     const r = reviewOf(t);
-    if (t.channel !== channel || t.thread_ts !== threadTs || !r.id) continue;
+    if (!r.id) continue;
     const had = found.get(r.id);
     if (!had || t.start > had.start) found.set(r.id, t);
   }
@@ -52,14 +53,17 @@ export async function answer(task: Task, text: string, files: Json[] | null, ts:
 }
 
 // Several reviews here could take that reply: say how to pick one.
-export async function which(channel: string, threadTs: string): Promise<void> {
+export async function which(channel: string, threadTs: string, by: string | null): Promise<void> {
   const going = [...here(channel, threadTs).values()].filter((t) => machine.running(t) || machine.asking(t));
   const [first] = going;
   if (!first) return;
   const names = going.map((t) => `#${reviewOf(t).number}`).join(', ');
-  await chat.post(channel, threadTs, 'Which review is that for?', {
-    md:
-      `:point_up: Several reviews are going here (${names}). Start your reply with the PR, like ` +
+  await tell(
+    channel,
+    threadTs,
+    by,
+    'Which review is that for?',
+    `:point_up: Several reviews are going here (${names}). Start your reply with the PR, like ` +
       `\`#${reviewOf(first).number} …\`, so it reaches the right one.`,
-  });
+  );
 }

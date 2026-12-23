@@ -1,4 +1,5 @@
 // Start the gate; auth.mode "none" needs GATE_ALLOW_NONE=1 so a test config can't open a real server.
+import { auditLog } from '@agentlab/platform/audit';
 import { logger, type Logger } from '@agentlab/platform/log';
 import { runMain } from '@agentlab/platform/io/main';
 import { Http } from '@/core/http.ts';
@@ -10,14 +11,21 @@ import { PairingClient, type BrowserSession } from '@/features/pairing/index.ts'
 import {
   LOCAL,
   noneAllowed,
+  SessionsAuditService,
   SessionsConfigService,
   SessionsController,
+  parseRange,
+  SessionsEdgeService,
+  type SessionsEdge,
   SessionsLayer,
+  SessionsNetbirdService,
   SessionsOidcService,
   SessionsOnboardingClient,
   SessionsSecretsService,
   SessionsTokensService,
+  type SessionsAudit,
   type SessionsConfig,
+  type SessionsNetbird,
   type SessionsOidc,
   type SessionsOnboarding,
   type SessionsTokens,
@@ -32,6 +40,9 @@ export interface Parts {
   onboarding: SessionsOnboarding;
   pairing: BrowserSession; // asks the agent's Accounts app to sign a browser in to T3
   oidc: SessionsOidc; // without GATE_SECRETS: no proofs, no HTTPS sign-in
+  netbird: SessionsNetbird; // auth.mode netbird: who a peer's address is, from NetBird's management API
+  audit: SessionsAudit; // an admin's open of another person's agent, written down (without GATE_AUDIT: nowhere)
+  edge: SessionsEdge; // which socket addresses are answered (GATE_FROM, GATE_CLUSTER)
   log: Logger;
 }
 
@@ -54,9 +65,19 @@ export function fromEnv(env: Record<string, string | undefined> = process.env): 
   if (cfg?.mode !== 'none' && !secrets?.get('key')) {
     log.warn('no session key in GATE_SECRETS: the hub trusts no answer of the gate until agentctl apply ran');
   }
+  if (cfg?.mode === 'netbird' && !secrets?.get('netbirdToken')) {
+    log.warn('no NetBird token in GATE_SECRETS: every request is refused until agentctl apply copied it');
+  }
   if (cfg?.https && !secrets?.ready()) {
     log.warn('HTTPS sign-in has no client yet: HTTPS requests are refused until agentctl cloudflare setup ran');
   }
+  const cluster = parseRange(env['GATE_CLUSTER']);
+  if (env['GATE_CLUSTER']?.trim() && !cluster) {
+    log.error(`GATE_CLUSTER is not an IPv4 CIDR (${env['GATE_CLUSTER']}): refusing to start`);
+    return 2;
+  }
+  if (!cluster) log.warn('GATE_CLUSTER is not set: every address is answered, containers of the agents too');
+  const edge = SessionsEdgeService.make(env['GATE_FROM'], cluster);
   const accountsKeys = env['GATE_ACCOUNTS_KEYS'] ?? '';
   const onboarding = SessionsOnboardingClient.make(log, SessionsOnboardingClient.ask(accountsKeys));
   return {
@@ -65,6 +86,9 @@ export function fromEnv(env: Record<string, string | undefined> = process.env): 
     onboarding,
     pairing: PairingClient.ask(accountsKeys),
     oidc: SessionsOidcService.make(secrets, log),
+    netbird: SessionsNetbirdService.make(secrets, log),
+    audit: SessionsAuditService.make(auditLog(env['GATE_AUDIT'] ?? ''), log),
+    edge,
     log,
   };
 }
@@ -75,6 +99,9 @@ export function layerOf(parts: Parts): Layer.Layer<SessionsController> {
     SessionsConfigService.layer(parts.config),
     SessionsTokensService.layer(parts.keys),
     SessionsOidcService.layer(parts.oidc),
+    SessionsNetbirdService.layer(parts.netbird),
+    SessionsAuditService.layer(parts.audit),
+    SessionsEdgeService.layer(parts.edge),
     SessionsOnboardingClient.layer(parts.onboarding),
     PairingClient.layer(parts.pairing),
     Runner.layer(Effect),

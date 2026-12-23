@@ -10,7 +10,7 @@ import type {
   SigninState,
   Verdict,
 } from '@agentlab/core/watch';
-import { MAX_HOURS, watchOver as stateOver, type WatchState } from '@agentlab/core/watch-rules';
+import { watchOver as stateOver, type WatchState } from '@agentlab/core/watch-rules';
 import { ago, agoShort, capitalize, named, plural, timeOfDay, upcoming } from './format';
 
 // A PR watch's words: every card state, need, stage, claim, check verdict, fix and sign-in state has its copy here,
@@ -51,7 +51,7 @@ export const watchPill = (w: Pick<Watch, 'state' | 'verdict'>): Pill =>
   w.state === 'done' && w.verdict ? VERDICT[w.verdict] : WATCH_STATE[w.state];
 
 /** Where a claim stands, in one word: the last check's verdict while it watches, else where it ended. */
-type ClaimWord = CheckVerdict | 'confirmed' | 'not_confirmed' | 'not_observable' | 'to_check';
+type ClaimWord = CheckVerdict | 'confirmed' | 'not_confirmed' | 'not_observable' | 'waiting' | 'set_aside' | 'to_check';
 
 export const CLAIM_CHIP: Record<ClaimWord, Pill> = {
   to_check: { label: 'To check', tone: 'idle', icon: 'list' },
@@ -61,14 +61,18 @@ export const CLAIM_CHIP: Record<ClaimWord, Pill> = {
   confirmed: { label: 'Confirmed', tone: 'ok', icon: 'check' },
   not_confirmed: { label: 'Not confirmed', tone: 'warn', icon: 'info' },
   not_observable: { label: 'Not observable', tone: 'idle', icon: 'close' },
+  waiting: { label: 'Waiting for traffic', tone: 'info', icon: 'clock' },
+  set_aside: { label: 'Set aside', tone: 'idle', icon: 'close' },
 };
 
 export function claimWord(c: WatchClaim): ClaimWord {
   switch (c.state) {
     case 'confirmed':
     case 'not_confirmed':
-    case 'not_observable':
+    case 'set_aside':
       return c.state;
+    case 'not_observable':
+      return c.waiting ? 'waiting' : c.state;
     case 'failing':
       return 'not_working';
     case 'proposed':
@@ -96,6 +100,10 @@ const ASKS: Record<WatchClaim['kind'], string> = {
 
 /** A claim's line under its title: the last check's verdict and why, in its words, or why it can't say. */
 export function claimLine(c: WatchClaim, now = Date.now()): string {
+  if (c.waiting)
+    return `${capitalize(c.detail || 'No traffic has shown it yet')} · checks go on until traffic shows it`;
+  if (c.setAside === 'unconfirmable') return capitalize(`can’t be checked from production: ${c.detail}`);
+  if (c.state === 'set_aside') return 'Set aside by you: the watch no longer waits for it';
   if (c.state === 'not_observable') return capitalize(c.detail || 'can’t be checked from what’s connected');
   if (c.state === 'proposed') return ASKS[c.kind];
   if (c.state !== 'watching') return capitalize(c.detail);
@@ -121,10 +129,6 @@ export function askLine(w: Watch): string {
     return `${who} ask first, together. Their checks will read ${reads.join(', ') || 'GitHub'} with only the read tools named below, in one chat on a quick model. Allow?`;
   }
   const parts: string[] = [];
-  if (w.plan.reads.length)
-    parts.push(
-      `Its checks will read ${w.plan.reads.join(', ')} with only the read tools named below, on a quick model, every 15 minutes at first.`,
-    );
   if (w.asks.length) {
     const one = w.asks.length === 1;
     const calls = w.asks.map((a) => `${a.server}/${a.tool}`).join(', ');
@@ -132,7 +136,11 @@ export function askLine(w: Watch): string {
       `To see the release it calls ${calls}, which ${one ? 'isn’t' : 'aren’t'} marked read-only, so ${one ? 'it' : 'they'} could change data.`,
     );
   }
-  return `#${w.number}’s watch asks first. ${parts.join(' ')} Allow?`;
+  if (w.plan.reads.length)
+    parts.push(
+      `Its checks read ${w.plan.reads.join(', ')} with only the read tools named below${w.asks.length ? ' (allowed on their own)' : ''}, on a quick model, every 15 minutes at first.`,
+    );
+  return `#${w.number}’s watch ${w.asks.length ? 'needs your OK for a call that isn’t read-only' : 'asks first'}. ${parts.join(' ')} Allow?`;
 }
 
 /** How often its checks run: "hourly", "every 15 min"; before the release, when they will. */
@@ -287,7 +295,12 @@ export function stagesOf(w: Watch, now = Date.now()): Stage[] {
     },
     {
       label: `Checking (${w.hours}${NBSP}h)`,
-      time: live && !over ? `until ${upcoming(w.endsAt, now)}` : '',
+      time:
+        live && !over
+          ? trafficClaims(w, now).length
+            ? 'waiting for traffic'
+            : `until ${upcoming(w.endsAt, now)}`
+          : '',
       state: over && live ? 'done' : live ? 'now' : 'next',
     },
     {
@@ -316,7 +329,7 @@ export function watchLine(w: Watch, now = Date.now()): string {
     case 'waiting_release':
       return w.release ? `Live once ${w.release}` : 'Waiting for production';
     case 'watching':
-      return `${issuesLine(w)} · until ${upcoming(w.endsAt, now)}`;
+      return `${issuesLine(w)} · ${trafficClaims(w, now).length ? 'waiting for traffic' : `until ${upcoming(w.endsAt, now)}`}`;
     case 'hit':
       return hit ? `${hit.title} · looking into it` : 'Something new broke · looking into it';
     case 'fixing':
@@ -335,18 +348,19 @@ export function watchLine(w: Watch, now = Date.now()): string {
 
 /** A released watch in one line, and how it is going: "3 of 3 claims working · 4 new issues · 1 fix to approve". */
 export function summaryOf(w: Watch): { line: string; tone: 'ok' | 'info' | 'warn' | 'bad' } {
-  const words = w.claims.map(claimWord);
+  const words = w.claims.map(claimWord).filter((x) => x !== 'set_aside');
   const count = (...of: ClaimWord[]) => words.filter((x) => of.includes(x)).length;
   const checked = words.some((x) => x !== 'to_check');
   const broke = w.hits.filter(isOpenIssue).length;
   const approve = w.hits.filter((h) => h.fix?.state === 'waiting_owner').length;
   const line = [
-    w.claims.length &&
+    words.length &&
       (checked
         ? [
-            `${count('working', 'confirmed')} of ${plural(w.claims.length, 'claim')} working`,
+            `${count('working', 'confirmed')} of ${plural(words.length, 'claim')} working`,
             count('not_working') && `${count('not_working')} not working`,
             count('unclear') && `${count('unclear')} unclear`,
+            count('waiting') && `${count('waiting')} waiting for traffic`,
           ]
             .filter(Boolean)
             .join(' · ')
@@ -357,7 +371,13 @@ export function summaryOf(w: Watch): { line: string; tone: 'ok' | 'info' | 'warn
   ]
     .filter(Boolean)
     .join(' · ');
-  const tone = count('not_working') ? 'bad' : broke || count('unclear') || approve ? 'warn' : checked ? 'ok' : 'info';
+  const tone = count('not_working')
+    ? 'bad'
+    : broke || count('unclear') || approve
+      ? 'warn'
+      : checked && !count('waiting')
+        ? 'ok'
+        : 'info';
   return { line: capitalize(line), tone };
 }
 
@@ -375,7 +395,8 @@ export function headLine(w: Watch, now = Date.now()): string {
         ? `Looking into ${first.title.length > 40 ? `${first.title.slice(0, 39)}…` : first.title}${more}`
         : watchLine(w, now);
   const live = w.state === 'watching' || w.state === 'hit' || w.state === 'fixing';
-  const until = w.state === 'watching' && w.endsAt ? `until ${upcoming(w.endsAt, now)}` : '';
+  const until =
+    w.state === 'watching' && w.endsAt && !trafficClaims(w, now).length ? `until ${upcoming(w.endsAt, now)}` : '';
   return [doing, live && next, until].filter(Boolean).join(' · ');
 }
 
@@ -598,9 +619,30 @@ export function defaultHours(prs: string[], repoHours: Record<string, number>): 
 export const hourChoices = (picked: number): number[] =>
   WATCH_HOURS.includes(picked) ? WATCH_HOURS : [...WATCH_HOURS, picked].toSorted((a, b) => a - b);
 
-/** Whether the menu may offer one more hour: the window stays within 24 h after release. */
-export const canExtend = (w: Watch): boolean =>
-  w.state === 'watching' && (w.releasedAt === 0 || w.endsAt + 3_600_000 <= w.releasedAt + MAX_HOURS * 3_600_000);
+/** Whether the menu may offer one more hour: a watch that checks can always be extended. */
+export const canExtend = (w: Watch): boolean => w.state === 'watching';
+
+const CHECKING_STATES = new Set<WatchState>(['watching', 'hit', 'fixing']);
+
+/** The usage limit holding its checks, plainly: when they resume and how far the window moved out. Empty otherwise. */
+export function limitLine(w: Watch, now = Date.now()): string {
+  if (!CHECKING_STATES.has(w.state) || w.limitUntil <= now) return '';
+  return `Waiting for the usage limit · resumes ${timeOfDay(w.limitUntil)} · window extended to ${upcoming(w.endsAt, now)}`;
+}
+
+/** The claims a checking watch past its first window still waits on for traffic. */
+export const trafficClaims = (w: Watch, now = Date.now()): WatchClaim[] =>
+  w.state === 'watching' && w.releasedAt > 0 && now >= w.releasedAt + w.hours * 3_600_000
+    ? w.claims.filter((c) => c.waiting)
+    : [];
+
+/** "Waiting for traffic on 2 claims · checks every 6 h": what a watch past its window does until the owner stops it. */
+export function trafficLine(w: Watch, now = Date.now()): string {
+  const waiting = trafficClaims(w, now);
+  return waiting.length
+    ? `Waiting for traffic on ${plural(waiting.length, 'claim')} · checks ${cadenceWords(w.checks.every)}`
+    : '';
+}
 
 /** The check chat the running watches share, in one line: "Haiku 4.5 · 4 turns · checked 2 min ago · next 4:15 PM". */
 export function groupLine(g: WatchesPage['group'], now = Date.now()): string {

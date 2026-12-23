@@ -16,6 +16,9 @@ export interface Chats {
   running(thread: string): Promise<boolean>; // a run of it has no finished status yet
   runs(thread: string): Promise<ChatRuns>; // what T3's database shows of its runs and its workers'
   stop(thread: string): Promise<void>; // asks T3 to stop it: whether it did, only runs() shows
+  // out of the owner's active list, still there to read, once no run of it is going (T3 unsettles it for a next message);
+  // the agent's own records (mentions, runs, watches) settle the chats they opened this way when they are done
+  settle(thread: string): Promise<void>;
 }
 
 function modelOf(tier: Tier | undefined): { model?: Model } {
@@ -46,5 +49,12 @@ export function realChats(ctx: Ctx, run: RunApi['promise']): Chats {
     running: (thread) => run(t3().running(thread)),
     runs: (thread) => run(t3().runs(thread)),
     stop: (thread) => run(t3().interrupt(thread)),
+    settle: (thread) =>
+      run(
+        Effect.gen(function* settle() {
+          if (yield* t3().running(thread)) return; // never while a turn is running
+          yield* t3().settle(thread);
+        }).pipe(Effect.ignore),
+      ),
   };
 }

@@ -17,3 +17,8 @@ export function isPrivateAddress(host: string): boolean {
   const family = isIP(host);
   return family !== 0 && PRIVATE.check(host, family === 4 ? 'ipv4' : 'ipv6');
 }
+
+// Whether `host` is written as an IPv4 or IPv6 address.
+export function isAddress(host: string): boolean {
+  return isIP(host) !== 0;
+}

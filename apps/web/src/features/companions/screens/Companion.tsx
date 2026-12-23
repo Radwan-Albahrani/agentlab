@@ -40,6 +40,7 @@ import { reviewsField, reviewsOff } from '@/features/companions/utils/settings';
 import { historyKinds, Polls, Sent, TaskHistory, Work, WorkingRows } from '@/features/tasks';
 import { PullRequests } from '@/features/reviews';
 import { RoutingPage } from '@/features/routing-rules';
+import { VacationChip, VacationPage, VacationSwitch } from './vacation';
 
 // hashes and tabs older links carry, and where each now lives, so links and bookmarks still land
 const MOVED: Record<string, string> = {
@@ -55,6 +56,7 @@ const MOVED: Record<string, string> = {
   cases: 'cases',
   sent: 'sent',
   polls: 'polls',
+  vacation: 'vacation',
   setup: 'settings',
   settings: 'settings',
 };
@@ -64,6 +66,7 @@ const KIND_TITLE: Record<string, string> = {
   cases: 'Cases',
   sent: 'Sent',
   polls: 'Polls',
+  vacation: 'Vacation mode',
   settings: 'Settings',
 };
 const KIND_ICON: Record<string, string> = { history: 'clock', cases: 'chat', sent: 'send', polls: 'chat' };
@@ -110,9 +113,9 @@ function useRemove(d: Data) {
     });
 }
 
-/** Its state in the bar: Live, Offline (last seen), or where a restart asked for here stands. */
-function StateLine({ d, restarting }: { d: Data; restarting: 'restarting' | 'down' | null }) {
-  const now = useNow(5000);
+/** Its state under the title, as the parts Screen puts dots between: Live, Offline (last seen), or where a restart asked
+ * for here stands. */
+function stateLine(d: Data, restarting: 'restarting' | 'down' | null, now: number) {
   const [word, tone] = statePill(
     d.state,
     d.health.down.map((a) => chatApp(a).name).join(' and ') || chatApp(d.app).name,
@@ -231,11 +234,7 @@ function Overview({ d }: { d: Data }) {
   const health = healthOf(d, now);
   const app = chatApp(d.app);
   return (
-    <Screen
-      title={d.display}
-      back={{ label: 'Companions', to: '/companions' }}
-      status={<StateLine d={d} restarting={restarting} />}
-    >
+    <Screen title={d.display} back={{ label: 'Companions', to: '/companions' }} status={stateLine(d, restarting, now)}>
       {d.mine && (
         <QuickActions
           aria-label="Open"
@@ -263,6 +262,7 @@ function Overview({ d }: { d: Data }) {
         <>
           <Work d={d} />
           <ReviewsSwitch d={d} />
+          <VacationSwitch d={d} />
           <Group header="History">
             {historyKinds(d).map((k) => (
               <Row
@@ -300,6 +300,7 @@ function Overview({ d }: { d: Data }) {
         </>
       ) : (
         <>
+          <VacationChip d={d} />
           <Group>
             <Row
               icon={<GlyphTile icon="shield" />}
@@ -420,6 +421,12 @@ export default function Companion() {
   if (kind === 'pulls') return <PullRequests d={d} />;
   if (kind === 'cases' && sub) return <CaseView d={d} id={decodeURIComponent(sub)} />;
   if (kind === 'settings') return <SettingsPageFor d={d} sub={sub} />;
+  if (kind === 'vacation')
+    return (
+      <Sub d={d} title="Vacation mode" readable>
+        <VacationPage d={d} />
+      </Sub>
+    );
   const views: Record<string, ReactNode> = {
     history: <TaskHistory d={d} />,
     cases: <CaseList d={d} />,

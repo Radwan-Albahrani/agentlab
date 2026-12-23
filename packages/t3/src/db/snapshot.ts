@@ -15,8 +15,10 @@ import {
   field,
   isAsk,
   isOpen,
+  openAnywhere,
   parentOf,
   query,
+  startedBy,
   textOf,
   typedInT3,
   type T3,
@@ -24,14 +26,14 @@ import {
 } from './index.ts';
 import { fromRun } from './limits.ts';
 import { Message, Project, Request, Run, Thread, TurnItem } from './schema.ts';
-import { settled } from './stopped.ts';
+import { closedBy, settled } from './stopped.ts';
 
 type Json = Record<string, unknown>;
 
 export type { Snapshot };
 
 // What snapshotIn reads; the rest of a Snapshot is judged from it (chatSnapshot).
-type Read = Omit<Snapshot, 'last_cut' | 'interrupted_cut' | 'error' | 'limit'>;
+type Read = Omit<Snapshot, 'last_cut' | 'interrupted_cut' | 'error' | 'limit' | 'closed'>;
 
 // A worker chat of a lead: [thread id, title, updated_at, has an open run].
 export type Child = [string, string | null, string | null, boolean];
@@ -94,7 +96,7 @@ const lastAsk = (db: T3, tid: string): Effect.Effect<string | null, T3DbError> =
     catch: dbError,
   });
 
-// The worker chats of each lead in `leads`: one scan of the chats, however many leads.
+// The worker chats of each lead in `leads`: one statement, however many leads.
 export const workersOf = (db: T3, leads: string[]): Effect.Effect<Map<string, Child[]>, T3DbError> =>
   Effect.try({
     try: () => {
@@ -106,7 +108,7 @@ export const workersOf = (db: T3, leads: string[]): Effect.Effect<Map<string, Ch
       const rows = db
         .select({ id: child.threadId, title: child.title, running, updated: child.updatedAt, parent })
         .from(child)
-        .where(leads.length === 1 ? eq(parent, leads[0] ?? '') : inArray(parent, leads))
+        .where(startedBy(child.payload, leads))
         .all();
       for (const r of rows) out.get(r.parent ?? '')?.push([r.id, r.title, r.updated, Boolean(Number(r.running))]);
       return out;
@@ -125,7 +127,7 @@ function snapshotIn(
   return Effect.gen(function* snapshotIn() {
     const openRun = yield* query(() =>
       db
-        .select({ id: Run.runId })
+        .select({ id: Run.runId, startedAt: field(Run.payload, 'startedAt') })
         .from(Run)
         .where(and(eq(Run.threadId, tid), isOpen()))
         .limit(1)
@@ -220,6 +222,7 @@ function snapshotIn(
     }
     return {
       running: Boolean(openRun),
+      started: Boolean(openRun?.startedAt),
       last_status: lastRun?.[0] ?? null,
       last_done: lastRun?.[1] ?? null,
       requested,
@@ -261,7 +264,7 @@ const openChatsIn = (db: T3): Effect.Effect<string[], T3DbError> =>
         .select({ thread: Run.threadId, parent: field(Thread.payload, 'lineage.parentThreadId') })
         .from(Run)
         .leftJoin(Thread, eq(Thread.threadId, Run.threadId))
-        .where(isOpen())
+        .where(openAnywhere())
         .all();
       return [...new Set(rows.flatMap((r) => [r.thread, r.parent]).filter((t): t is string => Boolean(t)))];
     },
@@ -291,7 +294,22 @@ function chatSnapshot(
       interrupted_cut: cut(read.interrupted_at),
       error,
       limit: ended ? fromRun(error, [yield* lastAnswer(db, tid)], stopped) : [false, null],
+      closed: yield* closedIn(db, tid),
     };
+  });
+}
+
+// Why the chat is closed in T3 ('' while it is open).
+function closedIn(db: T3, tid: string): Effect.Effect<string, T3DbError> {
+  return Effect.gen(function* closedIn() {
+    const row = yield* query(() =>
+      db
+        .select({ deleted: Thread.deletedAt, payload: Thread.payload, parent: parentOf(Thread.payload) })
+        .from(Thread)
+        .where(eq(Thread.threadId, tid))
+        .get(),
+    );
+    return closedBy(row ?? null);
   });
 }
 

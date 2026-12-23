@@ -1,5 +1,16 @@
 import { expect, test, type Page } from '@playwright/test';
-import { group, guard, isPhone, menuItem, settled, shotName, shots, still, toast } from '#tests/web/support/e2e.ts';
+import {
+  asksAll,
+  group,
+  guard,
+  isPhone,
+  menuItem,
+  settled,
+  shotName,
+  shots,
+  still,
+  toast,
+} from '#tests/web/support/e2e.ts';
 
 // a handler passing a request through to the hub may still run as the test ends: let it finish before the page goes
 test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
@@ -112,6 +123,10 @@ test('cases: each case on its own page, the ledger like the chat, private exchan
   await expect(thread.getByRole('article', { name: 'Approval: Post the summary in #incidents' })).toContainText(
     'Needs you',
   );
+  // what happened to its T3 chat, with why
+  const chat = group(page, 'Its chat in T3');
+  await expect(chat).toContainText('Chat settled');
+  await expect(chat).toContainText('it waits on you');
   // one way to the chat app per case
   await expect(main.getByRole('link', { name: 'Open in Slack' })).toHaveCount(1);
   if (shots) await page.screenshot({ path: `${shots}/${info.project.name}_case_open.png`, fullPage: true });
@@ -144,6 +159,34 @@ test('cases: the thread as it stands in Slack, people and apps, edits and deleti
   // your DM copy's progress, and a way to make it again
   await expect(main.getByRole('progressbar', { name: 'Copying into your Slack DM · 3 of 5' })).toBeVisible();
   await expect(main.getByRole('button', { name: /^Copy again/ })).toBeVisible();
+});
+
+test('cases: a refused Copy again says why in a toast, and an errand has none to offer @one-theme', async ({
+  page,
+}) => {
+  await guard(page);
+  await page.route('**/api/companions/scout/remirror', (route) =>
+    route.fulfill({ status: 422, json: { error: 'The chat app did not take the new copy’s first message.' } }),
+  );
+  await page.goto('/companions/scout/cases');
+  await settled(page);
+  const main = page.getByRole('main');
+  // it opens on what needs you: the errand is done, so it is under All
+  await main.getByRole('button', { name: /^Show: Needs you/ }).click();
+  await menuItem(page, /^All/, { role: 'menuitemradio' }).click();
+  await main.getByRole('link', { name: /^Book the meeting room Omar/ }).click();
+  await settled(page);
+  await expect(main).toContainText('Booked Room 2 and told Omar.'); // its thread has loaded
+  await expect(main.getByRole('button', { name: /^Copy again/ })).toHaveCount(0);
+  await page.goBack();
+  await settled(page);
+  await main
+    .getByRole('link', { name: /^Draft the release notes Sara/ })
+    .first()
+    .click();
+  await main.getByRole('button', { name: /^Copy again/ }).click();
+  await page.getByRole('button', { name: 'Copy again', exact: true }).last().click();
+  await expect(page.getByText('The chat app did not take the new copy’s first message.')).toBeVisible();
 });
 
 test('tasks: filter by kind, outcome and who asked; Slack links read as links @one-theme', async ({ page }) => {
@@ -186,8 +229,22 @@ test('sent: what went out, filtered by who it went to @one-theme', async ({ page
   await settled(page);
   // by day: just after midnight some fall on Yesterday
   const sent = page.getByRole('main').getByRole('listitem');
-  await expect(sent).toHaveCount(6);
+  await expect(sent).toHaveCount(9);
   await expect(sent.filter({ hasText: 'Not sent: Review result for app#12' })).toHaveCount(1);
+  // a reminder lists its exact text, and the source filter narrows to it
+  await expect(sent.filter({ hasText: 'Reminded Ali' })).toContainText('Reminder · Ali');
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: /^From:/ })
+    .click();
+  await menuItem(page, /^Reminders/, { role: 'menuitemradio' }).click();
+  await expect(sent).toHaveCount(1);
+  await expect(sent).toContainText('Reminded Ali');
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: /^From:/ })
+    .click();
+  await menuItem(page, /^Everything sent/, { role: 'menuitemradio' }).click();
   await page
     .getByRole('main')
     .getByRole('button', { name: /^Sent to:/ })
@@ -237,6 +294,7 @@ const PULL = {
 
 /** `github.ready: false` stands for a companion without a GitHub App. */
 async function withPulls(page: Page, github: Record<string, unknown>, items: Record<string, unknown>[]) {
+  await asksAll(page);
   await page.route(/\/api\/companions\/scout$/, async (route) => {
     const response = await route.fetch();
     const json = (await response.json()) as Record<string, unknown>;

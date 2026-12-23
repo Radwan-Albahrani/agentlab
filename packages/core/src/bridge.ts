@@ -7,6 +7,7 @@ import { fromWireSecondsOrNull, wireSecondsOrNull } from './wire-time.ts';
 
 export const KEY_HEADER = 'x-agent-key';
 export const MAX_TRIAGE = 80_000; // characters of a triage prompt (the quick tier gets 20 000, the others a diff too)
+export const MAX_TRIAGE_IMAGES = 6; // images that may go with a triage prompt
 
 // An effort relative to the model's own levels; a companion of an older release may still send low, medium or high.
 const Effort = z.preprocess(effortOfStored, z.enum(EFFORTS));
@@ -46,6 +47,7 @@ export const HandBack = z.discriminatedUnion('state', [
     summary: z.string().max(20_000).default(''),
     url: z.string().default(''),
     head: z.string().max(64).default(''), // the commit the review was published at: an unchanged PR keeps its verdict
+    findings: z.number().int().min(0).default(0), // findings it leaves open: its new ones and earlier ones still standing
   }),
   z.object({ id: z.string().min(1), state: z.literal('refused'), problem: z.string().max(2000) }),
   // the owner stopped the review: the run waits on them instead of reviewing it itself
@@ -61,6 +63,7 @@ export const Cut = z.enum(['restart', 'owner', 'unsure']);
 // A chat's state at a glance: its runs, new answers since the asked time, open questions, workers and pull requests.
 export const Snapshot = z.object({
   running: z.boolean(),
+  started: z.boolean(), // its open run has started: T3 handed the turn to the agent (not while queued or preparing its worktree)
   last_status: z.string().nullable(),
   last_done: z.string().nullable(),
   last_cut: Cut.nullable(), // its last run's, when it was cancelled
@@ -76,6 +79,10 @@ export const Snapshot = z.object({
   title: z.string().nullable(), // the chat's title now (it is renamed by the agent or in T3)
   error: z.string(), // its latest error turn item (T3's JSON) when its last run failed, else ''
   limit: z.tuple([z.boolean(), z.number().nullable()]), // a usage limit stopped its last run, and when it resets
+  closed: z.string().default(''), // why the chat is closed in T3 (deleted, archived, marked settled), '' while it is open
+  // [epoch ms, why] of the tool calls the review guard refused in a review chat (the agent keeps the latest few; none from
+  // an agent too old to say)
+  refusals: z.array(z.tuple([z.number(), z.string()])).optional(),
 });
 export type Snapshot = z.infer<typeof Snapshot>;
 
@@ -102,6 +109,16 @@ export const ChatRecord = z.object({
 });
 export type ChatRecord = z.infer<typeof ChatRecord>;
 
+// Where a chat stands in the owner's list in T3 (times are on this wire's epoch seconds).
+export const ChatState = z.object({
+  settled: z.boolean(),
+  pinned: z.boolean(),
+  snoozed: z.boolean(),
+  closed: z.boolean(), // archived or deleted
+  lastRunAt: z.number(), // when its newest run was asked for, 0 with none
+});
+export type ChatState = z.infer<typeof ChatState>;
+
 // T3's projects and its newest chats, for routing a new chat.
 export const Routing = z.object({
   projects: z.array(z.object({ id: z.string(), title: z.string().nullable(), root: z.string().nullable() })),
@@ -124,6 +141,10 @@ export const bridge = {
     input: Thread,
     output: z.object({ releasing: z.string() }),
   }),
+  // a finished chat leaves the owner's active list in T3 (settled, still there to read; T3 unsettles it for a next turn)
+  settle: call({ method: 'POST', path: '/api/t3/settle', input: Thread, output: Done }),
+  // a chat that needs the owner again is back in their active list
+  unsettle: call({ method: 'POST', path: '/api/t3/unsettle', input: Thread, output: Done }),
   // the chat's next turns run on the agent's default model, with the whole conversation
   escalate: call({ method: 'POST', path: '/api/t3/escalate', input: Thread, output: Done }),
   // what each tier runs on, on the agent's own provider (from T3's settings, manifest and live listing)
@@ -136,6 +157,7 @@ export const bridge = {
       message: z.string().max(MAX_TRIAGE),
       model: z.preprocess(tierOfStored, z.enum(TIERS)).optional(), // the owner's triage tier when left out
       effort: Effort.optional(), // the model's own default when left out
+      images: z.array(z.string().min(1)).max(MAX_TRIAGE_IMAGES).optional(), // paths in the agent's /workspace/.companion
     }),
     output: z.object({ text: z.string() }),
   }),
@@ -147,6 +169,14 @@ export const bridge = {
     path: '/api/t3/login',
     input: z.object({}),
     output: z.object({ changedAt: z.number() }),
+  }),
+  // when a usage limit holds the agent until (epoch seconds on this wire), null when it is not held: a companion starts
+  // no review while it is
+  paused: call({
+    method: 'GET',
+    path: '/api/t3/paused',
+    input: z.object({}),
+    output: z.object({ until: z.number().nullable() }),
   }),
   // the runs of this chat whose restart after a usage limit (the resumer's "continue") the owner cancelled: a companion
   // asks while a chat waits out the limit, and stops waiting once its run is among them
@@ -193,6 +223,13 @@ export const bridge = {
     output: z.object({ changed: z.boolean() }),
   }),
   record: call({ method: 'POST', path: '/api/t3/record', input: Thread, output: ChatRecord }),
+  // where each of these chats stands in the owner's list; a chat T3 has no row for is left out
+  states: call({
+    method: 'POST',
+    path: '/api/t3/states',
+    input: z.object({ threads: z.array(z.string().min(1)).max(500) }),
+    output: z.object({ states: z.record(z.string(), ChatState) }),
+  }),
   // after a stop: whether T3 shows the chat and the chats it started settled within waitS (read each second)
   settled: call({
     method: 'POST',

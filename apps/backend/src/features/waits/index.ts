@@ -20,16 +20,7 @@ export { waits, type Wait } from './schema.ts';
 export { isOpen, waitMachine, WAIT_STATES, type WaitEvent, type WaitState } from './machine.ts';
 export { NudgeRefused } from './errors.ts';
 export { WaitsRepository } from './repository.ts';
-export {
-  CANCELLED,
-  DROPPED,
-  KEEP_MS,
-  NUDGE,
-  WaitsService,
-  type Cancelled,
-  type Outcome,
-  type ResumeData,
-} from './service.ts';
+export { CANCELLED, DROPPED, KEEP_MS, WaitsService, type Cancelled, type Outcome, type ResumeData } from './service.ts';
 export { WaitsController } from './controller.ts';
 export { MAX_TRIES, resume, WaitsJobs } from './jobs.ts';
 export * as migrateAccounts from './migrations/accounts.ts';

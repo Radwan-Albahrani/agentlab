@@ -20,6 +20,7 @@ import { now } from '@/core/utils/clock.ts';
 import { epochMs, link, post, type Button, type PostButton } from '@/core/utils/shapes.ts';
 import type { Reregister } from '@/features/push/index.ts';
 import type { Companion } from '@/features/companions/index.ts';
+import { troubleWord } from '@/features/conversations/index.ts';
 import type { DocketNeeds } from '@/features/inbox/docket.client.ts';
 import type { Snapshot } from '@/core/host-client.ts';
 import { watcherAlive } from '@/core/host-client.ts';
@@ -137,9 +138,10 @@ function loose(ctx: Ctx, c: Companion): number {
   return mineCompanion(ctx, c.name) ? c.asks : 0;
 }
 
-// What waits on the owner at a companion: its tasks waiting on them, and its loose decisions.
+// What waits on the owner at a companion: its conversations that need them (conversations' needsYou, which Needs you and the
+// digest read too), and its loose decisions.
 export function waiting(ctx: Ctx, c: Companion): number {
-  return c.tasks.filter((t) => t.status === 'waiting').length + loose(ctx, c);
+  return c.tasks.filter((t) => t.needs_you).length + loose(ctx, c);
 }
 
 function down(c: Companion): boolean {
@@ -215,22 +217,33 @@ function* companionNeeds(ctx: Ctx, comps: Companion[]): Generator<Need> {
     const decisions = openDecisions(ctx, c);
     const faces = new Map((c.heartbeat.people ?? []).map((p) => [p.name, p.avatar || '']));
     for (const t of c.tasks) {
-      if (t.status !== 'waiting') continue;
+      if (!t.needs_you) continue;
       const by = t.kind === 'errand' ? 'for' : 'started by';
       const who = t.requester ? ` · ${by} ${t.requester}` : '';
-      const title = `${WAITING_LABEL[t.waiting] ?? 'Needs you'}: ${t.title}`;
+      const trouble = troubleWord(t.view.phase);
+      const asks = t.status === 'waiting' || t.view.phase === 'held';
+      const title = `${trouble ?? (asks ? (WAITING_LABEL[t.waiting] ?? 'Needs you') : 'Not sent')}: ${t.title}`;
+      const badge: NeedBadge = trouble ? 'failed' : t.waiting === 'answer' ? 'question' : '';
       const openSlack = t.slack ? [link(`Open in ${app}`, t.slack, c.app, true)] : [];
       // approvals, replies and logins are decided on the companion's page; a question still needs the chat
       const here = DECIDED_HERE.has(t.waiting) ? [link('Decide here', `${c.url}#work`, 'check')] : [];
       yield withDecisions(
-        item(about, 'warn', WAITING_ICON[t.waiting] ?? 'alert', title, `${nice}${who}`, [...here, ...openSlack], {
-          badge: t.waiting === 'answer' ? 'question' : '',
-          since: epochMs(t.started),
-          count: 1,
-          to: `${c.url}#work`,
-          who: t.requester,
-          companion: c,
-        }),
+        item(
+          about,
+          t.view.phase === 'failed' ? 'bad' : 'warn',
+          WAITING_ICON[t.waiting] ?? 'alert',
+          title,
+          `${nice}${who}`,
+          [...here, ...openSlack],
+          {
+            badge,
+            since: epochMs(t.started),
+            count: 1,
+            to: `${c.url}#work`,
+            who: t.requester,
+            companion: c,
+          },
+        ),
         decisions.filter((d) => d.task === t.id),
         faces,
       );
@@ -246,7 +259,7 @@ function* companionNeeds(ctx: Ctx, comps: Companion[]): Generator<Need> {
         faces,
       );
     }
-    const waitingTasks = new Set(c.tasks.filter((t) => t.status === 'waiting').map((t) => t.id));
+    const waitingTasks = new Set(c.tasks.filter((t) => t.needs_you).map((t) => t.id));
     const ahead = decisions.filter((d) => d.task && !waitingTasks.has(d.task));
     if (ahead.length) {
       // its task is not marked waiting yet: shown, not counted, until the companion catches up
@@ -393,6 +406,30 @@ function* accountNeeds(c: ClusterJson, summaries: Map<string, Summary | null>): 
   }
 }
 
+// A connector whose sign-in the server turned down fails in every chat until the owner signs in again. One a held watch
+// already asks about is that watch's row, not a second one.
+function* connectorSignins(summaries: Map<string, Summary | null>, watches: Map<string, WatchView[]>): Generator<Need> {
+  for (const [name, s] of summaries) {
+    if (!s) continue;
+    const asked = new Set(
+      (watches.get(name) ?? []).flatMap((w) => (heldOnNeed(w) && w.need?.kind === 'signin' ? [w.need.server] : [])),
+    );
+    for (const [key, c] of Object.entries(s.connectors)) {
+      if (!c.needsSignin || asked.has(key)) continue;
+      const open = [link('Open', `/agents/${name}/accounts`, 'arrow')];
+      yield item(
+        agentKey(name),
+        'warn',
+        'key',
+        `Sign in to ${c.name} again`,
+        `${name}’s ${c.name} sign-in was turned down, so its tools fail until you do.`,
+        open,
+        { key: `connector-signin/${name}/${key}` },
+      );
+    }
+  }
+}
+
 function* t3Updates(summaries: Map<string, Summary | null>): Generator<Need> {
   for (const [name, s] of summaries) {
     const w = s?.t3Update;
@@ -409,6 +446,24 @@ function* t3Updates(summaries: Map<string, Summary | null>): Generator<Need> {
       why,
       [link('Services', '/services', 'arrow')],
       { since: w.since },
+    );
+  }
+}
+
+// T3 Connect reaches an agent through a personal T3 account, past the gate. It is off unless the cluster allows it, so on
+// is an agent that runs T3 without the cluster's policy (an older container, or a T3 too old to read it).
+function* t3Connect(summaries: Map<string, Summary | null>): Generator<Need> {
+  for (const [name, s] of summaries) {
+    const c = s?.t3Connect;
+    if (!c?.on || c.allowed) continue;
+    yield item(
+      agentKey(name),
+      'warn',
+      'key',
+      `${name}: T3 Connect is on`,
+      'It reaches this agent through a T3 account, past the sign-in, WARP and per-person rules, and the cluster does not allow it. ' +
+        'Update the agent so T3 starts on the cluster’s policy.',
+      [link('Services', '/services', 'arrow')],
     );
   }
 }
@@ -799,7 +854,9 @@ export function needs(ctx: Ctx, s: NeedSources): NeedItem[] {
     ...secretNeeds(s.snapshot),
     ...containers(ctx.cluster, s.snapshot),
     ...accountNeeds(ctx.cluster, s.summaries),
+    ...connectorSignins(s.summaries, s.watches),
     ...t3Updates(s.summaries),
+    ...t3Connect(s.summaries),
     ...toolsHeld(s.summaries),
     ...codeIndexNeeds(s.summaries),
     ...heldUpdates(s.snapshot),

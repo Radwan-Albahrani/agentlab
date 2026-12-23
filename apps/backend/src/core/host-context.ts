@@ -37,9 +37,11 @@ export interface NetworkFixData {
   agent: string;
 }
 
-// A short notice for agents' T3 chats: agent ids, or the host agent's.
+// A short notice that asks agents to act, in their T3: agent ids, or the host agent's. `title` names the chat it starts
+// when an agent has no open chat.
 export interface Tell {
   agents: string[];
+  title: string;
   text: string;
 }
 

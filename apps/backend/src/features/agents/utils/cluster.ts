@@ -1,7 +1,7 @@
 // cluster.json as the hub reads it: where an agent's Accounts app is, links to agents, the chat apps of companions, sizes.
 import { ADAPTERS, isChatApp, type ChatApp } from '@agentlab/core/chat-apps';
 import { sizeOf } from '@agentlab/core/size-rules';
-import { agents, shortened, type ClusterJson } from '@agentlab/platform/cluster';
+import { agents, agentsUrl, shortened, type ClusterJson } from '@agentlab/platform/cluster';
 import { urlQuote as quote } from '@agentlab/platform/utils/quote';
 import { KEYS_DIR } from '@agentlab/core/accounts';
 import type { ChatAppInfo } from '@agentlab/core/hub';
@@ -65,7 +65,7 @@ export function accountsKey(secrets: string, agentId: string): string {
 
 // Opens `path` (on the cluster domain) as the agent, through the gate's view switch.
 export function link(c: ClusterJson, agentId: string, path = '/'): string {
-  return `https://${c.domain}/_agentlab/view/${quote(agentId, '')}?next=${quote(path, '/')}`;
+  return `${agentsUrl(c)}/_agentlab/view/${quote(agentId, '')}?next=${quote(path, '/')}`;
 }
 
 export interface Links {

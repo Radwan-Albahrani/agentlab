@@ -1,7 +1,8 @@
 // What the gate reads from cluster.json, normalised once per version: hostnames and emails lowercased, a team name
 // that can safely go into a URL, and the decisions every request makes from them.
 import { CLOUDFLARE_TEAM } from '@agentlab/core/names';
-import type { ClusterJson } from '@agentlab/platform/cluster';
+import { HUB_WARP_IP, t3FrontendAccess, type ClusterJson } from '@agentlab/platform/cluster';
+import type { Rules } from '@agentlab/platform/netbird';
 
 export const GATE = 'gate'; // X-Agentlab-Agent for the gate's own pages
 export const NONE = 'none'; // X-Agentlab-Agent with no agent chosen (hub, Coolify)
@@ -56,18 +57,30 @@ export interface GateAgent {
   upstream: string;
 }
 
+// NetBird, as the gate asks it: where the API is, and who counts as whom (the identity rules of @agentlab/platform/netbird).
+export interface NetbirdView {
+  readonly managementUrl: string;
+  readonly rules: Rules;
+}
+
 export class Config {
   readonly mode: Mode;
+  readonly netbird: NetbirdView;
   readonly team: string;
   readonly audience: string;
   readonly https: boolean;
   readonly hubPort: string;
   readonly admins: ReadonlySet<string>;
+  readonly adminOpen: boolean; // admins may open agents they don't own (auth.mode none has no "someone else")
   readonly agents: ReadonlyMap<string, GateAgent>;
   readonly domain: string;
   readonly hubDomain: string;
   readonly coolifyDomain: string;
   readonly hooksDomain: string; // '' keeps webhooks off
+  // The addresses the T3 desktop is given when they are not names of ours: the frontend's (the edge's address on
+  // Cloudflare's private network, this machine's NetBird address) and, over WARP, the hub's own. Each is the hub's site
+  // over plain http and never an HTTPS sign-in or its redirect.
+  readonly frontendHosts: ReadonlySet<string>;
   readonly publishViaGate: boolean; // off keeps the published port's apps trusting their bind address
   readonly publishedOwner: string; // the person the published port serves: the first agent's owner
   readonly name: string;
@@ -81,24 +94,46 @@ export class Config {
     this.https = this.mode === 'cloudflare-access' && cf.https;
     this.hubPort = String(raw.auth.hub_port || 8443);
     this.admins = new Set(raw.auth.admins.map(email).filter(Boolean));
+    this.adminOpen = raw.auth.admin_open_agents || this.mode === 'none';
     const agents = raw.agents
       .filter((a) => a.id)
       .map((a) => ({ id: a.id, owner: email(a.owner), upstream: a.upstream }));
+    this.netbird = {
+      managementUrl: raw.auth.netbird.management_url,
+      rules: {
+        people: new Set([...agents.map((a) => a.owner), ...this.admins]),
+        admins: this.admins,
+        pins: Object.fromEntries(Object.entries(raw.auth.netbird.users).map(([k, v]) => [email(k), v])),
+        usersGroup: raw.auth.netbird.users_group,
+        adminsGroup: raw.auth.netbird.admins_group,
+      },
+    };
     this.publishedOwner = agents[0]?.owner ?? '';
     this.agents = new Map(agents.sort((a, b) => (a.id < b.id ? -1 : 1)).map((a) => [a.id, a]));
     this.domain = hostOf(raw.domain);
     this.hubDomain = hostOf(raw.hub_domain);
     this.coolifyDomain = hostOf(raw.coolify_domain);
     this.hooksDomain = hostOf(raw.hooks_domain);
+    const frontend = t3FrontendAccess(raw);
+    const addresses =
+      frontend.route === 'edge' || frontend.route === 'warp' ? [hostOf(new URL(frontend.url).host)] : [];
+    if (frontend.route === 'warp') addresses.push(HUB_WARP_IP);
+    this.frontendHosts = new Set(addresses.filter((host) => host && host !== this.domain));
     this.publishViaGate = raw.publish_via_gate;
     this.name = raw.name || 'agentlab';
   }
 
+  // Cookies are Secure except where the connection is plain http: auth.mode none (loopback) and NetBird (the tunnel).
+  secure(): string {
+    return this.mode === 'none' || this.mode === 'netbird' ? '' : '; Secure';
+  }
+
   hubUrl(): string {
-    if (this.mode === 'tailscale' && (!this.hubDomain || this.hubDomain === this.domain)) {
-      return `https://${this.domain}:${this.hubPort}`;
+    const scheme = this.mode === 'netbird' ? 'http' : 'https';
+    if ((this.mode === 'tailscale' || this.mode === 'netbird') && (!this.hubDomain || this.hubDomain === this.domain)) {
+      return `${scheme}://${this.domain}:${this.hubPort}`;
     }
-    return `https://${this.hubDomain || this.domain}`;
+    return `${scheme}://${this.hubDomain || this.domain}`;
   }
 
   // Where an agent's Accounts app is reached.
@@ -111,7 +146,12 @@ export class Config {
   }
 
   mayOpen(who: string, admin: boolean): string[] {
-    return admin ? [...this.agents.keys()] : this.owned(who);
+    return admin && this.adminOpen ? [...this.agents.keys()] : this.owned(who);
+  }
+
+  // An admin looking inside an agent that is not theirs: what the audit log records.
+  isOthers(who: string, agent: string): boolean {
+    return this.mode !== 'none' && this.agents.has(agent) && !this.owned(who).includes(agent);
   }
 
   // The agentlab_view cookie's agent if you may open it, else your only agent, else '' (the picker).
@@ -127,13 +167,16 @@ export class Config {
     const place = SITES[site?.trim().toLowerCase() ?? ''] ?? '';
     if (place === 'published') return this.publishViaGate && this.publishedOwner ? 'published' : '';
     const host = hostOf(rawHost);
+    if (this.frontendHosts.has(host)) return place === 'hub' ? 'hub' : '';
     const names = new Set([this.domain, this.hubDomain, this.coolifyDomain, this.hooksDomain].filter(Boolean));
     if (!host || !names.has(host)) return '';
     if (site !== undefined) {
       if (place === 'coolify') return this.coolifyDomain ? 'coolify' : '';
       return (place === 'hook') === (host === this.hooksDomain) ? place : ''; // the hook site and its host go together
     }
-    if (this.mode === 'tailscale' && host === this.domain && port === this.hubPort) return 'hub';
+    if ((this.mode === 'tailscale' || this.mode === 'netbird') && host === this.domain && port === this.hubPort) {
+      return 'hub';
+    }
     if (host === this.hubDomain) return 'hub';
     if (host === this.coolifyDomain) return 'coolify';
     return host === this.domain ? 'domain' : '';

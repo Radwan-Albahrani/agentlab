@@ -9,16 +9,17 @@ import { Effect } from 'effect';
 import {
   dbError,
   epochMs,
+  hasStatus,
   isActive,
   isSubagent,
   isWorker,
   newestOwnerChat,
-  outsideChecks,
   query,
   Request,
   Run,
   stamp,
   Thread,
+  waitsOnOwner,
   type T3,
   type T3DbError,
 } from './index.ts';
@@ -68,7 +69,7 @@ export function activity(db: T3, checks: string, at = Date.now()): Effect.Effect
         .select({ n: countDistinct(Request.threadId) })
         .from(Request)
         .innerJoin(Thread, eq(Thread.threadId, Request.threadId))
-        .where(and(eq(Request.status, 'pending'), isNull(Thread.deletedAt), outsideChecks(checks)))
+        .where(waitsOnOwner(checks))
         .get(),
     );
     const recent = and(gt(Run.completedAt, cutoff), isNull(Thread.deletedAt), not(isSubagent()));
@@ -83,7 +84,7 @@ export function activity(db: T3, checks: string, at = Date.now()): Effect.Effect
     const failed = yield* failedRuns(db, cutoff);
     const since = yield* sinceFailing(db, failed);
     return {
-      newest: yield* newestOwnerChat(db),
+      newest: yield* newestOwnerChat(db, checks),
       chats: yield* activeChats(db, checks),
       running,
       background,
@@ -118,7 +119,7 @@ const activeChats = (db: T3, checks: string): Effect.Effect<RunningChat[], T3DbE
         })
         .from(Request)
         .innerJoin(Thread, eq(Thread.threadId, Request.threadId))
-        .where(and(eq(Request.status, 'pending'), isNull(Thread.deletedAt), not(isSubagent()), outsideChecks(checks)))
+        .where(waitsOnOwner(checks))
         .groupBy(Thread.threadId)
         .all();
       const waiting = new Set(asking.map((c) => c.thread));
@@ -196,7 +197,8 @@ function failedRuns(db: T3, cutoff: string): Effect.Effect<FailedRun[], T3DbErro
         })
         .from(Run)
         .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
-        .where(and(gt(Run.completedAt, cutoff), isNull(Thread.deletedAt), not(isSubagent()), eq(Run.status, 'failed')))
+        // failed runs are found on a status index, so the runs are not all read
+        .where(and(gt(Run.completedAt, cutoff), isNull(Thread.deletedAt), not(isSubagent()), hasStatus('failed')))
         .orderBy(desc(Run.completedAt))
         .all(),
     );

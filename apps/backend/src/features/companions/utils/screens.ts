@@ -3,7 +3,6 @@ import { isDownish } from '@agentlab/core/channel-rules';
 import { appOfId } from '@agentlab/core/chat-apps';
 import { PullOutcome } from '@agentlab/core/hub-companions';
 import type { Heartbeat } from '@agentlab/platform/companion';
-import { DAY_MS } from '@agentlab/platform/utils/time';
 import { companions } from '@agentlab/platform/cluster';
 import { mineCompanion, shown, type Ctx, type View, type ViewServices } from '@/features/display/index.ts';
 import {
@@ -17,13 +16,14 @@ import {
 import { waiting } from '@/features/inbox/index.ts';
 import { now } from '@/core/utils/clock.ts';
 import { epochMs, text } from '@/core/utils/shapes.ts';
+import { digestPreview, keptNotes, teamRows, vacationCounts, vacationInfo, vacationRows } from './vacation.ts';
 import type { AppLink, Companion } from './view.ts';
 import { listensOn } from '@/features/channels/index.ts';
 
 type Json = Record<string, unknown>;
 
-export const LEDGER_SHOWN = 40; // the newest tasks the companion page carries whole (open ones always)
 const OPEN = new Set(['working', 'waiting', 'paused']);
+const EVENTS_SHOWN = 20; // the page's latest activity (the Activity page has the rest)
 const BUSY = new Set(['queued', 'working', 'waiting', 'paused']); // paused: a usage limit T3 resumes from on its own
 export const OUTCOMES = PullOutcome.options;
 export type Outcome = (typeof OUTCOMES)[number];
@@ -117,6 +117,16 @@ function channelNames(h: ViewServices, name: string): Map<string, string> {
   return new Map((h.companions.channels(name) ?? []).map((c) => [c.id, c.name]));
 }
 
+// What a team look or a digest did, a line each: the messages it sent, to whom ([] for any other conversation).
+export function didLines(task: Pick<Task, 'view' | 'items'>): string[] {
+  if (task.view.kind !== 'team_look' && task.view.kind !== 'digest') return [];
+  return task.items.flatMap((it) => {
+    if (it['kind'] !== 'message' || it['state'] !== 'sent') return [];
+    const said = text(it['text']).replace(/\s+/g, ' ').trim();
+    return [`${text(it['label']) || text(it['to'])}: ${said.length > 140 ? `${said.slice(0, 139)}…` : said}`];
+  });
+}
+
 // A task card as the page shows it: times as epoch ms, its T3 link, who and where, its ledger and route.
 function taskView(
   h: ViewServices,
@@ -159,12 +169,8 @@ function taskView(
     via,
     approvedBy: approved_by,
     poll: pollOf.get(task.id) ?? null,
+    did: didLines(task),
   };
-}
-
-// An older closed task without its ledger: its last item (when it last moved) and `brief`.
-function brief(t: Json): Json {
-  return { ...t, conversation: [], items: (t['items'] as Json[]).slice(-1), brief: true };
 }
 
 // The pictures the chat app has, for the case views: people by name (its people list, else their saved lines), the
@@ -206,16 +212,15 @@ export function companionPage(v: View, name: string): Json {
   const settings = h.companions.settings(name);
   const pollOf = new Map(c.polls.map((p) => [String(p['task']), String(p['id'])]));
   const names = channelNames(h, name);
-  const tasks = c.tasks
-    .map((t) => taskView(h, t, c.profile, pollOf, names))
-    .map((t, i) => (i < LEDGER_SHOWN || OPEN.has(String(t['status'])) ? t : brief(t)));
+  // only the open ones: a page polled all day never carries the closed ones it does not show
+  const tasks = c.tasks.filter((t) => OPEN.has(t.status)).map((t) => taskView(h, t, c.profile, pollOf, names));
   const hb = c.heartbeat;
   const modeSetting = settings.find(([f]) => f.key === 'mode');
   const mode = modeSetting
     ? (modeSetting[0].options?.find((o) => o.value === modeSetting[1])?.label ?? modeSetting[1])
     : (hb.mode ?? '');
   const db = h.companions.db(name);
-  const sent = c.events.filter((e) => e.kind === 'sent' || e.kind === 'files');
+  const mine = mineCompanion(v.ctx, name);
   const out: Json = {
     name,
     app: c.app,
@@ -232,23 +237,24 @@ export function companionPage(v: View, name: string): Json {
     tasks,
     caseCounts: db.cases('all', 0).counts, // counted, not loaded
     taskCount: db.tasks('all', 'any', undefined, 0, 0).total, // all of them, not `tasks`' window
-    events: c.events.slice(0, 200),
-    sentThisWeek: sent.filter((e) => now() - e.at < 7 * DAY_MS),
-    mine: mineCompanion(v.ctx, name),
+    events: c.events.slice(0, EVENTS_SHOWN),
+    mine,
+    vacation: vacationInfo(settings, c.apps, mine, hb.zone ?? 'UTC'),
   };
   if (!out['mine']) {
     // an admin checking on someone else's companion: its health and counts, not its work
-    return { ...out, tasks: [], events: [], sentThisWeek: [], health: health(hb, c.apps) };
+    return { ...out, tasks: [], events: [], health: health(hb, c.apps) };
   }
   out['listensOn'] = listensOn(v, name);
-  if (shown(v.ctx, 'companion.delivered')) out['delivered'] = sent.slice(0, 100);
+  if (shown(v.ctx, 'companion.delivered')) out['sentCount'] = c.sent.filter((m) => m.source !== 'notice').length;
   if (shown(v.ctx, 'companion.polls')) out['polls'] = c.polls;
   if (shown(v.ctx, 'companion.pulls') && hb.github) {
-    const byId = new Map(tasks.map((t) => [String(t['id']), t]));
+    const byId = new Map(c.tasks.map((t) => [t.id, t]));
     const items = c.pulls.map((p) => {
       const review = p['review'] as Json | null | undefined;
       const reviewed = review ? byId.get(String(review['task'])) : undefined;
-      const shownReview = reviewed && review ? { ...review, t3: reviewed['t3'], slack: reviewed['slack'] } : review;
+      const t3 = reviewed?.thread ? h.t3.threadLink(c.profile, reviewed.thread) : '';
+      const shownReview = reviewed && review ? { ...review, t3, slack: reviewed.slack } : review;
       return { ...p, review: shownReview, outcome: outcome(p) };
     });
     const me = settings.find(([f]) => f.key === 'github_user')?.[1];
@@ -273,6 +279,32 @@ export function companionPage(v: View, name: string): Json {
   return out;
 }
 
+// The messages the companion sent, newest first, its notices to the owner among them.
+export function companionSent(v: View, name: string): Json {
+  return { messages: v.services.companions.companion(name).sent };
+}
+
+// Vacation mode's page: the switch and what came in while it was on, newest first (its owner's: the hub never shows
+// another person's).
+export function companionVacation(v: View, name: string): Json {
+  const c = v.services.companions.companion(name, true);
+  const info = vacationInfo(v.services.companions.settings(name), c.apps, true, c.heartbeat.zone ?? 'UTC') ?? {
+    on: false,
+    until: null,
+    day: '',
+  };
+  const rows = vacationRows(c.vacation);
+  const team = teamRows(c.vacation);
+  return {
+    vacation: info,
+    rows,
+    counts: vacationCounts(rows),
+    team,
+    digest: digestPreview(team, now()),
+    notes: keptNotes(c.vacation),
+  };
+}
+
 // A page of the companion's cases (needs you, open or all, newest first) and every filter's count.
 export function companionCases(v: View, name: string, show: string, limit: number): Json {
   const f: CaseShow = show === 'you' ? 'you' : show === 'open' ? 'open' : 'all';
@@ -280,8 +312,8 @@ export function companionCases(v: View, name: string, show: string, limit: numbe
   const profile = companions(v.ctx.cluster).get(name) ?? '';
   const names = channelNames(v.services, name);
   const cases = page.cases.map((c) => {
-    const { open, needs_you, ...task } = c;
-    return { ...taskView(v.services, task, profile, new Map(), names), open, needsYou: needs_you };
+    const { open, ...task } = c;
+    return { ...taskView(v.services, task, profile, new Map(), names), open, needsYou: c.needs_you };
   });
   return { counts: page.counts, total: page.total, cases };
 }
@@ -296,11 +328,12 @@ export function companionTasks(
   who: string,
   page: number,
   limit: number,
+  words = '',
 ): Json {
   const k: TaskKind = (TASK_KINDS as readonly string[]).includes(kind) ? (kind as TaskKind) : 'all';
   const o: TaskOutcome = (TASK_OUTCOMES as readonly string[]).includes(out) ? (out as TaskOutcome) : 'any';
   const asker = who === 'me' ? '' : who.startsWith('@') ? who.slice(1) : undefined;
-  const found = v.services.companions.db(name).tasks(k, o, asker, page, limit);
+  const found = v.services.companions.db(name).tasks(k, o, asker, page, limit, words);
   const profile = companions(v.ctx.cluster).get(name) ?? '';
   const names = channelNames(v.services, name);
   const tasks = found.tasks.map((t) => ({ ...taskView(v.services, t, profile, new Map(), names), brief: true }));
@@ -313,7 +346,17 @@ export function companionTask(v: View, name: string, id: string): Json | undefin
   if (!found) return undefined;
   const [task, polls] = found;
   const polled = new Map(polls.map((p) => [String(p['task']), String(p['id'])]));
-  return taskView(v.services, task, companions(v.ctx.cluster).get(name) ?? '', polled, channelNames(v.services, name));
+  const shown = taskView(
+    v.services,
+    task,
+    companions(v.ctx.cluster).get(name) ?? '',
+    polled,
+    channelNames(v.services, name),
+  );
+  const db = v.services.companions.db(name);
+  const trace = task.kind === 'review' ? db.trace(id) : undefined;
+  const chat = db.chatSteps(id); // what the chat state manager did to its T3 chat, for any kind of case
+  return { ...shown, ...(trace ? { trace } : {}), ...(chat.length ? { chat } : {}) };
 }
 
 // The companion's own secrets that its owner sets, by group (secrets-map.json: what each connects it to; one in no

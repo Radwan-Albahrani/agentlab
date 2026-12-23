@@ -2,7 +2,7 @@
 // adapters through their fakes: Telegram heard and answered, a shared WhatsApp channel with two companions on their own
 // triggers, each answer signed with its companion's name, the floor and hooks applied to sends, and live attach and
 // detach through the service and its HTTP API.
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { generateKeyPairSync } from 'node:crypto';
 import { readApproval, signApproval } from '@agentlab/platform/auth/approval';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -28,6 +28,7 @@ import type { Worker } from 'bullmq';
 import { logger } from '@agentlab/platform/log';
 import {
   ChannelActor,
+  Held,
   keyApprover,
   NO_APPROVAL_KEY,
   NotLive,
@@ -35,6 +36,7 @@ import {
   type Opener,
   type Sink,
 } from '#backend/src/features/channels/index.ts';
+import { HOLD_TRIES, PER_MINUTE } from '#backend/src/features/channels/utils/floor.ts';
 import { NO_HOOKS, type Hooks } from '#backend/src/features/channels/utils/hooks.ts';
 import { depsOf, featuresOf, openMemory, seedChannel, type Memory } from '#tests/backend/support/channels/db.ts';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -92,6 +94,7 @@ function secrets(w: World, channel: string, files: Record<string, string>): void
 
 const running: ChannelActor[] = [];
 afterEach(async () => {
+  setSystemTime();
   await settled();
   for (const a of running.splice(0)) await a.stop();
   for (const app of apps.splice(0)) await app.close();
@@ -610,6 +613,20 @@ describe("a channel's access list reaches the companion that decides", () => {
     expect(calls.map((c) => answers.get(lookupKey(c)))).toEqual([true, true, false]);
   });
 
+  test("a person's message sent through an app reaches the companion, a bot's does not", async () => {
+    const [open] = scripted();
+    const w = world(open);
+    secrets(w, 'home-slack', SLACK_SECRETS);
+    const actor = run(BOT, w);
+    await actor.start();
+    const viaApp = { bot_id: 'B_APP', app_id: 'A_APP', bot_profile: { name: 'Some Assistant' } };
+    const said = (ts: string, bot: boolean) =>
+      actor.heard(slackMessage('hi', { channel: 'C_TEAM', user: FRIEND, ts, mentioned: true, bot, native: viaApp }));
+    expect(await said('2.1', false)).toBe('leafy');
+    expect(await said('2.2', true)).toBeNull();
+    expect(w.sink.messages('leafy').map((m) => m.text)).toEqual(['hi']);
+  });
+
   test("one companion's list never admits anyone to another", async () => {
     const [open] = scripted();
     const w = world(open);
@@ -1027,6 +1044,56 @@ describe('the service and its API: attach and detach live', () => {
     expect(sent.map((x) => x.refused)).toEqual([null, null]);
     expect(s.posts).toHaveLength(2);
     expect(most).toBe(1);
+  });
+
+  test("a send over the channel's minute is held for its turn and goes then, in the order asked", async () => {
+    const [open, s] = scripted();
+    const w = world(open);
+    secrets(w, 'home-slack', SLACK_SECRETS);
+    const actor = run(SLACK, w);
+    await actor.start();
+    const post = (text: string): Send => ({ op: 'post', conversation: 'D_OWNER', thread: null, text });
+    for (let i = 0; i < PER_MINUTE; i++) {
+      const sent = await actor.sendQueued('leafy', post(`m${i}`), { id: `m${i}`, started: 1 });
+      expect(sent.refused).toBeNull();
+    }
+    const late = ['a', 'b', 'c'];
+    const turns: number[] = [];
+    for (const text of late) {
+      const held = await actor.sendQueued('leafy', post(text), { id: text, started: 1 }).catch((e: unknown) => e);
+      expect(held).toBeInstanceOf(Held);
+      turns.push((held as Held).until);
+    }
+    expect(s.posts).toHaveLength(PER_MINUTE); // none of them went
+    expect(turns).toEqual(turns.toSorted((x, y) => x - y));
+    setSystemTime(new Date(Math.max(...turns)));
+    for (const text of late) {
+      const sent = await actor.sendQueued('leafy', post(text), { id: text, started: 2 });
+      expect(sent.refused).toBeNull();
+    }
+    expect(s.posts.slice(PER_MINUTE)).toEqual(late);
+  });
+
+  test('a send held too often is refused for the rate as before, and a new conversation over its cap is never held', async () => {
+    const [open, s] = scripted();
+    const w = world(open);
+    secrets(w, 'home-slack', SLACK_SECRETS);
+    const actor = run(SLACK, w);
+    await actor.start();
+    const post = (conversation: string, text: string): Send => ({ op: 'post', conversation, thread: null, text });
+    for (let i = 0; i < 5; i++) {
+      const sent = await actor.sendQueued('leafy', post(`C_${i}`, 'hi'), { id: `n${i}`, started: 1 });
+      expect(sent.refused).toBeNull();
+    }
+    const fresh = await actor.sendQueued('leafy', post('C_MORE', 'hi'), { id: 'more', started: 1 });
+    expect(fresh.refused).toContain('new conversations');
+    for (let i = 5; i < PER_MINUTE; i++)
+      await actor.sendQueued('leafy', post('D_OWNER', `m${i}`), { id: `m${i}`, started: 1 });
+    const tired = await actor.sendQueued('leafy', post('D_OWNER', 'again'), { id: 'again', started: HOLD_TRIES + 1 });
+    expect(tired.refused).toContain('messages a minute');
+    expect(s.posts).not.toContain('again');
+    // a send that is no job of the queue (no id) is refused too
+    expect((await actor.send('leafy', post('D_OWNER', 'direct'))).refused).toContain('messages a minute');
   });
 
   test('a trigger collision is refused whole, and nothing changes', async () => {

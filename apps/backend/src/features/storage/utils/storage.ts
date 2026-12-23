@@ -13,6 +13,8 @@ import {
   JANITOR_AT,
   MAIN,
   REARM_BELOW,
+  SCAN_EVERY_MS,
+  SCAN_HOLD_MS,
   SCAN_MIN_BYTES,
 } from '@/core/utils/host-settings.ts';
 import { now } from '@/core/utils/clock.ts';
@@ -82,17 +84,21 @@ export async function wslCleanup(host: Host, state: StorageState, d: Disk): Prom
   host.events.record('cleanup', `Cleanup started: WSL disk at ${Math.round(d.pct)}% (${gb(d.free)} free)`);
 }
 
-// When the newest cleanup finished after `at` (the janitor's closing event), 0 when none has.
-export function cleanedAfter(host: Host, at: number): number {
+// Whether a cleanup finished after `at` (the janitor's closing event), so the breakdown is out of date.
+export function cleanedSince(host: Host, at: number): boolean {
   for (const e of host.events.list(undefined, 200)) {
-    if (e.at <= at) return 0;
-    if (e.kind === 'cleanup' && (e.title.startsWith('Cleanup freed') || e.title.startsWith('Cleanup: '))) return e.at;
+    if (e.at <= at) return false;
+    if (e.kind === 'cleanup' && (e.title.startsWith('Cleanup freed') || e.title.startsWith('Cleanup: '))) return true;
   }
-  return 0;
+  return false;
 }
 
-// Whether a cleanup finished after `at`, so the breakdown is out of date.
-export const cleanedSince = (host: Host, at: number): boolean => cleanedAfter(host, at) > 0;
+// Whether the breakdown is walked again now. The walk keeps a processor busy for minutes, so on a server with more work
+// than processors it waits for a quiet moment, up to SCAN_HOLD_MS.
+export function scanDue(scan: { age: number; cleaned: boolean }, server: { load: number; cores: number }): boolean {
+  if (scan.age > SCAN_HOLD_MS) return true;
+  return server.load <= server.cores && (scan.age > SCAN_EVERY_MS || scan.cleaned);
+}
 
 export function startScan(host: Host): Promise<void> {
   return inUnit(host, SCAN_UNIT, 'scan', SCAN_MAX_S);

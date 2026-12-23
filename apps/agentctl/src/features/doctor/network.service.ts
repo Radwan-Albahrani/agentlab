@@ -19,7 +19,8 @@ import { render, StacksDeployService, StacksPinsService } from '@/features/stack
 import type { Checks } from '@/features/stacks/index.ts';
 import { DoctorProbeService, type DoctorProbe } from './probe.service.ts';
 import type { Fails } from '@/core/utils/calling.ts';
-import { WINDOWS_TAILSCALE } from './utils/constants.ts';
+import { WINDOWS_NETBIRD, WINDOWS_TAILSCALE } from './utils/constants.ts';
+import { personLinks, statusOf } from './utils/netbird.ts';
 import { hostnameOf, oneLabelBelow, parseObject, tinyauthFixed, tunnelQuic } from './utils/network.ts';
 
 type Deploy = typeof StacksDeployService.Service;
@@ -281,6 +282,145 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
         );
       });
 
+    // NetBird: the daemon and this machine's peer, the API token the gate reads peers and users with, who each person
+    // is in NetBird, and whether an access policy exposes this machine wider than the hub is meant for
+    const netbird = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
+      Effect.gen(function* netbirding() {
+        const nb = cfg.auth.netbird;
+        const cli = yield* probe.netbirdCli;
+        const [rc, out]: [number, string] = cli
+          ? yield* util.run([cli, 'status', '--json'], { check: false })
+          : [1, ''];
+        const status = statusOf(rc === 0 ? out : '');
+        c.add(
+          'netbird-daemon',
+          status.up,
+          `NetBird daemon ${status.up ? `running ${status.version}` : 'not running'}${cli === WINDOWS_NETBIRD ? ' (Windows)' : ''}`,
+          'install NetBird and run: sudo netbird up (on WSL: NetBird for Windows, signed in)',
+        );
+        c.add(
+          'netbird-peer',
+          status.connected,
+          `this machine is a connected NetBird peer${status.fqdn ? ` (${status.fqdn})` : ''}`,
+          'sudo netbird up, or agentctl install (step netbird)',
+        );
+        const portsOnly = config.portsOnly(cfg);
+        if (status.up && !portsOnly) {
+          c.add(
+            'netbird-address',
+            status.address === nb.address,
+            `[auth.netbird] address ${nb.address || '(empty)'} is this machine's NetBird address`,
+            `set [auth.netbird] address = "${status.address}", then agentctl apply`,
+          );
+          c.add(
+            'netbird-name',
+            status.fqdn === cfg.domain,
+            `[cluster] domain ${cfg.domain} is this machine's NetBird name`,
+            `set [cluster] domain = "${status.fqdn}": it is the name the other peers resolve`,
+            'warning',
+          );
+          c.add(
+            'netbird-edge',
+            yield* probe.listening(nb.port, nb.address),
+            `the edge answers on ${nb.address}:${nb.port} (plain http over the tunnel)`,
+            'agentctl apply; then agentctl status',
+          );
+        }
+        if (portsOnly) {
+          c.add(
+            'netbird-acl',
+            false,
+            "who may reach the published ports is decided by your NetBird access policy and this host's firewall",
+            'manual: allow only your own devices to reach this peer on the published ports',
+            'warning',
+          );
+        }
+        const file = `${cfg.data}/secrets/netbird-token`;
+        if (!(yield* util.isRoot) && !(yield* probe.can(file, constants.R_OK))) {
+          c.sudo('netbird-token', `the NetBird API token in ${file} and what it can reach`);
+          return;
+        }
+        const token = ((yield* probe.read(file)) ?? '').trim();
+        c.add(
+          'netbird-token-saved',
+          token !== '',
+          'a NetBird API token is saved',
+          'create a service user with the Auditor role in NetBird (Team → Service Users), make a token for it, then agentctl secret set netbird-token; the token is never written to cluster.toml',
+        );
+        if (!token) return;
+        const gateCopy = ((yield* probe.read(`${cfg.data}/${render.GATE_SECRETS_DIR}/netbird-token`)) ?? '').trim();
+        c.add('netbird-token-gate', gateCopy === token, 'the gate has the same token', 'agentctl apply');
+        const directory = yield* probe
+          .netbirdDirectory(nb.management_url, token)
+          .pipe(Effect.match({ onFailure: (why) => ({ why }), onSuccess: (d) => ({ d }) }));
+        if ('why' in directory) {
+          c.add(
+            'netbird-api',
+            false,
+            `NetBird API at ${nb.management_url}: ${directory.why}`,
+            'check [auth.netbird] management_url, and that the token is valid (agentctl secret set netbird-token)',
+          );
+          return;
+        }
+        const dir = directory.d;
+        c.add(
+          'netbird-api',
+          true,
+          `NetBird API token works (${dir.users.size} users, ${new Set(dir.peers.values()).size} peers)`,
+        );
+        const mine = dir.peers.get(status.address);
+        const people = render.people(cfg);
+        for (const link of personLinks(dir, people, nb.users)) {
+          c.add(
+            `netbird-user-${link.email}`,
+            link.problem === '',
+            `${link.email}: ${link.problem || 'linked to a NetBird user'}`,
+            link.fix,
+            'warning',
+          );
+        }
+        const named = new Set([...dir.peers.values()].flatMap((p) => p.groups));
+        for (const [key, group] of [
+          ['users_group', nb.users_group],
+          ['admins_group', nb.admins_group],
+        ] as const) {
+          if (group) {
+            c.add(
+              `netbird-${key}`,
+              named.has(group),
+              `[auth.netbird] ${key} "${group}" has peers`,
+              `add peers to a NetBird group named "${group}" (or fix the name)`,
+              'warning',
+            );
+          }
+        }
+        if (!mine) return;
+        const exposed = yield* probe
+          .netbirdExposure(nb.management_url, token, mine.groups)
+          .pipe(Effect.match({ onFailure: (why) => ({ why }), onSuccess: (list) => ({ list }) }));
+        if ('why' in exposed) {
+          c.add(
+            'netbird-policy',
+            false,
+            `could not read the access policies: ${exposed.why}`,
+            'the token needs read access to policies (the Auditor role)',
+            'warning',
+          );
+        } else if (exposed.list.length === 0) {
+          c.add('netbird-policy', true, 'no NetBird policy exposes this machine to every peer or on every port');
+        } else {
+          for (const [i, p] of exposed.list.entries()) {
+            c.add(
+              `netbird-policy-${i}`,
+              false,
+              `NetBird policy "${p.policy}" lets ${p.from.join(', ')} reach this machine on ${p.ports}`,
+              `in NetBird → Access Control, allow only your agentlab users group to this machine's group on TCP ${[nb.port, cfg.auth.hub_port].join(', ')} and disable the default All policy`,
+              'warning',
+            );
+          }
+        }
+      });
+
     const tinyauth = (cfg: Cluster, c: Checks): Effect.Effect<void> =>
       Effect.gen(function* authing() {
         const t = cfg.tinyauth;
@@ -318,7 +458,7 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
             'auth',
             false,
             'auth.mode = "none": only this machine can reach the agents, and everyone is admin',
-            'for real use set [auth] mode to cloudflare-access, tailscale or tinyauth',
+            'for real use set [auth] mode to cloudflare-access, tailscale, netbird or tinyauth',
             'warning',
           );
         }
@@ -338,6 +478,7 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
           if (config.privateNetwork(cfg) && cfg.bark.port) yield* bark(cfg, c);
         }
         if (mode === 'tailscale') yield* tailscale(cfg, c);
+        if (mode === 'netbird') yield* netbird(cfg, c);
         if (mode === 'tinyauth') yield* tinyauth(cfg, c);
         if (ingress === 'public') {
           for (const port of [80, 443]) {

@@ -24,7 +24,7 @@ import { MESSAGE_MAX } from '@agentlab/platform/chat/text';
 import { longText } from '#tests/backend/support/companion/long-text.ts';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { asks, publish } from '#backend/src/features/companions/index.ts';
-import * as cases from '#backend/src/features/cases/utils/cases.ts';
+import { conversations } from '#backend/src/features/conversations/index.ts';
 import { chat } from '#backend/src/features/channels/index.ts';
 import { config } from '#tests/backend/support/companion/env.ts';
 import * as drafts from '#backend/src/features/posts/utils/drafts.ts';
@@ -323,9 +323,9 @@ describe('notices across apps', () => {
 
   test('a review batch a colleague asked for follows review', async () => {
     noticesTo({ review: 'telegram' });
-    expect(await notices.place('review', null, 'C_TECH')).toEqual([TG_OWNER, null]);
+    expect(await notices.place('review', null, 'C_TECH')).toMatchObject({ channel: TG_OWNER, thread: null });
     spyOn(config, 'noticePrefs').mockReturnValue({});
-    expect(await notices.place('review', null, 'C_TECH')).toEqual(['D_OWNER', null]);
+    expect(await notices.place('review', null, 'C_TECH')).toMatchObject({ channel: 'D_OWNER', thread: null });
   });
 
   test("a rule beats the kind's preference, and a rule the policy refuses is left out", async () => {
@@ -336,7 +336,7 @@ describe('notices across apps', () => {
       { id: 'b', position: 1, match: { by: 'person' }, action: { do: 'notify', to: 'home' } },
     ];
     spyOn(config, 'rules').mockReturnValue(rules);
-    expect(await notices.place('approval', t)).toEqual(await cases.ownerPlace(t)); // home is Slack: where it started
+    expect(await notices.place('approval', t)).toEqual(await conversations.aim(t, 'owner')); // home is Slack: where it started
     expect(notices.rules().map((r) => r.id)).toEqual(['b']);
   });
 
@@ -371,7 +371,7 @@ describe('notices across apps', () => {
     const cards = bot.messages.filter((m) => m['text'] === 'Post this?');
     expect(cards).toHaveLength(1);
     expect(json(cards[0])).toContain('The release notes are out.');
-    expect(cards[0]?.channel).toBe('C_TECH');
+    expect(cards[0]?.channel).toBe('D_OWNER'); // the owner's DM, never the channel thread others read
     expect(bot.messages.filter((m) => m.channel === 'C_RANDOM')).toEqual([]); // it waits for the owner
     expect(ledger.items(task).at(-1)?.state).toBe('awaiting_owner');
   });

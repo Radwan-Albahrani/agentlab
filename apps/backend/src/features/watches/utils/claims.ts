@@ -10,8 +10,10 @@ export function brokeBy(hits: { claim: string; fixContext: { verdict: string } |
 }
 
 // The answer at the end: verified when every claim is confirmed and nothing new broke; didn't work when a claim failed
-// or something it caused broke; else partly.
+// or something it caused broke; else partly. A claim the owner set aside is left out.
 export function verdictOf(claims: ClaimState[], broke: boolean): Verdict {
   if (broke || claims.includes('failing')) return 'failed';
-  return claims.every((s) => s === 'confirmed') ? 'verified' : 'partly';
+  const counted = claims.filter((s) => s !== 'set_aside');
+  if (claims.length && !counted.length) return 'partly'; // all set aside: nothing was confirmed
+  return counted.every((s) => s === 'confirmed') ? 'verified' : 'partly';
 }

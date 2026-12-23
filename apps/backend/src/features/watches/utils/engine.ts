@@ -10,7 +10,7 @@
 // declined and the turn stopped. Triage, the looks into
 // claims and the fix run in the watch's own chat on the standard tier's model, set on each of those turns.
 import { basename, join } from 'node:path';
-import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
+import { DAY_MS, HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 import { getDomain } from 'tldts';
 import type { ActInput, Called, Evidence, NoticeButton } from '@agentlab/core/watch';
 import { repoFolder } from '@agentlab/core/docket-repo';
@@ -18,7 +18,6 @@ import { readJsonLoose } from '@agentlab/platform/files';
 import { refuse } from '@agentlab/platform/rpc/fastify';
 import { buttonOf } from '@agentlab/platform/auth/approval';
 import { prRef, prUrl as prLink } from '@agentlab/core/pull-rules';
-import { connectors } from '@/features/connectors/index.ts';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import type { Chats } from '../../chats/index.ts';
 import { pulls, records, viewed } from '@/features/github/index.ts';
@@ -26,16 +25,29 @@ import { handoverOver, moveHandover } from '@/features/reviews/index.ts';
 import type { Workspace } from '../../workspace/index.ts';
 import { going, pause } from '@/core/stopping.ts';
 import { approvalRefused, CHANGED, signedApproval } from './approval.ts';
-import { checkEveryMs } from './cadence.ts';
+import { checkEveryMs, LATE_EVERY_MS } from './cadence.ts';
 import type { Pending, WatchChats } from './chats.ts';
-import { claimChecked, freshClaim } from '@/features/watches/claim.machine.ts';
+import { settleCheckChat, settleOverWatch, startWatchChat } from './check-chats.ts';
+import { claimChecked, claimWaiting, freshClaim, restoreClaim } from '@/features/watches/claim.machine.ts';
 import { brokeBy, verdictOf } from './claims.ts';
-import { isReadTool, McpError, readTools, specOf, trustOf, type Mcp, type Tool } from './mcp-pool.ts';
+import {
+  connectors,
+  isReadTool,
+  McpError,
+  readTools,
+  signinUsable,
+  specOf,
+  trustOf,
+  type Mcp,
+  type SigninKeeper,
+  type SigninState,
+  type Tool,
+} from '@/features/connectors/index.ts';
 import { onlyProduction, skippedWords } from './production.ts';
+import { briefs } from '@/features/briefs/index.ts';
 import * as prompts from './prompts.ts';
 import { prDiff, prInfo, releaseSeen, SignalRefused, type Gh, type PrInfo } from './release.ts';
 import type { Adopted } from '../fix.machine.ts';
-import { signinUsable, type SigninState } from '@/features/watches/signin.machine.ts';
 import {
   AdoptReview,
   checkSchema,
@@ -54,7 +66,7 @@ import {
 } from './spec.ts';
 import * as sheet from './batch.ts';
 import * as store from './store.ts';
-import { freshWatch, MAX_HOURS, watchOver, type WatchState } from '@/features/watches/watch.machine.ts';
+import { freshWatch, watchOver, type WatchState } from '@/features/watches/watch.machine.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
 export const WATCH = 'watch';
@@ -67,14 +79,12 @@ export const CAPS = {
   fixMs: 45 * MINUTE_MS,
   reviewMs: 20 * MINUTE_MS,
 };
-export const REFRESH_AHEAD_MS = 10 * MINUTE_MS; // a sign-in this close to expiry is renewed
-export const REFRESH_STUCK_MS = 10 * MINUTE_MS; // a renewal not back after this long lapsed (a crash mid-way)
 export const UNDO_MS = 6000; // the owner's Merge waits this long for an Undo
 export const CHECKS_PER_CHAT = 12; // a check chat this full (or a day old, or compacted) is settled for a fresh one
 export const CHECK_CHAT_MS = DAY_MS;
 // a check turn also covers the running watches due within this long (their own cadence goes on from there)
 export const CHECK_RIDE_MS = 5 * MINUTE_MS;
-const UNSURE_EXTEND_MS = 2 * HOUR_MS; // a window that ends with a claim still unsure grows by this
+const UNSURE_EXTEND_MS = 2 * HOUR_MS; // a window that ends with a claim still unsure grows by this at least
 const MAX_LOOKS = 3; // claims a finished watch looks into
 export const MISSED_MAX = 3; // checks in a row that didn't come back hold the watch on the owner
 const PICKUP_MS = 5 * MINUTE_MS; // the companion looks for hand-overs every minute
@@ -94,7 +104,7 @@ export type JobName =
   | 'watch-merge'
   | 'watch-end'
   | 'watch-investigate'
-  | 'watch-signin';
+  | 'watch-signin-follow';
 
 // The queue as the steps use it (jobs.ts puts BullMQ behind it; job ids make a step sent twice one job).
 export interface WatchJobs {
@@ -114,6 +124,7 @@ export interface WatchDeps extends store.Store {
   chats: Chats;
   t3: WatchChats;
   mcp: Mcp;
+  signin: SigninKeeper; // the connectors' sign-ins: it renews them, the watches read its state and are told its changes
   gh: Gh;
   jobs: WatchJobs;
   workspace: Workspace;
@@ -146,7 +157,7 @@ function why(error: unknown): string {
 
 // The agent's watch cards on the hub, which chat notices point at for what they never carry; '' with no hub domain.
 export function hubOf(ctx: Ctx): string {
-  return ctx.env.hubDomain ? `https://${ctx.env.hubDomain}/agents/${ctx.env.agentId}#watches` : '';
+  return ctx.env.hubDomain ? `${ctx.env.scheme}://${ctx.env.hubDomain}/agents/${ctx.env.agentId}#watches` : '';
 }
 
 function must(d: store.Store, id: string): store.WatchRow {
@@ -212,7 +223,9 @@ export async function startMany(d: WatchDeps, input: StartManyIn) {
           lead.hours,
         )
       : prompts.say.started(must(d, lead.id), lead.hours);
-  store.notify(d, lead.id, 'started', words);
+  // the owner reads one line for them all; each PR's author hears of their own
+  for (const s of fresh)
+    store.notify(d, s.id, 'started', s === lead ? words : '', [], prompts.say.startedAuthor(must(d, s.id), s.hours));
   return { batch, started, left };
 }
 
@@ -237,6 +250,7 @@ async function startOne(d: WatchDeps, input: StartIn, batch: string, inBatch = f
     repo: ref.repo,
     number: ref.number,
     title: pr.title,
+    author: pr.author,
     url: pr.url,
     pr: stagesOf(pr),
     called: input.called ?? null,
@@ -250,7 +264,10 @@ async function startOne(d: WatchDeps, input: StartIn, batch: string, inBatch = f
   });
   store.log(d, id, input.by || 'the owner', `started a ${hours} h watch`);
   if (pr.state === 'MERGED') store.move(d, id, { type: 'merged', sha: pr.mergeSha });
-  if (!inBatch) store.notify(d, id, 'started', prompts.say.started(must(d, id), hours));
+  if (!inBatch) {
+    const w = must(d, id);
+    store.notify(d, id, 'started', prompts.say.started(w, hours), [], prompts.say.startedAuthor(w, hours));
+  }
   await d.jobs.add('watch-explore', { watchId: id }, { id: `explore-${id}-0` });
   await schedule(d, id);
   return { id, ...ref, hours, again: false };
@@ -359,6 +376,7 @@ async function awaitFile(
     const at = Math.max(resetsAt + LIMIT_AFTER_MS, d.ctx.now() + MINUTE_MS);
     const said = `waiting for the usage limit to reset at ${prompts.clock(at)}`;
     if (store.watchRow(d, o.watchId)?.log.at(-1)?.what !== said) store.log(d, o.watchId, 'the agent', said);
+    await holdWindow(d, o.watchId, at);
     await o.checkpoint({ sinceMs: at });
     throw new Later(at);
   };
@@ -379,7 +397,7 @@ async function awaitFile(
       const ended = await endOf(d, thread, path, o.sinceMs);
       if (ended?.limit !== undefined) return waitOutLimit(ended.limit);
       if (ended?.retry) return missing(ended.why, true);
-      await d.chats.send(thread, `The watch is waiting for ${path} (${o.what}). Write it now, then end your turn.`);
+      await d.chats.send(thread, briefs.waitingFor('The watch', path, o.what));
       remindedAt = d.ctx.now();
       after = remindedAt;
       await o.checkpoint({ reminded: true });
@@ -425,7 +443,13 @@ async function aloneInChat<T>(d: WatchDeps, watchId: string, run: () => Promise<
 async function tell(d: WatchDeps, w: store.WatchRow, prompt: string): Promise<{ thread: string } | { error: string }> {
   await whenFree(d, w.thread);
   if (w.thread && (await d.chats.send(w.thread, prompt)).ok) return { thread: w.thread };
-  const started = await d.chats.start(await projectOf(d, w.repo), `Watch #${w.number}: ${w.title}`, prompt, 'standard');
+  const started = await startWatchChat(
+    d,
+    await projectOf(d, w.repo),
+    `Watch #${w.number}: ${w.title}`,
+    prompt,
+    'standard',
+  );
   if ('error' in started) return started;
   store.patchWatch(d, w.id, { thread: started.thread });
   return started;
@@ -571,10 +595,7 @@ async function handOver(
   if (!parsed.success) {
     if (!o.reminded) {
       d.files.remove(file);
-      await d.chats.send(
-        thread,
-        `${file} did not parse: ${parsed.error.message.slice(0, 1500)}\nFix it and write it again, then end your turn.`,
-      );
+      await d.chats.send(thread, briefs.unparsable(file, parsed.error.message.slice(0, 1500)));
       await o.checkpoint({ reminded: true });
       return handOver(d, id, thread, file, { ...o, reminded: true });
     }
@@ -614,10 +635,17 @@ async function handOver(
     });
   }
   for (const row of store.claimsOf(d, id)) {
-    if (row.spec.cannot_observe) store.moveClaimRow(d, row, { type: 'unobservable', why: row.spec.cannot_observe });
+    if (row.spec.cannot_observe) setAsideUnconfirmable(d, id, row, row.spec.cannot_observe);
   }
   store.move(d, id, { type: 'mapped' });
   await d.jobs.add('watch-validate', { watchId: id }, { id: `validate-${id}-${Date.now()}` });
+}
+
+// A claim no data source can ever show is set aside by the watch itself, with its reason; it never holds the watch.
+function setAsideUnconfirmable(d: WatchDeps, watchId: string, claim: store.ClaimRow, why: string): void {
+  const type = claim.state === 'proposed' ? 'unobservable' : 'unconfirmable';
+  store.moveClaimRow(d, claim, { type, why });
+  store.log(d, watchId, 'agentlab', `set aside "${claim.spec.text}": it can't be checked from production (${why})`);
 }
 
 // Every connector these read, once each, sorted.
@@ -655,9 +683,25 @@ async function readToolsOf(d: WatchDeps, servers: string[]): Promise<ReadTools> 
   return tools;
 }
 
-// Whether the owner's Allow of a connector (none, or one naming its tools) leaves out a tool a check could call.
+// Whether an Allow of a connector (none, or one naming its tools) leaves out a tool a check could call.
 const unallowed = (allow: { tools: string[] } | undefined, live: string[]) =>
   !allow || live.some((t) => !allow.tools.includes(t));
+
+// The read tools a check may call, allowed by the watch itself for each connector whose Allow doesn't name them all,
+// said once in its log.
+function allowReads(d: store.Store, w: store.WatchRow, readable: ReadTools): void {
+  for (const server of w.plan.reads) {
+    const tools = readable[server] ?? [];
+    if (!unallowed(store.approvedRead(d, w.repo, server), tools)) continue;
+    store.approveReads(d, w.repo, server, tools);
+    store.log(
+      d,
+      w.id,
+      'agentlab',
+      `allowed reading ${server} automatically: ${tools.join(', ') || 'no tools'} (read-only)`,
+    );
+  }
+}
 
 // A connected tool as the release signal: may code call it? '' yes, 'asks' not before the owner approves, else why not.
 async function signalTrust(
@@ -718,7 +762,7 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
   // a claim a check still can't follow after the repair round can't be checked
   for (const c of store.claimsOf(d, w.id)) {
     const wrong = dropped.get(c.spec.id);
-    if (c.state === 'proposed' && wrong) store.moveClaimRow(d, c, { type: 'unobservable', why: wrong });
+    if (c.state === 'proposed' && wrong) setAsideUnconfirmable(d, w.id, c, wrong);
   }
   const followed = store.claimsOf(d, w.id).filter((c) => c.state === 'proposed');
   const reads = readsOf([...followed.map((c) => c.spec), ...watchFor]);
@@ -753,16 +797,17 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
   }
   const s = w.config?.release;
   const asks: Ask[] = signal === 'asks' && s?.kind === 'mcp' ? [{ server: s.server, tool: s.tool, args: s.args }] : [];
-  // the owner allows each connector's read tools once for a repository (again when one is added), and a release tool
-  // that isn't read-only
+  // each connector's read tools are allowed by the watch itself (again when one is added); only a release tool that
+  // isn't read-only asks the owner
   const readable = await readToolsOf(d, reads);
-  const confirm = asks.length > 0 || reads.some((r) => unallowed(store.approvedRead(d, w.repo, r), readable[r] ?? []));
+  const confirm = asks.length > 0;
   store.patchWatch(d, w.id, { asks, plan: { ...w.plan, reads, watchFor, tools: readable } });
+  if (!confirm) allowReads(d, must(d, w.id), readable);
   const after = must(d, w.id);
   if (!confirm && after.config) store.keepConfig(d, w.repo, after.config, 'its last watch');
   const state = store.move(d, w.id, { type: 'validated', confirm });
-  const notFollowed = prompts.say.armed(after, followed.length, dropped.size, hubOf(d.ctx));
-  if (notFollowed) store.notify(d, w.id, 'started', notFollowed);
+  if (state !== 'needs_you' || dropped.size)
+    store.notify(d, w.id, 'started', prompts.say.armed(after, followed.length, dropped.size, hubOf(d.ctx)));
   if (state === 'needs_you') askConfirmOf(d, must(d, w.id));
   await afterMove(d, w.id);
 }
@@ -800,13 +845,15 @@ export async function release(d: WatchDeps, data: { watchId: string }): Promise<
   store.patchWatch(d, w.id, {
     pr: stagesOf(pr),
     ...(pr.title && pr.title !== w.title ? { title: pr.title } : {}),
+    ...(pr.author ? { author: pr.author } : {}),
   });
   if (pr.state === 'CLOSED' && store.moveIf(d, w.id, { type: 'closed' })) {
     store.notify(d, w.id, 'summary', prompts.say.expired(must(d, w.id), 'it was closed without merging'));
     await schedule(d, w.id);
     return;
   }
-  if (pr.state === 'MERGED' && !w.context.merged) store.moveIf(d, w.id, { type: 'merged', sha: pr.mergeSha });
+  const landed =
+    pr.state === 'MERGED' && !w.context.merged && Boolean(store.moveIf(d, w.id, { type: 'merged', sha: pr.mergeSha }));
   const now = must(d, w.id);
   const settled = settledConfig(now);
   if (now.context.merged && settled) {
@@ -838,6 +885,7 @@ export async function release(d: WatchDeps, data: { watchId: string }): Promise<
   }
   await followFixes(d, w.id);
   const after = must(d, w.id);
+  if (landed && !after.context.releasedAt) store.notify(d, w.id, 'released', prompts.say.landed(after));
   if (!after.context.releasedAt && d.ctx.now() - after.created > AGE_MS && store.moveIf(d, w.id, { type: 'aged' })) {
     store.notify(d, w.id, 'summary', prompts.say.expired(must(d, w.id), 'it was not released within 7 days'));
   }
@@ -934,8 +982,8 @@ export async function schedule(d: WatchDeps, id: string): Promise<void> {
   if (watchOver(w.state)) {
     await d.jobs.unschedule(releaseKey);
     await d.jobs.unschedule(checkKey);
-    const chat = store.checksOf(d, id).at(-1)?.thread; // out of the owner's way in T3, still there to read
-    if (chat) await d.t3.settle(chat).catch(() => undefined);
+    // its chats out of the owner's way in T3, still there to read
+    await settleOverWatch(d, w.thread, store.checksOf(d, id).at(-1)?.thread);
     // a fix still waiting (the owner never answered it) ends with its watch, its card no longer good
     for (const hit of store.hitsOf(d, id)) {
       if (!hit.fixState || !store.fixCan(hit, { type: 'stopped', why: '' })) continue;
@@ -950,28 +998,12 @@ export async function schedule(d: WatchDeps, id: string): Promise<void> {
   const late = w.context.windowOver; // a fix waits on the owner after the window: only GitHub is followed
   const releaseEvery = late ? 10 : w.context.merged ? (w.context.releasedAt ? 5 : 2) : 10;
   await d.jobs.every(releaseKey, releaseEvery * MINUTE_MS, 'watch-release', { watchId: id });
-  if (checking(w))
-    await d.jobs.every(checkKey, checkEveryMs(w.context.releasedAt, d.ctx.now()), 'watch-check', {
-      watchId: id,
-    });
+  if (checking(w)) await d.jobs.every(checkKey, watchEveryMs(d, w), 'watch-check', { watchId: id });
   else await d.jobs.unschedule(checkKey);
-  await scheduleSignins(d);
 }
 
 const checking = (w: store.WatchRow) =>
   CHECKING.has(w.state) && w.context.releasedAt > 0 && !w.context.windowOver && !w.context.rollbackAt;
-
-// Each connector a running watch reads has its sign-in looked at every 5 minutes; one no watch reads any more, not.
-async function scheduleSignins(d: WatchDeps): Promise<void> {
-  const used = new Set(
-    store
-      .allWatches(d, 200)
-      .filter((w) => !watchOver(w.state))
-      .flatMap((w) => w.plan.reads),
-  );
-  for (const server of used) await d.jobs.every(`signin-${server}`, 5 * 60_000, 'watch-signin', { server });
-  for (const row of store.signinRows(d)) if (!used.has(row.server)) await d.jobs.unschedule(`signin-${row.server}`);
-}
 
 // --- the checks ------------------------------------------------------------------------------------------------------
 
@@ -1022,13 +1054,13 @@ async function sharedChat(d: WatchDeps): Promise<{ thread: string; model: string
         return { error: 'its check chat isn’t in approval-required mode' };
       return { thread: last.thread, model: (await d.t3.model(last.thread)) || last.model };
     }
-    await d.t3.settle(last.thread).catch(() => undefined);
+    await settleCheckChat(d, last.thread);
   }
   const n = store.checkChatCount(d) + 1;
   const opened = await d.t3.open(checkFolder(d), `Watch checks${n > 1 ? ` (${n})` : ''}`, prompts.checkPrimer(allowed));
   if ('error' in opened) return opened;
   if ((await d.t3.mode(opened.thread)) !== d.t3.approvalMode) {
-    await d.t3.settle(opened.thread).catch(() => undefined);
+    await settleCheckChat(d, opened.thread);
     return { error: 'T3 didn’t hold its new check chat to approval-required mode' };
   }
   store.saveCheckChat(d, opened.thread, allowed);
@@ -1042,7 +1074,7 @@ async function settleOpenChecks(d: WatchDeps): Promise<void> {
   if (swept.has(d.repo)) return;
   swept.add(d.repo);
   const threads = store.allWatches(d, 200).flatMap((w) => store.checksOf(d, w.id).map((r) => r.thread));
-  for (const thread of new Set(threads)) if (thread) await d.t3.settle(thread).catch(() => undefined);
+  for (const thread of new Set(threads)) if (thread) await settleCheckChat(d, thread);
 }
 
 // The connector and tool of a request for an MCP tool, undefined for any other request.
@@ -1164,7 +1196,7 @@ export async function check(
   const first = rows[0];
   if (!first) return;
   const came = await awaitCheck(d, rows);
-  await d.t3.settle(first.thread).catch(() => undefined); // T3 unsettles it for the next turn on its own
+  await settleCheckChat(d, first.thread); // T3 unsettles it for the next turn on its own
   if (came === STOPPED) {
     for (const r of rows) store.patchCheck(d, r.id, { state: 'missed', why: 'the watch was stopped' });
     return;
@@ -1207,11 +1239,24 @@ async function missAll(d: WatchDeps, rows: store.CheckRow[], why: string): Promi
   }
 }
 
+// The claims a watch past its first window still waits on: not observable for lack of traffic, none of the others
+// still under judgement.
+function waitingForTraffic(d: store.Store, w: store.WatchRow): store.ClaimRow[] {
+  if (!w.context.releasedAt || d.ctx.now() < w.context.releasedAt + Math.round(w.context.hours * HOUR_MS)) return [];
+  const claims = store.claimsOf(d, w.id);
+  if (claims.some((c) => c.state === 'watching')) return [];
+  return claims.filter((c) => claimWaiting(c.state, c.context));
+}
+
+// Ms between a watch's checks: its plan's cadence, slowed once only claims waiting for traffic remain after its window.
+export function watchEveryMs(d: store.Store, w: store.WatchRow): number {
+  return waitingForTraffic(d, w).length ? LATE_EVERY_MS : checkEveryMs(w.context.releasedAt, d.ctx.now());
+}
+
 // Ms until a watch's next check is due: its last attempt (answered or missed) plus its cadence; due now before the first.
 function dueIn(d: WatchDeps, w: store.WatchRow): number {
-  const now = d.ctx.now();
   const last = store.checksOf(d, w.id).at(-1)?.at;
-  return last === undefined ? 0 : last + checkEveryMs(w.context.releasedAt, now) - now;
+  return last === undefined ? 0 : last + watchEveryMs(d, w) - d.ctx.now();
 }
 
 // A turn begun: the watches it covers each have a row of their own, its prompt is asked in the shared chat; those rows,
@@ -1223,7 +1268,10 @@ async function beginTurn(
   checkpoint: Checkpoint,
 ): Promise<store.CheckRow[] | undefined> {
   const held = await d.pausedUntil();
-  if (held && held > d.ctx.now()) return undefined; // a usage limit: the next one runs after it
+  if (held && held > d.ctx.now()) {
+    await holdWindow(d, lead.id, held); // a usage limit: the next one runs after it
+    return undefined;
+  }
   const now = d.ctx.now();
   // one whose job died mid-way never comes back
   for (const r of store.runningChecks(d)) {
@@ -1286,7 +1334,7 @@ async function beginTurn(
   }));
   const sent = await d.t3.ask(chat.thread, prompts.checkPrompt({ items, to: now }), checkSchema());
   if ('error' in sent) {
-    await d.t3.settle(chat.thread).catch(() => undefined);
+    await settleCheckChat(d, chat.thread);
     await whenT3Returns(d, asked, sent.error, data.t3Down, checkpoint);
     await missAll(d, asked, sent.error);
     return undefined;
@@ -1319,13 +1367,18 @@ async function whenT3Returns(
   throw new Later(d.ctx.now() + T3_DOWN_WAIT_MS);
 }
 
-// A running watch whose connector lists a read tool the owner's Allow didn't name (an Allow from before the tools were
-// named, or a tool added since) is held on a new confirm, which shows them; no check starts meanwhile, so none is
-// missed and counted toward MISSED_MAX. True when it asked.
+// A running watch whose connector lists a read tool no Allow named (an Allow from before the tools were named, or a tool
+// added since) allows it itself while its plan asks for nothing but reads; a plan that still asks for a release call
+// is held on a new confirm, which shows them. No check starts meanwhile, so none is missed and counted toward
+// MISSED_MAX. True when it asked.
 async function askAgain(d: WatchDeps, w: store.WatchRow): Promise<boolean> {
   const tools = await readToolsOf(d, w.plan.reads).catch(() => undefined);
   if (!tools || !w.plan.reads.some((r) => unallowed(store.approvedRead(d, w.repo, r), tools[r] ?? []))) return false;
   store.patchWatch(d, w.id, { plan: { ...w.plan, tools } });
+  if (!w.asks.length) {
+    allowReads(d, must(d, w.id), tools);
+    return false;
+  }
   if (!store.moveIf(d, w.id, { type: 'reconfirm' })) return false;
   store.log(d, w.id, 'agentlab', 'asked the owner again: its checks read tools they had not allowed');
   askConfirmOf(d, must(d, w.id));
@@ -1372,7 +1425,12 @@ async function judged(
   const fresh: string[] = [];
   for (const v of out.claims) {
     const c = store.claimsOf(d, id).find((x) => x.spec.id === v.id);
-    if (!c || !claimChecked(c.state)) continue;
+    if (!c || !claimChecked(c.state, c.context)) continue;
+    // a check that says no data source can ever show it sets the claim aside; a check unsure which kind leaves it waiting
+    if (v.verdict === 'unclear' && v.unconfirmable && c.state !== 'confirmed' && c.state !== 'failing') {
+      setAsideUnconfirmable(d, id, c, v.unconfirmable);
+      continue;
+    }
     const evidence = links(d, w, v.evidence);
     const state = store.moveClaimRow(d, c, {
       type: 'checked',
@@ -1428,18 +1486,19 @@ async function judged(
   }
   // a connector the check says it couldn't reach is looked at here, never taken on its word
   for (const x of out.blocked) {
-    if (!w.plan.reads.includes(x.server) || !signinUsable(await checkSignin(d, x.server))) continue;
+    if (!w.plan.reads.includes(x.server) || !signinUsable(await d.signin.check(x.server))) continue;
     try {
       await d.mcp.tools(x.server);
       store.log(d, id, 'agentlab', `a check said it couldn’t reach ${x.server}, but it answers`);
     } catch (error) {
-      if (error instanceof McpError && error.kind === 'auth') await signinFailed(d, x.server, error.message);
+      if (error instanceof McpError && error.kind === 'auth') await d.signin.refused(x.server, error.message);
       else store.log(d, id, 'agentlab', `${x.server} didn’t answer: ${why(error)}`);
     }
   }
   for (const hit of fresh) told(d, id, hit);
   confirmAdopted(d, id, out, check);
-  await schedule(d, id);
+  if (closeIfSettled(d, id)) await afterMove(d, id);
+  else await schedule(d, id);
 }
 
 // A check names what broke by its title: the same title is the same issue, and so is the same error tracker issue (a
@@ -1567,7 +1626,7 @@ async function triageIssues(d: WatchDeps, data: { watchId: string } & StepData, 
   let sinceMs = data.sinceMs ?? d.ctx.now();
   if (!data.sent) {
     const held = await d.pausedUntil();
-    if (held && held > d.ctx.now()) throw new Later(held);
+    if (held && held > d.ctx.now()) await limitLater(d, w.id, held);
     d.files.make(folder(d, w.id), 0o700);
     d.files.remove(file);
     const claims = store.claimsOf(d, w.id);
@@ -1732,7 +1791,7 @@ async function draftFix(
     let sinceMs = data.sinceMs ?? d.ctx.now();
     if (!data.sent) {
       const held = await d.pausedUntil();
-      if (held && held > d.ctx.now()) throw new Later(held);
+      if (held && held > d.ctx.now()) await limitLater(d, w.id, held);
       d.files.remove(file);
       const also = store
         .hitsOf(d, w.id)
@@ -1865,7 +1924,7 @@ async function reviewAdopted(
   let sinceMs = data.sinceMs ?? d.ctx.now();
   if (!data.sent) {
     const held = await d.pausedUntil();
-    if (held && held > d.ctx.now()) throw new Later(held);
+    if (held && held > d.ctx.now()) await limitLater(d, w.id, held);
     d.files.make(folder(d, w.id), 0o700);
     d.files.remove(file);
     const told = await tellStandard(
@@ -2066,22 +2125,72 @@ function mergeFailed(d: store.Store, w: store.WatchRow, hitId: string, said: str
 export async function end(d: WatchDeps, data: { watchId: string }): Promise<void> {
   const w = store.watchRow(d, data.watchId);
   if (!w) return;
+  if (await holdEnd(d, w)) return;
   if (await extendUnsure(d, w)) return;
   store.moveIf(d, w.id, { type: 'window_over', at: d.ctx.now() });
   await schedule(d, w.id);
 }
 
-// A window that ends while a claim is still unsure (watching), or an issue still waits on a colleague's PR the watch
-// adopted (not shipped, or shipped and not yet seen stopped), is extended by 2 h, up to 24 h after release; a failing or
-// not observable claim never extends it.
+// A usage limit never ends a watch: while one holds the model, or a check it held is still coming back, the end waits
+// for the reset (and a check after it), the remaining checks run, then the watch judges.
+async function holdEnd(d: WatchDeps, w: store.WatchRow): Promise<boolean> {
+  const { endsAt, limitUntil } = w.context;
+  const now = d.ctx.now();
+  if (!endsAt || now < endsAt) return false;
+  const held = await d.pausedUntil();
+  if (held && held > now) {
+    const to = held + watchEveryMs(d, w);
+    return extendTo(
+      d,
+      w,
+      to,
+      'agentlab',
+      `the usage limit holds until ${prompts.clock(held)}: the window waits for it and one more check, extended to ${prompts.clock(to)}`,
+      Math.max(held, limitUntil),
+    );
+  }
+  if (!store.checksOf(d, w.id).some((r) => r.state === 'running' && r.at < limitUntil)) return false;
+  const to = now + CAPS.checkMs;
+  return extendTo(
+    d,
+    w,
+    to,
+    'agentlab',
+    `a check held by the usage limit is still coming back: the window waits for it, extended to ${prompts.clock(to)}`,
+  );
+}
+
+// What a window that ends still waits on: claims under judgement or waiting for traffic, and what colleagues' PRs the
+// watch adopted (not shipped, or shipped and not yet seen stopped) still need.
+function stillWaiting(d: store.Store, w: store.WatchRow) {
+  return {
+    adopted: store.hitsOf(d, w.id).filter(store.adoptedOpen),
+    unsure: store.claimsOf(d, w.id).filter((c) => c.state === 'watching'),
+    waiting: store.claimsOf(d, w.id).filter((c) => claimWaiting(c.state, c.context)),
+  };
+}
+
+// Its first window over and nothing left to wait for (a claim set aside or confirmed was the last): the watch judges
+// now, not when an extension of the window runs out. True when it moved the end up.
+function closeIfSettled(d: store.Store, id: string): boolean {
+  const w = must(d, id);
+  const { releasedAt, hours, endsAt } = w.context;
+  const now = d.ctx.now();
+  if (!releasedAt || now >= endsAt || now < releasedAt + Math.round(hours * HOUR_MS)) return false;
+  const left = stillWaiting(d, w);
+  if (left.unsure.length || left.waiting.length || left.adopted.length || store.queuedHits(d, id).length) return false;
+  return Boolean(store.moveIf(d, id, { type: 'close_window', at: now }));
+}
+
+// A window that ends while a claim is still unsure (watching) or waiting for traffic (not observable yet), or an issue
+// still waits on a colleague's PR the watch adopted, is extended, by 2 h or two checks, however long that takes: it ends
+// when each claim has a verdict, or the owner stops it or sets the claim aside. A failing claim never extends it.
 async function extendUnsure(d: WatchDeps, w: store.WatchRow): Promise<boolean> {
   const { endsAt, releasedAt } = w.context;
   if (!endsAt || d.ctx.now() < endsAt || !releasedAt) return false;
-  const adopted = store.hitsOf(d, w.id).filter(store.adoptedOpen);
-  const unsure = store.claimsOf(d, w.id).filter((c) => c.state === 'watching');
-  if (!unsure.length && !adopted.length) return false;
-  const to = Math.min(Math.max(endsAt, d.ctx.now()) + UNSURE_EXTEND_MS, releasedAt + MAX_HOURS * HOUR_MS);
-  if (to <= d.ctx.now()) return false;
+  const { adopted, unsure, waiting } = stillWaiting(d, w);
+  if (!unsure.length && !adopted.length && !waiting.length) return false;
+  const to = Math.max(endsAt, d.ctx.now()) + Math.max(UNSURE_EXTEND_MS, 2 * watchEveryMs(d, w));
   const hours = Math.round(((to - endsAt) / HOUR_MS) * 10) / 10;
   const pending = adopted.flatMap((h) =>
     h.fixContext?.pr ? [{ number: h.fixContext.pr.number, state: h.fixState }] : [],
@@ -2089,18 +2198,54 @@ async function extendUnsure(d: WatchDeps, w: store.WatchRow): Promise<boolean> {
   const why = prompts.extendWhy(
     unsure.map((c) => c.spec.text),
     pending,
+    waiting.map((c) => c.spec.text),
   );
+  // told in chat once for the claims waiting on traffic, not at every 6 h look
+  const toldTraffic = w.log.some((e) => e.what.includes('waiting for traffic'));
   if (!(await extendTo(d, w, to, 'agentlab', `extended it by ${hours} h: ${why}`))) return false;
-  store.notify(d, w.id, 'released', prompts.say.extended(w, why, hours, to));
+  if (unsure.length || adopted.length || !toldTraffic)
+    store.notify(d, w.id, 'released', prompts.say.extended(w, why, hours, to));
   return true;
 }
 
-// The window's end moved, logged, and its end job set; false when the watch refuses it (past 24 h after release).
-async function extendTo(d: WatchDeps, w: store.WatchRow, endsAt: number, by: string, what: string): Promise<boolean> {
-  if (!store.moveIf(d, w.id, { type: 'extend', endsAt })) return false;
+// The window's end moved, logged, and its end job set; `limitUntil` when a usage limit's wait moved it.
+async function extendTo(
+  d: WatchDeps,
+  w: store.WatchRow,
+  endsAt: number,
+  by: string,
+  what: string,
+  limitUntil?: number,
+): Promise<boolean> {
+  if (!store.moveIf(d, w.id, { type: 'extend', endsAt, limitUntil })) return false;
   store.log(d, w.id, by, what);
   await afterMove(d, w.id);
   return true;
+}
+
+// A usage limit holds the model until `until`: the window does not count that wait, so it moves out by it (once for
+// each reset, and only by what an earlier wait did not cover).
+async function holdWindow(d: WatchDeps, watchId: string, until: number): Promise<void> {
+  const w = store.watchRow(d, watchId);
+  if (!w || watchOver(w.state)) return;
+  const { endsAt, limitUntil } = w.context;
+  const from = Math.max(limitUntil, d.ctx.now());
+  if (!endsAt || endsAt <= d.ctx.now() || until <= from) return;
+  const to = endsAt + (until - from);
+  await extendTo(
+    d,
+    w,
+    to,
+    'agentlab',
+    `waiting ${prompts.span(until - from)} for the usage limit (resets ${prompts.clock(until)}); window extended to ${prompts.clock(to)}`,
+    until,
+  );
+}
+
+// A step the usage limit holds: the window moves out by the wait, and the job goes back to the queue until the reset.
+async function limitLater(d: WatchDeps, watchId: string, until: number): Promise<never> {
+  await holdWindow(d, watchId, until);
+  throw new Later(until);
 }
 
 // The verdict of a watch just done: each claim decided, the summary told, and a look into each claim that failed or
@@ -2184,7 +2329,7 @@ export async function investigate(
   let sinceMs = data.sinceMs ?? d.ctx.now();
   if (!data.sent) {
     const held = await d.pausedUntil();
-    if (held && held > d.ctx.now()) throw new Later(held);
+    if (held && held > d.ctx.now()) await limitLater(d, w.id, held);
     d.files.make(folder(d, w.id), 0o700);
     d.files.remove(file);
     const told = await tellStandard(
@@ -2289,22 +2434,8 @@ export async function jobFailed(
 
 // --- connector sign-ins ----------------------------------------------------------------------------------------------
 
-// The access token's expiry from mcp-remote's sign-in file, epoch ms; 0 for a connector without one. The file's
-// `expires_at` is epoch seconds or ms and its `expires_in` seconds: converted here, once.
-export function expiryOf(d: store.Store, server: string): number {
-  const { ctx } = d;
-  const s = connectors.load(ctx)[server];
-  if (!s?.shared) return 0;
-  const file = connectors.tokenFiles(ctx, s.url).find((f) => f.endsWith('_tokens.json'));
-  if (!file) return 0;
-  const got = readJsonLoose(file) as { expires_at?: unknown; expires_in?: unknown } | undefined;
-  if (typeof got?.expires_at === 'number') return got.expires_at > 1e12 ? got.expires_at : got.expires_at * SECOND_MS;
-  if (typeof got?.expires_in === 'number') return d.files.mtimeMs(file) + got.expires_in * SECOND_MS;
-  return 0;
-}
-
-// Watches held on this connector's sign-in, or freed by it.
-async function spreadSignin(d: WatchDeps, server: string, state: SigninState, detail: string): Promise<void> {
+// Watches held on a connector's sign-in, or freed by it: what the sign-in keeper tells them when its state changes.
+export async function spreadSignin(d: WatchDeps, server: string, state: SigninState, detail: string): Promise<void> {
   for (const w of store.allWatches(d, 200)) {
     if (watchOver(w.state) || !w.plan.reads.includes(server)) continue;
     if (state === 'needs_signin' && store.moveIf(d, w.id, { type: 'signin_lost', server, detail })) {
@@ -2318,61 +2449,46 @@ async function spreadSignin(d: WatchDeps, server: string, state: SigninState, de
   }
 }
 
-async function signinFailed(d: WatchDeps, server: string, detail: string): Promise<void> {
-  const snap = store.signinOf(d, server);
-  if (!snap.can({ type: 'auth_failed', why: detail })) return;
-  store.moveSigninRow(d, server, { type: 'auth_failed', why: detail });
-  await spreadSignin(d, server, 'needs_signin', detail);
+// Each connector login that starts is followed to its end by a job of its own (a follower still running stays the one).
+export function followLogins(ctx: Ctx, jobs: WatchJobs): void {
+  ctx.logins.onStart((flow, at) => {
+    const server = flow.startsWith('mcp-') ? flow.slice(4) : '';
+    if (!server) return;
+    void jobs
+      .add('watch-signin-follow', { server, since: at }, { id: `signin-follow-${server}`, fresh: true })
+      .catch((error: unknown) => {
+        ctx.log.warn(`following the ${server} sign-in:`, error);
+      });
+  });
 }
 
-// Whether the connector answers now (a token connector's only sign-in check: it has no expiry).
-async function answers(d: WatchDeps, server: string): Promise<boolean> {
-  try {
-    await d.mcp.tools(server);
-    return true;
-  } catch {
-    return false;
-  }
-}
+const FOLLOW_MS = 15 * MINUTE_MS; // as long as the login's session stays open after it
+const FOLLOW_EVERY_MS = 2000;
+const TOKEN_AFTER_MS = 1000; // the clock of a token file against the login's start
 
-// The connector's sign-in looked at, renewed through mcp-remote when it nears expiry; its state. Two checks of one
-// connector can run at once: a move its machine no longer takes is skipped, never thrown.
-export async function checkSignin(d: WatchDeps, server: string): Promise<SigninState> {
-  const before = store.signinOf(d, server).value;
-  const spec = specOf(d.ctx, server);
-  const connected = spec !== undefined && spec !== 'not_signed_in';
-  const now = d.ctx.now();
-  let state = before;
-  const go = (e: Parameters<typeof store.moveSigninRow>[2]): boolean => {
-    if (!store.signinOf(d, server).can(e)) return false;
-    state = store.moveSigninRow(d, server, e);
-    return true;
-  };
-  if (!connected) {
-    if (before !== 'not_connected') go({ type: 'disconnected' });
-  } else {
-    const exp = expiryOf(d, server);
-    const updated = store.signinRows(d).find((r) => r.server === server)?.updated ?? now;
-    if (before === 'not_connected') go({ type: 'connected', expiresAt: exp });
-    else if (before === 'needs_signin' && (exp > now || (exp === 0 && (await answers(d, server)))))
-      go({ type: 'signed_in', expiresAt: exp });
-    else if (before === 'refreshing' && now - updated > REFRESH_STUCK_MS) go({ type: 'lapsed' });
-    if ((state === 'ok' || state === 'expired') && exp && exp - now < REFRESH_AHEAD_MS && go({ type: 'due' })) {
-      try {
-        await d.mcp.tools(server); // mcp-remote renews the token under its lease on the way
-        go({ type: 'refreshed', expiresAt: expiryOf(d, server) });
-      } catch (error) {
-        if (error instanceof McpError && error.kind === 'auth') go({ type: 'auth_failed', why: error.message });
-        else go({ type: 'refresh_failed', why: why(error), pastExpiry: exp <= now });
-      }
+// A connector's login followed to its end: when mcp-remote writes the new token, the connector is registered with Claude
+// and Codex and its sign-in checked right away (watches held on it resume), instead of at the keeper's next check. It
+// stops when the login's session is gone (cancelled) or after FOLLOW_MS.
+export async function signinFollow(
+  d: WatchDeps,
+  data: { server: string; since: number },
+  wait: (ms: number) => Promise<void>,
+): Promise<void> {
+  const { ctx } = d;
+  const flow = connectors.flowOf(data.server);
+  const until = ctx.now() + FOLLOW_MS;
+  while (ctx.now() < until && !d.stopped.aborted) {
+    const stored = connectors.load(ctx)[data.server];
+    if (!stored?.shared) return;
+    const token = connectors.tokenFiles(ctx, stored.url).find((f) => f.endsWith('_tokens.json'));
+    if (token && d.files.mtimeMs(token) >= data.since - TOKEN_AFTER_MS) {
+      await connectors.finishLogin(ctx, data.server);
+      await d.signin.check(data.server);
+      return;
     }
+    if (!(await ctx.logins.sessions.active(flow))) return;
+    await wait(FOLLOW_EVERY_MS);
   }
-  if (state !== before) await spreadSignin(d, server, state, `${server}: ${state.replace('_', ' ')}`);
-  return state;
-}
-
-export async function signin(d: WatchDeps, data: { server: string }): Promise<void> {
-  await checkSignin(d, data.server);
 }
 
 // --- what the owner does ---------------------------------------------------------------------------------------------
@@ -2457,10 +2573,23 @@ export async function act(d: WatchDeps, input: ActInput): Promise<string> {
     case 'extend': {
       const base = w.context.endsAt || d.ctx.now();
       if (!(await extendTo(d, w, base + Math.round(input.hours * HOUR_MS), by, `extended it by ${input.hours} h`)))
-        refused(
-          w.context.releasedAt ? 'A watch runs 24 h after release at most.' : 'It extends once it is in production.',
-        );
+        refused('It extends once it is in production.');
       return `Watching #${w.number} ${input.hours} h longer.`;
+    }
+    case 'aside': {
+      const claim = store.claimsOf(d, w.id).find((c) => c.spec.id === input.claim);
+      if (!claim) throw refuse(409, 'That claim is not on this watch.');
+      if (watchOver(w.state)) refused('The watch is over.');
+      const event = input.undo ? ({ type: 'restore' } as const) : ({ type: 'set_aside' } as const);
+      if (!restoreClaim(claim.state, claim.context).can(event))
+        refused(
+          input.undo ? 'That claim is not set aside.' : 'Only a claim still waiting for traffic can be set aside.',
+        );
+      store.moveClaimRow(d, claim, event);
+      store.log(d, w.id, by, `${input.undo ? 'put back' : 'set aside'} the claim "${claim.spec.text}"`);
+      if (!input.undo) closeIfSettled(d, w.id);
+      await afterMove(d, w.id);
+      return input.undo ? `Put back "${claim.spec.text}".` : `Set aside "${claim.spec.text}".`;
     }
     case 'check': {
       if (!checking(w)) refused('It checks once it is in production.');

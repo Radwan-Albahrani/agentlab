@@ -30,10 +30,14 @@ export class ChatsRuntimeController extends Context.Service<
         serve(app, runtime.activity, () => mapped(r.activity));
         serve(app, runtime.watch, (input) => mapped(r.watch(input)));
         serve(app, runtime.thread, (input) => run(Effect.map(r.issue(input.thread), (issue) => ({ issue }))));
+        serve(app, runtime.review, (input) => mapped(Effect.map(r.review(input.thread), (review) => ({ review }))));
+        serve(app, runtime.refused, (input) =>
+          run(Effect.as(r.refused(input.thread, input.why), { ok: true as const })),
+        );
         serve(app, runtime.busy, () => mapped(Effect.map(r.busy, (busy) => ({ busy }))));
         serve(app, runtime.inflight, () => mapped(Effect.map(r.inflight, (runs) => ({ runs }))));
         serve(app, runtime.worktrees, () => mapped(r.worktrees));
-        serve(app, runtime.notice, (input) => mapped(Effect.map(r.notice(input.text), (chat) => ({ chat }))));
+        serve(app, runtime.notice, (input) => mapped(r.notice(input)));
         serve(app, runtime.projects, () => mapped(Effect.map(r.projects, (projects) => ({ projects }))));
         serve(app, runtime.addProject, (input) =>
           mapped(Effect.as(r.addProject(input.title, input.path), { ok: true as const })),
@@ -48,6 +52,7 @@ export class ChatsRuntimeController extends Context.Service<
           mapped(Effect.map(r.changed(input.chats, input.waitS * SECOND_MS), (changed) => ({ changed }))),
         );
         serve(app, bridge.record, (input) => mapped(r.record(input.thread)));
+        serve(app, bridge.states, (input) => mapped(Effect.map(r.states(input.threads), (states) => ({ states }))));
         serve(app, bridge.settled, (input) =>
           run(Effect.map(r.settled(input.thread, input.waitS * SECOND_MS), (settled) => ({ settled }))),
         );

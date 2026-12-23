@@ -2,6 +2,7 @@
 // settings with it (keeping the good entries), the hub writes them (refusing the value if anything was refused) and so
 // does the host for an agent's request (naming what it refused).
 import { isPersonId } from '@agentlab/core/chat-apps';
+import { PLACE_DMS } from '@agentlab/core/vacation-rules';
 import { pyDumps } from '../utils/json.ts';
 import type { Field } from './tables.ts';
 
@@ -51,6 +52,13 @@ export function normalise(field: FieldRule, value: unknown, app = 'Slack'): [unk
       const people = value.map(idOf).filter((p) => isPersonId(p));
       const refused = value.filter((u) => !people.includes(idOf(u))).map((u) => `Not a ${app} person: ${shown(u)}`);
       return [people, refused];
+    }
+    case 'places': {
+      // where vacation mode answers: 'dms' or a channel's id, each once
+      if (!Array.isArray(value)) return [[], ['Expected a list of places.']];
+      const places = [...new Set(value.map(idOf).filter((p) => p === PLACE_DMS || /^[CG][A-Z0-9_]+$/.test(p)))];
+      const refused = value.filter((p) => !places.includes(idOf(p))).map((p) => `Not a place: ${shown(p)}`);
+      return [places, refused];
     }
     case 'links': {
       if (!Array.isArray(value)) return [[], [`Expected a list of GitHub and ${app} pairs.`]];

@@ -38,26 +38,27 @@ The quickest route is the guided setup, which takes every answer as a flag when 
 
 ```sh
 git clone https://github.com/Radwan-Albahrani/agentlab.git /opt/agentlab
-/opt/agentlab/cli/agentctl setup --json --reach <me|tailnet|cloudflare|tinyauth> --admin <email> [...]
+/opt/agentlab/cli/agentctl setup --json --reach <me|tailnet|netbird|cloudflare|tinyauth> --admin <email> [...]
 ```
 
 Ask the person first; these choices shape everything and aren't yours to guess:
 
 - **How people will reach it.** For one person, `--reach me`: plain ports on their own tailnet or LAN, nothing to
-  set up. For a group on one tailnet, `tailnet`. For a company on Cloudflare, `cloudflare`, and ask which network:
+  set up. For a group on one tailnet, `tailnet`. For a group on one NetBird network, `netbird` (each person is their
+  NetBird user; it needs a service-user token, see access.md). For a company on Cloudflare, `cloudflare`, and ask which network:
   `--network private` (the default: only devices on the company's Cloudflare One client reach it, no public address)
   or `--network public` (a public Cloudflare sign-in page). Without either, `tinyauth` (a Google sign-in page on the
   server). [access.md](references/access.md)
   explains each.
 - **The address** (`--domain`, and `--hub-domain` for the dashboard). On Cloudflare keep both one level under the zone
-  (`agents.example.com`, `agents-hub.example.com`). For `me` and `tailnet` the machine's own name is the default.
+  (`agents.example.com`, `agents-hub.example.com`). For `me`, `tailnet` and `netbird` the machine's own name is the default.
 - **Who gets agents** (`--people "sara@example.com=2, omar@example.com"`; for `me`, `--agents "work, personal"`). The
-  admin is a person too: ask how many agents they want for themselves, since being admin only adds the right to open
-  everyone else's.
+  admin is a person too: ask how many agents they want for themselves, since being admin only adds the right to see
+  everyone else's status (opening their agents is off unless `[auth] admin_open_agents = true`).
 - Optionally: `--storage per-person` (a capped disk per person, the default when several people share it),
   `--android` / `--no-android`, `--allow-domains example.com` (anyone at that domain may sign in, only owners get an
   agent), `--deploy coolify` (if they want Coolify's UI; plain Docker Compose is the default).
-- **A host agent** (`me` and `tailnet` only). Ask the admin, in about these words: "Do you want a host agent? It's an
+- **A host agent** (`me`, `tailnet` and `netbird` only). Ask the admin, in about these words: "Do you want a host agent? It's an
   agent that runs as root on this machine itself, outside the containers, so it can fix and run the cluster for you.
   The trade-off: it's convenient (one chat that can do anything here), but it has full control of the machine, so
   only admins can open it and only on devices they pair; your agents stay in their containers either way. It comes

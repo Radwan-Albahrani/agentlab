@@ -1,7 +1,7 @@
 // What the rest of agentlab asks of an agent's T3, answered by that agent's Accounts app on :8790, the only process that
 // opens its T3: how busy its chats are and what a phone-ping poll reads (the hub), whether a turn runs and which
-// worktrees its chats use (the host, agentctl), a notice into its
-// newest chat (the host's alerts), its projects and a chat started in one (agentctl), and T3's restart and health (the
+// worktrees its chats use (the host, agentctl), a notice that asks it to act, in an open chat or one of its own (the
+// host's alerts), its projects and a chat started in one (agentctl), and T3's restart and health (the
 // agent's updater). Every call carries the agent's Accounts key, like contracts' `accounts`. Times on this wire are
 // epoch seconds (wire-time.ts: the agent and its readers hold ms); a watch mark is T3's own time text, compared as text.
 import { z } from 'zod';
@@ -49,7 +49,7 @@ export type FailedChat = z.infer<typeof FailedChat>;
 // app ('' each until T3 has them).
 export const Activity = z.object({
   environment: z.string(), // T3's environment id
-  newest: z.string(), // the owner's newest chat
+  newest: z.string(), // the owner's newest open chat (never a settled or archived one)
   chats: z.array(RunningChat), // newest first
   running: z.number().int(),
   background: z.number().int(),
@@ -177,6 +177,20 @@ export const runtime = {
     input: z.object({ thread: z.string().min(1).max(200) }),
     output: z.object({ issue: ThreadIssue.nullable() }),
   }),
+  // whether a chat is a PR review's, or was started by one (the agent's review guard asks before it lets a write through)
+  review: call({
+    method: 'GET',
+    path: '/api/t3/review',
+    input: z.object({ thread: z.string().min(1).max(200) }),
+    output: z.object({ review: z.boolean() }),
+  }),
+  // the review guard refused a tool call in a review chat: kept for the companion's trace of the review
+  refused: call({
+    method: 'POST',
+    path: '/api/t3/review-refused',
+    input: z.object({ thread: z.string().min(1).max(200), why: z.string().max(500) }),
+    output: Done,
+  }),
   watch: call({ method: 'POST', path: '/api/t3/watch', input: WatchAsk, output: Watched }),
   // whether a run is in progress (no T3 database yet: none)
   busy: call({ method: 'GET', path: '/api/t3/busy', input: z.object({}), output: z.object({ busy: z.boolean() }) }),
@@ -194,12 +208,19 @@ export const runtime = {
     input: z.object({}),
     output: z.object({ known: z.boolean(), trees: z.record(z.string(), WorktreeUse) }),
   }),
-  // a short notice into the owner's most recently active chat: the chat it went to, '' when there is none
+  // a short notice that asks the agent to act, never into a chat the owner settled or archived: into `chat` (the one an
+  // earlier notice started) while that is open, else the owner's newest open chat, else a chat of its own titled `title`
+  // in the agent's workspace. `own` is true when the chat is one the notice started: the caller keeps it for the next
+  // notice of its kind.
   notice: call({
     method: 'POST',
     path: '/api/t3/notice',
-    input: z.object({ text: z.string().min(1).max(4000) }),
-    output: z.object({ chat: z.string() }),
+    input: z.object({
+      text: z.string().min(1).max(4000),
+      title: z.string().min(1).max(120),
+      chat: z.string(),
+    }),
+    output: z.object({ chat: z.string(), own: z.boolean() }),
   }),
   projects: call({
     method: 'GET',

@@ -44,7 +44,6 @@ export interface Reading {
   recovered: Text;
   quiet?: boolean; // its alert is not urgent, and its recovery is not worth a push
   tell?: Tell; // agents told in their T3 when it alerts
-  atLevel?: boolean; // a storage warning: the disk is at its level now (an open incident lasts a few points below it)
 }
 
 export interface AlertsFile {
@@ -53,13 +52,7 @@ export interface AlertsFile {
   autoheal: { offset: number };
   watchdog: { seen: number | null }; // the newest firing already reported (epoch ms)
   names: Record<string, Who>; // by container, worked out when its incident started, kept while it is open
-  held: Record<string, Held>; // by incident: a notice to agents waiting for the cleanup its crossing started
-}
-
-// A storage warning's notice to agents, kept until the cleanup has run: it goes only if the disk is still that full.
-export interface Held {
-  tell: Tell;
-  at: number; // epoch ms of the crossing
+  chats: Record<string, string>; // the T3 chat a notice started, by `<agent>:<alert kind>`: later notices of its kind go there while it is open
 }
 
 // The file as alerts.json has it (missing parts filled in).
@@ -71,14 +64,9 @@ export function loadFile(raw: unknown): AlertsFile {
     autoheal: file?.autoheal ?? { offset: 0 },
     watchdog: file?.watchdog ?? { seen: null },
     names: file?.names ?? {},
-    held: file?.held ?? {},
+    chats: file?.chats ?? {},
   };
 }
-
-// The incidents whose crossing starts the cleanup at once (the WSL disk, an agent's disk share; storage.ts): their warning to
-// agents waits for it. The disk budget's does not (nothing starts a cleanup then), and a block warning never waits.
-export const waitsForCleanup = (key: string): boolean =>
-  key.startsWith('storage:') && !key.endsWith(':block') && key !== 'storage:budget';
 
 // A container as the owner knows it, and whether it is an agent (its chats are what a restart touches).
 export interface Who {
@@ -506,7 +494,9 @@ export function watchdogReadings(text: string | null, file: AlertsFile, at = now
 
 export const HOST_AGENT = 'host agent'; // the host agent among the agents told (an agent's id has no space)
 const FREE = 'Free space (sudo agentctl storage clean) or raise [storage] budget.';
-const KEEP_SMALL = 'Keep new files small, and remove build outputs and downloads you made that are no longer needed.';
+const CLEAN_NOW =
+  "You have the owner's permission to start deleting right away, without asking. First: your own scratch, build caches, finished worktrees, test temp folders, and Docker build cache and unused images you made. " +
+  "Never delete anything with unsaved work that is not pushed or saved elsewhere, other people's data, live databases, secrets, or the agents pool.";
 
 type Said = Pick<Reading, 'alert' | 'recovered' | 'tell'>;
 
@@ -521,7 +511,7 @@ function levels(file: AlertsFile, key: string, pct: number, warn: Said, block: O
   const blockKey = `${key}:block`;
   const blocked = past(file, blockKey, pct, disk.BLOCK_AT);
   return [
-    { key, kind: 'storage', event: past(file, key, pct, disk.WARN_AT), atLevel: pct >= disk.WARN_AT, ...warn },
+    { key, kind: 'storage', event: past(file, key, pct, disk.WARN_AT), ...warn },
     {
       key: blockKey,
       kind: 'storage',
@@ -558,8 +548,9 @@ export function wslReadings(d: disk.Disk, file: AlertsFile, agents: string[]): R
       recovered: { title: `WSL disk back to ${pct}%`, body: left },
       tell: {
         agents,
+        title: `Disk ${pct}% full: free space`,
         text:
-          `Notice from agentlab: the machine's disk is ${pct}% full. ${KEEP_SMALL} Past ${disk.BLOCK_AT}% new builds, ` +
+          `Notice from agentlab: the machine's disk is ${pct}% full. ${CLEAN_NOW} Past ${disk.BLOCK_AT}% new builds, ` +
           'installs and test runs are refused until space is freed.',
       },
     },
@@ -570,9 +561,10 @@ export function wslReadings(d: disk.Disk, file: AlertsFile, agents: string[]): R
       },
       tell: {
         agents,
+        title: `Disk ${pct}% full: free space`,
         text:
           `Notice from agentlab: the machine's disk is ${pct}% full, so new builds, installs and test runs are ` +
-          `refused until space is freed. ${KEEP_SMALL}`,
+          `refused until space is freed. ${CLEAN_NOW}`,
       },
     },
   );
@@ -594,8 +586,9 @@ export function budgetReadings(b: disk.Budget, file: AlertsFile, agents: string[
       recovered: { title: `Disk budget back to ${pct}%`, body: used },
       tell: {
         agents,
+        title: `Disk budget ${pct}% used: free space`,
         text:
-          `Notice from agentlab: the machine's disk budget is ${b.pct}% used. ${KEEP_SMALL} At ${disk.BLOCK_AT}% ` +
+          `Notice from agentlab: the machine's disk budget is ${b.pct}% used. ${CLEAN_NOW} At ${disk.BLOCK_AT}% ` +
           'new builds, installs and test runs are refused until space is freed.',
       },
     },
@@ -606,9 +599,10 @@ export function budgetReadings(b: disk.Budget, file: AlertsFile, agents: string[
       },
       tell: {
         agents,
+        title: `Disk budget ${pct}% used: free space`,
         text:
           `Notice from agentlab: the machine's disk budget is ${b.pct}% used, so new builds, installs and test runs ` +
-          `are refused until space is freed. ${KEEP_SMALL}`,
+          `are refused until space is freed. ${CLEAN_NOW}`,
       },
     },
   );
@@ -642,7 +636,8 @@ export function shareReadings(s: Share, scan: Usage['scan'], file: AlertsFile): 
       recovered: { title: `${s.label} back to ${pct}%`, body: `${left} free.` },
       tell: {
         agents: s.agents,
-        text: `Notice from agentlab: this agent's storage is ${pct}% full (${left} left). ${KEEP_SMALL}`,
+        title: `${s.label} is ${pct}% full: free space`,
+        text: `Notice from agentlab: this agent's storage is ${pct}% full (${left} left). ${CLEAN_NOW}`,
       },
     },
     {
@@ -652,9 +647,10 @@ export function shareReadings(s: Share, scan: Usage['scan'], file: AlertsFile): 
       },
       tell: {
         agents: s.agents,
+        title: `${s.label} is ${pct}% full: free space`,
         text:
           `Notice from agentlab: this agent's storage is ${pct}% full (${left} left), so new builds, installs and ` +
-          `test runs are refused until space is freed. ${KEEP_SMALL}`,
+          `test runs are refused until space is freed. ${CLEAN_NOW}`,
       },
     },
   );

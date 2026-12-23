@@ -25,6 +25,7 @@ export { attach as attachCompanion, settingsAccess } from './utils/process.ts';
 export * as asks from './utils/asks.ts';
 export * as hubApi from './utils/api.ts';
 export * as jobCommands from './utils/job-commands.ts';
+export * as memory from './utils/memory.ts';
 export * as publish from './utils/publish.ts';
 export * as routing from './utils/routing.ts';
 export * as sensing from './utils/pass.ts';
@@ -124,7 +125,6 @@ export {
   companionTasks,
   faces,
   health,
-  LEDGER_SHOWN,
   outcome,
   OUTCOMES,
   reviewSummary,

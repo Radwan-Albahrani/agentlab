@@ -3,17 +3,15 @@
 import * as policy from '@agentlab/core/policy';
 import { firstSentence, MESSAGE_MAX, mins, noEmoji } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
-import { errorText } from '@agentlab/platform/utils/text';
 import { MINUTE_MS, epochMs } from '@agentlab/platform/utils/time';
-import { chat } from '@/features/channels/index.ts';
+import { aimAt, chat, send } from '@/features/channels/index.ts';
 import type { bridgeClient as t3 } from '@/features/chats/index.ts';
 import * as attachments from './attachments.ts';
 import { now } from '@/core/utils/clock.ts';
-import { answerPlace } from './follow-up.ts';
-import { COMP, cases, config, log, notices, posts } from './host.ts';
+import { COMP, cases, config, conversations, log, notices, posts } from './host.ts';
 import * as ledger from './ledger.ts';
 import * as machine from './lifecycle.ts';
-import { isReview, postLine, readByOwnerAlone, THINKING } from './lines.ts';
+import { isReview, postLine, publicThread, readByOwnerAlone, THINKING, toOf } from './lines.ts';
 import type { Item, Json, Task } from './shapes.ts';
 import { key, keyOf, reviewOf, save } from './state.ts';
 
@@ -85,17 +83,35 @@ export async function reply(
   outcome = 'answered below',
 ): Promise<void> {
   const dest = machine.finalGoesTo(task);
+  const asked = outcome === 'asked you' || outcome === 'needs approval';
   let spot: [string, string | null];
-  if (dest === 'case' && !machine.ownersTurn(task)) {
+  if (asked && task.case && dest !== 't3' && publicThread(task, dest)) {
+    // a question for the owner, and the thread it would go to is read by others: it goes to their private thread, and
+    // the thinking line there closes with a word that says nothing of it
+    const to = await conversations.aim(task, 'owner');
+    spot = [to.channel, to.thread];
+    await closeLine(task, 'waiting');
+    await cases.note(
+      task,
+      `**${config.NAME} → you:**\n${clip(md, 2900)}\n_${chat.replyHere(spot[0], 'Reply here')} to answer._`,
+      `${config.NAME} to you about ${cases.who(task)}`,
+    );
+  } else if (dest === 'case' && !machine.ownersTurn(task)) {
     // a colleague's turn: they have what the agent sent them
     const told = sentToColleague(task);
     if (!told && outcome === 'failed') {
-      await chat.post(task.channel, task.thread_ts, "That didn't work", {
-        md: `:x: That didn't work. ${chat.name(chat.owner(task.channel))} has the details.`,
+      await send({
+        source: 'message',
+        task: keyOf(task),
+        to: toOf(task),
+        title: "That didn't work",
+        ...(await conversations.aim(task, 'asker', { at: 'thread' })),
+        post: { md: `:x: That didn't work. ${chat.name(chat.owner(task.channel))} has the details.` },
       });
     }
     await closeLine(task, told ? 'replied ↓' : (ENDS[outcome] ?? 'done'));
-    spot = await cases.ownerPlace(task);
+    const home = await conversations.aim(task, 'owner');
+    spot = [home.channel, home.thread];
     const nothing = told
       ? ''
       : `\n_Nothing was sent to ${cases.who(task)} this turn. ` +
@@ -108,11 +124,18 @@ export async function reply(
   } else {
     const r = reviewOf(task);
     if (isReview(task)) md = `:mag: **[${r.id ?? ''}](${r.url ?? ''})**\n${md}`; // reviews of a batch share its thread
-    spot = answerPlace(task);
-    await chat.post(spot[0], spot[1], firstSentence(noEmoji(md), 300) || 'Reply', { md, note });
+    const to = await conversations.aim(task, 'asker', { person: machine.turn(task).who || undefined });
+    spot = [to.channel, to.thread];
+    await send({
+      source: 'message',
+      task: keyOf(task),
+      to: toOf(task),
+      title: firstSentence(noEmoji(md), 300) || 'Reply',
+      ...to,
+      post: { md, note },
+    });
     await closeLine(task, `${outcome} ↓`);
   }
-  const asked = outcome === 'asked you' || outcome === 'needs approval';
   const kind: policy.NoticeKind = asked ? 'question' : outcome === 'failed' ? 'failed' : 'finished';
   await notices.point(kind, task, spot, `${config.NAME}: ${firstSentence(task.title || 'your task', 80)} · ${outcome}`);
   ledger.add(task, 'final', 'sent', {
@@ -128,7 +151,16 @@ export async function reply(
 export async function silentNote(task: Task): Promise<void> {
   const md = ':speech_balloon: Finished without a reply. Open the chat in T3 to see why.';
   if (machine.finalGoesTo(task) === 'case') await cases.note(task, md);
-  else if (readByOwnerAlone(task)) await chat.post(task.channel, task.thread_ts, 'Finished without a reply', { md });
+  else if (readByOwnerAlone(task)) {
+    await send({
+      source: 'notice',
+      to: 'you',
+      task: keyOf(task),
+      title: 'Finished without a reply',
+      ...(await conversations.aim(task, 'owner')),
+      post: { md },
+    });
+  }
 }
 
 // The turn ended on a question box answered by a plain message: its question goes to the chat with its numbered options
@@ -153,7 +185,11 @@ export async function closeAnswered(task: Task): Promise<void> {
     return;
   }
   await closeLine(task, here.some((i) => i.to === 'colleague') ? 'replied ↓' : 'answered ↓');
-  const spot = machine.finalGoesTo(task) === 'case' ? await cases.ownerPlace(task) : answerPlace(task);
+  const to =
+    machine.finalGoesTo(task) === 'case'
+      ? await conversations.aim(task, 'owner')
+      : await conversations.aim(task, 'thread');
+  const spot: [string, string | null] = [to.channel, to.thread];
   await notices.point(
     'finished',
     task,
@@ -171,34 +207,34 @@ export async function moveToPrivate(task: Task, it: Item): Promise<void> {
   const oldKey = keyOf(task);
   const who = machine.party(task).user;
   const text = it.text ?? '';
-  let dm: string;
-  try {
-    dm = await chat.openDm(who);
-  } catch (error) {
-    ledger.move(task, it, 'refused', errorText(error).slice(0, 300));
+  const opened = await conversations.openAsker(task, text);
+  if ('why' in opened) {
+    ledger.move(task, it, opened.state, opened.why);
     return;
   }
-  const [thread, ts] = await chat.startThread(dm, task.title, firstSentence(noEmoji(text), 200) || 'Continued', {
-    md: text || null,
-  });
-  if (!thread || !ts) {
-    ledger.move(task, it, 'failed', chat.lastError() || `${chat.APP()} didn't open the thread`);
-    return;
-  }
-  if (attachments.ready(it).length) await attachments.upload(it, [[dm, thread]]);
+  const { dm, thread, ts } = opened;
+  const there = aimAt(dm, thread, 'asker', who);
+  if (attachments.ready(it).length) await attachments.upload(it, [there]);
   await closeLine(task, 'continued in private');
   await chat.turnEnded(oldChannel, task.trigger_ts, `↪️ ${chat.name(who)}: continued in private.`, 'answered');
   chat.guestClosed(oldChannel); // a later mention there starts a task of its own
   // the task keeps its key (jobs, cards and polls that name it stay valid); taskIn finds it by its new thread
   Object.assign(task, { key: oldKey, moved: true, channel: dm, thread_ts: thread, trigger_ts: ts });
-  task.line = await postLine(dm, thread, THINKING);
+  task.line = await postLine(there, THINKING);
   save();
   ledger.move(task, it, 'sent', '', { where: 'in a new private thread', msgs: [[dm, ts]] });
   log.info('moved', oldKey, '->', key(dm, thread));
-  COMP.event('sent', `Moved to a private thread with ${chat.name(who)}`, {
+  COMP.sent({
+    source: 'message',
     task: keyOf(task),
     to: chat.name(who),
-    detail: text,
+    title: `Moved to a private thread with ${chat.name(who)}`,
+    text,
+    files: attachments.sentNames(it),
+    link: chat.messageLink(dm, ts),
+    channel: dm,
+    ts,
+    thread,
   });
 }
 

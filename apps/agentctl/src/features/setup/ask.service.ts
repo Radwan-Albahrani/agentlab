@@ -4,9 +4,10 @@ import { readSync } from 'node:fs';
 import { Failed } from '@/core/errors.ts';
 import { Util, type UtilApi } from '@/core/util.ts';
 import type { Fails } from '@/core/utils/calling.ts';
-import { agentIds, checkEmail, checkNames, parsePeople, refusal, split } from './utils/people.ts';
+import { agentIds, checkAddress, checkEmail, checkNames, parsePeople, refusal, split } from './utils/people.ts';
 import {
   blank,
+  DEFAULT_NETBIRD_URL,
   NETWORK,
   REACH,
   type Answers,
@@ -120,6 +121,25 @@ export class SetupAskService extends Context.Service<SetupAskService, SetupAsk>(
           if (reach === 'tailnet') {
             a.domain = yield* ask.get('domain', "This machine's tailnet name", machine.tailnet || null);
             a.hub_domain = a.domain;
+          } else if (reach === 'netbird') {
+            a.domain = yield* ask.get('domain', "This machine's NetBird name", machine.netbird.fqdn || null);
+            a.hub_domain = a.domain;
+            a.netbird_address =
+              (yield* ask.get(
+                'netbird_address',
+                "This machine's NetBird address",
+                machine.netbird.address || null,
+                null,
+                checkAddress,
+              )) ?? '';
+            const url = yield* ask.get('netbird_url', 'The NetBird management address', DEFAULT_NETBIRD_URL);
+            a.netbird_url = url ?? DEFAULT_NETBIRD_URL;
+            const group = yield* ask.get(
+              'netbird_users_group',
+              'A NetBird group whose peers may sign in without being listed (optional)',
+              '-',
+            );
+            a.netbird_users_group = group && group !== '-' ? group : '';
           } else {
             a.domain = yield* ask.get('domain', 'The address for the agents, e.g. agents.example.com');
             const zone = (a.domain || 'example.com').split('.').slice(1).join('.') || 'example.com';

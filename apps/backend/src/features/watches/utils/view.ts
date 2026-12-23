@@ -2,10 +2,11 @@
 // the PR's way to production, its checks and the model each step ran on, and its jobs' next runs, read as they are,
 // never inferred from other fields.
 import { GroupView, WatchView, watchOver } from '@agentlab/core/watch';
+import { claimWaiting } from '@/features/watches/claim.machine.ts';
+import type { SigninKeeper } from '@/features/connectors/index.ts';
 import { issuesText } from '@agentlab/platform/rpc/fastify';
 import * as sheet from './batch.ts';
-import { checkEveryMs } from './cadence.ts';
-import { verdictFor, type WatchDeps, type WatchJobs } from './engine.ts';
+import { verdictFor, watchEveryMs, type WatchDeps, type WatchJobs } from './engine.ts';
 import { signalWords } from './release.ts';
 import * as store from './store.ts';
 
@@ -69,9 +70,12 @@ function batchView(d: store.Store, w: store.WatchRow): WatchView['batch'] {
   };
 }
 
-export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.WatchRow): Promise<WatchView> {
+export async function viewOf(
+  d: store.Store & { jobs: WatchJobs; signin: Pick<SigninKeeper, 'rows'> },
+  w: store.WatchRow,
+): Promise<WatchView> {
   const reads = new Set(w.plan.reads);
-  const signins = store.signinRows(d).filter((s) => reads.has(s.server));
+  const signins = d.signin.rows().filter((s) => reads.has(s.server));
   const checks = store.checksOf(d, w.id);
   const done = checks.filter((c) => c.state === 'done');
   const chat = checks.findLast((c) => c.thread);
@@ -94,6 +98,7 @@ export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.Watc
     pr: w.pr,
     releasedAt: w.context.releasedAt,
     endsAt: w.context.endsAt,
+    limitUntil: w.context.limitUntil,
     rollbackAt: w.context.rollbackAt,
     why: w.context.why,
     thread: w.thread,
@@ -112,6 +117,8 @@ export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.Watc
       text: c.spec.text,
       how: c.spec.how,
       state: c.state,
+      waiting: !watchOver(w.state) && claimWaiting(c.state, c.context),
+      setAside: c.context.aside,
       verdict: c.context.verdict,
       checkedAt: c.context.checkedAt,
       detail: c.context.detail,
@@ -159,7 +166,7 @@ export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.Watc
       count: done.length,
       missed: checks.filter((c) => c.state === 'missed').length,
       note: last?.why ?? '',
-      every: w.context.releasedAt ? checkEveryMs(w.context.releasedAt, d.ctx.now()) : 0,
+      every: w.context.releasedAt ? watchEveryMs(d, w) : 0,
       runs: checks.slice(-RUNS_SHOWN).map((c) => {
         const said = c.output?.claims ?? [];
         const count = (verdict: string) => said.filter((x) => x.verdict === verdict).length;

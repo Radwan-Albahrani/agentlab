@@ -22,6 +22,7 @@ import type { ChannelLink } from '@agentlab/platform/chat/remote';
 import { fileText, pathExists } from '@/core/files.ts';
 import { outboundJob } from '@/features/channels/utils/channel-jobs.ts';
 import { Connecting } from './away.ts';
+import { HOLD_MAX_MS } from './floor.ts';
 
 export const SEND_WAIT_MS = 30_000; // a send the channel hasn't taken by then is "not sent", as a dropped connection's
 const LOOKUP_WAIT_MS = 2_500;
@@ -120,11 +121,13 @@ export class SyncLookups {
 export class Outbox {
   private readonly conn: ConnectionOptions;
   private readonly companion: string;
+  private readonly waitMs: number; // how long a send may wait for the channel to take it
   private readonly queues = new Map<string, { q: Queue; events: QueueEvents; def: JobDef<typeof Outbound> }>();
 
-  constructor(conn: ConnectionOptions, companion: string) {
+  constructor(conn: ConnectionOptions, companion: string, waitMs = SEND_WAIT_MS) {
     this.conn = conn;
     this.companion = companion;
+    this.waitMs = waitMs;
   }
 
   private of(channel: string): { q: Queue; events: QueueEvents; def: JobDef<typeof Outbound> } {
@@ -146,22 +149,34 @@ export class Outbox {
     return add(q, def, data, { jobId: randomUUID() });
   }
 
-  // The send's result; a send still waiting for the channel after SEND_WAIT_MS is taken back and refused.
+  // The send's result; a send still waiting for the channel after `waitMs` is taken back and refused. One the
+  // channel holds for its turn (the minute is full) is waited for, up to HOLD_MAX_MS and a try more.
   async result(channel: string, job: Job): Promise<Sent> {
-    const { events } = this.of(channel);
-    for (let round = 0; ; round++) {
+    const { q, events } = this.of(channel);
+    const holdEnds = Date.now() + HOLD_MAX_MS + this.waitMs;
+    let round = 0;
+    for (;;) {
       try {
-        return Sent.parse(await job.waitUntilFinished(events, SEND_WAIT_MS));
+        return Sent.parse(await job.waitUntilFinished(events, this.waitMs));
       } catch (error) {
         const state = await job.getState();
         if (state === 'failed')
           return { ts: null, thread: null, refused: `not sent: ${job.failedReason || String(error)}` };
+        if (Date.now() < holdEnds && (await this.holding(q, job, state))) continue;
         if (state === 'waiting' || state === 'delayed' || state === 'prioritized' || round > 0) {
           await job.remove().catch(() => undefined);
           return { ts: null, thread: null, refused: 'not sent: the channel is not live' };
         }
+        round++;
       }
     }
+  }
+
+  // Whether the job waits for its turn: it was started and no try failed (a failed one waits for its backoff instead).
+  private async holding(q: Queue, job: Job, state: string): Promise<boolean> {
+    if (state !== 'delayed' && state !== 'waiting' && state !== 'prioritized') return false;
+    const now = job.id ? await q.getJob(job.id) : undefined;
+    return Boolean(now && now.attemptsStarted > 0 && now.attemptsMade === 0);
   }
 
   async close(): Promise<void> {

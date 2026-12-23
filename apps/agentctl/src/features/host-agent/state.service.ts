@@ -1,6 +1,7 @@
 // What the host agent has and is: its tools and sign-ins, what agentctl last set in its T3, the folders a container can
 // write, and its status.
 import { Context, Effect, Layer } from 'effect';
+import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
 import type { Cluster } from '@/core/config.ts';
 import { isObject, Util, type Failed, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
 import { StacksRenderService, type StacksRender } from '@/features/stacks/index.ts';
@@ -26,6 +27,8 @@ export interface HostAgentState {
   readonly missingTools: (home: string) => Effect.Effect<string[]>;
   // each sign-in, its own or through its pool (an account in TeamClaude counts for Claude or Codex)
   readonly signedIn: (home: string) => Effect.Effect<Record<string, boolean>>;
+  // the text of one sign-in file (a SIGN_INS name) in its home; undefined when it is missing, a link or not a regular file
+  readonly readSignIn: (home: string, name: string) => Effect.Effect<string | undefined>;
   // Codex turned off in its T3 (Settings → Providers): its sign-in isn't missed
   readonly codexOff: (home: string) => Effect.Effect<boolean>;
   readonly readApplied: (cfg: Cluster) => Effect.Effect<Applied>;
@@ -63,6 +66,21 @@ export class HostAgentStateService extends Context.Service<HostAgentStateService
         return signIns(present, pool);
       });
 
+    const readSignIn = (home: string, name: string): Effect.Effect<string | undefined> =>
+      Effect.sync(() => {
+        const rel = SIGN_INS[name];
+        if (!rel) return undefined;
+        let fd: number | undefined;
+        try {
+          fd = openSync(`${home}/${rel}`, constants.O_RDONLY | constants.O_NOFOLLOW);
+          return fstatSync(fd).isFile() ? readFileSync(fd, 'utf8') : undefined;
+        } catch {
+          return undefined;
+        } finally {
+          if (fd !== undefined) closeSync(fd);
+        }
+      });
+
     const codexOff = (home: string): Effect.Effect<boolean> =>
       Effect.map(util.loadObject(`${home}/${T3_SETTINGS}`), (settings) => {
         const instances = settings['providerInstances'];
@@ -88,6 +106,7 @@ export class HostAgentStateService extends Context.Service<HostAgentStateService
     return {
       missingTools,
       signedIn,
+      readSignIn,
       codexOff,
       readApplied: (cfg) => Effect.map(util.loadObject(appliedPath(cfg)), parseApplied),
       containerWritable: (cfg) =>

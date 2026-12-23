@@ -88,7 +88,8 @@ test('approving runs it as their task in the channel and the card shows it', asy
   expect(tasks[0]?.party).toEqual({ kind: 'colleague', user: ALEX });
   expect(t3.started[0]?.[2]).toContain('logo bigger');
   expect(sent(GENERAL).some(([, b]) => body(b).includes('approved this'))).toBe(true);
-  expect(body(api.of('PATCH').find(([, r]) => r.includes(raw(ownerDm())))?.[2])).toContain('Approved');
+  const edits = api.of('PATCH').filter(([, r]) => r.includes(raw(ownerDm())));
+  expect(body(edits.at(0)?.[2])).toContain('is working on it'); // the card says where the ask stands now
 });
 
 test('declining tells them and runs nothing', async () => {

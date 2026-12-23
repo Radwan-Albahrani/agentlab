@@ -21,7 +21,7 @@ import { createIssue, editIssue, historyOf, saveLink } from '#tests/backend/supp
 import { issues } from '#backend/src/features/issues/index.ts';
 import { LinearUnreachable } from '#backend/src/features/linear/index.ts';
 import type { LinearCommentRow } from '#backend/src/features/linear/utils/types.ts';
-import { linearStateOf } from '#backend/src/features/linear/utils/states.ts';
+import { linearStateOf, statusFor } from '#backend/src/features/linear/utils/states.ts';
 import { OMAR, SARA, agentWho, person, refused } from '#tests/backend/support/docket/helpers.ts';
 import {
   ME,
@@ -414,6 +414,29 @@ describe('pushing', () => {
       Effect.fail(new LinearUnreachable({ message: 'Team archived', detail: 'Error: Team archived' }));
     await refused(push(w.ctx, deps, board, made.id), 'Team archived');
     expect(w.ctx.issues.get(made.id).linearSync).toEqual({ state: 'error', note: 'Error: Team archived' });
+  });
+});
+
+describe('a review and the Linear states named as one', () => {
+  const st = (id: string, name: string, position: number) => ({ id, name, type: 'started', color: '', position });
+  const states = [st('p', 'In Progress', 0), st('r', 'In Review', 1), st('m', 'Ready For Merge', 2)];
+  const row = (id: string, name: string, role: string | null, linear = '') =>
+    ({ id, name, type: 'started', role, linear }) as StatusRow;
+  const board = [row('w', 'Working', 'working'), row('v', 'Review', 'review')];
+  test('In Review and Ready For Merge are pulled as the Review status, never as Working', () => {
+    expect(statusFor(board, { id: 'p', name: 'In Progress', type: 'started' })).toBe('w');
+    expect(statusFor(board, { id: 'r', name: 'In Review', type: 'started' })).toBe('v');
+    expect(statusFor(board, { id: 'm', name: 'Ready For Merge', type: 'started' })).toBe('v');
+  });
+  test('a link still wins over a name', () => {
+    const linked = [row('w', 'Working', 'working', 'r'), row('v', 'Review', 'review', 'p')];
+    expect(statusFor(linked, { id: 'r', name: 'In Review', type: 'started' })).toBe('w');
+  });
+  test('Review is pushed as In Review, else as the state of a merge', () => {
+    expect(linearStateOf(row('v', 'Review', 'review'), states)?.name).toBe('In Review');
+    const noReview = states.filter((s) => s.id !== 'r');
+    expect(linearStateOf(row('v', 'Review', 'review'), noReview)?.name).toBe('Ready For Merge');
+    expect(linearStateOf(row('w', 'Working', 'working'), states)?.name).toBe('In Progress');
   });
 });
 

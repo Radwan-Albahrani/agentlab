@@ -4,6 +4,7 @@
 // host decides whose channels: always the agent's owner's.
 import { join } from 'node:path';
 import { ADAPTERS, isChatApp } from '@agentlab/core/chat-apps';
+import type { PoolAccount } from '@agentlab/core/accounts';
 import { triggerProblem } from '@agentlab/core/channels';
 import { pause } from '@agentlab/platform/io/time';
 import { newRequestId, Result, RESULTS_DIR, writeRequest, type ChannelRequest } from '@agentlab/platform/requests';
@@ -22,6 +23,7 @@ import {
   WAIT_LIVE_MAX_MS,
   type One,
 } from './setup.ts';
+import { usageOf } from './usage.ts';
 
 // One request to the host and its answer; tests give a fake.
 export type Ask = (request: ChannelRequest, waitMs: number) => Promise<Result>;
@@ -70,13 +72,33 @@ export class ChannelTools {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly now: () => number;
   private readonly botMade: (companion: string) => void;
+  private readonly pool: () => Promise<PoolAccount[]>;
 
-  // botMade: a companion's first channel gave it its bot on the host; its record names that bot.
-  constructor(ask: Ask, sleep = pause, now = () => Date.now(), botMade: (companion: string) => void = () => undefined) {
+  // botMade: a companion's first channel gave it its bot on the host; its record names that bot. pool: the agent's own
+  // account pool, as the hub's Accounts page reads it.
+  constructor(
+    ask: Ask,
+    sleep = pause,
+    now = () => Date.now(),
+    botMade: (companion: string) => void = () => undefined,
+    pool: () => Promise<PoolAccount[]> = () => Promise.resolve([]),
+  ) {
     this.ask = ask;
     this.sleep = sleep;
     this.now = now;
     this.botMade = botMade;
+    this.pool = pool;
+  }
+
+  async usage(): Promise<Out> {
+    let accounts: PoolAccount[];
+    try {
+      accounts = await this.pool();
+    } catch (e) {
+      return refused(`could not read the account pool: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    if (!accounts.length) return ok('No accounts in the pool, so no usage to show.');
+    return ok(`${accounts.length} accounts in the pool:`, usageOf(accounts, this.now()));
   }
 
   private base(channel: string): { id: string; channel: string; at: number } {

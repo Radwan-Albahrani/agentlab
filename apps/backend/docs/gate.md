@@ -23,21 +23,34 @@ queue; runs as uid and gid 10001 (the group that reads the agents' Accounts keys
      `https-live` there, then gets a 308 to HTTPS.
    - `tailscale`: `Tailscale-User-Login`, set by `tailscale serve`. Required (tagged devices have none).
    - `tinyauth`: `Remote-Email`, set by tinyauth's forwardAuth answer just before ours. Required.
+   - `netbird`: no header at all. The person is found from the connection: the **last** `X-Forwarded-For` entry (the
+     edge's own; the edge doesn't trust a client's) is the NetBird peer's address, `netbird.service.ts` looks it up
+     in the management API's peers and users (`GET /api/peers`, `GET /api/users`, `Authorization: Token` from
+     `GATE_SECRETS/netbird-token`; cached 30 s, an unknown address re-read at most every 5 s, a failed read retried
+     after 2 s), and `@agentlab/platform/netbird`'s `whoIs` makes it a person: the user id pinned under
+     `[auth.netbird.users]`, else the user's email if listed (owners and admins), else — only for a peer in
+     `users_group`/`admins_group` — the user as a guest with no agent. Refused: an unknown address, a peer with no user
+     (setup key), a service or blocked user, an expired login, a user without an email, an email pinned to another
+     user; a listed-nowhere user gets the "not set up" page (403); an unreadable API gets a 503 page, never an allow.
+     `X-Agentlab-Admin` is `1` for `auth.admins` and for peers in `admins_group` (covered by the proof). Each log line
+     carries `gate.netbird = { peer, user, listed }`; the token is never logged. Cookies are not `Secure` (plain http).
    - `none`: everyone is `local@localhost`, an admin. Needs `GATE_ALLOW_NONE=1`.
 
    The `tailscale` / `tinyauth` headers are only trustworthy because pass 1 **deletes** client-sent `X-Agentlab-*` and
    `Remote-*` headers before anything else, `tailscale serve` overwrites its own, and agents can't open connections
    to the gate (nftables). The gate itself can't tell a forged header from a real one; the edge config is what keeps
-   them out.
+   them out. For `netbird` the edge listens on the NetBird address only and the firewall admits new connections from
+   the NetBird interface alone, which is what makes the source address a peer's.
 
 2. **Where to**: the edge stamps `X-Agentlab-Site: agent | hub | coolify` (after deleting any client copy), which is
-   how Tailscale serves agents and hub on one name; any other value is a 403, and the host (lowercased, port stripped)
-   must still be one of the cluster's names. Without the header the host decides (Tailscale's hub: the same name on
+   how Tailscale and NetBird serve agents and hub on one name; any other value is a 403, and the host (lowercased, port stripped)
+   must still be one of the cluster's names. Without the header the host decides (the hub on Tailscale or NetBird: the same name on
    `auth.hub_port`, via `X-Forwarded-Port` or the Host port). The pages in pass 2 need site `agent` the same way.
    - `hub_domain`: anyone who owns an agent, and admins.
    - `coolify_domain`: admins only.
    - `domain`: everyone verified. The agent: the `agentlab_view` cookie if it names an agent you may open (yours;
-     admins: any), else your only agent, else `gate` (the picker).
+     admins: any only with `auth.admin_open_agents`, each open written to the admin audit log), else your only agent,
+     else `gate` (the picker).
    - anything else: 403. Hostnames are always compared case-insensitively (tinyauth's CVE-2026-77560 was a
      case-sensitive host match that failed open).
 3. **Onboarding.** A T3 request (any path outside `/_agentlab`) for an agent you own whose onboarding isn't done gets
@@ -53,14 +66,17 @@ hub and Docket trust nothing but that proof, and without the key nobody gets in.
 
 ## Pass 2: pages (main domain only)
 
-Reached only through the edge, with pass 1's headers; a request without `X-Agentlab-User` gets 403.
+Reached through the edge, with pass 1's headers; a request without `X-Agentlab-User` gets 403. The gate's port is also
+open to containers on the agent networks, so pass 2 takes the headers only with the `X-Agentlab-Proof` pass 1 made for
+exactly them, as the hub does (without it, or without a session key, 403: no menu, no view cookie, no T3 pairing).
+Under `auth.mode none` there is no proof (as at the hub) and the headers stand once `GATE_ALLOW_NONE=1`.
 
-| Path                              | What                                                                                                                                                                                          |
-| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/_agentlab/`                     | picker and switcher: your agents (current one marked), its tools (chats, accounts, browser, terminal, files), onboarding status, the hub; admins also see everyone's agents, grouped by owner |
-| `/_agentlab/view/<id>?next=/path` | switch to an agent you may open (cookie `agentlab_view`, Secure, HttpOnly, SameSite=Lax); otherwise 403                                                                                       |
-| `/_agentlab/view/me?next=/path`   | clear the choice                                                                                                                                                                              |
-| anything else routed here         | the same picker (people without an agent see "no agent yet")                                                                                                                                  |
+| Path                              | What                                                                                                                                                                                                                         |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/_agentlab/`                     | picker and switcher: your agents (current one marked), its tools (chats, accounts, browser, terminal, files), onboarding status, the hub; with `auth.admin_open_agents`, admins also see everyone's agents, grouped by owner |
+| `/_agentlab/view/<id>?next=/path` | switch to an agent you may open (cookie `agentlab_view`, Secure, HttpOnly, SameSite=Lax); otherwise 403                                                                                                                      |
+| `/_agentlab/view/me?next=/path`   | clear the choice                                                                                                                                                                                                             |
+| anything else routed here         | the same picker (people without an agent see "no agent yet")                                                                                                                                                                 |
 
 `next` must be a path on the same site (`/...`, never `//` or a backslash); anything else goes to `/`.
 
@@ -71,9 +87,25 @@ Reached only through the edge, with pass 1's headers; a request without `X-Agent
 | `GATE_CONFIG`     | `/etc/agentlab/cluster.json` | re-read whenever it changes; a broken file keeps the last good one                                                                                |
 | `GATE_PORT`       | `8080`                       |                                                                                                                                                   |
 | `GATE_SECRETS`    |                              | `session.key`, the HTTPS sign-in's client and `https-live`, as agentctl writes them                                                               |
+| `GATE_FROM`       | unset                        | the edge's address: the one address inside `GATE_CLUSTER` that is answered                                                                        |
+| `GATE_CLUSTER`    | unset                        | the cluster's range (a CIDR); unset answers every address. A value that is no IPv4 CIDR stops the gate (exit 2)                                   |
 | `GATE_ALLOW_NONE` | unset                        | must be `1` for `auth.mode = "none"`. Without it the gate refuses to start (exit 2), and denies everything if the config switches to `none` later |
 
 `GET /health` answers `ok`.
+
+## Who may call it
+
+Every container on an agent network can reach the gate's port, and `/verify` trusts the identity headers it is sent
+(`Tailscale-User-Login`, `Remote-Email`, NetBird's last `X-Forwarded-For`), so an answer to such a container would be a
+genuine proof for any person. The threat is the containers on the cluster's own networks (companions, file sidecars and
+the agents), so a request from **inside the cluster's range** (`GATE_CLUSTER`, the compose sets `10.207.0.0/16`) is
+answered only when its socket address is the edge's (`GATE_FROM`, its fixed address on `agentlab-edge`, `10.207.0.2`);
+any other address in the range is a 403, logged as denied, before any rule runs. Loopback (the container's own health
+check) and addresses outside the range are answered: on a Coolify deploy the core stack is also on Coolify's own network
+for it, outside the range, which holds the core services alone, and the edge may reach the gate from there. IPv4-mapped
+IPv6 forms are read as the IPv4 address. Without `GATE_CLUSTER` (a compose not yet applied) every address is answered
+and the gate warns at start. The gate is named `gate` on the edge network alone: `agentctl apply` joins it to each agent
+network without that alias, so the edge never calls it from its agent-network address.
 
 ## Files
 
@@ -85,6 +117,7 @@ only), the HTTPS sign-in is an XState machine (`machine.ts`).
 | -------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | `src/entry/gate.ts`                          | the environment above; the one place the services are put together                       |
 | `src/features/sessions/controller.ts`        | the Fastify routes: `/health`, `/verify` (any method), pages (GET/HEAD, else 405)        |
+| `src/features/sessions/edge.service.ts`      | `GATE_FROM`, `GATE_CLUSTER`: which socket addresses are answered                         |
 | `src/features/sessions/service.ts`           | pass 1 and pass 2: who, which agent, the proof; the `hook` and `published` modes         |
 | `src/features/sessions/config.service.ts`    | cluster.json re-read on change; `utils/config.ts` says hosts, sites, who may open what   |
 | `src/features/sessions/tokens.service.ts`    | Cloudflare Access tokens; signing keys cached, refetched for an unknown kid every 30 s   |

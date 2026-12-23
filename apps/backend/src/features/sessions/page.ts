@@ -113,7 +113,7 @@ export function menu(cfg: Config, email: string, admin: boolean, current: string
       '<h2>Hub</h2><div class="card"><div class="row"><span>Sign-ins, apps, companions' +
       `${admin ? ', the cluster' : ''}</span><a href="${escape(hub)}/">Open</a></div></div>`;
   }
-  if (admin) {
+  if (admin && cfg.adminOpen) {
     const others = [...cfg.agents.values()].filter((a) => !own.includes(a.id));
     const owners = [...new Set(others.map((a) => a.owner))].sort();
     const groups = owners
@@ -132,6 +132,23 @@ export function denied(): string {
     'Not available',
     '<h1>Not available</h1><p class="who">You\'re not signed in, or this isn\'t yours. ' +
       'If you think it should be, ask an admin.</p>',
+  );
+}
+
+// A NetBird user who is not set up here: said plainly, so they know to ask their admin.
+export function notSetUp(): string {
+  return doc(
+    'Not set up yet',
+    '<h1>Not set up yet</h1><p class="who">You are signed in to NetBird, but you are not set up on this agentlab. ' +
+      'Ask your admin to add you.</p>',
+  );
+}
+
+export function unavailable(): string {
+  return doc(
+    'Cannot check who you are',
+    '<h1>Cannot check who you are</h1><p class="who">NetBird could not be reached right now. ' +
+      'Try again in a minute.</p>',
   );
 }
 

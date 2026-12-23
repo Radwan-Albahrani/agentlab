@@ -4,9 +4,12 @@ import { Context, Effect, Layer } from 'effect';
 import { set } from 'evlog/effect';
 import { emailKey } from '@agentlab/core/person-rules';
 import { wide } from '@agentlab/platform/log/wide';
+import { forwardedScheme, forwardedUpgrade } from '@/core/utils/forwarded.ts';
 import { PairingClient } from '@/features/pairing/index.ts';
+import { SessionsAuditService } from './audit.service.ts';
 import { SessionsConfigService } from './config.service.ts';
 import { step, type FlowState } from './machine.ts';
+import { SessionsNetbirdService } from './netbird.service.ts';
 import { SessionsOidcService } from './oidc.service.ts';
 import { SessionsOnboardingClient } from './onboarding.client.ts';
 import * as landing from './page.ts';
@@ -15,7 +18,7 @@ import { SessionsTokensService } from './tokens.service.ts';
 import { answer, HTML, redirect, TEXT } from './utils/answer.ts';
 import { CALLBACK, cleared, LOGOUT, PENDING, SESSION } from './utils/oidc.ts';
 import { HOOKS, hostOf, NONE, noneAllowed, portOf, type Config, type Place } from './utils/config.ts';
-import { cookie, isT3Path, safeNext, safePath, splitUri, wantsPage } from './utils/request.ts';
+import { cookie, crossSiteTool, isT3Path, safeNext, safePath, splitUri, wantsPage } from './utils/request.ts';
 import { TokenError } from './errors.ts';
 
 type Outcome = { email: string } | { answered: Answer };
@@ -33,13 +36,37 @@ export class SessionsService extends Context.Service<
     const oidc = yield* SessionsOidcService;
     const onboarding = yield* SessionsOnboardingClient;
     const pairing = yield* PairingClient;
+    const netbird = yield* SessionsNetbirdService;
+    const audit = yield* SessionsAuditService;
 
-    const deny = (h: Headers, host: string | undefined, email: string, why: string): Effect.Effect<Answer> =>
+    const deny = (
+      h: Headers,
+      host: string | undefined,
+      email: string,
+      why: string,
+      setUp = true,
+    ): Effect.Effect<Answer> =>
       set({ gate: { outcome: 'denied', host: hostOf(host) || '-', email, why } }).pipe(
         Effect.as(
           (h.accept ?? '').includes('text/html')
-            ? answer(403, HTML, landing.denied())
-            : answer(403, TEXT, 'Forbidden: not signed in, or not yours.\n'),
+            ? answer(403, HTML, setUp ? landing.denied() : landing.notSetUp())
+            : answer(
+                403,
+                TEXT,
+                setUp
+                  ? 'Forbidden: not signed in, or not yours.\n'
+                  : 'Forbidden: you are not set up on this agentlab, ask your admin.\n',
+              ),
+        ),
+      );
+
+    // NetBird could not be read: nobody is let in on a guess.
+    const unavailable = (h: Headers, host: string | undefined, why: string): Effect.Effect<Answer> =>
+      set({ gate: { outcome: 'denied', host: hostOf(host) || '-', why: `NetBird unavailable: ${why}` } }).pipe(
+        Effect.as(
+          (h.accept ?? '').includes('text/html')
+            ? answer(503, HTML, landing.unavailable())
+            : answer(503, TEXT, 'Unavailable: cannot check who you are right now, try again in a minute.\n'),
         ),
       );
 
@@ -49,7 +76,12 @@ export class SessionsService extends Context.Service<
     };
 
     // The caller's verified email per auth mode, or why not.
-    const whoIs = (cfg: Config, h: Headers, onDomain: boolean): Effect.Effect<string, TokenError> => {
+    const whoIs = (
+      cfg: Config,
+      h: Headers,
+      onDomain: boolean,
+      onAddress: boolean,
+    ): Effect.Effect<string, TokenError> => {
       switch (cfg.mode) {
         case 'none':
           return noneAllowed()
@@ -57,10 +89,24 @@ export class SessionsService extends Context.Service<
             : Effect.fail(new TokenError({ why: 'auth.mode none without GATE_ALLOW_NONE=1' }));
         case 'tailscale':
           return headerEmail(h['tailscale-user-login'], 'Tailscale-User-Login');
+        case 'netbird':
+          // found from the peer's address by the NetBird service (verify), never from a header
+          return Effect.fail(new TokenError({ why: 'NetBird identity is asked of the NetBird service' }));
         case 'tinyauth':
           return headerEmail(h['remote-email'], 'Remote-Email');
         case 'cloudflare-access':
           return Effect.gen(function* access() {
+            // an address of the T3 desktop: only the token Access's client route adds on every request, whose email is
+            // all that counts (neither Access's cookie nor its email header, which anything on the edge network can send)
+            if (onAddress) {
+              const given = (h['cf-access-jwt-assertion'] ?? '').trim();
+              if (!given) {
+                return yield* new TokenError({
+                  why: 'no Cf-Access-Jwt-Assertion (not through the Cloudflare One client)',
+                });
+              }
+              return yield* tokens.emailOf(given, cfg.team, cfg.audience);
+            }
             const token = (h['cf-access-jwt-assertion'] ?? '').trim() || cookie(h.cookie, 'CF_Authorization');
             const email = yield* tokens.emailOf(token, cfg.team, cfg.audience);
             const said = h['cf-access-authenticated-user-email'];
@@ -78,7 +124,7 @@ export class SessionsService extends Context.Service<
       const uri = splitUri(h['x-forwarded-uri']);
       if (uri.path !== '/' || !wantsPage(h)) return undefined;
       if (new URLSearchParams(uri.query).has('t3')) {
-        const secure = cfg.mode === 'none' ? '' : '; Secure';
+        const secure = cfg.secure();
         return [
           ['Location', '/'],
           ['Set-Cookie', `${T3_OPEN}=1; Path=/; HttpOnly; SameSite=Lax${secure}`],
@@ -124,6 +170,7 @@ export class SessionsService extends Context.Service<
         }
         if (uri.path === LOGOUT) {
           step(from, { type: 'logout' });
+          oidc.revoke(cookie(h.cookie, SESSION), host);
           const to = `https://${cfg.team}.cloudflareaccess.com/cdn-cgi/access/logout`;
           return {
             answered: redirect(302, [
@@ -200,29 +247,57 @@ export class SessionsService extends Context.Service<
         const place = cfg.where(host, portOf(host, h['x-forwarded-port']), h['x-agentlab-site']);
         if (place === 'hook' || h['x-agentlab-site']?.trim().toLowerCase() === 'hook') return yield* hook(place, h);
         if (place === 'published') return yield* published(cfg, h);
+        if (crossSiteTool(h)) return yield* deny(h, host, '-', 'cross-site request to an agent tool');
         let email: string | undefined;
-        if (cfg.https && place) {
-          const proto = (h['x-forwarded-proto'] ?? '').split(',')[0]?.trim().toLowerCase();
-          if (proto === 'https') {
+        // the desktop's addresses are plain http inside the client's tunnel: Access's token, never the HTTPS sign-in
+        const onAddress = cfg.frontendHosts.has(hostOf(host));
+        if (cfg.https && place && !onAddress) {
+          if (forwardedScheme(h['x-forwarded-proto']) === 'https') {
             const outcome = yield* signedIn(cfg, hostOf(host), h);
             if ('answered' in outcome) return outcome.answered; // off to sign in, back from it, or refused
             email = outcome.email;
           } else if (oidc.live()) {
+            // a browser never follows a redirect on a WebSocket handshake
+            if (forwardedUpgrade(h['x-forwarded-proto']))
+              return yield* deny(h, host, '-', 'plain-http WebSocket while HTTPS is live');
             const uri = safePath(h['x-forwarded-uri'] ?? '/');
             return redirect(308, [['Location', `https://${hostOf(host)}${uri}`]]);
           }
         }
-        if (email === undefined) {
-          const who = yield* whoIs(cfg, h, place === 'domain').pipe(
+        let groupAdmin = false; // NetBird: the peer is in the admins group
+        if (email === undefined && cfg.mode === 'netbird') {
+          if (!place) return yield* deny(h, host, '-', 'unknown host or site');
+          const found = yield* netbird.who(cfg, h['x-forwarded-for']);
+          if (found.ok === 'unavailable') return yield* unavailable(h, host, found.why);
+          if (!found.ok)
+            return yield* deny(h, host, found.email || '-', `netbird: ${found.detail}`, found.why !== 'not-set-up');
+          email = found.email;
+          groupAdmin = found.admin;
+          yield* set({ gate: { netbird: { peer: found.peer, user: found.userId, listed: found.listed } } });
+        } else if (email === undefined) {
+          const who = yield* whoIs(cfg, h, place === 'domain', onAddress).pipe(
             Effect.match({ onFailure: (error) => ({ failed: error.message }), onSuccess: (e) => ({ email: e }) }),
           );
           if ('failed' in who) return yield* deny(h, host, '-', who.failed);
           email = who.email;
         }
-        const admin = cfg.mode === 'none' || cfg.admins.has(email);
+        const admin = cfg.mode === 'none' || cfg.admins.has(email) || groupAdmin;
         const decision = cfg.decide(place, email, cookie(h.cookie, VIEW), admin);
-        if (!decision.ok) return yield* deny(h, host, email, decision.why);
+        if (!decision.ok) {
+          const why = onAddress ? 'unknown person (no agent of theirs, not an admin)' : decision.why;
+          return yield* deny(h, host, email, why);
+        }
         const agent = decision.agent;
+        if (place === 'domain' && cfg.isOthers(email, agent)) {
+          const written = yield* audit.used({
+            who: email,
+            target: agent,
+            owner: cfg.agents.get(agent)?.owner ?? '',
+            from: h['x-forwarded-for'] ?? '',
+            host: hostOf(host),
+          });
+          if (!written) return yield* deny(h, host, email, 'audit log unavailable');
+        }
         if (
           place === 'domain' &&
           cfg.owned(email).includes(agent) &&
@@ -241,17 +316,23 @@ export class SessionsService extends Context.Service<
       Effect.gen(function* serving() {
         const host = h.host;
         const email = emailKey(h['x-agentlab-user'] ?? '');
-        if (!email) return yield* deny(h, host, '-', 'page request without pass 1 headers');
+        if (!email.includes('@')) return yield* deny(h, host, '-', 'page request without pass 1 headers');
         const cfg = config.current();
         if (!cfg) return yield* deny(h, host, email, 'no cluster.json yet');
         if (cfg.where(host, portOf(host, h['x-forwarded-port']), h['x-agentlab-site']) !== 'domain') {
           return yield* deny(h, host, email, 'gate pages live on the main domain only');
         }
-        const admin = h['x-agentlab-admin'] === '1';
-        const agent = (h['x-agentlab-agent'] ?? '').trim();
+        // anything on an agent's network can reach this port and send the edge's headers: only the gate's proof counts,
+        // as at the hub (auth.mode none has no proofs)
+        const said = [h['x-agentlab-admin'] ?? '', h['x-agentlab-agent'] ?? ''] as const;
+        const proven =
+          cfg.mode === 'none' ? noneAllowed() : oidc.proven(h['x-agentlab-proof'] ?? '', email, said[0], said[1]);
+        if (!proven) return yield* deny(h, host, email, 'page request without the gate\u2019s proof');
+        const admin = said[0] === '1';
+        const agent = said[1].trim();
         const current = cfg.agents.has(agent) ? agent : NONE;
         const parsed = splitUri(url);
-        const secure = cfg.mode === 'none' ? '' : '; Secure';
+        const secure = cfg.secure();
         if (parsed.path.replace(/\/+$/, '') === '/_agentlab/view/me') {
           return redirect(303, [
             ['Location', safeNext(parsed.query)],
@@ -262,6 +343,16 @@ export class SessionsService extends Context.Service<
         if (m?.[1]) {
           const id = m[1];
           if (!cfg.mayOpen(email, admin).includes(id)) return yield* deny(h, host, email, 'not an agent you may open');
+          if (cfg.isOthers(email, id)) {
+            const written = yield* audit.opened({
+              who: email,
+              target: id,
+              owner: cfg.agents.get(id)?.owner ?? '',
+              from: h['x-forwarded-for'] ?? '',
+              host: hostOf(host),
+            });
+            if (!written) return yield* deny(h, host, email, 'audit log unavailable');
+          }
           const to = safeNext(parsed.query);
           const view = `${VIEW}=${id}; Path=/; HttpOnly; SameSite=Lax${secure}`;
           // only the owner's own browser is paired: an admin opening someone else's agent never is
