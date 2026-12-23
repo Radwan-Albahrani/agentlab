@@ -424,12 +424,13 @@ for word in the first message of every QA child: a child sees only what you send
      write a script that loads the same page again for another width or language.
    - Everything that has to be used (a flow, a form, a permission, a key, a hover) goes through \`qa-browser check <file.mjs>\`.
      WRITE EVERY CHECK OF EVERY CLAIM FIRST, into one file, then run it ONCE: it runs them side by side, dozens in under a
-     minute, and prints one table with the head beside the base and picture sheets to LOOK at. Trying claims one after another,
+     minute, and prints a line for each with the head beside the base and picture sheets to LOOK at. Trying claims one after another,
      a script or a step each, is what made QA take an hour: never do that. Run without a file it prints the format; read
      it before you write. To know what to click, read the components and their tests, not the page. The steps are:
      a. Read the claims and the code they touch, and write the file: per claim its normal use, its edges and its misuse, for
         every width, language and theme it concerns (a loop over cases is one line). Open with the kit's browser helper.
-     b. Run it. Look at the table and at every sheet.
+     b. Run it, with your tool's own limit at 10 minutes and no \`timeout\` around it: each line comes as its check ends. Look at
+        the lines and at every sheet.
      c. Fix the checks that were wrong themselves (a selector, a missing wait) all at once, add what the pictures made you
         doubt, and run only those again, by a part of their name. Two or three runs are a whole group.
      A check that fails was already run twice, the second time on a new page at the real clock: that is its confirmation. A

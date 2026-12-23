@@ -17,7 +17,7 @@ const PLAYWRIGHT = `exports.chromium = { connectOverCDP: async () => {
     contexts.push(c);
     return page;
   };
-  const browser = { said, contexts: () => contexts, open: context, newContext: async (o) => { const p = context(); p.made = o; return p.context(); }, on: (name, fn) => left.push(fn), newBrowserCDPSession: async () => ({ send: async () => {} }) };
+  const browser = { said, contexts: () => contexts, open: context, newContext: async (o) => { const p = context(); p.made = o; return p.context(); }, on: (name, fn) => left.push(fn), newBrowserCDPSession: async () => ({ send: () => new Promise((done) => setTimeout(done, 200)) }) };
   return browser;
 } };`;
 
@@ -186,6 +186,23 @@ describe('an open page', () => {
     expect((await run('nowhere.mjs')).err).toContain('there is no file');
     expect((await run(file)).out).toContain('ok     1 it is there: H');
     expect((await run(file, 'other')).out).toContain('no check has other in its name');
+  });
+
+  test('a step stopped from outside ends its page, and the next one gets a new page at once', async () => {
+    await page('stopped', 'state.old = true');
+    const long = Bun.spawn([join(IMAGE, 'qa-browser'), 'page', 'stopped'], {
+      env,
+      stdin: new Blob([`console.log('started'); await new Promise((r) => setTimeout(r, 5000))`]),
+      stdout: 'pipe',
+      stderr: 'ignore',
+    });
+    await long.stdout.getReader().read();
+    long.kill();
+    await long.exited;
+    await Bun.sleep(50); // its Chrome takes longer than that to close
+    expect(await page('stopped', 'return typeof state.old')).toMatchObject({ out: 'undefined', code: 0 });
+    await Bun.sleep(300);
+    expect((await page('stopped', 'return 1')).out).toBe('1'); // the old one took nothing of the new one with it
   });
 
   test('ends when told, with nothing left behind, and a new one starts from nothing', async () => {

@@ -75,7 +75,8 @@ describe('a file of checks', () => {
       check('3 quiet', async () => {}, { apps: ['head'] });`);
     expect(said).toContain('ok     1 same: 7  (head = base)\n');
     expect(said).toContain('ok     2 other  (head and base differ)\n         head: head\n         base: base\n');
-    expect(said).toContain('ok     3 quiet\n5 of 5 runs ok');
+    expect(said).toContain('ok     3 quiet\n');
+    expect(said).toContain('5 of 5 runs ok');
     expect(sheets).toHaveLength(1);
     expect(sheets[0]).toContain('2 other · base');
     expect(existsSync(join(dir, 'shots', 'sheet_1.jpg'))).toBe(true);
@@ -92,6 +93,23 @@ describe('a file of checks', () => {
     expect(said).toMatch(/ok {5}2 flaky .*\n(.*\n)?.*fine \| passed on a new page at the real clock; before: late/);
     expect(said).toContain('3 after: ran  (head = base)');
     expect(said).toContain('Failed: 1 wrong (head, base)');
+  });
+
+  test('each line comes as its check ends, before the slow ones are done', async () => {
+    const said = await run(`
+      check('1 slow', async () => { await new Promise((r) => setTimeout(r, 40)); }, { apps: ['head'] });
+      check('2 quick', async () => 'done', { apps: ['head'] });`);
+    expect(said.indexOf('2 quick')).toBeLessThan(said.indexOf('1 slow'));
+  });
+
+  test('when most checks fail they are not run again: the file is likely wrong', async () => {
+    const said = await run(`
+      for (let i = 0; i < 6; i++) check('c' + i, async () => { throw new Error('no button'); }, { apps: ['head'] });
+      check('fine', async () => 1, { apps: ['head'] });`);
+    expect(said).toContain('FAILED c5: FAILED | no button | not run again');
+    expect(said).toContain('Most checks failed, which is likely a mistake in the file');
+    expect(said).not.toContain('failed twice');
+    expect(opened.length).toBeLessThanOrEqual(7);
   });
 });
 

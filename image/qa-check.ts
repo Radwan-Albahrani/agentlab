@@ -1,4 +1,4 @@
-// `qa-browser check <file>`: runs all the checks of a file at once and prints one table with picture sheets. Trying claims
+// `qa-browser check <file>`: runs all the checks of a file at once and prints a line for each, then picture sheets. Trying claims
 // one step at a time spends its minutes between the steps; here the browser goes through dozens of them in one go.
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
@@ -13,10 +13,11 @@ const AT = 3; // checks at once: more pages than that in one Chrome only wait fo
 const KEPT = 6; // open pages kept for the next run
 const LIMIT_MS = 30_000; // for one check
 const WAIT_MS = 10_000; // what a check waits for something on its page
+const FEW = 3; // failures that are always run again: more than that and than half of all is a mistake in the file
 const REST_MS = 3000; // the longest wait for a page to come to rest
 
 export const CHECK_HELP = `usage: qa-browser check <file.mjs> [part of a name ...]    (a part: only the checks whose name has it)
-The file has every check of your claims; they run ${AT} at a time and come back as one table, with a picture of each at its end:
+The file has every check of your claims; they run ${AT} at a time, a line for each and a picture at its end:
   export const apps = { head: 'http://localhost:5173', base: 'http://localhost:5273' };      // base only when compared
   export async function open(browser, url, as) {                     // a page signed in and ready, for the checks to share
     const page = await (await browser.newContext({ locale: as === 'arabic' ? 'ar' : 'en' })).newPage();
@@ -33,7 +34,8 @@ The file has every check of your claims; they run ${AT} at a time and come back 
 A check starts on the page as \`open\` left it, stands alone, and fails when it throws. Its second argument has: app, url, as,
 go(page, address, locator), shot(label) for a picture on the way, same(actual, wanted), assert, pace(page, 1).
 Options: { apps: [...], as: 'anything open() knows', fresh: true (a newly opened page), slow: true (the real clock, for
-what measures time or drags) }. What fails is run again by itself, on a new page at the real clock, and only then called FAILED.`;
+what measures time or drags) }. Each line comes as its check ends, so put no \`timeout\` around it. What fails is run again at the end,
+on a new page at the real clock, and only then called FAILED; when most fail, the file is wrong: fix it and run them again by name.`;
 
 interface Tools {
   app: string;
@@ -237,7 +239,35 @@ export async function runChecks(
     return [{ ok, said, ms, problems, pictures }, tab];
   };
 
-  const done = new Map<Case, Outcome & { again?: string }>();
+  type Final = Outcome & { again?: string };
+  const done = new Map<Case, Final>();
+  const groups = Map.groupBy(all, (c) => c.n);
+  const report = (n: number) => {
+    const group = groups.get(n) ?? [];
+    const said = group.flatMap((c) => {
+      const o = done.get(c);
+      return o ? [{ c, o }] : [];
+    });
+    if (said.length < group.length) return;
+    const words = said.map(({ c, o }) => ({
+      app: c.app,
+      text: [o.ok ? '' : 'FAILED', o.said, o.again, ...o.problems.slice(0, 3)].filter(Boolean).join(' | '),
+    }));
+    const title = `${said.every(({ o }) => o.ok) ? 'ok    ' : 'FAILED'} ${group[0]?.name}`;
+    if (new Set(words.map((w) => w.text)).size === 1) {
+      log(
+        `${title}${words[0]?.text ? `: ${words[0].text}` : ''}${words.length > 1 ? `  (${words.map((w) => w.app).join(' = ')})` : ''}`,
+      );
+      return;
+    }
+    log(`${title}  (${words.map((w) => w.app).join(' and ')} differ)`);
+    for (const w of words) log(`         ${w.app}: ${w.text || 'ok'}`);
+  };
+  const finish = (c: Case, outcome: Final) => {
+    done.set(c, outcome);
+    report(c.n);
+  };
+  const failures: [Case, Outcome][] = [];
   const waiting = [...all];
   const working = new Map<string, number>();
   const work = async () => {
@@ -260,43 +290,44 @@ export async function runChecks(
       working.set(next.key, (working.get(next.key) ?? 0) + 1);
       const [first, left] = await attempt(next, tab, next.slow ?? false);
       tab = left;
-      let outcome: Outcome & { again?: string } = first;
-      if (!first.ok) {
-        const [second, rest] = await attempt({ ...next, fresh: true }, undefined, true);
-        if (rest) await close(rest);
-        outcome = second.ok
-          ? { ...second, again: `passed on a new page at the real clock; before: ${first.said}` }
-          : { ...second, again: 'failed twice' };
-      }
       working.set(next.key, (working.get(next.key) ?? 1) - 1);
-      done.set(next, outcome);
+      if (first.ok) finish(next, first);
+      else {
+        failures.push([next, first]);
+        log(`       ${next.name} (${next.app}) failed once: ${first.said}`);
+      }
     }
     if (tab) pool.tabs.push(tab);
   };
   await Promise.all(Array.from({ length: Math.min(AT, all.length) }, work));
+  const mistaken = failures.length > Math.max(FEW, all.length / 2);
+  const retry = async () => {
+    for (let next = failures.shift(); next; next = failures.shift()) {
+      const [c, first] = next;
+      if (mistaken) {
+        finish(c, { ...first, again: 'not run again' });
+        continue;
+      }
+      const [second, rest] = await attempt({ ...c, fresh: true }, undefined, true);
+      if (rest) await close(rest);
+      const again = second.ok ? `passed on a new page at the real clock; before: ${first.said}` : 'failed twice';
+      finish(c, { ...second, again });
+    }
+  };
+  await Promise.all(Array.from({ length: AT }, retry));
   await Promise.all(pool.tabs.slice(0, Math.max(0, pool.tabs.length - KEPT)).map(close));
 
   const failed: string[] = [];
   const pictures: Picture[] = [];
-  for (const group of Map.groupBy(all, (c) => c.n).values()) {
-    const said = group.map((c) => ({ c, o: done.get(c) as Outcome & { again?: string } }));
-    const bad = said.filter(({ o }) => !o.ok);
-    if (bad.length) failed.push(`${group[0]?.name} (${bad.map(({ c }) => c.app).join(', ')})`);
-    pictures.push(...said.flatMap(({ o }) => o.pictures));
-    const words = said.map(({ c, o }) => ({
-      app: c.app,
-      text: [o.ok ? '' : 'FAILED', o.said, o.again, ...o.problems.slice(0, 3)].filter(Boolean).join(' | '),
-    }));
-    const title = `${bad.length ? 'FAILED' : 'ok    '} ${group[0]?.name}`;
-    if (new Set(words.map((w) => w.text)).size === 1) {
-      log(
-        `${title}${words[0]?.text ? `: ${words[0].text}` : ''}${words.length > 1 ? `  (${words.map((w) => w.app).join(' = ')})` : ''}`,
-      );
-      continue;
-    }
-    log(`${title}  (${words.map((w) => w.app).join(' and ')} differ)`);
-    for (const w of words) log(`         ${w.app}: ${w.text || 'ok'}`);
+  for (const group of groups.values()) {
+    const bad = group.filter((c) => !done.get(c)?.ok);
+    if (bad.length) failed.push(`${group[0]?.name} (${bad.map((c) => c.app).join(', ')})`);
+    pictures.push(...group.flatMap((c) => done.get(c)?.pictures ?? []));
   }
+  if (mistaken)
+    log(
+      'Most checks failed, which is likely a mistake in the file (a selector, a login, an address): fix it and run them again.',
+    );
   const made = await draw(browser, pictures, out);
   log(
     `${all.length - [...done.values()].filter((o) => !o.ok).length} of ${all.length} runs ok in ${((Date.now() - since) / 1000).toFixed(0)} s.${failed.length ? ` Failed: ${failed.join('; ')}` : ''}`,
