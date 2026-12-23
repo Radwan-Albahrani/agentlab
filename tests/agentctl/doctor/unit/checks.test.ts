@@ -41,6 +41,32 @@ describe('DoctorHost', () => {
     expect(got['os']?.message).toBe('OS: Debian GNU/Linux 13 (trixie)');
   });
 
+  test('an agent with gpu = true runs with the NVIDIA driver that is loaded, or is told to be applied again', async () => {
+    const cfg = resolve(BASE.replace('owner = "sara@example.com"', 'owner = "sara@example.com"\ngpu = true'));
+    const gpu = async (driver: string, env: string) => {
+      const c = new Checks();
+      const { host: svc } = doctorWith({
+        util: {
+          exists: () => Effect.succeed(false),
+          readText: () => Effect.succeed(driver),
+          run: fakeRun((cmd) => [0, cmd.includes('ps') ? 'c1\n' : env]),
+        },
+      });
+      await Effect.runPromise(svc.gpu(cfg, c));
+      return c.items.map((i) => [i.id, i.ok]);
+    };
+    const loaded = 'NVRM version: NVIDIA UNIX x86_64 Kernel Module  610.57.04  Thu Feb 22\n';
+    expect(await gpu(loaded, 'A=1\nAGENTLAB_GPU=610.57.04\n')).toEqual([
+      ['gpu-driver', true],
+      ['gpu-agent', true],
+    ]);
+    expect(await gpu(loaded, 'AGENTLAB_GPU=550.54.14\n')).toEqual([
+      ['gpu-driver', true],
+      ['gpu-agent', false],
+    ]);
+    expect(await gpu('', '')).toEqual([['gpu-driver', false]]);
+  });
+
   test('kernel thresholds for Sysbox', async () => {
     expect((await host(ubuntu, '5.15.0'))['kernel']?.severity).toBe('warning');
     expect((await host(ubuntu, '5.10.0'))['kernel']?.severity).toBe('error');

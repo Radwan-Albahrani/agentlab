@@ -645,6 +645,36 @@ export function docket(cfg: Cluster, reads: Reads): Doc {
   };
 }
 
+// The NVIDIA libraries an agent with gpu = true gets (CUDA, NVML, NVENC/NVDEC and what libcuda loads), by their
+// name and soname suffix (null: the driver's version). They sit in /usr/lib (Arch) or /usr/lib/x86_64-linux-gnu.
+export const NVIDIA_LIBS: [string, string | null][] = [
+  ['cuda', '1'],
+  ['nvidia-ml', '1'],
+  ['nvidia-encode', '1'],
+  ['nvcuvid', '1'],
+  ['nvidia-opticalflow', '1'],
+  ['nvidia-ptxjitcompiler', '1'],
+  ['nvidia-nvvm', '4'],
+  ['nvidia-gpucomp', null],
+  ['nvidia-tileiras', null],
+];
+export const NVIDIA_LIB_DIRS = ['/usr/lib/x86_64-linux-gnu', '/usr/lib64', '/usr/lib'];
+export const NVIDIA_DEVICES = [
+  ...Array.from({ length: 8 }, (_, i) => `/dev/nvidia${i}`),
+  '/dev/nvidiactl',
+  '/dev/nvidia-uvm',
+  '/dev/nvidia-uvm-tools',
+  '/dev/nvidia-modeset',
+];
+export const NVIDIA_LIB_MOUNT = '/usr/local/nvidia/lib';
+export const WSL_SMI = `${GPU_DRIVERS}/lib/nvidia-smi`;
+export const NVIDIA_SMI = '/usr/local/bin/nvidia-smi';
+
+// The driver version out of /proc/driver/nvidia/version (undefined: no driver loaded).
+export function nvidiaVersionOf(text: string | undefined): string | null {
+  return text?.match(/\s(\d+\.\d+(?:\.\d+)?)\s/)?.[1] ?? null;
+}
+
 // The group id of kvm out of /etc/group's text (undefined: not readable), or null without that group.
 export function kvmGidOf(groups: string | undefined): number | null {
   const line = groups?.split('\n').find((l) => l.startsWith('kvm:'));
@@ -738,6 +768,16 @@ export function agent(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
   if (cfg.gpu.enabled && reads.gpu) {
     devices.push(GPU_DEVICE);
     volumes.push(`${GPU_DRIVERS}:${GPU_DRIVERS}:ro`);
+  }
+  // The NVIDIA driver for the agent's own programs; on WSL the card may be there for Chrome already.
+  if (a.gpu && reads.nvidia) {
+    devices.push(...reads.nvidia.devices.filter((d) => !devices.includes(d)));
+    volumes.push(...reads.nvidia.volumes.filter((v) => !volumes.includes(v)));
+    env['LD_LIBRARY_PATH'] = reads.nvidia.libraries;
+    env['AGENTLAB_GPU'] = reads.nvidia.version;
+    // the image asks for PyTorch's CPU build
+    env['PIP_EXTRA_INDEX_URL'] = '';
+    env['UV_TORCH_BACKEND'] = 'auto';
   }
   // Bind mounts, not Compose volumes: one name in every agent's stack, and writableMounts (the host agent's trust
   // rule) sees the writable ones.
