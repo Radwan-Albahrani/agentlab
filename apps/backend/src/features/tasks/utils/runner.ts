@@ -1,7 +1,18 @@
 // The companion's background work on its own queue (Valkey beside it, no network, a socket in /queue): each module
 // defines its jobs with defineJob and registers what runs them; main.ts starts one worker per queue. Tests run jobs
 // inline (useInline) unless they test the queue itself on a real Valkey (useQueues with AGENTLAB_TEST_QUEUE).
-import { add, queueOf, Refused, retryJob, workerOf, type Handler, type JobDef } from '@agentlab/platform/queue';
+import {
+  add,
+  idle,
+  queueOf,
+  Refused,
+  resumeOf,
+  retryJob,
+  workerOf,
+  type Handler,
+  type JobDef,
+  type Resumable,
+} from '@agentlab/platform/queue';
 import type { ConnectionOptions, Job, JobsOptions, Queue, Worker, WorkerOptions } from 'bullmq';
 import type { z } from 'zod';
 import { errorText } from '@agentlab/platform/utils/text';
@@ -30,6 +41,9 @@ export function registered(): Handler[] {
 export function defs(): JobDef[] {
   return registered().map((h) => h.def);
 }
+
+// What a job left failed as stalled has to do, by what its handler says (a kind that says nothing starts over, counted).
+export const resume: Resumable = (job) => resumeOf(registered())(job);
 
 // --- where jobs go ------------------------------------------------------------------------------------------------
 
@@ -131,6 +145,35 @@ export async function enqueue<S extends z.ZodType>(
     if (!(await away(error))) log.warn(`${def.name} ${id} failed:`, run.error);
   }
   return id;
+}
+
+// How job `id` of `def` ended, waiting up to `waitMs` for it; null while it is still going (running, or waiting for
+// another try).
+export async function ended(
+  def: JobDef,
+  id: string,
+  waitMs: number,
+): Promise<{ ok: true } | { ok: false; reason: string } | null> {
+  if (mode.kind === 'inline') {
+    const run = mode.runs.find((r) => r.id === id);
+    if (!run) return null;
+    return run.error ? { ok: false, reason: run.error } : { ok: true };
+  }
+  const q = queue(def.queue);
+  const until = Date.now() + waitMs;
+  for (;;) {
+    const state = await q.getJobState(id);
+    if (state === 'completed') return { ok: true };
+    // the job is read once it is known to have failed: one read before that holds no reason yet
+    if (state === 'failed') return { ok: false, reason: (await q.getJob(id))?.failedReason ?? '' };
+    if (Date.now() >= until) return null;
+    await idle(100);
+  }
+}
+
+// A failed job taken off the list: its reason has already reached the owner (inline, tests keep it to read back).
+export async function forget(def: JobDef, id: string): Promise<void> {
+  if (mode.kind === 'queue') await (await queue(def.queue).getJob(id))?.remove();
 }
 
 // A failed job back in line (the owner's Retry); inline (tests) it runs again with the data it had kept.

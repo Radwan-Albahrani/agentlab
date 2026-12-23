@@ -8,9 +8,23 @@ export const VACATION_NOTE = 'vacation_note';
 // The places the owner turned off (it answers in every other: direct messages, and each channel the companion is in, now
 // or later).
 export const VACATION_OFF = 'vacation_off';
+// The team channels (Slack channel ids): a top-level post there is in scope whoever it names, as a post to the team.
+export const VACATION_CHANNELS = 'vacation_channels';
+// Who outside the dev team handles what, with their Slack ids: free text the agent reads when it hands a team post on.
+export const VACATION_ROUTES = 'vacation_routes';
+export const VACATION_ROUTES_MAX = 2000;
+// The time of day (HH:MM, the owner's zone) the daily digest goes out.
+export const VACATION_DIGEST_TIME = 'vacation_digest_time';
+export const DEFAULT_DIGEST_TIME = '20:00';
 // The allow-list an earlier release kept instead; read once by the upgrade into VACATION_OFF, then removed.
 export const VACATION_PLACES = 'vacation_places';
-export const VACATION_KEYS: readonly string[] = [VACATION_ON, VACATION_UNTIL, VACATION_NOTE, VACATION_OFF];
+export const VACATION_KEYS: readonly string[] = [
+  VACATION_ON,
+  VACATION_UNTIL,
+  VACATION_NOTE,
+  VACATION_OFF,
+  VACATION_DIGEST_TIME,
+];
 
 // A place in the list: this one stands for direct messages and group messages, any other is a channel's id.
 export const PLACE_DMS = 'dms';
@@ -90,25 +104,53 @@ export function hasMarker(text: string): boolean {
 export interface Vacation {
   on: boolean;
   until: number | null; // epoch ms the mode ends at; null: until turned off
+  day: string; // the day the owner is back (2026-12-20) when the end is saved as one: the mode ends as it starts; '' otherwise
   note: string;
   off: string[]; // PLACE_DMS and channel ids the owner turned off
+  channels: string[]; // the team channels: a top-level post there is a post to the team
 }
 
-// A saved end ("2026-12-20T23:59:59+03:00" or epoch ms as text) as epoch ms; null when none or unreadable.
-export function untilOf(value: unknown): number | null {
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+// Whether the text is a real calendar day (2026-12-20).
+export function isDay(text: string): boolean {
+  if (!DAY.test(text)) return false;
+  const [y = 0, m = 1, d = 1] = text.split('-').map(Number);
+  const at = new Date(Date.UTC(y, m - 1, d));
+  return at.getUTCFullYear() === y && at.getUTCMonth() === m - 1 && at.getUTCDate() === d;
+}
+
+// A saved end as epoch ms; null when none or unreadable. A day ("2026-12-20", what the hub saves) is the day the owner is
+// back: the mode ends when it starts in `zone`, the owner's. An exact time ("2026-12-20T23:59:59+03:00", or epoch ms as
+// text, what an earlier release saved) is that moment.
+export function untilOf(value: unknown, zone = 'UTC'): number | null {
   if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? value : null;
   if (typeof value !== 'string' || !value.trim()) return null;
   const text = value.trim();
+  if (DAY.test(text)) return isDay(text) ? startOfDay(text, zone) : null;
   const at = /^\d{10,}$/.test(text) ? Number(text) : Date.parse(text);
   return Number.isFinite(at) ? at : null;
 }
 
-export function vacationOf(on: unknown, until: unknown, note: unknown, off: unknown = []): Vacation {
+const idsOf = (list: unknown): string[] =>
+  Array.isArray(list) ? list.filter((p): p is string => typeof p === 'string' && p !== '') : [];
+
+export function vacationOf(
+  on: unknown,
+  until: unknown,
+  note: unknown,
+  off: unknown = [],
+  zone = 'UTC',
+  channels: unknown = [],
+): Vacation {
+  const saved = typeof until === 'string' ? until.trim() : '';
   return {
     on: on === true,
-    until: untilOf(until),
+    until: untilOf(until, zone),
+    day: isDay(saved) ? saved : '',
     note: typeof note === 'string' ? note.trim() : '',
-    off: Array.isArray(off) ? off.filter((p): p is string => typeof p === 'string' && p !== '') : [],
+    off: idsOf(off),
+    channels: idsOf(channels),
   };
 }
 
@@ -120,10 +162,11 @@ export function vacationActive(v: Vacation, now: number): boolean {
 // What Slack's message event is, for vacation mode: the kind it is in scope as, or null when it is out of scope.
 // dm: a direct message to the person; group: a group DM that has them in it; mention: a channel message that names them;
 // thread: a reply in a channel thread the person started or wrote in, that is addressed to them (it names nobody else).
+// team: a top-level post in one of the team channels, whoever it names (one that names the person is a mention).
 // bot: a message to the companion itself (a tag of it, or a direct message to it) from someone who may not give it work.
 // Never: bots, the person themselves, edits and other service messages, and a channel message that only hit @channel,
-// @here or @everyone (it holds no mention of the person).
-export type Scope = 'dm' | 'group' | 'mention' | 'thread' | 'bot';
+// @here or @everyone (it holds no mention of the person) outside the team channels.
+export type Scope = 'dm' | 'group' | 'mention' | 'team' | 'thread' | 'bot';
 
 export interface Seen {
   channelType: string;
@@ -134,6 +177,7 @@ export interface Seen {
   subtype: string;
   inThread: boolean; // a reply in a thread the person is part of (started, or wrote in)
   toBot?: boolean; // it tags the companion, or is in the companion's own direct message
+  teamPost?: boolean; // a top-level post (not a thread reply) in one of the team channels
 }
 
 const PLAIN_SUBTYPES = new Set(['', 'thread_broadcast', 'file_share']);
@@ -146,6 +190,7 @@ export function scopeOf(m: Seen): Scope | null {
   if (m.channelType === 'mpim') return 'group';
   if (m.channelType !== 'channel' && m.channelType !== 'group') return null;
   if (m.text.includes(`<@${m.owner}>`)) return 'mention';
+  if (m.teamPost) return 'team';
   // a reply that names somebody else is for them, not for the person
   return m.inThread && !NAMES_SOMEONE.test(m.text) ? 'thread' : null;
 }
@@ -156,7 +201,7 @@ export function scopeOf(m: Seen): Scope | null {
 // person.
 export function inPlaces(v: Vacation, scope: Scope, channel: string): boolean {
   if (scope === 'bot') return true;
-  return !v.off.includes(scope === 'mention' || scope === 'thread' ? channel : PLACE_DMS);
+  return !v.off.includes(scope === 'mention' || scope === 'team' || scope === 'thread' ? channel : PLACE_DMS);
 }
 
 // What each scope is called in a line of the activity list.
@@ -164,9 +209,14 @@ export const SCOPE_WORDS: Record<Scope, string> = {
   dm: 'a direct message',
   group: 'a group message',
   mention: 'a mention',
+  team: 'a post to the team',
   thread: 'a reply in their thread',
   bot: 'a message to the companion',
 };
+
+// Where a message in a private chat was written, in the words of its scope: a direct message (Slack's D ids), else a group
+// message. The first card and every later card about the sender say it the same way.
+export const privateChatWords = (channel: string): string => SCOPE_WORDS[channel.startsWith('D') ? 'dm' : 'group'];
 
 // --- the check of a draft -------------------------------------------------------------------------------------------------
 
@@ -323,7 +373,12 @@ export function awayText(person: string, until: string, note: string): string {
 
 export const VACATION_TEAM = 'vacation_team';
 export const VACATION_MATTERS = 'vacation_matters';
-export const VACATION_TEAM_KEYS: readonly string[] = [VACATION_TEAM, VACATION_MATTERS];
+export const VACATION_TEAM_KEYS: readonly string[] = [
+  VACATION_TEAM,
+  VACATION_MATTERS,
+  VACATION_CHANNELS,
+  VACATION_ROUTES,
+];
 
 // The longest goals text, in characters.
 export const VACATION_MATTERS_MAX = 2000;
@@ -345,11 +400,31 @@ export const TEAM_EVENTS = {
   report: 'vacation_team_report', // a run's account of the team's progress, for the digest
   run: 'vacation_team_run', // the team was looked at
   snoozed: 'vacation_team_snoozed', // a teammate asked for quiet
+  note: 'vacation_team_note', // the person replied to the digest: a note kept next to their goals
+  cleared: 'vacation_team_notes_cleared', // the notes were dropped (vacation mode ended or started anew)
 } as const;
 export const TEAM_EVENT_KINDS: readonly string[] = Object.values(TEAM_EVENTS);
 
-// A task started by the team watch says so in its audit's `via`.
+// A task started by the team watch says so in its audit's `via`; so does the one that writes the daily digest.
 export const VACATION_TEAM_VIA = 'vacation team';
+export const VACATION_DIGEST_VIA = 'vacation digest';
+// A teammate's reply to a reminder of the team watch starts a case in the owner's DM; it says so in its audit's `via`.
+export const REMINDER_REPLY_VIA = 'a reply to a reminder';
+
+// The lines with each told once: two looks reporting the same thing in other case or punctuation are one.
+export function uniqueLines(lines: readonly string[]): string[] {
+  const seen = new Set<string>();
+  return lines.filter((line) => {
+    const k = line.toLowerCase().replace(/\W+/g, ' ').trim();
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+// The most notes kept, and the longest one: a note is a line of guidance, not a document.
+export const NOTES_MAX = 20;
+export const NOTE_MAX_CHARS = 500;
 
 export const TEAM_RUN_GAP_MS = 4 * 3_600_000;
 export const TEAM_KEEP_DAYS = 30;
@@ -371,10 +446,11 @@ export function validZone(tz: unknown): tz is string {
 export interface Local {
   day: string; // 2026-12-14, the date in the zone
   hour: number;
+  minute: number;
   weekday: number; // 0 Sunday to 6 Saturday
 }
 
-// The date, hour and weekday at `at` in the zone.
+// The date, hour, minute and weekday at `at` in the zone.
 export function localOf(at: number, tz: string): Local {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: validZone(tz) ? tz : 'UTC',
@@ -383,11 +459,96 @@ export function localOf(at: number, tz: string): Local {
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
+    minute: '2-digit',
     weekday: 'short',
   }).formatToParts(new Date(at));
   const get = (type: string): string => parts.find((p) => p.type === type)?.value ?? '';
   const weekday = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(get('weekday'));
-  return { day: `${get('year')}-${get('month')}-${get('day')}`, hour: Number(get('hour')) % 24, weekday };
+  return {
+    day: `${get('year')}-${get('month')}-${get('day')}`,
+    hour: Number(get('hour')) % 24,
+    minute: Number(get('minute')),
+    weekday,
+  };
+}
+
+const HOUR_MS = 3_600_000;
+const offsets = new Map<string, Intl.DateTimeFormat>();
+
+// The zone's offset from UTC at `at`, in ms.
+function offsetAt(at: number, tz: string): number {
+  let format = offsets.get(tz);
+  if (!format) {
+    format = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    offsets.set(tz, format);
+  }
+  const parts = format.formatToParts(new Date(at));
+  const get = (type: string): number => Number(parts.find((p) => p.type === type)?.value);
+  const shown = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour') % 24, get('minute'), get('second'));
+  return shown - Math.floor(at / 1000) * 1000;
+}
+
+// The first moment of a day ("2026-12-20") in the zone, as epoch ms. A day whose midnight a clock change skips starts at
+// the change.
+export function startOfDay(day: string, tz: string): number {
+  const zone = validZone(tz) ? tz : 'UTC';
+  const [y = 0, m = 1, d = 1] = day.split('-').map(Number);
+  const utc = Date.UTC(y, m - 1, d);
+  // the zone's offset just before and just after the day's start: one of them is the one that holds at it
+  const candidates = [utc - offsetAt(utc - 14 * HOUR_MS, zone), utc - offsetAt(utc + 12 * HOUR_MS, zone)];
+  const first = candidates.find((c) => localOf(c, zone).day === day && localOf(c - 1000, zone).day < day);
+  return first ?? utc - offsetAt(utc, zone);
+}
+
+// What a day is called in a line of text, "Dec 20" or with its weekday and year, "Sun, Dec 20, 2026" (the day itself, in no
+// zone).
+export function dayWord(day: string, full = false): string {
+  const [y = 0, m = 1, d = 1] = day.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', {
+    timeZone: 'UTC',
+    month: 'short',
+    day: 'numeric',
+    ...(full ? { weekday: 'short', year: 'numeric' } : {}),
+  });
+}
+
+// The day an earlier release's saved end ("the last second of the day" in the zone) comes to as the day the owner is back:
+// the next one. null for any other moment, which stays what it was saved as.
+export function backOnFrom(until: number, zone: string): string | null {
+  const next = localOf(until + 1000, zone).day;
+  return startOfDay(next, zone) === until + 1000 ? next : null;
+}
+
+const TIME = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+export const isTime = (text: string): boolean => TIME.test(text);
+
+// The time of day a digest goes out: the saved HH:MM, else the default.
+export function digestTimeOf(value: unknown): string {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return isTime(text) ? text : DEFAULT_DIGEST_TIME;
+}
+
+// Whether it is at or past the digest time on the zone's clock.
+export function digestTimePassed(now: number, tz: string, time: string): boolean {
+  const [h = 0, m = 0] = digestTimeOf(time).split(':').map(Number);
+  const l = localOf(now, tz);
+  return l.hour * 60 + l.minute >= h * 60 + m;
+}
+
+// Whether today's digest is due: the digest time has come and no digest was counted for today (`lastDay`, the day of the
+// last one, or '').
+export function digestDue(lastDay: string, now: number, tz: string, time: string): boolean {
+  return localOf(now, tz).day > lastDay && digestTimePassed(now, tz, time);
 }
 
 // Zones whose week is Sunday to Thursday (Friday and Saturday are the weekend); everywhere else it is Monday to Friday.
@@ -478,9 +639,57 @@ export interface NudgeAsk {
   urgent: string; // '', or one of NUDGE_URGENT
 }
 
+// What a reminder's words are held against: the person's private notes (kept in reply to a digest) and the names of the
+// team (id -> name), to tell the notes that are about another teammate.
+export interface NudgeContent {
+  text: string;
+  notes: readonly string[];
+  names: Readonly<Record<string, string>>;
+}
+
+export const NOTE_SPAN = 8; // words of a note a reminder may not repeat verbatim
+export const NOTE_ABOUT_SPAN = 4; // the same for a note that names another teammate than the one reminded
+const MIN_NOTE_SPAN = 4; // a note shorter than this is never matched on its few words
+
+const wordsOf = (s: string): string[] => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+// Where `phrase` occurs whole in `words` (consecutive words).
+function hasRun(words: readonly string[], phrase: readonly string[]): boolean {
+  if (!phrase.length) return false;
+  const first = phrase[0];
+  for (let i = 0; i + phrase.length <= words.length; i++) {
+    if (words[i] === first && phrase.every((w, j) => words[i + j] === w)) return true;
+  }
+  return false;
+}
+
+// Why a reminder's text repeats a private note ('' when it does not): a verbatim run of NOTE_SPAN words of a note (the
+// whole note when it is shorter, from MIN_NOTE_SPAN words), or NOTE_ABOUT_SPAN of a note that names another teammate.
+export function noteQuoted(to: string, c: NudgeContent): string {
+  const said = wordsOf(c.text);
+  const others = Object.entries(c.names)
+    .filter(([id]) => id !== to)
+    .flatMap(([, name]) => wordsOf(name).filter((w) => w.length >= 2));
+  for (const note of c.notes) {
+    const words = wordsOf(note);
+    if (words.length < MIN_NOTE_SPAN) continue;
+    const about = others.some((n) => words.includes(n));
+    const span = Math.min(about ? NOTE_ABOUT_SPAN : NOTE_SPAN, words.length);
+    for (let i = 0; i + span <= words.length; i++) {
+      if (hasRun(said, words.slice(i, i + span))) {
+        return about
+          ? 'it repeats a private note about another teammate'
+          : 'it repeats a note you kept for your digest';
+      }
+    }
+  }
+  return '';
+}
+
 // Why a nudge may not go now ('' when it may). The agent's own reasons are never enough: these are built-in limits, the
 // same for everyone: one message to a teammate in their local day, only in their working hours, the same reminder not
-// again for NUDGE_REPEAT_DAYS, nothing while they asked for quiet.
+// again for NUDGE_REPEAT_DAYS, nothing while they asked for quiet, and never the person's private notes. `content`: the
+// words it would carry, held against those notes.
 export function nudgeRefusal(
   l: TeamLedger,
   ask: NudgeAsk,
@@ -488,9 +697,12 @@ export function nudgeRefusal(
   instructions: string,
   now: number,
   fallbackZone: string,
+  content?: NudgeContent,
 ): string {
   if (!members.includes(ask.to)) return 'that person is not on the team';
   if (!ask.keys.length) return 'it names nothing to remind of';
+  const quoted = content ? noteQuoted(ask.to, content) : '';
+  if (quoted) return quoted;
   if (ask.urgent !== '' && !(NUDGE_URGENT as readonly string[]).includes(ask.urgent)) return 'unknown urgency';
   const urgent = ask.urgent !== '';
   if (!instructions.trim() && !urgent) return 'you have not said what matters, and it is not urgent';

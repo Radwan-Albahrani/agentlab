@@ -35,9 +35,14 @@ const refusal = (a: NudgeAsk, over: { at?: number; matters?: string; members?: s
 const pushes = (hoursUtc: number[], days = 5, from = Date.parse('2026-12-07T00:00:00Z')): number[] =>
   Array.from({ length: days }, (_, d) => hoursUtc.map((h) => from + d * DAY + h * HOUR)).flat();
 
-test('the local day, hour and weekday follow the timezone', () => {
-  expect(localOf(MON_10, 'UTC')).toEqual({ day: '2026-12-14', hour: 10, weekday: 1 });
-  expect(localOf(Date.parse('2026-12-14T23:30:00Z'), 'Asia/Tokyo')).toEqual({ day: '2026-12-15', hour: 8, weekday: 2 });
+test('the local day, hour, minute and weekday follow the timezone', () => {
+  expect(localOf(MON_10, 'UTC')).toEqual({ day: '2026-12-14', hour: 10, minute: 0, weekday: 1 });
+  expect(localOf(Date.parse('2026-12-14T23:30:00Z'), 'Asia/Tokyo')).toEqual({
+    day: '2026-12-15',
+    hour: 8,
+    minute: 30,
+    weekday: 2,
+  });
   expect(localOf(Date.parse('2026-12-14T00:00:00Z'), 'nope').hour).toBe(0);
 });
 
@@ -200,6 +205,43 @@ test('"snooze" and its forms ask for quiet; anything else does not', () => {
   expect(snoozeDays('stop')).toBe(3);
   expect(snoozeDays("I'll snooze the alarm and look at it tomorrow")).toBeNull();
   expect(snoozeDays('thanks, on it')).toBeNull();
+});
+
+const NAMES = { U_ALI: 'Ali', U_BO: 'Bo' };
+const NOTES = [
+  'Payments matter more than the docs this week, so let the docs slide',
+  'Bo is struggling since the move, go easy on them',
+  'Keep it light',
+];
+const quoting = (text: string, to = 'U_ALI'): string =>
+  nudgeRefusal(emptyLedger(), ask({ to }), ['U_ALI', 'U_BO'], 'The release', MON_10, 'UTC', {
+    text,
+    notes: NOTES,
+    names: NAMES,
+  });
+
+test("a nudge repeating eight words of the person's private notes is refused, in any case and punctuation", () => {
+  expect(quoting('Payments matter more than the docs this week, please review')).toBe(
+    'it repeats a note you kept for your digest',
+  );
+  expect(quoting('PAYMENTS: matter more than the DOCS... this week')).toBe(
+    'it repeats a note you kept for your digest',
+  );
+  // seven words of it are no quote
+  expect(quoting('Payments matter more than the docs this, please review')).toBe('');
+});
+
+test('a note that names another teammate is refused on four words, and not when it is that teammate who is reminded', () => {
+  expect(quoting('FYI struggling since the move, so the PR may be late')).toBe(
+    'it repeats a private note about another teammate',
+  );
+  expect(quoting('FYI struggling since the move, so the PR may be late', 'U_BO')).toBe('');
+  expect(quoting('You are struggling, so the PR may be late')).toBe(''); // three words are not a quote
+});
+
+test('a note of a few words is never matched, and a nudge with none of the notes goes', () => {
+  expect(quoting('Keep it light, please review the PR')).toBe('');
+  expect(quoting('Your PR waits for review (pr:a/b#1:review)')).toBe('');
 });
 
 test('a nudge is marked as written on the persons behalf and says how to stop', () => {

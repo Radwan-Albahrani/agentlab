@@ -9,6 +9,8 @@ import {
   PHASES,
   ROUTE_BY,
 } from './companion-model.ts';
+import { CONVERSATION_PHASES, KINDS as CONVERSATION_KINDS } from './conversation-rules.ts';
+import { SENT_SOURCES } from './sent-rules.ts';
 import { tierOfStored, TIERS } from './models.ts';
 import { DOS, FROMS, KINDS, WORKS } from './policy.ts';
 import { z } from 'zod';
@@ -83,6 +85,31 @@ export const ConversationLine = z.object({
 });
 export type ConversationLine = z.infer<typeof ConversationLine>;
 
+// Whether a conversation can be asked to do something: yes, or no with why (shown when the action is refused anyway).
+export const Verdict = z.discriminatedUnion('ok', [
+  z.object({ ok: z.literal(true) }),
+  z.object({ ok: z.literal(false), reason: z.string() }),
+]);
+export type Verdict = z.infer<typeof Verdict>;
+
+// What the hub may offer for a conversation: it shows an action only when its verdict is yes.
+export const Capabilities = z.object({ copyAgain: Verdict, stop: Verdict });
+export type Capabilities = z.infer<typeof Capabilities>;
+
+// One step of a review's timeline (conversations' trace): `at` is null for a step that should be there and is not recorded.
+export const TraceLine = z.object({
+  at: EpochMs.nullable(),
+  actor: z.string(),
+  step: z.string(),
+  title: z.string(),
+  outcome: z.string(),
+  link: z.string(),
+  ok: z.boolean(),
+  recorded: z.boolean(),
+  to: z.string().optional(), // the case of the other review a re-review links to
+});
+export type TraceLine = z.infer<typeof TraceLine>;
+
 export const Task = z.object({
   id: z.string(),
   title: z.string(),
@@ -113,7 +140,14 @@ export const Task = z.object({
   clearing: z.string(), // '700/8685': an old copy thread being deleted after the case was copied again; '' when none
   summary: z.string(), // a long case, summarized by the agent's quick model ('' until the thread is long enough)
   conversation: z.array(ConversationLine), // the case's thread as it stands in its chat app ([] outside cases)
+  capabilities: Capabilities, // what it can be asked to do (conversations feature)
+  view: z.object({ kind: z.enum(CONVERSATION_KINDS), phase: z.enum(CONVERSATION_PHASES) }), // what it is and where it stands
+  needs_you: z.boolean(), // it waits on the owner, stalled, failed lately or has a message that did not go (conversations' needsYou)
+  source: z.string().optional(), // the link to the message that started it ('' when none)
+  did: z.array(z.string()).optional(), // what a team look or a digest did, a line each: the messages it sent
   brief: z.boolean().optional(), // an older closed task: only its last item, no conversation
+  trace: z.array(TraceLine).optional(), // a review's timeline, on its own case screen
+  chat: z.array(TraceLine).optional(), // when its T3 chat was settled or made active, and why (any case)
 });
 export type Task = z.infer<typeof Task>;
 
@@ -298,7 +332,8 @@ export const ReviewPlan = z.object({
   // a review stored before tiers names its models by Claude's names: each reads as its tier
   sized: z.preprocess(tierOfStored, z.enum([...TIERS, 'none', 'fixed'])), // none: no model could size it; fixed: the owner's tier
   reviewer: z.preprocess(tierOfStored, z.enum(['standard', 'deep'])),
-  advised: z.number().optional(), // questions the lead put to the deep-tier advisor
+  mode: z.literal('orchestrator').optional(), // the deep lead delegating down; absent: the ladder
+  advised: z.number().optional(), // questions the lead put to the advisor (orchestrator: the top model)
   escalations: z.array(z.string()).optional(), // each climb to deep or the top model: "lane b asked Deep: too subtle"
   lanes: z.number(),
   models: z.string(), // "lead lowest · Quick/lowest context · lanes Quick/lowest c, Standard/lowest a d · Standard/lowest verify"
@@ -348,6 +383,8 @@ export const PullReview = z.object({
   run: z.object({ n: z.number(), of: z.number(), done: z.boolean() }).optional(), // its place in the batch now
   resumes_at: EpochMs.nullable().optional(), // while paused
   signin: z.boolean().optional(), // paused until the agent's sign-in works again, not for a usage limit
+  wait: z.object({ why: z.string(), since: EpochMs, until: EpochMs.optional() }).optional(), // while it waits: why, since when, and until when it is known to
+  job: z.string().optional(), // the request that asked for it: its trace's key until its task exists
   detail: ReviewDetail.optional(), // only once the review is done
   plan: ReviewPlan.optional(), // none for a review of an agent that is not on Claude
 });
@@ -426,8 +463,10 @@ export type CaseCounts = z.infer<typeof CaseCounts>;
 export const VacationInfo = z.object({
   on: z.boolean(), // in force now: switched on and not past its end
   until: EpochMs.nullable(),
+  day: z.string(), // the day they are back (2026-12-20, the mode ends as it starts, in their zone); '' for an end saved as an exact time, or none
   note: z.string().optional(),
   off: z.array(z.string()).optional(), // 'dms' and the ids of channels the owner turned off (it answers in the rest)
+  digestTime: z.string().optional(), // the time of day (HH:MM, their zone) the daily digest goes out
   can: z.boolean().optional(),
   why: z.string().optional(),
   // the team it keeps moving: each person's Slack id, their linked GitHub logins and what is missing for it to see their work
@@ -435,15 +474,17 @@ export const VacationInfo = z.object({
     .array(z.object({ id: z.string(), github: z.array(z.string()), missing: z.array(z.enum(['github'])) }))
     .optional(),
   matters: z.string().optional(), // the goals and criteria the team's work is judged against
+  channels: z.array(z.string()).optional(), // the team channels' ids: a top-level post there is taken as a post to the team
+  routes: z.string().optional(), // who outside the dev team handles what, with their Slack ids
 });
 export type VacationInfo = z.infer<typeof VacationInfo>;
 
 // What the team watch did: a reminder sent to a teammate, one its rules held back (`why`), a teammate's ask for quiet, or a
-// run's account of the team's progress (`text`, a line each).
+// run's account of the team's progress (`text`, a line each), or a note the person left in reply to a digest.
 export const TeamRow = z.object({
   id: z.string(),
   at: EpochMs,
-  kind: z.enum(['nudged', 'held', 'snoozed', 'report']),
+  kind: z.enum(['nudged', 'held', 'snoozed', 'report', 'note']),
   who: z.string(),
   text: z.string(),
   why: z.string(),
@@ -454,7 +495,7 @@ export const TeamRow = z.object({
 });
 export type TeamRow = z.infer<typeof TeamRow>;
 
-// What the next daily digest says of the team, from the last day.
+// What the next daily digest is written from, out of the last day (the digest itself is a few short lines made of it).
 export const TeamDigest = z.object({ lines: z.array(z.string()), nudged: z.number(), held: z.number() });
 export type TeamDigest = z.infer<typeof TeamDigest>;
 
@@ -485,15 +526,35 @@ export const VacationPage = z.object({
   counts: z.record(VacationStatus, z.number()),
   team: z.array(TeamRow),
   digest: TeamDigest,
+  notes: z.array(z.string()), // what the person left in reply to a digest, kept next to their goals until the mode ends
 });
 export type VacationPage = z.infer<typeof VacationPage>;
+
+// A message that went to a person or channel, from the messages table: what produced it (`source`, and `task` the key of
+// its task or case, null for none), who or where, the exact text and files, and the chat app's link to it ('' for none).
+export const SentMessage = z.object({
+  at: EpochMs,
+  source: z.enum(SENT_SOURCES),
+  task: z.string().nullable(),
+  to: z.string(),
+  title: z.string(),
+  text: z.string(),
+  files: z.array(z.string()),
+  link: z.string(),
+  ok: z.boolean(),
+});
+export type SentMessage = z.infer<typeof SentMessage>;
+
+// The messages a companion sent, newest first (GET /api/companions/:name/sent).
+export const SentPage = z.object({ messages: z.array(SentMessage) });
+export type SentPage = z.infer<typeof SentPage>;
 
 export const Companion = z.object({
   name: z.string(),
   app: ChatAppId.optional(), // its home app
   apps: z.array(CompanionApp),
   caseCounts: CaseCounts,
-  taskCount: z.number(), // all its tasks (`tasks` is the newest window)
+  taskCount: z.number(), // all its tasks (`tasks` is the open ones)
   display: z.string(),
   problem: z.string(),
   profile: z.string(),
@@ -503,10 +564,9 @@ export const Companion = z.object({
   since: EpochMs.nullable().optional(), // its heartbeat's start, and its last one (null before the first)
   seen: EpochMs.nullable().optional(),
   mode: z.string(),
-  tasks: z.array(Task),
-  events: z.array(Event),
-  sentThisWeek: z.array(Event),
-  delivered: z.array(Event).optional(),
+  tasks: z.array(Task), // working, waiting or paused, whole; the rest are pages of their own
+  events: z.array(Event), // the latest few
+  sentCount: z.number().optional(), // the messages it sent to others (SentPage lists them, with its notices to the owner)
   settings: z.array(SettingField).optional(),
   health: CompanionHealth,
   decisions: z.array(Decision).optional(), // its owner only: what waits on their yes or no
@@ -570,6 +630,7 @@ export const TaskQuery = z.object({
   who: z.string(),
   page: z.number(),
   limit: z.number(),
+  q: z.string().optional(), // words in the title or asker, or the pull request a review is of (owner/repo#N, its URL)
 });
 export type TaskQuery = z.infer<typeof TaskQuery>;
 

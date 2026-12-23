@@ -16,7 +16,8 @@ import type { Stage } from '@agentlab/core/docket-model';
 import { chats, handovers, runs } from '#tests/support/accounts/tables.ts';
 import { dispatch, savedAt } from '#tests/support/accounts/world.ts';
 import { appFeaturesOf, chatsRoutesOf, featuresOf } from '#tests/support/accounts/layers.ts';
-import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
+import { MIGRATIONS } from '#backend/src/core/database.ts';
+import { openMigrated } from '#tests/support/migrated.ts';
 import { fakeT3Mcp, t3Sessions, testCtx, type FakeMcp, type TestCtx } from '#tests/support/accounts/agent.ts';
 import { writeProjects, writeRuns, writeThreads } from '#tests/support/accounts/t3-fixture.ts';
 import { resetTiers } from '#packages/t3/src/tiers.ts';
@@ -47,7 +48,7 @@ async function bridged(ctx: TestCtx, mcp?: FakeMcp, pausedUntil?: number) {
   companionKeys(ctx, { leafy: 's3cret', sage: 'sage-key' });
   if (mcp) ctx.env.t3Mcp = mcp.url;
   t3Sessions(ctx.sh);
-  const { db, close } = openDatabase(join(ctx.paths.state, 'runs.db'), MIGRATIONS.accounts);
+  const { db, close } = openMigrated(join(ctx.paths.state, 'runs.db'), MIGRATIONS.accounts);
   stops.push(close);
   const added: unknown[] = [];
   const agentQueue = {
@@ -245,6 +246,16 @@ describe('the bridge', () => {
     own('t1');
     expect(await post('/api/t3/settle', { thread: 't1' })).toEqual({ status: 200, body: { ok: true } });
     expect(mcp.calls.at(-1)).toMatchObject({ tool: 'thread.settle', arguments: { threadId: 't1' } });
+  });
+
+  test("unsettle goes as T3's own thread.unsettle, and only for a chat the companion started", async () => {
+    const mcp = fakeT3Mcp({});
+    stops.push(mcp.stop);
+    const { post, own } = await bridged(testCtx(), mcp);
+    own('t1');
+    expect(await post('/api/t3/unsettle', { thread: 't1' })).toEqual({ status: 200, body: { ok: true } });
+    expect(mcp.calls.at(-1)).toMatchObject({ tool: 'thread.unsettle', arguments: { threadId: 't1' } });
+    expect((await post('/api/t3/unsettle', { thread: 'other' })).status).toBe(403);
   });
 
   test('paused says when a usage limit holds the agent until, in epoch seconds, and null when it does not', async () => {
@@ -610,9 +621,20 @@ describe('the bridge', () => {
       .values({ id: 'h2', runId: 'run1', kind: 'review', repo: 'o/r', number: 5, state: 'open', createdMs: 1000 })
       .run();
     expect((await post('/api/handovers/take', { id: 'h2' })).body).toEqual({ ok: true, taken: true });
-    const done = { id: 'h2', state: 'done', verdict: 'approve', summary: 'fine', url: 'u', head: 'abc123' };
+    const done = {
+      id: 'h2',
+      state: 'done',
+      verdict: 'approve',
+      summary: 'fine',
+      url: 'u',
+      head: 'abc123',
+      findings: 2,
+    };
     expect((await post('/api/handovers/done', done)).status).toBe(200);
-    expect(db.select().from(handovers).where(eq(handovers.id, 'h2')).get()).toMatchObject({ head: 'abc123' });
+    expect(db.select().from(handovers).where(eq(handovers.id, 'h2')).get()).toMatchObject({
+      head: 'abc123',
+      findings: 2, // the open findings of an approval, which the run fixes
+    });
   });
 
   test('a hand-over left open or taken by a run that is over is withdrawn when the companion looks', async () => {

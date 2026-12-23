@@ -3,7 +3,9 @@ import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import type { Queue } from 'bullmq';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import type { Task } from '@/features/tasks/index.ts';
-import { config, COMP, keyOf, log, machine, reviewOf, save, state, tasks } from './host.ts';
+import { entryOfTask, run } from './batch.ts';
+import { config, keyOf, log, machine, reviewOf, save, state, tasks } from './host.ts';
+import { transition } from './lifecycle.ts';
 import { onQueue, reviewsQueue } from './queue.ts';
 import { SLOT_NUDGE } from './prompts.ts';
 
@@ -26,11 +28,13 @@ export function slotHeld(t: Task): boolean {
 
 // When the usage limit the agent is on lets go (epoch ms), null when it is not on one: one of the companion's own chats
 // waits out a limit that has yet to reset (it knows at once, before the agent's own wait is written), or the agent
-// says it is paused (its waits and its account pool).
-export async function limitedUntil(at = Date.now()): Promise<number | null> {
+// says it is paused (its waits and its account pool). A chat's limit that began before the agent's last sign-in is stale:
+// a new login is a new account, so it holds nothing back.
+export async function limitedUntil(at = Date.now(), fresh = false): Promise<number | null> {
+  const signedIn = (await t3.loginChangedAt(fresh)) ?? 0;
   const own = Object.values(state.tasks).flatMap((t) => {
     const p = machine.running(t) ? machine.paused(t) : null;
-    return p?.why === 'limit' ? [tasks.limitDue(p)] : [];
+    return p?.why === 'limit' && p.at >= signedIn ? [tasks.limitDue(p)] : [];
   });
   const agent = await t3.pausedUntil();
   const until = Math.max(0, agent ?? 0, ...own);
@@ -58,6 +62,20 @@ export function held(at = Date.now()): Task[] {
     .sort(byAge);
 }
 
+// A review asked for while "Reviews at a time" is full waits for a slot, in the queue before its job starts: its entry says so.
+export function slotsFull(): boolean {
+  return working().length + held().length >= config.reviewSlots();
+}
+
+export function markSlotWaits(): void {
+  const full = slotsFull();
+  for (const e of run()) {
+    if (e.task) continue;
+    if (full && e.state === 'requested') transition(e, 'waiting', { why: 'slot' });
+    else if (!full && e.state === 'waiting' && e.wait?.why === 'slot') transition(e, 'requested');
+  }
+}
+
 // A running review chat beyond "Reviews at a time" is stopped with its helpers and held (paused 'slot').
 async function holdOver(t: Task, at: number): Promise<void> {
   let helpers: string[] = [];
@@ -79,10 +97,13 @@ async function holdOver(t: Task, at: number): Promise<void> {
   for (const id of helpers) await t3.stop(id);
   machine.pause(t, at, null, null, 'slot');
   log.info('review held over reviews at a time:', reviewOf(t).id);
-  COMP.event('paused', `Held for a free slot: ${reviewOf(t).id}`, {
-    task: keyOf(t),
-    detail: `more reviews were working than ${config.reviewSlots()} at a time; it carries on when one ends`,
-  });
+  const e = entryOfTask(keyOf(t));
+  if (e) {
+    transition(e, 'waiting', {
+      why: 'slot',
+      note: `more reviews were working than ${config.reviewSlots()} at a time; it carries on when one ends`,
+    });
+  }
 }
 
 // "Reviews at a time", whatever let a chat past it (a limit's resume, a restart, a job that lost its slot, a lowered

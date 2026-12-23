@@ -47,6 +47,7 @@ export const HandBack = z.discriminatedUnion('state', [
     summary: z.string().max(20_000).default(''),
     url: z.string().default(''),
     head: z.string().max(64).default(''), // the commit the review was published at: an unchanged PR keeps its verdict
+    findings: z.number().int().min(0).default(0), // findings it leaves open: its new ones and earlier ones still standing
   }),
   z.object({ id: z.string().min(1), state: z.literal('refused'), problem: z.string().max(2000) }),
   // the owner stopped the review: the run waits on them instead of reviewing it itself
@@ -79,6 +80,9 @@ export const Snapshot = z.object({
   error: z.string(), // its latest error turn item (T3's JSON) when its last run failed, else ''
   limit: z.tuple([z.boolean(), z.number().nullable()]), // a usage limit stopped its last run, and when it resets
   closed: z.string().default(''), // why the chat is closed in T3 (deleted, archived, marked settled), '' while it is open
+  // [epoch ms, why] of the tool calls the review guard refused in a review chat (the agent keeps the latest few; none from
+  // an agent too old to say)
+  refusals: z.array(z.tuple([z.number(), z.string()])).optional(),
 });
 export type Snapshot = z.infer<typeof Snapshot>;
 
@@ -105,6 +109,16 @@ export const ChatRecord = z.object({
 });
 export type ChatRecord = z.infer<typeof ChatRecord>;
 
+// Where a chat stands in the owner's list in T3 (times are on this wire's epoch seconds).
+export const ChatState = z.object({
+  settled: z.boolean(),
+  pinned: z.boolean(),
+  snoozed: z.boolean(),
+  closed: z.boolean(), // archived or deleted
+  lastRunAt: z.number(), // when its newest run was asked for, 0 with none
+});
+export type ChatState = z.infer<typeof ChatState>;
+
 // T3's projects and its newest chats, for routing a new chat.
 export const Routing = z.object({
   projects: z.array(z.object({ id: z.string(), title: z.string().nullable(), root: z.string().nullable() })),
@@ -129,6 +143,8 @@ export const bridge = {
   }),
   // a finished chat leaves the owner's active list in T3 (settled, still there to read; T3 unsettles it for a next turn)
   settle: call({ method: 'POST', path: '/api/t3/settle', input: Thread, output: Done }),
+  // a chat that needs the owner again is back in their active list
+  unsettle: call({ method: 'POST', path: '/api/t3/unsettle', input: Thread, output: Done }),
   // the chat's next turns run on the agent's default model, with the whole conversation
   escalate: call({ method: 'POST', path: '/api/t3/escalate', input: Thread, output: Done }),
   // what each tier runs on, on the agent's own provider (from T3's settings, manifest and live listing)
@@ -207,6 +223,13 @@ export const bridge = {
     output: z.object({ changed: z.boolean() }),
   }),
   record: call({ method: 'POST', path: '/api/t3/record', input: Thread, output: ChatRecord }),
+  // where each of these chats stands in the owner's list; a chat T3 has no row for is left out
+  states: call({
+    method: 'POST',
+    path: '/api/t3/states',
+    input: z.object({ threads: z.array(z.string().min(1)).max(500) }),
+    output: z.object({ states: z.record(z.string(), ChatState) }),
+  }),
   // after a stop: whether T3 shows the chat and the chats it started settled within waitS (read each second)
   settled: call({
     method: 'POST',

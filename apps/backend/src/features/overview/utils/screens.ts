@@ -184,11 +184,13 @@ function groupOf(e: Json): string {
   return 'agents';
 }
 
-// The feed, newest first: the viewer's companions' events and, for an admin, the server's (storage, deploys, secrets,
-// restarts; never its rescans), at most `each` of every source, each with the filter it falls under.
+// The feed, newest first: the viewer's own companions' events (an admin sees no one else's: they hold the owner's
+// private words and the messages sent) and, for an admin, the server's (storage, deploys, secrets, restarts; never its
+// rescans), at most `each` of every source, each with the filter it falls under.
 function feed(v: View, comps: Companion[], snapshot: Snapshot, each: number): Json[] {
   const events: Json[] = [];
   for (const c of comps) {
+    if (!mineCompanion(v.ctx, c.name)) continue;
     for (const e of c.events.slice(0, each)) if (e.kind !== 'live') events.push({ ...e, source: c.name });
   }
   if (shown(v.ctx, 'page.services')) {
@@ -306,6 +308,14 @@ function fingerprint(value: unknown, replacer?: (k: string, x: unknown) => unkno
   return createHash('sha1').update(JSON.stringify(value, replacer)).digest('hex');
 }
 
+// The same of a list of a companion's kept board, which is the same list until its database changes.
+const listPrints = new WeakMap<object, string>();
+function listPrint(list: object): string {
+  const print = listPrints.get(list) ?? fingerprint(list);
+  listPrints.set(list, print);
+  return print;
+}
+
 // A fingerprint of each live screen the viewer may have open (/api/events tells the page which changed, so it
 // refetches only those): the menu, the live board, Home (with the activity, the agents' states and cards), and each of
 // their companions' pages (its tasks, decisions and events; not its heartbeat's clock). Docket's pages are told by
@@ -322,8 +332,8 @@ export async function changes(v: View): Promise<Record<string, string>> {
   };
   for (const c of shownCompanions(v)) {
     const own = mineCompanion(v.ctx, c.name);
-    const parts = { state: c.state, apps: c.apps, tasks: c.tasks, events: c.events, polls: c.polls, pulls: c.pulls };
-    out[`companion:${c.name}`] = fingerprint({ ...parts, asks: c.asks, decisions: own ? c.decisions : [] });
+    const lists = [c.tasks, c.events, c.polls, c.pulls, ...(own ? [c.decisions] : [])].map(listPrint);
+    out[`companion:${c.name}`] = fingerprint({ state: c.state, apps: c.apps, asks: c.asks, lists });
   }
   return out;
 }

@@ -9,7 +9,7 @@ import { moveAttachment, type Attachment, type Json, type Task } from '@/feature
 import { firstSentence } from '@agentlab/platform/chat/text';
 import { say } from '@agentlab/platform/chat/when';
 import { asRecord as rec, asRecords as arr, asString as str } from '@agentlab/platform/utils/json';
-import { chat, slack } from '@/features/channels/index.ts';
+import { aimAt, chat, send, sentError, slack } from '@/features/channels/index.ts';
 
 export const SKIPPED = ['channel_join', 'channel_leave', 'group_join', 'group_leave']; // Slack's notices, not words
 export const ACTING = ['actions', 'input']; // buttons and inputs belong to the original: a copy can't act for it
@@ -315,24 +315,15 @@ export async function post(
     for (const a of ready) a.state = moveAttachment(a.state, { type: 'send' });
     return s.landed(here[0], r);
   }
-  let last: unknown = null;
-  for (const b of [blocks, [...blocks.slice(0, 1), ...plainBlocks]]) {
-    try {
-      const r = await s.client.chat.postMessage({
-        channel: here[0],
-        thread_ts: here[1],
-        text: text.slice(0, 3000),
-        blocks: [...b, ...filesLine(files)] as never,
-        unfurl_links: false,
-        unfurl_media: false,
-      });
-      return r.ts ?? '';
-    } catch (error) {
-      log.warn('mirror copy refused:', slackErrorText(error));
-      last = error;
-    }
-  }
-  throw new Error(slackErrorText(last).slice(0, 200));
+  const ts = await send({
+    source: 'notice',
+    to: 'you',
+    title: text,
+    ...aimAt(here[0], here[1], 'owner'),
+    blocks: [blocks, [...blocks.slice(0, 1), ...plainBlocks]].map((b) => [...b, ...filesLine(files)]),
+  });
+  if (ts === null) throw new Error(sentError().slice(0, 200));
+  return ts;
 }
 
 // Change a copy in place: its blocks, else (Slack refuses them, e.g. too long) its head and plain words, as post falls
@@ -362,17 +353,18 @@ export async function update(
 export async function gone(here: readonly [string, string], copy: string, whoName: string): Promise<void> {
   const line = `*${esc(whoName)}* deleted this message`;
   const blocks = [{ type: 'context', elements: [{ type: 'mrkdwn', text: `:wastebasket: _${line}_` }] }];
-  const client = slack().client;
   if (copy) {
-    await client.chat.update({ channel: here[0], ts: copy, text: `${whoName} deleted a message`, blocks });
-  } else {
-    await client.chat.postMessage({
-      channel: here[0],
-      thread_ts: here[1],
-      text: `${whoName} deleted a message`,
-      blocks,
-    });
+    await slack().client.chat.update({ channel: here[0], ts: copy, text: `${whoName} deleted a message`, blocks });
+    return;
   }
+  const ts = await send({
+    source: 'notice',
+    to: 'you',
+    title: `${whoName} deleted a message`,
+    ...aimAt(here[0], here[1], 'owner'),
+    blocks: [blocks],
+  });
+  if (ts === null) throw new Error(sentError().slice(0, 200));
 }
 
 export const copies: mirror.SlackCopies = {

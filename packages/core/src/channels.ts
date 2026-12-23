@@ -151,6 +151,8 @@ export const LOOKUPS = [
   'mention',
   'findUser',
   'isDm',
+  'contextKind',
+  'nameForAgent',
   'channelName',
   'channelRef',
   'via',
@@ -159,6 +161,7 @@ export const LOOKUPS = [
   'accessIn',
   'link',
   'permalink',
+  'messageAt',
   'readable',
   'ask',
 ] as const;

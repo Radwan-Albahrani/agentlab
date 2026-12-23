@@ -5,7 +5,7 @@
 import { shortSha } from '@agentlab/platform/utils/text';
 import { fromIso, SECOND_MS } from '@agentlab/platform/utils/time';
 import { checksOf, pulls, records as list, viewed } from '@/features/github/index.ts';
-import { trustOf, type Mcp } from './mcp-pool.ts';
+import { trustOf, type Mcp } from '@/features/connectors/index.ts';
 import { at, parsed } from './read.ts';
 import type { ReleaseSignal } from './spec.ts';
 

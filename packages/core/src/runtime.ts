@@ -177,6 +177,20 @@ export const runtime = {
     input: z.object({ thread: z.string().min(1).max(200) }),
     output: z.object({ issue: ThreadIssue.nullable() }),
   }),
+  // whether a chat is a PR review's, or was started by one (the agent's review guard asks before it lets a write through)
+  review: call({
+    method: 'GET',
+    path: '/api/t3/review',
+    input: z.object({ thread: z.string().min(1).max(200) }),
+    output: z.object({ review: z.boolean() }),
+  }),
+  // the review guard refused a tool call in a review chat: kept for the companion's trace of the review
+  refused: call({
+    method: 'POST',
+    path: '/api/t3/review-refused',
+    input: z.object({ thread: z.string().min(1).max(200), why: z.string().max(500) }),
+    output: Done,
+  }),
   watch: call({ method: 'POST', path: '/api/t3/watch', input: WatchAsk, output: Watched }),
   // whether a run is in progress (no T3 database yet: none)
   busy: call({ method: 'GET', path: '/api/t3/busy', input: z.object({}), output: z.object({ busy: z.boolean() }) }),

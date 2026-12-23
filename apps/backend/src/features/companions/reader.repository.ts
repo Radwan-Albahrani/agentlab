@@ -1,18 +1,21 @@
 // A companion's companion.db, read-only for the hub (the companion writes it all the time; its schema is
-// @agentlab/platform/companion's): each read opens it, reads, and closes it. A database that is missing or can't be read
-// right now reads as empty: the screens show the companion without its work rather than fail.
+// @agentlab/platform/companion's): each read opens it, reads, and closes it. The board, which every list screen reads, is
+// kept until the database changes. A database that is missing or can't be read right now reads as
+// empty: the screens show the companion without its work rather than fail.
 import { Database as Sqlite } from 'bun:sqlite';
-import { events, type Label } from '@agentlab/platform/companion';
-import { and, asc, count, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { events, messages, type Label } from '@agentlab/platform/companion';
+import { TEAM_EVENT_KINDS, VACATION_EVENT_KINDS } from '@agentlab/core/vacation-rules';
+import { and, asc, count, desc, eq, inArray, isNull, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { Context, Effect, Layer } from 'effect';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { Database, type Db } from '@/core/database.ts';
 import { Runner } from '@/core/runner.ts';
 import { settings as settingsTable } from './schema.ts';
 import { pollOptions, pollVoters, pollsTable as polls } from '@/features/posts/index.ts';
-import { pullLabels, pulls } from '@/features/reviews/index.ts';
+import { chatSteps, trace, type Other, type TraceLine } from '@/features/conversations/index.ts';
+import { pullLabels, pulls, reviews } from '@/features/reviews/index.ts';
 import { schema, TasksReaderRepository } from '@/features/tasks/index.ts';
 import {
   caseless,
@@ -23,11 +26,15 @@ import {
   EMPTY,
   escapeLike,
   eventRow,
+  needsWhere,
   EVENTS_SHOWN,
+  MESSAGES_SHOWN,
   OUTCOME,
   POLLS_SHOWN,
   pollRecord,
   pullRecord,
+  sentEvent,
+  sentRow,
   TASKS_SHOWN,
   type Board,
   type CasePage,
@@ -47,7 +54,7 @@ export interface CompanionReads {
   readonly path: string;
   // the companion's settings as stored (its settings table), with their version; none for a companion that never ran
   settings(): { values: Record<string, unknown>; version: number };
-  // everything list screens need (with `detail`, each task's ledger and conversation too)
+  // everything list screens need (with `detail`, each task's ledger and conversation too): one answer for all, not to change
   board(detail: boolean): Board;
   // what waits for the owner's yes or no (and how the hub's answers turned out), oldest first
   decisions(): ReturnType<typeof decisionRow>[];
@@ -59,7 +66,19 @@ export interface CompanionReads {
   task(id: string): [Task, Json[]] | undefined;
   // a page of tasks (of a kind, by how it went, asked by `who`: '' is the owner, undefined anyone) and every filter's
   // count over all of them, read with grouped COUNT queries
-  tasks(kind: TaskKind, outcome: TaskOutcome, who: string | undefined, page: number, limit: number): TaskPage;
+  // `q`: only those whose title or asker holds every word, or that review the pull request it names
+  tasks(
+    kind: TaskKind,
+    outcome: TaskOutcome,
+    who: string | undefined,
+    page: number,
+    limit: number,
+    q?: string,
+  ): TaskPage;
+  // the review's timeline (conversations' trace); undefined when the task is not a review
+  trace(id: string): TraceLine[] | undefined;
+  // what the chat state manager did to the task's T3 chat, oldest first (any task, empty when it did nothing)
+  chatSteps(id: string): TraceLine[];
   pull(id: string): Json | undefined;
   pollOpen(id: string): boolean;
   // the case's thread was saved: there is something to copy again
@@ -69,6 +88,15 @@ export interface CompanionReads {
   // the task whose T3 chat this is, undefined when none
   taskOfThread(chat: string): { id: string; title: string } | undefined;
 }
+
+// A database's board as last read, and how its files looked then.
+interface KeptBoard {
+  readonly files: string;
+  readonly boards: Map<boolean, Board>; // by `detail`
+}
+
+// Files changed this short a time ago may change again without their time saying so.
+const SETTLED_MS = 50;
 
 export class CompanionsReaderRepository extends Context.Service<
   CompanionsReaderRepository,
@@ -83,22 +111,79 @@ export class CompanionsReaderRepository extends Context.Service<
     const readTasks = (ledger: boolean, where: SQL | undefined, limit: number, offset: number) =>
       Effect.gen(function* readingTasks() {
         const db = yield* Database;
-        const q = db.select(CARD).from(tasks).$dynamic();
+        const q = db
+          .select({ ...CARD, you: sql<number>`${needsWhere()}` })
+          .from(tasks)
+          .$dynamic();
         const filtered = where ? q.where(where) : q;
         const rows = filtered.orderBy(desc(tasks.createdMs), desc(tasks.id)).limit(limit).offset(offset).all();
         const ids = rows.map((r) => r.id);
         const items = ledger ? yield* ledgers.itemsOf(ids) : new Map<string, Json[]>();
         const lines = ledger ? yield* ledgers.linesOf(ids) : new Map<string, Json[]>();
         return rows.map((r): Task => ({
-          ...cardOf(r),
+          ...cardOf(r, Boolean(r.you)),
           items: items.get(r.id) ?? [],
           conversation: lines.get(r.id) ?? [],
         }));
       });
 
+    // Is the messages table there with the columns that say where a message is (a database the companion has not migrated
+    // yet reads as having no messages)?
+    const hasMessages = (db: Db): boolean =>
+      db.all(sql`select 1 from pragma_table_info('messages') where name = 'why'`).length > 0;
+
+    // Vacation mode's and the team watch's events have a page of their own; the feed shows none of them.
+    // A review's trace steps show on the review's case screen only.
+    const OWN_PAGE = [...VACATION_EVENT_KINDS, ...TEAM_EVENT_KINDS, 'trace'];
+
+    // The activity feed, newest first: what happened (the events) and the messages that went out, each message one line:
+    // a notice to the owner only when it did not go.
     const readEvents = Effect.gen(function* readingEvents() {
       const db = yield* Database;
-      return db.select().from(events).orderBy(desc(events.at), desc(events.id)).limit(EVENTS_SHOWN).all().map(eventRow);
+      const happened = db
+        .select()
+        .from(events)
+        .where(or(isNull(events.kind), notInArray(events.kind, [...OWN_PAGE, 'sent'])))
+        .orderBy(desc(events.at), desc(events.id))
+        .limit(EVENTS_SHOWN)
+        .all()
+        .map(eventRow);
+      const went = hasMessages(db)
+        ? db
+            .select()
+            .from(messages)
+            .where(or(ne(messages.source, 'notice'), eq(messages.ok, false)))
+            .orderBy(desc(messages.at), desc(messages.id))
+            .limit(EVENTS_SHOWN)
+            .all()
+            .map(sentEvent)
+        : [];
+      return [...happened, ...went].sort((a, b) => b.at - a.at).slice(0, EVENTS_SHOWN);
+    });
+
+    const readVacation = Effect.gen(function* readingVacation() {
+      const db = yield* Database;
+      return db
+        .select()
+        .from(events)
+        .where(inArray(events.kind, OWN_PAGE))
+        .orderBy(desc(events.at), desc(events.id))
+        .limit(EVENTS_SHOWN)
+        .all()
+        .map(eventRow);
+    });
+
+    // The newest messages that went out; none from a database the companion has not migrated to the messages table yet.
+    const readSent = Effect.gen(function* readingSent() {
+      const db = yield* Database;
+      if (!hasMessages(db)) return [];
+      return db
+        .select()
+        .from(messages)
+        .orderBy(desc(messages.at), desc(messages.id))
+        .limit(MESSAGES_SHOWN)
+        .all()
+        .map(sentRow);
     });
 
     // Open polls first, then the latest closed ones, each with its options and their voters.
@@ -181,6 +266,136 @@ export class CompanionsReaderRepository extends Context.Service<
       }
     };
 
+    const readBoard = (detail: boolean) =>
+      Effect.gen(function* boarding(): Effect.fn.Return<Board, never, Database> {
+        const db = yield* Database;
+        return {
+          tasks: yield* readTasks(detail, undefined, TASKS_SHOWN, 0),
+          events: yield* readEvents,
+          vacation: yield* readVacation,
+          sent: yield* readSent,
+          polls: yield* readPolls,
+          pulls: yield* readPulls,
+          decisions: db
+            .select()
+            .from(decisions)
+            .where(inArray(decisions.state, ['waiting', 'deciding']))
+            .orderBy(asc(decisions.atMs))
+            .all()
+            .map(decisionRow),
+          taskCount: db.select({ n: count() }).from(tasks).get()?.n ?? 0,
+        };
+      });
+
+    const kept = new Map<string, KeptBoard>();
+
+    // What a commit changes: the database's file, or the log SQLite writes it to first. '' while they still change.
+    const filesOf = (path: string): string => {
+      const files = [path, `${path}-wal`].map((f) => statSync(f, { throwIfNoEntry: false }));
+      const settled = files.every((f) => !f || Date.now() - f.mtimeMs > SETTLED_MS);
+      return settled ? files.map((f) => (f ? `${f.dev}:${f.ino}:${f.size}:${f.mtimeMs}` : '')).join(' ') : '';
+    };
+
+    // The board at `path`, read again only when the database changed since.
+    const keptBoard = (path: string, detail: boolean): Board => {
+      const files = filesOf(path);
+      let held = kept.get(path);
+      if (!held || !files || held.files !== files) {
+        held = { files, boards: new Map() };
+        kept.set(path, held);
+      }
+      const board = held.boards.get(detail) ?? read(path, null, readBoard(detail));
+      if (board) held.boards.set(detail, board);
+      return board ?? EMPTY;
+    };
+
+    // The steps the chat state manager recorded on the task `id`: its chat settled or made active, and why.
+    const readChatSteps = (id: string) =>
+      Effect.gen(function* chatting() {
+        const db = yield* Database;
+        const rows = db
+          .select()
+          .from(events)
+          .where(and(eq(events.task, id), eq(events.kind, 'trace')))
+          .orderBy(asc(events.at), asc(events.id))
+          .all()
+          .map(eventRow);
+        return chatSteps(rows);
+      });
+
+    // The review `id` as a timeline (conversations' trace): its events on its own key and on its request's, the review row
+    // and the earlier and later reviews of the same pull request. None for a task that is not a review.
+    const readTrace = (id: string) =>
+      Effect.gen(function* tracing() {
+        const db = yield* Database;
+        const review = db.select().from(reviews).where(eq(reviews.taskId, id)).get();
+        const status = db.select({ s: tasks.status }).from(tasks).where(eq(tasks.id, id)).get()?.s;
+        if (!review || !status) return undefined;
+        const keys = [id, ...(review.requestId ? [review.requestId] : [])];
+        const happened = db
+          .select()
+          .from(events)
+          .where(inArray(events.task, keys))
+          .orderBy(asc(events.at), asc(events.id))
+          .all()
+          .map(eventRow);
+        // another review of the pull request: its title, when it was asked for and how it ended
+        const titleOf = (taskId: string): Other => {
+          const t = db
+            .select({ title: tasks.title, status: tasks.status, at: tasks.createdMs })
+            .from(tasks)
+            .where(eq(tasks.id, taskId))
+            .get();
+          const r = db.select().from(reviews).where(eq(reviews.taskId, taskId)).get();
+          const blocking = (r?.counts?.blocking ?? 0) + (r?.counts?.open_blocking ?? 0);
+          const ending = r?.published
+            ? blocking
+              ? 'changes requested'
+              : 'approved'
+            : t && OUTCOME.failed.includes(t.status)
+              ? 'failed'
+              : t && OUTCOME.done.includes(t.status)
+                ? 'ended without a review'
+                : 'in progress';
+          return { id: taskId, title: t?.title ?? taskId, at: t?.at ?? 0, ending };
+        };
+        const later = db
+          .select({ id: reviews.taskId })
+          .from(reviews)
+          .where(eq(reviews.rereviewOf, id))
+          .all()
+          .map((r) => titleOf(r.id));
+        return trace({
+          events: happened,
+          ending: OUTCOME.done.includes(status) ? 'done' : OUTCOME.failed.includes(status) ? 'failed' : 'working',
+          published: Boolean(review.published),
+          link: review.publish?.url ?? '',
+          earlier: review.rereviewOf ? titleOf(review.rereviewOf) : undefined,
+          later,
+        });
+      });
+
+    // The tasks that are reviews of a pull request the words name: owner/repo#N, repo#N, a pull request's URL.
+    const reviewMatch = (words: string): SQL | undefined => {
+      const url = /github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)/i.exec(words);
+      const named = /^([^\s#]+)#(\d+)$/.exec(words.trim());
+      const [repo, number] = url ? [url[1], url[2]] : named ? [named[1], named[2]] : [];
+      if (!repo || !number) return undefined;
+      const same = repo.includes('/')
+        ? sql`lower(${reviews.repo}) = ${repo.toLowerCase()}`
+        : sql`lower(${reviews.repo}) like ${`%/${escapeLike(repo.toLowerCase())}`} escape '\\'`;
+      return sql`${tasks.id} in (select ${reviews.taskId} from ${reviews} where ${same} and ${reviews.number} = ${Number(number)})`;
+    };
+
+    // The tasks whose title or asker holds every word (any case), or that are a review of the pull request the words name.
+    const wordsMatch = (words: string): SQL | undefined => {
+      const text = sql`lower(coalesce(nullif(${tasks.headline}, ''), ${tasks.title}) || ' ' || coalesce(${tasks.requester}, ''))`;
+      const parts = words.split(/\s+/).filter(Boolean);
+      const match = and(...parts.map((w) => sql`${text} like ${`%${escapeLike(w.toLowerCase())}%`} escape '\\'`));
+      const review = reviewMatch(words);
+      return review ? or(match, review) : match;
+    };
+
     const open = (folder: string): CompanionReads => {
       const path = join(folder, 'companion.db');
       return {
@@ -198,28 +413,7 @@ export class CompanionsReaderRepository extends Context.Service<
               };
             }),
           ),
-        board: (detail) =>
-          read(
-            path,
-            EMPTY,
-            Effect.gen(function* boarding() {
-              const db = yield* Database;
-              return {
-                tasks: yield* readTasks(detail, undefined, TASKS_SHOWN, 0),
-                events: yield* readEvents,
-                polls: yield* readPolls,
-                pulls: yield* readPulls,
-                decisions: db
-                  .select()
-                  .from(decisions)
-                  .where(inArray(decisions.state, ['waiting', 'deciding']))
-                  .orderBy(asc(decisions.atMs))
-                  .all()
-                  .map(decisionRow),
-                taskCount: db.select({ n: count() }).from(tasks).get()?.n ?? 0,
-              };
-            }),
-          ),
+        board: (detail) => keptBoard(path, detail),
         decisions: () =>
           read(
             path,
@@ -229,12 +423,7 @@ export class CompanionsReaderRepository extends Context.Service<
               return db.select().from(decisions).orderBy(asc(decisions.atMs)).all().map(decisionRow);
             }),
           ),
-        find: (words, limit) => {
-          const text = sql`lower(coalesce(nullif(${tasks.headline}, ''), ${tasks.title}) || ' ' || coalesce(${tasks.requester}, ''))`;
-          const parts = words.split(/\s+/).filter(Boolean);
-          const match = and(...parts.map((w) => sql`${text} like ${`%${escapeLike(w.toLowerCase())}%`} escape '\\'`));
-          return read(path, [], readTasks(false, match, limit, 0));
-        },
+        find: (words, limit) => read(path, [], readTasks(false, wordsMatch(words), limit, 0)),
         cases: (show, limit) => {
           const none: CasePage = { counts: { you: 0, open: 0, all: 0 }, cases: [], total: 0 };
           return read(
@@ -247,14 +436,10 @@ export class CompanionsReaderRepository extends Context.Service<
                 counts[f] = db.select({ n: count() }).from(tasks).where(caseWhere(f)).get()?.n ?? 0;
               }
               const page = limit > 0 ? yield* readTasks(true, caseWhere(show), Math.min(limit, 500), 0) : [];
-              // each case's open and needs-you, by the filters' own SQL
+              // each case's open, by the filter's own SQL (its needs_you is read with the card)
               const flags = new Map(
                 db
-                  .select({
-                    id: tasks.id,
-                    open: sql<number>`${caseWhere('open')}`,
-                    you: sql<number>`${caseWhere('you')}`,
-                  })
+                  .select({ id: tasks.id, open: sql<number>`${caseWhere('open')}` })
                   .from(tasks)
                   .where(
                     inArray(
@@ -263,13 +448,9 @@ export class CompanionsReaderRepository extends Context.Service<
                     ),
                   )
                   .all()
-                  .map((r) => [r.id, [Boolean(r.open), Boolean(r.you)]] as const),
+                  .map((r) => [r.id, Boolean(r.open)] as const),
               );
-              const out = page.map((t) => ({
-                ...t,
-                open: flags.get(t.id)?.[0] ?? false,
-                needs_you: flags.get(t.id)?.[1] ?? false,
-              }));
+              const out = page.map((t) => ({ ...t, open: flags.get(t.id) ?? false }));
               return { counts, cases: out, total: counts[show] };
             }),
           );
@@ -283,7 +464,9 @@ export class CompanionsReaderRepository extends Context.Service<
               return found ? ([found, yield* readPolls] as [Task, Json[]]) : undefined;
             }),
           ),
-        tasks: (kind, outcome, who, page, limit) => {
+        trace: (id) => read(path, undefined, readTrace(id)),
+        chatSteps: (id) => read(path, [], readChatSteps(id)),
+        tasks: (kind, outcome, who, page, limit, q = '') => {
           const none: TaskPage = {
             counts: {
               kind: { all: 0, task: 0, review: 0, errand: 0 },
@@ -303,6 +486,8 @@ export class CompanionsReaderRepository extends Context.Service<
               const byKind = kind === 'all' ? [] : [eq(tasks.kind, kind)];
               const byOutcome = outcome === 'any' ? [] : [inArray(tasks.status, OUTCOME[outcome])];
               const byWho = who === undefined ? [] : [sql`${asker} = ${who}`];
+              const found = q.trim() ? wordsMatch(q.trim()) : undefined;
+              const byWords = found ? [found] : [];
               const countBy = (column: SQL | typeof tasks.kind, where: SQL[]): Map<string, number> =>
                 new Map(
                   db
@@ -313,8 +498,8 @@ export class CompanionsReaderRepository extends Context.Service<
                     .all()
                     .map((r) => [String(r.k ?? ''), r.n]),
                 );
-              const kinds = countBy(tasks.kind, [...byOutcome, ...byWho]);
-              const statuses = countBy(sql`${tasks.status}`, [...byKind, ...byWho]);
+              const kinds = countBy(tasks.kind, [...byOutcome, ...byWho, ...byWords]);
+              const statuses = countBy(sql`${tasks.status}`, [...byKind, ...byWho, ...byWords]);
               const asked = countBy(asker, []);
               const sum = (m: Map<string, number>): number => [...m.values()].reduce((a, b) => a + b, 0);
               const counts: TaskCounts = {
@@ -336,12 +521,12 @@ export class CompanionsReaderRepository extends Context.Service<
               };
               const total = counts.kind[kind];
               const at = limit > 0 ? Math.max(0, Math.min(page, Math.floor((total - 1) / limit))) : 0;
-              const filters = [...byKind, ...byOutcome, ...byWho];
-              const found =
+              const filters = [...byKind, ...byOutcome, ...byWho, ...byWords];
+              const shown =
                 limit > 0
                   ? yield* readTasks(false, filters.length ? and(...filters) : undefined, limit, at * limit)
                   : [];
-              return { counts, tasks: found, total, page: at };
+              return { counts, tasks: shown, total, page: at };
             }),
           );
         },

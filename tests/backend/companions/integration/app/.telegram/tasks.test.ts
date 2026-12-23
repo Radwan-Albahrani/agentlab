@@ -450,7 +450,7 @@ test('a file in a follow-up is passed on', async () => {
   const msg = t3log.sent[0]?.[1] ?? '';
   expect(msg).toContain('this one');
   expect(msg).toContain('invoice_1.pdf');
-  expect(msg).toContain('Files (saved for you)');
+  expect(msg).toContain('Attachments, downloaded for you');
 });
 
 test("the agent's outbox files are uploaded into the topic", async () => {

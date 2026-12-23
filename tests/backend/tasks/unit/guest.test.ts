@@ -6,14 +6,14 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chat, useSlack } from '#backend/src/features/channels/index.ts';
-import type { Transport } from '@agentlab/platform/chat';
+import type { ConversationKind, Transport } from '@agentlab/platform/chat';
+import { briefs } from '#backend/src/features/briefs/index.ts';
 import { COMP } from '#tests/backend/support/companion/env.ts';
 import { outbox } from '#backend/src/features/outbox/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import {
   key,
   ledger,
-  prompts,
   state,
   taskIn,
   tasking as tasks,
@@ -47,7 +47,9 @@ class FakeGuestApp {
     this.seen('guestClosed', c);
   };
   isDm = (c: string): boolean => !c.startsWith('-') && !c.startsWith('guest_');
+  contextKind = (c: string): ConversationKind => (this.isDm(c) ? 'dm' : 'group');
   name = (uid: string): string => (uid === HUDA ? 'Huda' : uid === OWNER ? 'Sam' : uid);
+  nameForAgent = (uid: string): string => this.name(uid);
   channelName = (): string => 'Family';
   botIn = (): boolean => true;
   channels = (): [] => [];
@@ -226,56 +228,54 @@ test('the app refuses the new thread: failed with its reason, and the conversati
 });
 
 test('the move is recorded for the owner', async () => {
-  const events: Json[] = [];
-  spyOn(COMP, 'event').mockImplementation((kind, title, more) => {
-    events.push({ kind, title, ...more });
-  });
+  const recorded = spyOn(COMP, 'sent');
   const task = guestTask();
   await agentSends(task, [{ type: 'message', to: 'private', text: 'In private.' }]);
-  const moved = events.find((e) => e['title'] === 'Moved to a private thread with Huda');
-  expect([moved?.['kind'], moved?.['detail']]).toEqual(['sent', 'In private.']);
+  const moved = recorded.mock.calls.map(([m]) => m).find((m) => m.title === 'Moved to a private thread with Huda');
+  expect([moved?.source, moved?.text]).toEqual(['message', 'In private.']);
 });
 
 test("a guest conversation's agent is told it may move to a private thread", () => {
+  const where = (channel: string): briefs.Conversation =>
+    briefs.conversationOf(channel, '5', { thread: true, msgs: [] });
   const base = {
     ask: 'send me the details in private',
     owner: 'Sam',
-    where: 'Family',
     lines: ['l'],
     files: [],
     folder: 'f',
     channels: [],
-    openPolls: '',
+    openPolls: [],
     guest: 'Huda',
-    conversation: GUEST,
   };
-  const colleague = prompts.task({ ...base, channel: GUEST });
+  const colleague = briefs.task({ ...base, conversation: where(GUEST) });
   expect(colleague).toContain('"private": when Huda asks to continue in private');
   expect(colleague).toContain('في الخاص');
   expect(colleague).toContain("new thread in Huda's private chat");
-  expect(prompts.task({ ...base, channel: GUEST, direct: true })).toContain('"private":');
-  expect(prompts.task({ ...base, channel: GUEST, guest: null })).toContain('"private":'); // the owner's own mention too
-  expect(prompts.task({ ...base, channel: 'C9', conversation: 'C9' })).not.toContain('"private"');
-  expect(prompts.task({ ...base, channel: '', conversation: 'D1' })).not.toContain('"private"');
+  expect(briefs.task({ ...base, conversation: where(GUEST), direct: true })).toContain('"private":');
+  expect(briefs.task({ ...base, conversation: where(GUEST), guest: null })).toContain('"private":'); // the owner's own mention too
+  expect(briefs.task({ ...base, conversation: where('C9') })).not.toContain('"private"');
+  expect(briefs.task({ ...base, conversation: where('D1') })).not.toContain('"private"');
 });
 
 test("in someone's private chat the agent is told so, not that it is a group", () => {
+  const where = (channel: string): briefs.Conversation =>
+    briefs.conversationOf(channel, '5', { thread: true, msgs: [] });
   const base = {
     ask: 'hello',
     owner: 'Sam',
-    where: 'a private chat',
     lines: [],
     files: [],
     folder: 'f',
     channels: [],
-    openPolls: '',
+    openPolls: [],
     guest: 'Huda',
     direct: true,
   };
-  const inPrivate = prompts.task({ ...base, channel: PRIVATE, conversation: PRIVATE });
+  const inPrivate = briefs.task({ ...base, conversation: where(PRIVATE) });
   expect(inPrivate).toContain('asked this in a private chat with someone');
   expect(inPrivate).not.toContain('added you to');
-  const inGroup = prompts.task({ ...base, channel: GUEST, conversation: GUEST });
+  const inGroup = briefs.task({ ...base, conversation: where(GUEST) });
   expect(inGroup).toContain('asked this in a group Sam added you to');
   expect(inGroup).not.toContain('private chat with someone');
 });

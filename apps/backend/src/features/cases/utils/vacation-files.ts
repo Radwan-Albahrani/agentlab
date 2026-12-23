@@ -7,7 +7,8 @@ import { bytesText } from '@agentlab/core/size-rules';
 import { config } from '@/core/companion-config.ts';
 import { fileText, pathExists, realPathOf, statOf } from '@/core/files.ts';
 import { IMAGE_MAX, IMAGE_TYPES } from '@/features/chats/index.ts';
-import { attachments, type Item, type prompts } from '@/features/tasks/index.ts';
+import type { briefs } from '@/features/briefs/index.ts';
+import { attachments, type Item } from '@/features/tasks/index.ts';
 
 const TEXT_TYPES = new Set(['.txt', '.md', '.csv']);
 const TEXT_MAX = 2000; // a text file is quoted to the check up to this size
@@ -16,8 +17,8 @@ const TEXT_FILES_MAX = 3;
 const SENT_IMAGES_MAX = Math.ceil(MAX_TRIAGE_IMAGES / 2);
 
 export interface ReviewFiles {
-  sent: prompts.VacationCheckFile[]; // what the check is told of the files the sender sent
-  shown: prompts.VacationCheckFile[]; // what it is told of the files that go with the reply
+  sent: briefs.VacationCheckFile[]; // what the check is told of the files the sender sent
+  shown: briefs.VacationCheckFile[]; // what it is told of the files that go with the reply
   images: string[]; // the images of both, as the agent sees their paths
 }
 
@@ -56,7 +57,7 @@ function describe(
   root: string,
   tally: Tally,
   imageLimit: number,
-): prompts.VacationCheckFile {
+): briefs.VacationCheckFile {
   const ext = extname(name).toLowerCase();
   const type = ext.slice(1).toUpperCase();
   if (path === null || !pathExists(path)) return { name, kind: 'other', label: `${type} file`, size: 'not saved' };

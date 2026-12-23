@@ -9,6 +9,7 @@ import { Verified, type VerifiedApi } from '@/core/verified.ts';
 import { NetworkSetupService, type NetworkSetup } from '@/features/network/index.ts';
 import { StacksImagesService, type StacksImages } from '@/features/stacks/index.ts';
 import { SetupPreflightService, type SetupPreflight } from './preflight.service.ts';
+import { SetupReadinessService, type SetupReadiness } from './readiness.service.ts';
 import type { Fails } from '@/core/utils/calling.ts';
 import {
   ENABLED,
@@ -58,6 +59,7 @@ export class SetupInstallService extends Context.Service<SetupInstallService, Se
     preflight: SetupPreflight,
     images: StacksImages,
     network: NetworkSetup,
+    readiness: SetupReadiness,
     target: InstallTarget = TARGET,
   ): SetupInstall {
     const unitsKey = (cfg: Cluster, configPath: string): Effect.Effect<string> =>
@@ -130,7 +132,8 @@ export class SetupInstallService extends Context.Service<SetupInstallService, Se
           });
           for (const line of out.split('\n')) if (line.startsWith('changed')) yield* util.say(`  ${line}`);
           if (rc) {
-            yield* util.warn(`host ${only} not updated (exit ${rc}): run agentctl install --only ${only}`);
+            const why = out.trim().split('\n').at(-1);
+            yield* util.warn(`host ${only} not updated (${why || `exit ${rc}`}): run agentctl install --only ${only}`);
             return;
           }
         }
@@ -196,9 +199,15 @@ export class SetupInstallService extends Context.Service<SetupInstallService, Se
           const env = stepEnv(cfg, configPath);
           const manual: string[] = [];
           const files = yield* steps();
+          let settled = false;
           for (const path of files) {
             const name = stepName(path);
             if (only?.length && !only.includes(name)) continue;
+            // once Docker is there and before the first step that runs a container: its DNS and its state
+            if (!settled && name !== 'docker') {
+              settled = true;
+              yield* readiness.settle(cfg);
+            }
             yield* util.say(`== ${name}`);
             if (name === 'cloudflared') yield* tunnelFirst(cfg, env, configPath);
             const [rc, out] = yield* util.run(['bash', path], { check: false, capture: OUT.json, env });
@@ -223,7 +232,7 @@ export class SetupInstallService extends Context.Service<SetupInstallService, Se
   static layer: Layer.Layer<
     SetupInstallService,
     never,
-    Util | Verified | SetupPreflightService | StacksImagesService | NetworkSetupService
+    Util | Verified | SetupPreflightService | StacksImagesService | NetworkSetupService | SetupReadinessService
   > = Layer.effect(
     SetupInstallService,
     Effect.gen(function* made() {
@@ -234,6 +243,7 @@ export class SetupInstallService extends Context.Service<SetupInstallService, Se
           yield* SetupPreflightService,
           yield* StacksImagesService,
           yield* NetworkSetupService,
+          yield* SetupReadinessService,
         ),
       );
     }),

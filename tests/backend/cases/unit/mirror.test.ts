@@ -397,6 +397,7 @@ test('a case can be copied again under a new head, from the first message', asyn
   const old = c.case?.copy?.ts;
   const before = bot.messages.length;
   expect(await cases.rebuildCopy(c)).toBe(true);
+  await settled(); // a sync that was running as the case began finishes first
   const next = c.case?.copy;
   expect(next?.ts).not.toBe(old);
   expect(next?.md).toBeTruthy();

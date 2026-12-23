@@ -120,6 +120,15 @@ export class ChatsBridgeController extends Context.Service<
               }),
             ),
           );
+          serve(scope, bridge.unsettle, (input, req) =>
+            run(
+              Effect.gen(function* unsettle() {
+                yield* mine(req, input.thread);
+                yield* t3().unsettle(input.thread).pipe(failing());
+                return { ok: true as const };
+              }),
+            ),
+          );
           serve(scope, bridge.escalate, (input, req) =>
             run(
               Effect.gen(function* escalate() {
@@ -192,6 +201,7 @@ export class ChatsBridgeController extends Context.Service<
                         summary: input.summary,
                         url: input.url,
                         head: input.head,
+                        findings: input.findings,
                       }
                     : { state: input.state, problem: input.problem };
                 const handed = yield* b.features.reviews.handBack(input.id, caller(req), answer, ctx.now());

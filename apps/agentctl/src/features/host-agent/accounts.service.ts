@@ -23,6 +23,8 @@ export interface HostAgentAccounts {
   ) => Effect.Effect<Output<C>, HostAgentCallError | Failed | TimeoutExpired>;
   // the projects in its T3, [] while its Accounts app can't say (before T3 has a database)
   readonly projects: (cfg: Cluster) => Effect.Effect<LiveProject[]>;
+  // whether its Accounts app answers (it does not before the unit has started it and T3 has made its database)
+  readonly answers: (cfg: Cluster) => Effect.Effect<boolean>;
   // a T3 project of the host agent's own
   readonly addProject: (cfg: Cluster, project: HostAgentProject) => Effect.Effect<void, Failed>;
   // A one-time T3 pairing link from the host's shell, made as the hub's Pair button makes one.
@@ -61,6 +63,12 @@ export class HostAgentAccountsService extends Context.Service<HostAgentAccountsS
         Effect.catch(() => Effect.succeed([])),
       );
 
+    const answers = (cfg: Cluster): Effect.Effect<boolean> =>
+      ask(cfg, runtime.projects, {}).pipe(
+        Effect.as(true),
+        Effect.catch(() => Effect.succeed(false)),
+      );
+
     const addProject = (cfg: Cluster, p: HostAgentProject): Effect.Effect<void, Failed> =>
       ask(cfg, runtime.addProject, { title: p.name, path: p.path }).pipe(
         Effect.asVoid,
@@ -83,7 +91,7 @@ export class HostAgentAccountsService extends Context.Service<HostAgentAccountsS
         return { url: made.url, expires: made.expires };
       });
 
-    return { ask, projects, addProject, pair };
+    return { ask, projects, answers, addProject, pair };
   }
 
   static layer: Layer.Layer<HostAgentAccountsService, never, Util> = Layer.effect(

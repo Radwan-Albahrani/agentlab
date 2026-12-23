@@ -9,6 +9,7 @@ import {
   ITEM_FIELDS,
   LINE_FIELDS,
   events,
+  messages,
   POLL_FIELDS,
   PULL_FIELDS,
   toColumns,
@@ -269,6 +270,10 @@ export function threadLines(): (typeof thread.$inferInsert)[] {
 
 export function taskCards(slack: string): (typeof tasks.$inferInsert)[] {
   const caseLink = 'https://example.slack.com/archives/D0OWNER/p2';
+  // a colleague's case has a copy in the owner's DM; an errand answers in the sender's own thread, so it has none
+  const dmHead = { ch: 'D0OWNER', ts: '2.1', md: '📋 Sara' };
+  const ownCase = JSON.stringify({ head: 'own', mode: 'private', copy: dmHead, private: { ch: 'D0OWNER', ts: '2.2' } });
+  const errandCase = JSON.stringify({ head: 'errand', mode: 'private', copy: null, private: dmHead });
   // where each chat started and why; t3 is from a companion too old to say
   const route = { project: '/workspace/app/apps/api', routeBy: 'named', routeWhy: 'the ask names "api"' } as const;
   const common = { requester: 'Sara', chatLink: slack, source: 'slack', updatedMs: inMs(NOW) };
@@ -290,6 +295,7 @@ export function taskCards(slack: string): (typeof tasks.$inferInsert)[] {
       party: 'colleague',
       phase: 'waiting_owner',
       caseLink,
+      case: ownCase,
     },
     {
       ...common,
@@ -306,6 +312,7 @@ export function taskCards(slack: string): (typeof tasks.$inferInsert)[] {
       party: 'colleague',
       phase: 'waiting_owner',
       caseLink,
+      case: ownCase,
     },
     {
       ...common,
@@ -320,6 +327,7 @@ export function taskCards(slack: string): (typeof tasks.$inferInsert)[] {
       party: 'errand',
       phase: 'answered',
       caseLink,
+      case: errandCase,
     },
     {
       ...common,
@@ -561,6 +569,93 @@ function companionDb(path: string): void {
   db.insert(thread).values(threadLines()).run();
   db.insert(events)
     .values(ev.map(([at, kind, title, task, to, detail, ok]) => ({ at: inMs(at), kind, title, task, to, detail, ok })))
+    .run();
+  // what the chat state manager did to t2's T3 chat: settled once answered, made active when it needed the owner again
+  const chatStep = (at: number, title: string, outcome: string, by: string) => ({
+    at: inMs(at),
+    kind: 'trace',
+    title,
+    task: 't2',
+    to: 'system',
+    detail: JSON.stringify({ step: 'chat', outcome, data: { thread: 'thread-t2', by } }),
+    ok: true,
+  });
+  db.insert(events)
+    .values([
+      chatStep(NOW - 230, 'Chat settled', 'it was answered', 'phase change'),
+      chatStep(NOW - 110, 'Chat made active', 'it waits on you', 'phase change'),
+    ])
+    .run();
+  // what went to people and channels: the sent and files events above, each with what produced it
+  db.insert(messages)
+    .values(
+      ev
+        .filter(([, kind]) => kind === 'sent' || kind === 'files')
+        .map(([at, kind, title, task, to, detail, ok]) => ({
+          at: inMs(at),
+          source: title.startsWith('Review')
+            ? ('review' as const)
+            : to?.startsWith('#')
+              ? ('post' as const)
+              : ('message' as const),
+          task,
+          to: to ?? '',
+          title,
+          text: kind === 'files' ? '' : detail,
+          files: kind === 'files' ? [detail] : [],
+          link: '',
+          ok,
+        })),
+    )
+    .run();
+  // what only the messages table holds: a team reminder, a vacation reply, the digest and a notice to its owner
+  db.insert(messages)
+    .values([
+      {
+        at: inMs(NOW - 1800),
+        source: 'reminder',
+        task: 't4',
+        to: 'Ali',
+        title: 'Reminded Ali',
+        text: "🌴 On Sara's behalf while they're away:\nThe release PR waits for your review: it is the last one for Friday.\n\nReply snooze to pause these.",
+        files: [],
+        link: '',
+        ok: true,
+      },
+      {
+        at: inMs(NOW - 3600),
+        source: 'vacation',
+        task: 't2',
+        to: 'Omar',
+        title: 'Message to Omar',
+        text: "🌴 On Sara's behalf while they're away:\nBack on Monday, I will answer then.",
+        files: [],
+        link: `${slack}77`,
+        ok: true,
+      },
+      {
+        at: inMs(NOW - 5000),
+        source: 'digest',
+        task: null,
+        to: 'you',
+        title: 'Vacation mode, the last day',
+        text: 'Reminded: Ali about the release PR.\n3 came in, 2 answered for you.',
+        files: [],
+        link: '',
+        ok: true,
+      },
+      {
+        at: inMs(NOW - 6000),
+        source: 'notice',
+        task: null,
+        to: 'you',
+        title: 'Test message on Slack',
+        text: 'A test from the hub: Scout reaches you here on Slack.',
+        files: [],
+        link: '',
+        ok: true,
+      },
+    ])
     .run();
   const { options, ...pollFields } = poll;
   db.insert(pollsTable)

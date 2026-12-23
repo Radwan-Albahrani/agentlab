@@ -11,6 +11,7 @@ import {
   companionLogs,
   companionPage,
   companionSecrets,
+  companionSent,
   companionTask,
   companionTasks,
   companionVacation,
@@ -33,7 +34,8 @@ export class CompanionsHubController extends Context.Service<
         route('GET', `${NAME}/cases`, COMPANION_OWN(), (v, m, q) =>
           companionCases(v, m[0] ?? '', str(q['show']) || 'all', int(q['limit'], 25)),
         ),
-        // ?kind=all|task|review|errand&outcome=any|done|failed|working&who=*|me|@Name&page=0&limit=12
+        route('GET', `${NAME}/sent`, COMPANION_OWN(['companion.delivered']), (v, m) => companionSent(v, m[0] ?? '')),
+        // ?kind=all|task|review|errand&outcome=any|done|failed|working&who=*|me|@Name&page=0&limit=12&q=words|owner/repo#N
         route('GET', `${NAME}/tasks`, COMPANION_OWN(), (v, m, q) =>
           companionTasks(
             v,
@@ -43,6 +45,7 @@ export class CompanionsHubController extends Context.Service<
             str(q['who']),
             Math.max(int(q['page'], 0), 0),
             Math.min(Math.max(int(q['limit'], 12), 1), 100),
+            str(q['q']),
           ),
         ),
         // one task with its whole ledger (its id is URL-encoded: 'C0ABC:1712.5')

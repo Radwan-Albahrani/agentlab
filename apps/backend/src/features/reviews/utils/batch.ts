@@ -4,19 +4,29 @@
 import { DAY_MS } from '@agentlab/platform/utils/time';
 import { chat } from '@/features/channels/index.ts';
 import type { Asker, ReviewBatch, ReviewEntry, ReviewStack } from './shapes.ts';
-import { REVIEW_ENDS, reviewState } from '@/features/reviews/review.machine.ts';
-import { config, state } from './host.ts';
+import { REVIEW_ENDS, reviewState, type WaitWhy } from '@/features/reviews/review.machine.ts';
+import { state } from './host.ts';
 import { now } from './lookup.ts';
-import { short } from './read.ts';
+
+// Why a review whose chat is paused waits, by the task's pause.
+export const PAUSED_WHY: Readonly<Record<string, WaitWhy>> = { limit: 'limit', signin: 'sign_in', slot: 'slot' };
+
+// Whether the entry was stopped for a newer review of its PR.
+export const superseded = (e: ReviewEntry): boolean => e.state === 'stopped' && Boolean(e.replaced_by);
 
 // The batch's entry for this PR while it is queued or running, or null.
 export function going(prId: string): ReviewEntry | null {
   return run().findLast((e) => e.id === prId && [null, 'asked'].includes(verdictOf(e))) ?? null;
 }
 
+// Whether the entry's review has not started: requested, or held by its job (waiting, with no chat yet).
+export function notStarted(e: ReviewEntry): boolean {
+  return !e.task && (e.state === 'requested' || e.state === 'waiting');
+}
+
 // The batch's entry for this PR while its job waits to start it, or null.
 export function queuedEntry(prId: string): ReviewEntry | null {
-  return run().find((e) => e.id === prId && e.state === 'queued') ?? null;
+  return run().find((e) => e.id === prId && notStarted(e)) ?? null;
 }
 
 // A review of this PR waits for its job to start it.
@@ -27,17 +37,6 @@ export function queued(prId: string): boolean {
 // The colleagues following this review.
 export function askers(e: ReviewEntry): Asker[] {
   return e.for ?? [];
-}
-
-// The Reviews switch is off and a colleague asked (`by`, the owner's approval aside): only reviews for others are
-// turned down, the owner's own run.
-export function barred(by: string | null | undefined, approvedBy?: string | null): boolean {
-  return Boolean(by) && !approvedBy && !config.reviewsOn();
-}
-
-// A review the switch turns down while off: colleagues follow it and the owner neither asked for nor approved it.
-export function barredEntry(e: ReviewEntry): boolean {
-  return !config.reviewsOn() && askers(e).length > 0 && !e.by_owner;
 }
 
 // Their name as the chat knows it now (it learns names after the first look), else as it was when they asked.
@@ -115,10 +114,4 @@ export function stacksNow(): ReviewStack[] {
 
 export function stackLabel(repo: string, number: number): string {
   return `${repo.split('/').at(-1)} stack #${number}`;
-}
-
-// A stack's line on the batch card.
-export function stackLine(s: ReviewStack): string {
-  const at = s.current ? ` · now ${short(s.current)}` : '';
-  return `:books: ${stackLabel(s.repo, s.number)} · ${s.seen.length} of ${s.size} taken${at} · one at a time`;
 }

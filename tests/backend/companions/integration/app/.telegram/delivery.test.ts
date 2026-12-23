@@ -445,7 +445,8 @@ test('a draft is previewed in a topic, posted, and then revised in place', async
   expect(st().posted?.channel).toBe('-100555');
   expect(st().posted?.files).toBeTruthy();
   const postedTs = Number(st().posted?.ts);
-  expect(body(api.of('editMessageText').at(-1) ?? {})).toContain('Posted to #Updates');
+  expect(api.of('editMessageText').some((c) => body(c).includes('Posted to #Updates'))).toBe(true);
+  expect(body(api.of('editMessageText').at(-1) ?? {})).toContain('Sent to #Updates'); // the head says it too
   // the owner replies in the topic: a revision starts, then the caption of the posted message is edited
   api.calls.length = 0;
   await feed(message('shorter please', { chat: priv(), message_thread_id: tid }));
@@ -465,7 +466,7 @@ test('a draft is previewed in a topic, posted, and then revised in place', async
   expect(String(edit['caption'])).not.toContain('Seeds history');
   expect(callsOf('sendPhoto').filter(([p]) => p['chat_id'] === -100555)).toEqual([]); // nothing re-posted
   expect(st().status).toBe('posted');
-  expect(body(api.of('editMessageText').at(-1) ?? {})).toContain('Updated the post in #Updates');
+  expect(api.of('editMessageText').some((c) => body(c).includes('Updated the post in #Updates'))).toBe(true);
 });
 
 test('a lost posted message id is looked up with findUpload', async () => {
@@ -497,7 +498,8 @@ test('a discarded draft posts nothing', async () => {
   api.calls.length = 0;
   await feed(callback(`draft_discard|${KEY}`, { mid: lastId, chat: priv() }));
   expect(sent(api, -100555)).toEqual([]);
-  expect(body(api.of('editMessageText').at(-1) ?? {})).toContain('Discarded');
+  expect(api.of('editMessageText').some((c) => body(c).includes('Discarded'))).toBe(true);
+  expect(body(api.of('editMessageText').at(-1) ?? {})).toContain('Declined'); // the head says it too
 });
 
 test('a draft with a video goes out as a video', async () => {

@@ -9,6 +9,7 @@ import {
   childrenOf,
   hasRunGoing,
   lastActivity,
+  markedLineage,
   modelOf,
   modeOf,
   pendingOf,
@@ -24,6 +25,7 @@ import type { Routing } from '@agentlab/core/bridge';
 import type { Activity, Project, WatchAsk, Watched, WorktreeUse } from '@agentlab/core/runtime';
 import { activity, NO_CHATS } from './db/activity.ts';
 import { chatRecord, readChats, routing, type ChatsRead } from './db/snapshot.ts';
+import { chatStates, type ChatState } from './db/states.ts';
 import { limited, settled, SETTLED_BY, type Limited } from './db/stopped.ts';
 import { landed, readTurn, startedWith } from './db/turns.ts';
 import { watch } from './db/watch.ts';
@@ -43,7 +45,7 @@ import { environmentId, serverStarted, type Json } from './runtime.ts';
 import { restart, up } from './server.ts';
 import { providerTiers, tiers } from './tiers.ts';
 
-export type { Pending, Turn, Watched, WatchAsk, Model, Pick, ProjectChat, ChatsRead, NoticeAsk, NoticeSent };
+export type { Pending, Turn, Watched, WatchAsk, Model, Pick, ProjectChat, ChatsRead, ChatState, NoticeAsk, NoticeSent };
 export type { Exec, ExecOptions, Run } from './cli.ts';
 
 // Where T3's files are: enough for reads.
@@ -95,6 +97,8 @@ export interface T3Reads {
   runs(thread: string): Effect.Effect<ChatRuns, T3Unreachable>;
   running(thread: string): Effect.Effect<boolean, T3Unreachable>; // a run of its own has no finished status
   children(thread: string): Effect.Effect<string[], T3Unreachable>;
+  // `mark` is in one of the first messages of the chat, or of the chat that started it, and so on up
+  marked(thread: string, mark: string): Effect.Effect<boolean, T3Unreachable>;
   activity(thread: string): Effect.Effect<number, T3Unreachable>; // its or a child's newest activity (epoch ms)
   landed(keys: readonly string[]): Effect.Effect<ReadonlySet<string>, T3Unreachable>; // keyed messages T3 has
   // the chat and the chats it started show no run going within waitMs (read each second): NotSettled when they still do
@@ -115,6 +119,7 @@ export interface T3Client extends T3Reads {
   configure(thread: string, selection: Json): Effect.Effect<void, T3Unreachable | T3Refused>; // next turn's model
   archive(thread: string): Effect.Effect<void, T3Unreachable | T3Refused>;
   settle(thread: string): Effect.Effect<void, T3Unreachable | T3Refused>; // out of the owner's way, still there
+  unsettle(thread: string): Effect.Effect<void, T3Unreachable | T3Refused>; // back in the owner's active list
   setMode(thread: string, mode: string): Effect.Effect<void, T3Unreachable | T3Refused>;
   respond(
     thread: string,
@@ -159,6 +164,8 @@ export interface T3Client extends T3Reads {
   // a companion's pass: its chats' snapshots by [thread, since] and the chats with an open run
   chats(chats: readonly [string, string][]): Effect.Effect<ChatsRead, T3Unreachable>;
   record(thread: string): Effect.Effect<Effect.Success<ReturnType<typeof chatRecord>>, T3Unreachable>;
+  // where each chat stands in the owner's list (settled, pinned, snoozed, archived or deleted, newest run)
+  chatStates(threads: readonly string[]): Effect.Effect<Record<string, ChatState>, T3Unreachable>;
   routing: Effect.Effect<Routing, T3Unreachable>; // its projects and newest chats, for routing a companion's chat
   restartServer: Effect.Effect<void, T3Refused>; // supervisord's restart of T3's server
   up: Effect.Effect<boolean>; // T3's server answers on its port
@@ -225,6 +232,13 @@ export function reads(where: Where): T3Reads {
         'children',
         { chat: thread },
         read('its children', (db) => childrenOf(db, thread)),
+        'onError',
+      ),
+    marked: (thread, mark) =>
+      op(
+        'marked',
+        { chat: thread },
+        read('its marks', (db) => markedLineage(db, thread, mark)),
         'onError',
       ),
     activity: (thread) =>
@@ -434,6 +448,12 @@ export function client(c: Config): T3Client {
         { chat: thread },
         Effect.asVoid(command('watch check settle', { type: 'thread.settle', threadId: thread })),
       ),
+    unsettle: (thread) =>
+      op(
+        'unsettle',
+        { chat: thread },
+        Effect.asVoid(command('companion unsettle', { type: 'thread.unsettle', threadId: thread, reason: 'user' })),
+      ),
     setMode: (thread, mode) =>
       op(
         'mode',
@@ -589,6 +609,13 @@ export function client(c: Config): T3Client {
         'record',
         { chat: thread },
         read('its record', (db) => chatRecord(db, thread)),
+        'onError',
+      ),
+    chatStates: (threads) =>
+      op(
+        'states',
+        { keys: threads.length },
+        ifDb('its chat states', (db) => chatStates(db, threads), {}),
         'onError',
       ),
     routing: op(

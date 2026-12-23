@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useCompanion, useNav, useVacation } from '@/shared/api/queries';
-import type { Companion, VacationRow, VacationStatus } from '@agentlab/core/hub-companions';
+import type { Companion, VacationInfo, VacationRow, VacationStatus } from '@agentlab/core/hub-companions';
 import { PLACE_DMS, VACATION_NOTE, VACATION_OFF, VACATION_ON, VACATION_UNTIL } from '@agentlab/core/vacation-rules';
 import { SEARCH_FROM, placeOn, placesOf, withPlace } from '@/features/companions/utils/places';
 import { dayLabel, dayMonth, dateLabel, timeOfDay } from '@/shared/utils/format';
@@ -39,15 +39,15 @@ const dayOf = (t: number) => {
   return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
 };
 
-/** A day input's value as the last second of that day, the reader's own, as the setting stores it. */
-const endOf = (day: string) => {
-  const [y = 0, m = 1, n = 1] = day.split('-').map(Number);
-  return new Date(y, m - 1, n, 23, 59, 59).toISOString();
-};
+/** Where it ends: 12 am on the day they are back (their zone, as the setting stores the day), or the exact moment an
+ * earlier release saved; '' without an end. */
+const endLine = ({ until, day }: Pick<VacationInfo, 'until' | 'day'>) =>
+  day ? `12 am, ${dayMonth(day)}` : until ? dateLabel(until) : '';
 
-/** "On until Dec 20", or "On" without an end, for the switch's line. */
-export const onLine = (until: number | null) =>
-  until ? `On until ${dayMonth(dayOf(until))}` : 'On until you turn it off';
+/** "On until Dec 20" (a phone's line is short: the 12 am is in the Back on section), or "On until you turn it off"
+ * without an end, for the switch's line. */
+export const onLine = ({ until, day }: Pick<VacationInfo, 'until' | 'day'>) =>
+  day ? `On until ${dayMonth(day)}` : until ? `On until ${dateLabel(until)}` : 'On until you turn it off';
 
 /** The switch, saved at once; asked in `asked` until the companion's page says the same. A refusal (no user token, a
  * channel it is not in) is said by the hub and the switch goes back. */
@@ -76,7 +76,7 @@ export function VacationSwitch({ d }: { d: Companion }) {
     <Group header="Vacation mode" footer={v.can === false ? v.why : undefined}>
       <SwitchRow
         title="Vacation mode"
-        detail={on ? onLine(v.until) : `Off. ${d.display} answers for you while it is on`}
+        detail={on ? onLine(v) : `Off. ${d.display} answers for you while it is on`}
         checked={on}
         disabled={v.can === false && !on}
         onCheckedChange={set}
@@ -100,7 +100,7 @@ export function VacationChip({ d }: { d: Companion }) {
     <Group>
       <Row
         icon={<GlyphTile icon="calendar" tone="accent" />}
-        title={`Vacation mode on${d.vacation.until ? ` until ${dayMonth(dayOf(d.vacation.until))}` : ''}`}
+        title={`Vacation mode ${onLine(d.vacation).replace(/^On/, 'on')}`}
         detail={d.mine ? `${d.display} answers for you` : undefined}
         chevron={d.mine}
         render={d.mine ? page(`/companions/${d.name}/vacation`) : undefined}
@@ -197,7 +197,7 @@ function Places({ d }: { d: Companion }) {
     <>
       <Group
         header="Where it answers"
-        footer={`${d.display} answers in direct messages and in every channel it is in, now or later, unless you turn the place off. It answers only what is for you: a direct message, a group chat with you, or a channel message that names you or replies to you in a thread. In a channel it answers in that thread, as itself.`}
+        footer={`${d.display} answers in direct messages and in every channel it is in, now or later, unless you turn the place off. It answers only what is for you: a direct message, a group chat with you, or a channel message that names you or replies to you in a thread, or a post in one of your team channels. In a channel it answers in that thread, as itself.`}
       >
         {all.length > SEARCH_FROM && (
           <Row
@@ -283,7 +283,8 @@ export function VacationPage({ d }: { d: Companion }) {
         title="Not on this companion"
       >{`${d.display} is not on Slack, which vacation mode needs.`}</EmptyState>
     );
-  const saveDay = (day: string) => void act(url(d), { key: VACATION_UNTIL, value: day ? endOf(day) : '' });
+  const saveDay = (day: string) => void act(url(d), { key: VACATION_UNTIL, value: day });
+  const tomorrow = dayOf(new Date(now).setDate(new Date(now).getDate() + 1));
   return (
     <>
       <Group
@@ -295,20 +296,23 @@ export function VacationPage({ d }: { d: Companion }) {
       >
         <SwitchRow
           title="Vacation mode"
-          detail={on ? onLine(v.until) : 'Off'}
+          detail={on ? onLine(v) : 'Off'}
           checked={on}
           disabled={v.can === false && !on}
           onCheckedChange={set}
         />
       </Group>
-      <Group header="Back on" footer="Vacation mode switches itself off at the end of that day, and you get a summary.">
+      <Group
+        header="Back on"
+        footer="Vacation mode switches itself off at 12 am on that day, your time, and you get a summary."
+      >
         <Row
           title={
             <TextField
               aria-label="Vacation ends"
               type="date"
-              value={v.until ? dayOf(v.until) : ''}
-              min={dayOf(now)}
+              value={v.day}
+              min={tomorrow}
               onChange={(e) => {
                 saveDay(e.target.value);
               }}
@@ -319,7 +323,7 @@ export function VacationPage({ d }: { d: Companion }) {
           <Row
             title="No end date"
             variant="action"
-            detail={`Now until ${dateLabel(v.until)}`}
+            detail={`Now until ${endLine(v)}`}
             render={press(() => {
               saveDay('');
             })}
@@ -356,7 +360,7 @@ export function VacationPage({ d }: { d: Companion }) {
           }}
         />
       )}
-      <TeamSettings d={d} />
+      <TeamSettings d={d} notes={read.data?.notes ?? []} />
       {read.data ? <Activity d={d} rows={read.data.rows} /> : <SkeletonRows count={3} />}
       {read.data && <TeamActivity d={d} rows={read.data.team} digest={read.data.digest} />}
     </>

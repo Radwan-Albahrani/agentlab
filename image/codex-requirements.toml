@@ -12,3 +12,12 @@ matcher = "^(spawn_agent|spawn_agents_on_csv|send_input|resume_agent|wait_agent|
 type = "command"
 command = "/usr/local/bin/use-t3-threads"
 timeout = 5
+
+# A review chat (and the chats it starts) may not write to GitHub, push or message anyone: only its own chats are refused.
+[[hooks.PreToolUse]]
+matcher = "^(Bash|mcp__.*)$"
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "/usr/local/bin/review-guard"
+timeout = 10

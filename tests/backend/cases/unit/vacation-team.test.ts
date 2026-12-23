@@ -2,7 +2,7 @@ import { OWNER, bot, chatsSettled, fresh, receive, setSettings } from '#tests/ba
 import { beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { TEAM_RUN_GAP_MS } from '@agentlab/core/vacation-rules';
+import { REMINDER_REPLY_VIA, TEAM_RUN_GAP_MS } from '@agentlab/core/vacation-rules';
 import { outbox } from '#backend/src/features/outbox/index.ts';
 import { COMP } from '#tests/backend/support/companion/env.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
@@ -20,12 +20,13 @@ import {
   state,
   taskIn,
   tasking,
+  tasksSince,
   type Json,
   type Task,
 } from '#backend/src/features/tasks/index.ts';
 import { agentSends, knowName } from '#tests/backend/support/companion/helpers-decisions.ts';
 import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
-import { events as eventsTable } from '@agentlab/platform/companion/tables';
+import { events as eventsTable, messages as messagesTable } from '@agentlab/platform/companion/tables';
 
 const MON_10 = Date.parse('2026-12-14T10:00:00Z');
 const SAT_10 = Date.parse('2026-12-19T10:00:00Z');
@@ -75,6 +76,7 @@ beforeEach(async () => {
   delete state.vacation;
   state.pulls = [];
   COMP.db.delete(eventsTable).run();
+  COMP.db.delete(messagesTable).run();
   for (const id of [OWNER, ...TEAMMATES]) await knowName(id);
   prompts = [];
   spyOn(t3, 'startThread').mockImplementation((_project, _title, prompt) => {
@@ -243,7 +245,7 @@ test('a look with nudges posts one summary to the owner, saying how many, and se
   expect(chatsSettled).toEqual(['T_TEAM']);
 });
 
-test('a failed look posts one failure message, and its chat stays open', async () => {
+test('a failed look posts one failure message, and its chat is settled like any finished one', async () => {
   on();
   const task = await look();
   await end(task, 'failed');
@@ -251,7 +253,7 @@ test('a failed look posts one failure message, and its chat stays open', async (
   expect(told).toHaveLength(1);
   expect(JSON.stringify(told[0])).toContain('The team look did not finish');
   expect(bot.deleted).toEqual([]);
-  expect(chatsSettled).toEqual([]);
+  expect(chatsSettled).toEqual(['T_TEAM']);
 });
 
 test('the agent asking the owner mid-look opens the thread then, and the look stays open until it is answered', async () => {
@@ -293,6 +295,7 @@ test('when a thread is open already the summary changes its head instead of post
   expect(task.thread_ts).toBe(head);
   expect(sentTo(OWNER_DM).filter((m) => JSON.stringify(m).includes('Looking at the team'))).toHaveLength(heads);
   expect(bot.updates.some((m) => JSON.stringify(m).includes('Looked at the team: 1 reminder sent'))).toBe(true);
+  expect(bot.updates.some((m) => JSON.stringify(m).includes('exact messages are under Sent'))).toBe(true);
   expect(bot.deleted).toEqual([]);
 });
 
@@ -313,6 +316,27 @@ test('a reminder that serves the instructions goes by the companions own DM, mar
   expect(item?.to).toBe('teammate');
   expect(item?.nudge?.keys).toEqual(['pr:o/r#7:review']);
   expect(events('vacation_team_nudged')).toHaveLength(1);
+  // the one record of what went: who, the exact text as posted, and what produced it
+  const [record, ...others] = COMP.db.select().from(messagesTable).all();
+  expect(others).toEqual([]);
+  expect(record).toMatchObject({ source: 'reminder', task: keyOf(task), to: chat.name('U_ALI'), files: [] });
+  expect(record?.link).toContain('/archives/D_U_ALI/p'); // the owner opens the exact message from Sent
+  expect(record?.text).toContain('behalf while they');
+  expect(record?.text).toContain('PR waits for review (pr:o/r#7:review)');
+});
+
+test('a reminder that is held, or fails to go, leaves no record of a message', async () => {
+  on();
+  const task = await look();
+  await agentSends(task, [nudge(OWNER, ['d'])]); // the person themself is no teammate: refused
+  // the refusal told to the owner is a notice, the only record
+  expect(
+    COMP.db
+      .select()
+      .from(messagesTable)
+      .all()
+      .map((m) => m.source),
+  ).toEqual(['notice']);
 });
 
 test('the agent may name a teammate by name or @mention; a stranger, the person and "owner" are refused', async () => {
@@ -443,6 +467,34 @@ test('outside the working hours or on a weekend the agents message is held', asy
   expect(ledger.items(task).every((i) => i.state === 'refused')).toBe(true);
 });
 
+test("a reminder repeating the person's private digest notes is held, and says why; one that only shares a few words goes", async () => {
+  on();
+  reply.record().active = true; // a stay that is under way: its first pass would clear the notes
+  reply.record().notes = [
+    { at: MON_10, text: 'Payments matter more than the docs this week, so let the docs slide completely' },
+    { at: MON_10, text: `${chat.name('U_BO')} is struggling since the move, go easy on them for now` },
+  ];
+  const task = await look();
+  // eight words of the first note, word for word
+  await agentSends(task, [
+    nudge('U_ALI', ['a'], { text: 'FYI: payments matter more than the docs this week, so please review' }),
+  ]);
+  // a note about Bo, quoted to Ali: held on four words
+  await agentSends(task, [
+    nudge('U_ALI', ['b'], { text: 'Heads up: struggling since the move, so the PR may be late' }),
+  ]);
+  expect(sentTo('D_U_ALI')).toEqual([]);
+  const held = ledger.items(task).filter((i) => i.state === 'refused');
+  expect(held.map((i) => i.history.at(-1)?.[2])).toEqual([
+    'it repeats a note you kept for your digest',
+    'it repeats a private note about another teammate',
+  ]);
+  expect(events('vacation_team_nudged')).toEqual([]);
+  // the reminder's own words, with the two words "payments matter" in them, go
+  await agentSends(task, [nudge('U_ALI', ['c'], { text: 'Payments matter: your PR waits for review' })]);
+  expect(sentTo('D_U_ALI')).toHaveLength(1);
+});
+
 test('instructions gate it: nothing outside them is sent unless it is urgent', async () => {
   on();
   const task = await look();
@@ -501,6 +553,38 @@ test('a teammate replying snooze stops the reminders for three days, and is told
   expect(ledger.items(task).at(-1)?.state).toBe('sent');
 });
 
+test('a teammate answering a reminder opens a case in the owners DM whose first message is the reminder, once', async () => {
+  on();
+  const task = await look();
+  await agentSends(task, [nudge('U_ALI', ['pr:o/r#7:review'])]);
+  const [row] = COMP.db.select().from(messagesTable).all();
+  const opened = (): Task[] => tasksSince(0).filter((t) => t.audit?.via === REMINDER_REPLY_VIA);
+  expect(opened()).toEqual([]);
+  // a teammate the companion works for: their reply is a message to it, which the reminder it follows starts
+  setSettings({ vacation: false, access: ['U_ALI'] });
+  await say('U_ALI', 'Thanks, I will look today');
+  await settled();
+  const [reply] = opened();
+  expect(reply?.case).toBeTruthy();
+  expect(reply && ledger.items(reply)[0]).toMatchObject({ kind: 'message', state: 'sent', text: row?.text });
+  // the reminder is spent: a second reply is a plain message, not another case about it
+  await say('U_ALI', 'One more thing');
+  await settled();
+  expect(opened()).toHaveLength(1);
+});
+
+test('with vacation mode on, a reply to a reminder carries the reminder into the errand it becomes', async () => {
+  on();
+  const task = await look();
+  await agentSends(task, [nudge('U_ALI', ['pr:o/r#7:review'])]);
+  const [row] = COMP.db.select().from(messagesTable).all();
+  await say('U_ALI', 'Thanks, I will look today');
+  await settled();
+  const [waiting] = Object.values(reply.record().pending);
+  expect(waiting?.user).toBe('U_ALI');
+  expect(waiting?.reminder).toBe(row?.text);
+});
+
 test('"snooze 5 days" is five; anyone outside the team, and other words, are not a snooze', async () => {
   on();
   await say('U_ALI', 'snooze for 5 days');
@@ -511,9 +595,9 @@ test('"snooze 5 days" is five; anyone outside the team, and other words, are not
   expect(team.team().snoozed['U_BO']).toBeUndefined();
 });
 
-// --- the digest -----------------------------------------------------------------------------------------------------
+// --- raw material for the digest ------------------------------------------------------------------------------------
 
-test('the progress report is kept for the digest, and the digest carries it with the counts', async () => {
+test('a look keeps its report lines and the reminders it sent as raw material for the digest, and posts nothing', async () => {
   on();
   const task = await look();
   await agentSends(task, [
@@ -521,15 +605,31 @@ test('the progress report is kept for the digest, and the digest carries it with
     { type: 'message', to: 'report', text: '- Ali: merged the retry PR\n- Bo: blocked on the API key' },
   ]);
   expect(team.team().report).toEqual(['Ali: merged the retry PR', 'Bo: blocked on the API key']);
-  expect(sentTo('D_OWNER').some((m) => JSON.stringify(m).includes('merged the retry PR'))).toBe(false); // nothing yet
-  reply.record().active = true;
-  await vacation.digest('daily');
-  const digest = sentTo('D_OWNER')
-    .map((m) => JSON.stringify(m))
-    .find((m) => m.includes('Vacation mode, the last day'));
-  expect(digest).toContain('Team: Ali: merged the retry PR');
-  expect(digest).toContain('1 reminder sent to the team');
-  expect(team.team().report).toEqual([]);
+  expect(team.team().reminded).toEqual([
+    { to: chat.name('U_ALI'), text: 'PR waits for review (a)', matters: 'The release must not slip' },
+  ]);
+  expect(sentTo('D_OWNER')).toEqual([]);
+});
+
+test('a look is told what earlier looks of the day reported, and asked for only what is new, in a few words', async () => {
+  on();
+  const first = await look();
+  await agentSends(first, [{ type: 'message', to: 'report', text: '- Sam: merged the retry PR' }]);
+  await team.start(MON_10 + 5 * HOUR);
+  expect(prompts).toHaveLength(2);
+  expect(prompts[0]).not.toContain('Already reported today');
+  expect(prompts[1]).toContain('Already reported today');
+  expect(prompts[1]).toContain('- Sam: merged the retry PR');
+  expect(prompts[1]).toContain('what is NEW');
+});
+
+test("the owner's notes reach the next look next to the goals", async () => {
+  on();
+  reply.record().active = true; // a stay that is under way: its first pass would clear the notes of an earlier one
+  reply.record().notes = [{ at: MON_10, text: 'Payments matter more than the docs this week' }];
+  await look();
+  expect(prompts[0]).toContain(`Notes ${chat.name(OWNER)} added`);
+  expect(prompts[0]).toContain('Payments matter more than the docs this week');
 });
 
 // --- who sees what --------------------------------------------------------------------------------------------------
@@ -542,15 +642,15 @@ test('the person sees the team, what is missing for each, and the goals; an admi
     [{ key: 'vacation_matters' }, 'Release first'],
     [{ key: 'github_people' }, [{ github: 'ali-dev', slack: 'U_ALI' }]],
   ] as never;
-  const mine = vacationInfo(settings, [], true) as Json;
+  const mine = vacationInfo(settings, [], true, 'UTC') as Json;
   expect(mine['team']).toEqual([
     { id: 'U_ALI', github: ['ali-dev'], missing: [] },
     { id: 'U_BO', github: [], missing: ['github'] },
   ]);
   expect(mine['matters']).toBe('Release first');
   expect(mine['schedule']).toBeUndefined();
-  const admin = vacationInfo(settings, [], false) as Json;
-  expect(Object.keys(admin).sort()).toEqual(['on', 'until']);
+  const admin = vacationInfo(settings, [], false, 'UTC') as Json;
+  expect(Object.keys(admin).sort()).toEqual(['day', 'on', 'until']);
 });
 
 test('the team cannot hold the person, nor someone outside Slack', () => {

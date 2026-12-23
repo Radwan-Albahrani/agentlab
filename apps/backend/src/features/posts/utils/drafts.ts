@@ -5,20 +5,16 @@ import { pause } from '@agentlab/platform/io/time';
 import { errorText } from '@agentlab/platform/utils/text';
 import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { fileText, folderNames, mtimeNsOf, pathExists, statOf } from '@/core/files.ts';
-import { chat } from '@/features/channels/index.ts';
+import type { PostOptions } from '@agentlab/platform/chat';
+import { briefs } from '@/features/briefs/index.ts';
+import { aimAt, chat, send, sentError, upload } from '@/features/channels/index.ts';
+import { conversations, head as headOf, type HeadFacts } from '@/features/conversations/index.ts';
+import { say } from '@agentlab/platform/chat/when';
 import { COMP, config, log, owner, publishChannel } from '@/core/companion-config.ts';
 import { notices } from '@/features/outbox/index.ts';
-import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
-import {
-  moveDraft,
-  buttons,
-  prompts,
-  save,
-  state,
-  type Button,
-  type Draft,
-  type Json,
-} from '@/features/tasks/index.ts';
+import { chatState } from '@/features/chat-state/index.ts';
+import { projects } from '@/features/chats/index.ts';
+import { moveDraft, buttons, later, save, state, type Button, type Draft, type Json } from '@/features/tasks/index.ts';
 import { CAPTION_MAX, chars, firstSentence, quote } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 
@@ -93,22 +89,60 @@ function tooBig(paths: Iterable<string>): string {
   return '';
 }
 
-// Post text plus screenshots (or a video) as one message; returns where it landed.
-async function send(
+// What a draft's message is in the record: its preview to the owner, or the update posted to the channel.
+interface Delivery {
+  source: 'notice' | 'post';
+  audience: 'owner' | 'thread'; // the preview is the owner's alone; the update is for everyone in its channel
+  to: string;
+  title: string;
+}
+
+const PREVIEW: Delivery = { source: 'notice', audience: 'owner', to: 'you', title: 'Draft preview' };
+
+// Post text plus screenshots (or a video) as one message, recorded once; returns where it landed.
+async function deliver(
   channel: string,
   textMd: string,
   images: string[],
   threadTs: string | null = null,
+  as: Delivery = PREVIEW,
 ): Promise<Posted> {
+  const message = { ...as, text: textMd, channel, thread: threadTs };
   if (images.length) {
     const problem = tooBig(images);
     if (problem) throw new Error(problem);
     const since = Date.now() - 5 * SECOND_MS;
-    const landed = await chat.upload(channel, threadTs, images, textMd, !threadTs); // a video: processed
-    const ts = threadTs ? null : landed || (await findUpload(channel, since));
+    let ts: string | null = null;
+    await send({
+      ...message,
+      filesOnly: true,
+      upload: async () => {
+        const to = aimAt(channel, threadTs, as.audience);
+        const landed = await upload(to, images, textMd, !threadTs); // a video: processed
+        ts = threadTs ? null : landed || null;
+        return images.map((i) => basename(i));
+      },
+      landed: async () => {
+        if (!ts && !threadTs) ts = await findUpload(channel, since);
+        return ts;
+      },
+    });
     return { channel, ts, files: true, ...(chars(textMd) > CAPTION_MAX ? { apart: true } : {}) };
   }
-  return { channel, ts: await chat.post(channel, threadTs, firstSentence(textMd, 300), { md: textMd }) };
+  const notify = firstSentence(textMd, 300);
+  return { channel, ts: await send({ ...message, notify, post: { md: textMd } }) };
+}
+
+// A line to the owner in a draft's thread, recorded.
+function tell(dm: string, thread: string | null, title: string, post: PostOptions): Promise<string | null> {
+  return send({
+    source: 'notice',
+    to: 'you',
+    title,
+    text: post.md ?? post.note ?? title,
+    ...aimAt(dm, thread, 'owner'),
+    post,
+  });
 }
 
 // draft key -> the ready.json mtime already reported as too big to preview. Exported for tests.
@@ -217,12 +251,12 @@ async function preview(key: string): Promise<void> {
   // a draft's thread stays where it began; a new one goes where approvals go, from the app it posts to
   const to = publishChannel() || null;
   const title = str(meta['title'] ?? key);
-  const dm = st?.dm ?? (await notices.place('approval', null, to, notices.about(to, 'post', null, '', title)))[0];
+  const dm = st?.dm ?? (await notices.place('approval', null, to, notices.about(to, 'post', null, '', title))).channel;
   const problem = tooBig(images);
   if (problem) {
     if (refused.get(key) !== mtime) {
       refused.set(key, mtime);
-      await chat.post(dm, st?.thread ?? null, `Product update draft ${key} not previewed`, {
+      await tell(dm, st?.thread ?? null, `Product update draft ${key} not previewed`, {
         md: `:warning: **Product update draft ${key} can't be previewed:** ${problem}`,
       });
       log.warn('draft refused', key, problem);
@@ -230,17 +264,21 @@ async function preview(key: string): Promise<void> {
     return;
   }
   if (!st) {
-    const [head] = await chat.startThread(dm, `Product update: ${title}`, `Product update draft: ${title}`, {
-      md: `**:newspaper: Product update draft ready:** ${title}`,
-      note: 'The preview below is exactly what will be posted.',
+    const opening: conversations.Opening = { dm, ts: '' };
+    await conversations.update(opening, {
+      kind: 'draft',
+      me: config.NAME,
+      topic: title,
+      phase: 'held',
+      status: { held: { n: 1, question: false }, talk: 'this thread' },
     });
-    st = { revision: 0, dm, thread: head, buttons: null, status: 'pending' };
+    st = { revision: 0, dm, thread: opening.ts, buttons: null, status: 'pending', topic: title };
     state.drafts[key] = st;
   } else if (st.buttons) {
     // a preview that never finished is tried again quietly, never as a new revision
-    await chat.post(dm, st.thread ?? null, 'Revised draft', { note: `:pencil2: Revision ${rev}` });
+    await tell(dm, st.thread ?? null, 'Revised draft', { note: `:pencil2: Revision ${rev}` });
   }
-  await send(dm, textMd, images, st.thread ?? null);
+  await deliver(dm, textMd, images, st.thread ?? null);
   const old = st.buttons;
   if (old) {
     await chat.update(dm, old, 'Replaced by a newer revision', {
@@ -249,7 +287,7 @@ async function preview(key: string): Promise<void> {
   }
   const [headMd, foot, items] = choices(key, rev, st, hasVideo(images), dm);
   const ts = chat.must(
-    await chat.post(dm, st.thread ?? null, 'Post or discard this draft', {
+    await tell(dm, st.thread ?? null, 'Post or discard this draft', {
       md: headMd,
       note: foot,
       buttons: items,
@@ -296,15 +334,23 @@ export async function revise(key: string, st: Draft, text: string, ts: string): 
   const dm = st.dm ?? '';
   const thread = st.thread ?? null;
   if (st.status === 'discarded') {
-    await chat.post(dm, thread, 'Discarded', { note: 'This draft was discarded, so there is nothing to change.' });
+    await tell(dm, thread, 'Discarded', { note: 'This draft was discarded, so there is nothing to change.' });
     return false;
   }
   await chat.react(dm, ts, 'eyes');
   const next = (st.revision ?? 0) + 1;
-  const [tid, err] = await t3.startThread(
+  const [tid, err] = await chatState.open(
+    { type: 'draft', key: `${key}#${next}` },
     (await projects.route('draft')).project,
     `Revise product update ${key}`,
-    prompts.reviseDraft(agentDraftsFolder(), key, chat.name(owner()), chat.readable(text), next, draftHasVideo(key)),
+    briefs.draftRevision(
+      agentDraftsFolder(),
+      key,
+      chat.nameForAgent(owner()),
+      chat.readable(text),
+      next,
+      draftHasVideo(key),
+    ),
     `draft-${key}-${next}-${ts}`.replaceAll(':', '-'), // the owner's message names the revision: a retry gets its chat
   );
   await chat.react(dm, ts, 'eyes', true);
@@ -312,10 +358,12 @@ export async function revise(key: string, st: Draft, text: string, ts: string): 
     await chat.react(dm, ts, 'pencil2');
     // a pending or previewed draft just gets its next revision
     if (st.status === 'posted') st.status = moveDraft(st.status, { type: 'revise' });
+    st.chat = next; // the chats of older revisions are done with
     save();
+    later('chat state', () => chatState.changed(key)); // the draft is being revised now: the chat's record moved on
     return true;
   }
-  await chat.post(dm, thread, `:warning: Couldn't start the revision: ${err}`);
+  await tell(dm, thread, "Couldn't start the revision", { md: `:warning: Couldn't start the revision: ${err}` });
   return false;
 }
 
@@ -327,7 +375,7 @@ export function change(key: string, text: string): Promise<boolean> {
     if (!st) return false;
     const dm = st.dm ?? '';
     const ts = chat.must(
-      await chat.post(dm, st.thread ?? null, `Change: ${text}`, {
+      await tell(dm, st.thread ?? null, `Change: ${text}`, {
         md: `:pencil2: **Change from the hub**\n${quote(text)}`,
       }),
       'the change',
@@ -364,40 +412,59 @@ export function finish(key: string, posting: boolean): Promise<void> {
       return;
     }
     if (posting && !channel) {
-      await chat.post(dm, thread, ':warning: No product updates channel yet: set one on the hub, then tap again.');
+      await tell(dm, thread, 'No product updates channel', {
+        md: ':warning: No product updates channel yet: set one on the hub, then tap again.',
+      });
       return;
     }
     if (posting) {
       const d = join(draftsFolder(), key);
       const [textMd, images] = files(d, readMeta(d));
+      const where = `#${chat.channelName(channel) || channel}`;
       try {
-        st.posted = await send(channel, textMd, images);
+        const sent = await deliver(channel, textMd, images, null, {
+          source: 'post',
+          audience: 'thread',
+          to: where,
+          title: `Product update posted to ${where}`,
+        });
+        if (sent.ts === null && !sent.files) throw new Error(sentError() || `${chat.APP()} did not take it`);
+        st.posted = sent;
       } catch (error) {
-        await chat.post(
-          dm,
-          thread,
-          `:warning: Posting failed: ${errorText(error).slice(0, 300)}. Is ${config.NAME} in ${chat.channelRef(channel)}?`,
-        );
+        await tell(dm, thread, 'Posting failed', {
+          md: `:warning: Posting failed: ${errorText(error).slice(0, 300)}. Is ${config.NAME} in ${chat.channelRef(channel)}?`,
+        });
         return;
       }
       st.status = moveDraft(st.status, { type: 'post' });
       await chat.update(dm, btn, 'Posted', {
         note: `:white_check_mark: Posted to ${chat.channelRef(channel)} (revision ${st.revision ?? 0}).`,
       });
+      await settleHead(st, key, 'sent', { to: chat.channelRef(channel) });
     } else {
       st.status = moveDraft(st.status, { type: 'discard' });
       await chat.update(dm, btn, 'Discarded', {
         note: `:wastebasket: Discarded (revision ${st.revision ?? 0}). Nothing was posted.`,
       });
+      await settleHead(st, key, 'done', { ended: 'declined' });
     }
     log.info('draft', key, st.status);
-    const where = `#${chat.channelName(channel) || channel}`;
-    COMP.event(posting ? 'sent' : 'skipped', `Product update ${posting ? `posted to ${where}` : 'discarded'}`, {
-      ...(posting ? { to: where } : {}),
-      detail: `revision ${st.revision ?? 0}`,
-    });
+    if (!posting) COMP.event('skipped', 'Product update discarded', { detail: `revision ${st.revision ?? 0}` });
     save();
+    later('chat state', () => chatState.changed(key)); // every revision chat of the draft is done with
   });
+}
+
+// The draft's head, said again as the draft ends: posted, discarded or kept, never "waiting for you" after the owner decided.
+async function settleHead(
+  st: Draft,
+  key: string,
+  phase: NonNullable<HeadFacts['phase']>,
+  status: HeadFacts['status'],
+): Promise<void> {
+  if (!st.dm || !st.thread) return;
+  const h = headOf({ kind: 'draft', me: config.NAME, topic: st.topic ?? key, phase, status: { at: say(), ...status } });
+  await chat.update(st.dm, st.thread, h.text, { md: h.md, note: h.note });
 }
 
 async function finishEdit(st: Draft, key: string, btn: string, updating: boolean): Promise<void> {
@@ -407,7 +474,9 @@ async function finishEdit(st: Draft, key: string, btn: string, updating: boolean
     await chat.update(dm, btn, 'Kept', {
       note: `:no_entry_sign: Kept the post as it was (revision ${st.revision ?? 0}).`,
     });
+    await settleHead(st, key, 'done', {});
     save();
+    later('chat state', () => chatState.changed(key));
     return;
   }
   const textMd = textOf(join(draftsFolder(), key));
@@ -416,7 +485,7 @@ async function finishEdit(st: Draft, key: string, btn: string, updating: boolean
     channel = await edit(st, textMd);
   } catch (error) {
     // still editing: the owner can tap again
-    await chat.post(dm, st.thread ?? null, 'Edit failed', {
+    await tell(dm, st.thread ?? null, 'Edit failed', {
       note: `:warning: Updating the post failed: ${errorText(error).slice(0, 300)}`,
     });
     return;
@@ -425,10 +494,21 @@ async function finishEdit(st: Draft, key: string, btn: string, updating: boolean
   await chat.update(dm, btn, 'Updated', {
     note: `:pencil2: Updated the post in ${chat.channelRef(channel)} (revision ${st.revision ?? 0}).`,
   });
+  await settleHead(st, key, 'sent', { to: chat.channelRef(channel) });
   log.info('draft', key, 'edited');
   const where = `#${chat.channelName(channel) || channel}`;
-  COMP.event('sent', `Product update edited in ${where}`, { to: where, detail: `revision ${st.revision ?? 0}` });
+  COMP.sent({
+    source: 'post',
+    to: where,
+    title: `Product update edited in ${where}`,
+    text: textMd,
+    link: chat.messageLink(channel, st.posted?.ts ?? null),
+    channel,
+    ts: st.posted?.ts ?? null,
+    thread: null,
+  });
   save();
+  later('chat state', () => chatState.changed(key));
 }
 
 export function register(): void {

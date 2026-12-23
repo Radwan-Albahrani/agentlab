@@ -16,6 +16,7 @@ export const INSTRUCTIONS = [
   '- Secrets never go through you or a tool argument: ask with request_secret (delivery file) and pipe the file to ' +
     '`channel secret <channel> <key> < "$file"`, which checks the token with the app before it stores it.',
   '- After create and attach, wait_live says when the channel is live, or why not.',
+  '- When anyone asks about your usage, limits or how much you have left, call usage: it reads your account pool.',
 ].join('\n');
 
 const channelArg = z.string().describe('the channel id (list shows them)');
@@ -147,6 +148,16 @@ export function server(tools: ChannelTools): McpServer {
       annotations: read,
     },
     ({ channel, query }) => tools.people(channel, query),
+  );
+  s.registerTool(
+    'usage',
+    {
+      description:
+        'Your own usage: each account in your pool (account 1, 2, ...) with each window (5 hours, week): percent used ' +
+        'and left, and when it resets (ISO time and "in 2h 10m").',
+      annotations: read,
+    },
+    () => tools.usage(),
   );
   return s;
 }

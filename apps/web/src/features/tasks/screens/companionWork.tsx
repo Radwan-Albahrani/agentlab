@@ -1,25 +1,37 @@
-import { useState } from 'react';
+import { useDeferredValue, useState } from 'react';
+import { useNavigate } from 'react-router';
 import { openOutside } from '@/shared/api/embed';
-import { useCompanionTasks } from '@/shared/api/queries';
+import { useCompanionSent, useCompanionTasks } from '@/shared/api/queries';
 import { useOpenT3 } from '@/shared/api/t3';
-import type { Channel, Companion, Poll, Task, TaskKindFilter, TaskOutcome } from '@agentlab/core/hub-companions';
-import type { Event } from '@agentlab/core/hub-parts';
+import type {
+  Channel,
+  Companion,
+  Poll,
+  SentMessage,
+  Task,
+  TaskKindFilter,
+  TaskOutcome,
+} from '@agentlab/core/hub-companions';
 import { lastMove, taskStep } from '@/shared/utils/agentState';
 import {
   askers,
   chatApp,
   delivery,
+  fromOptions,
   pausedLabel,
   pollSummary,
   SENT_FILTERS,
+  sentFrom,
   sentTo,
   slackPlain,
+  sourceWord,
   TASK_KINDS,
+  PHASE_PILL,
   TASK_OUTCOMES,
-  TASK_PILL,
   taskAge,
   taskWho,
   WAITING,
+  type SentFrom,
   type SentTo,
 } from '@/shared/utils/companion';
 import { ago, capitalize, dayLabel, fromLocalInput, pct, plural, timeOfDay, toLocalInput } from '@/shared/utils/format';
@@ -46,6 +58,7 @@ import {
   Icon,
   Progress,
   Row,
+  SearchField,
   SegmentedControl,
   SegmentedControlItem,
   SkeletonRows,
@@ -58,8 +71,6 @@ import { Decide } from './decide';
 import { EventGroup } from '@/shared/components/events';
 
 const KIND_ICON: Record<string, string> = { errand: 'send', task: 'chat', review: 'branch' };
-
-const RUNNING = new Set<string>(['working', 'paused', 'waiting']);
 
 /** What stopping a task is called: a review's or a task's. */
 export const stopLabel = (kind: Task['kind']) => (kind === 'review' ? 'Stop review' : 'Stop task');
@@ -84,8 +95,15 @@ export function useStopTask(d: Companion) {
 }
 
 /** A task's ways out: its chat in the app, its T3 chat, and for its owner a Stop while it runs. */
-function taskActions(t: Task, app: string, openT3: (href: string) => () => void, stop?: () => void) {
+function taskActions(
+  t: Task,
+  app: string,
+  openT3: (href: string) => () => void,
+  stop?: () => void,
+  trace?: () => void,
+) {
   return [
+    ...(trace ? [{ label: 'Open the trace', icon: 'clock', onSelect: trace }] : []),
     ...(t.slack
       ? [{ label: `Open in ${app}`, icon: 'chat', onSelect: () => window.open(t.slack, '_blank', 'noopener') }]
       : []),
@@ -98,7 +116,7 @@ function taskActions(t: Task, app: string, openT3: (href: string) => () => void,
         openOutside(url);
       },
     })),
-    ...(stop && RUNNING.has(t.status)
+    ...(stop && t.capabilities.stop.ok
       ? [{ label: stopLabel(t.kind), icon: 'close', danger: true, onSelect: stop }]
       : []),
   ];
@@ -139,8 +157,8 @@ export function WorkingRows({ d, pinned }: { d: Companion; pinned?: boolean }) {
                 .join(' · ')}
               trailing={
                 pinned ? (
-                  <Status tone={t.status === 'working' ? 'info' : 'warn'} live={t.status === 'working'}>
-                    {TASK_PILL[t.status]?.[0] ?? t.status}
+                  <Status tone={PHASE_PILL[t.view.phase][1]} live={t.view.phase === 'drafting'}>
+                    {PHASE_PILL[t.view.phase][0]}
                   </Status>
                 ) : (
                   actions.length > 0 && <RowMenu label={`${t.title}: open`} actions={actions} />
@@ -360,11 +378,14 @@ export function TaskHistory({ d }: { d: Companion }) {
   const now = useNow(60_000);
   const app = chatApp(d.app).name;
   const openT3 = useOpenT3();
+  const navigate = useNavigate();
   const [kind, setKind] = useState<TaskKindFilter>('all');
   const [outcome, setOutcome] = useState<TaskOutcome>('any');
   const [who, setWho] = useState('*');
   const [count, setCount] = useState(PAGE);
-  const got = useCompanionTasks(d.name, { kind, outcome, who, page: 0, limit: count }).data;
+  const [words, setWords] = useState('');
+  const q = useDeferredValue(words.trim());
+  const got = useCompanionTasks(d.name, { kind, outcome, who, page: 0, limit: count, q }).data;
   if (!got) return <SkeletonRows count={6} />;
   const pick =
     <V extends string>(set: (v: V) => void) =>
@@ -373,10 +394,24 @@ export function TaskHistory({ d }: { d: Companion }) {
       setCount(PAGE);
     };
   const people = askers(got.counts.who);
-  const filtered = kind !== 'all' || outcome !== 'any' || who !== '*';
+  const filtered = kind !== 'all' || outcome !== 'any' || who !== '*' || q !== '';
   const left = got.total - got.tasks.length;
   return (
     <Stack gap="section">
+      <SearchField
+        aria-label="Search tasks"
+        placeholder="Search, or owner/repo#123"
+        value={words}
+        onChange={(e) => {
+          setWords(e.target.value);
+          setCount(PAGE);
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') return;
+          if (words) setWords('');
+          else e.currentTarget.blur();
+        }}
+      />
       <Inline gap="sm" wrap>
         <ChipMenu
           label="Kind"
@@ -398,7 +433,12 @@ export function TaskHistory({ d }: { d: Companion }) {
       {got.tasks.length ? (
         <Group footer="Everything it took on, with who asked and how it went.">
           {got.tasks.map((t) => {
-            const [label, tone] = TASK_PILL[t.status] ?? [t.status, 'idle'];
+            const [label, tone] = PHASE_PILL[t.view.phase];
+            const trace =
+              t.kind === 'review'
+                ? () => void navigate(`/companions/${d.name}/cases/${encodeURIComponent(t.id)}`)
+                : undefined;
+            const actions = taskActions(t, app, openT3, undefined, trace);
             return (
               <Row
                 key={t.id}
@@ -422,12 +462,10 @@ export function TaskHistory({ d }: { d: Companion }) {
                 }
                 trailing={
                   <Inline gap="sm">
-                    <Status tone={tone} live={t.status === 'working'}>
+                    <Status tone={tone} live={t.view.phase === 'drafting'}>
                       {label}
                     </Status>
-                    {taskActions(t, app, openT3).length > 0 && (
-                      <RowMenu label={`${t.title}: open`} actions={taskActions(t, app, openT3)} />
-                    )}
+                    {actions.length > 0 && <RowMenu label={`${t.title}: open`} actions={actions} />}
                   </Inline>
                 }
               />
@@ -458,14 +496,54 @@ export function TaskHistory({ d }: { d: Companion }) {
 
 const SENT_ICON = { person: 'person', github: 'branch', channel: 'hash' } as const;
 
-/** Everything the companion delivered, by day: who or where, what it was, and its full text a tap away. */
+/** Where a sent message leads: the case or task that produced it, the team page for a reminder, its chat link. */
+function sentActions(m: SentMessage, d: Companion, app: string, go: (to: string) => void) {
+  const x = delivery(m);
+  const base = `/companions/${d.name}`;
+  const open = (url: string) => () => {
+    openOutside(url);
+  };
+  return [
+    ...(m.task
+      ? [
+          {
+            label: m.source === 'reminder' ? 'Open the team look' : 'Open the case',
+            icon: 'chat',
+            onSelect: () => {
+              go(`${base}/cases/${encodeURIComponent(m.task ?? '')}`);
+            },
+          },
+        ]
+      : []),
+    ...(m.source === 'reminder' || m.source === 'digest'
+      ? [
+          {
+            label: m.source === 'reminder' ? 'Open the team page' : 'Open vacation mode',
+            icon: 'clock',
+            onSelect: () => {
+              go(`${base}/vacation`);
+            },
+          },
+        ]
+      : []),
+    ...(m.link ? [{ label: `Open in ${app}`, icon: 'external', onSelect: open(m.link) }] : []),
+    ...(x.link ? [{ label: 'Open on GitHub', icon: 'branch', onSelect: open(x.link) }] : []),
+  ];
+}
+
+/** Everything the companion sent to people and channels, by day: who or where, what produced it, and the exact text a tap away. */
 export function Sent({ d }: { d: Companion }) {
-  const all = d.delivered ?? [];
+  const read = useCompanionSent(d.name);
+  const all = read.data?.messages ?? [];
   const app = chatApp(d.app);
+  const navigate = useNavigate();
+  const [from, setFrom] = useState<SentFrom>('all');
   const [to, setTo] = useState<SentTo>('all');
   const [count, setCount] = useState(30);
-  const events = to === 'all' ? all : all.filter((e) => sentTo(e) === to);
-  const days: [string, Event[]][] = [];
+  if (!read.data) return <SkeletonRows count={6} />;
+  const scope = sentFrom(all, from);
+  const events = to === 'all' ? scope : scope.filter((e) => sentTo(e) === to);
+  const days: [string, SentMessage[]][] = [];
   for (const e of events.slice(0, count)) {
     const label = dayLabel(e.at);
     const last = days.at(-1);
@@ -474,45 +552,72 @@ export function Sent({ d }: { d: Companion }) {
   }
   return (
     <Stack gap="section">
-      <ChipMenu
-        label="Sent to"
-        value={to}
-        options={SENT_FILTERS.map((f) => ({
-          value: f.value,
-          label: `${f.value === 'channel' ? `In ${app.name} channels` : f.label} · ${f.value === 'all' ? all.length : all.filter((e) => sentTo(e) === f.value).length}`,
-        }))}
-        onChange={(v) => {
-          setTo(v);
-          setCount(30);
-        }}
-      />
+      <Inline gap="sm" wrap>
+        <ChipMenu
+          label="From"
+          value={from}
+          options={fromOptions(all)}
+          onChange={(v) => {
+            setFrom(v);
+            setCount(30);
+          }}
+        />
+        <ChipMenu
+          label="Sent to"
+          value={to}
+          options={SENT_FILTERS.map((f) => ({
+            value: f.value,
+            label: `${f.value === 'channel' ? `In ${app.name} channels` : f.label} · ${f.value === 'all' ? scope.length : scope.filter((e) => sentTo(e) === f.value).length}`,
+          }))}
+          onChange={(v) => {
+            setTo(v);
+            setCount(30);
+          }}
+        />
+      </Inline>
       {events.length ? (
         <>
           {days.map(([label, list]) => (
             <Group key={label} header={label}>
               {list.map((e, i) => {
                 const x = delivery(e);
-                const failed = e.ok === false;
-                const full = slackPlain(e.detail ?? '').trim();
+                const failed = !e.ok;
+                const full = slackPlain(e.text).trim();
+                const actions = sentActions(e, d, app.name, (path) => void navigate(path));
+                const line = [sourceWord(e.source), x.to, x.note].filter(Boolean).join(' · ');
                 return (
                   <Row
                     key={`${e.at}-${i}`}
                     icon={<GlyphTile icon={failed ? 'alert' : SENT_ICON[x.where]} tone={failed ? 'bad' : undefined} />}
                     title={failed ? `Not sent: ${x.what}` : x.what}
                     detail={
-                      full && full !== x.note.trim() ? (
-                        <Disclosure summary={`${x.to} · ${x.note}`}>
+                      (full && full !== x.note.trim()) || e.files.length ? (
+                        <Stack gap="tight">
                           <Text variant="footnote" tone="muted">
-                            {full}
+                            {line}
                           </Text>
-                        </Disclosure>
+                          <Disclosure summary="Full text">
+                            <Stack gap="tight">
+                              {full.split('\n').map((l, n) => (
+                                <Text key={`${n}:${l}`} variant="footnote" tone="muted">
+                                  {l || ' '}
+                                </Text>
+                              ))}
+                              {e.files.length > 0 && (
+                                <Text variant="footnote" tone="muted">
+                                  {`${plural(e.files.length, 'file')}: ${e.files.join(', ')}`}
+                                </Text>
+                              )}
+                            </Stack>
+                          </Disclosure>
+                        </Stack>
                       ) : (
-                        [x.to, x.note].filter(Boolean).join(' · ')
+                        line
                       )
                     }
                     value={timeOfDay(e.at)}
                     wrap
-                    render={x.link ? link(x.link) : undefined}
+                    trailing={actions.length > 0 ? <RowMenu label={`${x.what}: open`} actions={actions} /> : undefined}
                   />
                 );
               })}
@@ -534,7 +639,7 @@ export function Sent({ d }: { d: Companion }) {
         <EmptyState icon={<Icon name="send" />} title={all.length ? 'Nothing here' : 'Nothing sent yet'}>
           {all.length
             ? 'Nothing it sent matches this filter.'
-            : 'Messages, files and logins sent for you show up here.'}
+            : 'Every message, reminder, reply and file it sends for you shows up here, with its exact text.'}
         </EmptyState>
       )}
     </Stack>
@@ -660,7 +765,7 @@ export function historyKinds(d: Companion) {
   return [
     { value: 'history', label: 'Tasks', count: d.taskCount },
     ...(d.caseCounts.all ? [{ value: 'cases', label: 'Cases', count: d.caseCounts.you || d.caseCounts.all }] : []),
-    ...(d.delivered ? [{ value: 'sent', label: 'Sent', count: d.delivered.length }] : []),
+    ...(d.sentCount === undefined ? [] : [{ value: 'sent', label: 'Sent', count: d.sentCount }]),
     ...(d.polls?.length ? [{ value: 'polls', label: 'Polls', count: d.polls.filter((p) => p.open).length }] : []),
   ];
 }

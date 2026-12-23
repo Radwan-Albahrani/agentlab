@@ -10,7 +10,7 @@
 // declined and the turn stopped. Triage, the looks into
 // claims and the fix run in the watch's own chat on the standard tier's model, set on each of those turns.
 import { basename, join } from 'node:path';
-import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
+import { DAY_MS, HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 import { getDomain } from 'tldts';
 import type { ActInput, Called, Evidence, NoticeButton } from '@agentlab/core/watch';
 import { repoFolder } from '@agentlab/core/docket-repo';
@@ -18,7 +18,6 @@ import { readJsonLoose } from '@agentlab/platform/files';
 import { refuse } from '@agentlab/platform/rpc/fastify';
 import { buttonOf } from '@agentlab/platform/auth/approval';
 import { prRef, prUrl as prLink } from '@agentlab/core/pull-rules';
-import { connectors } from '@/features/connectors/index.ts';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import type { Chats } from '../../chats/index.ts';
 import { pulls, records, viewed } from '@/features/github/index.ts';
@@ -28,14 +27,27 @@ import { going, pause } from '@/core/stopping.ts';
 import { approvalRefused, CHANGED, signedApproval } from './approval.ts';
 import { checkEveryMs, LATE_EVERY_MS } from './cadence.ts';
 import type { Pending, WatchChats } from './chats.ts';
+import { settleCheckChat, settleOverWatch, startWatchChat } from './check-chats.ts';
 import { claimChecked, claimWaiting, freshClaim, restoreClaim } from '@/features/watches/claim.machine.ts';
 import { brokeBy, verdictOf } from './claims.ts';
-import { isReadTool, McpError, readTools, specOf, trustOf, type Mcp, type Tool } from './mcp-pool.ts';
+import {
+  connectors,
+  isReadTool,
+  McpError,
+  readTools,
+  signinUsable,
+  specOf,
+  trustOf,
+  type Mcp,
+  type SigninKeeper,
+  type SigninState,
+  type Tool,
+} from '@/features/connectors/index.ts';
 import { onlyProduction, skippedWords } from './production.ts';
+import { briefs } from '@/features/briefs/index.ts';
 import * as prompts from './prompts.ts';
 import { prDiff, prInfo, releaseSeen, SignalRefused, type Gh, type PrInfo } from './release.ts';
 import type { Adopted } from '../fix.machine.ts';
-import { signinUsable, type SigninState } from '@/features/watches/signin.machine.ts';
 import {
   AdoptReview,
   checkSchema,
@@ -67,8 +79,6 @@ export const CAPS = {
   fixMs: 45 * MINUTE_MS,
   reviewMs: 20 * MINUTE_MS,
 };
-export const REFRESH_AHEAD_MS = 10 * MINUTE_MS; // a sign-in this close to expiry is renewed
-export const REFRESH_STUCK_MS = 10 * MINUTE_MS; // a renewal not back after this long lapsed (a crash mid-way)
 export const UNDO_MS = 6000; // the owner's Merge waits this long for an Undo
 export const CHECKS_PER_CHAT = 12; // a check chat this full (or a day old, or compacted) is settled for a fresh one
 export const CHECK_CHAT_MS = DAY_MS;
@@ -94,7 +104,6 @@ export type JobName =
   | 'watch-merge'
   | 'watch-end'
   | 'watch-investigate'
-  | 'watch-signin'
   | 'watch-signin-follow';
 
 // The queue as the steps use it (jobs.ts puts BullMQ behind it; job ids make a step sent twice one job).
@@ -115,6 +124,7 @@ export interface WatchDeps extends store.Store {
   chats: Chats;
   t3: WatchChats;
   mcp: Mcp;
+  signin: SigninKeeper; // the connectors' sign-ins: it renews them, the watches read its state and are told its changes
   gh: Gh;
   jobs: WatchJobs;
   workspace: Workspace;
@@ -213,7 +223,9 @@ export async function startMany(d: WatchDeps, input: StartManyIn) {
           lead.hours,
         )
       : prompts.say.started(must(d, lead.id), lead.hours);
-  store.notify(d, lead.id, 'started', words);
+  // the owner reads one line for them all; each PR's author hears of their own
+  for (const s of fresh)
+    store.notify(d, s.id, 'started', s === lead ? words : '', [], prompts.say.startedAuthor(must(d, s.id), s.hours));
   return { batch, started, left };
 }
 
@@ -238,6 +250,7 @@ async function startOne(d: WatchDeps, input: StartIn, batch: string, inBatch = f
     repo: ref.repo,
     number: ref.number,
     title: pr.title,
+    author: pr.author,
     url: pr.url,
     pr: stagesOf(pr),
     called: input.called ?? null,
@@ -251,7 +264,10 @@ async function startOne(d: WatchDeps, input: StartIn, batch: string, inBatch = f
   });
   store.log(d, id, input.by || 'the owner', `started a ${hours} h watch`);
   if (pr.state === 'MERGED') store.move(d, id, { type: 'merged', sha: pr.mergeSha });
-  if (!inBatch) store.notify(d, id, 'started', prompts.say.started(must(d, id), hours));
+  if (!inBatch) {
+    const w = must(d, id);
+    store.notify(d, id, 'started', prompts.say.started(w, hours), [], prompts.say.startedAuthor(w, hours));
+  }
   await d.jobs.add('watch-explore', { watchId: id }, { id: `explore-${id}-0` });
   await schedule(d, id);
   return { id, ...ref, hours, again: false };
@@ -381,7 +397,7 @@ async function awaitFile(
       const ended = await endOf(d, thread, path, o.sinceMs);
       if (ended?.limit !== undefined) return waitOutLimit(ended.limit);
       if (ended?.retry) return missing(ended.why, true);
-      await d.chats.send(thread, `The watch is waiting for ${path} (${o.what}). Write it now, then end your turn.`);
+      await d.chats.send(thread, briefs.waitingFor('The watch', path, o.what));
       remindedAt = d.ctx.now();
       after = remindedAt;
       await o.checkpoint({ reminded: true });
@@ -427,7 +443,13 @@ async function aloneInChat<T>(d: WatchDeps, watchId: string, run: () => Promise<
 async function tell(d: WatchDeps, w: store.WatchRow, prompt: string): Promise<{ thread: string } | { error: string }> {
   await whenFree(d, w.thread);
   if (w.thread && (await d.chats.send(w.thread, prompt)).ok) return { thread: w.thread };
-  const started = await d.chats.start(await projectOf(d, w.repo), `Watch #${w.number}: ${w.title}`, prompt, 'standard');
+  const started = await startWatchChat(
+    d,
+    await projectOf(d, w.repo),
+    `Watch #${w.number}: ${w.title}`,
+    prompt,
+    'standard',
+  );
   if ('error' in started) return started;
   store.patchWatch(d, w.id, { thread: started.thread });
   return started;
@@ -573,10 +595,7 @@ async function handOver(
   if (!parsed.success) {
     if (!o.reminded) {
       d.files.remove(file);
-      await d.chats.send(
-        thread,
-        `${file} did not parse: ${parsed.error.message.slice(0, 1500)}\nFix it and write it again, then end your turn.`,
-      );
+      await d.chats.send(thread, briefs.unparsable(file, parsed.error.message.slice(0, 1500)));
       await o.checkpoint({ reminded: true });
       return handOver(d, id, thread, file, { ...o, reminded: true });
     }
@@ -787,8 +806,8 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
   const after = must(d, w.id);
   if (!confirm && after.config) store.keepConfig(d, w.repo, after.config, 'its last watch');
   const state = store.move(d, w.id, { type: 'validated', confirm });
-  const notFollowed = prompts.say.armed(after, followed.length, dropped.size, hubOf(d.ctx));
-  if (notFollowed) store.notify(d, w.id, 'started', notFollowed);
+  if (state !== 'needs_you' || dropped.size)
+    store.notify(d, w.id, 'started', prompts.say.armed(after, followed.length, dropped.size, hubOf(d.ctx)));
   if (state === 'needs_you') askConfirmOf(d, must(d, w.id));
   await afterMove(d, w.id);
 }
@@ -826,13 +845,15 @@ export async function release(d: WatchDeps, data: { watchId: string }): Promise<
   store.patchWatch(d, w.id, {
     pr: stagesOf(pr),
     ...(pr.title && pr.title !== w.title ? { title: pr.title } : {}),
+    ...(pr.author ? { author: pr.author } : {}),
   });
   if (pr.state === 'CLOSED' && store.moveIf(d, w.id, { type: 'closed' })) {
     store.notify(d, w.id, 'summary', prompts.say.expired(must(d, w.id), 'it was closed without merging'));
     await schedule(d, w.id);
     return;
   }
-  if (pr.state === 'MERGED' && !w.context.merged) store.moveIf(d, w.id, { type: 'merged', sha: pr.mergeSha });
+  const landed =
+    pr.state === 'MERGED' && !w.context.merged && Boolean(store.moveIf(d, w.id, { type: 'merged', sha: pr.mergeSha }));
   const now = must(d, w.id);
   const settled = settledConfig(now);
   if (now.context.merged && settled) {
@@ -864,6 +885,7 @@ export async function release(d: WatchDeps, data: { watchId: string }): Promise<
   }
   await followFixes(d, w.id);
   const after = must(d, w.id);
+  if (landed && !after.context.releasedAt) store.notify(d, w.id, 'released', prompts.say.landed(after));
   if (!after.context.releasedAt && d.ctx.now() - after.created > AGE_MS && store.moveIf(d, w.id, { type: 'aged' })) {
     store.notify(d, w.id, 'summary', prompts.say.expired(must(d, w.id), 'it was not released within 7 days'));
   }
@@ -960,8 +982,8 @@ export async function schedule(d: WatchDeps, id: string): Promise<void> {
   if (watchOver(w.state)) {
     await d.jobs.unschedule(releaseKey);
     await d.jobs.unschedule(checkKey);
-    const chat = store.checksOf(d, id).at(-1)?.thread; // out of the owner's way in T3, still there to read
-    if (chat) await d.t3.settle(chat).catch(() => undefined);
+    // its chats out of the owner's way in T3, still there to read
+    await settleOverWatch(d, w.thread, store.checksOf(d, id).at(-1)?.thread);
     // a fix still waiting (the owner never answered it) ends with its watch, its card no longer good
     for (const hit of store.hitsOf(d, id)) {
       if (!hit.fixState || !store.fixCan(hit, { type: 'stopped', why: '' })) continue;
@@ -978,23 +1000,10 @@ export async function schedule(d: WatchDeps, id: string): Promise<void> {
   await d.jobs.every(releaseKey, releaseEvery * MINUTE_MS, 'watch-release', { watchId: id });
   if (checking(w)) await d.jobs.every(checkKey, watchEveryMs(d, w), 'watch-check', { watchId: id });
   else await d.jobs.unschedule(checkKey);
-  await scheduleSignins(d);
 }
 
 const checking = (w: store.WatchRow) =>
   CHECKING.has(w.state) && w.context.releasedAt > 0 && !w.context.windowOver && !w.context.rollbackAt;
-
-// Each connector a running watch reads has its sign-in looked at every 5 minutes; one no watch reads any more, not.
-async function scheduleSignins(d: WatchDeps): Promise<void> {
-  const used = new Set(
-    store
-      .allWatches(d, 200)
-      .filter((w) => !watchOver(w.state))
-      .flatMap((w) => w.plan.reads),
-  );
-  for (const server of used) await d.jobs.every(`signin-${server}`, 5 * 60_000, 'watch-signin', { server });
-  for (const row of store.signinRows(d)) if (!used.has(row.server)) await d.jobs.unschedule(`signin-${row.server}`);
-}
 
 // --- the checks ------------------------------------------------------------------------------------------------------
 
@@ -1045,13 +1054,13 @@ async function sharedChat(d: WatchDeps): Promise<{ thread: string; model: string
         return { error: 'its check chat isn’t in approval-required mode' };
       return { thread: last.thread, model: (await d.t3.model(last.thread)) || last.model };
     }
-    await d.t3.settle(last.thread).catch(() => undefined);
+    await settleCheckChat(d, last.thread);
   }
   const n = store.checkChatCount(d) + 1;
   const opened = await d.t3.open(checkFolder(d), `Watch checks${n > 1 ? ` (${n})` : ''}`, prompts.checkPrimer(allowed));
   if ('error' in opened) return opened;
   if ((await d.t3.mode(opened.thread)) !== d.t3.approvalMode) {
-    await d.t3.settle(opened.thread).catch(() => undefined);
+    await settleCheckChat(d, opened.thread);
     return { error: 'T3 didn’t hold its new check chat to approval-required mode' };
   }
   store.saveCheckChat(d, opened.thread, allowed);
@@ -1065,7 +1074,7 @@ async function settleOpenChecks(d: WatchDeps): Promise<void> {
   if (swept.has(d.repo)) return;
   swept.add(d.repo);
   const threads = store.allWatches(d, 200).flatMap((w) => store.checksOf(d, w.id).map((r) => r.thread));
-  for (const thread of new Set(threads)) if (thread) await d.t3.settle(thread).catch(() => undefined);
+  for (const thread of new Set(threads)) if (thread) await settleCheckChat(d, thread);
 }
 
 // The connector and tool of a request for an MCP tool, undefined for any other request.
@@ -1187,7 +1196,7 @@ export async function check(
   const first = rows[0];
   if (!first) return;
   const came = await awaitCheck(d, rows);
-  await d.t3.settle(first.thread).catch(() => undefined); // T3 unsettles it for the next turn on its own
+  await settleCheckChat(d, first.thread); // T3 unsettles it for the next turn on its own
   if (came === STOPPED) {
     for (const r of rows) store.patchCheck(d, r.id, { state: 'missed', why: 'the watch was stopped' });
     return;
@@ -1325,7 +1334,7 @@ async function beginTurn(
   }));
   const sent = await d.t3.ask(chat.thread, prompts.checkPrompt({ items, to: now }), checkSchema());
   if ('error' in sent) {
-    await d.t3.settle(chat.thread).catch(() => undefined);
+    await settleCheckChat(d, chat.thread);
     await whenT3Returns(d, asked, sent.error, data.t3Down, checkpoint);
     await missAll(d, asked, sent.error);
     return undefined;
@@ -1477,12 +1486,12 @@ async function judged(
   }
   // a connector the check says it couldn't reach is looked at here, never taken on its word
   for (const x of out.blocked) {
-    if (!w.plan.reads.includes(x.server) || !signinUsable(await checkSignin(d, x.server))) continue;
+    if (!w.plan.reads.includes(x.server) || !signinUsable(await d.signin.check(x.server))) continue;
     try {
       await d.mcp.tools(x.server);
       store.log(d, id, 'agentlab', `a check said it couldn’t reach ${x.server}, but it answers`);
     } catch (error) {
-      if (error instanceof McpError && error.kind === 'auth') await signinFailed(d, x.server, error.message);
+      if (error instanceof McpError && error.kind === 'auth') await d.signin.refused(x.server, error.message);
       else store.log(d, id, 'agentlab', `${x.server} didn’t answer: ${why(error)}`);
     }
   }
@@ -2425,22 +2434,8 @@ export async function jobFailed(
 
 // --- connector sign-ins ----------------------------------------------------------------------------------------------
 
-// The access token's expiry from mcp-remote's sign-in file, epoch ms; 0 for a connector without one. The file's
-// `expires_at` is epoch seconds or ms and its `expires_in` seconds: converted here, once.
-export function expiryOf(d: store.Store, server: string): number {
-  const { ctx } = d;
-  const s = connectors.load(ctx)[server];
-  if (!s?.shared) return 0;
-  const file = connectors.tokenFiles(ctx, s.url).find((f) => f.endsWith('_tokens.json'));
-  if (!file) return 0;
-  const got = readJsonLoose(file) as { expires_at?: unknown; expires_in?: unknown } | undefined;
-  if (typeof got?.expires_at === 'number') return got.expires_at > 1e12 ? got.expires_at : got.expires_at * SECOND_MS;
-  if (typeof got?.expires_in === 'number') return d.files.mtimeMs(file) + got.expires_in * SECOND_MS;
-  return 0;
-}
-
-// Watches held on this connector's sign-in, or freed by it.
-async function spreadSignin(d: WatchDeps, server: string, state: SigninState, detail: string): Promise<void> {
+// Watches held on a connector's sign-in, or freed by it: what the sign-in keeper tells them when its state changes.
+export async function spreadSignin(d: WatchDeps, server: string, state: SigninState, detail: string): Promise<void> {
   for (const w of store.allWatches(d, 200)) {
     if (watchOver(w.state) || !w.plan.reads.includes(server)) continue;
     if (state === 'needs_signin' && store.moveIf(d, w.id, { type: 'signin_lost', server, detail })) {
@@ -2452,63 +2447,6 @@ async function spreadSignin(d: WatchDeps, server: string, state: SigninState, de
       await retryStep(d, w.id);
     }
   }
-}
-
-async function signinFailed(d: WatchDeps, server: string, detail: string): Promise<void> {
-  const snap = store.signinOf(d, server);
-  if (!snap.can({ type: 'auth_failed', why: detail })) return;
-  store.moveSigninRow(d, server, { type: 'auth_failed', why: detail });
-  await spreadSignin(d, server, 'needs_signin', detail);
-}
-
-// Whether the connector answers now (a token connector's only sign-in check: it has no expiry).
-async function answers(d: WatchDeps, server: string): Promise<boolean> {
-  try {
-    await d.mcp.tools(server);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-// The connector's sign-in looked at, renewed through mcp-remote when it nears expiry; its state. Two checks of one
-// connector can run at once: a move its machine no longer takes is skipped, never thrown.
-export async function checkSignin(d: WatchDeps, server: string): Promise<SigninState> {
-  const before = store.signinOf(d, server).value;
-  const spec = specOf(d.ctx, server);
-  const connected = spec !== undefined && spec !== 'not_signed_in';
-  const now = d.ctx.now();
-  let state = before;
-  const go = (e: Parameters<typeof store.moveSigninRow>[2]): boolean => {
-    if (!store.signinOf(d, server).can(e)) return false;
-    state = store.moveSigninRow(d, server, e);
-    return true;
-  };
-  if (!connected) {
-    if (before !== 'not_connected') go({ type: 'disconnected' });
-  } else {
-    const exp = expiryOf(d, server);
-    const updated = store.signinRows(d).find((r) => r.server === server)?.updated ?? now;
-    if (before === 'not_connected') go({ type: 'connected', expiresAt: exp });
-    else if (before === 'needs_signin' && (exp > now || (exp === 0 && (await answers(d, server)))))
-      go({ type: 'signed_in', expiresAt: exp });
-    else if (before === 'refreshing' && now - updated > REFRESH_STUCK_MS) go({ type: 'lapsed' });
-    if ((state === 'ok' || state === 'expired') && exp && exp - now < REFRESH_AHEAD_MS && go({ type: 'due' })) {
-      try {
-        await d.mcp.tools(server); // mcp-remote renews the token under its lease on the way
-        go({ type: 'refreshed', expiresAt: expiryOf(d, server) });
-      } catch (error) {
-        if (error instanceof McpError && error.kind === 'auth') go({ type: 'auth_failed', why: error.message });
-        else go({ type: 'refresh_failed', why: why(error), pastExpiry: exp <= now });
-      }
-    }
-  }
-  if (state !== before) await spreadSignin(d, server, state, `${server}: ${state.replace('_', ' ')}`);
-  return state;
-}
-
-export async function signin(d: WatchDeps, data: { server: string }): Promise<void> {
-  await checkSignin(d, data.server);
 }
 
 // Each connector login that starts is followed to its end by a job of its own (a follower still running stays the one).
@@ -2529,7 +2467,7 @@ const FOLLOW_EVERY_MS = 2000;
 const TOKEN_AFTER_MS = 1000; // the clock of a token file against the login's start
 
 // A connector's login followed to its end: when mcp-remote writes the new token, the connector is registered with Claude
-// and Codex and its sign-in checked right away (watches held on it resume), instead of at the next 5-minute check. It
+// and Codex and its sign-in checked right away (watches held on it resume), instead of at the keeper's next check. It
 // stops when the login's session is gone (cancelled) or after FOLLOW_MS.
 export async function signinFollow(
   d: WatchDeps,
@@ -2545,7 +2483,7 @@ export async function signinFollow(
     const token = connectors.tokenFiles(ctx, stored.url).find((f) => f.endsWith('_tokens.json'));
     if (token && d.files.mtimeMs(token) >= data.since - TOKEN_AFTER_MS) {
       await connectors.finishLogin(ctx, data.server);
-      await checkSignin(d, data.server);
+      await d.signin.check(data.server);
       return;
     }
     if (!(await ctx.logins.sessions.active(flow))) return;

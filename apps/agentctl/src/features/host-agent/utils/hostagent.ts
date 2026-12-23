@@ -160,6 +160,8 @@ export function environment(
     CBM_CACHE_DIR: codeIndexCache,
     AGENT_APPROVERS: approversDir(cfg),
     TEAMCLAUDE_DISABLE_AUTOUPDATE: '1',
+    // agent_tools_hours = 0: its Claude Code does not update itself either (the agents' image always sets this)
+    ...(cfg.updates.agent_tools_hours === 0 ? { DISABLE_AUTOUPDATER: '1' } : {}),
     TZ: cfg.timezone,
     ...builderEnv,
   };
@@ -474,3 +476,7 @@ export function inUnitCgroup(cgroupFile: string): boolean {
 
 // Time a step may take before it is worth saying (a host agent that needs nothing should take no time).
 export const SLOW_S = 1;
+
+// A host agent started by this run takes a while to answer (T3 makes its database first): polled every 2 s for 3 min.
+export const ACCOUNTS_POLL_S = 2;
+export const ACCOUNTS_POLLS = 90;

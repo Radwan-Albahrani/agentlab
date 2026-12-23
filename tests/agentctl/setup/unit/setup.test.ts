@@ -14,6 +14,7 @@ import * as config from '#tests/agentctl/support/config.ts';
 import { main } from '#agentctl/src/main.ts';
 import type { Apply } from '#agentctl/src/features/apply/command.ts';
 import type { NetworkSetup } from '#agentctl/src/features/network/index.ts';
+import { SUDO_LIMITED } from '#agentctl/src/features/privileges/index.ts';
 import { SecretsService } from '#agentctl/src/features/secrets/index.ts';
 import { UpdatesCommand } from '#agentctl/src/features/updates/command.ts';
 import { SetupAskService } from '#agentctl/src/features/setup/ask.service.ts';
@@ -21,6 +22,7 @@ import { SetupCommand, type SetupRun } from '#agentctl/src/features/setup/comman
 import { SetupConfigService } from '#agentctl/src/features/setup/config.service.ts';
 import type { SetupInit } from '#agentctl/src/features/setup/init.service.ts';
 import type { SetupInstall } from '#agentctl/src/features/setup/install.service.ts';
+import type { SetupReadiness } from '#agentctl/src/features/setup/readiness.service.ts';
 import { agentIds, parsePeople } from '#agentctl/src/features/setup/utils/people.ts';
 import type { Answers, Facts, Flags, SetupResult, SetupSteps } from '#agentctl/src/features/setup/utils/setup.ts';
 import * as toml from '#agentctl/src/features/setup/utils/toml.ts';
@@ -232,6 +234,7 @@ describe('Run', () => {
         ran.push(step);
       });
     steps = {
+      check: () => did('check'),
       init: () => did('init'),
       install: () => did('install'),
       cloudflare: () => did('cloudflare'),
@@ -254,6 +257,7 @@ describe('Run', () => {
     {} as SetupInstall,
     {} as Apply,
     {} as NetworkSetup,
+    {} as SetupReadiness,
   );
 
   function setupOf(flags: Flags, interactive = false, replies: string[] = []): ReturnType<typeof command.setup> {
@@ -271,9 +275,38 @@ describe('Run', () => {
 
   test('just me runs everything in order', async () => {
     const result = await runSetup({ admin: 'me@example.com' });
-    expect(ran).toEqual(['init', 'install', 'apply']);
+    expect(ran).toEqual(['check', 'init', 'install', 'apply']);
     expect(result.open?.hub).toBe('http://box:7190');
     expect(statSync(path).mode & 0o077).toBe(0o040);
+  });
+
+  test('the machine is checked before anything changes: a problem stops setup with the config kept, a rerun carries on', async () => {
+    let broken = true;
+    steps.check = () =>
+      Effect.suspend(() => {
+        ran.push('check');
+        return broken ? Effect.fail(new Needs('1 problem no setup step can fix')) : Effect.void;
+      });
+    const e = await failing(setupOf({ admin: 'me@example.com' }));
+    expect(e).toBeInstanceOf(Needs);
+    expect(ran).toEqual(['check']); // not init, not install
+    expect(existsSync(path)).toBe(true); // the answers are kept, so the rerun asks nothing again
+    broken = false;
+    ran.length = 0;
+    await runSetup({});
+    expect(ran).toEqual(['check', 'init', 'install', 'apply']);
+  });
+
+  test('at a terminal a failed check waits for the fix and checks again', async () => {
+    let tries = 0;
+    steps.check = () =>
+      Effect.suspend(() => {
+        tries++;
+        return tries === 1 ? Effect.fail(new Needs('allow outbound 443')) : Effect.void;
+      });
+    await runSetup({ admin: 'me@example.com' }, true, ['', '', '', '', '']);
+    expect(tries).toBe(2);
+    expect(ran).toEqual(['init', 'install', 'apply']);
   });
 
   test('Cloudflare stops for the token, then carries on', async () => {
@@ -281,12 +314,12 @@ describe('Run', () => {
     const e = await failing(setupOf(flags));
     expect(e).toBeInstanceOf(Needs);
     expect(e.message).toContain('agentctl secret set cloudflare-api');
-    expect(ran).toEqual(['init']);
+    expect(ran).toEqual(['check', 'init']);
     mkdirSync(`${tmp}/secrets`, { recursive: true });
     writeFileSync(`${tmp}/secrets/cloudflare-api.token`, 't');
     ran.length = 0;
     await runSetup({});
-    expect(ran).toEqual(['init', 'install', 'cloudflare', 'apply']);
+    expect(ran).toEqual(['check', 'init', 'install', 'cloudflare', 'apply']);
   });
 
   test('missing answers without a terminal', async () => {
@@ -332,6 +365,64 @@ describe('Run', () => {
     await runSetup({ admin: 'me@example.com', config_only: true });
     expect(ran).toEqual([]);
     expect(existsSync(path)).toBe(true);
+  });
+
+  describe('through sudo', () => {
+    afterEach(() => {
+      delete process.env[SUDO_LIMITED];
+    });
+
+    // setup as root (what sudo gives), over the same real files
+    const asRoot = (flags: Flags) => {
+      const util = utilWith({ isRoot: Effect.succeed(true) });
+      const rooted = SetupCommand.make(
+        util,
+        config.Config.make(util),
+        asking,
+        settings,
+        {} as SetupInit,
+        {} as SetupInstall,
+        {} as Apply,
+        {} as NetworkSetup,
+        {} as SetupReadiness,
+      );
+      quiet();
+      return rooted.setup(path, flags, {
+        ask: () => Effect.succeed(''),
+        interactive: false,
+        steps,
+        facts: () => MACHINE,
+      });
+    };
+
+    test('a limited sudo caller writes no config through the answers (isolation, storage, deploy): sudoedit instead', async () => {
+      process.env[SUDO_LIMITED] = '1';
+      for (const flags of [
+        { admin: 'me@example.com', isolation: 'unconfined' },
+        { admin: 'me@example.com', config_only: true },
+        { admin: 'me@example.com', yes: true },
+      ]) {
+        const e = await failing(asRoot(flags));
+        expect(e).toBeInstanceOf(Failed);
+        expect(e.message).toContain(`sudoedit ${path}`);
+      }
+      expect(existsSync(path)).toBe(false);
+      expect(ran).toEqual([]);
+    });
+
+    test('a limited sudo caller can still set up over the config they put there with sudoedit', async () => {
+      await runSetup({ admin: 'me@example.com' });
+      ran.length = 0;
+      process.env[SUDO_LIMITED] = '1';
+      await Effect.runPromise(asRoot({}));
+      expect(ran).toEqual(['check', 'init', 'install', 'apply']);
+    });
+
+    test('root without sudo, and a caller with full sudo (the launcher sets nothing), write the config as before', async () => {
+      await Effect.runPromise(asRoot({ admin: 'me@example.com', isolation: 'unconfined' }));
+      expect(readFileSync(path, 'utf8')).toContain('isolation = "unconfined"');
+      expect(ran).toEqual(['check', 'init', 'install', 'apply']);
+    });
   });
 });
 

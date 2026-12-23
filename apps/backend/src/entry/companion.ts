@@ -19,12 +19,13 @@ import {
   CompanionsMigrationService,
   CompanionsPassService,
   CompanionsWiringService,
+  memory,
   settingsAccess,
 } from '@/features/companions/index.ts';
 import { outbox } from '@/features/outbox/index.ts';
 import { drafts } from '@/features/posts/index.ts';
 import { ReviewsBoxService, reviewing as reviews } from '@/features/reviews/index.ts';
-import { decisions, guarded, jobs, machine, state, writeWith } from '@/features/tasks/index.ts';
+import { decisions, guarded, jobs, machine, state, store, writeWith } from '@/features/tasks/index.ts';
 
 const program = Effect.gen(function* companionProgram() {
   const config = yield* CompanionConfig;
@@ -43,8 +44,9 @@ const program = Effect.gen(function* companionProgram() {
   yield* migration.migrate();
   decisions.restore();
   machine.prepareAll(Object.values(state.tasks));
+  store.restoreWith(machine.prepareOne);
   log.info(
-    `${config.NAME} for ${config.AGENT}: owner ${config.owner()}, bridge ${config.BRIDGE}, ${Object.keys(state.tasks).length} known threads, mode ${config.mode()}`,
+    `${config.NAME} for ${config.AGENT}: owner ${config.owner()}, bridge ${config.BRIDGE}, ${Object.keys(state.tasks).length} live threads, mode ${config.mode()}`,
   );
   yield* Effect.promise(() => chat.connect());
   yield* Effect.promise(() => channels.connected());
@@ -55,7 +57,7 @@ const program = Effect.gen(function* companionProgram() {
   const workers: Worker[] = jobs.startWorkers({ reviews: 8 });
   yield* Effect.promise(() => reviews.useSlots());
   for (const q of jobs.queues()) {
-    const ids = yield* Effect.promise(() => recoverStalled(q, reviews.resumable));
+    const ids = yield* Effect.promise(() => recoverStalled(q, jobs.resume));
     if (ids.length) log.info(`stopped by a restart, back in line: ${ids.join(', ')}`);
   }
   yield* pass.schedule;
@@ -64,6 +66,7 @@ const program = Effect.gen(function* companionProgram() {
   writeWith(() => Effect.runPromise(pass.write));
   // not through guarded: a write that ended with a write would never stop
   const beat = every(config.BEAT_MS, () => {
+    memory.look();
     void Effect.runPromise(pass.write).catch((error: unknown) => {
       log.warn('heartbeat failed:', error);
     });

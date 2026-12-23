@@ -1,6 +1,6 @@
 // Pull requests whose author paused the companion's reviews of them (control.ts). A review of one that a colleague asks
 // for in chat is declined until the author says to resume; the author's own ask for it, or the owner's (the hub's Review
-// button, a hand-over, their own message), lifts the pause (ask.request).
+// button, a hand-over, their own message), lifts the pause (request.ts, whose gate says it).
 import { config, save, state } from './host.ts';
 
 export function isPaused(prId: string): boolean {
@@ -12,10 +12,6 @@ export function isAuthor(prId: string, user: string): boolean {
   const pull = (state.pulls ?? []).find((p) => p.id === prId);
   return Boolean(pull) && config.slackForGithub(pull?.author ?? '') === user;
 }
-
-// What a colleague who asks for a paused PR's review hears.
-export const pausedWhy = (prId: string): string =>
-  `${prId} is paused: its author paused it, and they can say "resume reviews" to turn it back on`;
 
 export function pause(prIds: readonly string[]): void {
   state.review_paused = [...new Set([...(state.review_paused ?? []), ...prIds])];

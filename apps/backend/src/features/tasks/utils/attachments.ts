@@ -6,7 +6,7 @@
 import { basename } from 'node:path';
 import { plural } from '@agentlab/core/text-rules';
 import { pyStr as str } from '@agentlab/platform/utils/json';
-import { chat } from '@/features/channels/index.ts';
+import { chat, upload as sendFiles, type Aim } from '@/features/channels/index.ts';
 import { gate, log } from './host.ts';
 import { moveAttachment } from '@/features/tasks/machine.ts';
 import type { Attachment, Item, Json } from './shapes.ts';
@@ -52,14 +52,10 @@ export function settle(it: Item, end: 'send' | 'fail' | 'withhold', note = ''): 
   }
 }
 
-// Upload the message's ready files to each [channel, thread] its message went to: sent, or failed with the reason.
-export async function upload(
-  it: Item,
-  places: readonly (readonly [string, string | null])[],
-  comment: string | null = null,
-): Promise<void> {
+// Upload the message's ready files to each place its message went to: sent, or failed with the reason.
+export async function upload(it: Item, places: readonly Aim[], comment: string | null = null): Promise<void> {
   try {
-    for (const [channel, thread] of places) await chat.upload(channel, thread, ready(it), comment);
+    for (const to of places) await sendFiles(to, ready(it), comment);
   } catch (error) {
     log.warn('upload failed:', error);
     settle(
@@ -78,6 +74,13 @@ export function held(it: Item): string {
     .filter((a) => a.state === 'held')
     .map((a) => `${a.name} (${a.note})`)
     .join(', ');
+}
+
+// The names of the files that went with the message, for the record of it.
+export function sentNames(it: Item): string[] {
+  return all(it)
+    .filter((a) => a.state === 'sent')
+    .map((a) => a.name);
 }
 
 // 'a.xlsx sent · run.sh held (file type not allowed)': every file of the message and its state, for people.

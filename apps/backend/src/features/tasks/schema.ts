@@ -91,6 +91,7 @@ export const tasks = sqliteTable(
     source_ch: text('source_ch'),
     source_im: integer('source_im'),
     source_thread: text('source_thread'),
+    what: text('what'),
     mirror: text('mirror'),
     owner_dm: text('owner_dm'),
     headline: text('headline'),

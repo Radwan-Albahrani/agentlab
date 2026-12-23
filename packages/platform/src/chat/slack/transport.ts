@@ -1,6 +1,6 @@
 // The Slack transport: Bolt in Socket Mode (outbound only), the bot client and the owner's read-only user token.
 // Slack-only code (requests, errands, the mirror's Slack copies, poll blocks) uses its extra methods directly.
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { App } from '@slack/bolt';
 import type { Channel } from '../../companion/index.ts';
@@ -13,28 +13,27 @@ import { ownerClient, slackApp } from './link.ts';
 import * as background from '../later.ts';
 import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
 import { pickUser } from '../people.ts';
-import { CAPTION_MAX, chars, PARTLY, partly, PIECE_MAX, split, toSlack, withoutMention } from '../text.ts';
+import { CAPTION_MAX, chars, freeName, PARTLY, partly, PIECE_MAX, split, toSlack, withoutMention } from '../text.ts';
 import { asRecord as rec, asRecords as arr, asString as str } from '../../utils/json.ts';
 import { say } from '../when.ts';
-import {
-  type Action,
-  type Button,
-  type Json,
-  type Message,
-  type ThreadMessage,
-  DM_LINES,
-  RECENT_MS,
-  RECENT_DM_MS,
-  type AddressEntry,
-  type ChannelContext,
-  type Matcher,
-  type OnAction,
-  type OnChange,
-  type OnMessage,
-  type Person,
-  type PostOptions,
-  type Problem,
-  type ApiTransport,
+import { CONTEXT, lookback } from '../context.ts';
+import type {
+  Action,
+  Button,
+  Json,
+  Message,
+  ThreadMessage,
+  ConversationKind,
+  AddressEntry,
+  ChannelContext,
+  Matcher,
+  OnAction,
+  OnChange,
+  OnMessage,
+  Person,
+  PostOptions,
+  Problem,
+  ApiTransport,
 } from '../contract.ts';
 import type { Logger } from '../../log/index.ts';
 import { errorText, escapeRegExp } from '../../utils/text.ts';
@@ -47,6 +46,7 @@ const SLACK_PIECE = PIECE_MAX;
 const SHARE_TRIES = 30;
 const SHARE_EVERY = 2_000;
 const FILE_ID = /\bF[A-Z0-9]{8,}\b/;
+const MESSAGE_LINK = /^https?:\/\/([^/\s]+)\/archives\/([A-Z0-9_]+)\/p(\d{7,})(?:\?(\S*))?$/;
 export const MANIFEST = join(import.meta.dir, 'manifest.yml');
 export const BROADCASTS = new Set(['here', 'channel', 'everyone']);
 // code, Slack's own <…> tokens (mentions, links) and bare URLs: never tagged
@@ -132,6 +132,7 @@ export class SlackTransport implements ApiTransport {
   private readonly byEmail = new Map<string, { at: number; found: [string | null, string] }>(); // users.lookupByEmail, kept like the people list
   private chans: { at: number; list: Channel[] } = { at: 0, list: [] };
   private readonly names = new Map<string, string>();
+  private readonly saved = new Map<string, string>(); // downloaded path -> its Slack file id
   private ownerDm = '';
   private failedWhy = '';
   private seen: string[] = [];
@@ -161,6 +162,7 @@ export class SlackTransport implements ApiTransport {
     this.byEmail.clear();
     this.chans = { at: 0, list: [] };
     this.names.clear();
+    this.saved.clear();
     this.seen = [];
     this.me = '';
     this.appId = '';
@@ -450,6 +452,14 @@ export class SlackTransport implements ApiTransport {
     return channel.startsWith('D');
   }
 
+  contextKind(channel: string): ConversationKind {
+    return this.isDm(channel) ? 'dm' : 'group';
+  }
+
+  nameForAgent(uid: string): string {
+    return this.name(uid);
+  }
+
   mention(uid: string): string {
     return `<@${uid}>`;
   }
@@ -531,6 +541,18 @@ export class SlackTransport implements ApiTransport {
 
   permalink(channel: string, ts: string): string {
     return this.link(channel, ts);
+  }
+
+  // A message link of this workspace (as pasted, maybe in <url|label>): a reply's carries its thread's ts.
+  messageAt(link: string): [string, string, string] | null {
+    const found = MESSAGE_LINK.exec(link.trim().replace(/^<|[|>].*$/g, ''));
+    if (!found) return null;
+    const [, host = '', channel = '', stamp = '', query = ''] = found;
+    if (!this.workspaceUrl || host !== new URL(this.workspaceUrl).host) return null;
+    const at = (digits: string): string => `${digits.slice(0, -6)}.${digits.slice(-6)}`;
+    const ts = at(stamp);
+    const root = new URLSearchParams(query).get('thread_ts');
+    return [channel, ts, root && /^\d+\.\d+$/.test(root) ? root : ts];
   }
 
   // Slack markup -> plain text: <@U1> -> @name, <url|label> -> label (url). With `ids` (what the agent reads) a mention
@@ -899,7 +921,12 @@ export class SlackTransport implements ApiTransport {
         const out: Json[] = [];
         let cursor: string | undefined;
         for (;;) {
-          const r = await client.conversations.replies({ channel, ts, limit: 200, ...(cursor ? { cursor } : {}) });
+          const r = await client.conversations.replies({
+            channel,
+            ts,
+            limit: CONTEXT.thread.read,
+            ...(cursor ? { cursor } : {}),
+          });
           out.push(...arr(r.messages));
           cursor = r.response_metadata?.next_cursor || undefined;
           if (r.has_more && cursor) continue;
@@ -936,7 +963,8 @@ export class SlackTransport implements ApiTransport {
     if (!url) return ['', 'Slack gave no link to it'];
     const fname = (str(f['name']) || str(f['id']) || 'file').replace(/[^\w.-]+/g, '_').slice(0, 80);
     const dir = join(this.ctx.files, folder);
-    const path = join(dir, fname);
+    const id = str(f['id']) || url;
+    let path = join(dir, fname);
     try {
       edge.sync(fs.mkdir(dir, { recursive: true }));
       const res = await edge.promise(
@@ -952,6 +980,10 @@ export class SlackTransport implements ApiTransport {
       const data = new Uint8Array(await res.arrayBuffer());
       if (data.length > cap)
         return ['', `it is ${Math.ceil(data.length / 1024 / 1024)} MB, over the ${cap / 1024 / 1024} MB it fetches`];
+      // the same file again keeps its name; another of that name gets a suffix
+      const taken = new Set(readdirSync(dir).filter((n) => this.saved.get(join(dir, n)) !== id));
+      path = join(dir, freeName(fname, taken));
+      this.saved.set(path, id);
       edge.sync(fs.writeReadable(path, data));
     } catch (error) {
       this.log.warn('file download failed:', fname, error);
@@ -1071,20 +1103,20 @@ export class SlackTransport implements ApiTransport {
         const r = await this.client.conversations.replies({
           channel,
           ts: thread,
-          limit: 200,
+          limit: CONTEXT.thread.read,
           ...(since ? { oldest: since } : {}),
         });
         await this.warm(arr(r.messages));
         return arr(r.messages).map((m) => this.threadMessage(m));
       }
-      const dm = channel.startsWith('D');
-      const oldest = (Number(triggerTs) - (dm ? RECENT_DM_MS : RECENT_MS) / SECOND_MS).toFixed(6); // Slack's oldest is seconds
+      const { span, read } = lookback(this.contextKind(channel));
+      const oldest = (Number(triggerTs) - span / SECOND_MS).toFixed(6); // Slack's oldest is seconds
       const r = await this.client.conversations.history({
         channel,
         latest: triggerTs,
         oldest,
         inclusive: true,
-        limit: dm ? DM_LINES : 12,
+        limit: read,
       });
       await this.warm(arr(r.messages));
       return arr(r.messages)

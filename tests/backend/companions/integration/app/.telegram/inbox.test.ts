@@ -96,7 +96,7 @@ test('approving runs it as their task in the group and the card shows it', async
   expect(tasks[0]?.party).toEqual({ kind: 'colleague', user: '3003' });
   expect(t3.started[0]?.[2]).toContain('logo bigger');
   expect(sent(api, GROUP.id).some(([, p]) => body(p).includes('approved this'))).toBe(true);
-  expect(body(api.of('editMessageText').find((p) => p['chat_id'] === Number(OWNER)))).toContain('Approved');
+  expect(body(api.of('editMessageText').find((p) => p['chat_id'] === Number(OWNER)))).toContain('is working on it');
 });
 
 test('declining tells them and runs nothing', async () => {

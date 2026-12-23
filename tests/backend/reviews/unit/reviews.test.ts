@@ -15,12 +15,15 @@ import {
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { briefs } from '#backend/src/features/briefs/index.ts';
 import { chat } from '#backend/src/features/channels/index.ts';
-import { FILES, config } from '#tests/backend/support/companion/env.ts';
+import { eq } from 'drizzle-orm';
+import { events as eventsTable, messages as sentTable } from '@agentlab/platform/companion/tables';
+import { COMP, FILES, config } from '#tests/backend/support/companion/env.ts';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
 import { publish, routing } from '#backend/src/features/companions/index.ts';
 import * as requests from '#backend/src/features/cases/utils/requests.ts';
-import { reviewing as reviews, type Origin, type ReviewEntry } from '#backend/src/features/reviews/index.ts';
+import { handing, reviewing as reviews, type Origin, type ReviewEntry } from '#backend/src/features/reviews/index.ts';
 import { NUDGE, SLOT_NUDGE } from '#backend/src/features/reviews/utils/prompts.ts';
 import { GitHubError } from '#backend/src/features/github/index.ts';
 import * as pulls from '#backend/src/features/reviews/utils/pulls.ts';
@@ -29,7 +32,6 @@ import {
   keyOf,
   machine,
   newTask,
-  prompts,
   reload,
   reviewOf,
   save,
@@ -44,8 +46,9 @@ import { say } from '@agentlab/platform/chat/when';
 import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { FakeGitHub, PATCH, REPO } from '#tests/backend/support/companion/fakes/github.ts';
 import { claudeView } from '#tests/support/t3-models.ts';
+import { outboxTick } from '#tests/backend/support/companion/outbox-pass.ts';
 import { agentSends } from '#tests/backend/support/companion/helpers-decisions.ts';
-import { holdReviews, type ReviewQueue } from '#tests/backend/support/companion/helpers-reviews.ts';
+import { askReview, holdReviews, type ReviewQueue } from '#tests/backend/support/companion/helpers-reviews.ts';
 import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 
 type Told = [project: string, title: string, message: string];
@@ -90,7 +93,7 @@ beforeEach(async () => {
 const poll = (): Promise<void> => q.poll();
 
 async function started(number = 5922): Promise<Task> {
-  expect(await reviews.request(REPO, number)).toBe('');
+  expect(await askReview(REPO, number)).toBe('');
   await poll();
   const t = Object.values(state.tasks).find((x) => reviewOf(x).number === number);
   if (!t) throw new Error('not started');
@@ -223,7 +226,7 @@ describe('the PR list', () => {
     spyOn(config, 'optionalSecret').mockReturnValue('');
     await reviews.refresh();
     expect(state.pulls).toEqual([]);
-    expect(await reviews.request(REPO, 1)).toContain('not set up');
+    expect(await askReview(REPO, 1)).toContain('not set up');
     expect(reviews.heartbeat().ready).toBe(false);
   });
 
@@ -232,7 +235,7 @@ describe('the PR list', () => {
     machine.beginTurn(taskAt('D_OWNER', '9.0'), 'owner', 'thread');
     await reviews.refresh();
     expect(reviews.rows(noCard).every((r) => r.review === null)).toBe(true);
-    for (const n of [5922, 5923]) await reviews.request(REPO, n);
+    for (const n of [5922, 5923]) await askReview(REPO, n);
     await poll();
     expect(told).toHaveLength(2);
   });
@@ -284,11 +287,11 @@ describe('starting a review', () => {
   });
 
   test('four run at a time and the rest wait', async () => {
-    for (let n = 5922; n < 5927; n++) expect(await reviews.request(REPO, n)).toBe('');
+    for (let n = 5922; n < 5927; n++) expect(await askReview(REPO, n)).toBe('');
     await poll();
     expect(told).toHaveLength(4);
     expect(q.held.map((h) => (h.data as { number: number }).number)).toEqual([5926]);
-    expect(await reviews.request(REPO, 5926)).toContain('already being reviewed');
+    expect(await askReview(REPO, 5926)).toContain('already being reviewed');
     pullsListed(5926);
     const row = reviews.rows(noCard).at(0);
     expect(row?.review?.status).toBe('queued');
@@ -313,16 +316,18 @@ describe('starting a review', () => {
     gh.onPull = (pr) => {
       (pr['head'] as Json)['repo'] = { full_name: 'someone/platform' };
     };
-    await reviews.request(REPO, 5922);
+    await askReview(REPO, 5922);
     await poll();
     expect(told).toEqual([]);
   });
 
   test('a PR closed before its review started ends stopped, with no GitHub status in the reason', async () => {
+    let closed = false;
     gh.onPull = (pr) => {
-      pr['state'] = 'closed';
+      pr['state'] = closed ? 'closed' : 'open';
     };
-    await reviews.request(REPO, 5922);
+    expect(await askReview(REPO, 5922)).toBe('');
+    closed = true; // closed after it was asked for, before its job started
     await poll();
     const done = messages().at(1);
     expect(done?.['text']).toBe(`Review of ${REPO}#5922: stopped`);
@@ -331,9 +336,19 @@ describe('starting a review', () => {
     expect(told).toEqual([]);
   });
 
+  test('a PR already closed when it is asked for in chat is turned down at once, and its asker hears why', async () => {
+    gh.onPull = (pr) => {
+      pr['state'] = 'closed';
+    };
+    expect(await askReview(REPO, 5922)).toBe('the PR is closed: nothing to review');
+    await poll();
+    expect(batchPrs()).toEqual([]);
+    expect(told).toEqual([]);
+  });
+
   test('a review that cannot start says so once', async () => {
     spyOn(pulls, 'facts').mockRejectedValue(new GitHubError({ status: 404, detail: 'Not Found' }));
-    await reviews.request(REPO, 5922);
+    await askReview(REPO, 5922);
     await poll();
     const done = messages().at(1);
     expect(done?.['text']).toBe(`Review of ${REPO}#5922: failed`);
@@ -351,7 +366,7 @@ describe('starting a review', () => {
       tries.push(1);
       return Promise.resolve([null, 'Could not reach T3']);
     });
-    expect(await reviews.request(REPO, 5922)).toBe('');
+    expect(await askReview(REPO, 5922)).toBe('');
     await settled();
     await reviews.tick();
     expect(tries).toHaveLength(1);
@@ -367,18 +382,18 @@ describe('starting a review', () => {
     spyOn(t3, 'agentUp').mockResolvedValue(false);
     await poll();
     const e = batchPrs().at(0);
-    expect(e?.state).toBe('queued');
+    expect([e?.state, e?.wait?.why]).toEqual(['waiting', 'agent_restart']);
     expect(Object.values(state.tasks).some((t) => machine.outcome(t) === 'failed')).toBe(false);
     expect(told).toEqual([]);
   });
 
   test('a queued review the queue lost is queued again and runs', async () => {
-    expect(await reviews.request(REPO, 5922)).toBe('');
+    expect(await askReview(REPO, 5922)).toBe('');
     q.held.length = 0; // the queue lost its job
     const e = batchPrs().at(0);
     if (!e) throw new Error('no entry');
     delete e.job; // the live shape: queued, no chat, no job (example/app#5)
-    expect(e.state).toBe('queued');
+    expect(e.state).toBe('requested');
     await poll();
     const reviewing = Object.values(state.tasks).filter((t) => t.review);
     expect(reviewing).toHaveLength(1);
@@ -439,7 +454,7 @@ describe('asking in a chat', () => {
     const tiers: string[] = [];
     const briefs: string[] = [];
     const efforts: (string | undefined)[] = [];
-    spyOn(t3, 'models').mockResolvedValue(claudeView());
+    spyOn(t3, 'models').mockResolvedValue(claudeView('ladder'));
     spyOn(t3, 'triage').mockImplementation((_prompt, model) => {
       asked.push(model);
       return Promise.resolve({ ok: true, text: 'standard', error: '' });
@@ -477,7 +492,7 @@ describe('asking in a chat', () => {
 
   test('when Sonnet fails, the review is not sized on Opus: every lane runs on Sonnet', async () => {
     const asked: (string | undefined)[] = [];
-    spyOn(t3, 'models').mockResolvedValue(claudeView());
+    spyOn(t3, 'models').mockResolvedValue(claudeView('ladder'));
     spyOn(t3, 'triage').mockImplementation((_prompt, model) => {
       asked.push(model);
       if (model === 'standard') return Promise.resolve({ ok: false, text: '', error: 'down' });
@@ -493,7 +508,7 @@ describe('asking in a chat', () => {
   test('a small review starts on Sonnet with the lanes its sizing chose, and keeps the plan', async () => {
     const tiers: string[] = [];
     const briefs: string[] = [];
-    spyOn(t3, 'models').mockResolvedValue(claudeView());
+    spyOn(t3, 'models').mockResolvedValue(claudeView('ladder'));
     spyOn(t3, 'triage').mockResolvedValue({
       ok: true,
       text: '{"complexity": "small", "risk": false, "guard": false, "runnable": true, "removes": false, "sure": true}',
@@ -515,9 +530,37 @@ describe('asking in a chat', () => {
     expect(reviewOf(t).plan?.lanes.map((l) => l.id)).toEqual(['a', 'c', 'd']);
   });
 
+  test('by default the review is orchestrated: the deep tier leads a small PR, with its lanes delegated to Sonnet', async () => {
+    const tiers: string[] = [];
+    const efforts: (string | undefined)[] = [];
+    const briefs: string[] = [];
+    spyOn(t3, 'models').mockResolvedValue(claudeView());
+    spyOn(t3, 'triage').mockResolvedValue({
+      ok: true,
+      text: '{"complexity": "small", "risk": false, "guard": false, "runnable": true, "removes": false, "sure": true}',
+      error: '',
+    });
+    spyOn(t3, 'startThread').mockImplementation((_p, _t, message, _r, tier, effort) => {
+      tiers.push(tier ?? 'default');
+      efforts.push(effort);
+      briefs.push(message);
+      return Promise.resolve(['T_ORCHESTRATED', '']);
+    });
+    const t = await started();
+    expect(tiers).toEqual(['deep']);
+    expect(efforts).toEqual(['default']);
+    expect(briefs[0]).toContain('as the orchestrator of this review');
+    expect(briefs[0]).toContain('- lane f: target.model "claude-sonnet-5-5"');
+    expect(briefs[0]).toContain('\nf. Code quality and organisation');
+    expect(briefs[0]).toContain('## Additions');
+    expect(reviewOf(t).plan).toMatchObject({ mode: 'orchestrator', complexity: 'small' });
+    expect(reviewOf(t).plan?.reviewer).toEqual({ model: 'deep', effort: 'default' });
+    expect(reviewOf(t).plan?.lanes.map((l) => l.id)).toEqual(['a', 'b', 'c', 'd', 'f']);
+  });
+
   test('an unsure quick model sends the diff to the standard tier at its default effort, which sizes it and keeps the plan', async () => {
     const calls: [string, string | undefined, string | undefined][] = [];
-    spyOn(t3, 'models').mockResolvedValue(claudeView());
+    spyOn(t3, 'models').mockResolvedValue(claudeView('ladder'));
     spyOn(t3, 'triage').mockImplementation((prompt, model, effort) => {
       calls.push([prompt, model, effort]);
       const text =
@@ -640,6 +683,8 @@ describe('asking in a chat', () => {
     [`${slackLinks(5922)} *Sent using* <@U0CLAUDE1>`, 'review', [5922]],
     [`${slackLinks(5922, 5923)}\n*Sent using* Claude Code MCP`, 'review', [5922, 5923]],
     [`${slackLinks(5922)} Sent using Claude, can you fix the failing test?`, 'task', [5922]],
+    [`${slackLinks(5922)} *Sent using* <@U0EXAMPLE1>`, 'review', [5922]],
+    [`please look at the copy in ${slackLinks(5922)} *Sent using* <@U0EXAMPLE1>`, 'task', [5922]],
     [`review ${slackLinks(5922, 5923)}`, 'review', [5922, 5923]],
     ['review this please', 'review', []],
     [`fix the failing test in ${slackLinks(5922)}`, 'task', [5922]],
@@ -658,6 +703,7 @@ describe('asking in a chat', () => {
       party: machine.partyOf('U_ALEX'),
     });
     t.audit = tasks.audit('U_ALEX', 'in a DM');
+    chat.heard('D_ALEXBOT', '85.1', '85.1', 'U_ALEX'); // the message that started the task, as the listener heard it
     machine.openCase(t, 'own', { ch: 'D_OWNER', ts: '900.1' }, { ch: 'D_OWNER', ts: '899.1' });
     machine.beginTurn(t, 'colleague', 'thread');
     const links = [`https://github.com/${REPO}/pull/5922`, `https://github.com/${REPO}/pull/5923`];
@@ -672,7 +718,7 @@ describe('asking in a chat', () => {
     expect(theirs).toEqual(['Reviewing app#5922', 'Reviewing app#5923']);
     await agentSends(t, [{ type: 'review', prs: ['no links here'] }]);
     expect(t.items?.at(-1)?.state).toBe('refused');
-    expect(prompts.sending('/box', 'Sam', [])).toContain('"type": "review"');
+    expect(briefs.sending('/box', 'Sam', [])).toContain('"type": "review"');
   });
 });
 
@@ -738,6 +784,60 @@ describe('publishing', () => {
     expect(String(posts[1]?.['body'])).toContain('Retry duplicates the charge');
     expect(String(posts[1]?.['body'])).toContain('/api/f.py#L11-L12');
     expect(String(posts[1]?.['body'])).not.toContain('suggestion');
+  });
+
+  test('code findings are posted while qa runs, and the whole hand-over posts only what is new', async () => {
+    const task = await started();
+    const posts = () => gh.calls.filter((c) => c[0] === 'POST' && c[1].endsWith('/reviews')).map((c) => c[2] ?? {});
+    const threads = [{ id: 'T_MINE', action: 'fixed', note: 'Guarded now.' }];
+    mkdirSync(boxOf(task), { recursive: true });
+    writeFileSync(join(boxOf(task), 'code.json'), JSON.stringify({ head: A40, findings: FINDINGS, threads }));
+    await outboxTick(task);
+    await settled();
+    expect(posts()).toHaveLength(1);
+    expect(String(posts()[0]?.['body'])).toContain('QA is still running');
+    expect([batchPrs()[0]?.state, task.review?.published]).toEqual(['reviewing', undefined]);
+    expect(cardNow(cardTs())).toContain('code review done: 2 findings (1 blocking)');
+    const closed = gh.mutations.length;
+
+    const qa = { title: 'The menu covers the button', severity: 'blocking', lane: 'qa', body: 'At 320 px.' };
+    await finish(task, { head: A40, findings: [...FINDINGS, qa], threads, qa: { verdict: 'fail' } });
+    expect(posts()).toHaveLength(2);
+    expect(String(posts()[1]?.['body'])).toContain('The menu covers the button');
+    expect(String(posts()[1]?.['body'])).not.toContain('Old helper still called');
+    expect(posts()[1]?.['comments']).toEqual([]);
+    expect(gh.mutations).toHaveLength(closed);
+    expect(task.review?.counts).toMatchObject({ findings: 3, blocking: 2, open: 0 });
+  });
+
+  test('when nothing is new after the code findings, no second review is posted', async () => {
+    const task = await started();
+    const threads = [{ id: 'T_MINE', action: 'fixed', note: 'Guarded now.' }];
+    const data = { head: A40, findings: FINDINGS, threads };
+    reviews.handCode(task, boxOf(task), data);
+    await finish(task, { ...data, qa: { verdict: 'pass' } });
+    expect(gh.calls.filter((c) => c[1].endsWith('/reviews') || c[1].endsWith('/reactions'))).toHaveLength(1);
+    expect(task.review?.url).toBe(task.review?.early?.url);
+    expect(messages().at(-1)?.['text']).toBe(`Review of ${REPO}#5922: changes requested`);
+  });
+
+  test('code findings that could not be posted early are posted with the whole hand-over', async () => {
+    const task = await started();
+    spyOn(pulls, 'postReview').mockRejectedValueOnce(new GitHubError({ status: 503, detail: 'away' }));
+    reviews.handCode(task, boxOf(task), { head: A40, findings: FINDINGS });
+    await finish(task, { head: A40, findings: FINDINGS, qa: { verdict: 'pass' } });
+    const posts = gh.calls.filter((c) => c[1].endsWith('/reviews'));
+    expect(posts).toHaveLength(1);
+    expect(String(posts[0]?.[2]?.['body'])).toContain('Old helper still called');
+  });
+
+  test('clean code says so while qa runs, and approves nothing yet', async () => {
+    const task = await started();
+    reviews.handCode(task, boxOf(task), CLEAN);
+    await settled();
+    expect(gh.calls.filter((c) => c[1].endsWith('/reviews') || c[1].endsWith('/reactions'))).toEqual([]);
+    await finish(task, { ...CLEAN, qa: { verdict: 'pass' } });
+    expect(gh.calls.filter((c) => c[1].endsWith('/reactions'))).toHaveLength(1);
   });
 
   test('no thumbs up while an earlier blocking finding still stands', async () => {
@@ -848,7 +948,7 @@ describe('publishing', () => {
     reviews.handOver(task, boxOf(task), CLEAN);
     try {
       await reviews.tick(); // its turn is over, but its verdict is on the way: not a failure, no reminder
-      expect(e?.state).toBe('reviewing');
+      expect(e?.state).toBe('publishing');
       expect(e?.nudged).toBeUndefined();
     } finally {
       open();
@@ -889,6 +989,10 @@ describe('QA', () => {
     expect(gh.comments).toHaveLength(1);
     const body = String(gh.comments[0]?.['body']);
     expect(body).toStartWith('<!-- companion-qa-report -->');
+    const order = gh.calls.map((c) => c[1]);
+    const seeded = order.findIndex((p) => p.endsWith('/contents/README.md'));
+    expect(seeded).toBeGreaterThan(-1);
+    expect(seeded).toBeLessThan(order.findIndex((p) => p.endsWith('/git/blobs'))); // an empty repo takes no blobs
     expect(gh.trees).toHaveLength(1);
     const tree = gh.trees[0]?.['tree'] as Json[];
     const runDir = String(tree[0]?.['path']).split('/').slice(0, -1).join('/');
@@ -904,7 +1008,6 @@ describe('QA', () => {
     expect(gh.evidence).toBe('commit1');
     expect(gh.calls.filter((c) => c[1].includes('/git/')).every((c) => c[1].includes(EVIDENCE))).toBe(true);
     ended(task);
-    await Bun.sleep(1100); // a new review folder: another second
     const again = await started();
     qaBox(again);
     await finish(again, QA_DONE);
@@ -914,16 +1017,34 @@ describe('QA', () => {
     expect(gh.evidence).toBe('commit2');
   });
 
+  test('screenshots are stored on the new head when another review moves the evidence branch first', async () => {
+    setSettings({ qa_evidence_repo: EVIDENCE });
+    gh.evidence = 'commit0';
+    gh.racing = 2;
+    const task = await started();
+    qaBox(task);
+    await finish(task, QA_DONE);
+    expect(gh.trees.map((x) => x['base_tree'])).toEqual(['tree-of-commit0', 'tree-of-other1', 'tree-of-other0']);
+    expect(gh.calls.filter((c) => c[1].endsWith('/git/blobs'))).toHaveLength(2);
+    expect(gh.evidence).toBe('commit3');
+    expect(String(gh.comments[0]?.['body'])).toContain(`${EVIDENCE}/raw/commit3/`);
+    expect(bot.text()).not.toContain('could not store them');
+  });
+
   test('screenshots that cannot be stored are marked and the thread says why', async () => {
     setSettings({ qa_evidence_repo: EVIDENCE });
     spyOn(pulls, 'uploadImages').mockRejectedValue(
       new GitHubError({ status: 403, detail: 'Resource not accessible by integration' }),
     );
+    const before = config.COMP.db.select().from(sentTable).all().length;
     const task = await started();
     qaBox(task);
     await finish(task, QA_DONE);
     expect(String(gh.comments[0]?.['body'])).toContain('_(screenshot not attached: home-320.png)_');
     expect(bot.text()).toContain(`could not store them in ${EVIDENCE}`);
+    // the review itself went out: not a message that was not sent
+    const kept = config.COMP.db.select().from(sentTable).all().slice(before);
+    expect(kept.filter((m) => m.to === `${REPO}#5922`).map((m) => m.ok)).toEqual([true]);
   });
 
   test('without an evidence repository screenshots are marked not stored', async () => {
@@ -1021,9 +1142,9 @@ describe('the report', () => {
       detail: 'QA found problems',
     };
     expect(reviews.line(changes)).toEndWith('· changes requested · 1 blocking');
-    expect(reviews.cardOf({ prs: [approved, { ...e, task: 'k', state: 'paused', paused: 0 }] })[0]).toBe(
-      'Reviewing 2 pull requests · 1 done · 1 paused for the usage limit',
-    );
+    expect(
+      reviews.cardOf({ prs: [approved, { ...e, task: 'k', state: 'waiting', wait: { why: 'limit', since: 0 } }] })[0],
+    ).toBe('Reviewing 2 pull requests · 1 done · 1 paused for the usage limit');
   });
 });
 
@@ -1167,7 +1288,7 @@ describe('reminders', () => {
     }
     expect(machine.running(task)).toBe(true); // an idle held chat is no ended turn
     expect(machine.paused(task)?.why).toBe('slot');
-    expect(e?.state).toBe('paused');
+    expect([e?.state, e?.wait?.why]).toEqual(['waiting', 'slot']);
     machine.unpause(task); // told to continue: the chat ran again
     await finish(task, CLEAN);
     await idleTick(task);
@@ -1189,7 +1310,7 @@ describe('reminders', () => {
     await idleTick(task);
     await poll();
     expect(machine.running(task)).toBe(true);
-    expect([e?.state, e?.signin]).toEqual(['paused', true]);
+    expect([e?.state, e?.wait?.why]).toEqual(['waiting', 'sign_in']);
     expect(cardNow(card)).toContain(':double_vertical_bar:');
     expect(cardNow(card)).toContain('waiting for you to sign in again');
     expect(cardNow(card)).not.toContain(':x:');
@@ -1203,13 +1324,13 @@ describe('reminders', () => {
 
     spyOn(t3, 'loginChangedAt').mockResolvedValue(Date.now() + 5 * SECOND_MS); // signed in again
     await idleTick(task);
-    expect(sent).toEqual([tasks.SIGNIN_NUDGE]);
+    expect(sent).toEqual([briefs.resume('signin')]);
     leadChat(false); // the chat ran again
     await finish(task, CLEAN);
     await idleTick(task);
     await poll();
     expect(e?.state).toBe('approved');
-    expect(e?.signin).toBeUndefined();
+    expect(e?.wait).toBeUndefined();
     expect(cardNow(card)).toContain(':white_check_mark:');
   });
 
@@ -1264,7 +1385,7 @@ describe('reminders', () => {
     ended(task);
     await poll();
     expect(sent).toHaveLength(1);
-    expect(sent[0]).toContain(`${prompts.outbox(task.outbox)}/review.json`);
+    expect(sent[0]).toContain(`${briefs.outbox(task.outbox)}/review.json`);
     expect(sent[0]).toContain('never post, comment or approve on GitHub');
     expect(e?.nudged).toBe(true);
     expect(e?.state).toBe('reviewing');
@@ -1283,8 +1404,8 @@ describe('reminders', () => {
     setSettings({ review_slots: '2' });
     const sent = t3QuietSends();
     pullsListed(5922, 5923);
-    expect(await reviews.request(REPO, 5922)).toBe('');
-    expect(await reviews.request(REPO, 5923)).toBe('');
+    expect(await askReview(REPO, 5922)).toBe('');
+    expect(await askReview(REPO, 5923)).toBe('');
     await poll();
     const a = review(5922);
     const b = review(5923);
@@ -1376,20 +1497,20 @@ describe('batches', () => {
   test('a hub run of three has one card a quiet reply per review and one done message', async () => {
     setSettings({ review_slots: '2' });
     pullsListed(5922, 5923, 5924);
-    for (const n of [5922, 5923, 5924]) expect(await reviews.request(REPO, n)).toBe('');
+    for (const n of [5922, 5923, 5924]) expect(await askReview(REPO, n)).toBe('');
     expect(messages()).toHaveLength(1);
     const card = messages().at(0);
     const ts = cardTs();
     expect([card?.['channel'], threadOf(card), ts]).toEqual(['D_OWNER', null, '1.0']);
-    expect(cardNow(ts)).toStartWith(':mag: **Reviewing 3 pull requests** · 3 queued\n');
+    expect(cardNow(ts)).toStartWith(':mag: **Reviewing 3 pull requests · 3 queued**\n\n');
     expect(cardNow(ts)).toContain(`[#5924](https://github.com/${REPO}/pull/5924) PR 5924 · queued`);
 
     await poll();
     expect(messages()).toHaveLength(1);
     let lines = cardNow(ts).split('\n');
-    expect(lines[1]).toEndWith('· reviewing');
     expect(lines[2]).toEndWith('· reviewing');
-    expect(lines[3]).toEndWith('· queued');
+    expect(lines[3]).toEndWith('· reviewing');
+    expect(lines[4]).toEndWith('· queued');
     const first = review(5922);
     const second = review(5923);
     expect([first.thread_ts, second.thread_ts]).toEqual([ts, ts]);
@@ -1402,8 +1523,8 @@ describe('batches', () => {
     const done = after.at(0);
     expect([threadOf(done), done?.['text']]).toEqual([ts, `${REPO}#5922: changes requested`]);
     expect(noteText(blocksOf(done).at(1))).toBe('1 of 3 reviews done');
-    expect(cardNow(ts).split('\n')[3]).toEndWith('· changes requested · 2 blocking'); // its new one and the open one
-    expect(cardNow(ts)).toStartWith(':mag: **Reviewing 3 pull requests** · 1 done');
+    expect(cardNow(ts).split('\n')[4]).toEndWith('· changes requested · 2 blocking'); // its new one and the open one
+    expect(cardNow(ts)).toStartWith(':mag: **Reviewing 3 pull requests · 1 done');
     const runs = reviews.rows(() => ({ status: 'done', outcome: '' }) as CardRow).map((p) => p.review?.run);
     expect(runs).toEqual([
       { n: 1, of: 3, done: true },
@@ -1431,7 +1552,7 @@ describe('batches', () => {
     expect(lines.map((l) => l.split(' · ')[1])).toEqual(['changes requested', 'approved', 'failed']);
     expect(lines[2]).toContain('The agent run failed.');
     expect(lines[2]).not.toContain('The build broke on install.'); // the agent's words are never quoted
-    expect(cardNow(ts)).toStartWith(':checkered_flag: **Reviewed 3 pull requests** · 2 done · 1 failed\n');
+    expect(cardNow(ts)).toStartWith(':checkered_flag: **Reviewed 3 pull requests · 2 done · 1 failed**\n\n');
     expect(state.review_batch).toBeUndefined();
   });
 
@@ -1473,13 +1594,13 @@ describe('batches', () => {
     const [card, done] = [messages().at(0), messages().at(1)];
     expect([threadOf(card), threadOf(done)]).toEqual([null, null]);
     expect(done?.['text']).toBe(`Review of ${REPO}#5922: approved`);
-    expect(cardNow('1.0')).toStartWith(':checkered_flag: **Reviewed 1 pull request**');
+    expect(cardNow('1.0')).toStartWith(':checkered_flag: **Reviewed 1 pull request');
   });
 
   test('the hub gets a short review once it is done', async () => {
     setSettings({ review_slots: '1' });
     pullsListed(5922, 5923);
-    for (const n of [5922, 5923]) await reviews.request(REPO, n);
+    for (const n of [5922, 5923]) await askReview(REPO, n);
     await poll();
     const task = review(5922);
     let shown = new Map(reviews.rows(publish.card).map((r) => [r.number, r.review]));
@@ -1521,7 +1642,7 @@ describe('batches', () => {
       limit: [true, Date.now() + HOUR_MS], // the agent read the 5-hour limit's notice
     });
     pullsListed(5922, 5923, 5924);
-    for (const n of [5922, 5923, 5924]) await reviews.request(REPO, n);
+    for (const n of [5922, 5923, 5924]) await askReview(REPO, n);
     await poll();
     const ts = cardTs();
     const [a, b, c] = [review(5922), review(5923), review(5924)];
@@ -1536,9 +1657,9 @@ describe('batches', () => {
     expect(state.review_batch).toBeTruthy();
     expect(a.phase).toBe('paused');
     const md = cardNow(ts);
-    const [head, ...lines] = md.split('\n');
+    const [head, , ...lines] = md.split('\n');
     const resumes = say(a.paused?.resumes_at, 'near');
-    expect(head).toBe(`:mag: **Reviewing 3 pull requests** · 1 done · 2 paused until ${resumes}`);
+    expect(head).toBe(`:mag: **Reviewing 3 pull requests · 1 done · 2 paused until ${resumes}**`);
     expect(lines.map((l) => l.split(' · ').slice(1)[0])).toEqual(['paused', 'paused', 'approved']);
     expect(lines[0]).toStartWith(':double_vertical_bar: [#5922](');
     expect(md).not.toContain('resets');
@@ -1559,7 +1680,7 @@ describe('batches', () => {
       limit: [true, Date.now() + HOUR_MS], // resets in an hour
     });
     pullsListed(5922);
-    await reviews.request(REPO, 5922);
+    await askReview(REPO, 5922);
     await poll();
     const a = review(5922);
     await tasks.tick(a); // hits the limit
@@ -1588,7 +1709,7 @@ describe('batches', () => {
     setSettings({ review_slots: '1' });
     const sent = t3QuietSends();
     pullsListed(5922, 5923);
-    for (const n of [5922, 5923]) await reviews.request(REPO, n);
+    for (const n of [5922, 5923]) await askReview(REPO, n);
     await poll();
     expect(told).toHaveLength(1); // 5923 waits for the one slot
     const a = review(5922);
@@ -1601,13 +1722,13 @@ describe('batches', () => {
     await tasks.tick(a); // a stale reset used to end the turn here, as failed
     await poll();
     expect([machine.running(a), a.phase, told.length]).toEqual([true, 'paused', 1]);
-    expect(batchPrs().at(0)?.state).toBe('paused');
+    expect([batchPrs().at(0)?.state, batchPrs().at(0)?.wait?.why]).toEqual(['waiting', 'limit']);
     expect(sent).toEqual([]); // the resumer's grace after the reset has not run out
 
     if (a.paused) Object.assign(a.paused, { at: Date.now() - 20 * MINUTE_MS, resumes_at: Date.now() - 19 * MINUTE_MS });
     await tasks.tick(a); // T3 never resumed it: the companion tells it to go on
     await tasks.tick(a);
-    expect(sent).toEqual([tasks.LIMIT_NUDGE]); // once, not on every pass
+    expect(sent).toEqual([briefs.resume('limit')]); // once, not on every pass
     expect([machine.running(a), a.phase]).toEqual([true, 'paused']);
     await poll();
     expect(told).toHaveLength(1); // the slot is still the paused review's
@@ -1640,10 +1761,10 @@ describe('batches', () => {
   test('no review starts while the agent is on a usage limit', async () => {
     spyOn(t3, 'pausedUntil').mockResolvedValue(Date.now() + HOUR_MS); // the agent's waits and account pool
     pullsListed(5922);
-    expect(await reviews.request(REPO, 5922)).toBe('');
+    expect(await askReview(REPO, 5922)).toBe('');
     await poll();
     expect(told).toEqual([]);
-    expect(batchPrs().at(0)?.state).toBe('queued');
+    expect([batchPrs().at(0)?.state, batchPrs().at(0)?.wait?.why]).toEqual(['waiting', 'limit']);
   });
 
   test("no review starts while one of the companion's own chats waits out the limit, whatever the slots", async () => {
@@ -1654,13 +1775,100 @@ describe('batches', () => {
       limit: [true, Date.now() + HOUR_MS],
     });
     pullsListed(5922, 5923);
-    await reviews.request(REPO, 5922);
+    await askReview(REPO, 5922);
     await poll();
     await tasks.tick(review(5922)); // hits the limit, before the agent's own wait is known
-    await reviews.request(REPO, 5923);
+    await askReview(REPO, 5923);
     await poll();
     expect(told).toHaveLength(1); // two slots are free, and 5923 still does not start
-    expect(batchPrs().map((e) => e.state)).toEqual(['paused', 'queued']);
+    expect(batchPrs().map((e) => [e.state, e.wait?.why])).toEqual([
+      ['waiting', 'limit'],
+      ['waiting', 'limit'],
+    ]);
+  });
+
+  test('a review held by the usage limit says so on the card, the colleague line and the trace, never "starting"', async () => {
+    const resets = Date.now() + HOUR_MS;
+    spyOn(t3, 'pausedUntil').mockResolvedValue(resets);
+    pullsListed(5922);
+    expect(await askReview(REPO, 5922)).toBe('');
+    await poll();
+    const [e] = batchPrs();
+    const until = say(resets, 'near');
+    expect([e?.state, e?.wait?.why, e?.wait?.until]).toEqual(['waiting', 'limit', resets]);
+    const card = cardNow(cardTs());
+    expect(card).toContain(`waiting: usage limit until ${until}`);
+    expect(card).not.toContain('starting');
+    expect(reviews.statusNote(got(e, 'entry'), null)).toContain(`Waiting: usage limit until ${until}`);
+    expect(reviews.rows(noCard).find((p) => p.number === 5922)?.review).toMatchObject({
+      status: 'queued',
+      outcome: `Waiting: usage limit until ${until}`,
+    });
+    const steps = COMP.db
+      .select()
+      .from(eventsTable)
+      .where(eq(eventsTable.task, e?.job ?? ''))
+      .all();
+    // the step's title says what it waits for (once); the reason and until are its facts
+    const waiting = steps.find((s) => (JSON.parse(s.detail ?? '{}') as { step: string }).step === 'waiting');
+    expect(waiting?.title).toBe(`Waiting: usage limit until ${until}`);
+    expect(JSON.parse(waiting?.detail ?? '{}')).toMatchObject({ data: { why: 'limit', until: resets } });
+    expect(JSON.parse(waiting?.detail ?? '{}')).not.toHaveProperty('outcome');
+  });
+
+  test('a review held for the sign-in says so, and starts as soon as the agent is signed in again', async () => {
+    const [signedOutAt, now] = [Date.now() - MINUTE_MS, Date.now()];
+    const a = await started(5922);
+    machine.pause(a, signedOutAt, null, null, 'signin');
+    pullsListed(5923);
+    expect(await askReview(REPO, 5923)).toBe('');
+    await poll();
+    const waiting = got(
+      batchPrs().find((x) => x.id === `${REPO}#5923`),
+      'entry',
+    );
+    expect([waiting.state, waiting.wait?.why]).toEqual(['waiting', 'sign_in']);
+    expect(cardNow(cardTs())).toContain('waiting: sign-in');
+    expect(reviews.statusNote(waiting, null)).toContain('Waiting: sign-in');
+    const login = spyOn(t3, 'loginChangedAt').mockResolvedValue(now); // a re-login after the wait began: the hold is stale at once
+    await poll();
+    // the wake reads the sign-in again (not the 30 s cached answer), so a re-login wakes it on this pass
+    expect(login).toHaveBeenCalledWith(true);
+    expect([waiting.state, waiting.wait]).toEqual(['requested', undefined]); // its job is promoted (reviews-queue.test.ts)
+    expect(cardNow(cardTs())).not.toContain('waiting: sign-in');
+  });
+
+  test('a limit that ends wakes the reviews it held on the next pass, and one that began before a re-login holds nothing', async () => {
+    let until: number | null = Date.now() + HOUR_MS;
+    spyOn(t3, 'pausedUntil').mockImplementation(() => Promise.resolve(until));
+    pullsListed(5922, 5923);
+    for (const n of [5922, 5923]) expect(await askReview(REPO, n)).toBe('');
+    await poll();
+    expect(batchPrs().map((e) => [e.state, e.wait?.why])).toEqual([
+      ['waiting', 'limit'],
+      ['waiting', 'limit'],
+    ]);
+    until = null; // the limit lifted: the pass wakes both, it does not wait for each one's own look
+    await reviews.tick();
+    expect(batchPrs().map((e) => [e.state, e.wait])).toEqual([
+      ['requested', undefined],
+      ['requested', undefined],
+    ]); // the queue promotes their jobs (reviews-queue.test.ts)
+    const steps = COMP.db
+      .select()
+      .from(eventsTable)
+      .where(eq(eventsTable.task, batchPrs()[0]?.job ?? ''))
+      .all()
+      .map((s) => (JSON.parse(s.detail ?? '{}') as { step: string }).step);
+    expect(steps).toEqual(['requested', 'gated', 'waiting', 'waited']);
+  });
+
+  test('a limit one of the own chats hit before the agent was signed in again holds nothing', async () => {
+    const a = await started(5922);
+    machine.pause(a, Date.now() - 5 * MINUTE_MS, Date.now() + HOUR_MS, null, 'limit');
+    expect(await reviews.limitedUntil()).not.toBeNull();
+    spyOn(t3, 'loginChangedAt').mockResolvedValue(Date.now() - MINUTE_MS); // signed in after the chat hit the limit
+    expect(await reviews.limitedUntil()).toBeNull();
   });
 
   test('a question goes to the batch thread and the answer to its own review', async () => {
@@ -1675,7 +1883,7 @@ describe('batches', () => {
       answered.push([tid, msg]);
       return Promise.resolve({ ok: true });
     });
-    for (const n of [5922, 5923]) await reviews.request(REPO, n);
+    for (const n of [5922, 5923]) await askReview(REPO, n);
     await poll();
     const [a, b] = [review(5922), review(5923)];
     const ts = a.thread_ts;
@@ -1705,8 +1913,8 @@ describe('batches', () => {
     expect(question?.['reply_broadcast']).toBeFalsy();
     expect(blockText(question)).toStartWith(`:mag: **[${REPO}#5922](https://github.com/${REPO}/pull/5922)**\n`);
     expect(blockText(question)).toContain('Which base branch?');
-    expect(cardNow(ts).split('\n')[1]).toEndWith('· waiting for you');
-    expect(cardNow(ts).split('\n')[2]).toEndWith('· reviewing');
+    expect(cardNow(ts).split('\n')[2]).toEndWith('· waiting for you');
+    expect(cardNow(ts).split('\n')[3]).toEndWith('· reviewing');
 
     const reply = async (at: string, text: string): Promise<void> => {
       const dm = { channel: 'D_OWNER', channel_type: 'im', thread_ts: ts, ts: at, user: OWNER, text };
@@ -1723,6 +1931,14 @@ describe('batches', () => {
     for (const t of [a, b]) await tasks.tick(t);
     await reply('90.2', '1');
     expect(blockText(messages().at(-1))).toContain('Several reviews are going here (#5922, #5923)');
+    // recorded as sent to the person who wrote, never to a made-up "you"
+    const which = COMP.db
+      .select()
+      .from(sentTable)
+      .all()
+      .findLast((m) => m.title === 'Which review is that for?');
+    expect(which?.source).toBe('review');
+    expect(which?.to).toBe(chat.name(OWNER));
     expect(answered).toHaveLength(1);
     await reply('90.3', '#5923 1');
     expect(answered.at(-1)).toEqual(['T2', 'main']);
@@ -1754,16 +1970,16 @@ describe('colleagues', () => {
     if (!ack) throw new Error('no ack');
     expect([ack['channel'], threadOf(ack)]).toEqual(['D_ALEXBOT', '70.1']);
     expect(blockText(ack)).toContain('On it: reviewing');
-    expect(statusLine(ack)).toBe(':hourglass_flowing_sand: Queued · next up');
+    expect(statusLine(ack)).toBe(':seedling: Leafy is working on it · Queued · next up');
     await poll();
     const task = review(5922);
     expect(task.channel).toBe('D_OWNER'); // the batch, and the review's questions, stay with the owner
     expect(cardNow(cardTs())).toContain('· for Alex');
-    expect(statusLine(ack)).toStartWith(':arrows_counterclockwise: Reviewing · started ');
+    expect(statusLine(ack)).toStartWith(':seedling: Leafy is working on it · Reviewing · started ');
     task.workers_said = 3;
     task.question = true;
     await poll();
-    expect(statusLine(ack)).toBe(':raised_hand: Waiting for Sam to answer a question from the review');
+    expect(statusLine(ack)).toBe(':double_vertical_bar: Waiting for Sam to answer a question from the review');
     task.question = false;
     await poll();
     expect(statusLine(ack)).toEndWith(' · 3 reviewers on it');
@@ -1771,7 +1987,7 @@ describe('colleagues', () => {
     await poll();
     expect(bot.updates).toHaveLength(edits); // edited only when it changes
     await finish(task, { head: A40, findings: FINDINGS });
-    expect(statusLine(ack)).toStartWith(':octagonal_sign: Changes requested · ');
+    expect(statusLine(ack)).toStartWith(':octagonal_sign: Done at ');
     const theirs = messages().filter((m) => m['channel'] === 'D_ALEXBOT');
     expect(theirs.map((m) => m['text'])).toEqual(['Reviewing app#5922', 'Review of app#5922: changes requested']);
     expect(blockText(theirs.at(-1))).toContain('2 new findings (1 blocking) · 1 earlier blocking finding still open');
@@ -1875,7 +2091,7 @@ describe('colleagues', () => {
     if (!ack) throw new Error('no ack');
     expect(blockText(ack)).toContain('Already on it');
     expect(q.held).toEqual([]);
-    expect(statusLine(ack)).toStartWith(':arrows_counterclockwise: Reviewing');
+    expect(statusLine(ack)).toStartWith(':seedling: Leafy is working on it · Reviewing');
     expect(cardNow(cardTs())).toContain('· for Alex');
     await receive(route, colleagueDm('76.2', `https://github.com/${REPO}/pull/5922`, 'U_ALI'), false);
     await receive(route, colleagueDm('76.3', `https://github.com/${REPO}/pull/5922`), false);
@@ -1890,17 +2106,17 @@ describe('colleagues', () => {
 
   test('a queued colleague sees how many are ahead', async () => {
     setSettings({ review_slots: '1' });
-    for (const n of [5922, 5923]) await reviews.request(REPO, n);
+    for (const n of [5922, 5923]) await askReview(REPO, n);
     await poll();
     await receive(route, colleagueDm('77.1', `https://github.com/${REPO}/pull/5924`), false);
     const ack = messages().at(-1);
     if (!ack) throw new Error('no ack');
-    expect(statusLine(ack)).toBe(':hourglass_flowing_sand: Queued · 1 ahead');
+    expect(statusLine(ack)).toBe(':seedling: Leafy is working on it · Queued · 1 ahead');
     await finish(review(5922), CLEAN);
     ended(review(5922)); // its chat ended: the slot is free
     await poll();
     expect(machine.running(review(5923))).toBe(true);
-    expect(statusLine(ack)).toBe(':hourglass_flowing_sand: Queued · next up');
+    expect(statusLine(ack)).toBe(':seedling: Leafy is working on it · Queued · next up');
   });
 
   test('a dm missed while it could not see it is replayed once', async () => {
@@ -1936,14 +2152,20 @@ describe('colleagues', () => {
   ] as const) {
     test(`a linked author hears the result once: ${linked} ${mode}`, async () => {
       setSettings({ mode, github_people: [{ github: linked, slack: 'U_ALI' }, { github: 'x' }] });
-      const events = spyOn(config.COMP, 'event');
+      const before = config.COMP.db.select().from(sentTable).all().length;
       const task = await started();
       await finish(task, { head: A40, findings: FINDINGS });
       await finish(task, { head: A40, findings: FINDINGS }); // published again for the same commit
       const sent = messages().filter((m) => m['channel'] === 'D_U_ALI');
       expect(sent).toHaveLength(dms);
-      const logged = events.mock.calls.filter(([, title]) => title.startsWith('Review result for'));
-      expect(logged.map(([, title, o]) => [title, o?.ok])).toEqual(
+      // each result that went to the author is in Sent once
+      const logged = config.COMP.db
+        .select()
+        .from(sentTable)
+        .all()
+        .slice(before)
+        .filter((m) => m.title.startsWith('Review result for') && m.channel === 'D_U_ALI');
+      expect(logged.map((m) => [m.title, m.ok])).toEqual(
         Array.from({ length: dms }, () => ['Review result for app#5922', true]),
       );
       if (dms) {
@@ -1982,16 +2204,205 @@ function said(text: string): boolean {
   return bot.messages.some((m) => JSON.stringify(m).includes(text));
 }
 
+describe('asked again on a newer head', () => {
+  const C40 = 'c'.repeat(40);
+  const SAID = 'newer commits were pushed, reviewing those instead';
+
+  beforeEach(() => {
+    spyOn(requests, 'ownDm').mockResolvedValue(true);
+  });
+
+  const push = (sha = C40): void => {
+    gh.onPull = (pr) => {
+      pr['head'] = { sha, ref: 'feat/x', repo: { full_name: REPO } };
+    };
+  };
+
+  // T3 stops the chat; `queued` collects what was queued and listed at that moment.
+  function stoppable(queued: unknown[] = []): void {
+    spyOn(t3, 'snapshot').mockResolvedValue(aSnapshot('running'));
+    spyOn(t3, 'stop').mockImplementation(() => {
+      queued.push([q.held.length, batchPrs().length]);
+      return Promise.resolve({ ok: true });
+    });
+    spyOn(t3, 'settles').mockResolvedValue(true);
+  }
+
+  const askedBy = (ts: string): Promise<void> =>
+    receive(route, colleagueDm(ts, `https://github.com/${REPO}/pull/5922`), false);
+  const theirs = (): Json[] => messages().filter((m) => m['channel'] === 'D_ALEXBOT');
+
+  // Every line ever sent or edited for anyone, to read what was claimed.
+  const everything = (): string => JSON.stringify([bot.messages, bot.updates]);
+
+  async function replaced(): Promise<void> {
+    await settled();
+    await poll();
+    await poll();
+  }
+
+  test('the running review is stopped, after the new one is queued, and the new one starts', async () => {
+    const sent = t3QuietSends();
+    const old = await started();
+    const queued: unknown[] = [];
+    stoppable(queued);
+    push();
+    expect(await askReview(REPO, 5922)).toBe('');
+    await replaced();
+    expect(queued).toEqual([[1, 2]]);
+    expect(machine.running(old)).toBe(false);
+    const [first, second] = batchPrs();
+    expect([first?.state, first?.detail]).toEqual(['stopped', SAID]);
+    expect(first?.replaced_by).toBe(second?.job);
+    expect(second?.state).toBe('reviewing');
+    expect(review(5922)).not.toBe(old);
+    expect(sent).toEqual([]);
+    expect(cardNow(cardTs())).toContain('replaced: newer commits were pushed');
+    expect(cardNow(cardTs())).toContain('Reviewing 1 pull request');
+    const trace = COMP.db
+      .select()
+      .from(eventsTable)
+      .where(eq(eventsTable.task, keyOf(old)))
+      .all()
+      .map((e) => [e.title, e.to]);
+    expect(trace).toContainEqual(['Replaced by a newer review', 'A newer push']);
+    expect(everything()).not.toContain('you stopped');
+    await finish(review(5922), { ...CLEAN, head: C40 });
+    expect(second?.state).toBe('approved');
+    expect(messages().filter((m) => String(m['text']).includes('stopped'))).toEqual([]);
+  });
+
+  test('those following the old review follow the new one, and are told its end once', async () => {
+    setSettings({ github_people: [{ github: 'sam-example', slack: 'U_ALEX' }] });
+    await askedBy('90.1');
+    await poll();
+    const old = review(5922);
+    stoppable();
+    push();
+    expect(await askReview(REPO, 5922)).toBe('');
+    await replaced();
+    const [first, second] = batchPrs();
+    expect(machine.running(old)).toBe(false);
+    expect(first?.for).toBeUndefined();
+    expect(second?.for?.map((a) => a.user)).toEqual(['U_ALEX']);
+    expect(theirs()).toHaveLength(1);
+    expect(JSON.stringify(bot.updates)).toContain('Newer commits were pushed, reviewing those instead.');
+    await finish(review(5922), { ...CLEAN, head: C40 });
+    expect(theirs().map((m) => m['text'])).toEqual(['Reviewing app#5922', 'Review of app#5922: approved']);
+  });
+
+  test('a follower who asks again is on the new review once', async () => {
+    setSettings({ github_people: [{ github: 'sam-example', slack: 'U_ALEX' }] });
+    await askedBy('91.1');
+    await poll();
+    stoppable();
+    push();
+    await askedBy('91.2');
+    await replaced();
+    const [first, second] = batchPrs();
+    expect(first?.for).toBeUndefined();
+    expect(second?.for?.map((a) => a.user)).toEqual(['U_ALEX']);
+    await finish(review(5922), { ...CLEAN, head: C40 });
+    const ends = theirs().filter((m) => String(m['text']).startsWith('Review of'));
+    expect(ends.map((m) => m['text'])).toEqual(['Review of app#5922: approved']);
+  });
+
+  test("a Docket hand-over hears the new review's verdict, not the old one's stop", async () => {
+    const back = spyOn(t3, 'handBack').mockResolvedValue();
+    const item = { id: 'card-1', kind: 'review', repo: REPO, number: 5922 } as const;
+    const took = new Date().toISOString();
+    expect(await handing.take(item)).toHaveProperty('asked');
+    await poll();
+    stoppable();
+    push();
+    await askReview(REPO, 5922);
+    expect(await handing.follow(item, took)).toBe(false);
+    await replaced();
+    expect(await handing.follow(item, took)).toBe(false);
+    await finish(review(5922), { ...CLEAN, head: C40 });
+    ended(review(5922), 'answered');
+    await poll();
+    expect(await handing.follow(item, took)).toBe(true);
+    expect(back.mock.calls.map(([b]) => b.state)).toEqual(['done']);
+  });
+
+  test('a refused stop leaves both, the new one waiting behind the old', async () => {
+    const old = await started();
+    spyOn(t3, 'snapshot').mockResolvedValue(aSnapshot('running'));
+    spyOn(t3, 'stop').mockResolvedValue({ ok: false, error: 'away' });
+    push();
+    expect(await askReview(REPO, 5922)).toBe('');
+    await replaced();
+    expect(machine.running(old)).toBe(true);
+    const [first, second] = batchPrs();
+    expect([first?.state, first?.replaced_by]).toEqual(['reviewing', undefined]);
+    expect(second?.task).toBeUndefined();
+    expect(q.held).toHaveLength(1);
+  });
+
+  test('a review paused for the usage limit is replaced too', async () => {
+    const old = await started();
+    stoppable();
+    spyOn(machine, 'paused').mockImplementation((t) =>
+      t === old && machine.running(t) ? { why: 'limit', at: 0, resumes_at: 0, run: null } : null,
+    );
+    push();
+    expect(await askReview(REPO, 5922)).toBe('');
+    await replaced();
+    expect(machine.running(old)).toBe(false);
+    expect(batchPrs().map((e) => e.detail)).toEqual([SAID, undefined]);
+  });
+
+  test('one message asking again for a PR never reuses a job id', async () => {
+    const origin: Origin = { channel: 'D_OWNER', thread_ts: '92.1', trigger_ts: '92.1', via: 'dm' };
+    await askReview(REPO, 5922, origin);
+    await poll();
+    stoppable();
+    push();
+    await askReview(REPO, 5922, origin);
+    await replaced();
+    const [first, second] = batchPrs();
+    expect(second?.job).not.toBe(first?.job);
+    expect(second?.state).toBe('reviewing');
+  });
+
+  test('a review already handed over is left to post, and the new one queues behind it', async () => {
+    await started();
+    const e = batchPrs()[0];
+    if (e) e.state = 'handed';
+    const stop = spyOn(t3, 'stop');
+    push();
+    const asked = await reviews.request({ pr: { repo: REPO, number: 5922 }, via: 'hub' });
+    await settled();
+    expect(asked.decision).toEqual({ kind: 'queue', mode: 'behind' });
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  test('the new review builds on the last posted one, not on the replaced one', async () => {
+    const posted = await started();
+    await finish(posted, CLEAN);
+    ended(posted, 'answered');
+    await poll();
+    push();
+    await askReview(REPO, 5922);
+    await poll();
+    const old = review(5922);
+    push('d'.repeat(40));
+    stoppable();
+    await askReview(REPO, 5922);
+    await replaced();
+    expect(review(5922)).not.toBe(old);
+    expect(reviewOf(review(5922)).rereview).toBe(A40);
+    expect(reviewOf(review(5922)).rereview_of).toBe(keyOf(posted));
+  });
+});
+
 describe('the Reviews switch', () => {
   const OFF = 'Reviews are turned off right now.';
-  const askedBy = (by: string, extra: Partial<Origin> = {}): Origin => ({
-    channel: 'D_ALEXBOT',
-    thread_ts: '83.1',
-    trigger_ts: '83.1',
-    via: 'chat',
-    by,
-    ...extra,
-  });
+  const askedBy = (by: string, extra: Partial<Origin> = {}): Origin => {
+    chat.heard('D_ALEXBOT', '83.1', '83.1', by); // the message they asked in, as the listener hears it
+    return { channel: 'D_ALEXBOT', thread_ts: '83.1', trigger_ts: '83.1', via: 'chat', by, ...extra };
+  };
 
   test('off: the owner still starts a review by a link in chat', async () => {
     setSettings({ reviews: false });
@@ -2007,10 +2418,10 @@ describe('the Reviews switch', () => {
 
   test('off: the owner still starts a review from the hub; a colleague asking is turned down', async () => {
     setSettings({ reviews: false });
-    expect(await reviews.request(REPO, 5922)).toBe('');
+    expect(await askReview(REPO, 5922)).toBe('');
     await poll();
     expect(underReview()).toEqual([5922]);
-    expect(await reviews.request(REPO, 5923, askedBy('U_ALEX'))).toBe(OFF);
+    expect(await askReview(REPO, 5923, askedBy('U_ALEX'))).toBe(OFF);
     expect(held()).toEqual([]);
     expect(batchPrs().map((e) => e.id)).toEqual([`${REPO}#5922`]);
   });
@@ -2029,7 +2440,7 @@ describe('the Reviews switch', () => {
 
   test("off: a colleague's review the owner approved still runs", async () => {
     setSettings({ reviews: false });
-    expect(await reviews.request(REPO, 5922, askedBy('U_ALEX', { approved_by: OWNER }))).toBe('');
+    expect(await askReview(REPO, 5922, askedBy('U_ALEX', { approved_by: OWNER }))).toBe('');
     await poll();
     expect(underReview()).toEqual([5922]);
   });
@@ -2045,11 +2456,11 @@ describe('the Reviews switch', () => {
   test("off: the owner's queued review stays queued and starts when its turn comes", async () => {
     setSettings({ review_slots: '1' });
     await started(5922);
-    expect(await reviews.request(REPO, 5923)).toBe('');
+    expect(await askReview(REPO, 5923)).toBe('');
     expect(held()).toEqual([5923]);
     setSettings({ review_slots: '1', reviews: false });
     await poll();
-    expect(batchPrs().find((e) => e.id === `${REPO}#5923`)?.state).toBe('queued');
+    expect(batchPrs().find((e) => e.id === `${REPO}#5923`)?.state).toBe('waiting');
     expect(held()).toEqual([5923]);
     await endReview(5922);
     expect(underReview()).toEqual([5923]);
@@ -2096,7 +2507,7 @@ describe('the Reviews switch', () => {
       setSettings({ reviews: false });
       return Promise.resolve({ ok: true, text: 'standard', error: '' });
     });
-    expect(await reviews.request(REPO, 5922)).toBe('');
+    expect(await askReview(REPO, 5922)).toBe('');
     await poll();
     expect(told).toHaveLength(1);
     expect(underReview()).toEqual([5922]);
@@ -2141,9 +2552,9 @@ describe('the Reviews switch', () => {
 
   test('on again: the very next request starts, with no restart, even one turned down a moment ago', async () => {
     setSettings({ reviews: false });
-    expect(await reviews.request(REPO, 5922, askedBy('U_ALEX'))).toBe(OFF);
+    expect(await askReview(REPO, 5922, askedBy('U_ALEX'))).toBe(OFF);
     setSettings({ reviews: true });
-    expect(await reviews.request(REPO, 5922, askedBy('U_ALEX'))).toBe('');
+    expect(await askReview(REPO, 5922, askedBy('U_ALEX'))).toBe('');
     await poll();
     expect(underReview()).toEqual([5922]);
   });
@@ -2195,7 +2606,7 @@ describe('stacks', () => {
       [5922, 'open'],
       [5923, 'open'],
     ]);
-    expect(await reviews.request(REPO, 5923)).toBe('');
+    expect(await askReview(REPO, 5923)).toBe('');
     expect(await reviews.fromSlack('C1', '92.1', '92.1', STACK_LINK)).toBe(true);
     expect(await reviews.fromSlack('C1', '92.2', '92.2', STACK_LINK)).toBe(true);
     expect(said('that stack is already being reviewed, one PR at a time')).toBe(true);
@@ -2246,8 +2657,8 @@ describe("the Python companion's queue", () => {
       thread: null,
       card: '1.0',
       prs: [
-        { id: `${REPO}#5922`, url: `https://github.com/${REPO}/pull/5922`, title: 'PR 5922', state: 'queued' },
-        { id: `${REPO}#5923`, url: `https://github.com/${REPO}/pull/5923`, title: '', state: 'queued' },
+        { id: `${REPO}#5922`, url: `https://github.com/${REPO}/pull/5922`, title: 'PR 5922', state: 'requested' },
+        { id: `${REPO}#5923`, url: `https://github.com/${REPO}/pull/5923`, title: '', state: 'requested' },
       ],
     };
     const rows = [
@@ -2276,7 +2687,7 @@ describe("a finished review leaves the owner's list in T3", () => {
   test('approved, failed and stopped reviews are settled, one still working is not', async () => {
     setSettings({ review_slots: '4' });
     pullsListed(5922, 5923, 5924, 5925);
-    for (const n of [5922, 5923, 5924, 5925]) expect(await reviews.request(REPO, n)).toBe('');
+    for (const n of [5922, 5923, 5924, 5925]) expect(await askReview(REPO, n)).toBe('');
     await poll();
     const [done, failed, stopped, working] = [review(5922), review(5923), review(5924), review(5925)];
     await finish(done, CLEAN);
@@ -2301,7 +2712,7 @@ describe('a review held over reviews at a time', () => {
   async function overTheCap(): Promise<{ stopped: string[]; sent: [string, string][] }> {
     setSettings({ review_slots: '2' });
     pullsListed(5922, 5923);
-    for (const n of [5922, 5923]) expect(await reviews.request(REPO, n)).toBe('');
+    for (const n of [5922, 5923]) expect(await askReview(REPO, n)).toBe('');
     await poll();
     const stopped: string[] = [];
     const sent: [string, string][] = [];

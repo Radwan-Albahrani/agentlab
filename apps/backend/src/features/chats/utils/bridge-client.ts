@@ -12,6 +12,7 @@ import {
   readKey,
   snapshotFromWire,
   type ChatRecord,
+  type ChatState,
   type Routing,
   type Snapshot,
 } from '@agentlab/core/bridge';
@@ -22,7 +23,7 @@ import type { Logger } from '@agentlab/platform/log';
 import { pause } from '@agentlab/platform/io/time';
 import { errorText } from '@agentlab/platform/utils/text';
 
-export type { Snapshot };
+export type { ChatState, Snapshot };
 
 // What the companion process tells this client when it starts (companions/utils/process.ts, from its config), so the hub and the
 // other targets that load the chats feature read none of the companion's environment.
@@ -180,9 +181,9 @@ const LOGIN_FOR = 30_000; // ms one login read answers for
 let login: [number, number | null] = [-LOGIN_FOR, null];
 
 // When the agent's model login was last written (epoch ms), or null when the agent can't say; asked only while a
-// turn waits for sign-in.
-export async function loginChangedAt(): Promise<number | null> {
-  if (performance.now() - login[0] < LOGIN_FOR) return login[1];
+// turn waits for sign-in; `fresh` reads it again whatever the last read said (a wake that must see a re-login at once).
+export async function loginChangedAt(fresh = false): Promise<number | null> {
+  if (!fresh && performance.now() - login[0] < LOGIN_FOR) return login[1];
   let at: number | null;
   try {
     at = fromWireSeconds((await api().login({})).changedAt);
@@ -269,6 +270,20 @@ export async function release(thread: string): Promise<Reply> {
 // A finished chat: out of the owner's way in T3, still there to read.
 export async function settle(thread: string): Promise<Reply> {
   return done(() => api().settle({ thread }));
+}
+
+// A chat that needs the owner again: back in their active list in T3.
+export async function unsettle(thread: string): Promise<Reply> {
+  return done(() => api().unsettle({ thread }));
+}
+
+// Where each of these chats stands in the owner's list (settled, pinned, snoozed, archived or deleted, when its newest
+// run was asked for in epoch ms); a chat T3 has no row for is left out.
+export async function states(threads: readonly string[]): Promise<Record<string, ChatState>> {
+  const { states: got } = await api().states({ threads: [...threads] });
+  return Object.fromEntries(
+    Object.entries(got).map(([thread, s]) => [thread, { ...s, lastRunAt: fromWireSeconds(s.lastRunAt) }]),
+  );
 }
 
 export async function escalate(thread: string): Promise<Reply> {
@@ -393,8 +408,10 @@ function local(iso: string | null | undefined): string {
 }
 
 // A compact record of a chat for a side answer: what was asked, its progress messages, its latest steps, workers, PRs
-// and open question. Times are local.
-export async function digest(tid: string): Promise<string> {
+// and open question. Times are local. `shared`: the answer goes where the owner does not read alone, so the digest holds
+// none of the owner's messages to the chat, the agent's replies to them or its steps: only what it runs, its request,
+// workers and PRs.
+export async function digest(tid: string, { shared = false }: { shared?: boolean } = {}): Promise<string> {
   const [snap, rec] = await Promise.all([snapshot(tid, '9999'), record(tid)]);
   const lines = [
     `Now: ${say()}`,
@@ -406,16 +423,18 @@ export async function digest(tid: string): Promise<string> {
     const request = (rec.first_ask.split('---')[0] ?? '').split(/\s+/).filter(Boolean).join(' ').slice(0, 700);
     lines.push(`The request: ${request}`);
   }
-  lines.push(
-    'Messages to it since (oldest first):',
-    ...rec.asks.slice(1).map(([at, t]) => `- [${local(at)}] ${t.slice(0, 300)}`),
-    'Its progress messages (oldest first):',
-    ...rec.said.map(([at, t]) => `- [${local(at)}] ${t.slice(0, 300)}`),
-    'Its latest steps (oldest first):',
-    ...rec.steps.map((x) => `- ${x}`),
-  );
+  if (!shared) {
+    lines.push(
+      'Messages to it since (oldest first):',
+      ...rec.asks.slice(1).map(([at, t]) => `- [${local(at)}] ${t.slice(0, 300)}`),
+      'Its progress messages (oldest first):',
+      ...rec.said.map(([at, t]) => `- [${local(at)}] ${t.slice(0, 300)}`),
+      'Its latest steps (oldest first):',
+      ...rec.steps.map((x) => `- ${x}`),
+    );
+  }
   for (const [w, title, isRunning] of snap.workers) {
-    const last = rec.worker_steps[w] ?? [];
+    const last = shared ? [] : (rec.worker_steps[w] ?? []);
     lines.push(
       `Worker "${title ?? ''}": ${isRunning ? 'running' : 'finished'}${last.length ? `; last: ${last.at(-1) ?? ''}` : ''}`,
     );

@@ -1,14 +1,16 @@
 // PR watches from chat: the owner's `watch <PR link> [4h]` (read by code, where they called the companion) asks their
-// agent to watch the PR to production and check it there; the agent's notices about it come back here, posted only
-// where it was asked, with the owner's buttons only. The agent owns every watch (the rest of this feature); the
+// agent to watch the PR to production and check it there; the agent's notices about it come back here, posted
+// where it was asked with the owner's buttons only (in the owner's own chat when that was T3, the hub or a chat the
+// companion can't post in), and told to the PR's author in theirs. The agent owns every watch (the rest of this feature); the
 // companion only starts them and carries their notices.
 import { CallError, type Client } from '@agentlab/core';
 import { buttonOf, partsOf } from '@agentlab/platform/auth/approval';
 import { watchBridge, type Notice, type NoticeButton } from '@agentlab/core/watch';
 import { prRef } from '@agentlab/core/pull-rules';
 import type { Action as ChatAction, Button } from '@agentlab/platform/chat';
-import { chat } from '@/features/channels/index.ts';
+import { chat, send } from '@/features/channels/index.ts';
 import { config, log } from '@/core/companion-config.ts';
+import { conversations } from '@/features/conversations/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { buttons } from '@/features/tasks/index.ts';
 import { errorText } from '@agentlab/platform/utils/text';
@@ -58,30 +60,49 @@ function why(error: unknown): string {
   return errorText(error);
 }
 
-// Start the watch (several PRs: one batch, one Allow for them all), answered in the thread it was asked in; its first
-// notice follows right away.
-export async function start(channel: string, thread: string, cmd: Command, by: string): Promise<void> {
+// A line of the watch's, posted and recorded: it answers in the thread the watch was asked in, read by everyone in it.
+function say(
+  channel: string,
+  thread: string | null,
+  text: string,
+  buttons?: readonly Button[],
+): Promise<string | null> {
+  return send({
+    source: 'notice',
+    to: chat.channelName(channel) || 'a thread',
+    title: text.slice(0, 200),
+    text,
+    channel,
+    thread,
+    audience: 'thread',
+    ...(buttons ? { post: { buttons } } : {}),
+  });
+}
+
+// Start the watch (several PRs: one batch, one Allow for them all), answered in the thread it was asked in (null: in the
+// owner's own chat); its first notice follows right away.
+export async function start(at: [string, string] | null, cmd: Command, by: string): Promise<void> {
+  const answer = (text: string) => (at ? say(...at, text) : tellOwner(text));
   try {
-    const called = { companion: config.ID, app: chat.keyOf(channel), channel, thread };
+    const called = at ? { companion: config.ID, app: chat.keyOf(at[0]), channel: at[0], thread: at[1] } : undefined;
     const hours = cmd.hours === undefined ? {} : { hours: cmd.hours };
     const [pr, ...more] = cmd.prs;
     if (pr && !more.length) {
       const r = await api().start({ pr, called, by, ...hours });
       if (r.again) {
-        await chat.post(channel, thread, `Already watching ${r.repo}#${r.number}.`);
+        await answer(`Already watching ${r.repo}#${r.number}.`);
         return;
       }
     } else {
       const r = await api().startMany({ prs: cmd.prs, called, by, ...hours });
       const again = r.started.filter((s) => s.again).map((s) => `${s.repo}#${s.number}`);
-      if (again.length) await chat.post(channel, thread, `Already watching ${again.join(', ')}.`);
-      if (r.left.length)
-        await chat.post(channel, thread, `Left out: ${r.left.map((l) => `${l.pr} (${l.why})`).join('; ')}`);
+      if (again.length) await answer(`Already watching ${again.join(', ')}.`);
+      if (r.left.length) await answer(`Left out: ${r.left.map((l) => `${l.pr} (${l.why})`).join('; ')}`);
     }
   } catch (error) {
     const text =
       error instanceof CallError && error.status < 500 ? why(error) : `the agent didn't answer (${why(error)})`;
-    await chat.post(channel, thread, `Couldn't watch that PR: ${text.slice(0, 200)}`);
+    await answer(`Couldn't watch that PR: ${text.slice(0, 200)}`);
     return;
   }
   await tick();
@@ -96,11 +117,41 @@ function buttonsOf(n: Notice): Button[] {
   ]);
 }
 
-// Where a notice goes: where its watch was asked, when that was this companion on one of its apps; else it's left for
-// the companion it was asked of. A watch asked from T3 or the hub has no notices here: it reports on the hub.
-function placeOf(n: Notice): [string, string | null] | null {
-  if (!n.called || n.called.companion !== config.ID || !chat.KEYS.includes(n.called.app)) return null;
-  return [n.called.channel, n.called.thread];
+// A line for the owner alone, in their own chat; false when it did not go.
+async function tellOwner(text: string, buttons: readonly Button[] = []): Promise<boolean> {
+  const to = await conversations.aim(null, 'owner');
+  if (!to.channel) return false;
+  return Boolean(
+    await send({ source: 'notice', to: 'you', title: text.slice(0, 200), text, ...to, post: { buttons } }),
+  );
+}
+
+const CANT_POST = /channel_not_found|not_in_channel|is_archived/;
+
+// A notice for the owner: where its watch was asked, else (asked from T3 or the hub, or in a chat the companion can't post
+// in) in their own chat. Null: it is another companion's, or on an app this one doesn't run.
+async function posted(n: Notice): Promise<boolean | null> {
+  if (!n.text) return true;
+  if (!n.called) return tellOwner(n.text, buttonsOf(n));
+  if (n.called.companion !== config.ID || !chat.KEYS.includes(n.called.app)) return null;
+  if (await say(n.called.channel, n.called.thread, n.text, buttonsOf(n))) return true;
+  return CANT_POST.test(chat.lastError()) && tellOwner(n.text, buttonsOf(n));
+}
+
+// The PR's author hears how it goes in their own chat, when the hub links their GitHub login to a person there: not the
+// owner, nor someone who reads it in the thread the watch was asked in.
+async function tellAuthor(n: Notice): Promise<void> {
+  const who = config.slackForGithub(n.author?.login);
+  if (!n.author || !who || config.isOwner(who) || config.dryRun()) return;
+  if (n.author.login.toLowerCase() === config.githubUser().trim().toLowerCase()) return;
+  if (n.text && n.called?.thread && (await chat.wroteIn(n.called.channel, n.called.thread, who))) return;
+  const { text } = n.author;
+  try {
+    const to = await conversations.aim(null, 'asker', { person: who, dm: true });
+    await send({ source: 'notice', to: chat.name(who), title: text.slice(0, 200), text, ...to });
+  } catch (error) {
+    log.warn("the PR's author was not told:", n.id, why(error));
+  }
 }
 
 // The scheduler's run: post each waiting notice, then mark it taken. One that can't be posted stays for the next run.
@@ -113,14 +164,14 @@ export async function tick(): Promise<void> {
     return;
   }
   for (const n of items) {
-    const at = placeOf(n);
-    if (at === null) continue;
-    const sent = await chat.post(at[0], at[1], n.text, { buttons: buttonsOf(n) });
+    const sent = await posted(n);
+    if (sent === null) continue;
     if (!sent) {
       log.warn('watch notice not posted:', n.id, chat.lastError());
       continue;
     }
-    await api().taken({ id: n.id });
+    await api().taken({ id: n.id }); // before the author's: that one is never sent twice
+    await tellAuthor(n);
   }
 }
 
@@ -146,7 +197,7 @@ export async function pressed(
   const by = `the owner in ${chat.appName(a.channel)}`;
   const approval = a.approval ?? '';
   if (a.unsigned && (action === 'merge' || action === 'undo' || action === 'confirm')) {
-    await chat.post(a.channel, a.thread, `Couldn't do that: ${a.unsigned.slice(0, 200)}.`);
+    await say(a.channel, a.thread, `Couldn't do that: ${a.unsigned.slice(0, 200)}.`);
     return;
   }
   const input =
@@ -167,7 +218,7 @@ export async function pressed(
   } catch (error) {
     line = `Couldn't do that: ${why(error).slice(0, 200)}`;
   }
-  await chat.post(a.channel, a.thread, line, { buttons: undo });
+  await say(a.channel, a.thread, line, undo);
 }
 
 export function register(): void {

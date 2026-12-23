@@ -2,14 +2,22 @@
 // test file starts from the same state whichever files ran before it in the same process (CI runs them in workers
 // that keep one global across their files, in random order). A watch thread kills the run once its memory passes
 // AGENTLAB_TEST_RSS_MB (default 1536; 0 is off). After each file: the environment is put back, spies and the clock are
-// restored, agentctl's output (OUT) is emptied, and a queue or worker left open fails that file, naming where it was made. The rules are in AGENTS.md.
+// restored, what an app's own preload registered with onFileDone is reset (tests/agentctl/support/preload.ts empties
+// agentctl's output), and a queue or worker left open fails that file, naming where it was made. The companion template
+// ships this file, so it reaches nothing of one app. The rules are in AGENTS.md.
 import { plugin } from 'bun';
 import { afterAll, mock, setSystemTime } from 'bun:test';
 import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { openQueues } from '@agentlab/platform/queue';
-import { OUT } from '#agentctl/src/core/util.ts';
+
+const fileResets: (() => void)[] = [];
+
+// An app's preload puts back its own state after every test file.
+export function onFileDone(reset: () => void): void {
+  fileResets.push(reset);
+}
 
 const limitMb = Number(process.env['AGENTLAB_TEST_RSS_MB'] ?? 1536);
 if (limitMb > 0) {
@@ -80,7 +88,7 @@ function fileDone(file: string): void {
   if (process.cwd() !== cwd) process.chdir(cwd);
   mock.restore();
   setSystemTime();
-  OUT.reset();
+  for (const reset of fileResets) reset();
   if (ranOnHost.length) throw new Error(ranOnHost.splice(0).join('\n'));
   const open = openQueues();
   if (!open.length) return;

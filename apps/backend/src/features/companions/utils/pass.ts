@@ -2,10 +2,11 @@
 // task's outbox and turn, reviews, polls, drafts and requests are looked at; what they decide to do runs as jobs. What
 // changed is written when the work that changed it ends (flush.ts). And the periodic work that isn't the pass.
 import { defineJob, handle } from '@agentlab/platform/queue';
-import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
+import { DAY_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { z } from 'zod';
 import { config, COMP, log } from '@/core/companion-config.ts';
 import { chat, remotes as channels } from '@/features/channels/index.ts';
+import { chatState } from '@/features/chat-state/index.ts';
 import { mirror, requests, vacation } from '@/features/cases/index.ts';
 import { outbox } from '@/features/outbox/index.ts';
 import { drafts, polls } from '@/features/posts/index.ts';
@@ -14,8 +15,14 @@ import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { guarded, jobs, machine, save, state, tasking as tasks } from '@/features/tasks/index.ts';
 import { watchChat as watches } from '@/features/watches/index.ts';
 import * as publish from './publish.ts';
+import { retain } from './retention.ts';
 
 const secs = (ms: number): string => (ms / SECOND_MS).toFixed(1);
+
+let doing = ''; // the step of the pass under way
+
+// What the pass is doing now ('' between passes).
+export const stepNow = (): string => doing;
 
 // One pass's clock: ms per step (the tasks' steps summed) and the slowest task, so a slow pass says where its
 // time went.
@@ -26,8 +33,10 @@ export class Pass {
 
   async step(name: string, fn: () => unknown, label = ''): Promise<number> {
     const began = performance.now();
+    doing = label || name;
     // an agent away for a restart is no failure: the next pass tries again (t3.restarting says it once, at info)
     await guarded(label || name, fn);
+    doing = '';
     const took = performance.now() - began;
     this.took.set(name, (this.took.get(name) ?? 0) + took);
     return took;
@@ -102,7 +111,7 @@ export async function poll(): Promise<never> {
     if (took > config.SLOW_POLL_MS) {
       // every answer waits for the pass that sees its turn end
       const n = Object.keys(state.tasks).length;
-      log.info(`slow poll: ${secs(took)} s for ${p.tasks} of ${n} tasks: ${p.summary()}`);
+      log.info(`slow poll: ${secs(took)} s for ${p.tasks} of ${n} live tasks: ${p.summary()}`);
     }
   }
 }
@@ -123,6 +132,10 @@ export const SCHEDULES = {
   },
   // a hand-over is rare and the agent waits minutes for it to be picked up: once a minute is soon enough
   handovers: { everyMs: MINUTE_MS, run: () => handovers.tick(), title: 'Pick up PRs Docket cards hand over' },
+  // a missed event or a restart never leaves a finished chat active in T3
+  chatState: { everyMs: 2 * MINUTE_MS, run: () => chatState.reconcile(), title: 'Fix chats left active' },
+  // the owner's retention settings, once a day: history (the default keeps everything) and finished work's outbox files
+  history: { everyMs: DAY_MS, run: () => retain(), title: 'Delete history and outbox files past their retention' },
   // a watch's hit or fix waits on the owner: soon, but the agent holds the notice until it is taken
   watches: { everyMs: watches.NOTICES_EVERY_MS, run: () => watches.tick(), title: "Post the agent's PR watch notices" },
 } as const;

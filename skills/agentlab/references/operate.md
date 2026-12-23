@@ -5,14 +5,14 @@ their fix. Some checks need root to see (the secrets, the firewall): `sudo agent
 
 ## Someone can't get in
 
-| What they see                                     | Usually                                                                                                                                                                                 |
-| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Cloudflare, tinyauth or Tailscale turns them away | they're not an owner or admin in the config, or `apply` hasn't run since they were added; on a tailnet, its access controls                                                             |
+| What they see                                         | Usually                                                                                                                                                                                                           |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cloudflare, tinyauth or Tailscale turns them away     | they're not an owner or admin in the config, or `apply` hasn't run since they were added; on a tailnet, its access controls                                                                                       |
 | NetBird: "not set up yet" or "can't tell who you are" | their NetBird user's email isn't an owner or admin (or pin their user id under `[auth.netbird.users]`); the peer has no user, or its login expired; or the gate can't read NetBird (`doctor`: token, API, policy) |
-| "Not available" from agentlab                     | they signed in with a different account than the one that owns the agent (check spelling and alias domains); on Cloudflare, `doctor` shows whether the Access application still matches |
-| "No agent yet"                                    | they may sign in but own no agent: `agentctl agent add`                                                                                                                                 |
-| Onboarding every time                             | they haven't finished it: one AI sign-in, then Finish, in their dashboard                                                                                                               |
-| The desktop or phone app won't connect            | on Cloudflare or tinyauth `pair_domain` isn't set, or its DNS record is missing (`cloudflare setup` adds it); or the pairing link expired and needs a new one                           |
+| "Not available" from agentlab                         | they signed in with a different account than the one that owns the agent (check spelling and alias domains); on Cloudflare, `doctor` shows whether the Access application still matches                           |
+| "No agent yet"                                        | they may sign in but own no agent: `agentctl agent add`                                                                                                                                                           |
+| Onboarding every time                                 | they haven't finished it: one AI sign-in, then Finish, in their dashboard                                                                                                                                         |
+| The desktop or phone app won't connect                | on Cloudflare or tinyauth `pair_domain` isn't set, or its DNS record is missing (`cloudflare setup` adds it); or the pairing link expired and needs a new one                                                     |
 
 The gate logs every refusal with its reason: `docker logs` on the gate container.
 
@@ -30,7 +30,9 @@ so); that takes seconds.
 If it's memory, the dashboard's agent page shows usage. Heavy jobs wait their turn in the throttle (`journalctl -u
 agentlab-throttle`) rather than all running at once; raise an agent's `memory` only when the machine has room under
 `limits.total_memory`. `total_memory = "auto"` is the RAM minus `[limits] host_reserve` (15 % by default) and follows the
-machine's RAM; an agent's `memory = "auto"` lets it use all of that; `agentctl apply` puts a new cap in place. Restarting an agent (dashboard → agent → Restart, or `docker restart`) keeps its chats and
+machine's RAM; an agent's `memory = "auto"` lets it use all of that; `agentctl apply` puts a new cap in place. The services
+(hub, gate, edge, Docket, companions, queues) each have a ceiling of `[limits] service_memory` (2g by default), only a
+guard against a runaway: a service that reaches it has a leak, so read its log before raising it. Restarting an agent (dashboard → agent → Restart, or `docker restart`) keeps its chats and
 files.
 
 ## Disk space
@@ -101,6 +103,12 @@ agentlab-boot; Stop-ScheduledTask -TaskPath '\agentlab\' -TaskName agentlab-boot
 Each night at `backups.time` agentlab keeps the T3 databases, the companion databases and the config, for
 `keep_days`. They live on the same machine, so for real disaster recovery copy `<data>/backups/` somewhere else.
 
+To keep the sets encrypted, set `backups.recipient` to an age public key (`age1...`; `age-keygen` makes the pair, keep
+the private key off the host). Each night is then one `<date>.tar.age` file, and `agentctl backup restore <date>
+<agent> --identity <identity file>` opens it. `agentctl install` adds `age` when a recipient is set (`doctor` warns when
+it is missing). agentlab does not copy backups off the box: an rclone or restic job of your own reads `<data>/backups`,
+and with a recipient set it ships sets that are already encrypted.
+
 ## Updates
 
 `agentctl update` pulls the repo (only fast-forward: it stops on local changes rather than merging, except a local
@@ -119,6 +127,12 @@ picks the cut-off turns back up by itself). `agentctl update --resume` skips the
   (Agents → host → Sign-ins). Without that, `agentctl update` stops and says so, and `agentctl doctor` flags it. The
   token reaches git through the environment of that one fetch only; an `origin` that isn't on github.com is fetched
   plainly, with a warning.
+- `[updates] deps = "off"` stops the daily dependency upgrade (`deps-upgrade`): no new versions are tried.
+- `[updates] signers_file = "/path/allowed_signers"`: `agentctl update` takes only a commit with an SSH signature by a key in
+  that file (`git verify-commit`) and refuses another with a message. GPG signatures are refused (that file cannot
+  limit who signs with GPG), GitHub's web-flow merge signature included: GitHub's squash and merge buttons sign with its
+  GPG key, so merge locally with an SSH-signed commit (or fast-forward to SSH-signed commits). Empty (the default)
+  takes any commit.
 - Inside each agent, T3, Claude Code and Codex keep themselves current every `agent_tools_hours` (0 turns that off),
   and a new T3 goes live at the next idle moment; the agent's `~/logs/updater.log` has the details.
 - In a hurry while someone's mid-turn: `agentctl apply --force` restarts them anyway, after you've warned them.
@@ -132,3 +146,30 @@ picks the cut-off turns back up by itself). `agentctl update --resume` skips the
 installs, a kernel Sysbox runs on, `/dev/kvm` and a Java 17+ runtime for Android. If anything is missing it stops
 before changing the host and says what to fix; `agentctl doctor` shows the same checks any time. Java is whichever of
 21, 25 or 17 the distro carries (Debian 13 has 21 and 25, Ubuntu 24.04 has 17 and 21).
+
+### What setup checks first
+
+`setup` is meant to finish in one run. Before it changes anything it checks the host and a throwaway container, names
+every problem it cannot fix at once (each with a one-line fix), and fixes the rest itself, one log line per fix.
+`agentctl doctor` reports the same checks.
+
+Checked first:
+
+- names resolve on the host, and from inside a container on a user-defined network (the case Docker's embedded
+  resolver breaks when the host's resolver is a VPN's address containers cannot reach);
+- outbound HTTPS (443) to GitHub, the Docker registry, Docker's package repository (when Docker is not installed yet)
+  and Cloudflare (when used); outbound HTTP (80) is only a warning, since image builds use HTTPS mirrors;
+- the Docker version against the Sysbox version (Docker 29 needs Sysbox 0.7.0 or newer; agentlab pins 0.7.1) and
+  `fusermount3` (the `fuse3` package, which Sysbox 0.7 needs and its package does not pull in);
+- the sign-in backend answers at the URL as written (NetBird's management API);
+- `/etc/docker/daemon.json`: it must be valid JSON, and `userns-remap` conflicts with Sysbox.
+
+Fixed in the same run: containers that cannot resolve names (Docker's `dns` is set in `daemon.json`, keeping every
+other key, to the host's resolvers that a container can reach or else `1.1.1.1` and `8.8.8.8`, and Docker restarts),
+a stopped Docker (started), a missing or too-old Sysbox and a missing `fuse3` (installed or upgraded to the pin), a
+NetBird URL that ends in `/api` (the base is kept once), and the host agent's unit (started and answering before its
+T3 projects are added).
+
+Stopped for a person: outbound 443 blocked by a firewall outside the host, an invalid `daemon.json`, `userns-remap`,
+a NetBird URL that is not NetBird's. The config is already
+written, so fix them and run `agentctl setup` again (at a terminal it waits for Enter and checks again).

@@ -2,13 +2,13 @@
 // asks and reaches, and ends the turn when the chat's run is over.
 import { mins } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
-import { DAY_MS, MINUTE_MS, SECOND_MS, epochMs, stamp } from '@agentlab/platform/utils/time';
-import { chat } from '@/features/channels/index.ts';
+import { MINUTE_MS, SECOND_MS, epochMs, stamp } from '@agentlab/platform/utils/time';
+import { chat, note } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { now } from '@/core/utils/clock.ts';
-import { where } from './follow-up.ts';
+import { FOLLOW_FOR_MS, followed } from './follow.ts';
 import { finishTurn, held } from './finish.ts';
-import { config, errands, log } from './host.ts';
+import { config, conversations, errands, log } from './host.ts';
 import * as machine from './lifecycle.ts';
 import * as nudge from './nudge.ts';
 import { isReview, postLine, quiet, setLine, THINKING } from './lines.ts';
@@ -43,16 +43,7 @@ export async function watchLine(task: Task, at: number): Promise<void> {
   await sayLine(task, words, emoji);
 }
 
-export const FOLLOW_FOR_MS = 3 * DAY_MS; // how long a finished task's chat is watched for a turn started in T3
-
-// The sensing pass looks at this task: its turn runs, or it began or ended within FOLLOW_FOR_MS. Older finished tasks
-// are left alone; a new turn of theirs (cases.ask, followUp) makes them running again.
-export function followed(task: Task, at: number): boolean {
-  const start = task.start || '';
-  const ended = task.ended || '';
-  const last = start > ended ? start : ended;
-  return machine.running(task) || at - epochMs(last) < FOLLOW_FOR_MS;
-}
+export { FOLLOW_FOR_MS, followed };
 
 // Reactivate a finished task (under 3 days old) whose chat is running again.
 async function resumeIfRunning(task: Task): Promise<boolean> {
@@ -102,7 +93,7 @@ export async function tick(task: Task): Promise<void> {
     task.quiet_since = 0;
     unpause(task);
     if (quiet(task)) return;
-    task.line ??= await postLine(...where(task), THINKING);
+    task.line ??= await postLine(conversations.progress(task), THINKING);
     const line = workingLine(task, s, at);
     if (task.line && line !== task.last_status && at - task.last_status_at >= config.STATUS_EVERY_MS) {
       await setLine(task, 'thinking…', line);
@@ -148,6 +139,16 @@ async function takenToT3(task: Task, s: t3.Snapshot): Promise<void> {
   await closeLine(task, 'continued in T3');
   log.info('the owner took the turn over in T3', task.thread);
   await errands.replaceHeldReply(task, 'you told the agent something new in T3');
+}
+
+// What the owner typed in T3 when the chat's latest ask is theirs; null when the companion sent it, or when a bare
+// "continue" only carries the companion's turn on. Read from T3 now, never from the turn's record: a turn typed in T3 can
+// write its messages, and even end, before a pass has seen it, and the record then still holds the chat app's last turn.
+export async function typedInT3(task: Task): Promise<string | null> {
+  if (!task.thread) return null;
+  const { typed } = await t3.snapshot(task.thread, '9999');
+  if (typed === null || (machine.running(task) && !machine.inT3(task) && GO_ON.test(typed))) return null;
+  return typed;
 }
 
 export const ESCALATE_GRACE_MS = 90 * SECOND_MS; // how long an escalated chat's next run gets to start before its turn ends as it stands
@@ -204,14 +205,13 @@ async function postMilestones(task: Task, s: t3.Snapshot): Promise<void> {
     task.workers_said = s.workers.length;
     return;
   }
-  const [ch, tts] = where(task);
+  const to = conversations.progress(task); // for the person whose turn it is, where its thinking line is (asker)
   if (s.workers.length > task.workers_said) {
     const fresh = s.workers.map(([, t]) => t || 'a worker').slice(task.workers_said);
-    await chat.noteOnly(
-      ch,
-      tts,
-      `:jigsaw: Splitting this up: ${fresh.slice(0, 6).join(', ')}${fresh.length > 6 ? '…' : ''}`,
-    );
+    await note({
+      ...to,
+      line: `:jigsaw: Splitting this up: ${fresh.slice(0, 6).join(', ')}${fresh.length > 6 ? '…' : ''}`,
+    });
     task.workers_said = s.workers.length;
   }
   for (const pr of s.prs) {
@@ -220,11 +220,11 @@ async function postMilestones(task: Task, s: t3.Snapshot): Promise<void> {
       task.prs.push(url);
       const snap = (pr['snapshot'] ?? {}) as Json;
       const draft = snap['isDraft'] ? ' (draft)' : '';
-      await chat.noteOnly(
-        ch,
-        tts,
-        `:link: Opened [PR #${str(pr['number'])}](${url})${draft}` + (snap['title'] ? `: ${str(snap['title'])}` : ''),
-      );
+      await note({
+        ...to,
+        line:
+          `:link: Opened [PR #${str(pr['number'])}](${url})${draft}` + (snap['title'] ? `: ${str(snap['title'])}` : ''),
+      });
     }
   }
 }

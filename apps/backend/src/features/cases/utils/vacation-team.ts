@@ -13,8 +13,10 @@ import {
   NUDGE_REPEAT_DAYS,
   TEAM_RUN_GAP_MS,
   VACATION_MATTERS,
+  VACATION_ROUTES,
   VACATION_TEAM,
   VACATION_TEAM_VIA,
+  dayWord,
   nudgeRefusal,
   nudgeSent,
   nudgeText,
@@ -26,11 +28,14 @@ import {
   zoneOf,
 } from '@agentlab/core/vacation-rules';
 import { DAY_MS } from '@agentlab/platform/utils/time';
-import { chat, slack } from '@/features/channels/index.ts';
+import { briefs } from '@/features/briefs/index.ts';
+import { aimAt, chat, send, slack } from '@/features/channels/index.ts';
+import { conversations } from '@/features/conversations/index.ts';
 import { COMP, config, log, ownerIn } from '@/core/companion-config.ts';
 import { notices } from '@/features/outbox/index.ts';
-import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
-import { current, active, event, record } from './vacation-reply.ts';
+import { chatState } from '@/features/chat-state/index.ts';
+import { projects } from '@/features/chats/index.ts';
+import { active, event, record, untilDay } from './vacation-reply.ts';
 import {
   attachments,
   key,
@@ -38,9 +43,9 @@ import {
   ledger,
   machine,
   newTask,
-  prompts,
   save,
   state,
+  taskOf,
   tasking as tasks,
   type Item,
   type Message,
@@ -51,6 +56,12 @@ import { firstSentence } from '@agentlab/platform/chat/text';
 import { errorText } from '@agentlab/platform/utils/text';
 
 export const isTeam = (task: Task): boolean => task.audit?.via === VACATION_TEAM_VIA;
+
+// The lines of what earlier looks reported that a look is shown, so it tells only what is new.
+const REPORTED_SHOWN = 30;
+// The most a day keeps of what the digest is written from.
+const REPORT_KEPT = 60;
+const REMINDED_KEPT = 40;
 
 type TeamRecord = NonNullable<VacationRecord['team']>;
 
@@ -67,6 +78,7 @@ export function team(): TeamRecord {
     running: '',
     seen: [],
     report: [],
+    reminded: [],
   };
   return rec.team;
 }
@@ -83,6 +95,15 @@ export const matters = (): string => {
   const v = config.setting(VACATION_MATTERS);
   return typeof v === 'string' ? v.trim() : '';
 };
+
+// Who outside the dev team handles what, with their Slack ids, in the person's words.
+export const routes = (): string => {
+  const v = config.setting(VACATION_ROUTES);
+  return typeof v === 'string' ? v.trim() : '';
+};
+
+// What the person added in reply to a digest, oldest first: guidance kept next to the goals until the mode ends.
+export const notes = (): string[] => (record().notes ?? []).map((n) => n.text);
 
 // The zone of a teammate whose own is not known: the owner's (from their Slack profile), else the host's.
 export function fallbackZone(): string {
@@ -172,7 +193,7 @@ export function due(now = Date.now()): boolean {
   learnZones();
   const t = team();
   if (t.running) {
-    const task = state.tasks[t.running];
+    const task = taskOf(t.running);
     if (task && machine.running(task)) return false;
     t.running = '';
     save();
@@ -188,7 +209,6 @@ export async function start(now = Date.now()): Promise<void> {
   save();
   const list = memberList();
   const owner = s.name(ownerIn('slack'));
-  const dm = s.dmOwner();
   const { open, gone } = pullLines(list, now);
   const recent = Object.entries(t.sent)
     .filter(([, at]) => now - at < NUDGE_REPEAT_DAYS * DAY_MS)
@@ -197,87 +217,71 @@ export async function start(now = Date.now()): Promise<void> {
         `- ${k.replace(/^(\S+) /, (_, id: string) => `${chat.name(id)}: `)} (${ago(new Date(at).toISOString(), now)})`,
     );
   const folder = `team-${now}`;
-  const whereTo = await projects.route('errand');
-  const title = 'Team watch';
-  let prompt = prompts.vacationTeam({
-    owner,
-    until: current().until === null ? '' : new Date(current().until ?? 0).toDateString(),
-    matters: matters(),
-    team: list.map((m) => ({ id: m.id, name: m.name, github: m.github })),
-    open,
-    gone,
-    recent,
+  const [task, err] = await quietChat(
+    'Team watch',
+    (outboxFolder) =>
+      briefs.vacationTeam({
+        owner,
+        until: untilDay() ? dayWord(untilDay(), true) : '',
+        matters: matters(),
+        notes: notes(),
+        team: list.map((m) => ({ id: m.id, name: m.name, github: m.github })),
+        open,
+        gone,
+        recent,
+        reported: t.report.slice(-REPORTED_SHOWN),
+        folder: outboxFolder,
+      }),
     folder,
-  });
-  prompt += tasks.instructionsFor(dm, notices.about(dm, 'errand', null, whereTo.project, ''));
-  const [tid, err] = await t3.startThread(whereTo.project, title, prompt, `vacation-team-${folder}`);
-  if (!tid) {
+    VACATION_TEAM_VIA,
+    'default',
+  );
+  if (!task) {
     event(TEAM_EVENTS.run, 'Could not look at the team', { detail: err, ok: false });
     return;
   }
-  // no thread in the owner's DM yet: it opens when something has to reach them (openThread); until then the task is
-  // known by its own key
-  const task = newTask(dm, '', tid, title, folder, '', null, whereTo, {
-    key: key(dm, folder),
-    audit: tasks.audit(ownerIn('slack'), VACATION_TEAM_VIA),
-    party: machine.partyOf(null, null, ownerIn('slack')),
-    sending_rules: prompts.sendingFingerprint(),
-  });
-  machine.beginTurn(task, 'system', 'thread');
   t.running = keyOf(task);
   save();
-  COMP.event('started', title, { task: keyOf(task), detail: 'the team, while you are away' });
-  log.info('vacation team look started', tid);
 }
 
-const HEAD = {
-  text: 'Looking at the team',
-  md: ":mag: **Looking at the team's work** while you are away",
-};
-const opening = new Map<string, Promise<void>>(); // a look's thread being opened, by task key
-
-// The look's thread in the owner's DM, opened the first time something has to reach them (a look with nothing to tell
-// leaves none). `own` is what its head says when that is not the usual. The task keeps its key and is found by the new
-// thread (taskIn), as a conversation moved to a private thread is.
-export function openThread(task: Task, own: { text: string; md: string } = HEAD): Promise<void> {
-  const k = keyOf(task);
-  const running = opening.get(k);
-  if (running) return running;
-  const started = (async (): Promise<void> => {
-    if (task.thread_ts) return;
-    const [head] = await chat.startThread(task.channel, 'Team watch', own.text, {
-      md: own.md,
-      note: 'Reminders go only to the people you named, and only about what you said matters.',
-    });
-    if (!head) {
-      log.warn('vacation team: the thread in the DM did not open:', chat.lastError());
-      return;
-    }
-    Object.assign(task, { thread_ts: head, trigger_ts: head, moved: true });
-    save();
-  })().finally(() => opening.delete(k));
-  opening.set(k, started);
-  return started;
-}
-
-// `text` for the owner: the thread's head when it is not open yet (it opens saying this), else the head changed to say it.
-async function tell(task: Task, text: string, md: string): Promise<void> {
-  if (!task.thread_ts && !opening.has(keyOf(task))) return openThread(task, { text, md });
-  await opening.get(keyOf(task));
-  if (task.thread_ts) await chat.update(task.channel, task.thread_ts, text, { md });
-}
-
-// A look that is over and waits on nobody is out of the owner's way in T3, as a finished review's chat is; one that asked
-// the owner something (a question, an approval) stays as it is until that is answered, and so does one that failed or
-// was stopped.
-async function settleChat(task: Task, outcome: string): Promise<void> {
-  if (outcome === 'asked' || outcome === 'failed' || outcome === 'stopped' || ledger.pending(task).length) return;
-  const res = await t3.settle(task.thread);
-  if (!res.ok) log.warn('vacation team: settling the finished look failed:', t3.replyText(res));
+// A quiet chat of the agent's for vacation mode (no progress in Slack): its prompt (written for the outbox folder `folder`),
+// the owner's instructions after it, and the task that tracks the turn. Null with why when the chat did not start. The task
+// has no thread in the owner's DM yet: it opens when something has to reach them (conversations.openQuiet); until then the task is known
+// by its own key.
+export async function quietChat(
+  title: string,
+  prompt: (folder: string) => string,
+  folder: string,
+  via: string,
+  tier: 'default' | 'standard',
+): Promise<[Task | null, string]> {
+  const dm = conversations.ownerAim({ app: 'slack' }).channel;
+  const whereTo = await projects.route('errand');
+  const text = prompt(folder) + tasks.instructionsFor(dm, notices.about(dm, 'errand', null, whereTo.project, ''));
+  const [tid, err] = await chatState.open(
+    { type: 'task', key: key(dm, folder) },
+    whereTo.project,
+    title,
+    text,
+    `${via.replace(' ', '-')}-${folder}`,
+    tier,
+  );
+  if (!tid) return [null, err];
+  const task = newTask(dm, '', tid, title, folder, '', null, whereTo, {
+    key: key(dm, folder),
+    audit: tasks.audit(ownerIn('slack'), via),
+    party: machine.partyOf(null, null, ownerIn('slack')),
+    sending_rules: briefs.sendingFingerprint(),
+  });
+  machine.beginTurn(task, 'system', 'thread');
+  save();
+  COMP.event('started', title, { task: keyOf(task), detail: `${via}, while you are away` });
+  log.info(`${via} chat started`, tid);
+  return [task, ''];
 }
 
 // A look ended: the owner hears of it only when there is something to hear (how many reminders were sent, or that it
-// failed); a look with nothing to tell has posted nothing at all. Then its finished chat is settled.
+// failed); a look with nothing to tell has posted nothing at all.
 tasks.onTurnEnd(async (task, outcome) => {
   if (!isTeam(task)) return;
   const t = team();
@@ -291,18 +295,23 @@ tasks.onTurnEnd(async (task, outcome) => {
   });
   try {
     if (outcome === 'failed') {
-      await tell(task, 'The team look failed', ':warning: The team look did not finish.');
+      await conversations.tellQuiet(task, {
+        topic: 'The team look failed',
+        phase: 'failed',
+        summary: ':warning: The team look did not finish.',
+      });
     } else if (sent.length) {
-      await tell(
-        task,
-        'Looked at the team',
-        `:white_check_mark: Looked at the team: ${sent.length} reminder${sent.length === 1 ? '' : 's'} sent. They are in the digest.`,
-      );
+      await conversations.tellQuiet(task, {
+        topic: 'Looked at the team',
+        phase: 'done',
+        summary:
+          `:white_check_mark: Looked at the team: ${sent.length} reminder${sent.length === 1 ? '' : 's'} sent. ` +
+          `The exact messages are under Sent on ${config.NAME}'s page in the hub, and who was reminded is in the digest.`,
+      });
     }
   } catch (error) {
     log.warn('vacation team: telling the owner failed:', errorText(error));
   }
-  await settleChat(task, outcome);
 });
 
 // --- what goes out ----------------------------------------------------------------------------------------------------
@@ -396,7 +405,11 @@ export async function deliver(task: Task, it: Item): Promise<void> {
         ? 'it has no text'
         : text.length > NUDGE_MAX_CHARS
           ? 'it is long'
-          : nudgeRefusal(team(), ask, members(), matters(), now, fallbackZone());
+          : nudgeRefusal(team(), ask, members(), matters(), now, fallbackZone(), {
+              text,
+              notes: notes(),
+              names: Object.fromEntries(members().map((id) => [id, chat.name(id)])),
+            });
   if (why) {
     hold(why);
     return;
@@ -405,8 +418,22 @@ export async function deliver(task: Task, it: Item): Promise<void> {
   let dm = '';
   let ts = '';
   try {
-    dm = await chat.openDm(ask.to);
-    ts = chat.must(await chat.post(dm, null, firstSentence(text, 200), { md: nudgeText(owner, text) }), 'the reminder');
+    const to = await conversations.aim(null, 'asker', { person: ask.to, dm: true });
+    dm = to.channel;
+    const said = nudgeText(owner, text);
+    ts = chat.must(
+      await send({
+        source: 'reminder',
+        task: keyOf(task),
+        to: name,
+        title: `Reminded ${name}`,
+        notify: firstSentence(text, 200),
+        text: said,
+        ...to,
+        post: { md: said },
+      }),
+      'the reminder',
+    );
   } catch (error) {
     ledger.move(task, it, 'failed', `couldn't reach ${name}: ${errorText(error)}`.slice(0, 300));
     event(TEAM_EVENTS.held, `Could not remind ${name}`, {
@@ -419,6 +446,8 @@ export async function deliver(task: Task, it: Item): Promise<void> {
   }
   nudgeSent(team(), ask, now, fallbackZone());
   trimLedger(team(), now);
+  const t = team();
+  t.reminded = [...t.reminded, { to: name, text: text.trim(), matters: ask.matters }].slice(-REMINDED_KEPT);
   ledger.move(task, it, 'sent', '', { where: `to ${name}`, msgs: [[dm, ts]] });
   event(TEAM_EVENTS.nudged, `Reminded ${name}`, {
     task: keyOf(task),
@@ -427,7 +456,7 @@ export async function deliver(task: Task, it: Item): Promise<void> {
   });
 }
 
-// The run's account of what the team did: kept for the owner's digest, one line each.
+// The run's account of what is new in the team's work: raw material for the digest, one line each.
 export function reported(task: Task, it: Item): void {
   const lines = (it.text ?? '')
     .split('\n')
@@ -436,7 +465,7 @@ export function reported(task: Task, it: Item): void {
     .slice(0, 30);
   const t = team();
   t.report.push(...lines.map((l) => firstSentence(l, 240)));
-  t.report = t.report.slice(-60);
+  t.report = t.report.slice(-REPORT_KEPT);
   ledger.move(task, it, 'sent', 'kept for the digest');
   event(TEAM_EVENTS.report, `Team progress: ${lines.length} line${lines.length === 1 ? '' : 's'}`, {
     task: keyOf(task),
@@ -458,8 +487,14 @@ export async function snoozed(msg: Message): Promise<boolean> {
   save();
   event(TEAM_EVENTS.snoozed, `${chat.name(who)} asked for quiet for ${days} days`, { to: chat.name(who) });
   try {
-    await chat.post(msg.channel, null, 'Paused', {
-      md: `:zzz: Done, no more reminders for ${days} day${days === 1 ? '' : 's'}.`,
+    const said = `Done, no more reminders for ${days} day${days === 1 ? '' : 's'}.`;
+    await send({
+      source: 'message',
+      to: chat.name(who),
+      title: 'Paused',
+      text: said,
+      ...aimAt(msg.channel, null, 'asker', who),
+      post: { md: `:zzz: ${said}` },
     });
   } catch (error) {
     log.warn('vacation team: the snooze answer failed:', errorText(error));
@@ -471,17 +506,4 @@ export async function snoozed(msg: Message): Promise<boolean> {
 
 export function tick(later: (what: string, fn: () => Promise<void>) => void): void {
   if (due()) later('vacation team look', () => start());
-}
-
-// What the owner's digest says of the team since the last one, as lines ([] when nothing happened), and the lines forgotten.
-export function digestLines(stats: Readonly<Record<string, number>>): string[] {
-  const t = team();
-  const nudged = stats[TEAM_EVENTS.nudged] ?? 0;
-  const held = stats[TEAM_EVENTS.held] ?? 0;
-  const lines: string[] = t.report.map((l) => `Team: ${l}`);
-  if (nudged) lines.push(`${nudged} reminder${nudged === 1 ? '' : 's'} sent to the team`);
-  if (held) lines.push(`${held} reminder${held === 1 ? '' : 's'} held back by your rules`);
-  t.report = [];
-  save();
-  return lines;
 }

@@ -32,7 +32,7 @@ import { stageOf, type Effect as Owes, type PipelineSnapshot } from '@/features/
 import { Facts, type StoredFacts } from './facts.ts';
 import type { ModelSettings } from '@agentlab/core/models';
 import { capitalize, slugify } from '@agentlab/core/text-rules';
-import type { Models } from '@agentlab/platform/review/brief';
+import { marked, type Models } from '@agentlab/platform/review/brief';
 import type { Ask as Rung } from '@agentlab/platform/review/triage';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import type { Db } from '@/core/database.ts';
@@ -81,8 +81,11 @@ export function freshFacts(): Facts {
     risk: 'normal',
     reasons: [],
     touches: [],
-    review: { summary: '', findings: [], url: '', head: '' },
+    review: { summary: '', findings: [], url: '', head: '', open: 0 },
     ci: '',
+    failing: [],
+    holding: '',
+    ciLooks: 0,
     note: '',
     ended: '',
     reports: 0,
@@ -252,26 +255,59 @@ export function workPrompt(d: PipelineDeps, runId: string, dispatch: Dispatch, f
 }
 
 export function reviewPrompt(d: PipelineDeps, runId: string, issue: Brief, facts: Facts, models: Models): string {
-  return reviewBrief({
-    pr: facts.pr,
-    issue,
-    box: folder(d, runId),
-    plan: facts.reviewPlan,
-    models,
-  });
+  return marked(
+    reviewBrief({
+      pr: facts.pr,
+      issue,
+      box: folder(d, runId),
+      plan: facts.reviewPlan,
+      models,
+    }),
+  );
 }
 
-export function fixPrompt(d: PipelineDeps, runId: string, facts: Facts, round: number, rounds: number): string {
-  const lines = facts.review.findings
-    .slice(0, 30)
-    .map((f) => `- ${f.title} (${f.path}:${f.line}): ${f.body}`)
-    .join('\n');
+// The fix round's message: the review's findings (a verdict of changes, or an approval that leaves some open) and the
+// checks CI fails on; each is the chat's to fix, or to answer on its review comment when it is wrong.
+export function fixPrompt(
+  d: PipelineDeps,
+  runId: string,
+  facts: Facts,
+  round: number,
+  rounds: number,
+  verdict: 'approve' | 'changes' | '',
+): string {
   const pr = facts.pr ? `${facts.pr.repo}#${facts.pr.number}` : '';
-  const where = facts.review.url
-    ? `Its findings are in the review on GitHub: ${facts.review.url} (read them with gh).\n`
-    : '';
+  const repo = facts.pr ? `-R ${facts.pr.repo}` : '';
+  const reviewed = verdict === 'changes' || facts.review.open > 0;
+  const parts: string[] = [];
+  if (reviewed) {
+    const lines = facts.review.findings
+      .slice(0, 30)
+      .map((f) => `- ${f.title} (${f.path}:${f.line}): ${f.body}`)
+      .join('\n');
+    const where = facts.review.url
+      ? `Its findings are in the review on GitHub: ${facts.review.url} (read them with gh).\n`
+      : '';
+    const said =
+      verdict === 'changes'
+        ? 'The review asked for changes'
+        : `The review approved it but left ${facts.review.open} finding${facts.review.open === 1 ? '' : 's'} open`;
+    parts.push(
+      `${said} (round ${round} of ${rounds}): ${facts.review.summary}\n${lines}\n${where}` +
+        'Address every finding, whether or not it blocks: fix it, or when you are sure it is wrong, reply on its ' +
+        'review comment with why and leave the code as it is.',
+    );
+  }
+  if (facts.ci === 'failing') {
+    const checks = facts.failing.map((c) => `- ${c.name}${c.url ? ` (${c.url})` : ''}`).join('\n');
+    parts.push(
+      `${reviewed ? '' : `The pull request is approved (round ${round} of ${rounds}), but `}CI is failing` +
+        `${facts.failing.length ? ` on:\n${checks}` : '.'}\nRead the logs of the failed runs ` +
+        `(gh run view <run id> --log-failed ${repo}, the run id is in each link; gh pr checks ${pr}) and fix what they show.`,
+    );
+  }
   return (
-    `The review asked for changes (round ${round} of ${rounds}): ${facts.review.summary}\n${lines}\n${where}\n` +
+    `${parts.join('\n\n')}\n\n` +
     "Fix them here, in this chat's worktree on the same branch, run the tests, push, then write " +
     `${folder(d, runId)}/card.json as {"pr": "${pr}", "pr_url": "${facts.pr?.url ?? ''}", "fixed": true} and end ` +
     'your turn.'
@@ -301,7 +337,7 @@ export function messageOf(d: PipelineDeps, runId: string, run: Loaded, e: Owes):
     case 'answer':
       return `The owner answers: ${e.text}`;
     case 'findings':
-      return fixPrompt(d, runId, run.facts, ctx.rounds, ctx.settings.rounds);
+      return fixPrompt(d, runId, run.facts, ctx.rounds, ctx.settings.rounds, ctx.verdict);
     case 'sendBack':
       return (
         `Docket did not take the hand-over: it leaves out\n${e.missing.map((m) => `- ${m}`).join('\n')}\n` +

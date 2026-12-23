@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { epochMs, stamp } from '@agentlab/t3/db';
 import { outbox } from '#backend/src/features/outbox/index.ts';
 import * as nudge from '#backend/src/features/tasks/utils/nudge.ts';
+import { resumeTurn, type TurnData } from '#backend/src/features/tasks/utils/turn-data.ts';
 import { RESTART_CUT_MS } from '@agentlab/t3/ended';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { useSlack } from '#backend/src/features/channels/index.ts';
@@ -300,7 +301,7 @@ test('a follow-up T3 refuses is not retried: the turn ends as it stands, saying 
   t3Quiet();
   spyOn(t3, 'send').mockResolvedValue({ ok: false, error: 'T3 is down' });
   snap('completed', 'Done.');
-  const t = aTask({ extra: { channel: 'D9' } });
+  const t = aTask({ extra: { channel: 'D_OWNER' } });
   await tasks.tick(t);
   expect(machine.outcome(t)).toBe('silent');
   expect(machine.nudgedAt(t)).toBe(''); // never sent: nothing waits for a run
@@ -326,7 +327,7 @@ test('a turn that stays silent after its follow-up says so only where the owner 
   t3Quiet();
   followUps();
   for (const [channel, shown] of [
-    ['D9', true], // the owner's own DM
+    ['D_OWNER', true], // the owner's own DM
     ['C9', false], // a channel thread others read
   ] as const) {
     bot.reset();
@@ -344,7 +345,7 @@ test('a turn that stays silent after its follow-up says so only where the owner 
 test('a turn that said it had nothing to say, or answered, gets no silent line', async () => {
   t3Quiet();
   followUps();
-  const quiet = aTask({ extra: { channel: 'D9', thread: 'T_Q' } });
+  const quiet = aTask({ extra: { channel: 'D_OWNER', thread: 'T_Q' } });
   await agentSends(quiet, [{ type: 'no_action', why: 'a thanks' }]);
   snap('completed', 'x');
   await tasks.tick(quiet);
@@ -553,7 +554,7 @@ test('an errand that needs nothing closes quietly', async () => {
   await tasks.tick(t);
   expect(machine.outcome(t)).toBe('nothing_to_do');
   expect(t.phase).toBe('nothing_to_do');
-  expect(t.closed?.endsWith('Nothing needed')).toBe(true);
+  expect(t.closed).toContain('Nothing to do');
   expect(bot.messages).toEqual([]);
   const last = ledger.items(t).at(-1);
   expect([last?.state, last?.text]).toEqual(['silent', 'only Sam can decide this']);
@@ -565,9 +566,9 @@ async function errandTurn(items: unknown[]): Promise<[Task, unknown[][]]> {
   const seen: unknown[][] = [];
   const closeHead = errands.closeHead;
   const afterTurn = errands.afterTurn;
-  spyOn(errands, 'closeHead').mockImplementation(async (t, line, emoji) => {
-    seen.push(['head', line, machine.running(t)]);
-    await closeHead(t, line, emoji);
+  spyOn(errands, 'closeHead').mockImplementation(async (t, phase, status) => {
+    seen.push(['head', status?.ended ?? phase, machine.running(t)]);
+    await closeHead(t, phase, status);
   });
   spyOn(errands, 'afterTurn').mockImplementation(async (t, completed) => {
     seen.push(['after_turn', completed, machine.running(t)]);
@@ -583,11 +584,11 @@ test('an errand needing nothing closes its head then sends what waited while its
   t3Quiet();
   const [t, seen] = await errandTurn([{ type: 'no_action', why: 'only Sam can decide this' }]);
   expect(seen).toEqual([
-    ['head', ':white_check_mark: Nothing needed', true],
+    ['head', 'nothing', true],
     ['after_turn', true, true],
   ]);
   expect(machine.outcome(t)).toBe('nothing_to_do');
-  expect(t.closed?.endsWith('Nothing needed')).toBe(true);
+  expect(t.closed).toContain('Nothing to do');
 });
 
 test('any other errand turn leaves the head and sends what waited', async () => {
@@ -800,7 +801,7 @@ test('without the quick model a status ask gets the plain summary', async () => 
   spyOn(t3, 'triage').mockResolvedValue({ ok: false, text: '', error: 'down' });
   snap('completed', 'x', { running: true });
   spyOn(t3, 'record').mockResolvedValue({ ...IDLE_RECORD, last_answer: 'Half way through the migration.' });
-  await tasks.followUp(aTask({ extra: { channel: 'D9' } }), 'status?', null, '9.6', 'thread'); // the owner's own DM
+  await tasks.followUp(aTask({ extra: { channel: 'D_OWNER' } }), 'status?', null, '9.6', 'thread'); // the owner's own DM
   expect(bot.text()).toContain('Half way through the migration');
   bot.reset();
   await tasks.followUp(aTask(), 'status?', null, '9.7', 'thread'); // a channel thread: others read it
@@ -1175,6 +1176,18 @@ test("a message sent before the escalation does not stand for the default model'
   await tasks.tick(t);
   expect(sent.at(-1)).toContain('You sent nothing to');
   expect(machine.running(t)).toBe(true);
+});
+
+test('a turn or a case start a restart cut goes on without a failure once T3 has its chat, and starts over before', () => {
+  const start = { kind: 'start', thread: '' } as TurnData;
+  expect(resumeTurn(start)).toBe('again');
+  expect(resumeTurn({ ...start, thread: 'T_1' } as TurnData)).toBe('continues'); // the chat this start opened
+  const send = { kind: 'send', sent: false } as TurnData;
+  expect(resumeTurn(send)).toBe('again');
+  expect(resumeTurn({ ...send, sent: true } as TurnData)).toBe('continues'); // T3 has the message
+  const caseStart = { thread: '' } as errands.CaseStart; // an errand's or a vacation reply's start
+  expect(errands.resumeStart(caseStart)).toBe('again');
+  expect(errands.resumeStart({ ...caseStart, thread: 'T_1' })).toBe('continues'); // a retry never starts another chat
 });
 
 test('a default model that sends nothing after an escalation is asked once, like any turn', async () => {

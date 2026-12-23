@@ -10,6 +10,7 @@ import {
   restore,
   save,
   stageOf,
+  step,
   stuckOf,
   type PipelineEvent,
   type PipelineSettings,
@@ -85,6 +86,39 @@ describe('the pipeline machine', () => {
     expect(stageOf(run([...asked, { type: 'plan_answer', yes: false, change: false }]))).toBe('stopping');
     expect(stageOf(run([...asked, { type: 'plan_answer', yes: false, change: true }]))).toBe('planning');
     expect(stageOf(run([...asked, { type: 'plan_answer', yes: true, change: false }]))).toBe('working');
+  });
+
+  test('an approval goes to the merge only with no open finding and CI not failing; else it is a fix round', () => {
+    const review = [
+      { type: 'begin' },
+      { type: 'planned', risky: false },
+      { type: 'pr_opened' },
+      { type: 'review_started' },
+    ] as PipelineEvent[];
+    const clean = run([...review, { type: 'reviewed', verdict: 'approve', open: 0, ciFailing: false }]);
+    expect(stageOf(clean)).toBe('merge_ok');
+    for (const event of [
+      { type: 'reviewed', verdict: 'approve', open: 1 },
+      { type: 'reviewed', verdict: 'approve', open: 0, ciFailing: true },
+    ] as PipelineEvent[]) {
+      const snap = run([...review, event]);
+      expect(stageOf(snap)).toBe('fixing');
+      expect(snap.context.rounds).toBe(1);
+      expect(askOf(snap)).toBeNull();
+      expect(stageOf(run([...review, event], { rounds: 0 }))).toBe('blocked'); // none left: its owner is asked
+    }
+  });
+
+  test('every fix, also one for CI after an approval, goes back to reviewing and owes a new review', () => {
+    const fixing = [
+      { type: 'begin' },
+      { type: 'planned', risky: false },
+      { type: 'pr_opened' },
+      { type: 'review_started' },
+      { type: 'reviewed', verdict: 'approve', ciFailing: true },
+    ] as PipelineEvent[];
+    expect(step(run(fixing), { type: 'fixed' })[1].map((e) => e.effect)).toEqual(['startReview']);
+    expect(stageOf(run([...fixing, { type: 'fixed' }]))).toBe('reviewing');
   });
 
   test('after the fix rounds it blocks and asks, and the answer starts a new fix round', () => {

@@ -2,6 +2,7 @@
 // schedules or pings: a new provider with a rolling window is one more row, and one not listed gets the defaults.
 import type { PoolAccount } from '@agentlab/core/accounts';
 import { HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
+import { briefs } from '@/features/briefs/index.ts';
 
 export interface Rolling {
   flow: string | undefined; // its sign-in (the sign-ins feature's flow); undefined: T3 listing its models is the sign-in
@@ -27,7 +28,7 @@ export const BACKOFF_MAX_MS = HOUR_MS;
 export const SIGNED_OUT_LOOK_MS = 30 * MINUTE_MS; // a provider that isn't signed in is looked at again this often
 
 // The one short prompt: the smallest answer the provider can give.
-export const PING_PROMPT = 'Reply with the single word: ok';
+export const PING_PROMPT = briefs.PING;
 
 // A ping scheduled further ahead than the longest window plus this can never be right (a reset read in the wrong unit).
 export const AHEAD_MARGIN_MS = HOUR_MS;

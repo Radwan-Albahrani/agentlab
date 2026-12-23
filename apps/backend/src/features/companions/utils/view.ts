@@ -1,14 +1,19 @@
 // What the hub shows of one companion, and the rules for the settings it writes: the shapes of its view, how a
 // heartbeat reads, which choices a companion without a workspace app cannot have, and the limits on a value written.
 import { ADAPTERS } from '@agentlab/core/chat-apps';
-import { VACATION_MATTERS, VACATION_MATTERS_MAX } from '@agentlab/core/vacation-rules';
+import {
+  VACATION_MATTERS,
+  VACATION_MATTERS_MAX,
+  VACATION_ROUTES,
+  VACATION_ROUTES_MAX,
+} from '@agentlab/core/vacation-rules';
 import { normalise, type DecisionRow, type Field, type Heartbeat } from '@agentlab/platform/companion';
 import { isDownish, type ChannelState, type ChannelStatus } from '@agentlab/core/channels';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { Refusal } from '@/core/answer.ts';
 import { now } from '@/core/utils/clock.ts';
 import { text } from '@/core/utils/shapes.ts';
-import type { EventRow, Json, Task } from './companion-db.ts';
+import type { EventRow, Json, SentRow, Task } from './companion-db.ts';
 
 export const LOG_TAIL = 200_000; // bytes
 export const LIVE_WITHIN_MS = 45 * SECOND_MS;
@@ -64,7 +69,9 @@ export interface Companion {
   task_count: number;
   asks: number; // requests and drafts waiting on the owner's OK with no task of their own
   decisions: DecisionRow[]; // on the owner now, oldest first: for their eyes only (screens decide)
-  events: EventRow[];
+  events: EventRow[]; // the activity feed (none of vacation mode's or the team watch's)
+  vacation: EventRow[]; // vacation mode's and the team watch's events
+  sent: SentRow[]; // what went to people and channels, newest first
   polls: Json[];
   pulls: Json[];
   template_update: TemplateUpdate;
@@ -93,7 +100,7 @@ export function checked(field: Field, value: unknown, appName = 'Slack'): unknow
   const [kept, refused] = normalise(field, value, appName);
   if (refused.length) throw new Refusal(refused[0]);
   if (field.type === 'text') {
-    const cap = field.key === VACATION_MATTERS ? VACATION_MATTERS_MAX : 500;
+    const cap = { [VACATION_MATTERS]: VACATION_MATTERS_MAX, [VACATION_ROUTES]: VACATION_ROUTES_MAX }[field.key] ?? 500;
     return (kept === undefined || kept === null ? 'None' : text(kept)).slice(0, cap);
   }
   if (field.type === 'people') return [...new Set(kept as string[])].slice(0, 100);

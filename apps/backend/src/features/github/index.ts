@@ -20,5 +20,15 @@ export {
 export { GitHubError, GitHubCallFailed } from './errors.ts';
 export { GithubGhClient, type GhAnswer } from './gh.client.ts';
 export { GithubService } from './service.ts';
-export { checksOf, pullState, pulls, records, viewed, type Checks, type PullState } from './utils/gh.ts';
+export {
+  checksOf,
+  failedChecks,
+  pullState,
+  pulls,
+  records,
+  viewed,
+  type Checks,
+  type FailedCheck,
+  type PullState,
+} from './utils/gh.ts';
 export { GithubSecrets } from './utils/secrets.ts';

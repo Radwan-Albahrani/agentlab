@@ -4,10 +4,13 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import type * as config from '#agentctl/src/core/config.ts';
+import { SetupReadinessService } from '#agentctl/src/features/setup/readiness.service.ts';
+import { StacksPinsService } from '#agentctl/src/features/stacks/index.ts';
 import { Checks, type Check } from '#agentctl/src/features/stacks/utils/health.ts';
 import { fakeRun } from '#tests/agentctl/support/layers.ts';
 import { doctorWith } from '#tests/agentctl/support/doctor-with.ts';
-import { BASE, byId, companion, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { BASE, byId, companion, NETBIRD, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { healthy, machine, reported, type Machine } from '#tests/agentctl/support/machine.ts';
 
 beforeAll(() => {
   quiet();
@@ -36,6 +39,32 @@ describe('DoctorHost', () => {
     );
     expect([got['os']?.ok, got['kernel']?.ok]).toEqual([true, true]);
     expect(got['os']?.message).toBe('OS: Debian GNU/Linux 13 (trixie)');
+  });
+
+  test('an agent with gpu = true runs with the NVIDIA driver that is loaded, or is told to be applied again', async () => {
+    const cfg = resolve(BASE.replace('owner = "sara@example.com"', 'owner = "sara@example.com"\ngpu = true'));
+    const gpu = async (driver: string, env: string) => {
+      const c = new Checks();
+      const { host: svc } = doctorWith({
+        util: {
+          exists: () => Effect.succeed(false),
+          readText: () => Effect.succeed(driver),
+          run: fakeRun((cmd) => [0, cmd.includes('ps') ? 'c1\n' : env]),
+        },
+      });
+      await Effect.runPromise(svc.gpu(cfg, c));
+      return c.items.map((i) => [i.id, i.ok]);
+    };
+    const loaded = 'NVRM version: NVIDIA UNIX x86_64 Kernel Module  610.57.04  Thu Feb 22\n';
+    expect(await gpu(loaded, 'A=1\nAGENTLAB_GPU=610.57.04\n')).toEqual([
+      ['gpu-driver', true],
+      ['gpu-agent', true],
+    ]);
+    expect(await gpu(loaded, 'AGENTLAB_GPU=550.54.14\n')).toEqual([
+      ['gpu-driver', true],
+      ['gpu-agent', false],
+    ]);
+    expect(await gpu('', '')).toEqual([['gpu-driver', false]]);
   });
 
   test('kernel thresholds for Sysbox', async () => {
@@ -181,5 +210,105 @@ describe('DoctorStacks', () => {
     );
     expect(digest?.fix).toBe(`${sara.owner} adds them on the hub (Companions → Digest), then restarts it`);
     expect([sherlock?.severity, sherlock?.fix]).toEqual(['error', 'agentctl apply']); // really down
+  });
+
+  describe('T3 Connect', () => {
+    // each agent's T3 says what `t3 status --json` prints; sara's container is on, omar's off, and a third is not running
+    const status = (enabled: boolean | null): string =>
+      JSON.stringify({ connect: enabled === null ? null : { enabled } });
+    async function checked(cfg: config.Cluster, answers: Record<string, string>): Promise<Check[]> {
+      const { stacks } = doctorWith({
+        util: {
+          run: fakeRun((cmd) => {
+            const id = cmd[4] ?? '';
+            return id in answers ? [0, answers[id] ?? ''] : [1, ''];
+          }),
+        },
+        deploy: {
+          containers: (_c, stack) =>
+            Effect.succeed(
+              stack === 'agentlab-agent-sara' ? ['sara-c'] : stack === 'agentlab-agent-omar' ? ['omar-c'] : [],
+            ),
+        },
+      });
+      const c = new Checks();
+      await Effect.runPromise(stacks.t3Connect(cfg, c));
+      return c.items;
+    }
+
+    test('warns for each agent whose T3 Connect is on while the cluster does not allow it', async () => {
+      const got = await checked(resolve(BASE), { 'sara-c': status(true), 'omar-c': status(false) });
+      expect(got.map((i) => [i.id, i.ok, i.severity])).toEqual([
+        ['t3-connect-sara', false, 'warning'],
+        ['t3-connect-omar', true, 'ok'],
+      ]);
+      expect(got[0]?.message).toContain('sara: T3 Connect is on');
+      expect(got[0]?.fix).toContain('agentctl update --resume');
+    });
+
+    test('a null answer is off, and an agent whose T3 does not answer or is not running says nothing', async () => {
+      const got = await checked(resolve(BASE), { 'sara-c': status(null), 'omar-c': 'not json' });
+      expect(got.map((i) => [i.id, i.ok])).toEqual([['t3-connect-sara', true]]);
+    });
+
+    test('says nothing when the cluster allows T3 Connect', async () => {
+      expect(await checked(resolve(BASE, { t3__connect: true }), { 'sara-c': status(true) })).toEqual([]);
+    });
+  });
+});
+
+describe('DoctorHost: what setup checks first', () => {
+  const cfg = resolve(NETBIRD, {
+    cluster__isolation: 'sysbox',
+    auth__netbird: { address: '100.64.1.5', management_url: 'https://nb.example.com/api' },
+  });
+
+  async function checksOf(m: Machine): Promise<Record<string, Check>> {
+    m.answers = { 'https://nb.example.com/api/peers': { status: 401 } };
+    const its = machine(m);
+    const readiness = SetupReadinessService.make(
+      its.util,
+      {
+        candidate: () => Effect.succeed(true),
+        missingBase: () => Effect.succeed([]),
+        jre: () => Effect.succeed(''),
+        problems: () => Effect.succeed([]),
+      },
+      StacksPinsService.make(its.util),
+      its.host,
+    );
+    const c = new Checks();
+    await Effect.runPromise(doctorWith({ readiness }).host.network(cfg, c));
+    return byId(c.items);
+  }
+
+  test("the report's machine: each problem is a failed check with its fix, and nothing is pulled or changed", async () => {
+    const m = reported();
+    const got = await checksOf(m);
+    expect(got['container-dns']).toMatchObject({ ok: false, severity: 'error' });
+    expect(got['container-dns']?.fix).toContain('daemon.json');
+    expect(got['sysbox-version']).toMatchObject({ ok: false, severity: 'error' });
+    expect(got['sysbox-version']?.fix).toContain('agentctl install --only sysbox');
+    expect(got['sysbox-fuse3']).toMatchObject({ ok: false });
+    expect(got['sysbox-fuse3']?.fix).toContain('fuse3');
+    expect(got['auth-netbird']).toMatchObject({ ok: true });
+    expect(got['daemon-json']).toMatchObject({ ok: true });
+    expect(JSON.parse(m.daemon ?? '')).not.toHaveProperty('dns'); // doctor never edits daemon.json
+  });
+
+  test('a healthy machine has every one of them green', async () => {
+    const got = await checksOf(healthy());
+    expect(Object.values(got).filter((c) => !c.ok)).toEqual([]);
+    expect(Object.keys(got)).toContain('container-dns');
+  });
+
+  test('a conflicting daemon.json and a blocked 443 are named', async () => {
+    const got = await checksOf({
+      ...healthy(),
+      daemon: JSON.stringify({ 'userns-remap': 'default' }),
+      https: false,
+    });
+    expect(got['daemon-userns']?.ok).toBe(false);
+    expect(got['container-https']?.ok).toBe(false);
   });
 });

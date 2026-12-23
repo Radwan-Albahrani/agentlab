@@ -10,11 +10,12 @@ import { initLogger } from 'evlog';
 import { createMemoryDrain, readMemoryLogs } from 'evlog/memory';
 import { STALL_MS, type Stage } from '@agentlab/core/docket-model';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
-import { DEFAULT_SETTINGS, type Resolved } from '@agentlab/core/models';
+import { DEFAULT_SETTINGS, type ModelSettings, type Resolved } from '@agentlab/core/models';
 import { begin, save, stageOf, type SavedRun } from '#backend/src/features/runs/machine.ts';
 import type { WorkspaceRepo } from '@agentlab/core/docket-repo';
 import {
   endedHow,
+  NotSettled,
   T3Refused,
   T3Unreachable,
   type ChatRuns,
@@ -25,7 +26,8 @@ import {
 } from '@agentlab/t3';
 import { stubClient } from '#tests/support/t3/testing.ts';
 import { effects } from '#tests/support/accounts/tables.ts';
-import { Database, MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
+import { Database, MIGRATIONS } from '#backend/src/core/database.ts';
+import { openMigrated } from '#tests/support/migrated.ts';
 import { noChats, RunsRepository, type RunChats, type StoredRun } from '#backend/src/features/runs/index.ts';
 import { testCtx, type TestCtx } from './agent.ts';
 import type { Chats } from '#backend/src/features/chats/index.ts';
@@ -119,6 +121,7 @@ export class FakeT3 {
   stopRefused = ''; // T3 refuses a stop, saying this
   stopIgnored = false; // T3 takes a stop, but the run goes on
   stops: string[] = []; // the chats a stop was asked for
+  settledChats: string[] = []; // the chats put out of the owner's active list, in order
   private runs = 0;
 
   private readonly now: () => number;
@@ -280,6 +283,15 @@ export class FakeT3 {
         if (!this.stopIgnored) this.settle(this.chat(thread), 'interrupted');
         return Effect.void;
       }),
+    // no run of the chat going (it and the chats it started)
+    settled: (thread: string) =>
+      Effect.suspend(() =>
+        this.runsOf(thread).going.length ? Effect.fail(NotSettled.of('a run is going')) : Effect.void,
+      ),
+    settle: (thread: string) =>
+      Effect.sync(() => {
+        this.settledChats.push(thread);
+      }),
     restarted: Effect.sync(() => this.started),
   });
 
@@ -381,7 +393,12 @@ export class FakeGitHub {
   pr = {
     state: 'OPEN',
     isDraft: true,
-    statusCheckRollup: [{ conclusion: 'SUCCESS' }] as { conclusion: string; status?: string }[],
+    statusCheckRollup: [{ conclusion: 'SUCCESS' }] as {
+      conclusion: string;
+      status?: string;
+      name?: string;
+      detailsUrl?: string;
+    }[],
     files: [{ path: 'app/login.py' }],
     headRefOid: 'c0ffee1',
   };
@@ -496,6 +513,7 @@ export class World {
   files: Record<string, string[]> = {};
   answer = ''; // what the quick model call answers
   bot = false; // the owner has a companion bot that reviews as its GitHub App
+  reviews: ModelSettings['uses']['reviews'] = 'orchestrator'; // what the owner's settings say reviews run as
   rungs: Record<string, string | null> = {};
   asked: string[] = []; // what the quick model call was asked
   asks: string[] = []; // the review ladder's rungs asked, in order
@@ -533,7 +551,7 @@ export class World {
     this.scope = scope;
     this.t3 = new FakeT3(() => this.nowMs());
     this.jobs = new FakeJobs(() => this.nowMs());
-    const { db, close } = openDatabase(join(this.ctx.paths.state, 'runs.db'), MIGRATIONS.accounts);
+    const { db, close } = openMigrated(join(this.ctx.paths.state, 'runs.db'), MIGRATIONS.accounts);
     this.closeDb = close;
     const stub = () => {
       throw new Error('the fake T3 layer answers this');
@@ -562,7 +580,7 @@ export class World {
         this.asks.push(rung);
         return Promise.resolve(this.rungs[rung] ?? null);
       },
-      modelSettings: () => DEFAULT_SETTINGS,
+      modelSettings: () => ({ ...DEFAULT_SETTINGS, uses: { ...DEFAULT_SETTINGS.uses, reviews: this.reviews } }),
       pollMs: 2000,
       pickupMs: 300 * SECOND_MS,
       companionWaitMs: 900 * SECOND_MS, // past twice the pickup window; short, as every simulated look costs real time

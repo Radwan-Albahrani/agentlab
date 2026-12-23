@@ -1,11 +1,9 @@
-import type { CaseItem, Poll, Task } from '@agentlab/core/hub-companions';
-import type { Event } from '@agentlab/core/hub-parts';
+import type { CaseItem, Poll, SentMessage, Task } from '@agentlab/core/hub-companions';
 import {
   askers,
   chatApp,
   ITEM_PILL,
   PHASE_PILL,
-  TASK_PILL,
   lineOf,
   ledgerEvents,
   ledgerLines,
@@ -13,7 +11,10 @@ import {
   type Audience,
   waitingOnYou,
   delivery,
+  fromOptions,
+  sentFrom,
   sentTo,
+  sourceWord,
   statePill,
   pollSummary,
   resumesLabel,
@@ -49,6 +50,9 @@ const task = (over: Partial<Task>): Task => ({
   copied: '',
   clearing: '',
   conversation: [],
+  capabilities: { copyAgain: { ok: false, reason: 'No copy.' }, stop: { ok: false, reason: 'Not running.' } },
+  view: { kind: 'case', phase: 'drafting' },
+  needs_you: false,
   ...over,
 });
 
@@ -280,7 +284,7 @@ describe('slack text and who asked', () => {
 });
 
 describe('deliveries', () => {
-  const e = (to: string) => ({ to }) as Event;
+  const e = (to: string) => ({ to });
 
   it('tells DMs to people from channels and pull requests', () => {
     expect(sentTo(e('Sara Ali'))).toBe('person');
@@ -290,7 +294,7 @@ describe('deliveries', () => {
   });
 
   it('says where once and what it was, without repeating the destination', () => {
-    const d = (title: string, to: string, detail = '') => delivery({ at: 0, kind: 'sent', title, to, detail });
+    const d = (title: string, to: string, text = '') => delivery({ title, to, text });
     expect(d('Review of example/app#11: no findings · QA verified', 'example/app#11')).toEqual({
       where: 'github',
       to: 'app#11',
@@ -322,14 +326,13 @@ describe('pill tones', () => {
 
   it('map each state to the shared tones', () => {
     expect(tones(PHASE_PILL)).toEqual({
-      working: 'info',
-      waiting_owner: 'warn',
-      waiting_answer: 'warn',
-      paused: 'warn',
-      answered: 'ok',
-      nothing_to_do: 'ok',
-      stopped: 'idle',
+      asked: 'info',
+      drafting: 'info',
+      held: 'warn',
+      sent: 'ok',
       failed: 'bad',
+      stalled: 'warn',
+      done: 'ok',
     });
     expect(tones(ITEM_PILL)).toEqual({
       received: 'idle',
@@ -345,14 +348,6 @@ describe('pill tones', () => {
       failed: 'bad',
       dry_run: 'idle',
       lost: 'bad',
-    });
-    expect(tones(TASK_PILL)).toEqual({
-      working: 'info',
-      waiting: 'warn',
-      paused: 'warn',
-      done: 'ok',
-      failed: 'bad',
-      stopped: 'idle',
     });
   });
 });
@@ -371,5 +366,44 @@ describe('the chat app a companion lives in', () => {
     expect(statePill('disconnected')).toEqual(['Its chat app disconnected', 'warn']);
     expect(statePill('live', 'WhatsApp')).toEqual(['Live', 'ok']);
     expect(statePill('weird')).toEqual(['Unknown', 'bad']);
+  });
+});
+
+describe('what Sent shows', () => {
+  const m = (source: SentMessage['source'], at = 1): SentMessage => ({
+    at,
+    source,
+    task: null,
+    to: 'Ali',
+    title: 't',
+    text: '',
+    files: [],
+    link: '',
+    ok: true,
+  });
+  const all = [m('message'), m('reminder'), m('reminder'), m('vacation'), m('notice')];
+
+  it('leaves the notices to you out until they are asked for', () => {
+    expect(sentFrom(all, 'all').map((x) => x.source)).toEqual(['message', 'reminder', 'reminder', 'vacation']);
+    expect(sentFrom(all, 'notice')).toHaveLength(1);
+    expect(sentFrom(all, 'reminder')).toHaveLength(2);
+    expect(sentFrom(all, 'digest')).toEqual([]);
+  });
+
+  it('offers each source that has messages, with its count, in the order of the sources', () => {
+    expect(fromOptions(all)).toEqual([
+      { value: 'all', label: 'Everything sent · 4' },
+      { value: 'message', label: 'Messages · 1' },
+      { value: 'vacation', label: 'Vacation replies · 1' },
+      { value: 'reminder', label: 'Reminders · 2' },
+      { value: 'notice', label: 'To you · 1' },
+    ]);
+    expect(fromOptions([])).toEqual([{ value: 'all', label: 'Everything sent · 0' }]);
+  });
+
+  it('says a source as a row does', () => {
+    expect(sourceWord('reminder')).toBe('Reminder');
+    expect(sourceWord('vacation')).toBe('Vacation reply');
+    expect(sourceWord('notice')).toBe('To you');
   });
 });

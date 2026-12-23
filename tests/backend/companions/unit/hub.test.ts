@@ -16,6 +16,8 @@ import { DOWN_AFTER_MS, type ChannelStatus } from '@agentlab/core/channels';
 import * as hc from '@agentlab/core/hub-companions';
 import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
+import { events } from '@agentlab/platform/companion/tables';
+import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { Effect } from 'effect';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -24,6 +26,8 @@ import { addBusyTasks, olderCompanionDb, rowsOf } from '#tests/backend/support/h
 import { storedSettings } from '#tests/backend/support/hub/companion-settings.ts';
 import { TASK_KINDS, TASK_OUTCOMES, TASKS_SHOWN } from '#backend/src/features/companions/utils/companion-db.ts';
 import { agent, agents, apps } from '#backend/src/features/agents/index.ts';
+import { reviews } from '#backend/src/features/reviews/index.ts';
+import { schema } from '#backend/src/features/tasks/index.ts';
 import {
   companionRouting,
   companionRoutingTry,
@@ -40,7 +44,6 @@ import {
   companionSecrets,
   companionTask,
   faces,
-  LEDGER_SHOWN,
   OUTCOMES,
 } from '#backend/src/features/companions/utils/screens.ts';
 import { checked, type Companion } from '#backend/src/features/companions/utils/view.ts';
@@ -71,14 +74,21 @@ const ITEM = ['action', 'at', 'details', 'history', 'kind', 'label', 'note', 'pr
 const TASK = [
   'app',
   'approvedBy',
+  'capabilities',
+  'capabilities.copyAgain',
+  'capabilities.copyAgain.ok',
+  'capabilities.stop',
+  'capabilities.stop.ok',
   'caseLink',
   'clearing',
   'conversation',
   'copied',
+  'did',
   'endedAt',
   'id',
   'items',
   'kind',
+  'needs_you',
   'outcome',
   'party',
   'phase',
@@ -99,6 +109,9 @@ const TASK = [
   'thread',
   'title',
   'via',
+  'view',
+  'view.kind',
+  'view.phase',
   'waiting',
   'where',
 ];
@@ -731,7 +744,8 @@ describe('chat apps', () => {
 });
 
 describe('cases and tasks', () => {
-  const tasksOf = (): Map<unknown, Json> => new Map((page('scout')['tasks'] as Json[]).map((x) => [x['id'], x]));
+  const tasksOf = (): Map<unknown, Json> =>
+    new Map(['t1', 't2', 't3', 't4'].map((id) => [id, companionTask(local(), 'scout', id) as Json]));
 
   test('each case carries its party, phase and ledger', () => {
     const all = tasksOf();
@@ -849,49 +863,175 @@ describe('cases and tasks', () => {
     }
   });
 
-  test('a busy page carries older closed tasks brief', () => {
-    const size = (x: unknown): number => JSON.stringify(x).length;
-    expect(size(page(COMPANION))).toBeLessThan(150_000); // polled every 5 s
-    const db = join(folder(COMPANION), 'companion.db');
-    const busy = addBusyTasks(db, TASKS_SHOWN - 4, NOW, iso); // the page's whole window, the fixture's 4 at its end
-    const busyPage = page(COMPANION);
-    const listed = busyPage['tasks'] as Json[];
-    const whole = listed.map((x) => companionTask(local(), COMPANION, String(x['id'])));
-    expect(size(busyPage)).toBeLessThan(size({ ...busyPage, tasks: whole }) / 3); // 0.65 MB of 3 MB
-    const all = new Map(listed.map((x) => [x['id'], x]));
-    expect(all.size).toBe(TASKS_SHOWN);
-    const newest = all.get(busy[LEDGER_SHOWN - 1]) ?? {};
-    const old = all.get(busy[LEDGER_SHOWN]) ?? {};
-    expect([
-      (newest['items'] as unknown[]).length,
-      (newest['conversation'] as unknown[]).length,
-      'brief' in newest,
-    ]).toEqual([10, 10, false]);
-    expect([old['conversation'], (old['items'] as Json[]).map((i) => i['seq']), old['brief']]).toEqual([
-      [],
-      [10],
-      true,
-    ]);
-    // open ones stay whole however old: t1 waits on you, t2 is working; t3 and t4 are done
-    expect(['t1', 't2', 't3', 't4'].map((x) => all.get(x)?.['brief'] ?? false)).toEqual([false, false, true, true]);
-    expect((all.get('t2')?.['items'] as unknown[] | undefined)?.length).toBe(9);
-  });
-
-  test("the task route has a brief task's whole ledger", async () => {
+  test('a busy page carries its open tasks only, each whole, and stays small', async () => {
     const busy = addBusyTasks(join(folder(COMPANION), 'companion.db'), TASKS_SHOWN - 4, NOW, iso);
-    const listed = new Map((page(COMPANION, 'admin@example.com')['tasks'] as Json[]).map((x) => [x['id'], x]));
-    const last = busy.at(-1) ?? '';
-    // its id URL-encoded, as the web app sends it ('C0BUSY:295.5')
-    const whole = (await get(t, `/api/companions/${COMPANION}/tasks/${encodeURIComponent(last)}`, ADMIN)).json as Json;
-    expect([
-      (whole['items'] as unknown[]).length,
-      (whole['conversation'] as unknown[]).length,
-      'brief' in whole,
-    ]).toEqual([10, 10, false]);
-    const brief: Json = { ...whole, conversation: [], items: (whole['items'] as unknown[]).slice(-1), brief: true };
-    expect(brief).toEqual(listed.get(last) ?? {});
+    const shown = page(COMPANION);
+    expect(JSON.stringify(shown).length).toBeLessThan(150_000); // read again at every change
+    // t1 waits on you, t2 is working; t3, t4 and the busy ones are done
+    const listed = new Map((shown['tasks'] as Json[]).map((x) => [String(x['id']), x]));
+    expect([...listed.keys()].toSorted()).toEqual(['t1', 't2']);
+    expect((listed.get('t2')?.['items'] as unknown[] | undefined)?.length).toBe(9);
+    // a closed one is on its own route, its id URL-encoded, as the web app sends it ('C0BUSY:295.5')
+    const last = `/api/companions/${COMPANION}/tasks/${encodeURIComponent(busy.at(-1) ?? '')}`;
+    const whole = (await get(t, last, ADMIN)).json as Json;
+    expect([(whole['items'] as unknown[]).length, (whole['conversation'] as unknown[]).length]).toEqual([10, 10]);
     expect((await get(t, `/api/companions/${COMPANION}/tasks/t1`, ADMIN)).json).toEqual(listed.get('t1')); // its poll
     expect((await get(t, `/api/companions/${COMPANION}/tasks/no-such-task`, ADMIN)).status).toBe(404);
+  });
+
+  describe('a review on its case screen', () => {
+    const FIRST = 'C0REV:1.0:review-a-1';
+    const AGAIN = 'C0REV:2.0:review-a-1';
+    const REQUEST = 'review-a-1-100';
+    // two reviews of example-org/app#71 (the second asks again), one of another PR, and one from before the trace
+    function seed(): void {
+      const client = new Database(join(folder(COMPANION), 'companion.db'));
+      const db = drizzle({ client });
+      try {
+        const at = NOW * 1000;
+        const task = (id: string, title: string, status: 'done' | 'working', n: number) =>
+          db
+            .insert(schema.tasks)
+            .values({
+              id,
+              title,
+              kind: 'review',
+              status,
+              party: 'owner',
+              phase: 'answered',
+              updatedMs: at,
+              createdMs: at + n,
+            })
+            .run();
+        task(FIRST, 'Review app#71', 'done', 1);
+        task(AGAIN, 'Review app#71 again', 'working', 2);
+        task('C0REV:3.0:review-b-1', 'Review api#9', 'done', 3);
+        task('C0REV:4.0:review-old-1', 'Review app#12', 'done', 4);
+        const row = (taskId: string, repo: string, number: number, over: Record<string, unknown> = {}) =>
+          db
+            .insert(reviews)
+            .values({ taskId, reviewId: `${repo}#${number}`, repo, number, ...over })
+            .run();
+        row(FIRST, 'example-org/app', 71, {
+          requestId: REQUEST,
+          via: 'chat',
+          published: 'abc',
+          publish: { ok: true, url: 'https://example.test/r/1', comments: 1, moved: 0, problems: [] },
+        });
+        row(AGAIN, 'example-org/app', 71, { via: 'hub', rereviewOf: FIRST });
+        row('C0REV:3.0:review-b-1', 'example-org/api', 9);
+        row('C0REV:4.0:review-old-1', 'example-org/app', 12, { published: 'def' });
+        const step = (
+          key: string,
+          n: number,
+          kind: string,
+          title: string,
+          step: string,
+          over: Record<string, unknown> = {},
+          ok = true,
+        ) =>
+          db
+            .insert(events)
+            .values({
+              at: at + n,
+              kind,
+              title,
+              task: key,
+              to: 'system',
+              detail: JSON.stringify({ step, ...over }),
+              ok,
+            })
+            .run();
+        step(REQUEST, 1, 'trace', 'Asked for', 'requested');
+        step(REQUEST, 2, 'trace', 'Checked it could start', 'gated', { outcome: 'taken in turn' });
+        step(FIRST, 3, 'trace', 'Review started', 'started');
+        step(FIRST, 4, 'trace', 'Posted on GitHub', 'posted', { link: 'https://example.test/r/1' });
+        step(FIRST, 5, 'trace', 'Finished', 'done');
+        // an ask for the same PR the gate turned down is recorded on its newest review, and read back on its case screen
+        step(FIRST, 7, 'trace', 'Sara asked for a review', 'requested');
+        step(FIRST, 8, 'trace', 'Refused: it was already reviewed at this commit', 'gated', {}, false);
+        // an older event of the review before the trace
+        db.insert(events)
+          .values({
+            at: at + 6,
+            kind: 'started',
+            title: 'Review app#12',
+            task: 'C0REV:4.0:review-old-1',
+            detail: 'x',
+            ok: true,
+          })
+          .run();
+      } finally {
+        client.close();
+      }
+    }
+    const taskOf = async (id: string): Promise<Json> =>
+      (await get(t, `/api/companions/${COMPANION}/tasks/${encodeURIComponent(id)}`, ADMIN)).json as Json;
+    const traceOf = async (id: string): Promise<Json[]> => ((await taskOf(id))['trace'] ?? []) as Json[];
+
+    test('the case screen carries the review trace, its request included, and links a re-review both ways', async () => {
+      seed();
+      const first = await traceOf(FIRST);
+      expect(first.map((l) => [l['step'], l['recorded']])).toEqual([
+        ['requested', true],
+        ['gated', true],
+        ['later', true], // the re-review was asked for at its time, between the first review's steps
+        ['started', true],
+        ['handed', false], // recorded nowhere: the placeholder says so
+        ['posted', true],
+        ['done', true],
+        ['requested', true], // a refused ask for the PR, recorded on its newest review
+        ['gated', true],
+      ]);
+      expect(first.find((l) => l['step'] === 'later')).toMatchObject({
+        to: AGAIN,
+        outcome: 'in progress',
+        title: 'Asked again: a later review',
+      });
+      expect(first.at(-1)).toMatchObject({ ok: false, title: 'Refused: it was already reviewed at this commit' });
+      expect(first.find((l) => l['step'] === 'posted')?.['link']).toBe('https://example.test/r/1');
+      const again = await traceOf(AGAIN);
+      // the link to the first review carries when it was asked for and how it ended, and reads before this review's steps
+      expect(again[0]).toMatchObject({ step: 'earlier', to: FIRST, outcome: 'approved' });
+      expect(again[0]?.['at']).toBe(NOW * 1000 + 1);
+    });
+
+    test('a review from before the trace says what it has, and a task that is no review has no trace', async () => {
+      seed();
+      const old = await traceOf('C0REV:4.0:review-old-1');
+      expect(old.map((l) => [l['step'], l['recorded']])).toEqual([
+        ['requested', false],
+        ['gated', false],
+        ['started', true],
+        ['handed', false],
+        ['posted', false],
+        ['done', false],
+      ]);
+      expect('trace' in (await taskOf('t3'))).toBe(false);
+    });
+
+    test('search finds a review by owner/repo#N, repo#N or the PR address, and History narrows by it', async () => {
+      seed();
+      const db = t.hub.companions.db(COMPANION);
+      const ids = (words: string): string[] =>
+        db
+          .find(words, 10)
+          .map((x) => x.id)
+          .sort();
+      const both = [AGAIN, FIRST].sort();
+      expect(ids('example-org/app#71')).toEqual(both);
+      expect(ids('app#71')).toEqual(both);
+      expect(ids('https://github.com/example-org/app/pull/71')).toEqual(both);
+      expect(ids('https://github.com/example-org/app/pull/71/files')).toEqual(both);
+      expect(ids('example-org/api#9')).toEqual(['C0REV:3.0:review-b-1']);
+      expect(ids('app#9')).toEqual([]);
+      const history = async (q: string): Promise<Json> =>
+        (await get(t, `/api/companions/${COMPANION}/tasks?q=${encodeURIComponent(q)}`, ADMIN)).json as Json;
+      const found = await history('example-org/app#71');
+      expect([found['total'], (found['tasks'] as Json[]).map((x) => String(x['id'])).toSorted()]).toEqual([2, both]);
+      expect((found['counts'] as Json)['kind']).toMatchObject({ all: 2, review: 2 });
+      expect((await history('nothing like it'))['total']).toBe(0);
+    });
   });
 
   test('task history counts every task and pages them', async () => {

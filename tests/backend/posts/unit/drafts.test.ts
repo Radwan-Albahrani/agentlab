@@ -1,10 +1,11 @@
-import { OWNER, bot, fresh, press as tap, receive } from '#tests/backend/support/companion/harness.ts';
+import { OWNER, bot, chatsSettled, fresh, press as tap, receive } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as drafts from '#backend/src/features/posts/utils/drafts.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
-import { prompts, state, type Draft, type Json } from '#backend/src/features/tasks/index.ts';
+import { briefs } from '#backend/src/features/briefs/index.ts';
+import { settled, state, type Draft, type Json } from '#backend/src/features/tasks/index.ts';
 import * as time from '@agentlab/platform/io/time';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { longText } from '#tests/backend/support/companion/long-text.ts';
@@ -38,7 +39,8 @@ beforeEach(async () => {
   };
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await settled(); // a chat's settle a test set going lands in that test, not the next
   bot.conversations = originals.conversations;
   bot.files = originals.files;
   bot.filesUploadV2 = originals.upload;
@@ -107,6 +109,30 @@ test('a reply after posting edits the post', async () => {
   expect(st.status).toBe('posted');
 });
 
+test('a revision chat stays active while the draft is worked on and is settled once it is posted', async () => {
+  write('First', 1);
+  await drafts.tick();
+  await press('draft_post');
+  await ownerSays('20.0', 'fix');
+  await settled();
+  expect(chatsSettled).toEqual([]);
+  write('Second', 2);
+  await drafts.tick();
+  await press('draft_post');
+  await settled();
+  expect(draft().status).toBe('posted');
+  expect(chatsSettled).toEqual(['T_REV']);
+});
+
+test('a revision chat is settled when its draft is discarded', async () => {
+  write('First', 1);
+  await drafts.tick();
+  await ownerSays('20.0', 'shorter');
+  await press('draft_discard');
+  await settled();
+  expect(chatsSettled).toEqual(['T_REV']);
+});
+
 test('a post whose text went as messages of its own is never edited by writing a cut copy on its files', async () => {
   const first = longText(5000);
   write(first, 1);
@@ -157,6 +183,20 @@ test('a discarded draft says so', async () => {
   await ownerSays('21.0', 'x');
   expect(bot.text()).toContain('discarded');
   expect(draft().status).toBe('discarded');
+});
+
+test('the draft head stops saying it waits for the owner once the draft is posted or discarded', async () => {
+  write('First', 1);
+  await drafts.tick();
+  const head = (): string => JSON.stringify(bot.updates.findLast((u) => u['ts'] === draft().thread));
+  expect(bot.updates.some((u) => u['ts'] === draft().thread)).toBe(false); // opened waiting for the owner
+  await press('draft_post');
+  expect(head()).toContain('Sent to');
+  expect(head()).not.toContain('Waiting for you');
+  write('Second', 2);
+  await drafts.tick();
+  await press('draft_discard');
+  expect(head()).toContain('Declined');
 });
 
 function writeFiles(names: string[], meta: Json = {}): void {
@@ -262,10 +302,10 @@ test('a preview whose upload failed is tried again in its thread, never as a new
 });
 
 test('the revision brief mentions video only when the draft has one', () => {
-  const plain = prompts.reviseDraft('/f', KEY, 'Sam', 'shorter', 2);
+  const plain = briefs.draftRevision('/f', KEY, 'Sam', 'shorter', 2);
   expect(plain).toContain('the screenshots listed in');
   expect(plain).not.toContain('video');
-  const video = prompts.reviseDraft('/f', KEY, 'Sam', 'shorter', 2, true);
+  const video = briefs.draftRevision('/f', KEY, 'Sam', 'shorter', 2, true);
   expect(video).toContain('attachments (screenshots or video)');
   expect(video).toContain('never reference them inside update.md');
 });

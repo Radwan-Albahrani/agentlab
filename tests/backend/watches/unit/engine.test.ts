@@ -3,7 +3,7 @@
 // function, and the queue as a recorder.
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash, generateKeyPairSync, type KeyObject } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
@@ -19,15 +19,23 @@ import {
   watchTools,
 } from '#tests/support/accounts/tables.ts';
 import type { Chats } from '#backend/src/features/chats/index.ts';
-import { MIGRATIONS, openDatabase, type Db } from '#backend/src/core/database.ts';
+import { MIGRATIONS, type Db } from '#backend/src/core/database.ts';
+import { openMigrated } from '#tests/support/migrated.ts';
 import { testCtx, within, type TestCtx } from '#tests/support/accounts/agent.ts';
 import { APPROVAL_REQUIRED, checksRoot } from '@agentlab/t3';
 import type { Pending, WatchChats } from '#backend/src/features/watches/utils/chats.ts';
 import * as engine from '#backend/src/features/watches/utils/engine.ts';
 import * as jobs from '#backend/src/features/watches/utils/watch-jobs.ts';
 import type { FixContext } from '#backend/src/features/watches/fix.machine.ts';
-import { watchPartsOf } from '#tests/support/accounts/layers.ts';
-import { isReadTool, McpError, readTools, type Mcp, type Tool } from '#backend/src/features/watches/utils/mcp-pool.ts';
+import { keeperOf, watchPartsOf } from '#tests/support/accounts/layers.ts';
+import {
+  isReadTool,
+  McpError,
+  readTools,
+  type Mcp,
+  type SigninJobs,
+  type Tool,
+} from '#backend/src/features/connectors/index.ts';
 import * as prompts from '#backend/src/features/watches/utils/prompts.ts';
 import { askKey, checkSchema, planSeen } from '#backend/src/features/watches/utils/spec.ts';
 import * as sheet from '#backend/src/features/watches/utils/batch.ts';
@@ -133,6 +141,7 @@ interface FakeT3 {
   modes: Map<string, string>;
   models: Map<string, string>;
   settled: string[];
+  ownSettled: string[]; // the watches' own chats (not check chats) settled, in order
   live: Set<string>; // the chats not settled: a new one, or one a turn was asked in (T3 unsettles it for the message)
   compacted: Set<string>;
   responded: { thread: string; requestId: string; decision: string }[];
@@ -180,6 +189,7 @@ function fakeT3(state: string): { t3: FakeT3; chats: WatchChats; stop: (thread: 
     modes: new Map(),
     models: new Map(),
     settled: [],
+    ownSettled: [],
     live: new Set(),
     compacted: new Set(),
     responded: [],
@@ -287,7 +297,7 @@ function setup(): Rig {
     connector.set({ tools: [LOG_TOOL, PLAIN_TOOL, WRITE_TOOL], answers, ...extra });
   };
   tools();
-  const { db, close } = openDatabase(join(dir, 'runs.db'), MIGRATIONS.accounts);
+  const { db, close } = openMigrated(join(dir, 'runs.db'), MIGRATIONS.accounts);
   const recorded: Rig['jobs'] = { added: [], cancelled: [], every: new Map() };
   const sent: string[] = [];
   const asked: string[] = [];
@@ -319,10 +329,22 @@ function setup(): Rig {
       fake.stop(thread);
       return Promise.resolve();
     },
+    settle: (thread) => {
+      fake.t3.ownSettled.push(thread);
+      return Promise.resolve();
+    },
   };
   const gh: Record<string, string> = {};
   const stopping = new AbortController();
   const { repo, files } = watchPartsOf(db, () => undefined);
+  // the keeper's own schedule is its feature's test; here it is only the state the watches read
+  const unscheduled: SigninJobs = {
+    every: () => Promise.resolve(),
+    at: () => Promise.resolve(),
+    unschedule: () => Promise.resolve(),
+    scheduled: () => Promise.resolve([]),
+  };
+  const signin = keeperOf(db, ctx, connector.mcp, unscheduled, (file) => files.mtimeMs(file));
   const d: engine.WatchDeps & { db: Db } = {
     ctx,
     db,
@@ -331,6 +353,7 @@ function setup(): Rig {
     chats,
     t3: fake.chats,
     mcp: connector.mcp,
+    signin,
     gh: (args) => {
       const line = args.join(' ');
       asked.push(line);
@@ -374,6 +397,7 @@ function setup(): Rig {
     pollMs: 2,
     stopped: stopping.signal,
   };
+  signin.onChange((server, state, detail) => engine.spreadSignin(d, server, state, detail));
   return {
     ctx,
     d,
@@ -581,7 +605,7 @@ async function signinLost(id: string): Promise<void> {
 
 async function signedIn(): Promise<void> {
   rig.tools();
-  expect(await engine.checkSignin(rig.d, 'logs')).toBe('ok');
+  expect(await rig.d.signin.check('logs')).toBe('ok');
 }
 
 // A fix waiting for the owner's Merge, with no companion to review it.
@@ -883,14 +907,48 @@ describe('a PR watch', () => {
     expect(rig.calls().some((c) => c.name === 'run_query')).toBe(true);
   });
 
-  test('a read-only plan starts at once, with no ask, and a watch started on the hub or in T3 posts to no chat app', async () => {
+  test('a read-only plan starts at once, with no ask, and one started on the hub or in T3 has notices for the owner', async () => {
     const asking = await mapped(ASKS_PLAN, null, 124);
-    expect([state(asking), notices()]).toEqual(['needs_you', []]);
+    expect([state(asking), notices().map(([kind]) => kind)]).toEqual(['needs_you', ['started', 'needs']]);
     const id = await mapped(PLAN, null);
-    expect([state(id), notices()]).toEqual(['armed', []]);
+    const mine = () => store.waitingNotices(rig.d).filter((n) => n.watchId === id);
+    expect([state(id), mine().map((n) => [n.called, n.text])]).toEqual([
+      'armed',
+      [
+        [null, expect.stringContaining('Watching #123 to production')],
+        [null, "#123 is read: 1 claim to check once it's in production."],
+      ],
+    ]);
     deployed();
     await engine.release(rig.d, { watchId: id });
     expect(state(id)).toBe('watching');
+  });
+
+  test('the PR’s author hears how it goes, with no way to the hub and nothing that waits on the owner', async () => {
+    const id = await mapped(ASKS_PLAN);
+    const heard = () =>
+      store.waitingNotices(rig.d).map((n) => ({ kind: n.kind, to: n.author?.login, text: n.author?.text ?? '' }));
+    expect(heard().map((n) => [n.kind, n.to])).toEqual([
+      ['started', 'sam'],
+      ['needs', undefined],
+    ]);
+    expect(heard()[0]?.text).toContain('Watching your pull request #123 to production');
+    store.notify(rig.d, id, 'claim', 'It works. Details on the hub: https://hub.test/x');
+    expect(heard().at(-1)).toEqual({
+      kind: 'claim',
+      to: 'sam',
+      text: 'It works. https://github.com/acme/api/pull/123',
+    });
+  });
+
+  test('a merge that has not reached production yet is said once', async () => {
+    const id = await mapped(PLAN);
+    rig.gh['pr view 123'] = PR_MERGED();
+    rig.gh['deployments?environment=production'] = '[]';
+    await engine.release(rig.d, { watchId: id });
+    await engine.release(rig.d, { watchId: id });
+    const said = notices().filter(([, text]) => text.includes('is merged'));
+    expect(said).toEqual([['released', '#123 is merged. Waiting for it to reach production.', []]]);
   });
 
   test('a claim a check can’t follow is sent back once; still not, it can’t be checked, and nothing to follow asks the owner', async () => {
@@ -1674,7 +1732,7 @@ describe('the checks', () => {
     await signinLost(id);
     const w = row(id);
     expect([w.state, w.context.need?.kind, w.context.need?.server]).toEqual(['needs_you', 'signin', 'logs']);
-    expect(store.signinOf(rig.d, 'logs').value).toBe('needs_signin');
+    expect(rig.d.signin.state('logs')).toBe('needs_signin');
     expect(notices().at(-1)?.[1]).toBe("#123 is paused: sign in to logs again on the hub's Accounts page.");
     expect((await viewOf(rig.d, w)).signins.map((s) => [s.server, s.state])).toEqual([['logs', 'needs_signin']]);
     expect(rig.jobs.every.has(`check-${id}`)).toBe(false); // no checks while held
@@ -2099,6 +2157,7 @@ describe('the fix', () => {
     expect([state(id), store.hitRow(rig.d, hit.id)?.fixState]).toEqual(['watching', 'merged']);
     await windowOver(id);
     expect([state(id), rig.jobs.every.has(`check-${id}`), rig.t3.settled.at(-1)]).toEqual(['done', false, 'check-1']);
+    expect(rig.t3.ownSettled).toEqual([row(id).thread]); // the watch's own chat leaves the owner's list with it
     expect(row(id).summary).toContain('new: Card declines (fixed by https://github.com/acme/api/pull/131)'); // the hub's
     expect(notices().at(-1)?.[1]).toBe(
       `#123: Didn’t work. "stops the payment timeouts": not confirmed; 1 new issue (fixed by https://github.com/acme/api/pull/131). Details on the hub: ${HUB_LINK}`,
@@ -2938,21 +2997,34 @@ describe('notices and the owner’s controls', () => {
     ]);
   });
 
-  test('an OAuth sign-in near expiry is renewed through mcp-remote; a renewal that never came back lapses', async () => {
+  test('a sign-in the server turned down holds the watch that reads it, and a new sign-in lets it go on', async () => {
     const id = await released();
     const url = 'https://mcp.logs.example.com/mcp';
     writeFileSync(rig.ctx.paths.mcpStore, JSON.stringify({ logs: { url, shared: true } }));
     const auth = join(rig.ctx.paths.mcpAuth, 'mcp-remote-v1');
     mkdirSync(auth, { recursive: true });
     const tokens = join(auth, `${createHash('md5').update(url).digest('hex')}_tokens.json`);
-    writeFileSync(tokens, JSON.stringify({ access_token: 'a', expires_at: rig.ctx.clock + MINUTE_MS }));
-    store.moveSigninRow(rig.d, 'logs', { type: 'disconnected' });
-    expect(await engine.checkSignin(rig.d, 'logs')).toBe('ok'); // connected: it was due and the probe answered
+    const signInAgain = () => {
+      writeFileSync(
+        tokens,
+        JSON.stringify({ access_token: 'a', expires_in: 3600, expires_at: rig.ctx.clock + HOUR_MS }),
+      );
+      utimesSync(tokens, new Date(rig.ctx.clock + SECOND_MS), new Date(rig.ctx.clock + SECOND_MS));
+    };
+    signInAgain();
+    expect(await rig.d.signin.check('logs')).toBe('ok');
     expect(state(id)).toBe('watching');
-    store.moveSigninRow(rig.d, 'logs', { type: 'due' }); // a crash mid-renewal
-    rig.ctx.clock += engine.REFRESH_STUCK_MS + 1;
-    writeFileSync(tokens, JSON.stringify({ access_token: 'a', expires_at: rig.ctx.clock + HOUR_MS }));
-    expect(await engine.checkSignin(rig.d, 'logs')).toBe('expired');
+    rmSync(tokens); // mcp-remote deletes its sign-in when the server refuses to renew it
+    expect(await rig.d.signin.check('logs')).toBe('needs_signin');
+    expect([state(id), row(id).context.need?.kind, row(id).context.need?.server]).toEqual([
+      'needs_you',
+      'signin',
+      'logs',
+    ]);
+    rig.ctx.clock += MINUTE_MS;
+    signInAgain();
+    expect(await rig.d.signin.check('logs')).toBe('ok');
+    expect(state(id)).toBe('watching');
   });
 
   describe('a connector sign-in followed to its end', () => {
@@ -2984,7 +3056,7 @@ describe('notices and the owner’s controls', () => {
         if (waits === 2) writeToken();
         return Promise.resolve();
       });
-      expect([waits, state(id), store.signinOf(rig.d, 'logs').value]).toEqual([2, 'watching', 'ok']);
+      expect([waits, state(id), rig.d.signin.state('logs')]).toEqual([2, 'watching', 'ok']);
       expect(rig.ctx.sh.ran.some((c) => c.startsWith('claude mcp add-json logs'))).toBe(true);
       expect(readdirSync(auth()).sort()).toEqual([`${key}_client_info.json`, `${key}_tokens.json`]);
     });
@@ -3604,6 +3676,9 @@ describe('PRs watched together share one Allow and one check chat (decision 22)'
     const r = await together(numbers.map((n) => `${API}#${n}`));
     expect(r.left).toEqual([]);
     expect(r.started.map((s) => s.number)).toEqual(numbers);
+    // the owner reads one line for them all, each PR's author one of their own
+    const told = store.waitingNotices(rig.d).filter((n) => n.kind === 'started');
+    expect([told.filter((n) => n.text).length, told.filter((n) => n.author).length]).toEqual([1, 7]);
     rig.gh['pr view 208'] = prJson({ title: 'PR 208', url: `https://github.com/${API}/pull/208` });
     const eighth = await engine.start(rig.d, { pr: `${API}#208`, by: 'the owner' });
     expect(eighth.again).toBe(false);

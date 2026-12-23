@@ -38,6 +38,10 @@ test('a template made under the same key is copied from the previous release, ne
   expect(await prebuild(first, null)).toBe('built');
   expect(readFileSync(`${first}.key`, 'utf8').trim()).toBe(await templateKey());
   expect(existsSync(join(first, 'bun.lock'))).toBe(true);
+  // the guard it preloads reaches no other app, and the migrations the database code reads by path are there
+  expect(readFileSync(join(first, 'bunfig.toml'), 'utf8')).toContain('preload = ["./tests/support/guard.ts"]');
+  expect(readFileSync(join(first, 'tests/support/guard.ts'), 'utf8')).not.toContain('#agentctl');
+  expect(existsSync(join(first, 'apps/backend/drizzle/channels'))).toBe(true);
   runs = 0;
   expect(await prebuild(second, first)).toBe('reused');
   expect(runs).toBe(0); // no `bun install --lockfile-only`

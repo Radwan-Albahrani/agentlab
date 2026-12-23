@@ -77,15 +77,24 @@ function cardTs(task: Task): string {
   return String(itemOf(task).card?.ts);
 }
 
+// Where the owner's card is: their own thread in their DM, never the server thread others read.
+function cardAt(task: Task): string {
+  return String(itemOf(task).card?.ch);
+}
+
 // --- messages to a channel or people --------------------------------------------------------------------------------
 
 test('a post is previewed with buttons, then sent to the channel when posted', async () => {
   const task = await aTask();
   await sendItem(task, { to: '#random', text: 'Release 4.2 is out. **Thanks** all!' });
-  const all = sent();
-  expect(all).toHaveLength(1);
-  const [where, preview] = all[0] ?? ['', {}];
-  expect(where).toBe(task.thread_ts); // in the task's thread
+  const where = cardAt(task).replace(/^discord:/, '');
+  expect(where).not.toBe(task.thread_ts); // not in the server thread others read: the owner's own thread in their DM
+  expect(
+    sent(task.thread_ts)
+      .map(([, b]) => body(b))
+      .join('\n'),
+  ).not.toContain('Release 4.2');
+  const preview = sent(where).find(([, b]) => body(b).includes('Release 4.2'))?.[1] ?? {};
   expect(body(preview)).toContain(`To <#${OTHER}>`);
   expect(body(preview)).toContain('Release 4.2 is out');
   const ids = buttons(where, cardTs(task));
@@ -128,7 +137,7 @@ test('a channel the bot cannot write in is refused in the preview thread', async
   const it = itemOf(task);
   expect(it.state).toBe('refused');
   expect(it.note).toContain('I am not in');
-  expect(buttons(task.thread_ts, cardTs(task))).toEqual([]);
+  expect(buttons(cardAt(task), cardTs(task))).toEqual([]);
 });
 
 test('a DM to someone who shares no server with the bot fails with a clear message', async () => {
@@ -136,10 +145,10 @@ test('a DM to someone who shares no server with the bot fails with a clear messa
   await say('hello all', { channel: SERVER, by: ALI }); // Ali is known (he wrote in the server)
   api.fail('POST', /users\/@me\/channels/, apiError(403, 50007, 'Cannot send messages to this user'));
   await sendItem(task, { to: 'Ali', text: 'Lunch at 1?' });
-  const preview = sent()[0]?.[1] ?? {};
+  const preview = sent(cardAt(task)).find(([, b]) => body(b).includes('by DM'))?.[1] ?? {};
   expect(body(preview)).toContain(`To <@${ALI.id}> by DM`);
   api.calls.length = 0;
-  await press(`post_send|${keyOf(task)}`, task.thread_ts, cardTs(task));
+  await press(`post_send|${keyOf(task)}`, cardAt(task), cardTs(task));
   expect(sent(dmOf(ALI))).toEqual([]);
   const it = itemOf(task);
   expect(it.state).toBe('failed');
@@ -381,7 +390,8 @@ test('a draft is previewed in the owner DM, posted, and then revised in place', 
   expect(st().posted?.channel).toBe(UPDATES);
   const postedTs = String(st().posted?.ts);
   expect(postedTs).toBe(String(api.in(OTHER)[0]?.['id']));
-  expect(body(api.of('PATCH').at(-1)?.[2])).toContain(`Posted to <#${OTHER}>`);
+  expect(api.of('PATCH').some(([, , b]) => body(b).includes(`Posted to <#${OTHER}>`))).toBe(true);
+  expect(body(api.of('PATCH').at(-1)?.[2])).toContain(`Sent to <#${OTHER}>`); // the head says it too
   // the owner replies to the draft: a revision starts, then the words of the posted message are edited
   api.calls.length = 0;
   await say('shorter please', { reply: lastId });
@@ -398,7 +408,7 @@ test('a draft is previewed in the owner DM, posted, and then revised in place', 
   expect(body(edit?.[2])).not.toContain('Seeds history');
   expect(uploads().filter(([c]) => c === OTHER)).toEqual([]); // nothing re-posted
   expect(st().status).toBe('posted');
-  expect(body(api.of('PATCH').at(-1)?.[2])).toContain(`Updated the post in <#${OTHER}>`);
+  expect(api.of('PATCH').some(([, , b]) => body(b).includes(`Updated the post in <#${OTHER}>`))).toBe(true);
 });
 
 test('a lost posted message id is looked up with findUpload', async () => {
@@ -430,7 +440,8 @@ test('a discarded draft posts nothing', async () => {
   api.calls.length = 0;
   await press(`draft_discard|${KEY}`, raw(ownerDm()), lastId);
   expect(sent(OTHER)).toEqual([]);
-  expect(body(api.of('PATCH').at(-1)?.[2])).toContain('Discarded');
+  expect(api.of('PATCH').some(([, , b]) => body(b).includes('Discarded'))).toBe(true);
+  expect(body(api.of('PATCH').at(-1)?.[2])).toContain('Declined'); // the head says it too
 });
 
 test('a draft with a video goes out as an attachment', async () => {

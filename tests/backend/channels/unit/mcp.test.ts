@@ -3,7 +3,9 @@
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test';
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { PoolAccount } from '@agentlab/core/accounts';
 import { THREAD_HEADER } from '@agentlab/core/mcp';
+import { HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 import { REQUESTS_DIR, RESULTS_DIR, type ChannelRequest, type Result } from '@agentlab/platform/requests';
 import { ChannelsMcp } from '#backend/src/features/channels/mcp.ts';
 import { ChannelTools, fileAsk, type Ask } from '#backend/src/features/channels/utils/channel-tools.ts';
@@ -234,6 +236,78 @@ test('people filters the directory by name', async () => {
   expect(text(out)).not.toContain('"Bo"');
 });
 
+test('usage tells each account in the pool its windows: percent used and left, and the reset, never a name', async () => {
+  const now = Date.parse('2026-12-01T10:00:00Z');
+  const account = (name: string, over: Partial<PoolAccount>): PoolAccount => ({
+    name,
+    provider: 'claude',
+    disabled: false,
+    current: false,
+    problem: '',
+    resting: '',
+    windows: [],
+    ...over,
+  });
+  const pool = [
+    account('sam@example.com', {
+      current: true,
+      windows: [
+        { label: '5 hours', used: 42.5, resetsAt: now + 2 * HOUR_MS + 10 * MINUTE_MS },
+        { label: 'Week', used: 100, resetsAt: null },
+      ],
+    }),
+    account('alex@example.com', { provider: 'codex', resting: 'near its limit' }),
+  ];
+  const tools = new ChannelTools(
+    new FakeHost().ask,
+    noSleep,
+    () => now,
+    undefined,
+    () => Promise.resolve(pool),
+  );
+  const out = await tools.usage();
+  expect(out.isError).toBeUndefined();
+  const said = text(out);
+  const data = JSON.parse(said.slice(said.indexOf('\n') + 1)) as {
+    account: string;
+    provider: string;
+    current: boolean;
+    state: string;
+    windows: {
+      label: string;
+      usedPercent: number;
+      leftPercent: number;
+      resetsAt: string | null;
+      resetsIn: string | null;
+    }[];
+  }[];
+  const first = data.find((a) => a.account === 'account 1');
+  expect(first?.windows.find((w) => w.label === '5 hours')).toEqual({
+    label: '5 hours',
+    usedPercent: 42.5,
+    leftPercent: 57.5,
+    resetsAt: '2026-12-01T12:10:00.000Z',
+    resetsIn: '2h 10m',
+  });
+  expect(first?.windows.find((w) => w.label === 'Week')).toMatchObject({
+    leftPercent: 0,
+    resetsAt: null,
+    resetsIn: null,
+  });
+  expect(data.find((a) => a.account === 'account 2')).toMatchObject({
+    provider: 'codex',
+    state: 'resting: near its limit',
+  });
+  expect(said).not.toContain('example.com');
+  const none = await new ChannelTools(new FakeHost().ask, noSleep).usage();
+  expect(text(none)).toContain('No accounts');
+  const broken = await new ChannelTools(new FakeHost().ask, noSleep, undefined, undefined, () =>
+    Promise.reject(new Error('proxy down')),
+  ).usage();
+  expect(broken.isError).toBe(true);
+  expect(text(broken)).toContain('proxy down');
+});
+
 test('no tool takes a person, an owner or an agent: the host decides whose channels from where the request comes', async () => {
   const mcp = ChannelsMcp.make(new ChannelTools(new FakeHost().ask, noSleep));
   await Effect.runPromise(
@@ -261,6 +335,7 @@ test('no tool takes a person, an owner or an agent: the host decides whose chann
       'people',
       'rename',
       'status',
+      'usage',
       'wait_live',
       'whatsapp_link',
     ].toSorted(),
@@ -376,14 +451,24 @@ test("only the agent's own chats get the channels tools, with this agent's key",
       ),
     ),
   );
-  const call = (thread: string, auth = key) =>
+  const call = (thread: string, auth = key, method = 'tools/call') =>
     app.inject({
       method: 'POST',
       url: '/mcp/channels',
       headers: { authorization: `Bearer ${auth}`, [THREAD_HEADER]: thread },
-      payload: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list', arguments: {} } },
+      payload: {
+        jsonrpc: '2.0',
+        id: 1,
+        method,
+        params: { name: 'list', arguments: {}, protocolVersion: '2025-06-18' },
+      },
     });
   expect((await call('t-own', 'f'.repeat(64))).statusCode).toBe(401);
+  // a companion's chat starts the server (no failed server in its chat) and is offered no tools
+  const started = (await call('t-companion', key, 'initialize')).json<{ result: { serverInfo: { name: string } } }>();
+  expect(started.result.serverInfo.name).toBe('channels');
+  const listed = (await call('t-companion', key, 'tools/list')).json<{ result: { tools: unknown[] } }>();
+  expect(listed.result.tools).toEqual([]);
   const companion = (await call('t-companion')).json<{ error: { message: string } }>();
   expect(companion.error.message).toContain("not a companion's");
   const recordless = (await call('t-recordless')).json<{ error: { message: string } }>();

@@ -4,7 +4,7 @@
 //   in           a message to the companion: from the colleague, or the owner's private word in a case
 //   final        a turn that sent nothing (silent, no_action) or its old final message, in earlier data
 //   message      something the agent sent or wants to send (send.json "message")
-//   edit         a change to a message it sent before
+//   edit         a change to a message it sent before, or its deletion (`change` {delete: true})
 //   approval     a sensitive step that needs the owner's OK
 //   credential   a first-login password to DM to someone
 //   poll_change  a change to an open poll
@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import type { ItemKind, ItemState } from '@agentlab/core/companion-model';
 import { writeFileAtomic } from '@agentlab/platform/files';
 import { makeFolder } from '@/core/files.ts';
+import { OPEN_ITEMS } from './follow.ts';
 import { config, log } from './host.ts';
 import { IllegalStateError, known } from '@agentlab/platform/utils/machine';
 import { ITEM, itemEvent, moveItem, STATES } from '@/features/tasks/machine.ts';
@@ -24,7 +25,7 @@ import { save } from './state.ts';
 
 export { ITEM, STATES } from '@/features/tasks/machine.ts';
 
-export const OPEN: readonly ItemState[] = ['received', 'awaiting_owner', 'approved'];
+export const OPEN: readonly ItemState[] = OPEN_ITEMS;
 export const NEVER_WENT: readonly ItemState[] = [
   'refused',
   'rejected',
@@ -203,7 +204,7 @@ export function receipts(task: Task): void {
       const reached = reach(task, i);
       return {
         id: i.id,
-        type: i.kind,
+        type: i.change?.['delete'] ? 'delete' : i.kind,
         to: toWritten(i),
         state: i.state,
         meaning: LABELS[i.state],

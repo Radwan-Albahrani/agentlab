@@ -4,7 +4,7 @@
 import { importGraph } from '@agentlab/platform/imports';
 import { workspaceMembers } from '@agentlab/platform/workspace';
 import { Context, Effect, Layer } from 'effect';
-import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { Failed } from '@/core/errors.ts';
 import { Treehash, type TreehashApi } from '@/core/treehash.ts';
@@ -12,14 +12,19 @@ import { REPO, Util, type UtilApi } from '@/core/util.ts';
 import { StacksImagesService, type StacksImages } from '@/features/stacks/index.ts';
 import type { Fails } from '@/core/utils/calling.ts';
 import {
+  AGENTCTL_PRELOAD,
   BACKEND,
   ENTRY,
   keep,
   manifestText,
+  MIGRATIONS,
+  NOT_SHIPPED,
   packageOf,
   PREBUILT,
   README,
+  SUPPORT,
   TEST_GUARD,
+  TEST_FIXTURES,
   TEST_SUPPORT,
   testFiles,
   TESTS,
@@ -58,29 +63,44 @@ export class CompanionsBuildService extends Context.Service<CompanionsBuildServi
         const graph = yield* Effect.sync(() => importGraph(repo));
         const code = graph.reach([ENTRY]).filter((f) => f.startsWith(`${BACKEND}/`));
         const own = new Set(code);
+        const supportFiles = (dir: string): string[] =>
+          existsSync(join(repo, dir))
+            ? readdirSync(join(repo, dir), { recursive: true, encoding: 'utf8' })
+                .filter((f) => f.endsWith('.ts') && !f.split('/').includes('node_modules'))
+                .map((f) => `${dir}/${f}`)
+            : [];
+        // the companion's own support is copied whole, so what it imports ships: the packages too
+        const companionSupport = yield* Effect.sync(() => supportFiles(TEST_SUPPORT));
+        const reachedBySupport = graph.reach(companionSupport);
         const packages = yield* images.memberDirs(repo, [
-          ...new Set(graph.reach([ENTRY]).map(packageOf).filter(Boolean)),
+          ...new Set([...graph.reach([ENTRY]), ...reachedBySupport].map(packageOf).filter(Boolean)),
         ]);
         const inside = new Set(packages);
         const shared = new Set<string>();
         const tests = yield* Effect.sync(() =>
           testFiles(readdirSync(join(repo, TESTS), { recursive: true, encoding: 'utf8' })),
         );
-        for (const test of tests) {
-          const reached = graph.reach([test]);
-          const only = reached.every((f) =>
-            f.startsWith(`${BACKEND}/`) ? own.has(f) : !packageOf(f) || inside.has(packageOf(f)),
-          );
-          if (!only) continue;
+        // a file the template ships: the companion's own code, a package it imports, or a test file (the shared ones
+        // are copied below); another app's code or a script is not there
+        const shipped = (f: string): boolean =>
+          f.startsWith(`${BACKEND}/`) ? own.has(f) : packageOf(f) ? inside.has(packageOf(f)) : f.startsWith('tests/');
+        const share = (root: string): void => {
+          const reached = graph.reach([root]);
+          if (!reached.every(shipped)) return;
           for (const f of reached) if (f.startsWith('tests/') && !f.startsWith(`${TEST_SUPPORT}/`)) shared.add(f);
-        }
+        };
+        for (const test of tests) if (!NOT_SHIPPED.includes(test)) share(test);
+        // a companion's own tests use the support files too: each ships with what it imports, when all of that ships
+        for (const f of SUPPORT.flatMap(supportFiles)) if (!f.startsWith(`${TEST_SUPPORT}/`)) share(f);
+        for (const f of reachedBySupport)
+          if (f.startsWith('tests/') && !f.startsWith(`${TEST_SUPPORT}/`)) shared.add(f);
         const versions = (
           JSON.parse(yield* Effect.sync(() => readFileSync(join(repo, BACKEND, 'package.json'), 'utf8'))) as Manifest
         ).dependencies;
         const names = new Map(workspaceMembers(repo).map((m) => [m.dir, m.name]));
         const dependencies: Record<string, string> = {};
         for (const dir of packages) dependencies[names.get(dir) ?? dir] = 'workspace:*';
-        for (const name of graph.packages([...code, ...shared])) {
+        for (const name of graph.packages([...code, ...shared, ...companionSupport])) {
           const version = versions?.[name];
           if (version) dependencies[name] = version;
         }
@@ -102,6 +122,8 @@ export class CompanionsBuildService extends Context.Service<CompanionsBuildServi
             ...TEST_GUARD,
             ...p.tests,
             TEST_SUPPORT,
+            TEST_FIXTURES,
+            MIGRATIONS,
             ...p.packages,
             here,
           ],
@@ -120,9 +142,19 @@ export class CompanionsBuildService extends Context.Service<CompanionsBuildServi
             mkdirSync(dirname(join(dst, as)), { recursive: true });
             cpSync(join(REPO, rel), join(dst, as));
           });
-        for (const f of [...p.code, ...p.tests, ...TEST_GUARD, 'bunfig.toml']) yield* put(f);
+        for (const f of [...p.code, ...p.tests, ...TEST_GUARD]) yield* put(f);
+        yield* Effect.sync(() => {
+          const bunfig = readFileSync(join(REPO, 'bunfig.toml'), 'utf8');
+          writeFileSync(join(dst, 'bunfig.toml'), bunfig.replace(`, "${AGENTCTL_PRELOAD}"`, ''));
+        });
         yield* put(README, 'README.md');
         yield* copyTree(join(REPO, TEST_SUPPORT), join(dst, TEST_SUPPORT));
+        yield* copyTree(join(REPO, TEST_FIXTURES), join(dst, TEST_FIXTURES));
+        // the migrations the database code reads by path, which no import reaches
+        const databases = yield* Effect.sync(() =>
+          readdirSync(join(REPO, MIGRATIONS), { withFileTypes: true }).filter((e) => e.isDirectory()),
+        );
+        for (const { name } of databases) yield* copyTree(join(REPO, MIGRATIONS, name), join(dst, MIGRATIONS, name));
         for (const dir of p.packages) yield* copyTree(join(REPO, dir), join(dst, dir));
         yield* Effect.sync(() => {
           writeFileSync(

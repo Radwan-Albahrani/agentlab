@@ -1,5 +1,14 @@
 import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
-import { fakeKeyboard, isPhone, keyboard, menuItem, sheetsSettled, shots, toast } from '#tests/web/support/e2e.ts';
+import {
+  asksAll,
+  fakeKeyboard,
+  isPhone,
+  keyboard,
+  menuItem,
+  sheetsSettled,
+  shots,
+  toast,
+} from '#tests/web/support/e2e.ts';
 
 // Docket over each hub's own real Docket service (tests/docket/support/instance.ts), seeded with: Engineering (ENG), the
 // admin's team board with sara a member and agent admin working two issues (a plan and a merge wait on the admin, a
@@ -533,8 +542,7 @@ for (const width of [390, 320])
     await expect(dock.getByRole('toolbar', { name: 'Formatting' })).toBeVisible();
     // the tab bar steps aside while typing
     await expect(page.getByRole('navigation', { name: 'Places' })).toBeHidden();
-    const box = await dialog.boundingBox();
-    expect(box?.width).toBeGreaterThan(width - 24);
+    await expect.poll(async () => (await dialog.boundingBox())?.width ?? 0).toBeGreaterThan(width - 24);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await dialog.getByRole('textbox', { name: 'Title' }).fill('From the phone');
     await dialog.getByRole('button', { name: 'Create', exact: true }).tap();
@@ -729,6 +737,7 @@ for (const phone of [false, true]) {
       await expect(page.getByRole('main').getByRole('button', { name: 'Resume' })).toBeVisible();
       if (shots) await page.screenshot({ path: `${shots}/issue-resume-${width}-${theme}.png`, fullPage: true });
     }
+    await asksAll(page);
     await page.route(/\/api\/overview$/, async (route) => {
       const res = await route.fetch();
       await route.fulfill({ response: res, json: { ...((await res.json()) as object), needs: [] } });
@@ -793,9 +802,12 @@ for (const width of [390, 320])
     const composer = page.getByRole('region', { name: 'Comment on the issue' });
     await expect(composer).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'Places' })).toBeHidden();
-    const shut = await composer.boundingBox();
-    expect(shut && shut.y + shut.height).toBeGreaterThan(700 - 40);
-    expect(shut?.height).toBeLessThan(72);
+    await expect
+      .poll(async () => {
+        const shut = await composer.boundingBox();
+        return shut ? [shut.y + shut.height > 700 - 40, shut.height < 72] : null;
+      })
+      .toEqual([true, true]);
     const box = composer.getByRole('textbox', { name: 'Comment' });
     await box.tap();
     await keyboard(page, 300);

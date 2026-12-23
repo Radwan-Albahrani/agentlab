@@ -1,10 +1,14 @@
 // What a companion's settings and features are, as data: the hub-editable settings (grouped by the question a person
 // comes to settings with), the choices of its modes, and the features each chat app's transport makes possible.
 import {
+  DEFAULT_DIGEST_TIME,
+  VACATION_CHANNELS,
+  VACATION_DIGEST_TIME,
   VACATION_MATTERS,
   VACATION_NOTE,
   VACATION_OFF,
   VACATION_ON,
+  VACATION_ROUTES,
   VACATION_TEAM,
   VACATION_UNTIL,
 } from '@agentlab/core/vacation-rules';
@@ -63,7 +67,15 @@ function vacationFields(name: string): Field[] {
       label: 'Back on',
       type: 'text',
       default: '',
-      help: 'It turns itself off at the end of this day. Empty: it stays on until you turn it off.',
+      help: 'The day you are back (YYYY-MM-DD): it turns itself off at 12 am on that day, your time. Empty: it stays on until you turn it off.',
+      group: 'vacation',
+    },
+    {
+      key: VACATION_DIGEST_TIME,
+      label: 'Digest time',
+      type: 'text',
+      default: DEFAULT_DIGEST_TIME,
+      help: `The time of day (HH:MM, your time) ${name} sends the daily digest while you are away.`,
       group: 'vacation',
     },
     {
@@ -105,8 +117,26 @@ function vacationTeamFields(name: string): Field[] {
       help: `${name} reminds someone only when the work has stalled against this (and of a broken main or a blocker), at most once a day, in their working hours.`,
       group: 'vacation',
     },
+    {
+      key: VACATION_CHANNELS,
+      label: 'Team channels',
+      type: 'places',
+      default: [],
+      help: `${name} also takes a post in these channels that is not a reply: it hands it to the right person, or looks into it if it is technical.`,
+      group: 'vacation',
+    },
+    {
+      key: VACATION_ROUTES,
+      label: 'Who handles what',
+      type: 'text',
+      default: '',
+      help: `Who outside your dev team takes what, with their Slack ids, for ${name} to hand a team post to.`,
+      group: 'vacation',
+    },
   ];
 }
+
+export const OUTBOX_KEEP_DEFAULT_DAYS = 7; // days a finished task's outbox files are kept unless the owner picks other
 
 // Grouped by the question a person comes to settings with (the hub shows one group at a time); help is one line.
 export function settingsSchema(name: string, ownerModes: boolean): Field[] {
@@ -221,6 +251,34 @@ export function settingsSchema(name: string, ownerModes: boolean): Field[] {
       group: 'advanced',
     },
     {
+      key: 'retention',
+      label: 'Keep its history',
+      type: 'choice',
+      options: [
+        { value: 'forever', label: 'Forever' },
+        { value: '365', label: '1 year' },
+        { value: '90', label: '90 days' },
+        { value: '30', label: '30 days' },
+      ],
+      default: 'forever',
+      help: `Deletes what ${name} sent and the activity it logged once it is older, so names and message text do not pile up. Work that is still running keeps its history.`,
+      group: 'advanced',
+    },
+    {
+      key: 'outbox_keep',
+      label: 'Keep its work files',
+      type: 'choice',
+      options: [
+        { value: '3', label: '3 days' },
+        { value: '7', label: '1 week' },
+        { value: '14', label: '2 weeks' },
+        { value: '30', label: '30 days' },
+      ],
+      default: String(OUTBOX_KEEP_DEFAULT_DAYS),
+      help: `Deletes the files ${name}'s agent left for a task or review (logs, screenshots) once the work is finished and nothing in them changed for this long. Work that is still running keeps its files.`,
+      group: 'advanced',
+    },
+    {
       key: 'auto_retry',
       label: 'Retry when the model is busy',
       type: 'bool',
@@ -305,10 +363,10 @@ export function featureTable(name: string, id: string): Readonly<Record<Capabili
     },
     AUTO_SETTLE: {
       key: 'auto_settle',
-      label: 'Settle each task chat when its turn ends',
-      help: "At the end of every turn, the agent settles that task's T3 chat itself (its own t3_thread_organize).",
+      label: 'Settle each task chat when it is done',
+      help: `Take a task's T3 chat out of your active list once ${name} has answered it (it comes back when you or ${name} write in it again). ${name} does it, and also tells the agent to settle the chat at the end of each turn (its own t3_thread_organize). Off: task chats stay where they are. Errands, away replies, reviews and drafts always settle when done.`,
       type: 'bool',
-      default: false,
+      default: true,
     },
     ROUTE_BY_NAME: {
       key: 'route_by_name',

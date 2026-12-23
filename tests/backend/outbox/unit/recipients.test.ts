@@ -9,7 +9,8 @@ import { logger } from '@agentlab/platform/log';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import { answers } from '#backend/src/features/channels/utils/lookups.ts';
 import { gate, outbox } from '#backend/src/features/outbox/index.ts';
-import { ledger, machine, newTask, prompts, type Json, type Task } from '#backend/src/features/tasks/index.ts';
+import { briefs } from '#backend/src/features/briefs/index.ts';
+import { ledger, machine, newTask, type Json, type Task } from '#backend/src/features/tasks/index.ts';
 import { agentSends, receipts } from '#tests/backend/support/companion/helpers-tasks.ts';
 
 const OMAR_ADMIN = {
@@ -140,14 +141,16 @@ test('other apps say plainly that they do not look people up by email', async ()
   }
 });
 
-test('"thread" and "owner" are said to reach only the owner, here, in the tool help and in the prompt', () => {
-  for (const said of [gate.TO_HELP, prompts.sending('/box', 'Sam', ['"thread": this thread'])]) {
-    expect(said).toContain('"thread" and "owner" post only to');
-    expect(said).toContain('never reach anyone else');
+test('only "owner" is said to be private, "thread" to be read by everyone who reads that thread, in the tool help and in the prompt', () => {
+  for (const said of [gate.TO_HELP, briefs.sending('/box', 'Sam', ['"thread": this thread'])]) {
+    expect(said).toContain('"owner"');
+    expect(said).toContain('never reaches anyone else');
+    expect(said).not.toContain('"thread" and "owner" post only to');
+    expect(said).toContain('everyone who reads');
     expect(said).toContain('name, id');
   }
-  expect(prompts.sending('/box', 'Sam', [])).toContain('"@Omar Hejazi (U087YF7QHKR)"');
-  expect(prompts.sending('/box', 'Sam', [])).toContain('"reached" says who can see');
+  expect(briefs.sending('/box', 'Sam', [])).toContain('"@Omar Hejazi (U087YF7QHKR)"');
+  expect(briefs.sending('/box', 'Sam', [])).toContain('"reached" says who can see');
 });
 
 const reached = (box: string): string[] => (receipts(box) as Json[]).map((r) => String(r['reached']));

@@ -9,18 +9,20 @@ import * as fs from '../files/fs.ts';
 import { writeFileAtomic } from '../files/index.ts';
 import { edge } from '../io/edge.ts';
 import { SqliteError } from '../io/errors.ts';
-import { eq, getTableColumns, getTableName, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, getTableName, gte, inArray, isNotNull, sql, type SQL } from 'drizzle-orm';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { movePollsPulls, moveToColumns } from './columns.ts';
 import { fold } from './fold.ts';
+import type { SentSource } from '@agentlab/core/sent-rules';
 import { COMPANION_MIGRATIONS, LEGACY_COMPANION_MIGRATIONS } from './migrations.ts';
 import { moveTimesToMs } from './times.ts';
 import {
   WHATSAPP_LINK,
   events,
   instructions,
+  messages,
   meta,
   noticePrefs,
   routingRules,
@@ -151,6 +153,27 @@ function upsert(db: Writer, table: SQLiteTable, key: string[], rows: Json[]): vo
   );
 }
 
+// A message that went out, as CompanionStore.sent takes it: who and where (`to`), what it said, the files, the chat app's
+// link to it, and what produced it (`source`; `task` the key of its task or case). `channel`, `ts` and `thread` say where
+// it is, `why` what the chat app said when it took none (`ok` false).
+export interface SentMessage {
+  source: SentSource;
+  task?: string | undefined;
+  to: string;
+  title: string;
+  text?: string | undefined;
+  files?: readonly string[] | undefined;
+  link?: string | undefined;
+  ok?: boolean | undefined;
+  channel?: string | undefined;
+  ts?: string | null | undefined;
+  thread?: string | null | undefined;
+  why?: string | undefined;
+}
+
+const PRUNE_BATCH = 5_000; // rows one DELETE of `prune` removes
+export const MESSAGE_TEXT_MAX = 20_000; // a message is kept whole up to here (the activity feed's detail keeps 4,000)
+
 export interface StoreOptions {
   name: string;
   agent: string;
@@ -220,9 +243,14 @@ export class CompanionStore {
     writeFileAtomic(path, JSON.stringify({ ...link, at: now() }), { mode: 0o600 });
   }
 
-  event(kind: string, title: string, opts: { task?: string; to?: string; detail?: unknown; ok?: boolean } = {}): void {
+  // `at`: when it happened, for a step recorded after the fact (default: now).
+  event(
+    kind: string,
+    title: string,
+    opts: { task?: string; to?: string; detail?: unknown; ok?: boolean; at?: number } = {},
+  ): void {
     const row = {
-      at: now(),
+      at: opts.at ?? now(),
       kind,
       title: title.slice(0, 200),
       task: opts.task ?? null,
@@ -238,6 +266,148 @@ export class CompanionStore {
         catch: failure('event', this.dir),
       }),
     );
+  }
+
+  // A message that went to a person or channel (or tried to: ok false): its row in the messages table, which the hub's Sent
+  // list and activity feed read. The one record of a message, whatever produced it.
+  sent(msg: SentMessage): void {
+    const row = {
+      at: now(),
+      source: msg.source,
+      task: msg.task ?? null,
+      to: msg.to,
+      title: msg.title.slice(0, 200),
+      text: (msg.text ?? '').slice(0, MESSAGE_TEXT_MAX),
+      files: [...(msg.files ?? [])],
+      link: msg.link ?? '',
+      ok: msg.ok ?? true,
+      channel: msg.channel ?? null,
+      ts: msg.ts ?? null,
+      thread: msg.thread ?? null,
+      why: (msg.why ?? '').slice(0, 300),
+    };
+    edge.sync(
+      Effect.try({
+        try: () => {
+          this.db.insert(messages).values(row).run();
+        },
+        catch: failure('message', this.dir),
+      }),
+    );
+  }
+
+  // Deletes the events and messages older than `beforeMs`, except those of a task still running (working, waiting or
+  // paused), which its page and its thread read; returns how many rows went. In batches, so a first run over years of rows
+  // holds no long write lock.
+  prune(beforeMs: number): number {
+    const live = "select id from tasks where status in ('working', 'waiting', 'paused')";
+    let removed = 0;
+    for (const table of ['events', 'messages']) {
+      for (;;) {
+        const gone = edge.sync(
+          Effect.try({
+            try: () =>
+              this.client
+                .query(
+                  `delete from ${table} where id in (select id from ${table} where at_ms < ?1 and (task is null or task not in (${live})) limit ${PRUNE_BATCH})`,
+                )
+                .run(beforeMs).changes,
+            catch: failure('prune', this.dir),
+          }),
+        );
+        removed += gone;
+        if (gone < PRUNE_BATCH) break;
+      }
+    }
+    return removed;
+  }
+
+  // The outbox folders of the tasks and reviews still running (working, waiting or paused).
+  runningOutboxes(): Set<string> {
+    const rows = edge.sync(
+      Effect.try({
+        try: () =>
+          this.client
+            .query("select outbox from tasks where outbox <> '' and status in ('working', 'waiting', 'paused')")
+            .all() as { outbox: string }[],
+        catch: failure('prune', this.dir),
+      }),
+    );
+    return new Set(rows.map((r) => r.outbox));
+  }
+
+  // Where the latest messages of a source (with this title, when given) that went out since `sinceMs` are (newest first): a
+  // reply in one of their threads answers it.
+  latestSent(source: SentSource, sinceMs: number, limit: number, title?: string): { channel: string; ts: string }[] {
+    const rows = edge.sync(
+      Effect.try({
+        try: () =>
+          this.db
+            .select({ channel: messages.channel, ts: messages.ts })
+            .from(messages)
+            .where(
+              and(
+                eq(messages.source, source),
+                eq(messages.ok, true),
+                isNotNull(messages.channel),
+                isNotNull(messages.ts),
+                gte(messages.at, sinceMs),
+                title === undefined ? undefined : eq(messages.title, title),
+              ),
+            )
+            .orderBy(desc(messages.at), desc(messages.id))
+            .limit(limit)
+            .all(),
+        catch: failure('message', this.dir),
+      }),
+    );
+    return rows.flatMap((r) => (r.channel && r.ts ? [{ channel: r.channel, ts: r.ts }] : []));
+  }
+
+  // The messages that did not go since `sinceMs` and were not made up for (a later one to the same person about the same
+  // task went), newest first, each with why: what Needs you and the digest say was not sent.
+  failedSent(sinceMs: number): { task: string | null; to: string; title: string; why: string; at: number }[] {
+    return edge.sync(
+      Effect.try({
+        try: () =>
+          this.db
+            .select({ task: messages.task, to: messages.to, title: messages.title, why: messages.why, at: messages.at })
+            .from(messages)
+            .where(
+              and(
+                eq(messages.ok, false),
+                gte(messages.at, sinceMs),
+                // not made up for: nothing went to the same person about the same thing since
+                sql`not exists (select 1 from messages n where n.ok = 1 and n.id > ${messages.id} and n."to" = ${messages.to} and n.task is ${messages.task})`,
+              ),
+            )
+            .orderBy(desc(messages.at), desc(messages.id))
+            .all(),
+        catch: failure('message', this.dir),
+      }),
+    );
+  }
+
+  // The latest message of a source that went to `to` (a person's name) since `sinceMs`: what a reply to it answers.
+  lastSent(source: SentSource, to: string, sinceMs: number): (SentMessage & { at: number }) | undefined {
+    const rows = edge.sync(
+      Effect.try({
+        try: () =>
+          this.db
+            .select()
+            .from(messages)
+            .where(
+              and(eq(messages.source, source), eq(messages.to, to), eq(messages.ok, true), gte(messages.at, sinceMs)),
+            )
+            .orderBy(desc(messages.at))
+            .limit(1)
+            .all(),
+        catch: failure('message', this.dir),
+      }),
+    );
+    const row = rows[0];
+    if (!row) return undefined;
+    return { at: row.at, source, to, title: row.title, text: row.text, task: row.task ?? undefined, link: row.link };
   }
 
   // Every stored record, as the JSON it was saved as.

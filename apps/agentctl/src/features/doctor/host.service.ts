@@ -6,8 +6,13 @@ import { constants } from 'node:fs';
 import * as config from '@/core/config.ts';
 import type { Cluster } from '@/core/config.ts';
 import { sizeBytes, Util, type UtilApi } from '@/core/util.ts';
-import { SetupPreflightService, type SetupPreflight } from '@/features/setup/index.ts';
-import type { Checks } from '@/features/stacks/index.ts';
+import {
+  SetupPreflightService,
+  SetupReadinessService,
+  type SetupPreflight,
+  type SetupReadiness,
+} from '@/features/setup/index.ts';
+import { GPU_DEVICE, render, StacksRenderService, type Checks } from '@/features/stacks/index.ts';
 import { DoctorProbeService, type DoctorProbe } from './probe.service.ts';
 import { DoctorStorageService, type DoctorStorage } from './storage.service.ts';
 import { DoctorWslService, type DoctorWsl } from './wsl.service.ts';
@@ -19,12 +24,17 @@ export interface DoctorHost {
   readonly hostChecks: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
   // what the install steps need on this host, and the base packages
   readonly prerequisites: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
+  // the checks setup runs first: names and ports from the host and from a container, the auth backend, daemon.json,
+  // Sysbox's version and fuse3
+  readonly network: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
   // Docker and its compose plugin (and Sysbox); false when Docker is not usable, so nothing of the cluster can be checked
   readonly docker: (cfg: Cluster, c: Checks) => Effect.Effect<boolean, Fails>;
   // the Sysbox runtime, and no leftover sysbox-mgr options
   readonly sysbox: (c: Checks) => Effect.Effect<void, Fails>;
   // /dev/kvm and the Android SDK, when [android] is enabled
   readonly android: (cfg: Cluster, c: Checks) => Effect.Effect<void>;
+  // the graphics card WSL offers, when [gpu] is enabled, and the NVIDIA driver of the agents with gpu = true
+  readonly gpu: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
 }
 
 export class DoctorHostService extends Context.Service<DoctorHostService, DoctorHost>()(
@@ -36,6 +46,7 @@ export class DoctorHostService extends Context.Service<DoctorHostService, Doctor
     wsl: DoctorWsl,
     storage: DoctorStorage,
     preflight: SetupPreflight,
+    readiness: SetupReadiness,
   ): DoctorHost {
     const hostChecks = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* hosting() {
@@ -119,6 +130,13 @@ export class DoctorHostService extends Context.Service<DoctorHostService, Doctor
         );
       });
 
+    // what setup checks first: names and ports from the host and from a container, the auth backend, daemon.json, Sysbox
+    // and fuse3 (a test container is run, but nothing is pulled or changed)
+    const network = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
+      Effect.gen(function* networking() {
+        for (const f of yield* readiness.inspect(cfg)) c.add(f.id, f.ok, f.message, f.fix, f.level);
+      });
+
     const sysbox = (c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* boxing() {
         const [, runtimes] = yield* util.run(['docker', 'info', '--format', '{{json .Runtimes}}'], { check: false });
@@ -179,13 +197,57 @@ export class DoctorHostService extends Context.Service<DoctorHostService, Doctor
         );
       });
 
-    return { hostChecks, prerequisites, docker, sysbox, android };
+    // An agent keeps the driver files it was started with: an upgrade takes them away under it.
+    const agentDrivers = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
+      Effect.gen(function* driving() {
+        const agents = cfg.agents.filter((a) => a.gpu);
+        if (!agents.length) return;
+        const loaded = yield* StacksRenderService.nvidiaDriver(util);
+        c.add(
+          'gpu-driver',
+          loaded !== null,
+          `NVIDIA driver ${loaded ?? 'not loaded'} (gpu = true: ${agents.map((a) => a.id).join(', ')})`,
+          "install NVIDIA's driver on this machine (on WSL: on Windows), then agentctl apply; or remove gpu = true",
+        );
+        if (!loaded) return;
+        for (const a of agents) {
+          const [, ids] = yield* util.run(['docker', 'ps', '-aq', '--filter', `network=${render.network(a.id)}`], {
+            check: false,
+          });
+          const all = ids.split(/\s+/).filter(Boolean);
+          const format = '{{range .Config.Env}}{{println .}}{{end}}';
+          const env = all.length
+            ? (yield* util.run(['docker', 'inspect', '-f', format, ...all], { check: false }))[1]
+            : '';
+          const has = /^AGENTLAB_GPU=(.+)$/m.exec(env)?.[1];
+          c.add(
+            'gpu-agent',
+            has === loaded,
+            has ? `agent ${a.id} runs with NVIDIA driver ${has}` : `agent ${a.id} runs without the NVIDIA driver`,
+            'agentctl apply gives it the driver that is loaded now',
+          );
+        }
+      });
+
+    const gpu = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
+      Effect.gen(function* carding() {
+        if (cfg.gpu.enabled)
+          c.add(
+            'gpu',
+            yield* util.exists(GPU_DEVICE),
+            `${GPU_DEVICE} (the graphics card agents' Chrome draws on)`,
+            'needs WSL 2 with a current graphics driver on Windows; or set [gpu] enabled = false',
+          );
+        yield* agentDrivers(cfg, c);
+      });
+
+    return { hostChecks, prerequisites, network, docker, sysbox, android, gpu };
   }
 
   static layer: Layer.Layer<
     DoctorHostService,
     never,
-    Util | DoctorProbeService | DoctorWslService | DoctorStorageService | SetupPreflightService
+    Util | DoctorProbeService | DoctorWslService | DoctorStorageService | SetupPreflightService | SetupReadinessService
   > = Layer.effect(
     DoctorHostService,
     Effect.gen(function* made() {
@@ -196,6 +258,7 @@ export class DoctorHostService extends Context.Service<DoctorHostService, Doctor
           yield* DoctorWslService,
           yield* DoctorStorageService,
           yield* SetupPreflightService,
+          yield* SetupReadinessService,
         ),
       );
     }),

@@ -11,6 +11,7 @@ import type { Ref, Resolution, ResolveAsk, SEEN_REASONS } from '@agentlab/core/p
 import type { Channel, Field } from '@agentlab/platform/companion';
 import type { Button, Json, ThreadMessage } from '@/features/tasks/index.ts';
 import type {
+  ConversationKind,
   Matcher,
   OnAction,
   OnChange,
@@ -297,6 +298,42 @@ export function onMessage(handler: OnMessage): void {
   for (const t of transports.values()) t.onMessage(handler);
 }
 
+// Who has written in each thread (the message that started it counts) and in each chat, from the messages heard: what
+// the send layer reads to tell whether a person is in the thread a message goes to.
+const writers = new Map<string, Set<string>>();
+const WRITERS_MAX = 5000;
+
+const writersKey = (channel: string, thread: string | null): string => `${channel}\u0000${thread ?? ''}`;
+
+// A message heard in `channel`: `thread` is its thread's ts, null when it is the thread's first message (then its own ts).
+export function heard(channel: string, thread: string | null, ts: string, user: string | null): void {
+  if (!user) return;
+  for (const k of [writersKey(channel, thread ?? ts), writersKey(channel, null)]) {
+    let set = writers.get(k);
+    if (!set) {
+      if (writers.size >= WRITERS_MAX) writers.delete(writers.keys().next().value as string);
+      set = new Set();
+      writers.set(k, set);
+    }
+    set.add(user);
+  }
+}
+
+// Forgets every message heard (tests).
+export function forgetWriters(): void {
+  writers.clear();
+  dms.clear();
+}
+
+// Has `user` written in the thread (in the chat, with no thread)? A thread not heard is asked of the chat app; no answer
+// is no.
+export async function wroteIn(channel: string, thread: string | null, user: string): Promise<boolean> {
+  if (writers.get(writersKey(channel, thread))?.has(user)) return true;
+  if (!thread) return false;
+  const msgs = await replies(channel, thread).catch(() => null);
+  return Boolean(msgs?.some((m) => m.user === user));
+}
+
 export function onAction(matcher: Matcher, handler: OnAction): void {
   for (const t of transports.values()) t.onAction(matcher, handler);
 }
@@ -403,7 +440,17 @@ export function dmOwner(where?: string | null, key?: string | null): string {
 }
 
 export async function openDm(uid: string): Promise<string> {
-  return on(uid).openDm(uid);
+  const dm = await on(uid).openDm(uid);
+  dms.set(dm, uid);
+  return dm;
+}
+
+// Whose private chat with the bot each channel is, from the chats opened for a person (openDm).
+const dms = new Map<string, string>();
+
+// The person whose private chat `channel` is, when it was opened here for them; else null.
+export function dmWith(channel: string): string | null {
+  return dms.get(channel) ?? null;
 }
 
 export function isDm(channel: string): boolean {
@@ -429,10 +476,26 @@ export function channelRef(channel: string): string {
   return on(channel).channelRef(channel);
 }
 
+// The app's own words for where a conversation is ('in your WhatsApp chat with Sam (+1…)', a person's 1:1 chat); '' where
+// it has none.
+export function namedVia(channel: string): string {
+  return on(channel).via(channel);
+}
+
+// A person as the agent reads them: their name, never a phone number (an unnamed WhatsApp contact has none to give).
+export function nameForAgent(uid: string): string {
+  return on(uid).nameForAgent(uid);
+}
+
+// The row of the context table a new message in `channel` reads.
+export function contextKind(channel: string): ConversationKind {
+  return on(channel).contextKind(channel);
+}
+
 // Where a conversation is, as a case or a task's audit reads it.
 export function via(channel: string): string {
   const t = on(channel);
-  const said = t.via(channel);
+  const said = namedVia(channel);
   if (said) return said;
   if (t.isDm(channel)) return 'in a DM';
   const chan = t.channelName(channel);
@@ -449,6 +512,22 @@ export function link(channel: string, ts: string): string {
 
 export function permalink(channel: string, ts: string): string {
   return on(channel).permalink(channel, ts);
+}
+
+// The message a link points to, in whichever connected app it is from: [channel, ts, thread ts]; null when none knows it.
+export function messageAt(link: string): [string, string, string] | null {
+  for (const [key, t] of transports) {
+    if (PAUSED.has(key)) continue;
+    const at = t.messageAt(link);
+    if (at) return at;
+  }
+  return null;
+}
+
+// The link to a message the app can give one for (a channel's, a thread's or a DM's); '' for a message it did not
+// send, or an app with no links (WhatsApp, a Telegram private chat with no topic, a Discord chat outside any guild).
+export function messageLink(channel: string, ts: string | null): string {
+  return ts ? on(channel).permalink(channel, ts) : '';
 }
 
 export async function threadFor(channel: string, ts: string, title: string): Promise<string> {

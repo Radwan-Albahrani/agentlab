@@ -24,6 +24,7 @@ import { COMPANION_APP } from '@agentlab/platform/chat/slack/fake';
 import { COMP, config, log } from '#tests/backend/support/companion/env.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { chat, slack } from '#backend/src/features/channels/index.ts';
+import { briefs } from '#backend/src/features/briefs/index.ts';
 import { threadCase } from '#backend/src/features/cases/index.ts';
 import { outbox } from '#backend/src/features/outbox/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
@@ -32,6 +33,7 @@ import { useService } from '#backend/src/core/companion-runtime.ts';
 import * as requests from '#backend/src/features/cases/utils/requests.ts';
 import * as errands from '#backend/src/features/cases/utils/errands.ts';
 import * as vacation from '#backend/src/features/cases/utils/vacation.ts';
+import * as digest from '#backend/src/features/cases/utils/vacation-digest.ts';
 import * as reply from '#backend/src/features/cases/utils/vacation-reply.ts';
 import { withFileMarkers } from '#backend/src/features/cases/utils/vacation-files.ts';
 import {
@@ -41,7 +43,6 @@ import {
   keyOf,
   ledger,
   machine,
-  prompts as promptsOf,
   settled,
   state,
   tasking as tasks,
@@ -51,7 +52,7 @@ import {
 import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
 import { agentSends, knowName } from '#tests/backend/support/companion/helpers-decisions.ts';
 import { aSnapshot, aTask, snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
-import { events as eventsTable } from '@agentlab/platform/companion/tables';
+import { events as eventsTable, messages as messagesTable } from '@agentlab/platform/companion/tables';
 import { epochMs, stamp } from '@agentlab/platform/utils/time';
 
 const PICKED = 'C_TECH'; // a channel the companion is in
@@ -68,6 +69,7 @@ beforeEach(async () => {
   delete state.vacation;
   decisions.reset();
   COMP.db.delete(eventsTable).run();
+  COMP.db.delete(messagesTable).run();
   await knowName(OWNER);
   await knowName('U_ALI');
   vacation.forgetThreads();
@@ -165,6 +167,13 @@ function theTask(): Task {
 }
 
 const sentTo = (channel: string): Json[] => bot.messages.filter((m) => m.channel === channel);
+// what went to people (the record of Sent): the notices to the owner are recorded too, and read apart
+const toPeople = () =>
+  COMP.db
+    .select()
+    .from(messagesTable)
+    .all()
+    .filter((m) => m.source !== 'notice');
 
 // --- scope ----------------------------------------------------------------------------------------------------------
 
@@ -187,6 +196,22 @@ test('a reply to the person in a thread they wrote in is taken in; one in a thre
   expect(pending()).toHaveLength(1);
 });
 
+test('a reply in a thread whose first message named the person is taken in, though they never wrote there', async () => {
+  on();
+  user.rootUser = 'U_ALI';
+  user.rootText = `<@${OWNER}> can you schedule these?`;
+  await hear(inChannel('any update?', { user: 'U_ALI', thread_ts: '70.0001' }));
+  expect(pending()).toHaveLength(1);
+});
+
+test('a reply in a thread where the companion already answered for the person is taken in', async () => {
+  on();
+  user.rootUser = 'U_ALI';
+  user.rootText = `${VACATION_MARKER} On Sam's behalf: all done`;
+  await hear(inChannel('show me proof', { user: 'U_ALI', thread_ts: '80.0001' }));
+  expect(pending()).toHaveLength(1);
+});
+
 test('a plain channel message, a bot, the person themselves and an @here are not', async () => {
   on();
   await hear(inChannel('lunch?'));
@@ -195,6 +220,87 @@ test('a plain channel message, a bot, the person themselves and an @here are not
   await hear(dm('I wrote this', { user: OWNER }));
   expect(pending()).toEqual([]);
   expect(events('vacation_skipped')).toEqual([]);
+});
+
+// --- a post to the team ------------------------------------------------------------------------------------------------
+
+const ROUTES = 'Sam Ops (<@U0000000001>): operations: tree records, stakeholders, landowner fixes';
+const onTeam = (over: Json = {}): void => {
+  on({ vacation_channels: [PICKED], vacation_routes: ROUTES, vacation_team: ['U_ALI'], ...over });
+};
+
+test('a top-level post in a team channel is taken in whether or not it names anyone; a reply in a thread and another channel are not', async () => {
+  onTeam();
+  await hear(inChannel('Hi team, could you update these records?', { ts: '1001.0002' }));
+  await hear(inChannel('<@U_ALI> could you look at the banner?', { ts: '1002.0002' }));
+  expect(pending()).toHaveLength(1); // one person in one channel outside a thread is one conversation
+  expect(Object.values(reply.record().pending)[0]?.scope).toBe('team');
+  await hear(inChannel('and the second one?', { thread_ts: '50.0001' })); // the person is in no such thread
+  await hear(inChannel('Hi team, anyone?', { channel: 'C_ELSEWHERE', ts: '1003.0002' }));
+  expect(pending()).toHaveLength(1);
+});
+
+test('a post that names the person is a mention, and one in a team channel they turned off is left alone', async () => {
+  onTeam();
+  await hear(inChannel(`<@${OWNER}> can you review?`, { user: 'U_ALI', ts: '1004.0002' }));
+  expect(Object.values(reply.record().pending)[0]?.scope).toBe('mention');
+  onTeam({ vacation_off: [PICKED] });
+  await hear(inChannel('Hi team, could you update these records?', { ts: '1005.0002' }));
+  expect(events('vacation_skipped')).toHaveLength(1);
+  expect(events('vacation_skipped')[0]?.detail).toContain('a place you turned off');
+  expect(events('vacation_skipped')[0]?.detail).toContain('"scope":"team"');
+});
+
+test('nothing in a team channel is taken in when none is picked', async () => {
+  on();
+  await hear(inChannel('Hi team, could you update these records?', { ts: '1006.0002' }));
+  expect(pending()).toEqual([]);
+});
+
+test('a post to the team starts a case whose brief carries the routes, the dev team and the framing, and the reply goes in its thread', async () => {
+  onTeam({ vacation_matters: 'Payments first.' });
+  await knowName('U_ALI');
+  await hear(inChannel('Hi team, could you update these records?', { ts: '1010.0002' }));
+  await settle();
+  const task = theTask();
+  expect(looked[0]?.[0]).toContain('posted to the team');
+  // the team watch may run its own prompt first
+  const brief = prompts.find((p) => p.includes('could you update these records?')) ?? '';
+  expect(brief).toContain('## A post to the team');
+  expect(brief).toContain(ROUTES);
+  expect(brief).toContain('Ali (<@U_ALI>)');
+  expect(brief).toContain('Payments first.');
+  expect(events('vacation_seen')[0]?.detail).toContain('"scope":"team"');
+  expect(events('vacation_seen')[0]?.detail).toContain('a post to the team in');
+  await draft(task, 'This is for <@U0000000001> (they handled the last records update): please update the records.', {
+    to: 'Alex',
+  });
+  const there = sentTo(PICKED).filter((m) => JSON.stringify(m).includes('please update the records'));
+  expect(there).toHaveLength(1);
+  expect(there[0]?.['thread_ts']).toBe('1010.0002');
+  expect(String(there[0]?.text).startsWith(VACATION_MARKER)).toBe(true);
+  expect(events('vacation_sent')).toHaveLength(1);
+});
+
+test('a post to the team that asks nothing is left alone: no away note, no case', async () => {
+  onTeam();
+  firstLooks.push('{"trivial": true, "why": "thanks"}');
+  await hear(inChannel('Thanks all, that fixed it', { ts: '1020.0002' }));
+  await settle();
+  expect(prompts.filter((p) => p.includes('Thanks all'))).toEqual([]); // the team watch's own run is another prompt
+  expect(Object.values(state.tasks).filter(reply.isVacation)).toEqual([]);
+  expect(sentTo(PICKED)).toEqual([]);
+  expect(events('vacation_skipped')).toHaveLength(1);
+  expect(events('vacation_skipped')[0]?.detail).toContain('nothing needed an answer');
+});
+
+test('a direct message to the person never gets the team framing', async () => {
+  onTeam();
+  await aMessageFromAlex();
+  // the team watch may run its own prompt first
+  const brief = prompts.find((p) => p.includes('are you around on Monday?')) ?? '';
+  expect(brief).toContain('wrote to Sam');
+  expect(brief).not.toContain('A post to the team');
 });
 
 // What an app that posts as a person looks like: the person's user, and an app that isn't the companion's.
@@ -374,6 +480,20 @@ test('the person already answered: left alone, nothing started', async () => {
   expect(events('vacation_skipped')[0]?.detail).toContain('you already answered');
 });
 
+test('the person writes back before the message settles: left alone, and the trace says why', async () => {
+  on();
+  await hear(dm('yo, did you watch it yet?'));
+  expect(pending()).toHaveLength(1);
+  await hear(dm('not yet, tonight', { user: OWNER }));
+  expect(pending()).toEqual([]);
+  await settle();
+  expect(prompts).toEqual([]);
+  const skipped = events('vacation_skipped');
+  expect(skipped).toHaveLength(1);
+  expect(skipped[0]?.detail).toContain('you already answered');
+  expect(skipped[0]?.detail).toContain('did you watch it yet?');
+});
+
 test('turned off before the turn starts: left alone', async () => {
   on();
   await hear(dm('are you around?'));
@@ -418,6 +538,13 @@ test('a draft gets one quick check before anything goes; clean, it goes marked, 
   expect(item?.state).toBe('sent');
   expect(item?.history.some(([, , note]) => note.startsWith(reply.AUTO_NOTE))).toBe(true);
   expect(events('vacation_sent')).toHaveLength(1);
+  // the reply is in Sent once, as it was posted (marker line and all), and belongs to its case
+  const [record, ...others] = toPeople();
+  expect(others).toEqual([]);
+  expect(record).toMatchObject({ source: 'vacation', task: keyOf(task), to: chat.name('U_ALEX') });
+  expect(record?.link).toContain('/archives/D_U_ALEX/p'); // the owner opens the exact reply from Sent
+  expect(record?.text).toContain('Back on Monday, I will answer then.');
+  expect(record?.text.startsWith(`${VACATION_MARKER} On Sam's behalf while they're away:`)).toBe(true);
   const told = JSON.stringify(sentTo('D_OWNER'));
   expect(told).toContain('Replied for you');
   expect(told).toContain('Check: cleared by the quick check');
@@ -465,6 +592,8 @@ test('the deep tier is never asked when the quick check is sure, flagged either'
 const HOLDING = "Sam is away until Dec 20. I've passed this to them and they'll get back to you.";
 const DRAFT = 'Yes, go ahead and sign it.';
 const waitingRow = (task: Task) => decisions.rows().find((r) => r.task === keyOf(task) && r.state === 'waiting');
+// Where each conversation of the digest's period stands.
+const standings = () => Object.values(reply.record().chats ?? {});
 
 // A contract question the check flags: the sender got the holding reply, and the person is asked.
 async function aContractQuestion(): Promise<Task> {
@@ -474,6 +603,23 @@ async function aContractQuestion(): Promise<Task> {
   await draft(task, DRAFT);
   return task;
 }
+
+test.each([
+  ['a direct message', dm('can you sign the contract?')],
+  ['a group message', dm('can you sign the contract?', { channel: 'G_GROUP', channel_type: 'mpim' })],
+])('the card that asks the person says where the sender wrote as the first card did: in %s', async (words, ev) => {
+  on({ vacation_until: new Date(Date.UTC(2030, 11, 20, 12)).toISOString() });
+  await hear(ev);
+  await settle();
+  const task = theTask();
+  answers.push(verdict('owner', { why: 'a contract only they can sign' }));
+  await draft(task, DRAFT);
+  const toOwner = sentTo('D_OWNER').map((m) => JSON.stringify(m));
+  const first = toOwner.find((m) => m.includes('wrote'));
+  const asks = toOwner.find((m) => m.includes('only you can give'));
+  expect(first).toContain(`in ${words}`);
+  expect(asks).toContain(`in ${words}`);
+});
 
 test('a matter only the person can answer: the sender gets a holding reply, the person is asked in Slack and Needs you', async () => {
   const task = await aContractQuestion();
@@ -487,6 +633,10 @@ test('a matter only the person can answer: the sender gets a holding reply, the 
   expect(String(out[0]?.text).startsWith(VACATION_MARKER)).toBe(true);
   expect(events('vacation_holding')).toHaveLength(1);
   expect(events('vacation_sent')).toEqual([]);
+  // the digest counts the conversation once, waiting on the person, with the line Needs you shows
+  expect(standings()).toEqual([
+    { replied: false, quiet: false, open: { kind: 'held', line: 'Alex: a contract only they can sign' } },
+  ]);
   // Slack: who, where, what was asked, the draft, why, and the three buttons
   const card = JSON.stringify(sentTo('D_OWNER').filter((m) => JSON.stringify(m).includes('only you can give')));
   expect(card).toContain('Alex');
@@ -526,6 +676,7 @@ test('Send as is in Slack sends the real reply in the same place, marked, and re
   expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('sent');
   expect(events('vacation_sent')).toHaveLength(1);
   expect(waitingRow(task)).toBeUndefined();
+  expect(standings()).toEqual([{ replied: true, quiet: false }]); // held, then answered: answered, no longer waiting
 });
 
 test('Send as is in Needs you sends the same reply and the Slack card is settled', async () => {
@@ -533,6 +684,7 @@ test('Send as is in Needs you sends the same reply and the Slack card is settled
   const row = waitingRow(task);
   await decisions.answer(row?.id ?? '', true);
   await settled();
+  expect(standings()).toEqual([{ replied: true, quiet: false }]);
   expect(JSON.stringify(sentTo('D_U_ALEX')[1])).toContain(DRAFT);
   expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('sent');
   expect(JSON.stringify(bot.updates)).toContain('Sent to Alex');
@@ -545,6 +697,7 @@ test("Don't reply in Slack sends nothing more, notes it, and clears Needs you", 
   expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('rejected');
   expect(events('vacation_skipped').some((e) => e.detail?.includes('you chose not to reply'))).toBe(true);
   expect(waitingRow(task)).toBeUndefined();
+  expect(standings()).toEqual([{ replied: false, quiet: true }]); // declined: nothing waits on the person any more
 });
 
 test("Don't reply in Needs you does the same", async () => {
@@ -635,6 +788,7 @@ test('the owner typing in T3 while a reply is held replaces it, and the card los
   expect(JSON.stringify(bot.updates.at(-1))).not.toContain('reply_send');
   expect(waitingRow(task)).toBeUndefined();
   expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  expect(standings()).toEqual([{ replied: false, quiet: false }]); // the held draft is gone: a new one is being made
 });
 
 test('Change it in Needs you: the change goes to the agent as an instruction and nothing is sent', async () => {
@@ -885,6 +1039,12 @@ test('out of usage: the sender is told a reply is on its way at once, the check 
   expect(told).toHaveLength(1);
   expect(JSON.stringify(told[0])).toContain('A reply is on its way');
   expect(JSON.stringify(told[0])).not.toContain('Back on Monday.');
+  // what was told to the sender is in Sent too, with its link
+  const [notice, ...others] = toPeople();
+  expect(others).toEqual([]);
+  expect(notice).toMatchObject({ source: 'vacation', task: keyOf(task), to: chat.name('U_ALEX') });
+  expect(notice?.text).toContain('A reply is on its way');
+  expect(notice?.link).toContain('/archives/D_U_ALEX/p');
   expect(events('vacation_failed')).toEqual([]);
   expect(Object.values(reply.record().reviews ?? {})[0]?.notBefore).toBe(reset + 60_000);
   expect(JSON.stringify(sentTo('D_OWNER'))).toContain('Out of usage');
@@ -1101,6 +1261,14 @@ test('a reply with an image passes the check, which is shown the image, and goes
   expect(JSON.stringify(sentTo('D_OWNER'))).toContain('shot.png sent');
 });
 
+// The agent's turn ends and the next pass gives it the check's send-back, held while the turn ran; the turn the fix starts
+// begins (the spy on followUp does not start it).
+async function turnEnds(task: Task): Promise<void> {
+  machine.endTurn(task, 'answered');
+  await review();
+  machine.beginTurn(task, 'decision', 'thread');
+}
+
 // What the agent was told, for a test that sends the check's instructions nowhere.
 function agentHears(): string[] {
   const told: string[] = [];
@@ -1118,6 +1286,7 @@ test('a draft that promises files it does not carry goes back to the agent; noth
   const told = agentHears();
   answers.push(verdict('fix', { why: 'it promises the screenshots separately' }));
   await draft(task, 'Fixed. I will share the screenshots separately.');
+  await turnEnds(task);
   expect(advised[0]).toContain('No file goes with it.');
   expect(advised[0]).toContain('a file it mentions or promises but does not carry');
   expect(shownImages[0]).toEqual([]);
@@ -1148,6 +1317,7 @@ test('a second draft that still promises files is asked of the owner, not sent b
     verdict('fix', { why: 'it points at screenshots' }),
   );
   await draft(task, 'I will share the screenshots separately.');
+  await turnEnds(task);
   expect(told).toHaveLength(1);
   expect(sentTo('D_U_ALEX')).toEqual([]);
   await draft(task, 'See the screenshots.');
@@ -1190,6 +1360,7 @@ for (const [name, text, why] of REPAIRABLE) {
     const told = agentHears();
     answers.push(verdict('fix', { why }));
     await draft(task, text);
+    await turnEnds(task);
     expect(advice).toEqual([['quick', 'lowest']]);
     expect(told).toHaveLength(1);
     expect(told[0]).toContain(why);
@@ -1220,6 +1391,7 @@ test('each reply of a case gets its own fix: the second reply is not held for th
   const told = agentHears();
   answers.push(verdict('fix', { why: 'drop the promise' }), verdict('clean'));
   await draft(task, 'They will sort it out when back.');
+  await turnEnds(task);
   await draft(task, 'Monday works.');
   expect(sentTo('D_U_ALEX')).toHaveLength(1);
   expect(told).toHaveLength(1);
@@ -1228,6 +1400,7 @@ test('each reply of a case gets its own fix: the second reply is not held for th
   await settle();
   answers.push(verdict('fix', { why: 'drop the claim' }), verdict('clean'));
   await draft(task, 'Tuesday matches the brand calendar.');
+  await turnEnds(task);
   expect(told).toHaveLength(2); // sent back again, not held
   expect(waitingRow(task)).toBeUndefined();
   expect(sentTo('D_U_ALEX')).toHaveLength(1);
@@ -1243,10 +1416,12 @@ test('a sender writing again before the reply goes starts a new reply, with its 
   const told = agentHears();
   answers.push(verdict('fix', { why: 'drop the promise' }), verdict('fix', { why: 'drop the claim' }));
   await draft(task, 'They will sort it out when back.');
+  await turnEnds(task);
   expect(told).toHaveLength(1);
   await hear(dm('Also, can you confirm Tuesday?'));
   await settle();
   await draft(task, 'Tuesday matches the brand calendar.');
+  await turnEnds(task);
   expect(told).toHaveLength(2);
   expect(waitingRow(task)).toBeUndefined();
   expect(sentTo('D_U_ALEX')).toEqual([]);
@@ -1325,6 +1500,7 @@ test('an unsure quick check is no reason to hold: the deep tier chooses, and a f
   const told = agentHears();
   answers.push(verdict('unsure'), verdict('fix', { why: 'drop the unsupported claim' }));
   await draft(task, 'It matches the brand logo.');
+  await turnEnds(task);
   expect(advice).toEqual([
     ['quick', 'lowest'],
     ['deep', 'highest'],
@@ -1352,6 +1528,7 @@ test('a draft that still needs a fix after its repair is held whole for the pers
   const told = agentHears();
   answers.push(verdict('fix', { why: 'drop the promise' }), verdict('fix', { why: 'the promise is still there' }));
   await draft(task, 'They will sort out the vendor contact when back.');
+  await turnEnds(task);
   await draft(task, 'They will sort out the vendor contact on Monday.');
   expect(told).toHaveLength(1);
   expect(waitingRow(task)?.body).toContain("the agent's second draft still needs a fix: the promise is still there");
@@ -1423,6 +1600,247 @@ test('a reply the owner asked for still goes through the check for its files, to
   expect(shownImages.at(-1)).toHaveLength(1);
   expect(sentTo('D_U_ALEX')).toHaveLength(2);
   expect(uploadedTo('D_U_ALEX')).toHaveLength(1);
+});
+
+// --- a send-back is about one draft ---------------------------------------------------------------------------------------
+
+const traced = (task: Task): string[] =>
+  events('trace')
+    .filter((e) => e.task === keyOf(task))
+    .map((e) => `${e.title}: ${e.detail}`);
+
+// What T3 is told, with T3 saying it queued each message behind the running step.
+function t3Queues(): string[] {
+  t3Quiet();
+  const sends: string[] = [];
+  spyOn(t3, 'send').mockImplementation((_tid, msg) => {
+    sends.push(msg);
+    return Promise.resolve({ ok: true, delivery: 'queued' });
+  });
+  return sends;
+}
+
+test('a send-back waits for the agent turn; a newer reply that went before the agent read it drops it, and the trace says so', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm the fix?');
+  const told = agentHears();
+  answers.push(verdict('fix', { why: 'your notes do not back these details' }), verdict('clean'));
+  await draft(task, 'All done: the fix is live in production.');
+  expect(told).toEqual([]); // held: the agent is still running and has not read anything
+  await draft(task, 'All done, the fix is in.'); // the agent hands in a newer draft; the check clears it
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  await turnEnds(task);
+  expect(told).toEqual([]); // the send-back is about the first draft: dropped, never delivered
+  expect(reply.record().backs).toBeUndefined();
+  expect(traced(task).some((l) => l.includes('superseded') && l.includes('is sent'))).toBe(true);
+  expect(advised).toHaveLength(2); // no third round of checks
+  expect(sentTo('D_U_ALEX')).toHaveLength(1); // and no second reply
+});
+
+test('a send-back goes to the agent when no newer reply stands, and a newer draft that waits for the owner drops it too', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm the fix?');
+  const told = agentHears();
+  answers.push(verdict('fix', { why: 'drop the claim' }));
+  await draft(task, 'The fix is live in production.');
+  await turnEnds(task);
+  expect(told).toHaveLength(1);
+  expect(traced(task).filter((l) => l.includes('superseded'))).toEqual([]);
+  // a second case: the newer draft waits for the owner when the send-back would be read
+  const other = await aMessageFromAlex('and Tuesday?');
+  expect(other).toBe(task);
+  answers.push(verdict('fix', { why: 'drop the promise' }), verdict('owner', { why: 'it commits them' }));
+  await draft(task, 'They will pay the invoice.');
+  await draft(task, 'I will pay the invoice on Friday.');
+  expect(ledger.items(task).findLast((i) => i.kind === 'message')?.state).toBe('awaiting_owner');
+  await turnEnds(task);
+  expect(told).toHaveLength(1); // nothing new: that send-back was dropped
+  expect(traced(task).filter((l) => l.includes('superseded'))).toHaveLength(1);
+});
+
+test('the replayed incident: the owner directs the work, a draft is sent back, a newer one goes, and nothing loops', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm the fix?');
+  const sends = t3Queues();
+  await ownerWrites(task, 'Use your MCP. Schedule everything. Say all done');
+  sends.length = 0;
+  answers.push(verdict('fix', { why: 'your notes do not back these details' }), verdict('clean'));
+  await draft(task, 'All done: all 14 posts are scheduled for Monday.');
+  await draft(task, 'All done, everything is scheduled.');
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  await tasks.finishTurn(task, { ...aSnapshot('completed', 'Done.'), asked: [] });
+  await settled();
+  await review();
+  expect(sends).toEqual([]); // the agent never reads the stale send-back
+  expect(advised).toHaveLength(2);
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  expect(waitingRow(task)).toBeUndefined(); // and the owner is not asked about a reply that went
+  expect(
+    ledger
+      .items(task)
+      .filter((i) => i.kind === 'message')
+      .map((i) => i.state),
+  ).toEqual(['replaced', 'sent']);
+});
+
+test('after the deep tier sends a draft back, the next draft to that sender is checked by the deep tier, never the quick tier alone', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm the fix?');
+  agentHears();
+  answers.push(verdict('unsure'), verdict('fix', { why: 'drop the claim' }), verdict('clean'));
+  await draft(task, 'It matches the brand logo.');
+  expect(reply.record().strict?.[keyOf(task)]).toBe(true);
+  await turnEnds(task);
+  await draft(task, 'The logo is as before.');
+  expect(advice).toEqual([
+    ['quick', 'lowest'],
+    ['deep', 'highest'],
+    ['deep', 'highest'],
+  ]);
+  expect(advised[2]).toContain('the check of a draft that follows one you sent back');
+  expect(advised[2]).not.toContain('an earlier quick check was unsure');
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  expect(reply.record().strict).toEqual({}); // the reply went: the mark is gone
+});
+
+test('after the quick tier sends a draft back, the next draft is checked by the quick tier again', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm the fix?');
+  agentHears();
+  answers.push(verdict('fix', { why: 'drop the claim' }), verdict('clean'));
+  await draft(task, 'It matches the brand logo.');
+  expect(reply.record().strict).toBeUndefined();
+  await turnEnds(task);
+  await draft(task, 'The logo is as before.');
+  expect(advice).toEqual([
+    ['quick', 'lowest'],
+    ['quick', 'lowest'],
+  ]);
+});
+
+test("the owner's words in the case thread back the draft in the check's brief, and a claim they directed is not for the owner", async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm the fix?');
+  t3Queues();
+  await draft(task, 'Monday works.');
+  expect(advised[0]).not.toContain('own words in this case');
+  const again = await aMessageFromAlex('and the posts?');
+  expect(again).toBe(task);
+  await ownerWrites(task, 'Use your MCP. Schedule everything. Say all done');
+  await draft(task, 'All done, everything is scheduled.');
+  const brief = advised.at(-1) ?? '';
+  expect(brief).toContain("Sam's own words in this case, written to the agent");
+  expect(brief).toContain('Use your MCP. Schedule everything. Say all done');
+  expect(brief).toContain('A claim Sam told the agent to make, or work Sam directed in those words, is backed');
+  expect(brief).toContain('never choose owner for it');
+  expect(brief).toContain('Send a draft back only for a real error');
+  expect(sentTo('D_U_ALEX')).toHaveLength(2);
+  expect(waitingRow(task)).toBeUndefined();
+});
+
+test("a check's send-back is the check's word: not recorded or traced as the owner writing, and no Queued notice", async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm the fix?');
+  const sends = t3Queues();
+  await ownerWrites(task, 'Say all done');
+  const fromOwner = (): number => ledger.items(task).filter((i) => i.kind === 'in' && i.by === OWNER).length;
+  const wrote = (): number =>
+    events('received').filter((e) => e.task === keyOf(task) && e.title === `${chat.name(OWNER)} wrote`).length;
+  expect([fromOwner(), wrote()]).toEqual([1, 1]);
+  sends.length = 0;
+  answers.push(verdict('fix', { why: 'drop the claim' }));
+  await draft(task, 'All done: the fix is live in production.');
+  await tasks.finishTurn(task, { ...aSnapshot('completed', 'Done.'), asked: [] });
+  await settled();
+  expect(sends).toHaveLength(1); // the agent is told, and T3 queued it
+  expect(sends[0]?.startsWith('The check read your draft')).toBe(true); // not "Sam: ..."
+  expect([fromOwner(), wrote()]).toEqual([1, 1]); // still one message of the owner's
+  expect(JSON.stringify(bot.messages)).not.toContain('Queued: the agent reads this');
+  expect(JSON.stringify(bot.messages)).not.toContain('The agent gets your decision');
+  expect(traced(task).filter((l) => l.startsWith('The check sent a draft back to the agent: '))).toHaveLength(1);
+  expect(ledger.items(task).find((i) => i.kind === 'message')?.note).toContain('the check sent it back to the agent');
+});
+
+// --- a sender who writes again after the reply went ------------------------------------------------------------------------
+
+test('a sender who tags the companion after its reply went starts a new round, so the new reply is not refused; the stale send-back rule holds inside it', async () => {
+  on({ access: ['U_ALEX'] });
+  user.rootUser = OWNER;
+  const sends = t3Queues();
+  await hear(inChannel(`<@${OWNER}> can you check the banner?`, { ts: '905.0002' }));
+  await settle();
+  const kase = theTask();
+  await draft(kase, 'The banner is fixed.');
+  const marked = (): Json[] => sentTo(PICKED).filter((m) => String(m.text).startsWith(VACATION_MARKER));
+  expect(marked()).toHaveLength(1);
+  machine.endTurn(kase, 'answered');
+  setSystemTime(new Date(Date.now() + 5_000));
+  // the sender writes again in the thread, tagging the companion: someone who may give it work, so it reaches the agent directly
+  await receive(
+    routing.route,
+    inChannel(`${TAG()} it should be now, but first show me an example`, { thread_ts: '905.0002' }),
+    true,
+  );
+  await settle();
+  expect(sends.at(-1)).toContain('first show me an example');
+  expect(reply.record().followed?.[keyOf(kase)]).toBeGreaterThan(0); // a new round began
+  await draft(kase, 'Here is an example: the banner now reads "Welcome".');
+  expect(marked()).toHaveLength(2);
+  expect(ledger.items(kase).filter((i) => i.state === 'refused')).toEqual([]);
+  // inside that round the rules of a send-back hold: a draft sent back, a newer one cleared, the send-back dropped
+  answers.push(verdict('fix', { why: 'drop the claim' }), verdict('clean'));
+  sends.length = 0;
+  machine.endTurn(kase, 'answered');
+  setSystemTime(new Date(Date.now() + 5_000));
+  await receive(
+    routing.route,
+    inChannel(`${TAG()} and a second example please`, { thread_ts: '905.0002', ts: '906.0002' }),
+    true,
+  );
+  await settle();
+  sends.length = 0;
+  await draft(kase, 'The banner matches the brand logo.');
+  await draft(kase, 'A second example: the banner reads "Hello".');
+  expect(marked()).toHaveLength(3);
+  machine.endTurn(kase, 'answered');
+  await review();
+  expect(sends).toEqual([]);
+  expect(traced(kase).filter((l) => l.includes('superseded'))).toHaveLength(1);
+});
+
+// --- a refused reply is never passed off as sent -----------------------------------------------------------------------------
+
+test('a turn that ends with the reply refused and nothing sent tells the owner plainly, by code, and leaves the case open', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm the fix?');
+  t3Queues();
+  await draft(task, 'Monday works.');
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  // a new turn: the agent drafts again (the sender wrote nothing new, so no new round) and says it re-sent the reply
+  machine.endTurn(task, 'answered');
+  setSystemTime(new Date(Date.now() + 5_000));
+  machine.beginTurn(task, 'colleague', 'thread', 'U_ALEX');
+  await draft(task, 'Monday works, as I said.');
+  expect(ledger.items(task).findLast((i) => i.kind === 'message')?.state).toBe('refused');
+  const before = sentTo('D_OWNER').length;
+  await tasks.finishTurn(task, { ...aSnapshot('completed', "I've re-sent the reply to Alex."), asked: [] });
+  await settled();
+  const told = sentTo('D_OWNER')
+    .slice(before)
+    .map((m) => JSON.stringify(m));
+  expect(
+    told.some((m) => m.includes('Nothing went to') && m.includes('Alex') && m.includes('already under review, sent')),
+  ).toBe(true);
+  expect(told.some((m) => m.includes("I've re-sent"))).toBe(false);
+  expect(task.closed).toBeUndefined();
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+});
+
+test('the vacation brief tells the agent to read what became of a reply before it says one went', async () => {
+  on();
+  await aMessageFromAlex('can you confirm the fix?');
+  expect(prompts[0]).toContain('read what became of it in receipts.json');
+  expect(prompts[0]).toContain('a reply whose receipt says refused did not go');
 });
 
 // --- what the sender sent ---------------------------------------------------------------------------------------------------
@@ -1546,7 +1964,7 @@ test('a repaired draft is checked against the same conversation lines as the fir
 });
 
 test('a fix instruction tells the agent to resubmit and to report only what it changed, with no talk of internal files', () => {
-  const text = promptsOf.vacationFix({ who: 'Alex', why: 'drop the promise' });
+  const text = briefs.vacationFix({ who: 'Alex', why: 'drop the promise' });
   expect(text).toContain('drop the promise');
   expect(text).toContain('sends the reply after the check, so do not look at whether it went');
   expect(text).toContain('says only what you changed in the reply');
@@ -1611,6 +2029,10 @@ test('a trivial message is answered with the away note: no draft turn, no histor
   expect(note).toContain('check: none');
   expect(JSON.stringify(sentTo('D_OWNER'))).toContain('Replied for you');
   expect(waitingRow(task)).toBeUndefined();
+  // the card ends saying the note went and to whom, with no Stop button
+  const card = JSON.stringify(bot.updates.findLast((u) => u['ts'] === task.case?.private.ts));
+  expect(card).toContain('Sent to Alex');
+  expect(card).not.toContain('errand_stop');
 });
 
 test("a trivial message is still held to the person's rules: a sender outside the team gets nothing", async () => {
@@ -1848,6 +2270,7 @@ test('a redraft flagged again does not tell the sender a second time', async () 
   expect(sentTo('D_U_ALEX')).toHaveLength(1);
   expect(waitingRow(task)?.body).toContain('Yes, signing it today.');
   expect(waitingRow(task)?.body).toContain('They were told you are away');
+  expect(toPeople()).toHaveLength(1); // the holding reply, once, in Sent
 });
 
 test('a held case the owner declines leaves no holding entry', async () => {
@@ -2318,6 +2741,13 @@ test('it switches itself off at the end date and tells the person what came in',
   await settled();
   expect(config.setting('vacation')).toBe(false);
   expect(reply.record().active).toBe(false);
+  // the closing digest is written by a turn of its own, on the standard tier, from what came in
+  const digestTask = Object.values(state.tasks).find(digest.isDigest);
+  if (!digestTask) throw new Error('no digest turn was started');
+  expect(startedOn.at(-1)).toBe('standard');
+  expect(prompts.at(-1)).toContain('closing summary of the whole time away');
+  expect(prompts.at(-1)).toContain('1 conversation · 1 still being answered'); // its reply was not made yet
+  await agentSends(digestTask, [{ type: 'message', to: 'digest', text: '**Needs you**\n- nothing' }]);
   expect(sentTo('D_OWNER').some((m) => JSON.stringify(m).includes('While you were away'))).toBe(true);
 });
 
@@ -2339,25 +2769,75 @@ async function anOwnerTaggedThread(ts: string) {
   return { task, sends, owned };
 }
 
-test('an owner-tagged thread then a vacation message in it: a follow-up of the same case and chat, no second case', async () => {
-  const { task, sends, owned } = await anOwnerTaggedThread('61.0002');
+// A thread the vacation case of Ali's message started, answered, and past its gap: another sender's message in it is hosted.
+async function aThreadOfAli(ts: string, answered = true) {
+  on();
+  user.rootUser = OWNER;
+  await hear(inChannel(`<@${OWNER}> can you check the banner?`, { ts, user: 'U_ALI' }));
+  await settle();
+  const task = theTask();
+  const sends = chatOf();
+  if (answered) {
+    await draft(task, 'The banner is on the list.', { to: 'Ali' });
+    const conv = Object.keys(reply.record().replied)[0] ?? '';
+    reply.record().replied[conv] = Date.now() - VACATION_REPLY_GAP_MS - 1;
+  }
+  sends.length = 0;
+  advised.length = 0;
+  return { task, sends };
+}
+
+// What went into the picked channel as a vacation reply, except the one answering Ali that `aThreadOfAli` sent.
+const markedBesidesAli = (): Json[] =>
+  sentTo(PICKED).filter(
+    (m) => String(m.text).startsWith(VACATION_MARKER) && !JSON.stringify(m).includes('The banner is on the list.'),
+  );
+
+test("an owner-tagged thread then a vacation message in it: a vacation case and chat of its own, the owner's chat never hears it", async () => {
+  const { task, owned } = await anOwnerTaggedThread('61.0002');
   machine.endTurn(task, 'answered');
+  const toChats: [string, string][] = [];
+  spyOn(t3, 'send').mockImplementation((tid, msg) => {
+    toChats.push([tid, msg]);
+    return Promise.resolve({ ok: true });
+  });
+  owned.mockImplementation((_project, _title, prompt) => {
+    prompts.push(prompt);
+    return Promise.resolve(['T_VAC', '']);
+  });
   await hear(inChannel('is the banner done?', { thread_ts: '61.0002' }));
   await settle();
-  expect(owned).not.toHaveBeenCalled();
-  expect(prompts).toEqual([]);
-  expect(vacationTasks()).toEqual([]);
-  expect(Object.values(state.tasks)).toHaveLength(1);
+  expect(toChats.filter(([tid]) => tid === 'T_OWNER')).toEqual([]);
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0]).toContain('is the banner done?');
+  expect(vacationTasks()).toHaveLength(1);
+  const kase = theTask();
+  expect(kase).not.toBe(task);
+  expect(kase.thread).toBe('T_VAC');
+  expect(ledger.items(task).filter((i) => i.kind === 'in' && i.by === 'U_ALEX')).toEqual([]);
+  expect(reply.record().hosted?.[keyOf(task)]).toBeUndefined();
+  await hear(inChannel('and the footer?', { thread_ts: '61.0002' })); // a later message finds the vacation case
+  await settle();
+  expect(vacationTasks()).toHaveLength(1);
+  expect(toChats.filter(([tid]) => tid === 'T_OWNER')).toEqual([]);
+});
+
+test("another sender's message in a thread whose vacation case answered Ali joins that case and chat, no second case", async () => {
+  const { task, sends } = await aThreadOfAli('61.0003');
+  await hear(inChannel('is the banner done?', { thread_ts: '61.0003' }));
+  await settle();
+  expect(prompts).toHaveLength(1); // no second chat
+  expect(vacationTasks()).toHaveLength(1);
   expect(sends).toHaveLength(1);
   expect(sends[0]).toContain('is the banner done?');
   expect(sends[0]).toContain('"to": "Alex"');
-  expect(threadCase(PICKED, '61.0002')).toBe(task);
+  expect(threadCase(PICKED, '61.0003')).toBe(task);
   expect(ledger.items(task).filter((i) => i.kind === 'in' && i.by === 'U_ALEX')).toHaveLength(1);
-  expect(reply.record().hosted?.[keyOf(task)]?.['U_ALEX']).toMatchObject({ ch: PICKED, thread: '61.0002' });
+  expect(reply.record().hosted?.[keyOf(task)]?.['U_ALEX']).toMatchObject({ ch: PICKED, thread: '61.0003' });
 });
 
 test("a hosted sender's reply goes through the vacation check and is posted in the thread they wrote in", async () => {
-  const { task } = await anOwnerTaggedThread('63.0002');
+  const { task } = await aThreadOfAli('63.0002');
   await hear(inChannel('is the banner done?', { thread_ts: '63.0002' }));
   await settle();
   await draft(task, 'It is on the list for Monday.');
@@ -2368,13 +2848,13 @@ test("a hosted sender's reply goes through the vacation check and is posted in t
   expect(out[0]?.thread_ts).toBe('63.0002');
   expect(String(out[0]?.text).startsWith(`${VACATION_MARKER} On Sam's behalf while they're away:`)).toBe(true);
   expect(sentTo('D_U_ALEX')).toEqual([]);
-  expect(events('vacation_sent')).toHaveLength(1);
+  expect(events('vacation_sent')).toHaveLength(2); // Ali's answer and this one
   const item = ledger.items(task).find((i) => i.kind === 'message' && i.asker === 'U_ALEX');
   expect(item?.state).toBe('sent');
 });
 
 test("a hosted sender's reply only the owner can decide is held in the case's own place, and the case's own work is not touched", async () => {
-  const { task } = await anOwnerTaggedThread('64.0002');
+  const { task } = await aThreadOfAli('64.0002');
   await hear(inChannel('can you sign the contract?', { thread_ts: '64.0002' }));
   await settle();
   answers.push(verdict('owner', { why: 'a contract only they can sign' }));
@@ -2386,20 +2866,20 @@ test("a hosted sender's reply only the owner can decide is held in the case's ow
   await click('reply_skip');
   expect(waitingRow(task)).toBeUndefined();
   expect(sentTo(PICKED).filter((m) => JSON.stringify(m).includes('I will sign it'))).toEqual([]);
-  expect(machine.party(task).kind).toBe('owner');
+  expect(machine.party(task).kind).toBe('errand');
 });
 
 test("Change it on a hosted sender's held reply: the owner's next message in the case's DM thread goes to the agent, never to the sender", async () => {
-  const { task } = await anOwnerTaggedThread('65.0002');
+  const { task } = await aThreadOfAli('65.0002');
   await hear(inChannel('can you sign the contract?', { thread_ts: '65.0002' }));
   await settle();
   answers.push(verdict('owner', { why: 'a contract only they can sign' }));
   await draft(task, 'Yes, I will sign it.');
   expect(JSON.stringify(sentTo('D_OWNER'))).toContain('Yes, I will sign it.'); // for the owner alone, not in the thread
-  expect(task.owner_dm).toBeTruthy();
+  expect(task.thread_ts).toBeTruthy(); // the case's thread in the owner's DM
   const told = toldAgent();
   await click('reply_change');
-  const mine = { channel: 'D_OWNER', channel_type: 'im', ts: '901.0001', thread_ts: task.owner_dm, user: OWNER };
+  const mine = { channel: 'D_OWNER', channel_type: 'im', ts: '901.0001', thread_ts: task.thread_ts, user: OWNER };
   await receive(routing.route, { ...mine, text: INSTRUCTION }, false);
   await settled();
   expect(told).toHaveLength(1);
@@ -2411,26 +2891,27 @@ test("Change it on a hosted sender's held reply: the owner's next message in the
 });
 
 test("a hosted sender's draft that gets a fix goes back into the case chat about that sender, and the repaired draft with its file reaches their thread", async () => {
-  const { task } = await anOwnerTaggedThread('66.0002');
+  const { task } = await aThreadOfAli('66.0002');
   await hear(inChannel('is the banner fixed?', { thread_ts: '66.0002' }));
   await settle();
   saved(task, 'after.png');
   const told = agentHears();
   answers.push(verdict('fix', { why: 'it promises the screenshots separately' }));
   await draft(task, 'Fixed. I will share the screenshots separately.');
+  await turnEnds(task);
   expect(told).toHaveLength(1);
   expect(told[0]).toContain('sent it back');
   expect(told[0]).toContain('Alex');
   expect(told[0]).toContain('it promises the screenshots separately');
   // nothing went to them, nobody was asked, and the mark is that sender's own
-  expect(sentTo(PICKED).filter((m) => String(m.text).startsWith(VACATION_MARKER))).toEqual([]);
+  expect(markedBesidesAli()).toEqual([]);
   expect(waitingRow(task)).toBeUndefined();
   expect(reply.record().corrected?.[`${keyOf(task)}~U_ALEX`]).toBe(true);
   expect(reply.record().corrected?.[keyOf(task)]).toBeUndefined();
   expect(ledger.items(task).find((i) => i.asker === 'U_ALEX' && i.kind === 'message')?.state).toBe('replaced');
   // the repaired draft, with the file, is checked again and goes to their thread
   await draft(task, 'Fixed, here is the screenshot.', { files: ['after.png'], to: 'Alex' });
-  const out = sentTo(PICKED).filter((m) => String(m.text).startsWith(VACATION_MARKER));
+  const out = markedBesidesAli();
   expect(out).toHaveLength(1);
   expect(out[0]?.thread_ts).toBe('66.0002');
   expect(JSON.stringify(out[0])).toContain('Fixed, here is the screenshot.');
@@ -2440,15 +2921,15 @@ test("a hosted sender's draft that gets a fix goes back into the case chat about
 });
 
 test('a silent fix on a hosted sender gives that sender the away note in their thread, and a sender already answered none', async () => {
-  const { task } = await anOwnerTaggedThread('67.0002');
+  const { task } = await aThreadOfAli('67.0002');
   await hear(inChannel('is the banner fixed?', { thread_ts: '67.0002' }));
   await settle();
   agentHears();
   answers.push(verdict('fix', { why: 'drop the promise' }));
   await draft(task, 'They will sort out the vendor contact when back.');
-  expect(sentTo(PICKED).filter((m) => String(m.text).startsWith(VACATION_MARKER))).toEqual([]);
+  expect(markedBesidesAli()).toEqual([]);
   await fixTurnEnds(task);
-  const out = sentTo(PICKED).filter((m) => String(m.text).startsWith(VACATION_MARKER));
+  const out = markedBesidesAli();
   expect(out).toHaveLength(1);
   expect(out[0]?.thread_ts).toBe('67.0002');
   expect(JSON.stringify(out[0])).not.toContain('vendor contact');
@@ -2457,12 +2938,12 @@ test('a silent fix on a hosted sender gives that sender the away note in their t
 });
 
 test('a vacation message while the thread chat runs a turn queues like any follow-up, in the same chat', async () => {
-  const { task, sends, owned } = await anOwnerTaggedThread('62.0002');
+  const { task, sends } = await aThreadOfAli('62.0002', false);
   expect(machine.running(task)).toBe(true);
   await hear(inChannel('is the banner done?', { thread_ts: '62.0002' }));
   await settle();
-  expect(owned).not.toHaveBeenCalled();
-  expect(vacationTasks()).toEqual([]);
+  expect(prompts).toHaveLength(1); // no second chat
+  expect(vacationTasks()).toHaveLength(1);
   expect(pending()).toEqual([]); // taken up at once: it does not wait, and its request times are untouched
   expect(ledger.items(task).filter((i) => i.kind === 'in' && i.by === 'U_ALEX')).toHaveLength(1);
   expect(sends.length).toBeLessThanOrEqual(1);
@@ -2487,6 +2968,95 @@ test('a vacation case first, then a tag in its thread: the tag goes to that case
   expect(follows[0]?.[2]).toBe('source'); // answered in the thread the owner tagged in, not the errand's DM thread
   expect(Object.keys(state.tasks)).toEqual(before);
   expect(prompts).toHaveLength(1);
+});
+
+// A vacation case follows a colleague's channel thread; a teammate who may give work tags the companion there.
+async function aTeammateTagsInTheCase(ts: string, ask: string) {
+  on({ access: ['U_ALI'] });
+  user.rootUser = OWNER;
+  await hear(inChannel(`<@${OWNER}> can you check the banner?`, { ts }));
+  await settle();
+  const task = theTask();
+  const sends = chatOf();
+  await receive(routing.route, inChannel(`${TAG()} ${ask}`, { user: 'U_ALI', thread_ts: ts }), true);
+  await settle();
+  return { task, sends };
+}
+const GIFTS = 'give me permission to the gifts page';
+const noteForOwner = 'Ali is asking for permission to the gifts page. Granting access is your decision.';
+const publicPosts = (ts: string, text: string): Json[] =>
+  sentTo(PICKED).filter((m) => m['thread_ts'] === ts && JSON.stringify(m).includes(text));
+
+test("a teammate's tag in a vacation case's channel thread: the turn is told that thread is public, and what to send where", async () => {
+  const { task, sends } = await aTeammateTagsInTheCase('910.0002', GIFTS);
+  expect(machine.turn(task)).toMatchObject({ by: 'colleague', place: 'source', who: 'U_ALI' });
+  const told = sends.find((s) => s.includes(GIFTS)) ?? '';
+  expect(told).toContain('Ali:');
+  expect(told).toContain('in a thread others read (the channel thread this conversation came from)');
+  expect(told).toContain('everyone in that thread reads it');
+  expect(told).toContain(
+    '"to": "thread" posts in that public thread, so it is refused unless the item says it is a public reply',
+  );
+  expect(told).toContain('"to": "owner"');
+  expect(told).toContain('"to": "Ali"');
+  expect(told).toContain('"to": "thread", "public": true');
+  expect(told).toContain(`is sent to ${chat.name(OWNER)} as an "approval"`);
+  expect(told).toContain('one short line that you are checking with');
+});
+
+test('the same turn answering the owner with "thread" posts nothing in the channel, and the receipt says why', async () => {
+  const { task } = await aTeammateTagsInTheCase('911.0002', GIFTS);
+  await agentSends(task, [{ type: 'message', to: 'thread', text: noteForOwner }]);
+  const item = ledger.items(task).findLast((i) => i.kind === 'message');
+  expect(item?.state).toBe('refused');
+  expect(item?.note).toContain('"thread" here is the public thread where Ali asked');
+  expect(item?.note).toContain('add "public": true');
+  expect(item?.note).toContain('write "owner" for a note to');
+  expect(publicPosts('911.0002', 'Granting access')).toEqual([]);
+  expect(JSON.stringify(bot.messages)).not.toContain('Granting access');
+});
+
+test('the same turn answering everyone with "thread" and "public": true posts the reply in the channel thread', async () => {
+  const { task } = await aTeammateTagsInTheCase('914.0002', GIFTS);
+  await agentSends(task, [{ type: 'message', to: 'thread', public: true, text: 'I am checking this.' }]);
+  expect(ledger.items(task).findLast((i) => i.kind === 'message')?.state).toBe('sent');
+  expect(publicPosts('914.0002', 'I am checking this.')).toHaveLength(1);
+});
+
+test('the same turn: a note "to": "owner" goes to the owner\'s DM thread, and a reply by name goes to that person, not the channel', async () => {
+  const { task } = await aTeammateTagsInTheCase('912.0002', GIFTS);
+  await agentSends(task, [
+    { type: 'message', to: 'owner', text: noteForOwner },
+    { type: 'message', to: 'Ali', text: 'I am checking this with them.' },
+  ]);
+  const items = ledger.items(task).filter((i) => i.kind === 'message');
+  expect(items.at(-2)?.state).toBe('sent');
+  expect(items.at(-1)).toMatchObject({ to: 'people', label: 'Ali' }); // a person's DM: the case's rules hold it for the owner's OK
+  expect(items.at(-1)?.state).toBe('awaiting_owner');
+  const owners = sentTo('D_OWNER').filter((m) => JSON.stringify(m).includes('Granting access'));
+  expect(owners).toHaveLength(1);
+  expect(owners[0]?.['thread_ts']).toBe(task.case?.private.ts);
+  expect(publicPosts('912.0002', 'Granting access')).toEqual([]);
+  expect(publicPosts('912.0002', 'I am checking this')).toEqual([]);
+});
+
+test('the owner tagging in the same thread still answers there with "thread"', async () => {
+  on();
+  user.rootUser = OWNER;
+  await hear(inChannel(`<@${OWNER}> can you check the banner?`, { ts: '913.0002' }));
+  await settle();
+  const task = theTask();
+  chatOf();
+  await receive(
+    routing.route,
+    inChannel(`${TAG()} please say when it is done`, { user: OWNER, thread_ts: '913.0002' }),
+    true,
+  );
+  await settle();
+  expect(machine.turn(task)).toMatchObject({ by: 'owner', place: 'source' });
+  await agentSends(task, [{ type: 'message', to: 'thread', text: 'It is done.' }]);
+  expect(ledger.items(task).findLast((i) => i.kind === 'message')?.state).toBe('sent');
+  expect(publicPosts('913.0002', 'It is done.')).toHaveLength(1);
 });
 
 test('a thread whose chat was settled and a new tag: the same chat is written to, no new one', async () => {

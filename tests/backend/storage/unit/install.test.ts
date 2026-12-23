@@ -93,7 +93,11 @@ describe.skipIf(!hasInstall)("Sysbox's old drop-in (20-sysbox.sh)", () => {
     const dropin = join(bin.dir, 'sysbox-mgr.service.d', 'agentlab.conf');
     mkdirSync(dirname(dropin));
     if (text !== undefined) writeFileSync(dropin, text);
-    const ran = bash(`source "${join(INSTALL, '20-sysbox.sh')}" && remove_old_dropin "${dropin}"`, bin.path);
+    // the script needs the pin agentctl install gives it to be sourced; removing a drop-in does not use it
+    const ran = bash(
+      `export AGENTLAB_SYSBOX_VERSION=0.0.0; source "${join(INSTALL, '20-sysbox.sh')}" && remove_old_dropin "${dropin}"`,
+      bin.path,
+    );
     expect(ran.code).toBe(0);
     return { out: ran.out, calls: callsOf(bin.calls), dropin };
   }

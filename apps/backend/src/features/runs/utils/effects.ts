@@ -13,6 +13,7 @@ import { modelsLine } from '@agentlab/platform/review/triage';
 import { RunsFolderService } from '@/features/runs/folder.service.ts';
 import { RunsRepository, type EffectRow } from '@/features/runs/repository.ts';
 import { seen } from '@/core/utils/chat-runs.ts';
+import { briefs } from '@/features/briefs/index.ts';
 import type { ChatRuns } from '@/features/chats/index.ts';
 import type { Lane, Owed } from './owed.ts';
 import { branchOf, CI_WAITS, folder, holdText, planPrompt, reviewPrompt, type Loaded } from './pipeline.ts';
@@ -170,7 +171,7 @@ function performOne(runId: string, row: Row): Effect.Effect<Outcome, never, Serv
     const work: Effect.Effect<Outcome, Tried | IssueGone, Services> = (() => {
       switch (owed.effect) {
         case 'report':
-          return report(row);
+          return report(run, row);
         case 'split':
           return split(runId, run);
         case 'withdrawReview':
@@ -213,11 +214,22 @@ function performOne(runId: string, row: Row): Effect.Effect<Outcome, never, Serv
   });
 }
 
-function report(row: Row): Effect.Effect<Outcome, LinkDown | DocketRefused, Link> {
+const OVER = new Set<string>(['merged', 'failed', 'stopped']);
+
+function report(run: Loaded, row: Row): Effect.Effect<Outcome, LinkDown | DocketRefused, Link | T3> {
   return Effect.gen(function* report() {
     if (row.effect.effect !== 'report') return DONE;
     const link = yield* Link;
     yield* link.report(row.effect.report);
+    // a run that is over (its chats halted, if it had to halt them) has its chats out of the owner's active list, each once
+    // T3 shows no run of it going; T3 unsettles one for a next message (a run resumed, a question to it)
+    const { stage, halt } = row.effect.report;
+    if (OVER.has(stage) && (!halt || halt.state === 'halted')) {
+      const t3 = yield* T3;
+      for (const thread of new Set([run.chats.work, run.chats.plan, run.chats.review])) {
+        if (thread) yield* t3.settled(thread, 0).pipe(Effect.andThen(t3.settle(thread)), Effect.ignore);
+      }
+    }
     return DONE;
   });
 }
@@ -250,8 +262,7 @@ function startPlan(
     const issue = yield* issueOf(runId, run.dispatch);
     let prompt = planPrompt(d, runId, issue, run.facts, d.role(run.dispatch.companion));
     const attempt = run.snapshot.context.attempt;
-    if (attempt > 1)
-      prompt += `\n\nThis is attempt ${attempt}: the last one stopped at "${run.facts.note || 'a stop'}".`;
+    if (attempt > 1) prompt += briefs.attempt(attempt, run.facts.note || 'a stop');
     const title = `${issue.identifier} ${issue.title}`;
     const project = `${d.ctx.env.workspace}/${run.facts.project}`;
     const branch = run.facts.branch || branchOf(issue);

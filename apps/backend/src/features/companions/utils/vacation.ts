@@ -4,13 +4,18 @@ import {
   VACATION_EVENTS,
   TEAM_EVENTS,
   VACATION_EVENT_KINDS,
+  VACATION_CHANNELS,
+  VACATION_DIGEST_TIME,
   VACATION_MATTERS,
   VACATION_NOTE,
   VACATION_ON,
   VACATION_OFF,
+  VACATION_ROUTES,
   VACATION_TEAM,
   VACATION_TOKEN_NOTE,
   VACATION_UNTIL,
+  digestTimeOf,
+  uniqueLines,
   vacationActive,
   vacationOf,
 } from '@agentlab/core/vacation-rules';
@@ -26,11 +31,23 @@ type Status = (typeof STATUSES)[number];
 
 // The switch as the page shows it, or undefined for a companion that has none (no Slack workspace). Slack's errands
 // feature is there exactly when its channel reads as the owner (the user token), which vacation mode needs.
-export function vacationInfo(settings: readonly Setting[], apps: readonly AppLink[], mine: boolean): Json | undefined {
+export function vacationInfo(
+  settings: readonly Setting[],
+  apps: readonly AppLink[],
+  mine: boolean,
+  zone: string,
+): Json | undefined {
   const value = (key: string): unknown => settings.find(([f]) => f.key === key)?.[1];
   if (!settings.some(([f]) => f.key === VACATION_ON)) return undefined;
-  const v = vacationOf(value(VACATION_ON), value(VACATION_UNTIL), value(VACATION_NOTE), value(VACATION_OFF));
-  const brief = { on: vacationActive(v, now()), until: v.until };
+  const v = vacationOf(
+    value(VACATION_ON),
+    value(VACATION_UNTIL),
+    value(VACATION_NOTE),
+    value(VACATION_OFF),
+    zone,
+    value(VACATION_CHANNELS),
+  );
+  const brief = { on: vacationActive(v, now()), until: v.until, day: v.day };
   if (!mine) return brief;
   const can = apps.some((a) => a.id === 'slack' && a.features.some((f) => f.key === 'errands'));
   const pairs = (Array.isArray(value('github_people')) ? value('github_people') : []) as {
@@ -43,14 +60,18 @@ export function vacationInfo(settings: readonly Setting[], apps: readonly AppLin
     return { id, github, missing: github.length ? [] : ['github'] };
   });
   const matters = value(VACATION_MATTERS);
+  const routes = value(VACATION_ROUTES);
   return {
     ...brief,
     note: v.note,
     off: v.off,
+    digestTime: digestTimeOf(value(VACATION_DIGEST_TIME)),
     can,
     why: can ? '' : `Vacation mode needs your Slack user token. ${VACATION_TOKEN_NOTE}`,
     team,
     matters: typeof matters === 'string' ? matters : '',
+    channels: v.channels,
+    routes: typeof routes === 'string' ? routes : '',
   };
 }
 
@@ -87,12 +108,26 @@ export function teamRows(events: readonly EventRow[]): Json[] {
     } else if (e.kind === TEAM_EVENTS.report) {
       const lines = Array.isArray(detail['lines']) ? (detail['lines'] as unknown[]).map(text) : [];
       rows.push({ ...base, kind: 'report', text: lines.join('\n'), why: '', keys: [], matters: '', urgent: '' });
+    } else if (e.kind === TEAM_EVENTS.note) {
+      rows.push({ ...base, kind: 'note', text: text(detail['text']), why: '', keys: [], matters: '', urgent: '' });
     }
   }
   return rows.sort((a, b) => Number(b['at']) - Number(a['at']));
 }
 
-// What the next daily digest will say of the team, from the last day's events: the progress lines and the counts.
+// The notes the person left in reply to a digest that the companion still keeps: those since the notes were last cleared
+// (the mode ended or started anew), oldest first.
+export function keptNotes(events: readonly EventRow[]): string[] {
+  const cleared = Math.max(0, ...events.filter((e) => e.kind === TEAM_EVENTS.cleared).map((e) => e.at));
+  return events
+    .filter((e) => e.kind === TEAM_EVENTS.note && e.at > cleared)
+    .sort((a, b) => a.at - b.at)
+    .map((e) => text(parsed(e.detail)['text']))
+    .filter(Boolean);
+}
+
+// What the next daily digest is written from, out of the last day's events: the progress lines (a line two looks both
+// reported once) and the counts. The digest itself is a few short lines the agent makes of this.
 export function digestPreview(rows: readonly Json[], at: number): { lines: string[]; nudged: number; held: number } {
   const day = rows.filter((r) => at - Number(r['at']) < 24 * 3_600_000);
   const lines = day
@@ -100,7 +135,7 @@ export function digestPreview(rows: readonly Json[], at: number): { lines: strin
     .flatMap((r) => text(r['text']).split('\n'))
     .filter(Boolean);
   return {
-    lines,
+    lines: uniqueLines(lines),
     nudged: day.filter((r) => r['kind'] === 'nudged').length,
     held: day.filter((r) => r['kind'] === 'held').length,
   };
