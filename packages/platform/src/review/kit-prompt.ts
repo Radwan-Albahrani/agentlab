@@ -43,7 +43,9 @@ Build in ${next}, never in ${a.kit}: running reviews use that one. Start from a 
 - Small general tools for what you listed, none about one pull request: a browser helper that opens a signed-in page
   (in the \`browser\` it is given, which is how an open page of \`qa-browser page\` uses it, else in the one at QA_BROWSER; what it answers
   or blocks for outside services goes through CDP Fetch patterns for those hosts, not context.route, which switches the
-  browser cache off for the whole app),
+  browser cache off for the whole app; closing its page keeps up to 3 for the script's next open, emptied: storage, cookies, routes and listeners
+  gone and the page loaded anew, since a new session fetches and compiles the whole app again; a page with what can't be
+  taken back, such as an init script or a fake clock, is really closed),
   stand-ins, test data. When up.sh knows the addresses, sign-in and variants, it also writes run/<name>/shots.json for
   \`qa-browser shots\` (run without a plan to see the format).
 - What did not change is not made twice: keep the built app and the migrated, seeded database in cache/, under the hash
