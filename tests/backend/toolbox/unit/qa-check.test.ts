@@ -35,6 +35,7 @@ const browser = {
       on: () => {},
       url: () => 'http://app/',
       goto: () => Promise.resolve(loads++),
+      evaluate: () => Promise.resolve('/list: button "Add"'),
       waitForTimeout: () => done,
       setContent: (html: string) => Promise.resolve(sheets.push(html)),
       screenshot: ({ path }: { path: string }) => {
@@ -95,6 +96,26 @@ describe('a file of checks', () => {
     expect(said).toContain('Failed: 1 wrong (head, base)');
   });
 
+  test('a check that did not find something says once what the page had', async () => {
+    const said = await run(`
+      for (const n of [1, 2]) check('lost ' + n, async () => { throw new Error('Timeout. waiting for button New'); });
+      check('wrong', async (page, { same }) => same(1, 2));
+      for (let i = 0; i < 6; i++) check('c' + i, async () => i);`);
+    expect(said.match(/the page had/g)).toHaveLength(1);
+    expect(said).toContain('the page had /list: button "Add"');
+  });
+
+  test('many that fail with the same words are tried again once, for all of them', async () => {
+    const same = `for (let i = 0; i < 5; i++) check('c' + i, async () => { tries++; if (tries < after) throw new Error('no menu'); }, { apps: ['head'] });
+      for (let i = 0; i < 9; i++) check('fine' + i, async () => 1, { apps: ['head'] });`;
+    const failed = await run(`let tries = 0; const after = 99; ${same}`);
+    expect(failed.match(/failed twice$/gm)).toHaveLength(1);
+    expect(failed.match(/not run again: "c0" failed twice/g)).toHaveLength(4);
+    expect(failed).toContain('Failed: c0 (head); c1 (head); c2 (head); c3 (head); c4 (head)');
+    const passed = await run(`let tries = 0; const after = 6; ${same}`);
+    expect(passed.match(/passed on a new page/g)).toHaveLength(5); // the first one passed, so the others got their turn
+  });
+
   test('each line comes as its check ends, before the slow ones are done', async () => {
     const said = await run(`
       check('1 slow', async () => { await new Promise((r) => setTimeout(r, 40)); }, { apps: ['head'] });
@@ -123,6 +144,13 @@ describe('its pages', () => {
     const before = opened.length;
     await run(checks, ['c1']);
     expect(opened).toHaveLength(before);
+  });
+
+  test('that no check waits for any more make room for other kinds', async () => {
+    await run(`for (let i = 0; i < 20; i++) check('c' + i, async () => i, { apps: ['head'], as: 'user' + i });`);
+    expect(opened).toHaveLength(20);
+    expect(pool.tabs.length).toBeLessThanOrEqual(6);
+    expect(closed).toBe(20 - pool.tabs.length + 1); // and the one the sheets are drawn on
   });
 
   test('come back with reset instead of a load, and are opened again when it fails or a check asks for it', async () => {

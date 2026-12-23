@@ -44,6 +44,11 @@ export QA_BROWSER_SELF
 limit=${QA_BROWSER_LIMIT:-120}
 # a run of checks is a step on pages of its own, which belong to its file
 if [[ "${mode}" == check ]]; then
+  # stopped halfway, a run loses its last results and every open page, and the next one starts cold
+  if [[ "$(cat "/proc/${PPID}/comm" 2>/dev/null)" == timeout ]]; then
+    echo "qa-browser: not run. Start it again without \`timeout\`: it prints each result as it comes and ends by itself." >&2
+    exit 2
+  fi
   file=$(readlink -f "${1:-}") || file=
   mode=page limit=600
   set -- "check-$(cksum <<<"${file}" | cut -d' ' -f1)" --check "${file}" "${@:2}"
