@@ -101,26 +101,26 @@ function same(actual: unknown, wanted: unknown): void {
     throw new Error(`${show(actual)}, not ${show(wanted)}`);
 }
 
+// Runs in the page, as text: what tests this file has no browser types.
+const OFFERED = `(() => {
+  const seen = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+  const layers = [...document.querySelectorAll('[role=dialog],[role=alertdialog],[role=menu],[role=listbox]')];
+  const layer = layers.findLast(seen);
+  const kinds = 'button,a[href],input,select,textarea,[role=button],[role=menuitem],[role=tab],[role=option],[role=switch]';
+  const all = [...(layer ?? document.body).querySelectorAll(kinds)].filter(seen);
+  // the page's own content ahead of the menus every page has
+  const own = all.filter((e) => e.closest('main') && !e.closest('nav'));
+  const found = [...own, ...all].map((e) => {
+    const name = e.getAttribute('aria-label') || e.textContent || e.getAttribute('placeholder') || e.title || '';
+    return (e.getAttribute('role') ?? e.tagName.toLowerCase()) + ' "' + name.replace(/\\s+/g, ' ').trim().slice(0, 40) + '"';
+  });
+  const where = location.pathname + (layer ? ', in the open ' + layer.getAttribute('role') : '');
+  return where + ': ' + [...new Set(found)].join(', ');
+})()`;
+
 // What can be used on the page by its names, in the open dialog or menu if there is one: the right name for a wrong selector.
 async function offered(page: Page): Promise<string> {
-  const names = await within(
-    page.evaluate(() => {
-      const seen = (e: Element) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
-      const layers = [...document.querySelectorAll('[role=dialog],[role=alertdialog],[role=menu],[role=listbox]')];
-      const layer = layers.findLast(seen);
-      const kinds =
-        'button,a[href],input,select,textarea,[role=button],[role=menuitem],[role=tab],[role=option],[role=switch]';
-      const all = [...(layer ?? document.body).querySelectorAll<HTMLElement>(kinds)].filter(seen);
-      // the page's own content ahead of the menus every page has
-      const own = all.filter((e) => e.closest('main') && !e.closest('nav'));
-      const found = [...own, ...all].map((e) => {
-        const name = e.getAttribute('aria-label') || e.textContent || e.getAttribute('placeholder') || e.title;
-        return `${e.getAttribute('role') ?? e.tagName.toLowerCase()} "${name.replace(/\s+/g, ' ').trim().slice(0, 40)}"`;
-      });
-      return `${location.pathname}${layer ? `, in the open ${layer.getAttribute('role')}` : ''}: ${[...new Set(found)].join(', ')}`;
-    }),
-    2000,
-  ).catch(() => '');
+  const names = await within(page.evaluate<string>(OFFERED), 2000).catch(() => '');
   return names.length > OFFERS ? `${names.slice(0, OFFERS)}...` : names;
 }
 
