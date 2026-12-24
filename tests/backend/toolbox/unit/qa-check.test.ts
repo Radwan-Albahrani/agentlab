@@ -24,7 +24,9 @@ const browser = {
   newContext: () => {
     const context = {
       setDefaultTimeout: () => {},
+      browser: () => browser,
       newPage: () => page,
+      on: () => {},
       close: () => {
         closed++;
         return done;
@@ -135,6 +137,18 @@ describe('a file of checks', () => {
 });
 
 describe('its pages', () => {
+  test('that a check opened itself are closed when it fails or runs late, and left to it when it passes', async () => {
+    const own = (name: string, then: string) =>
+      `check('${name}', async (page) => { await page.context().browser().newContext(); ${then} }, { apps: ['head'] });`;
+    await run(`${own('fine', '')} check('b', () => 1, { apps: ['head'] });`);
+    expect(closed).toBe(1); // the picture sheet's
+    closed = 0;
+    await run(
+      `${own('wrong', "throw new Error('no');")} ${Array.from({ length: 4 }, (_, i) => `check('c${i}', () => 1, { apps: ['head'] });`).join('')}`,
+    );
+    expect(closed).toBe(5); // the sheet's, the failed check's two pages, and those of its second try
+  });
+
   test('are shared by checks of the same kind, loaded again between them, and kept for the next run', async () => {
     const checks = `for (let i = 0; i < 9; i++) check('c' + i, async () => i, { apps: ['head'] }); check('ar', async () => 1, { apps: ['head'], as: 'ar' });`;
     await run(checks);

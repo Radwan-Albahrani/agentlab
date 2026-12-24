@@ -154,6 +154,29 @@ describe('the shared test browser', () => {
     expect(lines(at(own, { TEST_WORKER_INDEX: '0' }))).toEqual(['started']); // Playwright's test runner
   });
 
+  test('a headless launch runs on the Headless Shell when it is there, unless it needs an extension', () => {
+    const wrapper = join(home, 'chrome');
+    const [real, shell] = [join(home, 'chrome-bin'), join(home, 'shell')];
+    for (const [file, says] of [
+      [real, 'chrome'],
+      [shell, 'shell'],
+    ] as const)
+      writeFileSync(file, `#!/bin/bash\necho ${says}\n`, { mode: 0o755 });
+    const text = readFileSync(join(IMAGE, 'chrome-gpu'), 'utf8');
+    writeFileSync(wrapper, text.replace('/opt/google/chrome/chrome-bin', real), { mode: 0o755 });
+    const ran = (program: string, ...args: string[]) =>
+      lines(
+        Bun.spawnSync([wrapper, ...args], {
+          env: { ...browser(home), DISPLAY: '', CHROME_HEADLESS_SHELL: program },
+          timeout: 20_000,
+        }),
+      )[0];
+    expect(ran(shell, '--headless=new')).toBe('shell');
+    expect(ran(shell, 'about:blank')).toBe('chrome');
+    expect(ran(shell, '--headless=new', '--load-extension=/x')).toBe('chrome');
+    expect(ran(join(home, 'none'), '--headless=new')).toBe('chrome');
+  });
+
   test('a headless Chrome has a memory cap and goes first when memory runs out, the one people see does not', () => {
     const wrapper = join(home, 'chrome');
     const real = join(home, 'chrome-bin');

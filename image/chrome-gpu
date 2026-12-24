@@ -23,6 +23,11 @@ if [[ " $* " == *" --headless"* && " $* " == *" --remote-debugging-pipe "* && -z
     exit 1
   fi
 fi
+# Nobody sees a headless one, so it is the Headless Shell: a page is one process there instead of three (Chrome adds its
+# address bar's popup and an extension to each), under half the memory and twice as fast. Extensions need the real one.
+program=/opt/google/chrome/chrome-bin
+shell=${CHROME_HEADLESS_SHELL:-/opt/chrome-headless-shell/chrome-headless-shell}
+if [[ " $* " == *" --headless"* && " $* " != *" --load-extension"* && -x "${shell}" ]]; then program=${shell}; fi
 # A page that runs away ends its own Chrome at this many KB (each of its processes), and Chrome is what goes first when
 # memory runs out: never the chats. The browser people see is left alone.
 if [[ " $* " == *" --headless"* ]]; then
@@ -35,4 +40,4 @@ if [[ -e /dev/dxg && -d /usr/lib/wsl/lib ]]; then
   [[ " $* " != *" --headless"* ]] || set -- --disable-gpu-compositing "$@"
   set -- --ignore-gpu-blocklist --use-gl=angle --use-angle=gl "$@"
 fi
-exec -a "$0" /opt/google/chrome/chrome-bin "$@"
+exec -a "$0" "${program}" "$@"
