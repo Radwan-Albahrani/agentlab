@@ -330,6 +330,8 @@ export default function NeedsYou() {
   const { live } = useLive();
   const wide = useWide();
   const now = useNow();
+  const [allLive, setAllLive] = useState(false);
+  const short = wide ? 4 : 3; // how many the Working now strip shows before "Show all"
   const needs = overview.data?.needs ?? [];
   const snoozed = overview.data?.snoozed ?? {};
   const until = (r: InboxRow) => snoozed[rowKey(r)] ?? 0;
@@ -436,7 +438,7 @@ export default function NeedsYou() {
         <Stack gap="section" label="Working now">
           <SectionHeader title="Working now" count={live.length} />
           <Tiles>
-            {live.slice(0, wide ? 4 : 2).map((l) => (
+            {(allLive ? live : live.slice(0, short)).map((l) => (
               <LiveCard
                 key={l.key}
                 mark={<AgentMark name={l.agent} host={l.host} hues={nav?.colors} />}
@@ -452,6 +454,17 @@ export default function NeedsYou() {
               />
             ))}
           </Tiles>
+          {live.length > short && (
+            <Group>
+              <Row
+                variant="action"
+                title={allLive ? 'Show less' : `Show all (${live.length})`}
+                render={press(() => {
+                  setAllLive(!allLive);
+                })}
+              />
+            </Group>
+          )}
         </Stack>
       )}
       {overview.isPending ? (

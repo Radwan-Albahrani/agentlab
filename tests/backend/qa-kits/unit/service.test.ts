@@ -131,6 +131,16 @@ describe('what a repository has', () => {
 });
 
 describe('making', () => {
+  test('now names the kit being made, from its record alone', async () => {
+    const s = service();
+    expect(await Effect.runPromise(s.now)).toEqual({ making: null });
+    await Effect.runPromise(s.make(REPO));
+    await launched();
+    expect(await Effect.runPromise(s.now)).toEqual({
+      making: { repo: REPO, thread: 'thread-1', since: NOW, link: 't3code://threads/env/thread-1' },
+    });
+  });
+
   test('one chat at a time, and a second ask finds the running one', async () => {
     const s = service();
     expect(await Effect.runPromise(s.make(REPO))).toBe('');

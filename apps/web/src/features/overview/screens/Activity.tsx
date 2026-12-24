@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { useActivity } from '@/shared/api/queries';
+import { useActivity, useNav } from '@/shared/api/queries';
 import type { ActivityFilter } from '@agentlab/core/hub-parts';
 import { plural } from '@/shared/utils/format';
 import { EmptyState, Group, Icon, Row, SkeletonRows, Status, ChipMenu, Inline, press, Screen } from '@agentlab/ui';
@@ -28,6 +28,10 @@ export default function Activity() {
   const read = useActivity(show, page);
   const d = read.data;
   const pages = d ? Math.max(1, Math.ceil(d.total / PAGE)) : 1;
+  const hasCompanions = !!useNav().data?.agents.some((a) => a.mine && a.companions.length > 0);
+  const filters = FILTERS.filter(
+    (f) => f.value !== 'companions' || hasCompanions || (d?.counts.companions ?? 0) > 0 || show === 'companions',
+  );
   return (
     <Screen
       title="Activity"
@@ -39,7 +43,7 @@ export default function Activity() {
           label="Show"
           icon="filter"
           value={show}
-          options={FILTERS.map((f) => ({ value: f.value, label: d ? `${f.label} · ${d.counts[f.value]}` : f.label }))}
+          options={filters.map((f) => ({ value: f.value, label: d ? `${f.label} · ${d.counts[f.value]}` : f.label }))}
           onChange={(v) => {
             setShow(v);
             setPage(0);

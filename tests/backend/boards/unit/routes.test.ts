@@ -219,6 +219,37 @@ describe('scope', () => {
     expect((await post(a, '/api/docket/resume', as(OMAR), { issue: 'ENG-1' })).status).toBe(400); // dismissed: Start it
   });
 
+  test('working: the runs of every board of the viewer, and how their own agents’ ended', async () => {
+    const w = world();
+    const team = await teamBoard(w);
+    const own = createBoard(w.ctx, person(OMAR), 'private', 'OM', 'Omar’s own');
+    const issueOn = async (board: typeof team, title: string) => {
+      const on = {
+        ...board,
+        pipeline: await setPipeline(w.ctx, person(board.owner || SARA), board.id, { repo: 'acme/app' }),
+      };
+      const ready = w.ctx.boards.statuses(board.id).find((s) => s.role === 'ready')?.id ?? '';
+      return createIssue(w.ctx, person(OMAR), on, { title, assignee: { kind: 'agent', agent: 'omar' }, status: ready });
+    };
+    await issueOn(team, 'Team run');
+    const mine = await issueOn(own, 'Own run');
+    const a = app(w);
+    const titles = async (email: string) =>
+      ((await get(a, '/api/docket/working', as(email))).body['runs'] as { card: { title: string } }[])
+        .map((r) => r.card.title)
+        .toSorted();
+    expect(await titles(OMAR)).toEqual(['Own run', 'Team run']);
+    expect(await titles(SARA)).toEqual(['Team run']); // never Omar's private board
+    expect(await titles(ADA)).toEqual([]); // an admin on neither board
+    const runId = runOf(w.ctx, mine)?.id ?? '';
+    await report(w.ctx, 'omar', { runId, stage: 'failed', atMs: w.clock.now, detail: 'broke' });
+    expect(await titles(OMAR)).toEqual(['Team run']);
+    expect((await get(a, '/api/docket/ended', as(OMAR))).body['runs']).toMatchObject([
+      { title: 'Own run', stage: 'failed', agent: 'omar' },
+    ]);
+    expect((await get(a, '/api/docket/ended', as(SARA))).body['runs']).toEqual([]);
+  });
+
   test('the tools route lists every tool and the viewer’s own agents’ sets only', async () => {
     const w = world();
     const board = await teamBoard(w);

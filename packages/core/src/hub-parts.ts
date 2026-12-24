@@ -34,6 +34,7 @@ export const Event = z.object({
   ok: z.boolean().optional(),
   source: z.string().optional(),
   group: ActivityFilter.optional(), // what it is about, on the feed
+  href: z.string().optional(), // the page it opens
 });
 export type Event = z.infer<typeof Event>;
 

@@ -17,7 +17,7 @@ import type { Output } from '@agentlab/core';
 import { docket } from '@agentlab/core/docket';
 import { DEFAULT_SETTINGS, type ModelSettings } from '@agentlab/core/models';
 import type { KeepaliveView } from '@agentlab/core/keepalive';
-import type { QaKits } from '@agentlab/core/qa-kits';
+import type { QaKitNow, QaKits } from '@agentlab/core/qa-kits';
 import { modelsView } from './models.ts';
 import { diskOf, summarize } from '@agentlab/core/storage';
 import {
@@ -335,6 +335,9 @@ export class Upstream {
   docketNeeds: Record<string, Partial<Output<typeof docket.needs>>> = {};
   docketAsked: { method: string; url: string; headers: Record<string, string>; body: string }[] = [];
   docketNeedsAsked = 0; // Home's counts, asked
+  docketWorking: Record<string, Partial<Output<typeof docket.working>>> = {};
+  docketEnded: Record<string, Output<typeof docket.ended>> = {};
+  kits: Record<string, QaKitNow['making']> = {}; // the QA kit each agent's chat is making
   accountsKeys: [string, string][] = []; // each call on an agent's Accounts app: the agent and the key it carried
   modelSettings: Record<string, ModelSettings> = {}; // each agent's saved model settings (Token efficiency mode on by default)
   keepalive: Record<string, boolean> = {}; // whether each agent keeps its usage windows running (off by default)
@@ -580,6 +583,7 @@ export class Upstream {
     });
     serve(app, accounts.keepalive, () => Promise.resolve(this.keepaliveView(agent)));
     serve(app, accounts.qaKits, () => Promise.resolve(this.qaKits()));
+    serve(app, accounts.qaKitNow, () => Promise.resolve({ making: this.kits[agent] ?? null }));
     serve(app, accounts.qaKitAct, (input) => {
       did('/api/qa-kits', input);
       return Promise.resolve({ message: 'Started.' });
@@ -1023,8 +1027,14 @@ export class Upstream {
     if (this.docketApp) return this.docketApp;
     const app = Fastify();
     useContracts(app);
+    const user = (req: { headers: Record<string, string | string[] | undefined> }) =>
+      String(req.headers['x-agentlab-user'] ?? '').toLowerCase();
+    serve(app, docket.working, (_input, req) =>
+      Promise.resolve({ runs: [], mentions: [], ...this.docketWorking[user(req)] }),
+    );
+    serve(app, docket.ended, (_input, req) => Promise.resolve(this.docketEnded[user(req)] ?? { runs: [] }));
     serve(app, docket.needs, (_input, req) => {
-      const who = String(req.headers['x-agentlab-user'] ?? '').toLowerCase();
+      const who = user(req);
       this.docketNeedsAsked++;
       return Promise.resolve({
         asks: [],

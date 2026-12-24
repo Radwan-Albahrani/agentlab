@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Event, Tone } from '@agentlab/core/hub-parts';
-import { ago, capitalize } from '@/shared/utils/format';
-import { Group, Row, GlyphTile, press } from '@agentlab/ui';
+import { ago, agoShort, capitalize } from '@/shared/utils/format';
+import { Group, Row, GlyphTile, page, press } from '@agentlab/ui';
 
 interface Kind {
   word: string;
@@ -28,6 +28,9 @@ const KINDS: Record<string, Kind> = {
   retry: { word: 'Retry', icon: 'restart', tone: 'warn' },
   alert: { word: 'Alert', icon: 'alert', tone: 'warn' },
   failed: { word: 'Failed', icon: 'close', tone: 'bad' },
+  merged: { word: 'Merged', icon: 'check', tone: 'ok' },
+  stopped: { word: 'Stopped', icon: 'close' },
+  watch: { word: 'Watch ended', icon: 'eye', tone: 'ok' },
 };
 
 const FAILED: Kind = { word: 'Failed', icon: 'close', tone: 'bad' };
@@ -44,7 +47,9 @@ export function EventRow({ e, source }: { e: Event; source?: boolean }) {
       icon={<GlyphTile icon={kind.icon} tone={kind.tone} />}
       title={e.to ? `${e.title} → ${e.to}` : e.title}
       detail={about}
-      value={ago(e.at)}
+      value={(source ? agoShort : ago)(e.at)}
+      render={e.href ? page(e.href) : undefined}
+      wrap={Boolean(e.href)}
     />
   );
 }

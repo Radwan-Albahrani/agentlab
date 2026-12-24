@@ -23,6 +23,7 @@ import { readFromWire } from './utils/wire.ts';
 export const SUMMARY_FRESH = 15_000; // ms
 export const SUMMARY_KEEP = 600_000; // ms
 export const PAGE_FRESH = 2_000; // ms: what a page of the agent shows, asked again behind every look
+export const KITS_FRESH = 10_000; // ms: a QA kit being made takes minutes
 export const ASKS_TIMEOUT = 2_000; // ms: an agent that hangs never holds the menu's Needs you number
 
 type Calls = typeof accounts;
@@ -64,6 +65,9 @@ export interface AgentsApi {
   // a count younger than SUMMARY_FRESH as is, an older one at once while a new one is fetched; an agent that doesn't
   // answer within ASKS_TIMEOUT keeps its last count (0 at first)
   watchAsks(agent: string): Promise<number>;
+  // the QA kit a chat is making (contracts' `accounts.qaKitNow`), kept a few seconds; an agent that doesn't answer keeps
+  // the last one (none at first)
+  kitNow(agent: string): Promise<Output<Calls['qaKitNow']>['making']>;
   // starts a watch or acts on one; a refusal carries the agent's why. Its kept asks count is dropped
   watch(
     agent: string,
@@ -105,6 +109,7 @@ export class AgentsClient extends Context.Service<AgentsClient, AgentsApi>()('ag
     const asks = keptFor<number>(['nav'], SUMMARY_FRESH); // its PR watches' asks
     const failedJobs = keptFor<JobView[]>(['overview']);
     const watchLists = keptFor<Output<typeof watchOwner.list>>(['watches', 'overview', 'nav']);
+    const kits = keptFor<Output<Calls['qaKitNow']>['making']>(['now'], KITS_FRESH);
     const reads = new Map(KEPT_READS.map(([call, screens]) => [call, keptFor<unknown>(screens)]));
 
     // Each call carries the agent's Accounts key: the companions on its network have none.
@@ -128,6 +133,7 @@ export class AgentsClient extends Context.Service<AgentsClient, AgentsApi>()('ag
 
     const forget = (agent: string): void => {
       cards.forget(agent);
+      kits.forget(agent);
       for (const held of reads.values()) held.forget(agent);
     };
     const forgetWatches = (agent: string): void => {
@@ -210,6 +216,17 @@ export class AgentsClient extends Context.Service<AgentsClient, AgentsApi>()('ag
             .needs({})
             .then(
               (r) => r.asks,
+              () => before,
+            ),
+        );
+      },
+      kitNow: (agent) => {
+        const before = kits.last(agent) ?? null;
+        return kits.get(agent, () =>
+          client(accounts, options(agent, self.asksTimeoutMs))
+            .qaKitNow({})
+            .then(
+              (r) => r.making,
               () => before,
             ),
         );

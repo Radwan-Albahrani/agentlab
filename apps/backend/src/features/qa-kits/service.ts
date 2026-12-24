@@ -1,7 +1,7 @@
 // The QA kits: what each repository has, the one chat at a time that makes one, and what became of it. Each run is
 // recorded, so after a restart its chat is read again.
 import { Context, Effect, Layer, Semaphore } from 'effect';
-import type { QaKit, QaKits } from '@agentlab/core/qa-kits';
+import type { QaKit, QaKitNow, QaKits } from '@agentlab/core/qa-kits';
 import { kitPrompt } from '@agentlab/platform/review/kit-prompt';
 import { errorText } from '@agentlab/platform/utils/text';
 import { MINUTE_MS } from '@agentlab/platform/utils/time';
@@ -29,6 +29,8 @@ export class QaKitsService extends Context.Service<
   QaKitsService,
   {
     readonly list: Effect.Effect<QaKits>;
+    // the kit being made, from its record alone (the hub's Home polls it)
+    readonly now: Effect.Effect<QaKitNow>;
     // '' when a chat is on its way (or already was for this repository), else why not
     readonly make: (repo: string) => Effect.Effect<string>;
     readonly stop: (repo: string) => Effect.Effect<string>;
@@ -160,6 +162,16 @@ export class QaKitsService extends Context.Service<
         const repos = yield* Effect.forEach(yield* host.projects, view);
         return { repos };
       }),
+      now: Effect.map(runs.making(), ([run]) => ({
+        making: run
+          ? {
+              repo: run.repo,
+              thread: run.thread,
+              since: run.startedMs,
+              link: run.thread ? chats.link(run.thread) : '',
+            }
+          : null,
+      })),
       make,
       stop,
       follow: Effect.gen(function* follow() {
