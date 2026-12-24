@@ -38,10 +38,10 @@ async function inTurn<R>(k: string, fn: () => Promise<R>): Promise<R> {
   }
 }
 
-// The task goes on in the chat that did the watch's work, so the owner talks to the one that wrote the fix; '' when that
-// chat is gone or not this companion's (a new one starts instead).
+// The task goes on in the watch's own chat when that has the context: it looks into the PR's problems and has them fixed.
+// '' when it doesn't, or is gone or not this companion's (a new chat starts instead).
 async function goOnInWatch(task: Task, d: StartData): Promise<string> {
-  const thread = await t3.watchChat(d.watch);
+  const thread = await t3.watchChat(d.watch, d.hit);
   const at = thread ? (await t3.states([thread]))[thread] : undefined;
   if (!at || at.closed) return '';
   const { prs, workers } = await t3.snapshot(thread, task.start); // what the chat already had is no news of this task

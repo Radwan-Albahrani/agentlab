@@ -189,6 +189,7 @@ export const watchNotices = sqliteTable(
     text: text('text').notNull(),
     owner: text('owner').notNull().default(''), // its words in the owner's own chat, '' for the same
     about: text('about').notNull().default(''), // what was found, for the task the owner's reply starts
+    hit: text('hit').notNull().default(''), // the problem it is about, '' for the watch as a whole
     called: jsonColumn('called', Called.nullable()),
     author: jsonColumn('author', NoticeAuthor.nullable()),
     buttons: jsonColumn('buttons', z.array(NoticeButton)).notNull().default([]),

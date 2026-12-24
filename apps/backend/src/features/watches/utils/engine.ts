@@ -959,7 +959,8 @@ async function followFix(d: WatchDeps, id: string, hit: store.HitRow): Promise<b
     store.log(d, id, by, `closed the fix ${pr.url} on GitHub without merging`);
   } else if (pr?.head && pr.head !== c.sha) {
     const thread = must(d, id).thread;
-    if (!adopted && thread && (await d.chats.running(thread))) return false; // still changing it: reviewed once it is done
+    // still changing it, itself or through a helper: reviewed once they are done
+    if (!adopted && thread && ((await d.chats.running(thread)) || (await helpersOf(d, thread)).length)) return false;
     store.moveFixRow(d, hit.id, { type: 'moved', sha: pr.head });
     store.log(d, id, 'agentlab', `the fix ${pr.url} has a new commit: reviewing it again`);
     await d.jobs.add('watch-fix', { watchId: id, hitId: hit.id }, headJob(hit.id, pr.head));
@@ -1614,6 +1615,7 @@ function tellHit(
   store.notify(d, hit.watchId, kind, say(h), buttons, {
     owner: say({ ...h, title: hit.title }),
     about: prompts.aboutHit(store.hitRow(d, hit.id) ?? hit),
+    hit: hit.id,
     ...(tone && { tone }),
   });
 }

@@ -140,16 +140,16 @@ function hangs(n: Notice, channel: string, thread: string): void {
   const at = key(channel, thread);
   const { [at]: _, ...others } = state.watch_threads ?? {};
   const title = `${n.pr.repo}#${n.pr.number}`;
-  const all = Object.entries({ ...others, [at]: { watch: n.watch, pr: n.pr.url, title, about: n.about } });
+  const all = Object.entries({ ...others, [at]: { watch: n.watch, hit: n.hit, pr: n.pr.url, title, about: n.about } });
   state.watch_threads = Object.fromEntries(all.slice(-THREADS_KEPT));
   save();
 }
 
 // The notice the owner's words in this thread of their own chat answer: what it said, for the brief of their task, and
-// its watch, whose chat they go on in; null when no notice is there.
-export function aboutThread(channel: string, thread: string): { watch: string; about: string } | null {
+// its watch and problem, which decide the chat they go on in; null when no notice is there.
+export function aboutThread(channel: string, thread: string): { watch: string; hit: string; about: string } | null {
   const n = state.watch_threads?.[key(channel, thread)];
-  return n ? { watch: n.watch, about: briefs.noticeAbout(n) } : null;
+  return n ? { watch: n.watch, hit: n.hit, about: briefs.noticeAbout(n) } : null;
 }
 
 const CANT_POST = /channel_not_found|not_in_channel|is_archived/;

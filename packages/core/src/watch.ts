@@ -145,6 +145,7 @@ export const Notice = z.object({
   text: z.string(),
   owner: z.string().default(''), // its words in the owner's own chat, naming what broke ('': the same as `text`)
   about: z.string().default(''), // what the checks and the triage found, for the task the owner's reply to it starts
+  hit: z.string().default(''), // the problem it is about, '' for the watch as a whole
   pr: z.object({ title: z.string(), url: z.string(), repo: z.string(), number: z.number().int() }), // its title made plain
   hub: z.string(), // the watch's card on the hub, a link for the owner only ('' unknown)
   called: Called.nullable(), // null: the owner's own chat
@@ -396,11 +397,12 @@ export const watchBridge = {
   }),
   taken: call({ method: 'POST', path: '/api/watch/notices/taken', input: z.object({ id: z.string() }), output: Done }),
   act: call({ method: 'POST', path: '/api/watch/act', input: ActInput, output: z.object({ message: z.string() }) }),
-  // the T3 chat that did the watch's work, for the owner's reply under one of its notices; '' when it has none
+  // the T3 chat the owner's reply under a notice goes on in: the watch's own, '' when it has none or when the notice's
+  // problem (`hit`) isn't the PR's and the watch built nothing for it
   chat: call({
     method: 'POST',
     path: '/api/watch/chat',
-    input: z.object({ id: z.string() }),
+    input: z.object({ id: z.string(), hit: z.string().default('') }),
     output: z.object({ thread: z.string() }),
   }),
 } as const;

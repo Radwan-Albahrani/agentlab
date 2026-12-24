@@ -131,6 +131,12 @@ export function hitRow(s: Store, id: string): HitRow | undefined {
   return row && completeHit(row);
 }
 
+// A problem the triage said isn't the PR's, with no fix the watch wrote or took on: its chat has nothing to go on with.
+export function notItsOwn(s: Store, id: string): boolean {
+  const c = hitRow(s, id)?.fixContext;
+  return (c?.verdict === 'not_ours' || c?.verdict === 'noise') && !c.pr;
+}
+
 // Whether the hit's fix takes that event now.
 export function fixCan(row: HitRow, event: FixEvent): boolean {
   if (!row.fixState || !row.fixContext) return false;
@@ -223,7 +229,7 @@ export function notify(
   kind: NoticeKind,
   text: string,
   buttons: NoticeButton[] = [],
-  more: { author?: string; owner?: string; about?: string; tone?: NoticeTone } = {},
+  more: { author?: string; owner?: string; about?: string; hit?: string; tone?: NoticeTone } = {},
 ): void {
   const row = watchRow(s, watchId);
   if (!row) return;
@@ -236,6 +242,7 @@ export function notify(
     text,
     owner: more.owner ?? '',
     about: more.about ?? '',
+    hit: more.hit ?? '',
     called: row.called,
     author: row.author && FOR_AUTHOR.has(kind) ? { login: row.author, text: more.author ?? text } : null,
     buttons,
