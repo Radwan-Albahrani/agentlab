@@ -90,7 +90,7 @@ beforeEach(async () => {
       next: () => Promise.resolve(null),
     },
     workspace: { repos: () => Promise.resolve([]), files: () => Promise.resolve([]), about: () => '' },
-    hasBot: () => true,
+    runs: {} as WatchDeps['runs'],
     pausedUntil: () => Promise.resolve(undefined),
     pollMs: 5,
     stopped: new AbortController().signal,
