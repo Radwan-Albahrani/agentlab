@@ -1225,7 +1225,11 @@ describe('the checks', () => {
     const { id } = await triagedOurs();
     const { setup: before, thread: own } = row(id);
     expect([before, own]).toEqual(['thread-1', 'thread-2']); // what set it up is not what decides
-    expect(rig.t3.grouped.map(([thread]) => thread)).toEqual(['thread-1', 'check-1', 'thread-2']);
+    expect(rig.t3.grouped).toEqual([
+      ['thread-1', []],
+      ['check-1', ['thread-1']], // beside the setup chat, in the group the owner has it in
+      ['thread-2', ['thread-1']],
+    ]);
     expect(new Set(rig.t3.ownSettled)).toEqual(new Set([before, own])); // out of the list while the watch goes on
   });
 

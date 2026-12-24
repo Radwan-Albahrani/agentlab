@@ -1,8 +1,8 @@
 // Where a watch's T3 chats are opened and put out of the owner's active list: the agent's own chats, whose records (the
 // watch and its check rows) live in the agent's Accounts database, so the companion's chat-state manager does not reach
 // them. The rule is the same one, written here once: a check chat is the agent's read-only worker, so it is settled the
-// moment its answer is read (T3 unsettles it for the next check's message); a watch's own chat is settled each time its
-// turn is done, so it is listed only while it works, and once the watch is over. All of them share one group of the
+// moment its answer is read (T3 unsettles it for the next check's message); a watch's setup chat and its own are settled each time their
+// turn is done, so each is listed only while it works, and once the watch is over. All of them share one group of the
 // list. scripts/arch-check.ts lets only this file (and the mention and run effects) open or settle such a chat.
 import type { Tier } from '@agentlab/core/models';
 import type { WatchDeps } from './engine.ts';
@@ -15,7 +15,7 @@ export function startWatchChat(d: WatchDeps, project: string, title: string, pro
 
 // A chat just opened, put with the other watches' chats: in the group the owner has them in, whatever they named it.
 export async function groupChat(d: WatchDeps, thread: string): Promise<void> {
-  const others = store.allWatches(d, 200).flatMap((w) => (w.thread ? [w.thread] : []));
+  const others = store.allWatches(d, 200).flatMap((w) => [w.setup, w.thread].filter(Boolean));
   await d.t3.group(thread, others).catch(() => undefined);
 }
 
