@@ -9,6 +9,7 @@ import { WatchesRepository } from './repository.ts';
 import { act, asksOf, connectorList, hubOf, start, startMany, type StartIn, type StartManyIn } from './utils/engine.ts';
 import { WatchesHostService } from './host.service.ts';
 import { chatText } from './utils/prompts.ts';
+import { hitRow, type HitRow } from './utils/store.ts';
 import { groupOf, shownView } from './utils/view.ts';
 import { watchOver } from './watch.machine.ts';
 
@@ -16,6 +17,12 @@ const CARRIER_GONE_MS = 5 * MINUTE_MS; // companions look every 20 s
 
 export type Started = Awaited<ReturnType<typeof start>>;
 export type StartedMany = Awaited<ReturnType<typeof startMany>>;
+
+// A problem the triage said isn't the PR's, with no fix the watch wrote or took on: its chat has nothing to go on with.
+const notItsOwn = (hit: HitRow | undefined): boolean => {
+  const c = hit?.fixContext;
+  return (c?.verdict === 'not_ours' || c?.verdict === 'noise') && !c.pr;
+};
 
 const failed = (error: unknown): Error =>
   error instanceof Error ? error : new WatchStepFailed({ message: String(error) });
@@ -41,8 +48,9 @@ export class WatchesService extends Context.Service<
     readonly companionOf: (id: string) => Effect.Effect<{ companion: string; over: boolean } | undefined>;
     // whether T3 chat `thread` is the own chat of a watch the companion `caller` was asked for or carries the notices of
     readonly chatIsOf: (thread: string, caller: string) => Effect.Effect<boolean>;
-    // that chat of watch `id` for `caller`: '' when it has none, undefined when the watch is not the companion's
-    readonly chatFor: (id: string, caller: string) => Effect.Effect<string | undefined>;
+    // the chat a reply about watch `id` (its problem `hit`, '' for the watch as a whole) goes on in, for `caller`: the
+    // watch's own, '' when it has none or doesn't have the context, undefined when the watch is not the companion's
+    readonly chatFor: (id: string, hit: string, caller: string) => Effect.Effect<string | undefined>;
     // the notices waiting for the companion `caller`: its own and, for one companion at a time, those of watches asked from
     // T3 or the hub
     readonly noticesFor: (caller: string) => Effect.Effect<Notice[]>;
@@ -86,7 +94,12 @@ export class WatchesService extends Context.Service<
           (w) => w && { companion: w.called?.companion ?? carrier.id, over: watchOver(w.state) },
         ),
       chatIsOf: (thread, caller) => Effect.map(repo.ofChat(thread), (w) => w !== undefined && speaksThrough(w, caller)),
-      chatFor: (id, caller) => Effect.map(repo.get(id), (w) => (w && speaksThrough(w, caller) ? w.thread : undefined)),
+      chatFor: (id, hit, caller) =>
+        Effect.gen(function* chatFor() {
+          const w = yield* repo.get(id);
+          if (!w || !speaksThrough(w, caller)) return undefined;
+          return notItsOwn(hit ? hitRow(d, hit) : undefined) ? '' : w.thread;
+        }),
       noticesFor: (caller) =>
         Effect.gen(function* noticesFor() {
           const mine = carries(caller);
@@ -96,9 +109,9 @@ export class WatchesService extends Context.Service<
             const w = yield* repo.get(n.watchId);
             if (!w) continue;
             const pr = { title: chatText(w.title, 100), url: w.url, repo: w.repo, number: w.number };
-            const { id, kind, tone, text, owner, about, called, buttons, author } = n;
+            const { id, kind, tone, text, owner, about, hit, called, buttons, author } = n;
             const hub = hubOf(d.ctx, n.watchId);
-            out.push({ id, watch: n.watchId, kind, tone, text, owner, about, pr, hub, called, buttons, author });
+            out.push({ id, watch: n.watchId, kind, tone, text, owner, about, hit, pr, hub, called, buttons, author });
           }
           return out;
         }),

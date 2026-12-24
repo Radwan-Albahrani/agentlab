@@ -393,7 +393,13 @@ export const Invite = z.strictObject({
 export type Invite = z.infer<typeof Invite>;
 
 // The PR watch notice under which the owner may write back.
-export const NoticeAt = z.strictObject({ watch: z.string(), pr: z.string(), title: z.string(), about: z.string() });
+export const NoticeAt = z.strictObject({
+  watch: z.string(),
+  hit: z.string().default(''),
+  pr: z.string(),
+  title: z.string(),
+  about: z.string(),
+});
 export type NoticeAt = z.infer<typeof NoticeAt>;
 
 // Everything state.ts keeps: tasks by key, the rest one record per key. The Python companion's review_queue is not

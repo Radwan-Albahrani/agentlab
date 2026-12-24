@@ -1952,6 +1952,7 @@ describe('triage, the looks and the fix run on the standard tier', () => {
     await engine.wake(rig.d, { watchId: id }, noop);
     expect(rig.sent.at(-1)).toContain('The PR claims it stops the payment timeouts, and a check saw it not working');
     expect(notices().at(-1)?.[1]).toBe(`#123: "stops the payment timeouts" isn’t working, but not because of this PR.`);
+    expect(store.waitingNotices(rig.d).at(-1)?.hit).toBe(`${id}/claim/retry`); // what a reply to it is about
   });
 });
 
@@ -2579,6 +2580,12 @@ describe('the fix', () => {
     await engine.release(rig.d, { watchId: id });
     expect([fix()?.fixState, fix()?.fixContext?.sha]).toEqual(['waiting_owner', 'h131']);
     rig.d.chats.running = running;
+    const runs = rig.d.chats.runs.bind(rig.d.chats);
+    const going = [{ thread: 'T_HELPER', status: 'running', started: rig.ctx.clock }];
+    rig.d.chats.runs = () => Promise.resolve({ going, last: 'completed', ended: 0, restarted: 0 }); // its helper is
+    await engine.release(rig.d, { watchId: id });
+    expect([fix()?.fixState, fix()?.fixContext?.sha]).toEqual(['waiting_owner', 'h131']);
+    rig.d.chats.runs = runs;
     await engine.release(rig.d, { watchId: id });
     expect([fix()?.fixState, fix()?.fixContext?.sha]).toEqual(['pr_open', 'h132']);
     await engine.fix(rig.d, { watchId: id, hitId: hit }, noop);

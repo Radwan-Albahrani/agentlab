@@ -223,7 +223,7 @@ export function notify(
   kind: NoticeKind,
   text: string,
   buttons: NoticeButton[] = [],
-  more: { author?: string; owner?: string; about?: string; tone?: NoticeTone } = {},
+  more: { author?: string; owner?: string; about?: string; hit?: string; tone?: NoticeTone } = {},
 ): void {
   const row = watchRow(s, watchId);
   if (!row) return;
@@ -236,6 +236,7 @@ export function notify(
     text,
     owner: more.owner ?? '',
     about: more.about ?? '',
+    hit: more.hit ?? '',
     called: row.called,
     author: row.author && FOR_AUTHOR.has(kind) ? { login: row.author, text: more.author ?? text } : null,
     buttons,

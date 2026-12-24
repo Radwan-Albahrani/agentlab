@@ -30,7 +30,8 @@ export const TurnData = z.discriminatedUnion('kind', [
     chan: z.string(),
     guest: z.string(),
     opening: Opening.nullable(),
-    watch: z.string().default(''), // the PR watch whose notice this answers: the task goes on in the watch's own chat
+    watch: z.string().default(''), // the PR watch whose notice this answers: the task goes on in its chat when it has the context
+    hit: z.string().default(''), // the problem that notice was about
     thread: z.string().default(''), // the checkpoint: the chat this start opened
   }),
   z.object({
