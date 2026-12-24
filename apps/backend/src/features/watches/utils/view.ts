@@ -101,7 +101,7 @@ export async function viewOf(
     limitUntil: w.context.limitUntil,
     rollbackAt: w.context.rollbackAt,
     why: w.context.why,
-    thread: w.thread,
+    thread: w.thread || w.setup,
     models: w.models,
     release: config ? signalWords(config.release) : '',
     plan: {

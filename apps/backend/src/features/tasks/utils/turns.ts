@@ -1,4 +1,5 @@
 // Runs the turn job: a message to T3 for a task, its start or a follow-up, one turn at a time per task.
+import type { WatchChat } from '@agentlab/core/watch';
 import { handle } from '@agentlab/platform/queue';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { stamp } from '@agentlab/platform/utils/time';
@@ -40,8 +41,7 @@ async function inTurn<R>(k: string, fn: () => Promise<R>): Promise<R> {
 
 // The task goes on in the watch's own chat when that has the context: it looks into the PR's problems and has them fixed.
 // '' when it doesn't, or is gone or not this companion's (a new chat starts instead).
-async function goOnInWatch(task: Task, d: StartData): Promise<string> {
-  const { thread, record } = await t3.watchChat(d.watch, d.hit);
+async function goOnInWatch(task: Task, d: StartData, { thread, record }: WatchChat): Promise<string> {
   const at = thread ? (await t3.states([thread]))[thread] : undefined;
   if (!at || at.closed) return '';
   const { prs, workers } = await t3.snapshot(thread, task.start); // what the chat already had is no news of this task
@@ -59,9 +59,12 @@ async function runStart(d: StartData, job: Job): Promise<void> {
   const task = taskOf(d.task);
   if (!task) return; // dropped meanwhile
   let tid = d.thread || task.thread;
+  let message = d.message;
   if (!tid && d.watch) {
     try {
-      tid = await goOnInWatch(task, d);
+      const chat = await t3.watchChat(d.watch, d.hit);
+      tid = await goOnInWatch(task, d, chat);
+      if (!tid) message = briefs.withRecord(d.message, chat.record);
     } catch (error) {
       if (lastTry(job)) await startFailed(task, d, errorText(error));
       throw error;
@@ -73,7 +76,7 @@ async function runStart(d: StartData, job: Job): Promise<void> {
       { type: 'task', key: d.task },
       d.project,
       d.title,
-      d.message,
+      message,
       job.id ?? turnId(d.task, task.trigger_ts),
       d.tier === 'standard' ? 'leafy' : 'default',
     );

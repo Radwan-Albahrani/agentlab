@@ -154,7 +154,8 @@ export const Notice = z.object({
 });
 export type Notice = z.infer<typeof Notice>;
 
-// Where the owner's reply under a notice goes on: the watch's own chat and the file with its record, '' for a new chat.
+// Where the owner's reply under a notice goes on: the watch's own chat ('' for a new one), and the file with
+// its record for that chat to read.
 export const WatchChat = z.object({ thread: z.string(), record: z.string().default('') });
 export type WatchChat = z.infer<typeof WatchChat>;
 
@@ -328,7 +329,7 @@ export const WatchView = z.object({
   limitUntil: EpochMs, // the reset of the last usage limit that held it, 0 if none (its window was moved out by the wait)
   rollbackAt: EpochMs,
   why: z.string(), // why it is done, stopped or expired
-  thread: z.string(), // its T3 chat: the exploration, triage and the fix
+  thread: z.string(), // its T3 chat, which decides on what is found; the one that set it up until then
   models: z.object({ explore: z.string(), look: z.string() }), // the model its exploration and its looks ran on
   release: z.string(), // how it knows the PR is live, in words: "a GitHub deployment to production succeeds"
   // what its checks read (each connector with its read tools by name, the ones an Allow covers) and what else they

@@ -1238,8 +1238,9 @@ test("a watch whose chat is gone or archived, or one this companion can't write 
   const opened = spyOn(t3, 'startThread').mockResolvedValue(['T_NEW', '']);
   const notice = { watch: 'w1', hit: 'w1/broke/slow', about: 'the page got slower' };
   const ask = (ts: string) => tasks.start('D_OWNER', ts, `${ts}1`, 'look', null, null, false, null, '', notice);
-  spyOn(t3, 'watchChat').mockResolvedValue({ thread: '', record: '' });
+  spyOn(t3, 'watchChat').mockResolvedValue({ thread: '', record: '/h/record.md' });
   await ask('72.1');
+  expect(opened.mock.calls[0]?.[2]).toContain('/h/record.md'); // what the watch knows, for the chat that starts clean
   spyOn(t3, 'watchChat').mockResolvedValue({ thread: 'T_WATCH', record: '/h/record.md' });
   const sent = followUps();
   const states = spyOn(t3, 'states').mockResolvedValue({ T_WATCH: watchChat(true) });
