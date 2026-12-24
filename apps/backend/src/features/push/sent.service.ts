@@ -14,10 +14,13 @@ const RUNS = 'ping-runs';
 const REQUESTS = 'ping-requests';
 const THREAD = 'ping-thread';
 const ALERT = 'alert';
+const NOTE = 'note'; // '<agent>/<id>': delivered, so a look that could not say so delivers nothing twice
+const NOTE_THREAD = 'note-thread'; // the chat, when it last sent a note
 const WATCH_ASKS = 'watch-asks:'; // + the agent
 const WATCH_SINCE = 'watch-since'; // when the hub first carried an agent's watch notices
 const THREADS_KEPT = 500;
 const ALERTS_KEPT = 200;
+const NOTES_KEPT = 500;
 export const MARK_FRESH_MS = DAY_MS; // a watermark older than this is a long outage: pings start from now, no backlog
 
 export class PushSentService extends Context.Service<
@@ -30,6 +33,11 @@ export class PushSentService extends Context.Service<
     readonly setPingMark: (agent: string, mark: Mark) => Effect.Effect<void>;
     readonly pingedAt: (thread: string) => Effect.Effect<number | undefined>;
     readonly setPingedAt: (thread: string, atMs: number) => Effect.Effect<void>;
+    // when the agent's note was delivered; the chat's newest note
+    readonly noteSent: (key: string) => Effect.Effect<number | undefined>;
+    readonly setNoteSent: (key: string, atMs: number) => Effect.Effect<void>;
+    readonly notedAt: (thread: string) => Effect.Effect<number | undefined>;
+    readonly setNotedAt: (thread: string, atMs: number) => Effect.Effect<void>;
     // what the agent's watches asked at the last look and was pushed
     readonly watchAsked: (agent: string) => Effect.Effect<string[]>;
     readonly setWatchAsked: (agent: string, asks: readonly string[]) => Effect.Effect<void>;
@@ -68,6 +76,18 @@ export class PushSentService extends Context.Service<
         Effect.gen(function* pinging() {
           yield* repo.put(THREAD, thread, Math.trunc(atMs));
           yield* repo.prune(THREAD, THREADS_KEPT);
+        }),
+      noteSent: (key) => repo.at(NOTE, key),
+      setNoteSent: (key, atMs) =>
+        Effect.gen(function* noting() {
+          yield* repo.put(NOTE, key, Math.trunc(atMs));
+          yield* repo.prune(NOTE, NOTES_KEPT);
+        }),
+      notedAt: (thread) => repo.at(NOTE_THREAD, thread),
+      setNotedAt: (thread, atMs) =>
+        Effect.gen(function* noting() {
+          yield* repo.put(NOTE_THREAD, thread, Math.trunc(atMs));
+          yield* repo.prune(NOTE_THREAD, THREADS_KEPT);
         }),
       watchAsked: (agent) => repo.keys(`${WATCH_ASKS}${agent}`),
       setWatchAsked: (agent, asks) => repo.replace(`${WATCH_ASKS}${agent}`, asks, now()),

@@ -25,6 +25,13 @@ export const DOCKER = '/usr/bin/docker';
 export const TOOLS_SCRIPT = join(REPO, 'host', 'hostagent', 'tools.sh');
 export const CODE_INDEX_SCRIPT = join(REPO, 'host', 'hostagent', 'codebase-memory.sh');
 export const WRAPPERS = ['agent-teamclaude', 'use-t3-threads']; // the image's scripts it runs by name
+export const SKILL_DIRS = ['.claude/skills', '.codex/skills']; // in its HOME: where its chats find a skill
+export const NOTIFY_SKILL = join(REPO, 'image', 'skills', 'notify');
+
+// Its `notify` (the other agent commands are a container's): the release's bundle, run by the host's Bun.
+export function notifyShim(): string {
+  return `#!/bin/sh\nexec ${BUN} ${RELEASE}/bin/notify "$@"\n`;
+}
 export const TOOLS: Record<string, string> = {
   claude: '.local/bin/claude',
   codex: '.bun/bin/codex',

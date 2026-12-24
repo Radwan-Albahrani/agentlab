@@ -2,12 +2,14 @@
 // agent go to its owner's phone only.
 import { randomInt } from 'node:crypto';
 import { ALERT_KINDS, type AlertKind } from '@agentlab/core/host';
+import type { Finished } from '@agentlab/core/notify';
 
 export interface BarkSettings {
   device_key: string;
   sound: string;
   muted: boolean;
   min_minutes: number;
+  finished: Finished; // which finished chats are pushed without the agent saying so
   encrypt: boolean;
   enc_key: string;
   enc_iv: string;
@@ -30,6 +32,7 @@ export const DEFAULTS: Readonly<BarkSettings> = {
   sound: 'multiwayinvitation',
   muted: false,
   min_minutes: 1,
+  finished: 'every',
   encrypt: false,
   enc_key: '',
   enc_iv: '',

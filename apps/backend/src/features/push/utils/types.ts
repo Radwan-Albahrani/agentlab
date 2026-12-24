@@ -4,9 +4,9 @@ export interface Ping {
   title: string;
   body: string;
   subtitle: string;
-  level: string; // active | timeSensitive
+  level: string; // passive (no sound) | active | timeSensitive
   group: string;
-  kind: string; // question, approval, reply, failed, done, stopped, test
+  kind: string; // question, approval, reply, failed, done, stopped, note, test
   profile: string; // the agent it is about
   url: string;
 }

@@ -45,6 +45,7 @@ self.addEventListener('push', (e) => {
     body: m.body,
     tag: m.tag,
     renotify: true,
+    silent: !!m.silent,
     icon: '/apple-touch-icon.png',
     badge: '/favicon-32.png',
     data: { url: m.url },

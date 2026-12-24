@@ -45,6 +45,7 @@ export interface Found {
   proj: string | null;
   head: string;
   detail: string;
+  since?: string | null; // when the job's first run was asked for (a finished chat's)
 }
 
 // What one poll needs to judge its jobs (contracts' `runtime.watch`).
@@ -103,6 +104,7 @@ function outcome(reads: Reads, tid: string, job: Job, kind: Outcome): Found {
         proj: job.proj,
         head: '',
         detail: plain(reads.text(job.rid)) || (kind === 'failed' ? 'The run stopped with an error.' : 'Finished.'),
+        since: job.start,
       };
 }
 

@@ -19,7 +19,7 @@ export class PushController extends Context.Service<PushController, { readonly r
           route('GET', '/api/notifications', 'page.notifications', (v) => notifications(v)),
           route(
             'POST',
-            '/api/notify/(test|mute|encrypt|minutes|enckey|key|unlink|alert)',
+            '/api/notify/(test|mute|encrypt|minutes|finished|enckey|key|unlink|alert)',
             'page.notifications',
             (v, m, b) => notification(v.services, v.ctx, m[0] ?? '', b),
           ),
