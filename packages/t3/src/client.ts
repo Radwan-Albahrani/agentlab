@@ -25,7 +25,7 @@ import type { Routing } from '@agentlab/core/bridge';
 import type { Activity, Project, WatchAsk, Watched, WorktreeUse } from '@agentlab/core/runtime';
 import { activity, NO_CHATS } from './db/activity.ts';
 import { chatRecord, readChats, routing, type ChatsRead } from './db/snapshot.ts';
-import { chatStates, type ChatState } from './db/states.ts';
+import { chatStates, groupAmong, type ChatGroup, type ChatState } from './db/states.ts';
 import { limited, settled, SETTLED_BY, type Limited } from './db/stopped.ts';
 import { landed, readTurn, startedWith } from './db/turns.ts';
 import { watch } from './db/watch.ts';
@@ -120,6 +120,7 @@ export interface T3Client extends T3Reads {
   archive(thread: string): Effect.Effect<void, T3Unreachable | T3Refused>;
   settle(thread: string): Effect.Effect<void, T3Unreachable | T3Refused>; // out of the owner's way, still there
   unsettle(thread: string): Effect.Effect<void, T3Unreachable | T3Refused>; // back in the owner's active list
+  group(thread: string, group: ChatGroup): Effect.Effect<void, T3Unreachable | T3Refused>; // into a group of the list
   setMode(thread: string, mode: string): Effect.Effect<void, T3Unreachable | T3Refused>;
   respond(
     thread: string,
@@ -166,6 +167,7 @@ export interface T3Client extends T3Reads {
   record(thread: string): Effect.Effect<Effect.Success<ReturnType<typeof chatRecord>>, T3Unreachable>;
   // where each chat stands in the owner's list (settled, pinned, snoozed, archived or deleted, newest run)
   chatStates(threads: readonly string[]): Effect.Effect<Record<string, ChatState>, T3Unreachable>;
+  groupAmong(threads: readonly string[]): Effect.Effect<ChatGroup | undefined, T3Unreachable>; // the newest one's group
   routing: Effect.Effect<Routing, T3Unreachable>; // its projects and newest chats, for routing a companion's chat
   restartServer: Effect.Effect<void, T3Refused>; // supervisord's restart of T3's server
   up: Effect.Effect<boolean>; // T3's server answers on its port
@@ -454,6 +456,12 @@ export function client(c: Config): T3Client {
         { chat: thread },
         Effect.asVoid(command('companion unsettle', { type: 'thread.unsettle', threadId: thread, reason: 'user' })),
       ),
+    group: (thread, group) =>
+      op(
+        'group',
+        { chat: thread },
+        Effect.asVoid(command('group a chat', { type: 'thread.group.set', threadId: thread, group })),
+      ),
     setMode: (thread, mode) =>
       op(
         'mode',
@@ -616,6 +624,13 @@ export function client(c: Config): T3Client {
         'states',
         { keys: threads.length },
         ifDb('its chat states', (db) => chatStates(db, threads), {}),
+        'onError',
+      ),
+    groupAmong: (threads) =>
+      op(
+        'group-among',
+        { keys: threads.length },
+        ifDb('its chats’ group', (db) => groupAmong(db, threads), undefined),
         'onError',
       ),
     routing: op(

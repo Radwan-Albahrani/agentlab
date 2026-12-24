@@ -6,6 +6,9 @@ import { Runner } from '@/core/runner.ts';
 import { WatchModelMissing } from './errors.ts';
 import type { WatchChats } from './utils/chats.ts';
 
+// The group a T3 whose watches are in none yet gets: one id, so chats opened at the same moment land in the same one.
+const WATCHES = { id: '5d0c1c5e-7b1f-4a53-9a55-3f3c0f6f2a10', name: 'Watches' };
+
 export class WatchesChatsClient extends Context.Service<WatchesChatsClient, { readonly chats: WatchChats }>()(
   'agentlab/watches/WatchesChatsClient',
   {
@@ -39,6 +42,9 @@ export class WatchesChatsClient extends Context.Service<WatchesChatsClient, { re
         output: (runId) => t3(client().submitted(runId)),
         compacted: (thread) => t3(client().compacted(thread)),
         settle: (thread) => t3(client().settle(thread)),
+        pinned: (thread) => t3(Effect.map(client().chatStates([thread]), (states) => states[thread]?.pinned ?? false)),
+        group: (thread, beside) =>
+          t3(Effect.flatMap(client().groupAmong(beside), (found) => client().group(thread, found ?? WATCHES))),
         standard: (thread) =>
           t3(
             Effect.gen(function* standard() {

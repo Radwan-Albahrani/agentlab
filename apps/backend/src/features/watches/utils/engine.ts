@@ -27,7 +27,7 @@ import { going, pause } from '@/core/stopping.ts';
 import { approvalRefused, CHANGED, signedApproval } from './approval.ts';
 import { checkEveryMs, LATE_EVERY_MS } from './cadence.ts';
 import type { Pending, WatchChats } from './chats.ts';
-import { settleCheckChat, settleOverWatch, startWatchChat } from './check-chats.ts';
+import { groupChat, restWatchChat, settleCheckChat, settleOverWatch, startWatchChat } from './check-chats.ts';
 import { claimChecked, claimWaiting, freshClaim, restoreClaim } from '@/features/watches/claim.machine.ts';
 import { brokeBy, verdictOf } from './claims.ts';
 import {
@@ -344,25 +344,22 @@ async function endOf(
   return { why: `the turn ended without writing ${basename(path)}`, retry: false };
 }
 
+interface FileWait {
+  watchId: string;
+  sinceMs: number;
+  capMs: number;
+  reminded: boolean;
+  retried: boolean;
+  checkpoint: Checkpoint;
+  what: string;
+}
+
 // Waits for the chat to end and hands back its file. When it is missing after the turn: one reminder, whose turn has
 // REMIND_START_MS to start and then the cap to finish; a Missing (with why) when still not there. A turn a provider
 // error or an interruption cut is tried again once, from the top of its step, after RETRY_AFTER_MS (Later). 'late'
 // when the chat ran past its cap (it is stopped); STOPPED once the owner stopped the watch (a look into a claim runs
 // after the window ends, so only a Stop ends a step).
-async function awaitFile(
-  d: WatchDeps,
-  thread: string,
-  path: string,
-  o: {
-    watchId: string;
-    sinceMs: number;
-    capMs: number;
-    reminded: boolean;
-    retried: boolean;
-    checkpoint: Checkpoint;
-    what: string;
-  },
-): Promise<unknown> {
+async function fileOf(d: WatchDeps, thread: string, path: string, o: FileWait): Promise<unknown> {
   let remindedAt: number | undefined = o.reminded ? d.ctx.now() : undefined;
   let after = o.reminded ? o.sinceMs : 0; // a turn ended after this is the reminder's (a reminder from before a crash: its start is unknown)
   let answered = false; // the reminder's turn was seen running, or ended after it was sent
@@ -421,6 +418,13 @@ async function awaitFile(
   }
 }
 
+// The same, the chat then out of the owner's list until the watch writes to it again.
+async function awaitFile(d: WatchDeps, thread: string, path: string, o: FileWait): Promise<unknown> {
+  const got = await fileOf(d, thread, path, o);
+  await restWatchChat(d, thread);
+  return got;
+}
+
 export const BUSY_WAIT_MS = MINUTE_MS;
 
 // A step never talks over another: while the watch's chat is in a turn (a wake, a fix, a look, or the owner), it waits.
@@ -455,6 +459,7 @@ async function tell(d: WatchDeps, w: store.WatchRow, prompt: string): Promise<{ 
   );
   if ('error' in started) return started;
   store.patchWatch(d, w.id, { thread: started.thread });
+  await groupChat(d, started.thread);
   return started;
 }
 
@@ -1068,6 +1073,7 @@ async function sharedChat(d: WatchDeps): Promise<{ thread: string; model: string
     return { error: 'T3 didn’t hold its new check chat to approval-required mode' };
   }
   store.saveCheckChat(d, opened.thread, allowed);
+  await groupChat(d, opened.thread);
   return opened;
 }
 

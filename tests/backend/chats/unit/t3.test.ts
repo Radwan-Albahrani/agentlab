@@ -32,6 +32,7 @@ const holdApproval = (ctx: TestCtx, thread: string) => t3(ctx.t3.client().setMod
 const respond = (ctx: TestCtx, thread: string, id: string, decision: 'accept' | 'decline') =>
   t3(ctx.t3.client().respond(thread, id, decision));
 const settle = (ctx: TestCtx, thread: string) => t3(ctx.t3.client().settle(thread));
+const group = (ctx: TestCtx, thread: string, to: { id: string; name: string }) => t3(ctx.t3.client().group(thread, to));
 const startChat = (ctx: TestCtx, project: string, title: string, prompt: string, tree?: Tree) =>
   t3(ctx.t3.client().start({ project, title, prompt, ...(tree ? { tree } : {}) })).then((thread) => ({ thread }));
 const sendChat = (ctx: TestCtx, thread: string, message: string) =>
@@ -370,10 +371,12 @@ describe("a watch's check chats as T3 shows them", () => {
       await holdApproval(ctx, 'check');
       await respond(ctx, 'check', 'req-1', 'decline');
       await settle(ctx, 'check');
+      await group(ctx, 'check', { id: 'g1', name: 'Watches' });
       expect(t3.calls.map((c) => c.arguments)).toMatchObject([
         { type: 'thread.runtime-mode.set', threadId: 'check', runtimeMode: 'approval-required' },
         { type: 'runtime-request.respond', threadId: 'check', requestId: 'req-1', decision: 'decline' },
         { type: 'thread.settle', threadId: 'check' },
+        { type: 'thread.group.set', threadId: 'check', group: { id: 'g1', name: 'Watches' } },
       ]);
     } finally {
       t3.stop();
