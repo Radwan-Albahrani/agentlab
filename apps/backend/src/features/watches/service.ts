@@ -9,7 +9,7 @@ import { WatchesRepository } from './repository.ts';
 import { act, asksOf, connectorList, hubOf, start, startMany, type StartIn, type StartManyIn } from './utils/engine.ts';
 import { WatchesHostService } from './host.service.ts';
 import { chatText } from './utils/prompts.ts';
-import { hitRow, type HitRow } from './utils/store.ts';
+import { notItsOwn } from './utils/store.ts';
 import { groupOf, shownView } from './utils/view.ts';
 import { watchOver } from './watch.machine.ts';
 
@@ -17,12 +17,6 @@ const CARRIER_GONE_MS = 5 * MINUTE_MS; // companions look every 20 s
 
 export type Started = Awaited<ReturnType<typeof start>>;
 export type StartedMany = Awaited<ReturnType<typeof startMany>>;
-
-// A problem the triage said isn't the PR's, with no fix the watch wrote or took on: its chat has nothing to go on with.
-const notItsOwn = (hit: HitRow | undefined): boolean => {
-  const c = hit?.fixContext;
-  return (c?.verdict === 'not_ours' || c?.verdict === 'noise') && !c.pr;
-};
 
 const failed = (error: unknown): Error =>
   error instanceof Error ? error : new WatchStepFailed({ message: String(error) });
@@ -98,7 +92,7 @@ export class WatchesService extends Context.Service<
         Effect.gen(function* chatFor() {
           const w = yield* repo.get(id);
           if (!w || !speaksThrough(w, caller)) return undefined;
-          return notItsOwn(hit ? hitRow(d, hit) : undefined) ? '' : w.thread;
+          return hit && notItsOwn(d, hit) ? '' : w.thread;
         }),
       noticesFor: (caller) =>
         Effect.gen(function* noticesFor() {
