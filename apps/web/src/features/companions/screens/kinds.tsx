@@ -1,12 +1,15 @@
-import { useNavigate } from 'react-router';
-import { useAgents } from '@/shared/api/queries';
+import { Navigate, useNavigate } from 'react-router';
+import { useAgents, useNav } from '@/shared/api/queries';
 import { SegmentedControl, SegmentedControlItem } from '@agentlab/ui';
 
 const PATHS = { companions: '/companions', channels: '/channels', people: '/people' } as const;
 
-/** Companions, Channels and People share a tab: who helps you, where they reach you, and who they reach. */
+/** Companions, Channels and People share a tab: who helps you, where they reach you, and who they reach. While the
+ * Channels page is hidden (presenting), only Companions is there. */
 export function CompanionsOrChannels({ value }: { value: keyof typeof PATHS }) {
   const navigate = useNavigate();
+  const nav = useNav().data;
+  if (nav && !nav.channels) return value === 'companions' ? null : <Navigate to={PATHS.companions} replace />;
   return (
     <SegmentedControl
       aria-label="Show"

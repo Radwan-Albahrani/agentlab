@@ -111,8 +111,8 @@ export function useDocketImport(job: string) {
 }
 
 /** The viewer's Docket inbox: mentions, replies, assignments, asks and invitations. */
-export const useDocketInbox = (on = true) =>
-  useQuery({ queryKey: ['docket', 'inbox'], queryFn: api.docketInbox, enabled: on, refetchInterval: every(15_000) });
+export const useDocketInbox = () =>
+  useQuery({ queryKey: ['docket', 'inbox'], queryFn: api.docketInbox, refetchInterval: every(15_000) });
 
 /** Docket's MCP tools and the sets the viewer's agents and companions have, while the companions manager is open. */
 export const useDocketTools = (on: boolean) =>

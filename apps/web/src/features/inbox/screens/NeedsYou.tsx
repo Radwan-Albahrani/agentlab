@@ -341,12 +341,12 @@ export default function NeedsYou() {
   const showRead = readShown === 'show';
   const post = usePost();
   // a link (a push notification) opens on its decision even when it was put off
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const linked = params.get('decision') ?? '';
   const here = awake(all, snoozed, now, linked);
   const later = all.filter((r) => !here.includes(r));
-  // a link to a decision opens on Priority, where it is
-  const tab = params.get('decision') ? 'priority' : kept;
+  // a link to a decision opens on Priority, where it is; ?tab=other opens on what happened
+  const tab = linked ? 'priority' : params.get('tab') === 'other' ? 'other' : kept;
   const rows = inboxView(here, tab, showRead);
   const counts = unreadCounts(here);
   const unreadNotices = here.some((r) => r.need.notice && !r.need.notice.read);
@@ -395,6 +395,12 @@ export default function NeedsYou() {
   ) : (
     <Status tone="ok">All caught up</Status>
   );
+  const readAll = () => {
+    post('/api/docket/read-inbox', {}).then(
+      () => say('Marked all as read'),
+      (e: unknown) => sayError(e),
+    );
+  };
   const menu = [
     {
       label: 'Show read',
@@ -406,12 +412,7 @@ export default function NeedsYou() {
     {
       label: 'Mark all as read',
       disabled: !unreadNotices,
-      onSelect: () => {
-        post('/api/docket/read-inbox', {}).then(
-          () => say('Marked all as read'),
-          (e: unknown) => sayError(e),
-        );
-      },
+      onSelect: readAll,
     },
   ];
 
@@ -425,6 +426,7 @@ export default function NeedsYou() {
           value={tab}
           onValueChange={(v) => {
             setTab(v === 'other' ? 'other' : 'priority');
+            if (params.size) setParams({}, { replace: true });
           }}
         >
           {INBOX_TABS.map((t) => (
@@ -534,6 +536,9 @@ export default function NeedsYou() {
                 <SectionHeader title={asks.length ? 'Also waiting' : 'Waiting on you'} count={others.length} />
               )}
               <Group>
+                {tab === 'other' && unreadNotices && (
+                  <Row variant="action" icon={<Icon name="check" />} title="Mark all as read" render={press(readAll)} />
+                )}
                 {others.map((r) => (
                   <NeedRow key={rowKey(r)} row={r} now={now} later={tab === 'priority'} />
                 ))}

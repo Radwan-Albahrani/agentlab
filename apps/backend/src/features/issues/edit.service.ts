@@ -351,7 +351,7 @@ export class IssuesEditService extends Context.Service<
         yield* issues.save(issue.id, { status: to.id, position, entered: at, updated: at });
         yield* issues.log(issue.id, 'moved', by, from?.name ?? '', to.name, '', { cause });
         const after = yield* issues.get(issue.id);
-        yield* noticesAbove.tellClosed(after, board, from, to, by);
+        if (!fromLinear) yield* noticesAbove.tellClosed(after, board, from, to, by); // Linear tells its own followers
         yield* runsAbove.moved(after, board, to.role, who, cause);
         if (!fromLinear) yield* issues.pushLinear(board, after);
         return yield* issues.get(issue.id);

@@ -1,18 +1,16 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { BOARD_KEY } from '@agentlab/core/docket-rules';
-import { useDocketAct, useDocketInbox } from '@/features/docket/api/docket';
+import { useDocketAct } from '@/features/docket/api/docket';
 import type {
   Actor as DocketActor,
   Board as DocketBoard,
   Boards as DocketBoards,
   IssueCard as DocketCard,
-  Notice as DocketNotice,
 } from '@agentlab/core/docket';
 import {
   actorKey,
   assigneeName,
-  byName,
   filtersOn,
   keyFor,
   myAgent,
@@ -25,9 +23,8 @@ import {
   type SortBy,
 } from '@/features/docket/utils/docket';
 import { CARD_PROPS, type CardProp, type Display } from '@/features/docket/utils/docketPrefs';
-import { ago, plural } from '@/shared/utils/format';
+import { plural } from '@/shared/utils/format';
 import {
-  useNow,
   ChipMenu,
   FormSheet,
   BoardGlyph,
@@ -40,19 +37,17 @@ import {
   ToggleChip,
   press,
   type PickItem,
-  EmptyState,
   Group,
   Icon,
   Row,
   SegmentedControl,
   SegmentedControlItem,
-  SkeletonRows,
   SwitchRow,
 } from '@agentlab/ui';
 import { StatusMark } from '@/features/docket/components/IssueMarks';
 import { moveTargets, type PickKind } from './picks';
 
-// The board's own sheets: switching boards and making one, a view saved, Filter and Display, the inbox, the keys, and
+// The board's own sheets: switching boards and making one, a view saved, Filter and Display, the keys, and
 // Cmd+K's command bar.
 
 export type Kind = 'team' | 'private';
@@ -577,95 +572,6 @@ export function ViewOptions({
   );
 }
 
-const NOTICE_ICON: Record<Exclude<DocketNotice['kind'], 'status'>, string> = {
-  mention: 'at',
-  reply: 'reply',
-  assigned: 'person',
-  ask: 'alert',
-  invite: 'people',
-};
-const NOTICE_WHAT: Record<Exclude<DocketNotice['kind'], 'status'>, string> = {
-  mention: 'mentioned you',
-  reply: 'replied',
-  assigned: 'assigned you',
-  ask: 'waits on you',
-  invite: 'asked you in',
-};
-
-const noticeBy = (n: DocketNotice) => (n.by === 'pipeline' ? 'Docket' : byName(n.by, ''));
-
-/** What happened, short enough for a phone's row: "Sara mentioned you" (the issue or board goes on the line below), or
- * "ENG-4 is done" (who moved it goes below). */
-export const noticeLine = (n: DocketNotice) =>
-  n.kind === 'status'
-    ? `${n.issue} ${n.canceled ? 'was canceled' : 'is done'}`
-    : `${noticeBy(n)} ${NOTICE_WHAT[n.kind]}`;
-
-const noticeIcon = (n: DocketNotice) => (n.kind === 'status' ? (n.canceled ? 'close' : 'check') : NOTICE_ICON[n.kind]);
-
-/** The viewer's Docket inbox, newest first: a tap opens the issue (or the board) and marks the notice read. */
-export function InboxSheet({
-  open,
-  onClose,
-  onBoard,
-}: {
-  open: boolean;
-  onClose: () => void;
-  onBoard: (key: string) => void;
-}) {
-  const inbox = useDocketInbox(open);
-  const act = useDocketAct('');
-  const navigate = useNavigate();
-  const now = useNow(60_000);
-  const items = inbox.data?.items ?? [];
-  const go = (n: DocketNotice) => {
-    if (!n.read) void act('read-inbox', n.issue ? { issue: n.issue } : {}, { quiet: true });
-    onClose();
-    if (n.issue) void navigate(`/docket/${n.issue}`);
-    else onBoard(n.board);
-  };
-  return (
-    <PageSheet
-      open={open}
-      onOpenChange={(o) => {
-        if (!o) onClose();
-      }}
-      title={inbox.data?.unread ? `Inbox, ${inbox.data.unread} new` : 'Inbox'}
-    >
-      {!inbox.data ? (
-        <SkeletonRows count={5} />
-      ) : items.length === 0 ? (
-        <EmptyState icon={<Icon name="bell" />} title="Nothing new">
-          Mentions, replies, assignments, asks and issues you follow closing show here.
-        </EmptyState>
-      ) : (
-        <Group>
-          {items.map((n) => (
-            <Row
-              key={n.id}
-              icon={<GlyphTile icon={noticeIcon(n)} tone={n.kind === 'ask' ? 'warn' : n.read ? undefined : 'accent'} />}
-              title={noticeLine(n)}
-              detail={`${n.kind === 'status' ? noticeBy(n) : n.issue || n.board} · ${ago(n.at, now)}${n.read ? '' : ' · new'}`}
-              chevron
-              render={press(() => {
-                go(n);
-              })}
-            />
-          ))}
-          {inbox.data.unread > 0 && (
-            <Row
-              variant="action"
-              icon={<Icon name="check" />}
-              title="Mark all read"
-              render={press(() => void act('read-inbox', {}, { quiet: true }))}
-            />
-          )}
-        </Group>
-      )}
-    </PageSheet>
-  );
-}
-
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent);
 const MOD = isMac ? '⌘' : 'Ctrl';
 const KEY_GROUPS: { title: string; keys: [string, string[]][] }[] = [
@@ -764,7 +670,6 @@ export function commands({
   onSaveView,
   onSettings,
   onMembers,
-  onInbox,
   onShortcuts,
   onSelectAll,
 }: {
@@ -784,7 +689,6 @@ export function commands({
   onSaveView: () => void;
   onSettings: () => void;
   onMembers: () => void;
-  onInbox: () => void;
   onShortcuts: () => void;
   onSelectAll: () => void;
 }): Command[] {
@@ -866,7 +770,6 @@ export function commands({
     ),
     run('save-view', 'Save as a view…', 'plus', onSaveView, undefined, 'Docket'),
     ...(canEdit ? [run('select-all', 'Select all shown issues', 'checklist', onSelectAll, undefined, 'Docket')] : []),
-    run('inbox', 'Open the inbox', 'bell', onInbox, undefined, 'Docket'),
     run('keys', 'Keyboard shortcuts', 'keyboardDown', onShortcuts, '?', 'Docket'),
     ...(d.board.kind === 'team' ? [run('members', 'Board members', 'people', onMembers, undefined, 'Docket')] : []),
     {
