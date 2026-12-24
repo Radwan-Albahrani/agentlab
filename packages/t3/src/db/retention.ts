@@ -28,8 +28,10 @@ function linksOf(text: string | null): Record<string, unknown>[] {
   const parsed = json(text);
   return (Array.isArray(parsed) ? parsed : []).filter(isRecord);
 }
-const stateOf = (link: Record<string, unknown>): string =>
-  isRecord(link['snapshot']) ? String(link['snapshot']['state'] ?? '') : '';
+function stateOf(link: Record<string, unknown>): string {
+  const state = isRecord(link['snapshot']) ? link['snapshot']['state'] : '';
+  return typeof state === 'string' ? state : '';
+}
 
 // The pull requests that are over by what T3 saw of them in any chat: merged once, or closed and nowhere open.
 function overPrs(all: readonly (string | null)[]): Set<string> {
