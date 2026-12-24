@@ -1060,8 +1060,10 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   chat of the agent's own, and findings and failing CI go back to the run's chat until nothing is left. The watch reads
   the run once a minute, decides what it asks (a plan's OK, a question) and passes to the owner only what nobody else
   can answer (on the card, or in the watch's chat), and tells them once the fix is reviewed and green. The PR must be in
-  the watched repository and authored by the owner's login. When Docket can't be reached for a while, the run goes
-  without a card.
+  the watched repository, opened after the watch started and authored by the owner's login. The run starts without
+  waiting for Docket: filing its card is a step of the run, asked under the run's id until Docket answers (a lost reply
+  gives back the same card), and a late card is brought to the run's current state. Resuming the card hands the run
+  back to the agent: the watch takes the fix up again, reopening for it alone when it was over, and still answers it.
 - **Notices**: what the owner has to know or decide (something broke, a claim not working, a fix, an ask, any button) goes to
   their own chat, on whichever app the companion uses; how the watch goes along (started, released, the end) is posted
   where the watch was asked (its companion only). A fix the owner put off is reviewed and offered again once its PR has a

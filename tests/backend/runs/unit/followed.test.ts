@@ -1,9 +1,10 @@
-// A run something in the agent starts and follows itself: its card (or none, where Docket can't take it), what the
-// follower reads of it, the asks only they see until passed on, their answers, and a PR that moved after its review.
+// A run something in the agent starts and follows itself: its card (filed as soon as Docket answers), what the follower
+// reads of it, the asks only they see until passed on, their answers, and a PR that moved after its review.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { Effect, Exit } from 'effect';
 import { CallError } from '@agentlab/core';
 import { LinkDown } from '#backend/src/features/runs/errors.ts';
+import { drain } from '#backend/src/features/runs/utils/effects.ts';
 import { startFollowed, type Followed } from '#backend/src/features/runs/utils/followed.ts';
 import { lookAt, type RunLook } from '#backend/src/features/runs/utils/look.ts';
 import {
@@ -16,7 +17,7 @@ import {
 } from '#backend/src/features/runs/utils/owner-events.ts';
 import { folder, type Brief } from '#backend/src/features/runs/utils/pipeline.ts';
 import { reviewOf } from '#backend/src/features/runs/utils/review.ts';
-import { Link, liveLayer, type DocketLink } from '#backend/src/features/runs/utils/services.ts';
+import { Link, liveLayer, type DocketLink, type Filed } from '#backend/src/features/runs/utils/services.ts';
 import { companion, handed } from '#tests/support/accounts/flows.ts';
 import { dispatch, loudLog, PLAN, PR, quietLog, World } from '#tests/support/accounts/world.ts';
 
@@ -39,11 +40,12 @@ const RUN: Followed = {
   settings: { repo: 'app', plans: 'risky', merge: 'ask', rounds: 3 },
 };
 
-type Filing = 'card' | 'down' | 'old';
+// lost: Docket files it, and its reply never arrives; die: the agent stops in the middle of asking
+type Filing = 'card' | 'down' | 'old' | 'gone' | 'lost' | 'die';
 
 interface Opened {
   w: World;
-  filed: string[]; // the run ids Docket was asked to file
+  filed: string[]; // the run ids Docket was asked to file and heard
   filing: { now: Filing };
 }
 
@@ -53,16 +55,18 @@ async function world(filing: Filing = 'card'): Promise<Opened> {
   const filed: string[] = [];
   const state = { now: filing };
   w.link.service.file = (input: Parameters<DocketLink['file']>[0]) =>
-    Effect.suspend(() => {
+    Effect.suspend((): Effect.Effect<Filed, LinkDown> => {
+      if (state.now === 'die') return Effect.die(new Error('the agent stopped'));
       if (state.now === 'down') return Effect.fail(LinkDown.of('file: not linked right now'));
       filed.push(input.runId);
-      return Effect.succeed(state.now === 'old' ? undefined : CARD);
+      if (state.now === 'lost') return Effect.fail(LinkDown.of('file: no answer in 30 s'));
+      return Effect.succeed(state.now === 'card' ? CARD : state.now);
     });
   return { w, filed, filing: state };
 }
 
-async function follow(w: World, over: Partial<Followed> = {}, alone = false): Promise<void> {
-  await w.do('start_followed', startFollowed({ ...RUN, ...over }, alone));
+async function follow(w: World, over: Partial<Followed> = {}): Promise<void> {
+  await w.do('start_followed', startFollowed({ ...RUN, ...over }));
 }
 
 function look(w: World): RunLook {
@@ -89,18 +93,19 @@ async function toMergeOk(w: World): Promise<void> {
 }
 
 describe('starting a followed run', () => {
-  test('files its issue and starts one run under the same id, whose chat gets the task; twice stays one', async () => {
+  test('files its issue before its one chat starts, which gets the task; twice stays one', async () => {
     const { w, filed } = await world();
     await follow(w);
     await w.look();
     await follow(w);
     await w.look();
-    expect(filed).toEqual(['run1', 'run1']); // Docket gives the same issue for the same run id
+    expect(filed).toEqual(['run1']);
     expect(w.t3.chats).toHaveLength(1);
+    expect(w.t3.chats[0]?.title).toStartWith('ME-1 ');
     expect(w.t3.chats[0]?.message).toContain(RUN.task);
     expect(look(w)).toMatchObject({ stage: 'planning', card: CARD.url });
     expect(w.link.got.every((r) => r.runId === 'run1')).toBe(true);
-    expect(w.facts()?.branch).toMatch(/^fix\/login-[0-9a-z]+$/);
+    expect(w.facts()?.branch).toMatch(/^fix\/the-login-loop-[0-9a-z]+$/);
   });
 
   test('two of one name are on branches of their own', async () => {
@@ -110,20 +115,64 @@ describe('starting a followed run', () => {
     expect(w.facts('run2')?.branch).not.toBe(w.facts('run1')?.branch);
   });
 
-  test('with Docket unreachable it waits to be tried again, or runs without a card when it must run now', async () => {
-    const { w } = await world('down');
-    const failed = await w.do('start_followed', Effect.exit(startFollowed(RUN, false)));
-    expect(Exit.isFailure(failed)).toBe(true);
-    expect(w.row()).toBeUndefined();
-
-    await follow(w, {}, true);
+  test.each(['down', 'lost'] as const)('with Docket %s it starts anyway, and its card comes later', async (how) => {
+    const { w, filing } = await world(how);
+    await follow(w);
     await w.look();
     expect(look(w)).toMatchObject({ stage: 'planning', card: '' });
-    expect(w.link.got).toEqual([]); // Docket hears nothing of it
+    expect(w.link.got).toEqual([]); // Docket hears nothing of it yet
+
+    filing.now = 'card';
+    await w.later('2 minutes');
+    expect(look(w)).toMatchObject({ stage: 'planning', card: CARD.url });
+    expect(w.link.got[0]).toMatchObject({ stage: 'planning', caughtUp: true });
   });
 
-  test('a Docket from before the call gives no card, and hears nothing of the run, also once it is over', async () => {
-    const { w } = await world('old');
+  test('one over before its card is filed still files it, and says how it ended', async () => {
+    const { w, filing } = await world('down');
+    await follow(w);
+    await w.look();
+    await w.do('stop', stopRun('run1', 'owner'));
+    await w.later('30 minutes');
+    expect(look(w).stage).toBe('stopped');
+
+    filing.now = 'card';
+    await w.later('10 minutes');
+    expect(look(w).card).toBe(CARD.url);
+    expect(w.link.got.at(-1)).toMatchObject({ stage: 'stopped', caughtUp: true, halt: { state: 'halted' } });
+  });
+
+  test('one over for a week is no longer filed', async () => {
+    const { w, filed, filing } = await world('down');
+    await follow(w);
+    await w.look();
+    await w.do('stop', stopRun('run1', 'owner'));
+    await w.later('1 minute');
+    filing.now = 'card';
+    await w.pass('8 days');
+    await w.later('1 hour');
+    expect([filed, look(w).card]).toEqual([[], '']);
+  });
+
+  test('one written when the agent stopped is filed by the drain a start does', async () => {
+    const { w, filing } = await world('die');
+    await w.do('start_followed', Effect.exit(startFollowed(RUN)));
+    expect(w.row()).toBeDefined();
+    filing.now = 'card';
+    await w.do('effects', drain('run1', 'file'));
+    expect(look(w).card).toBe(CARD.url);
+  });
+
+  test('one whose card its owner deleted is not asked for again', async () => {
+    const { w, filed } = await world('gone');
+    await follow(w);
+    await w.pass('3 hours');
+    await w.settle();
+    expect([filed, look(w).card]).toEqual([['run1'], '']);
+  });
+
+  test('a Docket from before the call gives no card and hears nothing of the run; it is asked hourly', async () => {
+    const { w, filed, filing } = await world('old');
     await follow(w);
     await w.look();
     expect(look(w)).toMatchObject({ stage: 'planning', card: '' });
@@ -132,17 +181,22 @@ describe('starting a followed run', () => {
     await w.do('resumables', reportResumables());
     await w.look();
     expect(look(w).stage).toBe('stopped');
-    expect(w.link.got).toEqual([]);
+    expect([w.link.got, filed]).toEqual([[], ['run1']]);
+
+    filing.now = 'card';
+    await w.later('1 hour');
+    expect(look(w).card).toBe(CARD.url);
   });
 
-  test('the live link reads a 404 as a Docket that takes none, and another failure as a link that is down', async () => {
+  test('the live link reads a 404 as a Docket that takes none, a 410 as a deleted card, else as down', async () => {
     const { w } = await world();
     const filing = (error: CallError) => {
       const live = liveLayer({ ...w.deps, link: () => ({ file: () => Promise.reject(error) }) as never });
       const asked = Link.use((link) => link.file({ runId: 'run1', title: 't', body: '' }));
       return w.do('file', Effect.exit(asked.pipe(Effect.provide(live))));
     };
-    expect(await filing(new CallError(404, 'no such call', ''))).toEqual(Exit.succeed(undefined));
+    expect(await filing(new CallError(404, 'no such call', ''))).toEqual(Exit.succeed('old'));
+    expect(await filing(new CallError(410, 'deleted', ''))).toEqual(Exit.succeed('gone'));
     expect(Exit.isFailure(await filing(new CallError(0, 'not linked', '')))).toBe(true);
   });
 });
@@ -256,7 +310,7 @@ describe('following it', () => {
     expect(brief).not.toContain('Docket issue');
   });
 
-  test('a resumed one stays on its branch', async () => {
+  test('a resumed one stays its follower’s, on its branch and with its own settings, however often', async () => {
     const { w } = await world();
     await follow(w);
     await w.look();
@@ -265,10 +319,15 @@ describe('following it', () => {
     for (let n = 0; n < 2; n += 1) {
       await w.do('stop', stopRun('run1', 'owner'));
       await w.later('1 minute');
-      await w.do('start', startRun(dispatch({ issue: CARD, resume: true })));
+      // Docket's Resume knows nothing of the task, and its board may have no settings of this run
+      expect(await w.do('start', startRun(dispatch({ issue: CARD, resume: true })))).toBe(true);
       await w.look();
       expect(w.facts()?.branch).toBe(branch);
+      expect(w.row()?.dispatch).toMatchObject({ followed: RUN.task, settings: RUN.settings });
     }
+    expect(await w.do('start', startRun(dispatch({ issue: CARD, resume: true })))).toBe(true); // the start sent again
+    await hand(w, 'card.json', { question: 'Which provider?' });
+    expect([look(w).ask?.text, cardAsks(w)]).toEqual(['Which provider?', []]);
   });
 });
 

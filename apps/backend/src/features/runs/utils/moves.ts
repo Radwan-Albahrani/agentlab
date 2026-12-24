@@ -171,7 +171,7 @@ export function applyUnlocked(
 }
 
 // What an ending run can be resumed to; when T3 can't be read now, left out (the run's later report says it).
-function resumableReport(runId: string, run: Loaded): Effect.Effect<Pick<Report, 'resumable'>, never, Services> {
+export function resumableReport(runId: string, run: Loaded): Effect.Effect<Pick<Report, 'resumable'>, never, Services> {
   return resumableOf(runId, run.dispatch, run).pipe(
     Effect.map((resumable) => ({ resumable })),
     Effect.catchTag('T3Unreachable', (e: T3Unreachable) =>
@@ -256,6 +256,7 @@ function reportOf(
     ...(report.picked !== undefined ? { picked: report.picked } : {}),
     ...(state ? { halt: report.halt ?? { state, why: run.snapshot.context.haltWhy.slice(0, 1000) } } : {}),
     ...(report.wait !== undefined ? { wait: report.wait } : {}),
+    ...(report.caughtUp ? { caughtUp: true } : {}),
     ...(report.resumable !== undefined ? { resumable: report.resumable, resumeTo: resumeToOf(report.resumable) } : {}),
     ...(why.stopCause ? why : {}),
   };

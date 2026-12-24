@@ -69,6 +69,11 @@ export function hitsWithFix(s: Store, state: FixState): HitRow[] {
   return s.repo.hitsWithFix(state).map(completeHit);
 }
 
+export function hitOfRun(s: Store, runId: string): HitRow | undefined {
+  const row = s.repo.hitOfRun(runId);
+  return row && completeHit(row);
+}
+
 export function snapshotOf(row: WatchRow): WatchSnapshot {
   return restoreWatch(row.state, row.context);
 }

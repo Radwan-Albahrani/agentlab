@@ -6,7 +6,7 @@
 // its run (stuck, its owner's Nudge sends it again under the same key), never fails it or opens another chat.
 import { Effect } from 'effect';
 import { CHAT_STAGES, HALT_CHECK_MS } from '@agentlab/core/docket-model';
-import { haltOf, stageOf, stuckOf } from '@/features/runs/machine.ts';
+import { askOf, haltOf, stageOf, stuckOf } from '@/features/runs/machine.ts';
 import { restoreTurn, saveTurn, turnStep } from '@/features/runs/turn.machine.ts';
 import { modelsLine } from '@agentlab/platform/review/triage';
 import { sized } from './review.ts';
@@ -22,9 +22,11 @@ import {
   CI_WAITS,
   folder,
   holdText,
+  isOver,
   planPrompt,
   reviewId,
   reviewPrompt,
+  type Brief,
   type Loaded,
 } from './pipeline.ts';
 import { ReviewsService } from '@/features/reviews/index.ts';
@@ -39,13 +41,19 @@ import {
 } from '@/features/runs/errors.ts';
 import { pulls } from '@/features/github/index.ts';
 import { handled, set } from './log.ts';
-import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
+import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { fail } from './owner-events.ts';
 import { issueOf } from './issue.ts';
 import { Deps, GitHub, Jobs, Link, locked, nowMs, prState, T3, type Services } from '@/features/runs/utils/services.ts';
-import { apply, load, note, patch, withdrawReviews } from './moves.ts';
+import { apply, bindingOf, load, note, noteUnlocked, patch, resumableReport, withdrawReviews } from './moves.ts';
 
 export const RETRY_MS = [5_000, 15_000, 30_000, 60_000, 90_000, 120_000]; // between an effect's tries: over 5 minutes, past a T3 restart
+
+// a followed run's card: asked again after 10 s, doubling to 10 minutes; hourly of a Docket from before the call
+export const FILE_RETRY_MS = 10 * SECOND_MS;
+const FILE_MAX_MS = 10 * MINUTE_MS;
+export const FILE_OLD_MS = HOUR_MS;
+export const FILE_GIVE_UP_MS = 7 * DAY_MS; // of a run over this long
 
 type Row = EffectRow;
 type Outcome = { done: true } | { retry: DocketError } | { later: number /* ms */ } | { dropped: true };
@@ -85,7 +93,10 @@ function failed(row: Row, error: DocketError): Effect.Effect<void, never, Servic
     const d = yield* Deps;
     const now = yield* nowMs;
     const tries = row.tries + 1;
-    const wait = RETRY_MS[Math.min(tries - 1, RETRY_MS.length - 1)] ?? 120 * SECOND_MS;
+    const wait =
+      row.effect.effect === 'file'
+        ? Math.min(FILE_RETRY_MS * 2 ** Math.min(tries - 1, 10), FILE_MAX_MS)
+        : (RETRY_MS[Math.min(tries - 1, RETRY_MS.length - 1)] ?? 120 * SECOND_MS);
     const waitS = wait / SECOND_MS;
     // a Docket that does not answer holds nothing: its tries go on until it does
     const holds = row.lane === 't3' && tries > RETRY_MS.length && holdsRun(row.effect) && error._tag !== 'LinkDown';
@@ -95,7 +106,8 @@ function failed(row: Row, error: DocketError): Effect.Effect<void, never, Servic
       ...(holds ? { state: 'held' } : { dueMs: now + wait }),
     });
     yield* handled(error, holds ? 'held: its owner nudges it' : `tried again in ${waitS} s`);
-    if (row.effect.effect === 'report') return;
+    // neither is something the run's card could be told of
+    if (row.effect.effect === 'report' || row.effect.effect === 'file') return;
     const said =
       row.lane === 't3' && error._tag === 'LinkDown'
         ? `Docket did not give the issue for the ${WHAT[row.effect.effect]}: ${error.why}`
@@ -135,6 +147,7 @@ const WHAT: Record<Owed['effect'], string> = {
   withdrawReview: 'withdrawal',
   merge: 'merge',
   report: 'report',
+  file: 'card',
 };
 
 function holdsRun(owed: Owed): boolean {
@@ -150,6 +163,7 @@ function wanted(run: Loaded, row: Row): boolean {
     case 'report':
     case 'split':
     case 'withdrawReview':
+    case 'file': // also of a run that is over, so its card ends in its true state
       return true;
     case 'haltChats':
       return haltOf(run.snapshot) === 'requesting';
@@ -182,6 +196,8 @@ function performOne(runId: string, row: Row): Effect.Effect<Outcome, never, Serv
       switch (owed.effect) {
         case 'report':
           return report(run, row);
+        case 'file':
+          return file(runId, run);
         case 'split':
           return split(runId, run);
         case 'withdrawReview':
@@ -240,6 +256,48 @@ function report(run: Loaded, row: Row): Effect.Effect<Outcome, LinkDown | Docket
       }
     }
     return DONE;
+  });
+}
+
+// A followed run's issue: asked of Docket until it answers, then the run takes it and says where it stands now.
+function file(runId: string, run: Loaded): Effect.Effect<Outcome, LinkDown | T3Unreachable, Services> {
+  return Effect.gen(function* file() {
+    const repo = yield* RunsRepository;
+    const { issue } = run.dispatch;
+    let card: Brief | undefined;
+    // one with a card already (Docket's own Resume brought it) only has to tell where it stands
+    if (boardless(run.dispatch) && 'title' in issue) {
+      const updated = (yield* repo.row(runId))?.updatedMs ?? 0;
+      if (isOver(stageOf(run.snapshot)) && (yield* nowMs) - updated > FILE_GIVE_UP_MS) return DONE;
+      const got = yield* (yield* Link).file({ runId, title: issue.title, body: issue.body });
+      if (got === 'gone') return DONE;
+      if (got === 'old') return { later: FILE_OLD_MS };
+      card = got;
+    }
+    yield* locked(runId, carded(runId, card));
+    return DONE;
+  });
+}
+
+function carded(runId: string, card: Brief | undefined): Effect.Effect<void, never, Services> {
+  return Effect.gen(function* carded() {
+    const run = yield* load(runId);
+    if (!run) return;
+    if (card && boardless(run.dispatch)) {
+      run.dispatch = { ...run.dispatch, issue: card };
+      yield* (yield* RunsRepository).save(runId, { dispatch: run.dispatch }, bindingOf(run, yield* nowMs));
+    }
+    const stage = stageOf(run.snapshot);
+    const kind = askOf(run.snapshot);
+    const { facts } = run;
+    const ends = stage === 'stopping' || stage === 'stopped' || stage === 'failed';
+    yield* noteUnlocked(runId, {
+      caughtUp: true,
+      detail: facts.ended || `attempt ${run.snapshot.context.attempt}`,
+      ...(facts.picked && { picked: facts.picked }),
+      ...(kind && { ask: { kind, text: facts.asked } }),
+      ...(ends ? yield* resumableReport(runId, run) : {}),
+    });
   });
 }
 

@@ -76,7 +76,16 @@ export type FixEvent =
   | { type: 'merge_failed'; why: string }
   | { type: 'decline'; by: string }
   | { type: 'failed'; why: string }
-  | { type: 'stopped'; why: string }; // the owner stopped the watch: nothing more runs or is offered
+  | { type: 'stopped'; why: string } // the owner stopped the watch: nothing more runs or is offered
+  | { type: 'resumed' }; // the owner resumed its run on the card: the watch goes on with it
+
+// A fix that ended goes on again with its run: where its PR is open already, or back to drafting.
+const RESUMED = {
+  resumed: [
+    { guard: 'runWithPr', target: 'pr_open', actions: 'again' },
+    { guard: 'runAlone', target: 'drafting', actions: 'again' },
+  ],
+} as const;
 
 // Every fix not yet merging on GitHub ends with its watch.
 const STOPPED = { stopped: { target: 'dismissed', actions: 'why' } } as const;
@@ -88,8 +97,19 @@ export const fixMachine = setup({
     adopted: ({ context }) => context.adopted !== null,
     own: ({ context }) => context.adopted === null,
     asksChanges: ({ context }) => context.adopted !== null && context.review === 'changes',
+    runWithPr: ({ context }) => context.run !== '' && context.pr !== null,
+    runAlone: ({ context }) => context.run !== '' && context.pr === null,
   },
   actions: {
+    again: assign({
+      review: '' as const,
+      reviewUrl: '',
+      findings: '',
+      why: '',
+      asked: '',
+      question: '',
+      nudges: 0,
+    }),
     verdict: assign(({ event }) =>
       event.type === 'verdict' ? { verdict: event.verdict, summary: event.summary.slice(0, 2000) } : {},
     ),
@@ -231,14 +251,14 @@ export const fixMachine = setup({
     merged: { on: { released: { guard: 'adopted', target: 'released', actions: 'released' } } },
     released: { on: { confirmed: { target: 'confirmed' } } },
     confirmed: { type: 'final' },
-    dismissed: { type: 'final' },
+    dismissed: { on: RESUMED }, // one with a run was ended by the owner's Stop on the watch
     declined: {
       on: {
         merged: { guard: 'own', target: 'merged' }, // the owner merged it on GitHub after all
         moved: { guard: 'own', target: 'pr_open', actions: 'moved' }, // "Not now", then the owner had it changed
       },
     },
-    failed: { type: 'final' },
+    failed: { on: RESUMED },
   },
 });
 

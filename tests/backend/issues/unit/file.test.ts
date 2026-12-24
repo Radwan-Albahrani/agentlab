@@ -2,7 +2,8 @@
 // assigned to it and Working, with the run it reports on under the id it gave.
 import { describe, expect, test } from 'bun:test';
 import { CallError } from '@agentlab/core';
-import { createBoard } from '#tests/backend/support/docket/legacy/boards.ts';
+import { createBoard, deleteBoard } from '#tests/backend/support/docket/legacy/boards.ts';
+import { moveIssues } from '#tests/backend/support/docket/legacy/issues.ts';
 import {
   OMAR,
   SARA,
@@ -53,6 +54,37 @@ describe('filing what an agent works on', () => {
     expect(privateBoards(w, OMAR)).toHaveLength(1);
     const row = w.ctx.issues.find(first.issue.identifier);
     expect(w.ctx.runs.idsOf(row?.id ?? '', 5)).toEqual(['fix-1']);
+  });
+
+  test('one the person moved is still that issue', async () => {
+    const w = world();
+    const team = await teamBoard(w);
+    const first = await file(w, 'omar');
+    // a running one can't be moved
+    const failed = { runId: 'fix-1', stage: 'failed', atMs: w.clock.now, detail: '', seq: 1 } as const;
+    await linkHandlers(w, 'omar').report({ ...failed, caughtUp: true });
+    await moveIssues(w.ctx, person(OMAR), [first.issue.identifier], team.key);
+    const moved = await file(w, 'omar');
+    expect(moved.issue).toMatchObject({ id: first.issue.id, board: { id: team.id } });
+  });
+
+  test('one whose board the person deleted is answered as deleted, and never filed again', async () => {
+    const w = world();
+    const { issue } = await file(w, 'omar');
+    await deleteBoard(w.ctx, person(OMAR), issue.board.key, issue.board.key);
+    expect(await failure(file(w, 'omar'))).toBe(410);
+    expect(privateBoards(w, OMAR)).toEqual([]);
+  });
+
+  test('a report of a run that went on before its card was filed is taken, whatever its stage', async () => {
+    const w = world();
+    await file(w, 'omar');
+    const report = { runId: 'fix-1', stage: 'reviewing', atMs: w.clock.now, detail: '', seq: 4 } as const;
+    await linkHandlers(w, 'omar').report({ ...report, caughtUp: true });
+    expect(w.ctx.runs.reported('fix-1')?.stage).toBe('reviewing');
+    // only the first one: after it, a run moves along its stages like any other
+    const back = { ...report, stage: 'queued', seq: 5, caughtUp: true } as const;
+    expect(await failure(linkHandlers(w, 'omar').report(back))).toBe(409);
   });
 
   test('makes the agents’ board of its own, beside the boards the owner has', async () => {

@@ -1,7 +1,7 @@
 // The watch's port onto the runs: what Docket or a run that moved on does to a call.
 import { describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
-import { LinkDown, NotWaiting } from '#backend/src/features/runs/errors.ts';
+import { NotWaiting } from '#backend/src/features/runs/errors.ts';
 import type { RunsService } from '#backend/src/features/runs/index.ts';
 import { fixRuns } from '#backend/src/features/watches/utils/fix-runs.ts';
 
@@ -13,21 +13,13 @@ const port = (runs: Partial<RunsService['Service']>) =>
 describe('the watch’s runs', () => {
   test('a fix is a followed run that always plans and leaves the merge to be asked', async () => {
     const seen: unknown[] = [];
-    const started = await port({
-      startFollowed: (run, alone) =>
+    await port({
+      startFollowed: (run) =>
         Effect.sync(() => {
-          seen.push([run.runId, run.name, run.settings, alone]);
+          seen.push([run.runId, run.name, run.settings]);
         }),
-    }).start(FIX, false);
-    expect([started, seen]).toEqual([
-      true,
-      [['fix-1', 'Watch #123', { repo: 'acme/api', plans: 'always', merge: 'ask', rounds: 3 }, false]],
-    ]);
-  });
-
-  test('Docket out of reach is not a start', async () => {
-    const down = port({ startFollowed: () => Effect.fail(LinkDown.of('file: not linked right now')) });
-    expect(await down.start(FIX, false)).toBe(false);
+    }).start(FIX);
+    expect(seen).toEqual([['fix-1', 'Watch #123', { repo: 'acme/api', plans: 'always', merge: 'ask', rounds: 3 }]]);
   });
 
   test('an answer to a run that no longer waits changes nothing', async () => {

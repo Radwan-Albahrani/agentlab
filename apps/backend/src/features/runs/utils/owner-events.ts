@@ -12,16 +12,20 @@ import { resumableOf } from './resume.ts';
 import { applyUnlocked, bindingOf, columnsOf, load, note, noteUnlocked } from './moves.ts';
 
 // A run to start (or start again after it was stopping, stopped or failed); the same run while it goes on is a no-op,
-// but one still queued here ticks now (its owner tried again).
-export function startRun(dispatch: Dispatch): Effect.Effect<void, never, Services> {
-  const runId = dispatch.runId;
+// but one still queued here ticks now (its owner tried again). True: a followed run that goes on again, for its
+// follower to hear.
+export function startRun(start: Dispatch): Effect.Effect<boolean, never, Services> {
+  const runId = start.runId;
   return locked(
     runId,
     Effect.gen(function* startRun() {
       const repo = yield* RunsRepository;
       const now = yield* nowMs;
-      const settings = dispatch.settings;
       const old = yield* load(runId);
+      // a followed run stays its follower's: its task and its own settings, whatever the card's board says
+      const { followed } = old?.dispatch ?? start;
+      const dispatch = old && followed !== undefined ? { ...start, followed, settings: old.dispatch.settings } : start;
+      const settings = dispatch.settings;
       yield* set({ run: { id: runId }, issue: { key: dispatch.issue.identifier }, decision: { event: 'start' } });
       if (old) {
         const stage = stageOf(old.snapshot);
@@ -29,9 +33,11 @@ export function startRun(dispatch: Dispatch): Effect.Effect<void, never, Service
           yield* noteUnlocked(runId, { detail: `attempt ${old.snapshot.context.attempt}` }, (f) => {
             f.wait = '';
           });
-          return;
+          return followed !== undefined;
         }
-        if (stage !== 'stopping' && stage !== 'stopped' && stage !== 'failed') return;
+        if (stage !== 'stopping' && stage !== 'stopped' && stage !== 'failed') {
+          return followed !== undefined && stage !== 'merged';
+        }
         const [requeued] = step(old.snapshot, { type: 'requeue' });
         old.snapshot = restore({ stage: 'queued', context: { ...requeued.context, settings } });
         old.dispatch = dispatch;
@@ -68,6 +74,7 @@ export function startRun(dispatch: Dispatch): Effect.Effect<void, never, Service
       }
       const attempt = (yield* load(runId))?.snapshot.context.attempt ?? 1;
       yield* noteUnlocked(runId, { detail: `attempt ${attempt}` });
+      return old !== undefined && followed !== undefined;
     }),
   );
 }

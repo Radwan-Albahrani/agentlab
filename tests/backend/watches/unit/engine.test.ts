@@ -163,8 +163,8 @@ const CARD = 'https://hub.example.com/docket/issue/WAT-7';
 
 // The fix runs as the watch sees them: what it asked of them, and each run as it reads next.
 interface FakeRuns {
-  starts: { fix: FixStart; alone: boolean }[];
-  unlinked: boolean; // Docket can't be reached: a fix starts only `alone`, with no card
+  starts: FixStart[];
+  unlinked: boolean; // Docket can't be reached: a started fix has no card yet
   looks: Map<string, RunLook>; // none for a started run: it is gone
   answers: [run: string, ask: string, yes: boolean, text: string | undefined][];
   passed: [run: string, text: string][];
@@ -196,11 +196,10 @@ function fakeRuns(): { runs: FakeRuns; port: FixRuns } {
     reviews: [],
   };
   const port: FixRuns = {
-    start: (fix, alone) => {
-      runs.starts.push({ fix, alone });
-      if (runs.unlinked && !alone) return Promise.resolve(false);
+    start: (fix) => {
+      runs.starts.push(fix);
       runs.looks.set(fix.id, runLook(runs.unlinked ? { card: '' } : {}));
-      return Promise.resolve(true);
+      return Promise.resolve();
     },
     look: (id) => Promise.resolve(runs.looks.get(id)),
     answer: (id, ask, yes, text) => {
@@ -2188,7 +2187,7 @@ describe('one wake triages every issue waiting', () => {
     await engine.act(rig.d, { id, action: 'decline', hit: first, by: 'the owner' });
     expect([state(id), store.hitRow(rig.d, second)?.fixState]).toEqual(['fixing', 'drafting']);
     await fixOpened(id, second);
-    expect(rig.runs.starts.map((s) => s.fix.task.includes('The cart total rounds.'))).toEqual([true, false]);
+    expect(rig.runs.starts.map((s) => s.task.includes('The cart total rounds.'))).toEqual([true, false]);
     expect([state(id), store.hitRow(rig.d, second)?.fixState]).toEqual(['fixing', 'waiting_owner']);
     await engine.act(rig.d, { id, action: 'decline', hit: second, by: 'the owner' });
     expect(state(id)).toBe('watching');
@@ -2252,7 +2251,7 @@ describe('one wake triages every issue waiting', () => {
       2,
     ]);
     await fixOpened(id, timeouts);
-    const task = rig.runs.starts.at(-1)?.fix.task;
+    const task = rig.runs.starts.at(-1)?.task;
     expect(task).toContain('The retry drops the key.');
     expect(task).toContain('"Card declines": The cart total rounds.'); // the fix PR names the other too
     // the hub shows the covered one with the same fix
@@ -2334,7 +2333,7 @@ describe('the fix', () => {
     expect(rig.briefs.at(-1)).toContain(`- the query: ${LOGS_LINK}`);
     expect([state(id), store.hitRow(rig.d, hit.id)?.fixState]).toEqual(['fixing', 'drafting']);
     await fixOpened(id, hit.id);
-    expect(rig.runs.starts.at(-1)?.fix.task).toContain(`The evidence: ${LOGS_LINK}.`);
+    expect(rig.runs.starts.at(-1)?.task).toContain(`The evidence: ${LOGS_LINK}.`);
     expect(store.hitRow(rig.d, hit.id)?.fixState).toBe('waiting_owner');
     expect(notices().at(-1)).toEqual([
       'fix',
@@ -2800,9 +2799,8 @@ describe('a fix is a run the watch follows', () => {
     const { id, hit, run } = await running();
     await engine.fix(rig.d, { watchId: id, hitId: hit }, noop); // its job run again starts nothing more
     expect(rig.runs.starts).toHaveLength(1);
-    const { fix, alone } = rig.runs.starts[0] ?? { fix: undefined, alone: true };
-    expect([alone, fix?.id, fix?.number, fix?.repo, fix?.title, fix?.url]).toEqual([
-      false,
+    const fix = rig.runs.starts[0];
+    expect([fix?.id, fix?.number, fix?.repo, fix?.title, fix?.url]).toEqual([
       run,
       123,
       'acme/api',
@@ -2824,31 +2822,57 @@ describe('a fix is a run the watch follows', () => {
     expect(readFileSync(engine.chatOf(rig.d, row(id)).record, 'utf8')).toContain(RUN_CHAT);
   });
 
-  test('while Docket can’t be reached it waits, and after 5 minutes runs without a card', async () => {
-    const { id, hit } = await triagedOurs();
+  test('a card Docket files late is linked, also once nothing looks at the run any more', async () => {
     rig.runs.unlinked = true;
-    const saved: Record<string, unknown>[] = [];
-    const keep: engine.Checkpoint = (patch) => {
-      saved.push(patch);
-      return Promise.resolve();
-    };
-    const step = (sinceMs?: number) =>
-      engine.fix(rig.d, { watchId: id, hitId: hit, ...(sinceMs && { sinceMs }) }, keep).catch((e: unknown) => e);
-    const since = rig.ctx.clock;
-    const first = await step();
-    expect([first instanceof engine.Later && first.untilMs, saved, runOf(hit)]).toEqual([
-      since + MINUTE_MS,
-      [{ sinceMs: since }],
-      '',
-    ]);
-    rig.ctx.clock = since + 5 * MINUTE_MS - 1;
-    expect(await step(since)).toBeInstanceOf(engine.Later);
-    rig.ctx.clock = since + 5 * MINUTE_MS;
-    await step(since);
-    expect(rig.runs.starts.map((s) => s.alone)).toEqual([false, false, true]);
-    expect(runOf(hit)).not.toBe('');
+    const { id, hit, run } = await running();
     await follow(id, hit, { card: '' });
     expect(fixOfHit(hit)?.fixContext?.card).toBe('');
+    await follow(id, hit, { card: '', stage: 'stopped', ended: 'stopped by owner' });
+    rig.runs.looks.set(run, runLook({ stage: 'stopped' }));
+    await engine.release(rig.d, { watchId: id });
+    expect(fixOfHit(hit)?.fixContext?.card).toBe(CARD);
+  });
+
+  const summaries = () => notices().filter(([kind]) => kind === 'summary');
+
+  test('a resumed one is the watch’s again, with what it asked and was told cleared', async () => {
+    const { id, hit, run } = await running();
+    await follow(id, hit, { stage: 'failed', ended: 'no repository' });
+    expect([state(id), fixOfHit(hit)?.fixState]).toEqual(['watching', 'failed']);
+    rig.runs.looks.set(run, runLook({ stage: 'queued' }));
+    await engine.fixResumed(rig.d, run);
+    await engine.fixResumed(rig.d, run); // the start sent again changes nothing
+    expect([state(id), fixOfHit(hit)?.fixState, fixOfHit(hit)?.fixContext?.why]).toEqual(['fixing', 'drafting', '']);
+    expect(job('watch-fix')?.data).toEqual({ watchId: id, hitId: hit });
+    await engine.fix(rig.d, { watchId: id, hitId: hit }, noop);
+    expect(rig.runs.starts).toHaveLength(1); // the same run goes on
+    await engine.fixResumed(rig.d, 'another-run');
+    expect(state(id)).toBe('fixing');
+  });
+
+  test('a watch that is done reopens for it alone, and does not tell the same end twice', async () => {
+    const { id, hit, run } = await running();
+    await follow(id, hit, { stage: 'failed', ended: 'no repository' });
+    await windowOver(id);
+    expect([state(id), summaries().length]).toEqual(['done', 1]);
+    rig.ctx.clock += 3 * 24 * HOUR_MS;
+    await engine.fixResumed(rig.d, run);
+    expect([state(id), row(id).context.windowOver, fixOfHit(hit)?.fixState]).toEqual(['fixing', true, 'drafting']);
+    await engine.end(rig.d, { watchId: id }); // the window long over: the fix still has its day
+    expect([state(id), rig.jobs.every.has(`check-${id}`)]).toEqual(['fixing', false]);
+    await follow(id, hit, { stage: 'failed', ended: 'no repository' });
+    expect([state(id), summaries().length]).toEqual(['done', 1]);
+  });
+
+  test('a watch the owner stopped takes a resumed one back, and is stopped again once it is over', async () => {
+    const { id, hit, run } = await running();
+    await engine.act(rig.d, { id, action: 'stop', by: 'the owner' });
+    expect([state(id), fixOfHit(hit)?.fixState]).toEqual(['stopped', 'dismissed']);
+    const told = summaries().length;
+    await engine.fixResumed(rig.d, run);
+    expect([state(id), fixOfHit(hit)?.fixState]).toEqual(['fixing', 'drafting']);
+    await follow(id, hit, { stage: 'stopped', ended: 'stopped by owner' });
+    expect([state(id), row(id).summary, summaries().length]).toEqual(['stopped', '', told]);
   });
 
   test.each([
@@ -3050,7 +3074,7 @@ describe('a colleague’s fix the watch adopts', () => {
   test('the run’s task asks to look for a PR that already fixes it first and to ask about it, not draft a duplicate', async () => {
     const { id, hit } = await triagedOurs();
     await engine.fix(rig.d, { watchId: id, hitId: hit }, noop);
-    const task = (rig.runs.starts.at(-1)?.fix.task ?? '').replaceAll('\n', ' ');
+    const task = (rig.runs.starts.at(-1)?.task ?? '').replaceAll('\n', ' ');
     expect(task).toContain('First look for a pull request in acme/api that already fixes it');
     expect(task).toContain('the recent merges on the default branch');
     expect(task).toContain('one already merged');

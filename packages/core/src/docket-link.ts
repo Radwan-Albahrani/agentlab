@@ -83,6 +83,8 @@ export const toDocket = {
         // why a queued run has not started yet (none: nothing holds it); on a running stage, a usage limit holding its
         // chat (null: it lifted; none: left as it was), told on its own so the stage's detail stays
         wait: RunWait.nullable().optional(),
+        // the first report of a run that went on before Docket knew it (filed late): any stage is taken
+        caughtUp: z.boolean().optional(),
         // a stopped or failed run's issue has a chat to go back to (sent with every such report; none: not said)
         resumable: Resumable.optional(),
         // the same, and why the run is over and by whom, kept by the agent's run as it ends (none: an agent from before;

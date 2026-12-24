@@ -56,7 +56,8 @@ export class RunsReportService extends Context.Service<
             views.save(run.id, { seq });
             return;
           }
-          if (input.stage !== run.stage && !canMove(run.stage, input.stage)) {
+          const caughtUp = input.caughtUp && run.seq === 0;
+          if (input.stage !== run.stage && !caughtUp && !canMove(run.stage, input.stage)) {
             return yield* new RunConflict({ message: `A run can’t go from ${run.stage} to ${input.stage}.` });
           }
           const issue = yield* issues.get(run.issue);

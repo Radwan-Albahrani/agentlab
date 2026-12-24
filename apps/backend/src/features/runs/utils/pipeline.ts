@@ -68,8 +68,8 @@ const LEGACY_REFUSED = 'T3 did not take the go-ahead.'; // how a run from before
 
 export type { Facts };
 
-// The board of a followed run that Docket could not take (this agent has no link to one): it goes the same way, but
-// Docket hears nothing of it.
+// The board of a followed run whose card Docket has not filed (yet): it goes the same way, but Docket hears nothing of
+// it until then.
 export const BOARDLESS = 'none';
 export const boardless = (dispatch: Pick<Dispatch, 'issue'>): boolean => dispatch.issue.board.id === BOARDLESS;
 
@@ -133,6 +133,7 @@ export interface Report {
   picked?: string;
   halt?: { state: Halt; why: string };
   resumable?: Resumable; // a run that is over: what its issue can be resumed to
+  caughtUp?: true; // its card was filed late: Docket takes whatever stage it is in
 }
 
 // The agent's wiring the Docket core runs on; its I/O reaches the core as services (core/services.ts).
