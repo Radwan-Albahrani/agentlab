@@ -2574,7 +2574,7 @@ describe('the fix', () => {
       createdAt: iso(rig.ctx.clock),
       headRefOid: 'h132',
     });
-    const running = rig.d.chats.running;
+    const running = rig.d.chats.running.bind(rig.d.chats);
     rig.d.chats.running = () => Promise.resolve(true); // still at it: more commits may come
     await engine.release(rig.d, { watchId: id });
     expect([fix()?.fixState, fix()?.fixContext?.sha]).toEqual(['waiting_owner', 'h131']);
