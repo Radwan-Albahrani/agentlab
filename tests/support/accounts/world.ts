@@ -53,6 +53,7 @@ import {
   T3,
   unit,
   type DocketLink,
+  type Filed,
   type Services,
 } from '#backend/src/features/runs/utils/services.ts';
 import type { DocketError } from '#backend/src/features/runs/errors.ts';
@@ -349,10 +350,10 @@ export class FakeLink {
   asked: string[] = []; // the ids of the issues asked for, in order
 
   readonly service: DocketLink = {
-    // no issue of its own for a followed run: it goes on without a card
+    // no issue of its own for a followed run, as a Docket from before the call: it goes on without a card
     file: () =>
-      Effect.suspend((): Effect.Effect<undefined, LinkDown> =>
-        this.down ? Effect.fail(LinkDown.of('file: not linked right now')) : Effect.succeed(undefined),
+      Effect.suspend((): Effect.Effect<Filed, LinkDown> =>
+        this.down ? Effect.fail(LinkDown.of('file: not linked right now')) : Effect.succeed('old'),
       ),
     issue: (id: string) =>
       Effect.suspend((): Effect.Effect<Brief | undefined, LinkDown> => {

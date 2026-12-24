@@ -24,8 +24,7 @@ export function startRun(start: Dispatch): Effect.Effect<boolean, never, Service
       const old = yield* load(runId);
       // a followed run stays its follower's: its task and its own settings, whatever the card's board says
       const { followed } = old?.dispatch ?? start;
-      const dispatch =
-        old && followed !== undefined ? { ...start, followed, settings: old.dispatch.settings } : start;
+      const dispatch = old && followed !== undefined ? { ...start, followed, settings: old.dispatch.settings } : start;
       const settings = dispatch.settings;
       yield* set({ run: { id: runId }, issue: { key: dispatch.issue.identifier }, decision: { event: 'start' } });
       if (old) {

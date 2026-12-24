@@ -190,7 +190,11 @@ describe('the watch machine', () => {
     ]);
     expect(() => moveWatch(watching, { type: 'window_over', at: ENDS - 1 })).toThrow(); // not yet
     const done = moveWatch(watching, { type: 'window_over', at: ENDS });
-    expect([watchState(done), done.status, done.context.why]).toEqual(['done', 'done', 'window over']);
+    expect([watchState(done), done.context.why]).toEqual(['done', 'window over']);
+    // a resumed fix takes it up again, its window over; that fix over closes it again
+    const open = moveWatch(done, { type: 'reopen', at: ENDS + HOUR_MS });
+    expect([watchState(open), open.context.windowOver]).toEqual(['fixing', true]);
+    expect(watchState(moveWatch(open, { type: 'fix_over', open: false }))).toBe('done');
   });
 
   test('a release seen while mapping goes straight to watching once validated', () => {
