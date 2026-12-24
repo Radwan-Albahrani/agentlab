@@ -380,7 +380,11 @@ Then write ${o.handover} as {"pr": {"repo": "${watch.repo}", "number": <n>, "url
 }
 
 // Each step's message to the watch's own chat: why it is taken and what to decide from the helper's draft.
-type StepWords = { about: string; decide: string; worktree?: boolean };
+interface StepWords {
+  about: string;
+  decide: string;
+  worktree?: boolean;
+}
 
 export const exploreStep = (w: WatchRow): StepWords => ({
   about: `You run a new watch on ${w.repo}#${w.number} ("${w.title}"): it follows this pull request to production and validates
