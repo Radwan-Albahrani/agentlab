@@ -45,7 +45,7 @@ const MATRIX: [FixState, Partial<Record<FixEvent['type'], FixState>>][] = [
   ['drafting', { pr_opened: 'pr_open', adopted: 'pr_open', adopted_merged: 'merged', failed: 'failed', ...STOP }],
   ['pr_open', { reviewed: 'reviewed', review_skipped: 'reviewed', failed: 'failed', ...STOP }],
   ['reviewed', { offered: 'waiting_owner', ...STOP }],
-  ['waiting_owner', { merge: 'merging', decline: 'declined', merged: 'merged', ...STOP }],
+  ['waiting_owner', { merge: 'merging', decline: 'declined', merged: 'merged', moved: 'pr_open', ...STOP }],
   ['changes_asked', { decline: 'declined', merged: 'merged', moved: 'pr_open', ...STOP }],
   ['merging', { run: 'merge_running', merge_failed: 'waiting_owner', undo: 'waiting_owner', ...STOP }],
   ['merge_running', { merged: 'merged', merge_failed: 'waiting_owner' }], // no undo, no stop: GitHub is merging it

@@ -582,9 +582,9 @@ export const say = {
   fixFailed: (w: WatchRow, h: ChatHit | null) =>
     `Couldn't draft a fix for ${pr(w)}${h && titleWords(h) ? `: ${titleWords(h)}` : ''}.`,
   merged: (w: WatchRow, fixUrl: string) => `Merged the fix for ${pr(w)}: ${fixUrl}`,
-  mergeFailed: (w: WatchRow, changed: boolean, adopted = false) =>
+  mergeFailed: (w: WatchRow, changed: boolean) =>
     changed
-      ? `Didn't merge the fix for ${pr(w)}: it changed since it was reviewed. ${adopted ? 'Reviewing the new commit.' : 'Merge it on GitHub if you still want it.'}`
+      ? `Didn't merge the fix for ${pr(w)}: it changed since it was reviewed. Reviewing the new commit.`
       : `Couldn't merge the fix for ${pr(w)}.`,
   rolledBack: (w: WatchRow, label: string) =>
     `${pr(w)} was rolled back (${label}). Paused until it's back in production.`,

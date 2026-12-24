@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
+import { Effect } from 'effect';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { buttonOf, signApproval, type Signer } from '@agentlab/platform/auth/approval';
 import { watchOwner } from '@agentlab/core/watch';
@@ -214,6 +215,19 @@ describe('the watch bridge', () => {
     const stop = async (who: string) =>
       (await act('/api/watch/act', { id: 'w-other', action: 'stop' }, as(who))).statusCode;
     expect([await stop('sprout'), await stop('leafy')]).toEqual([403, 200]);
+  });
+
+  test('it is told the chat of its own watches only, and may write in that chat', async () => {
+    const w = 'w-mine';
+    d.db.update(watches).set({ thread: 'watch-chat' }).where(eq(watches.id, w)).run();
+    const ask = (who: string) =>
+      app.inject({ method: 'POST', url: '/api/watch/chat', headers: as(who), payload: { id: w } });
+    expect((await ask('sprout')).json<{ thread: string }>()).toEqual({ thread: 'watch-chat' });
+    expect((await ask('fern')).statusCode).toBe(403);
+    const { controller } = watchesOf(d.db, d);
+    const may = (thread: string, who: string) => Effect.runPromise(controller.chatIsOf(thread, who));
+    expect([await may('watch-chat', 'sprout'), await may('watch-chat', 'fern')]).toEqual([true, false]);
+    expect([await may('owner-chat', 'sprout'), await may('', 'sprout')]).toEqual([false, false]);
   });
 
   test("it relays the owner's buttons on its own watches, nothing else", async () => {

@@ -39,6 +39,10 @@ export class WatchesService extends Context.Service<
     readonly act: (input: ActInput) => Effect.Effect<string, Error>;
     // the watch's row; its companion is the one it was asked from, or the one carrying the notices of a watch from T3 or the hub
     readonly companionOf: (id: string) => Effect.Effect<{ companion: string; over: boolean } | undefined>;
+    // whether T3 chat `thread` is the own chat of a watch the companion `caller` was asked for or carries the notices of
+    readonly chatIsOf: (thread: string, caller: string) => Effect.Effect<boolean>;
+    // that chat of watch `id` for `caller`: '' when it has none, undefined when the watch is not the companion's
+    readonly chatFor: (id: string, caller: string) => Effect.Effect<string | undefined>;
     // the notices waiting for the companion `caller`: its own and, for one companion at a time, those of watches asked from
     // T3 or the hub
     readonly noticesFor: (caller: string) => Effect.Effect<Notice[]>;
@@ -57,6 +61,9 @@ export class WatchesService extends Context.Service<
       carrier = { id: caller, at: now };
       return true;
     };
+    // whether the watch speaks through `caller`: asked from it, or from T3 or the hub while no other companion carries those
+    const speaksThrough = (w: { called: { companion: string } | null }, caller: string): boolean =>
+      w.called ? w.called.companion === caller : carries(caller);
     return {
       list: Effect.gen(function* list() {
         const rows = yield* repo.all();
@@ -78,6 +85,8 @@ export class WatchesService extends Context.Service<
           repo.get(id),
           (w) => w && { companion: w.called?.companion ?? carrier.id, over: watchOver(w.state) },
         ),
+      chatIsOf: (thread, caller) => Effect.map(repo.ofChat(thread), (w) => w !== undefined && speaksThrough(w, caller)),
+      chatFor: (id, caller) => Effect.map(repo.get(id), (w) => (w && speaksThrough(w, caller) ? w.thread : undefined)),
       noticesFor: (caller) =>
         Effect.gen(function* noticesFor() {
           const mine = carries(caller);

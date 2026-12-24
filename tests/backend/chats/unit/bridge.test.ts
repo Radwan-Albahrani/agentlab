@@ -7,6 +7,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { add } from '@agentlab/platform/queue';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
+import type { BridgeDeps } from '#backend/src/features/chats/utils/bridge.ts';
 import { release, useCompanions } from '#backend/src/features/chats/index.ts';
 import { loginChangedAt } from '#backend/src/features/sign-ins/index.ts';
 import * as companions from '#backend/src/features/companions/utils/records.ts';
@@ -44,7 +45,7 @@ function companionKeys(ctx: TestCtx, keys: Record<string, string>): void {
   for (const [name, key] of Object.entries(keys)) writeFileSync(join(ctx.paths.bridgeKeys, `${name}.key`), `${key}\n`);
 }
 
-async function bridged(ctx: TestCtx, mcp?: FakeMcp, pausedUntil?: number) {
+async function bridged(ctx: TestCtx, mcp?: FakeMcp, pausedUntil?: number, watching?: BridgeDeps['watching']) {
   companionKeys(ctx, { leafy: 's3cret', sage: 'sage-key' });
   if (mcp) ctx.env.t3Mcp = mcp.url;
   t3Sessions(ctx.sh);
@@ -67,6 +68,7 @@ async function bridged(ctx: TestCtx, mcp?: FakeMcp, pausedUntil?: number) {
       await add(agentQueue, release, { thread }, { jobId: `release-${thread.replaceAll(':', '_')}` });
     },
     changedAt: () => loginChangedAt(ctx),
+    watching,
   });
   await app.ready();
   stops.push(() => void app.close());
@@ -169,6 +171,20 @@ describe('the bridge', () => {
       ['leafy-chat', true],
       ['sage-mention', true],
     ]);
+  });
+
+  test("it writes in its own PR watch's chat too, and never archives it or drops its worktrees", async () => {
+    const ctx = testCtx();
+    const mcp = fakeT3Mcp({ t3_thread_send: () => ({ delivery: 'started' }) });
+    stops.push(mcp.stop);
+    const { post } = await bridged(ctx, mcp, undefined, (thread, companion) =>
+      Effect.succeed(thread === 'watch-chat' && companion === 'leafy'),
+    );
+    const send = { thread: 'watch-chat', message: 'use the ORM' };
+    expect((await post('/api/t3/send', send)).status).toBe(200);
+    expect((await post('/api/t3/send', send, SAGE)).status).toBe(403);
+    for (const path of ['/api/t3/archive', '/api/t3/release'])
+      expect((await post(path, { thread: 'watch-chat' })).status).toBe(403);
   });
 
   test("a companion starts chats as itself only, and another's request id is not its own", async () => {

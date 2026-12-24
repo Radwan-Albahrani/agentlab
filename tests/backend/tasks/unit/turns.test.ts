@@ -1203,3 +1203,49 @@ test('a default model that sends nothing after an escalation is asked once, like
   expect(sent[1]).toContain('You sent nothing to');
   expect(machine.running(t)).toBe(true);
 });
+
+// A watch's chat in the owner's list: settled between the watch's steps, or archived.
+const watchChat = (closed: boolean): t3.ChatState => ({
+  settled: true,
+  pinned: false,
+  snoozed: false,
+  closed,
+  lastRunAt: 0,
+});
+
+test("the owner's reply to a watch's notice goes on in the watch's own chat; what it had already is no news", async () => {
+  const sent = followUps();
+  spyOn(t3, 'watchChat').mockResolvedValue('T_WATCH');
+  spyOn(t3, 'states').mockResolvedValue({ T_WATCH: watchChat(false) });
+  const opened = spyOn(t3, 'startThread').mockResolvedValue(['T_NEW', '']);
+  snap('completed', null, {
+    prs: [{ url: 'https://github.com/acme/api/pull/131', number: 131 }],
+    workers: [['T_HELPER', 'reads the logs', false]],
+  });
+  const notice = { watch: 'w1', about: '\n\n## The message this answers\nthe page got slower' };
+  await tasks.start('D_OWNER', '70.1', '71.1', 'use the ORM instead', null, null, false, null, '', notice);
+  const t = state.tasks[key('D_OWNER', '70.1')];
+  expect([t?.thread, t?.prs, t?.workers_said]).toEqual(['T_WATCH', ['https://github.com/acme/api/pull/131'], 1]);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toContain('use the ORM instead');
+  expect(sent[0]).toContain('the page got slower');
+  expect(opened).not.toHaveBeenCalled();
+});
+
+test("a watch whose chat is gone or archived, or one this companion can't write in, gets a new chat", async () => {
+  const opened = spyOn(t3, 'startThread').mockResolvedValue(['T_NEW', '']);
+  const notice = { watch: 'w1', about: 'the page got slower' };
+  const ask = (ts: string) => tasks.start('D_OWNER', ts, `${ts}1`, 'look', null, null, false, null, '', notice);
+  spyOn(t3, 'watchChat').mockResolvedValue('');
+  await ask('72.1');
+  spyOn(t3, 'watchChat').mockResolvedValue('T_WATCH');
+  const sent = followUps();
+  const states = spyOn(t3, 'states').mockResolvedValue({ T_WATCH: watchChat(true) });
+  await ask('74.1');
+  expect(sent).toEqual([]);
+  states.mockResolvedValue({ T_WATCH: watchChat(false) });
+  spyOn(t3, 'send').mockResolvedValue({ ok: false, error: 'not a chat this companion started', refused: true });
+  snap('completed');
+  await ask('73.1');
+  expect([opened.mock.calls.length, state.tasks[key('D_OWNER', '73.1')]?.thread]).toEqual([3, 'T_NEW']);
+});

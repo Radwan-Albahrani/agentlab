@@ -4,7 +4,7 @@ import type { z } from 'zod';
 import type { bridge } from '@agentlab/core/bridge';
 import type { Effort, ModelSettings } from '@agentlab/core/models';
 import type { Model } from '@agentlab/t3';
-import type { Context } from 'effect';
+import type { Context, Effect } from 'effect';
 import type { ChatsService } from '@/features/chats/service.ts';
 import type { ModelsService } from '@/features/models/index.ts';
 import type { ReviewsRunService, ReviewsService } from '@/features/reviews/index.ts';
@@ -24,6 +24,8 @@ export interface BridgeDeps {
   changedAt: () => number;
   // routes of other features served under a companion's key, given the companion a request is from (PR watches)
   also?: ((scope: FastifyInstance, caller: (req: FastifyRequest) => string) => void) | undefined;
+  // whether `thread` is the own chat of one of the companion's PR watches: the owner's reply to its notice goes on there
+  watching?: ((thread: string, companion: string) => Effect.Effect<boolean>) | undefined;
 }
 
 export type StartInput = z.output<typeof bridge.start.input>;

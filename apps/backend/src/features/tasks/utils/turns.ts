@@ -1,9 +1,11 @@
 // Runs the turn job: a message to T3 for a task, its start or a follow-up, one turn at a time per task.
 import { handle } from '@agentlab/platform/queue';
+import { pyStr as str } from '@agentlab/platform/utils/json';
 import { stamp } from '@agentlab/platform/utils/time';
 import { errorText } from '@agentlab/core/text-rules';
 import { UnrecoverableError, type Job } from 'bullmq';
 import { COMP, cases, config, conversations, log } from './host.ts';
+import { briefs } from '@/features/briefs/index.ts';
 import { chat, note, send } from '@/features/channels/index.ts';
 import { chatState } from '@/features/chat-state/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
@@ -36,10 +38,36 @@ async function inTurn<R>(k: string, fn: () => Promise<R>): Promise<R> {
   }
 }
 
+// The task goes on in the chat that did the watch's work, so the owner talks to the one that wrote the fix; '' when that
+// chat is gone or not this companion's (a new one starts instead).
+async function goOnInWatch(task: Task, d: StartData): Promise<string> {
+  const thread = await t3.watchChat(d.watch);
+  const at = thread ? (await t3.states([thread]))[thread] : undefined;
+  if (!at || at.closed) return '';
+  const { prs, workers } = await t3.snapshot(thread, task.start); // what the chat already had is no news of this task
+  const sent = await t3.send(thread, briefs.inWatchChat(d.message));
+  if (!sent.ok) {
+    if (sent.refused) return '';
+    throw new Error(t3.replyText(sent) || 'T3 did not take it');
+  }
+  Object.assign(task, { prs: prs.map((pr) => str(pr['url'])).filter(Boolean), workers_said: workers.length });
+  chatState.track(thread, { type: 'task', key: d.task });
+  return thread;
+}
+
 async function runStart(d: StartData, job: Job): Promise<void> {
   const task = taskOf(d.task);
   if (!task) return; // dropped meanwhile
   let tid = d.thread || task.thread;
+  if (!tid && d.watch) {
+    try {
+      tid = await goOnInWatch(task, d);
+    } catch (error) {
+      if (lastTry(job)) await startFailed(task, d, errorText(error));
+      throw error;
+    }
+    if (tid) await job.updateData({ ...d, thread: tid });
+  }
   if (!tid) {
     const [id, err, limit] = await chatState.open(
       { type: 'task', key: d.task },

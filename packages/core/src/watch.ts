@@ -396,6 +396,13 @@ export const watchBridge = {
   }),
   taken: call({ method: 'POST', path: '/api/watch/notices/taken', input: z.object({ id: z.string() }), output: Done }),
   act: call({ method: 'POST', path: '/api/watch/act', input: ActInput, output: z.object({ message: z.string() }) }),
+  // the T3 chat that did the watch's work, for the owner's reply under one of its notices; '' when it has none
+  chat: call({
+    method: 'POST',
+    path: '/api/watch/chat',
+    input: z.object({ id: z.string() }),
+    output: z.object({ thread: z.string() }),
+  }),
 } as const;
 
 // What the hub and the agent's `watch` command ask (the Accounts key).
