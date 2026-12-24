@@ -38,6 +38,8 @@ export interface RunViewsApi {
   idsOf(issue: string, limit: number): string[];
   countOf(issue: string): number;
   inStage(stage: Stage): string[];
+  // every run shown running, whoever's
+  running(): RunRow[];
   create(run: RunRow): void;
   save(id: string, patch: Partial<RunRow>): void;
   // Docket asks something of a run: a request waiting to be sent
@@ -88,6 +90,7 @@ export class RunsViewService extends Context.Service<RunsViewService, RunViewsAp
       idsOf: (issue, limit) => repo.newest(issue, limit).map((r) => r.id),
       countOf: (issue) => repo.countOf(issue),
       inStage: (stage) => repo.inStage(stage),
+      running: () => shownAll(repo.running()),
       create: (run) => {
         repo.insert(run);
       },

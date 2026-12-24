@@ -3,9 +3,11 @@
 // A POST from the web app answers with a toast (`message`) or a refusal (`error`, HTTP 400/403/404). What the screens'
 // GETs answer is here and in hub-agents.ts, hub-companions.ts and hub-system.ts; the web app reads its types from them.
 import { z } from 'zod';
+import { WorkingRun } from './docket.ts';
 import { ActivityFilter, AgentOnline, ChatAppId, Convert, Event, Pool, EpochMs, Stack } from './hub-parts.ts';
 import { NeedItem } from './inbox.ts';
 import { call } from './rpc.ts';
+import { WATCH_STATES } from './watch-rules.ts';
 
 export { NOTICE_KINDS, notify } from './docket-notify.ts';
 export { NeedItem } from './inbox.ts'; // the web app's screens read Needs you's rows here with the pages
@@ -164,7 +166,57 @@ export const NowAgent = z.object({
 });
 export type NowAgent = z.infer<typeof NowAgent>;
 
-export const NowBoard = z.object({ agents: z.array(NowAgent), at: EpochMs.optional() });
+// What goes on besides Docket's runs and the chats, each as its feature holds it; a tap opens its own page. Sent to its
+// owner alone, like the chats.
+const Agent = { agent: z.string() };
+export const WorkingRow = z.discriminatedUnion('kind', [
+  // a PR watch that is not over
+  z.object({
+    ...Agent,
+    kind: z.literal('watch'),
+    id: z.string(),
+    repo: z.string(),
+    number: z.number().int(),
+    title: z.string(),
+    state: z.enum(WATCH_STATES),
+    next: EpochMs.nullable(), // its next check
+  }),
+  // a review of the person's companion, queued or running
+  z.object({
+    ...Agent,
+    kind: z.literal('review'),
+    companion: z.string(),
+    repo: z.string(),
+    number: z.number().int(),
+    title: z.string(),
+    status: z.enum(['queued', 'working', 'waiting', 'paused']),
+    note: z.string(), // why a queued one waits, in its words
+    until: EpochMs.nullable(), // a usage limit's reset
+  }),
+  z.object({ ...Agent, kind: z.literal('kit'), repo: z.string(), since: EpochMs }),
+  // a companion @mentioned on an issue, answering
+  z.object({
+    ...Agent,
+    kind: z.literal('mention'),
+    id: z.string(),
+    companion: z.string(),
+    identifier: z.string(),
+    title: z.string(),
+    started: z.boolean(),
+    since: EpochMs,
+  }),
+  // chats a usage limit paused that no other row shows
+  z.object({ ...Agent, kind: z.literal('limit'), chats: z.number(), until: EpochMs.nullable() }),
+]);
+export type WorkingRow = z.infer<typeof WorkingRow>;
+
+export const NowBoard = z.object({
+  agents: z.array(NowAgent),
+  runs: z.array(WorkingRun), // Docket's, on every board the person is on
+  rows: z.array(WorkingRow),
+  covered: z.array(z.string()), // the chats a row stands for, so none shows twice
+  at: EpochMs.optional(),
+});
 export type NowBoard = z.infer<typeof NowBoard>;
 
 // A site search hit besides pages (GET /api/search): a case or task, a person who asked, a pull request.

@@ -10,6 +10,9 @@ export const FORWARD_TIMEOUT_MS = 60_000;
 // What waits on the viewer in Docket and their newest notices, one per thing, as Docket made them
 export type DocketNeeds = Output<typeof docket.needs>;
 
+export type DocketWorking = Output<typeof docket.working>;
+export type DocketEnded = Output<typeof docket.ended>;
+
 // A file's headers Docket sets that reach the browser as they are (how it is shown, how long it is kept).
 export const FILE_HEADERS = ['content-disposition', 'content-security-policy', 'cross-origin-resource-policy'] as const;
 
@@ -29,6 +32,9 @@ export interface DocketApi {
   changed(live: boolean): void;
   // Home's Docket rows for the viewer the identity headers prove; null when Docket doesn't answer (Home goes on).
   needs(identity: Record<string, string>): Promise<DocketNeeds | null>;
+  // What runs on their boards now, and how their agents' runs ended; kept and null like `needs`.
+  working(identity: Record<string, string>): Promise<DocketWorking | null>;
+  ended(identity: Record<string, string>): Promise<DocketEnded | null>;
   // One request to /api/docket/*, passed on with only the identity headers, the body's type (JSON unless said) and the
   // page's If-None-Match.
   forward(
@@ -56,29 +62,34 @@ export class InboxDocketClient extends Context.Service<InboxDocketClient, Docket
     const listener = (at: string): DocketApi => {
       const api = (identity: Record<string, string>): Client<typeof docket> =>
         client(docket, { base: at, headers: identity, timeoutMs: 10_000, fetch: fetcher });
-      // each viewer's needs, kept while Docket's changes feed is open and has said nothing changed since
-      const kept = new Map<string, Promise<DocketNeeds | null>>();
+      // each viewer's answers, kept while Docket's changes feed is open and has said nothing changed since
+      const kept = new Map<string, Promise<unknown>>();
       let live = false;
+      const read = <T>(
+        name: string,
+        identity: Record<string, string>,
+        ask: (c: Client<typeof docket>) => Promise<T>,
+      ) => {
+        const key = `${name} ${JSON.stringify(identity)}`;
+        const found = kept.get(key) as Promise<T | null> | undefined;
+        if (found) return found;
+        const asked = ask(api(identity)).catch(() => null);
+        if (!live) return asked;
+        kept.set(key, asked);
+        void asked.then((n) => {
+          if (n === null && kept.get(key) === asked) kept.delete(key); // not an answer to keep
+        });
+        return asked;
+      };
       return {
         base: at,
         changed: (now) => {
           live = now;
           kept.clear();
         },
-        needs: (identity) => {
-          const who = JSON.stringify(identity);
-          const found = kept.get(who);
-          if (found) return found;
-          const asked = api(identity)
-            .needs({})
-            .catch(() => null);
-          if (!live) return asked;
-          kept.set(who, asked);
-          void asked.then((n) => {
-            if (n === null && kept.get(who) === asked) kept.delete(who); // not an answer to keep
-          });
-          return asked;
-        },
+        needs: (identity) => read('needs', identity, (c) => c.needs({})),
+        working: (identity) => read('working', identity, (c) => c.working({})),
+        ended: (identity) => read('ended', identity, (c) => c.ended({})),
         forward: async (method, pathAndQuery, identity, body, ifNoneMatch, type = 'application/json') => {
           try {
             const res = await fetcher(at + pathAndQuery, {

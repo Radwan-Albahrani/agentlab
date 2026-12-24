@@ -6,7 +6,7 @@
 import { Tool } from './docket-model.ts';
 import { KeepaliveSave, KeepaliveView } from './keepalive.ts';
 import { ModelSettings, ModelsView } from './models.ts';
-import { QaKitAct, QaKits } from './qa-kits.ts';
+import { QaKitAct, QaKitNow, QaKits } from './qa-kits.ts';
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
 import { fromWireSeconds, fromWireSecondsOrNull } from './wire-time.ts';
@@ -307,6 +307,7 @@ export const accounts = {
   summary: call({ method: 'GET', path: '/api/summary', input: z.object({}), output: Summary }),
   // the owner's repositories with their QA kits, and Make or Stop on one (message: '' when done, else why not)
   qaKits: call({ method: 'GET', path: '/api/qa-kits', input: z.object({}), output: QaKits }),
+  qaKitNow: call({ method: 'GET', path: '/api/qa-kits/now', input: z.object({}), output: QaKitNow }),
   qaKitAct: call({ method: 'POST', path: '/api/qa-kits', input: QaKitAct, output: Message }),
   onboarding: call({ method: 'GET', path: '/api/onboarding', input: z.object({}), output: Onboarding }),
   // 409 until an AI sign-in is there

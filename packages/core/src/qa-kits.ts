@@ -31,6 +31,12 @@ export type QaKit = z.infer<typeof QaKit>;
 export const QaKits = z.object({ repos: z.array(QaKit) });
 export type QaKits = z.infer<typeof QaKits>;
 
+// The kit a chat is making right now, for Home (null: none).
+export const QaKitNow = z.object({
+  making: z.object({ repo: z.string(), thread: z.string(), since: z.number(), link: z.string() }).nullable(),
+});
+export type QaKitNow = z.infer<typeof QaKitNow>;
+
 export const QA_KIT_ACTIONS = ['make', 'stop'] as const;
 export const QaKitAct = z.object({ action: z.enum(QA_KIT_ACTIONS), repo: z.string().min(3).max(200) });
 export type QaKitAct = z.infer<typeof QaKitAct>;

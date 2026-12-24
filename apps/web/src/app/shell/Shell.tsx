@@ -204,8 +204,9 @@ export function Shell() {
     (bar.back || embed ? undefined : <BarButton icon="plus" label="New issue" perf="open-sheet" onClick={compose} />);
   const lost = navQuery.isError || (navQuery.dataUpdatedAt > 0 && now - navQuery.dataUpdatedAt > LOST_MS);
   const away = keyboard || issue.open || palette || ownSheet;
-  // Needs you shows every live card itself; elsewhere the first is pinned
-  const pinned = !embed && pathname !== '/' ? live[0] : undefined;
+  // Needs you shows every live card itself; elsewhere the first that is running is pinned
+  const running = live.filter((l) => !l.quiet);
+  const pinned = !embed && pathname !== '/' ? running[0] : undefined;
 
   return (
     <ShellContext.Provider value={shell}>
@@ -267,7 +268,7 @@ export function Shell() {
                       mark: <AgentMark name={pinned.agent} host={pinned.host} size="small" />,
                       onOpen: pinned.open ? openT3(pinned.open) : undefined,
                     }}
-                    more={live.length - 1}
+                    more={running.length - 1}
                     away={away || foot !== 'none' || picking}
                   />
                 )}

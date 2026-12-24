@@ -16,6 +16,7 @@ export class QaKitsController extends Context.Service<
     return {
       routes: (app) => {
         serve(app, accounts.qaKits, () => run(kits.list));
+        serve(app, accounts.qaKitNow, () => run(kits.now));
         serve(app, accounts.qaKitAct, (input) =>
           run(
             Effect.map(input.action === 'make' ? kits.make(input.repo) : kits.stop(input.repo), (message) => ({
