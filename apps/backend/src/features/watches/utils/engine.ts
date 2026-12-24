@@ -66,7 +66,7 @@ import {
   type RepoConfig,
 } from './spec.ts';
 import * as sheet from './batch.ts';
-import { draftOf, stepMessage, writeRecord } from './steps.ts';
+import { stepMessage, writeRecord } from './steps.ts';
 import * as store from './store.ts';
 import { freshWatch, watchOver, type WatchState } from '@/features/watches/watch.machine.ts';
 import { errorText } from '@agentlab/platform/utils/text';
@@ -149,10 +149,14 @@ export class Later extends Error {
 
 const safeId = (s: string) => s.replace(/[^\w.-]/g, '-');
 
-// The chat a reply about the watch goes on in, and its record as it is now, for that chat to read.
+// The chat a reply about the watch goes on in ('' when none has decided anything yet), and its record as it is now, for
+// the chat that takes the reply.
 export function chatOf(d: store.Store, w: store.WatchRow): { thread: string; record: string } {
-  return { thread: w.thread, record: w.thread && writeRecord(d, folder(d, w.id), w) };
+  return { thread: w.thread, record: writeRecord(d, folder(d, w.id), w) };
 }
+
+// The chat that set the watch up; a watch from before it had one of its own did it in the watch's chat.
+const setupOf = (w: store.WatchRow): string => w.setup || w.thread;
 
 export function folder(d: store.Store, id: string): string {
   return join(d.ctx.paths.handoff, `watch-${safeId(id)}`);
@@ -471,32 +475,27 @@ async function aloneInChat<T>(d: WatchDeps, watchId: string, run: () => Promise<
   }
 }
 
-// The watch's chat given a message: the one it has, else a new one in the repository's checkout; its thread, or why not.
-async function tell(d: WatchDeps, w: store.WatchRow, prompt: string): Promise<{ thread: string } | { error: string }> {
-  await whenFree(d, w.thread);
-  if (w.thread && (await d.chats.send(w.thread, prompt)).ok) return { thread: w.thread };
-  const started = await startWatchChat(
-    d,
-    await projectOf(d, w.repo),
-    `Watch #${w.number}: ${w.title}`,
-    prompt,
-    'standard',
-  );
-  if ('error' in started) return started;
-  store.patchWatch(d, w.id, { thread: started.thread });
-  await groupChat(d, started.thread);
+// A new chat of the watch in the repository's checkout, beside the other watches' chats.
+async function openChat(d: WatchDeps, w: store.WatchRow, title: string, prompt: string) {
+  const started = await startWatchChat(d, await projectOf(d, w.repo), title, prompt, 'standard');
+  if ('thread' in started) await groupChat(d, started.thread);
   return started;
 }
 
-// A step after something was found (triage, a look into a claim, the fix): the watch's chat, set to the standard tier's
-// model first, so this turn runs on it whatever the chat ran before; its thread and that model.
+// A step after something was found (triage, a look into a claim, the fix): the watch's own chat, opened by the first of
+// them, set to the standard tier's model first, so this turn runs on it whatever the chat ran before; its thread and that model.
 async function tellStandard(
   d: WatchDeps,
   w: store.WatchRow,
   prompt: string,
 ): Promise<{ thread: string; model: string } | { error: string }> {
   await whenFree(d, w.thread);
-  if (!w.thread) return { error: 'the watch has no chat' };
+  if (!w.thread) {
+    const opened = await openChat(d, w, `Watch #${w.number}: ${w.title}`, prompt);
+    if ('error' in opened) return opened;
+    store.patchWatch(d, w.id, { thread: opened.thread });
+    return { thread: opened.thread, model: await d.t3.model(opened.thread) };
+  }
   await d.t3.standard(w.thread);
   const model = await d.t3.model(w.thread);
   const sent = await d.chats.send(w.thread, prompt);
@@ -504,6 +503,8 @@ async function tellStandard(
   return { thread: w.thread, model };
 }
 
+// The setup, in a chat of its own that ends with it: reading the PR and the connectors never reaches the watch's chat,
+// which starts from the record. Each go at it is a fresh chat.
 export async function explore(
   d: WatchDeps,
   data: { watchId: string } & StepData,
@@ -512,27 +513,24 @@ export async function explore(
   const w = must(d, data.watchId);
   if (w.state !== 'mapping') return;
   const file = join(folder(d, w.id), 'watch.json');
-  let thread = w.thread;
+  let thread = setupOf(w);
   let sinceMs = data.sinceMs ?? d.ctx.now();
   if (!data.sent) {
+    d.files.make(folder(d, w.id), 0o700);
+    d.files.remove(file);
     const pr = await prInfo(d.gh, w.repo, w.number).catch(() => undefined);
     const body = await prBody(d.gh, w.repo, w.number);
     const diff = await prDiff(d.gh, w.repo, w.number);
-    const prompt = stepMessage(d, w, {
-      ...prompts.exploreStep(w),
+    const prompt = prompts.explorePrompt({
+      watch: w,
+      body,
+      diff,
+      files: pr?.files ?? [],
+      config: w.config ?? undefined,
+      connectors: connectorList(d.ctx),
       handover: file,
-      brief: (handover) =>
-        prompts.explorePrompt({
-          watch: w,
-          body,
-          diff,
-          files: pr?.files ?? [],
-          config: w.config ?? undefined,
-          connectors: connectorList(d.ctx),
-          handover,
-        }),
     });
-    const told = await tell(d, w, prompt);
+    const told = await openChat(d, w, `Setup of watch #${w.number}: ${w.title}`, prompt);
     if ('error' in told) {
       store.move(d, w.id, {
         type: 'failed',
@@ -544,7 +542,7 @@ export async function explore(
     }
     thread = told.thread;
     sinceMs = d.ctx.now();
-    store.patchWatch(d, w.id, { models: { ...w.models, explore: await d.t3.model(thread) } });
+    store.patchWatch(d, w.id, { setup: thread, models: { ...w.models, explore: await d.t3.model(thread) } });
     await checkpoint({ sent: true, sinceMs });
   }
   await handOver(d, w.id, thread, file, {
@@ -777,10 +775,10 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
   failures.push(...dropped.values());
   const signal = await signalTrust(d, w.repo, w.config, tools);
   if (signal && signal !== 'asks') failures.push(signal);
-  if (failures.length && w.thread && store.snapshotOf(must(d, w.id)).can({ type: 'repair' })) {
+  if (failures.length && setupOf(w) && store.snapshotOf(must(d, w.id)).can({ type: 'repair' })) {
     const file = join(folder(d, w.id), 'watch.json');
     d.files.remove(file);
-    if ((await d.chats.send(w.thread, prompts.repairPrompt(failures, file, draftOf(file)))).ok) {
+    if ((await d.chats.send(setupOf(w), prompts.repairPrompt(failures, file))).ok) {
       store.move(d, w.id, { type: 'repair' });
       await d.jobs.add(
         'watch-explore',
@@ -1977,7 +1975,7 @@ async function draftFix(
       d.repo.setHit(hit.id, { models: { ...hit.models, fix: told.model } });
       await checkpoint({ sent: true, sinceMs });
     }
-    const got = await awaitFile(d, w.thread, file, {
+    const got = await awaitFile(d, must(d, w.id).thread, file, {
       watchId: w.id,
       sinceMs,
       capMs: CAPS.fixMs,
@@ -2072,7 +2070,7 @@ async function reviewAdopted(
     sinceMs = d.ctx.now();
     await checkpoint({ sent: true, sinceMs });
   }
-  const got = await awaitFile(d, w.thread, file, {
+  const got = await awaitFile(d, must(d, w.id).thread, file, {
     watchId: w.id,
     sinceMs,
     capMs: CAPS.reviewMs,
@@ -2666,7 +2664,7 @@ async function stopped(d: WatchDeps, w: store.WatchRow, by: string): Promise<voi
     store.moveFixRow(d, hit.id, { type: 'stopped', why: `the watch was stopped by ${by}` });
   }
   for (const n of store.waitingNotices(d)) if (n.watchId === w.id) store.noticeTaken(d, n.id);
-  if (w.thread) await d.chats.stop(w.thread).catch(() => undefined);
+  for (const chat of [setupOf(w), w.thread]) if (chat) await d.chats.stop(chat).catch(() => undefined);
   store.log(d, w.id, by, 'stopped it');
   store.notify(d, w.id, 'summary', prompts.say.stopped(w));
   await schedule(d, w.id);

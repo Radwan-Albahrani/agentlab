@@ -23,7 +23,6 @@ import { notItsOwn } from './utils/store.ts';
 import { groupOf, shownView } from './utils/view.ts';
 import { watchOver } from './watch.machine.ts';
 
-const NO_CHAT: WatchChat = { thread: '', record: '' };
 const CARRIER_GONE_MS = 5 * MINUTE_MS; // companions look every 20 s
 
 export type Started = Awaited<ReturnType<typeof start>>;
@@ -103,7 +102,8 @@ export class WatchesService extends Context.Service<
         Effect.gen(function* chatFor() {
           const w = yield* repo.get(id);
           if (!w || !speaksThrough(w, caller)) return undefined;
-          return hit && notItsOwn(d, hit) ? NO_CHAT : chatOf(d, w);
+          const chat = chatOf(d, w);
+          return hit && notItsOwn(d, hit) ? { ...chat, thread: '' } : chat;
         }),
       noticesFor: (caller) =>
         Effect.gen(function* noticesFor() {

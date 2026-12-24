@@ -38,6 +38,8 @@ export const watches = sqliteTable(
     by: text('by').notNull(), // who started it, in words
     state: text('state', { enum: WATCH_STATES }).notNull(),
     context: jsonColumn('context', WatchContext).notNull(),
+    // its T3 chats: the one that set it up (over then), and its own, which decides, opened by the first thing found
+    setup: text('setup').notNull().default(''),
     thread: text('thread').notNull().default(''),
     // the PRs started together share a batch: one plan sheet with one Allow (batch.ts); '' for one started alone
     batch: text('batch').notNull().default(''),

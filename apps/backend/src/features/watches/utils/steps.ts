@@ -1,4 +1,4 @@
-// A step of the watch that needs digging (its setup, a triage, a look into a claim, a fix, the review of a colleague's
+// A step of the watch that needs digging (a triage, a look into a claim, a fix, the review of a colleague's
 // PR) goes to a helper: a child thread the watch's own chat starts. The whole brief, with what the helper has to read, is
 // a file only the helper opens; the watch's chat gets a short message, the helper's report and the decision. So the chat
 // lives as long as the watch without filling up, and its record (record.md, written from the database before each step)
@@ -18,9 +18,6 @@ export interface Step {
 
 const recordFile = (folder: string): string => join(folder, 'record.md');
 
-// The file a step's helper writes, for the watch's chat to look over and hand over.
-export const draftOf = (handover: string): string => handover.replace(/\.json$/, '.draft.json');
-
 // The watch's record as it is now, written to its folder; the file.
 export function writeRecord(d: store.Store, folder: string, w: store.WatchRow): string {
   const file = recordFile(folder);
@@ -31,10 +28,17 @@ export function writeRecord(d: store.Store, folder: string, w: store.WatchRow): 
 
 // The step's files written, and what its watch's chat is told.
 export function stepMessage(d: WatchDeps, w: store.WatchRow, step: Step): string {
-  const draft = draftOf(step.handover);
+  const draft = step.handover.replace(/\.json$/, '.draft.json');
   const brief = step.handover.replace(/\.json$/, '.brief.md');
   const record = writeRecord(d, dirname(step.handover), w);
   for (const old of [step.handover, draft]) d.files.remove(old);
   d.files.write(brief, prompts.helperBrief(step.brief(draft)));
-  return prompts.leadPrompt({ ...step, draft, briefFile: brief, record, worktree: step.worktree ?? false });
+  return prompts.leadPrompt({
+    ...step,
+    draft,
+    briefFile: brief,
+    record,
+    worktree: step.worktree ?? false,
+    fresh: !w.thread,
+  });
 }

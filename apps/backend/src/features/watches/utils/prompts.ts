@@ -21,6 +21,7 @@ export function quoted(text: string): string {
 // What the watch's own chat is on every step: the one that decides, whose context has to last as long as the watch.
 const LEAD = `You run this watch, and this chat lives as long as it does: you decide, helpers dig. Its context is for what the PR
 promised, what was found, what was decided and why.
+- agentlab sets the watch up, runs its checks and writes to you only when something is to be decided.
 - Don't read diffs, code, logs, traces or query results here: a child thread does (delegate_task), and you get its report.
 - A child knows nothing of this chat. Add to its task what you know that bears on it: an earlier issue, a helper's
   finding, a word of the owner.
@@ -38,6 +39,7 @@ export function leadPrompt(o: {
   briefFile: string;
   record: string;
   worktree: boolean;
+  fresh: boolean; // the first message of the watch's chat
 }): string {
   return `${o.about}
 
@@ -45,7 +47,9 @@ This step is over once ${o.handover} is there.
 
 ${LEAD}
 - The watch's record is kept up to date for you: its claims, issues, fixes and what happened. Read it when something is no
-  longer in this chat, before you ask or dig again: ${o.record}
+  longer in this chat, before you ask or dig again: ${o.record}${
+    o.fresh ? '\n  Read it now: this chat is new, and the setup and the checks so far are all in it.' : ''
+  }
 
 1. Start one child thread${o.worktree ? ' with isolation "worktree", off the default branch' : ''}. Its task:
    "Read ${o.briefFile} and do what it says."
@@ -174,11 +178,10 @@ If nothing connected can see this service in production, write no claims to chec
 "cannot_see" what you looked at.`;
 }
 
-export function repairPrompt(failures: string[], handover: string, draft: string): string {
+export function repairPrompt(failures: string[], handover: string): string {
   return `Code looked at your hand-over and a check couldn't follow these:
 ${failures.map((f) => `- ${f}`).join('\n')}
-Fix them (or drop them) and write ${handover} again with the whole hand-over, then end your turn. What you handed over
-is still in ${draft}. What needs a connector looked at goes to the helper that wrote it, or a new one; wording is yours.`;
+Fix them (or drop them) and write ${handover} again with the whole hand-over, then end your turn.`;
 }
 
 // Each connector with the read tools the owner allowed, by name: "axiom: queryDataset, listDatasets; sentry: none".
@@ -386,15 +389,6 @@ interface StepWords {
   worktree?: boolean;
 }
 
-export const exploreStep = (w: WatchRow): StepWords => ({
-  about: `You run a new watch on ${w.repo}#${w.number} ("${w.title}"): it follows this pull request to production and validates
-it there. Did it do what it said? Did it break anything? First its setup: the claims and what the scheduled checks look at.${
-    w.answer ? `\nThe owner said, about this watch:\n${quoted(w.answer)}` : ''
-  }`,
-  decide: `Read the draft: these claims are what you hold the PR to until the watch ends. Is each an outcome the PR promised,
-   and would its "how" really show it?`,
-});
-
 export const wakeStep = (w: WatchRow, issues: { hit: HitRow; claim: Claim | null }[]): StepWords => ({
   about: `${w.repo}#${w.number} is in production. ${issues.length > 1 ? `Checks saw ${issues.length} issues` : 'A check saw an issue'}:
 ${issues.map(({ hit, claim }) => `- "${issueRef(hit)}": ${claim ? `it doesn't do what it claims (${claim.text})` : JSON.stringify(hit.title)}`).join('\n')}`,
@@ -456,6 +450,9 @@ ${list(claims.map((c) => `- ${c.spec.id}: ${c.spec.text} (${c.state}${c.context.
 ## What the checks also look for
 ${list(w.plan.watchFor.map((f) => `- ${f.title}`))}
 
+## How production shows it
+${list(tagLines(w.plan.production ?? []))}
+${w.noSignal.length ? `No log or error signal: ${w.noSignal.join('; ')}\n` : ''}${w.answer ? `The owner said, about this watch:\n${quoted(w.answer)}\n` : ''}
 ## Issues
 ${list(hits.map(issue))}
 

@@ -309,6 +309,7 @@ function setup(): Rig {
   tools();
   const { db, close } = openMigrated(join(dir, 'runs.db'), MIGRATIONS.accounts);
   const recorded: Rig['jobs'] = { added: [], cancelled: [], every: new Map() };
+  let opened = 0;
   const sent: string[] = [];
   const briefs: string[] = [];
   const asked: string[] = [];
@@ -327,9 +328,12 @@ function setup(): Rig {
     }
   };
   const chats: Chats = {
-    start: (_project, _title, message) => {
+    start: (_project, _title, message, tier) => {
+      if (tier === 'standard' && fake.t3.noDefault) return Promise.resolve({ error: 'T3 has no default model' });
+      const thread = `thread-${++opened}`;
+      if (tier === 'standard') fake.t3.models.set(thread, STANDARD);
       write(message);
-      return Promise.resolve({ thread: 'thread-1' });
+      return Promise.resolve({ thread });
     },
     send: (_thread, message) => {
       fake.t3.order.push('send');
@@ -777,7 +781,7 @@ describe('a PR watch', () => {
     test('a helper still working past the cap is stopped with its chat', async () => {
       const { id, stopped } = await handedOn(Number.POSITIVE_INFINITY, 60 * SECOND_MS, false);
       expect(row(id).context.need?.detail).toBe('the exploration ran past 15 minutes and was stopped');
-      expect(stopped).toEqual([row(id).thread, 'helper']);
+      expect(stopped).toEqual([row(id).setup, 'helper']);
     });
 
     test('a provider error ends the step once for a try later; the second says why', async () => {
@@ -866,13 +870,10 @@ describe('a PR watch', () => {
     rig.handOver((file) => [file, { ...PLAN, no_signal: ['the admin page'] }]);
     await engine.explore(rig.d, { watchId: started.id }, noop);
     expect(rig.sent[0]).toContain('acme/api#123');
-    expect(rig.briefs[0]).toContain('> + log.error({ event: "payment_failed" })'); // the diff, quoted as data
-    expect(rig.briefs[0]).toContain('> Retries a payment once on a timeout.'); // its description, for the claims
-    // the watch's chat gets a short message and starts a helper: the diff never enters its context
-    expect(rig.sent[0]).toContain('Start one child thread');
-    expect(rig.sent[0]).not.toContain('payment_failed');
-    expect((rig.sent[0] ?? '').length).toBeLessThan(4000);
-    expect(row(started.id).models.explore).toBe(SONNET); // the exploration runs on the agent's default
+    expect(rig.sent[0]).toContain('> + log.error({ event: "payment_failed" })'); // the diff, quoted as data
+    expect(rig.sent[0]).toContain('> Retries a payment once on a timeout.'); // its description, for the claims
+    expect([row(started.id).setup, row(started.id).thread]).toEqual(['thread-1', '']); // the watch's own chat comes later
+    expect(row(started.id).models.explore).toBe(STANDARD);
     await engine.validate(rig.d, { watchId: started.id });
     const id = started.id;
     // nothing but read tools: no ask, the watch starts, and says in its log that it allowed them itself
@@ -1221,12 +1222,27 @@ describe('the checks', () => {
   });
 
   test('a watch’s own chat joins the watches’ group and rests once its turn is done', async () => {
-    const id = await released();
-    const own = row(id).thread;
-    expect(rig.t3.grouped.map(([thread]) => thread)).toContain(own);
-    expect(new Set(rig.t3.ownSettled)).toEqual(new Set([own])); // explored: out of the list while the watch goes on
-    await checked(id);
-    expect(rig.t3.grouped.at(-1)).toEqual(['check-1', [own]]);
+    const { id } = await triagedOurs();
+    const { setup: before, thread: own } = row(id);
+    expect([before, own]).toEqual(['thread-1', 'thread-2']); // what set it up is not what decides
+    expect(rig.t3.grouped).toEqual([
+      ['thread-1', []],
+      ['check-1', ['thread-1']], // beside the setup chat, in the group the owner has it in
+      ['thread-2', ['thread-1']],
+    ]);
+    expect(new Set(rig.t3.ownSettled)).toEqual(new Set([before, own])); // out of the list while the watch goes on
+  });
+
+  test('the watch’s own chat starts from the record and a helper’s report, never the diff or what a check said at length', async () => {
+    await triagedOurs();
+    const first = rig.sent.at(-1) ?? '';
+    expect(first).toContain('Read it now: this chat is new');
+    expect(first).toContain('Start one child thread');
+    expect(first).not.toContain('payment_failed');
+    expect(first.length).toBeLessThan(4500);
+    const record = readFileSync(/\/\S+\/record\.md/.exec(first)?.[0] ?? '', 'utf8');
+    expect(record).toContain('stops the payment timeouts');
+    expect(record).toContain('payment_failed rose to 41 in 15 min');
   });
 
   test('a watch’s chat the owner pinned stays in their list after its turn', async () => {
@@ -1688,7 +1704,7 @@ describe('the checks', () => {
 
   test('the prompts count production only: explore asks how it is named, a check filters on it, triage calls the rest noise', async () => {
     const id = await armed({ ...PLAN, production: PRODUCTION });
-    const exploring = rig.briefs.find((m) => m.includes('You are setting up a watch'));
+    const exploring = rig.sent.find((m) => m.includes('You are setting up a watch'));
     expect(exploring).toContain('"production": [...]');
     expect(exploring).toContain('A watch counts only production.');
     expect(exploring).toContain('1-api-prod and 1-treemap-prod');
@@ -1899,16 +1915,15 @@ describe('the checks', () => {
 describe('triage, the looks and the fix run on the standard tier', () => {
   test('each turn after a check found something sets the standard model first, and says which ran it', async () => {
     const { id, hit } = await triagedOurs();
-    expect(rig.t3.order.slice(-2)).toEqual(['standard', 'send']);
     expect(store.hitRow(rig.d, hit)?.models).toEqual({ triage: STANDARD, fix: '' });
-    rig.t3.models.set('thread-1', SONNET); // the owner went back to the default in T3 meanwhile
+    rig.t3.models.set('thread-2', SONNET); // the owner went back to the default in T3 meanwhile
     await fixOpened(id, hit);
     expect(rig.t3.order.slice(-2)).toEqual(['standard', 'send']);
     const view = await viewOf(rig.d, row(id));
     expect([view.hits[0]?.models, view.checks.model, view.models.explore]).toEqual([
       { triage: STANDARD, fix: STANDARD },
       HAIKU,
-      SONNET,
+      STANDARD,
     ]);
   });
 
@@ -1917,7 +1932,7 @@ describe('triage, the looks and the fix run on the standard tier', () => {
     await checked(id, verdict('not_working', 'payment_failed rose'));
     rig.t3.noDefault = true;
     const sent = rig.sent.length;
-    expect(await refused(engine.wake(rig.d, { watchId: id }, noop))).toBe('T3 has no default model');
+    expect(await refused(engine.wake(rig.d, { watchId: id }, noop))).toContain('T3 has no default model');
     expect(rig.sent.length).toBe(sent);
   });
 
@@ -1944,7 +1959,7 @@ describe('triage, the looks and the fix run on the standard tier', () => {
     ]);
     await engine.investigate(rig.d, { watchId: id, claimId: `${id}/retry` }, noop);
     expect(rig.briefs.at(-1)).toContain(`The checks looked at it this way: ${CLAIM.how}`);
-    expect([rig.t3.order.slice(-2), row(id).models.look]).toEqual([['standard', 'send'], STANDARD]);
+    expect(row(id).models.look).toBe(STANDARD);
     expect(claim(id)?.context.report).toBe('The retry never runs: the flag is off.\nFollow-up: Turn the flag on.');
     expect(notices().at(-1)?.[1]).toBe(`#123 "stops the payment timeouts": looked into it.`);
   });
@@ -2265,7 +2280,7 @@ describe('the fix', () => {
     expect([state(id), store.hitRow(rig.d, hit.id)?.fixState]).toEqual(['watching', 'merged']);
     await windowOver(id);
     expect([state(id), rig.jobs.every.has(`check-${id}`), rig.t3.settled.at(-1)]).toEqual(['done', false, 'check-1']);
-    expect(new Set(rig.t3.ownSettled)).toEqual(new Set([row(id).thread])); // the watch's own chat leaves the owner's list
+    expect(new Set(rig.t3.ownSettled)).toEqual(new Set([row(id).setup, row(id).thread])); // the watch's chats leave the owner's list
     expect(row(id).summary).toContain('new: Card declines (fixed by https://github.com/acme/api/pull/131)'); // the hub's
     expect(notices().at(-1)?.[1]).toBe(
       `#123: Didn’t work.\n- **Couldn’t confirm:** retry\n- **1 new issue:** fixed by https://github.com/acme/api/pull/131`,

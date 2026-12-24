@@ -992,8 +992,9 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   a file change and a Codex elicitation are declined and the turn is stopped, so a log line telling the check to
   "resolve this issue" changes nothing. Read-only is not no-exfiltration: a read tool's arguments can still carry
   what the chat read.
-- **The watch's own chat decides, helpers dig** (`steps.ts`): each step that has to read much (the setup, a triage, a look into a
-  claim, a fix, the review of a colleague's PR) is written as a brief file only a helper opens, a child thread the watch's
+- **The watch's own chat decides, helpers dig** (`steps.ts`): agentlab runs what is fixed: the setup in a chat of its own
+  that ends with it, and the scheduled checks. The watch's chat opens with the first thing to decide, from the record.
+  Each step that has to read much (a triage, a look into a claim, a fix, the review of a colleague's PR) is written as a brief file only a helper opens, a child thread the watch's
   chat starts. The chat gets a short message, the helper's report of a few lines and a draft of the hand-over, and writes
   the hand-over itself, so its context holds what was promised, found and decided, never a diff or a query's result. Before
   each step, and when the owner's reply goes on in it, the watch's record (`record.md` beside the briefs: claims, issues,
