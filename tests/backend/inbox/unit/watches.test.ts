@@ -108,7 +108,11 @@ describe('outcomes', () => {
     await carry('lab');
     await carry('lab');
     expect(t.background.pings.map((p) => p.body)).toEqual(['words of broke', 'words of failed', 'words of end']);
-    expect(t.background.pushes.map((p) => p.person)).toEqual(Array(3).fill('sara@example.com'));
+    expect(t.background.pushes.map((p) => p.person)).toEqual([
+      'sara@example.com',
+      'sara@example.com',
+      'sara@example.com',
+    ]);
     expect(t.up.notices['lab']).toEqual([]);
   });
 
