@@ -7,7 +7,7 @@ import { jsonColumn } from '@agentlab/platform/utils/json-column';
 import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { z } from 'zod';
 import { HANDOVER_STATES } from './handover.machine.ts';
-import { Counts, Detail, Publish } from './utils/shapes.ts';
+import { Counts, Detail, Early, Publish } from './utils/shapes.ts';
 
 // The pull request a review task reviews and what it published: one per review task (its task's row, which it goes with,
 // is in the migration's foreign key).
@@ -34,6 +34,7 @@ export const reviews = sqliteTable('reviews', {
   handover: text('handover'), // the Docket hand-over it answers
   handedMs: integer('handed_ms'), // when its review.json was handed over
   publish: jsonColumn('publish', Publish), // what posting it on GitHub did
+  early: jsonColumn('early', Early), // the code findings it posted while its QA still ran
   refusedMs: integer('refused_ms'), // the newest review-guard refusal in its chat that the trace has recorded
 });
 

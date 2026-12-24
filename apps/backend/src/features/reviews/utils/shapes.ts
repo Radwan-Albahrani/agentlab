@@ -38,6 +38,7 @@ export const Publish = z.strictObject({
   comments: z.number().int(),
   moved: z.number().int(),
   problems: z.array(z.string()),
+  body: z.string().optional(), // a hash of the review posted, to know the same one handed over again
 });
 export type Publish = z.infer<typeof Publish>;
 

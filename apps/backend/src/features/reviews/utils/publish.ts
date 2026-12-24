@@ -296,6 +296,8 @@ export async function publishReview(task: Task, box: string, data: Json, already
   let posted = true; // the review itself; trouble around it (screenshots, a thread) is said, not a failed send
   let inlineCount = 0;
   let movedCount = 0;
+  let print = ''; // of what is posted
+  let same = false; // handed over again with nothing new in it: only its QA report was brought up to date
   let files: report.FilePatch[] = []; // the commented files' diffs only: where comments can sit, and the excerpts
   const commented = new Set(findings.filter((x) => x.path).map((x) => x.path));
   try {
@@ -310,10 +312,12 @@ export async function publishReview(task: Task, box: string, data: Json, already
       url = already;
     } else if (posts.length || limitation) {
       const [body, inline] = report.build(posts, files, r.repo ?? '', head, extra);
-      const made = await pulls.postReview(a, f, head, body, inline);
+      print = Bun.hash(JSON.stringify([head, body, inline])).toString(36);
+      same = r.publish?.body === print;
+      const made = same ? { url: r.publish?.url ?? '', moved: 0 } : await pulls.postReview(a, f, head, body, inline);
       url = made.url;
       movedCount = made.moved;
-      inlineCount = inline.length - made.moved;
+      inlineCount = same ? 0 : inline.length - made.moved;
     } else if (before?.url) {
       url = before.url; // all of it is there already
     } else if (!held) {
@@ -350,12 +354,13 @@ export async function publishReview(task: Task, box: string, data: Json, already
     comments: inlineCount + (before?.comments ?? 0),
     moved: movedCount,
     problems: problems.map((p) => p.slice(0, 200)),
+    ...(posted && print ? { body: print } : {}),
   };
   Object.assign(r, { published: head, summary, url: link, counts, detail, publish: result });
   record(
     k,
     result.ok ? 'posted' : 'publish_failed',
-    result.ok ? 'Review posted on GitHub' : 'Review posted with trouble',
+    !result.ok ? 'Review posted with trouble' : same ? 'QA report updated on GitHub' : 'Review posted on GitHub',
     {
       actor: 'github',
       outcome: result.ok ? summary : problems.join('; ').slice(0, 300),
@@ -366,6 +371,11 @@ export async function publishReview(task: Task, box: string, data: Json, already
   );
   task.closed = note;
   const e = entryOfTask(k);
+  // everyone was told of it the first time
+  if (same && (!e || verdictOf(e))) {
+    save();
+    return;
+  }
   const rerun = rerunOf(k); // a re-run from the thread after its batch ended: closed here either way
   const asked = new Set(askers(e ?? {}).map((x) => x.user));
   // the review is on GitHub and kept: a step after that going wrong is recorded as that step, never as the post failing

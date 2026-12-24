@@ -856,6 +856,30 @@ describe('publishing', () => {
     expect(messages().at(-1)?.['text']).toBe(`Review of ${REPO}#5922: changes requested`);
   });
 
+  test('the same review handed over twice is posted and told once', async () => {
+    const task = await started();
+    const data = { head: A40, findings: FINDINGS, qa: { verdict: 'skipped' } };
+    await finish(task, data);
+    const url = task.review?.url;
+    const told = messages().length;
+    await finish(task, data);
+    const posts = () => gh.calls.filter((c) => c[1].endsWith('/reviews'));
+    expect([posts().length, task.review?.url, messages().length]).toEqual([1, url, told]);
+    await finish(task, { ...data, limitation: 'Not tried on a phone.' }); // something new in it
+    expect(posts()).toHaveLength(2);
+  });
+
+  test('code findings posted early are not posted again after a restart', async () => {
+    const task = await started();
+    reviews.handCode(task, boxOf(task), { head: A40, findings: FINDINGS });
+    await settled();
+    reload();
+    const back = Object.values(state.tasks).find((t) => t.review?.early) as Task;
+    expect(back.review?.early?.findings).toHaveLength(FINDINGS.length);
+    await finish(back, { head: A40, findings: FINDINGS, qa: { verdict: 'pass' } });
+    expect(gh.calls.filter((c) => c[1].endsWith('/reviews'))).toHaveLength(1);
+  });
+
   test('code findings that could not be posted early are posted with the whole hand-over', async () => {
     const task = await started();
     spyOn(pulls, 'postReview').mockRejectedValueOnce(new GitHubError({ status: 503, detail: 'away' }));
