@@ -234,6 +234,15 @@ test('sudo allows exactly one command', () => {
   expect(dockerfile).toContain('COPY --chmod=755 image/agent-dockerd-root /usr/local/sbin/');
 });
 
+test("Chrome's program is installed as chrome-bin with the wrapper in its place, never moved in a later layer", () => {
+  const dockerfile = readFileSync(join(IMAGE, 'Dockerfile'), 'utf8');
+  const divert = dockerfile.indexOf('--divert /opt/google/chrome/chrome-bin --add /opt/google/chrome/chrome');
+  expect(divert).toBeGreaterThan(0);
+  expect(divert).toBeLessThan(dockerfile.indexOf('google-chrome-stable'));
+  expect(dockerfile).toContain('COPY --chmod=755 image/chrome-gpu /opt/google/chrome/chrome\n');
+  expect(dockerfile).not.toMatch(/mv \/opt\/google/);
+});
+
 test('supervisord starts the engine through the wrapper', () => {
   const conf = readFileSync(join(IMAGE, 'supervisord.conf'), 'utf8');
   const section = conf.split('[program:dockerd]')[1]?.split('[program:')[0] ?? '';

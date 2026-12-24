@@ -9,8 +9,8 @@ FROM ${VALKEY_IMAGE} AS valkey
 
 # A current git, built here: Debian ships 2.39 and the git project publishes source only. 2.48+ links worktrees by
 # relative paths, so git run on a repository from another path (the host's) never takes its worktrees for gone.
-# NO_RUST: 2.55+ builds its Rust parts by default and needs cargo; they are optional until git 3.0. The build's
-# output goes to a log whose tail is printed when it fails.
+# NO_RUST: 2.55+ builds its Rust parts by default and needs cargo; they are optional until git 3.0. No debug info (-g,
+# git's default), which is 80% of its size. The build's output goes to a log whose tail is printed when it fails.
 FROM ${NODE_IMAGE} AS git
 ARG GIT_VERSION
 # The checksum kernel.org lists for the tarball (versions.json pins it with the version); empty on an install whose own pin
@@ -23,20 +23,76 @@ RUN test -n "${GIT_VERSION}" && sed -i 's|http://|https://|' /etc/apt/sources.li
  && { test -z "${GIT_SHA256}" || echo "${GIT_SHA256}  /tmp/git.tar.xz" | sha256sum -c -; } \
  && tar -xJf /tmp/git.tar.xz -C /tmp \
  && { make -C "/tmp/git-${GIT_VERSION}" -j"$(nproc)" prefix=/usr/local NO_TCLTK=1 NO_GETTEXT=1 NO_PERL=1 NO_PYTHON=1 NO_RUST=1 \
-      DESTDIR=/out install >/tmp/git-build.log 2>&1 || { tail -n 40 /tmp/git-build.log >&2; exit 1; }; }
+      CFLAGS=-O2 LDFLAGS=-s DESTDIR=/out install >/tmp/git-build.log 2>&1 || { tail -n 40 /tmp/git-build.log >&2; exit 1; }; }
+
+# The downloaded programs, each in a stage of its own: they download side by side, and COPY --link (below) keeps a
+# program's layer the same whatever changes around it, so only one whose version moved is stored and exported again.
+FROM ${NODE_IMAGE} AS ttyd
+ARG TTYD_VERSION
+# The checksum the release lists for ttyd.x86_64 (pinned with the version; empty on an install whose own pin predates it).
+ARG TTYD_SHA256
+RUN test -n "${TTYD_VERSION}" && mkdir /out \
+ && curl -fsSL -o /out/ttyd "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64" \
+ && { test -z "${TTYD_SHA256}" || echo "${TTYD_SHA256}  /out/ttyd" | sha256sum -c -; } \
+ && chmod 755 /out/ttyd
+
+# pctx: code mode's MCP server (apps/backend/src/features/connectors/utils/codemode.ts), pinned by version and checksum; its Deno sandbox is built in.
+FROM ${NODE_IMAGE} AS pctx
+ARG PCTX_VERSION
+ARG PCTX_SHA256
+RUN test -n "${PCTX_VERSION}" && test -n "${PCTX_SHA256}" && mkdir /out && curl -fsSL -o /tmp/pctx.tar.gz \
+      "https://github.com/portofcontext/pctx/releases/download/v${PCTX_VERSION}/pctx-x86_64-unknown-linux-gnu.tar.gz" \
+ && echo "${PCTX_SHA256}  /tmp/pctx.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/pctx.tar.gz -C /tmp pctx-x86_64-unknown-linux-gnu/pctx \
+ && install -m 755 /tmp/pctx-x86_64-unknown-linux-gnu/pctx /out/pctx && /out/pctx --version
+
+# codebase-memory-mcp: the code index every agent's chats ask over MCP (apps/backend/src/features/code-index/utils/codeindex.ts), one static
+# binary pinned by version and checksum. The portable build: the standard one needs a newer glibc than bookworm's.
+FROM ${NODE_IMAGE} AS cbm
+ARG CBM_VERSION
+ARG CBM_SHA256
+RUN test -n "${CBM_VERSION}" && test -n "${CBM_SHA256}" && mkdir /out && curl -fsSL -o /tmp/cbm.tar.gz \
+      "https://github.com/DeusData/codebase-memory-mcp/releases/download/v${CBM_VERSION}/codebase-memory-mcp-linux-amd64-portable.tar.gz" \
+ && echo "${CBM_SHA256}  /tmp/cbm.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/cbm.tar.gz -C /tmp codebase-memory-mcp \
+ && install -m 755 /tmp/codebase-memory-mcp /out/codebase-memory-mcp && /out/codebase-memory-mcp --version
+
+# rtk-oss: compresses shell output before the model reads it (wrappers: image/rtk-shims). The Apache-2.0 edition (same
+# filters; the full `rtk` carries BUSL-1.1 code), one static binary pinned by version and checksum. Its x86_64 builds need
+# AVX2 (rtk-ai/rtk#5526): on an older CPU it is left out, and the wrappers run every command untouched.
+FROM ${NODE_IMAGE} AS rtk
+ARG RTK_VERSION
+ARG RTK_SHA256
+RUN test -n "${RTK_VERSION}" && test -n "${RTK_SHA256}" && mkdir /out && curl -fsSL -o /tmp/rtk.tar.gz \
+      "https://github.com/rtk-ai/rtk/releases/download/v${RTK_VERSION}/rtk-oss-x86_64-unknown-linux-musl.tar.gz" \
+ && echo "${RTK_SHA256}  /tmp/rtk.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/rtk.tar.gz -C /tmp rtk \
+ && install -m 755 /tmp/rtk /out/rtk \
+ && { /out/rtk --version || { echo "rtk cannot run on this CPU: left out" >&2; rm /out/rtk; }; }
+
+# The Headless Shell of the stable Chrome, which headless launches run on (image/chrome-gpu).
+FROM ${NODE_IMAGE} AS shell
+ARG REFRESH
+RUN url=$(curl -fsSL https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json \
+      | node -p 'JSON.parse(fs.readFileSync(0)).channels.Stable.downloads["chrome-headless-shell"].find((d) => d.platform === "linux64").url') \
+ && echo "headless shell of ${REFRESH:-this build}: ${url}" && curl -fsSL -o /tmp/shell.zip "${url}" && unzip -q /tmp/shell.zip -d /tmp \
+ && mkdir /out && mv /tmp/chrome-headless-shell-linux64 /out/chrome-headless-shell
 
 # Node >= 24.22.1 carries the CA list without the distrusted emSign root (see the CA step below).
 FROM ${NODE_IMAGE}
 
 ARG DEBIAN_FRONTEND=noninteractive
-ARG TTYD_VERSION
-# The checksum the release lists for ttyd.x86_64 (pinned with the version; empty on an install whose own pin predates it).
-ARG TTYD_SHA256
 # The ISO week agentctl builds in: a new week fetches the system packages below afresh (gh, Chrome, Docker, fixes).
 ARG REFRESH
 
 # Base and dev tools, gh, the browser stack, and the Android emulator's runtime libraries (SDK comes from the host).
-RUN test -n "${TTYD_VERSION}" && echo "system packages of ${REFRESH:-this build}" \
+# Without the packages' translations (no locale but C is generated, so nothing reads them) and their docs but the
+# licences; man pages stay. Chrome's own program goes to chrome-bin from the start: every launch goes through
+# image/chrome-gpu, which takes its place below, and moving it in a later layer would store its 300 MB twice.
+RUN echo "system packages of ${REFRESH:-this build}" \
+ && printf '%s\n' 'path-exclude=/usr/share/locale/*' 'path-include=/usr/share/locale/locale.alias' \
+      'path-exclude=/usr/share/doc/*' 'path-include=/usr/share/doc/*/copyright' > /etc/dpkg/dpkg.cfg.d/agentlab \
+ && dpkg-divert --local --no-rename --divert /opt/google/chrome/chrome-bin --add /opt/google/chrome/chrome \
  && sed -i 's|http://|https://|' /etc/apt/sources.list.d/debian.sources \
  && apt-get update \
  && apt-get install -y --no-install-recommends \
@@ -55,44 +111,7 @@ RUN test -n "${TTYD_VERSION}" && echo "system packages of ${REFRESH:-this build}
  && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" \
       > /etc/apt/sources.list.d/google-chrome.list \
  && apt-get update && apt-get install -y --no-install-recommends gh google-chrome-stable \
- && rm -rf /var/lib/apt/lists/* \
- && curl -fsSL -o /usr/local/bin/ttyd "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64" \
- && { test -z "${TTYD_SHA256}" || echo "${TTYD_SHA256}  /usr/local/bin/ttyd" | sha256sum -c -; } \
- && chmod 755 /usr/local/bin/ttyd
-
-# pctx: code mode's MCP server (apps/backend/src/features/connectors/utils/codemode.ts), pinned by version and checksum; its Deno sandbox is built in.
-ARG PCTX_VERSION
-ARG PCTX_SHA256
-RUN test -n "${PCTX_VERSION}" && test -n "${PCTX_SHA256}" && curl -fsSL -o /tmp/pctx.tar.gz \
-      "https://github.com/portofcontext/pctx/releases/download/v${PCTX_VERSION}/pctx-x86_64-unknown-linux-gnu.tar.gz" \
- && echo "${PCTX_SHA256}  /tmp/pctx.tar.gz" | sha256sum -c - \
- && tar -xzf /tmp/pctx.tar.gz -C /tmp pctx-x86_64-unknown-linux-gnu/pctx \
- && install -m 755 /tmp/pctx-x86_64-unknown-linux-gnu/pctx /usr/local/bin/pctx \
- && rm -rf /tmp/pctx.tar.gz /tmp/pctx-x86_64-unknown-linux-gnu && pctx --version
-
-# codebase-memory-mcp: the code index every agent's chats ask over MCP (apps/backend/src/features/code-index/utils/codeindex.ts), one static
-# binary pinned by version and checksum. The portable build: the standard one needs a newer glibc than bookworm's.
-ARG CBM_VERSION
-ARG CBM_SHA256
-RUN test -n "${CBM_VERSION}" && test -n "${CBM_SHA256}" && curl -fsSL -o /tmp/cbm.tar.gz \
-      "https://github.com/DeusData/codebase-memory-mcp/releases/download/v${CBM_VERSION}/codebase-memory-mcp-linux-amd64-portable.tar.gz" \
- && echo "${CBM_SHA256}  /tmp/cbm.tar.gz" | sha256sum -c - \
- && tar -xzf /tmp/cbm.tar.gz -C /tmp codebase-memory-mcp \
- && install -m 755 /tmp/codebase-memory-mcp /usr/local/bin/codebase-memory-mcp \
- && rm -f /tmp/cbm.tar.gz /tmp/codebase-memory-mcp && codebase-memory-mcp --version
-
-# rtk-oss: compresses shell output before the model reads it (wrappers: image/rtk-shims). The Apache-2.0 edition (same
-# filters; the full `rtk` carries BUSL-1.1 code), one static binary pinned by version and checksum. Its x86_64 builds need
-# AVX2 (rtk-ai/rtk#5526): on an older CPU it is left out, and the wrappers run every command untouched.
-ARG RTK_VERSION
-ARG RTK_SHA256
-RUN test -n "${RTK_VERSION}" && test -n "${RTK_SHA256}" && curl -fsSL -o /tmp/rtk.tar.gz \
-      "https://github.com/rtk-ai/rtk/releases/download/v${RTK_VERSION}/rtk-oss-x86_64-unknown-linux-musl.tar.gz" \
- && echo "${RTK_SHA256}  /tmp/rtk.tar.gz" | sha256sum -c - \
- && tar -xzf /tmp/rtk.tar.gz -C /tmp rtk \
- && install -m 755 /tmp/rtk /usr/local/bin/rtk \
- && rm -f /tmp/rtk.tar.gz /tmp/rtk \
- && { rtk --version || { echo "rtk cannot run on this CPU: left out" >&2; rm /usr/local/bin/rtk; }; }
+ && rm -rf /var/lib/apt/lists/*
 
 # Per-agent Docker engine: root via sudo under Sysbox, rootless when unconfined (see agent-dockerd).
 RUN curl -fsSL https://download.docker.com/linux/debian/gpg | gpg --dearmor -o /usr/share/keyrings/docker.gpg \
@@ -129,8 +148,18 @@ RUN usermod -l agent -d /home/agent -m node && groupmod -n agent node \
 # Our programs run on Bun of their own (root-owned; the agent's ~/.bun is for its CLIs); the agent's queue (Valkey,
 # supervisord's `queue`). Their code is not in the image: it is the current release (apps/agentctl/src/features/stacks/utils/release.ts), which
 # the agent's container mounts read-only (see the end of this file).
-COPY --from=bun /usr/local/bin/bun /opt/agentlab/bun/bun
-COPY --from=valkey /valkey-server /valkey-cli /usr/local/bin/
+COPY --link --from=bun /usr/local/bin/bun /opt/agentlab/bun/bun
+COPY --link --from=valkey /valkey-server /valkey-cli /usr/local/bin/
+COPY --link --from=ttyd /out/ /usr/local/bin/
+COPY --link --from=pctx /out/ /usr/local/bin/
+COPY --link --from=cbm /out/ /usr/local/bin/
+COPY --link --from=rtk /out/ /usr/local/bin/
+COPY --link --from=shell /out/ /opt/
+# The current git (built above) ahead of Debian's, linking worktrees by relative paths (its shim is below).
+COPY --link --from=git /out/usr/local/ /usr/local/
+RUN git config --system worktree.useRelativePaths true && git --version \
+ && /opt/chrome-headless-shell/chrome-headless-shell --version
+# The repo's own files come last: a change to one of them exports a few kilobytes.
 COPY --chmod=755 image/entrypoint.sh /usr/local/bin/agent-entrypoint
 COPY --chmod=755 image/agent-terminal image/browser-idle-reaper image/chrome-on-demand image/qa-browser image/agent-dockerd \
      image/android-emulator image/adb image/agent-teamclaude image/agent-worktree-remove image/agent-t3-connect /usr/local/bin/
@@ -142,20 +171,10 @@ COPY --chmod=644 image/qa-shots.ts image/qa-plan.ts image/qa-page.ts image/qa-ch
 COPY --chmod=755 image/use-t3-threads /usr/local/bin/
 # one RTK wrapper per command rtk filters, first on PATH in the agents' own tool shells only (image/load-env.sh)
 COPY --chmod=755 image/rtk-shims/rtk-shim image/rtk-shims/commands /usr/local/lib/agent-rtk/
-# The Headless Shell of the stable Chrome, which headless launches run on (image/chrome-gpu).
-RUN url=$(curl -fsSL https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json \
-      | jq -er '.channels.Stable.downloads["chrome-headless-shell"][] | select(.platform == "linux64").url') \
- && echo "headless shell of ${REFRESH:-this build}: ${url}" && curl -fsSL -o /tmp/shell.zip "${url}" && unzip -q /tmp/shell.zip -d /tmp \
- && mv /tmp/chrome-headless-shell-linux64 /opt/chrome-headless-shell && rm /tmp/shell.zip \
- && /opt/chrome-headless-shell/chrome-headless-shell --version
 # Every launch of Chrome (the browser tool's, an agent's own Playwright script's) goes through image/chrome-gpu.
-COPY --chmod=755 image/chrome-gpu /usr/local/lib/agent-chrome
-RUN mv /opt/google/chrome/chrome /opt/google/chrome/chrome-bin && mv /usr/local/lib/agent-chrome /opt/google/chrome/chrome
+COPY --chmod=755 image/chrome-gpu /opt/google/chrome/chrome
 RUN cd /usr/local/lib/agent-rtk && while read -r c; do ln -s rtk-shim "$c"; done < commands && rm commands
-# The current git (built above) ahead of Debian's, linking worktrees by relative paths; its shim, first on PATH, sends
-# `git worktree add` to agent-git-worktree, which clones the worktree on a disk that can (btrfs).
-COPY --from=git /out/usr/local/ /usr/local/
-RUN git config --system worktree.useRelativePaths true && git --version
+# Git's shim, first on PATH, sends `git worktree add` to agent-git-worktree, which clones the worktree on a disk that can (btrfs).
 COPY --chmod=755 image/agent-git /usr/local/lib/agent-shims/git
 COPY --chmod=644 image/claude-managed-settings.json /etc/claude-code/managed-settings.json
 COPY --chmod=644 image/codex-requirements.toml /etc/codex/requirements.toml
