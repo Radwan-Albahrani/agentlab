@@ -25,6 +25,7 @@ export function reviewRow(taskId: string, review: Json): ReviewInsert {
     handover: r.handover ?? null,
     handedMs: r.handed ?? null,
     publish: r.publish ?? null,
+    early: r.early ?? null,
     refusedMs: r.refused ?? null,
   };
   for (const f of REVIEW_TEXT) row[f] = r[f] ?? null;
@@ -46,6 +47,7 @@ export function reviewFromRow(row: ReviewRow): Json {
     handover: row.handover,
     handed: row.handedMs,
     publish: row.publish,
+    early: row.early,
     refused: row.refusedMs,
   };
   for (const f of REVIEW_TEXT) fields[f] = row[f];
