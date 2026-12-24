@@ -23,7 +23,7 @@ export async function notifyDocket(h: ViewServices, n: Notice): Promise<void> {
   const message = {
     title: `Docket · ${n.issue || n.board}`,
     body: SAID[n.kind],
-    url: n.issue ? `/docket?issue=${encodeURIComponent(n.issue)}` : '/docket?inbox=1',
+    url: n.issue ? `/docket?issue=${encodeURIComponent(n.issue)}` : '/?tab=other',
     tag: `docket/${n.board}/${n.issue || 'invite'}`,
     badge: n.unread,
   };

@@ -334,7 +334,7 @@ describe("Docket's notices", () => {
     ]);
     const invite = { person: 'sara@example.com', kind: 'invite', issue: '', board: 'eng', unread: 5 };
     await t.internal.inject({ method: 'POST', url: '/api/docket-notify', payload: invite });
-    expect(t.background.pushes.at(-1)?.message).toMatchObject({ title: 'Docket · eng', url: '/docket?inbox=1' });
+    expect(t.background.pushes.at(-1)?.message).toMatchObject({ title: 'Docket · eng', url: '/?tab=other' });
     const closed = { person: 'sara@example.com', kind: 'status', issue: 'ENG-12', board: 'eng', unread: 6 };
     await t.internal.inject({ method: 'POST', url: '/api/docket-notify', payload: closed });
     expect(t.background.pushes.at(-1)?.message).toEqual({

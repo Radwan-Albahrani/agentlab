@@ -76,7 +76,7 @@ const mention = need({
 const decisions = { stateOf: () => 'idle' } as unknown as Decisions;
 const posted: { path: string; body: unknown }[] = [];
 
-function show(needs: NeedItem[]) {
+function show(needs: NeedItem[], at = '/') {
   const overview: Overview = { needs, snoozed: {} };
   vi.stubGlobal(
     'fetch',
@@ -104,7 +104,7 @@ function show(needs: NeedItem[]) {
             pageFoot: () => undefined,
           }}
         >
-          <MemoryRouter>
+          <MemoryRouter initialEntries={[at]}>
             <NeedsYou />
           </MemoryRouter>
         </ShellContext.Provider>
@@ -165,5 +165,15 @@ describe('Needs you', () => {
     await waitFor(() => {
       expect(posted).toEqual([{ path: '/api/docket/mark-notice', body: { notice: 7, read: true } }]);
     });
+  });
+
+  it('a link to what happened opens on Other, where one tap reads it all, and Priority is still a tap away', async () => {
+    show([plan, mention], '/?tab=other');
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark all as read' }));
+    await waitFor(() => {
+      expect(posted).toEqual([{ path: '/api/docket/read-inbox', body: {} }]);
+    });
+    fireEvent.click(screen.getByRole('radio', { name: /^Priority/ }));
+    expect(await screen.findByRole('link', { name: /Retry failed webhook deliveries/ })).toBeTruthy();
   });
 });

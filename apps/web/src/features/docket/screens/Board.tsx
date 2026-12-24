@@ -6,7 +6,6 @@ import {
   useDocketBoard,
   useDocketBoards,
   useDocketClosed,
-  useDocketInbox,
   useDocketSearch,
   usePrefetchBoard,
 } from '@/features/docket/api/docket';
@@ -92,7 +91,6 @@ import {
   CommandBar,
   commands,
   GROUPS,
-  InboxSheet,
   kindLine,
   LayoutPicker,
   NewBoard,
@@ -138,7 +136,7 @@ const viewList = (saved: DocketBoard['views']) => [
 ];
 
 /** /docket (the last board), /docket/ENG (a board) or /docket/ENG-12 (an issue, its own page). A push's ?issue= and
- * an old ?inbox=1 still open what they named. */
+ * an old ?inbox=1 still go to what they named. */
 export default function DocketPage() {
   const { ref = '' } = useParams();
   const [search, setSearch] = useSearchParams();
@@ -149,6 +147,7 @@ export default function DocketPage() {
   if (issue) return <Navigate to={`/docket/${issue.toUpperCase()}`} replace />;
   if (IDENTIFIER.test(ref)) return <IssuePage />;
   const all = boards.data;
+  if (search.get('inbox')) return <Navigate to="/?tab=other" replace />;
   const known = all && homeBoard(all.boards, lastBoard());
   const key = ref.toUpperCase() || known?.key || '';
   const importing = search.get('import') === 'linear';
@@ -186,7 +185,6 @@ export default function DocketPage() {
           key={key}
           boardKey={key}
           all={all}
-          inbox={search.get('inbox') === '1'}
           making={search.get('new') === 'board'}
           onMade={() => {
             drop('new');
@@ -209,13 +207,11 @@ export default function DocketPage() {
 function BoardPage({
   boardKey,
   all,
-  inbox,
   making,
   onMade,
 }: {
   boardKey: string;
   all: DocketBoards;
-  inbox: boolean;
   making: boolean;
   onMade: () => void;
 }) {
@@ -245,7 +241,7 @@ function BoardPage({
         else void pages.fetchNextPage();
       },
     };
-    return <BoardView d={d} older={older} all={all} inbox={inbox} making={making} onMade={onMade} />;
+    return <BoardView d={d} older={older} all={all} making={making} onMade={onMade} />;
   }
   const missing = query.error instanceof ApiError && query.error.status === 404;
   return (
@@ -334,14 +330,12 @@ function BoardView({
   d,
   older,
   all,
-  inbox,
   making,
   onMade,
 }: {
   d: DocketBoard;
   older: Older;
   all: DocketBoards;
-  inbox: boolean;
   making: boolean;
   onMade: () => void;
 }) {
@@ -356,7 +350,6 @@ function BoardView({
   const stopFirst = useStopFirst(d);
   const canEdit = roleAtLeast(d.board.role, 'member');
   const canOwn = d.board.role === 'owner';
-  const unread = useDocketInbox().data?.unread ?? 0;
   // a phone opens on the person's To do; a desktop has room for the board
   const [view, setView] = usePref('view', VIEWS, wide ? 'board' : 'todo');
   const [group, setGroup] = usePref('group', GROUPS, 'status');
@@ -409,7 +402,6 @@ function BoardView({
     setSavingView(false);
     if (id) setViewId(id);
   };
-  const [inboxOpen, setInboxOpen] = useState(inbox);
   const [helping, setHelping] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [archivedOpen, setArchivedOpen] = useState(false);
@@ -742,13 +734,6 @@ function BoardView({
       },
     },
     {
-      label: unread ? `Inbox, ${unread} new` : 'Inbox',
-      icon: 'bell',
-      onSelect: () => {
-        setInboxOpen(true);
-      },
-    },
-    {
       label: 'Command bar',
       icon: 'command',
       onSelect: () => {
@@ -859,13 +844,6 @@ function BoardView({
       }
       actions={
         <>
-          <BarButton
-            icon="bell"
-            label={unread ? `Inbox, ${unread} new` : 'Inbox'}
-            onClick={() => {
-              setInboxOpen(true);
-            }}
-          />
           {canEdit && d.issues.length > 0 && (
             <BarButton
               icon="plus"
@@ -1171,9 +1149,6 @@ function BoardView({
           onMembers: () => {
             settings('members');
           },
-          onInbox: () => {
-            setInboxOpen(true);
-          },
           onShortcuts: () => {
             setHelping(true);
           },
@@ -1194,16 +1169,6 @@ function BoardView({
         open={helping}
         onClose={() => {
           setHelping(false);
-        }}
-      />
-      <InboxSheet
-        open={inboxOpen}
-        onClose={() => {
-          setInboxOpen(false);
-        }}
-        onBoard={(b) => {
-          if (b === key) settings('members');
-          else void navigate(`/docket/${b}`);
         }}
       />
       <BoardSwitch
