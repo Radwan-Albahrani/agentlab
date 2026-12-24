@@ -13,7 +13,7 @@ export function writeThreads(path: string, threads: FixtureThread[]): void {
   const db = new Database(path, { create: true });
   try {
     db.run(`create table orchestration_v2_projection_threads (thread_id text primary key, project_id text, title text,
-      runtime_mode text, created_at text, updated_at text, deleted_at text, payload_json text not null)`);
+      runtime_mode text, created_at text, updated_at text, archived_at text, deleted_at text, payload_json text not null)`);
     const add = db.prepare(
       'insert into orchestration_v2_projection_threads (thread_id, project_id, title, updated_at, deleted_at, payload_json) values (?, ?, ?, ?, ?, ?)',
     );
@@ -44,10 +44,10 @@ export function writeRuns(path: string, runs: FixtureRun[], workers: [string, st
   const db = new Database(path, { create: true });
   try {
     db.run(`create table if not exists orchestration_v2_projection_runs (run_id text primary key, thread_id text not null,
-      status text, requested_at text, completed_at text)`);
+      status text, requested_at text, completed_at text, payload_json text)`);
     db.run(`create table if not exists orchestration_v2_projection_turn_items (turn_item_id text primary key,
       thread_id text not null, run_id text, ordinal integer, type text, status text, payload_json text not null)`);
-    const add = db.prepare('insert or replace into orchestration_v2_projection_runs values (?, ?, ?, ?, ?)');
+    const add = db.prepare("insert or replace into orchestration_v2_projection_runs values (?, ?, ?, ?, ?, '{}')");
     for (const r of runs) add.run(r.id, r.thread, r.status, r.requested, r.completed);
     const worker = db.prepare(
       "insert into orchestration_v2_projection_threads (thread_id, project_id, title, payload_json) values (?, 'p', ?, ?)",
@@ -135,15 +135,15 @@ export function writeProjects(path: string, projects: FixtureProject[]): void {
     db.run(`create table if not exists projection_projects (project_id text primary key, title text,
       workspace_root text, deleted_at text)`);
     db.run(`create table if not exists orchestration_v2_projection_threads (thread_id text primary key, project_id text,
-      title text, runtime_mode text, created_at text, updated_at text, deleted_at text, payload_json text not null)`);
+      title text, runtime_mode text, created_at text, updated_at text, archived_at text, deleted_at text, payload_json text not null)`);
     db.run(`create table if not exists orchestration_v2_projection_runs (run_id text primary key,
-      thread_id text not null, status text, requested_at text, completed_at text)`);
+      thread_id text not null, status text, requested_at text, completed_at text, payload_json text)`);
     const project = db.prepare('insert or replace into projection_projects values (?, ?, ?, ?)');
     const thread = db.prepare(
       "insert or replace into orchestration_v2_projection_threads (thread_id, project_id, title, payload_json) values (?, ?, 't', '{}')",
     );
     const run = db.prepare(
-      "insert or replace into orchestration_v2_projection_runs values (?, ?, 'completed', null, ?)",
+      "insert or replace into orchestration_v2_projection_runs values (?, ?, 'completed', null, ?, '{}')",
     );
     for (const p of projects) {
       project.run(p.id, p.id, p.root, p.deleted ? '2026-01-01T00:00:00Z' : null);

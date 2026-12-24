@@ -19,6 +19,7 @@ export const Thread = sqliteTable('orchestration_v2_projection_threads', {
   runtimeMode: text('runtime_mode'), // approval-required | auto-accept-edits | auto | full-access
   createdAt: text('created_at'),
   updatedAt: text('updated_at'),
+  archivedAt: text('archived_at'),
   deletedAt: text('deleted_at'),
   payload: text('payload_json', { mode: 'json' }).$type<Payload>().notNull(),
 });

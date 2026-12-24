@@ -3,8 +3,19 @@
 import { and, eq, gte, inArray, isNotNull, isNull, ne, notInArray, sql } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { HOUR_MS } from '@agentlab/platform/utils/time';
-import { epochMs, field, inProgress, parentOf, query, stamp, typedInT3, type T3, type T3DbError } from './index.ts';
-import { fromRun, type Hit } from './limits.ts';
+import {
+  endedSince,
+  epochMs,
+  field,
+  inProgress,
+  parentOf,
+  query,
+  stamp,
+  typedInT3,
+  type T3,
+  type T3DbError,
+} from './index.ts';
+import { fromRun, NOTICE, type Hit } from './limits.ts';
 import { Message, Run, Thread, TurnItem } from './schema.ts';
 
 // A chat a usage limit stopped, with nothing run in it since.
@@ -29,46 +40,74 @@ export const RECENT_MS = 24 * HOUR_MS; // an older stop is left alone: someone h
 export function limitStops(db: T3, runs: readonly EndedRun[]): Effect.Effect<Map<string, Hit>, T3DbError> {
   return Effect.gen(function* limitStops() {
     const out = new Map<string, Hit>();
-    if (!runs.length) return out;
     const errors = new Map<string, string>();
-    const said = new Map<string, string[]>(runs.map((r) => [r.run, []]));
+    const failed = runs.filter((r) => r.status === 'failed');
+    const said = yield* lastNotices(
+      db,
+      runs.filter((r) => r.status !== 'failed'),
+    );
+    for (const item of yield* wordsOf(db, failed)) {
+      if (item.run === null) continue;
+      if (item.type === 'error') errors.set(item.run, JSON.stringify(item.payload));
+      else {
+        const text = item.payload['text'];
+        said.set(item.run, [...(said.get(item.run) ?? []), typeof text === 'string' ? text : '']);
+      }
+    }
+    for (const r of runs) out.set(r.run, fromRun(errors.get(r.run) ?? '', said.get(r.run) ?? [], epochMs(r.done)));
+    return out;
+  });
+}
+
+const threadsOf = (runs: readonly EndedRun[]) => [...new Set(runs.map((r) => r.thread))];
+
+// The error items and words of these runs, oldest first.
+const wordsOf = (db: T3, runs: readonly EndedRun[]) =>
+  Effect.gen(function* wordsOf() {
+    if (!runs.length) return [];
     const runOf = field(TurnItem.payload, 'runId');
-    const items = yield* query(() =>
+    const ids = runs.map((r) => r.run);
+    return yield* query(() =>
       db
         .select({ run: runOf, type: TurnItem.type, payload: TurnItem.payload })
         .from(TurnItem)
         .where(
           and(
-            inArray(TurnItem.threadId, [...new Set(runs.map((r) => r.thread))]),
+            inArray(TurnItem.threadId, threadsOf(runs)),
             inArray(TurnItem.type, ['error', 'assistant_message']),
-            inArray(
-              runOf,
-              runs.map((r) => r.run),
-            ),
+            inArray(runOf, ids),
           ),
         )
         .orderBy(TurnItem.ordinal)
         .all(),
     );
-    for (const item of items) {
-      if (item.run === null) continue;
-      if (item.type === 'error') errors.set(item.run, JSON.stringify(item.payload));
-      else {
-        const text = item.payload['text'];
-        said.get(item.run)?.push(typeof text === 'string' ? text : '');
-      }
-    }
-    for (const r of runs) {
-      const error = r.status === 'failed' ? (errors.get(r.run) ?? '') : '';
-      out.set(r.run, fromRun(error, said.get(r.run) ?? [], epochMs(r.done)));
-    }
-    return out;
   });
-}
+
+// {run: [its last words]} for those of these runs whose last words are short enough to be a limit's notice: a run that
+// did not fail is judged by them alone. They are found on T3's index of a chat's conversation (its condition written
+// out as T3 has it; the + keeps the other indexes out), so no other message is read.
+const lastNotices = (db: T3, runs: readonly EndedRun[]) =>
+  Effect.gen(function* lastNotices() {
+    if (!runs.length) return new Map<string, string[]>();
+    const ids = runs.map((r) => r.run);
+    const last = sql`select id from (select rowid as id, max(${TurnItem.ordinal}) from ${TurnItem}
+      where ${inArray(TurnItem.threadId, threadsOf(runs))}
+        and ${TurnItem.type} not in ('command_execution', 'reasoning', 'file_change', 'file_search', 'web_search', 'dynamic_tool')
+        and +${TurnItem.type} = 'assistant_message' and +${TurnItem.runId} in ${ids}
+      group by ${TurnItem.runId})`;
+    const text = field(TurnItem.payload, 'text');
+    const rows = yield* query(() =>
+      db
+        .select({ run: TurnItem.runId, text })
+        .from(TurnItem)
+        .where(and(sql`${TurnItem}.rowid in (${last})`, sql`length(${text}) <= ${NOTICE}`))
+        .all(),
+    );
+    return new Map(rows.map((r) => [r.run ?? '', [r.text ?? '']]));
+  });
 
 // Chats whose latest finished run a usage limit stopped within `recent`, with no run going since (a queued run that
-// never started, which T3 keeps behind a paused turn, does not count), not archived or deleted. Two queries: the
-// runs, then their error items and words.
+// never started, which T3 keeps behind a paused turn, does not count), not archived or deleted.
 export function limited(db: T3, now: number, recent: number = RECENT_MS): Effect.Effect<Limited[], T3DbError> {
   return Effect.gen(function* limited() {
     const since = stamp(now - recent);
@@ -86,7 +125,7 @@ export function limited(db: T3, now: number, recent: number = RECENT_MS): Effect
         .where(
           and(
             isNotNull(Run.completedAt),
-            inArray(Run.threadId, db.select({ thread: Run.threadId }).from(Run).where(gte(Run.completedAt, since))),
+            inArray(Run.threadId, db.select({ thread: Run.threadId }).from(Run).where(endedSince(since))),
           ),
         )
         .as('ranked');

@@ -16,7 +16,7 @@ import { readSync } from '#tests/support/t3/read.ts';
 const DDL = `
 create table projection_projects (project_id text primary key, title text, workspace_root text, deleted_at text);
 create table orchestration_v2_projection_threads (thread_id text primary key, project_id text, title text,
-  runtime_mode text, created_at text, updated_at text, deleted_at text, payload_json text not null);
+  runtime_mode text, created_at text, updated_at text, archived_at text, deleted_at text, payload_json text not null);
 create table orchestration_v2_projection_runs (run_id text primary key, thread_id text not null, status text,
   requested_at text, completed_at text, payload_json text);
 create table orchestration_v2_projection_messages (message_id text primary key, thread_id text not null, run_id text,
@@ -36,6 +36,14 @@ create index orchestration_v2_projection_runs_last_executed_idx on orchestration
   where status <> 'queued' and not (status = 'cancelled' and json_extract(payload_json, '$.startedAt') is null);
 create index orchestration_v2_projection_runs_hidden_items_idx on orchestration_v2_projection_runs(thread_id, status, run_id)
   where status in ('rolled_back', 'queued', 'cancelled');
+create index orchestration_v2_projection_threads_active_shell_idx on orchestration_v2_projection_threads(
+  updated_at, thread_id, project_id) where deleted_at is null and archived_at is null;
+create index orchestration_v2_projection_turn_items_run_ordinal_idx on orchestration_v2_projection_turn_items(run_id, ordinal);
+create index orchestration_v2_projection_turn_items_thread_type_idx on orchestration_v2_projection_turn_items(
+  thread_id, type, status);
+create index orchestration_v2_projection_turn_items_conversation_idx on orchestration_v2_projection_turn_items(
+  thread_id, ordinal, type, run_id)
+  where type not in ('command_execution', 'reasoning', 'file_change', 'file_search', 'web_search', 'dynamic_tool');
 `;
 
 const NOW = Date.parse('2026-11-15T12:00:00Z');
@@ -107,6 +115,25 @@ beforeAll(() => {
       'failed',
       JSON.stringify({ runId: id, failure: { class: 'usage_limit' } }),
     ]);
+  // a pool's limit ends a run normally: its last words alone tell, when they are short
+  const said = (id: string, chat: string, words: readonly string[]) => {
+    thread(chat, 'p2', {});
+    run(id, chat, 'completed', AGO(5));
+    words.forEach((text, i) => {
+      db.run('insert into orchestration_v2_projection_turn_items values (?, ?, ?, ?, ?, ?, ?)', [
+        `${id}-${i}`,
+        chat,
+        id,
+        i,
+        'assistant_message',
+        'completed',
+        JSON.stringify({ runId: id, text }),
+      ]);
+    });
+  };
+  said('told', 'told', ['Working on it.', 'Usage limit reached, try again in 2 hours.']);
+  said('told-then-went-on', 'went-on', ['Usage limit reached, try again in 2 hours.', 'All done.']);
+  said('long', 'long', [`About usage limits: ${'words '.repeat(60)}`]);
   db.close();
 });
 
@@ -154,7 +181,9 @@ test('runs in progress and open chats are found as before', () => {
 });
 
 test('a usage limit stop counts from a chat’s latest run, within the window', () => {
-  expect(readSync(path, (db) => limited(db, NOW)).map((x) => x.run)).toEqual(['limit']);
+  const stopped = readSync(path, (db) => limited(db, NOW));
+  expect(stopped.map((x) => x.run).toSorted()).toEqual(['limit', 'told']);
+  expect(stopped.find((x) => x.run === 'told')?.resets_at).toBe(NOW + 115 * 60_000);
 });
 
 test('the reads made many times a minute use T3’s indexes', () => {
@@ -163,6 +192,7 @@ test('the reads made many times a minute use T3’s indexes', () => {
   readSync(path, (db) => busy(db));
   readSync(path, (db) => inflight(db));
   readSync(path, (db) => childrenOf(db, 'lead'));
+  readSync(path, (db) => activity(db, '/state/checks', NOW));
   const statements = new Set(spy.mock.calls.map(([sql]) => sql));
   spy.mockRestore();
   const db = new Database(path, { readonly: true });
