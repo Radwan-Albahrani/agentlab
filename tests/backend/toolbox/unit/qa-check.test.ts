@@ -7,6 +7,7 @@ import { runChecks, stuckAt, type Pool } from '#image/qa-check.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'qa-check-'));
 afterAll(() => {
+  Reflect.deleteProperty(globalThis, 'ran');
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -149,6 +150,60 @@ describe('a file of checks', () => {
     expect(await stuckAt(Promise.resolve(7), path)).toBe('');
   });
 
+  describe('checks with the same code', () => {
+    const lost = `for (const w of [390, 1440]) check('menu ' + w, async (page, { app }) => { ran.push(app + w); if (!there) throw new Error('waiting for button'); return w; });`;
+
+    test('come after the first of them, and do not run when that one finds nothing', async () => {
+      const said = await run(
+        `const there = false; const ran = globalThis.ran = []; ${lost} check('other', async () => 1);`,
+      );
+      expect(Reflect.get(globalThis, 'ran')).toEqual(['head390', 'head390']); // the second time on a new page
+      expect(said).toContain('head: FAILED | waiting for button | failed twice\n         base: NOT RUN');
+      expect(said).toContain('NOT RUN: 3 that do the same as "menu 390" (head)');
+      expect(said).toContain('2 of 6 runs ok');
+      expect(said).toContain('3 not run');
+    });
+
+    test('all run when it passes, or passes the second time', async () => {
+      const said = await run(`let there = false; const ran = globalThis.ran = []; setTimeout(() => { there = true; });
+        ${lost.replace("throw new Error('waiting for button')", "{ await new Promise((r) => setTimeout(r, 5)); throw new Error('waiting for button'); }")}`);
+      expect(said).toContain('4 of 4 runs ok');
+      expect(said).toContain('passed on a new page at the real clock; before: waiting for button');
+    });
+
+    test('all run when it failed for what it saw', async () => {
+      const said = await run(
+        `check('fits', async (page, { app, same }) => same(app, 'base')); for (let i = 0; i < 4; i++) check('c' + i, async () => i);`,
+      );
+      expect(said).toContain('head: FAILED | head, not base | failed twice\n         base: ok');
+    });
+
+    test('all run when the file is run again unchanged, by name too', async () => {
+      const path = join(dir, 'again.mjs');
+      writeFileSync(
+        path,
+        `export const apps = { head: 'H' };
+        export const open = async (browser) => (await browser.newContext()).newPage();
+        globalThis.ran = [];
+        export default (check) => { for (const w of [1, 2, 3]) check('w' + w, async () => { globalThis.ran.push(w); throw new Error('waiting for button ' + w); }); };`,
+      );
+      const once = async (only: string[]) => {
+        await runChecks(browser as never, pool, {
+          path,
+          only,
+          out: join(dir, 'shots'),
+          go: () => done,
+          pace: () => done,
+          log: () => {},
+        });
+        return [...new Set((Reflect.get(globalThis, 'ran') as number[]).splice(0))];
+      };
+      expect(await once([])).toEqual([1]);
+      expect(await once(['w'])).toEqual([1, 2, 3]);
+      expect(await once(['w2', 'w3'])).toEqual([2]); // that run left nothing out, so this one starts anew
+    });
+  });
+
   describe('after five failures in a row', () => {
     const broken = `for (let i = 0; i < 20; i++) check('c' + i, async () => { throw new Error('no button'); }, { apps: ['head'] });`;
 
@@ -184,7 +239,7 @@ describe('a file of checks', () => {
 
     test('a check that ran on one app only is not called ok', async () => {
       const said = await run(
-        `check('half', async () => 1);
+        `check('half', async () => { await new Promise((r) => setTimeout(r, 50)); return 1; });
         for (let i = 0; i < 20; i++) check('c' + i, async () => { throw new Error('no button'); }, { apps: ['head'] });`,
       );
       expect(said).toContain('STOPPED');

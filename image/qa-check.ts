@@ -14,6 +14,7 @@ const AT = 3; // checks at once: more pages than that in one Chrome only wait fo
 const KEPT = 6; // open pages, the ones kept for the next run included
 const LIMIT_MS = 30_000; // for one check
 const WAIT_MS = 10_000; // what a check waits for something on its page
+const FIRST_WAIT_MS = 5000; // the same on its first try: one that finds nothing gets the whole wait on its second
 const QUIET_MS = LIMIT_MS * 2; // a page a check opened itself that went nowhere for this long is left over: no check takes longer
 const FEW = 3; // failures that are always run again: more than that and than half of all is a mistake in the file
 const ROW = AT * 2 - 1; // failures in a row, none passing between them, that stop a run: the rest would only sit out its limits
@@ -41,7 +42,9 @@ go(page, address, locator), shot(label) for a picture on the way, same(actual, w
 Options: { apps: [...], as: 'anything open() knows', fresh: true (a newly opened page), slow: true (the real clock, for
 what measures time or drags) }. Each line comes as its check ends, so put no \`timeout\` around it: that is refused. A check that did
 not find something prints what the page had instead: take the names from there, for all of them at once. What fails is run
-again at the end, on a new page at the real clock, and only then called FAILED; when most fail, the file is wrong: fix it and run them again by name.
+again, on a new page at the real clock, and only then called FAILED; when most fail, the file is wrong: fix it and run them again by name.
+Checks with the same code (a loop over widths, languages, cases) and the other apps wait for the first of them: when that one does not find
+what it looks for, they are NOT RUN. So write a loop, not copies, and put the case that surely works first.
 After ${ROW} failures in a row the run stops and names the checks it did not run: those say nothing about their claims yet. Fix the
 file and run it again. When the app is what is broken, run the same file again unchanged: then it goes through all of them.`;
 
@@ -75,6 +78,15 @@ interface Case extends Options {
   run: Run;
   app: string;
   key: string; // cases with the same one can share a page
+  after?: Case; // the one that goes ahead: what it doesn't find, this one wouldn't either
+}
+// Where the time of a run went, in ms over all workers.
+interface Spent {
+  opening: number;
+  back: number;
+  passed: number;
+  failed: number;
+  pictures: number;
 }
 interface Tab {
   page: Page;
@@ -91,12 +103,17 @@ interface Outcome {
   pictures: Picture[];
   offers?: string;
   late?: Promise<unknown>; // the check itself, when it ran out of time
+  lost?: boolean; // it waited for something that did not come
+}
+interface Limits {
+  wait: number;
+  whole: number;
 }
 /** The pages a session keeps between runs, and the text of the `open` that made them. */
 export interface Pool {
   tabs: Tab[];
   open: string;
-  stopped?: string; // the file and names of a run that stopped early: the same again runs to its end
+  stopped?: string; // the file of a run that left checks out: the same again runs all it is asked for
 }
 
 // The pages checks open themselves, beside the one they are given. One that a check does not close, because it failed or ran
@@ -204,13 +221,20 @@ export async function stuckAt(late: Promise<unknown>, path: string): Promise<str
 
 async function cases(file: CheckFile, only: string[]): Promise<Case[]> {
   const all: Case[] = [];
+  const leads = new Map<string, Case>(); // the first with the same code: its widths, languages and repeats come after it
   let n = 0;
   await file.default((name, run, options = {}) => {
     n++;
     if (only.length && !only.some((part) => name.includes(part))) return;
+    const code = run.toString();
+    let first: Case | undefined; // on the first app, ahead of the ones it is compared with
     for (const app of options.apps ?? Object.keys(file.apps)) {
       if (!file.apps[app]) throw new Error(`${name}: there is no app "${app}" in apps`);
-      all.push({ ...options, n, name, run, app, key: `${app} ${options.as ?? ''}` });
+      const after = first ?? leads.get(code);
+      const c: Case = { ...options, n, name, run, app, key: `${app} ${options.as ?? ''}`, ...(after ? { after } : {}) };
+      first ??= c;
+      if (!leads.has(code)) leads.set(code, c);
+      all.push(c);
     }
   });
   if (!all.length)
@@ -239,6 +263,7 @@ export async function runChecks(
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   const since = Date.now();
+  const spent: Spent = { opening: 0, back: 0, passed: 0, failed: 0, pictures: 0 };
 
   const close = async (tab: Tab) => {
     pool.tabs = pool.tabs.filter((t) => t !== tab);
@@ -286,6 +311,7 @@ export async function runChecks(
   });
   // The page as `open` left it: a new one when it was never used or cannot be brought back.
   const ready = async (c: Case, tab: Tab | undefined): Promise<Tab> => {
+    const start = Date.now();
     if (tab && !c.fresh) {
       try {
         if (tab.used && file.reset) await within(file.reset(tab.page, tools(c, tab.page, [])), LIMIT_MS);
@@ -296,19 +322,23 @@ export async function runChecks(
         return tab;
       } catch {
         // opened again below
+      } finally {
+        spent.back += Date.now() - start;
       }
     }
     if (tab) await close(tab);
-    return within(openTab(c), LIMIT_MS * 2);
+    const opening = Date.now();
+    return within(openTab(c), LIMIT_MS * 2).finally(() => (spent.opening += Date.now() - opening));
   };
-  const attempt = async (c: Case, before: Tab | undefined, slow: boolean): Promise<[Outcome, Tab | undefined]> => {
+  type Tried = Promise<[Outcome, Tab | undefined]>;
+  const attempt = async (c: Case, before: Tab | undefined, slow: boolean, limits: Limits): Tried => {
     const mine: Attempt = { over: false, own: new Set() };
-    const got = await attempts.run(mine, () => tried(c, before, slow));
+    const got = await attempts.run(mine, () => tried(c, before, slow, limits));
     await tidy(browser, mine, got[0].ok, tabs);
     if (got[0].late) got[0].said += await stuckAt(got[0].late, path);
     return got;
   };
-  const tried = async (c: Case, before: Tab | undefined, slow: boolean): Promise<[Outcome, Tab | undefined]> => {
+  const tried = async (c: Case, before: Tab | undefined, slow: boolean, limits: Limits): Tried => {
     const pictures: Picture[] = [];
     let tab: Tab | undefined;
     let start = Date.now();
@@ -317,28 +347,35 @@ export async function runChecks(
     let offers: string | undefined;
     let running: Promise<unknown> | undefined;
     let late = false;
+    let lost = false;
     try {
       tab = await ready(c, before);
       tab.used = true;
       tab.problems.length = 0;
+      tab.page.context().setDefaultTimeout(limits.wait);
       if (slow) await pace(tab.page, 1);
       start = Date.now();
       running = Promise.resolve(c.run(tab.page, tools(c, tab.page, pictures)));
-      const answer = await within(running, LIMIT_MS);
+      const answer = await within(running, limits.whole);
       if (answer !== undefined) said = show(answer);
     } catch (e) {
       ok = false;
       late = e instanceof LateError;
       said = tab ? text(e) : `the page did not open: ${text(e)}`;
-      if (tab && (late || /waiting for|strict mode/.test(said))) offers = await offered(tab.page);
+      const missed = late || /waiting for|strict mode/.test(said);
+      lost = missed || !tab || e instanceof TypeError || e instanceof ReferenceError;
+      if (tab && missed) offers = await offered(tab.page);
     }
     const ms = Date.now() - start;
+    if (tab) spent[ok ? 'passed' : 'failed'] += ms;
+    const drawing = Date.now();
     if (tab) {
       await tools(c, tab.page, pictures)
         .shot('')
         .catch(() => {});
       const last = pictures.at(-1);
       if (last) last.bad = !ok;
+      spent.pictures += Date.now() - drawing;
     }
     const problems = [...new Set(tab?.problems)];
     // what a failed check or the real clock leaves behind is nothing for the next one
@@ -346,7 +383,11 @@ export async function runChecks(
       await close(tab);
       tab = undefined;
     }
-    const more = { ...(offers ? { offers } : {}), ...(late && running ? { late: running } : {}) };
+    const more = {
+      ...(offers ? { offers } : {}),
+      ...(late && running ? { late: running } : {}),
+      ...(lost ? { lost } : {}),
+    };
     return [{ ok, said, ms, problems, pictures, ...more }, tab];
   };
 
@@ -387,22 +428,64 @@ export async function runChecks(
     report(c.n);
   };
   const failures: [Case, Outcome][] = [];
+  let failed = 0;
   const waiting = [...all];
   const working = new Map<string, number>();
   const told = new Set<string>();
-  const asked = `${readFileSync(path, 'utf8')} ${JSON.stringify(only)}`;
+  const asked = readFileSync(path, 'utf8');
   const whole = pool.stopped === asked;
   delete pool.stopped;
   let row = 0; // failures since a check last passed
   let stop = false; // for all workers: one that still passes a check must not go on alone
+  const FULL: Limits = { wait: WAIT_MS, whole: LIMIT_MS };
+  const again = async (c: Case, first: Outcome): Promise<Outcome> => {
+    const [second, rest] = await attempt({ ...c, fresh: true }, undefined, true, FULL);
+    if (rest) await close(rest);
+    finish(c, {
+      ...second,
+      again: second.ok ? `passed on a new page at the real clock; before: ${first.said}` : 'failed twice',
+    });
+    return second;
+  };
+  // What a check does not find its other widths, languages and apps would only wait for too, so they come after it. One that
+  // failed for what it saw holds nothing back: that is quick, and the others tell where it is so.
+  const cleared = new Map<Case, number>(); // the ones others may follow, with the time they took
+  const held = new Map<Case, Case>(); // did not run, and the one that failed ahead of them
+  const hold = (c: Case) => {
+    for (const next of waiting.filter((w) => w.after === c)) {
+      waiting.splice(waiting.indexOf(next), 1);
+      held.set(next, held.get(c) ?? c);
+      finish(next, { ok: false, said: '', ms: 0, problems: [], pictures: [], skipped: true });
+      hold(next);
+    }
+  };
+  // The app it is compared with gets a few times what the first one needed: often it cannot do the same, and only waits.
+  const limitsOf = (c: Case): Limits => {
+    if (whole) return FULL;
+    const took = c.after?.n === c.n ? cleared.get(c.after) : undefined;
+    if (took === undefined) return { wait: FIRST_WAIT_MS, whole: LIMIT_MS };
+    return {
+      wait: Math.min(FIRST_WAIT_MS, Math.max(2000, took * 2)),
+      whole: Math.min(LIMIT_MS, Math.max(10_000, took * 4)),
+    };
+  };
+  let wake = Promise.withResolvers<void>();
+  const settled = () => {
+    wake.resolve();
+    wake = Promise.withResolvers<void>();
+  };
   const work = async () => {
     let tab: Tab | undefined;
     while (waiting.length && !stop) {
+      const free = waiting.filter((c) => whole || !c.after || cleared.has(c.after));
+      if (!free.length) {
+        await wake.promise; // the ones ahead are still running
+        continue;
+      }
       // the same page as long as it has checks; then the kind of page with the most left for each worker on it
       const share = (key: string) => waiting.filter((c) => c.key === key).length / (1 + (working.get(key) ?? 0));
       const next =
-        waiting.find((c) => c.key === tab?.key) ??
-        waiting.reduce((best, c) => (share(c.key) > share(best.key) ? c : best));
+        free.find((c) => c.key === tab?.key) ?? free.reduce((best, c) => (share(c.key) > share(best.key) ? c : best));
       waiting.splice(waiting.indexOf(next), 1);
       if (tab?.key !== next.key) {
         const kept = pool.tabs.findIndex((t) => t.key === next.key);
@@ -414,9 +497,10 @@ export async function runChecks(
         if (over) await close(over);
       }
       working.set(next.key, (working.get(next.key) ?? 0) + 1);
-      const [first, left] = await attempt(next, tab, next.slow ?? false);
+      const [first, left] = await attempt(next, tab, next.slow ?? false, limitsOf(next));
       tab = left;
       working.set(next.key, (working.get(next.key) ?? 1) - 1);
+      if (first.ok || !first.lost) cleared.set(next, first.ok ? first.ms : LIMIT_MS);
       if (first.ok) {
         row = 0;
         finish(next, first);
@@ -424,26 +508,27 @@ export async function runChecks(
         row++;
         // with one round left there is nothing to save
         if (row >= ROW && waiting.length > AT && !whole) stop = true;
-        failures.push([next, first]);
         log(`       ${next.name} (${next.app}) failed once: ${first.said}`);
         if (first.offers && !told.has(first.offers)) log(`         the page had ${first.offers}`);
         told.add(first.offers ?? '');
+        failed++;
+        if (stop || whole || cleared.has(next) || !waiting.some((c) => c.after === next)) failures.push([next, first]);
+        else {
+          const second = await again(next, first);
+          if (second.ok) cleared.set(next, second.ms);
+          else hold(next);
+        }
       }
+      settled();
     }
+    settled();
     if (tab) pool.tabs.push(tab);
   };
   await Promise.all(Array.from({ length: Math.min(AT, all.length) }, work));
   const left = waiting.length;
   for (const c of waiting) finish(c, { ok: false, said: '', ms: 0, problems: [], pictures: [], skipped: true });
-  if (left) pool.stopped = asked;
-  const mistaken = left > 0 || failures.length > Math.max(FEW, all.length / 2);
-  const again = async ([c, first]: [Case, Outcome]): Promise<Outcome> => {
-    const [second, rest] = await attempt({ ...c, fresh: true }, undefined, true);
-    if (rest) await close(rest);
-    const before = second.ok ? `passed on a new page at the real clock; before: ${first.said}` : 'failed twice';
-    finish(c, { ...second, again: before });
-    return second;
-  };
+  if (left || held.size) pool.stopped = asked;
+  const mistaken = left > 0 || failed > Math.max(FEW, (all.length - held.size) / 2);
   // Many that fail with the same words have one cause: the first one speaks for them, unless it passes now.
   const alike = [...Map.groupBy(failures, ([, first]) => first.said).values()];
   const queue = alike.flatMap((group) => (group.length > FEW ? [group] : group.map((one) => [one])));
@@ -455,7 +540,7 @@ export async function runChecks(
         for (const [c, first] of group) finish(c, { ...first, again: 'not run again' });
         continue;
       }
-      if ((await again(one)).ok) queue.push(...others.map((other) => [other]));
+      if ((await again(...one)).ok) queue.push(...others.map((other) => [other]));
       else
         for (const [c, first] of others)
           finish(c, {
@@ -474,7 +559,7 @@ export async function runChecks(
         return those.length ? [`${group[0]?.name} (${those.map((c) => c.app).join(', ')})`] : [];
       })
       .join('; ');
-  const failed = named((o) => !o.ok && !o.skipped);
+  const wrong = named((o) => !o.ok && !o.skipped);
   const pictures = all.flatMap((c) => done.get(c)?.pictures ?? []);
   if (left)
     log(
@@ -484,9 +569,23 @@ export async function runChecks(
     log(
       'Most checks failed, which is likely a mistake in the file (a selector, a login, an address): fix it and run them again.',
     );
+  for (const [ahead, those] of Map.groupBy(held.keys(), (c) => held.get(c) as Case))
+    log(
+      `NOT RUN: ${those.length} that do the same as "${ahead.name}" (${ahead.app}), which did not get through: ${[...new Set(those.map((c) => `${c.name} (${c.app})`))].join('; ')}. Fix that one, then run them by name. If it is the app that fails, run them by name with the file unchanged: then all of them run.`,
+    );
   const made = await draw(browser, pictures, out);
   log(
-    `${all.length - [...done.values()].filter((o) => !o.ok).length} of ${all.length} runs ok in ${((Date.now() - since) / 1000).toFixed(0)} s.${left ? ` ${left} not run.` : ''}${failed ? ` Failed: ${failed}` : ''}`,
+    `${all.length - [...done.values()].filter((o) => !o.ok).length} of ${all.length} runs ok in ${((Date.now() - since) / 1000).toFixed(0)} s.${left + held.size ? ` ${left + held.size} not run.` : ''}${wrong ? ` Failed: ${wrong}` : ''}`,
+  );
+  const [opening, back, passed, lost, drawing] = [
+    spent.opening,
+    spent.back,
+    spent.passed,
+    spent.failed,
+    spent.pictures,
+  ].map((ms) => (ms / 1000).toFixed(0));
+  log(
+    `Time, of ${Math.min(AT, all.length)} at once: opening pages ${opening} s, back to the start ${back} s, checks that passed ${passed} s, that failed ${lost} s, pictures ${drawing} s.`,
   );
   log(`Look at every sheet, a failed check has a red title (single pictures in ${out}):\n${made.join('\n')}`);
 }

@@ -410,7 +410,8 @@ for word in the first message of every QA child: a child sees only what you send
 2. QA is DONE, every claim of it, 10 minutes after the groups start. The way there is more hands and less waiting, never a
    claim left out. The groups: about one for every six claims, two to four of equal work (a claim with many cases counts
    double); one when there are four claims or fewer. A group that has more than half of its claims open after 5 minutes
-   ends its turn with what it has and names the open ones, and you start two children on those at once, on the same copy. Claims that only read, or write
+   ends its turn with what it has, names the open ones and the path of its check file, and you start two children on those at
+   once, on the same copy: they go on from that file, whose names and helpers work, and never find them out again. Claims that only read, or write
    only what their own user owns, share a copy, each group with a user of its own. A group whose claims change what the
    others see (settings of the whole app, a stopped service, a failing one, a migration) gets a copy of its own: another
    server process on its own port, on its own database cloned from the seeded one (Postgres: createdb -T, with nothing
@@ -434,7 +435,9 @@ for word in the first message of every QA child: a child sees only what you send
      a script or a step each, is what made QA take an hour: never do that. Run without a file it prints the format; read
      it before you write. To know what to click, read the components and their tests, not the page. The steps are:
      a. Read the claims and the code they touch, and write the file: per claim its normal use, its edges and its misuse, for
-        every width, language and theme it concerns (a loop over cases is one line). Open with the kit's browser helper.
+        every width, language and theme it concerns (a loop over cases is one line, never a copy of the check). The first case
+        of a loop runs ahead of the others and of the base: when it does not find its way, they are not run, so a wrong name
+        costs seconds. Open with the kit's browser helper.
      b. Run it, with your tool's own limit at 10 minutes and no \`timeout\` around it: each line comes as its check ends. Look at
         the lines and at every sheet.
      c. Fix the checks that were wrong themselves (a selector, a missing wait) all at once, add what the pictures made you
