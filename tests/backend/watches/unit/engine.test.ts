@@ -718,6 +718,63 @@ describe('a PR watch', () => {
       );
     });
 
+    // The chat's own turn is over while a helper it started works for `helped` polls; the chat then runs one turn more.
+    async function handedOn(helped: number, tick: number, wakes: boolean) {
+      const { id, step } = await reminded(() => ({ running: false, ended: true }));
+      let polls = 0;
+      let path = '';
+      const send = rig.d.chats.send.bind(rig.d.chats);
+      rig.d.chats.send = (thread, message) => {
+        path = /(\/\S+\/watch-[^\s]+\/[\w.-]+\.json)/.exec(message)?.[1] ?? path;
+        return send(thread, message);
+      };
+      const start = rig.d.chats.start.bind(rig.d.chats);
+      rig.d.chats.start = (project, title, message, tier) => {
+        path = /(\/\S+\/watch-[^\s]+\/[\w.-]+\.json)/.exec(message)?.[1] ?? path;
+        return start(project, title, message, tier);
+      };
+      const stopped: string[] = [];
+      rig.d.chats.stop = (thread) => {
+        stopped.push(thread);
+        return Promise.resolve();
+      };
+      rig.d.chats.running = () => {
+        rig.ctx.clock += tick;
+        polls++;
+        const woken = wakes && polls === helped + 2; // a look with nothing running first: the wake is on its way
+        if (woken) {
+          mkdirSync(join(path, '..'), { recursive: true });
+          writeFileSync(path, JSON.stringify(PLAN));
+        }
+        return Promise.resolve(woken);
+      };
+      rig.d.chats.runs = () =>
+        Promise.resolve({
+          going: polls <= helped ? [{ thread: 'helper', status: 'running' }] : [],
+          last: 'completed',
+          ended: rig.ctx.clock,
+          restarted: 0,
+        });
+      await step();
+      return { id, stopped, nudges: rig.sent.filter((m) => m.includes('is waiting for')).length };
+    }
+
+    test('a chat whose helper still works is waited for, and the turn its end wakes writes the file', async () => {
+      const { id, stopped, nudges } = await handedOn(5, 30 * SECOND_MS, true);
+      expect([state(id), nudges, stopped]).toEqual(['validating', 0, []]);
+    });
+
+    test('a helper that ends without waking the chat gets it one reminder, then the failure', async () => {
+      const { id, nudges } = await handedOn(3, 30 * SECOND_MS, false);
+      expect([state(id), nudges]).toEqual(['needs_you', 1]);
+    });
+
+    test('a helper still working past the cap is stopped with its chat', async () => {
+      const { id, stopped } = await handedOn(Number.POSITIVE_INFINITY, 60 * SECOND_MS, false);
+      expect(row(id).context.need?.detail).toBe('the exploration ran past 15 minutes and was stopped');
+      expect(stopped).toEqual([row(id).thread, 'helper']);
+    });
+
     test('a provider error ends the step once for a try later; the second says why', async () => {
       const { id, step, saved } = await reminded(() => ({ running: false }));
       rig.d.chats.runs = () =>
