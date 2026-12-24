@@ -34,8 +34,8 @@ export class FirstDayController extends Context.Service<FirstDayController, { re
       };
       return {
         routes: [
-          route('GET', '/api/first-day', null, card),
-          route('POST', '/api/first-day/skip', null, (v, _m, b) => {
+          route('GET', '/api/first-day', 'overview.needs', card),
+          route('POST', '/api/first-day/skip', 'overview.needs', (v, _m, b) => {
             const step = FIRST_DAY_STEPS.find((s) => s === str(b['step']));
             const who = person(v.ctx);
             if (!step || !who) throw new Refusal('That is not a step to skip.');
