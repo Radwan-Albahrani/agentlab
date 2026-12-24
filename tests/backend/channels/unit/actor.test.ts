@@ -368,6 +368,30 @@ describe('the lifecycle', () => {
   });
 });
 
+test('opening the people list reads the app’s contacts again first, once a minute at most', async () => {
+  const [open] = scripted();
+  const names = { phone: 'Dana Col', read: 'Dana Col' }; // what the phone says, and what the app last read of it
+  let reads = 0;
+  const w = world(async (ctx) =>
+    Object.assign(await open(ctx), {
+      addressBook: () => [{ id: 'U_DANA', name: names.read, phone: '', email: '', handle: '', aliases: [] }],
+      refreshContacts: () => {
+        reads++;
+        names.read = names.phone;
+        return Promise.resolve();
+      },
+    }),
+  );
+  secrets(w, 'home-slack', SLACK_SECRETS);
+  const actor = run(SLACK, w);
+  await actor.start();
+  names.phone = 'Dana Cole';
+  await actor.freshenPeople();
+  expect(w.deps.people.page('Dana Cole').found.map((p) => p.name)).toEqual(['Dana Cole']);
+  await actor.freshenPeople();
+  expect(reads).toBe(1);
+});
+
 test('a companion writing into a person’s chat makes them someone who matters', async () => {
   const [open] = scripted();
   const w = world(open);
