@@ -39,6 +39,9 @@ export interface RunViewsApi {
   countOf(issue: string): number;
   inStage(stage: Stage): string[];
   create(run: RunRow): void;
+  markFiled(runId: string, agent: string): void;
+  // the agent whose filed issue the run got, also once the issue is gone
+  filedBy(runId: string): string | undefined;
   save(id: string, patch: Partial<RunRow>): void;
   // Docket asks something of a run: a request waiting to be sent
   ask(request: NewRequest): RequestRow;
@@ -91,6 +94,10 @@ export class RunsViewService extends Context.Service<RunsViewService, RunViewsAp
       create: (run) => {
         repo.insert(run);
       },
+      markFiled: (runId, agent) => {
+        repo.markFiled(runId, agent);
+      },
+      filedBy: (runId) => repo.filedBy(runId),
       save: (id, patch) => {
         repo.save(id, patch);
       },

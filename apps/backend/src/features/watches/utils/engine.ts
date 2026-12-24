@@ -87,7 +87,6 @@ export const CHECK_RIDE_MS = 5 * MINUTE_MS;
 const UNSURE_EXTEND_MS = 2 * HOUR_MS; // a window that ends with a claim still unsure grows by this at least
 const MAX_LOOKS = 3; // claims a finished watch looks into
 export const MISSED_MAX = 3; // checks in a row that didn't come back hold the watch on the owner
-const DOCKET_WAIT_MS = 5 * MINUTE_MS; // a fix waits this long for Docket to take its issue, then starts without a card
 const NUDGES = 3; // how often a fix's stuck chat is told to go on
 export const REVIEW_POLL_MS = 60_000; // a fix's run is looked at this often, each look a job of its own
 const CHECKING = new Set<WatchState>(['watching', 'hit', 'fixing']);
@@ -942,7 +941,16 @@ async function followFixes(d: WatchDeps, id: string): Promise<void> {
   for (const hit of store.hitsOf(d, id)) {
     if (hit.fixContext?.adopted && hit.fixState === 'merged' && config) await followRelease(d, id, hit, config);
     else await followFix(d, id, hit);
+    await takeCard(d, hit.id);
   }
+}
+
+// A card Docket filed late is linked also once its fix waits for the owner or is over, when nothing else looks.
+async function takeCard(d: WatchDeps, hitId: string): Promise<void> {
+  const c = store.hitRow(d, hitId)?.fixContext;
+  if (!c?.run || c.card) return;
+  const card = (await d.runs.look(c.run))?.card;
+  if (card) store.patchFix(d, hitId, { card });
 }
 
 // One fix's PR as GitHub shows it now; true when the fix moved on because of it.
@@ -1041,6 +1049,7 @@ export async function schedule(d: WatchDeps, id: string): Promise<void> {
       await letGo(d, hit);
     }
     if (w.state === 'done' && !w.summary) await finish(d, id);
+    else if (w.state === 'done' && w.context.reopened === 'done') tellAgain(d, w);
     return;
   }
   await wakeForQueued(d, id);
@@ -1881,20 +1890,13 @@ export async function fix(
     await aloneInChat(d, w.id, () => reviewPr(d, w, hit, data, checkpoint));
     return;
   }
-  if (!hit.fixContext?.run) await startRun(d, w, hit, data, checkpoint);
+  if (!hit.fixContext?.run) await startRun(d, w, hit);
   await lookAgain(d, hit);
 }
 
-async function startRun(
-  d: WatchDeps,
-  w: store.WatchRow,
-  hit: store.HitRow,
-  data: StepData,
-  checkpoint: Checkpoint,
-): Promise<void> {
+async function startRun(d: WatchDeps, w: store.WatchRow, hit: store.HitRow): Promise<void> {
   const held = await d.pausedUntil();
   if (held && held > d.ctx.now()) await limitLater(d, w.id, held);
-  const sinceMs = data.sinceMs ?? d.ctx.now();
   const summary = hit.fixContext?.summary ?? '';
   const also = store
     .hitsOf(d, w.id)
@@ -1903,22 +1905,15 @@ async function startRun(
   const id = runOf(hit.id);
   const url = hubOf(d.ctx, w.id);
   const about = { watch: w, hit, summary, also };
-  const started = await d.runs.start(
-    {
-      id,
-      number: w.number,
-      repo: w.repo,
-      title: hit.title.slice(0, 200),
-      body: prompts.fixIssue({ ...about, url }),
-      task: prompts.fixTask(about),
-      url,
-    },
-    d.ctx.now() - sinceMs >= DOCKET_WAIT_MS,
-  );
-  if (!started) {
-    await checkpoint({ sinceMs });
-    throw new Later(d.ctx.now() + MINUTE_MS);
-  }
+  await d.runs.start({
+    id,
+    number: w.number,
+    repo: w.repo,
+    title: hit.title.slice(0, 200),
+    body: prompts.fixIssue({ ...about, url }),
+    task: prompts.fixTask(about),
+    url,
+  });
   store.patchFix(d, hit.id, { run: id });
   store.log(d, w.id, 'agentlab', `started the fix of "${hit.title}"`.slice(0, 300));
 }
@@ -1927,6 +1922,28 @@ async function startRun(
 async function lookAgain(d: WatchDeps, hit: store.HitRow): Promise<void> {
   const id = `review-${safeId(hit.id)}-${Math.floor(d.ctx.now() / MINUTE_MS)}`;
   await d.jobs.add('watch-review', { watchId: hit.watchId, hitId: hit.id }, { id, delayMs: REVIEW_POLL_MS });
+}
+
+// The owner resumed a fix's run on its card: the fix is the watch's again, which reopens for it when it was over. Safe
+// to hear twice (the start sent again after a crash), and repairs a fix left without its job.
+export async function fixResumed(d: WatchDeps, runId: string): Promise<void> {
+  const hit = store.hitOfRun(d, runId);
+  if (!hit) return;
+  const w = must(d, hit.watchId);
+  if (store.fixCan(hit, { type: 'resumed' })) {
+    if (watchOver(w.state)) {
+      // what a done watch told stays what it is compared with when it closes again
+      if (w.state === 'done' && w.summary)
+        store.patchWatch(d, w.id, { summary: prompts.summaryText(summaryFacts(d, w)) });
+      if (!store.moveIf(d, w.id, { type: 'reopen', at: d.ctx.now() })) return;
+    } else store.moveIf(d, w.id, { type: 'fix_late' });
+    store.moveFixRow(d, hit.id, { type: 'resumed' });
+    store.log(d, w.id, 'the owner', `resumed the fix of "${hit.title}"`.slice(0, 300));
+  }
+  const state = store.hitRow(d, hit.id)?.fixState;
+  if (state === 'drafting' || state === 'pr_open')
+    await d.jobs.add('watch-fix', { watchId: w.id, hitId: hit.id }, { id: `fix-${safeId(hit.id)}`, fresh: true });
+  await schedule(d, w.id);
 }
 
 // A look at the run that makes a fix, once a minute until the fix is offered to the owner or over: its chats and its PR
@@ -2319,8 +2336,8 @@ function mergeFailed(d: store.Store, w: store.WatchRow, hitId: string, said: str
 export async function end(d: WatchDeps, data: { watchId: string }): Promise<void> {
   const w = store.watchRow(d, data.watchId);
   if (!w) return;
-  if (await holdEnd(d, w)) return;
-  if (await extendUnsure(d, w)) return;
+  // one open again for a resumed fix checks nothing more, so its window is never moved out
+  if (!w.context.reopened && ((await holdEnd(d, w)) || (await extendUnsure(d, w)))) return;
   store.moveIf(d, w.id, { type: 'window_over', at: d.ctx.now() });
   await schedule(d, w.id);
 }
@@ -2471,6 +2488,15 @@ async function finish(d: WatchDeps, id: string): Promise<void> {
     .slice(0, MAX_LOOKS);
   for (const c of looks)
     await d.jobs.add('watch-investigate', { watchId: id, claimId: c.id }, { id: `look-${safeId(c.id)}` });
+}
+
+// A watch done again after a resumed fix: its summary is told again only when it says something else now.
+function tellAgain(d: WatchDeps, w: store.WatchRow): void {
+  const facts = summaryFacts(d, w);
+  const summary = prompts.summaryText(facts);
+  if (summary === w.summary) return;
+  store.patchWatch(d, w.id, { summary });
+  store.notify(d, w.id, 'summary', prompts.chatSummary(facts), [], { tone: SUMMARY_TONE[facts.verdict] });
 }
 
 export function verdictFor(d: store.Store, w: store.WatchRow) {

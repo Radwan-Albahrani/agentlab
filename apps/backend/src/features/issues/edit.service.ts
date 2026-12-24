@@ -35,7 +35,7 @@ import {
 } from '@/features/boards/index.ts';
 import { IssuesCompanionsService } from './companions.service.ts';
 import { PeopleService } from '@/features/people/index.ts';
-import { IssueForbidden, IssueNotFound, IssueRefused } from './errors.ts';
+import { IssueDeleted, IssueForbidden, IssueNotFound, IssueRefused } from './errors.ts';
 import { IssuesRepository } from './repository.ts';
 import { IssuesNoticesService } from './notices.service.ts';
 import { IssuesRunsService } from './runs.service.ts';
@@ -117,7 +117,10 @@ export class IssuesEditService extends Context.Service<
     // in the board's backlog, each blocked by the part before it. Made once per part key.
     // Something the agent works on by itself: an issue on its owner's own board (made when they have none), assigned to
     // it and in Working, with the run it starts under that id; the same run id gives the same issue.
-    readonly file: (agent: string, input: Filed) => Effect.Effect<z.input<typeof IssueBrief>, Refusal | StatusMissing>;
+    readonly file: (
+      agent: string,
+      input: Filed,
+    ) => Effect.Effect<z.input<typeof IssueBrief>, Refusal | StatusMissing | IssueDeleted>;
     readonly split: (agent: string, input: Split) => Effect.Effect<{ issues: string[] }, Refusal | StatusMissing>;
     // Moving issues to another board: each gets the target's status of its type, its labels (made there when missing),
     // its people where they can be, a new key (the old one still finds it) and keeps its comments, relations, links
@@ -673,6 +676,10 @@ export class IssuesEditService extends Context.Service<
           if (known) {
             const issue = yield* issues.get(known.issue);
             return yield* issues.brief(issue, yield* access.boardOf(issue));
+          }
+          // its run went with the issue: the person deleted it
+          if ((yield* runsAbove.filedBy(input.runId)) === agent) {
+            return yield* new IssueDeleted({ message: `The issue of run ${input.runId} was deleted.`, status: 410 });
           }
           const board = yield* home.homeOf(owner);
           const status = yield* boards.roleStatus(board.id, 'working');

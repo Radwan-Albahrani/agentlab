@@ -7,6 +7,7 @@ import { Runner } from '@/core/runner.ts';
 import { records as companions } from '@/features/companions/index.ts';
 import { MentionsService } from '@/features/mentions/index.ts';
 import { NotWaiting, RunsService } from '@/features/runs/index.ts';
+import { WatchesService } from '@/features/watches/index.ts';
 import { WorkspaceService } from '@/features/workspace/index.ts';
 import { AgentLinkAgentClient, type ToDocket } from './agent.client.ts';
 import { AgentLinkMentionsJobs } from './mentions.jobs.ts';
@@ -28,6 +29,7 @@ export class AgentLinkHandlersService extends Context.Service<
     const mentions = yield* MentionsService;
     const mentionJobs = yield* AgentLinkMentionsJobs;
     const workspace = yield* WorkspaceService;
+    const watches = yield* WatchesService;
 
     const tell = async (client: ToDocket) => {
       await client.companions({
@@ -53,7 +55,14 @@ export class AgentLinkHandlersService extends Context.Service<
             return { ok: true as const };
           }),
         ),
-      startRun: (input) => run(Effect.as(runs.start(input), { ok: true as const })),
+      startRun: (input) =>
+        run(
+          Effect.gen(function* startRun() {
+            // told before the service is answered: after a crash in between it sends the start again
+            if (yield* runs.start(input)) yield* watches.fixResumed(input.runId);
+            return { ok: true as const };
+          }),
+        ),
       decide: (input) => run(runs.decide(input).pipe(Effect.catch(refused), Effect.as({ ok: true as const }))),
       stopRun: (input) => run(Effect.as(runs.stop(input.runId, input.by), { ok: true as const })),
       steer: (input) => run(Effect.map(runs.steer(input.runId, input.text), (taken) => ({ taken }))),
@@ -61,7 +70,10 @@ export class AgentLinkHandlersService extends Context.Service<
     link.connected = async (client) => {
       await tell(client);
       // reports held while it was down
-      for (const p of await run(runs.pending)) if (p.lane === 'link') await host.drain(p.runId, 'link');
+      // and the cards not filed yet
+      for (const p of await run(runs.pending)) {
+        if (p.lane === 'link' || p.lane === 'file') await host.drain(p.runId, p.lane);
+      }
       // runs that ended before Docket knew what they can go back to
       await run(runs.reportResumables).catch(() => undefined);
     };

@@ -24,8 +24,7 @@ export interface ReviewAsk {
 }
 
 export interface FixRuns {
-  // false: Docket could not be reached to file its issue, and it is not to go `alone` yet
-  start: (fix: FixStart, alone: boolean) => Promise<boolean>;
+  start: (fix: FixStart) => Promise<void>; // its card is filed as soon as Docket answers
   look: (id: string) => Promise<RunLook | undefined>;
   // the watch's answer to what the run waits on; one it no longer waits on changes nothing
   answer: (id: string, ask: 'plan' | 'question' | 'stalled', yes: boolean, text?: string) => Promise<void>;
@@ -41,25 +40,17 @@ type Promised = <A, E>(work: Effect.Effect<A, E>) => Promise<A>;
 
 export function fixRuns(runs: Runs, run: Promised): FixRuns {
   return {
-    start: ({ id, number, repo, title, body, task, url }, alone) =>
+    start: ({ id, number, repo, title, body, task, url }) =>
       run(
-        runs
-          .startFollowed(
-            {
-              runId: id,
-              name: `Watch #${number}`,
-              title,
-              body,
-              task,
-              url,
-              settings: { repo, plans: 'always', merge: 'ask', rounds: ROUNDS },
-            },
-            alone,
-          )
-          .pipe(
-            Effect.as(true),
-            Effect.catchTag('LinkDown', () => Effect.succeed(false)),
-          ),
+        runs.startFollowed({
+          runId: id,
+          name: `Watch #${number}`,
+          title,
+          body,
+          task,
+          url,
+          settings: { repo, plans: 'always', merge: 'ask', rounds: ROUNDS },
+        }),
       ),
     look: (id) => run(runs.look(id)),
     answer: (id, ask, yes, text) =>

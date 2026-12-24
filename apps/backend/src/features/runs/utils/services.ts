@@ -30,11 +30,14 @@ export class Deps extends Context.Service<Deps, PipelineDeps>()('docket/Deps') {
 // messages, reads and stops chats through it, nothing else)
 export class T3 extends Context.Service<T3, T3Client>()('docket/T3') {}
 
+// old: a Docket from before the call takes none; gone: the issue was filed once and its owner deleted it
+export type Filed = z.output<typeof IssueBrief> | 'old' | 'gone';
+
 export interface DocketLink {
   report(input: Parameters<ToDocket['report']>[0]): Effect.Effect<void, LinkDown | DocketRefused>;
   split(input: Parameters<ToDocket['split']>[0]): Effect.Effect<{ issues: string[] }, LinkDown | DocketRefused>;
-  // an issue of its own for a run this agent starts; undefined when Docket takes none (a Docket from before the call)
-  file(input: Parameters<ToDocket['file']>[0]): Effect.Effect<z.output<typeof IssueBrief> | undefined, LinkDown>;
+  // an issue of its own for a run this agent starts, the same one for the same run id
+  file(input: Parameters<ToDocket['file']>[0]): Effect.Effect<Filed, LinkDown>;
   // the issue as Docket has it now; undefined when Docket gives none (a Docket from before the call, or no such issue)
   issue(id: string): Effect.Effect<z.output<typeof IssueBrief> | undefined, LinkDown>;
 }
@@ -126,9 +129,12 @@ export function liveLayer(d: PipelineDeps): Layer.Layer<Services> {
       report: (input) => linkCall(d, 'report', (client) => client.report(input)).pipe(Effect.asVoid),
       split: (input) => linkCall(d, 'split', (client) => client.split(input)),
       file: (input) =>
-        linkCall(d, 'file', (client) => client.file(input).then((got) => got.issue, unknownCall)).pipe(
-          Effect.catchTag('DocketRefused', () => Effect.succeed(undefined)),
-        ),
+        linkCall(d, 'file', (client) =>
+          client.file(input).then(
+            (got): Filed => got.issue,
+            (e: unknown): Filed => (e instanceof CallError && e.status === 410 ? 'gone' : (unknownCall(e) ?? 'old')),
+          ),
+        ).pipe(Effect.catchTag('DocketRefused', () => Effect.succeed<Filed>('old'))),
       issue: (id) =>
         linkCall(d, 'issue', (client) => client.issue({ id }).then((got) => got.issue ?? undefined, unknownCall)).pipe(
           Effect.catchTag('DocketRefused', () => Effect.succeed(undefined)),

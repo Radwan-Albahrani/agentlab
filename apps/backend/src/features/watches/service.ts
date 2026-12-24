@@ -11,6 +11,7 @@ import {
   asksOf,
   chatOf,
   connectorList,
+  fixResumed,
   hubOf,
   start,
   startMany,
@@ -48,6 +49,8 @@ export class WatchesService extends Context.Service<
     // several PRs started together: one plan, one Allow
     readonly startMany: (input: StartManyIn) => Effect.Effect<StartedMany, Error>;
     readonly act: (input: ActInput) => Effect.Effect<string, Error>;
+    // Docket started a fix's run again (its card's Resume): its watch goes on with it
+    readonly fixResumed: (runId: string) => Effect.Effect<void>;
     // the watch's row; its companion is the one it was asked from, or the one carrying the notices of a watch from T3 or the hub
     readonly companionOf: (id: string) => Effect.Effect<{ companion: string; over: boolean } | undefined>;
     // whether T3 chat `thread` is the own chat of a watch the companion `caller` was asked for or carries the notices of
@@ -92,6 +95,7 @@ export class WatchesService extends Context.Service<
       start: (input) => Effect.tryPromise({ try: () => start(d, input), catch: failed }),
       startMany: (input) => Effect.tryPromise({ try: () => startMany(d, input), catch: failed }),
       act: (input) => Effect.tryPromise({ try: () => act(d, input), catch: failed }),
+      fixResumed: (runId) => Effect.promise(() => fixResumed(d, runId)),
       companionOf: (id) =>
         Effect.map(
           repo.get(id),

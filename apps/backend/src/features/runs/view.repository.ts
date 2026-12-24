@@ -5,7 +5,7 @@ import { Database } from '@/core/database.ts';
 import { boards } from '@/features/boards/index.ts';
 import { comments } from '@/features/comments/index.ts';
 import { history, issueLinear, issues, links, relations } from '@/features/issues/index.ts';
-import { runRequests, runView } from './view.schema.ts';
+import { runFiled, runRequests, runView } from './view.schema.ts';
 import { toColumns, toRun, type RunRow } from './utils/rows.ts';
 
 export type RequestRow = typeof runRequests.$inferSelect;
@@ -32,6 +32,8 @@ export interface RunViewStore {
   // the issue's runs, the newest first (at most `limit`)
   newest(issue: string, limit: number): RunRow[];
   insert(run: RunRow): void;
+  markFiled(runId: string, agent: string): void;
+  filedBy(runId: string): string | undefined;
   save(id: string, patch: Partial<RunRow>): void;
   // every run in `stage`
   inStage(stage: string): string[];
@@ -109,6 +111,10 @@ export class RunsViewRepository extends Context.Service<RunsViewRepository, RunV
           .values({ ...toColumns(run) } as typeof runView.$inferInsert)
           .run();
       },
+      markFiled: (runId, agent) => {
+        db.insert(runFiled).values({ runId, agent }).onConflictDoNothing().run();
+      },
+      filedBy: (runId) => db.select().from(runFiled).where(eq(runFiled.runId, runId)).get()?.agent,
       save: (id, patch) => {
         db.update(runView).set(toColumns(patch)).where(eq(runView.id, id)).run();
       },

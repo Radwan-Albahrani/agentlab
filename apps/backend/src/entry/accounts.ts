@@ -204,10 +204,13 @@ export const accountsLayer = (ctx: Ctx, db: Db, queues: Queues) => {
     DocketMcpRegisterService.layer,
     AgentLinkEndpointController.layer,
   ).pipe(Layer.provideMerge(hosts));
-  const mentions = Layer.mergeAll(MentionsService.layer, AgentLinkMentionsJobs.layer).pipe(Layer.provideMerge(middle));
+  const mentions = Layer.mergeAll(
+    MentionsService.layer,
+    AgentLinkMentionsJobs.layer,
+    WatchesService.layer, // the link tells it of a fix's run started again
+  ).pipe(Layer.provideMerge(middle));
   const top = Layer.mergeAll(
     AgentLinkHandlersService.layer,
-    WatchesService.layer,
     WatchesController.layer,
     WatchesJobs.layer,
     AgentsController.layer,

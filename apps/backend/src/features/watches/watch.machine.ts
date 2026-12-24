@@ -14,9 +14,11 @@
 //   see production, an error) and goes back where it was; paused_rollback while production runs a deploy without the PR (noted in hit and
 //   fixing, which pause their checks and go there once over). Ends: done, stopped (the owner), expired (closed unmerged, or never released in
 //   7 days). Every state that isn't over takes stop, and the window's end and the 7 days reach every state they apply to.
+//   A done or stopped one whose fix the owner resumed on its card reopens for that fix alone, its window over, and
+//   closes again as it had ended.
 import { NEEDS, type NeedKind, type WatchState } from '@agentlab/core/watch';
 import { DAY_MS, HOUR_MS } from '@agentlab/platform/utils/time';
-import { and, assign, initialTransition, not, setup, transition, type SnapshotFrom } from 'xstate';
+import { and, assign, initialTransition, not, or, setup, transition, type SnapshotFrom } from 'xstate';
 import { z } from 'zod';
 
 export { MAX_HOURS, NEEDS, WATCH_STATES, watchOver, type NeedKind, type WatchState } from '@agentlab/core/watch';
@@ -47,6 +49,9 @@ export const WatchContext = z.looseObject({
   wakes: z.number(), // triages started; names each one's job and file
   repairs: z.number(),
   windowOver: z.boolean(), // the window ended while a wake or fix ran
+  // how a watch that was over had ended, while (and after) it goes on again for a resumed fix, and since when
+  reopened: z.enum(['', 'done', 'stopped']).default(''),
+  reopenedAt: z.number().default(0),
   rollbackAt: z.number(), // epoch ms production runs a deploy without the PR since; 0 when it runs the PR
   resumedAt: z.number().default(0), // epoch ms the watch last left needs_you, 0 if never; missed checks before it are not counted
   why: z.string(), // why it stopped, expired or is done
@@ -74,6 +79,7 @@ export type WatchEvent =
   | { type: 'triaged'; open: boolean } // open: a fix (this wake's or an earlier one) is still in flight
   | { type: 'fix_over'; open: boolean } // a fix ended; open: another is still in flight, so the watch stays in fixing
   | { type: 'fix_late' } // a fix given up as failed came after all, or one the owner declined was changed
+  | { type: 'reopen'; at: number } // a fix of a watch that is over goes on again: only for it, its window over
   | { type: 'rolled_back'; at: number }
   | { type: 'redeployed' }
   | { type: 'window_over'; at: number }
@@ -105,6 +111,10 @@ const beforeRelease = {
   aged: AGED,
 } as const;
 
+// A watch that is over goes on for a resumed fix alone, and closes again as it had ended.
+const reopenFrom = (from: 'done' | 'stopped') =>
+  ({ reopen: { guard: 'released', target: 'fixing', actions: { type: 'reopen', params: { from } } } }) as const;
+
 const needIs = (kind: NeedKind[]) => ({ type: 'needIs' as const, params: { kind } });
 const resumeIs = (to: Resumable) => ({ type: 'resumeIs' as const, params: { to } });
 
@@ -132,8 +142,12 @@ export const watchMachine = setup({
     windowEnded: ({ context, event }) =>
       event.type === 'window_over' && context.endsAt > 0 && event.at >= context.endsAt,
     fixWaitOver: ({ context, event }) =>
-      event.type === 'window_over' && context.endsAt > 0 && event.at >= context.endsAt + FIX_WAIT_MS,
+      event.type === 'window_over' &&
+      context.endsAt > 0 &&
+      event.at >= Math.max(context.endsAt, context.reopenedAt) + FIX_WAIT_MS,
     windowWasOver: ({ context }) => context.windowOver,
+    wasStopped: ({ context }) => context.windowOver && context.reopened === 'stopped',
+    notReopened: ({ context }) => context.reopened === '',
     rolledBack: ({ context }) => context.rollbackAt > 0,
     inWindow: ({ context, event }) =>
       event.type === 'extend' && context.releasedAt > 0 && event.endsAt > context.endsAt,
@@ -150,11 +164,23 @@ export const watchMachine = setup({
     ),
     repaired: assign({ repairs: ({ context }) => context.repairs + 1 }),
     woke: assign({ wakes: ({ context }) => context.wakes + 1 }),
+    reopen: assign(({ event }, params: { from: 'done' | 'stopped' }) =>
+      event.type === 'reopen'
+        ? {
+            reopened: params.from,
+            reopenedAt: event.at,
+            windowOver: true,
+            need: null,
+            resumeTo: '' as const,
+          }
+        : {},
+    ),
     extend: assign(({ event }) =>
       event.type === 'extend'
         ? {
             endsAt: event.endsAt,
             windowOver: false,
+            reopened: '' as const, // a watch like any other again
             ...(event.limitUntil === undefined ? {} : { limitUntil: event.limitUntil }),
           }
         : {},
@@ -191,6 +217,8 @@ export const watchMachine = setup({
     wakes: 0,
     repairs: 0,
     windowOver: false,
+    reopened: '',
+    reopenedAt: 0,
     rollbackAt: 0,
     resumedAt: 0,
     why: '',
@@ -238,6 +266,7 @@ export const watchMachine = setup({
     },
     watching: {
       always: [
+        { guard: 'wasStopped', target: 'stopped' },
         { guard: 'windowWasOver', target: 'done', actions: { type: 'why', params: { why: 'window over' } } },
         { guard: 'rolledBack', target: 'paused_rollback' },
       ],
@@ -268,6 +297,7 @@ export const watchMachine = setup({
         // a new issue is triaged while a fix is in flight, unless production runs a deploy without the PR
         hit: { guard: 'notRolledBack', target: 'hit', actions: 'woke' },
         window_over: [
+          { guard: and(['fixWaitOver', 'wasStopped']), target: 'stopped' },
           {
             guard: 'fixWaitOver',
             target: 'done',
@@ -284,6 +314,7 @@ export const watchMachine = setup({
     },
     paused_rollback: {
       on: {
+        fix_late: { target: 'fixing' },
         redeployed: { target: 'watching', actions: 'redeployed' },
         window_over: DONE,
         extend: { guard: 'inWindow', actions: 'extend' },
@@ -311,6 +342,10 @@ export const watchMachine = setup({
           guard: and([resumeIs('fixing'), 'fixesDone']),
           actions: { type: 'resumeTo', params: { to: 'watching' } },
         },
+        fix_late: {
+          guard: or([resumeIs('watching'), resumeIs('paused_rollback')]),
+          actions: { type: 'resumeTo', params: { to: 'fixing' } },
+        },
         // what happens meanwhile is kept for when it goes on
         merged: { actions: 'merged' },
         released: { actions: 'released' },
@@ -320,7 +355,8 @@ export const watchMachine = setup({
         close_window: { guard: 'closable', actions: 'closeWindow' },
         closed: CLOSED,
         aged: AGED,
-        window_over: DONE,
+        // one held while it goes on for a resumed fix waits for its owner: ending it would end the fix
+        window_over: { ...DONE, guard: and(['windowEnded', 'notReopened']) },
         // a confirm the owner hasn't answered stays the need: nothing new runs before they approve it
         signin_lost: { guard: not(needIs(['confirm'])), actions: 'need' },
         not_connected: { guard: not(needIs(['confirm'])), actions: 'need' },
@@ -328,8 +364,8 @@ export const watchMachine = setup({
         ...STOP,
       },
     },
-    done: { type: 'final' },
-    stopped: { type: 'final' },
+    done: { on: reopenFrom('done') },
+    stopped: { on: reopenFrom('stopped') },
     expired: { type: 'final' },
   },
 });
@@ -381,8 +417,13 @@ export function freshWatch(hours: number): WatchSnapshot {
 }
 
 export function restoreWatch(state: WatchState, context: WatchContext): WatchSnapshot {
-  // rows saved before resumedAt existed lack it
-  return watchMachine.resolveState({ value: state, context: { ...context, resumedAt: context.resumedAt || 0 } });
+  // rows saved before these existed lack them
+  const added = {
+    resumedAt: context.resumedAt || 0,
+    reopened: context.reopened || ('' as const),
+    reopenedAt: context.reopenedAt || 0,
+  };
+  return watchMachine.resolveState({ value: state, context: { ...context, ...added } });
 }
 
 export function watchState(snapshot: WatchSnapshot): WatchState {

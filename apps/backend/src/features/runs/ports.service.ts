@@ -23,6 +23,7 @@ export class RunsPortsService extends Context.Service<
     readonly ofIssues: (issues: string[]) => Effect.Effect<RunRow[]>;
     // the run its agent starts by itself for an issue it filed: Docket asks nothing of the agent, only shows it
     readonly filed: (issue: IssueRow, agent: string, runId: string) => Effect.Effect<void>;
+    readonly filedBy: (runId: string) => Effect.Effect<string | undefined>;
     readonly waitingOnAll: RunsBlockersService['Service']['waitingOnAll'];
     readonly startWhy: RunsApprovalService['Service']['startWhy'];
     readonly slotsAhead: RunsCardService['Service']['slotsAhead'];
@@ -49,10 +50,12 @@ export class RunsPortsService extends Context.Service<
       runsOf: current.runsOf,
       waitsOn: current.waitsOn,
       reported: (runId) => Effect.sync(() => views.reported(runId)),
+      filedBy: (runId) => Effect.sync(() => views.filedBy(runId)),
       ofIssues: (issues) => Effect.sync(() => views.ofIssues(issues)),
       filed: (issue, agent, runId) =>
         Effect.gen(function* filed() {
           views.create(queuedRun(runId, issue, agent, 1, now()));
+          views.markFiled(runId, agent);
           yield* issues.log(issue.id, 'stage', `agent:${agent}`, '', 'queued', 'attempt 1');
         }),
       waitingOnAll: blockers.waitingOnAll,

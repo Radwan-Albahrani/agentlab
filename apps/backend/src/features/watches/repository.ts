@@ -1,7 +1,7 @@
 // runs.db's watches with what hangs on them (claims, checks, hits, notices, what the owner approved) and the
 // handovers a fix's review asks for: queries only, as rows. The rules (the machines that move a watch, a claim, a fix)
 // are utils/store.ts's, which reads and writes through the plain `store` here; the routes read through the Effects.
-import { and, desc, eq, isNull, lt, ne } from 'drizzle-orm';
+import { and, desc, eq, isNull, lt, ne, sql } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import { Database } from '@/core/database.ts';
 import { handovers, type Handover, type NewHandover } from '@/features/reviews/index.ts';
@@ -75,6 +75,8 @@ export interface WatchStore {
   hits: (watchId: string) => HitRow[];
   hit: (id: string) => HitRow | undefined;
   hitsWithFix: (state: NonNullable<HitRow['fixState']>) => HitRow[];
+  // the hit whose fix that run makes
+  hitOfRun: (runId: string) => HitRow | undefined;
   // false when the hit was there already
   addHit: (values: NewHit) => boolean;
   setHit: (id: string, set: Partial<HitRow>) => void;
@@ -168,6 +170,12 @@ export class WatchesRepository extends Context.Service<
       hits: (watchId) => db.select().from(watchHits).where(eq(watchHits.watchId, watchId)).all(),
       hit: (id) => db.select().from(watchHits).where(eq(watchHits.id, id)).get(),
       hitsWithFix: (state) => db.select().from(watchHits).where(eq(watchHits.fixState, state)).all(),
+      hitOfRun: (runId) =>
+        db
+          .select()
+          .from(watchHits)
+          .where(sql`json_extract(${watchHits.fixContext}, '$.run') = ${runId}`)
+          .get(),
       addHit: (values) => db.insert(watchHits).values(values).onConflictDoNothing().run().changes > 0,
       setHit: (id, set) => {
         db.update(watchHits).set(set).where(eq(watchHits.id, id)).run();
