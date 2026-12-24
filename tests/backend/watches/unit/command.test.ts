@@ -21,6 +21,7 @@ const view = (id: string, state: WatchView['state'], number = 7): WatchView =>
     releasedAt: 0,
     endsAt: 0,
     claims: [],
+    hits: [],
     verdict: '',
     checks: { thread: '', model: '', last: 0, count: 0, missed: 0, note: '' },
   }) as unknown as WatchView;
@@ -68,6 +69,31 @@ describe('the watch command', () => {
     expect(api.started).toEqual([{ prs: ['acme/api#7', 'acme/api#8', 'acme/web#9'], by: 'the owner in T3', hours: 2 }]);
     expect(said).toContain('acme/api#7, acme/api#8, acme/api#9');
     expect(said).toContain('left out: acme/api#99 (it was closed)');
+  });
+
+  test('list prints open issues, their fix, what it needs and its hub link', async () => {
+    const hub = 'https://hub.example.com/agents/lab?watch=w1#watches';
+    const hits = [
+      { id: 'h1', title: 'checkout 500s', fix: { state: 'waiting_owner', pr: { url: 'https://example.com/pull/9' } } },
+      { id: 'h2', title: 'old noise', fix: { state: 'dismissed', pr: null } },
+    ];
+    const w = { ...view('w1', 'fixing'), hits, hub } as unknown as WatchView;
+    const said = await watch(['list'], fake([w]));
+    expect(said).toContain('issue: checkout 500s (fix waiting owner https://example.com/pull/9)');
+    expect(said).not.toContain('old noise');
+    expect(said).toContain('needs you: merge https://example.com/pull/9 on the hub');
+    expect(said).toContain(hub);
+  });
+
+  test('declines the fix a watch offers, and stops a whole batch', async () => {
+    const hits = [{ id: 'h1', title: 'x', fix: { state: 'waiting_owner', pr: null } }];
+    const api = fake([{ ...view('w1', 'fixing'), hits } as unknown as WatchView]);
+    await watch(['decline', 'w1'], api);
+    await watch(['stop', 'w1', 'all'], api);
+    expect(api.acted).toEqual([
+      { id: 'w1', action: 'decline', hit: 'h1', by: 'the owner in T3' },
+      { id: 'w1', action: 'stop', all: true, by: 'the owner in T3' },
+    ]);
   });
 
   test('names a watch by id or PR, the running one first', async () => {

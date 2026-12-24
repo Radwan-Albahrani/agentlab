@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { usePost } from '@/shared/api/actions';
 import { openOutside } from '@/shared/api/embed';
-import { useWatches } from '@/shared/api/queries';
+import { useNav, useWatches } from '@/shared/api/queries';
 import { useOpenT3 } from '@/shared/api/t3';
 import type { AgentWatch as Watch, WatchesPage } from '@agentlab/core/hub-agents';
 import type { ClaimView as WatchClaim, HitView as WatchHit } from '@agentlab/core/watch';
@@ -82,8 +82,9 @@ export function Watches({ agent, one = '' }: { agent: string; one?: string }) {
   const [adding, setAdding] = useState(false);
   const [answering, setAnswering] = useState<Answering>(null);
   const watches = read.data?.watches;
+  const tagged = useNav().data?.agents.find((a) => a.name === agent)?.companions.length;
   const add = (
-    <Group footer="Or tag your companion: watch and the PR’s link.">
+    <Group footer={tagged ? 'Or tag your companion: watch and the PR’s link.' : undefined}>
       <Row
         icon={<GlyphTile icon="plus" />}
         title="Watch a PR…"
