@@ -279,7 +279,7 @@ export function completeFix(context: FixContext): FixContext {
     round: context.round || 0,
     run: context.run || '',
     card: context.card || '',
-    chats: (context.chats as string[] | undefined) ?? [],
+    chats: Array.isArray(context.chats) ? context.chats : [],
     asked: context.asked || '',
     question: context.question || '',
     nudges: context.nudges || 0,

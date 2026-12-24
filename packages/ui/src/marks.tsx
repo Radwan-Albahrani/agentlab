@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
-import { Icon, isIconName, Tile, type IconName } from 'liquid-glass-ui-sdk';
-import { colors, font, radius, size, text } from 'liquid-glass-ui-sdk/tokens.stylex';
-import { createContext, useContext } from 'react';
+import { type ReactNode, Icon, isIconName, Tile, type IconName } from 'liquid-glass-ui-sdk';
+import { type ReactNode, colors, font, radius, size, text } from 'liquid-glass-ui-sdk/tokens.stylex';
+import { type ReactNode, createContext, useContext } from 'react';
 import { AGENT_HUES, APP_COLORS, BRAND_COLORS } from './theme';
 
 // Who and where, drawn small: an agent's rounded square in its hue, a person's circle, a chat app's own tile.
