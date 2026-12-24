@@ -44,9 +44,9 @@ Connect had trusted (one log line with the count, no identities) and keeps `~/.c
 hub's card and `agentctl doctor` warn from. The host's firewall also drops an agent's traffic to port 7844, T3 Connect's
 tunnel.
 
-Skills: `skills/companion`, `skills/helper-tool` and `skills/watch` are installed on every start into `~/.claude/skills/`
-and `$CODEX_HOME/skills/` (default `~/.codex/skills/`), marked `.agentlab-managed`; a same-named folder without that
-marker is left alone.
+Skills: `skills/companion`, `skills/helper-tool`, `skills/review` and `skills/watch` are installed on every start into
+`~/.claude/skills/` and `$CODEX_HOME/skills/` (default `~/.codex/skills/`), marked `.agentlab-managed`; a same-named
+folder without that marker is left alone.
 
 A tool an agent makes for its owner (`skills/helper-tool`) is a command in `~/.local/bin`, its secrets in
 `~/.config/agent/<tool>/` and lines in `~/.config/agent/notes.md`, all in the home; the agent runs `agent-config notes`

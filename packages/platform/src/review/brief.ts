@@ -204,7 +204,7 @@ export const modelsOf = (resolved: Resolved | undefined): Models =>
   resolved ? { ...resolved.tiers, top: resolved.top } : NO_MODELS;
 
 // How to start a child thread on a tier's model at an effort (the option's name and levels are the model's own).
-function onModel(models: Models, p: Pick): string {
+export function onModel(models: Models, p: Pick): string {
   const { model, effort } = models[p.model];
   const level = levelOf(models[p.model], p.effort);
   return `target.model "${model}"${level && effort ? `, target.options {"${effort.option}": "${level}"}` : ''}`;

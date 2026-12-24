@@ -13,20 +13,24 @@ export interface GhAnswer {
 export class GithubGhClient extends Context.Service<
   GithubGhClient,
   {
-    readonly run: (args: readonly string[]) => Effect.Effect<GhAnswer>;
+    readonly run: (args: readonly string[], input?: string) => Effect.Effect<GhAnswer>;
     // the same for the callers that still run on promises (the runs' and the watches' deps)
-    readonly promise: (args: string[]) => Promise<GhAnswer>;
+    readonly promise: (args: string[], input?: string) => Promise<GhAnswer>;
   }
 >()('agentlab/github/GithubGhClient', {
   make: Effect.gen(function* make() {
     const ctx = yield* AgentCtx;
     const runner = yield* Runner;
-    const run = (args: readonly string[]) =>
+    const run = (args: readonly string[], input?: string) =>
       Effect.promise(async () => {
-        const r = await ctx.sh.exec(['gh', ...args], { cwd: ctx.env.workspace, timeoutMs: GH_TIMEOUT_MS });
+        const r = await ctx.sh.exec(['gh', ...args], {
+          cwd: ctx.env.workspace,
+          timeoutMs: GH_TIMEOUT_MS,
+          ...(input === undefined ? {} : { input }),
+        });
         return { code: r.code, out: (r.stdout || r.stderr).trim() };
       });
-    return { run, promise: (args) => runner.promise(run(args)) };
+    return { run, promise: (args, input) => runner.promise(run(args, input)) };
   }),
 }) {
   static readonly layer = Layer.effect(this, this.make);

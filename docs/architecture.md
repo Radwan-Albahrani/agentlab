@@ -911,6 +911,19 @@ connect | disconnect | manifest | remove | secret | settings | restart | stop | 
 - The `helper-tool` skill, installed the same way, has any agent make a tool of its own for its person (a command in
   `~/.local/bin`, secrets in `~/.config/agent/<tool>/`, lines in `~/.config/agent/notes.md`), with no service of ours.
 
+## Reviews asked for in a chat
+
+A T3 chat of the agent reviews a pull request with the agentlab-managed `review` skill and the `review-pr` command, with
+no companion needed. The command asks the Accounts app (`features/reviews`, `utils/asked.ts`), which refuses a closed PR
+or one from a fork before any of its code runs, sizes it on the review ladder and writes the brief to
+`/workspace/.reviews/<review>/brief.md`: the same brief a companion's review chat and a Docket run's get
+(`utils/prompts.ts` `reviewBrief`; who takes the result is its one option). The chat starts it as a child thread whose
+first message carries the review mark, so the review guard holds it to reading. `review-pr post <owner/repo#N> <head>`
+(refused inside a review chat) then posts `review.json` through the agent's own `gh` sign-in as the person: a comment
+review with inline findings and the QA report, on that head only. It uses the companion publisher's GitHub steps over a
+`gh`-backed client; its comments carry a hidden mark, which with the person's login is how a re-review knows its own
+threads. A companion's reviews are unchanged.
+
 ## Watching a PR after release
 
 The owner asks their agent to watch a PR once it reaches production (`apps/backend/src/features/watches`). One T3 turn writes
