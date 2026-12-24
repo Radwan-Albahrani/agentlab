@@ -110,7 +110,7 @@ describe('a run', () => {
     await w.look();
     expect(w.stage()).toBe('reviewing');
     expect(w.t3.chats).toHaveLength(2); // the same review chat looks again
-    expect(w.t3.sent('t2').at(-1)).toContain('The author pushed fixes');
+    expect(w.t3.sent('t2').at(-1)).toContain('The author pushed new commits');
 
     w.hand('t2', 'review.json', { verdict: 'approve', summary: 'good' });
     await w.look();

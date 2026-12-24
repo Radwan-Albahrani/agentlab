@@ -91,9 +91,10 @@ describe('deleting a board', () => {
     expect((await post(a, ADA, 'delete-board', { board: board.id, confirm: 'ENG' })).status).toBe(403); // a viewer
     const wrong = await post(a, SARA, 'delete-board', { board: board.id, confirm: 'ENGG' });
     expect([wrong.status, wrong.body['error']]).toEqual([400, 'Type ENG to delete the board.']);
-    expect((await boardsOf(a, SARA)).boards.map((b) => b.key)).toEqual(['ENG']);
+    const keys = async () => (await boardsOf(a, SARA)).boards.map((b) => b.key);
+    expect(await keys()).toContain('ENG');
     expect((await post(a, SARA, 'delete-board', { board: board.id, confirm: ' engineering ' })).status).toBe(200);
-    expect((await boardsOf(a, SARA)).boards).toEqual([]);
+    expect(await keys()).not.toContain('ENG');
   });
 
   test('a private board’s person deletes it by its key in any case', async () => {
@@ -190,17 +191,16 @@ describe('archived boards', () => {
     await createIssue(w.ctx, person(SARA), board, { title: 'One' });
     expect((await post(a, OMAR, 'archive-board', { board: board.id })).status).toBe(403);
     expect((await post(a, SARA, 'archive-board', { board: board.id })).status).toBe(200);
-    expect(await boardsOf(a, SARA)).toMatchObject({
-      boards: [],
-      archived: [{ key: 'ENG', issues: 1, linear: false }],
-    });
+    const seen = await boardsOf(a, SARA);
+    expect(seen.boards.map((b) => b.key)).not.toContain('ENG');
+    expect(seen.archived).toMatchObject([{ key: 'ENG', issues: 1, linear: false }]);
     expect((await boardsOf(a, OMAR)).archived).toEqual([]);
     expect((await boardsOf(a, ADA)).archived).toEqual([]);
     expect((await post(a, OMAR, 'restore-board', { board: board.id })).status).toBe(403);
     expect((await post(a, ADA, 'restore-board', { board: board.id })).status).toBe(403);
     const back = await post(a, SARA, 'restore-board', { board: 'eng' });
     expect([back.status, back.body['message']]).toEqual([200, 'Engineering is back.']);
-    expect((await boardsOf(a, OMAR)).boards.map((b) => b.key)).toEqual(['ENG']);
+    expect((await boardsOf(a, OMAR)).boards.map((b) => b.key)).toContain('ENG');
     expect((await boardsOf(a, SARA)).archived).toEqual([]);
     expect((await post(a, SARA, 'restore-board', { board: board.id })).status).toBe(400); // not archived
   });

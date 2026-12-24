@@ -50,7 +50,9 @@ export function startRun(dispatch: Dispatch): Effect.Effect<void, never, Service
           handed,
         } = old.facts;
         const kept = { note: last, reports, owed, project, picked, plan, parts, risk, reasons, touches, pr, handed };
-        old.facts = { ...freshFacts(), ...kept, approved: approvedIn(old.facts) };
+        // a followed run's branch is named after its run: the issue can't give it again, as a card's can
+        const branch = old.facts.branch.startsWith('fix/') ? old.facts.branch : '';
+        old.facts = { ...freshFacts(), ...kept, branch, approved: approvedIn(old.facts) };
         old.chats = { work: '', plan: plan.length ? planChatOf(old.chats) : '', review: '' }; // its plan and chat are kept
         // the run, the issue and settings as now, and what the old attempt still owed (a chat's message, a merge: not
         // this attempt's) dropped, in one write

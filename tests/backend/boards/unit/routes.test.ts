@@ -139,7 +139,8 @@ describe('scope', () => {
     createBoard(w.ctx, person(OMAR), 'private', 'OM', 'Omar’s own');
     const a = app(w);
     const seen = await get(a, '/api/docket/boards', as(ADA));
-    expect(seen.body['boards']).toEqual([]);
+    // only the admin's own private board, made on this look
+    expect((seen.body['boards'] as { kind: string }[]).map((b) => b.kind)).toEqual(['private']);
     const others = seen.body['others'] as { id: string; kind: string; label: string; counts: unknown }[];
     expect(others.map((o) => [o.kind, o.label])).toEqual([
       ['team', 'ENG Engineering'],
