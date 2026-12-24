@@ -232,6 +232,7 @@ export class Launcher {
     for (const old of readdirSync(runs)) if (old !== version) rmSync(join(runs, old), { recursive: true, force: true });
     rmSync(dir, { recursive: true, force: true });
     cpSync(this.p.app, dir, { recursive: true, filter: (src) => !/[/\\](\.git|node_modules)$/.test(src) });
+    const downloads = join(this.p.data, 'bun-cache');
     const lock = join(dir, 'bun.lock');
     const want = existsSync(lock) ? sha256(lock) : '';
     let base = '';
@@ -242,6 +243,7 @@ export class Launcher {
     }
     if (want && want === base && existsSync(this.p.baseModules)) {
       linkModules(this.p.baseModules, dir);
+      rmSync(downloads, { recursive: true, force: true }); // an earlier install's: nothing runs from them now
       return dir;
     }
     this.say('bun.lock differs from the template: installing');
@@ -250,7 +252,7 @@ export class Launcher {
     const r = spawnSync(this.p.bun, args, {
       cwd: dir,
       encoding: 'utf8',
-      env: { ...env, BUN_INSTALL_CACHE_DIR: join(this.p.data, 'bun-cache') },
+      env: { ...env, BUN_INSTALL_CACHE_DIR: downloads },
     });
     if (r.status !== 0) {
       for (const l of `${r.stdout}${r.stderr}`.trim().split('\n').slice(-30)) this.say(l);
