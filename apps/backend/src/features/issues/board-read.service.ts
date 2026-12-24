@@ -8,6 +8,7 @@ import { DocketBase } from '@/core/docket-base.ts';
 import { DocketJobs } from '@/core/docket-jobs.ts';
 import {
   BoardsAccessService,
+  BoardsHomeService,
   BoardsService,
   type BoardForbidden,
   type BoardNotFound,
@@ -47,6 +48,7 @@ interface BoardLine {
   role: 'owner' | 'member' | 'viewer';
   counts: Counts;
   linear: boolean;
+  agents: boolean;
   members: number;
 }
 
@@ -58,7 +60,7 @@ export class IssuesBoardReadService extends Context.Service<
     // a person's boards with their counts; admins also get every board they are not on, as counts only
     readonly boards: (who: PersonWho) => Effect.Effect<{
       boards: BoardLine[];
-      archived: { id: string; key: string; name: string; kind: BoardRow['kind']; linear: boolean; issues: number }[];
+      archived: (Pick<BoardRow, 'id' | 'key' | 'name' | 'kind' | 'agents'> & { linear: boolean; issues: number })[];
       others: { id: string; kind: BoardRow['kind']; label: string; counts: Counts }[];
       me: { email: string; handle: string; name: string };
     }>;
@@ -90,6 +92,7 @@ export class IssuesBoardReadService extends Context.Service<
     const reads = yield* IssuesReadService;
     const boards = yield* BoardsService;
     const access = yield* BoardsAccessService;
+    const home = yield* BoardsHomeService;
 
     const counts = (board: BoardRow) =>
       Effect.gen(function* counts() {
@@ -205,6 +208,7 @@ export class IssuesBoardReadService extends Context.Service<
               me: found.linear.me?.name ?? '',
               repair: found.linear.repair ?? { state: '', done: 0, total: 0, changed: 0, at: 0, note: '' },
             },
+            agents: found.agents,
           },
           statuses: all.map((s) => ({ ...s, count: every.filter((i) => i.status === s.id).length })),
           labels: yield* boards.labels(found.id),
@@ -241,6 +245,7 @@ export class IssuesBoardReadService extends Context.Service<
       boards: (who) =>
         Effect.gen(function* boardsOf() {
           yield* people.syncPeople();
+          yield* home.ensure(who.email);
           const me = yield* people.person(who.email);
           const lines: BoardLine[] = [];
           for (const { board: b, role } of yield* boards.boardsOf(who.email)) {
@@ -252,6 +257,7 @@ export class IssuesBoardReadService extends Context.Service<
               role,
               counts: yield* counts(b),
               linear: b.linear.on,
+              agents: b.agents,
               members: (yield* memberList(b)).length,
             });
           }
@@ -277,6 +283,7 @@ export class IssuesBoardReadService extends Context.Service<
               name: b.name,
               kind: b.kind,
               linear: b.linear.on,
+              agents: b.agents,
               issues: yield* issues.count(b.id),
             });
           }

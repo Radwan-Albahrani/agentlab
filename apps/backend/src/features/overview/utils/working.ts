@@ -29,7 +29,7 @@ async function watchRows(v: View, runs: ReadonlySet<string>, covered: Set<string
       if (watchOver(w.state)) continue;
       for (const thread of [w.thread, w.checks.thread]) if (thread) covered.add(thread);
       if (w.state === 'needs_you') continue; // Needs you asks it, on the same page
-      if (FIXING.has(w.state) && w.hits.some((h) => runs.has(h.id))) continue; // its fix's run shows instead
+      if (FIXING.has(w.state) && w.hits.some((h) => runs.has(h.fix?.run ?? ''))) continue; // its fix's run shows instead
       const { id, repo, number, title, state } = w;
       out.push({ kind: 'watch', agent, id, repo, number, title, state, next: w.next.check });
     }

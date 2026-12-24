@@ -6,18 +6,30 @@
 // its run (stuck, its owner's Nudge sends it again under the same key), never fails it or opens another chat.
 import { Effect } from 'effect';
 import { CHAT_STAGES, HALT_CHECK_MS } from '@agentlab/core/docket-model';
-import { haltOf, stageOf, stuckOf } from '@/features/runs/machine.ts';
+import { askOf, haltOf, stageOf, stuckOf } from '@/features/runs/machine.ts';
 import { restoreTurn, saveTurn, turnStep } from '@/features/runs/turn.machine.ts';
-import { modelsOf } from '@agentlab/platform/review/brief';
 import { modelsLine } from '@agentlab/platform/review/triage';
+import { sized } from './review.ts';
 import { RunsFolderService } from '@/features/runs/folder.service.ts';
 import { RunsRepository, type EffectRow } from '@/features/runs/repository.ts';
 import { seen } from '@/core/utils/chat-runs.ts';
 import { briefs } from '@/features/briefs/index.ts';
 import type { ChatRuns } from '@/features/chats/index.ts';
 import type { Lane, Owed } from './owed.ts';
-import { branchOf, CI_WAITS, folder, holdText, planPrompt, reviewPrompt, type Loaded } from './pipeline.ts';
-import { ReviewsService, sizeReview } from '@/features/reviews/index.ts';
+import {
+  boardless,
+  branchOf,
+  CI_WAITS,
+  folder,
+  holdText,
+  isOver,
+  planPrompt,
+  reviewId,
+  reviewPrompt,
+  type Brief,
+  type Loaded,
+} from './pipeline.ts';
+import { ReviewsService } from '@/features/reviews/index.ts';
 import {
   GitHubFailed,
   type DocketError,
@@ -29,13 +41,19 @@ import {
 } from '@/features/runs/errors.ts';
 import { pulls } from '@/features/github/index.ts';
 import { handled, set } from './log.ts';
-import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
+import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { fail } from './owner-events.ts';
 import { issueOf } from './issue.ts';
 import { Deps, GitHub, Jobs, Link, locked, nowMs, prState, T3, type Services } from '@/features/runs/utils/services.ts';
-import { apply, load, note, patch, withdrawReviews } from './moves.ts';
+import { apply, bindingOf, load, note, noteUnlocked, patch, resumableReport, withdrawReviews } from './moves.ts';
 
 export const RETRY_MS = [5_000, 15_000, 30_000, 60_000, 90_000, 120_000]; // between an effect's tries: over 5 minutes, past a T3 restart
+
+// a followed run's card: asked again after 10 s, doubling to 10 minutes; hourly of a Docket from before the call
+export const FILE_RETRY_MS = 10 * SECOND_MS;
+const FILE_MAX_MS = 10 * MINUTE_MS;
+export const FILE_OLD_MS = HOUR_MS;
+export const FILE_GIVE_UP_MS = 7 * DAY_MS; // of a run over this long
 
 type Row = EffectRow;
 type Outcome = { done: true } | { retry: DocketError } | { later: number /* ms */ } | { dropped: true };
@@ -75,21 +93,26 @@ function failed(row: Row, error: DocketError): Effect.Effect<void, never, Servic
     const d = yield* Deps;
     const now = yield* nowMs;
     const tries = row.tries + 1;
-    const wait = RETRY_MS[Math.min(tries - 1, RETRY_MS.length - 1)] ?? 120 * SECOND_MS;
+    const wait =
+      row.effect.effect === 'file'
+        ? Math.min(FILE_RETRY_MS * 2 ** Math.min(tries - 1, 10), FILE_MAX_MS)
+        : (RETRY_MS[Math.min(tries - 1, RETRY_MS.length - 1)] ?? 120 * SECOND_MS);
     const waitS = wait / SECOND_MS;
     // a Docket that does not answer holds nothing: its tries go on until it does
-    const holds = row.lane === 't3' && tries > RETRY_MS.length && holdsRun(row.effect) && error._tag !== 'LinkDown';
+    const elsewhere = error._tag === 'LinkDown' || error._tag === 'GitHubFailed';
+    const holds = row.lane === 't3' && tries > RETRY_MS.length && holdsRun(row.effect) && !elsewhere;
     yield* (yield* RunsRepository).putOwed(row.id, {
       tries,
       why: error.why,
       ...(holds ? { state: 'held' } : { dueMs: now + wait }),
     });
     yield* handled(error, holds ? 'held: its owner nudges it' : `tried again in ${waitS} s`);
-    if (row.effect.effect === 'report') return;
+    // neither is something the run's card could be told of
+    if (row.effect.effect === 'report' || row.effect.effect === 'file') return;
     const said =
       row.lane === 't3' && error._tag === 'LinkDown'
         ? `Docket did not give the issue for the ${WHAT[row.effect.effect]}: ${error.why}`
-        : `T3 did not take the ${WHAT[row.effect.effect]}: ${error.why}`;
+        : `${error._tag === 'GitHubFailed' ? 'GitHub did not answer for' : 'T3 did not take'} the ${WHAT[row.effect.effect]}: ${error.why}`;
     const run = yield* load(row.runId);
     if (!run) return;
     if (!holds) {
@@ -125,6 +148,7 @@ const WHAT: Record<Owed['effect'], string> = {
   withdrawReview: 'withdrawal',
   merge: 'merge',
   report: 'report',
+  file: 'card',
 };
 
 function holdsRun(owed: Owed): boolean {
@@ -140,6 +164,7 @@ function wanted(run: Loaded, row: Row): boolean {
     case 'report':
     case 'split':
     case 'withdrawReview':
+    case 'file': // also of a run that is over, so its card ends in its true state
       return true;
     case 'haltChats':
       return haltOf(run.snapshot) === 'requesting';
@@ -172,6 +197,8 @@ function performOne(runId: string, row: Row): Effect.Effect<Outcome, never, Serv
       switch (owed.effect) {
         case 'report':
           return report(run, row);
+        case 'file':
+          return file(runId, run);
         case 'split':
           return split(runId, run);
         case 'withdrawReview':
@@ -219,8 +246,7 @@ const OVER = new Set<string>(['merged', 'failed', 'stopped']);
 function report(run: Loaded, row: Row): Effect.Effect<Outcome, LinkDown | DocketRefused, Link | T3> {
   return Effect.gen(function* report() {
     if (row.effect.effect !== 'report') return DONE;
-    const link = yield* Link;
-    yield* link.report(row.effect.report);
+    if (!boardless(run.dispatch)) yield* (yield* Link).report(row.effect.report);
     // a run that is over (its chats halted, if it had to halt them) has its chats out of the owner's active list, each once
     // T3 shows no run of it going; T3 unsettles one for a next message (a run resumed, a question to it)
     const { stage, halt } = row.effect.report;
@@ -231,6 +257,48 @@ function report(run: Loaded, row: Row): Effect.Effect<Outcome, LinkDown | Docket
       }
     }
     return DONE;
+  });
+}
+
+// A followed run's issue: asked of Docket until it answers, then the run takes it and says where it stands now.
+function file(runId: string, run: Loaded): Effect.Effect<Outcome, LinkDown | T3Unreachable, Services> {
+  return Effect.gen(function* file() {
+    const repo = yield* RunsRepository;
+    const { issue } = run.dispatch;
+    let card: Brief | undefined;
+    // one with a card already (Docket's own Resume brought it) only has to tell where it stands
+    if (boardless(run.dispatch) && 'title' in issue) {
+      const updated = (yield* repo.row(runId))?.updatedMs ?? 0;
+      if (isOver(stageOf(run.snapshot)) && (yield* nowMs) - updated > FILE_GIVE_UP_MS) return DONE;
+      const got = yield* (yield* Link).file({ runId, title: issue.title, body: issue.body });
+      if (got === 'gone') return DONE;
+      if (got === 'old') return { later: FILE_OLD_MS };
+      card = got;
+    }
+    yield* locked(runId, carded(runId, card));
+    return DONE;
+  });
+}
+
+function carded(runId: string, card: Brief | undefined): Effect.Effect<void, never, Services> {
+  return Effect.gen(function* carded() {
+    const run = yield* load(runId);
+    if (!run) return;
+    if (card && boardless(run.dispatch)) {
+      run.dispatch = { ...run.dispatch, issue: card };
+      yield* (yield* RunsRepository).save(runId, { dispatch: run.dispatch }, bindingOf(run, yield* nowMs));
+    }
+    const stage = stageOf(run.snapshot);
+    const kind = askOf(run.snapshot);
+    const { facts } = run;
+    const ends = stage === 'stopping' || stage === 'stopped' || stage === 'failed';
+    yield* noteUnlocked(runId, {
+      caughtUp: true,
+      detail: facts.ended || `attempt ${run.snapshot.context.attempt}`,
+      ...(facts.picked && { picked: facts.picked }),
+      ...(kind && { ask: { kind, text: facts.asked } }),
+      ...(ends ? yield* resumableReport(runId, run) : {}),
+    });
   });
 }
 
@@ -260,7 +328,7 @@ function startPlan(
     if (row.tries === 0) yield* folders.clear(dir);
     yield* folders.make(dir);
     const issue = yield* issueOf(runId, run.dispatch);
-    let prompt = planPrompt(d, runId, issue, run.facts, d.role(run.dispatch.companion));
+    let prompt = planPrompt(d, runId, issue, run.facts, d.role(run.dispatch.companion), run.dispatch.followed);
     const attempt = run.snapshot.context.attempt;
     if (attempt > 1) prompt += briefs.attempt(attempt, run.facts.note || 'a stop');
     const title = `${issue.identifier} ${issue.title}`;
@@ -306,15 +374,22 @@ function startReview(
   runId: string,
   run: Loaded,
   row: Row,
-): Effect.Effect<Outcome, T3Unreachable | T3Refused | LinkDown | IssueGone, Services> {
+): Effect.Effect<Outcome, T3Unreachable | T3Refused | LinkDown | IssueGone | GitHubFailed, Services> {
   return Effect.gen(function* startReview() {
     const d = yield* Deps;
     const t3 = yield* T3;
     const now = yield* nowMs;
     const ctx = run.snapshot.context;
     const pr = run.facts.pr;
+    // read before the reviewer is told, and kept by a later try of this effect (its message may be in already)
+    if (run.facts.reviewStart.key !== row.key) {
+      const head = (yield* prState(run.facts))?.head ?? '';
+      yield* patch(runId, (f) => {
+        f.reviewStart = { key: row.key, head };
+      }).pipe(Effect.ignore);
+    }
     if (pr && d.hasBot() && run.facts.reviewBy !== 'agent') {
-      const id = `${runId}-a${ctx.attempt}-r${ctx.rounds}-review`;
+      const id = reviewId(runId, ctx);
       const kept = yield* keptReview(run.facts);
       const reviews = yield* ReviewsService;
       yield* reviews.handOver(
@@ -331,14 +406,14 @@ function startReview(
     }
     yield* (yield* RunsFolderService).remove(`${folder(d, runId)}/review.json`);
     const issue = yield* issueOf(runId, run.dispatch);
-    const again = ctx.rounds > 0 && run.chats.review;
+    const again = ctx.reviews > 0 && run.chats.review;
     if (again) {
       const turn = yield* t3.turn(again);
       // its owner stopped it, or it is gone: a new review chat, never a message into the stopped one
       if (turn.state !== 'owner_stopped' && !turn.gone) {
         const key = `${row.key}-again`;
-        const models = modelsOf(yield* t3.tiers);
-        const text = `The author pushed fixes. Review the pull request again. ${reviewPrompt(d, runId, issue, run.facts, models)}`;
+        const { models } = yield* sized(null);
+        const text = `The author pushed new commits. Review the pull request again. ${reviewPrompt(d, runId, issue, run.facts, models, run.dispatch.followed)}`;
         if (!(yield* t3.landed([key])).has(key)) yield* t3.message(again, text, key);
         yield* patch(runId, (f) => {
           f.reviewBy = 'agent';
@@ -348,21 +423,13 @@ function startReview(
         return DONE;
       }
     }
-    const resolved = yield* t3.tiers;
-    const tiers = resolved?.tiers;
-    const reviews = d.modelSettings().uses.reviews;
-    const plan =
-      pr && tiers
-        ? yield* Effect.tryPromise(() => sizeReview((args) => d.gh(args), d.rung, pr, reviews)).pipe(
-            Effect.orElseSucceed(() => null),
-          )
-        : null;
+    const { plan, models } = yield* sized(pr);
     if (plan) yield* note(runId, { detail: modelsLine(plan), ...(pr ? { pr } : {}) });
     const title = `Review ${issue.identifier} ${pr ? `${pr.repo}#${pr.number}` : ''}`;
     const thread = yield* t3.start({
       project: `${d.ctx.env.workspace}/${run.facts.project}`,
       title,
-      prompt: reviewPrompt(d, runId, issue, { ...run.facts, reviewPlan: plan }, modelsOf(resolved)),
+      prompt: reviewPrompt(d, runId, issue, { ...run.facts, reviewPlan: plan }, models, run.dispatch.followed),
       ...(plan?.reviewer ? { model: { kind: 'tier', tier: plan.reviewer.model, effort: plan.reviewer.effort } } : {}),
       // a checkout of the PR's branch to run its tests in, on a branch of its own
       tree: {

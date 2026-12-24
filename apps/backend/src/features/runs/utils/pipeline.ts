@@ -50,7 +50,12 @@ type Start = z.output<typeof toAgent.startRun.input>;
 export type Brief = z.output<typeof IssueBrief>;
 // A run's dispatch as runs.db keeps it: the issue whole as the service sent it, or by its ids and card alone once
 // Docket has given it back (utils/issue.ts); the content is then read from Docket where it is used.
-export type Dispatch = Omit<Start, 'issue'> & { issue: Brief | z.output<typeof IssueRef> };
+export type Dispatch = Omit<Start, 'issue'> & {
+  issue: Brief | z.output<typeof IssueRef>;
+  // The whole task, of a run something in this agent started and follows (a PR watch's fix): it reads the run
+  // (RunsService.look) and answers what it asks, so the card shows only the asks it passes on (passOn).
+  followed?: string | undefined;
+};
 export type Decision = z.output<typeof toAgent.decide.input>;
 
 const RISKY = /migrat|\bauth|infra|secret|credential|dependenc|deploy|delet|drop table|permission/i;
@@ -62,6 +67,11 @@ export const PICKUP_MS = 300_000; // the companion looks for hand-overs every mi
 const LEGACY_REFUSED = 'T3 did not take the go-ahead.'; // how a run from before `approved` failed once its plan was OK'd
 
 export type { Facts };
+
+// The board of a followed run whose card Docket has not filed (yet): it goes the same way, but Docket hears nothing of
+// it until then.
+export const BOARDLESS = 'none';
+export const boardless = (dispatch: Pick<Dispatch, 'issue'>): boolean => dispatch.issue.board.id === BOARDLESS;
 
 export function freshFacts(): Facts {
   return {
@@ -82,11 +92,15 @@ export function freshFacts(): Facts {
     reasons: [],
     touches: [],
     review: { summary: '', findings: [], url: '', head: '', open: 0 },
+    reviewStart: { key: '', head: '' },
+    unfollowed: false,
     ci: '',
     failing: [],
     holding: '',
     ciLooks: 0,
     note: '',
+    asked: '',
+    passed: false,
     ended: '',
     reports: 0,
     owed: 0,
@@ -121,6 +135,7 @@ export interface Report {
   picked?: string;
   halt?: { state: Halt; why: string };
   resumable?: Resumable; // a run that is over: what its issue can be resumed to
+  caughtUp?: true; // its card was filed late: Docket takes whatever stage it is in
 }
 
 // The agent's wiring the Docket core runs on; its I/O reaches the core as services (core/services.ts).
@@ -194,6 +209,17 @@ export function branchOf(issue: Dispatch['issue']): string {
   return `docket/${issue.identifier.toLowerCase()}-${slug}`;
 }
 
+// The branch of a followed run: others see it on GitHub, where its issue's key says nothing, so the run's id tells two
+// of one name apart.
+export function ownBranch({ runId, issue }: Dispatch): string {
+  const slug = slugify('title' in issue ? issue.title : '', 40).replace(/^fix-/, '') || 'task';
+  return `fix/${slug}-${Bun.hash(runId).toString(36).slice(0, 6)}`;
+}
+
+// The hand-over of the run's review to the companion: one per review of an attempt.
+export const reviewId = (runId: string, ctx: { attempt: number; reviews: number }): string =>
+  `${runId}-a${ctx.attempt}-r${ctx.reviews}-review`;
+
 function rolePrompt(role: { name: string; role: string; prompt: string } | undefined): string {
   if (!role) return '';
   return `You work this issue as ${role.name} (${role.role || 'a companion'}). The owner describes the role:\n${role.prompt}\n\n`;
@@ -205,7 +231,9 @@ export function planPrompt(
   issue: Brief,
   facts: Facts,
   role?: Parameters<typeof rolePrompt>[0],
+  followed?: string,
 ) {
+  if (followed !== undefined) return ownPlanPrompt(d, runId, followed, facts);
   return (
     rolePrompt(role) +
     `Docket issue ${issue.identifier}: "${issue.title}" (priority ${issue.priority}, board ${issue.board.name}).\n` +
@@ -224,6 +252,19 @@ export function planPrompt(
   );
 }
 
+// The same for a followed run: the task is written by who started it, and one pull request does it all.
+function ownPlanPrompt(d: PipelineDeps, runId: string, task: string, facts: Facts): string {
+  return (
+    `${task}\n\n` +
+    `Project: ${d.ctx.env.workspace}/${facts.project}.\n\n` +
+    'Step 1, the plan, now: read the code this touches, then write ONLY this JSON to ' +
+    `${folder(d, runId)}/card.json (create the folder) and end your turn:\n` +
+    '{"plan": ["step", ...], "risk": "low|normal|high", "reasons": ["why"], "touches": ["paths or areas"]}\n' +
+    'In reasons, say the cause you found and why this is the smallest change that ends it. One pull request does it all. ' +
+    'If you cannot plan without an answer, write {"question": "..."} instead. Change no code in this step.'
+  );
+}
+
 // The plan steps this run must hand over, numbered as the plan numbers them.
 function stepsLine(facts: Facts): string {
   const covers = facts.parts[0]?.steps ?? facts.plan.map((_, i) => i + 1);
@@ -233,10 +274,12 @@ function stepsLine(facts: Facts): string {
 const STEPS_SHAPE =
   '"steps": [{"step": 1, "done": true}, {"step": 2, "moved": "ENG-7", "why": "..."}] (every plan step above: done, ' +
   'or moved to a new Docket issue you made, with why)';
+const OWN_STEPS_SHAPE = '"steps": [{"step": 1, "done": true}, ...] (every plan step above)';
 
 export function workPrompt(d: PipelineDeps, runId: string, dispatch: Dispatch, facts: Facts): string {
   const key = dispatch.issue.identifier;
   const branch = facts.branch || branchOf(dispatch.issue);
+  const own = dispatch.followed !== undefined;
   const start = facts.resumed
     ? `Docket resumed ${key}: carry on with the approved plan where the work stopped, in this chat's worktree on the ` +
       `branch ${branch}. `
@@ -247,18 +290,27 @@ export function workPrompt(d: PipelineDeps, runId: string, dispatch: Dispatch, f
     start +
     `The plan steps this pull request covers:\n${stepsLine(facts)}\n\n` +
     'Commit as you go, run the tests, rebase on the base branch before you finish, push the branch and open a DRAFT ' +
-    `pull request whose body says "Docket issue ${key}" (never "Fixes"). Only once every step is done (or moved), ` +
-    `write ${folder(d, runId)}/card.json as {"pr": "owner/repo#number", "pr_url": "https://...", ${STEPS_SHAPE}} ` +
-    'and end your turn. If you are stuck on something only the owner can answer, write {"question": "..."} instead. ' +
+    `pull request ${own ? 'as the task says' : `whose body says "Docket issue ${key}" (never "Fixes")`}. ` +
+    `Only once every step is done${own ? '' : ' (or moved)'}, write ${folder(d, runId)}/card.json as ` +
+    `{"pr": "owner/repo#number", "pr_url": "https://...", ${own ? OWN_STEPS_SHAPE : STEPS_SHAPE}} ` +
+    `and end your turn. If you are stuck on something ${own ? 'you' : 'only the owner'} can${own ? 'not' : ''} answer, write {"question": "..."} instead. ` +
     'Never merge.'
   );
 }
 
-export function reviewPrompt(d: PipelineDeps, runId: string, issue: Brief, facts: Facts, models: Models): string {
+export function reviewPrompt(
+  d: PipelineDeps,
+  runId: string,
+  issue: Brief,
+  facts: Facts,
+  models: Models,
+  followed?: string,
+): string {
   return marked(
     reviewBrief({
       pr: facts.pr,
       issue,
+      ...(followed !== undefined && { kind: 'the task' }),
       box: folder(d, runId),
       plan: facts.reviewPlan,
       models,
@@ -329,23 +381,27 @@ export function messageOf(d: PipelineDeps, runId: string, run: Loaded, e: Owes):
   const stage = stageOf(run.snapshot);
   const file = `${folder(d, runId)}/${fileOf(stage)}`;
   const ctx = run.snapshot.context;
+  const own = run.dispatch.followed !== undefined;
+  const taker = own ? 'agentlab' : 'Docket';
   switch (e.effect) {
     case 'goAhead':
       return workPrompt(d, runId, run.dispatch, run.facts);
     case 'planChange':
-      return `The owner wants the plan changed: ${e.text}. Write the new plan the same way.`;
+      return `${own ? 'The plan is to change' : 'The owner wants the plan changed'}: ${e.text}. Write the new plan the same way.`;
     case 'answer':
-      return `The owner answers: ${e.text}`;
+      return own
+        ? `The answer: ${e.text}\nGo on, and hand over in ${file} as asked before.`
+        : `The owner answers: ${e.text}`;
     case 'findings':
       return fixPrompt(d, runId, run.facts, ctx.rounds, ctx.settings.rounds, ctx.verdict);
     case 'sendBack':
       return (
-        `Docket did not take the hand-over: it leaves out\n${e.missing.map((m) => `- ${m}`).join('\n')}\n` +
-        `Finish those (or move a step to a new Docket issue and say why), then write ${file} again with every step, ` +
+        `${taker} did not take the hand-over: it leaves out\n${e.missing.map((m) => `- ${m}`).join('\n')}\n` +
+        `Finish those${own ? '' : ' (or move a step to a new Docket issue and say why)'}, then write ${file} again with every step, ` +
         'and end your turn.'
       );
     case 'remind':
-      return `Docket is waiting for ${file}. Write it as asked once the work is done, then end your turn.`;
+      return `${taker} is waiting for ${file}. Write it as asked once the work is done, then end your turn.`;
     case 'carryOn':
       return (
         'Your last turn was cut off because T3 restarted. Carry on exactly where you left off; write ' +
@@ -353,7 +409,7 @@ export function messageOf(d: PipelineDeps, runId: string, run: Loaded, e: Owes):
       );
     case 'nudge':
       return (
-        `Continue: Docket's run was held (${run.facts.note || 'the chat needed you'}) and its owner nudged it. Carry ` +
+        `Continue: ${taker}'s run was held (${run.facts.note || 'the chat needed you'}) and its owner nudged it. Carry ` +
         `on with the task; when it is done, write ${file} as asked and end your turn.`
       );
     case 'startPlan':

@@ -59,6 +59,7 @@ import {
   BarButton,
   captureFlip,
   ChipMenu,
+  BoardGlyph,
   GlyphTile,
   Inline,
   Screen,
@@ -828,7 +829,14 @@ function BoardView({
       width="wide"
       status={
         <>
-          <span>{kindLine(d)}</span>
+          <span>
+            {(d.board.linear.state !== 'off' || d.board.agents) && (
+              <>
+                <BoardGlyph linear={d.board.linear.state !== 'off'} agents={d.board.agents} icon="board" />{' '}
+              </>
+            )}
+            {kindLine(d)}
+          </span>
           {d.issues.length > 0 && <StatusPart>{headerLine(counts)}</StatusPart>}
           {running.size > 0 && (
             // a tap narrows the board to exactly those issues, by name
@@ -901,7 +909,7 @@ function BoardView({
           title="No issues yet"
           action={
             (canEdit || (canOwn && team)) && (
-              <Inline gap="sm" justify="center">
+              <Inline gap="sm" wrap justify="center">
                 {canEdit && (
                   <Button
                     variant="filled"

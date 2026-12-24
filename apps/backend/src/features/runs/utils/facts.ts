@@ -33,11 +33,16 @@ export const Facts = z.looseObject({
     head: z.string(),
     open: z.number(),
   }),
+  // the PR's head when a review last began, and the effect that began it: the commit the agent's own verdict is of
+  reviewStart: z.object({ key: z.string(), head: z.string() }),
+  unfollowed: z.boolean(), // a followed run its follower let go: its asks reach its card like any other run's
   ci: z.enum(['', 'passing', 'failing', 'running']),
   failing: z.array(z.object({ name: z.string(), url: z.string() })), // the checks that failed when the fix round began
   holding: z.enum(['', 'ci']), // an approved review with nothing open whose merge ask waits for CI to finish
   ciLooks: z.number(), // looks at the CI a held verdict waits for
   note: z.string(),
+  asked: z.string(), // what it waits on an answer for, in full ('' : nothing)
+  passed: z.boolean(), // a followed run's ask that whoever follows it passed on to the owner
   ended: z.string(), // what stopped or failed it, as its card says while its chats halt
   reports: z.number(), // how many reports it has made: the next one's seq
   owed: z.number(), // how many effects it has owed, for their keys

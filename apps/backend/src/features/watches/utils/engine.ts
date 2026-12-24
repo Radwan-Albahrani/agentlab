@@ -12,7 +12,6 @@
 import { basename, join } from 'node:path';
 import { DAY_MS, HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 import { getDomain } from 'tldts';
-import type { z } from 'zod';
 import type { ActInput, Called, Evidence, NoticeButton, NoticeKind, NoticeTone, Verdict } from '@agentlab/core/watch';
 import { repoFolder } from '@agentlab/core/docket-repo';
 import { readJsonLoose } from '@agentlab/platform/files';
@@ -22,7 +21,6 @@ import { prRef, prUrl as prLink } from '@agentlab/core/pull-rules';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import type { Chats } from '../../chats/index.ts';
 import { pulls, records, viewed } from '@/features/github/index.ts';
-import { handoverOver, moveHandover } from '@/features/reviews/index.ts';
 import type { Workspace } from '../../workspace/index.ts';
 import { going, pause } from '@/core/stopping.ts';
 import { approvalRefused, CHANGED, signedApproval } from './approval.ts';
@@ -31,6 +29,7 @@ import type { Pending, WatchChats } from './chats.ts';
 import { groupChat, restWatchChat, settleCheckChat, settleOverWatch, startWatchChat } from './check-chats.ts';
 import { claimChecked, claimWaiting, freshClaim, restoreClaim } from '@/features/watches/claim.machine.ts';
 import { brokeBy, verdictOf } from './claims.ts';
+import type { FixRuns, RunLook } from './fix-runs.ts';
 import {
   connectors,
   isReadTool,
@@ -53,7 +52,7 @@ import {
   AdoptReview,
   checkSchema,
   type CheckOut,
-  FixHandover,
+  FixDecision,
   Handover,
   Investigation,
   MAX_ISSUES,
@@ -66,10 +65,11 @@ import {
   type RepoConfig,
 } from './spec.ts';
 import * as sheet from './batch.ts';
-import { stepMessage, writeRecord } from './steps.ts';
+import { askMessage, stepMessage, writeRecord } from './steps.ts';
 import * as store from './store.ts';
 import { freshWatch, watchOver, type WatchState } from '@/features/watches/watch.machine.ts';
-import { errorText } from '@agentlab/platform/utils/text';
+import { errorText, saysUnreachable } from '@agentlab/platform/utils/text';
+import { z } from 'zod';
 
 export const WATCH = 'watch';
 export const AGE_MS = 7 * DAY_MS; // never released in a week: expired
@@ -78,8 +78,8 @@ export const CAPS = {
   exploreMs: 15 * MINUTE_MS,
   checkMs: 5 * MINUTE_MS,
   wakeMs: 10 * MINUTE_MS,
-  fixMs: 45 * MINUTE_MS,
-  reviewMs: 20 * MINUTE_MS,
+  reviewMs: HOUR_MS,
+  oldFixMs: 45 * MINUTE_MS, // a fix sent to its watch's chat before runs made them
 };
 export const UNDO_MS = 6000; // the owner's Merge waits this long for an Undo
 export const CHECKS_PER_CHAT = 12; // a check chat this full (or a day old, or compacted) is settled for a fresh one
@@ -89,10 +89,11 @@ export const CHECK_RIDE_MS = 5 * MINUTE_MS;
 const UNSURE_EXTEND_MS = 2 * HOUR_MS; // a window that ends with a claim still unsure grows by this at least
 const MAX_LOOKS = 3; // claims a finished watch looks into
 export const MISSED_MAX = 3; // checks in a row that didn't come back hold the watch on the owner
-const PICKUP_MS = 5 * MINUTE_MS; // the companion looks for hand-overs every minute
-const REVIEW_WAIT_MS = 3 * HOUR_MS;
-export const REVIEW_POLL_MS = 60_000; // a fix's review is looked for this often, each look a job of its own
+const NUDGES = 3; // how often a fix's stuck chat is told to go on
+export const REVIEW_POLL_MS = 60_000; // a fix's run is looked at this often, each look a job of its own
 const CHECKING = new Set<WatchState>(['watching', 'hit', 'fixing']);
+// a fix goes on while the watch triages a newer issue, or its checks pause for a rollback
+const GOES_ON = new Set<WatchState>(['fixing', 'hit', 'watching', 'paused_rollback']);
 const ENDED = new Set(['cancelled', 'failed', 'interrupted', 'rolled_back']); // a run over without completing
 
 export type JobName =
@@ -130,7 +131,7 @@ export interface WatchDeps extends store.Store {
   gh: Gh;
   jobs: WatchJobs;
   workspace: Workspace;
-  hasBot: () => boolean;
+  runs: FixRuns; // the runs that make the fixes
   pausedUntil: () => Promise<number | undefined>; // epoch ms a usage limit holds the model until
   pollMs: number;
   stopped: AbortSignal; // the service stops: a step waiting on its chat lets go (ReleasedError) and reads nothing more
@@ -501,6 +502,16 @@ async function tellStandard(
   const sent = await d.chats.send(w.thread, prompt);
   if (!sent.ok) return { error: `T3 did not take it: ${sent.why}` };
   return { thread: w.thread, model };
+}
+
+// The watch with a chat that takes messages: one archived or deleted in T3 is dropped, so the next turn opens a new one
+// from the watch's record.
+async function liveChat(d: WatchDeps, id: string): Promise<store.WatchRow> {
+  const w = must(d, id);
+  if (!w.thread || !(await d.t3.gone(w.thread))) return w;
+  store.patchWatch(d, id, { thread: '' });
+  store.log(d, id, 'agentlab', 'its chat is gone from T3: opening a new one');
+  return must(d, id);
 }
 
 // The setup, in a chat of its own that ends with it: reading the PR and the connectors never reaches the watch's chat,
@@ -942,10 +953,18 @@ const approvedFor = (d: store.Store, repo: string, signal: RepoConfig['release']
 async function followFixes(d: WatchDeps, id: string): Promise<void> {
   const config = settledConfig(must(d, id));
   for (const hit of store.hitsOf(d, id)) {
-    if (hit.fixState === 'failed') await lateFix(d, id, hit);
-    else if (hit.fixContext?.adopted && hit.fixState === 'merged' && config) await followRelease(d, id, hit, config);
+    if (hit.fixContext?.adopted && hit.fixState === 'merged' && config) await followRelease(d, id, hit, config);
     else await followFix(d, id, hit);
+    await takeCard(d, hit.id);
   }
+}
+
+// A card Docket filed late is linked also once its fix waits for the owner or is over, when nothing else looks.
+async function takeCard(d: WatchDeps, hitId: string): Promise<void> {
+  const c = store.hitRow(d, hitId)?.fixContext;
+  if (!c?.run || c.card) return;
+  const card = (await d.runs.look(c.run))?.card;
+  if (card) store.patchFix(d, hitId, { card });
 }
 
 // One fix's PR as GitHub shows it now; true when the fix moved on because of it.
@@ -953,10 +972,11 @@ async function followFix(d: WatchDeps, id: string, hit: store.HitRow): Promise<b
   const c = hit.fixContext;
   const adopted = Boolean(c?.adopted);
   const declined = hit.fixState === 'declined' && !adopted; // still open on GitHub, the owner may have it changed
+  // one with no run has nobody else looking at its PR
   const watched =
     declined ||
     hit.fixState === 'waiting_owner' ||
-    (adopted && (hit.fixState === 'pr_open' || hit.fixState === 'changes_asked'));
+    (!c?.run && (hit.fixState === 'pr_open' || hit.fixState === 'changes_asked'));
   if (!c?.pr || !watched) return false;
   const pr = await prInfo(d.gh, c.pr.repo, c.pr.number).catch(() => undefined);
   const by = adopted ? 'someone' : 'the owner'; // a colleague's PR may be merged or closed by anyone
@@ -972,7 +992,8 @@ async function followFix(d: WatchDeps, id: string, hit: store.HitRow): Promise<b
   } else if (pr?.head && pr.head !== c.sha) {
     const thread = must(d, id).thread;
     // still changing it, itself or through a helper: reviewed once they are done
-    if (!adopted && thread && ((await d.chats.running(thread)) || (await helpersOf(d, thread)).length)) return false;
+    if (!adopted && !c.run && thread && ((await d.chats.running(thread)) || (await helpersOf(d, thread)).length))
+      return false;
     if (declined) {
       const { state } = must(d, id);
       if (state !== 'watching' && state !== 'fixing') return false;
@@ -980,7 +1001,9 @@ async function followFix(d: WatchDeps, id: string, hit: store.HitRow): Promise<b
     }
     store.moveFixRow(d, hit.id, { type: 'moved', sha: pr.head });
     store.log(d, id, 'agentlab', `the fix ${pr.url} has a new commit: reviewing it again`);
-    await d.jobs.add('watch-fix', { watchId: id, hitId: hit.id }, headJob(hit.id, pr.head));
+    // a fix of its own run is reviewed again by that run, which the watch follows on
+    if (c.run) await lookAgain(d, hit);
+    else await d.jobs.add('watch-fix', { watchId: id, hitId: hit.id }, headJob(hit.id, pr.head));
   } else return false;
   return true;
 }
@@ -1035,11 +1058,14 @@ export async function schedule(d: WatchDeps, id: string): Promise<void> {
     await settleOverWatch(d, w.thread, store.checksOf(d, id).at(-1)?.thread);
     // a fix still waiting (the owner never answered it) ends with its watch, its card no longer good
     for (const hit of store.hitsOf(d, id)) {
+      if (hit.fixState === 'declined') await letGo(d, hit);
       if (!hit.fixState || !store.fixCan(hit, { type: 'stopped', why: '' })) continue;
       if (hit.fixState === 'merging') await d.jobs.cancel(mergeJob(hit.id));
       store.moveFixRow(d, hit.id, { type: 'stopped', why: `the watch ended: ${w.context.why}` });
+      await letGo(d, hit);
     }
     if (w.state === 'done' && !w.summary) await finish(d, id);
+    else if (w.state === 'done' && w.context.reopened === 'done') tellAgain(d, w);
     return;
   }
   await wakeForQueued(d, id);
@@ -1705,12 +1731,13 @@ async function triageIssues(d: WatchDeps, data: { watchId: string } & StepData, 
       hit,
       claim: claims.find((c) => c.spec.id === hit.claim)?.spec ?? null,
     }));
-    const prompt = stepMessage(d, w, {
-      ...prompts.wakeStep(w, issues),
+    const on = await liveChat(d, w.id);
+    const prompt = stepMessage(d, on, {
+      ...prompts.wakeStep(on, issues),
       handover: file,
-      brief: (handover) => prompts.wakePrompt({ watch: w, issues, handover }),
+      brief: (handover) => prompts.wakePrompt({ watch: on, issues, handover }),
     });
-    const sent = await tellStandard(d, w, prompt);
+    const sent = await tellStandard(d, on, prompt);
     if ('error' in sent) throw new Error(`Could not wake the watch's chat: ${sent.error}`);
     thread = sent.thread;
     sinceMs = d.ctx.now();
@@ -1813,45 +1840,25 @@ async function ownerLogin(gh: Gh): Promise<string> {
   return login;
 }
 
-// The fix PR the chat handed over is the one it was asked for: in the watched repository, and either the owner's own
-// draft opened since the fix started (decision 8), or, when it was handed over as `adopt` or is someone else's, a PR
-// that is open and ready to merge, which the watch adopts (decision 18: `adopted` says by whom); else why not (a
-// hand-over can name any PR). One already merged, the owner's or a colleague's, is the best case: it is adopted as
-// merged (`mergedBy` says by whom) and followed to production.
+// A pull request that already fixes the issue (decision 18): in the watched repository, open and ready to merge, whoever's
+// it is; one already merged is the best case, followed to production (`mergedBy` says by whom). Else why it can't be the
+// fix.
 export async function fixRefused(
   d: WatchDeps,
   w: store.WatchRow,
   pr: { repo: string; number: number },
-  sinceMs: number,
-  adopt = false,
-): Promise<{ why: string } | { head: string; adopted: Adopted | null; mergedBy?: string }> {
+): Promise<{ why: string } | { head: string; adopted: Adopted; mergedBy?: string }> {
   if (pr.repo !== w.repo) return { why: `the fix is in ${pr.repo}, not ${w.repo}` };
+  if (pr.number === w.number) return { why: `#${pr.number} is the PR being watched` };
   const info = await prInfo(d.gh, pr.repo, pr.number).catch(() => undefined);
   if (!info) return { why: `GitHub did not show ${pr.repo}#${pr.number}` };
-  const login = await ownerLogin(d.gh);
-  if (!login) return { why: `#${pr.number} is not the owner’s PR` };
   if (!info.head) return { why: `GitHub showed no head commit for #${pr.number}` }; // a merge is always pinned to one
-  if (info.state === 'MERGED') {
-    if (pr.number === w.number) return { why: `#${pr.number} is the PR being watched` };
-    return {
-      head: info.head,
-      adopted: { by: info.author, title: info.title },
-      mergedBy: info.mergedBy || 'someone',
-    };
-  }
+  const adopted = { by: info.author, title: info.title };
+  if (info.state === 'MERGED') return { head: info.head, adopted, mergedBy: info.mergedBy || 'someone' };
   if (info.state === 'CLOSED') return { why: `#${pr.number} was closed without merging` };
-  if (adopt || info.author !== login) {
-    if (pr.number === w.number) return { why: `#${pr.number} is the PR being watched` };
-    if (info.draft) return { why: `#${pr.number} is still a draft, so it can’t be merged yet` };
-    return { head: info.head, adopted: { by: info.author, title: info.title } };
-  }
-  if (info.openedAt < sinceMs - MINUTE_MS) return { why: `#${pr.number} was opened before the fix started` };
-  if (!info.draft) return { why: `#${pr.number} is not a draft` };
-  return { head: info.head, adopted: null };
+  if (info.draft) return { why: `#${pr.number} is still a draft, so it can’t be merged yet` };
+  return { head: info.head, adopted };
 }
-
-const fixFile = (d: store.Store, hit: store.HitRow) =>
-  join(folder(d, hit.watchId), `fix-${Bun.hash(hit.id).toString(36)}.json`);
 
 type FixCheck = Awaited<ReturnType<typeof fixRefused>>;
 interface NamedPr {
@@ -1859,177 +1866,459 @@ interface NamedPr {
   number: number;
 }
 
-// The PR a hand-over names, and whether it may be used.
-async function handedFix(
-  d: WatchDeps,
-  w: store.WatchRow,
-  handed: z.infer<typeof FixHandover>,
-  sinceMs: number,
-): Promise<{ named: NamedPr; checked: FixCheck }> {
-  const named = 'adopt' in handed ? { repo: w.repo, number: handed.adopt } : handed.pr;
-  return { named, checked: await fixRefused(d, w, named, sinceMs, 'adopt' in handed) };
-}
-
-// The handed-over PR becomes the hit's fix, and the owner hears of it; true when it is the watch's own draft, whose
-// review comes next.
+// The PR that already fixes the issue becomes the hit's fix, and the owner hears of it.
 async function takeFix(
   d: WatchDeps,
   w: store.WatchRow,
   hit: store.HitRow,
   named: NamedPr,
-  checked: Exclude<FixCheck, { why: string }>,
-): Promise<boolean> {
-  const pr = { repo: named.repo, number: named.number, url: prLink(named) };
-  if (checked.adopted && checked.mergedBy) {
-    store.moveFixRow(d, hit.id, {
-      type: 'adopted_merged',
-      pr,
-      sha: checked.head,
-      mergedBy: checked.mergedBy,
-      ...checked.adopted,
-    });
-    store.fixOver(d, w.id);
-    store.log(
-      d,
-      w.id,
-      'the agent',
-      `adopted ${checked.adopted.by}'s fix #${pr.number}, already merged: following it to production`,
-    );
-    store.notify(d, w.id, 'fix', prompts.say.adoptedMerged(w, checked.adopted.by, pr.url));
-    return false;
-  }
-  if (checked.adopted) {
-    store.moveFixRow(d, hit.id, { type: 'adopted', pr, sha: checked.head, ...checked.adopted });
-    store.log(d, w.id, 'the agent', `adopted ${checked.adopted.by}'s fix ${pr.url}`);
-    store.notify(d, w.id, 'fix', prompts.say.adopting(w, checked.adopted.by, pr.url));
-    await d.jobs.add('watch-fix', { watchId: w.id, hitId: hit.id }, headJob(hit.id, checked.head)); // its review
-    return false;
-  }
-  store.moveFixRow(d, hit.id, { type: 'pr_opened', pr, sha: checked.head });
-  store.log(d, w.id, 'the agent', `opened the fix ${pr.url}`);
-  // with no companion to review it, the card to merge it follows at once and says the same
-  if (d.hasBot()) tellHit(d, hit, 'fix', (h) => prompts.say.drafted(w, h, pr.url));
-  return true;
-}
-
-// A fix the watch gave up on whose chat handed its PR over after all: taken as if it had come in time.
-async function lateFix(d: WatchDeps, id: string, hit: store.HitRow): Promise<void> {
-  const file = fixFile(d, hit);
-  const w = must(d, id);
-  if (!store.fixCan(hit, { type: 'late' }) || (w.state !== 'watching' && w.state !== 'fixing')) return;
-  if (!d.files.exists(file)) return;
-  const parsed = FixHandover.safeParse(readJsonLoose(file));
-  if (!parsed.success) return;
-  const { named, checked } = await handedFix(d, w, parsed.data, hit.first);
-  if ('why' in checked) return;
-  store.moveIf(d, id, { type: 'fix_late' });
-  store.moveFixRow(d, hit.id, { type: 'late' });
-  if (await takeFix(d, w, hit, named, checked))
-    await d.jobs.add('watch-fix', { watchId: id, hitId: hit.id }, { id: `fix-late-${safeId(hit.id)}`, fresh: true });
-}
-
-export function fix(
-  d: WatchDeps,
-  data: { watchId: string; hitId: string } & StepData,
-  checkpoint: Checkpoint,
+  { head, adopted, mergedBy }: Exclude<FixCheck, { why: string }>,
 ): Promise<void> {
-  return aloneInChat(d, data.watchId, () => draftFix(d, data, checkpoint));
+  const pr = { ...named, url: prLink(named) };
+  if (mergedBy) {
+    store.moveFixRow(d, hit.id, { type: 'adopted_merged', pr, sha: head, mergedBy, ...adopted });
+    store.fixOver(d, w.id);
+    const what = `adopted ${adopted.by}'s fix #${pr.number}, already merged: following it to production`;
+    store.log(d, w.id, 'the agent', what);
+    store.notify(d, w.id, 'fix', prompts.say.adoptedMerged(w, adopted.by, pr.url));
+    return;
+  }
+  store.moveFixRow(d, hit.id, { type: 'adopted', pr, sha: head, ...adopted });
+  store.log(d, w.id, 'the agent', `adopted ${adopted.by}'s fix ${pr.url}`);
+  store.notify(d, w.id, 'fix', prompts.say.adopting(w, adopted.by, pr.url));
+  await d.jobs.add('watch-fix', { watchId: w.id, hitId: hit.id }, headJob(hit.id, head)); // its review
 }
 
-async function draftFix(
+// The run that makes a hit's fix: one for each, so a step done again starts nothing twice.
+const runOf = (hitId: string) => `fix-${safeId(hitId).slice(0, 60)}-${Bun.hash(hitId).toString(36)}`;
+
+// A fix's step: its run started, or, for a PR no run made (a colleague's), its review.
+export async function fix(
   d: WatchDeps,
   data: { watchId: string; hitId: string } & StepData,
   checkpoint: Checkpoint,
 ): Promise<void> {
   const w = must(d, data.watchId);
+  const hit = store.hitRow(d, data.hitId);
+  if (!hit?.fixState || !GOES_ON.has(w.state)) return;
+  if (hit.fixState !== 'drafting' && hit.fixState !== 'pr_open') return;
+  if (hit.fixState === 'pr_open' && !hit.fixContext?.run) {
+    await aloneInChat(d, w.id, () => reviewPr(d, w, hit, data, checkpoint));
+    return;
+  }
+  if (!hit.fixContext?.run) {
+    if (fromBefore(d, hit, data) && (await aloneInChat(d, w.id, () => takeOld(d, w, hit, data)))) return;
+    await startRun(d, w, hit);
+  }
+  await lookAgain(d, hit);
+}
+
+// --- rows from before runs made the fixes -----------------------------------------------------------------------------
+
+// Then a `drafting` hit's fix was sent to the watch's own chat, which wrote the PR it opened into this file.
+const oldFile = (d: store.Store, hit: store.HitRow) =>
+  join(folder(d, hit.watchId), `fix-${Bun.hash(hit.id).toString(36)}.json`);
+const fromBefore = (d: WatchDeps, hit: store.HitRow, data: StepData) =>
+  Boolean(data.sent) || d.files.exists(oldFile(d, hit));
+const OldHandover = z.union([
+  z.object({ pr: z.object({ repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/), number: z.number().int().positive() }) }),
+  z.object({ adopt: z.number().int().positive() }),
+]);
+
+// That chat finishes its turn, and the PR it handed over is this hit's fix. False: it handed none over.
+async function takeOld(d: WatchDeps, w: store.WatchRow, hit: store.HitRow, data: StepData): Promise<boolean> {
+  if (w.thread) {
+    const busy = await helpersOf(d, w.thread);
+    if (await d.chats.running(w.thread)) busy.push(w.thread);
+    if (busy.length) {
+      if (d.ctx.now() - (data.sinceMs ?? d.ctx.now()) < CAPS.oldFixMs) throw new Later(d.ctx.now() + BUSY_WAIT_MS);
+      for (const chat of busy) await d.chats.stop(chat).catch(() => undefined);
+    }
+  }
+  const file = oldFile(d, hit);
+  const parsed = OldHandover.safeParse(d.files.exists(file) ? readJsonLoose(file) : undefined);
+  if (!parsed.success) return false;
+  const refuse = (why: string) => {
+    fixFailed(d, w, hit.id, `the hand-over named a PR it may not use: ${why}`);
+    return true;
+  };
+  if ('adopt' in parsed.data) {
+    const named = { repo: w.repo, number: parsed.data.adopt };
+    const checked = await fixRefused(d, w, named);
+    if ('why' in checked) return refuse(checked.why);
+    await takeFix(d, w, hit, named, checked);
+    return true;
+  }
+  const { pr } = parsed.data;
+  const info = await prInfo(d.gh, pr.repo, pr.number).catch(() => undefined);
+  const login = await ownerLogin(d.gh);
+  if (!info?.head || !login) throw new Error(`GitHub did not show ${pr.repo}#${pr.number}`);
+  const wrong = notItsPr(w, pr, info, login);
+  if (wrong) return refuse(wrong);
+  if (info.state === 'CLOSED') return refuse(`#${pr.number} was closed without merging`);
+  const adopted = { by: info.author, title: info.title };
+  if (info.state === 'MERGED') {
+    await takeFix(d, w, hit, pr, { head: info.head, adopted, mergedBy: info.mergedBy || 'someone' });
+    return true;
+  }
+  const url = prLink(pr);
+  store.moveFixRow(d, hit.id, { type: 'pr_opened', pr: { repo: pr.repo, number: pr.number, url }, sha: info.head });
+  store.log(d, w.id, 'the agent', `opened the fix ${url}`);
+  tellHit(d, hit, 'fix', (h) => prompts.say.drafted(w, h, url));
+  await d.jobs.add('watch-fix', { watchId: w.id, hitId: hit.id }, headJob(hit.id, info.head)); // its review
+  return true;
+}
+
+async function startRun(d: WatchDeps, w: store.WatchRow, hit: store.HitRow): Promise<void> {
+  const held = await d.pausedUntil();
+  if (held && held > d.ctx.now()) await limitLater(d, w.id, held);
+  const summary = hit.fixContext?.summary ?? '';
+  const also = store
+    .hitsOf(d, w.id)
+    .filter((h) => h.fixContext?.coveredBy === hit.id)
+    .map((h) => ({ title: h.title, summary: h.fixContext?.summary ?? '', url: h.evidence[0]?.url ?? '' }));
+  const id = runOf(hit.id);
+  const url = hubOf(d.ctx, w.id);
+  const about = { watch: w, hit, summary, also };
+  await d.runs.start({
+    id,
+    number: w.number,
+    repo: w.repo,
+    title: hit.title.slice(0, 200),
+    body: prompts.fixIssue({ ...about, url }),
+    task: prompts.fixTask(about),
+    url,
+  });
+  store.patchFix(d, hit.id, { run: id });
+  store.log(d, w.id, 'agentlab', `started the fix of "${hit.title}"`.slice(0, 300));
+}
+
+// The next look at a fix's run is a delayed job of its own, its id from the minute it is made in.
+async function lookAgain(d: WatchDeps, hit: store.HitRow): Promise<void> {
+  const id = `review-${safeId(hit.id)}-${Math.floor(d.ctx.now() / MINUTE_MS)}`;
+  await d.jobs.add('watch-review', { watchId: hit.watchId, hitId: hit.id }, { id, delayMs: REVIEW_POLL_MS });
+}
+
+// The fixes whose merge has begun: nothing is left for a run to do.
+const PAST_MERGE: ReadonlySet<string> = new Set(['merging', 'merge_running', 'merged', 'released', 'confirmed']);
+
+// The owner resumed a fix's run on its card, which hands it back to the agent: the fix is the watch's again, which
+// reopens for it when it was over. A run no fix can take goes on as the owner's own. Safe to hear twice (the start sent
+// again after a crash), and repairs a fix left without its job.
+export async function fixResumed(d: WatchDeps, runId: string): Promise<void> {
+  const hit = store.hitOfRun(d, runId);
+  const w = hit && store.watchRow(d, hit.watchId);
+  if (!hit?.fixState || !w) {
+    await d.runs.letGo(runId, '');
+    return;
+  }
+  // a run waiting at its merge was not stopped: this is only its start sent again
+  const going = hit.fixState === 'drafting' || hit.fixState === 'pr_open';
+  if (!going && (await d.runs.look(runId))?.stage === 'merge_ok') return;
+  if (PAST_MERGE.has(hit.fixState)) {
+    const merging = hit.fixState === 'merging' || hit.fixState === 'merge_running';
+    await d.runs.stop(runId, `the watch, as its fix ${merging ? 'is being merged' : 'is merged already'}`);
+    return;
+  }
+  if (store.fixCan(hit, { type: 'resumed' })) {
+    if (watchOver(w.state)) {
+      // what a done watch told stays what it is compared with when it closes again
+      if (w.state === 'done' && w.summary)
+        store.patchWatch(d, w.id, { summary: prompts.summaryText(summaryFacts(d, w)) });
+      if (!store.moveIf(d, w.id, { type: 'reopen', at: d.ctx.now() })) {
+        await d.runs.letGo(runId, '');
+        return;
+      }
+    } else store.moveIf(d, w.id, { type: 'fix_late' });
+    store.moveFixRow(d, hit.id, { type: 'resumed' });
+    store.log(d, w.id, 'the owner', `resumed the fix of "${hit.title}"`.slice(0, 300));
+  }
+  const state = store.hitRow(d, hit.id)?.fixState;
+  if (state !== 'drafting' && state !== 'pr_open') {
+    await d.runs.letGo(runId, '');
+    return;
+  }
+  await d.runs.follow(runId);
+  await d.jobs.add('watch-fix', { watchId: w.id, hitId: hit.id }, { id: `fix-${safeId(hit.id)}`, fresh: true });
+  await schedule(d, w.id);
+}
+
+// A look at the run that makes a fix, once a minute until the fix is offered to the owner or over: its chats and its PR
+// are taken as they appear, and what it asks is decided by the watch's chat.
+export async function followRun(
+  d: WatchDeps,
+  data: { watchId: string; hitId: string } & StepData,
+  checkpoint: Checkpoint,
+): Promise<void> {
+  const w = store.watchRow(d, data.watchId);
   let hit = store.hitRow(d, data.hitId);
-  // a fix goes on while the watch triages a newer issue (hit)
-  if (!hit?.fixState || (w.state !== 'fixing' && w.state !== 'hit')) return;
-  const file = fixFile(d, hit);
-  if (hit.fixState === 'drafting') {
+  if (!w || watchOver(w.state)) return;
+  if (!hit || (hit.fixState !== 'drafting' && hit.fixState !== 'pr_open')) return;
+  if (!GOES_ON.has(w.state)) {
+    await lookAgain(d, hit); // held on its owner: followed again once they answer
+    return;
+  }
+  const run = hit.fixContext?.run;
+  if (!run) {
+    await d.jobs.add('watch-fix', { watchId: w.id, hitId: hit.id }, { id: `fix-${safeId(hit.id)}`, fresh: true });
+    return;
+  }
+  const look = await d.runs.look(run);
+  if (!look) {
+    fixFailed(d, w, hit.id, 'its run is gone');
+    return;
+  }
+  await takeChats(d, hit, look);
+  const { asked } = hit.fixContext ?? {};
+  if (asked && look.ask?.id !== asked) store.patchFix(d, hit.id, { asked: '', question: '' }); // answered on its card
+  if (hit.fixState === 'drafting' && look.pr) {
+    if (!(await takePr(d, w, hit, run, look.pr))) return;
+    hit = store.hitRow(d, hit.id) ?? hit;
+  }
+  if (await onward(d, w, hit, look, data, checkpoint)) await lookAgain(d, hit);
+}
+
+// The run's chats, put with the watch's own and kept for its record.
+async function takeChats(d: WatchDeps, hit: store.HitRow, look: RunLook): Promise<void> {
+  const known = hit.fixContext?.chats ?? [];
+  const fresh = look.chats.filter((c) => !known.includes(c));
+  if (!fresh.length && hit.fixContext?.card === look.card) return;
+  for (const chat of fresh) await groupChat(d, chat);
+  store.patchFix(d, hit.id, { chats: look.chats, card: look.card });
+  const lead = look.chats[0];
+  if (lead && !hit.models.fix) d.repo.setHit(hit.id, { models: { ...hit.models, fix: await d.t3.model(lead) } });
+}
+
+// Why a PR is not the watch's own fix ('' : it is): in its repository, the owner's, opened since the watch started.
+function notItsPr(w: store.WatchRow, pr: NamedPr, info: PrInfo, login: string): string {
+  if (pr.repo !== w.repo) return `the fix is in ${pr.repo}, not ${w.repo}`;
+  if (pr.number === w.number) return `#${pr.number} is the PR being watched`;
+  if (info.author !== login) return `#${pr.number} is not the owner’s PR`;
+  return info.openedAt > 0 && info.openedAt < w.created ? `#${pr.number} was opened before this watch started` : '';
+}
+
+// The PR the run opened becomes the hit's fix, unless it is not one the watch may offer; false when that ended the fix.
+async function takePr(d: WatchDeps, w: store.WatchRow, hit: store.HitRow, run: string, pr: NamedPr): Promise<boolean> {
+  const info = await prInfo(d.gh, pr.repo, pr.number).catch(() => undefined);
+  const login = await ownerLogin(d.gh);
+  if (!info?.head || !login) return true; // GitHub did not answer: the next look asks again
+  const wrong = notItsPr(w, pr, info, login);
+  if (wrong) {
+    await d.runs.stop(run, 'the watch');
+    fixFailed(d, w, hit.id, `its run named a PR it may not use: ${wrong}`);
+    return false;
+  }
+  const url = prLink(pr);
+  store.moveFixRow(d, hit.id, { type: 'pr_opened', pr: { repo: pr.repo, number: pr.number, url }, sha: info.head });
+  store.log(d, w.id, 'the agent', `opened the fix ${url}`);
+  tellHit(d, hit, 'fix', (h) => prompts.say.drafted(w, h, url));
+  return true;
+}
+
+// What the run's stage means for the fix; true while it is to be looked at again.
+async function onward(
+  d: WatchDeps,
+  w: store.WatchRow,
+  hit: store.HitRow,
+  look: RunLook,
+  data: StepData,
+  checkpoint: Checkpoint,
+): Promise<boolean> {
+  switch (look.stage) {
+    case 'merged':
+      if (!store.fixCan(hit, { type: 'merged' })) return true; // its PR is not taken yet
+      store.moveFixRow(d, hit.id, { type: 'merged' });
+      store.fixOver(d, w.id);
+      store.log(d, w.id, 'the owner', `merged the fix ${hit.fixContext?.pr?.url ?? ''} on GitHub`);
+      return false;
+    case 'failed':
+      fixFailed(d, w, hit.id, look.ended || 'its run failed');
+      return false;
+    case 'stopping':
+    case 'stopped': // by the owner, on its card: they know
+      dropFix(d, w, hit, look.ended || 'its run was stopped');
+      return false;
+    case 'merge_ok':
+      return !(await ready(d, w, hit, look));
+    case 'queued':
+    case 'planning':
+    case 'plan_ok':
+    case 'working':
+    case 'blocked':
+    case 'pr_open':
+    case 'reviewing':
+    case 'fixing':
+    case 'merging':
+      if (look.ask?.kind === 'stalled') return unstick(d, w, hit, look, look.ask);
+      if (look.ask?.kind === 'plan' || look.ask?.kind === 'question')
+        return decide(d, w, hit, { id: look.ask.id, kind: look.ask.kind, text: look.ask.text }, data, checkpoint);
+      return true;
+  }
+}
+
+// Reviewed with nothing left open and CI not failing: offered to the owner at the commit the review saw. False when the
+// PR has a newer one: the run has it reviewed first.
+async function ready(d: WatchDeps, w: store.WatchRow, hit: store.HitRow, look: RunLook): Promise<boolean> {
+  const pr = hit.fixContext?.pr;
+  if (hit.fixState !== 'pr_open' || !pr) return false;
+  const info = await prInfo(d.gh, pr.repo, pr.number).catch(() => undefined);
+  if (info?.state === 'CLOSED') {
+    await d.runs.stop(hit.fixContext?.run ?? '', 'the watch');
+    dropFix(d, w, hit, `#${pr.number} was closed on GitHub without merging`);
+    return true;
+  }
+  if (info?.state !== 'OPEN' || !info.head) return false; // merged: the run's own look says so
+  if (look.review.head !== info.head) return false; // only the commit its review saw is offered
+  store.moveFixRow(d, hit.id, { type: 'reviewed', verdict: 'approve', url: look.review.url, sha: info.head });
+  store.patchFix(d, hit.id, { ci: look.ci === 'passing' });
+  offer(d, w.id, hit.id);
+  return true;
+}
+
+// The fix ends with nothing to tell but on the hub.
+function dropFix(d: store.Store, w: store.WatchRow, hit: store.HitRow, why: string): void {
+  store.moveFixRow(d, hit.id, { type: 'failed', why });
+  store.fixOver(d, w.id);
+  store.log(d, w.id, 'agentlab', `dropped the fix of "${hit.title}": ${why}`.slice(0, 300));
+}
+
+// A run whose chat is stuck is told to go on, NUDGES times. One the owner stopped is theirs: the card asks them.
+async function unstick(
+  d: WatchDeps,
+  w: store.WatchRow,
+  hit: store.HitRow,
+  look: RunLook,
+  ask: NonNullable<RunLook['ask']>,
+): Promise<boolean> {
+  const c = hit.fixContext;
+  if (!c) return false;
+  if (look.hold === 'owner') {
+    if (c.asked !== ask.id) await d.runs.passOn(c.run, ask.text);
+    store.patchFix(d, hit.id, { asked: ask.id });
+    return true;
+  }
+  if (look.hold === 'gone' || c.nudges >= NUDGES) {
+    await d.runs.stop(c.run, 'the watch');
+    fixFailed(d, w, hit.id, ask.text);
+    return false;
+  }
+  await d.runs.answer(c.run, 'stalled', true);
+  store.patchFix(d, hit.id, { nudges: c.nudges + 1 });
+  return true;
+}
+
+const NO_CHAT = Symbol('no chat takes the question');
+
+// The run's question put to the watch's chat, or to a new one when that is gone. False: no chat takes it, so it is the
+// owner's. T3 down or restarting throws, and the job waits.
+async function askChat(d: WatchDeps, id: string, about: Parameters<typeof askMessage>[2]): Promise<boolean> {
+  try {
+    const w = await liveChat(d, id);
+    const told = await tellStandard(d, w, askMessage(d, w, about));
+    if ('error' in told) throw new Error(told.error);
+    return true;
+  } catch (error) {
+    const said = errorText(error);
+    if (error instanceof Later || T3_DOWN.test(said) || saysUnreachable(said)) throw error;
+    store.log(d, id, 'agentlab', `no chat took the fix’s question, so it is yours: ${why(error)}`.slice(0, 300));
+    return false;
+  }
+}
+
+// The run waits for an answer (its plan, a question): the watch's chat decides it, and the owner is asked only what it
+// passes on. The owner answers on the card, or in the watch's chat, which then writes the decision again.
+async function decide(
+  d: WatchDeps,
+  w: store.WatchRow,
+  hit: store.HitRow,
+  ask: { id: string; kind: 'plan' | 'question'; text: string },
+  data: StepData,
+  checkpoint: Checkpoint,
+): Promise<boolean> {
+  const file = join(folder(d, w.id), `ask-${Bun.hash(`${hit.id}/${ask.id}`).toString(36)}.json`);
+  if (hit.fixContext?.asked === ask.id) {
+    const answered = FixDecision.safeParse(d.files.exists(file) ? readJsonLoose(file) : undefined);
+    if (!answered.success || 'owner' in answered.data) return true;
+    return carryOut(d, w, hit, ask, answered.data);
+  }
+  const got = await aloneInChat(d, w.id, async () => {
     let sinceMs = data.sinceMs ?? d.ctx.now();
     if (!data.sent) {
       const held = await d.pausedUntil();
       if (held && held > d.ctx.now()) await limitLater(d, w.id, held);
-      const about = hit;
-      const also = store
-        .hitsOf(d, w.id)
-        .filter((h) => h.fixContext?.coveredBy === about.id)
-        .map((h) => ({
-          title: h.title,
-          summary: h.fixContext?.summary ?? '',
-          url: h.evidence[0]?.url ?? '',
-        }));
-      const summary = about.fixContext?.summary ?? '';
-      const prompt = stepMessage(d, w, {
-        ...prompts.fixStep(w, about),
-        handover: file,
-        brief: (handover) => prompts.fixPrompt({ watch: w, hit: about, summary, also, handover }),
-      });
-      const told = await tellStandard(d, w, prompt);
-      if ('error' in told) {
-        fixFailed(d, w, hit.id, `T3 did not take the fix: ${told.error}`);
-        return;
-      }
+      const about = { title: hit.title, kind: ask.kind, text: ask.text, handover: file };
+      if (!(await askChat(d, w.id, about))) return NO_CHAT;
       sinceMs = d.ctx.now();
-      d.repo.setHit(hit.id, { models: { ...hit.models, fix: told.model } });
       await checkpoint({ sent: true, sinceMs });
     }
-    const got = await awaitFile(d, must(d, w.id).thread, file, {
+    return awaitFile(d, must(d, w.id).thread, file, {
       watchId: w.id,
       sinceMs,
-      capMs: CAPS.fixMs,
+      capMs: CAPS.wakeMs,
       reminded: Boolean(data.reminded),
       retried: Boolean(data.retried),
       checkpoint,
-      what: 'the fix PR',
+      what: 'your decision on the fix',
     });
-    if (got === STOPPED) return;
-    const parsed = FixHandover.safeParse(got);
-    if (!parsed.success) {
-      fixFailed(
-        d,
-        w,
-        hit.id,
-        got === 'late' ? 'the fix ran past 45 minutes' : `no fix PR handed over: ${whyOf(got, 'nothing came back')}`,
-      );
-      return;
-    }
-    const { named, checked } = await handedFix(d, w, parsed.data, sinceMs);
-    if ('why' in checked) {
-      fixFailed(d, w, hit.id, `the hand-over named a PR it may not use: ${checked.why}`);
-      return;
-    }
-    if (!(await takeFix(d, w, hit, named, checked))) return;
-    hit = store.hitRow(d, hit.id);
+  });
+  if (got === STOPPED) return false;
+  if (got === NO_CHAT) return carryOut(d, w, hit, ask, { owner: ask.text });
+  const parsed = FixDecision.safeParse(got);
+  // no decision came: a plan goes on (its PR is reviewed anyway), a question goes to the owner
+  const said: FixDecision = parsed.success ? parsed.data : ask.kind === 'plan' ? { ok: true } : { owner: ask.text };
+  return carryOut(d, w, store.hitRow(d, hit.id) ?? hit, ask, said);
+}
+
+// The decision carried out; true while the run goes on.
+async function carryOut(
+  d: WatchDeps,
+  w: store.WatchRow,
+  hit: store.HitRow,
+  { id, kind }: { id: string; kind: 'plan' | 'question' },
+  said: FixDecision,
+): Promise<boolean> {
+  const run = hit.fixContext?.run ?? '';
+  const reply = async (yes: boolean, text?: string) => {
+    await d.runs.answer(run, kind, yes, text);
+    store.patchFix(d, hit.id, { asked: '', question: '' });
+    return true;
+  };
+  if ('owner' in said) {
+    store.patchFix(d, hit.id, { asked: id, question: said.owner });
+    await d.runs.passOn(run, said.owner);
+    store.log(d, w.id, 'the agent', `asked you: ${said.owner}`.slice(0, 300));
+    tellHit(d, hit, 'fix', (h) => prompts.say.fixAsks(w, h, said.owner), { tone: 'wait' });
+    return true;
   }
-  if (hit?.fixState === 'pr_open' && hit.fixContext?.adopted) {
-    await reviewAdopted(d, w, hit, data, checkpoint);
-    return;
+  if ('stop' in said) {
+    dropFix(d, w, hit, said.stop);
+    await d.runs.stop(run, 'the watch');
+    tellHit(d, hit, 'fix', (h) => prompts.say.fixDropped(w, h));
+    return false;
   }
-  if (hit?.fixState === 'pr_open' && hit.fixContext?.pr) {
-    const pr = hit.fixContext.pr;
-    await d.gh(pulls.ready(pr));
-    if (!d.hasBot()) {
-      store.moveFixRow(d, hit.id, {
-        type: 'review_skipped',
-        why: 'no companion with a GitHub App',
-      });
-      offer(d, w.id, hit.id);
-      return;
-    }
-    // the companion reviews it as its GitHub App; the review job looks for its answer, so no job waits on it
-    d.repo.addHandover({
-      id: reviewId(hit),
-      runId: `watch-${w.id}`,
-      kind: 'review',
-      repo: pr.repo,
-      number: pr.number,
-      state: 'open',
-      createdMs: d.ctx.now(),
-    });
-    await d.jobs.add('watch-review', { watchId: w.id, hitId: hit.id }, reviewJob(d, hit.id));
+  if ('adopt' in said) {
+    if (hit.fixState !== 'drafting') return reply(false, 'Your own pull request is open already: go on with it.');
+    const named = { repo: w.repo, number: said.adopt };
+    const checked = await fixRefused(d, w, named);
+    if ('why' in checked) return reply(false, `${checked.why}: make the fix yourself.`);
+    store.patchFix(d, hit.id, { run: '', leftRun: run, asked: '', question: '' }); // from here it is that PR's fix
+    await takeFix(d, w, hit, named, checked);
+    await d.runs.stop(run, 'the watch');
+    return false;
   }
+  if ('answer' in said) return reply(false, said.answer);
+  return kind === 'plan' ? reply(true) : reply(true, 'Go on as you propose.');
+}
+
+// Its watch is over, and follows the run no more: one whose fix only waits for the merge stays, its card asking the
+// owner; any other stops, as does one the owner said "Not now" to.
+async function letGo(d: WatchDeps, hit: store.HitRow): Promise<void> {
+  const run = hit.fixContext?.run;
+  const look = run ? await d.runs.look(run) : undefined;
+  if (!run || !look || look.stage === 'merged') return;
+  const left = look.stage === 'merge_ok' && Boolean(look.card) && hit.fixState !== 'declined';
+  await d.runs.letGo(run, left ? prompts.say.leftToMerge(look.pr?.url ?? '') : '');
+  if (!left) await d.runs.stop(run, 'the watch');
 }
 
 // The job that reviews a fix's PR at one commit: a new commit is a new job.
@@ -2038,10 +2327,10 @@ const headJob = (hitId: string, head: string) => ({
   fresh: true,
 });
 
-// The watch's chat reviews the adopted PR at its adopted commit, read-only: the companion's review posts on the PR as
-// its GitHub App, and nothing may be posted on a colleague's PR. Its verdict and findings stay on the hub; the owner is
-// offered the same signed Merge as for the watch's own fix, unless the review asks for changes.
-async function reviewAdopted(
+// The watch's chat has a PR no run of it made reviewed at the commit it took, with the review every PR gets: read-only, as
+// nothing may be posted on a colleague's PR. Its verdict and findings stay on the hub; the owner is offered the same
+// signed Merge as for the watch's own fix, unless the review asks for changes.
+async function reviewPr(
   d: WatchDeps,
   w: store.WatchRow,
   hit: store.HitRow,
@@ -2049,20 +2338,25 @@ async function reviewAdopted(
   checkpoint: Checkpoint,
 ): Promise<void> {
   const c = hit.fixContext;
-  if (!c?.pr || !c.adopted) return;
-  const file = join(folder(d, w.id), `adopt-${Bun.hash(`${hit.id}/${c.sha}`).toString(36)}.json`);
+  if (!c?.pr) return;
+  const box = join(folder(d, w.id), `adopt-${Bun.hash(`${hit.id}/${c.sha}`).toString(36)}`);
+  const file = join(box, 'decision.json');
   let sinceMs = data.sinceMs ?? d.ctx.now();
   if (!data.sent) {
     const held = await d.pausedUntil();
     if (held && held > d.ctx.now()) await limitLater(d, w.id, held);
-    const { pr, adopted, summary, sha: head } = c;
-    const prompt = stepMessage(d, w, {
-      ...prompts.adoptReviewStep(w, hit, pr.url),
+    d.files.make(box, 0o700);
+    const { pr, summary, sha: head } = c;
+    const { by, title } = c.adopted ?? { by: 'the owner', title: hit.title };
+    const review = await d.runs.reviewOf({ pr, about: { identifier: `#${pr.number}`, title }, box });
+    const on = await liveChat(d, w.id);
+    const prompt = stepMessage(d, on, {
+      ...prompts.adoptReviewStep(on, hit, pr.url),
       handover: file,
-      brief: (handover) =>
-        prompts.adoptReviewPrompt({ watch: w, hit, summary, pr, by: adopted.by, title: adopted.title, head, handover }),
+      draft: join(box, 'review.json'),
+      brief: () => prompts.adoptReviewPrompt({ watch: on, summary, pr, by, title, head, review }),
     });
-    const told = await tellStandard(d, w, prompt);
+    const told = await tellStandard(d, on, prompt);
     if ('error' in told) {
       fixFailed(d, w, hit.id, `T3 did not take the review: ${told.error}`);
       return;
@@ -2077,40 +2371,25 @@ async function reviewAdopted(
     reminded: Boolean(data.reminded),
     retried: Boolean(data.retried),
     checkpoint,
-    what: 'your review of the colleague’s PR',
+    what: 'the review of the fix',
   });
   if (got === STOPPED) return;
   const now = store.hitRow(d, hit.id);
   // a new commit since sent its own review; the PR merged or closed meanwhile is followed, not offered
   if (now?.fixState !== 'pr_open' || now.fixContext?.sha !== c.sha || (await followFix(d, w.id, now))) return;
   const parsed = AdoptReview.safeParse(got);
-  if (parsed.success)
-    store.moveFixRow(d, hit.id, {
-      type: 'reviewed',
-      verdict: parsed.data.verdict,
-      url: '',
-      sha: c.sha,
-      findings: parsed.data.findings,
-    });
-  else
+  if (parsed.success) store.moveFixRow(d, hit.id, { type: 'reviewed', url: '', sha: c.sha, ...parsed.data });
+  else {
+    const missing = `its review did not come back: ${whyOf(got, 'nothing came back')}`;
     store.moveFixRow(d, hit.id, {
       type: 'review_skipped',
-      why:
-        got === 'late'
-          ? 'its review ran past 20 minutes'
-          : `its review did not come back: ${whyOf(got, 'nothing came back')}`,
+      why: got === 'late' ? 'its review ran past an hour' : missing,
     });
+  }
+  // the agent's own draft (a row from before) comes out of draft, so it can be merged
+  if (!c.adopted && (!parsed.success || parsed.data.verdict === 'approve')) await d.gh(pulls.ready(c.pr));
   offer(d, w.id, hit.id);
 }
-
-// the companion's review of a fix: one hand-over per round (its head moved since the last review)
-const reviewId = ({ id, fixContext }: store.HitRow) =>
-  `watch-${safeId(id)}-review${fixContext?.round ? `-${fixContext.round}` : ''}`;
-// each look at the review is its own delayed job, its id from the minute it runs in
-const reviewJob = (d: store.Store, hitId: string) => ({
-  id: `review-${safeId(hitId)}-${Math.floor(d.ctx.now() / MINUTE_MS)}`,
-  delayMs: REVIEW_POLL_MS,
-});
 
 // The fix offered to the owner: one card with Merge and Not now. A colleague's PR the review asks changes of is not
 // offered: they are told it needs changes (the findings are on the hub) and may merge it on GitHub.
@@ -2119,9 +2398,16 @@ function offer(d: store.Store, watchId: string, hitId: string): void {
   const c = hit?.fixContext;
   if (hit?.fixState !== 'reviewed' || !c?.pr) return;
   if (store.moveFixRow(d, hit.id, { type: 'offered' }) === 'changes_asked')
-    store.notify(d, watchId, 'fix', prompts.say.adoptedChanges(must(d, watchId), c.adopted?.by ?? '', c.pr.url), [], {
-      tone: 'warn',
-    });
+    store.notify(
+      d,
+      watchId,
+      'fix',
+      prompts.say.adoptedChanges(must(d, watchId), c.adopted?.by ?? 'the agent', c.pr.url),
+      [],
+      {
+        tone: 'warn',
+      },
+    );
   else fixCard(d, must(d, watchId), hit.id);
 }
 
@@ -2131,61 +2417,17 @@ function fixCard(d: store.Store, w: store.WatchRow, hitId: string): void {
   const c = hit?.fixContext;
   if (!hit || !c?.pr) return;
   const words =
-    c.review === 'approve' ? 'review: approved' : c.review === 'changes' ? 'review: changes asked' : 'not reviewed';
+    c.review === 'approve'
+      ? `review: approved${c.ci ? ', CI green' : ''}`
+      : c.review === 'changes'
+        ? 'review: changes asked'
+        : 'not reviewed';
   const buttons: NoticeButton[] = [
     { action: 'merge', label: 'Merge', hit: hit.id, seen: c.sha },
     { action: 'decline', label: 'Not now', hit: hit.id, seen: '' },
   ];
   const { pr, adopted } = c;
   tellHit(d, hit, 'fix', (h) => prompts.say.fixReady(w, h, prLink(pr), words, adopted?.by), { buttons });
-}
-
-// The commit a GitHub review saw (its `commit_id`), from the review's link ("…/pull/131#pullrequestreview-77"); ''
-// when GitHub doesn't show it.
-async function reviewedCommit(gh: Gh, pr: { repo: string; number: number }, url: string): Promise<string> {
-  const id = /#pullrequestreview-(\d+)$/.exec(url)?.[1];
-  if (!id) return '';
-  const r = await gh(['api', `repos/${pr.repo}/pulls/${pr.number}/reviews/${id}`, '--jq', '.commit_id']);
-  return r.code ? '' : r.out.trim();
-}
-
-// A look at the companion's review of a fix: its answer moves the fix on (with the commit the review saw, which the
-// merge is pinned to), a hand-over not picked up or not answered in time is skipped, else it looks again in a minute.
-export async function review(d: WatchDeps, data: { watchId: string; hitId: string }): Promise<void> {
-  const hit = store.hitRow(d, data.hitId);
-  const pr = hit?.fixContext?.pr;
-  if (hit?.fixState !== 'pr_open' || !pr) return;
-  const id = reviewId(hit);
-  let row = d.repo.handover(id);
-  if (row && !handoverOver(row.state)) {
-    const late =
-      row.state === 'open'
-        ? d.ctx.now() - row.createdMs >= PICKUP_MS && 'the companion did not pick it up'
-        : d.ctx.now() - (row.takenMs ?? row.createdMs) >= REVIEW_WAIT_MS && 'no answer from the companion';
-    const ended = watchOver(must(d, data.watchId).state) && 'the watch ended';
-    if (!late && !ended) {
-      await d.jobs.add('watch-review', data, reviewJob(d, hit.id));
-      return;
-    }
-    d.repo.setHandover(id, {
-      state: moveHandover(row.state, { type: 'refuse' }),
-      problem: late || ended || '',
-      answeredMs: d.ctx.now(),
-    });
-    row = d.repo.handover(id);
-  }
-  const verdict = row?.state === 'done' && (row.verdict === 'approve' || row.verdict === 'changes') ? row.verdict : '';
-  const sha = verdict && row ? await reviewedCommit(d.gh, pr, row.url) : '';
-  if (store.hitRow(d, hit.id)?.fixState !== 'pr_open') return; // another look got there first
-  if (verdict && row && sha) store.moveFixRow(d, hit.id, { type: 'reviewed', verdict, url: row.url, sha });
-  else {
-    const problem = verdict ? 'GitHub did not show the commit the review saw' : row?.problem;
-    store.moveFixRow(d, hit.id, {
-      type: 'review_skipped',
-      why: problem || 'the companion did not review it',
-    });
-  }
-  offer(d, data.watchId, hit.id);
 }
 
 // The owner's Merge, 6 s after their tap (an Undo takes it back until then): as the owner, through this agent's own
@@ -2245,8 +2487,8 @@ function mergeFailed(d: store.Store, w: store.WatchRow, hitId: string, said: str
 export async function end(d: WatchDeps, data: { watchId: string }): Promise<void> {
   const w = store.watchRow(d, data.watchId);
   if (!w) return;
-  if (await holdEnd(d, w)) return;
-  if (await extendUnsure(d, w)) return;
+  // one open again for a resumed fix checks nothing more, so its window is never moved out
+  if (!w.context.reopened && ((await holdEnd(d, w)) || (await extendUnsure(d, w)))) return;
   store.moveIf(d, w.id, { type: 'window_over', at: d.ctx.now() });
   await schedule(d, w.id);
 }
@@ -2399,6 +2641,15 @@ async function finish(d: WatchDeps, id: string): Promise<void> {
     await d.jobs.add('watch-investigate', { watchId: id, claimId: c.id }, { id: `look-${safeId(c.id)}` });
 }
 
+// A watch done again after a resumed fix: its summary is told again only when it says something else now.
+function tellAgain(d: WatchDeps, w: store.WatchRow): void {
+  const facts = summaryFacts(d, w);
+  const summary = prompts.summaryText(facts);
+  if (summary === w.summary) return;
+  store.patchWatch(d, w.id, { summary });
+  store.notify(d, w.id, 'summary', prompts.chatSummary(facts), [], { tone: SUMMARY_TONE[facts.verdict] });
+}
+
 export function verdictFor(d: store.Store, w: store.WatchRow) {
   const hits = store.hitsOf(d, w.id);
   return verdictOf(
@@ -2470,12 +2721,13 @@ export async function investigate(
     if (held && held > d.ctx.now()) await limitLater(d, w.id, held);
     const { spec, state } = claim;
     const { detail } = claim.context;
-    const prompt = stepMessage(d, w, {
-      ...prompts.investigateStep(w, spec, state),
+    const on = await liveChat(d, w.id);
+    const prompt = stepMessage(d, on, {
+      ...prompts.investigateStep(on, spec, state),
       handover: file,
-      brief: (handover) => prompts.investigatePrompt({ watch: w, claim: spec, state, detail, handover }),
+      brief: (handover) => prompts.investigatePrompt({ watch: on, claim: spec, state, detail, handover }),
     });
-    const told = await tellStandard(d, w, prompt);
+    const told = await tellStandard(d, on, prompt);
     if ('error' in told) throw new Error(`Could not open the watch's chat: ${told.error}`);
     thread = told.thread;
     sinceMs = d.ctx.now();
@@ -2521,21 +2773,28 @@ export async function jobFailed(
     case 'watch-wake':
       triageFailed(d, w.id, `triage failed: ${detail}`);
       break;
-    case 'watch-fix':
+    case 'watch-fix': {
+      // a run it started is not left going, also one it never got to record
+      const hit = store.hitRow(d, hitId);
+      if (hit?.fixState === 'drafting' || hit?.fixState === 'pr_open') {
+        const run = hit.fixContext?.run || runOf(hit.id);
+        if (await d.runs.look(run)) {
+          await d.runs.stop(run, 'the watch');
+          store.patchFix(d, hitId, { run });
+        }
+      }
       fixFailed(d, w, hitId, detail);
       break;
+    }
     case 'watch-merge':
       mergeFailed(d, w, hitId, detail, false);
       break;
-    case 'watch-review':
-      if (store.hitRow(d, hitId)?.fixState === 'pr_open') {
-        store.moveFixRow(d, hitId, {
-          type: 'review_skipped',
-          why: `the review could not be read: ${detail}`,
-        });
-        offer(d, w.id, hitId);
-      }
-      break;
+    case 'watch-review': {
+      // a look that failed (T3 or GitHub down): the next one reads the same
+      const hit = store.hitRow(d, hitId);
+      if (hit?.fixState === 'drafting' || hit?.fixState === 'pr_open') await lookAgain(d, hit);
+      return;
+    }
     case 'watch-explore':
     case 'watch-validate':
       if (store.moveIf(d, w.id, { type: 'failed', detail }))
@@ -2664,6 +2923,7 @@ async function stopped(d: WatchDeps, w: store.WatchRow, by: string): Promise<voi
     if (!hit.fixState || !store.fixCan(hit, { type: 'stopped', why: '' })) continue;
     if (hit.fixState === 'merging') await d.jobs.cancel(mergeJob(hit.id));
     store.moveFixRow(d, hit.id, { type: 'stopped', why: `the watch was stopped by ${by}` });
+    await letGo(d, hit);
   }
   for (const n of store.waitingNotices(d)) if (n.watchId === w.id) store.noticeTaken(d, n.id);
   for (const chat of [setupOf(w), w.thread]) if (chat) await d.chats.stop(chat).catch(() => undefined);

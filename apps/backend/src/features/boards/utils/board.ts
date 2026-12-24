@@ -18,6 +18,7 @@ export function newBoard(id: string, kind: BoardKind, key: string, name: string,
     name,
     description: '',
     owner,
+    agents: false,
     nextNumber: 1,
     estimates: 'fibonacci',
     pipeline: DEFAULT_PIPELINE,
@@ -25,6 +26,16 @@ export function newBoard(id: string, kind: BoardKind, key: string, name: string,
     archived: false,
     created: now,
   };
+}
+
+// The key a person's own board tries: the first letters of their name (MY when it has none), then a number.
+export function homeKey(name: string, n: number): string {
+  const letters = name
+    .normalize('NFKD')
+    .toUpperCase()
+    .replace(/[^A-Z].*$/s, '')
+    .slice(0, 3);
+  return `${letters || 'MY'}${n === 1 ? '' : n}`;
 }
 
 // The columns that change when a board is edited: only what was given.

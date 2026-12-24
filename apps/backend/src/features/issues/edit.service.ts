@@ -1,7 +1,7 @@
 // An issue's changes: made, edited (each change in its history), moved between statuses, related, linked, archived, in
 // bulk and to another board. A change to an issue's assignee, status or archive also tells the pipeline (runs); one to
 // a linked issue goes to Linear. Each leaves what it touched consistent: the bulk change is one transaction.
-import type { toDocket } from '@agentlab/core/docket-link';
+import type { IssueBrief, toDocket } from '@agentlab/core/docket-link';
 import {
   actorKey,
   isClosedType,
@@ -12,6 +12,7 @@ import {
 } from '@agentlab/core/docket-model';
 import { Context, Effect, Layer } from 'effect';
 import type { z } from 'zod';
+import { oneLine } from '@agentlab/core/text-rules';
 import { Transaction } from '@/core/transaction.ts';
 import { newId } from '@/core/utils/ids.ts';
 import { DocketBase } from '@/core/docket-base.ts';
@@ -20,6 +21,7 @@ import { isRunning } from '@/core/utils/docket-runs.ts';
 import {
   BoardNotFound,
   BoardsAccessService,
+  BoardsHomeService,
   BoardsService,
   actorOf,
   cap,
@@ -33,7 +35,7 @@ import {
 } from '@/features/boards/index.ts';
 import { IssuesCompanionsService } from './companions.service.ts';
 import { PeopleService } from '@/features/people/index.ts';
-import { IssueForbidden, IssueNotFound, IssueRefused } from './errors.ts';
+import { IssueDeleted, IssueForbidden, IssueNotFound, IssueRefused } from './errors.ts';
 import { IssuesRepository } from './repository.ts';
 import { IssuesNoticesService } from './notices.service.ts';
 import { IssuesRunsService } from './runs.service.ts';
@@ -48,6 +50,7 @@ import { textOf } from './utils/text.ts';
 import type { BulkValues, Field, Fields, IssueRow, IssueValues, MoveOutcome, NewIssue } from './utils/types.ts';
 
 type Split = z.output<(typeof toDocket)['split']['input']>;
+type Filed = z.output<(typeof toDocket)['file']['input']>;
 
 // What a change to an issue is refused with.
 type Refusal = IssueNotFound | IssueForbidden | IssueRefused | BoardNotFound | BoardForbidden;
@@ -112,6 +115,12 @@ export class IssuesEditService extends Context.Service<
     readonly setSubscribed: (who: Who, ref: string, on: boolean) => Effect.Effect<IssueRow, Refusal>;
     // A run's plan the owner OK'd in more than one pull request: its later parts become sub-issues of the run's issue,
     // in the board's backlog, each blocked by the part before it. Made once per part key.
+    // Something the agent works on by itself: an issue on its owner's own board (made when they have none), assigned to
+    // it and in Working, with the run it starts under that id; the same run id gives the same issue.
+    readonly file: (
+      agent: string,
+      input: Filed,
+    ) => Effect.Effect<z.input<typeof IssueBrief>, Refusal | StatusMissing | IssueDeleted>;
     readonly split: (agent: string, input: Split) => Effect.Effect<{ issues: string[] }, Refusal | StatusMissing>;
     // Moving issues to another board: each gets the target's status of its type, its labels (made there when missing),
     // its people where they can be, a new key (the old one still finds it) and keeps its comments, relations, links
@@ -131,6 +140,7 @@ export class IssuesEditService extends Context.Service<
     const issues = yield* IssuesService;
     const boards = yield* BoardsService;
     const access = yield* BoardsAccessService;
+    const home = yield* BoardsHomeService;
 
     const refuse = (message: string) => new IssueRefused({ message });
 
@@ -655,6 +665,39 @@ export class IssuesEditService extends Context.Service<
           const { issue } = yield* issues.issueFor(who, ref, 'read');
           yield* issues.subscribe(issue.id, who.email, on, true);
           return issue;
+        }),
+      file: (agent, input) =>
+        Effect.gen(function* file() {
+          const owner = yield* access.ownerOf(agent);
+          const known = yield* runsAbove.reported(input.runId);
+          if (!owner || (known && known.agent !== agent)) {
+            return yield* new IssueNotFound({ message: `No run ${input.runId} of ${agent}.` });
+          }
+          if (known) {
+            const issue = yield* issues.get(known.issue);
+            return yield* issues.brief(issue, yield* access.boardOf(issue));
+          }
+          // its run went with the issue: the person deleted it
+          if ((yield* runsAbove.filedBy(input.runId)) === agent) {
+            return yield* new IssueDeleted({ message: `The issue of run ${input.runId} was deleted.`, status: 410 });
+          }
+          const board = yield* home.homeOf(owner);
+          const status = yield* boards.roleStatus(board.id, 'working');
+          return yield* tx.atomic(
+            Effect.gen(function* fileIssue() {
+              const made = yield* createIssue(
+                { kind: 'agent', agent, owner },
+                board,
+                { title: oneLine(input.title), body: input.body, status: status.id },
+                { creator: { kind: 'agent', agent } },
+              );
+              yield* issues.save(made.id, { assignee: { kind: 'agent', agent } });
+              yield* issues.subscribe(made.id, owner);
+              const issue = yield* issues.get(made.id);
+              yield* runsAbove.filed(issue, agent, input.runId);
+              return yield* issues.brief(issue, board);
+            }),
+          );
         }),
       split: (agent, input) =>
         Effect.gen(function* split() {

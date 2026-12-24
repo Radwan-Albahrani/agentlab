@@ -139,7 +139,7 @@ describe('scope', () => {
     createBoard(w.ctx, person(OMAR), 'private', 'OM', 'Omar’s own');
     const a = app(w);
     const seen = await get(a, '/api/docket/boards', as(ADA));
-    expect(seen.body['boards']).toEqual([]);
+    expect(seen.body['boards']).toMatchObject([{ name: 'Agents', agents: true }]); // only their own
     const others = seen.body['others'] as { id: string; kind: string; label: string; counts: unknown }[];
     expect(others.map((o) => [o.kind, o.label])).toEqual([
       ['team', 'ENG Engineering'],

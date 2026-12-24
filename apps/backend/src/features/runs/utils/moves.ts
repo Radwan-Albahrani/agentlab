@@ -171,7 +171,7 @@ export function applyUnlocked(
 }
 
 // What an ending run can be resumed to; when T3 can't be read now, left out (the run's later report says it).
-function resumableReport(runId: string, run: Loaded): Effect.Effect<Pick<Report, 'resumable'>, never, Services> {
+export function resumableReport(runId: string, run: Loaded): Effect.Effect<Pick<Report, 'resumable'>, never, Services> {
   return resumableOf(runId, run.dispatch, run).pipe(
     Effect.map((resumable) => ({ resumable })),
     Effect.catchTag('T3Unreachable', (e: T3Unreachable) =>
@@ -204,6 +204,9 @@ function commit(
 ): Effect.Effect<Set<Lane>, never, RunsRepository> {
   return Effect.gen(function* commit() {
     run.facts.reports += 1;
+    const asks = askOf(run.snapshot);
+    if (!asks) Object.assign(run.facts, { asked: '', passed: false });
+    else if (asks === report.ask?.kind) run.facts.asked = report.ask.text.slice(0, 4000);
     const reported: NewEffect = {
       runId,
       key: `${runId}-report-${run.facts.reports}`,
@@ -238,6 +241,8 @@ function reportOf(
   const state = haltOf(run.snapshot);
   const asks = askOf(run.snapshot);
   const pr = run.facts.pr ?? undefined;
+  // by whoever follows it, until they pass an ask on or let the run go
+  const answered = run.dispatch.followed !== undefined && !run.facts.passed && !run.facts.unfollowed;
   const why = stopOf(stage, run.facts.ended); // why it is over and by whom: the column's own words
   return {
     runId,
@@ -246,10 +251,13 @@ function reportOf(
     atMs: now,
     detail: (report.detail ?? '').slice(0, 2000),
     ...(pr ? { pr } : {}),
-    ...(asks === report.ask?.kind ? { ask: { kind: report.ask.kind, text: report.ask.text.slice(0, 4000) } } : {}),
+    ...(!answered && asks === report.ask?.kind
+      ? { ask: { kind: report.ask.kind, text: report.ask.text.slice(0, 4000) } }
+      : {}),
     ...(report.picked !== undefined ? { picked: report.picked } : {}),
     ...(state ? { halt: report.halt ?? { state, why: run.snapshot.context.haltWhy.slice(0, 1000) } } : {}),
     ...(report.wait !== undefined ? { wait: report.wait } : {}),
+    ...(report.caughtUp ? { caughtUp: true } : {}),
     ...(report.resumable !== undefined ? { resumable: report.resumable, resumeTo: resumeToOf(report.resumable) } : {}),
     ...(why.stopCause ? why : {}),
   };

@@ -1,10 +1,10 @@
 // What the Docket service sends for the owner: a run to start (or start again), a stop, an answer to what the run
 // asked, a comment for its chat. Each holds the run's lock; an answer nothing waits on is refused (NotWaiting).
 import { Effect } from 'effect';
-import { begin, restore, save, stageOf, step, stuckOf, type PipelineEvent } from '@/features/runs/machine.ts';
+import { askOf, begin, restore, save, stageOf, step, stuckOf, type PipelineEvent } from '@/features/runs/machine.ts';
 import { CHAT_STAGES, type Stage } from '@agentlab/core/docket-model';
 import { RunsRepository } from '@/features/runs/repository.ts';
-import { approvedIn, freshFacts, planChatOf, type Decision, type Dispatch } from './pipeline.ts';
+import { approvedIn, boardless, freshFacts, ownBranch, planChatOf, type Decision, type Dispatch } from './pipeline.ts';
 import { NotWaiting, type T3Unreachable } from '@/features/runs/errors.ts';
 import { set } from './log.ts';
 import { locked, nowMs, T3, type Services } from '@/features/runs/utils/services.ts';
@@ -12,16 +12,20 @@ import { resumableOf } from './resume.ts';
 import { applyUnlocked, bindingOf, columnsOf, load, note, noteUnlocked } from './moves.ts';
 
 // A run to start (or start again after it was stopping, stopped or failed); the same run while it goes on is a no-op,
-// but one still queued here ticks now (its owner tried again).
-export function startRun(dispatch: Dispatch): Effect.Effect<void, never, Services> {
-  const runId = dispatch.runId;
+// but one still queued here ticks now (its owner tried again). True: a followed run that goes on again, for its
+// follower to hear.
+export function startRun(start: Dispatch): Effect.Effect<boolean, never, Services> {
+  const runId = start.runId;
   return locked(
     runId,
     Effect.gen(function* startRun() {
       const repo = yield* RunsRepository;
       const now = yield* nowMs;
-      const settings = dispatch.settings;
       const old = yield* load(runId);
+      // a followed run stays its follower's: its task and its own settings, whatever the card's board says
+      const { followed } = old?.dispatch ?? start;
+      const dispatch = old && followed !== undefined ? { ...start, followed, settings: old.dispatch.settings } : start;
+      const settings = dispatch.settings;
       yield* set({ run: { id: runId }, issue: { key: dispatch.issue.identifier }, decision: { event: 'start' } });
       if (old) {
         const stage = stageOf(old.snapshot);
@@ -29,9 +33,11 @@ export function startRun(dispatch: Dispatch): Effect.Effect<void, never, Service
           yield* noteUnlocked(runId, { detail: `attempt ${old.snapshot.context.attempt}` }, (f) => {
             f.wait = '';
           });
-          return;
+          return followed !== undefined;
         }
-        if (stage !== 'stopping' && stage !== 'stopped' && stage !== 'failed') return;
+        if (stage !== 'stopping' && stage !== 'stopped' && stage !== 'failed') {
+          return followed !== undefined && stage !== 'merged';
+        }
         const [requeued] = step(old.snapshot, { type: 'requeue' });
         old.snapshot = restore({ stage: 'queued', context: { ...requeued.context, settings } });
         old.dispatch = dispatch;
@@ -48,9 +54,13 @@ export function startRun(dispatch: Dispatch): Effect.Effect<void, never, Service
           touches,
           pr,
           handed,
+          unfollowed, // until its follower takes it back
         } = old.facts;
-        const kept = { note: last, reports, owed, project, picked, plan, parts, risk, reasons, touches, pr, handed };
-        old.facts = { ...freshFacts(), ...kept, approved: approvedIn(old.facts) };
+        const same = { note: last, reports, owed, project, picked, plan, parts, risk, reasons, touches, pr, handed };
+        const kept = { ...same, unfollowed };
+        // a followed run's branch is named after its run: the issue can't give it again, as a card's can
+        const branch = old.facts.branch.startsWith('fix/') ? old.facts.branch : '';
+        old.facts = { ...freshFacts(), ...kept, branch, approved: approvedIn(old.facts) };
         old.chats = { work: '', plan: plan.length ? planChatOf(old.chats) : '', review: '' }; // its plan and chat are kept
         // the run, the issue and settings as now, and what the old attempt still owed (a chat's message, a merge: not
         // this attempt's) dropped, in one write
@@ -60,12 +70,13 @@ export function startRun(dispatch: Dispatch): Effect.Effect<void, never, Service
           runId,
           dispatch,
           saved: save(begin(settings)),
-          facts: freshFacts(),
+          facts: { ...freshFacts(), branch: dispatch.followed === undefined ? '' : ownBranch(dispatch) },
           updatedMs: now,
         });
       }
       const attempt = (yield* load(runId))?.snapshot.context.attempt ?? 1;
       yield* noteUnlocked(runId, { detail: `attempt ${attempt}` });
+      return old !== undefined && followed !== undefined;
     }),
   );
 }
@@ -173,12 +184,60 @@ export function decide(decision: Decision): Effect.Effect<void, NotWaiting, Serv
   );
 }
 
+// Who follows the run can't answer what it asks: the owner is asked on its card, in these words.
+export function passOn(runId: string, text: string): Effect.Effect<void, never, Services> {
+  return locked(
+    runId,
+    Effect.gen(function* passOn() {
+      const run = yield* load(runId);
+      const kind = run && askOf(run.snapshot);
+      if (!kind || run.facts.passed) return;
+      yield* noteUnlocked(runId, { detail: text.slice(0, 2000), ask: { kind, text } }, (f) => {
+        f.passed = true;
+      });
+    }),
+  );
+}
+
+// Its follower is done with it, for good: what it waits on now, and every later ask, reaches its card. `text` asks it in
+// their words ('' : the run's own).
+export function letGo(runId: string, text: string): Effect.Effect<void, never, Services> {
+  return locked(
+    runId,
+    Effect.gen(function* letGo() {
+      const run = yield* load(runId);
+      if (run?.dispatch.followed === undefined || run.facts.unfollowed) return;
+      const kind = askOf(run.snapshot);
+      const said = text || run.facts.asked;
+      const report = kind && said ? { detail: said.slice(0, 2000), ask: { kind, text: said } } : {};
+      yield* noteUnlocked(runId, report, (f) => {
+        f.unfollowed = true;
+      });
+    }),
+  );
+}
+
+// Its follower takes it back: what it asks is theirs to answer again.
+export function follow(runId: string): Effect.Effect<void, never, Services> {
+  return locked(
+    runId,
+    Effect.gen(function* follow() {
+      const run = yield* load(runId);
+      if (!run?.facts.unfollowed) return;
+      yield* noteUnlocked(runId, {}, (f) => {
+        f.unfollowed = false;
+        f.passed = false;
+      });
+    }),
+  );
+}
+
 // Tells Docket, for each issue, what its newest over run can be resumed to: runs that ended before this was reported
 // (or while the link was down) become resumable too.
 export function reportResumables(): Effect.Effect<void, T3Unreachable, Services> {
   return Effect.gen(function* reportResumables() {
     for (const r of yield* (yield* RunsRepository).newestPerIssue()) {
-      if (r.stage !== 'failed' && r.stage !== 'stopped') continue;
+      if ((r.stage !== 'failed' && r.stage !== 'stopped') || boardless(r.dispatch)) continue;
       const resumable = yield* resumableOf(r.runId, r.dispatch);
       yield* note(r.runId, { resumable });
     }

@@ -71,6 +71,13 @@ export class AgentLinkController extends Context.Service<
                 return { issue: yield* runs.issueFor(agent, input.id) };
               }),
             ),
+          file: (input) =>
+            refusing(
+              Effect.gen(function* fileCall() {
+                yield* owner;
+                return { issue: yield* edit.file(agent, input) };
+              }),
+            ),
           split: (input) =>
             refusing(
               Effect.gen(function* splitCall() {

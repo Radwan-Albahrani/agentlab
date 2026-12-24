@@ -30,6 +30,7 @@ import {
   useNow,
   ChipMenu,
   FormSheet,
+  BoardGlyph,
   GlyphTile,
   Inline,
   Kbd,
@@ -80,7 +81,7 @@ export function BoardSwitch({
     ...ordered.map((b) => ({
       value: b.key,
       label: b.name,
-      icon: <Icon name={b.kind === 'private' ? 'lock' : 'board'} />,
+      icon: <BoardGlyph linear={b.linear} agents={b.agents} icon={b.kind === 'private' ? 'lock' : 'board'} />,
       // short, so the board's name keeps the row on a narrow phone
       hint: `${b.counts.open} open`,
       keywords: [b.key],
@@ -875,14 +876,8 @@ export function commands({
     ...all.boards
       .filter((b) => b.key !== d.board.key)
       .map((b) => ({
-        ...run(
-          `board:${b.key}`,
-          `Go to ${b.name}`,
-          b.kind === 'private' ? 'lock' : 'board',
-          () => undefined,
-          b.key,
-          'Boards',
-        ),
+        ...run(`board:${b.key}`, `Go to ${b.name}`, 'board', () => undefined, b.key, 'Boards'),
+        icon: <BoardGlyph linear={b.linear} agents={b.agents} icon={b.kind === 'private' ? 'lock' : 'board'} />,
         to: `/docket/${b.key}`,
       })),
     ...d.issues.map((c) => ({

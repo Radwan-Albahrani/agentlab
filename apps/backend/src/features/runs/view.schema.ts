@@ -72,6 +72,12 @@ export const runView = sqliteTable(
   ],
 );
 
+// The runs an agent filed an issue for, kept when the issue is deleted: asked again, it is never filed a second time.
+export const runFiled = sqliteTable('run_filed', {
+  runId: text('run_id').primaryKey(),
+  agent: text().notNull(),
+});
+
 // What a request carries besides its kind: a decide's ask and the text of the ask it answered, a stop that waits for
 // its owner's yes, a steer's comment.
 export const RequestPayload = z.looseObject({

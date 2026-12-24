@@ -32,7 +32,8 @@ export const CONTINUES = 5; // a turn T3's restarts cut (and T3 did not continue
 export const PipelineContext = z.looseObject({
   settings: PipelineSettings,
   attempt: z.number(),
-  rounds: z.number(), // fix rounds used in this attempt
+  rounds: z.number(), // fix rounds used in this attempt (an answer after they ran out starts them again)
+  reviews: z.number(), // reviews asked again in this attempt: each one's hand-over has an id of its own
   blockedFrom: Stage.nullable(),
   verdict: z.enum(['', 'approve', 'changes']),
   risky: z.boolean(), // the plan touches something risky (or says high risk)
@@ -69,6 +70,7 @@ export type PipelineEvent =
   // goes to the merge; the others go to a fix round (or to the owner once the rounds ran out)
   | { type: 'reviewed'; verdict: 'approve' | 'changes'; open?: number; ciFailing?: boolean }
   | { type: 'fixed' }
+  | { type: 'moved' } // an approved PR has commits its review did not see: it is reviewed again
   | { type: 'merge_answer'; yes: boolean }
   | { type: 'auto_merge'; lowRisk: boolean } // merge setting low_risk: the agent checked CI, risk and files
   | { type: 'merged' } // by the run, or by someone on GitHub
@@ -242,6 +244,7 @@ export const pipeline = setup({
     rememberVerdict: assign({ verdict: ({ event }) => (event.type === 'reviewed' ? event.verdict : '') }),
     rememberHold: assign({ hold: ({ event }) => (event.type === 'stalled' ? event.why : '') }),
     clearHold: assign({ hold: '' as const }),
+    countReview: assign({ reviews: ({ context }) => context.reviews + 1 }),
     countRound: assign({ rounds: ({ context }) => context.rounds + 1 }),
     resetRounds: assign({ rounds: 0 }),
     freshTries: assign({ sendBacks: 0, reminders: 0, continues: 0, hold: '' as const }),
@@ -255,6 +258,7 @@ export const pipeline = setup({
     nextAttempt: assign({
       attempt: ({ context }) => context.attempt + 1,
       rounds: 0,
+      reviews: 0,
       verdict: '',
       blockedFrom: null,
       halts: 0,
@@ -273,6 +277,7 @@ export const pipeline = setup({
     settings: input.settings,
     attempt: input.attempt ?? 1,
     rounds: 0,
+    reviews: 0,
     blockedFrom: null,
     verdict: '',
     risky: false,
@@ -347,6 +352,7 @@ export const pipeline = setup({
           { target: 'blocked', actions: ['rememberVerdict', { type: 'blockFrom', params: { from: 'reviewing' } }] },
         ],
         review_fallback: { actions: owe({ effect: 'startReview' }) },
+        moved: { actions: ['countReview', owe({ effect: 'startReview' })] }, // a push during the agent's own review
         question: QUESTION('reviewing'),
         ...STOPPABLE,
       },
@@ -354,7 +360,7 @@ export const pipeline = setup({
     fixing: {
       ...watched('fixing'),
       on: {
-        fixed: { target: 'reviewing', actions: owe({ effect: 'startReview' }) },
+        fixed: { target: 'reviewing', actions: ['countReview', owe({ effect: 'startReview' })] },
         question: QUESTION('fixing'),
         ...STOPPABLE,
       },
@@ -364,6 +370,7 @@ export const pipeline = setup({
         merge_answer: [{ guard: 'mergeYes', target: 'merging', actions: owe({ effect: 'merge' }) }, {}], // a no leaves it open
         auto_merge: { guard: 'mayAutoMerge', target: 'merging', actions: owe({ effect: 'merge' }) },
         merged: { target: 'merged' },
+        moved: { target: 'reviewing', actions: ['countReview', owe({ effect: 'startReview' })] },
         ...STOPPABLE,
       },
     },
@@ -400,6 +407,7 @@ export const SavedRun = z.looseObject({
   halt: z.enum([...HaltShown.options, 'halting']).optional(),
   stuck: z.literal(true).optional(),
   context: PipelineContext.partial({
+    reviews: true,
     halts: true,
     checks: true,
     haltWhy: true,
@@ -437,6 +445,7 @@ export function save(snapshot: PipelineSnapshot): SavedRun {
 
 export function restore(saved: SavedRun): PipelineSnapshot {
   const context = PipelineContext.parse({
+    reviews: saved.context.rounds, // saved before it was counted: its hand-overs were named after the rounds
     halts: 0,
     checks: 0,
     haltWhy: '',

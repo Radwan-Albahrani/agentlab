@@ -13,7 +13,10 @@ import { EFFECT_LANES, EFFECT_STATES, Owed } from './utils/owed.ts';
 export const ISSUE_CONTENT = ['title', 'body', 'labels', 'priority', 'board.key', 'board.name'] as const;
 
 // A stored dispatch: the start-run input, its issue whole (tried first, so its content is kept) or trimmed to ids.
-const StoredDispatch = toAgent.startRun.input.extend({ issue: z.union([IssueBrief, IssueRef]) });
+const StoredDispatch = toAgent.startRun.input.extend({
+  issue: z.union([IssueBrief, IssueRef]),
+  followed: z.string().optional(),
+});
 
 // A Docket pipeline run in this agent: the service's dispatch and the machine's persisted snapshot. What is read from
 // them (its stage, issue, board and project) is a generated column of the JSON that holds it, so each fact is stored

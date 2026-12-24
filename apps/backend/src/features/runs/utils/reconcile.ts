@@ -25,6 +25,7 @@ import {
   holdText,
   lowRisk,
   resumeTo,
+  reviewId,
   RESTART_GRACE_MS,
   risky,
   type Change,
@@ -402,7 +403,7 @@ function handedOver(
         return;
       }
       const p = plan.plan;
-      const parts = plan.parts;
+      const parts = run.dispatch.followed === undefined ? plan.parts : []; // a followed run does it all
       const facts = { ...run.facts, plan: p.plan, risk: p.risk, reasons: p.reasons, touches: p.touches, parts };
       const numbered = p.plan.map((s, n) => `${n + 1}. ${s}`).join('\n');
       const split = parts.length
@@ -503,12 +504,28 @@ function reviewed(
     const ci = pr?.ci ?? '';
     const clean = verdict === 'approve' && open === 0;
     const ladder = plan ? `\n${ladderLine(plan)}` : '';
+    // the agent's own review read the PR as it was when it began: an approval never covers a commit pushed since
+    const began = after.review.head || run.facts.reviewStart.head;
+    if (clean && after.reviewBy === 'agent' && pr?.head && pr.head !== began) {
+      yield* apply(
+        runId,
+        { type: 'moved' },
+        { detail: `New commits during its review: reviewing it again. ${summary}`.slice(0, 2000) },
+        (f) => {
+          change(f);
+          Object.assign(f, { holding: '' });
+          f.review.head = '';
+        },
+        'reviewing',
+      );
+      return;
+    }
     if (clean && ci === 'running') {
       const detail = `Review: approved. ${summary}${ladder}\nCI is still running: the merge waits for it`;
       yield* note(runId, { detail: detail.slice(0, 2000) }, (f) => {
         change(f);
         Object.assign(f, { holding: 'ci', ciLooks: 0, ci, autoTried: false });
-        if (!f.review.head) f.review.head = pr?.head ?? '';
+        if (!f.review.head) f.review.head = f.reviewStart.head;
       });
       return;
     }
@@ -538,8 +555,7 @@ function reviewed(
       { detail: said.slice(0, 2000), ask },
       (f) => {
         change(f);
-        // the agent's own review chat read the PR as it was at the verdict
-        if (verdict === 'approve' && !f.review.head) f.review.head = pr?.head ?? '';
+        if (verdict === 'approve' && !f.review.head) f.review.head = f.reviewStart.head;
         Object.assign(f, { ci, failing: pr?.failing ?? [], holding: '', autoTried: false });
       },
       'reviewing',
@@ -583,7 +599,7 @@ function holding(d: PipelineDeps, runId: string, run: Loaded): Look {
 function companionReview(d: PipelineDeps, runId: string, run: Loaded, limit: number | undefined): Look {
   return Effect.gen(function* companionReview() {
     const ctx = run.snapshot.context;
-    const id = `${runId}-a${ctx.attempt}-r${ctx.rounds}-review`;
+    const id = reviewId(runId, ctx);
     const reviews = yield* ReviewsService;
     let row = yield* reviews.get(id);
     if (!row) return d.pollMs; // its startReview effect makes it
@@ -621,7 +637,8 @@ function companionReview(d: PipelineDeps, runId: string, run: Loaded, limit: num
     if (row.state === 'done' && (row.verdict === 'approve' || row.verdict === 'changes')) {
       const { summary, url, head, findings } = row;
       yield* reviewed(runId, run, row.verdict, summary, (f) => {
-        f.review = { summary, findings: [], url, head, open: findings }; // they are on GitHub, in its published review
+        // one that names no commit reviewed the one it was handed; its findings are on GitHub, in its published review
+        f.review = { summary, findings: [], url, head: head || f.reviewStart.head, open: findings };
       });
       return d.pollMs;
     }
@@ -656,6 +673,13 @@ function mergeOk(runId: string, run: Loaded): Look {
         },
         'merge_ok',
       );
+      return MERGE_LOOK_MS;
+    }
+    if (pr?.head && pr.head !== run.facts.review.head) {
+      // a change asked in one of its chats goes on: reviewed once that is done, not at each commit
+      if ((yield* chatsOf(run)).some((c) => c.runs.going.length)) return MERGE_LOOK_MS;
+      const detail = 'New commits since its review: reviewing it again';
+      yield* apply(runId, { type: 'moved' }, { detail }, undefined, 'merge_ok');
       return MERGE_LOOK_MS;
     }
     const rule = run.snapshot.context.settings.merge;

@@ -43,7 +43,7 @@ const STOP = { stopped: 'dismissed' } as const;
 const MATRIX: [FixState, Partial<Record<FixEvent['type'], FixState>>][] = [
   ['triage', { verdict: 'drafting', covered: 'dismissed', failed: 'failed', ...STOP }],
   ['drafting', { pr_opened: 'pr_open', adopted: 'pr_open', adopted_merged: 'merged', failed: 'failed', ...STOP }],
-  ['pr_open', { reviewed: 'reviewed', review_skipped: 'reviewed', failed: 'failed', ...STOP }],
+  ['pr_open', { reviewed: 'reviewed', review_skipped: 'reviewed', merged: 'merged', failed: 'failed', ...STOP }],
   ['reviewed', { offered: 'waiting_owner', ...STOP }],
   ['waiting_owner', { merge: 'merging', decline: 'declined', merged: 'merged', moved: 'pr_open', ...STOP }],
   ['changes_asked', { decline: 'declined', merged: 'merged', moved: 'pr_open', ...STOP }],
@@ -67,8 +67,13 @@ const ADOPTED: [FixState, Partial<Record<FixEvent['type'], FixState>>][] = [
   ['merged', { released: 'released' }],
 ];
 
+// an own fix is a run's; an adopted PR has none
 const at = (state: FixState, adopted = false) =>
-  restoreFix(state, { ...freshFix().context, adopted: adopted ? { by: 'yosef-gh', title: 'fix: guard' } : null });
+  restoreFix(state, {
+    ...freshFix().context,
+    run: adopted ? '' : 'fix-run',
+    adopted: adopted ? { by: 'yosef-gh', title: 'fix: guard' } : null,
+  });
 
 describe('the fix machine', () => {
   test('it knows every state it keeps, and the matrix tries each', () => {

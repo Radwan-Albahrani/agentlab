@@ -87,6 +87,7 @@ export async function size(gh: Gh, ask: Ask, pr: Pr, reviews: Reviews = 'orchest
 export interface BriefOptions {
   pr: { repo: string; number: number; url: string } | null;
   issue: { identifier: string; title: string };
+  kind?: string; // what the issue is, when Docket has none
   box: string; // the run's folder: context.md and review.json
   plan: Plan | null; // null: the agent's default model, no lanes
   models: Models;
@@ -100,9 +101,9 @@ const PLAIN = (box: string): string =>
   'would merge.';
 
 // The review chat's first message: the ladder's brief (lanes, advisor, guard) with Docket's hand-over, review.json.
-export function brief({ pr, issue, box, plan, models }: BriefOptions): string {
+export function brief({ pr, issue, kind = 'Docket issue', box, plan, models }: BriefOptions): string {
   const name = pr ? `${pr.repo}#${pr.number}` : '';
-  const intro = `Review pull request ${name} (${pr?.url ?? ''}) for Docket issue ${issue.identifier}: "${issue.title}".`;
+  const intro = `Review pull request ${name} (${pr?.url ?? ''}) for ${kind} ${issue.identifier}: "${issue.title}".`;
   if (!plan) return `${intro}\n${PLAIN(box)}`;
   const code = `This chat's worktree has the PR's branch checked out.${
     pr ? ` The diff under review is \`gh pr diff ${pr.number} -R ${pr.repo}\`.` : ''

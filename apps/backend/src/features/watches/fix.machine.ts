@@ -1,6 +1,6 @@
-// A hit's way to a fix, as a machine: triage (the wake reads the evidence) -> drafting (the same chat, on the default
-// model, writes the fix in its own worktree) -> pr_open (a draft PR as the owner) -> reviewed (the companion's review as
-// its GitHub App, or the agent's own) -> waiting_owner (one card: Merge / Not now) -> merging (6 s for an Undo) ->
+// A hit's way to a fix, as a machine: triage (the wake reads the evidence) -> drafting (a run plans and writes it,
+// fix-runs.ts) -> pr_open (its draft PR as the owner, going back and forth with its review) -> reviewed (approved with
+// nothing left open and CI not failing) -> waiting_owner (one card: Merge / Not now) -> merging (6 s for an Undo) ->
 // merge_running (GitHub merges it; no Undo) -> merged. A head that moves while it waits for the owner (they asked for a
 // change) is reviewed and offered again (moved, a new round). Triage may end
 // it at once (dismissed: noise or not this PR, or an issue of this PR that another issue's fix PR covers: coveredBy);
@@ -47,6 +47,14 @@ export const FixContext = z.looseObject({
   findings: z.string().default(''), // what the review of an adopted PR found
   releasedAt: z.number().default(0), // epoch ms an adopted PR reached production, 0 before
   round: z.number().default(0), // how many times its head moved after a review: each round has a review of its own
+  run: z.string().default(''), // the run that makes it ('' : none, such as a colleague's PR)
+  leftRun: z.string().default(''), // the run it had before a colleague's PR was adopted: a Resume goes back to it
+  card: z.string().default(''), // the run's issue on the hub ('' : it has none)
+  chats: z.array(z.string()).default([]), // the run's chats, the one that wrote it first
+  asked: z.string().default(''), // the run's question the owner has now ('' : none)
+  question: z.string().default(''), // that question, in the watch's words
+  nudges: z.number().default(0), // how often its stuck chat was told to go on
+  ci: z.boolean().default(false), // CI was green when it was offered
 });
 export type FixContext = z.infer<typeof FixContext>;
 
@@ -69,8 +77,19 @@ export type FixEvent =
   | { type: 'merge_failed'; why: string }
   | { type: 'decline'; by: string }
   | { type: 'failed'; why: string }
-  | { type: 'late' } // its PR came after all, once the watch had given it up
-  | { type: 'stopped'; why: string }; // the owner stopped the watch: nothing more runs or is offered
+  | { type: 'stopped'; why: string } // the owner stopped the watch: nothing more runs or is offered
+  | { type: 'resumed' }; // the owner resumed its run on the card: the watch goes on with it
+
+// The owner handed the run back to the agent: from a colleague's PR it had adopted, to its own run's draft; else where
+// its PR is open already, or back to drafting.
+const BACK = { guard: 'leftARun', target: 'drafting', actions: ['back', 'again'] } as const;
+const RESUMED = {
+  resumed: [
+    BACK,
+    { guard: 'runWithPr', target: 'pr_open', actions: 'again' },
+    { guard: 'runAlone', target: 'drafting', actions: 'again' },
+  ],
+} as const;
 
 // Every fix not yet merging on GitHub ends with its watch.
 const STOPPED = { stopped: { target: 'dismissed', actions: 'why' } } as const;
@@ -81,10 +100,23 @@ export const fixMachine = setup({
     ours: ({ event }) => event.type === 'verdict' && event.verdict === 'ours',
     adopted: ({ context }) => context.adopted !== null,
     own: ({ context }) => context.adopted === null,
-    wasOurs: ({ context }) => context.verdict === 'ours',
-    asksChanges: ({ context }) => context.adopted !== null && context.review === 'changes',
+    noRun: ({ context }) => context.run === '', // the watch reviews its PR itself
+    asksChanges: ({ context }) => context.run === '' && context.review === 'changes',
+    leftARun: ({ context }) => context.leftRun !== '',
+    runWithPr: ({ context }) => context.run !== '' && context.pr !== null,
+    runAlone: ({ context }) => context.run !== '' && context.pr === null,
   },
   actions: {
+    again: assign({
+      review: '' as const,
+      reviewUrl: '',
+      findings: '',
+      why: '',
+      asked: '',
+      question: '',
+      nudges: 0,
+    }),
+    back: assign(({ context }) => ({ run: context.leftRun, leftRun: '', adopted: null, pr: null, sha: '' })),
     verdict: assign(({ event }) =>
       event.type === 'verdict' ? { verdict: event.verdict, summary: event.summary.slice(0, 2000) } : {},
     ),
@@ -126,7 +158,6 @@ export const fixMachine = setup({
             ? { by: event.mergedBy }
             : {},
     ),
-    clearWhy: assign({ why: '' }),
     why: assign(({ event }) => ('why' in event ? { why: event.why.slice(0, 500) } : {})),
   },
 }).createMachine({
@@ -147,6 +178,14 @@ export const fixMachine = setup({
     findings: '',
     releasedAt: 0,
     round: 0,
+    run: '',
+    leftRun: '',
+    card: '',
+    chats: [],
+    asked: '',
+    question: '',
+    nudges: 0,
+    ci: false,
   },
   states: {
     triage: {
@@ -173,10 +212,11 @@ export const fixMachine = setup({
       on: {
         reviewed: { target: 'reviewed', actions: 'reviewed' },
         review_skipped: { target: 'reviewed', actions: 'reviewed' },
-        moved: { guard: 'adopted', actions: 'moved' }, // the head moved while it was being reviewed
-        merged: { guard: 'adopted', target: 'merged' }, // merged on GitHub before the review was done
-        decline: { guard: 'adopted', target: 'declined', actions: 'by' }, // closed on GitHub
+        moved: { guard: 'noRun', actions: 'moved' }, // the head moved while it was being reviewed
+        merged: { target: 'merged' }, // merged on GitHub before the review was done
+        decline: { guard: 'noRun', target: 'declined', actions: 'by' }, // closed on GitHub
         failed: { target: 'failed', actions: 'why' },
+        resumed: BACK,
         ...STOPPED,
       },
     },
@@ -192,6 +232,7 @@ export const fixMachine = setup({
         decline: { target: 'declined', actions: 'by' },
         merged: { target: 'merged' }, // the owner merged it on GitHub
         moved: { target: 'pr_open', actions: 'moved' }, // the owner asked for a change, or a colleague pushed
+        ...RESUMED, // offered, then the owner stopped and resumed its run: the offer is withdrawn
         ...STOPPED,
       },
     },
@@ -200,6 +241,7 @@ export const fixMachine = setup({
         decline: { target: 'declined', actions: 'by' },
         merged: { target: 'merged' }, // the owner merged it on GitHub anyway
         moved: { target: 'pr_open', actions: 'moved' },
+        resumed: BACK,
         ...STOPPED,
       },
     },
@@ -220,14 +262,15 @@ export const fixMachine = setup({
     merged: { on: { released: { guard: 'adopted', target: 'released', actions: 'released' } } },
     released: { on: { confirmed: { target: 'confirmed' } } },
     confirmed: { type: 'final' },
-    dismissed: { type: 'final' },
+    dismissed: { on: RESUMED }, // one with a run was ended by the owner's Stop on the watch
     declined: {
       on: {
         merged: { guard: 'own', target: 'merged' }, // the owner merged it on GitHub after all
         moved: { guard: 'own', target: 'pr_open', actions: 'moved' }, // "Not now", then the owner had it changed
+        ...RESUMED, // "Not now", then the owner resumed its run: they want it after all
       },
     },
-    failed: { on: { late: { guard: 'wasOurs', target: 'drafting', actions: 'clearWhy' } } },
+    failed: { on: RESUMED },
   },
 });
 
@@ -246,6 +289,14 @@ export function completeFix(context: FixContext): FixContext {
     findings: context.findings || '',
     releasedAt: context.releasedAt || 0,
     round: context.round || 0,
+    run: context.run || '',
+    leftRun: context.leftRun || '',
+    card: context.card || '',
+    chats: Array.isArray(context.chats) ? context.chats : [],
+    asked: context.asked || '',
+    question: context.question || '',
+    nudges: context.nudges || 0,
+    ci: context.ci || false,
   };
 }
 

@@ -1,6 +1,6 @@
 // Every way a T3 call fails, as a tagged error (what callers branch on, with catchTag) carrying an evlog structured error
 // (what the log says: why it happened and how to fix it). One catalog for every service that controls T3.
-import { errorText } from '@agentlab/core/text-rules';
+import { errorText, saysUnreachable } from '@agentlab/core/text-rules';
 import { Data } from 'effect';
 import { defineErrorCatalog, type EvlogError } from 'evlog';
 
@@ -98,10 +98,7 @@ export type T3Error = T3Unreachable | T3Refused | ChatGone | NotSettled | Worktr
 
 // A failed call's words: a socket that dropped, a server that is down or a timeout is T3 unreachable; anything else
 // is T3's refusal.
-const UNREACHABLE =
-  /ECONNREFUSED|ConnectionRefused|ECONNRESET|EPIPE|socket|closed|timed? ?out|not running|unavailable|fetch failed|Unable to connect/i;
-
 export function failure(label: string, error: unknown): T3Unreachable | T3Refused {
   const why = `${label}: ${errorText(error)}`.slice(0, 300);
-  return UNREACHABLE.test(why) ? T3Unreachable.of(why) : T3Refused.of(why);
+  return saysUnreachable(why) ? T3Unreachable.of(why) : T3Refused.of(why);
 }

@@ -83,6 +83,8 @@ export const toDocket = {
         // why a queued run has not started yet (none: nothing holds it); on a running stage, a usage limit holding its
         // chat (null: it lifted; none: left as it was), told on its own so the stage's detail stays
         wait: RunWait.nullable().optional(),
+        // the first report of a run that went on before Docket knew it (filed late): any stage is taken
+        caughtUp: z.boolean().optional(),
         // a stopped or failed run's issue has a chat to go back to (sent with every such report; none: not said)
         resumable: Resumable.optional(),
         // the same, and why the run is over and by whom, kept by the agent's run as it ends (none: an agent from before;
@@ -101,6 +103,14 @@ export const toDocket = {
     path: 'issue',
     input: z.object({ id: Id }),
     output: z.object({ issue: IssueBrief.nullable() }),
+  }),
+  // something the agent found and works on by itself (a PR watch's problem): an issue on its owner's own board, assigned
+  // to the agent, with the run the agent starts for it under runId; the same call again gives the same issue
+  file: call({
+    method: 'POST',
+    path: 'file',
+    input: z.object({ runId: Id, title: z.string().min(1).max(200), body: z.string().max(20_000) }),
+    output: z.object({ issue: IssueBrief }),
   }),
   // a plan the owner OK'd with parts: each later part becomes a sub-issue of the run's issue, made once per key
   split: call({
