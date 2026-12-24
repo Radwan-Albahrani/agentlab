@@ -157,6 +157,8 @@ export interface Transport {
   // Everyone the owner could write to in this app, with what it knows of each, for the people list; [] where the app
   // can't say yet (not connected, a list not read yet).
   addressBook(): AddressEntry[];
+  // Reads the app's contacts again now, for the next addressBook(); absent where the app tells of changes itself.
+  refreshContacts?(): Promise<void>;
   dmOwner(): string;
   openDm(uid: string): Promise<string>;
   isDm(channel: string): boolean;

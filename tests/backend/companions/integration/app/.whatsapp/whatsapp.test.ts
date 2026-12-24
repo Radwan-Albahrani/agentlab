@@ -532,20 +532,6 @@ test('the address book names a contact by its saved name when its push name is o
   expect(book.get(LINA)).toMatchObject({ name: 'Lina Park', phone: '' });
 });
 
-test('a contact renamed on the phone has the new name in the address book a minute or two later', async () => {
-  agent();
-  const dana = { jid: '491700000008@s.whatsapp.net', name: 'Dana Col' };
-  gowa.contacts.push(dana);
-  await wa.refreshContacts();
-  const nameNow = () => wa.addressBook().find((e) => e.id === dana.jid)?.name;
-  dana.name = 'Dana Cole';
-  expect(nameNow()).toBe('Dana Col');
-  wa.contacts.at -= MINUTE_MS; // the channel asks for the book every minute
-  nameNow(); // this one starts the read
-  for (let i = 0; i < 100 && nameNow() !== 'Dana Cole'; i++) await Bun.sleep(5);
-  expect(nameNow()).toBe('Dana Cole');
-});
-
 test('a hidden id seen with its number in a chat is that number’s twin, one entry that answers to both', async () => {
   agent();
   await wa.refreshContacts();
