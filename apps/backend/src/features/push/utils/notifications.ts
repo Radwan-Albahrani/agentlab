@@ -1,5 +1,6 @@
 // The Notifications page: the person's own phone, their agents being watched and their recent pushes.
 import { AlertKind } from '@agentlab/core/host';
+import { Finished } from '@agentlab/core/notify';
 import { asString as str } from '@agentlab/platform/utils/json';
 import { ownerOf } from '@agentlab/platform/cluster';
 import { person, shownProfiles, type Ctx, type Json, type View, type ViewServices } from '@/features/display/index.ts';
@@ -8,7 +9,7 @@ import { ping, type Result } from './bark.ts';
 import { sendNow } from './senders.ts';
 import { DEFAULTS } from './settings.ts';
 
-const ACTS = new Set(['test', 'mute', 'encrypt', 'minutes', 'enckey', 'key', 'unlink', 'alert']);
+const ACTS = new Set(['test', 'mute', 'encrypt', 'minutes', 'finished', 'enckey', 'key', 'unlink', 'alert']);
 
 // The signed-in person's own phone: its settings, their agents being watched, and their own recent pushes.
 export async function notifications(v: View): Promise<Json> {
@@ -33,6 +34,7 @@ export async function notifications(v: View): Promise<Json> {
     settings: {
       deviceKey: s.device_key,
       minMinutes: s.min_minutes,
+      finished: s.finished,
       muted: s.muted,
       encrypt: s.encrypt,
       encKey: s.enc_key,
@@ -76,6 +78,12 @@ export async function notification(h: ViewServices, ctx: Ctx, act: string, b: Js
     case 'minutes': {
       const n = Math.trunc(Number(b['minutes']) || 3);
       push.update(who, { min_minutes: Math.max(0, Math.min(240, n)) });
+      return 'Saved.';
+    }
+    case 'finished': {
+      const finished = Finished.safeParse(b['finished']);
+      if (!finished.success) throw new Refusal('Which finished chats?');
+      push.update(who, { finished: finished.data });
       return 'Saved.';
     }
     case 'alert': {

@@ -54,7 +54,7 @@ export const ENTRIES: Record<string, string[]> = {
   ),
   docket: words('people boards issues comments files linear agent-link runs mentions companions inbox docket-mcp'),
   accounts: words(
-    'agent-settings agents sign-ins models connectors code-index workspace pairing chats waits runs mentions reviews watches agent-link docket-mcp companions channels github keepalive qa-kits',
+    'agent-settings agents sign-ins models connectors code-index workspace pairing chats waits runs mentions reviews watches agent-link docket-mcp companions channels github keepalive qa-kits notify',
   ),
   companion: words('companions tasks cases posts outbox channels chats chat-state reviews github watches jobs briefs'),
   channels: words('channels'),
@@ -63,7 +63,9 @@ export const ENTRIES: Record<string, string[]> = {
     'alerts channels cleanup companions deps deploys events jobs secrets stacks storage t3-frontend throttle',
   ),
   't3-frontend': words('t3-frontend'),
-  'agent-tools': words('agent-settings cleanup throttle toolbox watches channels companions review-guard reviews'),
+  'agent-tools': words(
+    'agent-settings cleanup throttle toolbox watches channels companions review-guard reviews notify',
+  ),
 };
 
 const CONSOLE = /\bconsole\.\w+/;

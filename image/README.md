@@ -44,7 +44,7 @@ Connect had trusted (one log line with the count, no identities) and keeps `~/.c
 hub's card and `agentctl doctor` warn from. The host's firewall also drops an agent's traffic to port 7844, T3 Connect's
 tunnel.
 
-Skills: `skills/companion`, `skills/helper-tool`, `skills/review` and `skills/watch` are installed on every start into
+Skills: `skills/companion`, `skills/helper-tool`, `skills/notify`, `skills/review` and `skills/watch` are installed on every start into
 `~/.claude/skills/` and `$CODEX_HOME/skills/` (default `~/.codex/skills/`), marked `.agentlab-managed`; a same-named
 folder without that marker is left alone.
 
@@ -71,6 +71,9 @@ A chat's first message waits up to 2 seconds for MCP servers that are still conn
 `claude-managed-settings.json` takes the connectors with a token of their own out of that wait: Claude Code lists their
 tools as it saved them last (refreshed in the background, dropped after 4 hours) and connects on the first call. It
 doesn't save those signed in through `connector-headers`, nor local servers: they still connect at the start.
+
+`notify "<text>"` (`skills/notify`, `notify --help`) pushes a short note to the agent's own owner, on their iPhone and
+browsers, through the Accounts app and the hub.
 
 Commands for the agents: `android-emulator` (start/stop/status/wipe) and `companion` (list/status/logs/test/restart/
 stop/start the companions whose code lives in `/workspace/companions/<name>`; start/stop/restart are requests the

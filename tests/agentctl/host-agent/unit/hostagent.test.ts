@@ -899,6 +899,12 @@ describe('Apply', () => {
     }
     mkdirSync(paths.codeIndexCache, { mode: 0o700 });
     for (const name of hostagent.WRAPPERS) symlinkSync(join(REPO, 'image', name), `${d}/hostagent/bin/${name}`);
+    writeIfChanged(`${d}/hostagent/bin/notify`, hostagent.notifyShim());
+    chmodSync(`${d}/hostagent/bin/notify`, 0o755);
+    for (const dir of hostagent.SKILL_DIRS) {
+      mkdirSync(`${hostAgent.home}/${dir}`, { recursive: true });
+      symlinkSync(hostagent.NOTIFY_SKILL, `${hostAgent.home}/${dir}/notify`);
+    }
     const program = binOf(cfg, PIN);
     mkdirSync(dirname(program), { recursive: true });
     writeFileSync(program, '');

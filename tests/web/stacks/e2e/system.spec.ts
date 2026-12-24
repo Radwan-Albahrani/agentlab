@@ -149,6 +149,7 @@ test('notifications: this device, linking an iPhone, and the homelab alerts @one
   await settled(page);
   await expect(group(page, 'On this device').getByRole('switch', { name: 'Notify me here' })).toBeVisible();
   await expect(group(page, 'Link your iPhone')).toContainText('Install Bark');
+  await expect(group(page, 'Finished chats').getByRole('radio', { name: 'Every chat' })).toBeChecked();
   await expect(group(page, 'Homelab alerts').getByRole('switch', { name: 'Memory pressure' })).toBeChecked();
 });
 

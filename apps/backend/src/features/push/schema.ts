@@ -2,6 +2,7 @@
 // of what was sent to it, and what the senders have already sent (so a restart sends nothing twice).
 import { check, index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { ALERT_KINDS } from '@agentlab/core/host';
+import { FINISHED } from '@agentlab/core/notify';
 import { oneOf } from '@agentlab/platform/db';
 import { rowOwners } from '@/features/people/index.ts';
 
@@ -30,6 +31,7 @@ export const barkDevices = sqliteTable('bark_devices', {
   sound: text('sound').notNull(),
   muted: integer('muted', { mode: 'boolean' }).notNull(),
   minMinutes: integer('min_minutes').notNull(),
+  finished: text('finished', { enum: FINISHED }).notNull().default('every'),
   encrypt: integer('encrypt', { mode: 'boolean' }).notNull(),
   encKey: text('enc_key').notNull(),
   encIv: text('enc_iv').notNull(),
@@ -70,7 +72,8 @@ export const notifyLog = sqliteTable(
 
 // What a sender has sent or seen: kind 'web-push' (key '<email>\n<case>': a case waiting at the last look), 'alert'
 // (key: the notice id, at_ms its time), 'ping-runs' and 'ping-requests' (key: the agent, at_ms its watermark),
-// 'ping-thread' (key: the chat, at_ms its last ping).
+// 'ping-thread' (key: the chat, at_ms its last ping), 'note' (key '<agent>/<id>': a note delivered) and 'note-thread'
+// (key: the chat, at_ms when it last sent one).
 export const sent = sqliteTable(
   'sent',
   {
