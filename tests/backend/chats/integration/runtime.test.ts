@@ -38,7 +38,10 @@ describe('a T3 that never ran', () => {
     expect(await call('GET', runtime.inflight.path)).toEqual({ status: 200, body: { runs: [] } });
     expect(await call('GET', runtime.projects.path)).toEqual({ status: 200, body: { projects: [] } });
     expect(await call('GET', runtime.worktrees.path)).toEqual({ status: 200, body: { known: false, trees: {} } });
-    expect(await call('GET', runtime.sessions.path)).toEqual({ status: 200, body: { known: false, sessions: [] } });
+    expect(await call('GET', runtime.sessions.path)).toEqual({
+      status: 200,
+      body: { known: false, sessions: [], own: [], helpers: [] },
+    });
     const live = await call('GET', runtime.activity.path);
     expect(live.status).toBe(200);
     expect(live.body).toMatchObject({ environment: '', newest: '', running: 0 });
