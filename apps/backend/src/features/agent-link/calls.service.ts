@@ -43,6 +43,8 @@ export class AgentLinkCallsService extends Context.Service<
               return yield* Effect.tryPromise({ try: () => agent.decide(d.input), catch: (e) => e });
             case 'stopRun':
               return yield* Effect.tryPromise({ try: () => agent.stopRun(d.input), catch: (e) => e });
+            case 'watchMerged':
+              return yield* Effect.tryPromise({ try: () => agent.watchMerged(d.input), catch: (e) => e });
           }
         }),
       unreached: (d, why) => (d.call === 'runMention' ? mentionReports.unreached(d, why) : runs.unreached(d, why)),

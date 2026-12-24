@@ -84,6 +84,7 @@ import { IssueList } from '@/features/docket/components/IssueList';
 import { TodoList } from '@/features/docket/components/TodoList';
 import { useShell, type IssuePreset } from '@/shared/hooks/shell';
 import IssuePage, { Decision } from './Issue';
+import { MergedWork } from './MergedWork';
 import { ImportLinear } from './ImportLinear';
 import { MoveIssues, moveTargets, PropSheet, useStopFirst, type PickKind } from './picks';
 import {
@@ -316,6 +317,9 @@ function useDebounced<T>(value: T, ms: number): T {
   }, [value, ms]);
   return settled;
 }
+
+// one function for every draw, so a memoised card stays put
+const watching = (card: DocketCard) => <MergedWork card={card} />;
 
 /** The latest value in a ref, for a listener added once. */
 function useLatest<T>(value: T) {
@@ -707,6 +711,7 @@ function BoardView({
     onSelect: canEdit ? onSelect : undefined,
     onMove: canEdit ? onMove : undefined,
     onStatus: canEdit ? onStatus : undefined,
+    watching,
     onOpen,
     onAssign: canEdit && mine ? onAssign : undefined,
     onCreate: canEdit ? onCreate : undefined,

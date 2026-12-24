@@ -193,6 +193,7 @@ export interface StartIn {
   hours?: number | undefined;
   called?: Called | undefined;
   by: string;
+  once?: boolean | undefined; // an automatic start: none when the pull request was ever watched
 }
 
 export function start(d: WatchDeps, input: StartIn) {
@@ -247,13 +248,16 @@ export async function startMany(d: WatchDeps, input: StartManyIn) {
 async function startOne(d: WatchDeps, input: StartIn, batch: string, inBatch = false) {
   const ref = prRef(input.pr);
   if (!ref) throw refuse(400, 'Give a pull request link, or owner/repo#123.');
-  const going = store
-    .allWatches(d, 200)
-    .find((w) => w.repo === ref.repo && w.number === ref.number && !watchOver(w.state));
-  if (going) return { id: going.id, ...ref, hours: going.context.hours, again: true };
+  const had = () => d.repo.watchesOfPr(ref.repo, ref.number).find((w) => input.once === true || !watchOver(w.state));
+  const asThere = (w: store.WatchRow) => ({ id: w.id, ...ref, hours: w.context.hours, again: true });
+  const going = had();
+  if (going) return asThere(going);
   const pr = await prInfo(d.gh, ref.repo, ref.number).catch((error: unknown) => {
     throw refuse(502, why(error));
   });
+  // started meanwhile; from here to the row's insert nothing waits
+  const meanwhile = had();
+  if (meanwhile) return asThere(meanwhile);
   if (pr.state === 'CLOSED') throw refuse(409, `${ref.repo}#${ref.number} was closed without merging.`);
   const config = store.repoConfig(d, ref.repo);
   const hours = input.hours ?? config?.hours ?? 4;

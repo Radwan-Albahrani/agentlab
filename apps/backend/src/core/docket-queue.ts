@@ -25,6 +25,7 @@ import { Database, type Db } from './database.ts';
 import type { DocketJobsApi, JobInfo } from './docket-jobs.ts';
 import { Log } from './log.ts';
 import { DOCKET, failureLine } from './queue.ts';
+import { safeJobId } from './utils/ids.ts';
 import {
   DEFS,
   dispatch,
@@ -102,6 +103,8 @@ function idOf(d: DispatchData, now: number): string {
       return `decide-${d.request ?? `${d.input.runId}-${d.input.ask}-${now}`}`;
     case 'steer':
       return `steer-${d.comment}`;
+    case 'watchMerged':
+      return `watch-${safeJobId(`${d.agent}-${d.input.pr}`)}`; // once per pull request
   }
 }
 

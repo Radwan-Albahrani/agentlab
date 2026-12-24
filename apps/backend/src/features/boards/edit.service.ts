@@ -378,8 +378,9 @@ export class BoardsEditService extends Context.Service<
           if (values.agent && (yield* access.ownerOf(values.agent)) !== who.email) {
             return yield* refuse('Pick one of your own agents.');
           }
-          if (pipeline.autoPickup && !pipeline.agent) pipeline.agent = (yield* access.agentsOf(who.email))[0] ?? '';
-          if (pipeline.autoPickup && !pipeline.agent) return yield* refuse('You have no agent to pick issues up.');
+          const needsAgent = pipeline.autoPickup === true || pipeline.watch === true;
+          if (needsAgent && !pipeline.agent) pipeline.agent = (yield* access.agentsOf(who.email))[0] ?? '';
+          if (needsAgent && !pipeline.agent) return yield* refuse('You have no agent for this.');
           yield* repo.savePipeline(board.id, pipeline);
           // the pipeline looks at the board's ready issues
           yield* runsAbove.pickUp(board.id);

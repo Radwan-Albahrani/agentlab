@@ -11,6 +11,7 @@ export const DEFAULT_PIPELINE: PipelineSettings = {
   repo: '',
   agent: '',
   autoPickup: false,
+  watch: false,
 };
 
 export function pipelineOf(row: typeof boardPipeline.$inferSelect | null): PipelineSettings {
@@ -25,10 +26,12 @@ export function pipelineOf(row: typeof boardPipeline.$inferSelect | null): Pipel
     repo: row.repo,
     agent: row.agent,
     autoPickup: row.autoPickup,
+    watch: row.watch,
   };
 }
 
 // The row's columns for settings: the optional ones always have a value.
 export function pipelineValues(pipeline: PipelineSettings) {
-  return { ...pipeline, agent: pipeline.agent ?? '', autoPickup: pipeline.autoPickup ?? false };
+  const { agent = '', autoPickup = false, watch = false } = pipeline;
+  return { ...pipeline, agent, autoPickup, watch };
 }

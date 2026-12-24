@@ -116,6 +116,7 @@ export const Pipeline = z.object({
   // Ready issues that are unassigned or its agent's owner's go to the default agent by themselves, most urgent and
   // oldest first, within `wip`; never another person's, a blocked or a closed one
   autoPickup: z.boolean(),
+  watch: z.boolean(), // what the default agent's runs merge is watched to production by itself
 });
 export type Pipeline = z.infer<typeof Pipeline>;
 
@@ -243,6 +244,7 @@ export const IssueCard = z.object({
   picked: z.string(), // why its run's agent picked the repository it works in ('' : the board or project named it)
   ran: z.number().nullable(), // when its run last moved, ms (null: no run)
   waitsOn: z.enum(['', 'you', 'someone', 'stuck']),
+  watcher: z.string(), // the viewer's agent that can watch its merged pull request to production ('' : not offered)
   linear: z.object({ key: z.string(), url: z.string(), synced: z.enum(['', 'ok', 'pending', 'error']) }),
   archived: z.boolean(),
   created: z.number(),

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { Nudge, Page } from './accounts.ts';
 import { CompanionApp, CompanionState } from './hub-companions.ts';
 import { AgentOnline, ChatAppId, Convert, Pool, EpochMs, Stack } from './hub-parts.ts';
-import { GroupView, WatchView } from './watch.ts';
+import { GroupView, WatchRef, WatchView } from './watch.ts';
 
 export const Account = z.object({
   key: z.string(),
@@ -143,6 +143,7 @@ export const AgentWatch = WatchView.extend({
 export type AgentWatch = z.infer<typeof AgentWatch>;
 export const WatchesPage = z.object({
   watches: z.array(AgentWatch),
+  refs: z.array(WatchRef), // every watch ever by its pull request, the newest first
   // the one check chat every running watch shares, with its link
   group: GroupView.extend({ link: ChatLink }),
   connectors: z.array(z.string()),

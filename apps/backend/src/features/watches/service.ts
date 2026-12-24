@@ -1,7 +1,14 @@
 // What the owner and their companions do with the watches: the list the hub shows, what waits on the owner, a watch started,
 // a button pressed, and the notices a companion posts. A refusal the engine makes (a bad PR, a second
 // press) comes out as the Error it threw, with its HTTP status (the controller answers it).
-import type { ActInput, GroupView, Notice, WatchChat, WatchView } from '@agentlab/core/watch';
+import {
+  WatchRef,
+  type ActInput,
+  type GroupView,
+  type Notice,
+  type WatchChat,
+  type WatchView,
+} from '@agentlab/core/watch';
 import { Context, Effect, Layer } from 'effect';
 import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { WatchStepFailed } from './errors.ts';
@@ -35,10 +42,11 @@ const failed = (error: unknown): Error =>
 export class WatchesService extends Context.Service<
   WatchesService,
   {
-    // every watch the hub shows (one whose view fails is left out), the connectors a plan may read and the one check
-    // the running watches share, and each repository's own watch window in hours
+    // every watch the hub shows (one whose view fails is left out), every watch ever by its pull request, the
+    // connectors a plan may read, the one check the running watches share, and each repository's own window in hours
     readonly list: Effect.Effect<{
       watches: WatchView[];
+      refs: WatchRef[];
       connectors: string[];
       group: GroupView;
       repoHours: Record<string, number>;
@@ -105,6 +113,8 @@ export class WatchesService extends Context.Service<
         const group = yield* Effect.promise(() => groupOf(d));
         return {
           watches: views.filter((v) => v !== null),
+          // one row that breaks the contract never takes the list with it
+          refs: (yield* repo.refs()).filter((r) => WatchRef.safeParse(r).success),
           connectors: connectorList(d.ctx).map((c) => c.name),
           group,
           repoHours: yield* repo.repoHours(),

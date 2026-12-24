@@ -43,6 +43,7 @@ class FakeAgent {
       startRun: (input) => this.record('start-run', input),
       decide: (input) => this.record('decide', input),
       stopRun: (input) => this.record('stop-run', input),
+      watchMerged: (input) => this.record('watch-merged', input),
     };
     this.server = Bun.serve<Socket>({
       port: 0,

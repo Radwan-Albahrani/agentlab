@@ -565,6 +565,17 @@ export function activityOf(w: Watch, now = Date.now()): Entry[] {
 /** Over: done, stopped or ended (the list's second group). */
 export const watchOver = (w: Pick<Watch, 'state'>) => stateOver(w.state);
 
+/** The watch to show for a pull request, out of every watch ever: the one running, else the newest. */
+export function watchOfPr(read: Pick<WatchesPage, 'watches' | 'refs'>, pr: { repo: string; number: number }) {
+  const same = (w: { repo: string; number: number }) =>
+    w.number === pr.number && w.repo.toLowerCase() === pr.repo.toLowerCase();
+  const all = read.refs.filter(same); // newest first
+  const ref = all.find((w) => !stateOver(w.state)) ?? all[0];
+  if (!ref) return null;
+  const whole = read.watches.find((w) => w.id === ref.id);
+  return { id: ref.id, pill: whole ? watchPill(whole) : WATCH_STATE[ref.state] };
+}
+
 /** The agent page's row detail: how many are live, which PRs, and how many asks wait on the owner (the hub's count). */
 export function watchesLine(watches: Watch[], you: number): string {
   const live = watches.filter((w) => !watchOver(w));
