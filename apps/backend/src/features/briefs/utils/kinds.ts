@@ -153,13 +153,19 @@ export function noticeAbout(n: { watch: string; pr: string; title: string; about
   );
 }
 
-// A task's first brief when it goes on in the chat that did a PR watch's work, before the brief itself.
-export function inWatchChat(brief: string): string {
+// A task's first brief when it goes on in the chat that runs a PR watch, before the brief itself. `record`: the file with
+// all the watch knows.
+export function inWatchChat(brief: string, record: string): string {
   return (
-    'Your owner replied to a notice of the PR watch this chat works for. What you did for that watch, above, is your own' +
-    ' work: answer from it, and change it when they ask. When they want a fix PR of yours changed, push to its own branch' +
-    ' (never a second PR); once you are done, its new commit is reviewed and offered to them again, so do not ask for a' +
-    ` review or merge it. This message is not a step of the watch: write no file for it.\n\n${brief}`
+    'Your owner replied to a notice of the PR watch this chat runs. You know what was found, decided and built for it' +
+    `${record && ` (all of it is in ${record}, kept up to date: read it when something is no longer in this chat)`}, so answer` +
+    ' from that.\n\nKeep running it the same way: you decide, helpers dig. Work they ask for goes to a child thread, briefed' +
+    ' with what you know that bears on it, and you read its report, not its diffs, logs or query results. To change a fix' +
+    " PR of the watch, pass the owner's words to the child that wrote it (t3_thread_send: it still knows the code), or to a" +
+    " new one in a worktree of that PR's branch when it is gone. It pushes to the PR's own branch, never a second PR. Once" +
+    ' you are done, its new commit is reviewed and offered to them again, so do not ask for a review or merge it.' +
+    ' You answer the owner yourself, as below. This message is not a step of the watch: write no file for it.' +
+    `\n\n${brief}`
   );
 }
 

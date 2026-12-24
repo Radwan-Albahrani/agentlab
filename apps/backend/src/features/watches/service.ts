@@ -1,18 +1,29 @@
 // What the owner and their companions do with the watches: the list the hub shows, what waits on the owner, a watch started,
 // a button pressed, and the notices a companion posts. A refusal the engine makes (a bad PR, a second
 // press) comes out as the Error it threw, with its HTTP status (the controller answers it).
-import type { ActInput, GroupView, Notice, WatchView } from '@agentlab/core/watch';
+import type { ActInput, GroupView, Notice, WatchChat, WatchView } from '@agentlab/core/watch';
 import { Context, Effect, Layer } from 'effect';
 import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { WatchStepFailed } from './errors.ts';
 import { WatchesRepository } from './repository.ts';
-import { act, asksOf, connectorList, hubOf, start, startMany, type StartIn, type StartManyIn } from './utils/engine.ts';
+import {
+  act,
+  asksOf,
+  chatOf,
+  connectorList,
+  hubOf,
+  start,
+  startMany,
+  type StartIn,
+  type StartManyIn,
+} from './utils/engine.ts';
 import { WatchesHostService } from './host.service.ts';
 import { chatText } from './utils/prompts.ts';
 import { notItsOwn } from './utils/store.ts';
 import { groupOf, shownView } from './utils/view.ts';
 import { watchOver } from './watch.machine.ts';
 
+const NO_CHAT: WatchChat = { thread: '', record: '' };
 const CARRIER_GONE_MS = 5 * MINUTE_MS; // companions look every 20 s
 
 export type Started = Awaited<ReturnType<typeof start>>;
@@ -43,8 +54,8 @@ export class WatchesService extends Context.Service<
     // whether T3 chat `thread` is the own chat of a watch the companion `caller` was asked for or carries the notices of
     readonly chatIsOf: (thread: string, caller: string) => Effect.Effect<boolean>;
     // the chat a reply about watch `id` (its problem `hit`, '' for the watch as a whole) goes on in, for `caller`: the
-    // watch's own, '' when it has none or doesn't have the context, undefined when the watch is not the companion's
-    readonly chatFor: (id: string, hit: string, caller: string) => Effect.Effect<string | undefined>;
+    // watch's own and its record, '' when it has none or doesn't have the context, undefined when the watch is not the companion's
+    readonly chatFor: (id: string, hit: string, caller: string) => Effect.Effect<WatchChat | undefined>;
     // the notices waiting for the companion `caller`: its own and, for one companion at a time, those of watches asked from
     // T3 or the hub
     readonly noticesFor: (caller: string) => Effect.Effect<Notice[]>;
@@ -92,7 +103,7 @@ export class WatchesService extends Context.Service<
         Effect.gen(function* chatFor() {
           const w = yield* repo.get(id);
           if (!w || !speaksThrough(w, caller)) return undefined;
-          return hit && notItsOwn(d, hit) ? '' : w.thread;
+          return hit && notItsOwn(d, hit) ? NO_CHAT : chatOf(d, w);
         }),
       noticesFor: (caller) =>
         Effect.gen(function* noticesFor() {

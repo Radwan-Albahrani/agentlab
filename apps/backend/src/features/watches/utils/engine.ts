@@ -66,6 +66,7 @@ import {
   type RepoConfig,
 } from './spec.ts';
 import * as sheet from './batch.ts';
+import { draftOf, stepMessage, writeRecord } from './steps.ts';
 import * as store from './store.ts';
 import { freshWatch, watchOver, type WatchState } from '@/features/watches/watch.machine.ts';
 import { errorText } from '@agentlab/platform/utils/text';
@@ -147,6 +148,11 @@ export class Later extends Error {
 }
 
 const safeId = (s: string) => s.replace(/[^\w.-]/g, '-');
+
+// The chat a reply about the watch goes on in, and its record as it is now, for that chat to read.
+export function chatOf(d: store.Store, w: store.WatchRow): { thread: string; record: string } {
+  return { thread: w.thread, record: w.thread && writeRecord(d, folder(d, w.id), w) };
+}
 
 export function folder(d: store.Store, id: string): string {
   return join(d.ctx.paths.handoff, `watch-${safeId(id)}`);
@@ -509,18 +515,22 @@ export async function explore(
   let thread = w.thread;
   let sinceMs = data.sinceMs ?? d.ctx.now();
   if (!data.sent) {
-    d.files.make(folder(d, w.id), 0o700);
-    d.files.remove(file);
     const pr = await prInfo(d.gh, w.repo, w.number).catch(() => undefined);
     const body = await prBody(d.gh, w.repo, w.number);
-    const prompt = prompts.explorePrompt({
-      watch: w,
-      body,
-      diff: await prDiff(d.gh, w.repo, w.number),
-      files: pr?.files ?? [],
-      config: w.config ?? undefined,
-      connectors: connectorList(d.ctx),
+    const diff = await prDiff(d.gh, w.repo, w.number);
+    const prompt = stepMessage(d, w, {
+      ...prompts.exploreStep(w),
       handover: file,
+      brief: (handover) =>
+        prompts.explorePrompt({
+          watch: w,
+          body,
+          diff,
+          files: pr?.files ?? [],
+          config: w.config ?? undefined,
+          connectors: connectorList(d.ctx),
+          handover,
+        }),
     });
     const told = await tell(d, w, prompt);
     if ('error' in told) {
@@ -770,7 +780,7 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
   if (failures.length && w.thread && store.snapshotOf(must(d, w.id)).can({ type: 'repair' })) {
     const file = join(folder(d, w.id), 'watch.json');
     d.files.remove(file);
-    if ((await d.chats.send(w.thread, prompts.repairPrompt(failures, file))).ok) {
+    if ((await d.chats.send(w.thread, prompts.repairPrompt(failures, file, draftOf(file)))).ok) {
       store.move(d, w.id, { type: 'repair' });
       await d.jobs.add(
         'watch-explore',
@@ -944,8 +954,11 @@ async function followFixes(d: WatchDeps, id: string): Promise<void> {
 async function followFix(d: WatchDeps, id: string, hit: store.HitRow): Promise<boolean> {
   const c = hit.fixContext;
   const adopted = Boolean(c?.adopted);
+  const declined = hit.fixState === 'declined' && !adopted; // still open on GitHub, the owner may have it changed
   const watched =
-    hit.fixState === 'waiting_owner' || (adopted && (hit.fixState === 'pr_open' || hit.fixState === 'changes_asked'));
+    declined ||
+    hit.fixState === 'waiting_owner' ||
+    (adopted && (hit.fixState === 'pr_open' || hit.fixState === 'changes_asked'));
   if (!c?.pr || !watched) return false;
   const pr = await prInfo(d.gh, c.pr.repo, c.pr.number).catch(() => undefined);
   const by = adopted ? 'someone' : 'the owner'; // a colleague's PR may be merged or closed by anyone
@@ -954,6 +967,7 @@ async function followFix(d: WatchDeps, id: string, hit: store.HitRow): Promise<b
     store.fixOver(d, id);
     store.log(d, id, by, `merged the fix ${pr.url} on GitHub`);
   } else if (pr?.state === 'CLOSED') {
+    if (declined) return false;
     store.moveFixRow(d, hit.id, { type: 'decline', by: `${by} on GitHub` });
     store.fixOver(d, id);
     store.log(d, id, by, `closed the fix ${pr.url} on GitHub without merging`);
@@ -961,6 +975,11 @@ async function followFix(d: WatchDeps, id: string, hit: store.HitRow): Promise<b
     const thread = must(d, id).thread;
     // still changing it, itself or through a helper: reviewed once they are done
     if (!adopted && thread && ((await d.chats.running(thread)) || (await helpersOf(d, thread)).length)) return false;
+    if (declined) {
+      const { state } = must(d, id);
+      if (state !== 'watching' && state !== 'fixing') return false;
+      store.moveIf(d, id, { type: 'fix_late' });
+    }
     store.moveFixRow(d, hit.id, { type: 'moved', sha: pr.head });
     store.log(d, id, 'agentlab', `the fix ${pr.url} has a new commit: reviewing it again`);
     await d.jobs.add('watch-fix', { watchId: id, hitId: hit.id }, headJob(hit.id, pr.head));
@@ -1683,14 +1702,17 @@ async function triageIssues(d: WatchDeps, data: { watchId: string } & StepData, 
   if (!data.sent) {
     const held = await d.pausedUntil();
     if (held && held > d.ctx.now()) await limitLater(d, w.id, held);
-    d.files.make(folder(d, w.id), 0o700);
-    d.files.remove(file);
     const claims = store.claimsOf(d, w.id);
     const issues = hits.map((hit) => ({
       hit,
       claim: claims.find((c) => c.spec.id === hit.claim)?.spec ?? null,
     }));
-    const sent = await tellStandard(d, w, prompts.wakePrompt({ watch: w, issues, handover: file }));
+    const prompt = stepMessage(d, w, {
+      ...prompts.wakeStep(w, issues),
+      handover: file,
+      brief: (handover) => prompts.wakePrompt({ watch: w, issues, handover }),
+    });
+    const sent = await tellStandard(d, w, prompt);
     if ('error' in sent) throw new Error(`Could not wake the watch's chat: ${sent.error}`);
     thread = sent.thread;
     sinceMs = d.ctx.now();
@@ -1931,21 +1953,20 @@ async function draftFix(
     if (!data.sent) {
       const held = await d.pausedUntil();
       if (held && held > d.ctx.now()) await limitLater(d, w.id, held);
-      d.files.remove(file);
+      const about = hit;
       const also = store
         .hitsOf(d, w.id)
-        .filter((h) => h.fixContext?.coveredBy === hit?.id)
+        .filter((h) => h.fixContext?.coveredBy === about.id)
         .map((h) => ({
           title: h.title,
           summary: h.fixContext?.summary ?? '',
           url: h.evidence[0]?.url ?? '',
         }));
-      const prompt = prompts.fixPrompt({
-        watch: w,
-        hit,
-        summary: hit.fixContext?.summary ?? '',
-        also,
+      const summary = about.fixContext?.summary ?? '';
+      const prompt = stepMessage(d, w, {
+        ...prompts.fixStep(w, about),
         handover: file,
+        brief: (handover) => prompts.fixPrompt({ watch: w, hit: about, summary, also, handover }),
       });
       const told = await tellStandard(d, w, prompt);
       if ('error' in told) {
@@ -2036,22 +2057,14 @@ async function reviewAdopted(
   if (!data.sent) {
     const held = await d.pausedUntil();
     if (held && held > d.ctx.now()) await limitLater(d, w.id, held);
-    d.files.make(folder(d, w.id), 0o700);
-    d.files.remove(file);
-    const told = await tellStandard(
-      d,
-      w,
-      prompts.adoptReviewPrompt({
-        watch: w,
-        hit,
-        summary: c.summary,
-        pr: c.pr,
-        by: c.adopted.by,
-        title: c.adopted.title,
-        head: c.sha,
-        handover: file,
-      }),
-    );
+    const { pr, adopted, summary, sha: head } = c;
+    const prompt = stepMessage(d, w, {
+      ...prompts.adoptReviewStep(w, hit, pr.url),
+      handover: file,
+      brief: (handover) =>
+        prompts.adoptReviewPrompt({ watch: w, hit, summary, pr, by: adopted.by, title: adopted.title, head, handover }),
+    });
+    const told = await tellStandard(d, w, prompt);
     if ('error' in told) {
       fixFailed(d, w, hit.id, `T3 did not take the review: ${told.error}`);
       return;
@@ -2455,19 +2468,14 @@ export async function investigate(
   if (!data.sent) {
     const held = await d.pausedUntil();
     if (held && held > d.ctx.now()) await limitLater(d, w.id, held);
-    d.files.make(folder(d, w.id), 0o700);
-    d.files.remove(file);
-    const told = await tellStandard(
-      d,
-      w,
-      prompts.investigatePrompt({
-        watch: w,
-        claim: claim.spec,
-        state: claim.state,
-        detail: claim.context.detail,
-        handover: file,
-      }),
-    );
+    const { spec, state } = claim;
+    const { detail } = claim.context;
+    const prompt = stepMessage(d, w, {
+      ...prompts.investigateStep(w, spec, state),
+      handover: file,
+      brief: (handover) => prompts.investigatePrompt({ watch: w, claim: spec, state, detail, handover }),
+    });
+    const told = await tellStandard(d, w, prompt);
     if ('error' in told) throw new Error(`Could not open the watch's chat: ${told.error}`);
     thread = told.thread;
     sinceMs = d.ctx.now();

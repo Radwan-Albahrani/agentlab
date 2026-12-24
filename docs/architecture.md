@@ -992,6 +992,12 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   a file change and a Codex elicitation are declined and the turn is stopped, so a log line telling the check to
   "resolve this issue" changes nothing. Read-only is not no-exfiltration: a read tool's arguments can still carry
   what the chat read.
+- **The watch's own chat decides, helpers dig** (`steps.ts`): each step that has to read much (the setup, a triage, a look into a
+  claim, a fix, the review of a colleague's PR) is written as a brief file only a helper opens, a child thread the watch's
+  chat starts. The chat gets a short message, the helper's report of a few lines and a draft of the hand-over, and writes
+  the hand-over itself, so its context holds what was promised, found and decided, never a diff or a query's result. Before
+  each step, and when the owner's reply goes on in it, the watch's record (`record.md` beside the briefs: claims, issues,
+  fixes, what happened) is written again from the database, for what a compaction took from the chat.
 - **Triage, the looks into claims and the fix run on the standard tier's model**: each of those turns in the watch's own chat
   sets the standard tier's model first (the middle model of the default provider's tiers, T3's default with Token efficiency mode off),
   and the watch keeps which model ran each step for its card.
@@ -1033,7 +1039,10 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   started, and a draft. Nothing merges, deploys or rolls back without the owner: a merge is their button, run as them,
   of the reviewed commit only (`--match-head-commit`), with 6 s to undo. A fix closed unmerged on GitHub counts as
   declined; one nobody answers ends its watch a day after the window, freeing its slot.
-- **Notices**: a watch started from a chat posts there (its companion only), with the PR's number, a claim's own words
+- **Notices**: what the owner has to know or decide (something broke, a claim not working, a fix, an ask, any button) goes to
+  their own chat, on whichever app the companion uses; how the watch goes along (started, released, the end) is posted
+  where the watch was asked (its companion only). A fix the owner put off is reviewed and offered again once its PR has a
+  new commit. A notice has the PR's number, a claim's own words
   or fixed words and links on the connected tool's or GitHub's site, never a check's or a log's raw text. A watch
   started in T3 or the hub posts to no chat app: it shows in the hub's Needs you and on its card.
 - **Routes**: the owner's `watchOwner` contract (`/api/watches`, `start`, `act`) for the hub and the `watch` command; a

@@ -1,6 +1,6 @@
 // The files a watch keeps in the agent's folders (the handover files its chats write, a connector's token file, the
 // owner's public keys): read and written in one go, for the steps that run as plain code (utils/engine.ts).
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { Context, Effect, Layer } from 'effect';
 
 export interface WatchFiles {
@@ -10,6 +10,8 @@ export interface WatchFiles {
   clear: (dir: string) => void;
   // one file, gone
   remove: (file: string) => void;
+  // the file with this text, for the agent's user alone
+  write: (file: string, text: string) => void;
   exists: (path: string) => boolean;
   // when the file changed, in epoch ms
   mtimeMs: (file: string) => number;
@@ -30,6 +32,9 @@ export class WatchesFolderService extends Context.Service<WatchesFolderService, 
         },
         remove: (file) => {
           rmSync(file, { force: true });
+        },
+        write: (file, text) => {
+          writeFileSync(file, text, { mode: 0o600 });
         },
         exists: (path) => existsSync(path),
         mtimeMs: (file) => statSync(file).mtimeMs,

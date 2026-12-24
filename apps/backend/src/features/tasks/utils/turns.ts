@@ -41,11 +41,11 @@ async function inTurn<R>(k: string, fn: () => Promise<R>): Promise<R> {
 // The task goes on in the watch's own chat when that has the context: it looks into the PR's problems and has them fixed.
 // '' when it doesn't, or is gone or not this companion's (a new chat starts instead).
 async function goOnInWatch(task: Task, d: StartData): Promise<string> {
-  const thread = await t3.watchChat(d.watch, d.hit);
+  const { thread, record } = await t3.watchChat(d.watch, d.hit);
   const at = thread ? (await t3.states([thread]))[thread] : undefined;
   if (!at || at.closed) return '';
   const { prs, workers } = await t3.snapshot(thread, task.start); // what the chat already had is no news of this task
-  const sent = await t3.send(thread, briefs.inWatchChat(d.message));
+  const sent = await t3.send(thread, briefs.inWatchChat(d.message, record));
   if (!sent.ok) {
     if (sent.refused) return '';
     throw new Error(t3.replyText(sent) || 'T3 did not take it');

@@ -154,8 +154,14 @@ export function aboutThread(channel: string, thread: string): { watch: string; h
 
 const CANT_POST = /channel_not_found|not_in_channel|is_archived/;
 
-// A notice for the owner: where its watch was asked, else (asked from T3 or the hub, or in a chat the companion can't post
-// in) in their own chat. Null: it is another companion's, or on an app this one doesn't run.
+// What the owner has to know or decide goes to their own chat, on whichever app that is; how the watch goes along is
+// for the thread it was asked in.
+const OWNERS = new Set<Notice['kind']>(['severe', 'hit', 'claim', 'fix', 'needs']);
+const forOwner = (n: Notice): boolean => OWNERS.has(n.kind) || n.buttons.length > 0;
+
+// A notice for the owner: what matters in their own chat, the rest where its watch was asked (their own chat too when it was
+// asked from T3 or the hub, or in a chat the companion can't post in). Null: it is another companion's, or on an app this
+// one doesn't run.
 async function posted(n: Notice): Promise<boolean | null> {
   if (!n.text) return true;
   const card = noticeCard(n, n.owner || n.text, true);
@@ -165,6 +171,7 @@ async function posted(n: Notice): Promise<boolean | null> {
   // asked first, so a chat it isn't in (the owner's with a colleague) is no failed message each time
   if (!(await chat.botIn(channel))) return tellOwner(card, buttonsOf(n), n);
   const own = ownerChat(channel);
+  if (!own && forOwner(n)) return tellOwner(card, buttonsOf(n), n);
   const ts = await say(channel, thread, own ? card : noticeCard(n, n.text, false), buttonsOf(n));
   if (ts && own) hangs(n, channel, thread ?? ts);
   if (ts) return true;
@@ -177,7 +184,8 @@ async function tellAuthor(n: Notice): Promise<void> {
   const who = config.slackForGithub(n.author?.login);
   if (!n.author || !who || config.isOwner(who) || config.dryRun()) return;
   if (n.author.login.toLowerCase() === config.githubUser().trim().toLowerCase()) return;
-  if (n.text && n.called?.thread && (await chat.wroteIn(n.called.channel, n.called.thread, who))) return;
+  if (n.text && !forOwner(n) && n.called?.thread && (await chat.wroteIn(n.called.channel, n.called.thread, who)))
+    return;
   const card = noticeCard(n, n.author.text, false);
   try {
     const to = await conversations.aim(null, 'asker', { person: who, dm: true });

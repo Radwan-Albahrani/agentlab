@@ -2,7 +2,7 @@
 // its chats are doing (the agent's Accounts is the one process that opens T3, so the companion reads no database).
 import { CallError, client, type Calls, type Client, type ClientOptions } from '@agentlab/core';
 import type { Effort, ModelsView, Tier } from '@agentlab/core/models';
-import { watchBridge } from '@agentlab/core/watch';
+import { watchBridge, type WatchChat } from '@agentlab/core/watch';
 import {
   bridge,
   health,
@@ -245,11 +245,11 @@ export async function startThread(
 }
 
 // The T3 chat the owner's reply under a PR watch's notice goes on in; '' when it needs a chat of its own.
-export async function watchChat(watch: string, hit: string): Promise<string> {
+export async function watchChat(watch: string, hit: string): Promise<WatchChat> {
   try {
-    return (await agentClient(watchBridge).chat({ id: watch, hit })).thread;
+    return await agentClient(watchBridge).chat({ id: watch, hit });
   } catch (error) {
-    if (error instanceof CallError && error.status === 403) return '';
+    if (error instanceof CallError && error.status === 403) return { thread: '', record: '' };
     throw error;
   }
 }

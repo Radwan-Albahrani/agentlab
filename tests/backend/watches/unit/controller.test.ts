@@ -222,7 +222,7 @@ describe('the watch bridge', () => {
     d.db.update(watches).set({ thread: 'watch-chat' }).where(eq(watches.id, w)).run();
     const ask = (who: string) =>
       app.inject({ method: 'POST', url: '/api/watch/chat', headers: as(who), payload: { id: w } });
-    expect((await ask('sprout')).json<{ thread: string }>()).toEqual({ thread: 'watch-chat' });
+    expect((await ask('sprout')).json<{ thread: string }>()).toMatchObject({ thread: 'watch-chat' });
     expect((await ask('fern')).statusCode).toBe(403);
     const { controller } = watchesOf(d.db, d);
     const may = (thread: string, who: string) => Effect.runPromise(controller.chatIsOf(thread, who));

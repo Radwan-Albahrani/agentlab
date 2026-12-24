@@ -28,7 +28,7 @@ beforeEach(async () => {
     notices: () => Promise.resolve({ items: [] }),
     taken: () => Promise.resolve({ ok: true as const }),
     act: () => Promise.resolve({ message: '' }),
-    chat: () => Promise.resolve({ thread: '' }),
+    chat: () => Promise.resolve({ thread: '', record: '' }),
   };
   watches.useCalls(fake);
 });
