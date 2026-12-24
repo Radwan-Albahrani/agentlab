@@ -75,9 +75,7 @@ const compacted = (session = COPY): Row[] => [
   { type: 'cost-state', sessionId: session },
 ];
 
-interface Files {
-  [session: string]: Row[];
-}
+type Files = Record<string, Row[]>;
 
 // An agent's folder with one project's session files, last written `hours` ago.
 function homeOf(files: Files, hours = 2): { root: string; at: (name: string) => string } {
