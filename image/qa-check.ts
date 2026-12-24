@@ -1,6 +1,7 @@
 // `qa-browser check <file>`: runs all the checks of a file at once and prints a line for each, then picture sheets. Trying claims
 // one step at a time spends its minutes between the steps; here the browser goes through dozens of them in one go.
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -13,6 +14,7 @@ const AT = 3; // checks at once: more pages than that in one Chrome only wait fo
 const KEPT = 6; // open pages, the ones kept for the next run included
 const LIMIT_MS = 30_000; // for one check
 const WAIT_MS = 10_000; // what a check waits for something on its page
+const QUIET_MS = LIMIT_MS * 2; // a page a check opened itself that went nowhere for this long is left over: no check takes longer
 const FEW = 3; // failures that are always run again: more than that and than half of all is a mistake in the file
 const REST_MS = 3000; // the longest wait for a page to come to rest
 const OFFERS = 700; // characters of what a page has to click, beside a check that did not find its own
@@ -89,6 +91,51 @@ interface Outcome {
 export interface Pool {
   tabs: Tab[];
   open: string;
+}
+
+// The pages checks open themselves, beside the one they are given. One that a check does not close, because it failed or ran
+// out of time before it got there, would stay open for good: they took all the memory of the machine once.
+interface Attempt {
+  over: boolean;
+  own: Set<BrowserContext>;
+}
+const attempts = new AsyncLocalStorage<Attempt>();
+interface Own {
+  moved: number; // when it last went to an address
+  end: () => Promise<void>; // the real close: a kit's helper may put its own in the context's place
+}
+const owned = new WeakMap<Browser, Map<BrowserContext, Own>>();
+
+function follow(browser: Browser): void {
+  if (owned.has(browser)) return;
+  const all = new Map<BrowserContext, Own>();
+  owned.set(browser, all);
+  const open = browser.newContext.bind(browser);
+  browser.newContext = async (options) => {
+    const attempt = attempts.getStore();
+    const context = await open(options);
+    if (!attempt) return context;
+    if (attempt.over) {
+      await context.close().catch(() => {});
+      throw new Error('the check this page is for is over');
+    }
+    attempt.own.add(context);
+    const own = { moved: Date.now(), end: context.close.bind(context) };
+    all.set(context, own);
+    context.on('page', (page) => page.on('framenavigated', () => (own.moved = Date.now())));
+    context.on('close', () => all.delete(context));
+    return context;
+  };
+}
+
+// Closes what an attempt left open: all of a failed one; of one that passed what stays unused, since a kit's helper may
+// keep a page that was closed for the next check.
+async function tidy(browser: Browser, attempt: Attempt, ok: boolean, kept: Set<BrowserContext>): Promise<void> {
+  attempt.over = true;
+  const left = [...(owned.get(browser) ?? [])].filter(
+    ([context, own]) => !kept.has(context) && ((!ok && attempt.own.has(context)) || Date.now() - own.moved > QUIET_MS),
+  );
+  await Promise.all(left.map(([, own]) => own.end().catch(() => {})));
 }
 
 const text = (e: unknown) =>
@@ -169,6 +216,7 @@ export async function runChecks(
   if (typeof file.apps !== 'object' || typeof file.open !== 'function' || typeof file.default !== 'function')
     throw new Error(CHECK_HELP);
   const all = await cases(file, only);
+  follow(browser);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   const since = Date.now();
@@ -185,10 +233,12 @@ export async function runChecks(
   if (pool.open !== opened) await Promise.all(pool.tabs.map(close));
   pool.open = opened;
 
+  const tabs = new Set(pool.tabs.map((t) => t.page.context())); // the ones it is for `close` to end
   const openTab = async (c: Case): Promise<Tab> => {
     const got = await file.open(browser, file.apps[c.app] ?? '', c.as ?? '');
     const page = 'page' in got ? got.page : got;
     page.context().setDefaultTimeout(WAIT_MS);
+    tabs.add(page.context());
     const tab: Tab = { page, key: c.key, home: page.url(), used: false, problems: [] };
     page.on('pageerror', (e) => tab.problems.push(`uncaught ${text(e)}`));
     page.on('console', (m) => {
@@ -233,6 +283,12 @@ export async function runChecks(
     return within(openTab(c), LIMIT_MS * 2);
   };
   const attempt = async (c: Case, before: Tab | undefined, slow: boolean): Promise<[Outcome, Tab | undefined]> => {
+    const mine: Attempt = { over: false, own: new Set() };
+    const got = await attempts.run(mine, () => tried(c, before, slow));
+    await tidy(browser, mine, got[0].ok, tabs);
+    return got;
+  };
+  const tried = async (c: Case, before: Tab | undefined, slow: boolean): Promise<[Outcome, Tab | undefined]> => {
     const pictures: Picture[] = [];
     let tab: Tab | undefined;
     let start = Date.now();

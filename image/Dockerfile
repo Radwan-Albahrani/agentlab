@@ -142,6 +142,12 @@ COPY --chmod=644 image/qa-shots.ts image/qa-plan.ts image/qa-page.ts image/qa-ch
 COPY --chmod=755 image/use-t3-threads /usr/local/bin/
 # one RTK wrapper per command rtk filters, first on PATH in the agents' own tool shells only (image/load-env.sh)
 COPY --chmod=755 image/rtk-shims/rtk-shim image/rtk-shims/commands /usr/local/lib/agent-rtk/
+# The Headless Shell of the stable Chrome, which headless launches run on (image/chrome-gpu).
+RUN url=$(curl -fsSL https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json \
+      | jq -er '.channels.Stable.downloads["chrome-headless-shell"][] | select(.platform == "linux64").url') \
+ && echo "headless shell of ${REFRESH:-this build}: ${url}" && curl -fsSL -o /tmp/shell.zip "${url}" && unzip -q /tmp/shell.zip -d /tmp \
+ && mv /tmp/chrome-headless-shell-linux64 /opt/chrome-headless-shell && rm /tmp/shell.zip \
+ && /opt/chrome-headless-shell/chrome-headless-shell --version
 # Every launch of Chrome (the browser tool's, an agent's own Playwright script's) goes through image/chrome-gpu.
 COPY --chmod=755 image/chrome-gpu /usr/local/lib/agent-chrome
 RUN mv /opt/google/chrome/chrome /opt/google/chrome/chrome-bin && mv /usr/local/lib/agent-chrome /opt/google/chrome/chrome

@@ -9,7 +9,7 @@ const IMAGE = join(import.meta.dir, '..', '..', '..', '..', 'image');
 const PLAYWRIGHT = `exports.chromium = { connectOverCDP: async () => {
   const contexts = []; const left = []; const said = [];
   const context = () => {
-    const c = { limit: 45000, pages: () => [page], setDefaultTimeout: (ms) => { c.limit = ms; }, browser: () => browser,
+    const c = { limit: 45000, on: () => {}, pages: () => [page], setDefaultTimeout: (ms) => { c.limit = ms; }, browser: () => browser,
       storageState: async () => 'signed in', newPage: async () => page, close: async () => { contexts.splice(contexts.indexOf(c), 1); } };
     c.newCDPSession = async () => ({ send: async (what, how) => said.push(how?.playbackRate) });
     const page = { on: () => {}, mouse: { down: async () => {}, up: async () => {} }, addInitScript: async () => {}, evaluate: async () => {}, waitForTimeout: async (ms) => said.push('wait ' + ms),
