@@ -1035,6 +1035,7 @@ export async function schedule(d: WatchDeps, id: string): Promise<void> {
     await settleOverWatch(d, w.thread, store.checksOf(d, id).at(-1)?.thread);
     // a fix still waiting (the owner never answered it) ends with its watch, its card no longer good
     for (const hit of store.hitsOf(d, id)) {
+      if (hit.fixState === 'declined') await letGo(d, hit);
       if (!hit.fixState || !store.fixCan(hit, { type: 'stopped', why: '' })) continue;
       if (hit.fixState === 'merging') await d.jobs.cancel(mergeJob(hit.id));
       store.moveFixRow(d, hit.id, { type: 'stopped', why: `the watch ended: ${w.context.why}` });
@@ -1979,7 +1980,9 @@ async function takePr(d: WatchDeps, w: store.WatchRow, hit: store.HitRow, run: s
       ? `the fix is in ${pr.repo}, not ${w.repo}`
       : pr.number === w.number
         ? `#${pr.number} is the PR being watched`
-        : info.author !== login && `#${pr.number} is not the owner’s PR`;
+        : info.author !== login
+          ? `#${pr.number} is not the owner’s PR`
+          : info.openedAt !== null && info.openedAt < w.created && `#${pr.number} was opened before this watch started`;
   if (wrong) {
     await d.runs.stop(run, 'the watch');
     fixFailed(d, w, hit.id, `its run named a PR it may not use: ${wrong}`);
@@ -2156,12 +2159,14 @@ async function carryOut(
   return kind === 'plan' ? reply(true) : reply(true, 'Go on as you propose.');
 }
 
-// Its watch is over: a run whose fix only waits for the merge stays, its card asking the owner; any other stops.
+// Its watch is over: a run whose fix only waits for the merge stays, its card asking the owner; any other stops, as does
+// one the owner said "Not now" to.
 async function letGo(d: WatchDeps, hit: store.HitRow): Promise<void> {
   const run = hit.fixContext?.run;
   const look = run ? await d.runs.look(run) : undefined;
   if (!run || !look || look.stage === 'merged') return;
-  if (look.stage === 'merge_ok' && look.card) await d.runs.passOn(run, prompts.say.leftToMerge(look.pr?.url ?? ''));
+  if (look.stage === 'merge_ok' && look.card && hit.fixState !== 'declined')
+    await d.runs.passOn(run, prompts.say.leftToMerge(look.pr?.url ?? ''));
   else await d.runs.stop(run, 'the watch');
 }
 

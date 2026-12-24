@@ -2405,6 +2405,18 @@ describe('the fix', () => {
     expect(rig.jobs.added.filter((j) => j.name === 'watch-review')).toHaveLength(looks); // nothing more to follow
   });
 
+  test('a run that names a PR older than the watch is stopped and its fix fails', async () => {
+    const { id, hit } = await triagedOurs();
+    rig.gh['api user'] = 'sara-gh';
+    rig.gh['pr view 131'] = pr131({ createdAt: iso(row(id).created - 1000) });
+    await engine.fix(rig.d, { watchId: id, hitId: hit }, noop);
+    await follow(id, hit, approved());
+    expect([store.hitRow(rig.d, hit)?.fixState, store.hitRow(rig.d, hit)?.fixContext?.why]).toEqual([
+      'failed',
+      'its run named a PR it may not use: #131 was opened before this watch started',
+    ]);
+  });
+
   test('a PR GitHub shows no head commit for is not taken: a merge is always pinned', async () => {
     const { id, hit } = await triagedOurs();
     rig.gh['api user'] = 'sara-gh';
@@ -2751,6 +2763,15 @@ describe('the fix', () => {
     ]);
   });
 
+  test('after "Not now" its run goes on quietly, and is stopped when the watch ends', async () => {
+    const { id, hit } = await fixWaiting();
+    await engine.act(rig.d, { id, action: 'decline', hit, by: 'the owner' });
+    const run = store.hitRow(rig.d, hit)?.fixContext?.run ?? '';
+    expect(rig.runs.stops).toEqual([]);
+    await engine.act(rig.d, { id, action: 'stop', by: 'the owner' });
+    expect([rig.runs.stops, rig.runs.passed]).toEqual([[[run, 'the watch']], []]);
+  });
+
   test('a fix the owner merged on GitHub ends its wait at the next poll', async () => {
     const { id, hit } = await fixWaiting();
     rig.gh['pr view 131'] = prJson({
@@ -2879,7 +2900,7 @@ describe('a fix is a run the watch follows', () => {
     expect([notice?.text, notice?.owner]).toEqual([
       'The fix for #123 needs an answer from you: it is on the hub.',
       // only the owner's own chat reads the question
-      'The fix for #123 (stops the payment timeouts) needs you: May the fix delete the duplicate charges',
+      'The fix for #123 (stops the payment timeouts) needs you: May the fix delete the duplicate charges?',
     ]);
     const view = (await viewOf(rig.d, row(id))).hits.find((h) => h.id === hit)?.fix;
     expect(view?.question).toBe(owner);
