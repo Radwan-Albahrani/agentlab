@@ -5,17 +5,20 @@ import { isRecord } from '@agentlab/core/json';
 
 export { isRecord };
 
-// JSON.stringify with every object's keys sorted, so equal values give equal text whatever their key order.
+// A copy of what JSON.stringify would write of `value`, with every object's keys sorted.
+function sortedCopy(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortedCopy);
+  if (!isRecord(value)) return value;
+  if (typeof value['toJSON'] === 'function') return sortedCopy((value as { toJSON: () => unknown }).toJSON());
+  const out = Object.create(null) as Record<string, unknown>; // no prototype: a key named __proto__ stays a key
+  for (const k of Object.keys(value).sort()) out[k] = sortedCopy(value[k]);
+  return out;
+}
+
+// JSON.stringify with every object's keys sorted, so equal values give equal text whatever their key order. The copy
+// is made first: a replacer function is called back for every key, which takes over twice as long.
 export function stableJson(value: unknown): string {
-  return JSON.stringify(value, (_k, v: unknown) =>
-    isRecord(v)
-      ? Object.fromEntries(
-          Object.keys(v)
-            .sort()
-            .map((k) => [k, v[k]]),
-        )
-      : v,
-  );
+  return JSON.stringify(sortedCopy(value));
 }
 
 // A 64-bit fingerprint of stableJson(value): what "has it changed since it was written" keeps instead of the text.

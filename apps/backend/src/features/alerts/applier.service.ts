@@ -12,9 +12,10 @@ import { askAccounts } from '@/core/accounts-client.ts';
 import { failing, CheckFailed } from '@/core/errors.ts';
 import { now } from '@/core/utils/clock.ts';
 import { HostContext, type Host, type Tell } from '@/core/host-context.ts';
+import { usageOf } from '@/core/utils/disk-budget.ts';
 import { MEMORY_STALL_MIN, MEMORY_SOME_AVG10, MEMORY_FULL_AVG10 } from '@/core/utils/host-settings.ts';
 import { containersOf, StacksInventoryService } from '@/features/stacks/index.ts';
-import { hostAgentFolder, usageOf } from '@/features/storage/index.ts';
+import { hostAgentFolder } from '@/features/storage/index.ts';
 import { AlertsFilesService, type AlertsFiles } from './files.service.ts';
 import {
   apply,

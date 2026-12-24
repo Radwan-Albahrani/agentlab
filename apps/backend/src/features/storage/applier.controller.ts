@@ -5,10 +5,10 @@ import { host as calls, Usage } from '@agentlab/core/host';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
 import { HostContext } from '@/core/host-context.ts';
+import { usageOf } from '@/core/utils/disk-budget.ts';
 import { hostRoute, type HostRoute } from '@/core/utils/host-routes.ts';
 import { EventsService } from '@/features/events/index.ts';
 import { StorageApplierService } from './applier.service.ts';
-import { usageOf } from './utils/storage.ts';
 
 const EMPTY_USAGE: Usage = { at: 0, disks: {}, people: {}, units: {}, pool: null, converts: {}, images: [] };
 

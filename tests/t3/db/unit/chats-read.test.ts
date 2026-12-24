@@ -6,8 +6,9 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readKey, type Snapshot } from '@agentlab/core/bridge';
-import { epochMs, stamp } from '#packages/t3/src/db/index.ts';
-import { chatRecord, readChats, routing } from '#packages/t3/src/db/snapshot.ts';
+import { Effect } from 'effect';
+import { epochMs, readT3, stamp } from '#packages/t3/src/db/index.ts';
+import { chatRecord, chatsChange, readChats, routing } from '#packages/t3/src/db/snapshot.ts';
 import { groupAmong } from '#packages/t3/src/db/states.ts';
 import { readSync } from '#tests/support/t3/read.ts';
 
@@ -288,6 +289,30 @@ test('reading a chat costs the same queries however many workers it has', () => 
   for (let n = 0; n < 4; n++) thread(`w${n}`, `Worker ${n}`, '2026-11-15T22:50:00Z', PARENT);
   expect([queries(() => snap(LEAD)), queries(() => record(LEAD))]).toEqual(few); // none per worker
   expect(few[0]).toBeGreaterThan(0);
+});
+
+test('a wait on chats ends at a write that changes them, and reads them again only after a write', async () => {
+  thread('c', 'Chat', null, {});
+  thread('other', 'Other', null, {});
+  let reads = 0;
+  const restarted = () => {
+    reads++; // asked once for each read of the chats
+    return 0;
+  };
+  const wait = (waitMs: number) =>
+    Effect.runPromise(readT3(path, (t3) => chatsChange(t3, [['c', '9999']], restarted, { waitMs, everyMs: 5 })));
+  expect(await wait(60)).toBe(false);
+  expect(reads).toBe(1);
+
+  reads = 0;
+  const quiet = wait(100);
+  message('m1', 'other', 'user', '2026-11-15T22:00:00Z', { text: 'hi' }); // a write, but none of this chat's
+  expect(await quiet).toBe(false);
+  expect(reads).toBeLessThanOrEqual(2);
+
+  const waiting = wait(5000);
+  run(1, 'c', 'running', '2026-11-15T22:00:00Z', null);
+  expect(await waiting).toBe(true);
 });
 
 test("the latest ask is the owner's only when they typed it in T3", () => {

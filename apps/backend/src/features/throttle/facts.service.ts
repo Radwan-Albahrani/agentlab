@@ -7,7 +7,7 @@ import { Context, Effect, Layer } from 'effect';
 import type { Runner } from '@/core/run.ts';
 import { watchStore } from '@/core/watch-folder.ts';
 import { HostContext } from '@/core/host-context.ts';
-import { heavyRefusals } from '@/features/storage/index.ts';
+import { heavyRefusals } from '@/core/utils/disk-budget.ts';
 import { pressureOf, scopeOf, usageOf } from './utils/facts.ts';
 import type { MemoryUse } from './utils/scheduler.ts';
 import { POOL_CGROUP } from './utils/settings.ts';
