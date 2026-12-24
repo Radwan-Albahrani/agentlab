@@ -154,6 +154,10 @@ export const Notice = z.object({
 });
 export type Notice = z.infer<typeof Notice>;
 
+// Where the owner's reply under a notice goes on: the watch's own chat and the file with its record, '' for a new chat.
+export const WatchChat = z.object({ thread: z.string(), record: z.string().default('') });
+export type WatchChat = z.infer<typeof WatchChat>;
+
 export const StartInput = z.object({
   pr: z.string().min(1).max(300), // a PR link, or owner/repo#123
   hours: z.number().min(MIN_HOURS).max(MAX_HOURS).optional(), // the repository's setting, else 4
@@ -403,7 +407,7 @@ export const watchBridge = {
     method: 'POST',
     path: '/api/watch/chat',
     input: z.object({ id: z.string(), hit: z.string().default('') }),
-    output: z.object({ thread: z.string() }),
+    output: WatchChat,
   }),
 } as const;
 

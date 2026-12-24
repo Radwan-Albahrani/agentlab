@@ -53,7 +53,7 @@ const MATRIX: [FixState, Partial<Record<FixEvent['type'], FixState>>][] = [
   ['released', { confirmed: 'confirmed' }],
   ['confirmed', {}],
   ['dismissed', {}],
-  ['declined', {}],
+  ['declined', { merged: 'merged', moved: 'pr_open' }], // the owner had it changed, or merged it on GitHub after all
   ['failed', {}],
 ];
 

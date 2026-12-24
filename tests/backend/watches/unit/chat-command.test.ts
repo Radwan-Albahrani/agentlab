@@ -54,7 +54,7 @@ beforeEach(async () => {
       acted.push(input);
       return Promise.resolve({ message: 'Merging.' });
     },
-    chat: () => Promise.resolve({ thread: '' }),
+    chat: () => Promise.resolve({ thread: '', record: '' }),
   };
   watchCalls = fake;
   watches.useCalls(fake);
@@ -183,7 +183,7 @@ test('a notice of a watch asked from T3 or the hub goes to the owner, another co
 
 test('a notice for a chat the companion can’t post in goes to the owner instead; one refused otherwise is kept', async () => {
   const called = { companion: ID, app: 'slack', channel: 'D_OTHERS', thread: '9.1' };
-  waiting = [notice('n1', { called })];
+  waiting = [notice('n1', { called, kind: 'released' })];
   const refuse = (why: string) => {
     const post = chat.post;
     spyOn(chat, 'post').mockImplementation((channel, ...rest) =>
@@ -200,16 +200,21 @@ test('a notice for a chat the companion can’t post in goes to the owner instea
   expect([bot.messages.at(-1)?.['channel'], taken]).toEqual(['D_OWNER', ['n1']]);
 });
 
-test('what broke is named in the owner’s own chat, never in a thread others read nor to the PR’s author', async () => {
+test('what broke goes to the owner’s own chat by name, wherever the watch was asked; how it goes along stays in the thread', async () => {
   const text = '#7: something new broke.';
   const owner = '#7: Payments page slower.';
   const team = { companion: ID, app: 'slack', channel: 'C_TEAM', thread: '9.1' };
-  waiting = [notice('n1', { text, owner }), notice('n2', { text, owner, called: team })];
+  waiting = [
+    notice('n1', { text, owner }),
+    notice('n2', { text, owner, called: team }),
+    notice('n3', { kind: 'released', text: '#7 is in production.', owner: 'for the owner', called: team }),
+  ];
   const before = bot.messages.length;
   await watches.tick();
   expect(bot.messages.slice(before).map((m) => [m['channel'], cardOf(m)?.fallback])).toEqual([
     ['D_OWNER', owner],
-    ['C_TEAM', text],
+    ['D_OWNER', owner],
+    ['C_TEAM', '#7 is in production.'],
   ]);
 });
 
@@ -313,7 +318,7 @@ test('a colleague without access cannot start one', async () => {
   expect(started).toEqual([]);
 });
 
-test('notices go where their watch was asked, with the owner buttons; only the owner presses them', async () => {
+test('a decision is asked in the owner’s own chat, not where the watch was asked; only the owner presses its buttons', async () => {
   const called = { companion: ID, app: 'slack', channel: 'C_TEAM', thread: '50.1' };
   waiting = [
     notice('n2', {
@@ -329,12 +334,7 @@ test('notices go where their watch was asked, with the owner buttons; only the o
   ];
   await watches.tick();
   const last = bot.messages.at(-1);
-  expect([last?.['channel'], last?.['thread_ts'], wordsOf(last), taken]).toEqual([
-    'C_TEAM',
-    '50.1',
-    'Fix for #7 is ready. Merge it?',
-    ['n2'],
-  ]);
+  expect([last?.['channel'], wordsOf(last), taken]).toEqual(['D_OWNER', 'Fix for #7 is ready. Merge it?', ['n2']]);
   // the Merge button's value names the commit it shows, which its approval is signed with
   expect(JSON.stringify(cardOf(last)?.blocks)).toContain('"value":"w1|h1|c1"');
   await click('watch_merge', 'U_COLLEAGUE');

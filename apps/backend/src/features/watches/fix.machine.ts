@@ -80,6 +80,7 @@ export const fixMachine = setup({
   guards: {
     ours: ({ event }) => event.type === 'verdict' && event.verdict === 'ours',
     adopted: ({ context }) => context.adopted !== null,
+    own: ({ context }) => context.adopted === null,
     wasOurs: ({ context }) => context.verdict === 'ours',
     asksChanges: ({ context }) => context.adopted !== null && context.review === 'changes',
   },
@@ -220,7 +221,12 @@ export const fixMachine = setup({
     released: { on: { confirmed: { target: 'confirmed' } } },
     confirmed: { type: 'final' },
     dismissed: { type: 'final' },
-    declined: { type: 'final' },
+    declined: {
+      on: {
+        merged: { guard: 'own', target: 'merged' }, // the owner merged it on GitHub after all
+        moved: { guard: 'own', target: 'pr_open', actions: 'moved' }, // "Not now", then the owner had it changed
+      },
+    },
     failed: { on: { late: { guard: 'wasOurs', target: 'drafting', actions: 'clearWhy' } } },
   },
 });

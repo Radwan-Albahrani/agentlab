@@ -3,7 +3,7 @@
 // function, and the queue as a recorder.
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash, generateKeyPairSync, type KeyObject } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
@@ -173,6 +173,7 @@ interface Rig {
   };
   t3: FakeT3;
   sent: string[];
+  briefs: string[]; // what the helper of each step was given to read
   handOver: (text: (file: string) => [string, unknown] | undefined) => void;
   tools: (extra?: Partial<FakeState>) => void;
   calls: () => { name: string }[];
@@ -309,12 +310,15 @@ function setup(): Rig {
   const { db, close } = openMigrated(join(dir, 'runs.db'), MIGRATIONS.accounts);
   const recorded: Rig['jobs'] = { added: [], cancelled: [], every: new Map() };
   const sent: string[] = [];
+  const briefs: string[] = [];
   const asked: string[] = [];
   const fake = fakeT3(ctx.paths.state);
   let next: Parameters<Rig['handOver']>[0] = () => undefined;
   // the model: on each message it writes the file the test says, into the path the prompt names
   const write = (message: string) => {
     sent.push(message);
+    const brief = /\/\S+\.brief\.md/.exec(message)?.[0];
+    if (brief) briefs.push(readFileSync(brief, 'utf8'));
     const path = /(\/\S+\/watch-[^\s]+\/[\w.-]+\.json)/.exec(message)?.[1];
     const got = path ? next(path) : undefined;
     if (got) {
@@ -413,6 +417,7 @@ function setup(): Rig {
     jobs: recorded,
     t3: fake.t3,
     sent,
+    briefs,
     handOver: (fn) => {
       next = fn;
     },
@@ -861,8 +866,12 @@ describe('a PR watch', () => {
     rig.handOver((file) => [file, { ...PLAN, no_signal: ['the admin page'] }]);
     await engine.explore(rig.d, { watchId: started.id }, noop);
     expect(rig.sent[0]).toContain('acme/api#123');
-    expect(rig.sent[0]).toContain('> + log.error({ event: "payment_failed" })'); // the diff, quoted as data
-    expect(rig.sent[0]).toContain('> Retries a payment once on a timeout.'); // its description, for the claims
+    expect(rig.briefs[0]).toContain('> + log.error({ event: "payment_failed" })'); // the diff, quoted as data
+    expect(rig.briefs[0]).toContain('> Retries a payment once on a timeout.'); // its description, for the claims
+    // the watch's chat gets a short message and starts a helper: the diff never enters its context
+    expect(rig.sent[0]).toContain('Start one child thread');
+    expect(rig.sent[0]).not.toContain('payment_failed');
+    expect((rig.sent[0] ?? '').length).toBeLessThan(4000);
     expect(row(started.id).models.explore).toBe(SONNET); // the exploration runs on the agent's default
     await engine.validate(rig.d, { watchId: started.id });
     const id = started.id;
@@ -1679,7 +1688,7 @@ describe('the checks', () => {
 
   test('the prompts count production only: explore asks how it is named, a check filters on it, triage calls the rest noise', async () => {
     const id = await armed({ ...PLAN, production: PRODUCTION });
-    const exploring = rig.sent.find((m) => m.includes('You are setting up a watch'));
+    const exploring = rig.briefs.find((m) => m.includes('You are setting up a watch'));
     expect(exploring).toContain('"production": [...]');
     expect(exploring).toContain('A watch counts only production.');
     expect(exploring).toContain('1-api-prod and 1-treemap-prod');
@@ -1696,7 +1705,7 @@ describe('the checks', () => {
     await checked(id, { broke: [{ ...BROKE, environment: 'production', source: 'logs' }] });
     triage(id, [store.hitsOf(rig.d, id)[0]?.id ?? '', 'noise', 'x']);
     await engine.wake(rig.d, { watchId: id }, noop);
-    expect(rig.sent.at(-1)).toContain('is noise. Say noise for it without digging further.');
+    expect(rig.briefs.at(-1)).toContain('is noise. Say noise for it without digging further.');
   });
 
   test('a watch whose sources are not known to name production tells its checks to filter on the production environment', async () => {
@@ -1934,7 +1943,7 @@ describe('triage, the looks and the fix run on the standard tier', () => {
       { summary: 'The retry never runs: the flag is off.', follow_up: 'Turn the flag on.' },
     ]);
     await engine.investigate(rig.d, { watchId: id, claimId: `${id}/retry` }, noop);
-    expect(rig.sent.at(-1)).toContain(`The checks looked at it this way: ${CLAIM.how}`);
+    expect(rig.briefs.at(-1)).toContain(`The checks looked at it this way: ${CLAIM.how}`);
     expect([rig.t3.order.slice(-2), row(id).models.look]).toEqual([['standard', 'send'], STANDARD]);
     expect(claim(id)?.context.report).toBe('The retry never runs: the flag is off.\nFollow-up: Turn the flag on.');
     expect(notices().at(-1)?.[1]).toBe(`#123 "stops the payment timeouts": looked into it.`);
@@ -1950,7 +1959,7 @@ describe('triage, the looks and the fix run on the standard tier', () => {
     await checked(id, verdict('not_working', 'payment_failed rose'));
     triage(id, [`${id}/claim/retry`, 'not_ours', 'A migration ran late for sam@example.com.']);
     await engine.wake(rig.d, { watchId: id }, noop);
-    expect(rig.sent.at(-1)).toContain('The PR claims it stops the payment timeouts, and a check saw it not working');
+    expect(rig.briefs.at(-1)).toContain('The PR claims it stops the payment timeouts, and a check saw it not working');
     expect(notices().at(-1)?.[1]).toBe(`#123: "stops the payment timeouts" isn’t working, but not because of this PR.`);
     expect(store.waitingNotices(rig.d).at(-1)?.hit).toBe(`${id}/claim/retry`); // what a reply to it is about
   });
@@ -1985,10 +1994,10 @@ describe('one wake triages every issue waiting', () => {
     );
     await engine.wake(rig.d, { watchId: id }, noop);
     // one turn in the chat names all four
-    const told = rig.sent.at(-1) as string;
+    const told = rig.briefs.at(-1) as string;
     for (const hit of [declines, timeouts, receipts, webhooks])
       expect(told).toContain(`Issue "${(hit as string).slice(id.length + 1)}"`);
-    expect(rig.sent.filter((m) => m.includes('Triage each of them'))).toHaveLength(1);
+    expect(rig.briefs.filter((m) => m.includes('Triage each of them'))).toHaveLength(1);
     expect([state(id), row(id).context.wakes]).toEqual(['watching', 1]);
     expect(
       store
@@ -2031,7 +2040,7 @@ describe('one wake triages every issue waiting', () => {
     triage(id, [later.id, 'not_ours', 'A migration.']);
     await engine.wake(rig.d, { watchId: id }, noop);
     expect([state(id), hitFor(id, 'Slow receipts').fixState]).toEqual(['watching', 'dismissed']);
-    expect(rig.sent.at(-1)).not.toContain('Card declines'); // the second wake names only the one that came meanwhile
+    expect(rig.briefs.at(-1)).not.toContain('Card declines'); // the second wake names only the one that came meanwhile
   });
 
   test('there is no cap on wakes: the fourth issue is triaged by a fourth wake, with the model', async () => {
@@ -2045,7 +2054,7 @@ describe('one wake triages every issue waiting', () => {
       expect([state(id), hitFor(id, issue.title).fixState]).toEqual(['watching', 'dismissed']);
     }
     expect(rig.jobs.added.filter((j) => j.name === 'watch-wake')).toHaveLength(4);
-    expect(rig.sent.at(-1)).toContain(`Issue "${hitFor(id, 'Webhook retries').id.slice(id.length + 1)}"`); // the fourth wake asked the model
+    expect(rig.briefs.at(-1)).toContain(`Issue "${hitFor(id, 'Webhook retries').id.slice(id.length + 1)}"`); // the fourth wake asked the model
   });
 
   test('a hit that arrives while a fix waits on the owner is triaged and gets a second fix; the first fix is unaffected', async () => {
@@ -2068,7 +2077,7 @@ describe('one wake triages every issue waiting', () => {
     // the first fix still waits for the owner, as it was
     expect(store.hitRow(rig.d, first)?.fixState).toBe('waiting_owner');
     expect(store.hitRow(rig.d, first)?.fixContext).toEqual(waiting?.fixContext);
-    expect(rig.sent.at(-1)).not.toContain('The cart total rounds.'); // the second fix is about its own issue
+    expect(rig.briefs.at(-1)).not.toContain('The cart total rounds.'); // the second fix is about its own issue
     // the first one ends: the watch is still fixing while the second is in flight, and ends it only with the last
     await engine.act(rig.d, { id, action: 'decline', hit: first, by: 'the owner' });
     expect([state(id), store.hitRow(rig.d, second)?.fixState]).toEqual(['fixing', 'drafting']);
@@ -2134,8 +2143,8 @@ describe('one wake triages every issue waiting', () => {
       2,
     ]);
     await fixOpened(id, timeouts);
-    expect(rig.sent.at(-1)).toContain('The retry drops the key.');
-    expect(rig.sent.at(-1)).toContain('"Card declines": The cart total rounds.'); // the fix PR names the other too
+    expect(rig.briefs.at(-1)).toContain('The retry drops the key.');
+    expect(rig.briefs.at(-1)).toContain('"Card declines": The cart total rounds.'); // the fix PR names the other too
     // the hub shows the covered one with the same fix
     const view = await viewOf(rig.d, row(id));
     const [lead, covered] = [timeouts, declines].map((h) => view.hits.find((x) => x.id === h)?.fix);
@@ -2211,11 +2220,11 @@ describe('the fix', () => {
     const hit = store.hitsOf(rig.d, id)[0] as store.HitRow;
     triage(id, [hit.id, 'ours', 'The retry drops the idempotency key. Payments fail.']);
     await engine.wake(rig.d, { watchId: id }, noop);
-    expect(rig.sent.at(-1)).toContain('> card_declined errors since 14:05, none before'); // the check's words, as data
-    expect(rig.sent.at(-1)).toContain(`- the query: ${LOGS_LINK}`);
+    expect(rig.briefs.at(-1)).toContain('> card_declined errors since 14:05, none before'); // the check's words, as data
+    expect(rig.briefs.at(-1)).toContain(`- the query: ${LOGS_LINK}`);
     expect([state(id), store.hitRow(rig.d, hit.id)?.fixState]).toEqual(['fixing', 'drafting']);
     await fixOpened(id, hit.id);
-    expect(rig.sent.at(-1)).toContain(`body linking the evidence (${LOGS_LINK})`);
+    expect(rig.briefs.at(-1)).toContain(`body linking the evidence (${LOGS_LINK})`);
     expect(store.hitRow(rig.d, hit.id)?.fixState).toBe('waiting_owner');
     expect(notices().at(-1)).toEqual([
       'fix',
@@ -2610,6 +2619,27 @@ describe('the fix', () => {
     rig.d.hasBot = bot;
   });
 
+  test('a fix put off with "Not now" and changed after that is reviewed again; one left as it was stays put off', async () => {
+    const { id, hit } = await fixWaiting();
+    await engine.act(rig.d, { id, action: 'decline', hit, by: 'the owner' });
+    const now = () => [state(id), store.hitRow(rig.d, hit)?.fixState, store.hitRow(rig.d, hit)?.fixContext?.sha];
+    const at = (o: Record<string, unknown>) => {
+      rig.gh['pr view 131'] = prJson({
+        url: 'https://github.com/acme/api/pull/131',
+        author: { login: 'sara-gh' },
+        ...o,
+      });
+      return engine.release(rig.d, { watchId: id });
+    };
+    await at({ headRefOid: 'h131' });
+    expect(now()).toEqual(['watching', 'declined', 'h131']);
+    await at({ headRefOid: 'h132', state: 'CLOSED' });
+    expect(now()).toEqual(['watching', 'declined', 'h131']);
+    await at({ headRefOid: 'h132' });
+    expect(now()).toEqual(['fixing', 'pr_open', 'h132']);
+    expect(job('watch-fix')?.data).toEqual({ watchId: id, hitId: hit });
+  });
+
   test('a fix that changed since its review is not merged: it is said, and reviewed again', async () => {
     const { id, hit } = await fixWaiting();
     await engine.act(rig.d, {
@@ -2701,11 +2731,11 @@ describe('a colleague’s fix the watch adopts', () => {
   test('the fix prompt asks to look for an open PR first and to hand over { adopt } instead of a duplicate', async () => {
     const { id, hit } = await triagedOurs();
     await fixOpened(id, hit);
-    expect(rig.sent.at(-1)).toContain('First look for a pull request in acme/api that already fixes it');
-    expect(rig.sent.at(-1)).toContain('the recent merges on the default branch');
-    expect(rig.sent.at(-1)).toContain('An already merged PR counts');
-    expect(rig.sent.at(-1)).toContain('{"adopt": <that PR\'s number>}');
-    expect(rig.sent.at(-1)).toContain('post nothing on it');
+    expect(rig.briefs.at(-1)).toContain('First look for a pull request in acme/api that already fixes it');
+    expect(rig.briefs.at(-1)).toContain('the recent merges on the default branch');
+    expect(rig.briefs.at(-1)).toContain('An already merged PR counts');
+    expect(rig.briefs.at(-1)).toContain('{"adopt": <that PR\'s number>}');
+    expect(rig.briefs.at(-1)).toContain('post nothing on it');
   });
 
   test('an open PR of a colleague is verified, adopted and reviewed with nothing posted on it; the owner is offered the Merge pinned to its commit', async () => {
@@ -2724,8 +2754,8 @@ describe('a colleague’s fix the watch adopts', () => {
       `yosef-gh already opened a fix for #123: https://github.com/acme/api/pull/${COLLEAGUE}. Reviewing it instead of drafting another; nothing is posted on it.`,
     );
     await reviewedAdopted(id, hit);
-    expect(rig.sent.at(-1)).toContain('Review commit h144');
-    expect(rig.sent.at(-1)).toContain('post nothing on the pull request');
+    expect(rig.briefs.at(-1)).toContain('Review commit h144');
+    expect(rig.briefs.at(-1)).toContain('post nothing on the pull request');
     const after = store.hitRow(rig.d, hit);
     expect([after?.fixState, after?.fixContext?.review, after?.fixContext?.findings]).toEqual([
       'waiting_owner',
@@ -2802,7 +2832,7 @@ describe('a colleague’s fix the watch adopts', () => {
       CHANGED_SINCE,
     );
     await reviewedAdopted(id, hit);
-    expect(rig.sent.at(-1)).toContain('Review commit h145');
+    expect(rig.briefs.at(-1)).toContain('Review commit h145');
     expect([store.hitRow(rig.d, hit)?.fixState, store.hitRow(rig.d, hit)?.fixContext?.sha]).toEqual([
       'waiting_owner',
       'h145',
