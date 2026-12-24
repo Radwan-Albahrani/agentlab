@@ -174,6 +174,6 @@ describe('Needs you', () => {
       expect(posted).toEqual([{ path: '/api/docket/read-inbox', body: {} }]);
     });
     fireEvent.click(screen.getByRole('radio', { name: /^Priority/ }));
-    expect(await screen.findByRole('link', { name: /Retry failed webhook deliveries/ })).toBeTruthy();
+    await expect(screen.findByRole('link', { name: /Retry failed webhook deliveries/ })).resolves.toBeTruthy();
   });
 });

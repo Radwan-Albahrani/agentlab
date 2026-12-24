@@ -29,12 +29,12 @@ function show(value: 'companions' | 'channels', channels: boolean) {
 describe('Companions, Channels and People', () => {
   it('while the Channels page is hidden, a link to it lands on Companions', async () => {
     show('channels', false);
-    expect(await screen.findByText('/companions')).toBeTruthy();
+    await expect(screen.findByText('/companions')).resolves.toBeTruthy();
   });
 
   it('shown, the three are a tap apart', async () => {
     show('channels', true);
-    expect(await screen.findByRole('radio', { name: 'People' })).toBeTruthy();
+    await expect(screen.findByRole('radio', { name: 'People' })).resolves.toBeTruthy();
     expect(screen.getByText('/channels')).toBeTruthy();
   });
 });

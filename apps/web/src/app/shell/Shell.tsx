@@ -173,15 +173,15 @@ export function Shell() {
         setPalette((o) => !o);
       }
     };
-    // a phone has no keys: a triple tap on a screen's large title switches presenting
-    const tap = (e: MouseEvent) => {
-      if (e.detail === 3 && e.target instanceof Element && e.target.closest('#screen-title')) presenting(e);
+    // a phone has no keys: three taps on a screen's large title switch presenting (pointerup: iOS sends no click for text)
+    const tap = (e: PointerEvent) => {
+      if (e.target instanceof Element && e.target.closest('#screen-title')) presenting(e);
     };
     window.addEventListener('keydown', key);
-    window.addEventListener('click', tap);
+    window.addEventListener('pointerup', tap);
     return () => {
       window.removeEventListener('keydown', key);
-      window.removeEventListener('click', tap);
+      window.removeEventListener('pointerup', tap);
     };
   }, [presenting]);
 

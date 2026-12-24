@@ -843,18 +843,17 @@ function BoardView({
         </>
       }
       actions={
-        <>
-          {canEdit && d.issues.length > 0 && (
-            <BarButton
-              icon="plus"
-              label="New issue"
-              perf="open-sheet"
-              onClick={() => {
-                create();
-              }}
-            />
-          )}
-        </>
+        canEdit &&
+        d.issues.length > 0 && (
+          <BarButton
+            icon="plus"
+            label="New issue"
+            perf="open-sheet"
+            onClick={() => {
+              create();
+            }}
+          />
+        )
       }
       menu={more}
     >
