@@ -1,6 +1,8 @@
-// Chats a usage limit stopped, continued once the limit has reset by saying "continue" (T3's own resume needs the
-// provider to give the reset time, and an account pool's "Quota resets in 2h 37m" reaches T3 only as the chat's text).
-// Which chats and when: T3's `limited` read. Every chat of the agent: the owner's, a companion's, a review's, a worker's.
+// Chats stopped by what clears by itself, continued once it has by saying "continue": a usage limit (T3's own resume
+// needs the provider to give the reset time, and an account pool's "Quota resets in 2h 37m" reaches T3 only as the
+// chat's text), a busy model (after 30 s, 90 s and 3 min) and an expired sign-in (once the agent's login is written
+// again). Which chats and when: T3's `limited` read. Limits: every chat of the agent; the other two: every chat but a
+// helper's and those another part of agentlab drives (repository's `driven`).
 //
 // A scan each minute keeps one wait per stopped T3 run (runs.db's waits), due a minute after its limit resets (an hour
 // after the stop when nothing says when), and adds its delayed `resume` job, the wait's timer. The job says "continue"
@@ -23,16 +25,20 @@ import {
   recordCancelled,
   viewOf,
 } from '@agentlab/platform/queue';
+import { RETRY_CHAIN_MS, RETRY_WAITS_MS } from '@agentlab/core/passing';
 import { T3 } from '@agentlab/t3';
+import { AgentCtx } from '@/core/agent-ctx.ts';
+import { loginChangedAt } from '@/features/sign-ins/index.ts';
 import { isRecord } from '@agentlab/platform/utils/json';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { AgentQueue } from '@/core/queue.ts';
 import { briefs } from '@/features/briefs/index.ts';
+import { NotifyService } from '@/features/notify/index.ts';
 import { WaitsRepository } from './repository.ts';
 import { jobId } from './utils/ids.ts';
 import { moveWait } from './utils/moves.ts';
 import { LISTED, nudgedSaid, nudgeOf, timesOf } from './utils/nudge.ts';
-import { dueMsOf } from './utils/delay.ts';
+import { AGED_MS, dueMsOf, SIGNIN_LIMIT_MS } from './utils/delay.ts';
 import { isOpen } from './machine.ts';
 import { MAX_TRIES, resume } from './utils/resume.ts';
 import { settledIn, stoppedIn, type Stopped } from './utils/stopped.ts';
@@ -70,7 +76,13 @@ export class WaitsService extends Context.Service<
   {
     readonly stoppedNow: Effect.Effect<Stopped[] | undefined>; // undefined: T3 could not say
     readonly settledNow: (runs: readonly string[]) => Effect.Effect<Record<string, string> | undefined>;
-    readonly sayContinue: (thread: string) => Effect.Effect<{ ok: boolean; detail: string }>;
+    readonly sayContinue: (thread: string, why?: ResumeData['why']) => Effect.Effect<{ ok: boolean; detail: string }>;
+    // tells the owner a busy model's or sign-in's chat is left stopped
+    readonly tell: (thread: string, title: string, why: string) => Effect.Effect<void>;
+    // whether the agent has been signed in again since the chat stopped
+    readonly signedInSince: (stoppedMs: number) => Effect.Effect<boolean>;
+    // no "continue" for the chat's failed run (its companion has retrying off)
+    readonly noRetry: (thread: string, nowMs: number) => Effect.Effect<void>;
     // a stopped chat's wait and its job (attempts: the tries it has left; by: who asked for it)
     readonly keep: (s: Stopped, dueMs: number, nowMs: number, opts?: Kept) => Effect.Effect<void>;
     readonly scan: (nowMs: number) => Effect.Effect<void>;
@@ -96,6 +108,9 @@ export class WaitsService extends Context.Service<
     const repo = yield* WaitsRepository;
     const queue = yield* AgentQueue;
     const t3 = yield* T3;
+    const ctx = yield* AgentCtx;
+    const notes = yield* NotifyService;
+    const signedInSince = (stoppedMs: number) => Effect.sync(() => loginChangedAt(ctx) > stoppedMs);
     const parsed = (data: unknown) => resume.schema.safeParse(data);
 
     const cancelledOf = (nowMs: number) =>
@@ -127,14 +142,43 @@ export class WaitsService extends Context.Service<
           resetsMs: s.resets_at,
           dueMs,
           updatedMs: nowMs,
+          why: s.why ?? 'limit',
         });
         const wait = yield* repo.get(s.run);
         if (!wait || !isOpen(wait.state)) return; // resumed or cancelled already
-        const data = { run: s.run, thread: s.thread, title: s.title, by };
+        const data = { run: s.run, thread: s.thread, title: s.title, by, why: s.why ?? 'limit' };
         const delay = Math.max(0, wait.dueMs - nowMs);
         yield* Effect.promise(() =>
           add(queue, resume, data, { jobId: jobId(s.run), delay, ...(attempts ? { attempts } : {}) }),
         );
+      });
+    // told once, when a passing failure's chat is left stopped; a companion tells of its own
+    const tell = (thread: string, title: string, why: string) =>
+      Effect.gen(function* tell() {
+        if (yield* repo.ofCompanion(thread)) return;
+        const chat = title ? `“${title.slice(0, 80)}”` : 'a chat';
+        const text = `Gave up on ${chat}: ${why}. Write "continue" in it to try again.`;
+        yield* notes.send({ thread, title: '', text, urgent: false, quiet: false, link: '' }).pipe(Effect.ignore);
+      });
+    // a passing failure's wait: the busy model's next backoff, or given up on after the last (kept, never continued);
+    // a sign-in's until it gives up
+    const keepPassing = (s: Stopped, nowMs: number) =>
+      Effect.gen(function* keepPassing() {
+        if (s.why === 'signin') return yield* keep(s, s.stopped + SIGNIN_LIMIT_MS, nowMs);
+        if (yield* repo.get(s.run)) return yield* keep(s, s.stopped, nowMs); // already judged: its job, if it has one
+        const tried = yield* repo.retried(s.thread, s.stopped - RETRY_CHAIN_MS);
+        const wait = RETRY_WAITS_MS[tried];
+        if (wait !== undefined) return yield* keep(s, s.stopped + wait, nowMs);
+        yield* repo.add({
+          t3RunId: s.run,
+          threadId: s.thread,
+          stoppedMs: s.stopped,
+          dueMs: s.stopped,
+          updatedMs: nowMs,
+          why: 'retry',
+          state: 'cancelled',
+        });
+        yield* tell(s.thread, s.title, 'the model stayed busy');
       });
     const listing = (nowMs: number) =>
       Effect.gen(function* listing() {
@@ -146,17 +190,20 @@ export class WaitsService extends Context.Service<
         const runs = [...read.map(([job]) => String((job.data as { run?: unknown }).run)), ...cancelled.keys()];
         const kept = yield* repo.some(runs);
         const byId = new Map<string, Nudge>();
+        // the hub's nudges are the usage limit's: the other jobs are on its Jobs page
         for (const [job, bull] of read) {
           const data = parsed(job.data);
           const wait = data.success ? kept.get(data.data.run) : undefined;
           // a job that moved on while we looked is shown as it is now
-          if (data.success && wait) byId.set(job.id ?? data.data.run, nudgeOf(job, bull, data.data, wait));
+          if (data.success && data.data.why === 'limit' && wait)
+            byId.set(job.id ?? data.data.run, nudgeOf(job, bull, data.data, wait));
         }
         for (const [run, { data: d, atMs }] of cancelled) {
           const wait = kept.get(run);
-          if (byId.has(jobId(run)) || !wait) continue; // scheduled again
+          if (d.why !== 'limit' || byId.has(jobId(run)) || !wait) continue; // scheduled again
           const at = atMs / 1000;
-          byId.set(jobId(run), { ...d, ...timesOf(wait), state: 'cancelled', at, tries: 0, note: '' });
+          const { why: _why, ...said } = d;
+          byId.set(jobId(run), { ...said, ...timesOf(wait), state: 'cancelled', at, tries: 0, note: '' });
         }
         const over = new Set(['sent', 'dropped', 'gave_up', 'cancelled']);
         return [...byId.values()]
@@ -192,35 +239,88 @@ export class WaitsService extends Context.Service<
     return {
       stoppedNow,
       settledNow,
-      sayContinue: (thread) =>
+      sayContinue: (thread, why = 'limit') =>
         // what a stopped chat is told: a bare "continue" let a lead read its helpers' limit errors as failures
-        t3.nudge(thread, briefs.resume('limit')).pipe(
+        t3.nudge(thread, briefs.resume(why === 'retry' ? 'continue' : why)).pipe(
           Effect.as({ ok: true, detail: '' }),
           Effect.catch((e) => Effect.succeed({ ok: false, detail: e.why })),
         ),
+      signedInSince,
+      tell,
+      noRetry: (thread, nowMs) =>
+        Effect.gen(function* noRetry() {
+          for (const s of (yield* stoppedNow) ?? []) {
+            if (s.thread !== thread || s.why !== 'retry') continue;
+            yield* repo.add({
+              t3RunId: s.run,
+              threadId: thread,
+              stoppedMs: s.stopped,
+              dueMs: s.stopped,
+              updatedMs: nowMs,
+              why: 'retry',
+              state: 'cancelled',
+            });
+            const wait = yield* repo.get(s.run);
+            if (wait && isOpen(wait.state)) yield* moveWait(repo, s.run, { type: 'dropped' }, nowMs);
+            yield* Effect.promise(async () => {
+              await (await queue.getJob(jobId(s.run)))?.remove().catch(() => undefined);
+            });
+          }
+        }),
       keep,
       // a new stopped run gets its wait and job unless the owner cancelled its nudge; a waiting job whose chat is no
-      // longer stopped, or is settled, runs now, and drops; a wait whose chat went on is over
+      // longer stopped, or is settled, runs now, and drops; a sign-in's runs once signed in again; a wait nothing
+      // will run any more is over
       scan: (nowMs) =>
         Effect.gen(function* scan() {
           const stopped = yield* stoppedNow;
           if (!stopped) return; // T3 could not say: change nothing
           const cancelled = yield* cancelledOf(nowMs);
-          for (const s of stopped) if (!cancelled.has(s.run)) yield* keep(s, dueMsOf(s), nowMs);
-          const live = new Set(stopped.map((s) => s.run));
+          const passing = stopped.filter((s) => s.why && s.why !== 'limit');
+          const driven = yield* repo.driven(passing.map((s) => s.thread));
+          for (const s of stopped) {
+            if (cancelled.has(s.run)) continue;
+            if (!s.why || s.why === 'limit') yield* keep(s, dueMsOf(s), nowMs);
+            else if (!driven.has(s.thread)) yield* keepPassing(s, nowMs);
+          }
+          const kept = new Map((yield* repo.open()).map((w) => [w.t3RunId, w]));
+          const said = new Set(stopped.map((s) => s.run));
+          // T3's read leaves an old stop out: a wait kept for one goes on until its chat is settled
+          const live = new Set(said);
+          for (const w of kept.values()) if (nowMs - w.stoppedMs >= AGED_MS) live.add(w.t3RunId);
           const waiting: [Job, string][] = [];
           for (const job of yield* Effect.promise(() => queue.getJobs(['delayed']))) {
             const data = job.name === resume.name ? parsed(job.data) : undefined;
             if (!data?.success) continue;
-            if (live.has(data.data.run)) waiting.push([job, data.data.run]);
+            const wait = kept.get(data.data.run);
+            if (wait?.why === 'signin' && (yield* signedInSince(wait.stoppedMs))) {
+              yield* repo.dueAt(data.data.run, nowMs, nowMs);
+              yield* Effect.promise(() => job.promote());
+            } else if (live.has(data.data.run)) waiting.push([job, data.data.run]);
             else yield* Effect.promise(() => job.promote());
           }
           const why = waiting.length ? yield* settledNow(waiting.map(([, run]) => run)) : {};
           for (const [job, run] of waiting) if (why?.[run]) yield* Effect.promise(() => job.promote());
-          for (const w of yield* repo.open())
-            if (!live.has(w.t3RunId) && cancelled.has(w.t3RunId))
-              yield* moveWait(repo, w.t3RunId, { type: 'dropped' }, nowMs);
-          yield* set({ waits: { stopped: stopped.length, settled: Object.keys(why ?? {}).length } });
+          let closed = 0;
+          for (const w of kept.values()) {
+            const run = w.t3RunId;
+            let over: boolean;
+            let refused: string | undefined; // the title of a chat whose "continue" T3 would not take
+            if (cancelled.has(run)) over = !live.has(run) || w.dueMs <= nowMs;
+            else {
+              const job = yield* Effect.promise(() => queue.getJob(jobId(run)));
+              const state = job ? yield* Effect.promise(() => job.getState()) : 'missing';
+              if (state === 'failed' && w.why !== 'limit') refused = parsed(job?.data).data?.title ?? '';
+              over =
+                refused !== undefined ||
+                (!said.has(run) && ['missing', 'unknown', 'completed', 'failed'].includes(state));
+            }
+            if (!over) continue;
+            yield* moveWait(repo, run, { type: 'dropped' }, nowMs);
+            if (refused !== undefined) yield* tell(w.threadId, refused, "T3 wouldn't take the message");
+            closed += 1;
+          }
+          yield* set({ waits: { stopped: stopped.length, settled: Object.keys(why ?? {}).length, closed } });
         }).pipe(withLogger('waits.scan')),
       listing,
       pausedUntil: (nowMs) => repo.nextDue(nowMs),
@@ -317,7 +417,8 @@ export class WaitsService extends Context.Service<
       adoptJobs: (nowMs) =>
         Effect.gen(function* adoptJobs() {
           const datas: unknown[] = [];
-          for (const job of yield* Effect.promise(() => queue.getJobs([...LISTED])))
+          // not the finished ones: a wait made for those would never end
+          for (const job of yield* Effect.promise(() => queue.getJobs(['delayed', 'waiting', 'active', 'failed'])))
             if (job.name === resume.name) datas.push(job.data);
           for (const c of (yield* Effect.promise(() => cancelledJobs(queue, nowMs))).values())
             if (c.view.name === resume.name) datas.push(c.data);
@@ -341,5 +442,8 @@ export class WaitsService extends Context.Service<
     };
   }),
 }) {
-  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(WaitsRepository.layer));
+  static readonly layer = Layer.effect(this, this.make).pipe(
+    Layer.provide(WaitsRepository.layer),
+    Layer.provide(NotifyService.layer),
+  );
 }

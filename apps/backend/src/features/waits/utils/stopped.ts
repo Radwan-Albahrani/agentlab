@@ -1,13 +1,15 @@
-// What T3 says of the chats a usage limit stopped.
+// What T3 says of the chats stopped by what clears by itself.
 import { z } from 'zod';
 
-// One chat a usage limit stopped, as T3's `limited` read lists it (epoch ms).
+// One stopped chat, as T3's `limited` read lists it (epoch ms). why: a usage limit (the default), a busy model or an
+// expired sign-in.
 export interface Stopped {
   thread: string;
   title: string;
   run: string;
   stopped: number;
   resets_at: number | null;
+  why?: 'limit' | 'retry' | 'signin';
 }
 
 const Limited = z.array(
@@ -17,6 +19,7 @@ const Limited = z.array(
     run: z.string(),
     stopped: z.number(),
     resets_at: z.number().nullable().catch(null),
+    why: z.enum(['limit', 'retry', 'signin']).default('limit'),
   }),
 );
 

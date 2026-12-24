@@ -527,23 +527,31 @@ test('an escalation whose default run never starts is treated as any turn after 
 
 test('a busy model gets an automatic continue', async () => {
   t3Quiet();
-  snap('failed', null, { error: '{"message": "Selected model is at capacity"}' });
+  snap('failed', null, { error: '{"message": "Selected model is at capacity"}', last_done: stamp() });
   const t = aTask();
   await tasks.tick(t);
   expect(machine.running(t)).toBe(true);
   expect(t.retry?.state).toBe('waiting');
   expect(t.retry?.count).toBe(1);
+  await tasks.tick(t); // the same failure: the agent's "continue" is waited for
+  expect(t.retry?.count).toBe(1);
+  snap('failed', null, { error: 'Overloaded', last_done: stamp(Date.now() + 1000) });
+  await tasks.tick(t);
+  expect(t.retry?.count).toBe(2);
+  expect(machine.running(t)).toBe(true);
 });
 
 test('with auto retry off the failure is reported', async () => {
   t3Quiet();
   setSettings({ auto_retry: false });
+  const noRetry = spyOn(t3, 'noRetry').mockResolvedValue({ ok: true });
   snap('failed', null, { error: '{"message": "Selected model is at capacity"}' });
   const t = aTask();
   await tasks.tick(t);
   expect(machine.running(t)).toBe(false);
   expect(machine.outcome(t)).toBe('failed');
   expect(t.phase).toBe('failed');
+  expect(noRetry).toHaveBeenCalledWith(t.thread);
 });
 
 test('an errand that needs nothing closes quietly', async () => {

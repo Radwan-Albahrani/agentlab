@@ -273,6 +273,10 @@ export async function stop(thread: string): Promise<Reply> {
   return done(() => api().stop({ thread }));
 }
 
+export async function noRetry(thread: string): Promise<Reply> {
+  return done(() => api().noRetry({ thread }));
+}
+
 // A finished PR review: the agent drops the worktrees of its chat and its workers.
 export async function release(thread: string): Promise<Reply> {
   return done(() => api().release({ thread }));

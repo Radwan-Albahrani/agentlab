@@ -35,7 +35,7 @@ import { activity, NO_CHATS } from './db/activity.ts';
 import { chatRecord, chatsChange, readChats, routing, type ChatsRead } from './db/snapshot.ts';
 import { retentionChats, type T3Chat } from './db/retention.ts';
 import { chatStates, groupAmong, type ChatGroup, type ChatState } from './db/states.ts';
-import { limited, settled, SETTLED_BY, type Limited } from './db/stopped.ts';
+import { settled, SETTLED_BY, stops, type Stop } from './db/stopped.ts';
 import { landed, readTurn, startedWith } from './db/turns.ts';
 import { watch } from './db/watch.ts';
 import { busy, chatWorktrees, inflight, sessions, worktrees, type Sessions } from './db/worktrees.ts';
@@ -154,7 +154,7 @@ export interface T3Client extends T3Reads {
   ): Effect.Effect<{ thread: string; model: string }, T3Unreachable | T3Refused>;
   // drops the worktrees of the chat and the chats it started, keeping nothing: what it did
   release(thread: string): Effect.Effect<string, T3Unreachable | T3Refused | WorktreeNotRemoved>;
-  limited: Effect.Effect<Limited[], T3Unreachable>; // the chats a usage limit stopped
+  limited: Effect.Effect<Stop[], T3Unreachable>; // the chats stopped by what clears by itself
   // why each stopped run needs no nudge
   settledRuns(runs: readonly string[]): Effect.Effect<Record<string, string>, T3Unreachable>;
   pending(thread: string): Effect.Effect<Pending[], T3Unreachable>;
@@ -537,7 +537,7 @@ export function client(c: Config): T3Client {
     limited: op(
       'limited',
       {},
-      ifDb('the limited chats', (db) => limited(db, Date.now()), []),
+      ifDb('the limited chats', (db) => stops(db, Date.now()), []),
       'onError',
     ),
     settledRuns: (runs) =>

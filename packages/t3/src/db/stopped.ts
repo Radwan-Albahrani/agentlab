@@ -3,6 +3,7 @@
 import { and, eq, gte, inArray, isNotNull, isNull, ne, notInArray, sql } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { HOUR_MS } from '@agentlab/platform/utils/time';
+import { passing, type Passing } from '@agentlab/core/passing';
 import {
   endedSince,
   epochMs,
@@ -25,6 +26,11 @@ export interface Limited {
   run: string; // the stopped run: one "continue" per stopped run
   stopped: number; // epoch ms
   resets_at: number | null; // null when nothing says
+}
+
+// A chat stopped by something that clears by itself: a usage limit, a busy model, an expired sign-in.
+export interface Stop extends Limited {
+  why: 'limit' | Passing;
 }
 
 export interface EndedRun {
@@ -106,10 +112,18 @@ const lastNotices = (db: T3, runs: readonly EndedRun[]) =>
     return new Map(rows.map((r) => [r.run ?? '', [r.text ?? '']]));
   });
 
-// Chats whose latest finished run a usage limit stopped within `recent`, with no run going since (a queued run that
-// never started, which T3 keeps behind a paused turn, does not count), not archived or deleted.
+// Chats whose latest finished run a usage limit stopped within `recent`.
 export function limited(db: T3, now: number, recent: number = RECENT_MS): Effect.Effect<Limited[], T3DbError> {
-  return Effect.gen(function* limited() {
+  return Effect.map(stops(db, now, recent), (all) =>
+    all.flatMap(({ why, ...stop }) => (why === 'limit' ? [stop] : [])),
+  );
+}
+
+// Chats whose latest finished run a usage limit, a busy model or an expired sign-in stopped within `recent`, with no
+// run going since (a queued run that never started, which T3 keeps behind a paused turn, does not count), not archived
+// or deleted. A helper's passing failure is its lead's to handle: T3 reports it there.
+export function stops(db: T3, now: number, recent: number = RECENT_MS): Effect.Effect<Stop[], T3DbError> {
+  return Effect.gen(function* stops() {
     const since = stamp(now - recent);
     const rows = yield* query(() => {
       const ranked = db
@@ -140,6 +154,7 @@ export function limited(db: T3, now: number, recent: number = RECENT_MS): Effect
           status: ranked.status,
           done: ranked.done,
           title: Thread.title,
+          parent: parentOf(Thread.payload),
         })
         .from(ranked)
         .innerJoin(Thread, eq(Thread.threadId, ranked.thread))
@@ -155,12 +170,24 @@ export function limited(db: T3, now: number, recent: number = RECENT_MS): Effect
         )
         .all();
     });
-    const stops = yield* limitStops(db, rows);
-    const out: Limited[] = [];
+    const hits = yield* limitStops(db, rows);
+    const failed = rows.filter((r) => r.status === 'failed' && !r.parent && !hits.get(r.run)?.[0]);
+    const errors = new Map<string, string>();
+    for (const item of yield* wordsOf(db, failed))
+      if (item.type === 'error' && item.run !== null) errors.set(item.run, JSON.stringify(item.payload));
+    const out: Stop[] = [];
     for (const r of rows) {
-      const [hit, resets] = stops.get(r.run) ?? [false, null];
-      if (hit)
-        out.push({ thread: r.thread, title: r.title ?? '', run: r.run, stopped: epochMs(r.done), resets_at: resets });
+      const [hit, resets] = hits.get(r.run) ?? [false, null];
+      const why = hit ? 'limit' : passing(errors.get(r.run) ?? '');
+      if (why)
+        out.push({
+          thread: r.thread,
+          title: r.title ?? '',
+          run: r.run,
+          stopped: epochMs(r.done),
+          resets_at: resets,
+          why,
+        });
     }
     return out;
   });

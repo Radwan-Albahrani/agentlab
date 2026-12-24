@@ -208,7 +208,7 @@ export function resume(why: 'limit' | 'signin' | 'continue'): string {
   if (why === 'continue') return 'continue';
   if (why === 'limit') {
     return (
-      'Continue: the usage limit that stopped this chat has reset (the companion carries on chats it stopped). Nothing ' +
+      'Continue: the usage limit that stopped this chat has reset (agentlab carries on chats it stopped). Nothing ' +
       'failed: this chat and every helper it started (subagents, T3 child threads, delegated tasks) stopped only ' +
       'because of the limit. Pick up exactly where you left off. Before anything else, check each helper you started: ' +
       'T3 child threads are told to continue too, so wait for their reports as planned; start again, with the same ' +
@@ -217,7 +217,7 @@ export function resume(why: 'limit' | 'signin' | 'continue'): string {
     );
   }
   return (
-    "Continue: the agent's model sign-in had expired and works again now (the companion carries on chats it stopped)." +
+    "Continue: the agent's model sign-in had expired and works again now (agentlab carries on chats it stopped)." +
     ' Nothing failed: this chat and every helper it started (subagents, T3 child threads, delegated tasks) stopped' +
     ' only because of the sign-in. Pick up exactly where you left off. Start again, with the same brief, any helper' +
     " whose run ended on the sign-in error; do not take a helper's work over yourself or treat it as failed because" +
