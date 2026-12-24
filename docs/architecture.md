@@ -1470,8 +1470,14 @@ nothing is stopped. Zombies are reported (they go when their orphaned parent is 
 - _Temporary folders_ in `/tmp` made by agentctl (`agentlab-template|objects|merge|peek-*`), by a release's check runs
   (`agentlab-release-run-*`) and by the hub tests (`hub-test-*`), untouched 2 days, are removed unless a disk is mounted in
   one or a process is working in it.
+- _Browser caches_ of an agent's own browser (`~/.chrome-profile`) and of T3's: pages and compiled scripts untouched for 14
+  days go, by the names Chromium gives cache entries, so nothing else in a profile (sign-ins, site data) can match. The
+  agent's own browser also keeps each of these caches under 256 MB itself (`image/playwright-mcp.json`).
+- _A companion's package downloads_ (`<data>/bun-cache`) go at its next start on the image's own packages
+  (`companion-launcher.ts`): only a checkout with another `bun.lock` installs from them.
 - _The T3 frontend's builds_ keep the one `current` serves and the one before it, and the build script's cache keeps only the
-  built tag (`build.service.ts`, after each build); the janitor has nothing more to do there.
+  built tag's last two outputs (`build.service.ts`, after each good build): the T3 checkout and its packages are fetched
+  again when the overlay or the T3 version changes. The janitor has nothing more to do there.
 
 Each of these is one line in the run's report with its size ("host agent: removed 14 scratch folders of finished sessions
 (13.0 GB)"; "host: Docker: removed build cache (3.2 GB)"), never a file's name or a chat's words.

@@ -8,8 +8,21 @@ export interface Cache {
   // downloads: each entry goes once untouched; versions: every entry but the newest of each kind goes once untouched
   keep: 'downloads' | 'versions';
   unlinked?: boolean; // only entries none of whose files are linked elsewhere too (removing those frees nothing)
+  only?: RegExp; // the entries' names, where the folder holds other files too
   why: string;
 }
+
+// Chromium's caches in the profiles of an agent's own browser and of T3's: pages, and their compiled scripts. A running
+// browser fetches a missing entry again; only entries go, never the cache's index.
+const PROFILES = ['.chrome-profile/Default', '.t3/userdata/server-browser/profiles/default/Default'];
+const BROWSER_CACHES = PROFILES.flatMap((profile) =>
+  ['Cache/Cache_Data', 'Code Cache/js', 'Code Cache/wasm'].map((folder): Cache => ({
+    path: `${profile}/${folder}`,
+    keep: 'downloads',
+    only: /^[0-9a-f]{16}_[01s]$/,
+    why: 'what the browser fetches or compiles again; sign-ins and site data are kept elsewhere',
+  })),
+);
 
 export const CACHES: readonly Cache[] = [
   {
@@ -31,6 +44,7 @@ export const CACHES: readonly Cache[] = [
     why: 'browsers of earlier Playwright versions; `playwright install` fetches one again',
   },
   { path: '.local/share/claude/versions', keep: 'versions', why: "Claude Code's earlier versions; it runs the newest" },
+  ...BROWSER_CACHES,
 ];
 
 // chromium-1255 -> chromium, 2.1.339 -> '' (one kind), .links -> .links

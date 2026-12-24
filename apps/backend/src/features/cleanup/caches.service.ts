@@ -45,6 +45,7 @@ export class CleanupCachesService extends Context.Service<CleanupCachesService, 
         }
       };
       add(parent, name);
+      if (!parent.lstat(name)?.isDirectory()) return use; // a browser's cache is tens of thousands of plain files
       using sub = walk.open(parent, name);
       if (sub) visit(sub, MAX_DEPTH);
       return use;
@@ -56,7 +57,7 @@ export class CleanupCachesService extends Context.Service<CleanupCachesService, 
       const newest = newestKept(names, c.keep);
       const out: [string, Use][] = [];
       for (const name of names) {
-        if (newest.has(name)) continue;
+        if (newest.has(name) || (c.only && !c.only.test(name))) continue;
         const use = useOf(cache, name);
         if (c.unlinked && use.linked) continue;
         if (over || now - use.last >= days * DAY_MS) out.push([name, use]);

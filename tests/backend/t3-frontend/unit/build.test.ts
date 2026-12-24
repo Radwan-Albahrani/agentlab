@@ -10,6 +10,7 @@ import {
   readlinkSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -250,18 +251,32 @@ describe('the build', () => {
     expect(current(w)).toBe('0.1.3_nope');
   });
 
-  test('keeps the build script’s cache of the built tag only', async () => {
-    const w = world();
+  // The build script's cache as builds leave it: a checkout and outputs of two tags, the last named made last.
+  function filledCache(w: ReturnType<typeof world>): string {
     const cache = join(w.data, 't3-frontend', 'cache');
-    for (const folder of ['work/v0.1.1', 'work/v0.1.2', 'builds/v0.1.1-abc', 'builds/v0.1.2-abc', 'lock']) {
-      mkdirSync(join(cache, folder), { recursive: true });
+    for (const folder of ['work/v0.1.2', 'lock']) mkdirSync(join(cache, folder), { recursive: true });
+    for (const [i, name] of ['v0.1.2-first', 'v0.1.2-second', 'v0.1.2-third', 'v0.1.1-other'].entries()) {
+      mkdirSync(join(cache, 'builds', name), { recursive: true });
+      utimesSync(join(cache, 'builds', name), 1000 + i, 1000 + i);
     }
+    return cache;
+  }
+
+  test('of the build script’s cache, only the built tag’s last two outputs stay', async () => {
+    const w = world();
+    const cache = filledCache(w);
     await Effect.runPromise(pinned(w, '0.1.2', 'ok').frontend.build(() => undefined));
-    expect([
-      readdirSync(join(cache, 'work')),
-      readdirSync(join(cache, 'builds')),
-      existsSync(join(cache, 'lock')),
-    ]).toEqual([['v0.1.2'], ['v0.1.2-abc'], true]);
+    expect(readdirSync(join(cache, 'builds')).sort()).toEqual(['v0.1.2-second', 'v0.1.2-third']);
+    expect(existsSync(join(cache, 'work'))).toBe(false);
+    expect(existsSync(join(cache, 'lock'))).toBe(true);
+  });
+
+  test('a failed build leaves the build script’s cache for the next try', async () => {
+    const w = world();
+    const cache = filledCache(w);
+    await Effect.runPromiseExit(pinned(w, '0.1.2', 'fails').frontend.build(() => undefined));
+    expect(existsSync(join(cache, 'work', 'v0.1.2'))).toBe(true);
+    expect(readdirSync(join(cache, 'builds'))).toHaveLength(4);
   });
 });
 

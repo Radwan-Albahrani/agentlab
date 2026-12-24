@@ -6,7 +6,7 @@ import { t3FrontendAccess } from '@agentlab/platform/cluster';
 import { replaceLinkEffect, writeJsonAtomicEffect } from '@agentlab/platform/files';
 import { mkdir, rename, rm } from '@agentlab/platform/files/fs';
 import { Context, Effect, Layer } from 'effect';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { failing, whyOf, type CheckFailed } from '@/core/errors.ts';
 import { agentsOf, HostContext, type Host, type JobRef } from '@/core/host-context.ts';
@@ -32,6 +32,7 @@ import { identityOf } from './utils/protocol.ts';
 // a build running longer than this has lost its process: the next one may start
 export const STALE_MS = 3 * 3600_000;
 const BUILD_MS = 2 * 3600_000;
+const OUTPUTS_KEPT = 2; // the build script's own copies: the one served and the one a rollback serves again
 const OVERLAY = ['apps', 't3-frontend', 'build.ts'];
 
 export interface BuildOptions {
@@ -139,18 +140,21 @@ export class T3FrontendBuildService extends Context.Service<T3FrontendBuildServi
         }
       });
 
-    // the build script's cache holds gigabytes: only the work folder of this tag and the outputs of this tag stay
+    // the build script's cache once a build is served: this tag's last outputs stay (most releases change nothing in the
+    // overlay and reuse one), the checkout and its packages, gigabytes, are fetched again when the overlay or T3 changes
     const pruneCache = (tag: string): Effect.Effect<void> =>
       Effect.sync(() => {
-        const keepIn: Record<string, (name: string) => boolean> = {
-          work: (name) => name === tag,
-          builds: (name) => name.startsWith(`${tag}-`),
-        };
-        for (const [folder, keeps] of Object.entries(keepIn)) {
-          const at = join(cacheOf(data), folder);
-          for (const name of existsSync(at) ? readdirSync(at) : []) {
-            if (!keeps(name)) rmSync(join(at, name), { recursive: true, force: true });
-          }
+        rmSync(join(cacheOf(data), 'work'), { recursive: true, force: true });
+        const at = join(cacheOf(data), 'builds');
+        const outputs = existsSync(at) ? readdirSync(at) : [];
+        const kept = outputs
+          .filter((name) => name.startsWith(`${tag}-`))
+          .map((name) => ({ name, made: statSync(join(at, name)).mtimeMs }))
+          .sort((a, b) => b.made - a.made)
+          .slice(0, OUTPUTS_KEPT)
+          .map((output) => output.name);
+        for (const name of outputs) {
+          if (!kept.includes(name)) rmSync(join(at, name), { recursive: true, force: true });
         }
       });
 
