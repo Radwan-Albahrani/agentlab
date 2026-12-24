@@ -43,7 +43,7 @@ const STOP = { stopped: 'dismissed' } as const;
 const MATRIX: [FixState, Partial<Record<FixEvent['type'], FixState>>][] = [
   ['triage', { verdict: 'drafting', covered: 'dismissed', failed: 'failed', ...STOP }],
   ['drafting', { pr_opened: 'pr_open', adopted: 'pr_open', adopted_merged: 'merged', failed: 'failed', ...STOP }],
-  ['pr_open', { reviewed: 'reviewed', review_skipped: 'reviewed', failed: 'failed', ...STOP }],
+  ['pr_open', { reviewed: 'reviewed', review_skipped: 'reviewed', merged: 'merged', failed: 'failed', ...STOP }],
   ['reviewed', { offered: 'waiting_owner', ...STOP }],
   ['waiting_owner', { merge: 'merging', decline: 'declined', merged: 'merged', moved: 'pr_open', ...STOP }],
   ['changes_asked', { decline: 'declined', merged: 'merged', moved: 'pr_open', ...STOP }],
