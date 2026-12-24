@@ -908,6 +908,8 @@ connect | disconnect | manifest | remove | secret | settings | restart | stop | 
 - **Settings and secrets** can also be edited by the owner in their hub.
 - The agentlab-managed `companion` skill (installed for Claude Code and Codex on every start) teaches the agent all of
   this; the instructions file only points at it.
+- The `helper-tool` skill, installed the same way, has any agent make a tool of its own for its person (a command in
+  `~/.local/bin`, secrets in `~/.config/agent/<tool>/`, lines in `~/.config/agent/notes.md`), with no service of ours.
 
 ## Watching a PR after release
 
