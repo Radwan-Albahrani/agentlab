@@ -16,6 +16,8 @@ const SIGNIN = new RegExp(
 export const RETRY_WAITS_MS = [30_000, 90_000, 180_000]; // before each automatic "continue"
 export const RETRY_CHAIN_MS = 600_000; // a failure this soon after a "continue" counts with the one before
 
+export const RETRY_LATE_MS = 3_600_000; // a failure first noticed later than this is left: someone has seen it by now
+
 export function passing(error: string): Passing | null {
   if (SIGNIN.test(error)) return 'signin';
   return RETRY.test(error) ? 'retry' : null;

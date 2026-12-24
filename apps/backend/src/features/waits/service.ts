@@ -25,7 +25,7 @@ import {
   recordCancelled,
   viewOf,
 } from '@agentlab/platform/queue';
-import { RETRY_CHAIN_MS, RETRY_WAITS_MS } from '@agentlab/core/passing';
+import { RETRY_CHAIN_MS, RETRY_LATE_MS, RETRY_WAITS_MS } from '@agentlab/core/passing';
 import { T3 } from '@agentlab/t3';
 import { AgentCtx } from '@/core/agent-ctx.ts';
 import { loginChangedAt } from '@/features/sign-ins/index.ts';
@@ -166,6 +166,7 @@ export class WaitsService extends Context.Service<
       Effect.gen(function* keepPassing() {
         if (s.why === 'signin') return yield* keep(s, s.stopped + SIGNIN_LIMIT_MS, nowMs);
         if (yield* repo.get(s.run)) return yield* keep(s, s.stopped, nowMs); // already judged: its job, if it has one
+        if (nowMs - s.stopped > RETRY_LATE_MS) return;
         const tried = yield* repo.retried(s.thread, s.stopped - RETRY_CHAIN_MS);
         const wait = RETRY_WAITS_MS[tried];
         if (wait !== undefined) return yield* keep(s, s.stopped + wait, nowMs);

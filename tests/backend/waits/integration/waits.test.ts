@@ -553,6 +553,16 @@ describe.skipIf(!socket)('resume jobs', () => {
     expect(await run(waits.listing(NOW_MS))).toEqual([]);
   });
 
+  test('a busy model’s stop first noticed over an hour later is left alone', async () => {
+    const w = new World();
+    const { waits, db } = waitsOn(queue, w);
+    w.stopped = [passingStop('r1', 'retry')];
+    await run(waits.scan(NOW_MS + 2 * 3_600_000));
+    expect(await delays()).toEqual({});
+    expect(states(db)).toEqual({});
+    expect(notes(db)).toEqual([]);
+  });
+
   test('an expired sign-in is continued once the agent is signed in again', async () => {
     const w = new World();
     const ctx = testCtx();
