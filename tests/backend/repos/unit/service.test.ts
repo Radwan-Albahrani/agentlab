@@ -49,11 +49,11 @@ const service = () => {
     workspaceRepos: Effect.sync(() => [...w.folders].map(([folder, github]) => ({ folder, github }))),
     projects: Effect.sync(() => w.projects.map(kit)),
     clone: (repo, folder) =>
-      Effect.suspend(() => {
-        if (w.fails) return Effect.fail(new RepoFailed({ message: w.fails }));
+      Effect.gen(function* clone() {
+        yield* Effect.sleep(1); // a clone takes a while: others run meanwhile
+        if (w.fails) return yield* new RepoFailed({ message: w.fails });
         w.cloned.push(folder);
         w.folders.set(folder, repo);
-        return Effect.void;
       }),
     taken: (folder) => w.folders.has(folder),
     addProject: (folder) =>
@@ -92,6 +92,13 @@ test('one already cloned only becomes a project, and a taken name gets the owner
   await run(service().run('acme/api'));
   expect(w.cloned).toEqual(['acme-api']);
   expect(w.projects).toEqual(['acme/web', 'acme/api']);
+});
+
+test('two of one name cloned at once get a folder each', async () => {
+  const one = service();
+  await run(one.add(['acme/web', 'other/web']));
+  await run(Effect.all([one.run('acme/web'), one.run('other/web')], { concurrency: 2 }));
+  expect(w.cloned.toSorted()).toEqual(['other-web', 'web']);
 });
 
 test('a failure says why, and Retry tries again', async () => {

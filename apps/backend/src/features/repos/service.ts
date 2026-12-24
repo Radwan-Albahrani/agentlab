@@ -30,15 +30,19 @@ export class ReposService extends Context.Service<
 
     const projectNames = Effect.map(host.projects, (kits) => new Set(kits.map((k) => lower(k.repo))));
 
+    const cloning = new Set<string>(); // folders a clone running now will take
+
     // the repository's folder: where it is already cloned, else a free name, cloned there
     const folderOf = (repo: string) =>
       Effect.gen(function* folderOf() {
         const there = (yield* host.workspaceRepos).find((r) => lower(r.github) === lower(repo));
         if (there) return there.folder;
         const [owner = '', name = ''] = repo.split('/');
-        const folder = [...(name.startsWith('.') ? [] : [name]), `${owner}-${name}`].find((f) => !host.taken(f));
+        const free = (f: string) => !host.taken(f) && !cloning.has(f);
+        const folder = [...(name.startsWith('.') ? [] : [name]), `${owner}-${name}`].find(free);
         if (!folder) return yield* new RepoFailed({ message: TAKEN });
-        yield* host.clone(repo, folder);
+        cloning.add(folder);
+        yield* host.clone(repo, folder).pipe(Effect.ensuring(Effect.sync(() => cloning.delete(folder))));
         return folder;
       });
 
