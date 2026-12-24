@@ -1,5 +1,5 @@
-// What an agent's PR watches tell their owner outside the hub's pages: each ask once, as web push and Bark; and, for an
-// agent with no companion, the outcomes a companion would have posted, from the same notice rows.
+// What the PR watches of an agent with no companion tell its owner, as web push and Bark: each ask once, and the
+// outcomes a companion would have posted, from the same notice rows.
 import type { Output } from '@agentlab/core';
 import type { watchOwner } from '@agentlab/core/watch';
 import { companions, hubUrls, isHostAgent, ownerOf } from '@agentlab/platform/cluster';
@@ -91,11 +91,11 @@ async function notices(h: ViewServices, agent: string, person: string): Promise<
   );
 }
 
-// One look at one agent's watches for its owner. A companion carries its own agent's notices: the hub leaves them be.
+// One look at one agent's watches for its owner. A companion tells its agent's owner itself: never both.
 export async function carryWatches(h: ViewServices, agent: string): Promise<void> {
   const cluster = h.cluster();
   const person = ownerOf(cluster, agent);
-  if (!person || isHostAgent(cluster, agent)) return;
+  if (!person || isHostAgent(cluster, agent) || [...companions(cluster).values()].includes(agent)) return;
   await asks(h, agent, person);
-  if (![...companions(cluster).values()].includes(agent)) await notices(h, agent, person);
+  await notices(h, agent, person);
 }

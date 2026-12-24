@@ -28,11 +28,11 @@ const needsSignin = (): WatchView => {
   return { ...w, batch: null, hits: [], need: { kind: 'signin', server: 'errors', detail: '' } };
 };
 
-// sara's watches become these; an act on one drops the list the hub keeps
+// lab's watches become these; an act on one drops the list the hub keeps
 const watchesBecome = async (list: WatchView[]): Promise<void> => {
-  t.up.watches['sara'] = list;
+  t.up.watches['lab'] = list;
   await viewAs(t)
-    .services.agents.watch('sara', { act: { id: list[0]?.id ?? '', action: 'check', by: '' } })
+    .services.agents.watch('lab', { act: { id: list[0]?.id ?? '', action: 'check', by: '' } })
     .catch(() => undefined);
 };
 
@@ -56,39 +56,39 @@ const notice = (id: string, kind: Notice['kind'], tone: Notice['tone'], created 
 describe('what a watch asks', () => {
   test('is pushed to its owner once, and again when what it asks changes', async () => {
     const w = needsSignin();
-    t.up.watches['sara'] = [w];
-    await carry('sara');
-    await carry('sara');
+    t.up.watches['lab'] = [w];
+    await carry('lab');
+    await carry('lab');
     expect(t.background.pushes.map((p) => [p.person, p.message['url']])).toEqual([
-      ['sara@example.com', `/agents/sara?watch=${w.id}#watches`],
+      ['sara@example.com', `/agents/lab?watch=${w.id}#watches`],
     ]);
     expect(t.background.pings.map((p) => [p.person, p.kind])).toEqual([['sara@example.com', 'ask']]);
     await watchesBecome([{ ...w, need: { kind: 'connect', server: 'logs', detail: '' } }]);
-    await carry('sara');
+    await carry('lab');
     expect(t.background.pushes).toHaveLength(2);
     expect(t.background.pings).toHaveLength(2);
   });
 
   test('an answered one is not told, and one asked again is', async () => {
     const w = needsSignin();
-    t.up.watches['sara'] = [w];
-    await carry('sara');
+    t.up.watches['lab'] = [w];
+    await carry('lab');
     await watchesBecome([{ ...w, state: 'watching', need: null }]);
-    await carry('sara');
+    await carry('lab');
     expect(t.background.pings).toHaveLength(1);
     await watchesBecome([w]);
-    await carry('sara');
+    await carry('lab');
     expect(t.background.pings).toHaveLength(2);
   });
 
   test("an agent that doesn't answer keeps what was told", async () => {
-    t.up.watches['sara'] = [needsSignin()];
-    await carry('sara');
-    t.up.down.add('sara');
-    await watchesBecome(t.up.watches['sara']);
-    await carry('sara').catch(() => undefined);
-    t.up.down.delete('sara');
-    await carry('sara');
+    t.up.watches['lab'] = [needsSignin()];
+    await carry('lab');
+    t.up.down.add('lab');
+    await watchesBecome(t.up.watches['lab']);
+    await carry('lab').catch(() => undefined);
+    t.up.down.delete('lab');
+    await carry('lab');
     expect(t.background.pings).toHaveLength(1);
   });
 });
@@ -116,10 +116,11 @@ describe('outcomes', () => {
     expect(t.up.notices['lab']).toEqual([]);
   });
 
-  test('with a companion the notices are left to it', async () => {
+  test('with a companion the asks and the notices are left to it', async () => {
+    t.up.watches['sara'] = [needsSignin()];
     t.up.notices['sara'] = [notice('broke', 'severe', 'alarm')];
     await carry('sara');
-    expect(t.background.pings).toEqual([]);
+    expect([t.background.pings, t.background.pushes]).toEqual([[], []]);
     expect(t.up.notices['sara']).toHaveLength(1);
   });
 

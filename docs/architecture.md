@@ -1048,10 +1048,10 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   new commit. A notice has the PR's number, a claim's own words
   or fixed words and links on the connected tool's or GitHub's site, never a check's or a log's raw text. A watch
   started in T3 or the hub goes to the owner's own chat.
-- **The hub tells it too**: every 30 s it reads each agent's watches and pushes each new ask (web push and Bark) to the
-  agent's owner, once per ask: an ask that changed is told again, an answered one is not. For an agent with **no
-  companion** the hub is also the carrier of the notice rows: it pushes what broke, what didn't hold, a failed fix and
-  how the watch ended (not progress), then marks every row posted. Rows from before its first look, or older than a
+- **With no companion the hub tells it**: every 30 s it reads the agent's watches and pushes each new ask (web push and
+  Bark) to its owner, once per ask: an ask that changed is told again, an answered one is not. It also carries the
+  notice rows: it pushes what broke, what didn't hold, a failed fix and how the watch ended (not progress), then marks
+  every row posted. With a companion it pushes neither: the companion tells them, never both. Rows from before its first look, or older than a
   day, are marked and never pushed. A watch's words go to its owner only.
 - **Routes**: the owner's `watchOwner` contract (`/api/watches`, `start`, `act`, `notices` and `notices/taken`) for the
   hub and the `watch` command; a
