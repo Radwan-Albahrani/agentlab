@@ -147,14 +147,13 @@ export class T3FrontendBuildService extends Context.Service<T3FrontendBuildServi
         rmSync(join(cacheOf(data), 'work'), { recursive: true, force: true });
         const at = join(cacheOf(data), 'builds');
         const outputs = existsSync(at) ? readdirSync(at) : [];
-        const kept = outputs
+        const newestFirst = outputs
           .filter((name) => name.startsWith(`${tag}-`))
           .map((name) => ({ name, made: statSync(join(at, name)).mtimeMs }))
-          .sort((a, b) => b.made - a.made)
-          .slice(0, OUTPUTS_KEPT)
-          .map((output) => output.name);
+          .sort((a, b) => b.made - a.made);
+        const kept = new Set(newestFirst.slice(0, OUTPUTS_KEPT).map((output) => output.name));
         for (const name of outputs) {
-          if (!kept.includes(name)) rmSync(join(at, name), { recursive: true, force: true });
+          if (!kept.has(name)) rmSync(join(at, name), { recursive: true, force: true });
         }
       });
 
