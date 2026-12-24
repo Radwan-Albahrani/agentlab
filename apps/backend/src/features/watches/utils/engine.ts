@@ -12,7 +12,7 @@
 import { basename, join } from 'node:path';
 import { DAY_MS, HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 import { getDomain } from 'tldts';
-import type { ActInput, Called, Evidence, NoticeButton, NoticeTone, Verdict } from '@agentlab/core/watch';
+import type { ActInput, Called, Evidence, NoticeButton, NoticeKind, NoticeTone, Verdict } from '@agentlab/core/watch';
 import { repoFolder } from '@agentlab/core/docket-repo';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { refuse } from '@agentlab/platform/rpc/fastify';
@@ -1573,11 +1573,26 @@ function confirmAdopted(d: store.Store, id: string, out: CheckOut, check: { at: 
   }
 }
 
-// What a chat app may show of a hit: the claim's words (the exploration's, from the PR), never a check's title for
+// What any chat may show of a hit: the claim's words (the exploration's, from the PR), never a check's title for
 // something new (its words come from logs), and its first evidence link (one on GitHub or a read connector's site).
 function chatHit(d: store.Store, hit: store.HitRow): prompts.ChatHit {
   const claim = hit.claim ? store.claimsOf(d, hit.watchId).find((c) => c.spec.id === hit.claim)?.spec : undefined;
-  return { claim: claim?.text ?? '', link: hit.evidence[0]?.url ?? '' };
+  return { claim: claim?.text ?? '', title: '', link: hit.evidence[0]?.url ?? '' };
+}
+
+// A notice about a hit, whose words name what broke when it lands in the owner's own chat.
+function tellHit(
+  d: store.Store,
+  hit: store.HitRow,
+  kind: NoticeKind,
+  say: (h: prompts.ChatHit) => string,
+  { buttons, tone }: { buttons?: NoticeButton[]; tone?: NoticeTone } = {},
+): void {
+  const h = chatHit(d, hit);
+  store.notify(d, hit.watchId, kind, say(h), buttons, {
+    owner: say({ ...h, title: hit.title }),
+    ...(tone && { tone }),
+  });
 }
 
 // A host's registrable domain on the public suffix list ("logs.example.co.uk" -> "example.co.uk"), '' when it has none
@@ -1610,8 +1625,8 @@ function told(d: WatchDeps, watchId: string, id: string): void {
   const hit = store.hitRow(d, id);
   if (!hit) return;
   const w = must(d, watchId);
-  if (hit.severe) store.notify(d, watchId, 'severe', prompts.say.severe(w, chatHit(d, hit)));
-  else if (hit.claim) store.notify(d, watchId, 'claim', prompts.say.reported(w, chatHit(d, hit)));
+  if (hit.severe) tellHit(d, hit, 'severe', (h) => prompts.say.severe(w, h));
+  else if (hit.claim) tellHit(d, hit, 'claim', (h) => prompts.say.reported(w, h));
 }
 
 // The issues that came while the watch could not look (a triage ran, it was held or rolled back): once it is watching
@@ -1692,7 +1707,7 @@ async function triageIssues(d: WatchDeps, data: { watchId: string } & StepData, 
   });
   for (const hit of hits.filter((h) => !verdicts.some((v) => v.hit.id === h.id))) {
     store.moveFixRow(d, hit.id, { type: 'failed', why: 'the triage gave no verdict for it' });
-    store.notify(d, w.id, 'hit', prompts.say.reported(w, chatHit(d, hit)));
+    tellHit(d, hit, 'hit', (h) => prompts.say.reported(w, h));
   }
   const lead = verdicts.find((v) => v.t.verdict === 'ours')?.hit; // the most severe: its fix PR covers the other ours
   const state = store.move(d, w.id, {
@@ -1700,10 +1715,9 @@ async function triageIssues(d: WatchDeps, data: { watchId: string } & StepData, 
     open: Boolean(lead) || store.fixesOpen(d, w.id),
   });
   for (const { hit, t } of verdicts) {
-    const words = chatHit(d, hit);
     if (t.verdict === 'ours' && lead && hit.id !== lead.id) {
       store.moveFixRow(d, hit.id, { type: 'covered', by: lead.id, summary: t.summary });
-      store.notify(d, w.id, 'hit', prompts.say.ours(w, words));
+      tellHit(d, hit, 'hit', (h) => prompts.say.ours(w, h));
       continue;
     }
     store.moveFixRow(d, hit.id, { type: 'verdict', verdict: t.verdict, summary: t.summary });
@@ -1715,10 +1729,10 @@ async function triageIssues(d: WatchDeps, data: { watchId: string } & StepData, 
         store.notify(d, w.id, 'claim', prompts.say.falseAlarm(w, claim.spec.text), [], { tone: 'wait' });
       }
     } else if (t.verdict === 'not_ours') {
-      store.notify(d, w.id, 'hit', prompts.say.notOurs(w, words));
+      tellHit(d, hit, 'hit', (h) => prompts.say.notOurs(w, h));
     } else {
       // held on the owner meanwhile: its fix job is added once they answer
-      store.notify(d, w.id, 'hit', prompts.say.ours(w, words));
+      tellHit(d, hit, 'hit', (h) => prompts.say.ours(w, h));
       if (state === 'fixing')
         await d.jobs.add('watch-fix', { watchId: w.id, hitId: hit.id }, { id: `fix-${safeId(hit.id)}` });
     }
@@ -1731,7 +1745,7 @@ function triageFailed(d: store.Store, watchId: string, detail: string): void {
   const hits = store.triageHits(d, watchId);
   for (const hit of hits) store.moveFixRow(d, hit.id, { type: 'failed', why: detail });
   store.moveIf(d, watchId, { type: 'triaged', open: store.fixesOpen(d, watchId) });
-  for (const hit of hits) store.notify(d, watchId, 'hit', prompts.say.reported(must(d, watchId), chatHit(d, hit)));
+  for (const hit of hits) tellHit(d, hit, 'hit', (h) => prompts.say.reported(must(d, watchId), h));
 }
 
 function fixFailed(d: store.Store, w: store.WatchRow, hitId: string, detail: string): void {
@@ -1739,7 +1753,8 @@ function fixFailed(d: store.Store, w: store.WatchRow, hitId: string, detail: str
   if (hit && store.fixCan(hit, { type: 'failed', why: detail }))
     store.moveFixRow(d, hitId, { type: 'failed', why: detail });
   store.fixOver(d, w.id);
-  store.notify(d, w.id, 'fix', prompts.say.fixFailed(w), [], { tone: 'warn' });
+  if (hit) tellHit(d, hit, 'fix', (h) => prompts.say.fixFailed(w, h), { tone: 'warn' });
+  else store.notify(d, w.id, 'fix', prompts.say.fixFailed(w, null), [], { tone: 'warn' });
 }
 
 // The owner's GitHub login, as the agent's own sign-in shows it.
@@ -2031,7 +2046,8 @@ function fixCard(d: store.Store, w: store.WatchRow, hitId: string): void {
     { action: 'merge', label: 'Merge', hit: hit.id, seen: c.sha },
     { action: 'decline', label: 'Not now', hit: hit.id, seen: '' },
   ];
-  store.notify(d, w.id, 'fix', prompts.say.fixReady(w, chatHit(d, hit), prLink(c.pr), words, c.adopted?.by), buttons);
+  const { pr, adopted } = c;
+  tellHit(d, hit, 'fix', (h) => prompts.say.fixReady(w, h, prLink(pr), words, adopted?.by), { buttons });
 }
 
 // The commit a GitHub review saw (its `commit_id`), from the review's link ("…/pull/131#pullrequestreview-77"); ''

@@ -362,9 +362,10 @@ Write ${o.handover}, then end your turn:
 { "verdict": "approve" | "changes", "findings": "what you checked and found, in a few sentences; for changes, what must change" }`;
 }
 
-// A hit as a chat app may show it (engine.ts chatHit).
+// A hit as a chat app may show it (engine.ts tellHit).
 export interface ChatHit {
-  claim: string; // the words of the claim not working, '' for something new that broke (told in fixed words)
+  claim: string; // the words of the claim not working, '' for something new that broke
+  title: string; // what broke, in the owner's own chat only: '' elsewhere, which tells it in fixed words
   link: string;
 }
 
@@ -394,10 +395,13 @@ export function chatCode(args: unknown, max = 160): string {
   return `\`${clip(one, max)}\``;
 }
 
-const hitWords = (h: ChatHit) => (h.claim ? `"${chatText(h.claim)}" isn’t working` : 'something new broke');
+const titleWords = (h: ChatHit) => chatText(h.title).replace(/[\s.]+$/, '');
+const hitWords = (h: ChatHit) =>
+  h.claim ? `"${chatText(h.claim)}" isn’t working` : titleWords(h) || 'something new broke';
 const linked = (h: ChatHit) =>
   h.link ? ` [See the evidence](${h.link.replace(/[()]/g, (c) => (c === '(' ? '%28' : '%29'))})` : '';
-// what a chat app never carries (a model's words, an error's text, a claim's details) is on the watch's card
+// what a chat app never carries (an error's text, a claim's details, outside the owner's own chat a check's title) is on
+// the watch's card
 
 // What a watch's plan asks the owner to allow, for its confirm: a release tool not marked read-only with its exact
 // arguments (the read tools of the connectors its checks read are allowed by the watch itself, and named for the owner
@@ -547,7 +551,7 @@ export const say = {
     `${pr(w)}: false alarm. "${chatText(claim)}" did not fail. Still checking it.`,
   notOurs: (w: WatchRow, h: ChatHit) => `${pr(w)}: ${hitWords(h)}, but not because of this PR.${linked(h)}`,
   fixReady: (w: WatchRow, h: ChatHit, fixUrl: string, review: string, by = '') =>
-    `${by ? `${chatText(by, 40)}'s fix` : 'Fix'} for ${pr(w)} is ready: ${fixUrl} (${review}). It fixes: ${h.claim ? `"${chatText(h.claim)}"` : 'what broke'}. Merge it?`,
+    `${by ? `${chatText(by, 40)}'s fix` : 'Fix'} for ${pr(w)} is ready: ${fixUrl} (${review}). It fixes: ${h.claim ? `"${chatText(h.claim)}"` : titleWords(h) || 'what broke'}. Merge it?`,
   adopting: (w: WatchRow, by: string, fixUrl: string) =>
     `${chatText(by, 40)} already opened a fix for ${pr(w)}: ${fixUrl}. Reviewing it instead of drafting another; nothing is posted on it.`,
   adoptedMerged: (w: WatchRow, by: string, fixUrl: string) =>
@@ -558,7 +562,8 @@ export const say = {
     `The fix for ${pr(w)}, ${fixUrl}, is in production. The checks look for its issue to stop.`,
   adoptedConfirmed: (w: WatchRow, fixUrl: string) =>
     `The issue ${pr(w)} caused stopped after ${fixUrl} reached production: the fix works.`,
-  fixFailed: (w: WatchRow) => `Couldn't draft a fix for ${pr(w)}.`,
+  fixFailed: (w: WatchRow, h: ChatHit | null) =>
+    `Couldn't draft a fix for ${pr(w)}${h && titleWords(h) ? `: ${titleWords(h)}` : ''}.`,
   merged: (w: WatchRow, fixUrl: string) => `Merged the fix for ${pr(w)}: ${fixUrl}`,
   mergeFailed: (w: WatchRow, changed: boolean, adopted = false) =>
     changed

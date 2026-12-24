@@ -1547,6 +1547,11 @@ describe('the checks', () => {
     expect(notices().at(-1)?.[1]).toBe(
       `#123 in production: something new broke. Looking into it. [See the evidence](${LOGS_LINK})`,
     );
+    const own = store.waitingNotices(rig.d).at(-1); // in the owner's own chat: what broke, made plain
+    expect(own?.owner).toBe(
+      `#123 in production: ${prompts.chatText(title)}. Looking into it. [See the evidence](${LOGS_LINK})`,
+    );
+    expect(own?.author?.text ?? '').not.toContain(prompts.chatText(title));
     // the same again, however it is cased: updated, no second wake
     await checked(id, {
       broke: [{ ...BROKE, title: title.toUpperCase(), why: 'still', severe: false }],

@@ -137,13 +137,14 @@ const CANT_POST = /channel_not_found|not_in_channel|is_archived/;
 // in) in their own chat. Null: it is another companion's, or on an app this one doesn't run.
 async function posted(n: Notice): Promise<boolean | null> {
   if (!n.text) return true;
-  const card = noticeCard(n, n.text, true);
+  const card = noticeCard(n, n.owner || n.text, true);
   if (!n.called) return tellOwner(card, buttonsOf(n));
   const { companion, app, channel, thread } = n.called;
   if (companion !== config.ID || !chat.KEYS.includes(app)) return null;
   // asked first, so a chat it isn't in (the owner's with a colleague) is no failed message each time
   if (!(await chat.botIn(channel))) return tellOwner(card, buttonsOf(n));
-  if (await say(channel, thread, noticeCard(n, n.text, ownerChat(channel)), buttonsOf(n))) return true;
+  const there = ownerChat(channel) ? card : noticeCard(n, n.text, false);
+  if (await say(channel, thread, there, buttonsOf(n))) return true;
   return CANT_POST.test(chat.lastError()) && tellOwner(card, buttonsOf(n));
 }
 
