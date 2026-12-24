@@ -2,9 +2,7 @@
   "version": "7",
   "dialect": "sqlite",
   "id": "7f07a05c-faa1-4eb9-ae24-e7fefd91eb2d",
-  "prevIds": [
-    "12efb05e-7769-4f35-ace6-167a7905dee5"
-  ],
+  "prevIds": ["12efb05e-7769-4f35-ace6-167a7905dee5"],
   "ddl": [
     {
       "name": "display",
@@ -553,13 +551,9 @@
     {
       "table": "first_day_steps",
       "name": "fk_first_day_steps_email_row_owners_email_fk",
-      "columns": [
-        "email"
-      ],
+      "columns": ["email"],
       "tableTo": "row_owners",
-      "columnsTo": [
-        "email"
-      ],
+      "columnsTo": ["email"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -568,13 +562,9 @@
     {
       "table": "snoozes",
       "name": "fk_snoozes_email_people_email_fk",
-      "columns": [
-        "email"
-      ],
+      "columns": ["email"],
       "tableTo": "row_owners",
-      "columnsTo": [
-        "email"
-      ],
+      "columnsTo": ["email"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -583,13 +573,9 @@
     {
       "table": "bark_alerts",
       "name": "fk_bark_alerts_email_bark_devices_email_fk",
-      "columns": [
-        "email"
-      ],
+      "columns": ["email"],
       "tableTo": "bark_devices",
-      "columnsTo": [
-        "email"
-      ],
+      "columnsTo": ["email"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -598,13 +584,9 @@
     {
       "table": "bark_devices",
       "name": "fk_bark_devices_email_people_email_fk",
-      "columns": [
-        "email"
-      ],
+      "columns": ["email"],
       "tableTo": "row_owners",
-      "columnsTo": [
-        "email"
-      ],
+      "columnsTo": ["email"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -613,13 +595,9 @@
     {
       "table": "notify_log",
       "name": "fk_notify_log_email_people_email_fk",
-      "columns": [
-        "email"
-      ],
+      "columns": ["email"],
       "tableTo": "row_owners",
-      "columnsTo": [
-        "email"
-      ],
+      "columnsTo": ["email"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -628,13 +606,9 @@
     {
       "table": "push_subscriptions",
       "name": "fk_push_subscriptions_email_people_email_fk",
-      "columns": [
-        "email"
-      ],
+      "columns": ["email"],
       "tableTo": "row_owners",
-      "columnsTo": [
-        "email"
-      ],
+      "columnsTo": ["email"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -643,103 +617,77 @@
     {
       "table": "first_day_steps",
       "name": "first_day_steps_pk",
-      "columns": [
-        "email",
-        "step"
-      ],
+      "columns": ["email", "step"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "snoozes",
       "name": "snoozes_pk",
-      "columns": [
-        "email",
-        "row_key"
-      ],
+      "columns": ["email", "row_key"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "bark_alerts",
       "name": "bark_alerts_pk",
-      "columns": [
-        "email",
-        "kind"
-      ],
+      "columns": ["email", "kind"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "sent",
       "name": "sent_pk",
-      "columns": [
-        "kind",
-        "key"
-      ],
+      "columns": ["kind", "key"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "display",
       "name": "display_pk",
-      "columns": [
-        "key"
-      ],
+      "columns": ["key"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "display_state",
       "name": "display_state_pk",
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "imports",
       "name": "imports_pk",
-      "columns": [
-        "step"
-      ],
+      "columns": ["step"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "row_owners",
       "name": "people_pk",
-      "columns": [
-        "email"
-      ],
+      "columns": ["email"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "bark_devices",
       "name": "bark_devices_pk",
-      "columns": [
-        "email"
-      ],
+      "columns": ["email"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "notify_log",
       "name": "notify_log_pk",
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
       "table": "push_subscriptions",
       "name": "push_subscriptions_pk",
-      "columns": [
-        "endpoint"
-      ],
+      "columns": ["endpoint"],
       "nameExplicit": false,
       "entityType": "pks"
     },
