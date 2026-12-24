@@ -70,7 +70,7 @@ export {
 } from './layout';
 export { LiveCard, LivePin } from './LiveCard';
 export { UsageBars, type UsageWindow } from './UsageBars';
-export { AgentHues, AgentMark, BrandTile, ChatAppTile, GlyphTile, PersonMark } from './marks';
+export { AgentHues, AgentMark, BoardGlyph, BoardTile, BrandTile, ChatAppTile, GlyphTile, PersonMark } from './marks';
 export { SaveBar } from './SaveBar';
 export { Screen, StatusPart, type BarConfig } from './Screen';
 export { ScreenBoundary } from './ScreenBoundary';

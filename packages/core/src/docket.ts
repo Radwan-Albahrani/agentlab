@@ -60,6 +60,7 @@ export const BoardSummary = z.object({
   role: BoardRole,
   counts: Counts,
   linear: z.boolean(),
+  agents: z.boolean(), // its person's agents' board: where they file
   members: z.number().int(), // people on it (a private board: its owner)
 });
 
@@ -70,6 +71,7 @@ export const ArchivedBoard = z.object({
   name: z.string(),
   kind: BoardKind,
   linear: z.boolean(),
+  agents: z.boolean(),
   issues: z.number().int(),
 });
 
@@ -260,6 +262,7 @@ export const Board = z.object({
     estimates: EstimateScale,
     pipeline: Pipeline,
     linear: LinearState,
+    agents: z.boolean(),
   }),
   statuses: z.array(Status.extend({ count: z.number().int() })), // count: all its issues, also the closed ones left out
   labels: z.array(Label),

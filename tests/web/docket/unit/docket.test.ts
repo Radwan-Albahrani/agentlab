@@ -144,6 +144,7 @@ describe('docket', () => {
       role,
       counts,
       linear: false,
+      agents: false,
       members: 1,
     });
     const boards = [board('ART', 'team', 'viewer'), board('ENG', 'team', 'member'), board('ME', 'private', 'owner')];

@@ -54,6 +54,7 @@ import {
   BarButton,
   FieldRow,
   FormatBar,
+  BoardGlyph,
   GlyphTile,
   Inline,
   link,
@@ -630,7 +631,7 @@ function Body({
             items={elsewhere.map((b) => ({
               value: b.key,
               label: b.name,
-              icon: <Icon name={b.kind === 'private' ? 'lock' : 'people'} />,
+              icon: <BoardGlyph linear={b.linear} agents={b.agents} icon={b.kind === 'private' ? 'lock' : 'people'} />,
               group: b.kind === 'private' ? 'Private' : 'Team',
             }))}
             onPick={(key) => {

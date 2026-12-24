@@ -26,6 +26,7 @@ import { useFeedback } from '@/shared/hooks/feedback';
 import {
   useNow,
   AgentMark,
+  BoardGlyph,
   FormSheet,
   PersonMark,
   PickerSheet,
@@ -333,7 +334,7 @@ export function PropSheet({
           items={elsewhere.map((b) => ({
             value: b.key,
             label: b.name,
-            icon: <Icon name={b.kind === 'private' ? 'key' : 'people'} />,
+            icon: <BoardGlyph linear={b.linear} agents={b.agents} icon={b.kind === 'private' ? 'key' : 'people'} />,
             hint: b.kind === 'private' ? 'Private' : plural(b.members, 'member'),
             group: b.kind === 'private' ? 'Private' : 'Team',
           }))}

@@ -1952,6 +1952,8 @@ export async function followRun(
     return;
   }
   await takeChats(d, hit, look);
+  const { asked } = hit.fixContext ?? {};
+  if (asked && look.ask?.id !== asked) store.patchFix(d, hit.id, { asked: '', question: '' }); // answered on its card
   if (hit.fixState === 'drafting' && look.pr) {
     if (!(await takePr(d, w, hit, run, look.pr))) return;
     hit = store.hitRow(d, hit.id) ?? hit;

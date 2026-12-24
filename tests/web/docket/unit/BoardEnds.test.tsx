@@ -9,8 +9,25 @@ import { deleteLines, namesBoard } from '@/features/docket/utils/docket';
 import { FeedbackBridge } from '@/app/shell/feedback';
 import { ArchivedBoards, DeleteBoard } from '@/features/docket/screens/BoardEnds';
 
-const ENG: DocketArchivedBoard = { id: 'b1', key: 'ENG', name: 'Engineering', kind: 'team', linear: true, issues: 12 };
-const MINE: DocketArchivedBoard = { id: 'b2', key: 'ME', name: 'Mine', kind: 'private', linear: false, issues: 1 };
+const board = { linear: false, agents: false };
+const ENG: DocketArchivedBoard = {
+  ...board,
+  id: 'b1',
+  key: 'ENG',
+  name: 'Engineering',
+  kind: 'team',
+  linear: true,
+  issues: 12,
+};
+const MINE: DocketArchivedBoard = {
+  ...board,
+  id: 'b2',
+  key: 'ME',
+  name: 'Mine',
+  kind: 'private',
+  agents: true,
+  issues: 1,
+};
 
 /** Docket's answers: every POST recorded, each one done. */
 function docket() {
@@ -141,6 +158,14 @@ describe('deleting a board', () => {
 });
 
 describe('archived boards', () => {
+  it('names the Linear and agents’ board marks', () => {
+    show(<ArchivedBoards archived={[ENG, MINE, { ...MINE, id: 'b3', agents: false }]} />);
+    expect(screen.getAllByRole('img').map((mark) => mark.getAttribute('aria-label'))).toEqual([
+      'Synced with Linear',
+      'Agents’ board',
+    ]);
+  });
+
   it('lists the ones you own; Restore brings one back and opens it', async () => {
     const posted = docket();
     show(<ArchivedBoards archived={[ENG, MINE]} header="Archived boards" />);

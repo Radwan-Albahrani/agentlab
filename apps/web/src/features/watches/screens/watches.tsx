@@ -823,13 +823,17 @@ function Evidence({ items }: { items: WatchClaim['evidence'] }) {
   );
 }
 
-// The fix of an issue or a failed claim: its state, its PR (opened from here), who reviewed it.
-function FixDetail({ hit }: { hit: WatchHit }) {
+// The fix of an issue or a failed claim: its state, its PR (opened from here), who reviewed it, its Docket issue.
+export function FixDetail({ hit }: { hit: WatchHit }) {
   const fix = hit.fix;
   if (!fix) return null;
   const pill = FIX_STATE[fix.state];
+  // the hub's own page of it, opened in place
+  const card = fix.card ? new URL(fix.card, window.location.origin).pathname : '';
+  // asked only while the fix is being made: an ended one waits on nothing
+  const question = fix.state === 'drafting' || fix.state === 'pr_open' ? fix.question : '';
   return (
-    <Group header="Fix">
+    <Group header="Fix" footer={question ? `Answer ${card ? 'on its issue or ' : ''}in the watch’s chat.` : undefined}>
       <Row
         icon={<GlyphTile icon={pill.icon} tone={pill.tone === 'idle' ? undefined : pill.tone} />}
         title={fix.pr ? `#${fix.pr.number}` : pill.label}
@@ -846,6 +850,22 @@ function FixDetail({ hit }: { hit: WatchHit }) {
         chevron={!!fix.pr}
         render={fix.pr ? link(fix.pr.url) : undefined}
       />
+      {question && (
+        <Row
+          icon={<GlyphTile icon="alert" tone="warn" />}
+          title="Needs your answer"
+          detail={<Wraps>{question}</Wraps>}
+          wrap
+        />
+      )}
+      {card && (
+        <Row
+          icon={<GlyphTile icon="board" />}
+          title={`Docket ${card.split('/').pop() ?? ''}`}
+          chevron
+          render={page(card)}
+        />
+      )}
     </Group>
   );
 }
