@@ -165,6 +165,15 @@ export class ChatsBridgeController extends Context.Service<
           serve(scope, bridge.paused, () =>
             run(Effect.map(pause.until, (until) => ({ until: wireSecondsOrNull(until ?? null) }))),
           );
+          serve(scope, bridge.noRetry, (input, req) =>
+            run(
+              Effect.gen(function* noRetry() {
+                yield* mine(req, input.thread);
+                yield* b.features.waits.noRetry(input.thread, ctx.now());
+                return { ok: true as const };
+              }),
+            ),
+          );
           serve(scope, bridge.restarts, (input, req) =>
             run(
               Effect.gen(function* restarts() {

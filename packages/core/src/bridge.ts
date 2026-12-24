@@ -223,6 +223,8 @@ export const bridge = {
     output: z.object({ changed: z.boolean() }),
   }),
   record: call({ method: 'POST', path: '/api/t3/record', input: Thread, output: ChatRecord }),
+  // the companion has "retry when the model is busy" off: the agent says no "continue" for the chat's failed run
+  noRetry: call({ method: 'POST', path: '/api/t3/no-retry', input: Thread, output: Done }),
   // where each of these chats stands in the owner's list; a chat T3 has no row for is left out
   states: call({
     method: 'POST',

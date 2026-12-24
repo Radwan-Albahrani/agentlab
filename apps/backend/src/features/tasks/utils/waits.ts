@@ -1,7 +1,8 @@
-// A turn that waits instead of ending: an automatic "continue" after a transient failure, the usage limit's wait, the
-// agent's expired sign-in, a review held over "Reviews at a time".
+// A turn that waits instead of ending, for the agent's waits to continue it: after a transient failure, a usage limit
+// or an expired sign-in; or a review held over "Reviews at a time".
 import { say } from '@agentlab/platform/chat/when';
 import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS, stamp } from '@agentlab/platform/utils/time';
+import { passing, RETRY_WAITS_MS } from '@agentlab/core/passing';
 import { briefs } from '@/features/briefs/index.ts';
 import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
@@ -16,45 +17,33 @@ import { resetRetry, retryOf } from './retry.ts';
 import type { Pause, Task } from './shapes.ts';
 import { keyOf } from './state.ts';
 
-// A failed run's error worth a "continue" (retryTransient). A usage limit can read alike: holdForLimit runs first.
-const TRANSIENT = new RegExp(
-  String.raw`at capacity|rate.?limit|too many requests|overloaded|temporarily unavailable|try again later` +
-    String.raw`|\b(429|500|502|503|504|529)\b|timed? ?out|connection (reset|closed|error)`,
-  'i',
-);
-export const RETRY_WAITS_MS = [30 * SECOND_MS, 90 * SECOND_MS, 180 * SECOND_MS]; // before each automatic "continue"
-export const RETRY_GRACE_MS = 45 * SECOND_MS; // how long a sent "continue" gets to start a run
+export const RETRY_HOLD_MS = 5 * MINUTE_MS; // past the backoff, the agent's "continue" gets this long to start a run
 
-// Send "continue" after a transient failure, up to 3 times; true while a retry is pending.
+// A failed run the agent's waits continue (a busy model, up to 3 times): true while its "continue" is waited for. With
+// retrying off for this companion the agent is told to leave the run alone, and the turn ends as failed.
 export async function retryTransient(task: Task, s: t3.Snapshot, at: number): Promise<boolean> {
-  const r = retryOf(task);
-  if (r.state === 'sent') {
-    if (at - r.at < RETRY_GRACE_MS) return true;
-    r.state = moveRetry(r.state, { type: 'settle' });
-  }
-  if (r.state === 'waiting') {
-    if (at < r.at) return true;
-    if (!(await t3.send(task.thread, briefs.resume('continue'))).ok) {
-      r.state = moveRetry(r.state, { type: 'cancel' });
-      return false;
-    }
-    r.state = moveRetry(r.state, { type: 'send' });
-    r.at = at;
-    log.info('retry sent', task.thread, r.count);
-    COMP.event('retry', `Model busy, said "continue" (${r.count}/${RETRY_WAITS_MS.length})`, {
-      task: keyOf(task),
-      detail: task.title || '',
-    });
-    return true;
-  }
-  if (!autoRetry() || s.last_status !== 'failed' || r.count >= RETRY_WAITS_MS.length || !TRANSIENT.test(s.error)) {
+  if (s.last_status !== 'failed' || passing(s.error) !== 'retry') return false;
+  if (!autoRetry()) {
+    await t3.noRetry(task.thread);
     return false;
   }
+  const r = retryOf(task);
+  if (r.state === 'waiting') {
+    // the same run as last pass (a later one ended after it was first seen)
+    if (Date.parse(s.last_done ?? '') <= r.at) return at - r.at < (RETRY_WAITS_MS[r.count - 1] ?? 0) + RETRY_HOLD_MS;
+    r.state = moveRetry(r.state, { type: 'send' });
+  }
+  if (r.state === 'sent') r.state = moveRetry(r.state, { type: 'settle' });
+  if (r.count >= RETRY_WAITS_MS.length) return false;
   r.count += 1;
   const n = r.count;
   const wait = RETRY_WAITS_MS[n - 1] ?? 0;
   r.state = moveRetry(r.state, { type: 'wait' });
-  r.at = at + wait;
+  r.at = at;
+  COMP.event('retry', `Model busy, trying again (${n}/${RETRY_WAITS_MS.length})`, {
+    task: keyOf(task),
+    detail: task.title || '',
+  });
   const line = `:hourglass_flowing_sand: The model is busy, so I'll say "continue" in ${wait / SECOND_MS} s (${n}/${RETRY_WAITS_MS.length})`;
   if (task.line) await setLine(task, 'Retrying soon', line);
   else if (!quiet(task)) task.line = await postLine(conversations.progress(task), line);
@@ -120,15 +109,7 @@ export function unpause(task: Task): void {
   }
 }
 
-// A failed run's error that says the agent's model login expired or was refused (holdForSignIn), as Claude and Codex
-// word it through T3.
-const SIGNIN = new RegExp(
-  String.raw`could not authenticate|failed to authenticate|authentication.?failed|cannot be renewed` +
-    String.raw`|(claude auth|codex) login|not logged in|invalid api key|oauth token (has )?expired`,
-  'i',
-);
 export const SIGNIN_LIMIT_MS = 24 * HOUR_MS; // how long a turn waits for sign-in before it ends as failed after all
-export const SIGNIN_TELL_EVERY_MS = MINUTE_MS; // between two "continue"s while the chat has not started again
 
 // What a turn waiting for sign-in says where it was asked.
 export function signinLine(task: Task): string {
@@ -145,8 +126,8 @@ export function heldLine(task: Task): string {
 }
 
 // The chat's last run failed because the agent's model login expired: the turn waits, not fails. It goes on when the
-// agent's login is written again (a new sign-in), by a "continue" from here, or when the owner continues it in T3
-// (a new run: the pass follows it as usual). True while it waits.
+// agent's waits say "continue" after a new sign-in, or when the owner continues it in T3 (a new run: the pass follows
+// it as usual). True while it waits.
 export async function holdForSignIn(task: Task, s: t3.Snapshot, at: number): Promise<boolean> {
   const p = machine.paused(task);
   if (p?.why === 'signin' && p.run === s.last_done) {
@@ -154,23 +135,10 @@ export async function holdForSignIn(task: Task, s: t3.Snapshot, at: number): Pro
     if (at - p.at >= SIGNIN_LIMIT_MS) {
       machine.unpause(task);
       await finishTurn(task, s);
-      return true;
     }
-    if (at - (p.told ?? 0) < SIGNIN_TELL_EVERY_MS) return true;
-    const changed = await t3.loginChangedAt();
-    if (changed === null || changed <= p.at) return true;
-    machine.pauseTold(task, at);
-    const res = await t3.send(task.thread, briefs.resume('signin'));
-    if (res.ok) log.info('signed in again, said continue', task.thread);
-    else log.warn('signed in again, but T3 refused the continue:', task.thread, t3.replyText(res));
-    COMP.event('retry', `Signed in again, said "continue": ${(task.title || '').slice(0, 80)}`, {
-      task: keyOf(task),
-      detail: res.ok ? 'the chat carries on' : `T3 refused it (${t3.replyText(res).slice(0, 200)}); I try again`,
-      ok: res.ok,
-    });
     return true;
   }
-  if (s.last_status !== 'failed' || !SIGNIN.test(s.error)) {
+  if (s.last_status !== 'failed' || passing(s.error) !== 'signin') {
     if (p?.why === 'signin') unpause(task); // a run since ended some other way
     return false;
   }

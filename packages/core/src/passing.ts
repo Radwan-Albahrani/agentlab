@@ -1,0 +1,24 @@
+// A failed run worth carrying on once its cause passes: a busy model (retry) or an expired sign-in (signin), as Claude
+// and Codex word them through T3. A usage limit can read alike, so it is judged first.
+export type Passing = 'retry' | 'signin';
+
+const RETRY = new RegExp(
+  String.raw`at capacity|rate.?limit|too many requests|overloaded|temporarily unavailable|try again later` +
+    String.raw`|\b(429|500|502|503|504|529)\b|timed? ?out|connection (reset|closed|error)`,
+  'i',
+);
+const SIGNIN = new RegExp(
+  String.raw`could not authenticate|failed to authenticate|authentication.?failed|cannot be renewed` +
+    String.raw`|(claude auth|codex) login|not logged in|invalid api key|oauth token (has )?expired`,
+  'i',
+);
+
+export const RETRY_WAITS_MS = [30_000, 90_000, 180_000]; // before each automatic "continue"
+export const RETRY_CHAIN_MS = 600_000; // a failure this soon after a "continue" counts with the one before
+
+export const RETRY_LATE_MS = 3_600_000; // a failure first noticed later than this is left: someone has seen it by now
+
+export function passing(error: string): Passing | null {
+  if (SIGNIN.test(error)) return 'signin';
+  return RETRY.test(error) ? 'retry' : null;
+}

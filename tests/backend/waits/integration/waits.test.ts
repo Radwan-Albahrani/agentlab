@@ -1,15 +1,16 @@
 // The waits on a real Valkey (scripts/check.sh ts sets AGENTLAB_TEST_QUEUE): one wait and one delayed resume job, its
 // timer, per stopped run.
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Job, Queue, Worker } from 'bullmq';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { CANCELLED_KEEP_MS, connection, handle, obliterateAll, queueOf, workerOf } from '@agentlab/platform/queue';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { T3Refused, T3Unreachable, type T3Client } from '@agentlab/t3';
-import { waits as waitRows } from '#tests/support/accounts/tables.ts';
+import { chats, waits as waitRows } from '#tests/support/accounts/tables.ts';
+import { agentNotes } from '#backend/src/features/notify/index.ts';
 import { MIGRATIONS, openDatabase, type Db } from '#backend/src/core/database.ts';
 import {
   CANCELLED,
@@ -57,21 +58,27 @@ class World {
   settled: Record<string, string> | undefined = {};
   refuse = (_thread: string) => '';
   sent: string[] = [];
+  texts: string[] = [];
 }
 
 function t3With(ctx: TestCtx, w: World): T3Client {
   return {
     ...ctx.t3.client(),
-    limited: Effect.suspend(() => (w.stopped ? Effect.succeed(w.stopped) : Effect.fail(T3Unreachable.of('down')))),
+    limited: Effect.suspend(() =>
+      w.stopped
+        ? Effect.succeed(w.stopped.map((s) => ({ ...s, why: s.why ?? ('limit' as const) })))
+        : Effect.fail(T3Unreachable.of('down')),
+    ),
     settledRuns: (runs) =>
       Effect.suspend(() => {
         const why = w.settled;
         if (!why) return Effect.fail(T3Unreachable.of('down'));
         return Effect.succeed(Object.fromEntries(runs.flatMap((r) => (why[r] ? [[r, why[r]]] : []))));
       }),
-    nudge: (thread) =>
+    nudge: (thread, text) =>
       Effect.suspend(() => {
         w.sent.push(thread);
+        w.texts.push(text);
         const why = w.refuse(thread);
         return why ? Effect.fail(T3Refused.of(why)) : Effect.void;
       }),
@@ -88,7 +95,13 @@ function waitsOn(queue: Queue, w: World, ctx = testCtx()): { waits: WaitsShape; 
 }
 
 const run = <A, E>(e: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(e);
-const data = (by: ResumeData['by'] = 'schedule'): ResumeData => ({ run: 'r1', thread: 't-r1', title: '', by });
+const data = (by: ResumeData['by'] = 'schedule'): ResumeData => ({
+  run: 'r1',
+  thread: 't-r1',
+  title: '',
+  by,
+  why: 'limit',
+});
 const later = () => Promise.reject(new Error('later'));
 
 describe('the nudge', () => {
@@ -152,6 +165,7 @@ describe('the nudge', () => {
     thread: `t-${runId}`,
     title: '',
     by,
+    why: 'limit',
   });
 
   test('is cancelled when the chat was started again some other way, and resumed while it is still stopped', async () => {
@@ -490,6 +504,163 @@ describe.skipIf(!socket)('resume jobs', () => {
     expect(states).toEqual(['scheduled', 'scheduled']);
     expect(await run(waits.restore('r1', NOW_MS))).toBe("that nudge isn't cancelled");
     expect((await run(waits.cancelledOf(NOW_MS))).size).toBe(0);
+  });
+
+  const passingStop = (run: string, why: 'retry' | 'signin', at = NOW, thread = 't'): Stopped => ({
+    ...stopped(run, null, at, thread),
+    why,
+  });
+  const states = (db: Db) =>
+    Object.fromEntries(
+      db
+        .select()
+        .from(waitRows)
+        .all()
+        .map((r) => [r.t3RunId, r.state]),
+    );
+  const notes = (db: Db) => db.select().from(agentNotes).all();
+  const passed = (run: string, why: 'retry' | 'signin'): ResumeData => ({ ...data(), run, thread: 't', why });
+  const chat = (db: Db, threadId: string, extra: { runId?: string; companionId?: string }) => {
+    db.run(sql`pragma foreign_keys = off`); // the chat without its Docket run's row
+    db.insert(chats)
+      .values({ threadId, purpose: extra.runId ? 'work' : 'bridge', createdMs: NOW_MS, ...extra })
+      .run();
+  };
+
+  test('a busy model is continued after 30 s, 90 s and 3 min, then left, saying so once', async () => {
+    const w = new World();
+    const { waits, jobs, db } = waitsOn(queue, w);
+    for (const [id, delay] of [
+      ['r1', 30_000],
+      ['r2', 90_000],
+      ['r3', 180_000],
+    ] as const) {
+      w.stopped = [passingStop(id, 'retry')];
+      await run(waits.scan(NOW_MS));
+      expect((await delays())[id]).toBe(delay);
+      await (await queue.getJob(jobId(id)))?.remove();
+      expect(await run(jobs.resume(passed(id, 'retry'), later, NOW_MS))).toEqual({ outcome: 'sent' });
+    }
+    w.stopped = [passingStop('r4', 'retry')];
+    await run(waits.scan(NOW_MS));
+    await run(waits.scan(NOW_MS));
+    expect(await delays()).toEqual({});
+    expect(w.texts).toEqual(['continue', 'continue', 'continue']);
+    expect(notes(db).map((n) => [n.thread, n.text])).toEqual([
+      ['t', 'Gave up on “Chat r4”: the model stayed busy. Write "continue" in it to try again.'],
+    ]);
+    expect(await run(waits.pausedUntil(NOW_MS))).toBeUndefined();
+    expect(await run(waits.listing(NOW_MS))).toEqual([]);
+  });
+
+  test('a busy model’s stop first noticed over an hour later is left alone', async () => {
+    const w = new World();
+    const { waits, db } = waitsOn(queue, w);
+    w.stopped = [passingStop('r1', 'retry')];
+    await run(waits.scan(NOW_MS + 2 * 3_600_000));
+    expect(await delays()).toEqual({});
+    expect(states(db)).toEqual({});
+    expect(notes(db)).toEqual([]);
+  });
+
+  test('an expired sign-in is continued once the agent is signed in again', async () => {
+    const w = new World();
+    const ctx = testCtx();
+    const { waits, jobs } = waitsOn(queue, w, ctx);
+    w.stopped = [passingStop('r1', 'signin')];
+    await run(waits.scan(NOW_MS));
+    await run(waits.scan(NOW_MS));
+    expect(await delays()).toEqual({ r1: 86_400_000 });
+    mkdirSync(dirname(ctx.paths.claudeCredentials), { recursive: true });
+    writeFileSync(ctx.paths.claudeCredentials, 'x');
+    utimesSync(ctx.paths.claudeCredentials, NOW + 60, NOW + 60);
+    await run(waits.scan(NOW_MS));
+    expect(await queue.getJob(jobId('r1')).then((j) => j?.isWaiting())).toBe(true);
+    expect(await run(jobs.resume(passed('r1', 'signin'), later, NOW_MS))).toEqual({ outcome: 'sent' });
+    expect(w.texts[0]).toStartWith("Continue: the agent's model sign-in had expired");
+  });
+
+  test('a sign-in nobody renews is given up after a day, saying so once', async () => {
+    const w = new World();
+    const { waits, jobs, db } = waitsOn(queue, w);
+    w.stopped = [passingStop('r1', 'signin')];
+    await run(waits.scan(NOW_MS));
+    const gave = await run(jobs.resume(passed('r1', 'signin'), later, NOW_MS + 86_400_000));
+    expect(gave).toEqual({ outcome: 'dropped', note: 'nobody signed in again' });
+    await run(waits.scan(NOW_MS));
+    expect(w.sent).toEqual([]);
+    expect(states(db)).toEqual({ r1: 'cancelled' });
+    expect(notes(db)).toHaveLength(1);
+  });
+
+  test("a chat agentlab drives is left to it; a companion's is continued, and its companion tells of it", async () => {
+    const w = new World();
+    const { waits, jobs, db } = waitsOn(queue, w);
+    chat(db, 'docket', { runId: 'run-1' });
+    chat(db, 'leafy', { companionId: 'leafy' });
+    w.stopped = [passingStop('r1', 'retry', NOW, 'docket'), passingStop('r2', 'signin', NOW, 'leafy')];
+    await run(waits.scan(NOW_MS));
+    expect(Object.keys(await delays())).toEqual(['r2']);
+    await run(jobs.resume({ ...passed('r2', 'signin'), thread: 'leafy' }, later, NOW_MS + 86_400_000));
+    expect(notes(db)).toEqual([]);
+  });
+
+  test('a companion with retrying off has no "continue" said for its failed run', async () => {
+    const w = new World();
+    const { waits, db } = waitsOn(queue, w);
+    w.stopped = [passingStop('r1', 'retry')];
+    await run(waits.scan(NOW_MS));
+    await run(waits.noRetry('t', NOW_MS));
+    await run(waits.scan(NOW_MS));
+    expect(await delays()).toEqual({});
+    expect(states(db)).toEqual({ r1: 'cancelled' });
+    expect(notes(db)).toEqual([]);
+  });
+
+  test('a wait nothing will run any more is over after the first scan; one kept for an old stop goes on', async () => {
+    const w = new World();
+    const { waits, db } = waitsOn(queue, w);
+    const weeks = NOW_MS - 14 * 86_400_000;
+    const row = (t3RunId: string, dueMs: number) =>
+      db
+        .insert(waitRows)
+        .values({ t3RunId, threadId: `t-${t3RunId}`, stoppedMs: weeks, dueMs, updatedMs: weeks })
+        .run();
+    row('stuck', weeks);
+    row('done', weeks);
+    row('weekly', NOW_MS + 3_600_000);
+    await queue.add(resume.name, { ...data(), run: 'done', thread: 't-done' }, { jobId: jobId('done') });
+    await queue.add(
+      resume.name,
+      { ...data(), run: 'weekly', thread: 't-weekly' },
+      { jobId: jobId('weekly'), delay: 3_600_000 },
+    );
+    const finishing = workerOf(AGENT, [handle(resume, () => Promise.resolve({}))], connection(socket ?? ''));
+    open.push(finishing);
+    await until(
+      () => queue.getJob(jobId('done')).then((j) => j?.isCompleted()),
+      (done) => done === true,
+    );
+    await finishing.close();
+    await run(waits.scan(NOW_MS));
+    expect(states(db)).toEqual({ stuck: 'cancelled', done: 'cancelled', weekly: 'waiting' });
+    expect(await delays()).toEqual({ weekly: 3_600_000 });
+  });
+
+  test('no wait is made for a job that already finished', async () => {
+    const w = new World();
+    const { waits, db } = waitsOn(queue, w);
+    const old = { run: 'r1', thread: 't', title: '', stopped: NOW, resetsAt: null, due: NOW, by: 'schedule' };
+    await queue.add(resume.name, old, { jobId: jobId('r1') });
+    const finishing = workerOf(AGENT, [handle(resume, () => Promise.resolve({}))], connection(socket ?? ''));
+    open.push(finishing);
+    await until(
+      () => queue.getJob(jobId('r1')).then((j) => j?.isCompleted()),
+      (done) => done === true,
+    );
+    await finishing.close();
+    expect(await run(waits.adoptJobs(NOW_MS))).toBe(0);
+    expect(states(db)).toEqual({});
   });
 
   test('the cancelled nudges and resume jobs of before become waits, once', async () => {
