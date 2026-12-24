@@ -64,6 +64,10 @@ beforeAll(() => {
     pullRequests: [pr(3, 'merged')],
     linkedPullRequest: { repository: 'Example/App', number: 3 },
   });
+  // its own record holds no state: another chat of the same pull request, even a deleted one, says it is merged
+  thread('branch-merged', { branchPullRequest: { repository: 'example/app', number: 3 } });
+  thread('stale-open', { pullRequests: [pr(4, 'open')] });
+  thread('deleted-merged', { pullRequests: [pr(4, 'merged')] }, at(2));
   thread('scheduled');
   thread('snoozed', { snoozedUntil: '2026-12-01T00:00:00Z', archivedAt: at(2) });
   run('helper', 'completed', at(9));

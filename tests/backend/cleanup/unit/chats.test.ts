@@ -28,8 +28,8 @@ test('batches are asked for up to the cap, and reported by kind with why the res
   fake.answer = () => batches.shift() ?? done();
   const items = await tidy(false);
   expect(asked()).toEqual([
-    { apply: true, max: RUN_CAP, open: [], unread: [] },
-    { apply: true, max: RUN_CAP - 200, open: [], unread: [] },
+    { apply: true, max: RUN_CAP, open: [], unread: ['helper'] },
+    { apply: true, max: RUN_CAP - 200, open: [], unread: ['helper'] },
   ]);
   expect(chatLine('sara', items)).toBe(
     'sara: 240 old helper chats deleted, 2 old chats agentlab started deleted, 1 of your chats archived',

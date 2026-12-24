@@ -531,7 +531,6 @@ export function readConfig(path: string): ConfigSnapshot {
 
 // The T3 chats of a companion's tasks that are not over (read-only, live); undefined when companion.db can't be read.
 export function openCompanionThreads(path: string): string[] | undefined {
-  if (!existsSync(path)) return [];
   let client: Database | undefined;
   try {
     client = edge.sync(Effect.try({ try: () => new Database(path, { readonly: true }), catch: failure('open', path) }));

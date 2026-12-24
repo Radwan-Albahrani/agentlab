@@ -4,6 +4,7 @@
 import type { Input, Output } from '@agentlab/core';
 import type { runtime } from '@agentlab/core/runtime';
 import { WATCH_OVER } from '@agentlab/core/watch';
+import { DAY_MS } from '@agentlab/platform/utils/time';
 import type { T3Refused, T3Unreachable } from '@agentlab/t3';
 import { sql, type SQL } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
@@ -67,7 +68,9 @@ export class CleanupRetentionService extends Context.Service<
       );
       hold(
         'waiting on a usage limit',
-        sql`select thread_id as thread from waits where state in ('waiting', 'resetting')`,
+        // one still due weeks later was never closed, and holds nothing
+        sql`select thread_id as thread from waits
+            where state in ('waiting', 'resetting') and due_ms > ${ctx.now() - 7 * DAY_MS}`,
       );
       hold('running', sql`select thread from qa_kit_runs where state = 'making'`);
       return { ours, holds, companions: new Map(started.map((r) => [r.thread, r.companion])) };

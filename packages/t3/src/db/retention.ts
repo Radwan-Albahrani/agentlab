@@ -24,16 +24,33 @@ const json = (text: string | null): unknown => (text ? (JSON.parse(text) as unkn
 const prKey = (pr: Record<string, unknown>): string =>
   `${String(pr['repository']).toLowerCase()}#${String(pr['number'])}`;
 
-// Whether a pull request of the chat is open or watched; one whose state T3 doesn't hold counts as open.
-function prHold(links: string | null, ...refs: (string | null)[]): boolean {
-  const parsed = json(links);
-  const list = (Array.isArray(parsed) ? parsed : []).filter(isRecord);
-  const open = list.some((link) => {
-    const state = isRecord(link['snapshot']) ? String(link['snapshot']['state']) : '';
-    return link['source'] !== 'stack-dismissed' && (Boolean(link['watch']) || !OVER_PR.has(state));
-  });
+function linksOf(text: string | null): Record<string, unknown>[] {
+  const parsed = json(text);
+  return (Array.isArray(parsed) ? parsed : []).filter(isRecord);
+}
+const stateOf = (link: Record<string, unknown>): string =>
+  isRecord(link['snapshot']) ? String(link['snapshot']['state'] ?? '') : '';
+
+// The pull requests that are over by what T3 saw of them in any chat: merged once, or closed and nowhere open.
+function overPrs(all: readonly (string | null)[]): Set<string> {
+  const states = new Map<string, Set<string>>();
+  for (const link of all.flatMap(linksOf)) {
+    const state = stateOf(link);
+    if (state) states.set(prKey(link), (states.get(prKey(link)) ?? new Set()).add(state));
+  }
+  return new Set(
+    [...states].flatMap(([pr, s]) => (s.has('merged') || [...s].every((x) => OVER_PR.has(x)) ? [pr] : [])),
+  );
+}
+
+// Whether a pull request of the chat is open or watched; one whose state T3 holds nowhere counts as open.
+function prHold(over: ReadonlySet<string>, links: string | null, ...refs: (string | null)[]): boolean {
+  const list = linksOf(links);
+  const open = list.some(
+    (link) => link['source'] !== 'stack-dismissed' && (Boolean(link['watch']) || !over.has(prKey(link))),
+  );
   const known = new Set(list.map(prKey));
-  return open || refs.map(json).some((ref) => isRecord(ref) && !known.has(prKey(ref)));
+  return open || refs.map(json).some((ref) => isRecord(ref) && !known.has(prKey(ref)) && !over.has(prKey(ref)));
 }
 
 // The chats of `ids` with every chat above them and every chat under them (lineage and forks).
@@ -136,6 +153,17 @@ export function retentionChats(
         db.select({ thread: ScheduledTask.threadId }).from(ScheduledTask).where(eq(ScheduledTask.enabled, 1)).all(),
       )).map((r) => r.thread),
     );
+    // of every chat, deleted ones too: a helper's own record names its branch's pull request without its state
+    const links = field(Thread.payload, 'pullRequests');
+    const over = overPrs(
+      (yield* query(() =>
+        db
+          .select({ links })
+          .from(Thread)
+          .where(sql`${links} is not null`)
+          .all(),
+      )).map((r) => r.links),
+    );
     return yield* query(() =>
       rows.map((r): T3Chat => {
         const run = runs.get(r.id);
@@ -144,7 +172,7 @@ export function retentionChats(
             ? 'running'
             : waiting.has(r.id)
               ? 'waiting on you'
-              : prHold(r.links, r.linked, r.branchPr)
+              : prHold(over, r.links, r.linked, r.branchPr)
                 ? 'pull request open'
                 : scheduled.has(r.id)
                   ? 'scheduled task'

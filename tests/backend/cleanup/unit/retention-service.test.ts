@@ -94,15 +94,19 @@ test("helpers go before their parent, and a person's chat is archived", async ()
 });
 
 test('what runs.db or the host says is not over stays', async () => {
-  const w = world([chat('waiting'), chat('task'), chat('mute')], ['mute']);
-  w.db.insert(waits).values({ t3RunId: 'r1', threadId: 'waiting', stoppedMs: old, dueMs: old, updatedMs: old }).run();
+  const w = world([chat('waiting'), chat('forgotten'), chat('task'), chat('mute')], ['mute']);
+  w.db
+    .insert(waits)
+    .values({ t3RunId: 'r1', threadId: 'waiting', stoppedMs: old, dueMs: Date.now(), updatedMs: old })
+    .run();
+  w.db.insert(waits).values({ t3RunId: 'r2', threadId: 'forgotten', stoppedMs: old, dueMs: old, updatedMs: old }).run();
   const got = await w.run(ask({ open: ['task'], unread: ['pal'] }));
   expect(got.kept).toEqual({
     'waiting on a usage limit': 1,
     'companion task open': 1,
     "its companion can't be read": 1,
   });
-  expect(w.sent).toEqual([]);
+  expect(w.sent).toEqual(['archive forgotten']);
 });
 
 test('a chat picked up since the list was made is left', async () => {
