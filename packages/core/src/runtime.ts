@@ -221,6 +221,28 @@ export const runtime = {
       helpers: z.array(z.string()).optional(),
     }),
   }),
+  // old chats deleted or archived, a batch at a time (Accounts' cleanup has the rule). `apply` false only counts what
+  // would go; `max` caps what one batch acts on; `open`: the chats of companions' open tasks; `unread`: the companions
+  // that couldn't say. The counts are of what was (or would be) done; `kept` counts the other chats by why. `more`:
+  // another batch has work; `stopped`: why T3 ended it early ('' none).
+  retention: call({
+    method: 'POST',
+    path: '/api/t3/retention',
+    input: z.object({
+      apply: z.boolean(),
+      max: z.number().int().min(0),
+      open: z.array(z.string()),
+      unread: z.array(z.string()),
+    }),
+    output: z.object({
+      helpers: z.number(),
+      started: z.number(),
+      archived: z.number(),
+      kept: z.record(z.string(), z.number()),
+      more: z.boolean(),
+      stopped: z.string(),
+    }),
+  }),
   // a short notice that asks the agent to act, never into a chat the owner settled or archived: into `chat` (the one an
   // earlier notice started) while that is open, else the owner's newest open chat, else a chat of its own titled `title`
   // in the agent's workspace. `own` is true when the chat is one the notice started: the caller keeps it for the next

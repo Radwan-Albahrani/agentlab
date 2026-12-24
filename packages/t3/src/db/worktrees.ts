@@ -44,7 +44,7 @@ export const inflight = (db: T3): Effect.Effect<[string, string][], T3DbError> =
   });
 
 // The provider's own ids of the sessions chats run in: every chat's, whatever its state; those of the chats a person
-// started and didn't delete; and those only helpers' chats (delegated tasks, subagents) use.
+// started or that are archived, and not deleted; and those only helpers' chats (delegated tasks, subagents) use.
 export interface Sessions {
   all: string[];
   own: string[];
@@ -58,7 +58,7 @@ export const sessions = (db: T3): Effect.Effect<Sessions, T3DbError> =>
         .select({
           id: field(ProviderThread.payload, 'nativeThreadRef.nativeId'),
           helper: sql<number>`${isSubagent()}`,
-          own: sql<number>`${field(Thread.payload, 'createdBy')} is 'user' and ${Thread.deletedAt} is null and ${Thread.threadId} is not null`,
+          own: sql<number>`(${field(Thread.payload, 'createdBy')} is 'user' or ${Thread.archivedAt} is not null) and ${Thread.deletedAt} is null and ${Thread.threadId} is not null`,
         })
         .from(ProviderThread)
         .leftJoin(Thread, eq(Thread.threadId, ProviderThread.threadId))

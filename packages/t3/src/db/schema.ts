@@ -63,6 +63,13 @@ export const ProviderThread = sqliteTable('orchestration_v2_projection_provider_
   payload: text('payload_json', { mode: 'json' }).$type<Payload>().notNull(),
 });
 
+// A task T3 runs on a schedule; thread_id is the chat it goes on in, when it has one.
+export const ScheduledTask = sqliteTable('scheduled_tasks', {
+  taskId: text('task_id').primaryKey(),
+  threadId: text('thread_id'),
+  enabled: integer('enabled'),
+});
+
 // A step of a run: reasoning, assistant_message, command_execution, dynamic_tool (payload.toolName, input, output),
 // approval_request (payload.requestId, requestKind, prompt), compaction, error ...
 export const TurnItem = sqliteTable('orchestration_v2_projection_turn_items', {

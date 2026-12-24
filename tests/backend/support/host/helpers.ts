@@ -9,6 +9,7 @@ import { logger } from '@agentlab/platform/log';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 import type { Job } from 'bullmq';
 import { Effect } from 'effect';
+import type { CleanupChats } from '#backend/src/features/cleanup/chats.service.ts';
 import type { CleanupCopies } from '#backend/src/features/cleanup/copies.service.ts';
 import type { CleanupSessions } from '#backend/src/features/cleanup/sessions.service.ts';
 import type { CleanupScratch } from '#backend/src/features/cleanup/scratch.service.ts';
@@ -174,6 +175,8 @@ export const NO_SESSIONS: CleanupSessions = {
   host: () => Effect.succeed([]),
   agent: () => Effect.succeed([]),
 };
+
+export const NO_CHATS: CleanupChats = { tidy: () => Effect.succeed([]) };
 
 export function write(path: string, text: string): void {
   mkdirSync(join(path, '..'), { recursive: true });

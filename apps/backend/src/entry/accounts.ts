@@ -55,6 +55,7 @@ import {
   release,
   useCompanions,
 } from '@/features/chats/index.ts';
+import { CleanupRetentionController } from '@/features/cleanup/index.ts';
 import {
   CODE_INDEX,
   codeIndex,
@@ -204,6 +205,7 @@ export const accountsLayer = (ctx: Ctx, db: Db, queues: Queues) => {
     SignInsController.layer,
     ChatsRuntimeController.layer,
     ChatsBridgeController.layer,
+    CleanupRetentionController.layer,
     DocketMcpRegisterService.layer,
     AgentLinkEndpointController.layer,
   ).pipe(Layer.provideMerge(hosts));
@@ -386,6 +388,7 @@ export const accountsApp = (queues: Queues) =>
       yield* QaKitsController,
       yield* ReviewsChatController,
       yield* NotifyController,
+      yield* CleanupRetentionController,
     ];
     const waitsController = yield* WaitsController;
     useCompanions(records);

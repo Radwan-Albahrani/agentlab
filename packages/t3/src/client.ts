@@ -33,6 +33,7 @@ import type { Routing } from '@agentlab/core/bridge';
 import type { Activity, Project, WatchAsk, Watched, WorktreeUse } from '@agentlab/core/runtime';
 import { activity, NO_CHATS } from './db/activity.ts';
 import { chatRecord, chatsChange, readChats, routing, type ChatsRead } from './db/snapshot.ts';
+import { retentionChats, type T3Chat } from './db/retention.ts';
 import { chatStates, groupAmong, type ChatGroup, type ChatState } from './db/states.ts';
 import { limited, settled, SETTLED_BY, type Limited } from './db/stopped.ts';
 import { landed, readTurn, startedWith } from './db/turns.ts';
@@ -54,6 +55,7 @@ import { restart, up } from './server.ts';
 import { providerTiers, tiers } from './tiers.ts';
 
 export type { Pending, Turn, Watched, WatchAsk, Model, Pick, ProjectChat, ChatsRead, ChatState, NoticeAsk, NoticeSent };
+export type { T3Chat };
 export type { Exec, ExecOptions, Run } from './cli.ts';
 
 // Where T3's files are: enough for reads.
@@ -126,6 +128,10 @@ export interface T3Client extends T3Reads {
   answer(thread: string, text: string): Effect.Effect<boolean, T3Unreachable | T3Refused>; // false: nothing asked
   configure(thread: string, selection: Json): Effect.Effect<void, T3Unreachable | T3Refused>; // next turn's model
   archive(thread: string): Effect.Effect<void, T3Unreachable | T3Refused>;
+  // T3's own delete: the chat's text goes, and with it its subagents' and side chats'
+  delete(thread: string): Effect.Effect<void, T3Unreachable | T3Refused>;
+  // what the retention rule reads of every chat; with `ids`, only of those chats' families
+  retention(ids?: readonly string[]): Effect.Effect<T3Chat[], T3Unreachable>;
   settle(thread: string): Effect.Effect<void, T3Unreachable | T3Refused>; // out of the owner's way, still there
   unsettle(thread: string): Effect.Effect<void, T3Unreachable | T3Refused>; // back in the owner's active list
   group(thread: string, group: ChatGroup): Effect.Effect<void, T3Unreachable | T3Refused>; // into a group of the list
@@ -460,6 +466,19 @@ export function client(c: Config): T3Client {
         'archive',
         { chat: thread },
         Effect.asVoid(command('companion archive', { type: 'thread.archive', threadId: thread })),
+      ),
+    delete: (thread) =>
+      op(
+        'delete',
+        { chat: thread },
+        Effect.asVoid(command('retention delete', { type: 'thread.delete', threadId: thread })),
+      ),
+    retention: (ids) =>
+      op(
+        'retention',
+        {},
+        ifDb('its old chats', (db) => retentionChats(db, checksRoot(c.state), Date.now(), ids), []),
+        'onError',
       ),
     settle: (thread) =>
       op(

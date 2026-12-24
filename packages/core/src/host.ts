@@ -269,6 +269,7 @@ export const CLEANUP_KINDS = [
   'docker',
   'files',
   'temp',
+  'chats',
 ] as const;
 export type CleanupKind = (typeof CLEANUP_KINDS)[number];
 export const CleanupItem = z.object({

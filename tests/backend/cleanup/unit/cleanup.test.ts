@@ -21,6 +21,7 @@ import { kindOf } from '#backend/src/features/cleanup/utils/procs.ts';
 import {
   accountsAnswer,
   fakeHost,
+  NO_CHATS,
   NO_COPIES,
   NO_SESSIONS,
   NO_SCRATCH,
@@ -639,6 +640,7 @@ describe('the record', () => {
       NO_SCRATCH,
       NO_COPIES,
       NO_SESSIONS,
+      NO_CHATS,
     );
     await Effect.runPromise(cleanup.run(true, 'preview'));
     expect(await Effect.runPromise(store.read)).toMatchObject({
