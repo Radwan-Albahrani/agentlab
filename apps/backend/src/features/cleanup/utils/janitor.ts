@@ -3,7 +3,8 @@
 // real run). Per agent: orphaned processes (procs.service.ts), Docker leftovers (old unused volumes
 // too), idle worktrees, rebuildable folders in scratch projects left alone for a week, old Turborepo cache entries, old
 // agent transcripts, shared package files, and caches (caches.service.ts). The host agent's idle T3 worktrees and its
-// caches (hostagent.service.ts), and Claude Code's session scratch, the host agent's and each agent's (scratch.service.ts).
+// caches (hostagent.service.ts), and Claude Code's session scratch, the host agent's and each agent's (scratch.service.ts),
+// and T3's leftover copies of their Claude chats (copies.service.ts).
 // On the host: agentlab's own leftover containers, networks, volumes, temporary folders and, on a filling disk, Docker's
 // old build cache (leftovers.service.ts). Each run is kept in cleanup.json for the hub. The rules and constants are here.
 import { gigabytes } from '@agentlab/core/size-rules';

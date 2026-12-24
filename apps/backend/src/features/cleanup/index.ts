@@ -5,6 +5,7 @@ import { Layer } from 'effect';
 import { StacksInventoryService } from '@/features/stacks/index.ts';
 import { StorageDisksService } from '@/features/storage/index.ts';
 import { CleanupCachesService } from './caches.service.ts';
+import { CleanupCopiesService } from './copies.service.ts';
 import { CleanupDedupeService } from './dedupe.service.ts';
 import { CleanupHostagentService } from './hostagent.service.ts';
 import { CleanupHubController } from './hub.controller.ts';
@@ -24,7 +25,9 @@ const parts = Layer.mergeAll(
 ).pipe(
   Layer.provideMerge(
     Layer.mergeAll(
-      CleanupScratchService.layer.pipe(Layer.provideMerge(CleanupProcsService.layer)),
+      Layer.mergeAll(CleanupScratchService.layer, CleanupCopiesService.layer).pipe(
+        Layer.provideMerge(CleanupProcsService.layer),
+      ),
       CleanupScanService.layer,
       CleanupCachesService.layer,
       CleanupDedupeService.layer,

@@ -208,6 +208,13 @@ export const runtime = {
     input: z.object({}),
     output: z.object({ known: z.boolean(), trees: z.record(z.string(), WorktreeUse) }),
   }),
+  // the sessions (Claude's or Codex's own ids) its chats use, in any state; known false before T3 has a database
+  sessions: call({
+    method: 'GET',
+    path: '/api/t3/sessions',
+    input: z.object({}),
+    output: z.object({ known: z.boolean(), sessions: z.array(z.string()) }),
+  }),
   // a short notice that asks the agent to act, never into a chat the owner settled or archived: into `chat` (the one an
   // earlier notice started) while that is open, else the owner's newest open chat, else a chat of its own titled `title`
   // in the agent's workspace. `own` is true when the chat is one the notice started: the caller keeps it for the next

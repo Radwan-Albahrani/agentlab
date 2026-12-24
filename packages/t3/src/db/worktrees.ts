@@ -8,6 +8,7 @@ import { DAY_MS } from '@agentlab/platform/utils/time';
 import {
   dbError,
   epochMs,
+  field,
   inProgress,
   isOpen,
   notFinished,
@@ -16,7 +17,7 @@ import {
   type T3,
   type T3DbError,
 } from './index.ts';
-import { Run, Thread } from './schema.ts';
+import { ProviderThread, Run, Thread } from './schema.ts';
 import { limited } from './stopped.ts';
 
 export const PAUSED_MS = 7 * DAY_MS; // a chat a usage limit stopped this recently goes on after the reset
@@ -38,6 +39,18 @@ export const inflight = (db: T3): Effect.Effect<[string, string][], T3DbError> =
         .where(notFinished())
         .all()
         .map((r): [string, string] => [r.run, r.thread]),
+    catch: dbError,
+  });
+
+// The provider's own id of the session each chat runs in, whatever the chat's state.
+export const sessions = (db: T3): Effect.Effect<string[], T3DbError> =>
+  Effect.try({
+    try: () =>
+      db
+        .select({ id: field(ProviderThread.payload, 'nativeThreadRef.nativeId') })
+        .from(ProviderThread)
+        .all()
+        .flatMap((r) => (typeof r.id === 'string' && r.id ? [r.id] : [])),
     catch: dbError,
   });
 

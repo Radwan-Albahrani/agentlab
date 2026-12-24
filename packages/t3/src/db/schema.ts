@@ -55,6 +55,12 @@ export const Request = sqliteTable('orchestration_v2_projection_runtime_requests
   payload: text('payload_json', { mode: 'json' }).$type<Payload>().notNull(),
 });
 
+// A chat as its provider knows it; payload.nativeThreadRef.nativeId is the provider's own id of its session.
+export const ProviderThread = sqliteTable('orchestration_v2_projection_provider_threads', {
+  providerThreadId: text('provider_thread_id').primaryKey(),
+  payload: text('payload_json', { mode: 'json' }).$type<Payload>().notNull(),
+});
+
 // A step of a run: reasoning, assistant_message, command_execution, dynamic_tool (payload.toolName, input, output),
 // approval_request (payload.requestId, requestKind, prompt), compaction, error ...
 export const TurnItem = sqliteTable('orchestration_v2_projection_turn_items', {
