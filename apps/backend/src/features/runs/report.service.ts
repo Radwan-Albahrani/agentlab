@@ -5,8 +5,10 @@ import { canMove, RUNNING } from '@agentlab/core/docket-model';
 import { Context, Effect, Layer } from 'effect';
 import type { z } from 'zod';
 import { DocketBase } from '@/core/docket-base.ts';
+import { DocketJobs } from '@/core/docket-jobs.ts';
+import { watchablePr } from '@/core/utils/docket-runs.ts';
 import { BoardsAccessService, BoardsService } from '@/features/boards/index.ts';
-import { IssuesService } from '@/features/issues/index.ts';
+import { IssuesCompanionsService, IssuesService, type IssueRow } from '@/features/issues/index.ts';
 import { RunsCardService } from './card.service.ts';
 import { RunsCurrentService } from './current.service.ts';
 import { RunConflict, RunNotFound, type CardFailure } from './errors.ts';
@@ -14,6 +16,7 @@ import { RunsFollowService } from './follow.service.ts';
 import { RunsNoticesService } from './notices.service.ts';
 import { RunsRequestsService } from './requests.service.ts';
 import { haltAfter, late, resumeToOf, type Report } from './utils/report.ts';
+import type { RunRow } from './utils/rows.ts';
 import { RunsViewService } from './view.service.ts';
 
 export class RunsReportService extends Context.Service<
@@ -35,6 +38,17 @@ export class RunsReportService extends Context.Service<
     const requests = yield* RunsRequestsService;
     const card = yield* RunsCardService;
     const notices = yield* RunsNoticesService;
+    const jobs = yield* DocketJobs;
+    const companions = yield* IssuesCompanionsService;
+    // the board's "Watch merged work": only what the board's own agent did
+    const watchMerged = (boardAgent: string, run: RunRow, issue: IssueRow) =>
+      Effect.gen(function* watchMerged() {
+        const followed = views.filedBy(run.id) !== undefined;
+        const pr = watchablePr(run, followed, companions.reposOf([run.agent]));
+        if (!pr || run.agent !== boardAgent) return;
+        const input = { runId: run.id, pr: pr.url };
+        yield* Effect.orDie(jobs.dispatch({ call: 'watchMerged', agent: run.agent, issue: issue.id, input }));
+      });
     return {
       issueFor: (agent, id) =>
         Effect.gen(function* issueFor() {
@@ -67,6 +81,14 @@ export class RunsReportService extends Context.Service<
           const kept = haltAfter(run, input);
           if ('conflict' in kept) return yield* new RunConflict({ message: kept.conflict });
           const { halt } = kept;
+          // queued before the run is saved: a report sent again after a crash asks again, under the same job id
+          if (input.stage === 'merged' && run.stage !== 'merged' && board.pipeline.watch) {
+            yield* watchMerged(
+              board.pipeline.agent ?? '',
+              { ...run, stage: input.stage, pr: input.pr ?? run.pr },
+              issue,
+            );
+          }
           // on a running stage, a report that only sets or clears the wait leaves the rest (its detail, its ask) as it is
           const waitOnly = input.wait !== undefined && input.stage === run.stage && input.stage !== 'queued' && !over;
           // a running stage keeps the wait its chat's usage limit set until it is cleared or the stage moves on

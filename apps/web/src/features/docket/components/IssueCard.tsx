@@ -182,6 +182,7 @@ const styles = stylex.create({
     gap: space.xs,
     flexShrink: 0,
   },
+  watch: { justifySelf: 'start', display: { default: 'inline-flex', ':empty': 'none' } },
   // the grip's whole target reaches into the card's padding: its icon lines up with the title, the row keeps its height
   handle: { marginInlineStart: `calc(-1 * ${space.lg})`, marginBlock: `calc(-1 * ${space.md})` },
   status: { display: 'inline-flex', alignItems: 'center', gap: space.xxs, minWidth: 0, whiteSpace: 'nowrap' },
@@ -534,6 +535,8 @@ export interface CardHandlers {
   onSelect?: (id: string, shift: boolean) => void;
   /** Its status mark is the status picker's button. */
   onStatus?: (card: DocketCard) => void;
+  /** The watch of a merged card's pull request, or the offer of one: the screen's, as it reads the agent. */
+  watching?: (card: DocketCard) => ReactNode;
 }
 
 /** Whether a card is selected, and whether its box shows without a hover (something is selected, or a phone's list). */
@@ -674,6 +677,7 @@ export function IssueCard({
   onAssign,
   onSelect,
   onStatus,
+  watching,
   selected,
   showPick,
   handle,
@@ -763,6 +767,7 @@ export function IssueCard({
           <JobLine d={d} card={card} />
         </div>
       )}
+      {card.watcher && watching && <span {...stylex.props(styles.above, styles.watch)}>{watching(card)}</span>}
       {running && <LiveLine />}
     </div>
   );

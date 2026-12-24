@@ -1108,7 +1108,14 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   retry), each claim with how it is checked, the last check's verdict and evidence, what broke, the fix with Merge and
   Undo, its checks (how many, the check chat and its model, missed ones) and the model each step ran on. What a watch
   asks of the owner is in Needs you. A pull request's menu on a companion's Pull requests page starts one ("Watch to
-  production").
+  production"), and so does a merged Docket card.
+- **Merged Docket work.** A card whose run is merged offers "Watch to production" to the person whose agent did the
+  run, when the run's PR is in a repository of that agent's workspace and the run is not one a watch follows. It is the
+  owner's `watches/start` above. Once that PR has a watch, however it was started, the card links to it with its state
+  instead (the list's `refs` name every watch ever by its PR); where the agent's watches can't be read it shows nothing.
+  A board's "Watch merged work" setting (off by default) starts it by itself for the runs of the board's default agent:
+  the report that says merged queues one `watchMerged` call over the link, its job named by agent and PR, and the
+  agent starts a watch only when that PR never had one, so a repeated report or a retry starts nothing twice.
 
 ## Your hub
 

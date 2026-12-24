@@ -738,6 +738,7 @@ export class Upstream {
     serve(app, watchOwner.list, () =>
       Promise.resolve({
         watches: this.watches[agent] ?? [],
+        refs: (this.watches[agent] ?? []).map(({ id, repo, number, state }) => ({ id, repo, number, state })),
         connectors: ['errors', 'logs'],
         group: fakeGroup(this.watches[agent] ?? [], NOW_MS),
         repoHours: { 'acme/api': 12 },

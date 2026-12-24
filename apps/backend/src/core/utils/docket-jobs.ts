@@ -43,6 +43,7 @@ export const DispatchData = z.discriminatedUnion('call', [
     comment: z.string(),
     input: toAgentSteer.steer.input,
   }),
+  z.object({ call: z.literal('watchMerged'), agent: z.string(), issue: z.string(), input: toAgent.watchMerged.input }),
 ]);
 export type DispatchData = z.infer<typeof DispatchData>;
 
@@ -62,6 +63,8 @@ export const dispatch = defineJob({
         return `Stop ${d.agent}'s run`;
       case 'steer':
         return `Pass your comment on to ${d.agent}'s run`;
+      case 'watchMerged':
+        return `Ask ${d.agent} to watch merged work to production`;
     }
   },
   link: (d) =>

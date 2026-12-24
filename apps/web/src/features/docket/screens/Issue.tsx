@@ -103,6 +103,7 @@ import { Editor, FORMAT_KEYS, Prose, type EditorHandle, type Upload } from '@/fe
 import { LabelDot, LabelPill, PriorityIcon, StatusMark } from '@/features/docket/components/IssueMarks';
 import { Markdown } from '@/shared/components/Markdown';
 import { RunLine, RunSteps, Waits } from '@/features/docket/components/IssueCard';
+import { MergedWork } from './MergedWork';
 import { useShell, type IssuePreset } from '@/shared/hooks/shell';
 import { useBack } from '@/shared/hooks/history';
 import { actorMark, IssuePick, MoveIssues, moveTargets, PropSheet, useStopFirst, type PickKind } from './picks';
@@ -911,6 +912,7 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
         {`Open #${pr.number}`}
       </Button>
     ),
+    card.watcher && <MergedWork key="watch" card={card} />,
   ].filter(Boolean);
   return (
     <AgentPanel label="The agent's run" actions={actions.length ? actions : undefined}>

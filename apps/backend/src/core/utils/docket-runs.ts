@@ -66,6 +66,18 @@ export function resumeOf(run: RunRow | undefined): Resumable {
   return RESUMABLE_OF[run.resumeTo];
 }
 
+// The merged run's pull request its agent can watch to production: not a watch's own fix (`followed`: its watch is on
+// it already), in a repository the agent has.
+export function watchablePr(
+  run: Pick<RunRow, 'stage' | 'pr' | 'agent'> | undefined,
+  followed: boolean,
+  repos: readonly { agent: string; github: string }[],
+): RunPr | null {
+  if (run?.stage !== 'merged' || !run.pr || followed) return null;
+  const repo = run.pr.repo.toLowerCase();
+  return repos.some((r) => r.agent === run.agent && r.github.toLowerCase() === repo) ? run.pr : null;
+}
+
 // Done, canceled or a duplicate: agents never start it.
 export function closedIn(
   statusOf: (board: string, status: string) => { type: string } | undefined,

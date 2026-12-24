@@ -27,6 +27,7 @@ export interface CardParts {
   slotsAhead: number; // the issues ahead of it for a pipeline slot
   resume: IssueCard['resume'];
   waitsOn: IssueCard['waitsOn'];
+  watcher: string; // the viewer's agent that can watch its merged pull request to production ('' : not offered)
 }
 
 export function cardOf(issue: IssueRow, board: BoardRow, viewer: string, got: Lookups, parts: CardParts): IssueCard {
@@ -94,6 +95,7 @@ export function cardOf(issue: IssueRow, board: BoardRow, viewer: string, got: Lo
     picked: run?.picked ?? '',
     ran: run?.updated ?? null,
     waitsOn: parts.waitsOn,
+    watcher: parts.watcher,
     linear: { key: issue.linearKey, url: issue.linearUrl, synced: issue.linearSync.state },
     archived: issue.archived,
     created: issue.created,

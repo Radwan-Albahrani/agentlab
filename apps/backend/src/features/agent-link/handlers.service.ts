@@ -63,6 +63,12 @@ export class AgentLinkHandlersService extends Context.Service<
             return { ok: true as const };
           }),
         ),
+      watchMerged: (input) =>
+        run(
+          Effect.as(watches.start({ pr: input.pr, by: 'the board, as its work merged', once: true }), {
+            ok: true as const,
+          }),
+        ),
       decide: (input) => run(runs.decide(input).pipe(Effect.catch(refused), Effect.as({ ok: true as const }))),
       stopRun: (input) => run(Effect.as(runs.stop(input.runId, input.by), { ok: true as const })),
       steer: (input) => run(Effect.map(runs.steer(input.runId, input.text), (taken) => ({ taken }))),

@@ -417,6 +417,10 @@ export const watchBridge = {
 } as const;
 
 // What the hub and the agent's `watch` command ask (the Accounts key).
+// A watch named by its pull request.
+export const WatchRef = z.object({ id: z.string(), repo: Repo, number: z.number().int(), state: z.enum(WATCH_STATES) });
+export type WatchRef = z.infer<typeof WatchRef>;
+
 export const watchOwner = {
   list: call({
     method: 'GET',
@@ -424,6 +428,8 @@ export const watchOwner = {
     input: z.object({}),
     output: z.object({
       watches: z.array(WatchView),
+      // every watch ever, the newest first, past the ones shown in full (none from an older agent)
+      refs: z.array(WatchRef).default([]),
       connectors: z.array(z.string()),
       group: GroupView,
       repoHours: z.record(z.string(), z.number()), // each repository's own watch window, "owner/repo" to hours

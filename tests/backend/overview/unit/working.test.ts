@@ -59,6 +59,7 @@ const card = (identifier: string, over: Partial<IssueCard> = {}): IssueCard => (
   picked: '',
   ran: 1,
   waitsOn: '',
+  watcher: '',
   linear: { key: '', url: '', synced: '' },
   archived: false,
   created: 1,

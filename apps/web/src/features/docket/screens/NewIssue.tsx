@@ -110,6 +110,7 @@ const draftCard = (d: DocketBoard, x: Draft): DocketCard => ({
   ran: null,
   picked: '',
   waitsOn: '',
+  watcher: '',
   linear: { key: '', url: '', synced: '' },
   archived: false,
   created: 0,

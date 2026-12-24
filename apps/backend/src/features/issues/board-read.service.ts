@@ -196,6 +196,7 @@ export class IssuesBoardReadService extends Context.Service<
               ...found.pipeline,
               agent: found.pipeline.agent ?? '',
               autoPickup: found.pipeline.autoPickup ?? false,
+              watch: found.pipeline.watch ?? false,
             },
             linear: {
               state: found.linear.on ? found.linear.state : 'off',

@@ -960,6 +960,19 @@ describe('a PR watch', () => {
     });
   });
 
+  test('an automatic start happens once per pull request, ever; a person’s start can watch it again', async () => {
+    const once = { pr: 'acme/api#123', by: 'the board', once: true };
+    // two at once: one row
+    const [first, twin] = await Promise.all([engine.start(rig.d, once), engine.start(rig.d, once)]);
+    expect([first.again, twin.again, twin.id]).toEqual([false, true, first.id]);
+    store.move(rig.d, first.id, { type: 'stop', by: 'the owner' });
+    expect(await engine.start(rig.d, { ...once, pr: 'Acme/API#123' })).toMatchObject({ again: true, id: first.id });
+    expect(rig.d.repo.watchesOfPr('acme/api', 123)).toHaveLength(1);
+    (rig.d.ctx as { clock: number } & typeof rig.d.ctx).clock += MINUTE_MS;
+    expect((await engine.start(rig.d, { pr: 'acme/api#123', by: 'the owner on the hub' })).again).toBe(false);
+    expect(rig.d.repo.watchesOfPr('acme/api', 123)).toHaveLength(2);
+  });
+
   test('started and mapped: its checks read a connector new to the repository, and the read tools are allowed by the watch itself', async () => {
     const started = await engine.start(rig.d, {
       pr: 'acme/api#123',

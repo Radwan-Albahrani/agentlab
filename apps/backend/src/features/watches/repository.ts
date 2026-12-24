@@ -51,6 +51,8 @@ export interface WatchStore {
   // the newest first
   watches: (limit: number) => WatchRow[];
   watchesIn: (state: WatchRow['state']) => WatchRow[];
+  // every watch of one pull request, the newest first (GitHub's names ignore case)
+  watchesOfPr: (repo: string, number: number) => WatchRow[];
   addWatch: (values: NewWatch) => void;
   setWatch: (id: string, set: Partial<WatchRow>) => void;
   watchesOfBatch: (batch: string) => WatchRow[];
@@ -106,6 +108,8 @@ export class WatchesRepository extends Context.Service<
     readonly get: (id: string) => Effect.Effect<WatchRow | undefined>;
     // the newest watches first
     readonly all: (limit?: number) => Effect.Effect<WatchRow[]>;
+    // every watch ever, the newest first: only what names it and its pull request
+    readonly refs: () => Effect.Effect<Pick<WatchRow, 'id' | 'repo' | 'number' | 'state'>[]>;
     // the watch whose own chat this T3 chat is
     readonly ofChat: (thread: string) => Effect.Effect<WatchRow | undefined>;
     // each repository's own watch window in hours (what a watch of it starts with when none is asked for)
@@ -121,6 +125,13 @@ export class WatchesRepository extends Context.Service<
       watch: (id) => db.select().from(watches).where(eq(watches.id, id)).get(),
       watches: (limit) => db.select().from(watches).orderBy(desc(watches.created)).limit(limit).all(),
       watchesIn: (state) => db.select().from(watches).where(eq(watches.state, state)).all(),
+      watchesOfPr: (repo, number) =>
+        db
+          .select()
+          .from(watches)
+          .where(and(sql`lower(${watches.repo}) = ${repo.toLowerCase()}`, eq(watches.number, number)))
+          .orderBy(desc(watches.created))
+          .all(),
       addWatch: (values) => {
         db.insert(watches).values(values).run();
       },
@@ -225,6 +236,14 @@ export class WatchesRepository extends Context.Service<
       store,
       get: (id) => Effect.sync(() => store.watch(id)),
       all: (limit = 30) => Effect.sync(() => store.watches(limit)),
+      refs: () =>
+        Effect.sync(() =>
+          db
+            .select({ id: watches.id, repo: watches.repo, number: watches.number, state: watches.state })
+            .from(watches)
+            .orderBy(desc(watches.created))
+            .all(),
+        ),
       ofChat: (thread) =>
         Effect.sync(() => (thread ? db.select().from(watches).where(eq(watches.thread, thread)).get() : undefined)),
       repoHours: () =>

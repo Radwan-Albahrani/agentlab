@@ -189,4 +189,11 @@ export const toAgent = {
     output: Done,
   }),
   stopRun: call({ method: 'POST', path: 'stop-run', input: z.object({ runId: Id, by: z.string() }), output: Done }),
+  // a run's merged pull request, on a board that watches merged work; once per pull request, whatever watches it already
+  watchMerged: call({
+    method: 'POST',
+    path: 'watch-merged',
+    input: z.object({ runId: Id, pr: z.string().max(500) }),
+    output: Done,
+  }),
 } as const;

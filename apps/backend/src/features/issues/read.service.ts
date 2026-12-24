@@ -3,7 +3,7 @@ import type { Issue, IssueCard } from '@agentlab/core/docket';
 import { actorKey } from '@agentlab/core/docket-model';
 import { Context, Effect, Layer } from 'effect';
 import { DocketJobs } from '@/core/docket-jobs.ts';
-import { closedIn, resumeOf } from '@/core/utils/docket-runs.ts';
+import { closedIn, resumeOf, watchablePr } from '@/core/utils/docket-runs.ts';
 import {
   BoardsAccessService,
   BoardsService,
@@ -13,6 +13,7 @@ import {
   type PersonWho,
 } from '@/features/boards/index.ts';
 import { IssuesCommentsService } from './comments.service.ts';
+import { IssuesCompanionsService } from './companions.service.ts';
 import type { IssueNotFound } from './errors.ts';
 import { IssuesMentionsService } from './mentions.service.ts';
 import { IssuesRunsService } from './runs.service.ts';
@@ -59,6 +60,7 @@ export class IssuesReadService extends Context.Service<
     const issues = yield* IssuesService;
     const boards = yield* BoardsService;
     const access = yield* BoardsAccessService;
+    const companions = yield* IssuesCompanionsService;
 
     const lookups = (list: IssueRow[]) =>
       Effect.gen(function* lookups() {
@@ -89,7 +91,14 @@ export class IssuesReadService extends Context.Service<
         const run = got.runs.get(issue.id);
         const owner = issue.assignee?.kind === 'agent' ? issue.assignee.agent : (run?.agent ?? '');
         const about = issue.start?.state === 'ask' ? issue.start.about : undefined;
+        // the offer to watch its merged work is for the person whose agent did it
+        let watcher = '';
+        if (run?.stage === 'merged' && (yield* access.ownerOf(run.agent)) === viewer) {
+          const followed = (yield* runsAbove.filedBy(run.id)) !== undefined;
+          if (watchablePr(run, followed, companions.reposOf([run.agent]))) watcher = run.agent;
+        }
         return cardOf(issue, board, viewer, got, {
+          watcher,
           done: (status: string) => closedIn(got.statusOf, { board: issue.board, status }),
           ownerEmail: (yield* access.ownerOf(owner)) ?? '',
           startText: about ? yield* runsAbove.startWhy(about) : issue.start?.state === 'ask' ? issue.start.why : '',
