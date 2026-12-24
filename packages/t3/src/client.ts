@@ -3,7 +3,7 @@
 // the chat, the action, its outcome and duration, and on failure why and how to fix it). Only the agent's Accounts app
 // makes one: reads need T3's userdata folder and database, actions its CLI, RPC and supervisord.
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import {
   checksRoot,
   isOpenChat,
@@ -46,11 +46,11 @@ import * as cli from './cli.ts';
 import { turnOf, type Turn } from './ended.ts';
 import { failure, NotSettled, T3Refused, T3Unreachable, WorktreeNotRemoved } from './errors.ts';
 import { addProject, notice, startInProject, type NoticeAsk, type NoticeSent, type ProjectChat } from './host.ts';
-import { defaultSelection, modelArgs, modelId, type Model } from './models.ts';
+import { chatModel, defaultSelection, modelArgs, modelId, type Model } from './models.ts';
 import { op } from './op.ts';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
-import { environmentId, serverStarted, type Json } from './runtime.ts';
+import { environmentId, manifest, serverStarted, settings, type Json } from './runtime.ts';
 import { restart, up } from './server.ts';
 import { providerTiers, tiers } from './tiers.ts';
 
@@ -307,6 +307,9 @@ function settles(
   });
 }
 
+// T3 does not know the folder a chat was asked for in.
+const NO_PROJECT = 'No T3 Code project matches';
+
 // T3 in the agent: its reads and its actions.
 export function client(c: Config): T3Client {
   const r = reads(c);
@@ -341,14 +344,26 @@ export function client(c: Config): T3Client {
       const tree = s.tree
         ? ['--worktree', s.tree.base || (yield* defaultBase(s.project)), '--branch', s.tree.branch]
         : [];
-      const args = cli.startArgs({
-        project: s.project,
-        title: s.title,
-        ...(model ? { model: modelArgs(model.resolved, model.asked) } : {}),
-        tree,
-        ...(s.wait ? { wait: true } : {}),
+      const flags = model ? modelArgs(model.resolved, model.asked) : [];
+      const begin = (picked: string[]) => {
+        const args = cli.startArgs({
+          project: s.project,
+          title: s.title,
+          model: picked,
+          tree,
+          ...(s.wait ? { wait: true } : {}),
+        });
+        return threaded('start a chat', args, prompt, 'T3 did not start it');
+      };
+      // a repository nobody opened in T3 yet is made a project, which has no model of its own
+      const inNewProject = Effect.gen(function* inNewProject() {
+        yield* addProject(cli.inAgent(c), basename(s.project), s.project);
+        const own = flags.length ? null : chatModel(settings(c.userdata), manifest(c.userdata));
+        return yield* begin(own ? ['--provider', own[0], '--model', own[1]] : flags);
       });
-      const t = yield* threaded('start a chat', args, prompt, 'T3 did not start it');
+      const t = yield* begin(flags).pipe(
+        Effect.catchTag('T3Refused', (e) => (e.why.includes(NO_PROJECT) ? inNewProject : Effect.fail(e))),
+      );
       const thread = str(t.out['threadId']);
       if (!thread) return yield* Effect.fail(T3Refused.of('start a chat: T3 did not start it'));
       return thread;
