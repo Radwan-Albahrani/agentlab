@@ -207,6 +207,24 @@ test("Codex's hooks.json loses the old rtk hook, other hooks stay, and a file th
   expect(() => codexWithoutRtkHook('not json')).toThrow();
 });
 
+test("Claude Code keeps its chats, unless the owner set their own days or the file isn't JSON", () => {
+  const home = mkdtempSync(join(tmpdir(), 'chats-'));
+  const path = join(home, '.claude', 'settings.json');
+  const keep = (before?: string): string => {
+    if (before !== undefined) writeFileSync(path, before);
+    Effect.runSync(config.keepChats(home).pipe(Effect.ignore));
+    return readFileSync(path, 'utf8');
+  };
+  try {
+    expect(JSON.parse(keep())).toEqual({ cleanupPeriodDays: 3650 });
+    expect(JSON.parse(keep('{"theme":"dark"}'))).toEqual({ theme: 'dark', cleanupPeriodDays: 3650 });
+    expect(keep('{"cleanupPeriodDays":5}')).toBe('{"cleanupPeriodDays":5}');
+    expect(keep('{broken')).toBe('{broken');
+  } finally {
+    rmSync(home, { recursive: true });
+  }
+});
+
 test("rtk's config has the Pro hint and telemetry off, and the owner's other settings stay", () => {
   const fresh = toml(rtkConfig(''));
   expect(fresh).toEqual({ display: { pro_hint: false }, telemetry: { enabled: false } });

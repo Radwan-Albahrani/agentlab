@@ -5,6 +5,7 @@
 // write. `apply` installs its tools and runs it as a systemd unit; turned off, the unit goes and its files stay. What
 // it is made of (paths, rendered files, the rules for merging T3's settings) is here; the services do the work.
 import { agentsPort, edgeScheme, hubUrls } from '@agentlab/platform/cluster';
+import { keepingChats } from '@agentlab/platform/files/claude';
 import { serverArgs } from '@agentlab/platform/queue';
 import type { Project } from '@agentlab/core/runtime';
 import { dirname, join } from 'node:path';
@@ -387,8 +388,8 @@ export const SUBAGENT_TOOLS = ['Agent', 'Task', 'TeamCreate'];
 const SUBAGENT_MATCHER = `^(${SUBAGENT_TOOLS.join('|')})$`;
 
 // Its Claude Code settings with the image's block on built-in subagents (the image sets it in managed-settings.json):
-// deny rules take the tools away, the hook sends a model that still reaches them to T3. undefined when it is all there
-// already or the file isn't JSON (left as it is).
+// deny rules take the tools away, the hook sends a model that still reaches them to T3. Its chats are kept too
+// (platform/files/claude). undefined when it is all there already or the file isn't JSON (left as it is).
 export function claudeSettings(current: string | undefined, hook: string): string | undefined {
   let doc: Record<string, unknown>;
   try {
@@ -404,7 +405,9 @@ export function claudeSettings(current: string | undefined, hook: string): strin
   const hooked =
     JSON.stringify(pre).includes(JSON.stringify(SUBAGENT_MATCHER)) &&
     JSON.stringify(pre).includes(JSON.stringify(hook));
-  if (!missingDeny.length && hooked) return undefined;
+  const keeping = keepingChats(doc);
+  if (!missingDeny.length && hooked && !keeping) return undefined;
+  doc = keeping ?? doc;
   const entry = { matcher: SUBAGENT_MATCHER, hooks: [{ type: 'command', command: hook, timeout: 5 }] };
   doc['permissions'] = { ...permissions, deny: [...deny, ...missingDeny] };
   doc['hooks'] = { ...hooks, PreToolUse: hooked ? pre : [...pre, entry] };

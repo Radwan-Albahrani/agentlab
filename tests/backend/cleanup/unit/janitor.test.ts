@@ -28,21 +28,18 @@ import { CleanupProcsService } from '#backend/src/features/cleanup/procs.service
 import { CleanupScanService } from '#backend/src/features/cleanup/scan.service.ts';
 import type { CleanupScratch } from '#backend/src/features/cleanup/scratch.service.ts';
 import { CleanupService } from '#backend/src/features/cleanup/service.ts';
+import { CleanupSessionsService } from '#backend/src/features/cleanup/sessions.service.ts';
 import { CleanupTidyService } from '#backend/src/features/cleanup/tidy.service.ts';
 import { StacksInventoryService } from '#backend/src/features/stacks/inventory.service.ts';
 import { StorageDisksService } from '#backend/src/features/storage/disks.service.ts';
-import {
-  DOCKER_PRUNE,
-  SCRATCH_DAYS,
-  SCRATCH_FULL_DAYS,
-  TRANSCRIPT_FULL_DAYS,
-} from '#backend/src/features/cleanup/utils/janitor.ts';
+import { DOCKER_PRUNE, SCRATCH_DAYS, SCRATCH_FULL_DAYS } from '#backend/src/features/cleanup/utils/janitor.ts';
 import { CleanupWalkService, type Walk } from '#backend/src/features/cleanup/walk.service.ts';
 import type { Host } from '#backend/src/core/host-context.ts';
 import {
   accountsAnswer,
   fakeHost,
   NO_COPIES,
+  NO_SESSIONS,
   NO_SCRATCH,
   worktreesAnswer,
   write,
@@ -73,6 +70,7 @@ function parts(host: Host, over: { walk?: Walk; dedupe?: CleanupDedupe; scratch?
     StorageDisksService.make(),
     over.scratch ?? NO_SCRATCH,
     NO_COPIES,
+    NO_SESSIONS,
   );
   return { scan, tidy, log, dedupe };
 }
@@ -82,8 +80,6 @@ const folders = parts({} as Host);
 const scanOf = folders.scan;
 const turboEntries = (...a: Parameters<typeof scanOf.turboEntries>): Promise<string[]> =>
   Effect.runPromise(scanOf.turboEntries(...a));
-const oldTranscripts = (...a: Parameters<typeof scanOf.oldTranscripts>): Promise<string[]> =>
-  Effect.runPromise(scanOf.oldTranscripts(...a));
 const staleBuilds = (...a: Parameters<typeof scanOf.staleBuilds>): Promise<string[]> =>
   Effect.runPromise(scanOf.staleBuilds(...a));
 const clear = (...a: Parameters<typeof scanOf.clear>): Promise<[string[], number]> =>
@@ -146,7 +142,7 @@ describe('dedupe', () => {
   });
 });
 
-describe('build caches and transcripts', () => {
+describe('build caches', () => {
   const now = Date.now();
   const putAged = (root: string, rel: string, days: number): string => put(root, rel, 'x'.repeat(4096), days * DAY);
 
@@ -164,16 +160,6 @@ describe('build caches and transcripts', () => {
     expect(freed).toBeGreaterThan(0);
     expect(existsSync(old)).toBe(false);
     expect(existsSync(fresh)).toBe(true);
-  });
-
-  test('old Claude and Codex sessions go, and nothing else there', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'talk-'));
-    const claude = putAged(root, 'home/.claude/projects/-workspace/old.jsonl', 40);
-    const codex = putAged(root, 'home/.codex/sessions/2026/10/01/rollout.jsonl', 40);
-    const recent = putAged(root, 'home/.claude/projects/-workspace/new.jsonl', 3);
-    putAged(root, 'home/.claude/settings.json', 90); // not a session
-    expect((await oldTranscripts(root, now)).sort()).toEqual([claude, codex].sort());
-    expect(await oldTranscripts(root, now, TRANSCRIPT_FULL_DAYS)).not.toContain(recent);
   });
 });
 
@@ -313,6 +299,7 @@ describe('session scratch, temporary folders and Docker in a run', () => {
       CleanupLogService.make(host),
       { ...NO_SCRATCH, host: () => Effect.succeed([scratched]) },
       NO_COPIES,
+      NO_SESSIONS,
     );
     const real = await Effect.runPromise(cleanup.run(false));
     expect(real.report).toEqual([
@@ -367,6 +354,7 @@ test("the cleanup reports on the hub's event feed in the same shape", async () =
     CleanupLogService.make(host),
     NO_SCRATCH,
     NO_COPIES,
+    NO_SESSIONS,
   );
   const result = await Effect.runPromise(cleanup.run(false));
   expect(result.freed).toBe(4 * 10 ** 9);
@@ -458,6 +446,7 @@ describe('the preview', () => {
       CleanupLogService.make(fake.host),
       NO_SCRATCH,
       NO_COPIES,
+      NO_SESSIONS,
     );
     const dry = await Effect.runPromise(cleanup.run(true));
     expect([most, together]).toEqual([2, true]);
@@ -657,7 +646,10 @@ describe('links an agent planted', () => {
   test('a symlinked .claude is not walked, and nothing through it is removed', async () => {
     const { root, outside, bait } = setup();
     symlinkSync(outside, join(root, 'home/.claude'));
-    expect(await oldTranscripts(root, now)).toEqual([]);
+    const sessions = CleanupSessionsService.make({} as Host, scanOf);
+    const nobody = { own: new Set<string>(), helpers: new Set<string>() };
+    expect(await Effect.runPromise(sessions.old(root, nobody, 30, now))).toEqual({ helpers: [], others: [] });
+    expect(await Effect.runPromise(sessions.state(root, now))).toEqual([]);
     await clear(root, [join(root, 'home/.claude/projects/-x/keep.jsonl')], false);
     expect(existsSync(bait)).toBe(true);
   });

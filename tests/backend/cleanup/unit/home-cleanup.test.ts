@@ -23,6 +23,7 @@ import {
   accountsAnswer,
   fakeHost,
   NO_COPIES,
+  NO_SESSIONS,
   NO_SCRATCH,
   worktreesAnswer,
   write,
@@ -306,6 +307,7 @@ describe.skipIf(!hasGit)("the host agent's T3 worktrees", () => {
       CleanupLogService.make(fake.host),
       NO_SCRATCH,
       NO_COPIES,
+      NO_SESSIONS,
     );
     const real = await Effect.runPromise(cleanup.run(false));
     expect(real.report).toContain('host agent: removed 3 worktrees, trimmed 0 caches (0.0 GB)');

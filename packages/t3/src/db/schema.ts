@@ -58,6 +58,7 @@ export const Request = sqliteTable('orchestration_v2_projection_runtime_requests
 // A chat as its provider knows it; payload.nativeThreadRef.nativeId is the provider's own id of its session.
 export const ProviderThread = sqliteTable('orchestration_v2_projection_provider_threads', {
   providerThreadId: text('provider_thread_id').primaryKey(),
+  threadId: text('thread_id'),
   payload: text('payload_json', { mode: 'json' }).$type<Payload>().notNull(),
 });
 
