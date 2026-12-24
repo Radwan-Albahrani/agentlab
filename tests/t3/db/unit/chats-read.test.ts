@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { readKey, type Snapshot } from '@agentlab/core/bridge';
 import { epochMs, stamp } from '#packages/t3/src/db/index.ts';
 import { chatRecord, readChats, routing } from '#packages/t3/src/db/snapshot.ts';
+import { groupAmong } from '#packages/t3/src/db/states.ts';
 import { readSync } from '#tests/support/t3/read.ts';
 
 const LEAD = 'mcp:lead';
@@ -318,6 +319,15 @@ test('a chat settled in T3 closes its usage-limit wait, one still waiting does n
   expect(record('settled').ended).toEqual(['rs', 'marked settled in T3']);
   expect(record('waiting').ended).toEqual(['rw', '']);
   expect(record('nothing').ended).toEqual(['', '']);
+});
+
+test('the group of the newest of some chats: none when they are in none', () => {
+  thread('old', 'Old', '2026-01-01T00:00:01Z', { group: { id: 'g1', name: 'Before' } });
+  thread('new', 'New', '2026-01-01T00:00:02Z', { group: { id: 'g2', name: 'Watches' } });
+  thread('loose', 'Loose', '2026-01-01T00:00:03Z', { group: null });
+  const among = (...threads: string[]) => readSync(path, (t3) => groupAmong(t3, threads));
+  expect(among('old', 'new', 'loose')).toEqual({ id: 'g2', name: 'Watches' });
+  expect([among('loose'), among()]).toEqual([undefined, undefined]);
 });
 
 test("routing reads the projects and each newest chat's repositories", () => {

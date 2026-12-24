@@ -142,6 +142,8 @@ interface FakeT3 {
   models: Map<string, string>;
   settled: string[];
   ownSettled: string[]; // the watches' own chats (not check chats) settled, in order
+  pinned: Set<string>;
+  grouped: [string, readonly string[]][]; // each new chat put in the watches' group, and the chats it joined
   live: Set<string>; // the chats not settled: a new one, or one a turn was asked in (T3 unsettles it for the message)
   compacted: Set<string>;
   responded: { thread: string; requestId: string; decision: string }[];
@@ -190,6 +192,8 @@ function fakeT3(state: string): { t3: FakeT3; chats: WatchChats; stop: (thread: 
     models: new Map(),
     settled: [],
     ownSettled: [],
+    pinned: new Set(),
+    grouped: [],
     live: new Set(),
     compacted: new Set(),
     responded: [],
@@ -260,6 +264,11 @@ function fakeT3(state: string): { t3: FakeT3; chats: WatchChats; stop: (thread: 
     settle: (thread) => {
       t3.settled.push(thread);
       t3.live.delete(thread);
+      return Promise.resolve();
+    },
+    pinned: (thread) => Promise.resolve(t3.pinned.has(thread)),
+    group: (thread, beside) => {
+      t3.grouped.push([thread, beside]);
       return Promise.resolve();
     },
     standard: (thread) => {
@@ -1143,6 +1152,21 @@ describe('the checks', () => {
     await engine.act(rig.d, { id, action: 'stop', by: 'the owner' });
     expect(rig.t3.settled.at(-1)).toBe('check-4');
     expect(rig.t3.live.size).toBe(0);
+  });
+
+  test('a watch’s own chat joins the watches’ group and rests once its turn is done', async () => {
+    const id = await released();
+    const own = row(id).thread;
+    expect(rig.t3.grouped.map(([thread]) => thread)).toContain(own);
+    expect(new Set(rig.t3.ownSettled)).toEqual(new Set([own])); // explored: out of the list while the watch goes on
+    await checked(id);
+    expect(rig.t3.grouped.at(-1)).toEqual(['check-1', [own]]);
+  });
+
+  test('a watch’s chat the owner pinned stays in their list after its turn', async () => {
+    rig.t3.pinned.add('thread-1');
+    await released();
+    expect(rig.t3.ownSettled).toEqual([]);
   });
 
   test('a check chat is settled after an answered check, and a reused one gets its turn and is settled again', async () => {
@@ -2169,7 +2193,7 @@ describe('the fix', () => {
     expect([state(id), store.hitRow(rig.d, hit.id)?.fixState]).toEqual(['watching', 'merged']);
     await windowOver(id);
     expect([state(id), rig.jobs.every.has(`check-${id}`), rig.t3.settled.at(-1)]).toEqual(['done', false, 'check-1']);
-    expect(rig.t3.ownSettled).toEqual([row(id).thread]); // the watch's own chat leaves the owner's list with it
+    expect(new Set(rig.t3.ownSettled)).toEqual(new Set([row(id).thread])); // the watch's own chat leaves the owner's list
     expect(row(id).summary).toContain('new: Card declines (fixed by https://github.com/acme/api/pull/131)'); // the hub's
     expect(notices().at(-1)?.[1]).toBe(
       `#123: Didn’t work.\n- **Couldn’t confirm:** retry\n- **1 new issue:** fixed by https://github.com/acme/api/pull/131`,

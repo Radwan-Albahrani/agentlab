@@ -20,6 +20,9 @@ export interface WatchChats {
   output(runId: string): Promise<unknown>; // the answer the run handed back, undefined when none
   compacted(thread: string): Promise<boolean>;
   settle(thread: string): Promise<void>;
+  pinned(thread: string): Promise<boolean>; // the owner pinned it in T3
+  // into the group of the owner's list the newest of the chats `beside` is in, else into one named "Watches"
+  group(thread: string, beside: readonly string[]): Promise<void>;
   standard(thread: string): Promise<void>; // the chat's next turns on the standard tier's model
   model(thread: string): Promise<string>; // the model its turns run on now
 }
