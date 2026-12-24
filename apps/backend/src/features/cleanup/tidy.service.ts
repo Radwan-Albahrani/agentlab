@@ -10,6 +10,7 @@ import { HostContext, type Host } from '@/core/host-context.ts';
 import { StacksInventoryService } from '@/features/stacks/index.ts';
 import { scannedRows, StorageDisksService } from '@/features/storage/index.ts';
 import { CleanupCachesService, type CleanupCaches } from './caches.service.ts';
+import { CleanupChatsService, type CleanupChats } from './chats.service.ts';
 import { CleanupCopiesService, type CleanupCopies } from './copies.service.ts';
 import { CleanupDedupeService, type CleanupDedupe } from './dedupe.service.ts';
 import { CleanupLogService, type CleanupLogApi } from './log.service.ts';
@@ -19,6 +20,7 @@ import { CleanupScratchService, type CleanupScratch } from './scratch.service.ts
 import { CleanupSessionsService, type CleanupSessions } from './sessions.service.ts';
 import {
   CACHES_AT,
+  chatLine,
   CLEAR_CACHES,
   CLEAR_MORE,
   DOCKER_PRUNE,
@@ -64,6 +66,7 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
     scratch: CleanupScratch,
     copies: CleanupCopies,
     sessions: CleanupSessions,
+    oldChats: CleanupChats,
   ): CleanupTidy {
     const used = (path: string): [number, number] => {
       const s = statfsSync(path);
@@ -168,6 +171,11 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
           lines.push(`${id}: ${verb} ${turbo.length} Turborepo cache entries (${gb(freedTurbo)} GB, ${kept})`);
           items.push(files(`${turbo.length} Turborepo cache entries`, 'cleaned', kept, freedTurbo));
         }
+        step(`Looking for old chats in ${id}…`);
+        const old = yield* oldChats.tidy(id, cid, dry); // before their files: an archived chat keeps its files
+        const oldLine = chatLine(id, old);
+        if (oldLine) lines.push(oldLine);
+        items.push(...old);
         step(`Looking for old chats' files in ${id}…`);
         const talk = yield* sessions.agent(id, cid, root, dry, full, known);
         const talkLine = reportLine(id, talk, dry);
@@ -249,6 +257,7 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
     | CleanupScratchService
     | CleanupCopiesService
     | CleanupSessionsService
+    | CleanupChatsService
   > = Layer.effect(
     CleanupTidyService,
     Effect.gen(function* make() {
@@ -266,6 +275,7 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
           yield* CleanupScratchService,
           yield* CleanupCopiesService,
           yield* CleanupSessionsService,
+          yield* CleanupChatsService,
         ),
       );
     }),

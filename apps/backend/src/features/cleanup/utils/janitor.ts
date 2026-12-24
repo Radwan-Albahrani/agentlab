@@ -77,6 +77,12 @@ export interface Tidied {
 
 export type Step = (text: string) => void; // what the cleanup is doing now, for the hub's page
 
+// The report's line for old chats: "demo: 412 old helper chats deleted, 12 of your chats archived".
+export function chatLine(who: string, items: readonly CleanupItem[]): string {
+  const done = items.filter((i) => i.outcome === 'cleaned').map((i) => i.name);
+  return done.length ? `${who}: ${done.join(', ')}` : '';
+}
+
 // One report line for what a part of the cleanup removed: "host: removed 3 folders (1.2 GB), 2 caches (0.4 GB)".
 export function reportLine(who: string, items: readonly CleanupItem[], dry: boolean): string {
   const done = items.filter((i) => i.outcome === 'cleaned');

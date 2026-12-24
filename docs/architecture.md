@@ -1533,10 +1533,26 @@ nothing is stopped. Zombies are reported (they go when their orphaned parent is 
   compaction)"), no chat of that T3 uses it (`runtime.sessions`, asked again just before) and no program runs it, it was
   last written over an hour ago, every message in it names one the original chat still holds, unchanged, and nothing else
   was said in it. Otherwise it stays until its days are up (below). A chat T3 meant to move there later compacts as usual instead.
-- _Old chats' files._ T3 keeps the text of every chat; Claude's and Codex's own files of it (`~/.claude/projects`,
+- _Old chats._ T3 keeps every chat for ever, so its database only grows. In the host agent's T3 and each agent's, a
+  helper's chat (a delegated task, a subagent) is deleted 7 days after it went quiet, a chat agentlab started (a review,
+  a watch and its checks, a companion's, an errand, a board run) 30 days after, and a chat a person started, or one
+  nobody can place, is archived after 30 and never deleted. Quiet is counted from the chat's last change, run or message,
+  so unarchiving a chat starts its 30 days again. A pinned chat is left. So is one whose work is not over: running or
+  queued, waiting on the person or on a usage limit, snoozed, with a scheduled task, an open or watched pull request, a
+  watch, Docket run or companion task still going; a helper stays while any chat above it is such a one. Where the
+  companion's database can't be read, its chats stay, and while T3 can't be read, all do. T3 deletes a chat together with
+  its subagents and side chats, so a chat goes only once every chat under it goes too.
+
+  The host asks the Accounts app (`runtime.retention`), which acts through T3's own `thread.delete` and `thread.archive`,
+  never its tables: one chat at a time with a short gap, each judged again right before, at most 300 per agent in a run,
+  stopping at T3's first failure or slow answer (`features/cleanup/utils/retention.ts` has the rule). A preview lists the
+  counts by kind and why the rest stays, and changes nothing. T3 deletes no worktree for a deleted chat (agentlab leaves
+  its `worktreeOnDelete` off); the worktree cleanup keeps any with unsaved work.
+
+- _Old chats' files._ T3 keeps the text of every chat it has; Claude's and Codex's own files of it (`~/.claude/projects`,
   `~/.codex/sessions`) are what lets the chat go on. The agent's T3 says whose chat each session is
-  (`runtime.sessions`; while it can't say, none goes), in the host agent's home and each agent's: a chat a person started
-  keeps its files as long as T3 has the chat; those of a helper's chat (a delegated task, a subagent) go 7 days after
+  (`runtime.sessions`; while it can't say, none goes), in the host agent's home and each agent's: a chat a person started,
+  and an archived one, keeps its files as long as T3 has the chat; those of a helper's chat (a delegated task, a subagent) go 7 days after
   anything in them was written; the rest go after 30 days, or 14 in an agent whose storage is at 70 %. Claude's memory notes
   (`<project>/memory/`) are never touched. Claude Code would delete every chat's file after 30 days itself, so agentlab sets
   its `cleanupPeriodDays` to 3650 where the person set none (`agent-config chats`, `apply` for the host agent) and removes

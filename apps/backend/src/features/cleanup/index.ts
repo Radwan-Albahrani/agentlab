@@ -5,6 +5,7 @@ import { Layer } from 'effect';
 import { StacksInventoryService } from '@/features/stacks/index.ts';
 import { StorageDisksService } from '@/features/storage/index.ts';
 import { CleanupCachesService } from './caches.service.ts';
+import { CleanupChatsService } from './chats.service.ts';
 import { CleanupCopiesService } from './copies.service.ts';
 import { CleanupDedupeService } from './dedupe.service.ts';
 import { CleanupHostagentService } from './hostagent.service.ts';
@@ -31,6 +32,7 @@ const parts = Layer.mergeAll(
       ),
       CleanupSessionsService.layer.pipe(Layer.provideMerge(CleanupScanService.layer)),
       CleanupCachesService.layer,
+      CleanupChatsService.layer,
       CleanupDedupeService.layer,
       CleanupLogService.layer,
     ),
@@ -45,6 +47,7 @@ export { CleanupAgentJobs } from './agent.jobs.ts';
 export { CleanupController } from './controller.ts';
 export { CleanupService, type CleanupDone } from './service.ts';
 export { CleanupOrphansService } from './orphans.service.ts';
+export { CleanupRetentionController } from './retention.controller.ts';
 export { cleanup } from './hub.page.ts';
 export { CHECK_EVERY_MS, JANITOR_EVERY_MS } from './utils/agent-jobs.ts';
 export { CleanupHubController } from './hub.controller.ts';

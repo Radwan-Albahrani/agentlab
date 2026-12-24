@@ -38,6 +38,7 @@ import type { Host } from '#backend/src/core/host-context.ts';
 import {
   accountsAnswer,
   fakeHost,
+  NO_CHATS,
   NO_COPIES,
   NO_SESSIONS,
   NO_SCRATCH,
@@ -71,6 +72,7 @@ function parts(host: Host, over: { walk?: Walk; dedupe?: CleanupDedupe; scratch?
     over.scratch ?? NO_SCRATCH,
     NO_COPIES,
     NO_SESSIONS,
+    NO_CHATS,
   );
   return { scan, tidy, log, dedupe };
 }
@@ -300,6 +302,7 @@ describe('session scratch, temporary folders and Docker in a run', () => {
       { ...NO_SCRATCH, host: () => Effect.succeed([scratched]) },
       NO_COPIES,
       NO_SESSIONS,
+      NO_CHATS,
     );
     const real = await Effect.runPromise(cleanup.run(false));
     expect(real.report).toEqual([
@@ -355,6 +358,7 @@ test("the cleanup reports on the hub's event feed in the same shape", async () =
     NO_SCRATCH,
     NO_COPIES,
     NO_SESSIONS,
+    NO_CHATS,
   );
   const result = await Effect.runPromise(cleanup.run(false));
   expect(result.freed).toBe(4 * 10 ** 9);
@@ -447,6 +451,7 @@ describe('the preview', () => {
       NO_SCRATCH,
       NO_COPIES,
       NO_SESSIONS,
+      NO_CHATS,
     );
     const dry = await Effect.runPromise(cleanup.run(true));
     expect([most, together]).toEqual([2, true]);

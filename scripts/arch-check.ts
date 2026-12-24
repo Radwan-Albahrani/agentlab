@@ -54,7 +54,7 @@ export const ENTRIES: Record<string, string[]> = {
   ),
   docket: words('people boards issues comments files linear agent-link runs mentions companions inbox docket-mcp'),
   accounts: words(
-    'agent-settings agents sign-ins models connectors code-index workspace pairing chats waits runs mentions reviews watches agent-link docket-mcp companions channels github keepalive qa-kits notify',
+    'agent-settings agents sign-ins models connectors code-index workspace pairing chats waits runs mentions reviews watches agent-link docket-mcp companions channels github keepalive qa-kits notify cleanup',
   ),
   companion: words('companions tasks cases posts outbox channels chats chat-state reviews github watches jobs briefs'),
   channels: words('channels'),

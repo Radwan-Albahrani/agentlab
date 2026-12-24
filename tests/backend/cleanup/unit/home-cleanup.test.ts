@@ -22,6 +22,7 @@ import type { Host } from '#backend/src/core/host-context.ts';
 import {
   accountsAnswer,
   fakeHost,
+  NO_CHATS,
   NO_COPIES,
   NO_SESSIONS,
   NO_SCRATCH,
@@ -308,6 +309,7 @@ describe.skipIf(!hasGit)("the host agent's T3 worktrees", () => {
       NO_SCRATCH,
       NO_COPIES,
       NO_SESSIONS,
+      NO_CHATS,
     );
     const real = await Effect.runPromise(cleanup.run(false));
     expect(real.report).toContain('host agent: removed 3 worktrees, trimmed 0 caches (0.0 GB)');

@@ -18,13 +18,12 @@ test("a session belongs to a person's chat, to helpers alone, or to neither", ()
   db.run(`create table orchestration_v2_projection_provider_threads (provider_thread_id text primary key,
     thread_id text, status text not null, payload_json text not null)`);
   db.run(`create table orchestration_v2_projection_threads (thread_id text primary key, project_id text,
-    title text, created_at text, updated_at text, deleted_at text, payload_json text not null)`);
-  const chat = (id: string, payload: object, deleted: string | null = null): void => {
-    db.run('insert into orchestration_v2_projection_threads (thread_id, deleted_at, payload_json) values (?, ?, ?)', [
-      id,
-      deleted,
-      JSON.stringify(payload),
-    ]);
+    title text, created_at text, updated_at text, archived_at text, deleted_at text, payload_json text not null)`);
+  const chat = (id: string, payload: object, deleted: string | null = null, archived: string | null = null): void => {
+    db.run(
+      'insert into orchestration_v2_projection_threads (thread_id, deleted_at, archived_at, payload_json) values (?, ?, ?, ?)',
+      [id, deleted, archived, JSON.stringify(payload)],
+    );
   };
   const uses = (thread: string, nativeId: string | null): void => {
     db.run('insert into orchestration_v2_projection_provider_threads values (?, ?, ?, ?)', [
@@ -35,12 +34,14 @@ test("a session belongs to a person's chat, to helpers alone, or to neither", ()
     ]);
   };
   const subagent = { createdBy: 'agent', lineage: { relationshipToParent: 'subagent' } };
-  chat('mine', { createdBy: 'user', archivedAt: '2026-12-01T00:00:00Z' });
+  chat('mine', { createdBy: 'user' });
+  chat('put away', { createdBy: 'agent' }, null, '2026-12-01T00:00:00Z'); // archived: opened again, it goes on
   chat('deleted', { createdBy: 'user' }, '2026-12-01T00:00:00Z');
   chat('review', { createdBy: 'agent' });
   chat('helper', subagent);
   chat('inside', { ...subagent, createdBy: 'user' }); // a subagent in the person's own session
   uses('mine', 's-mine');
+  uses('put away', 's-archived');
   uses('deleted', 's-deleted');
   uses('review', 's-review');
   uses('helper', 's-helper');
@@ -49,7 +50,7 @@ test("a session belongs to a person's chat, to helpers alone, or to neither", ()
   uses('review', null); // none yet
   db.close();
   const got = readSync(path, (t3) => sessions(t3));
-  expect(got.all.toSorted()).toEqual(['s-deleted', 's-helper', 's-mine', 's-nobody', 's-review']);
-  expect(got.own).toEqual(['s-mine']);
+  expect(got.all.toSorted()).toEqual(['s-archived', 's-deleted', 's-helper', 's-mine', 's-nobody', 's-review']);
+  expect(got.own.toSorted()).toEqual(['s-archived', 's-mine']);
   expect(got.helpers).toEqual(['s-helper']);
 });

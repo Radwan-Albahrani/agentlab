@@ -32,6 +32,7 @@ const ICON: Record<CleanupKind, string> = {
   docker: 'server',
   files: 'folder',
   temp: 'clock',
+  chats: 'chat',
 };
 
 const TONE: Record<CleanupItem['outcome'], 'ok' | 'bad' | undefined> = {
@@ -39,6 +40,9 @@ const TONE: Record<CleanupItem['outcome'], 'ok' | 'bad' | undefined> = {
   skipped: undefined,
   failed: 'bad',
 };
+
+const WHAT_GOES =
+  'Leftovers and old helper and agentlab chats are deleted, your own chats only archived. Nothing running is touched.';
 
 function ItemRow({ i }: { i: CleanupItem }) {
   return (
@@ -158,7 +162,7 @@ export default function Cleanup() {
         footer={
           d.next && !busy
             ? `Next ${clock(d.next)}. Twice a day, and at once when an agent’s disk passes 90%.`
-            : 'Only what agentlab made and nothing uses goes; live chats and running agents are never touched.'
+            : WHAT_GOES
         }
       >
         <Row
@@ -174,7 +178,7 @@ export default function Cleanup() {
               {
                 confirm: {
                   title: 'Clean up now?',
-                  text: 'Only what agentlab made and nothing uses goes; live chats and running agents are never touched.',
+                  text: WHAT_GOES,
                   confirm: 'Clean up',
                 },
               },

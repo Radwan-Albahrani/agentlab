@@ -7,6 +7,7 @@ import { wide } from '@agentlab/platform/log/wide';
 import { Context, Effect, Layer } from 'effect';
 import { failing, type CheckFailed } from '@/core/errors.ts';
 import { HostContext, type Host } from '@/core/host-context.ts';
+import { CleanupChatsService, type CleanupChats } from './chats.service.ts';
 import { CleanupCopiesService, type CleanupCopies } from './copies.service.ts';
 import { CleanupHostagentService, type CleanupHostagent } from './hostagent.service.ts';
 import { CleanupLeftoversService, type CleanupLeftovers } from './leftovers.service.ts';
@@ -14,7 +15,7 @@ import { CleanupLogService, type CleanupLogApi } from './log.service.ts';
 import { CleanupScratchService, type CleanupScratch } from './scratch.service.ts';
 import { CleanupSessionsService, type CleanupSessions } from './sessions.service.ts';
 import { CleanupTidyService, type CleanupTidy } from './tidy.service.ts';
-import { AGENTS_AT_ONCE, gb, reportLine, type Step, type Tidied } from './utils/janitor.ts';
+import { AGENTS_AT_ONCE, chatLine, gb, reportLine, type Step, type Tidied } from './utils/janitor.ts';
 
 export interface CleanupDone {
   report: string[];
@@ -37,6 +38,7 @@ export class CleanupService extends Context.Service<CleanupService, Cleanup>()('
     scratch: CleanupScratch,
     copies: CleanupCopies,
     sessions: CleanupSessions,
+    chats: CleanupChats,
   ): Cleanup {
     // The whole cleanup: every agent tidied, agentlab's leftovers on the host, every disk trimmed, the run recorded, and
     // one closing event on the hub's feed (which the storage breakdown watches to know it is out of date).
@@ -97,6 +99,12 @@ export class CleanupService extends Context.Service<CleanupService, Cleanup>()('
         const copyLine = reportLine('host agent', copied, dry);
         if (copyLine) report.push(copyLine);
         items.push(...copied);
+        step("Looking for the host agent's old chats…");
+        const ha = cfg.host_agent;
+        const old = ha ? yield* chats.tidy(ha.id, null, dry) : [];
+        const oldLine = chatLine('host agent', old);
+        if (oldLine) report.push(oldLine);
+        items.push(...old);
         step("Looking for the host agent's old chats' files…");
         const talk = yield* sessions.host(dry);
         const talkLine = reportLine('host agent', talk, dry);
@@ -160,6 +168,7 @@ export class CleanupService extends Context.Service<CleanupService, Cleanup>()('
     | CleanupScratchService
     | CleanupCopiesService
     | CleanupSessionsService
+    | CleanupChatsService
   > = Layer.effect(
     CleanupService,
     Effect.gen(function* make() {
@@ -174,6 +183,7 @@ export class CleanupService extends Context.Service<CleanupService, Cleanup>()('
           yield* CleanupScratchService,
           yield* CleanupCopiesService,
           yield* CleanupSessionsService,
+          yield* CleanupChatsService,
         ),
       );
     }),
