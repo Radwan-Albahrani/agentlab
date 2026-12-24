@@ -136,6 +136,32 @@ describe('start', () => {
     expect(start?.input).toBe('Do it');
   });
 
+  test('a folder T3 has no project for is made one, and the chat starts there on T3’s default model', async () => {
+    writeFileSync(
+      join(dir, 'userdata', 'settings.json'),
+      JSON.stringify({ defaultModelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-5-5' } }),
+    );
+    let known = false;
+    answer = (argv) => {
+      if (argv[1] === 'project') known = true;
+      if (argv[1] !== 'thread' || known) return ok({ threadId: 't1' });
+      return { code: 1, stdout: '', stderr: "No T3 Code project matches '/work/app'. Pass a project id." };
+    };
+    expect(await run(t3.start({ project: '/work/app', title: 'Fix', prompt: 'Do it' }))).toBe('t1');
+    const calls = ran.map((r) => r.argv.slice(1));
+    expect(calls[1]).toEqual(['project', 'add', '--title', 'app', '/work/app']);
+    expect(calls[2]?.join(' ')).toContain('--provider claudeAgent --model claude-opus-5-5');
+    expect(calls).toHaveLength(3);
+  });
+
+  test('any other refusal adds no project', async () => {
+    answer = () => ({ code: 1, stdout: '', stderr: 'The provider is disabled.' });
+    expect((await fails(t3.start({ project: '/work/app', title: 'Fix', prompt: 'Do it' }))).message).toContain(
+      'disabled',
+    );
+    expect(ran).toHaveLength(1);
+  });
+
   test('a tier starts on the model T3 reports for it, resolved once and again only when T3 or the settings change', async () => {
     const settings = join(dir, 'userdata', 'settings.json');
     writeFileSync(
