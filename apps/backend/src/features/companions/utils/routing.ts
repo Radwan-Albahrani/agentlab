@@ -97,8 +97,7 @@ async function mayWatch(channel: string, user: string | null): Promise<boolean> 
 }
 
 // Where a private chat's threads are topics (Telegram), each is a task's thread, so a message in one that has no task
-// (finished or pruned, or a topic the person made) starts one there. (On Slack a DM thread without a task is left
-// alone.)
+// (finished or pruned, or a topic the person made) starts one there.
 function topicDm(ch: string, inDm: boolean, thr: string | null): boolean {
   return inDm && Boolean(thr) && chat.topics(ch);
 }
@@ -328,8 +327,10 @@ export async function route(msg: Message): Promise<void> {
     called(msg, 'follow-up', () => tasks.followUp(task, text, files, ts, placeIn(task, ch)));
   } else if (mentioned && !inDm && !(await chat.botIn(ch))) {
     requests.awaitInvite({ channel: ch, ts, thread_ts: thr, text });
-  } else if ((mentioned || (inDm && !thr) || topicDm(ch, inDm, thr)) && !(await reviews.fromSlack(ch, tts, ts, text))) {
-    called(msg, 'task', () => tasks.start(ch, tts, ts, text));
+  } else if (!(await reviews.fromSlack(ch, tts, ts, text))) {
+    // what they write under a message of the companion's in their own chat (a watch's notice) is an ask too
+    const about = inDm && thr ? watches.aboutThread(ch, thr) : '';
+    called(msg, 'task', () => tasks.start(ch, tts, ts, text, null, null, false, null, '', about));
   }
 }
 

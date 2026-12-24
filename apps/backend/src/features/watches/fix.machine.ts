@@ -67,6 +67,7 @@ export type FixEvent =
   | { type: 'merge_failed'; why: string }
   | { type: 'decline'; by: string }
   | { type: 'failed'; why: string }
+  | { type: 'late' } // its PR came after all, once the watch had given it up
   | { type: 'stopped'; why: string }; // the owner stopped the watch: nothing more runs or is offered
 
 // Every fix not yet merging on GitHub ends with its watch.
@@ -77,6 +78,7 @@ export const fixMachine = setup({
   guards: {
     ours: ({ event }) => event.type === 'verdict' && event.verdict === 'ours',
     adopted: ({ context }) => context.adopted !== null,
+    wasOurs: ({ context }) => context.verdict === 'ours',
     asksChanges: ({ context }) => context.adopted !== null && context.review === 'changes',
   },
   actions: {
@@ -119,6 +121,7 @@ export const fixMachine = setup({
             ? { by: event.mergedBy }
             : {},
     ),
+    clearWhy: assign({ why: '' }),
     why: assign(({ event }) => ('why' in event ? { why: event.why.slice(0, 500) } : {})),
   },
 }).createMachine({
@@ -213,7 +216,7 @@ export const fixMachine = setup({
     confirmed: { type: 'final' },
     dismissed: { type: 'final' },
     declined: { type: 'final' },
-    failed: { type: 'final' },
+    failed: { on: { late: { guard: 'wasOurs', target: 'drafting', actions: 'clearWhy' } } },
   },
 });
 

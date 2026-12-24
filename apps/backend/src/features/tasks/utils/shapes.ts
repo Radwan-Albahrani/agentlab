@@ -392,6 +392,10 @@ export const Invite = z.strictObject({
 });
 export type Invite = z.infer<typeof Invite>;
 
+// The PR watch notice under which the owner may write back.
+export const NoticeAt = z.strictObject({ watch: z.string(), pr: z.string(), title: z.string(), about: z.string() });
+export type NoticeAt = z.infer<typeof NoticeAt>;
+
 // Everything state.ts keeps: tasks by key, the rest one record per key. The Python companion's review_queue is not
 // here: its entries became review jobs on the first start (migrate.ts).
 export const State = z.strictObject({
@@ -409,6 +413,7 @@ export const State = z.strictObject({
   github_people: z.strictObject({ at: z.number(), list: z.array(GithubUser) }).optional(),
   github_repos: z.strictObject({ at: z.number(), list: z.array(z.string()) }).optional(),
   watch_posted: z.array(z.string()).optional(), // watch notices posted that the agent has not marked taken yet: never posted again
+  watch_threads: z.record(z.string(), NoticeAt).optional(), // the watch notice each thread of the owner's own chat hangs under, newest last
   authors_told: z.record(z.string(), z.string()).optional(),
   awaiting_invite: z.record(z.string(), Invite).optional(),
   evidence_pruned: z.number().optional(),

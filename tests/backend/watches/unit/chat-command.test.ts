@@ -7,7 +7,7 @@ import type { Notice, watchBridge } from '@agentlab/core/watch';
 import { config, ID } from '#tests/backend/support/companion/env.ts';
 import { chat } from '#backend/src/features/channels/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
-import { reload, type Json } from '#backend/src/features/tasks/index.ts';
+import { reload, state, tasking, type Json } from '#backend/src/features/tasks/index.ts';
 import * as watches from '#backend/src/features/watches/utils/chat-command.ts';
 
 type Calls = Client<typeof watchBridge>;
@@ -95,6 +95,7 @@ const notice = (id: string, extra: Partial<Notice> = {}): Notice => ({
   hub: 'http://hub.example.com:7190/agents/sara#watches',
   text: `notice ${id}`,
   owner: '',
+  about: '',
   called: null,
   buttons: [],
   author: null,
@@ -365,4 +366,43 @@ test('a press the channels service could not sign says why at once, and nothing 
   const unsigned = 'approval key not installed: run agentctl update';
   await watches.pressed({ ...at, action: 'watch_merge', value: 'w1|h1|c1', unsigned });
   expect([acted, bot.messages.at(-1)?.['text']]).toEqual([[], `Couldn't do that: ${unsigned}.`]);
+});
+
+test("the owner's reply under a notice in their own chat starts a task that knows what the notice was about", async () => {
+  waiting = [
+    notice('n1', { owner: '#7: Map errors, but not because of this PR.', about: '> Seen: a TypeError in the map' }),
+  ];
+  await watches.tick();
+  const at =
+    Object.keys(state.watch_threads ?? {})
+      .at(-1)
+      ?.split(':')[1] ?? '';
+  const begun = spyOn(tasking, 'start').mockResolvedValue();
+  await receive((m) => routing.route(m), {
+    channel: 'D_OWNER',
+    ts: '900.1',
+    thread_ts: at,
+    user: OWNER,
+    text: 'explore and solve it',
+  });
+  await Bun.sleep(5);
+  expect(begun).toHaveBeenCalledTimes(1);
+  const call = begun.mock.calls[0] ?? [];
+  expect(call.slice(0, 4)).toEqual(['D_OWNER', at, '900.1', 'explore and solve it']);
+  expect(call[9]).toContain('acme/api#7');
+  expect(call[9]).toContain('https://github.com/acme/api/pull/7');
+  expect(call[9]).toContain('> Seen: a TypeError in the map');
+});
+
+test("the owner's reply in any other thread of their own chat starts a task too, with nothing to add", async () => {
+  const begun = spyOn(tasking, 'start').mockResolvedValue();
+  await receive((m) => routing.route(m), {
+    channel: 'D_OWNER',
+    ts: '901.1',
+    thread_ts: '899.1',
+    user: OWNER,
+    text: 'and this?',
+  });
+  await Bun.sleep(5);
+  expect(begun.mock.calls.map((c) => [c[1], c[3], c[9]])).toEqual([['899.1', 'and this?', '']]);
 });

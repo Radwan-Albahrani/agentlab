@@ -2449,6 +2449,37 @@ describe('the fix', () => {
     ]);
   });
 
+  test('a new draft fix is told at once, and one that comes after the watch gave it up is still taken', async () => {
+    const { id, hit } = await triagedOurs();
+    rig.d.hasBot = () => true;
+    await engine.jobFailed(rig.d, 'watch-fix', { watchId: id, hitId: hit }, 'nothing came back');
+    expect([state(id), store.hitRow(rig.d, hit)?.fixState]).toEqual(['watching', 'failed']);
+    expect(notices().at(-1)?.[1]).toBe("Couldn't draft a fix for #123.");
+    await engine.release(rig.d, { watchId: id }); // nothing handed over yet
+    expect(store.hitRow(rig.d, hit)?.fixState).toBe('failed');
+    // the chat hands its PR over an hour later
+    rig.gh['api user'] = 'sara-gh';
+    rig.gh['pr view 131'] = prJson({
+      author: { login: 'sara-gh' },
+      isDraft: true,
+      createdAt: iso(rig.ctx.clock),
+      headRefOid: 'h131',
+    });
+    const pr = { repo: 'acme/api', number: 131, url: 'https://github.com/acme/api/pull/131' };
+    writeFileSync(join(engine.folder(rig.d, id), `fix-${Bun.hash(hit).toString(36)}.json`), JSON.stringify({ pr }));
+    await engine.release(rig.d, { watchId: id });
+    expect([state(id), store.hitRow(rig.d, hit)?.fixState]).toEqual(['fixing', 'pr_open']);
+    expect(notices().at(-1)?.[1]).toBe(
+      `Opened a draft fix for #123: ${pr.url}. It fixes: "stops the payment timeouts". Its review comes next, then you decide.`,
+    );
+    rig.gh['pr ready 131'] = '';
+    await engine.fix(rig.d, { watchId: id, hitId: hit }, noop); // the job it added: straight to the review
+    expect(job('watch-review')?.delayMs).toBe(60_000);
+    const told = notices().length;
+    await engine.release(rig.d, { watchId: id });
+    expect(notices().length).toBe(told); // once
+  });
+
   test('a review the companion did is the commit the merge takes; looking for it never holds a job', async () => {
     const { id, hit } = await triagedOurs();
     rig.d.hasBot = () => true;
