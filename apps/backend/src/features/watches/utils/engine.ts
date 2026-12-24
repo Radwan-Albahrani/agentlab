@@ -12,6 +12,7 @@
 import { basename, join } from 'node:path';
 import { DAY_MS, HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 import { getDomain } from 'tldts';
+import type { z } from 'zod';
 import type { ActInput, Called, Evidence, NoticeButton, NoticeKind, NoticeTone, Verdict } from '@agentlab/core/watch';
 import { repoFolder } from '@agentlab/core/docket-repo';
 import { readJsonLoose } from '@agentlab/platform/files';
@@ -933,7 +934,8 @@ const approvedFor = (d: store.Store, repo: string, signal: RepoConfig['release']
 async function followFixes(d: WatchDeps, id: string): Promise<void> {
   const config = settledConfig(must(d, id));
   for (const hit of store.hitsOf(d, id)) {
-    if (hit.fixContext?.adopted && hit.fixState === 'merged' && config) await followRelease(d, id, hit, config);
+    if (hit.fixState === 'failed') await lateFix(d, id, hit);
+    else if (hit.fixContext?.adopted && hit.fixState === 'merged' && config) await followRelease(d, id, hit, config);
     else await followFix(d, id, hit);
   }
 }
@@ -1609,6 +1611,7 @@ function tellHit(
   const h = chatHit(d, hit);
   store.notify(d, hit.watchId, kind, say(h), buttons, {
     owner: say({ ...h, title: hit.title }),
+    about: prompts.aboutHit(store.hitRow(d, hit.id) ?? hit),
     ...(tone && { tone }),
   });
 }
@@ -1812,15 +1815,93 @@ export async function fixRefused(
       mergedBy: info.mergedBy || 'someone',
     };
   }
+  if (info.state === 'CLOSED') return { why: `#${pr.number} was closed without merging` };
   if (adopt || info.author !== login) {
     if (pr.number === w.number) return { why: `#${pr.number} is the PR being watched` };
-    if (info.state === 'CLOSED') return { why: `#${pr.number} was closed without merging` };
     if (info.draft) return { why: `#${pr.number} is still a draft, so it can’t be merged yet` };
     return { head: info.head, adopted: { by: info.author, title: info.title } };
   }
   if (info.openedAt < sinceMs - MINUTE_MS) return { why: `#${pr.number} was opened before the fix started` };
   if (!info.draft) return { why: `#${pr.number} is not a draft` };
   return { head: info.head, adopted: null };
+}
+
+const fixFile = (d: store.Store, hit: store.HitRow) =>
+  join(folder(d, hit.watchId), `fix-${Bun.hash(hit.id).toString(36)}.json`);
+
+type FixCheck = Awaited<ReturnType<typeof fixRefused>>;
+interface NamedPr {
+  repo: string;
+  number: number;
+}
+
+// The PR a hand-over names, and whether it may be used.
+async function handedFix(
+  d: WatchDeps,
+  w: store.WatchRow,
+  handed: z.infer<typeof FixHandover>,
+  sinceMs: number,
+): Promise<{ named: NamedPr; checked: FixCheck }> {
+  const named = 'adopt' in handed ? { repo: w.repo, number: handed.adopt } : handed.pr;
+  return { named, checked: await fixRefused(d, w, named, sinceMs, 'adopt' in handed) };
+}
+
+// The handed-over PR becomes the hit's fix, and the owner hears of it; true when it is the watch's own draft, whose
+// review comes next.
+async function takeFix(
+  d: WatchDeps,
+  w: store.WatchRow,
+  hit: store.HitRow,
+  named: NamedPr,
+  checked: Exclude<FixCheck, { why: string }>,
+): Promise<boolean> {
+  const pr = { repo: named.repo, number: named.number, url: prLink(named) };
+  if (checked.adopted && checked.mergedBy) {
+    store.moveFixRow(d, hit.id, {
+      type: 'adopted_merged',
+      pr,
+      sha: checked.head,
+      mergedBy: checked.mergedBy,
+      ...checked.adopted,
+    });
+    store.fixOver(d, w.id);
+    store.log(
+      d,
+      w.id,
+      'the agent',
+      `adopted ${checked.adopted.by}'s fix #${pr.number}, already merged: following it to production`,
+    );
+    store.notify(d, w.id, 'fix', prompts.say.adoptedMerged(w, checked.adopted.by, pr.url));
+    return false;
+  }
+  if (checked.adopted) {
+    store.moveFixRow(d, hit.id, { type: 'adopted', pr, sha: checked.head, ...checked.adopted });
+    store.log(d, w.id, 'the agent', `adopted ${checked.adopted.by}'s fix ${pr.url}`);
+    store.notify(d, w.id, 'fix', prompts.say.adopting(w, checked.adopted.by, pr.url));
+    await d.jobs.add('watch-fix', { watchId: w.id, hitId: hit.id }, adoptJob(hit.id, checked.head)); // its review
+    return false;
+  }
+  store.moveFixRow(d, hit.id, { type: 'pr_opened', pr, sha: checked.head });
+  store.log(d, w.id, 'the agent', `opened the fix ${pr.url}`);
+  // with no companion to review it, the card to merge it follows at once and says the same
+  if (d.hasBot()) tellHit(d, hit, 'fix', (h) => prompts.say.drafted(w, h, pr.url));
+  return true;
+}
+
+// A fix the watch gave up on whose chat handed its PR over after all: taken as if it had come in time.
+async function lateFix(d: WatchDeps, id: string, hit: store.HitRow): Promise<void> {
+  const file = fixFile(d, hit);
+  const w = must(d, id);
+  if (!store.fixCan(hit, { type: 'late' }) || (w.state !== 'watching' && w.state !== 'fixing')) return;
+  if (!d.files.exists(file)) return;
+  const parsed = FixHandover.safeParse(readJsonLoose(file));
+  if (!parsed.success) return;
+  const { named, checked } = await handedFix(d, w, parsed.data, hit.first);
+  if ('why' in checked) return;
+  store.moveIf(d, id, { type: 'fix_late' });
+  store.moveFixRow(d, hit.id, { type: 'late' });
+  if (await takeFix(d, w, hit, named, checked))
+    await d.jobs.add('watch-fix', { watchId: id, hitId: hit.id }, { id: `fix-late-${safeId(hit.id)}`, fresh: true });
 }
 
 export function fix(
@@ -1840,7 +1921,7 @@ async function draftFix(
   let hit = store.hitRow(d, data.hitId);
   // a fix goes on while the watch triages a newer issue (hit)
   if (!hit?.fixState || (w.state !== 'fixing' && w.state !== 'hit')) return;
-  const file = join(folder(d, w.id), `fix-${Bun.hash(hit.id).toString(36)}.json`);
+  const file = fixFile(d, hit);
   if (hit.fixState === 'drafting') {
     let sinceMs = data.sinceMs ?? d.ctx.now();
     if (!data.sent) {
@@ -1891,40 +1972,12 @@ async function draftFix(
       );
       return;
     }
-    const named = 'adopt' in parsed.data ? { repo: w.repo, number: parsed.data.adopt } : parsed.data.pr;
-    const checked = await fixRefused(d, w, named, sinceMs, 'adopt' in parsed.data);
+    const { named, checked } = await handedFix(d, w, parsed.data, sinceMs);
     if ('why' in checked) {
       fixFailed(d, w, hit.id, `the hand-over named a PR it may not use: ${checked.why}`);
       return;
     }
-    const pr = { repo: named.repo, number: named.number, url: prLink(named) };
-    if (checked.adopted && checked.mergedBy) {
-      store.moveFixRow(d, hit.id, {
-        type: 'adopted_merged',
-        pr,
-        sha: checked.head,
-        mergedBy: checked.mergedBy,
-        ...checked.adopted,
-      });
-      store.fixOver(d, w.id);
-      store.log(
-        d,
-        w.id,
-        'the agent',
-        `adopted ${checked.adopted.by}'s fix #${pr.number}, already merged: following it to production`,
-      );
-      store.notify(d, w.id, 'fix', prompts.say.adoptedMerged(w, checked.adopted.by, pr.url));
-      return;
-    }
-    if (checked.adopted) {
-      store.moveFixRow(d, hit.id, { type: 'adopted', pr, sha: checked.head, ...checked.adopted });
-      store.log(d, w.id, 'the agent', `adopted ${checked.adopted.by}'s fix ${pr.url}`);
-      store.notify(d, w.id, 'fix', prompts.say.adopting(w, checked.adopted.by, pr.url));
-      await d.jobs.add('watch-fix', { watchId: w.id, hitId: hit.id }, adoptJob(hit.id, checked.head)); // its review
-      return;
-    }
-    store.moveFixRow(d, hit.id, { type: 'pr_opened', pr, sha: checked.head });
-    store.log(d, w.id, 'the agent', `opened the fix ${pr.url}`);
+    if (!(await takeFix(d, w, hit, named, checked))) return;
     hit = store.hitRow(d, hit.id);
   }
   if (hit?.fixState === 'pr_open' && hit.fixContext?.adopted) {

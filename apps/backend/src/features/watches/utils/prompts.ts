@@ -395,6 +395,21 @@ export function chatCode(args: unknown, max = 160): string {
   return `\`${clip(one, max)}\``;
 }
 
+// What was found about an issue, for the task the owner's reply to its notice starts: their own agent reads it, no chat app.
+export const aboutHit = (h: HitRow): string =>
+  quoted(
+    [
+      h.title,
+      h.why && `Seen: ${h.why}`,
+      h.fixContext?.summary && `Triage: ${h.fixContext.summary}`,
+      h.fixContext?.pr && `Fix: ${h.fixContext.pr.url}`,
+      ...h.evidence.map((e) => `${e.label}: ${e.url}`),
+    ]
+      .filter(Boolean)
+      .join('\n')
+      .slice(0, 3000),
+  );
+
 const titleWords = (h: ChatHit) => chatText(h.title).replace(/[\s.]+$/, '');
 const hitWords = (h: ChatHit) =>
   h.claim ? `"${chatText(h.claim)}" isn’t working` : titleWords(h) || 'something new broke';
@@ -552,6 +567,8 @@ export const say = {
   notOurs: (w: WatchRow, h: ChatHit) => `${pr(w)}: ${hitWords(h)}, but not because of this PR.${linked(h)}`,
   fixReady: (w: WatchRow, h: ChatHit, fixUrl: string, review: string, by = '') =>
     `${by ? `${chatText(by, 40)}'s fix` : 'Fix'} for ${pr(w)} is ready: ${fixUrl} (${review}). It fixes: ${h.claim ? `"${chatText(h.claim)}"` : titleWords(h) || 'what broke'}. Merge it?`,
+  drafted: (w: WatchRow, h: ChatHit, fixUrl: string) =>
+    `Opened a draft fix for ${pr(w)}: ${fixUrl}. It fixes: ${h.claim ? `"${chatText(h.claim)}"` : titleWords(h) || 'what broke'}. Its review comes next, then you decide.`,
   adopting: (w: WatchRow, by: string, fixUrl: string) =>
     `${chatText(by, 40)} already opened a fix for ${pr(w)}: ${fixUrl}. Reviewing it instead of drafting another; nothing is posted on it.`,
   adoptedMerged: (w: WatchRow, by: string, fixUrl: string) =>

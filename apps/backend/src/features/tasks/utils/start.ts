@@ -24,7 +24,7 @@ import { key, keyOf, newTask, outboxFolderFor, save } from './state.ts';
 // elsewhere: (where, messages) of a conversation the bot can't post in; guest: who asked, if not the owner; approved:
 // the owner approved the guest's ask (requests channel), the ts of that card when the thread is mirrored under it, and
 // follow-ups that leave the ask come back to the owner; via: how it came, for the audit; reminder: the team reminder
-// this is the reply to (the case's first message).
+// this is the reply to (the case's first message); about: what the owner's reply is to (a watch's notice), for the brief.
 export async function start(
   channel: string,
   threadTs: string,
@@ -35,6 +35,7 @@ export async function start(
   approved: string | boolean = false,
   via: string | null = null,
   reminder = '',
+  about = '',
 ): Promise<void> {
   const fresh = !elsewhere && threadTs === triggerTs;
   await chat.react(channel, triggerTs, 'eyes');
@@ -62,7 +63,7 @@ export async function start(
   const whereTo = await projects.route(
     'task',
     ask,
-    dm && fresh ? '' : lines.join('\n'),
+    dm && fresh ? '' : [...lines, about].join('\n'),
     '',
     chat.featureOn(chat.keyOf(channel), 'route_by_name'),
   );
@@ -85,6 +86,7 @@ export async function start(
     owner: conversation.owner,
     conversation,
     lines,
+    about,
     files,
     folder,
     channels: member,

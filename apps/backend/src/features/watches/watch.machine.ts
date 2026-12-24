@@ -73,6 +73,7 @@ export type WatchEvent =
   | { type: 'hit' }
   | { type: 'triaged'; open: boolean } // open: a fix (this wake's or an earlier one) is still in flight
   | { type: 'fix_over'; open: boolean } // a fix ended; open: another is still in flight, so the watch stays in fixing
+  | { type: 'fix_late' } // a fix given up as failed came after all
   | { type: 'rolled_back'; at: number }
   | { type: 'redeployed' }
   | { type: 'window_over'; at: number }
@@ -242,6 +243,7 @@ export const watchMachine = setup({
       ],
       on: {
         hit: { target: 'hit', actions: 'woke' },
+        fix_late: { target: 'fixing' },
         rolled_back: { guard: 'released', target: 'paused_rollback', actions: 'rolledBack' },
         window_over: DONE,
         extend: { guard: 'inWindow', actions: 'extend' },

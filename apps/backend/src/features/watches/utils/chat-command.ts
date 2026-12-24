@@ -12,12 +12,14 @@ import { chat, ownerChat, send } from '@/features/channels/index.ts';
 import { config, log } from '@/core/companion-config.ts';
 import { conversations } from '@/features/conversations/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
-import { buttons, save, state } from '@/features/tasks/index.ts';
+import { buttons, key, save, state } from '@/features/tasks/index.ts';
+import { briefs } from '@/features/briefs/index.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 import { noticeCard, plain, type NoticeCard } from './notice-card.ts';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 
 export const NOTICES_EVERY_MS = 20 * SECOND_MS; // between looks for the agent's watch notices
+const THREADS_KEPT = 100; // notices the owner may write back under, with what they were about
 
 type Calls = Client<typeof watchBridge>;
 let calls: Calls | null = null;
@@ -125,10 +127,28 @@ function buttonsOf(n: Notice): Button[] {
 }
 
 // A line for the owner alone, in their own chat; false when it did not go.
-async function tellOwner(words: Words, buttons: readonly Button[] = []): Promise<boolean> {
+async function tellOwner(words: Words, buttons: readonly Button[] = [], n?: Notice): Promise<boolean> {
   const to = await conversations.aim(null, 'owner');
   if (!to.channel) return false;
-  return Boolean(await send({ source: 'notice', to: 'you', ...dressed(words, buttons), ...to }));
+  const ts = await send({ source: 'notice', to: 'you', ...dressed(words, buttons), ...to });
+  if (ts && n) hangs(n, to.channel, to.thread ?? ts);
+  return Boolean(ts);
+}
+
+// The owner may write back under a notice in their own chat: what it was about is kept for the task that starts.
+function hangs(n: Notice, channel: string, thread: string): void {
+  const at = key(channel, thread);
+  const { [at]: _, ...others } = state.watch_threads ?? {};
+  const title = `${n.pr.repo}#${n.pr.number}`;
+  const all = Object.entries({ ...others, [at]: { watch: n.watch, pr: n.pr.url, title, about: n.about } });
+  state.watch_threads = Object.fromEntries(all.slice(-THREADS_KEPT));
+  save();
+}
+
+// What the owner's words in this thread of their own chat answer, for the brief of their task: '' when no notice is there.
+export function aboutThread(channel: string, thread: string): string {
+  const n = state.watch_threads?.[key(channel, thread)];
+  return n ? briefs.noticeAbout(n) : '';
 }
 
 const CANT_POST = /channel_not_found|not_in_channel|is_archived/;
@@ -138,14 +158,16 @@ const CANT_POST = /channel_not_found|not_in_channel|is_archived/;
 async function posted(n: Notice): Promise<boolean | null> {
   if (!n.text) return true;
   const card = noticeCard(n, n.owner || n.text, true);
-  if (!n.called) return tellOwner(card, buttonsOf(n));
+  if (!n.called) return tellOwner(card, buttonsOf(n), n);
   const { companion, app, channel, thread } = n.called;
   if (companion !== config.ID || !chat.KEYS.includes(app)) return null;
   // asked first, so a chat it isn't in (the owner's with a colleague) is no failed message each time
-  if (!(await chat.botIn(channel))) return tellOwner(card, buttonsOf(n));
-  const there = ownerChat(channel) ? card : noticeCard(n, n.text, false);
-  if (await say(channel, thread, there, buttonsOf(n))) return true;
-  return CANT_POST.test(chat.lastError()) && tellOwner(card, buttonsOf(n));
+  if (!(await chat.botIn(channel))) return tellOwner(card, buttonsOf(n), n);
+  const own = ownerChat(channel);
+  const ts = await say(channel, thread, own ? card : noticeCard(n, n.text, false), buttonsOf(n));
+  if (ts && own) hangs(n, channel, thread ?? ts);
+  if (ts) return true;
+  return CANT_POST.test(chat.lastError()) && tellOwner(card, buttonsOf(n), n);
 }
 
 // The PR's author hears how it goes in their own chat, when the hub links their GitHub login to a person there: not the
