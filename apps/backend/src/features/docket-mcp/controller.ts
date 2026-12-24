@@ -18,7 +18,7 @@ import { records as companions } from '@/features/companions/index.ts';
 import { rpcError } from './utils/rpc-error.ts';
 
 // What the relay asks of the chats: whom a thread speaks for.
-export type Owners = Pick<Context.Service.Shape<typeof ChatsService>, 'speaksFor' | 'bridged'>;
+export type Owners = Pick<Context.Service.Shape<typeof ChatsService>, 'speaksFor' | 'bridged' | 'runOf'>;
 
 // The channels tools' side: one message of a chat, the answer (null or undefined: none).
 export interface ChannelsRelay {
@@ -109,8 +109,10 @@ export class DocketMcpController extends Context.Service<
         if (who === null)
           return rpcError(msg, "This chat's companion is gone or still starting: it has no Docket tools.");
         if (!client) return rpcError(msg, 'Docket is unreachable right now: try again in a minute.');
+        const work = yield* owners.runOf(thread);
         const sent = yield* Effect.tryPromise({
-          try: () => client.mcp({ thread, ...(who ? { companion: who } : {}), message: msg }),
+          try: () =>
+            client.mcp({ thread, ...(who ? { companion: who } : {}), ...(work ? { run: work } : {}), message: msg }),
           catch: (error) => error,
         }).pipe(Effect.result);
         return sent._tag === 'Success'

@@ -599,11 +599,13 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   secrets. `companion bot <name>` later gives the same record a bot (everything below), `channel attach <id> <name>`
   puts it on a channel, and `companion remove` drops the record (and the bot).
 - **Docket's MCP server decides each chat's tools.** The Docket service serves the board's operations as tools
-  (search, read, create, update, move, comment, react, link, sub-issue, start work; never merge, archive, delete or
-  stop; `apps/backend/src/features/docket-mcp`). Claude Code and Codex start the stdio relay `/usr/local/bin/docket-mcp`, which posts
+  (search, read, create, update, move, comment, react, link, sub-issue, start work; never merge or delete, and
+  stop, resume, answer and archive only on the owner's agents' board, below; `apps/backend/src/features/docket-mcp`).
+  Claude Code and Codex start the stdio relay `/usr/local/bin/docket-mcp`, which posts
   each message to the Accounts app on `127.0.0.1:8793` with the agent's key (`~/.config/agent/docket-mcp-key`, 0600;
   another agent's key is refused) and the chat's T3 thread (`T3CODE_THREAD_ID`, which T3 sets in every chat's
-  environment); the Accounts app sends it on over its Docket link, saying which companion the chat speaks for. Docket grants a thread to a companion as it starts
+  environment); the Accounts app sends it on over its Docket link, saying which companion the chat speaks for and,
+  for a run's own chat, which run. Docket grants a thread to a companion as it starts
   that companion's chat (an @mention, or the companion bot's `/api/t3/start` with `companion: <name>`); while such a
   start runs, an ungranted thread's request waits for it, and past 20 s gets no tools. A granted thread is offered
   only the companion's tools and any other call is refused; every other chat gets the owner's set for the agent's own
@@ -1160,7 +1162,11 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   their agents file what they found: it is made the first time they open Docket or an agent files (one, however many
   calls come at once). Archiving it is their choice: opening Docket never brings it back, and filing makes a new one.
   It only marks where agents file (a bot icon, as a Linear-synced board shows Linear's); people add issues to it as to
-  any other. The hub forwards `/api/docket/*` to it with the gate's proof, and the service scopes every
+  any other. The owner's agents run that board by themselves over MCP: what their own chats write there (never a
+  companion's, which may relay others' words) counts as OK'd, so it starts without asking; an issue they make with no
+  assignee is theirs; and they start and reopen, stop, resume or retry, answer a question or a quiet chat (never the
+  run's own chat) and archive. A merge's OK, a plan's approval, the owner's Start, a stop they are asked about, Undo
+  and deleting stay the owner's, and no other board changes. The hub forwards `/api/docket/*` to it with the gate's proof, and the service scopes every
   request itself; admins get counts, never a private board's contents. Only a board's owners archive it, restore it
   or delete it; a delete (its key or name typed) cancels the board's queued jobs, stops its agents' runs, then removes
   the board and everything on it in one transaction, its uploads and its Linear key with it (nothing in Linear).

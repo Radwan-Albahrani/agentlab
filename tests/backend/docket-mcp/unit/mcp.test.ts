@@ -1,6 +1,7 @@
 // The Docket MCP server as an agent's chats reach it over the link: Linear's tool set over Docket. A chat lists and
 // calls only the tools its grants turn on (a companion's, or the agent's own chats' set), every tool runs with the
-// agent's scope, get_issue gives the whole issue in one call, and merging, archiving and stopping are never tools.
+// agent's scope, get_issue gives the whole issue in one call, merging is never a tool, and stopping and archiving work
+// only on the owner's agents' board.
 import { describe, expect, test } from 'bun:test';
 import { TOOLS, type Tool } from '@agentlab/core/docket-model';
 import { Context, Effect } from 'effect';
@@ -244,6 +245,10 @@ describe('which tools a chat gets', () => {
       'create_comment',
       'resolve_thread',
       'start_work',
+      'stop_work',
+      'resume_work',
+      'answer_run',
+      'archive_issue',
     ]);
     w.ctx.companions.setCompanions('omar', ['search_issues'], []);
     expect(await chat.tools()).toEqual(['list_issues', 'list_my_issues']);
@@ -262,13 +267,13 @@ describe('which tools a chat gets', () => {
     for (const t of listed) expect(t.annotations.readOnlyHint).toBe(true);
   });
 
-  test('every tool needs a grant; a write is never read-only, and nothing merges, archives, deletes or stops', async () => {
+  test('every tool needs a grant; a write is never read-only, and nothing merges, deletes or decides', async () => {
     const { w, chat } = await setup();
     const DEFS = defsOf(w);
     const listed = await chat.listed();
     expect(listed.map((t) => t.name)).toEqual(Object.keys(DEFS));
     for (const t of listed) {
-      expect(t.name).not.toMatch(/merge|archive|delete|stop|decide/);
+      expect(t.name).not.toMatch(/merge|delete|decide|approve|undo/);
       expect(t.annotations.readOnlyHint).toBe(READS.includes(t.name));
     }
     for (const def of Object.values(DEFS)) expect(def.needs.length).toBeGreaterThan(0);

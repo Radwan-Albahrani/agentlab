@@ -1,6 +1,6 @@
 // What a Docket MCP tool is, and the grants that turn tools on. A person turns tools on by grant (the Tool names their
-// hub shows); each MCP tool says which grants list it, and none does more than its grant did. Merging, archiving,
-// deleting, stopping a run and the owner's decisions are never tools.
+// hub shows); each MCP tool says which grants list it, and none does more than its grant did. Merging, deleting and the
+// owner's decisions are never tools; stopping and archiving work on their agents' board only.
 import { READ_TOOLS, TOOLS, type Tool } from '@agentlab/core/docket-model';
 import type { Effect } from 'effect';
 import type { z } from 'zod';
@@ -35,7 +35,8 @@ const GRANTS: Record<Tool, { title: string; description: string }> = {
   create_issue: { title: 'Create issues', description: 'New issues on its boards (create_issue).' },
   update_issue: {
     title: 'Edit issues',
-    description: 'Change an issue’s fields and links (update_issue, add_link, remove_link).',
+    description:
+      'Change an issue’s fields and links (update_issue, add_link, remove_link); archive on their agents’ board (archive_issue).',
   },
   move_issue: {
     title: 'Move issues',
@@ -53,7 +54,8 @@ const GRANTS: Record<Tool, { title: string; description: string }> = {
   create_sub_issue: { title: 'Create sub-issues', description: 'New issues under another (create_sub_issue).' },
   start_work: {
     title: 'Start work',
-    description: 'Take an open, unblocked issue and put it in Ready for the pipeline (start_work).',
+    description:
+      'Take an open, unblocked issue and put it in Ready for the pipeline (start_work); on their agents’ board also stop, resume and answer runs (stop_work, resume_work, answer_run).',
   },
 };
 

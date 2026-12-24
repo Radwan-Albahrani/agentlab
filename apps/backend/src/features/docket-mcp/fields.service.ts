@@ -5,6 +5,7 @@ import { DocketBase } from '@/core/docket-base.ts';
 import {
   BoardsAccessService,
   BoardsService,
+  ownAgentsBoard,
   type AgentWho,
   type BoardForbidden,
   type BoardNotFound,
@@ -126,9 +127,12 @@ export class DocketMcpFieldsService extends Context.Service<
           if (!status)
             return yield* new McpRefused({ message: `No status ${str(args, 'status')}: list_statuses lists them.` });
           const fields = yield* fieldsOf(who, board, { ...args, parent: undefined }, null);
-          // unless it names someone (or 'none'), the issue is for the agent's owner, if they can be assigned on this board
+          // unless it names someone (or 'none'), the issue is for the agent's owner, if they can be assigned on this board;
+          // on their agents' board it is the agent's own
           const owner = yield* access.ownerOf(who.agent);
-          if (fields.assignee === undefined && owner && (yield* boards.roleOn(board, owner))) {
+          const own = fields.assignee === undefined && ownAgentsBoard(who, board);
+          if (own) fields.assignee = yield* assigneeOf(who, 'me');
+          else if (fields.assignee === undefined && owner && (yield* boards.roleOn(board, owner))) {
             fields.assignee = { kind: 'person', email: owner };
           }
           // a board synced with Linear has every issue in Linear, so this one is made there too
@@ -143,7 +147,8 @@ export class DocketMcpFieldsService extends Context.Service<
           const where = linear
             ? 'It is made in Linear too, and gets its Linear key there.'
             : 'Docket only: this board is not synced.';
-          return { ...(yield* view.brief(who, made)), in_linear: where };
+          const note = own ? { note: 'Assigned to you, as this is your owner’s agents’ board.' } : {};
+          return { ...(yield* view.brief(who, made)), in_linear: where, ...note };
         }),
     } satisfies DocketMcpFieldsService['Service'];
   });

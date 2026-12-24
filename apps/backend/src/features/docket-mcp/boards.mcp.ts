@@ -53,7 +53,9 @@ export class DocketMcpBoardsMcp extends Context.Service<DocketMcpBoardsMcp, { re
                     sees: given ? 'every issue' : 'only the issues assigned to you',
                     open: yield* counts.counts(board),
                     linear: board.linear.on ? `synced with Linear team ${board.linear.team}` : '',
-                    agents_board: board.agents ? 'where what your owner’s agents file goes' : '',
+                    agents_board: board.agents
+                      ? 'where what your owner’s agents file goes; yours to run (start, stop, resume, answer, archive)'
+                      : '',
                     pipeline: board.pipeline.on
                       ? `on: starts ${board.pipeline.start === 'auto' ? 'by itself' : "on its agent owner's Start"}${board.pipeline.autoPickup ? `, auto pickup by ${board.pipeline.agent}` : ''}`
                       : 'off',

@@ -3,7 +3,12 @@
 import { actorKey, type Actor } from '@agentlab/core/docket-model';
 import { emailKey } from '@agentlab/core/person-rules';
 import type { ClusterJson } from '@agentlab/platform/cluster';
-import type { Who } from './types.ts';
+import type { BoardRow, Who } from './types.ts';
+
+// Whether `who` is an agent on its own owner's agents' board, which that owner's agents run by themselves.
+export function ownAgentsBoard(who: Who, board: BoardRow): boolean {
+  return who.kind === 'agent' && board.agents && board.kind === 'private' && board.owner === who.owner;
+}
 
 export function actorOf(who: Who): Actor {
   if (who.kind === 'person') return { kind: 'person', email: who.email };

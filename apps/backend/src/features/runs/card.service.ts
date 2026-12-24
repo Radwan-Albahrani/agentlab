@@ -8,7 +8,14 @@ import { DocketBase } from '@/core/docket-base.ts';
 import { DocketJobs } from '@/core/docket-jobs.ts';
 import { newId } from '@/core/utils/ids.ts';
 import { isRunning } from '@/core/utils/docket-runs.ts';
-import { BoardsAccessService, BoardsService, whoKey, type BoardRow, type Who } from '@/features/boards/index.ts';
+import {
+  BoardsAccessService,
+  BoardsService,
+  ownAgentsBoard,
+  whoKey,
+  type BoardRow,
+  type Who,
+} from '@/features/boards/index.ts';
 import { issues as issueTable, IssuesService, type IssueRow } from '@/features/issues/index.ts';
 import { RunsApprovalService } from './approval.service.ts';
 import { RunsBlockersService } from './blockers.service.ts';
@@ -47,6 +54,8 @@ export interface RunsCardApi {
   readonly readied: (issue: IssueRow, board: BoardRow, by: Who) => Done;
   // the board's auto pickup: Ready issues that are unassigned or its agent's owner's go to the default agent
   readonly pickUp: (boardId: string) => Done;
+  // whether the agent runs as many on the board as it may at once
+  readonly full: (agent: string, board: BoardRow) => Effect.Effect<boolean>;
   // how many of its agent's issues start before this one, which waits for a free slot
   readonly slotsAhead: (issue: IssueRow) => Effect.Effect<number>;
   // a run of `agent` on `board` ended: the next issue waiting for a slot starts (urgent first, then by its place)
@@ -228,7 +237,11 @@ export class RunsCardService extends Context.Service<RunsCardService, RunsCardAp
         const agent = issue.assignee.agent;
         const owner = yield* access.ownerOf(agent);
         if (!owner) return;
-        const byOwner = (by.kind === 'person' && by.email === owner) || (by.kind === 'agent' && by.agent === agent);
+        // on its owner's agents' board, the owner's other agents count too, and the run names who readied it
+        const theirs = ownAgentsBoard(by, board) && board.owner === owner;
+        const byOwner =
+          (by.kind === 'person' && by.email === owner) ||
+          (by.kind === 'agent' && (by.agent === agent || (theirs && !by.companion)));
         const at = now();
         const waiting = yield* blockers.waitingOn(issue.id);
         if (waiting.length) {
@@ -250,7 +263,7 @@ export class RunsCardService extends Context.Service<RunsCardService, RunsCardAp
           });
           return;
         }
-        yield* startRun(issue, board, `person:${owner}`);
+        yield* startRun(issue, board, theirs ? whoKey(by) : `person:${owner}`);
       });
 
     const unblocked: RunsCardApi['unblocked'] = (issueId) =>
@@ -378,6 +391,7 @@ export class RunsCardService extends Context.Service<RunsCardService, RunsCardAp
         }),
       readied,
       pickUp,
+      full: (agent, board) => Effect.sync(() => activeRuns(agent, board.id).length >= board.pipeline.wip),
       slotsAhead: (issue) =>
         Effect.gen(function* slotsAhead() {
           if (issue.assignee?.kind !== 'agent') return 0;

@@ -25,7 +25,9 @@ import {
   BoardsService,
   actorOf,
   cap,
+  ownAgentsBoard,
   whoKey,
+  type AgentWho,
   type BoardForbidden,
   type BoardRow,
   type StatusMissing,
@@ -46,7 +48,7 @@ import { NO_LINK } from './utils/linear.ts';
 import { NEW_LABEL_COLOR, statusIn } from './utils/move.ts';
 import { prOf } from './utils/pr.ts';
 import { INVERSE, type RelationKind } from './utils/relations.ts';
-import { textOf } from './utils/text.ts';
+import { sameWords, textOf } from './utils/text.ts';
 import type { BulkValues, Field, Fields, IssueRow, IssueValues, MoveOutcome, NewIssue } from './utils/types.ts';
 
 type Split = z.output<(typeof toDocket)['split']['input']>;
@@ -57,6 +59,11 @@ type Refusal = IssueNotFound | IssueForbidden | IssueRefused | BoardNotFound | B
 interface Picked {
   issue: IssueRow;
   board: BoardRow;
+}
+
+// Whether an agent's words count as its owner's: its own chat (a companion may relay others') on their agents' board.
+function speaksForOwner(who: AgentWho, board: BoardRow): boolean {
+  return !who.companion && ownAgentsBoard(who, board);
 }
 
 export class IssuesEditService extends Context.Service<
@@ -283,6 +290,8 @@ export class IssuesEditService extends Context.Service<
         // a person's own words; Linear's may be anyone's
         if (creator.kind === 'person' && !opts.linearId) {
           row.approved = { by: creator.email, text: textOf(row) };
+        } else if (who.kind === 'agent' && !opts.creator && !opts.linearId && speaksForOwner(who, board)) {
+          row.approved = { by: who.owner, text: textOf(row) };
         }
         yield* issues.insert(row);
         yield* issues.log(row.id, 'created', actorKey(creator), '', status.name, row.title);
@@ -312,8 +321,15 @@ export class IssuesEditService extends Context.Service<
           Object.assign(set, { [f]: value });
         }
         if (!Object.keys(set).length) return issue;
-        if (('title' in set || 'body' in set) && who.kind === 'person' && !fromLinear) {
-          set.approved = { by: who.email, text: textOf({ ...issue, ...set }) };
+        if (('title' in set || 'body' in set) && !fromLinear) {
+          const text = textOf({ ...issue, ...set });
+          if (who.kind === 'person') set.approved = { by: who.email, text };
+          else if (speaksForOwner(who, board)) {
+            // never others' words with it: the old text was OK'd, or the agent writes all of it
+            const okd = issue.approved?.by === who.owner && sameWords(issue.approved.text, textOf(issue));
+            const whole = values.title !== undefined && (values.body !== undefined || !issue.body);
+            if (okd || whole) set.approved = { by: who.owner, text };
+          }
         }
         yield* issues.save(issue.id, { ...set, updated: now() });
         const after = yield* issues.get(issue.id);
