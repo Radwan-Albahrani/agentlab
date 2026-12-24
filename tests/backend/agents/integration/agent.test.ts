@@ -45,6 +45,7 @@ async function agent(ctx: TestCtx = testCtx()) {
     () => queues.index.close(),
     () => queues.watch.close(),
     () => queues.look.close(),
+    () => queues.repos.close(),
     () => Effect.runPromise(watches.closing),
     () => {
       shutdown.stop();

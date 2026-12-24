@@ -20,6 +20,13 @@ export class IndexQueue extends Context.Service<IndexQueue, Queue | undefined>()
   }
 }
 
+// The repositories queue: the clones of the repositories the owner picks.
+export class ReposQueue extends Context.Service<ReposQueue, Queue>()('agentlab/accounts/ReposQueue') {
+  static layer(queue: Queue): Layer.Layer<ReposQueue> {
+    return Layer.succeed(ReposQueue, queue);
+  }
+}
+
 // The Docket queue: a Docket run's reconciler and effects, a mention's run and the reports to the Docket service.
 export class DocketQueue extends Context.Service<DocketQueue, Queue>()('agentlab/accounts/DocketQueue') {
   static layer(queue: Queue): Layer.Layer<DocketQueue> {

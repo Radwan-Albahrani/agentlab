@@ -17,6 +17,7 @@ import type { Output } from '@agentlab/core';
 import { docket } from '@agentlab/core/docket';
 import { DEFAULT_SETTINGS, type ModelSettings } from '@agentlab/core/models';
 import type { KeepaliveView } from '@agentlab/core/keepalive';
+import type { AgentFirstDay, AgentRepos } from '@agentlab/core/first-day';
 import type { QaKitNow, QaKits } from '@agentlab/core/qa-kits';
 import { modelsView } from './models.ts';
 import { diskOf, summarize } from '@agentlab/core/storage';
@@ -144,6 +145,8 @@ export class Upstream {
   notices: Record<string, Output<typeof watchOwner.notices>['items']> = {}; // and the notices nobody posted yet
   companionJobs: Record<string, JobView[]> = {}; // each companion's own (reviews, turns, sends)
   forced: Record<string, { status: number; body: unknown }> = {}; // an agent answering this to everything
+  firstDay: Record<string, AgentFirstDay> = {}; // what is left of each agent's first day (none: a new agent)
+  repos: Record<string, AgentRepos['repos']> = {}; // what each agent's GitHub sign-in reaches
   // the Bark server: the device keys it gave out, those it holds no push token for (the phone registered with
   // notifications off), every push it was sent, and what it answers a push to a key with a token
   barkKeys = new Set<string>();
@@ -592,6 +595,14 @@ export class Upstream {
       did('/api/keepalive', input);
       this.keepalive[agent] = input.enabled;
       return Promise.resolve(this.keepaliveView(agent));
+    });
+    serve(app, accounts.firstDay, () =>
+      Promise.resolve(this.firstDay[agent] ?? { github: false, projects: 0, adding: [], kits: [] }),
+    );
+    serve(app, accounts.repos, () => Promise.resolve({ github: true, repos: this.repos[agent] ?? [], why: '' }));
+    serve(app, accounts.addRepos, (input) => {
+      did('/api/repos', input);
+      return Promise.resolve({ message: '' });
     });
     serve(app, accounts.onboarding, () => Promise.resolve(this.onboarding(agent)));
     serve(app, accounts.finishOnboarding, () => {

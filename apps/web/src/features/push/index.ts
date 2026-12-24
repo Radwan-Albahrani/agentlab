@@ -1,1 +1,1 @@
-export { installed, registerWorker } from './api/push';
+export { canPush, installed, onIos, pushing, registerWorker, startPush } from './api/push';

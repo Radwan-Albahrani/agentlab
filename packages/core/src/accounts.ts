@@ -4,6 +4,7 @@
 // the gate have: the agent's companions reach :8790 too. The hub scopes each call to the agent's owner before it
 // makes it.
 import { Tool } from './docket-model.ts';
+import { AgentFirstDay, AgentRepos, RepoAdd } from './first-day.ts';
 import { KeepaliveSave, KeepaliveView } from './keepalive.ts';
 import { ModelSettings, ModelsView } from './models.ts';
 import { QaKitAct, QaKitNow, QaKits } from './qa-kits.ts';
@@ -309,6 +310,11 @@ export const accounts = {
   qaKits: call({ method: 'GET', path: '/api/qa-kits', input: z.object({}), output: QaKits }),
   qaKitNow: call({ method: 'GET', path: '/api/qa-kits/now', input: z.object({}), output: QaKitNow }),
   qaKitAct: call({ method: 'POST', path: '/api/qa-kits', input: QaKitAct, output: Message }),
+  // the owner's first day: what is left, the repositories their GitHub sign-in reaches, and adding some of them
+  // (message: '' when on its way, else why not)
+  firstDay: call({ method: 'GET', path: '/api/first-day', input: z.object({}), output: AgentFirstDay }),
+  repos: call({ method: 'GET', path: '/api/repos', input: z.object({}), output: AgentRepos }),
+  addRepos: call({ method: 'POST', path: '/api/repos', input: RepoAdd, output: Message }),
   onboarding: call({ method: 'GET', path: '/api/onboarding', input: z.object({}), output: Onboarding }),
   // 409 until an AI sign-in is there
   finishOnboarding: call({ method: 'POST', path: '/api/onboarding/finish', input: z.object({}), output: Onboarding }),

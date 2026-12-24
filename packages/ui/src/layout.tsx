@@ -65,6 +65,17 @@ const styles = stylex.create({
     outline: { default: 'none', ':focus-visible': `2px solid ${colors.focus}` },
     borderRadius: radius.xs,
   },
+  // a header's button: a touch target that takes no more room than its words
+  action: {
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    fontFamily: font.sans,
+    cursor: 'pointer',
+    paddingBlock: 12,
+    marginBlock: -12,
+    paddingInline: space.md,
+    marginInlineEnd: `calc(-1 * ${space.md})`,
+  },
   // a long value cut in its middle: the start gives way, the end stays; a click selects it whole
   long: { display: 'flex', minWidth: 0, userSelect: 'all', cursor: 'text' },
   longStart: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 },
@@ -239,8 +250,20 @@ export const Hidden = ({ children }: { children: ReactNode }) => (
   <span {...stylex.props(styles.hidden)}>{children}</span>
 );
 
-/** A home-style section header: its title, how many, and "See all" when there is more than shown. */
-export function SectionHeader({ title, count, to, id }: { title: string; count?: number; to?: string; id?: string }) {
+/** A home-style section header: its title, how many, "See all" when there is more than shown, or one action. */
+export function SectionHeader({
+  title,
+  count,
+  to,
+  id,
+  action,
+}: {
+  title: string;
+  count?: number;
+  to?: string;
+  id?: string;
+  action?: { label: string; onPress: () => void };
+}) {
   return (
     <div {...stylex.props(styles.head)}>
       <h2 id={id} {...stylex.props(styles.text, styles.section)}>
@@ -253,6 +276,11 @@ export function SectionHeader({ title, count, to, id }: { title: string; count?:
         <Link to={to} {...stylex.props(styles.seeAll)}>
           See all
         </Link>
+      )}
+      {action && (
+        <button type="button" onClick={action.onPress} {...stylex.props(styles.seeAll, styles.action)}>
+          {action.label}
+        </button>
       )}
     </div>
   );

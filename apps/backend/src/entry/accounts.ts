@@ -25,7 +25,7 @@ import { Database, MIGRATIONS, openDatabase, type Db } from '@/core/database.ts'
 import { Http } from '@/core/http.ts';
 import { keyMatches } from '@/core/key.ts';
 import { Log } from '@/core/log.ts';
-import { AGENT, AgentQueue, DOCKET, DocketQueue, IndexQueue, LookQueue, WatchQueue } from '@/core/queue.ts';
+import { AGENT, AgentQueue, DOCKET, DocketQueue, IndexQueue, LookQueue, ReposQueue, WatchQueue } from '@/core/queue.ts';
 import { Runner } from '@/core/runner.ts';
 import { realShell } from '@/core/shell.ts';
 import { Shutdown } from '@/core/stopping.ts';
@@ -80,6 +80,7 @@ import { ModelsController, ModelsJobs, ModelsLive, ModelsService, ModelsT3Servic
 import { NotifyController } from '@/features/notify/index.ts';
 import { PairingController } from '@/features/pairing/index.ts';
 import { QaKitsController, QaKitsJobs, QaKitsLayer } from '@/features/qa-kits/index.ts';
+import { addRepo, REPOS, ReposController, ReposJobs, ReposLayer } from '@/features/repos/index.ts';
 import { ReviewsChatController, ReviewsRunService, ReviewsService } from '@/features/reviews/index.ts';
 import { docketEffects, docketTick, pipelineStall, pipelineStep, runStagesLayer } from '@/features/runs/index.ts';
 import {
@@ -117,6 +118,7 @@ export interface Queues {
   index: Queue;
   watch: Queue;
   look: Queue; // the watch's looks into claims, on their own lane
+  repos: Queue; // the clones of picked repositories
 }
 
 export const queuesOf = (valkey: ConnectionOptions): Queues => ({
@@ -125,6 +127,7 @@ export const queuesOf = (valkey: ConnectionOptions): Queues => ({
   index: queueOf(CODE_INDEX, valkey),
   watch: queueOf(WATCH, valkey),
   look: queueOf(LOOK, valkey),
+  repos: queueOf(REPOS, valkey),
 });
 
 export function realCtx(): Ctx {
@@ -158,6 +161,7 @@ const processLayer = (ctx: Ctx, db: Db, queues: Queues) =>
         IndexQueue.layer(queues.index),
         WatchQueue.layer(queues.watch),
         LookQueue.layer(queues.look),
+        ReposQueue.layer(queues.repos),
         Layer.succeed(WorkspaceHost, { root: ctx.env.workspace, sh: ctx.sh }),
       ),
     ),
@@ -215,6 +219,7 @@ export const accountsLayer = (ctx: Ctx, db: Db, queues: Queues) => {
     WatchesService.layer, // the link tells it of a fix's run started again
   ).pipe(Layer.provideMerge(middle));
   const top = Layer.mergeAll(
+    ReposLayer, // over the sign-ins and the QA kits
     AgentLinkHandlersService.layer,
     WatchesController.layer,
     WatchesJobs.layer,
@@ -254,6 +259,7 @@ const accountsProgram = (valkey: ConnectionOptions, queues: Queues) =>
     const agentLink = yield* AgentLinkAgentJobs;
     const codeIndexJobs = yield* CodeIndexJobs;
     const watches = yield* WatchesJobs;
+    const repos = yield* ReposJobs;
     const signIns = yield* SignInsService;
     const connectors = yield* ConnectorsService;
     const signin = yield* ConnectorsSigninService;
@@ -276,6 +282,7 @@ const accountsProgram = (valkey: ConnectionOptions, queues: Queues) =>
         concurrency: STEP_SLOTS,
       }),
       workerOf(CODE_INDEX, codeIndexJobs.handlers, valkey, { concurrency: 1 }),
+      workerOf(REPOS, repos.handlers, valkey, { concurrency: 2 }),
     ];
     for (const w of running) {
       w.on('failed', (job, error) => {
@@ -286,11 +293,12 @@ const accountsProgram = (valkey: ConnectionOptions, queues: Queues) =>
       });
     }
     running.push(...watches.workers(valkey));
-    for (const q of [queues.agent, queues.docket, queues.index, queues.watch, queues.look]) {
+    for (const q of [queues.agent, queues.docket, queues.index, queues.watch, queues.look, queues.repos]) {
       const ids = yield* Effect.promise(() => recoverStalled(q)); // their steps follow their checkpoints: the same chats go on
       if (ids.length) ctx.log.info(`stopped by a restart, back in line: ${ids.join(', ')}`);
     }
     yield* runs.sweep; // every going Docket run looks again, and what it owes is done
+    yield* repos.resume; // repositories still being added get their job back
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* stopping_() {
         stopping.stop();
@@ -386,6 +394,7 @@ export const accountsApp = (queues: Queues) =>
       yield* AgentSettingsController,
       yield* AgentLinkCompanionsController,
       yield* QaKitsController,
+      yield* ReposController,
       yield* ReviewsChatController,
       yield* NotifyController,
       yield* CleanupRetentionController,
@@ -414,8 +423,9 @@ export const accountsApp = (queues: Queues) =>
       });
       serveJobs(
         scope,
-        [queues.agent, queues.docket, queues.index, queues.watch, queues.look],
+        [queues.agent, queues.docket, queues.index, queues.watch, queues.look, queues.repos],
         [
+          addRepo,
           resume,
           release,
           docketTick,

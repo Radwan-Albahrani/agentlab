@@ -1134,6 +1134,20 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   being answered and chat paused by a usage limit. Each is read from the feature that holds it (Docket's
   `/api/docket/working`, the agent's `/api/qa-kits/now`), and what a run or row already stands for isn't listed again.
   The Activity page adds how their runs (`/api/docket/ended`) and watches ended.
+- **First day** (`apps/backend/src/features/first-day`, `GET /api/first-day`, `POST /api/first-day/skip`). A quiet card
+  on Needs you for a new person's first own agent, with up to three steps, each with Skip: pick repositories, turn on
+  notifications (this device, and the iPhone where the hub has Bark) and make QA scripts. A step goes when it is done or
+  skipped, the card when none is left. The hub keeps only which steps are over (`first_day_steps`, per email); the rest
+  is read live. A person whose first look already finds T3 projects and a device or iPhone set up never sees it. Signed
+  out of GitHub, the card holds the one step of the existing sign-in. An agent that doesn't answer shows and records
+  nothing. QA scripts appear only for a repository with three or more past reviews and no kit, using the QA kits' own
+  route. Every route is owner-only: an admin never sees another person's repositories or choices.
+- **Adding repositories** (`apps/backend/src/features/repos`, `GET`/`POST /api/agents/<id>/repos`). The list is what the
+  agent's `gh` sign-in reaches, most recently pushed first. Each pick is a `repos` queue job, two at a time: `gh repo
+clone` into a temporary folder of the workspace, renamed into place, then added as a T3 project. A repository already
+  in the workspace is reused, and one with a project already counts as added, so asking twice or restarting repeats
+  nothing. Its state and failure are kept in `repo_adds` (the agent's database), and a failed one is asked for again
+  with Retry.
 - It is an installable app (an offline-only service worker) with web push per person: one notification per case,
   never the message itself. A T3 chat that finished, failed or asks reaches the owner's browsers (what happened and the
   chat's title) as well as their Bark iPhone, under the same gap and hourly cap. A Docket run waiting on its owner (a plan's OK, a question, a held message) also pings their

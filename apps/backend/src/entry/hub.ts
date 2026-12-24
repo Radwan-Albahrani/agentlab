@@ -50,6 +50,7 @@ import {
 } from '@/features/companions/index.ts';
 import { ComputersController, ComputersLayer } from '@/features/computers/index.ts';
 import { DeploysController, DeploysService } from '@/features/deploys/index.ts';
+import { FirstDayController, FirstDayLayer } from '@/features/first-day/index.ts';
 import {
   as,
   DisplayApiController,
@@ -353,6 +354,7 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
     const features = Layer.mergeAll(
       Layer.succeed(OverviewChangesService, changes),
       OverviewController.layer,
+      FirstDayLayer,
       AgentsHubLayer({ keyFile: env.approvalKey, log }),
       InboxController.layer,
       JobsController.layer.pipe(Layer.provide(JobsService.layer)),
@@ -398,6 +400,7 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
         computers: yield* ComputersController,
         tables: [
           (yield* OverviewController).routes,
+          (yield* FirstDayController).routes,
           (yield* AgentsHubController).routes,
           (yield* InboxController).routes,
           (yield* JobsController).routes,

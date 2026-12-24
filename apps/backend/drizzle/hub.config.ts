@@ -3,6 +3,7 @@ export default {
   dialect: 'sqlite',
   schema: [
     './src/features/display/schema.ts',
+    './src/features/first-day/schema.ts',
     './src/features/inbox/schema.ts',
     './src/features/people/schema.ts',
     './src/features/push/schema.ts',
