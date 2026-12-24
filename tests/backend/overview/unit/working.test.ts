@@ -70,9 +70,9 @@ const card = (identifier: string, over: Partial<IssueCard> = {}): IssueCard => (
 const watchRows = (b: NowBoard) => b.rows.flatMap((r) => (r.kind === 'watch' ? [r.id] : []));
 
 describe('working now', () => {
-  test('a watch that is not over is a row, its chats are covered, and a done one is not', async () => {
+  test('a watch at work is a row and its chats are covered; one that is over or waits on them is not', async () => {
     const b = await board(ADMIN);
-    const open = (t.up.watches['admin'] ?? []).filter((w) => !watchOver(w.state));
+    const open = (t.up.watches['admin'] ?? []).filter((w) => !watchOver(w.state) && w.state !== 'needs_you');
     expect(watchRows(b)).toEqual(open.map((w) => w.id));
     expect(b.covered).toContain(String(open.find((w) => w.thread)?.thread));
   });

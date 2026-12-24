@@ -1087,7 +1087,7 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
 - Home leads with what needs you, then recent activity and the agents at work (read from each agent's T3 database;
   subagents count towards their chat). Live updates come over `/api/events`, with polling as the fallback.
 - **Working now** (`GET /api/now`) lists the viewer's own work, admins included: their agents' chats, the runs on every
-  board they are on, and a row for each watch that isn't over, review queued or running, QA kit being made, mention
+  board they are on, and a row for each watch that isn't over or waiting on them (Needs you has that), review queued or running, QA kit being made, mention
   being answered and chat paused by a usage limit. Each is read from the feature that holds it (Docket's
   `/api/docket/working`, the agent's `/api/qa-kits/now`), and what a run or row already stands for isn't listed again.
   The Activity page adds how their runs (`/api/docket/ended`) and watches ended.
