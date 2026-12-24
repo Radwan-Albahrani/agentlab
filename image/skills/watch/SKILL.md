@@ -1,6 +1,6 @@
 ---
 name: watch
-description: Run with /watch <PR> [hours] to watch a pull request all the way to production and then check, there, that it does what it says and breaks nothing new. You read the PR's claims and say how each shows in production once; scheduled read-only checks on a quick model then follow it and wake you, on the standard tier's model, only when a claim fails or something new breaks. Use whenever the person asks to watch, monitor or keep an eye on a PR, a deploy or a release, asks how a watch is going, or wants to stop or extend one.
+description: Run with /watch <PR> [hours] to watch a pull request all the way to production and then check, there, that it does what it says and breaks nothing new. Use whenever the person asks to watch, monitor or keep an eye on a PR, a deploy or a release, asks how a watch is going, or wants to stop or extend one.
 ---
 
 # Watching a PR to production

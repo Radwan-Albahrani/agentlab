@@ -48,6 +48,9 @@ Skills: `skills/companion`, `skills/helper-tool`, `skills/notify`, `skills/revie
 `~/.claude/skills/` and `$CODEX_HOME/skills/` (default `~/.codex/skills/`), marked `.agentlab-managed`; a same-named
 folder without that marker is left alone.
 
+`agent-instructions.md` is in every chat, so long how-to text that only some tasks need is a file in `docs/`
+(`/etc/agent/docs/` in the image), named there by a one-line pointer.
+
 A tool an agent makes for its owner (`skills/helper-tool`) is a command in `~/.local/bin`, its secrets in
 `~/.config/agent/<tool>/` and lines in `~/.config/agent/notes.md`, all in the home; the agent runs `agent-config notes`
 after editing the notes, so new chats have them without a restart.

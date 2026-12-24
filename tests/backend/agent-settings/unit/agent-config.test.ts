@@ -378,6 +378,13 @@ test("the owner's notes reach Claude and Codex", () => {
   expect(text('.config/agent/environment.md')).not.toContain('From your owner');
 });
 
+test('every file the notes send the agent to is in the image', () => {
+  const notes = readFileSync(join(IMAGE, 'agent-instructions.md'), 'utf8');
+  const named = [...notes.matchAll(/\/etc\/agent\/docs\/([\w.-]+)/g)].map((m) => m[1] ?? '');
+  expect(named.toSorted()).toEqual(readdirSync(join(IMAGE, 'docs')).toSorted());
+  expect(readFileSync(join(IMAGE, 'Dockerfile'), 'utf8')).toContain('COPY image/docs /etc/agent/docs');
+});
+
 test('every skill has a name and a description only', () => {
   for (const name of readdirSync(SKILLS)) {
     const front = /^---\n([\s\S]*?)\n---\n/.exec(readFileSync(join(SKILLS, name, 'SKILL.md'), 'utf8'))?.[1] ?? '';
