@@ -145,10 +145,11 @@ function hangs(n: Notice, channel: string, thread: string): void {
   save();
 }
 
-// What the owner's words in this thread of their own chat answer, for the brief of their task: '' when no notice is there.
-export function aboutThread(channel: string, thread: string): string {
+// The notice the owner's words in this thread of their own chat answer: what it said, for the brief of their task, and
+// its watch, whose chat they go on in; null when no notice is there.
+export function aboutThread(channel: string, thread: string): { watch: string; about: string } | null {
   const n = state.watch_threads?.[key(channel, thread)];
-  return n ? briefs.noticeAbout(n) : '';
+  return n ? { watch: n.watch, about: briefs.noticeAbout(n) } : null;
 }
 
 const CANT_POST = /channel_not_found|not_in_channel|is_archived/;

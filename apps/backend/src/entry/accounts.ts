@@ -429,6 +429,7 @@ export const accountsApp = (queues: Queues) =>
       also: (scope, caller) => {
         watches.bridge(scope, caller);
       },
+      watching: watches.chatIsOf,
     });
     yield* endpoint.routes(app, link.link);
     return app;

@@ -957,10 +957,12 @@ async function followFix(d: WatchDeps, id: string, hit: store.HitRow): Promise<b
     store.moveFixRow(d, hit.id, { type: 'decline', by: `${by} on GitHub` });
     store.fixOver(d, id);
     store.log(d, id, by, `closed the fix ${pr.url} on GitHub without merging`);
-  } else if (adopted && pr?.head && pr.head !== c.sha) {
+  } else if (pr?.head && pr.head !== c.sha) {
+    const thread = must(d, id).thread;
+    if (!adopted && thread && (await d.chats.running(thread))) return false; // still changing it: reviewed once it is done
     store.moveFixRow(d, hit.id, { type: 'moved', sha: pr.head });
     store.log(d, id, 'agentlab', `the fix ${pr.url} has a new commit: reviewing it again`);
-    await d.jobs.add('watch-fix', { watchId: id, hitId: hit.id }, adoptJob(hit.id, pr.head));
+    await d.jobs.add('watch-fix', { watchId: id, hitId: hit.id }, headJob(hit.id, pr.head));
   } else return false;
   return true;
 }
@@ -1878,7 +1880,7 @@ async function takeFix(
     store.moveFixRow(d, hit.id, { type: 'adopted', pr, sha: checked.head, ...checked.adopted });
     store.log(d, w.id, 'the agent', `adopted ${checked.adopted.by}'s fix ${pr.url}`);
     store.notify(d, w.id, 'fix', prompts.say.adopting(w, checked.adopted.by, pr.url));
-    await d.jobs.add('watch-fix', { watchId: w.id, hitId: hit.id }, adoptJob(hit.id, checked.head)); // its review
+    await d.jobs.add('watch-fix', { watchId: w.id, hitId: hit.id }, headJob(hit.id, checked.head)); // its review
     return false;
   }
   store.moveFixRow(d, hit.id, { type: 'pr_opened', pr, sha: checked.head });
@@ -1997,7 +1999,7 @@ async function draftFix(
     }
     // the companion reviews it as its GitHub App; the review job looks for its answer, so no job waits on it
     d.repo.addHandover({
-      id: reviewId(hit.id),
+      id: reviewId(hit),
       runId: `watch-${w.id}`,
       kind: 'review',
       repo: pr.repo,
@@ -2009,8 +2011,8 @@ async function draftFix(
   }
 }
 
-// The job that reviews an adopted PR at one commit: a new commit is a new job.
-const adoptJob = (hitId: string, head: string) => ({
+// The job that reviews a fix's PR at one commit: a new commit is a new job.
+const headJob = (hitId: string, head: string) => ({
   id: `adopt-${safeId(hitId)}-${head.slice(0, 12)}`,
   fresh: true,
 });
@@ -2088,7 +2090,9 @@ async function reviewAdopted(
   offer(d, w.id, hit.id);
 }
 
-const reviewId = (hitId: string) => `watch-${safeId(hitId)}-review`;
+// the companion's review of a fix: one hand-over per round (its head moved since the last review)
+const reviewId = ({ id, fixContext }: store.HitRow) =>
+  `watch-${safeId(id)}-review${fixContext?.round ? `-${fixContext.round}` : ''}`;
 // each look at the review is its own delayed job, its id from the minute it runs in
 const reviewJob = (d: store.Store, hitId: string) => ({
   id: `review-${safeId(hitId)}-${Math.floor(d.ctx.now() / MINUTE_MS)}`,
@@ -2136,7 +2140,7 @@ export async function review(d: WatchDeps, data: { watchId: string; hitId: strin
   const hit = store.hitRow(d, data.hitId);
   const pr = hit?.fixContext?.pr;
   if (hit?.fixState !== 'pr_open' || !pr) return;
-  const id = reviewId(hit.id);
+  const id = reviewId(hit);
   let row = d.repo.handover(id);
   if (row && !handoverOver(row.state)) {
     const late =
@@ -2193,9 +2197,8 @@ export async function merge(d: WatchDeps, data: { watchId: string; hitId: string
   if (r.code) {
     const changed = /head|match/i.test(r.out);
     mergeFailed(d, w, hit.id, r.out || 'GitHub refused it', changed);
-    // a colleague's PR that moved is reviewed again rather than left for the owner to merge on GitHub
     const now = store.hitRow(d, hit.id);
-    if (changed && now?.fixContext?.adopted) await followFix(d, w.id, now);
+    if (changed && now) await followFix(d, w.id, now); // a PR that moved is reviewed again
     return;
   }
   store.moveFixRow(d, hit.id, { type: 'merged' });
@@ -2219,8 +2222,7 @@ function mergeFailed(d: store.Store, w: store.WatchRow, hitId: string, said: str
         { action: 'merge', label: 'Try again', hit: hitId, seen: sha },
         { action: 'decline', label: 'Not now', hit: hitId, seen: '' },
       ];
-  const adopted = Boolean(hit?.fixContext?.adopted);
-  store.notify(d, w.id, 'fix', prompts.say.mergeFailed(w, changed, adopted), buttons, { tone: 'warn' });
+  store.notify(d, w.id, 'fix', prompts.say.mergeFailed(w, changed), buttons, { tone: 'warn' });
 }
 
 // --- the end ---------------------------------------------------------------------------------------------------------

@@ -153,6 +153,16 @@ export function noticeAbout(n: { watch: string; pr: string; title: string; about
   );
 }
 
+// A task's first brief when it goes on in the chat that did a PR watch's work, before the brief itself.
+export function inWatchChat(brief: string): string {
+  return (
+    'Your owner replied to a notice of the PR watch this chat works for. What you did for that watch, above, is your own' +
+    ' work: answer from it, and change it when they ask. When they want a fix PR of yours changed, push to its own branch' +
+    ' (never a second PR); once you are done, its new commit is reviewed and offered to them again, so do not ask for a' +
+    ` review or merge it. This message is not a step of the watch: write no file for it.\n\n${brief}`
+  );
+}
+
 // The part of a task's first brief for a chat started on the standard model.
 export function standardStart(folder: string): string {
   return (

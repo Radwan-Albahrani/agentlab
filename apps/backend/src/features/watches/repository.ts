@@ -104,6 +104,8 @@ export class WatchesRepository extends Context.Service<
     readonly get: (id: string) => Effect.Effect<WatchRow | undefined>;
     // the newest watches first
     readonly all: (limit?: number) => Effect.Effect<WatchRow[]>;
+    // the watch whose own chat this T3 chat is
+    readonly ofChat: (thread: string) => Effect.Effect<WatchRow | undefined>;
     // each repository's own watch window in hours (what a watch of it starts with when none is asked for)
     readonly repoHours: () => Effect.Effect<Record<string, number>>;
     // the notices no companion posted yet, oldest first
@@ -212,6 +214,8 @@ export class WatchesRepository extends Context.Service<
       store,
       get: (id) => Effect.sync(() => store.watch(id)),
       all: (limit = 30) => Effect.sync(() => store.watches(limit)),
+      ofChat: (thread) =>
+        Effect.sync(() => (thread ? db.select().from(watches).where(eq(watches.thread, thread)).get() : undefined)),
       repoHours: () =>
         Effect.sync(() =>
           Object.fromEntries(

@@ -2,6 +2,7 @@
 // its chats are doing (the agent's Accounts is the one process that opens T3, so the companion reads no database).
 import { CallError, client, type Calls, type Client, type ClientOptions } from '@agentlab/core';
 import type { Effort, ModelsView, Tier } from '@agentlab/core/models';
+import { watchBridge } from '@agentlab/core/watch';
 import {
   bridge,
   health,
@@ -240,6 +241,16 @@ export async function startThread(
       error instanceof CallError && error.status === LIMITED ? LimitOffer.safeParse(error.offer) : undefined;
     if (limit?.success) return [null, why(error), fromWireSecondsOrNull(limit.data.resets_at)];
     return [null, why(error) || 'no answer from T3'];
+  }
+}
+
+// The T3 chat that did a PR watch's work, for the owner's reply under its notice; '' when there is none to go on in.
+export async function watchChat(watch: string): Promise<string> {
+  try {
+    return (await agentClient(watchBridge).chat({ id: watch })).thread;
+  } catch (error) {
+    if (error instanceof CallError && error.status === 403) return '';
+    throw error;
   }
 }
 

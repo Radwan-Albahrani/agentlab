@@ -24,7 +24,8 @@ import { key, keyOf, newTask, outboxFolderFor, save } from './state.ts';
 // elsewhere: (where, messages) of a conversation the bot can't post in; guest: who asked, if not the owner; approved:
 // the owner approved the guest's ask (requests channel), the ts of that card when the thread is mirrored under it, and
 // follow-ups that leave the ask come back to the owner; via: how it came, for the audit; reminder: the team reminder
-// this is the reply to (the case's first message); about: what the owner's reply is to (a watch's notice), for the brief.
+// this is the reply to (the case's first message); notice: the PR watch notice the
+// owner's reply is to: what it said, for the brief, and its watch, whose own chat the task goes on in.
 export async function start(
   channel: string,
   threadTs: string,
@@ -35,9 +36,10 @@ export async function start(
   approved: string | boolean = false,
   via: string | null = null,
   reminder = '',
-  about = '',
+  notice: { watch: string; about: string } | null = null,
 ): Promise<void> {
   const fresh = !elsewhere && threadTs === triggerTs;
+  const about = notice?.about ?? '';
   await chat.react(channel, triggerTs, 'eyes');
   const folder = outboxFolderFor(channel, threadTs);
   const dm = chat.isDm(channel);
@@ -144,6 +146,7 @@ export async function start(
       chan,
       guest: guest ?? '',
       opening,
+      watch: notice?.watch ?? '',
     },
     { jobId: turnId(k, triggerTs) },
   );

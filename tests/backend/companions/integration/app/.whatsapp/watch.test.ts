@@ -16,7 +16,7 @@ beforeEach(async () => {
   agent();
   started = [];
   startedMany = [];
-  const fake: Pick<Calls, 'start' | 'startMany' | 'notices' | 'taken' | 'act'> = {
+  const fake: Pick<Calls, 'start' | 'startMany' | 'notices' | 'taken' | 'act' | 'chat'> = {
     start: (input) => {
       started.push(input);
       return Promise.resolve({ id: 'w1', repo: 'acme/api', number: 7, hours: 4, again: false });
@@ -28,6 +28,7 @@ beforeEach(async () => {
     notices: () => Promise.resolve({ items: [] }),
     taken: () => Promise.resolve({ ok: true as const }),
     act: () => Promise.resolve({ message: '' }),
+    chat: () => Promise.resolve({ thread: '' }),
   };
   watches.useCalls(fake);
 });

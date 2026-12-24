@@ -329,8 +329,8 @@ export async function route(msg: Message): Promise<void> {
     requests.awaitInvite({ channel: ch, ts, thread_ts: thr, text });
   } else if (!(await reviews.fromSlack(ch, tts, ts, text))) {
     // what they write under a message of the companion's in their own chat (a watch's notice) is an ask too
-    const about = inDm && thr ? watches.aboutThread(ch, thr) : '';
-    called(msg, 'task', () => tasks.start(ch, tts, ts, text, null, null, false, null, '', about));
+    const under = inDm && thr ? watches.aboutThread(ch, thr) : null;
+    called(msg, 'task', () => tasks.start(ch, tts, ts, text, null, null, false, null, '', under));
   }
 }
 

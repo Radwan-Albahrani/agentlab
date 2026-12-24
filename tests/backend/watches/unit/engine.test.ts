@@ -2563,7 +2563,47 @@ describe('the fix', () => {
     expect(store.hitRow(rig.d, hit)?.fixState).toBe('merged');
   });
 
-  test('a fix that changed since its review is not offered again: the owner merges it on GitHub if they want', async () => {
+  test('a fix the owner had changed is reviewed again once its chat is done, then offered at the new commit', async () => {
+    const { id, hit } = await fixWaiting();
+    const fix = () => store.hitRow(rig.d, hit);
+    const bot = rig.d.hasBot;
+    rig.d.hasBot = () => true;
+    rig.gh['pr view 131'] = prJson({
+      url: 'https://github.com/acme/api/pull/131',
+      author: { login: 'sara-gh' },
+      createdAt: iso(rig.ctx.clock),
+      headRefOid: 'h132',
+    });
+    const running = rig.d.chats.running.bind(rig.d.chats);
+    rig.d.chats.running = () => Promise.resolve(true); // still at it: more commits may come
+    await engine.release(rig.d, { watchId: id });
+    expect([fix()?.fixState, fix()?.fixContext?.sha]).toEqual(['waiting_owner', 'h131']);
+    rig.d.chats.running = running;
+    await engine.release(rig.d, { watchId: id });
+    expect([fix()?.fixState, fix()?.fixContext?.sha]).toEqual(['pr_open', 'h132']);
+    await engine.fix(rig.d, { watchId: id, hitId: hit }, noop);
+    const url = 'https://github.com/acme/api/pull/131#pullrequestreview-78';
+    expect(
+      rig.d.db
+        .select()
+        .from(handovers)
+        .all()
+        .map((h) => [h.number, h.state, h.id.endsWith('-review-1')]),
+    ).toEqual([
+      [131, 'open', true], // a hand-over of its own, never the first round's
+    ]);
+    rig.d.db.update(handovers).set({ state: 'done', verdict: 'approve', url }).run();
+    rig.gh['pulls/131/reviews/78'] = 'h132';
+    await engine.review(rig.d, { watchId: id, hitId: hit });
+    expect([fix()?.fixState, fix()?.fixContext?.sha, notices().at(-1)?.[2]]).toEqual([
+      'waiting_owner',
+      'h132',
+      ['merge', 'decline'],
+    ]);
+    rig.d.hasBot = bot;
+  });
+
+  test('a fix that changed since its review is not merged: it is said, and reviewed again', async () => {
     const { id, hit } = await fixWaiting();
     await engine.act(rig.d, {
       id,
@@ -2582,7 +2622,7 @@ describe('the fix', () => {
       'waiting_owner',
       [
         'fix',
-        "Didn't merge the fix for #123: it changed since it was reviewed. Merge it on GitHub if you still want it.",
+        "Didn't merge the fix for #123: it changed since it was reviewed. Reviewing the new commit.",
         ['decline'],
       ],
     ]);

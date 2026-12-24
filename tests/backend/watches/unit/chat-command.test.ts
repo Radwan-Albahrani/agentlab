@@ -29,7 +29,7 @@ beforeEach(async () => {
   taken = [];
   waiting = [];
   again = false;
-  const fake: Pick<Calls, 'start' | 'startMany' | 'notices' | 'taken' | 'act'> = {
+  const fake: Pick<Calls, 'start' | 'startMany' | 'notices' | 'taken' | 'act' | 'chat'> = {
     start: (input) => {
       started.push(input);
       return Promise.resolve({ id: 'w1', repo: 'acme/api', number: 7, hours: input.hours ?? 4, again });
@@ -54,6 +54,7 @@ beforeEach(async () => {
       acted.push(input);
       return Promise.resolve({ message: 'Merging.' });
     },
+    chat: () => Promise.resolve({ thread: '' }),
   };
   watchCalls = fake;
   watches.useCalls(fake);
@@ -389,9 +390,10 @@ test("the owner's reply under a notice in their own chat starts a task that know
   expect(begun).toHaveBeenCalledTimes(1);
   const call = begun.mock.calls[0] ?? [];
   expect(call.slice(0, 4)).toEqual(['D_OWNER', at, '900.1', 'explore and solve it']);
-  expect(call[9]).toContain('acme/api#7');
-  expect(call[9]).toContain('https://github.com/acme/api/pull/7');
-  expect(call[9]).toContain('> Seen: a TypeError in the map');
+  expect(call[9]?.watch).toBe('w1'); // whose own chat it goes on in
+  expect(call[9]?.about).toContain('acme/api#7');
+  expect(call[9]?.about).toContain('https://github.com/acme/api/pull/7');
+  expect(call[9]?.about).toContain('> Seen: a TypeError in the map');
 });
 
 test("the owner's reply in any other thread of their own chat starts a task too, with nothing to add", async () => {
@@ -404,5 +406,5 @@ test("the owner's reply in any other thread of their own chat starts a task too,
     text: 'and this?',
   });
   await Bun.sleep(5);
-  expect(begun.mock.calls.map((c) => [c[1], c[3], c[9]])).toEqual([['899.1', 'and this?', '']]);
+  expect(begun.mock.calls.map((c) => [c[1], c[3], c[9]])).toEqual([['899.1', 'and this?', null]]);
 });

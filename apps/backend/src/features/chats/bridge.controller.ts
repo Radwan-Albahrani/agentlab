@@ -1,6 +1,6 @@
 // The companion bridge into this agent's T3 (contracts' bridge.ts). Each companion has its own key
 // (~/.config/agent/bridge-keys/<name>.key), and the key says which companion calls: it starts chats as itself only,
-// sends to, stops and ends only the chats it started (or Docket granted it), and answers only the hand-overs it took.
+// sends to, stops and ends only the chats it started (or Docket granted it), writes in its PR watches' chats, and answers only the hand-overs it took.
 import { bridge, KEY_HEADER } from '@agentlab/core/bridge';
 import { wireSeconds, wireSecondsOrNull } from '@agentlab/core/wire-time';
 import { refuse, serve } from '@agentlab/platform/rpc/fastify';
@@ -37,9 +37,19 @@ export class ChatsBridgeController extends Context.Service<
       routes: (app, b) => {
         const callers = new WeakMap<FastifyRequest, string>();
         const caller = (req: FastifyRequest): string => callers.get(req) ?? '';
+        const only = (allowed: Effect.Effect<boolean>) =>
+          Effect.flatMap(allowed, (ok) =>
+            ok ? Effect.void : Effect.fail(refuse(403, 'not a chat this companion started')),
+          );
+        // a chat only it ends (archive, release)
+        const started = (req: FastifyRequest, thread: string) =>
+          only(rules.owns(b.features.chats, caller(req), thread));
+        // a chat it writes in: one it started, or the own chat of one of its PR watches
         const mine = (req: FastifyRequest, thread: string) =>
-          Effect.flatMap(rules.owns(b.features.chats, caller(req), thread), (owns) =>
-            owns ? Effect.void : Effect.fail(refuse(403, 'not a chat this companion started')),
+          only(
+            Effect.flatMap(rules.owns(b.features.chats, caller(req), thread), (owns) =>
+              owns || !b.watching ? Effect.succeed(owns) : b.watching(thread, caller(req)),
+            ),
           );
         app.register((scope, _opts, done) => {
           // a Promise hook that answers must resolve with the reply
@@ -95,7 +105,7 @@ export class ChatsBridgeController extends Context.Service<
           serve(scope, bridge.archive, (input, req) =>
             run(
               Effect.gen(function* archive() {
-                yield* mine(req, input.thread);
+                yield* started(req, input.thread);
                 yield* t3().archive(input.thread).pipe(failing());
                 yield* b.features.chats.archived(input.thread, ctx.now());
                 return { ok: true as const };
@@ -105,7 +115,7 @@ export class ChatsBridgeController extends Context.Service<
           serve(scope, bridge.release, (input, req) =>
             run(
               Effect.gen(function* release() {
-                yield* mine(req, input.thread);
+                yield* started(req, input.thread);
                 yield* Effect.promise(() => b.releasing(input.thread));
                 return { releasing: input.thread };
               }),
