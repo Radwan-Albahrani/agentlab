@@ -57,6 +57,8 @@ export const InboxDocketLayer = Layer.mergeAll(InboxDocketController.layer, Inbo
 export {
   InboxDocketClient,
   type DocketApi,
+  type DocketEnded,
+  type DocketWorking,
   type DocketListeners,
   type DocketNeeds,
   type Forwarded,

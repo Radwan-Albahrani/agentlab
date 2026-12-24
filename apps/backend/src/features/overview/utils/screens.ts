@@ -32,6 +32,8 @@ import { AGENT_STACK, byDomain, byStack, healthy, stackRow } from '@/core/utils/
 import { count, needs, waiting } from '@/features/inbox/index.ts';
 import { now as clockNow } from '@/core/utils/clock.ts';
 import { text as asText } from '@/core/utils/shapes.ts';
+import { watchOver } from '@agentlab/core/watch';
+import { working } from './working.ts';
 import type { Companion } from '@/features/companions/index.ts';
 import type { Snapshot } from '@/core/host-client.ts';
 import { reviewSummary } from '@/features/companions/index.ts';
@@ -179,6 +181,7 @@ export const ACTIVITY_FILTERS = ['all', 'storage', 'companions', 'agents', 'depl
 export const ACTIVITY_PAGE = 25;
 
 function groupOf(e: Json): string {
+  if (typeof e['group'] === 'string') return e['group']; // an agent's run or watch says so itself
   if (e['source'] !== 'server' || e['kind'] === 'companion') return 'companions';
   for (const [g, kinds] of Object.entries(ACTIVITY_GROUPS)) if (kinds.has(String(e['kind']))) return g;
   return 'agents';
@@ -186,9 +189,9 @@ function groupOf(e: Json): string {
 
 // The feed, newest first: the viewer's own companions' events (an admin sees no one else's: they hold the owner's
 // private words and the messages sent) and, for an admin, the server's (storage, deploys, secrets, restarts; never its
-// rescans), at most `each` of every source, each with the filter it falls under.
-function feed(v: View, comps: Companion[], snapshot: Snapshot, each: number): Json[] {
-  const events: Json[] = [];
+// rescans), at most `each` of every source, with `others`, each with the filter it falls under.
+function feed(v: View, comps: Companion[], snapshot: Snapshot, each: number, others: Json[] = []): Json[] {
+  const events: Json[] = [...others];
   for (const c of comps) {
     if (!mineCompanion(v.ctx, c.name)) continue;
     for (const e of c.events.slice(0, each)) if (e.kind !== 'live') events.push({ ...e, source: c.name });
@@ -201,9 +204,50 @@ function feed(v: View, comps: Companion[], snapshot: Snapshot, each: number): Js
     .sort((a, b) => Number(b['at'] ?? 0) - Number(a['at'] ?? 0));
 }
 
+const VERDICT_WORDS = {
+  verified: 'Verified',
+  partly: 'Partly verified',
+  unverified: 'Not verified',
+  failed: 'Didn’t work',
+  '': '',
+} as const;
+
+// How the viewer's own agents' runs and watches ended: what finished while they were away.
+async function finished(v: View): Promise<Json[]> {
+  const [docket, watches] = await Promise.all([v.docket.ended(v.identity), ownWatches(v)]);
+  const out: Json[] = (docket?.runs ?? [])
+    .filter((r) => shown(v.ctx, agentKey(r.agent)))
+    .map((r) => ({
+      at: r.at,
+      kind: r.stage,
+      title: `${r.identifier} ${r.title}`,
+      ok: r.stage !== 'failed',
+      source: r.agent,
+      group: 'agents',
+      href: `/docket/${r.identifier}`,
+    }));
+  for (const [agent, list] of watches) {
+    for (const w of list) {
+      if (!watchOver(w.state)) continue;
+      out.push({
+        at: w.log.at(-1)?.at ?? w.endsAt,
+        kind: 'watch',
+        title: `${w.repo.split('/').pop()}#${w.number} ${w.title}`,
+        detail: VERDICT_WORDS[w.verdict] || w.why,
+        ok: w.verdict !== 'failed',
+        source: agent,
+        group: 'agents',
+        href: `/agents/${agent}?watch=${encodeURIComponent(w.id)}#watches`,
+      });
+    }
+  }
+  return out;
+}
+
 // A page of the whole feed (25 to a page, counted from 0) under one filter, with every filter's count.
 export async function activity(v: View, show: string, page: number): Promise<Json> {
-  let events = feed(v, shownCompanions(v), await v.services.host.snapshot(), 200);
+  const [snapshot, ended] = await Promise.all([v.services.host.snapshot(), finished(v)]);
+  let events = feed(v, shownCompanions(v), snapshot, 200, ended);
   const counts: Record<string, number> = { all: events.length };
   for (const f of ACTIVITY_FILTERS.slice(1)) {
     counts[f] = events.filter((e) => (f === 'failed' ? e['ok'] === false : e.group === f)).length;
@@ -266,10 +310,10 @@ export function search(v: View, q: string): Json {
   return { results: found };
 }
 
-// How busy each of the viewer's own agents is, as counts read from its T3 database (cheap: the page polls it every few
-// seconds). Never what the chats are about, and never someone else's agent, admins included.
+// How busy each of the viewer's own agents is, as counts read from its T3 database, with what else goes on for them
+// (working.ts). The page polls it every few seconds, so all of it is kept answers. Never someone else's, admins included.
 export async function now(v: View): Promise<Json> {
-  if (!shown(v.ctx, 'overview.now')) return { agents: [] };
+  if (!shown(v.ctx, 'overview.now')) return { agents: [], runs: [], rows: [], covered: [] };
   await ownT3Ready(v);
   const own = shownProfiles(v.ctx).filter((p) => mine(v.ctx, p));
   const agents = own.map((p) => {
@@ -279,7 +323,7 @@ export async function now(v: View): Promise<Json> {
     const chats = live.chats.map((c) => ({ ...c, link: v.services.t3.threadLink(p, c.thread) || chat }));
     return { name: p, chat, ...live, chats };
   });
-  return { agents, at: clockNow() };
+  return { agents, ...(await working(v)), at: clockNow() };
 }
 
 // The decisions waiting on this person at their own companions, one per case (its task, else the decision itself), as
@@ -327,7 +371,7 @@ export async function changes(v: View): Promise<Record<string, string>> {
   const seen = snapshot.containers.items.map((r) => [r.name, r.state, healthy(r)]); // not when the watcher looked
   const out: Record<string, string> = {
     nav: fingerprint(await nav(v)),
-    now: fingerprint((await now(v))['agents']),
+    now: fingerprint({ ...(await now(v)), at: 0 }),
     overview: fingerprint({ ...home, stacks: seen }, calm),
   };
   for (const c of shownCompanions(v)) {

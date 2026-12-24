@@ -1,4 +1,5 @@
 // run_view and run_requests: reads and writes only, runs as stored (the agent's last report, no request shown over it).
+import { RUNNING } from '@agentlab/core/docket-model';
 import { and, asc, count, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import { Database } from '@/core/database.ts';
@@ -35,6 +36,8 @@ export interface RunViewStore {
   save(id: string, patch: Partial<RunRow>): void;
   // every run in `stage`
   inStage(stage: string): string[];
+  // every run its agent last reported as running
+  running(): RunRow[];
   addRequest(row: RequestRow): void;
   request(id: string): RequestRow | undefined;
   saveRequest(id: string, patch: RequestPatch): void;
@@ -119,6 +122,13 @@ export class RunsViewRepository extends Context.Service<RunsViewRepository, RunV
           .where(eq(runView.stage, stage as never))
           .all()
           .map((r) => r.id),
+      running: () =>
+        db
+          .select()
+          .from(runView)
+          .where(inArray(runView.stage, [...RUNNING]))
+          .all()
+          .map(toRun),
       addRequest: (row) => {
         db.insert(runRequests).values(row).run();
       },

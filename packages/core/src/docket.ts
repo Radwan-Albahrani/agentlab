@@ -286,6 +286,33 @@ export const Board = z.object({
 });
 export type Board = z.infer<typeof Board>;
 
+// A running run's card, with the id the run has in its agent (a PR watch's fix runs under its problem's id).
+export const WorkingRun = z.object({ run: Id, card: IssueCard });
+export type WorkingRun = z.infer<typeof WorkingRun>;
+
+// A companion the viewer @mentioned that has not answered yet.
+export const WorkingMention = z.object({
+  id: Id,
+  identifier: z.string(),
+  title: z.string(),
+  agent: z.string(),
+  companion: z.string(),
+  thread: z.string(),
+  started: z.boolean(),
+  asked: z.number(),
+});
+export type WorkingMention = z.infer<typeof WorkingMention>;
+
+// A run of the viewer's own agents that ended: merged, stopped or failed.
+export const EndedRun = z.object({
+  identifier: z.string(),
+  title: z.string(),
+  agent: z.string(),
+  stage: z.enum(['merged', 'stopped', 'failed']),
+  at: z.number(),
+});
+export type EndedRun = z.infer<typeof EndedRun>;
+
 export const CommentAuthor = z.union([
   Actor,
   z.object({ kind: z.literal('linear'), id: z.string(), name: z.string() }),
@@ -444,6 +471,20 @@ export const docket = {
     path: '/api/docket/inbox',
     input: z.object({}),
     output: z.object({ unread: z.number().int(), items: z.array(Notice) }),
+  }),
+  // What runs now on every board the viewer is on, and their companions @mentioned and not yet answered
+  working: call({
+    method: 'GET',
+    path: '/api/docket/working',
+    input: z.object({}),
+    output: z.object({ runs: z.array(WorkingRun), mentions: z.array(WorkingMention) }),
+  }),
+  // The runs of the viewer's own agents that ended, newest first
+  ended: call({
+    method: 'GET',
+    path: '/api/docket/ended',
+    input: z.object({}),
+    output: z.object({ runs: z.array(EndedRun) }),
   }),
   // Home's Needs-you rows, one per thing: what waits on the viewer, and their newest notices
   needs: call({

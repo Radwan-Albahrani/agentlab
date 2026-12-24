@@ -10,6 +10,7 @@ import { IssuesService } from '@/features/issues/index.ts';
 import { RunsAskService } from '@/features/runs/index.ts';
 import { NoticeNotFound } from './errors.ts';
 import { InboxNoticesService } from './notices.service.ts';
+import { InboxWorkingService } from './working.service.ts';
 
 const REFUSED = { NoticeNotFound: 404 } as const;
 
@@ -24,12 +25,19 @@ export class InboxNoticesController extends Context.Service<
     const issues = yield* IssuesService;
     const notices = yield* InboxNoticesService;
     const runs = yield* RunsAskService;
+    const now = yield* InboxWorkingService;
     const answer = yield* Answer;
     const run = yield* Runner;
     return {
       routes: (app, viewer) => {
         serve(app, docket.inbox, (_i, req) =>
           run.promise(answer.answeredWith('docket.inbox.list', notices.docketInbox(viewer(req).email), REFUSED)),
+        );
+        serve(app, docket.working, (_i, req) =>
+          run.promise(answer.answeredWith('docket.inbox.working', now.working(viewer(req).email), REFUSED)),
+        );
+        serve(app, docket.ended, (_i, req) =>
+          run.promise(answer.answeredWith('docket.inbox.ended', now.ended(viewer(req).email), REFUSED)),
         );
         serve(app, docket.needs, (_i, req) => {
           const email = viewer(req).email;
@@ -70,6 +78,8 @@ export class InboxNoticesController extends Context.Service<
   }),
 }) {
   static readonly layer = Layer.effect(this, this.make).pipe(
-    Layer.provide(Layer.mergeAll(InboxNoticesService.layer, RunsAskService.layer, Answer.layer)),
+    Layer.provide(
+      Layer.mergeAll(InboxNoticesService.layer, InboxWorkingService.layer, RunsAskService.layer, Answer.layer),
+    ),
   );
 }
