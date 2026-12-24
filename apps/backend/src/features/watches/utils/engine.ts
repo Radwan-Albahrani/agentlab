@@ -302,6 +302,7 @@ class Missing {
 const whyOf = (got: unknown, otherwise: string): string => (got instanceof Missing ? got.why : otherwise);
 
 export const REMIND_START_MS = 2 * MINUTE_MS; // a reminder's turn has this long to start before it counts as unanswered
+export const WAKE_START_MS = 2 * MINUTE_MS; // the turn that a helper's end wakes the chat for has this long to start
 export const RETRY_AFTER_MS = 2 * MINUTE_MS; // a turn a provider error or an interruption cut is tried again after this
 export const LIMIT_AFTER_MS = 2 * MINUTE_MS; // a usage limit's wait ends this long after the reset: the waits feature's "continue" is in by then
 const LIMIT_UNKNOWN_MS = HOUR_MS; // a limit that says nothing of its reset is taken to reset this long after the stop (as the waits do)
@@ -354,21 +355,33 @@ interface FileWait {
   what: string;
 }
 
-// Waits for the chat to end and hands back its file. When it is missing after the turn: one reminder, whose turn has
+// The chats this one started that still have a run going: its turn may end while they work, and their end wakes it.
+async function helpersOf(d: WatchDeps, thread: string): Promise<string[]> {
+  const runs = await d.chats.runs(thread).catch(() => undefined);
+  return [...new Set(runs?.going.map((r) => r.thread).filter((t) => t !== thread))];
+}
+
+// Waits for the chat and the helpers it started to end and hands back its file. When it is missing then: one reminder, whose turn has
 // REMIND_START_MS to start and then the cap to finish; a Missing (with why) when still not there. A turn a provider
 // error or an interruption cut is tried again once, from the top of its step, after RETRY_AFTER_MS (Later). 'late'
-// when the chat ran past its cap (it is stopped); STOPPED once the owner stopped the watch (a look into a claim runs
+// when the chat ran past its cap (it is stopped, its helpers too); STOPPED once the owner stopped the watch (a look into a claim runs
 // after the window ends, so only a Stop ends a step).
 async function fileOf(d: WatchDeps, thread: string, path: string, o: FileWait): Promise<unknown> {
   let remindedAt: number | undefined = o.reminded ? d.ctx.now() : undefined;
   let after = o.reminded ? o.sinceMs : 0; // a turn ended after this is the reminder's (a reminder from before a crash: its start is unknown)
   let answered = false; // the reminder's turn was seen running, or ended after it was sent
+  let helpedAt: number | undefined; // a helper was last seen working then, and the chat has not run since
   const missing = async (why: string, retry: boolean): Promise<Missing> => {
     if (retry && !o.retried) {
       await o.checkpoint({ sent: false, reminded: false, retried: true });
       throw new Later(d.ctx.now() + RETRY_AFTER_MS);
     }
     return new Missing(why);
+  };
+  const stopLate = async (): Promise<'late'> => {
+    const helpers = await helpersOf(d, thread);
+    for (const chat of [thread, ...helpers]) await d.chats.stop(chat).catch(() => undefined);
+    return 'late';
   };
   // A usage limit is no failure: the step goes back to the queue until the reset and looks again, its cap's clock
   // starting then, the watch saying when.
@@ -385,14 +398,19 @@ async function fileOf(d: WatchDeps, thread: string, path: string, o: FileWait): 
     if ((store.watchRow(d, o.watchId)?.state ?? 'stopped') === 'stopped') return STOPPED;
     if (await d.chats.running(thread)) {
       answered ||= remindedAt !== undefined;
-      if (d.ctx.now() - o.sinceMs > o.capMs) {
-        await d.chats.stop(thread).catch(() => undefined);
-        return 'late';
-      }
+      helpedAt = undefined;
+      if (d.ctx.now() - o.sinceMs > o.capMs) return stopLate();
       await pause(d.stopped, d.pollMs);
       continue;
     }
     if (d.files.exists(path)) return readJsonLoose(path) ?? { unreadable: true };
+    const helping = (await helpersOf(d, thread)).length > 0;
+    if (helping) helpedAt = d.ctx.now();
+    if (helpedAt !== undefined && d.ctx.now() - helpedAt < WAKE_START_MS) {
+      if (d.ctx.now() - o.sinceMs > o.capMs) return stopLate();
+      await pause(d.stopped, d.pollMs);
+      continue;
+    }
     if (remindedAt === undefined) {
       const ended = await endOf(d, thread, path, o.sinceMs);
       if (ended?.limit !== undefined) return waitOutLimit(ended.limit);
