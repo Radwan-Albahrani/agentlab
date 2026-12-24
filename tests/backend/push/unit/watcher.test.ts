@@ -19,6 +19,7 @@ import {
   type WatchOf,
 } from '#backend/src/features/chats/index.ts';
 import { PushWatcherService, type Ping, type WatcherApi } from '#backend/src/features/push/index.ts';
+import { HOURLY_CAP } from '#backend/src/features/push/utils/watch.ts';
 import { editCluster, t3Db, testHub, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
 // thread payloads as T3 writes them: started by the owner, by a tool (a worker), or a subagent of another chat
@@ -56,11 +57,15 @@ const add = (rows: T3Rows): void => {
   addT3(db, rows);
 };
 
-// The watcher over the hub's own settings and record of what was sent
+// The watcher over the hub's own settings and record of what was sent; its web pushes go to the harness's background
 const watcherOf = (t3: T3ActivityApi, owner: (agent: string) => string, deliver: (p: Ping) => Promise<unknown>) =>
   Effect.runSync(
     Effect.service(PushWatcherService).pipe(
-      Effect.provide(PushWatcherService.layer({ t3, owner, deliver }).pipe(Layer.provide(t.hub.pushLayer))),
+      Effect.provide(
+        PushWatcherService.layer({ t3, owner, deliver, webPush: (d) => t.background.webPush(d) }).pipe(
+          Layer.provide(t.hub.pushLayer),
+        ),
+      ),
     ),
   );
 
@@ -222,6 +227,57 @@ describe('pings', () => {
     await Effect.runPromise(watcher.check('lab'));
     expect(sent.map((p) => p.title)).toEqual(['❌ Failed · lab']); // only the real failure
     expect(watcher.jobs.get('lab')?.size ?? 0).toBe(0);
+  });
+});
+
+describe('browser pushes', () => {
+  const SUB = { endpoint: 'https://push.example.com/send/lab', keys: { p256dh: 'x'.repeat(12), auth: 'x'.repeat(12) } };
+  let pinged: Ping[];
+  let watcher: WatcherApi;
+  beforeEach(() => {
+    pinged = [];
+    Effect.runSync(t.hub.push.subscribe('sara@example.com', SUB));
+    watcher = watcherOf(
+      t.hub.t3,
+      () => 'sara@example.com',
+      (p) => {
+        pinged.push(p);
+        return Promise.resolve();
+      },
+    );
+    add({});
+  });
+
+  const failed = (ids: string[]): T3Rows => ({
+    projects: [{ projectId: 'p', title: 'web' }],
+    threads: ids.map((id) => ({ threadId: id, projectId: 'p', title: `chat ${id}`, payload: PAYLOADS.user })),
+    runs: ids.map((id) => ({
+      runId: `r-${id}`,
+      threadId: id,
+      status: 'failed',
+      requestedAt: ago(30),
+      completedAt: ago(10),
+    })),
+  });
+
+  test('a finished chat reaches the browser with its title and no words of the chat, with no iPhone or a muted one', async () => {
+    t.hub.push.update('sara@example.com', { device_key: 'sarakey', muted: true });
+    await Effect.runPromise(watcher.check('lab'));
+    add(failed(['a']));
+    await Effect.runPromise(watcher.check('lab'));
+    await Effect.runPromise(watcher.check('lab'));
+    expect(pinged).toEqual([]);
+    expect(t.background.pushes.map((p) => [p.person, p.case, p.message['title'], p.message['body']])).toEqual([
+      ['sara@example.com', 'chat/a', '❌ Failed · lab', 'chat a'],
+    ]);
+  });
+
+  test('the hourly cap holds browsers and the iPhone alike', async () => {
+    t.hub.push.update('sara@example.com', { device_key: 'sarakey' });
+    await Effect.runPromise(watcher.check('lab'));
+    add(failed(Array.from({ length: HOURLY_CAP + 5 }, (_, i) => `c${i}`)));
+    await Effect.runPromise(watcher.check('lab'));
+    expect([pinged.length, t.background.pushes.length]).toEqual([HOURLY_CAP, HOURLY_CAP]);
   });
 });
 

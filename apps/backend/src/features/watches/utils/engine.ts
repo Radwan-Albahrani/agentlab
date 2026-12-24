@@ -2119,7 +2119,9 @@ function offer(d: store.Store, watchId: string, hitId: string): void {
   const c = hit?.fixContext;
   if (hit?.fixState !== 'reviewed' || !c?.pr) return;
   if (store.moveFixRow(d, hit.id, { type: 'offered' }) === 'changes_asked')
-    store.notify(d, watchId, 'fix', prompts.say.adoptedChanges(must(d, watchId), c.adopted?.by ?? '', c.pr.url));
+    store.notify(d, watchId, 'fix', prompts.say.adoptedChanges(must(d, watchId), c.adopted?.by ?? '', c.pr.url), [], {
+      tone: 'warn',
+    });
   else fixCard(d, must(d, watchId), hit.id);
 }
 

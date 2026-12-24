@@ -1,7 +1,7 @@
 // The `watch` command: the owner's PR watches from T3, through the Accounts app on loopback with the agent's Accounts
-// key (the same owner routes the hub uses). A watch started here tells the owner in their own chat. Allowing a watch's plan (the
-// connectors its checks read, a release call that isn't read-only), a merge or an undo is the owner's, signed by the hub
-// or their chat app, so never from here.
+// key (the same owner routes the hub uses). What a watch started here finds reaches the owner through their companion, or
+// the hub's pushes. Allowing a watch's plan (the connectors its checks read, a release call that isn't read-only), a
+// merge or an undo is the owner's, signed by the hub or their chat app, so never from here.
 import { CallError, type Client } from '@agentlab/core';
 import { watchOver, type ActInput, type watchOwner, type Verdict, type WatchView } from '@agentlab/core/watch';
 import { prRef } from '@agentlab/core/pull-rules';
@@ -13,6 +13,8 @@ export const USAGE = `watch <PR link or owner/repo#N> [hours]    watch a PR to p
 watch <PR> <PR> ... [hours]               several PRs at once: one Allow, one shared check
 watch list                                show the watches and what each is doing
 watch stop|check|retry <watch>            stop it, check now, retry after an error
+watch stop <watch> all                    stop every PR started with it
+watch decline <watch>                     turn down the fix it offers (Merge stays on the hub)
 watch extend <watch> <hours>              watch longer (no limit; it also waits out a usage limit)
 watch answer <watch> <how you check production>
 <watch> is a watch's id, its PR link, or owner/repo#N.`;
@@ -43,7 +45,34 @@ export function line(w: WatchView, now: number): string {
   );
   const c = w.checks;
   const checks = c.count || c.missed ? `\n    ${checksLine(w, now)}` : '';
-  return `${w.id}  ${w.repo}#${w.number}  ${w.state.replace('_', ' ')}${need}${when}${verdict}  ${w.title}${claims.join('')}${checks}`;
+  const more = [...w.hits.flatMap(issueLines), ...needLines(w), ...(w.hub ? [w.hub] : [])];
+  const rest = more.map((l) => `\n    ${l}`).join('');
+  return `${w.id}  ${w.repo}#${w.number}  ${w.state.replace('_', ' ')}${need}${when}${verdict}  ${w.title}${claims.join('')}${checks}${rest}`;
+}
+
+// An issue still open, with its fix PR and where that stands.
+function issueLines(h: WatchView['hits'][number]): string[] {
+  const fix = h.fix;
+  if (fix?.state === 'confirmed' || fix?.state === 'dismissed') return [];
+  const pr = fix?.pr ? ` ${fix.pr.url}` : '';
+  return [`issue: ${h.title}${fix ? ` (fix ${fix.state.replace('_', ' ')}${pr})` : ''}`];
+}
+
+const NEEDED: Record<NonNullable<WatchView['need']>['kind'], (w: WatchView) => string> = {
+  confirm: () => 'allow what its checks read, on the hub',
+  signin: (w) => `sign in to ${w.need?.server || 'the connector'} again, on the hub’s Accounts page`,
+  connect: (w) => `connect ${w.need?.server || 'the connector'}, on the hub’s Accounts page`,
+  no_signal: (w) => `say how you check production: watch answer ${w.id} <how>`,
+  error: (w) => `watch retry ${w.id}`,
+};
+
+// What the watch waits on its owner for.
+function needLines(w: WatchView): string[] {
+  const held = w.state === 'needs_you' && w.need ? [NEEDED[w.need.kind](w)] : [];
+  const merges = w.hits.flatMap((h) => (h.fix?.state === 'waiting_owner' ? [h.fix.pr?.url ?? h.title] : []));
+  return [...held, ...merges.map((pr) => `merge ${pr} on the hub, or watch decline ${w.id}`)].map(
+    (what) => `needs you: ${what}`,
+  );
 }
 
 // How its scheduled checks went: how many, on which model, the last one, and any missed.
@@ -83,6 +112,15 @@ export async function watchOf(api: WatchCalls, args: string[], now: number): Pro
   }
   if (verb === 'confirm')
     throw new Error('a watch’s plan is allowed by the owner, on the hub or with its button in chat');
+  if (verb === 'decline') {
+    if (!target) throw new Error(`watch decline needs a watch\n${USAGE}`);
+    const w = pick((await api.list({})).watches, target);
+    const offered = w.hits.filter((h) => h.fix?.state === 'waiting_owner' || h.fix?.state === 'changes_asked');
+    if (!offered.length) throw new Error(`${w.repo}#${w.number} offers no fix to turn down`);
+    const said: string[] = [];
+    for (const h of offered) said.push((await api.act({ id: w.id, action: 'decline', hit: h.id, by: BY })).message);
+    return said.join('\n');
+  }
   const simple = ['stop', 'check', 'retry'] as const;
   if ((simple as readonly string[]).includes(verb) || verb === 'extend' || verb === 'answer') {
     if (!target) throw new Error(`watch ${verb} needs a watch\n${USAGE}`);
@@ -92,7 +130,8 @@ export async function watchOf(api: WatchCalls, args: string[], now: number): Pro
     else if (verb === 'answer') {
       if (!rest.length) throw new Error('watch answer needs how you check production');
       input = { id, action: 'answer', text: rest.join(' '), by: BY };
-    } else input = { id, action: verb as (typeof simple)[number], by: BY };
+    } else if (verb === 'stop' && rest[0] === 'all') input = { id, action: 'stop', all: true, by: BY };
+    else input = { id, action: verb as (typeof simple)[number], by: BY };
     return (await api.act(input)).message;
   }
   // `watch <PR> <PR> ... [hours]`: several PRs are one batch under one shared check
