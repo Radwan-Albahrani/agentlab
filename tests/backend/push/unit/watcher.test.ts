@@ -1,5 +1,6 @@
 // The phone pings (hub/tests/test_hub.py Pings): the loop that reads each agent's T3 database, on agent lab's own T3
 // database, which its fake Accounts app reads (it has none of its own otherwise), and on the host agent's Accounts app.
+import type { Note, Outcome } from '@agentlab/core/notify';
 import { runtime } from '@agentlab/core/runtime';
 import type { Payload } from '@agentlab/t3/db';
 import { watch } from '@agentlab/t3/db/watch';
@@ -18,7 +19,12 @@ import {
   type T3ActivityApi,
   type WatchOf,
 } from '#backend/src/features/chats/index.ts';
-import { PushWatcherService, type Ping, type WatcherApi } from '#backend/src/features/push/index.ts';
+import {
+  PushWatcherService,
+  type Ping,
+  type WatcherApi,
+  type WatcherOptions,
+} from '#backend/src/features/push/index.ts';
 import { HOURLY_CAP } from '#backend/src/features/push/utils/watch.ts';
 import { editCluster, t3Db, testHub, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
@@ -58,11 +64,16 @@ const add = (rows: T3Rows): void => {
 };
 
 // The watcher over the hub's own settings and record of what was sent; its web pushes go to the harness's background
-const watcherOf = (t3: T3ActivityApi, owner: (agent: string) => string, deliver: (p: Ping) => Promise<unknown>) =>
+const watcherOf = (
+  t3: T3ActivityApi,
+  owner: (agent: string) => string,
+  deliver: (p: Ping) => Promise<unknown>,
+  more: Pick<WatcherOptions, 'notes' | 'page'> = {},
+) =>
   Effect.runSync(
     Effect.service(PushWatcherService).pipe(
       Effect.provide(
-        PushWatcherService.layer({ t3, owner, deliver, webPush: (d) => t.background.webPush(d) }).pipe(
+        PushWatcherService.layer({ t3, owner, deliver, webPush: (d) => t.background.webPush(d), ...more }).pipe(
           Layer.provide(t.hub.pushLayer),
         ),
       ),
@@ -278,6 +289,124 @@ describe('browser pushes', () => {
     add(failed(Array.from({ length: HOURLY_CAP + 5 }, (_, i) => `c${i}`)));
     await Effect.runPromise(watcher.check('lab'));
     expect([pinged.length, t.background.pushes.length]).toEqual([HOURLY_CAP, HOURLY_CAP]);
+  });
+});
+
+describe('notes an agent sends its owner', () => {
+  const SUB = { endpoint: 'https://push.example.com/send/lab', keys: { p256dh: 'x'.repeat(12), auth: 'x'.repeat(12) } };
+  const PERSON = 'sara@example.com';
+  let pinged: Ping[];
+  let waiting: Note[];
+  let taken: [string, Outcome][];
+  let answers: boolean; // whether the agent hears what came of a note
+  let watcher: WatcherApi;
+  beforeEach(() => {
+    pinged = [];
+    waiting = [];
+    taken = [];
+    answers = true;
+    watcher = watcherOf(
+      t.hub.t3,
+      () => PERSON,
+      (p) => {
+        pinged.push(p);
+        return Promise.resolve();
+      },
+      {
+        page: (p) => `https://hub.example.com/agents/${p}`,
+        notes: {
+          pending: () => Promise.resolve([...waiting]),
+          taken: (_p, id, outcome) => {
+            if (!answers) return Promise.reject(new Error('the agent restarts'));
+            taken.push([id, outcome]);
+            waiting = waiting.filter((n) => n.id !== id);
+            return Promise.resolve();
+          },
+        },
+      },
+    );
+    t.hub.push.update(PERSON, { device_key: 'sarakey' });
+    add({});
+  });
+
+  const note = (more: Partial<Note> = {}): Note => ({
+    id: 'n1',
+    thread: 'mine',
+    title: '',
+    text: 'The deploy is live.',
+    urgent: false,
+    quiet: false,
+    link: '',
+    created: Date.now() - 700_000,
+    ...more,
+  });
+
+  const finished: T3Rows = {
+    projects: [{ projectId: 'p', title: 'web' }],
+    threads: [
+      { threadId: 'mine', projectId: 'p', title: 'mine', payload: PAYLOADS.user },
+      { threadId: 'other', projectId: 'p', title: 'other', payload: PAYLOADS.user },
+    ],
+    runs: [
+      { runId: 'r1', threadId: 'mine', status: 'completed', requestedAt: ago(1200), completedAt: ago(600) },
+      { runId: 'r2', threadId: 'other', status: 'completed', requestedAt: ago(1200), completedAt: ago(600) },
+    ],
+  };
+
+  test('goes to the owner’s iPhone and browsers once, and its chat’s run pings no second time', async () => {
+    Effect.runSync(t.hub.push.subscribe(PERSON, SUB));
+    await Effect.runPromise(watcher.check('lab'));
+    add(finished);
+    waiting = [note({ quiet: true })];
+    answers = false;
+    expect(Effect.runPromise(watcher.check('lab'))).rejects.toThrow('the agent restarts');
+    answers = true;
+    await Effect.runPromise(watcher.check('lab'));
+    await Effect.runPromise(watcher.check('lab'));
+    expect(taken).toEqual([['n1', { phone: 'sent', browsers: 1, finished: 'every' }]]);
+    expect(pinged.map((p) => [p.kind, p.title, p.body, p.level])).toEqual([
+      ['note', '🔔 lab', 'The deploy is live.', 'passive'],
+      ['done', '✅ Done · lab', 'Finished.', 'active'], // the other chat's alone
+    ]);
+    expect(t.background.pushes.map((p) => [p.case, p.message['silent']])).toEqual([
+      ['note/n1', true],
+      ['chat/other', undefined],
+    ]);
+  });
+
+  test('“when the agent says so” stops finished pushes, not failures, and notes still go', async () => {
+    t.hub.push.update(PERSON, { finished: 'agent' });
+    await Effect.runPromise(watcher.check('lab'));
+    add(finished);
+    add({ runs: [{ runId: 'r3', threadId: 'other', status: 'failed', requestedAt: ago(30), completedAt: ago(10) }] });
+    add({
+      threads: [{ threadId: 'third', projectId: 'p', title: 'third', payload: PAYLOADS.user }],
+      runs: [{ runId: 'r4', threadId: 'third', status: 'interrupted', requestedAt: ago(1200), completedAt: ago(600) }],
+    });
+    waiting = [note({ urgent: true, title: 'Ship', link: 'https://example.com/pr/1' })];
+    await Effect.runPromise(watcher.check('lab'));
+    expect(pinged.map((p) => [p.kind, p.title, p.level])).toEqual([
+      ['note', '🔔 Ship', 'timeSensitive'],
+      ['failed', '❌ Failed · lab', 'timeSensitive'],
+    ]);
+    expect(pinged[0]?.url).toBe('https://example.com/pr/1');
+    expect(taken[0]?.[1].finished).toBe('agent');
+  });
+
+  test('says when the phone is muted or nothing is linked, and links to the agent’s page with no chat', async () => {
+    t.hub.push.update(PERSON, { muted: true });
+    waiting = [note()];
+    await Effect.runPromise(watcher.check('lab'));
+    expect(taken).toEqual([['n1', { phone: 'muted', browsers: 0, finished: 'every' }]]);
+
+    t.hub.push.update(PERSON, { muted: false, device_key: '' });
+    Effect.runSync(t.hub.push.subscribe(PERSON, SUB));
+    waiting = [note({ id: 'n2', thread: '' })];
+    await Effect.runPromise(watcher.check('lab'));
+    expect(taken[1]).toEqual(['n2', { phone: 'none', browsers: 1, finished: 'every' }]);
+    expect(t.background.pushes.at(-1)?.message['url']).toBe('https://hub.example.com/agents/lab');
+    expect(t.hub.push.history(PERSON)[0]).toMatchObject({ kind: 'note', body: 'The deploy is live.', ok: true });
+    expect(pinged).toEqual([]);
   });
 });
 

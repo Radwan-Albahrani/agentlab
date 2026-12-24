@@ -76,6 +76,7 @@ import { GithubGhClient } from '@/features/github/index.ts';
 import { KeepaliveLayer, KeepaliveJobs, KeepaliveController, usagePing } from '@/features/keepalive/index.ts';
 import { MentionsService, mentionRun } from '@/features/mentions/index.ts';
 import { ModelsController, ModelsJobs, ModelsLive, ModelsService, ModelsT3Service } from '@/features/models/index.ts';
+import { NotifyController } from '@/features/notify/index.ts';
 import { PairingController } from '@/features/pairing/index.ts';
 import { QaKitsController, QaKitsJobs, QaKitsLayer } from '@/features/qa-kits/index.ts';
 import { ReviewsChatController, ReviewsRunService, ReviewsService } from '@/features/reviews/index.ts';
@@ -194,6 +195,7 @@ export const accountsLayer = (ctx: Ctx, db: Db, queues: Queues) => {
     ReviewsService.layer,
     ReviewsRunService.layer.pipe(Layer.provide(runStagesLayer)),
     ReviewsChatController.layer,
+    NotifyController.layer,
     KeepaliveLayer,
     QaKitsLayer,
     WaitsJobs.layer,
@@ -380,6 +382,7 @@ export const accountsApp = (queues: Queues) =>
       yield* AgentLinkCompanionsController,
       yield* QaKitsController,
       yield* ReviewsChatController,
+      yield* NotifyController,
     ];
     const waitsController = yield* WaitsController;
     useCompanions(records);

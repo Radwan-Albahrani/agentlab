@@ -4,7 +4,15 @@
 import { HUB_KEY_FILE } from '@agentlab/core/hub-companion';
 import { auditLog } from '@agentlab/platform/audit';
 import { LOCAL } from '@agentlab/platform/auth';
-import { agentIds, ClusterFile, ownerOf, SECRETS, withHostAgent, type ClusterJson } from '@agentlab/platform/cluster';
+import {
+  agentIds,
+  ClusterFile,
+  hubUrls,
+  ownerOf,
+  SECRETS,
+  withHostAgent,
+  type ClusterJson,
+} from '@agentlab/platform/cluster';
 import { runMain } from '@agentlab/platform/io/main';
 import { after } from '@agentlab/platform/io/time';
 import { Failing, logger, type Logger } from '@agentlab/platform/log';
@@ -571,6 +579,11 @@ const program = Effect.gen(function* hubProgram() {
         owner: (p) => ownerOf(services.cluster(), p),
         ...(env.barkUrl ? { deliver: (p) => queues.bark(p) } : {}),
         webPush: (data) => queues.webPush(data),
+        notes: {
+          pending: (p) => services.agents.notes(p),
+          taken: (p, id, outcome) => services.agents.noteTaken(p, id, outcome),
+        },
+        page: (p) => `${hubUrls(services.cluster()).url}/agents/${p}`,
       }).pipe(Layer.provide(pushed)),
     ),
   );

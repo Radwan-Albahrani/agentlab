@@ -6,6 +6,7 @@ import { client, CallError, type Client, type Input, type Output } from '@agentl
 import { accounts, KEY_HEADER, summaryFromWire, type Summary } from '@agentlab/core/accounts';
 import { jobs, type JobState, type JobView } from '@agentlab/core/jobs';
 import { watchOwner } from '@agentlab/core/watch';
+import { notifyHub, type Note, type Outcome } from '@agentlab/core/notify';
 import {
   activityFromWire,
   runtime,
@@ -80,6 +81,9 @@ export interface AgentsApi {
   t3Activity(agent: string): Promise<Activity>;
   // what a phone-ping poll reads of the agent's T3 (contracts' `runtime.watch`); short, as the poll waits on it
   t3Watch(agent: string, ask: WatchAsk): Promise<Watched>;
+  // the notes its chats sent their owner (`notify`), not yet taken; and what came of one
+  notes(agent: string): Promise<Note[]>;
+  noteTaken(agent: string, id: string, outcome: Outcome): Promise<void>;
   // the Docket issue the agent's chat works on (contracts' `runtime.thread`), or null when none or it doesn't answer
   t3Thread(agent: string, thread: string): Promise<ThreadIssue | null>;
   // a browser's sign-in to the agent's T3 web app: T3's Set-Cookie, [] when it is signed in already or can't be asked
@@ -256,6 +260,10 @@ export class AgentsClient extends Context.Service<AgentsClient, AgentsApi>()('ag
       },
       t3Activity: async (agent) => activityFromWire(await client(runtime, options(agent, 10_000)).activity({})),
       t3Watch: (agent, ask) => client(runtime, options(agent, 3_000)).watch(ask),
+      notes: async (agent) => (await client(notifyHub, options(agent, 3_000)).pending({})).notes,
+      noteTaken: async (agent, id, outcome) => {
+        await client(notifyHub, options(agent, 3_000)).taken({ id, outcome });
+      },
       t3Thread: async (agent, thread) => {
         try {
           return (await client(runtime, options(agent, 3_000)).thread({ thread })).issue;

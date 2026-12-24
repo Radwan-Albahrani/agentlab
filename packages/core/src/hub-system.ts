@@ -7,6 +7,7 @@ import { ChannelState, FailReason, WhatsappLink } from './channels.ts';
 import { AlertKind, CleanupItem, CleanupRun, HeldUpdate, Image } from './host.ts';
 import { Convert, Event, Pool, EpochMs, Stack } from './hub-parts.ts';
 import { JobView, QueueView, ScheduleView } from './jobs.ts';
+import { Finished } from './notify.ts';
 import { T3Frontend } from './t3-frontend.ts';
 
 export const Services = z.object({
@@ -170,6 +171,7 @@ export const Notifications = z.object({
   settings: z.object({
     deviceKey: z.string(),
     minMinutes: z.number(),
+    finished: Finished, // which finished chats are pushed without the agent saying so
     muted: z.boolean(),
     encrypt: z.boolean(),
     encKey: z.string(),

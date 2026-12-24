@@ -924,6 +924,21 @@ review with inline findings and the QA report, on that head only. It uses the co
 `gh`-backed client; its comments carry a hidden mark, which with the person's login is how a re-review knows its own
 threads. A companion's reviews are unchanged.
 
+## Notes to the owner
+
+`notify "<text>"` (skill `notify`; `--title`, `--urgent`, `--quiet`, `--link`) lets any T3 chat of the agent push to the
+agent's own owner: their iPhone (Bark, with their mute and encryption) and their browsers, never anyone else and never
+through a companion. The command calls the Accounts app (`features/notify`, `notifyOwner`, the agent's Accounts key),
+which caps the text and the rate (per chat and per agent each hour) and keeps the note in the agent's database until the
+hub takes it: it survives a restart of either, and is dropped after a day. The hub reads pending notes on each phone-ping
+poll (`notifyHub`), queues the pushes and reports what happened (sent, muted, no device), which the waiting command
+prints with the person's setting. No new port, service or token. A note opens its T3 chat in the app, else the agent's
+page. The host agent gets the command and the skill from `agentctl`.
+
+**Finished chats** is each person's setting on the Notifications page. "Every chat" (the default) pushes a finished or
+stopped chat that ran long enough, unless a note of that chat already covered the run. "When the agent says so" pushes
+none of those; questions, approvals, replies needed and failures push in both.
+
 ## Watching a PR after release
 
 The owner asks their agent to watch a PR once it reaches production (`apps/backend/src/features/watches`). One T3 turn writes

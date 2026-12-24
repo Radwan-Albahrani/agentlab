@@ -268,6 +268,16 @@ describe('an iPhone Bark has no push token for', () => {
   const needs = async (email: string): Promise<{ title: string; to: string | null; count: number }[]> =>
     ((await overview(viewAs(t, email))) as { needs: { title: string; to: string | null; count: number }[] }).needs;
 
+  test('which finished chats push is each person’s own setting, “every” at first', async () => {
+    const page = async () =>
+      ((await get(t, '/api/notifications', SARA)).json as { settings: { finished: string } }).settings.finished;
+    expect(await page()).toBe('every');
+    expect(said(await post(t, '/api/notify/finished', { finished: 'agent' }, SARA))).toBe('Saved.');
+    expect(await page()).toBe('agent');
+    expect(said(await post(t, '/api/notify/finished', { finished: 'never' }, SARA))).toBe('Which finished chats?');
+    expect(t.hub.push.settings('admin@example.com').finished).toBe('every');
+  });
+
   test('the key check tells a key without a token from an unknown one', async () => {
     t.up.barkKeys.add('SaraKey');
     expect(await t.hub.bark.check('SaraKey')).toBe('ok');
