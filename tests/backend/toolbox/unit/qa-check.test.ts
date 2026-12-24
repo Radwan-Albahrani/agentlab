@@ -3,7 +3,7 @@ import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runChecks, type Pool } from '#image/qa-check.ts';
+import { runChecks, stuckAt, type Pool } from '#image/qa-check.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'qa-check-'));
 afterAll(() => {
@@ -133,6 +133,63 @@ describe('a file of checks', () => {
     expect(said).toContain('Most checks failed, which is likely a mistake in the file');
     expect(said).not.toContain('failed twice');
     expect(opened.length).toBeLessThanOrEqual(7);
+  });
+
+  test('a check that ran out of time says which line it was at, and nothing when it does not know', async () => {
+    const path = join(dir, 'stuck.mjs');
+    writeFileSync(path, `first;\n  await page.getByText('Save').click();\nlast;`);
+    const from = (frame: string) =>
+      Object.assign(new Error('closed'), { stack: `Error: closed\n    at helper (/kit/lib.mjs:9:1)\n    at ${frame}` });
+    // as Node writes it, and as Bun does
+    for (const frame of [`run (file://${path}?at=17:2:9)`, `run (${path}:2:9)`, `file://${path}?at=17:2:9`])
+      expect(await stuckAt(Promise.reject(from(frame)), path)).toBe(
+        `, at line 2: await page.getByText('Save').click();`,
+      );
+    expect(await stuckAt(Promise.reject(from('other (/kit/lib.mjs:3:1)')), path)).toBe('');
+    expect(await stuckAt(Promise.resolve(7), path)).toBe('');
+  });
+
+  describe('after five failures in a row', () => {
+    const broken = `for (let i = 0; i < 20; i++) check('c' + i, async () => { throw new Error('no button'); }, { apps: ['head'] });`;
+
+    test('stops, and names what did not run as not run', async () => {
+      const said = await run(broken);
+      const ran = said.match(/failed once/g)?.length ?? 0;
+      expect(ran).toBeGreaterThanOrEqual(5);
+      expect(ran).toBeLessThanOrEqual(7); // the ones that were on their way
+      expect(said).toContain(`${20 - ran} did not run and their claims are still open`);
+      expect(said).toContain(`0 of 20 runs ok in 0 s. ${20 - ran} not run. Failed: c0 (head)`);
+      expect(said).toMatch(/Not run: .*c19 \(head\)/);
+      expect(said.split('Failed:')[1]).not.toContain('c19');
+      expect(said).not.toContain('failed twice');
+    });
+
+    test('goes through all of them when the same file is run again, and stops anew once it changed', async () => {
+      const first = await run(broken);
+      expect(first).toContain('STOPPED');
+      const again = await run(broken);
+      expect(again).not.toContain('STOPPED');
+      expect(again.match(/failed once/g)).toHaveLength(20);
+      expect(await run(broken)).toContain('STOPPED');
+      expect(await run(`${broken} /* another */`)).toContain('STOPPED');
+    });
+
+    test('goes on when one passes between them', async () => {
+      const said = await run(
+        `for (let i = 0; i < 20; i++) check('c' + i, async () => { if (i % 4) throw new Error('no button'); }, { apps: ['head'] });`,
+      );
+      expect(said).not.toContain('STOPPED');
+      expect(said).toContain('5 of 20 runs ok');
+    });
+
+    test('a check that ran on one app only is not called ok', async () => {
+      const said = await run(
+        `check('half', async () => 1);
+        for (let i = 0; i < 20; i++) check('c' + i, async () => { throw new Error('no button'); }, { apps: ['head'] });`,
+      );
+      expect(said).toContain('STOPPED');
+      expect(said).toContain('PARTLY half  (head and base differ)\n         head: 1\n         base: NOT RUN');
+    });
   });
 });
 
