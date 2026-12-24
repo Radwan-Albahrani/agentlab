@@ -81,7 +81,7 @@ export const PORT = 8791; // the webhook GOWA posts to (http://companion:8791/wh
 export const CALL_WINDOW_MS = DAY_MS; // a call opens its chat for a day; each new call there renews it
 export const OPENED_MS = 5 * MINUTE_MS; // openDm opens a contact's chat for the owner's message this long
 export const REPLY_WINDOW_MS = 7 * DAY_MS; // a contact's quoted reply to such a message reaches the companion this long
-export const CONTACTS_MS = HOUR_MS; // the owner's contacts are read again this often
+export const CONTACTS_MS = 50 * SECOND_MS; // the owner's contacts are read again this often: a name changed on the phone shows in a minute or two
 // a person's status message: edited at most this often, and only while WhatsApp still lets it be edited (~15 min)
 export const STATUS_GAP_MS = 45 * SECOND_MS;
 export const STATUS_EDITABLE_MS = 14 * MINUTE_MS;
@@ -1292,7 +1292,7 @@ export class WhatsappTransport implements WebhookTransport {
   }
 
   // The people it may write to: the owner's contacts and everyone whose name it has learned, never the owner themself;
-  // the list is read again in the background hourly.
+  // the list is read again in the background as it gets old (CONTACTS_MS).
   private people(): Map<string, string> {
     return this.peopleAndTwins().people;
   }
