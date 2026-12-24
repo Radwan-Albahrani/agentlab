@@ -1161,8 +1161,8 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   person's private boards. Each person has an **agents' board**, a private board named Agents (`boards.agents`), where
   their agents file what they found: it is made the first time they open Docket or an agent files (one, however many
   calls come at once). Archiving it is their choice: opening Docket never brings it back, and filing makes a new one.
-  It only marks where agents file (a bot icon, as a Linear-synced board shows Linear's); people add issues to it as to
-  any other. The owner's agents run that board by themselves over MCP: what their own chats write there (never a
+  It looks like where agents file (a bot icon, as a Linear-synced board shows Linear's) and people add issues to it as
+  to any other. The owner's agents run that board by themselves over MCP: what their own chats write there (never a
   companion's, which may relay others' words) counts as OK'd, so it starts without asking; an issue they make with no
   assignee is theirs; and they start and reopen, stop, resume or retry, answer a question or a quiet chat (never the
   run's own chat) and archive. A merge's OK, a plan's approval, the owner's Start, a stop they are asked about, Undo
