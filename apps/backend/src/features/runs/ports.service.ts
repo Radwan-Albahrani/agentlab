@@ -5,8 +5,10 @@ import { Context, Effect, Layer } from 'effect';
 import { RunsApprovalService } from './approval.service.ts';
 import { RunsBlockersService } from './blockers.service.ts';
 import { RunsCardService } from './card.service.ts';
-import type { IssueRow } from '@/features/issues/index.ts';
+import { DocketBase } from '@/core/docket-base.ts';
+import { IssuesService, type IssueRow } from '@/features/issues/index.ts';
 import { RunsCurrentService } from './current.service.ts';
+import { queuedRun } from './utils/pickup.ts';
 import type { RunRow } from './utils/rows.ts';
 import { RunsViewService } from './view.service.ts';
 
@@ -19,6 +21,8 @@ export class RunsPortsService extends Context.Service<
     // a run as its agent last reported it, with no request shown over it
     readonly reported: (runId: string) => Effect.Effect<RunRow | undefined>;
     readonly ofIssues: (issues: string[]) => Effect.Effect<RunRow[]>;
+    // the run its agent starts by itself for an issue it filed: Docket asks nothing of the agent, only shows it
+    readonly filed: (issue: IssueRow, agent: string, runId: string) => Effect.Effect<void>;
     readonly waitingOnAll: RunsBlockersService['Service']['waitingOnAll'];
     readonly startWhy: RunsApprovalService['Service']['startWhy'];
     readonly slotsAhead: RunsCardService['Service']['slotsAhead'];
@@ -33,6 +37,8 @@ export class RunsPortsService extends Context.Service<
   }
 >()('agentlab/runs/RunsPortsService') {
   static readonly make = Effect.gen(function* make() {
+    const { now } = yield* DocketBase;
+    const issues = yield* IssuesService;
     const views = yield* RunsViewService;
     const current = yield* RunsCurrentService;
     const blockers = yield* RunsBlockersService;
@@ -44,6 +50,11 @@ export class RunsPortsService extends Context.Service<
       waitsOn: current.waitsOn,
       reported: (runId) => Effect.sync(() => views.reported(runId)),
       ofIssues: (issues) => Effect.sync(() => views.ofIssues(issues)),
+      filed: (issue, agent, runId) =>
+        Effect.gen(function* filed() {
+          views.create(queuedRun(runId, issue, agent, 1, now()));
+          yield* issues.log(issue.id, 'stage', `agent:${agent}`, '', 'queued', 'attempt 1');
+        }),
       waitingOnAll: blockers.waitingOnAll,
       startWhy: approval.startWhy,
       slotsAhead: card.slotsAhead,

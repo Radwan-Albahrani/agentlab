@@ -14,6 +14,7 @@ import {
   restoreFix,
   type FixEvent,
   type FixState,
+  type FixContext,
 } from '@/features/watches/fix.machine.ts';
 import {
   askKey,
@@ -152,6 +153,16 @@ export function moveFixRow(s: Store, id: string, event: FixEvent): FixState {
   const state = next.value;
   s.repo.setHit(id, { fixState: state, fixContext: next.context });
   return state;
+}
+
+// Facts of a hit's fix that move nothing: its run, the run's chats, what the owner was asked.
+export function patchFix(
+  s: Store,
+  id: string,
+  change: Partial<Pick<FixContext, 'run' | 'card' | 'chats' | 'asked' | 'question' | 'nudges' | 'ci'>>,
+): void {
+  const row = hitRow(s, id);
+  if (row?.fixContext) s.repo.setHit(id, { fixContext: { ...row.fixContext, ...change } });
 }
 
 export function startFix(s: Store, id: string): void {

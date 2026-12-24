@@ -8,16 +8,26 @@ import { Effect } from 'effect';
 import { CHAT_STAGES, HALT_CHECK_MS } from '@agentlab/core/docket-model';
 import { haltOf, stageOf, stuckOf } from '@/features/runs/machine.ts';
 import { restoreTurn, saveTurn, turnStep } from '@/features/runs/turn.machine.ts';
-import { modelsOf } from '@agentlab/platform/review/brief';
 import { modelsLine } from '@agentlab/platform/review/triage';
+import { sized } from './review.ts';
 import { RunsFolderService } from '@/features/runs/folder.service.ts';
 import { RunsRepository, type EffectRow } from '@/features/runs/repository.ts';
 import { seen } from '@/core/utils/chat-runs.ts';
 import { briefs } from '@/features/briefs/index.ts';
 import type { ChatRuns } from '@/features/chats/index.ts';
 import type { Lane, Owed } from './owed.ts';
-import { branchOf, CI_WAITS, folder, holdText, planPrompt, reviewPrompt, type Loaded } from './pipeline.ts';
-import { ReviewsService, sizeReview } from '@/features/reviews/index.ts';
+import {
+  boardless,
+  branchOf,
+  CI_WAITS,
+  folder,
+  holdText,
+  planPrompt,
+  reviewId,
+  reviewPrompt,
+  type Loaded,
+} from './pipeline.ts';
+import { ReviewsService } from '@/features/reviews/index.ts';
 import {
   GitHubFailed,
   type DocketError,
@@ -219,8 +229,7 @@ const OVER = new Set<string>(['merged', 'failed', 'stopped']);
 function report(run: Loaded, row: Row): Effect.Effect<Outcome, LinkDown | DocketRefused, Link | T3> {
   return Effect.gen(function* report() {
     if (row.effect.effect !== 'report') return DONE;
-    const link = yield* Link;
-    yield* link.report(row.effect.report);
+    if (!boardless(run.dispatch)) yield* (yield* Link).report(row.effect.report);
     // a run that is over (its chats halted, if it had to halt them) has its chats out of the owner's active list, each once
     // T3 shows no run of it going; T3 unsettles one for a next message (a run resumed, a question to it)
     const { stage, halt } = row.effect.report;
@@ -260,7 +269,7 @@ function startPlan(
     if (row.tries === 0) yield* folders.clear(dir);
     yield* folders.make(dir);
     const issue = yield* issueOf(runId, run.dispatch);
-    let prompt = planPrompt(d, runId, issue, run.facts, d.role(run.dispatch.companion));
+    let prompt = planPrompt(d, runId, issue, run.facts, d.role(run.dispatch.companion), run.dispatch.followed);
     const attempt = run.snapshot.context.attempt;
     if (attempt > 1) prompt += briefs.attempt(attempt, run.facts.note || 'a stop');
     const title = `${issue.identifier} ${issue.title}`;
@@ -314,7 +323,7 @@ function startReview(
     const ctx = run.snapshot.context;
     const pr = run.facts.pr;
     if (pr && d.hasBot() && run.facts.reviewBy !== 'agent') {
-      const id = `${runId}-a${ctx.attempt}-r${ctx.rounds}-review`;
+      const id = reviewId(runId, ctx);
       const kept = yield* keptReview(run.facts);
       const reviews = yield* ReviewsService;
       yield* reviews.handOver(
@@ -331,14 +340,14 @@ function startReview(
     }
     yield* (yield* RunsFolderService).remove(`${folder(d, runId)}/review.json`);
     const issue = yield* issueOf(runId, run.dispatch);
-    const again = ctx.rounds > 0 && run.chats.review;
+    const again = ctx.reviews > 0 && run.chats.review;
     if (again) {
       const turn = yield* t3.turn(again);
       // its owner stopped it, or it is gone: a new review chat, never a message into the stopped one
       if (turn.state !== 'owner_stopped' && !turn.gone) {
         const key = `${row.key}-again`;
-        const models = modelsOf(yield* t3.tiers);
-        const text = `The author pushed fixes. Review the pull request again. ${reviewPrompt(d, runId, issue, run.facts, models)}`;
+        const { models } = yield* sized(null);
+        const text = `The author pushed new commits. Review the pull request again. ${reviewPrompt(d, runId, issue, run.facts, models, run.dispatch.followed)}`;
         if (!(yield* t3.landed([key])).has(key)) yield* t3.message(again, text, key);
         yield* patch(runId, (f) => {
           f.reviewBy = 'agent';
@@ -348,21 +357,13 @@ function startReview(
         return DONE;
       }
     }
-    const resolved = yield* t3.tiers;
-    const tiers = resolved?.tiers;
-    const reviews = d.modelSettings().uses.reviews;
-    const plan =
-      pr && tiers
-        ? yield* Effect.tryPromise(() => sizeReview((args) => d.gh(args), d.rung, pr, reviews)).pipe(
-            Effect.orElseSucceed(() => null),
-          )
-        : null;
+    const { plan, models } = yield* sized(pr);
     if (plan) yield* note(runId, { detail: modelsLine(plan), ...(pr ? { pr } : {}) });
     const title = `Review ${issue.identifier} ${pr ? `${pr.repo}#${pr.number}` : ''}`;
     const thread = yield* t3.start({
       project: `${d.ctx.env.workspace}/${run.facts.project}`,
       title,
-      prompt: reviewPrompt(d, runId, issue, { ...run.facts, reviewPlan: plan }, modelsOf(resolved)),
+      prompt: reviewPrompt(d, runId, issue, { ...run.facts, reviewPlan: plan }, models, run.dispatch.followed),
       ...(plan?.reviewer ? { model: { kind: 'tier', tier: plan.reviewer.model, effort: plan.reviewer.effort } } : {}),
       // a checkout of the PR's branch to run its tests in, on a branch of its own
       tree: {

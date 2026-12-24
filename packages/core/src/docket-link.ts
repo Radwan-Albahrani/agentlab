@@ -102,6 +102,14 @@ export const toDocket = {
     input: z.object({ id: Id }),
     output: z.object({ issue: IssueBrief.nullable() }),
   }),
+  // something the agent found and works on by itself (a PR watch's problem): an issue on its owner's own board, assigned
+  // to the agent, with the run the agent starts for it under runId; the same call again gives the same issue
+  file: call({
+    method: 'POST',
+    path: 'file',
+    input: z.object({ runId: Id, title: z.string().min(1).max(200), body: z.string().max(20_000) }),
+    output: z.object({ issue: IssueBrief }),
+  }),
   // a plan the owner OK'd with parts: each later part becomes a sub-issue of the run's issue, made once per key
   split: call({
     method: 'POST',

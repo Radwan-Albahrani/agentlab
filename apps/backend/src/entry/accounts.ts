@@ -190,7 +190,7 @@ export const accountsLayer = (ctx: Ctx, db: Db, queues: Queues) => {
     AgentLinkRunsHostService.runsLayer,
     AgentLinkRunsHostService.layer,
     AgentLinkMentionsHostService.asHost,
-    WatchesHostService.layer,
+    WatchesHostService.layer.pipe(Layer.provide(AgentLinkRunsHostService.runsLayer)), // its fixes are runs
     ReviewsService.layer,
     ReviewsRunService.layer.pipe(Layer.provide(runStagesLayer)),
     KeepaliveLayer,

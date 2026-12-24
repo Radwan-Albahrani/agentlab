@@ -73,14 +73,14 @@ export const fix = defineJob({
   queue: WATCH,
   name: 'watch-fix',
   schema: HitStep,
-  title: (d) => `Draft the fix for ${short(d.watchId)}`,
+  title: (d) => `Start the fix for ${short(d.watchId)}`,
   options: { ...opts, attempts: 2 },
 });
 export const review = defineJob({
   queue: WATCH,
   name: 'watch-review',
-  schema: HitStep.pick({ watchId: true, hitId: true }),
-  title: (d) => `Look for the review of ${short(d.watchId)}'s fix`,
+  schema: HitStep,
+  title: (d) => `Follow the fix of ${short(d.watchId)}`,
   options: { ...opts, removeOnComplete: true, removeOnFail: { age: 86400 } }, // one short look a minute
 });
 export const merge = defineJob({
@@ -260,7 +260,10 @@ function watchWorker(d: engine.WatchDeps, connection: ConnectionOptions): Worker
         fix,
         step((data, job) => engine.fix(d, data, checkpointOf(job))),
       ),
-      handle(review, (data) => engine.review(d, data)),
+      handle(
+        review,
+        step((data, job) => engine.followRun(d, data, checkpointOf(job))),
+      ),
       handle(merge, (data) => engine.merge(d, data)),
       handle(end, (data) => engine.end(d, data)),
       handle(signinFollow, (data) => engine.signinFollow(d, data, (ms) => idle(ms, d.stopped))),

@@ -91,7 +91,7 @@ export const STAGES = {
   pr_open: ['reviewing', 'stopping', 'failed'],
   reviewing: ['fixing', 'merge_ok', ...SIDE],
   fixing: ['reviewing', ...SIDE],
-  merge_ok: ['merging', 'merged', 'fixing', 'stopping', 'failed'],
+  merge_ok: ['merging', 'merged', 'reviewing', 'fixing', 'stopping', 'failed'],
   merging: ['merged', 'merge_ok', 'failed'],
   merged: [],
   blocked: ['planning', 'working', 'reviewing', 'fixing', 'stopping', 'failed'],

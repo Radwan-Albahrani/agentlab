@@ -38,6 +38,8 @@ export const Facts = z.looseObject({
   holding: z.enum(['', 'ci']), // an approved review with nothing open whose merge ask waits for CI to finish
   ciLooks: z.number(), // looks at the CI a held verdict waits for
   note: z.string(),
+  asked: z.string(), // what it waits on an answer for, in full ('' : nothing)
+  passed: z.boolean(), // a followed run's ask that whoever follows it passed on to the owner
   ended: z.string(), // what stopped or failed it, as its card says while its chats halt
   reports: z.number(), // how many reports it has made: the next one's seq
   owed: z.number(), // how many effects it has owed, for their keys

@@ -26,7 +26,13 @@ import {
   type LinkOptions,
   type LinksApi,
 } from '@/features/agent-link/index.ts';
-import { BoardsAccessService, BoardsController, BoardsEditService, BoardsService } from '@/features/boards/index.ts';
+import {
+  BoardsAccessService,
+  BoardsController,
+  BoardsEditService,
+  BoardsHomeService,
+  BoardsService,
+} from '@/features/boards/index.ts';
 import {
   CommentsController,
   CommentsEditService,
@@ -169,11 +175,12 @@ export const docketOf = (base: Base, jobs: DocketJobsApi, edge: Layer.Layer<Edge
     Layer.provideMerge(InboxPortsLayer),
     Layer.provideMerge(comments),
   );
-  const issueEdits = Layer.mergeAll(IssuesEditService.layer, IssuesReadService.layer).pipe(Layer.provideMerge(lower));
+  const home = BoardsHomeService.layer.pipe(Layer.provideMerge(PeoplePortsLayer), Layer.provideMerge(lower));
+  const issueEdits = Layer.mergeAll(IssuesEditService.layer, IssuesReadService.layer).pipe(Layer.provideMerge(home));
   const boardReads = IssuesBoardReadService.layer.pipe(Layer.provideMerge(issueEdits));
   const files = FilesService.layer.pipe(Layer.provideMerge(boardReads));
   const boardsEdit = BoardsEditService.layer.pipe(
-    Layer.provideMerge(Layer.mergeAll(IssuesPortsLayer, FilesPortsLayer, PeoplePortsLayer)),
+    Layer.provideMerge(Layer.mergeAll(IssuesPortsLayer, FilesPortsLayer)),
     Layer.provideMerge(files),
   );
   const commentsEdit = CommentsEditService.layer.pipe(Layer.provideMerge(boardsEdit));

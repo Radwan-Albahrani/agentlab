@@ -13,7 +13,9 @@ export interface Step {
   about: string; // why the step is taken, for the watch's chat
   brief: (draft: string) => string; // the helper's brief, naming the file it writes for the watch's chat to look over
   decide: string; // what the watch's chat makes of the draft
-  worktree?: boolean; // the helper changes code
+  worktree?: boolean; // the helper needs a checkout of its own
+  draft?: string; // where the brief says its answer lands, when that is not beside the hand-over
+  leads?: boolean; // the helper may start helpers too
 }
 
 const recordFile = (folder: string): string => join(folder, 'record.md');
@@ -26,13 +28,24 @@ export function writeRecord(d: store.Store, folder: string, w: store.WatchRow): 
   return file;
 }
 
+// A decision the watch's chat takes from what it knows, with no helper of its own: what it is told.
+export function askMessage(
+  d: WatchDeps,
+  w: store.WatchRow,
+  ask: Omit<Parameters<typeof prompts.fixAsk>[0], 'watch' | 'record' | 'fresh'>,
+): string {
+  const record = writeRecord(d, dirname(ask.handover), w);
+  d.files.remove(ask.handover);
+  return prompts.fixAsk({ ...ask, watch: w, record, fresh: !w.thread });
+}
+
 // The step's files written, and what its watch's chat is told.
 export function stepMessage(d: WatchDeps, w: store.WatchRow, step: Step): string {
-  const draft = step.handover.replace(/\.json$/, '.draft.json');
+  const draft = step.draft ?? step.handover.replace(/\.json$/, '.draft.json');
   const brief = step.handover.replace(/\.json$/, '.brief.md');
   const record = writeRecord(d, dirname(step.handover), w);
   for (const old of [step.handover, draft]) d.files.remove(old);
-  d.files.write(brief, prompts.helperBrief(step.brief(draft)));
+  d.files.write(brief, prompts.helperBrief(step.brief(draft), step.leads));
   return prompts.leadPrompt({
     ...step,
     draft,

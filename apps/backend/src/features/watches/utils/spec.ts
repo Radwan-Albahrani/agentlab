@@ -194,24 +194,35 @@ export const Triage = z.object({
 });
 export type Triage = z.output<typeof Triage>;
 
-// fix.json, the fix's hand-over: the draft PR it opened, or the number of an open PR in the watched repository that
-// already fixes the issue (`adopt`).
-export const FixHandover = z.union([
-  z.object({
-    pr: z.object({
-      repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
-      number: z.number().int().positive(),
-      url: z.string(),
-    }),
-  }),
-  z.object({ adopt: z.number().int().positive() }),
-]);
+export const ROUNDS = 3; // a fix's review rounds before its watch is asked how to go on
 
-// adopt-review.json: the chat's read-only review of a colleague's PR it adopted, with nothing posted on the PR.
-export const AdoptReview = z.object({
-  verdict: z.enum(['approve', 'changes']),
-  findings: z.string().min(1).max(4000), // what it checked, and for `changes` what must change
-});
+// What the watch's chat decides when the fix waits on it (a plan to OK, a question): go on, go on differently, take a PR
+// that already fixes it (`adopt`, its number in the watched repository), drop the fix, or ask the owner.
+const Said = z.string().trim().min(1).max(4000);
+export const FixDecision = z.union([
+  z.object({ ok: z.literal(true) }),
+  z.object({ answer: Said }),
+  z.object({ adopt: z.number().int().positive() }),
+  z.object({ stop: Said }),
+  z.object({ owner: Said }),
+]);
+export type FixDecision = z.output<typeof FixDecision>;
+
+// The review of a PR no run of the watch made, with nothing posted on the PR: the review's own hand-over, or the
+// watch's chat's words for it.
+const ReviewFinding = z.object({ title: z.string(), path: z.string().default(''), body: z.string().default('') });
+export const AdoptReview = z
+  .object({
+    verdict: z.enum(['approve', 'changes']),
+    summary: z.string().default(''),
+    findings: z.union([z.string(), z.array(ReviewFinding)]).default(''),
+  })
+  .transform(({ verdict, summary, findings }) => {
+    const list = Array.isArray(findings)
+      ? findings.map((f) => `- ${f.title}${f.path && ` (${f.path})`}: ${f.body}`).join('\n')
+      : findings;
+    return { verdict, findings: [summary, list].filter(Boolean).join('\n').slice(0, 4000) };
+  });
 
 // A call the release signal makes that the owner approves: a tool not marked read-only, with its exact arguments.
 export const Ask = z.object({

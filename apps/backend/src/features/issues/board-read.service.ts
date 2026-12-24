@@ -8,6 +8,7 @@ import { DocketBase } from '@/core/docket-base.ts';
 import { DocketJobs } from '@/core/docket-jobs.ts';
 import {
   BoardsAccessService,
+  BoardsHomeService,
   BoardsService,
   type BoardForbidden,
   type BoardNotFound,
@@ -90,6 +91,7 @@ export class IssuesBoardReadService extends Context.Service<
     const reads = yield* IssuesReadService;
     const boards = yield* BoardsService;
     const access = yield* BoardsAccessService;
+    const home = yield* BoardsHomeService;
 
     const counts = (board: BoardRow) =>
       Effect.gen(function* counts() {
@@ -241,6 +243,7 @@ export class IssuesBoardReadService extends Context.Service<
       boards: (who) =>
         Effect.gen(function* boardsOf() {
           yield* people.syncPeople();
+          yield* home.ensure(who.email);
           const me = yield* people.person(who.email);
           const lines: BoardLine[] = [];
           for (const { board: b, role } of yield* boards.boardsOf(who.email)) {

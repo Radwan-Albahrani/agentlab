@@ -155,6 +155,8 @@ export async function viewOf(
                   sha: fix.fixContext.sha,
                   adopted: fix.fixContext.adopted,
                   findings: fix.fixContext.findings,
+                  card: fix.fixContext.card,
+                  question: fix.fixContext.question,
                 }
               : null,
         };

@@ -1,10 +1,10 @@
 // What the Docket service sends for the owner: a run to start (or start again), a stop, an answer to what the run
 // asked, a comment for its chat. Each holds the run's lock; an answer nothing waits on is refused (NotWaiting).
 import { Effect } from 'effect';
-import { begin, restore, save, stageOf, step, stuckOf, type PipelineEvent } from '@/features/runs/machine.ts';
+import { askOf, begin, restore, save, stageOf, step, stuckOf, type PipelineEvent } from '@/features/runs/machine.ts';
 import { CHAT_STAGES, type Stage } from '@agentlab/core/docket-model';
 import { RunsRepository } from '@/features/runs/repository.ts';
-import { approvedIn, freshFacts, planChatOf, type Decision, type Dispatch } from './pipeline.ts';
+import { approvedIn, boardless, freshFacts, ownBranch, planChatOf, type Decision, type Dispatch } from './pipeline.ts';
 import { NotWaiting, type T3Unreachable } from '@/features/runs/errors.ts';
 import { set } from './log.ts';
 import { locked, nowMs, T3, type Services } from '@/features/runs/utils/services.ts';
@@ -60,7 +60,7 @@ export function startRun(dispatch: Dispatch): Effect.Effect<void, never, Service
           runId,
           dispatch,
           saved: save(begin(settings)),
-          facts: freshFacts(),
+          facts: { ...freshFacts(), branch: dispatch.followed === undefined ? '' : ownBranch(dispatch) },
           updatedMs: now,
         });
       }
@@ -173,12 +173,27 @@ export function decide(decision: Decision): Effect.Effect<void, NotWaiting, Serv
   );
 }
 
+// Who follows the run can't answer what it asks: the owner is asked on its card, in these words.
+export function passOn(runId: string, text: string): Effect.Effect<void, never, Services> {
+  return locked(
+    runId,
+    Effect.gen(function* passOn() {
+      const run = yield* load(runId);
+      const kind = run && askOf(run.snapshot);
+      if (!kind || run.facts.passed) return;
+      yield* noteUnlocked(runId, { detail: text.slice(0, 2000), ask: { kind, text } }, (f) => {
+        f.passed = true;
+      });
+    }),
+  );
+}
+
 // Tells Docket, for each issue, what its newest over run can be resumed to: runs that ended before this was reported
 // (or while the link was down) become resumable too.
 export function reportResumables(): Effect.Effect<void, T3Unreachable, Services> {
   return Effect.gen(function* reportResumables() {
     for (const r of yield* (yield* RunsRepository).newestPerIssue()) {
-      if (r.stage !== 'failed' && r.stage !== 'stopped') continue;
+      if ((r.stage !== 'failed' && r.stage !== 'stopped') || boardless(r.dispatch)) continue;
       const resumable = yield* resumableOf(r.runId, r.dispatch);
       yield* note(r.runId, { resumable });
     }

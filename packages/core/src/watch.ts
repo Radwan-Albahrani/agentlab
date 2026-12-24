@@ -276,6 +276,8 @@ export const HitView = z.object({
       sha: z.string(), // the reviewed commit: the only one a Merge merges, and what its approval is signed with
       adopted: z.object({ by: z.string(), title: z.string() }).nullable(), // a colleague's PR the watch took as the fix
       findings: z.string(), // what the review of an adopted PR found ('' for the watch's own fix)
+      card: z.string().default(''), // its issue on the hub, which shows its run ('' : it has none)
+      question: z.string().default(''), // what the fix waits on the owner to answer ('' : nothing)
     })
     .nullable(),
 });
