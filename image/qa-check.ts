@@ -16,6 +16,8 @@ const LIMIT_MS = 30_000; // for one check
 const WAIT_MS = 10_000; // what a check waits for something on its page
 const QUIET_MS = LIMIT_MS * 2; // a page a check opened itself that went nowhere for this long is left over: no check takes longer
 const FEW = 3; // failures that are always run again: more than that and than half of all is a mistake in the file
+const ROW = AT * 2 - 1; // failures in a row, none passing between them, that stop a run: the rest would only sit out its limits
+const STUCK_MS = 1000; // for a check whose pages were closed to fail
 const REST_MS = 3000; // the longest wait for a page to come to rest
 const OFFERS = 700; // characters of what a page has to click, beside a check that did not find its own
 
@@ -39,7 +41,9 @@ go(page, address, locator), shot(label) for a picture on the way, same(actual, w
 Options: { apps: [...], as: 'anything open() knows', fresh: true (a newly opened page), slow: true (the real clock, for
 what measures time or drags) }. Each line comes as its check ends, so put no \`timeout\` around it: that is refused. A check that did
 not find something prints what the page had instead: take the names from there, for all of them at once. What fails is run
-again at the end, on a new page at the real clock, and only then called FAILED; when most fail, the file is wrong: fix it and run them again by name.`;
+again at the end, on a new page at the real clock, and only then called FAILED; when most fail, the file is wrong: fix it and run them again by name.
+After ${ROW} failures in a row the run stops and names the checks it did not run: those say nothing about their claims yet. Fix the
+file and run it again. When the app is what is broken, run the same file again unchanged: then it goes through all of them.`;
 
 interface Tools {
   app: string;
@@ -86,11 +90,13 @@ interface Outcome {
   problems: string[];
   pictures: Picture[];
   offers?: string;
+  late?: Promise<unknown>; // the check itself, when it ran out of time
 }
 /** The pages a session keeps between runs, and the text of the `open` that made them. */
 export interface Pool {
   tabs: Tab[];
   open: string;
+  stopped?: string; // the file and names of a run that stopped early: the same again runs to its end
 }
 
 // The pages checks open themselves, beside the one they are given. One that a check does not close, because it failed or ran
@@ -171,16 +177,29 @@ async function offered(page: Page): Promise<string> {
   return names.length > OFFERS ? `${names.slice(0, OFFERS)}...` : names;
 }
 
+class LateError extends Error {}
+
 function within<T>(work: Promise<T>, ms: number): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
-      reject(new Error(`not done after ${ms / 1000} s`));
+      reject(new LateError(`not done after ${ms / 1000} s`));
     }, ms);
   });
   return Promise.race([work, late]).finally(() => {
     clearTimeout(timer);
   });
+}
+
+// Which line of the file a check that ran out of time was at. Its pages are closed by now, so the call it sat in has failed,
+// and says where it was made.
+export async function stuckAt(late: Promise<unknown>, path: string): Promise<string> {
+  const e = await within(late, STUCK_MS).catch((why: unknown) => why);
+  const frame = e instanceof Error ? e.stack?.split('\n').find((line) => line.includes(path)) : undefined;
+  const line = Number(frame?.match(/:(\d+):\d+\)?$/)?.[1]);
+  if (!line) return '';
+  const code = readFileSync(path, 'utf8').split('\n')[line - 1]?.trim().slice(0, 160);
+  return `, at line ${line}: ${code}`;
 }
 
 async function cases(file: CheckFile, only: string[]): Promise<Case[]> {
@@ -286,6 +305,7 @@ export async function runChecks(
     const mine: Attempt = { over: false, own: new Set() };
     const got = await attempts.run(mine, () => tried(c, before, slow));
     await tidy(browser, mine, got[0].ok, tabs);
+    if (got[0].late) got[0].said += await stuckAt(got[0].late, path);
     return got;
   };
   const tried = async (c: Case, before: Tab | undefined, slow: boolean): Promise<[Outcome, Tab | undefined]> => {
@@ -295,18 +315,22 @@ export async function runChecks(
     let ok = true;
     let said = '';
     let offers: string | undefined;
+    let running: Promise<unknown> | undefined;
+    let late = false;
     try {
       tab = await ready(c, before);
       tab.used = true;
       tab.problems.length = 0;
       if (slow) await pace(tab.page, 1);
       start = Date.now();
-      const answer = await within(Promise.resolve(c.run(tab.page, tools(c, tab.page, pictures))), LIMIT_MS);
+      running = Promise.resolve(c.run(tab.page, tools(c, tab.page, pictures)));
+      const answer = await within(running, LIMIT_MS);
       if (answer !== undefined) said = show(answer);
     } catch (e) {
       ok = false;
+      late = e instanceof LateError;
       said = tab ? text(e) : `the page did not open: ${text(e)}`;
-      if (tab && /waiting for|strict mode/.test(said)) offers = await offered(tab.page);
+      if (tab && (late || /waiting for|strict mode/.test(said))) offers = await offered(tab.page);
     }
     const ms = Date.now() - start;
     if (tab) {
@@ -322,10 +346,11 @@ export async function runChecks(
       await close(tab);
       tab = undefined;
     }
-    return [{ ok, said, ms, problems, pictures, ...(offers ? { offers } : {}) }, tab];
+    const more = { ...(offers ? { offers } : {}), ...(late && running ? { late: running } : {}) };
+    return [{ ok, said, ms, problems, pictures, ...more }, tab];
   };
 
-  type Final = Outcome & { again?: string };
+  type Final = Outcome & { again?: string; skipped?: boolean };
   const done = new Map<Case, Final>();
   const groups = Map.groupBy(all, (c) => c.n);
   const report = (n: number) => {
@@ -334,12 +359,20 @@ export async function runChecks(
       const o = done.get(c);
       return o ? [{ c, o }] : [];
     });
-    if (said.length < group.length) return;
+    // what did not run at all is named together at the end
+    if (said.length < group.length || said.every(({ o }) => o.skipped)) return;
     const words = said.map(({ c, o }) => ({
       app: c.app,
-      text: [o.ok ? '' : 'FAILED', o.said, o.again, ...o.problems.slice(0, 3)].filter(Boolean).join(' | '),
+      text: [o.skipped ? 'NOT RUN' : o.ok ? '' : 'FAILED', o.said, o.again, ...o.problems.slice(0, 3)]
+        .filter(Boolean)
+        .join(' | '),
     }));
-    const title = `${said.every(({ o }) => o.ok) ? 'ok    ' : 'FAILED'} ${group[0]?.name}`;
+    const verdict = said.every(({ o }) => o.ok)
+      ? 'ok    '
+      : said.some(({ o }) => !o.ok && !o.skipped)
+        ? 'FAILED'
+        : 'PARTLY';
+    const title = `${verdict} ${group[0]?.name}`;
     if (new Set(words.map((w) => w.text)).size === 1) {
       log(
         `${title}${words[0]?.text ? `: ${words[0].text}` : ''}${words.length > 1 ? `  (${words.map((w) => w.app).join(' = ')})` : ''}`,
@@ -357,9 +390,14 @@ export async function runChecks(
   const waiting = [...all];
   const working = new Map<string, number>();
   const told = new Set<string>();
+  const asked = `${readFileSync(path, 'utf8')} ${JSON.stringify(only)}`;
+  const whole = pool.stopped === asked;
+  delete pool.stopped;
+  let row = 0; // failures since a check last passed
+  let stop = false; // for all workers: one that still passes a check must not go on alone
   const work = async () => {
     let tab: Tab | undefined;
-    while (waiting.length) {
+    while (waiting.length && !stop) {
       // the same page as long as it has checks; then the kind of page with the most left for each worker on it
       const share = (key: string) => waiting.filter((c) => c.key === key).length / (1 + (working.get(key) ?? 0));
       const next =
@@ -379,8 +417,13 @@ export async function runChecks(
       const [first, left] = await attempt(next, tab, next.slow ?? false);
       tab = left;
       working.set(next.key, (working.get(next.key) ?? 1) - 1);
-      if (first.ok) finish(next, first);
-      else {
+      if (first.ok) {
+        row = 0;
+        finish(next, first);
+      } else {
+        row++;
+        // with one round left there is nothing to save
+        if (row >= ROW && waiting.length > AT && !whole) stop = true;
         failures.push([next, first]);
         log(`       ${next.name} (${next.app}) failed once: ${first.said}`);
         if (first.offers && !told.has(first.offers)) log(`         the page had ${first.offers}`);
@@ -390,7 +433,10 @@ export async function runChecks(
     if (tab) pool.tabs.push(tab);
   };
   await Promise.all(Array.from({ length: Math.min(AT, all.length) }, work));
-  const mistaken = failures.length > Math.max(FEW, all.length / 2);
+  const left = waiting.length;
+  for (const c of waiting) finish(c, { ok: false, said: '', ms: 0, problems: [], pictures: [], skipped: true });
+  if (left) pool.stopped = asked;
+  const mistaken = left > 0 || failures.length > Math.max(FEW, all.length / 2);
   const again = async ([c, first]: [Case, Outcome]): Promise<Outcome> => {
     const [second, rest] = await attempt({ ...c, fresh: true }, undefined, true);
     if (rest) await close(rest);
@@ -421,20 +467,26 @@ export async function runChecks(
   await Promise.all(Array.from({ length: AT }, retry));
   await Promise.all(pool.tabs.slice(0, Math.max(0, pool.tabs.length - KEPT)).map(close));
 
-  const failed: string[] = [];
-  const pictures: Picture[] = [];
-  for (const group of groups.values()) {
-    const bad = group.filter((c) => !done.get(c)?.ok);
-    if (bad.length) failed.push(`${group[0]?.name} (${bad.map((c) => c.app).join(', ')})`);
-    pictures.push(...group.flatMap((c) => done.get(c)?.pictures ?? []));
-  }
-  if (mistaken)
+  const named = (which: (o: Final) => boolean): string =>
+    [...groups.values()]
+      .flatMap((group) => {
+        const those = group.filter((c) => done.get(c) && which(done.get(c) as Final));
+        return those.length ? [`${group[0]?.name} (${those.map((c) => c.app).join(', ')})`] : [];
+      })
+      .join('; ');
+  const failed = named((o) => !o.ok && !o.skipped);
+  const pictures = all.flatMap((c) => done.get(c)?.pictures ?? []);
+  if (left)
+    log(
+      `STOPPED: ${ROW} checks failed in a row, so ${left} did not run and their claims are still open. Likely a mistake in the file (a selector, a login, an address): fix it and run it again. If it is the app that fails, run the file again unchanged, and all of them run. Not run: ${named((o) => o.skipped ?? false)}`,
+    );
+  else if (mistaken)
     log(
       'Most checks failed, which is likely a mistake in the file (a selector, a login, an address): fix it and run them again.',
     );
   const made = await draw(browser, pictures, out);
   log(
-    `${all.length - [...done.values()].filter((o) => !o.ok).length} of ${all.length} runs ok in ${((Date.now() - since) / 1000).toFixed(0)} s.${failed.length ? ` Failed: ${failed.join('; ')}` : ''}`,
+    `${all.length - [...done.values()].filter((o) => !o.ok).length} of ${all.length} runs ok in ${((Date.now() - since) / 1000).toFixed(0)} s.${left ? ` ${left} not run.` : ''}${failed ? ` Failed: ${failed}` : ''}`,
   );
   log(`Look at every sheet, a failed check has a red title (single pictures in ${out}):\n${made.join('\n')}`);
 }
