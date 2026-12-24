@@ -310,6 +310,7 @@ export const WatchView = z.object({
   number: z.number().int(),
   title: z.string(),
   url: z.string(),
+  hub: z.string().optional(), // its card on the hub, for the owner ('' unknown; none from an older agent)
   by: z.string(),
   batch: BatchView.nullable(),
   app: z.string(), // the chat app it was asked from, '' for T3 or the hub
@@ -434,6 +435,19 @@ export const watchOwner = {
   }),
   start: call({ method: 'POST', path: '/api/watches/start', input: StartInput, output: Started }),
   startMany: call({ method: 'POST', path: '/api/watches/start-many', input: StartManyInput, output: StartedMany }),
+  // the notices no one has posted yet, and marking them posted: the hub carries them for an agent with no companion
+  notices: call({
+    method: 'GET',
+    path: '/api/watches/notices',
+    input: z.object({}),
+    output: z.object({ items: z.array(Notice.extend({ created: EpochMs })) }),
+  }),
+  taken: call({
+    method: 'POST',
+    path: '/api/watches/notices/taken',
+    input: z.object({ ids: z.array(z.string()) }),
+    output: Done,
+  }),
   // confirm only from the hub: an agent's own chats can't approve a watch's plan (routes.ts)
   act: call({ method: 'POST', path: '/api/watches/act', input: ActInput, output: z.object({ message: z.string() }) }),
 } as const;

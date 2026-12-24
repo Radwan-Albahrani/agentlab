@@ -1,5 +1,5 @@
 // The hub: the web app and its API on :8080 (behind the edge), the Docket service's notices on :8081 (its network
-// only), a one-person cluster's published port on :8082, the phone-ping, homelab-alert and web-push loops, and the
+// only), a one-person cluster's published port on :8082, the chat-ping, watch, homelab-alert and web-push loops, and the
 // workers of its own queue. This file makes every feature's layer once, adds their routes to one table and starts it.
 import { HUB_KEY_FILE } from '@agentlab/core/hub-companion';
 import { auditLog } from '@agentlab/platform/audit';
@@ -55,6 +55,7 @@ import {
 import {
   InboxController,
   InboxDocketClient,
+  carryWatches,
   InboxDocketController,
   InboxInternalController,
   InboxService,
@@ -187,6 +188,14 @@ const sentApiOf = (s: PushSentService['Service']): SentApi => ({
   pingedAt: (thread) => run(s.pingedAt(thread)),
   setPingedAt: (thread, atMs) => {
     run(s.setPingedAt(thread, atMs));
+  },
+  watchAsked: (agent) => run(s.watchAsked(agent)),
+  setWatchAsked: (agent, asks) => {
+    run(s.setWatchAsked(agent, asks));
+  },
+  watchSince: (agent) => run(s.watchSince(agent)),
+  setWatchSince: (agent, atMs) => {
+    run(s.setWatchSince(agent, atMs));
   },
   alertsSent: () => run(s.alertsSent),
   addAlerts: (sent) => {
@@ -555,18 +564,34 @@ const program = Effect.gen(function* hubProgram() {
   // what the push services read: the settings and the record of what was sent, made with the hub
   const pushed = hub.pushed;
 
+  const watcher = yield* Effect.service(PushWatcherService).pipe(
+    Effect.provide(
+      PushWatcherService.layer({
+        t3: services.t3,
+        owner: (p) => ownerOf(services.cluster(), p),
+        ...(env.barkUrl ? { deliver: (p) => queues.bark(p) } : {}),
+        webPush: (data) => queues.webPush(data),
+      }).pipe(Layer.provide(pushed)),
+    ),
+  );
+  services.watcher = watcher satisfies WatcherApi;
+  yield* loop('chat pings', PING_POLL_MS, () => Effect.runPromise(watcher.round(agentIds(services.cluster()))));
+  // each agent's watches: one that doesn't answer never stops the others'
+  yield* loop('watch pushes', SWEEP_MS, async () => {
+    for (const agent of agentIds(services.cluster())) {
+      const what = `watch pushes of ${agent}`;
+      await carryWatches(services, agent).then(
+        () => {
+          failing.worked(what);
+        },
+        (error: unknown) => {
+          failing.failed(what, error);
+        },
+      );
+    }
+  });
+
   if (env.barkUrl) {
-    const watcher = yield* Effect.service(PushWatcherService).pipe(
-      Effect.provide(
-        PushWatcherService.layer({
-          t3: services.t3,
-          owner: (p) => ownerOf(services.cluster(), p),
-          deliver: (p) => queues.bark(p),
-        }).pipe(Layer.provide(pushed)),
-      ),
-    );
-    services.watcher = watcher satisfies WatcherApi;
-    yield* loop('phone pings', PING_POLL_MS, () => Effect.runPromise(watcher.round(agentIds(services.cluster()))));
     const alerts = yield* Effect.service(AlertsService).pipe(
       Effect.provide(
         AlertsHubLayer({

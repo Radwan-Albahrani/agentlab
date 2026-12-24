@@ -14,6 +14,8 @@ const RUNS = 'ping-runs';
 const REQUESTS = 'ping-requests';
 const THREAD = 'ping-thread';
 const ALERT = 'alert';
+const WATCH_ASKS = 'watch-asks:'; // + the agent
+const WATCH_SINCE = 'watch-since'; // when the hub first carried an agent's watch notices
 const THREADS_KEPT = 500;
 const ALERTS_KEPT = 200;
 export const MARK_FRESH_MS = DAY_MS; // a watermark older than this is a long outage: pings start from now, no backlog
@@ -28,6 +30,12 @@ export class PushSentService extends Context.Service<
     readonly setPingMark: (agent: string, mark: Mark) => Effect.Effect<void>;
     readonly pingedAt: (thread: string) => Effect.Effect<number | undefined>;
     readonly setPingedAt: (thread: string, atMs: number) => Effect.Effect<void>;
+    // what the agent's watches asked at the last look and was pushed
+    readonly watchAsked: (agent: string) => Effect.Effect<string[]>;
+    readonly setWatchAsked: (agent: string, asks: readonly string[]) => Effect.Effect<void>;
+    // the floor under an agent's watch notices: none older is pushed
+    readonly watchSince: (agent: string) => Effect.Effect<number | undefined>;
+    readonly setWatchSince: (agent: string, atMs: number) => Effect.Effect<void>;
     // `at`: the newest notice sent
     readonly alertsSent: Effect.Effect<{ at: number | undefined; ids: Set<string> }>;
     // notice ids with their times
@@ -61,6 +69,10 @@ export class PushSentService extends Context.Service<
           yield* repo.put(THREAD, thread, Math.trunc(atMs));
           yield* repo.prune(THREAD, THREADS_KEPT);
         }),
+      watchAsked: (agent) => repo.keys(`${WATCH_ASKS}${agent}`),
+      setWatchAsked: (agent, asks) => repo.replace(`${WATCH_ASKS}${agent}`, asks, now()),
+      watchSince: (agent) => repo.at(WATCH_SINCE, agent),
+      setWatchSince: (agent, atMs) => repo.put(WATCH_SINCE, agent, Math.trunc(atMs)),
       alertsSent: Effect.gen(function* alerts() {
         const newest = yield* repo.newest(ALERT);
         return { at: newest, ids: new Set(yield* repo.keys(ALERT)) };

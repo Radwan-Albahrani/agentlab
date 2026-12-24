@@ -32,6 +32,10 @@ export interface SentApi {
   setPingMark(agent: string, mark: Mark): void;
   pingedAt(thread: string): number | undefined; // epoch ms
   setPingedAt(thread: string, atMs: number): void;
+  watchAsked(agent: string): string[]; // what its watches asked at the last look and was pushed
+  setWatchAsked(agent: string, asks: readonly string[]): void;
+  watchSince(agent: string): number | undefined; // no notice of its watches older than this is pushed (epoch ms)
+  setWatchSince(agent: string, atMs: number): void;
   alertsSent(): { at: number | undefined; ids: Set<string> }; // `at`: the newest notice sent (epoch ms)
   addAlerts(sent: readonly { id: string; at: number }[]): void; // notice ids with their times (epoch ms)
 }

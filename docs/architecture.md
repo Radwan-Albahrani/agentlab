@@ -1047,8 +1047,14 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   where the watch was asked (its companion only). A fix the owner put off is reviewed and offered again once its PR has a
   new commit. A notice has the PR's number, a claim's own words
   or fixed words and links on the connected tool's or GitHub's site, never a check's or a log's raw text. A watch
-  started in T3 or the hub posts to no chat app: it shows in the hub's Needs you and on its card.
-- **Routes**: the owner's `watchOwner` contract (`/api/watches`, `start`, `act`) for the hub and the `watch` command; a
+  started in T3 or the hub goes to the owner's own chat.
+- **The hub tells it too**: every 30 s it reads each agent's watches and pushes each new ask (web push and Bark) to the
+  agent's owner, once per ask: an ask that changed is told again, an answered one is not. For an agent with **no
+  companion** the hub is also the carrier of the notice rows: it pushes what broke, what didn't hold, a failed fix and
+  how the watch ended (not progress), then marks every row posted. Rows from before its first look, or older than a
+  day, are marked and never pushed. A watch's words go to its owner only.
+- **Routes**: the owner's `watchOwner` contract (`/api/watches`, `start`, `act`, `notices` and `notices/taken`) for the
+  hub and the `watch` command; a
   companion's `watchBridge` on the bridge (`/api/watch/start` as itself, `notices` it posts where the watch was asked
   for, and `act` for the owner's buttons only, on its own watches).
 - **The hub** passes the owner's calls on (`/api/agents/<id>/watches`, `…/start`, `…/act`, the owner's only, the hub
@@ -1074,7 +1080,8 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
 - Home leads with what needs you, then recent activity and the agents at work (read from each agent's T3 database;
   subagents count towards their chat). Live updates come over `/api/events`, with polling as the fallback.
 - It is an installable app (an offline-only service worker) with web push per person: one notification per case,
-  never the message itself. A Docket run waiting on its owner (a plan's OK, a question, a held message) also pings their
+  never the message itself. A T3 chat that finished, failed or asks reaches the owner's browsers (what happened and the
+  chat's title) as well as their Bark iPhone, under the same gap and hourly cap. A Docket run waiting on its owner (a plan's OK, a question, a held message) also pings their
   Bark iPhone, once per ask, as every other thing waiting on them does.
 - **Docket** is its own service (`entry/docket.ts`, stack `agentlab-docket`): team boards their members share and each
   person's private boards. The hub forwards `/api/docket/*` to it with the gate's proof, and the service scopes every

@@ -1,7 +1,7 @@
 // The `watch` command: the owner's PR watches from T3, through the Accounts app on loopback with the agent's Accounts
-// key (the same owner routes the hub uses). A watch started here tells the owner in their own chat. Allowing a watch's plan (the
-// connectors its checks read, a release call that isn't read-only), a merge or an undo is the owner's, signed by the hub
-// or their chat app, so never from here.
+// key (the same owner routes the hub uses). What a watch started here finds reaches the owner through their companion, or
+// the hub's pushes. Allowing a watch's plan (the connectors its checks read, a release call that isn't read-only), a
+// merge or an undo is the owner's, signed by the hub or their chat app, so never from here.
 import { Context, Effect, Layer } from 'effect';
 import { WatchCommandFailed } from './errors.ts';
 import { WatchesOwnerClient } from './owner.client.ts';

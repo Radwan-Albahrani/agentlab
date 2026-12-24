@@ -27,6 +27,8 @@ export class WatchesController extends Context.Service<
       owner: (app) => {
         serve(app, watchOwner.list, () => run(watches.list));
         serve(app, watchOwner.needs, () => run(watches.needs));
+        serve(app, watchOwner.notices, () => run(Effect.map(watches.unsent, (items) => ({ items }))));
+        serve(app, watchOwner.taken, (input) => run(Effect.as(watches.sent(input.ids), { ok: true as const })));
         serve(app, watchOwner.start, (input) =>
           run(watches.start({ ...input, by: input.by || 'the owner on the hub' })),
         );

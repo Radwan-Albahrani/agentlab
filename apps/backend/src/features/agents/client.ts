@@ -56,6 +56,10 @@ export interface AgentsApi {
   job(agent: string, act: 'retry' | 'dismiss', queue: string, id: string): Promise<void>;
   // the agent's PR watches (contracts' `watchOwner`): its read is "not reachable" when it doesn't answer
   watches(agent: string): Promise<Output<typeof watchOwner.list>>;
+  // its watches' notices nobody posted yet, and marking some posted (contracts' `watchOwner`), for an agent with no
+  // companion; neither is kept, and an agent that doesn't answer is "not reachable"
+  watchNotices(agent: string): Promise<Output<typeof watchOwner.notices>['items']>;
+  watchTaken(agent: string, ids: string[]): Promise<void>;
   // how many asks the agent's PR watches have waiting (contracts' `watchOwner.needs`, counts only), kept like its card:
   // a count younger than SUMMARY_FRESH as is, an older one at once while a new one is fetched; an agent that doesn't
   // answer within ASKS_TIMEOUT keeps its last count (0 at first)
@@ -194,6 +198,10 @@ export class AgentsClient extends Context.Service<AgentsClient, AgentsApi>()('ag
         } catch (error) {
           throw new Refusal(`${agent} is not reachable right now.`, { cause: error });
         }
+      },
+      watchNotices: async (agent) => (await client(watchOwner, options(agent, 15_000)).notices({})).items,
+      watchTaken: async (agent, ids) => {
+        await client(watchOwner, options(agent, 15_000)).taken({ ids });
       },
       watchAsks: (agent) => {
         const before = asks.last(agent) ?? 0;

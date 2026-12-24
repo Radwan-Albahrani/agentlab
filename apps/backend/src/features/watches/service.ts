@@ -60,6 +60,9 @@ export class WatchesService extends Context.Service<
     readonly noticesFor: (caller: string) => Effect.Effect<Notice[]>;
     // the companion posted a notice; false (nothing marked) when it is another companion's
     readonly taken: (id: string, caller: string) => Effect.Effect<boolean>;
+    // every notice not posted yet, and marking these posted: the hub's, when the agent has no companion
+    readonly unsent: Effect.Effect<(Notice & { created: number })[]>;
+    readonly sent: (ids: readonly string[]) => Effect.Effect<void>;
   }
 >()('agentlab/watches/WatchesService', {
   make: Effect.gen(function* make() {
@@ -76,6 +79,22 @@ export class WatchesService extends Context.Service<
     // whether the watch speaks through `caller`: asked from it, or from T3 or the hub while no other companion carries those
     const speaksThrough = (w: { called: { companion: string } | null }, caller: string): boolean =>
       w.called ? w.called.companion === caller : carries(caller);
+    // the notices not posted yet that `mine` keeps, as their carrier posts them
+    const waiting = (mine: (n: { called: { companion: string } | null }) => boolean) =>
+      Effect.gen(function* waiting() {
+        const out: (Notice & { created: number })[] = [];
+        for (const n of yield* repo.waiting()) {
+          if (!mine(n)) continue;
+          const w = yield* repo.get(n.watchId);
+          if (!w) continue;
+          const pr = { title: chatText(w.title, 100), url: w.url, repo: w.repo, number: w.number };
+          const { id, kind, tone, text, owner, about, hit, called, buttons, author, created } = n;
+          const hub = hubOf(d.ctx, n.watchId);
+          const to = { pr, hub, called, buttons, author, created };
+          out.push({ id, watch: n.watchId, kind, tone, text, owner, about, hit, ...to });
+        }
+        return out;
+      });
     return {
       list: Effect.gen(function* list() {
         const rows = yield* repo.all();
@@ -106,20 +125,12 @@ export class WatchesService extends Context.Service<
           return hit && notItsOwn(d, hit) ? { ...chat, thread: '' } : chat;
         }),
       noticesFor: (caller) =>
-        Effect.gen(function* noticesFor() {
+        Effect.suspend(() => {
           const mine = carries(caller);
-          const out: Notice[] = [];
-          for (const n of yield* repo.waiting()) {
-            if (n.called === null ? !mine : n.called.companion !== caller) continue;
-            const w = yield* repo.get(n.watchId);
-            if (!w) continue;
-            const pr = { title: chatText(w.title, 100), url: w.url, repo: w.repo, number: w.number };
-            const { id, kind, tone, text, owner, about, hit, called, buttons, author } = n;
-            const hub = hubOf(d.ctx, n.watchId);
-            out.push({ id, watch: n.watchId, kind, tone, text, owner, about, hit, pr, hub, called, buttons, author });
-          }
-          return out;
+          return waiting((n) => (n.called === null ? mine : n.called.companion === caller));
         }),
+      unsent: waiting(() => true),
+      sent: (ids) => Effect.forEach(ids, (id) => repo.taken(id, d.ctx.now()), { discard: true }),
       taken: (id, caller) =>
         Effect.gen(function* taken() {
           const n = (yield* repo.waiting()).find((x) => x.id === id);
