@@ -48,6 +48,8 @@ export { ReviewsBoxService, type BoxPlain } from './box.service.ts';
 export { ReviewsPullsRepository } from './pulls.repository.ts';
 export { ReviewsPullsService } from './pulls.service.ts';
 export { ReviewsRunService } from './runs.service.ts';
+export { ReviewsChatController } from './chat.controller.ts';
+export { ReviewsCli } from './cli.ts';
 export { RunStages } from './utils/stages.ts';
 export { brief as reviewBrief, size as sizeReview, type BriefOptions } from './utils/plan.ts';
 export { reviewFromRow, reviewRow, type ReviewInsert, type ReviewRow } from './utils/rows.ts';
