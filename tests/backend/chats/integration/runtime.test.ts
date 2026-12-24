@@ -1,7 +1,8 @@
 // The agent's runtime routes as the hub, the host and the companions call them: each decodes, asks T3 and answers in
 // agentlab's shape; a T3 that was never run answers its empty values.
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync } from 'node:fs';
+import { Database } from 'bun:sqlite';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { mkdirSync, utimesSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { runtime } from '@agentlab/core/runtime';
 import { marked } from '@agentlab/platform/review/brief';
@@ -9,7 +10,13 @@ import { useContracts } from '@agentlab/platform/rpc/fastify';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { chatsRoutesOf } from '#tests/support/accounts/layers.ts';
 import { testCtx, type TestCtx } from '#tests/support/accounts/agent.ts';
-import { writeMessages, writeRuns, writeThreads } from '#tests/support/accounts/t3-fixture.ts';
+import {
+  writeMessages,
+  writeProjects,
+  writeRuns,
+  writeThreads,
+  writeTurns,
+} from '#tests/support/accounts/t3-fixture.ts';
 
 const stops: (() => unknown)[] = [];
 afterEach(async () => {
@@ -45,6 +52,35 @@ describe('a T3 that never ran', () => {
     const live = await call('GET', runtime.activity.path);
     expect(live.status).toBe(200);
     expect(live.body).toMatchObject({ environment: '', newest: '', running: 0 });
+  });
+});
+
+describe('what the agent is doing', () => {
+  test('is read again only once T3 wrote to its database, at once then', async () => {
+    const ctx = testCtx();
+    const db = ctx.paths.t3Db;
+    mkdirSync(dirname(db), { recursive: true });
+    const at = '2026-12-01T10:00:00.000Z';
+    writeThreads(db, [{ id: 'lead', updated: at, deleted: null, createdBy: 'user' }]);
+    writeProjects(db, []);
+    writeTurns(db, [], []);
+    writeMessages(db, []);
+    const asked = { id: 'r1', thread: 'lead', requested: at };
+    writeRuns(db, [{ ...asked, status: 'running', completed: null }]);
+    const { call } = await served(ctx);
+    const running = async () => (await call('GET', runtime.activity.path)).body['running'];
+    const queries = spyOn(Database.prototype, 'query');
+    expect(await running()).toBe(1);
+    queries.mockClear();
+    expect(await running()).toBe(1);
+    expect(queries.mock.calls.length).toBeGreaterThan(0); // just written: its answer is not kept yet
+    utimesSync(db, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000)); // T3 quiet for a minute
+    expect(await running()).toBe(1);
+    queries.mockClear();
+    expect(await running()).toBe(1);
+    expect(queries.mock.calls.length).toBe(0);
+    writeRuns(db, [{ ...asked, status: 'interrupted', completed: at }]);
+    expect(await running()).toBe(0);
   });
 });
 

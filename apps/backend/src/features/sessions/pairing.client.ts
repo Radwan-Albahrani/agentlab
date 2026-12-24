@@ -1,6 +1,7 @@
-// The gate's half of "Open T3" (the hub's t3open.ts): on the cluster domain the gate serves pages on T3's own host, so
-// /_agentlab/t3/<id> can ask the agent's Accounts app to sign this browser in to T3: it checks the owner's T3 session
-// cookie and, when T3 doesn't know the browser, pairs it with a one-time credential, and hands back T3's Set-Cookie.
+// The gate's half of "Open T3" (the pairing feature's utils/open.ts is the hub's): on the cluster domain the gate serves
+// pages on T3's own host, so /_agentlab/t3/<id> can ask the agent's Accounts app to sign this browser in to T3: it checks
+// the owner's T3 session cookie and, when T3 doesn't know the browser, pairs it with a one-time credential, and hands
+// back T3's Set-Cookie.
 import { invoke } from '@agentlab/core';
 import { accounts } from '@agentlab/core/accounts';
 import { Cause, Context, Effect, Layer } from 'effect';
@@ -24,7 +25,9 @@ export interface Pairing {
   readonly signIn: (agentId: string, upstream: string, browser: Browser) => Effect.Effect<string[]>;
 }
 
-export class PairingClient extends Context.Service<PairingClient, Pairing>()('agentlab/pairing/PairingClient') {
+export class SessionsPairingClient extends Context.Service<SessionsPairingClient, Pairing>()(
+  'agentlab/sessions/SessionsPairingClient',
+) {
   // the ask over the agents' Accounts keys (the folder `keys`)
   static ask(keys: string): BrowserSession {
     return async (agentId, upstream, browser) =>
@@ -51,7 +54,7 @@ export class PairingClient extends Context.Service<PairingClient, Pairing>()('ag
     };
   }
 
-  static layer(ask: BrowserSession): Layer.Layer<PairingClient> {
-    return Layer.succeed(PairingClient, PairingClient.make(ask));
+  static layer(ask: BrowserSession): Layer.Layer<SessionsPairingClient> {
+    return Layer.succeed(SessionsPairingClient, SessionsPairingClient.make(ask));
   }
 }

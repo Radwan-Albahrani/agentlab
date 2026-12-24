@@ -28,7 +28,7 @@ import {
   REARM_BELOW,
 } from '@/core/utils/host-settings.ts';
 import { now } from '@/core/utils/clock.ts';
-import { sharesOf, type Share } from '@/features/storage/index.ts';
+import { sharesOf, type Share } from '@/core/utils/disk-budget.ts';
 
 export interface Text {
   title: string;

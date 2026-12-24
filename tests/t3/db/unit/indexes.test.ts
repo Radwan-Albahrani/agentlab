@@ -193,6 +193,7 @@ test('the reads made many times a minute use T3’s indexes', () => {
   readSync(path, (db) => inflight(db));
   readSync(path, (db) => childrenOf(db, 'lead'));
   readSync(path, (db) => activity(db, '/state/checks', NOW));
+  readSync(path, (db) => limited(db, NOW));
   const statements = new Set(spy.mock.calls.map(([sql]) => sql));
   spy.mockRestore();
   const db = new Database(path, { readonly: true });

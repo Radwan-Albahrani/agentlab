@@ -5,10 +5,10 @@ import { UnrecoverableError, type Job } from 'bullmq';
 import type { Host } from '@/core/host-context.ts';
 import { unitActive } from '@/core/run.ts';
 import type { RunApi } from '@/core/runner.ts';
+import { budgetRefusal } from '@/core/utils/disk-budget.ts';
 import { MAIN } from '@/core/utils/host-settings.ts';
 import { DeploysApplierService, command, summary } from '@/features/deploys/index.ts';
 import { StacksInventoryService } from '@/features/stacks/index.ts';
-import { budgetRefusal } from '@/features/storage/index.ts';
 import {
   backupJob,
   convertJob,

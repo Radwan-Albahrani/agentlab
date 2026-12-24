@@ -5,7 +5,6 @@ import { set } from 'evlog/effect';
 import { emailKey } from '@agentlab/core/person-rules';
 import { wide } from '@agentlab/platform/log/wide';
 import { forwardedScheme, forwardedUpgrade } from '@/core/utils/forwarded.ts';
-import { PairingClient } from '@/features/pairing/index.ts';
 import { SessionsAuditService } from './audit.service.ts';
 import { SessionsConfigService } from './config.service.ts';
 import { step, type FlowState } from './machine.ts';
@@ -13,6 +12,7 @@ import { SessionsNetbirdService } from './netbird.service.ts';
 import { SessionsOidcService } from './oidc.service.ts';
 import { SessionsOnboardingClient } from './onboarding.client.ts';
 import * as landing from './page.ts';
+import { SessionsPairingClient } from './pairing.client.ts';
 import { LOCAL, T3_OPEN, T3_PATH, VIEW, VIEW_PATH, type Answer, type Extra, type Headers } from './utils/types.ts';
 import { SessionsTokensService } from './tokens.service.ts';
 import { answer, HTML, redirect, TEXT } from './utils/answer.ts';
@@ -35,7 +35,7 @@ export class SessionsService extends Context.Service<
     const tokens = yield* SessionsTokensService;
     const oidc = yield* SessionsOidcService;
     const onboarding = yield* SessionsOnboardingClient;
-    const pairing = yield* PairingClient;
+    const pairing = yield* SessionsPairingClient;
     const netbird = yield* SessionsNetbirdService;
     const audit = yield* SessionsAuditService;
 

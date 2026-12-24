@@ -22,6 +22,8 @@ import { ChatsRuntimeHost } from './utils/hosts.ts';
 import { pauseClosed } from './utils/pause.ts';
 
 export const CHANGED_EVERY_MS = 500; // how often a held `wait` reads the chats it holds for
+const ACTIVITY_KEPT_MS = 30_000; // how long an answer about a T3 nobody wrote to is given again (its windows move on)
+const SETTLED_MS = 2_000; // a write this recent may still be on its way into what a read sees: that answer is not kept
 const REFUSALS_KEPT = 20; // a review chat's latest guard refusals
 const CHATS_KEPT = 200; // the review chats whose refusals are kept
 
@@ -67,11 +69,16 @@ export class ChatsRuntimeService extends Context.Service<ChatsRuntimeService, Ru
       const repo = yield* ChatsRepository;
       const t3 = () => ctx.t3.client(); // per call: a test that moves T3 is followed
       const refusals = new Map<string, [number, string][]>(); // by chat, oldest first
+      let told: { state: string; atMs: number; activity: Activity } | undefined; // the last answer, and T3's files then
       const service: RuntimeApi = {
-        activity: Effect.map(
-          Effect.suspend(() => t3().live),
-          activityToWire,
-        ),
+        activity: Effect.gen(function* kept() {
+          const askedAt = Date.now();
+          const { state, atMs } = yield* t3().lastWrite; // before the read: a write during it is another state
+          if (told?.state === state && askedAt - told.atMs < ACTIVITY_KEPT_MS) return told.activity;
+          const activity = activityToWire(yield* t3().live);
+          told = askedAt - atMs > SETTLED_MS ? { state, atMs: askedAt, activity } : undefined;
+          return activity;
+        }),
         watch: (ask) => t3().watched(ask),
         busy: Effect.suspend(() => t3().busy),
         inflight: Effect.suspend(() => t3().inflight),
@@ -108,16 +115,7 @@ export class ChatsRuntimeService extends Context.Service<ChatsRuntimeService, Ru
             ),
             open,
           })),
-        changed: (chats, waitMs) =>
-          Effect.gen(function* look() {
-            const first = JSON.stringify(yield* t3().chats(chats));
-            const until = Date.now() + waitMs;
-            while (Date.now() < until) {
-              yield* Effect.sleep(CHANGED_EVERY_MS);
-              if (JSON.stringify(yield* t3().chats(chats)) !== first) return true;
-            }
-            return false;
-          }),
+        changed: (chats, waitMs) => t3().chatsChange(chats, waitMs, CHANGED_EVERY_MS),
         record: (thread) =>
           Effect.flatMap(t3().record(thread), ({ ended, ...rest }) =>
             Effect.map(

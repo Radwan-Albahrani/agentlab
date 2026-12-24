@@ -4,7 +4,15 @@
 // makes one: reads need T3's userdata folder and database, actions its CLI, RPC and supervisord.
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { checksRoot, isOpenChat, newestOwnerChat, readT3, type T3 as Db, type T3DbError } from './db/index.ts';
+import {
+  checksRoot,
+  isOpenChat,
+  lastWrite,
+  newestOwnerChat,
+  readT3,
+  type T3 as Db,
+  type T3DbError,
+} from './db/index.ts';
 import {
   childrenOf,
   hasRunGoing,
@@ -24,7 +32,7 @@ import {
 import type { Routing } from '@agentlab/core/bridge';
 import type { Activity, Project, WatchAsk, Watched, WorktreeUse } from '@agentlab/core/runtime';
 import { activity, NO_CHATS } from './db/activity.ts';
-import { chatRecord, readChats, routing, type ChatsRead } from './db/snapshot.ts';
+import { chatRecord, chatsChange, readChats, routing, type ChatsRead } from './db/snapshot.ts';
 import { chatStates, groupAmong, type ChatGroup, type ChatState } from './db/states.ts';
 import { limited, settled, SETTLED_BY, type Limited } from './db/stopped.ts';
 import { landed, readTurn, startedWith } from './db/turns.ts';
@@ -165,6 +173,14 @@ export interface T3Client extends T3Reads {
   notice(ask: NoticeAsk): Effect.Effect<NoticeSent, T3Unreachable | T3Refused>;
   // a companion's pass: its chats' snapshots by [thread, since] and the chats with an open run
   chats(chats: readonly [string, string][]): Effect.Effect<ChatsRead, T3Unreachable>;
+  // whether what chats() answers for these comes to differ within waitMs, looked at each everyMs
+  chatsChange(
+    chats: readonly [string, string][],
+    waitMs: number,
+    everyMs: number,
+  ): Effect.Effect<boolean, T3Unreachable>;
+  // T3's database files as they last changed: `state` differs after any write, `atMs` is when it was made
+  readonly lastWrite: Effect.Effect<{ state: string; atMs: number }>;
   record(thread: string): Effect.Effect<Effect.Success<ReturnType<typeof chatRecord>>, T3Unreachable>;
   // where each chat stands in the owner's list (settled, pinned, snoozed, archived or deleted, newest run)
   chatStates(threads: readonly string[]): Effect.Effect<Record<string, ChatState>, T3Unreachable>;
@@ -619,6 +635,19 @@ export function client(c: Config): T3Client {
         }),
         'onError',
       ),
+    chatsChange: (chats, waitMs, everyMs) =>
+      op(
+        'chats-change',
+        {},
+        // no database yet: no chats to change
+        Effect.suspend(() =>
+          existsSync(c.db)
+            ? read('its chats', (db) => chatsChange(db, chats, () => serverStarted(c.userdata), { waitMs, everyMs }))
+            : Effect.as(Effect.sleep(waitMs), false),
+        ),
+        'onError',
+      ),
+    lastWrite: Effect.sync(() => lastWrite(c.db)),
     record: (thread) =>
       op(
         'record',

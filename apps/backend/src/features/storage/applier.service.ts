@@ -11,6 +11,7 @@ import { Context, Effect, Layer } from 'effect';
 import { agentsOf, HostContext } from '@/core/host-context.ts';
 import { failing, type CheckFailed } from '@/core/errors.ts';
 import { now } from '@/core/utils/clock.ts';
+import { lastBudget, usageOf } from '@/core/utils/disk-budget.ts';
 import { BUDGET_EVERY_MS, SCAN_DEPTH, SCAN_MIN_BYTES } from '@/core/utils/host-settings.ts';
 import { StorageDisksService } from './disks.service.ts';
 import { StorageStoredService } from './stored.service.ts';
@@ -18,13 +19,11 @@ import {
   alert,
   breakdown,
   cleanedSince,
-  lastBudget,
   measureBudget,
   saveUsage,
   scanDue,
   startBudget,
   startScan,
-  usageOf,
   wslCleanup,
   type Row,
   type StorageState,

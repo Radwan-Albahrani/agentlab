@@ -13,6 +13,7 @@ export { SessionsNetbirdService, type SessionsNetbird } from './netbird.service.
 export { SessionsOidcService, type SessionsOidc } from './oidc.service.ts';
 export type { Post } from '@/core/http.ts';
 export { SessionsOnboardingClient, type SessionsOnboarding } from './onboarding.client.ts';
+export { SessionsPairingClient, type BrowserSession } from './pairing.client.ts';
 export { SessionsSecretsService, type SessionsSecrets } from './secrets.service.ts';
 export { SessionsService } from './service.ts';
 export { SessionsTokensService, type SessionsTokens } from './tokens.service.ts';

@@ -7,7 +7,7 @@ import { overCap } from '@agentlab/core/storage';
 import { Context, Effect, Layer } from 'effect';
 import { askAccounts } from '@/core/accounts-client.ts';
 import { HostContext, type Host } from '@/core/host-context.ts';
-import { measuredBudget } from '@/features/storage/index.ts';
+import { measuredBudget } from '@/core/utils/disk-budget.ts';
 import { DAY_MS } from '@agentlab/platform/utils/time';
 import { ageText } from '@agentlab/core/text-rules';
 import {

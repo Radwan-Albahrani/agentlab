@@ -10,6 +10,7 @@ import { Effect } from 'effect';
 import { stopCause } from '../ended.ts';
 import {
   answeredByMessage,
+  dataVersion,
   dbError,
   epochMs,
   field,
@@ -332,6 +333,32 @@ export function readChats(
     for (const [tid, since] of chats)
       snapshots[readKey(tid, since)] = yield* chatSnapshot(db, tid, since, now, restart, kids.get(tid));
     return { snapshots, open: yield* openChatsIn(db) };
+  });
+}
+
+// Whether readChats comes to answer otherwise within `waitMs`, looked at each `everyMs`: the chats are read again only
+// once something wrote to the database, so a T3 with nothing to do costs nothing.
+export function chatsChange(
+  db: T3,
+  chats: readonly [string, string][],
+  restarted: () => number,
+  { waitMs, everyMs }: { waitMs: number; everyMs: number },
+): Effect.Effect<boolean, T3DbError> {
+  return Effect.gen(function* chatsChange() {
+    const read = Effect.suspend(() =>
+      Effect.map(readChats(db, chats, Date.now(), restarted()), (r) => JSON.stringify(r)),
+    );
+    const until = Date.now() + waitMs;
+    let version = yield* dataVersion(db); // before the read: a write during it is seen at the next look
+    const first = yield* read;
+    while (Date.now() < until) {
+      yield* Effect.sleep(everyMs);
+      const now = yield* dataVersion(db);
+      if (now === version) continue;
+      version = now;
+      if ((yield* read) !== first) return true;
+    }
+    return false;
   });
 }
 

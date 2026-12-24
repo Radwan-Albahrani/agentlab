@@ -5,6 +5,7 @@ import { and, desc, eq, inArray, isNull, not, notInArray, or, sql, type SQL } fr
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { Data, Effect } from 'effect';
+import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { errorText } from '@agentlab/platform/utils/text';
 import { Message, Project, Request, Run, Thread } from './schema.ts';
@@ -175,6 +176,23 @@ const openT3 = (path: string, timeoutMs: number) =>
     },
     catch: dbError,
   });
+
+// SQLite's own mark of the database: another value on the same connection once anyone else wrote to it.
+export const dataVersion = (db: T3): Effect.Effect<number, T3DbError> =>
+  Effect.try({
+    try: () => db.get<{ data_version: number }>(sql`pragma data_version`)?.data_version ?? 0,
+    catch: dbError,
+  });
+
+// T3's database as its files last changed: `state` differs after any write, `atMs` is when the last one was made. For an
+// answer kept between two openings of it, which share no data_version.
+export function lastWrite(path: string): { state: string; atMs: number } {
+  const files = [path, `${path}-wal`].map((f) => statSync(f, { throwIfNoEntry: false }));
+  return {
+    state: files.map((f) => (f ? `${f.ino}:${f.size}:${f.mtimeMs}` : '')).join(' '),
+    atMs: Math.max(0, ...files.map((f) => f?.mtimeMs ?? 0)),
+  };
+}
 
 // The owner's most recently active chat that is still open (one they started: never settled, archived, deleted, a
 // worker's, a subagent's or a check's), or ''. Whatever agentlab does on its own may go here, nowhere else.

@@ -58,7 +58,7 @@ export const ENTRIES: Record<string, string[]> = {
   ),
   companion: words('companions tasks cases posts outbox channels chats chat-state reviews github watches jobs briefs'),
   channels: words('channels'),
-  gate: words('sessions pairing'),
+  gate: words('sessions'),
   host: words(
     'alerts channels cleanup companions deps deploys events jobs secrets stacks storage t3-frontend throttle',
   ),
