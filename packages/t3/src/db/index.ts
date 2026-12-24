@@ -68,10 +68,15 @@ export function isOpen(): SQL {
   return isNull(Run.completedAt);
 }
 
+// The condition of T3's partial index of the runs that were executed, as T3 wrote it: SQLite uses the index only for it.
+const EXECUTED = sql.raw(
+  `status <> 'queued' and not (status = 'cancelled' and json_extract(payload_json, '$.startedAt') is null)`,
+);
+
 // isOpen() over every run, on three of T3's indexes: unfinished statuses, then finished ones with no end time (as written).
 export function openAnywhere(): SQL {
   const unfinished = sql`select rowid from ${Run} where ${or(isNull(Run.status), notInArray(Run.status, SETTLED))}`;
-  const executed = sql`select rowid from ${Run} where status <> 'queued' and not (status = 'cancelled' and json_extract(payload_json, '$.startedAt') is null) and completed_at is null`;
+  const executed = sql`select rowid from ${Run} where ${EXECUTED} and completed_at is null`;
   const hidden = sql`select rowid from ${Run} where status in ('rolled_back', 'queued', 'cancelled') and status = 'cancelled' and completed_at is null`;
   return and(sql`${Run}.rowid in (${unfinished} union all ${executed} union all ${hidden})`, isOpen()) ?? sql`0`;
 }
@@ -84,6 +89,12 @@ export function hasStatus(status: string): SQL {
 // A run without a finished status, found on a status index without reading the runs.
 export function notFinished(): SQL {
   return sql`${Run}.rowid in (select rowid from ${Run} where ${notInArray(Run.status, SETTLED)})`;
+}
+
+// A run that ended at `since` or later, but for one cancelled before it began: found on T3's index of the executed
+// runs, so the runs are not all read.
+export function endedSince(since: string): SQL {
+  return sql`${Run}.rowid in (select rowid from ${Run} where ${EXECUTED} and completed_at >= ${since})`;
 }
 
 // A run that has neither an end time nor a finished status.
@@ -173,7 +184,14 @@ export const newestOwnerChat = (db: T3, checks: string): Effect.Effect<string, T
       const row = db
         .select({ id: Thread.threadId })
         .from(Thread)
-        .where(and(isLive(checks), eq(field(Thread.payload, 'createdBy'), 'user'), sql`coalesce(${isWorker()}, 0) = 0`))
+        .where(
+          and(
+            isNull(Thread.archivedAt), // the column: T3's index of the open chats, newest first, is by it
+            isLive(checks),
+            eq(field(Thread.payload, 'createdBy'), 'user'),
+            sql`coalesce(${isWorker()}, 0) = 0`,
+          ),
+        )
         .orderBy(desc(Thread.updatedAt))
         .limit(1)
         .get();

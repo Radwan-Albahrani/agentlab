@@ -1,7 +1,5 @@
 import { lazy, useState, type ComponentType } from 'react';
-import { matchPath } from 'react-router';
-
-type Load = () => Promise<{ default: ComponentType }>;
+import { ROUTES, routeAt, type Load } from './routes';
 
 /** A page of its own chunk. One already loaded opens as it is, without the loading rows a lazy one shows first. */
 function pageOf(load: Load) {
@@ -19,35 +17,17 @@ function pageOf(load: Load) {
   };
 }
 
-const docketSettings = pageOf(() => import('@/features/docket/screens/Settings'));
+// one page per screen: Docket's stays as it is between its board and an issue
+const made = new Map<Load, ReturnType<typeof pageOf>>();
+const pageFor = (load: Load) => {
+  const page = made.get(load) ?? pageOf(load);
+  made.set(load, page);
+  return page;
+};
 
-/** The pages next to the tabs, by route: each loads at idle, or before the first paint when it is the one opened. */
+/** The pages but Needs you, by route: each loads at idle, or before the first paint when it is the one opened. */
 export const LATER = [
-  { path: '/agents/:name/accounts', ...pageOf(() => import('@/features/sign-ins/screens/Accounts')) },
-  { path: '/agents/:name/models', ...pageOf(() => import('@/features/models/screens/Models')) },
-  { path: '/agents/:name/onboarding', ...pageOf(() => import('@/features/sign-ins/screens/Onboarding')) },
-  { path: '/companions/:name/channels/:app', ...pageOf(() => import('@/features/channels/screens/Channel')) },
-  { path: '/channels', ...pageOf(() => import('@/features/channels/screens/Channels')) },
-  { path: '/channels/:id', ...pageOf(() => import('@/features/channels/screens/ChannelPage')) },
-  { path: '/people', ...pageOf(() => import('@/features/channels/screens/People')) },
-  { path: '/docket/:key/settings', ...docketSettings },
-  { path: '/docket/:key/settings/:page/*', ...docketSettings },
-  { path: '/system', ...pageOf(() => import('@/features/stacks/screens/System')) },
-  { path: '/activity', ...pageOf(() => import('@/features/overview/screens/Activity')) },
-  { path: '/manage', ...pageOf(() => import('@/features/agents/screens/Manage')) },
-  { path: '/services', ...pageOf(() => import('@/features/stacks/screens/Services')) },
-  { path: '/config', ...pageOf(() => import('@/features/stacks/screens/Configs')) },
-  {
-    path: '/config/*',
-    ...pageOf(() => import('@/features/stacks/screens/Configs').then((m) => ({ default: m.ConfigFile }))),
-  },
-  { path: '/storage', ...pageOf(() => import('@/features/storage/screens/Storage')) },
-  { path: '/cleanup', ...pageOf(() => import('@/features/cleanup/screens/Cleanup')) },
-  { path: '/jobs', ...pageOf(() => import('@/features/jobs/screens/Jobs')) },
-  { path: '/secrets', ...pageOf(() => import('@/features/secrets/screens/Secrets')) },
-  { path: '/notifications', ...pageOf(() => import('@/features/push/screens/Notifications')) },
-  { path: '/display', ...pageOf(() => import('@/features/display/screens/Display')) },
-  { path: '/design', ...pageOf(() => import('@/features/design/screens/Design')) },
+  ...ROUTES.map(({ path, load }) => ({ path, ...pageFor(load) })),
   { path: '*', ...pageOf(() => import('./Missing')) },
 ];
 
@@ -55,9 +35,16 @@ const OPEN_MS = 150; // a page whose code takes longer opens with its loading ro
 
 /** The code of the page at `path`, loaded before the app draws it. */
 export function openPage(path: string): Promise<void> {
-  const page = LATER.find((p) => p.path !== '*' && matchPath(p.path, path));
+  const route = routeAt(path);
   const late = new Promise<void>((resolve) => {
     setTimeout(resolve, OPEN_MS);
   });
-  return page ? Promise.race([page.load().catch(() => undefined), late]) : Promise.resolve();
+  return route
+    ? Promise.race([
+        pageFor(route.load)
+          .load()
+          .catch(() => undefined),
+        late,
+      ])
+    : Promise.resolve();
 }

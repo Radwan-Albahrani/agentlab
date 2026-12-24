@@ -7,6 +7,7 @@ import { Context, Effect, Layer } from 'effect';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { NoKeys } from './errors.ts';
 import { framing, readAccess } from './utils/embed.ts';
+import { encodingsOf, SUFFIX, type Encoding } from './utils/encodings.ts';
 import { forwardedScheme } from './utils/forwarded.ts';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
@@ -80,12 +81,12 @@ function withHeaders(
   h: Shell,
   req: FastifyRequest,
   reply: FastifyReply,
-  sent: { type: string; cache: string; zipped: boolean },
+  sent: { type: string; cache: string; encoding: Encoding },
 ): FastifyReply {
   const { Vary: varies, ...access } = readAccess({ method: req.method, url: req.url, origin: req.headers.origin });
   const vary = [textual(sent.type) ? 'Accept-Encoding' : '', varies ?? ''].filter(Boolean).join(', ');
   if (vary) reply.header('Vary', vary);
-  if (sent.zipped) reply.header('Content-Encoding', 'gzip');
+  if (sent.encoding) reply.header('Content-Encoding', sent.encoding);
   if (overHttps(req)) reply.header('Strict-Transport-Security', HSTS);
   return reply
     .header('Content-Type', sent.type)
@@ -96,7 +97,7 @@ function withHeaders(
     .header('X-Hub-Build', h.build); // the polling page's way to see a newer app
 }
 
-// One reply with the hub's headers: gzip for a text body over 1 KB a client takes it for (or a body gzipped at build
+// One reply with the hub's headers: gzip for a text body over 1 KB a client takes it for (or a body `packed` at build
 // time).
 export function send(
   h: Shell,
@@ -106,12 +107,12 @@ export function send(
   body: string | Uint8Array,
   type = 'application/json',
   cache = 'no-store',
-  gzipped = false,
+  packed: Encoding = '',
 ): FastifyReply {
   let bytes = typeof body === 'string' ? Buffer.from(body) : Buffer.from(body);
-  const zipped = gzipped || (textual(type) && bytes.length > 1024 && takesGzip(req));
-  if (zipped && !gzipped) bytes = gzipSync(bytes, { level: 6 });
-  return withHeaders(h, req, reply.code(code), { type, cache, zipped })
+  const zip = !packed && textual(type) && bytes.length > 1024 && takesGzip(req);
+  if (zip) bytes = gzipSync(bytes, { level: 6 });
+  return withHeaders(h, req, reply.code(code), { type, cache, encoding: zip ? 'gzip' : packed })
     .header('Content-Length', String(bytes.length))
     .send(bytes);
 }
@@ -160,9 +161,10 @@ export function staticFile(h: Shell, req: FastifyRequest, reply: FastifyReply, p
   if (!file) return send(h, req, reply, 404, 'not found', 'text/plain');
   const cache = path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache';
   const type = TYPES[extname(file)] ?? 'application/octet-stream';
-  // the build gzips the bundle once, so a request never compresses a megabyte of script
-  const zipped = existsSync(`${file}.gz`) && takesGzip(req);
-  return send(h, req, reply, 200, readFileSync(zipped ? `${file}.gz` : file), type, cache, zipped);
+  // the build compresses the bundle once, so a request never compresses a megabyte of script
+  const takes = encodingsOf(stringOf(req.headers['accept-encoding']) ?? null);
+  const encoding = takes.find((e) => existsSync(file + SUFFIX[e])) ?? '';
+  return send(h, req, reply, 200, readFileSync(file + SUFFIX[encoding]), type, cache, encoding);
 }
 
 // A page of the app. Its head goes at once, so the browser fetches the app's files while the hub still reads; then the
@@ -193,9 +195,8 @@ export function page(
       const data = JSON.stringify(answers).replaceAll('<', '\\u003c');
       out.end(`<script type="application/json" id="hub-first">${data}</script>${index.slice(at)}`);
     });
-  return withHeaders(h, req, reply.code(200), { type: 'text/html; charset=utf-8', cache: 'no-store', zipped }).send(
-    out,
-  );
+  const sent = { type: 'text/html; charset=utf-8', cache: 'no-store', encoding: zipped ? 'gzip' : '' } as const;
+  return withHeaders(h, req, reply.code(200), sent).send(out);
 }
 
 // A refusal from a module that has its own (config.db's, the policy's).

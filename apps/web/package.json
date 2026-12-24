@@ -2,6 +2,10 @@
   "name": "@agentlab/web",
   "private": true,
   "type": "module",
+  "sideEffects": [
+    "./src/app/main.tsx",
+    "*.css"
+  ],
   "scripts": {
     "dev": "vite",
     "build": "vite build",

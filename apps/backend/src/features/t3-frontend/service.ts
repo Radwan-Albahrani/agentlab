@@ -6,7 +6,8 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileS
 import { dirname, join } from 'node:path';
 import { KeyUnreadable } from './errors.ts';
 import { fileIn } from './utils/assets.ts';
-import { encodingsOf, SUFFIX, type Encoding, type Served } from './utils/files.ts';
+import { encodingsOf, SUFFIX, type Encoding } from '@/core/utils/encodings.ts';
+import type { Served } from './utils/files.ts';
 import { readHub, type HubRead } from './utils/hub-read.ts';
 import { HEARTBEAT_MS, identityOf, newKeyPem, sha256Hex, watchHeaders, type Identity } from './utils/protocol.ts';
 import {

@@ -8,6 +8,7 @@ import { and, countDistinct, desc, eq, gt, inArray, isNull, not, sql } from 'dri
 import { Effect } from 'effect';
 import {
   dbError,
+  endedSince,
   epochMs,
   hasStatus,
   isActive,
@@ -72,7 +73,7 @@ export function activity(db: T3, checks: string, at = Date.now()): Effect.Effect
         .where(waitsOnOwner(checks))
         .get(),
     );
-    const recent = and(gt(Run.completedAt, cutoff), isNull(Thread.deletedAt), not(isSubagent()));
+    const recent = and(endedSince(cutoff), isNull(Thread.deletedAt), not(isSubagent()));
     const done = yield* query(() =>
       db
         .select({ n: countDistinct(Thread.threadId) })

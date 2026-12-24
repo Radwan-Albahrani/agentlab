@@ -14,7 +14,7 @@ const NOW = Date.parse('2026-12-14T12:00:00Z');
 const DDL = `
 create table projection_projects (project_id text primary key, title text, workspace_root text, deleted_at text);
 create table orchestration_v2_projection_threads (thread_id text primary key, project_id text, title text,
-  runtime_mode text, created_at text, updated_at text, deleted_at text, payload_json text not null);
+  runtime_mode text, created_at text, updated_at text, archived_at text, deleted_at text, payload_json text not null);
 create table orchestration_v2_projection_runs (run_id text primary key, thread_id text not null, status text,
   requested_at text, completed_at text, payload_json text);
 create table orchestration_v2_projection_messages (message_id text primary key, thread_id text not null, run_id text,

@@ -5,7 +5,7 @@ import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { gunzipSync, gzipSync } from 'node:zlib';
+import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from 'node:zlib';
 import { shortHost } from '#backend/src/features/deploys/utils/actions.ts';
 import { accountsUrl, agent, agents } from '#backend/src/features/agents/index.ts';
 import { nav, overview } from '#backend/src/features/overview/index.ts';
@@ -298,21 +298,24 @@ describe('the HTTP server', () => {
     expect((await get(t, '/api/companions/scout/tasks/nope', proved())).status).toBe(404);
   });
 
-  test('a bundle gzipped at build time goes out as it is, to a client that takes gzip only', async () => {
+  test('a bundle compressed at build time goes out as it is, in the best encoding the client takes', async () => {
     mkdirSync(join(t.env.static, 'assets'), { recursive: true });
     writeFileSync(join(t.env.static, 'assets', 'a.js'), 'let a = 1;');
     writeFileSync(join(t.env.static, 'assets', 'a.js.gz'), gzipSync('let a = 2;'));
-    for (const [accept, want] of [
-      ['gzip', 'let a = 2;'],
-      ['', 'let a = 1;'],
+    writeFileSync(join(t.env.static, 'assets', 'a.js.br'), brotliCompressSync('let a = 3;'));
+    const unpack = { br: brotliDecompressSync, gzip: gunzipSync };
+    for (const [accept, encoding, want] of [
+      ['gzip, deflate, br', 'br', 'let a = 3;'],
+      ['gzip, br;q=0', 'gzip', 'let a = 2;'],
+      ['', undefined, 'let a = 1;'],
     ] as const) {
       const r = await t.app.inject({
         method: 'GET',
         url: '/assets/a.js',
         headers: { host: 'hub.example.com', ...proved(), 'accept-encoding': accept },
       });
-      const body = r.headers['content-encoding'] === 'gzip' ? gunzipSync(r.rawPayload) : r.rawPayload;
-      expect(body.toString('utf8')).toBe(want);
+      expect(r.headers['content-encoding']).toBe(encoding);
+      expect((encoding ? unpack[encoding](r.rawPayload) : r.rawPayload).toString('utf8')).toBe(want);
     }
     expect(readFileSync(join(t.env.static, 'assets', 'a.js'), 'utf8')).toBe('let a = 1;');
   });

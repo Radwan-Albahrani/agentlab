@@ -9,9 +9,6 @@ import {
   useNavigationType,
   useParams,
 } from 'react-router';
-import { Agent, Agents } from '@/features/agents';
-import { Companion, Companions } from '@/features/companions';
-import { Board as Docket } from '@/features/docket';
 import { NeedsYou } from '@/features/inbox';
 import { useDecisions } from '@/shared/api/actions';
 import { useNav, useOverview, useReadMain } from '@/shared/api/queries';
@@ -253,13 +250,7 @@ export function Shell() {
                   <Suspense fallback={<SkeletonRows count={6} />}>
                     <Routes>
                       <Route path="/" element={<NeedsYou />} />
-                      <Route path="/agents" element={<Agents />} />
-                      <Route path="/agents/:name" element={<Agent />} />
                       <Route path="/agents/:profile/:name/*" element={<CompanionMoved />} />
-                      <Route path="/companions" element={<Companions />} />
-                      <Route path="/companions/:name/*" element={<Companion />} />
-                      <Route path="/docket" element={<Docket />} />
-                      <Route path="/docket/:ref" element={<Docket />} />
                       <Route path="/status" element={<Moved to="/system" />} />
                       <Route path="/next/*" element={<NextMoved />} />
                       {LATER.map(({ path, Page: Later }) => (

@@ -33,6 +33,21 @@ const buildId: Plugin = {
   },
 };
 
+// src/app/early.ts as a script of its own in the built page, async: it never waits for the app's
+const earlyScript: Plugin = {
+  name: 'hub-early',
+  apply: 'build',
+  transformIndexHtml: {
+    order: 'post',
+    handler: (_html, ctx) => {
+      const early = Object.values(ctx.bundle ?? {}).find((c) => c.type === 'chunk' && c.isEntry && c.name === 'early');
+      if (!early) throw new Error('the build has no early script');
+      const attrs = { type: 'module', async: true, crossorigin: true, src: `/${early.fileName}` };
+      return [{ tag: 'script', attrs, injectTo: 'head-prepend' }];
+    },
+  },
+};
+
 // Glisse's stylesheet comes as a string it inserts itself (styles.css?raw): minified, its comments don't ship
 const glisseCss: Plugin = {
   name: 'glisse-css',
@@ -51,7 +66,7 @@ export default defineConfig({
   // `@/` is src/ (the same in tsconfig.json)
   resolve: { alias: { '@': fileURLToPath(new URL('src', import.meta.url)) } },
   // genie: the dev server's React inspector for agents (genie-react.com); it never reaches a build
-  plugins: [genie(), stylexPlugin, react(), buildId, glisseCss],
+  plugins: [genie(), stylexPlugin, react(), buildId, earlyScript, glisseCss],
   // Vite's default target rewrites light-dark() into a fallback that ignores the theme toggle.
   build: {
     outDir: 'dist',
@@ -59,13 +74,21 @@ export default defineConfig({
     target: TARGETS,
     cssTarget: TARGETS,
     // React and Query in chunks of their own: they change less often than the app, so a release re-downloads only the
-    // app. What two or more pages share is one chunk, so a page opens with one round of a few files.
+    // app. What every open needs is one chunk ($initial), and what only later pages share another, so the first page
+    // never waits for code it doesn't run and a page opens with one round of a few files.
     rolldownOptions: {
+      input: {
+        index: fileURLToPath(new URL('index.html', import.meta.url)),
+        early: fileURLToPath(new URL('src/app/early.ts', import.meta.url)),
+      },
       output: {
         codeSplitting: {
           groups: [
+            // what early.ts runs, apart from the app so it waits for none of it
+            { name: 'routes', test: /app[\\/]shell[\\/]routes\.ts|vite[\\/]preload-helper/ },
             { name: 'react', test: /node_modules[\\/](react|react-dom|scheduler|react-router)[\\/]/ },
-            { name: 'query', test: /node_modules[\\/]@tanstack[\\/]/ },
+            { name: 'query', test: /node_modules[\\/]@tanstack[\\/](react-query|query-core)[\\/]/ },
+            { name: 'shell', tags: ['$initial'], minShareCount: 2 },
             { name: 'shared', minShareCount: 2 },
           ],
         },
