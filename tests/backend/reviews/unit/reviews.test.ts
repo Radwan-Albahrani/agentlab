@@ -1358,7 +1358,6 @@ describe('reminders', () => {
 
   test('a review whose run failed on an expired sign-in waits for it, then goes on and posts as usual', async () => {
     const sent = t3QuietSends();
-    spyOn(t3, 'loginChangedAt').mockResolvedValue(1000);
     const task = await started();
     const card = cardTs();
     const e = batchPrs().at(0);
@@ -1382,10 +1381,9 @@ describe('reminders', () => {
     await poll();
     expect(messages().filter((m) => m['text'] === 'Waiting for you to sign in again')).toHaveLength(1);
 
-    spyOn(t3, 'loginChangedAt').mockResolvedValue(Date.now() + 5 * SECOND_MS); // signed in again
+    leadChat(false); // signed in again: the agent's waits said "continue" and the chat ran again
     await idleTick(task);
-    expect(sent).toEqual([briefs.resume('signin')]);
-    leadChat(false); // the chat ran again
+    expect(sent).toEqual([]); // not from the companion too
     await finish(task, CLEAN);
     await idleTick(task);
     await poll();
