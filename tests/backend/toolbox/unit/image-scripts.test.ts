@@ -538,6 +538,13 @@ test('load-env.sh puts the wrappers first in a tool shell only, once', () => {
   expect(shell('true')[0]).toBe('/usr/local/lib/agent-shims');
 });
 
+test("the policy turns on Claude Code's cache of connectors' tools, so a first message waits for fewer of them", () => {
+  const settings = JSON.parse(readFileSync(join(IMAGE, 'claude-managed-settings.json'), 'utf8')) as {
+    env: Record<string, string>;
+  };
+  expect(settings.env).toEqual({ DISABLE_AUTOUPDATER: '1', MCP_DISCOVERY_CACHE: '1' });
+});
+
 test("the policy lets a worktree's chat reach the workspace its links point into, without asking", () => {
   const settings = JSON.parse(readFileSync(join(IMAGE, 'claude-managed-settings.json'), 'utf8')) as {
     permissions: { additionalDirectories: string[] };

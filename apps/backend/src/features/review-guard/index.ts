@@ -7,6 +7,5 @@ import { ReviewGuardService } from './service.ts';
 
 export { ReviewLookupFailed } from './errors.ts';
 export { ReviewGuardOwnerClient, ReviewGuardService };
-export { commandsOf, refusal, refusalOf, refuseCommand, refuseTool, type ToolCall } from './utils/rules.ts';
 
 export const ReviewGuardLayer = Layer.mergeAll(ReviewGuardService.layer, ReviewGuardOwnerClient.layer);

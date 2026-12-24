@@ -62,6 +62,11 @@ the chats it starts, `gh pr|issue review|merge|comment|edit|close|...`, `gh api`
 `--input`, `git push`, `curl`/`wget` that send data to GitHub or a chat service, and the write tools of the GitHub, Slack,
 mail and chat MCP servers and of T3's GitHub tools. Any other chat passes untouched; so does every read.
 
+A chat's first message waits up to 2 seconds for MCP servers that are still connecting. `MCP_DISCOVERY_CACHE` in
+`claude-managed-settings.json` takes the connectors with a token of their own out of that wait: Claude Code lists their
+tools as it saved them last (refreshed in the background, dropped after 4 hours) and connects on the first call. It
+doesn't save those signed in through `connector-headers`, nor local servers: they still connect at the start.
+
 Commands for the agents: `android-emulator` (start/stop/status/wipe) and `companion` (list/status/logs/test/restart/
 stop/start the companions whose code lives in `/workspace/companions/<name>`; start/stop/restart are requests the
 host's watcher answers through `~/.agentlab/requests/` and `~/.agentlab/results/`).
@@ -235,7 +240,7 @@ on stderr before the command's output.
 | `AGENT_ID`                                                                                    | compose (required) | the agent's id                                                                                                     |
 | `AGENT_OWNER`                                                                                 | compose            | the owner's email, shown on the Accounts page                                                                      |
 | `AGENTLAB_DOMAIN`                                                                             | compose            | the cluster domain people reach their agent on (links, pairing)                                                    |
-| `AGENTLAB_HUB_URL`                                                                            | compose            | where people open the hub (the Accounts page's `/`, links)                                                        |
+| `AGENTLAB_HUB_URL`                                                                            | compose            | where people open the hub (the Accounts page's `/`, links)                                                         |
 | `AGENTLAB_ISOLATION`                                                                          | compose            | `sysbox` or `unconfined`: which Docker engine the agent gets (see `agent-dockerd`)                                 |
 | `AGENTLAB_AUTH_MODE`                                                                          | compose            | `cloudflare-access`, `tailscale`, `netbird`, `tinyauth` or `none` (app pairing depends on it)                      |
 | `AGENTLAB_SCHEME`, `AGENTLAB_AGENTS_PORT`                                                     | compose            | `https` (`http` with NetBird: plain http over the tunnel) and the port the agents' name is on, if not the scheme's |

@@ -91,7 +91,7 @@ test('a job that did not wait is recorded and says nothing', async () => {
       asked: new Date(lines()[0]?.asked ?? '').toISOString(),
       tool: 'make',
       command: 'make check',
-      waited_ms: 500,
+      waited_ms: 25,
       ran_ms: 0,
       held_by: 'its turn',
       forced: false,
