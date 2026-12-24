@@ -187,6 +187,7 @@ export const watchNotices = sqliteTable(
     kind: text('kind', { enum: NOTICE_KINDS }).notNull(),
     tone: text('tone', { enum: NOTICE_TONES }).notNull().default('watch'),
     text: text('text').notNull(),
+    owner: text('owner').notNull().default(''), // its words in the owner's own chat, '' for the same
     called: jsonColumn('called', Called.nullable()),
     author: jsonColumn('author', NoticeAuthor.nullable()),
     buttons: jsonColumn('buttons', z.array(NoticeButton)).notNull().default([]),

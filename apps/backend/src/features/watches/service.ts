@@ -87,9 +87,9 @@ export class WatchesService extends Context.Service<
             const w = yield* repo.get(n.watchId);
             if (!w) continue;
             const pr = { title: chatText(w.title, 100), url: w.url, repo: w.repo, number: w.number };
-            const { id, kind, tone, text, called, buttons, author } = n;
+            const { id, kind, tone, text, owner, called, buttons, author } = n;
             const hub = hubOf(d.ctx, n.watchId);
-            out.push({ id, watch: n.watchId, kind, tone, text, pr, hub, called, buttons, author });
+            out.push({ id, watch: n.watchId, kind, tone, text, owner, pr, hub, called, buttons, author });
           }
           return out;
         }),

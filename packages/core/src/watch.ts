@@ -143,6 +143,7 @@ export const Notice = z.object({
   kind: z.enum(NOTICE_KINDS),
   tone: z.enum(NOTICE_TONES),
   text: z.string(),
+  owner: z.string().default(''), // its words in the owner's own chat, naming what broke ('': the same as `text`)
   pr: z.object({ title: z.string(), url: z.string(), repo: z.string(), number: z.number().int() }), // its title made plain
   hub: z.string(), // the watch's card on the hub, a link for the owner only ('' unknown)
   called: Called.nullable(), // null: the owner's own chat

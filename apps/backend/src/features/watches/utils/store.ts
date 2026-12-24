@@ -216,14 +216,14 @@ export function fixHolder(hits: HitRow[], hit: HitRow): HitRow {
 const FOR_AUTHOR: ReadonlySet<NoticeKind> = new Set(['started', 'released', 'severe', 'claim', 'hit', 'summary']);
 
 // A notice for the chat the watch was asked from, or the owner's own when that was T3 or the hub (a companion carries it),
-// and for the PR's author in theirs (`author`: in other words).
+// and for the PR's author in theirs (`author`: in other words). `owner`: its words when it lands in the owner's own chat.
 export function notify(
   s: Store,
   watchId: string,
   kind: NoticeKind,
   text: string,
   buttons: NoticeButton[] = [],
-  more: { author?: string; tone?: NoticeTone } = {},
+  more: { author?: string; owner?: string; tone?: NoticeTone } = {},
 ): void {
   const row = watchRow(s, watchId);
   if (!row) return;
@@ -234,6 +234,7 @@ export function notify(
     kind,
     tone: more.tone ?? TONE_OF[kind],
     text,
+    owner: more.owner ?? '',
     called: row.called,
     author: row.author && FOR_AUTHOR.has(kind) ? { login: row.author, text: more.author ?? text } : null,
     buttons,

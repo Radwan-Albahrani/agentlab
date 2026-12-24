@@ -94,6 +94,7 @@ const notice = (id: string, extra: Partial<Notice> = {}): Notice => ({
   pr: { title: 'Retry payments', url: 'https://github.com/acme/api/pull/7', repo: 'acme/api', number: 7 },
   hub: 'http://hub.example.com:7190/agents/sara#watches',
   text: `notice ${id}`,
+  owner: '',
   called: null,
   buttons: [],
   author: null,
@@ -194,6 +195,19 @@ test('a notice for a chat the companion can’t post in goes to the owner instea
   refuse('An API error occurred: channel_not_found');
   await watches.tick();
   expect([bot.messages.at(-1)?.['channel'], taken]).toEqual(['D_OWNER', ['n1']]);
+});
+
+test('what broke is named in the owner’s own chat, never in a thread others read nor to the PR’s author', async () => {
+  const text = '#7: something new broke.';
+  const owner = '#7: Payments page slower.';
+  const team = { companion: ID, app: 'slack', channel: 'C_TEAM', thread: '9.1' };
+  waiting = [notice('n1', { text, owner }), notice('n2', { text, owner, called: team })];
+  const before = bot.messages.length;
+  await watches.tick();
+  expect(bot.messages.slice(before).map((m) => [m['channel'], cardOf(m)?.fallback])).toEqual([
+    ['D_OWNER', owner],
+    ['C_TEAM', text],
+  ]);
 });
 
 test('a notice is a card: its words whole beside its buttons, the evidence, the PR and the hub as links', async () => {
