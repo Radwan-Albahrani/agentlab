@@ -23,9 +23,13 @@ import {
   type Options,
 } from './utils/throttle-run.ts';
 import { addWait, longestHold, noWaits, shortCommand, type JobRecord, type Waits } from './utils/history.ts';
+import { POLL_MS } from './utils/settings.ts';
 import * as spool from './utils/spool.ts';
 
 const SAY_WAIT_MS = 10 * SECOND_MS; // a longer wait is said on stderr
+// The broker answers most jobs at its next tick, so a job looks often at first, then as often as the broker ticks.
+const FIRST_LOOKS_MS = 2 * SECOND_MS;
+const FIRST_LOOK_EVERY_MS = 25;
 
 export type Outcome = number | NodeJS.Signals; // how the command ended: its exit code, or the signal
 
@@ -69,6 +73,7 @@ export class ThrottleRunService extends Context.Service<ThrottleRunService, Run>
       const waitForBroker = (id: string, deadline: number, waits: Waits) =>
         Effect.gen(function* waiting() {
           let lastTouch = 0;
+          const asked = o.now();
           while (o.now() < deadline) {
             if (spool.answered(spoolOf(), id)) return;
             if (!spool.brokerAlive(spoolOf(), o.now())) {
@@ -84,7 +89,7 @@ export class ThrottleRunService extends Context.Service<ThrottleRunService, Run>
               lastTouch = o.now();
             }
             const before = o.now();
-            yield* o.sleep(500);
+            yield* o.sleep(before - asked < FIRST_LOOKS_MS ? FIRST_LOOK_EVERY_MS : POLL_MS);
             addWait(waits, spool.heldBy(spoolOf(), id), o.now() - before);
           }
           waits.forced = true;

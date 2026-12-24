@@ -1,9 +1,9 @@
 // The PreToolUse hook of Claude Code and Codex for a review chat: what a tool call is refused with, or '' when it passes.
 // Only a call the rules would refuse asks whether the chat is a review's, so no other chat's tool call waits on the Accounts
 // app.
+import { refusalOf } from '@agentlab/platform/review/guard-rules';
 import { Context, Effect, Layer } from 'effect';
 import { ReviewGuardOwnerClient } from './owner.client.ts';
-import { refusalOf } from './utils/rules.ts';
 
 export class ReviewGuardService extends Context.Service<
   ReviewGuardService,

@@ -115,6 +115,21 @@ test('with a live broker it waits for its go, touching its job meanwhile', async
   expect(await waiting).toBe(id);
 });
 
+test('a job looks for its answer often at first, then as often as the broker ticks', async () => {
+  let t = Date.now();
+  const start = t;
+  const looks: { at: number; ms: number }[] = [];
+  const sleep = (ms: number) =>
+    Effect.sync(() => {
+      looks.push({ at: t - start, ms });
+      t += ms;
+    });
+  alive();
+  await admit(options({ now: () => t, sleep }), 'bun', 's', 'l', start + 4 * SECOND_MS);
+  expect(new Set(looks.filter((l) => l.at < 2 * SECOND_MS).map((l) => l.ms))).toEqual(new Set([25]));
+  expect(new Set(looks.filter((l) => l.at >= 2 * SECOND_MS).map((l) => l.ms))).toEqual(new Set([500]));
+});
+
 test('a broker that goes quiet leaves the decision to the local check; the deadline ends any wait', async () => {
   alive();
   let t = Date.now();

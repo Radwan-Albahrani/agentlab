@@ -1,5 +1,5 @@
 {
-  "env": { "DISABLE_AUTOUPDATER": "1" },
+  "env": { "DISABLE_AUTOUPDATER": "1", "MCP_DISCOVERY_CACHE": "1" },
   "permissions": { "additionalDirectories": ["/workspace", "/tmp"], "deny": ["Agent", "Task", "TeamCreate"] },
   "hooks": {
     "SessionStart": [

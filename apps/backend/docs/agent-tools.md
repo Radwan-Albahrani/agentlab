@@ -8,7 +8,7 @@ Bun at `/opt/agentlab/bun/bun`; each command is an entry in `src/entry/agent-too
 queue's worker: the tool `update` schedule of `features/toolbox`, which moves each CLI to its newest release a week old
 and rolls back one that fails its check, and the idle-process janitor of `features/cleanup`), `browser-mcp-lazy`, `companion`, `docker-on-demand`, `docket-mcp` (the stdio relay to Docket's
 tools) and `review-guard` (the PreToolUse hook of Claude Code and Codex that keeps a review chat from writing to GitHub, pushing or
-messaging anyone, `features/review-guard`). [`image/`](../../../image/README.md) puts them in the image beside the supervisord programs that run them.
+messaging anyone, `features/review-guard`; its rules are `@agentlab/platform/review/guard-rules`). [`image/`](../../../image/README.md) puts them in the image beside the supervisord programs that run them.
 
 `tests/backend/toolbox/unit/image-scripts.test.ts` tests the image's scripts that stay shell (`tools.sh`, the Docker engine wrappers,
 `use-t3-threads`, the RTK wrappers, the emulator's non-dumpable preload) and what the Dockerfile and supervisord.conf promise.
