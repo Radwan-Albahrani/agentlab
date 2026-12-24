@@ -151,7 +151,9 @@ export class ChannelsService extends Context.Service<
           .filter((a) => !companion || a.channel.attach.some((x) => x.companion === companion))
           .map((a) => a.status()),
       freshenPeople: () =>
-        Effect.promise(async () => void (await Promise.all([...actors.values()].map((a) => a.freshenPeople())))),
+        Effect.promise(async () => {
+          await Promise.all([...actors.values()].map((a) => a.freshenPeople()));
+        }),
       settings: (companion) => settings.list(companion),
       setting: (companion, app, change, by) =>
         settings.change(companion, app, change, by).pipe(Effect.flatMap(() => Effect.promise(() => told(companion)))),
