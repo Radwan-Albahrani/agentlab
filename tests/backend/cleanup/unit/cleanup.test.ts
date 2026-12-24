@@ -21,6 +21,7 @@ import { kindOf } from '#backend/src/features/cleanup/utils/procs.ts';
 import {
   accountsAnswer,
   fakeHost,
+  NO_COPIES,
   NO_SCRATCH,
   worktreesAnswer,
   write,
@@ -635,6 +636,7 @@ describe('the record', () => {
       { ...CleanupLeftoversService.make(host), all: () => Effect.succeed([item]) },
       store,
       NO_SCRATCH,
+      NO_COPIES,
     );
     await Effect.runPromise(cleanup.run(true, 'preview'));
     expect(await Effect.runPromise(store.read)).toMatchObject({

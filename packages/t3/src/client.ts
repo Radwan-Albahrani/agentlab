@@ -29,7 +29,7 @@ import { chatStates, groupAmong, type ChatGroup, type ChatState } from './db/sta
 import { limited, settled, SETTLED_BY, type Limited } from './db/stopped.ts';
 import { landed, readTurn, startedWith } from './db/turns.ts';
 import { watch } from './db/watch.ts';
-import { busy, chatWorktrees, inflight, worktrees } from './db/worktrees.ts';
+import { busy, chatWorktrees, inflight, sessions, worktrees } from './db/worktrees.ts';
 import type { ModelSettings, Resolved } from '@agentlab/core/models';
 import type { Pick } from '@agentlab/platform/review/triage';
 import { Context, Duration, Effect, Layer } from 'effect';
@@ -155,6 +155,7 @@ export interface T3Client extends T3Reads {
   inflight: Effect.Effect<[string, string][], T3Unreachable>; // [run, thread] of the runs without a finished status
   // per worktree path its chats' use; undefined before T3 has a database
   worktrees: Effect.Effect<Map<string, WorktreeUse> | undefined, T3Unreachable>;
+  sessions: Effect.Effect<string[] | undefined, T3Unreachable>; // the providers' own ids of its chats' sessions
   projects: Effect.Effect<Project[], T3Unreachable>;
   addProject(title: string, path: string): Effect.Effect<void, T3Unreachable | T3Refused>;
   // a chat in a project (made one first) on chatModel's pick: its thread; refused when T3 has no model to run it on
@@ -584,6 +585,12 @@ export function client(c: Config): T3Client {
       'worktrees',
       {},
       ifDb<Map<string, WorktreeUse> | undefined>('its worktrees', (db) => worktrees(db), undefined),
+      'onError',
+    ),
+    sessions: op(
+      'sessions',
+      {},
+      ifDb<string[] | undefined>('its sessions', (db) => sessions(db), undefined),
       'onError',
     ),
     projects: op('projects', {}, ifDb('its projects', projectsOf, []), 'onError'),

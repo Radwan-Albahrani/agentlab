@@ -32,6 +32,7 @@ export interface RuntimeApi {
   busy: Effect.Effect<boolean, T3Unreachable>;
   inflight: Effect.Effect<[string, string][], T3Unreachable>;
   worktrees: Effect.Effect<{ known: boolean; trees: Record<string, WorktreeUse> }, T3Unreachable>;
+  sessions: Effect.Effect<{ known: boolean; sessions: string[] }, T3Unreachable>;
   notice(ask: NoticeAsk): Effect.Effect<NoticeSent, T3Unreachable | T3Refused>;
   projects: Effect.Effect<Project[], T3Unreachable>;
   addProject(title: string, path: string): Effect.Effect<void, T3Unreachable | T3Refused>;
@@ -80,6 +81,10 @@ export class ChatsRuntimeService extends Context.Service<ChatsRuntimeService, Ru
             known: trees !== undefined,
             trees: Object.fromEntries([...(trees ?? [])].map(([path, use]) => [path, worktreeUseToWire(use)])),
           }),
+        ),
+        sessions: Effect.map(
+          Effect.suspend(() => t3().sessions),
+          (sessions) => ({ known: sessions !== undefined, sessions: sessions ?? [] }),
         ),
         notice: (ask) => t3().notice(ask),
         projects: Effect.suspend(() => t3().projects),

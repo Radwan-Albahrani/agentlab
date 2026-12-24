@@ -19,7 +19,14 @@ import { T3_TREES, type PrLook } from '#backend/src/features/cleanup/utils/hosta
 import { CleanupWalkService } from '#backend/src/features/cleanup/walk.service.ts';
 import { run } from '#backend/src/core/run.ts';
 import type { Host } from '#backend/src/core/host-context.ts';
-import { accountsAnswer, fakeHost, NO_SCRATCH, worktreesAnswer, write } from '#tests/backend/support/host/helpers.ts';
+import {
+  accountsAnswer,
+  fakeHost,
+  NO_COPIES,
+  NO_SCRATCH,
+  worktreesAnswer,
+  write,
+} from '#tests/backend/support/host/helpers.ts';
 
 const DAY = DAY_MS;
 const caches = CleanupCachesService.make(CleanupWalkService.make());
@@ -266,6 +273,7 @@ describe.skipIf(!hasGit)("the host agent's T3 worktrees", () => {
       { ...CleanupLeftoversService.make(fake.host), all: () => Effect.succeed([]) },
       CleanupLogService.make(fake.host),
       NO_SCRATCH,
+      NO_COPIES,
     );
     const real = await Effect.runPromise(cleanup.run(false));
     expect(real.report).toContain('host agent: removed 3 worktrees, trimmed 0 caches (0.0 GB)');

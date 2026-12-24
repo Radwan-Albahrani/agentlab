@@ -10,6 +10,7 @@ import { HostContext, type Host } from '@/core/host-context.ts';
 import { StacksInventoryService } from '@/features/stacks/index.ts';
 import { scannedRows, StorageDisksService } from '@/features/storage/index.ts';
 import { CleanupCachesService, type CleanupCaches } from './caches.service.ts';
+import { CleanupCopiesService, type CleanupCopies } from './copies.service.ts';
 import { CleanupDedupeService, type CleanupDedupe } from './dedupe.service.ts';
 import { CleanupLogService, type CleanupLogApi } from './log.service.ts';
 import { CleanupProcsService, type CleanupProcs } from './procs.service.ts';
@@ -62,6 +63,7 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
     inventory: StacksInventoryService['Service'],
     disks: StorageDisksService['Service'],
     scratch: CleanupScratch,
+    copies: CleanupCopies,
   ): CleanupTidy {
     const used = (path: string): [number, number] => {
       const s = statfsSync(path);
@@ -187,6 +189,11 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
         const scratchLine = reportLine(id, scratched, dry);
         if (scratchLine) lines.push(scratchLine);
         items.push(...scratched);
+        step(`Looking for leftover copies of chats in ${id}…`);
+        const copied = yield* copies.agent(id, cid, root, dry);
+        const copyLine = reportLine(id, copied, dry);
+        if (copyLine) lines.push(copyLine);
+        items.push(...copied);
         if (dry) {
           // reading every package file takes minutes: only a real run does it
           items.push(files('identical package files', 'skipped', `shared by the real run; ${yield* lastShared(id)}`));
@@ -247,6 +254,7 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
     | StacksInventoryService
     | StorageDisksService
     | CleanupScratchService
+    | CleanupCopiesService
   > = Layer.effect(
     CleanupTidyService,
     Effect.gen(function* make() {
@@ -262,6 +270,7 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
           yield* StacksInventoryService,
           yield* StorageDisksService,
           yield* CleanupScratchService,
+          yield* CleanupCopiesService,
         ),
       );
     }),

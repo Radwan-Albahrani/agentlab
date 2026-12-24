@@ -39,7 +39,14 @@ import {
 } from '#backend/src/features/cleanup/utils/janitor.ts';
 import { CleanupWalkService, type Walk } from '#backend/src/features/cleanup/walk.service.ts';
 import type { Host } from '#backend/src/core/host-context.ts';
-import { accountsAnswer, fakeHost, NO_SCRATCH, worktreesAnswer, write } from '#tests/backend/support/host/helpers.ts';
+import {
+  accountsAnswer,
+  fakeHost,
+  NO_COPIES,
+  NO_SCRATCH,
+  worktreesAnswer,
+  write,
+} from '#tests/backend/support/host/helpers.ts';
 import { REPO } from '#tests/support/repo.ts';
 
 const DAY = DAY_MS;
@@ -65,6 +72,7 @@ function parts(host: Host, over: { walk?: Walk; dedupe?: CleanupDedupe; scratch?
     StacksInventoryService.make(),
     StorageDisksService.make(),
     over.scratch ?? NO_SCRATCH,
+    NO_COPIES,
   );
   return { scan, tidy, log, dedupe };
 }
@@ -304,6 +312,7 @@ describe('session scratch, temporary folders and Docker in a run', () => {
       { ...CleanupLeftoversService.make(host), all: () => Effect.succeed([temp, docker]) },
       CleanupLogService.make(host),
       { ...NO_SCRATCH, host: () => Effect.succeed([scratched]) },
+      NO_COPIES,
     );
     const real = await Effect.runPromise(cleanup.run(false));
     expect(real.report).toEqual([
@@ -357,6 +366,7 @@ test("the cleanup reports on the hub's event feed in the same shape", async () =
     { ...CleanupLeftoversService.make(host), all: () => Effect.succeed([]) },
     CleanupLogService.make(host),
     NO_SCRATCH,
+    NO_COPIES,
   );
   const result = await Effect.runPromise(cleanup.run(false));
   expect(result.freed).toBe(4 * 10 ** 9);
@@ -447,6 +457,7 @@ describe('the preview', () => {
       { ...CleanupLeftoversService.make(fake.host), all: () => Effect.succeed([]) },
       CleanupLogService.make(fake.host),
       NO_SCRATCH,
+      NO_COPIES,
     );
     const dry = await Effect.runPromise(cleanup.run(true));
     expect([most, together]).toEqual([2, true]);

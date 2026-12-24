@@ -7,6 +7,7 @@ import { wide } from '@agentlab/platform/log/wide';
 import { Context, Effect, Layer } from 'effect';
 import { failing, type CheckFailed } from '@/core/errors.ts';
 import { HostContext, type Host } from '@/core/host-context.ts';
+import { CleanupCopiesService, type CleanupCopies } from './copies.service.ts';
 import { CleanupHostagentService, type CleanupHostagent } from './hostagent.service.ts';
 import { CleanupLeftoversService, type CleanupLeftovers } from './leftovers.service.ts';
 import { CleanupLogService, type CleanupLogApi } from './log.service.ts';
@@ -33,6 +34,7 @@ export class CleanupService extends Context.Service<CleanupService, Cleanup>()('
     leftovers: CleanupLeftovers,
     log: CleanupLogApi,
     scratch: CleanupScratch,
+    copies: CleanupCopies,
   ): Cleanup {
     // The whole cleanup: every agent tidied, agentlab's leftovers on the host, every disk trimmed, the run recorded, and
     // one closing event on the hub's feed (which the storage breakdown watches to know it is out of date).
@@ -88,6 +90,11 @@ export class CleanupService extends Context.Service<CleanupService, Cleanup>()('
         const scratchLine = reportLine('host agent', scratched, dry);
         if (scratchLine) report.push(scratchLine);
         items.push(...scratched);
+        step("Looking for leftover copies of the host agent's chats…");
+        const copied = yield* copies.host(dry);
+        const copyLine = reportLine('host agent', copied, dry);
+        if (copyLine) report.push(copyLine);
+        items.push(...copied);
         step("Looking for agentlab's leftovers on the host…");
         const found = yield* leftovers.all(dry);
         items.push(...found);
@@ -103,7 +110,7 @@ export class CleanupService extends Context.Service<CleanupService, Cleanup>()('
           if (line) report.push(line);
         }
         if (!dry) {
-          const kept = [...scratched, ...found].filter((i) => i.outcome === 'cleaned');
+          const kept = [...scratched, ...copied, ...found].filter((i) => i.outcome === 'cleaned');
           freed += kept.reduce((n, i) => n + i.bytes, 0);
         }
         if (!dry) step('Trimming the disk images…');
@@ -144,6 +151,7 @@ export class CleanupService extends Context.Service<CleanupService, Cleanup>()('
     | CleanupLeftoversService
     | CleanupLogService
     | CleanupScratchService
+    | CleanupCopiesService
   > = Layer.effect(
     CleanupService,
     Effect.gen(function* make() {
@@ -156,6 +164,7 @@ export class CleanupService extends Context.Service<CleanupService, Cleanup>()('
           yield* CleanupLeftoversService,
           yield* CleanupLogService,
           yield* CleanupScratchService,
+          yield* CleanupCopiesService,
         ),
       );
     }),

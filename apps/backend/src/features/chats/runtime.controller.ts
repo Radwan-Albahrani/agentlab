@@ -37,6 +37,7 @@ export class ChatsRuntimeController extends Context.Service<
         serve(app, runtime.busy, () => mapped(Effect.map(r.busy, (busy) => ({ busy }))));
         serve(app, runtime.inflight, () => mapped(Effect.map(r.inflight, (runs) => ({ runs }))));
         serve(app, runtime.worktrees, () => mapped(r.worktrees));
+        serve(app, runtime.sessions, () => mapped(r.sessions));
         serve(app, runtime.notice, (input) => mapped(r.notice(input)));
         serve(app, runtime.projects, () => mapped(Effect.map(r.projects, (projects) => ({ projects }))));
         serve(app, runtime.addProject, (input) =>
