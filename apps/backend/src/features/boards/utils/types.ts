@@ -19,5 +19,6 @@ export interface AgentWho {
   agent: string;
   owner: string;
   companion?: string; // speaking in a companion's role
+  run?: string; // the Docket run the calling chat works for
 }
 export type Who = PersonWho | AgentWho;

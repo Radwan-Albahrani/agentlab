@@ -42,7 +42,8 @@ export const toDocket = {
   mcp: call({
     method: 'POST',
     path: 'mcp',
-    input: z.object({ thread: z.string(), companion: Handle.optional(), message: JsonRpc }),
+    // run: the Docket run the chat works for, when it is a run's own chat
+    input: z.object({ thread: z.string(), companion: Handle.optional(), run: Id.optional(), message: JsonRpc }),
     output: z.object({ message: JsonRpc.nullable() }),
   }),
   // the agent's companions as Docket knows them, the tools of its own chats and the repositories in its workspace (a

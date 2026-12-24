@@ -33,6 +33,8 @@ export class ChatsService extends Context.Service<
     readonly speaksFor: (threadId: string, waitMs?: number) => Effect.Effect<string | undefined>;
     // whether a companion started the chat over the bridge, with a record or not
     readonly bridged: (threadId: string) => Effect.Effect<boolean>;
+    // the Docket run the chat works for, if it is a run's
+    readonly runOf: (threadId: string) => Effect.Effect<string | undefined>;
     // whether companion `companionId` (its record `personaId`) may send to, stop or end the chat: the one that started
     // it over the bridge, or the record a chat no companion started speaks for
     readonly owns: (companionId: string, personaId: string | undefined, threadId: string) => Effect.Effect<boolean>;
@@ -92,6 +94,7 @@ export class ChatsService extends Context.Service<
           return woken ? '' : undefined;
         }),
       bridged: (threadId) => Effect.map(repo.get(threadId), (row) => Boolean(row?.companionId)),
+      runOf: (threadId) => Effect.map(repo.get(threadId), (row) => row?.runId ?? undefined),
       owns: (companionId, personaId, threadId) =>
         Effect.map(repo.get(threadId), (row) => {
           if (row?.companionId) return row.companionId === companionId;

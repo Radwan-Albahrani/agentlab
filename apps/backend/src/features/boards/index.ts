@@ -56,7 +56,7 @@ export {
   type PipelineSettings,
 } from './schema.ts';
 export { BoardsService } from './service.ts';
-export { actorOf, assignedTo, ownerIn, whoKey } from './utils/access.ts';
+export { actorOf, assignedTo, ownAgentsBoard, ownerIn, whoKey } from './utils/access.ts';
 export { newBoard } from './utils/board.ts';
 export { cap, lower } from './utils/levels.ts';
 export { LINEAR_OFF } from './utils/linear.ts';

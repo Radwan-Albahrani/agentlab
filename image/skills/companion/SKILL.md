@@ -23,8 +23,8 @@ own trigger word (`/<name>`).
 
 **Its Docket tools** are what its chats may do on the board, enforced by Docket's MCP server (`docket`). `companion
 tools` lists them: reads (`search_issues`, `get_issue`, `board_info`) and changes (`create_issue`, `update_issue`,
-`move_issue`, `comment`, `react`, `link_issues`, `create_sub_issue`, `start_work`). Merging, archiving and stopping work
-are never tools. **Its connectors** (GitHub, Linear, ...) are said in its prompt only: T3 can't hide one of yours from
+`move_issue`, `comment`, `react`, `link_issues`, `create_sub_issue`, `start_work`). Merging and deleting are never
+tools; on your person's agents' board you also stop, resume, answer and archive work yourself. **Its connectors** (GitHub, Linear, ...) are said in its prompt only: T3 can't hide one of yours from
 one chat.
 
 ## What you work with

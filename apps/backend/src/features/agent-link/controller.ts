@@ -44,6 +44,7 @@ export class AgentLinkController extends Context.Service<
                   agent,
                   owner: yield* owner,
                   ...(input.companion ? { companion: input.companion } : {}),
+                  ...(input.run ? { run: input.run } : {}),
                 };
                 return { message: yield* mcp.handle(who, input.thread, input.message) };
               }),

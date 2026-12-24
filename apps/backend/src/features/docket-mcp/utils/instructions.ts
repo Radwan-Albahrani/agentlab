@@ -6,13 +6,17 @@ export const INSTRUCTIONS = [
     'links and PRs, the agent run, comment threads and recent history. list_issues and list_my_issues find issues; ' +
     'list_statuses, list_labels, list_projects, list_cycles and list_members give the names fields take.',
   '- A status has a type: backlog, unstarted, started, completed or canceled. Completed and canceled (duplicates ' +
-    'too) are closed: never start or work on a closed issue; a person reopens it.',
+    'too) are closed: never start or work on a closed issue; a person reopens it (but see your agents’ board).',
   '- An issue blocked by an open issue (waiting_on) is not yours to start: say so, or work on its blocker.',
   '- Relations are Linear’s: blocks / blocked by, related, duplicate of / duplicated by; a parent has sub-issues. ' +
     'Cycles, milestones and Linear-only people come from Linear and are read-only.',
   '- Priority: 1 urgent, 2 high, 3 medium, 4 low, 0 none.',
   '- start_work assigns the issue to you and puts it in Ready; the board’s pipeline runs it. While an agent works ' +
     'on an issue only its owner moves it.',
-  '- What you change or say shows under your name in the issue’s history. Merging, archiving, deleting and ' +
-    'stopping runs are people’s, on the hub.',
+  '- Your owner’s agents’ board (list_boards: agents_board) is yours to run: create, start_work (also on a closed ' +
+    'issue), stop_work, resume_work, answer_run and archive_issue, without asking. What you write there starts ' +
+    'without their OK; what a companion writes waits for it. A run your owner stopped (get_issue’s history says who) ' +
+    'stays stopped until they ask for it.',
+  '- What you change or say shows under your name in the issue’s history. Merging, deleting, approving a plan and ' +
+    'your owner’s Start are theirs, on the hub; so is stopping or archiving on any other board.',
 ].join('\n');

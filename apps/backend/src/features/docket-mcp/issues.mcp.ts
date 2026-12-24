@@ -3,16 +3,23 @@
 import { handleOf, type Assignee } from '@agentlab/core/docket-model';
 import { Context, Effect, Layer } from 'effect';
 import { z } from 'zod';
-import { BoardsAccessService, BoardsService, whoKey } from '@/features/boards/index.ts';
+import {
+  BoardsAccessService,
+  BoardsService,
+  ownAgentsBoard,
+  whoKey,
+  type AgentWho,
+  type BoardRow,
+} from '@/features/boards/index.ts';
 import { CompanionsViewService } from '@/features/companions/index.ts';
-import { identifier, IssuesEditService, IssuesService } from '@/features/issues/index.ts';
+import { identifier, IssuesEditService, IssuesService, type IssueRow } from '@/features/issues/index.ts';
 import { McpRefused } from './errors.ts';
 import { DocketMcpFieldsService } from './fields.service.ts';
 import { DocketMcpListService } from './list.service.ts';
 import { DocketMcpRunsService } from './runs.service.ts';
 import { DocketMcpScopeService } from './scope.service.ts';
 import { DocketMcpViewService } from './view.service.ts';
-import { FIELDS, FILTERS, ISSUE, num, str } from './utils/args.ts';
+import { FIELDS, FILTERS, ISSUE, num, str, type Args } from './utils/args.ts';
 import { grantsSay, type Def } from './utils/tool.ts';
 import { branchName, tidy } from './utils/view.ts';
 
@@ -30,6 +37,27 @@ export class DocketMcpIssuesMcp extends Context.Service<DocketMcpIssuesMcp, { re
       const runs = yield* DocketMcpRunsService;
       const scope = yield* DocketMcpScopeService;
       const view = yield* DocketMcpViewService;
+
+      // On the agent's owner's agents' board nothing gets past what waits on the owner; other boards as they were.
+      const notHeld = (who: AgentWho, issue: IssueRow, board: BoardRow) =>
+        Effect.gen(function* notHeld() {
+          if (!ownAgentsBoard(who, board)) return;
+          const hold = yield* runs.held(issue);
+          if (hold) return yield* new McpRefused({ message: hold });
+        });
+
+      // An issue on the calling agent's owner's agents' board, which only there these tools touch.
+      const mine = (who: AgentWho, args: Args) =>
+        Effect.gen(function* mine() {
+          const found = yield* scope.issueOf(who, args, 'issue', 'work');
+          if (!ownAgentsBoard(who, found.board)) {
+            return yield* new McpRefused({
+              message: 'Only on your owner’s agents’ board: elsewhere the board’s owner does this in the hub.',
+            });
+          }
+          return found;
+        });
+
       const tools: Record<string, Def> = {
         list_issues: {
           title: 'List issues',
@@ -108,7 +136,7 @@ export class DocketMcpIssuesMcp extends Context.Service<DocketMcpIssuesMcp, { re
         create_issue: {
           title: 'Create an issue',
           description:
-            'A new issue on one of your boards, in Backlog unless a status is given; under a parent if one is. Unless you name an assignee (or "none"), it is assigned to your owner. On a board synced with Linear it is made in Linear too. The result says who it is assigned to and whether it goes to Linear.',
+            'A new issue on one of your boards, in Backlog unless a status is given; under a parent if one is. Unless you name an assignee (or "none"), it is assigned to your owner, or to you on your owner’s agents’ board. On a board synced with Linear it is made in Linear too. The result says who it is assigned to and whether it goes to Linear.',
           needs: ['create_issue'],
           input: z.object({
             board: z.string().optional().describe('A board key; needed when you work on more than one'),
@@ -126,7 +154,7 @@ export class DocketMcpIssuesMcp extends Context.Service<DocketMcpIssuesMcp, { re
         create_sub_issue: {
           title: 'Create a sub-issue',
           description:
-            'A new issue under another, on its board, its project kept. Assigned to your owner unless you name an assignee (or "none"); made in Linear too on a synced board. The result says who it is assigned to and whether it goes to Linear.',
+            'A new issue under another, on its board, its project kept. Unless you name an assignee (or "none"), assigned to your owner, or to you on your owner’s agents’ board; made in Linear too on a synced board. The result says who it is assigned to and whether it goes to Linear.',
           needs: ['create_sub_issue'],
           input: z.object({ parent: ISSUE, status: z.string().optional(), ...FIELDS, title: z.string() }),
           run: (who, args) =>
@@ -175,6 +203,7 @@ export class DocketMcpIssuesMcp extends Context.Service<DocketMcpIssuesMcp, { re
               if (moving && (yield* runs.running(issue))) {
                 return yield* new McpRefused({ message: 'An agent is working on it: only its owner moves it now.' });
               }
+              if (moving || changes.assignee !== undefined) yield* notHeld(who, issue, board);
               const before = str(args, 'before') ? (yield* scope.issueOf(who, args, 'before')).issue.id : undefined;
               let now = editing ? yield* edit.applyEdit(who, issue, board, changes, whoKey(who)) : issue;
               if (status) now = yield* edit.moveIssue(who, now.id, status.id, before);
@@ -275,7 +304,10 @@ export class DocketMcpIssuesMcp extends Context.Service<DocketMcpIssuesMcp, { re
           run: (who, args) =>
             Effect.gen(function* moveToBoard() {
               const refs = (args['issues'] as unknown[]).map(String);
-              for (const ref of refs) yield* scope.issueOf(who, { issue: ref }, 'issue', 'work');
+              for (const ref of refs) {
+                const found = yield* scope.issueOf(who, { issue: ref }, 'issue', 'work');
+                yield* notHeld(who, found.issue, found.board);
+              }
               const results = yield* edit.moveIssues(who, refs, str(args, 'board'));
               return { results: results.map((r) => tidy({ issue: r.issue, moved: r.moved, now: r.to, note: r.why })) };
             }),
@@ -283,15 +315,16 @@ export class DocketMcpIssuesMcp extends Context.Service<DocketMcpIssuesMcp, { re
         start_work: {
           title: 'Start work',
           description:
-            "Assign an open, unblocked issue to yourself (in one of your companions' roles with `as`) and put it in Ready; the board's pipeline starts it.",
+            "Assign an open, unblocked issue to yourself (in one of your companions' roles with `as`) and put it in Ready; the board's pipeline starts it. On your owner's agents' board a closed issue is reopened.",
           needs: ['start_work'],
           input: z.object({ issue: ISSUE, as: z.string().optional().describe('One of your companions, by handle') }),
           run: (who, args) =>
             Effect.gen(function* startWork() {
               const { issue, board } = yield* scope.issueOf(who, args, 'issue', 'work');
-              if (yield* runs.closed(issue)) {
+              if (!ownAgentsBoard(who, board) && (yield* runs.closed(issue))) {
                 return yield* new McpRefused({ message: 'It is closed (done or canceled): a person reopens it.' });
               }
+              yield* notHeld(who, issue, board);
               if (yield* runs.running(issue)) {
                 return yield* new McpRefused({ message: 'An agent is already working on it.' });
               }
@@ -316,6 +349,61 @@ export class DocketMcpIssuesMcp extends Context.Service<DocketMcpIssuesMcp, { re
                 ...(yield* view.brief(who, (yield* allIssues.find(now.id)) ?? now)),
                 pipeline: board.pipeline.on ? board.pipeline.start : 'off',
               };
+            }),
+        },
+        stop_work: {
+          title: 'Stop work',
+          description:
+            "Stop the running run of an issue on your owner's agents' board. Its worktree is kept; resume_work goes on with it.",
+          needs: ['start_work'],
+          input: z.object({ issue: ISSUE }),
+          run: (who, args) =>
+            Effect.gen(function* stopWork() {
+              const { issue, board } = yield* mine(who, args);
+              return { issue: identifier(board, issue), done: yield* runs.stop(who, issue) };
+            }),
+        },
+        resume_work: {
+          title: 'Resume work',
+          description:
+            "On your owner's agents' board: resume a stopped or failed run where it left off, or try a stuck queued one again. One your owner stopped: only when they ask. With nothing to resume, use start_work.",
+          needs: ['start_work'],
+          input: z.object({ issue: ISSUE }),
+          run: (who, args) =>
+            Effect.gen(function* resumeWork() {
+              const { issue, board } = yield* mine(who, args);
+              return { issue: identifier(board, issue), done: yield* runs.resume(who, issue, board) };
+            }),
+        },
+        answer_run: {
+          title: 'Answer a run',
+          description:
+            "On your owner's agents' board: answer the question a run asks (text), or a run whose chat went quiet (yes nudges it, no stops it). Merges and plans are your owner's, and a run never answers itself.",
+          needs: ['start_work'],
+          input: z.object({
+            issue: ISSUE,
+            text: z.string().max(2000).optional().describe('The answer to its question'),
+            yes: z.boolean().optional().describe('For a quiet chat: false stops it (default true)'),
+          }),
+          run: (who, args) =>
+            Effect.gen(function* answerRun() {
+              const { issue, board } = yield* mine(who, args);
+              const done = yield* runs.answer(who, issue, board, args['yes'] !== false, str(args, 'text'));
+              return { issue: identifier(board, issue), done };
+            }),
+        },
+        archive_issue: {
+          title: 'Archive an issue',
+          description:
+            "Take an issue off your owner's agents' board (its owner can bring it back); a running run of it stops.",
+          needs: ['update_issue'],
+          input: z.object({ issue: ISSUE }),
+          run: (who, args) =>
+            Effect.gen(function* archiveIssue() {
+              const { issue, board } = yield* mine(who, args);
+              yield* notHeld(who, issue, board);
+              yield* edit.archiveIssue(who, issue.id);
+              return { archived: identifier(board, issue) };
             }),
         },
       };
