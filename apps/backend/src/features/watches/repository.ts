@@ -174,7 +174,10 @@ export class WatchesRepository extends Context.Service<
         db
           .select()
           .from(watchHits)
-          .where(sql`json_extract(${watchHits.fixContext}, '$.run') = ${runId}`)
+          // also the run a hit left for a colleague's PR
+          .where(
+            sql`${runId} in (json_extract(${watchHits.fixContext}, '$.run'), json_extract(${watchHits.fixContext}, '$.leftRun'))`,
+          )
           .get(),
       addHit: (values) => db.insert(watchHits).values(values).onConflictDoNothing().run().changes > 0,
       setHit: (id, set) => {

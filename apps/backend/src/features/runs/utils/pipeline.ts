@@ -92,6 +92,8 @@ export function freshFacts(): Facts {
     reasons: [],
     touches: [],
     review: { summary: '', findings: [], url: '', head: '', open: 0 },
+    reviewStart: { key: '', head: '' },
+    unfollowed: false,
     ci: '',
     failing: [],
     holding: '',

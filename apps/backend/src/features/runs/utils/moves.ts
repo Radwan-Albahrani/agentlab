@@ -241,7 +241,8 @@ function reportOf(
   const state = haltOf(run.snapshot);
   const asks = askOf(run.snapshot);
   const pr = run.facts.pr ?? undefined;
-  const answered = run.dispatch.followed !== undefined && !run.facts.passed; // by whoever follows it
+  // by whoever follows it, until they pass an ask on or let the run go
+  const answered = run.dispatch.followed !== undefined && !run.facts.passed && !run.facts.unfollowed;
   const why = stopOf(stage, run.facts.ended); // why it is over and by whom: the column's own words
   return {
     runId,

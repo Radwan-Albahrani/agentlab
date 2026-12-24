@@ -99,7 +99,8 @@ function failed(row: Row, error: DocketError): Effect.Effect<void, never, Servic
         : (RETRY_MS[Math.min(tries - 1, RETRY_MS.length - 1)] ?? 120 * SECOND_MS);
     const waitS = wait / SECOND_MS;
     // a Docket that does not answer holds nothing: its tries go on until it does
-    const holds = row.lane === 't3' && tries > RETRY_MS.length && holdsRun(row.effect) && error._tag !== 'LinkDown';
+    const elsewhere = error._tag === 'LinkDown' || error._tag === 'GitHubFailed';
+    const holds = row.lane === 't3' && tries > RETRY_MS.length && holdsRun(row.effect) && !elsewhere;
     yield* (yield* RunsRepository).putOwed(row.id, {
       tries,
       why: error.why,
@@ -111,7 +112,7 @@ function failed(row: Row, error: DocketError): Effect.Effect<void, never, Servic
     const said =
       row.lane === 't3' && error._tag === 'LinkDown'
         ? `Docket did not give the issue for the ${WHAT[row.effect.effect]}: ${error.why}`
-        : `T3 did not take the ${WHAT[row.effect.effect]}: ${error.why}`;
+        : `${error._tag === 'GitHubFailed' ? 'GitHub did not answer for' : 'T3 did not take'} the ${WHAT[row.effect.effect]}: ${error.why}`;
     const run = yield* load(row.runId);
     if (!run) return;
     if (!holds) {
@@ -373,13 +374,20 @@ function startReview(
   runId: string,
   run: Loaded,
   row: Row,
-): Effect.Effect<Outcome, T3Unreachable | T3Refused | LinkDown | IssueGone, Services> {
+): Effect.Effect<Outcome, T3Unreachable | T3Refused | LinkDown | IssueGone | GitHubFailed, Services> {
   return Effect.gen(function* startReview() {
     const d = yield* Deps;
     const t3 = yield* T3;
     const now = yield* nowMs;
     const ctx = run.snapshot.context;
     const pr = run.facts.pr;
+    // read before the reviewer is told, and kept by a later try of this effect (its message may be in already)
+    if (run.facts.reviewStart.key !== row.key) {
+      const head = (yield* prState(run.facts))?.head ?? '';
+      yield* patch(runId, (f) => {
+        f.reviewStart = { key: row.key, head };
+      }).pipe(Effect.ignore);
+    }
     if (pr && d.hasBot() && run.facts.reviewBy !== 'agent') {
       const id = reviewId(runId, ctx);
       const kept = yield* keptReview(run.facts);

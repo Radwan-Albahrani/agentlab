@@ -1062,8 +1062,14 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   can answer (on the card, or in the watch's chat), and tells them once the fix is reviewed and green. The PR must be in
   the watched repository, opened after the watch started and authored by the owner's login. The run starts without
   waiting for Docket: filing its card is a step of the run, asked under the run's id until Docket answers (a lost reply
-  gives back the same card), and a late card is brought to the run's current state. Resuming the card hands the run
-  back to the agent: the watch takes the fix up again, reopening for it alone when it was over, and still answers it.
+  gives back the same card), and a late card is brought to the run's current state. The Merge button is offered only
+  for the commit that was reviewed. Resuming the card hands the run back to the agent, also after "Not now", with a
+  Merge offered or with the fix gone over to another PR: the watch takes the fix up again, reopening for it alone when
+  it was over, and still answers it. A fix that is being merged or is merged stays as it is, and the resumed run is
+  stopped saying so. A run the watch lets go (the watch stopped, or its rows are gone) is its card's from then on. A
+  watch whose chat was archived or deleted in T3 starts another from its record; when that fails too the question goes
+  to the owner. A fix drafted before runs made the fixes takes the draft PR its chat's turn opened (named in the
+  hand-over file in the watch's folder) as its own, and starts a run only when there is none.
 - **Notices**: what the owner has to know or decide (something broke, a claim not working, a fix, an ask, any button) goes to
   their own chat, on whichever app the companion uses; how the watch goes along (started, released, the end) is posted
   where the watch was asked (its companion only). A fix the owner put off is reviewed and offered again once its PR has a
@@ -1147,7 +1153,12 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   made once per part key). An owner's stop of a run's chat in T3 is final: the run holds until they Nudge, Resume or
   Stop it, and stopping a run withdraws its companion review: one not taken yet is never reviewed, one queued is
   dropped, one running is stopped. A PR whose head the companion already reviewed keeps that verdict: neither the run
-  nor the companion reviews an unchanged head again (the owner asking for a review still gets one).
+  nor the companion reviews an unchanged head again (the owner asking for a review still gets one). The run's own review
+  chat covers the commit the PR had when the review began (recorded then, and when the chat is told to look again): a
+  push during the review means the new commit is reviewed, and a GitHub that does not answer then holds nothing. A
+  companion's review names its own commit. A verdict with no commit never lets a merge through. A run a watch follows
+  keeps what it asks off its card until the watch passes it on; one the watch lets go says everything on its card from
+  then on, until a Resume has the watch take it back.
 - **A PR asked for again, and who may stop its reviews** (`apps/backend/src/features/reviews`). Nothing starts a review
   on a push: each review is asked for. A PR asked for while its review is queued meets that one (the chat reads the PR's
   head when it starts, so it reviews the newest). Asked for while a review runs and the PR has been pushed to since, the

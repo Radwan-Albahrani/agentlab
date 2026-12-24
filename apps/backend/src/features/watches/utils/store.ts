@@ -164,7 +164,7 @@ export function moveFixRow(s: Store, id: string, event: FixEvent): FixState {
 export function patchFix(
   s: Store,
   id: string,
-  change: Partial<Pick<FixContext, 'run' | 'card' | 'chats' | 'asked' | 'question' | 'nudges' | 'ci'>>,
+  change: Partial<Pick<FixContext, 'run' | 'leftRun' | 'card' | 'chats' | 'asked' | 'question' | 'nudges' | 'ci'>>,
 ): void {
   const row = hitRow(s, id);
   if (row?.fixContext) s.repo.setHit(id, { fixContext: { ...row.fixContext, ...change } });

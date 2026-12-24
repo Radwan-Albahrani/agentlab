@@ -67,8 +67,13 @@ const ADOPTED: [FixState, Partial<Record<FixEvent['type'], FixState>>][] = [
   ['merged', { released: 'released' }],
 ];
 
+// an own fix is a run's; an adopted PR has none
 const at = (state: FixState, adopted = false) =>
-  restoreFix(state, { ...freshFix().context, adopted: adopted ? { by: 'yosef-gh', title: 'fix: guard' } : null });
+  restoreFix(state, {
+    ...freshFix().context,
+    run: adopted ? '' : 'fix-run',
+    adopted: adopted ? { by: 'yosef-gh', title: 'fix: guard' } : null,
+  });
 
 describe('the fix machine', () => {
   test('it knows every state it keeps, and the matrix tries each', () => {

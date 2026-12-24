@@ -352,6 +352,7 @@ export const pipeline = setup({
           { target: 'blocked', actions: ['rememberVerdict', { type: 'blockFrom', params: { from: 'reviewing' } }] },
         ],
         review_fallback: { actions: owe({ effect: 'startReview' }) },
+        moved: { actions: ['countReview', owe({ effect: 'startReview' })] }, // a push during the agent's own review
         question: QUESTION('reviewing'),
         ...STOPPABLE,
       },

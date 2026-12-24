@@ -149,6 +149,7 @@ interface FakeT3 {
   compacted: Set<string>;
   responded: { thread: string; requestId: string; decision: string }[];
   stopped: string[];
+  gone: Set<string>; // archived or deleted: a send to one is refused
   order: string[]; // what the watch's own chat was told, in order: "standard" (its model set), "send"
   answer: unknown;
   requests: Pending[];
@@ -169,6 +170,8 @@ interface FakeRuns {
   answers: [run: string, ask: string, yes: boolean, text: string | undefined][];
   passed: [run: string, text: string][];
   stops: [run: string, by: string][];
+  letGo: [run: string, text: string][];
+  followed: string[]; // taken back
   reviews: ReviewAsk[];
 }
 
@@ -193,6 +196,8 @@ function fakeRuns(): { runs: FakeRuns; port: FixRuns } {
     answers: [],
     passed: [],
     stops: [],
+    letGo: [],
+    followed: [],
     reviews: [],
   };
   const port: FixRuns = {
@@ -212,6 +217,14 @@ function fakeRuns(): { runs: FakeRuns; port: FixRuns } {
     },
     stop: (id, by) => {
       runs.stops.push([id, by]);
+      return Promise.resolve();
+    },
+    letGo: (id, text) => {
+      runs.letGo.push([id, text]);
+      return Promise.resolve();
+    },
+    follow: (id) => {
+      runs.followed.push(id);
       return Promise.resolve();
     },
     reviewOf: (review) => {
@@ -265,6 +278,7 @@ function fakeT3(state: string): { t3: FakeT3; chats: WatchChats; stop: (thread: 
     compacted: new Set(),
     responded: [],
     stopped: [],
+    gone: new Set(),
     order: [],
     answer: { claims: [] },
     requests: [],
@@ -334,6 +348,7 @@ function fakeT3(state: string): { t3: FakeT3; chats: WatchChats; stop: (thread: 
       return Promise.resolve();
     },
     pinned: (thread) => Promise.resolve(t3.pinned.has(thread)),
+    gone: (thread) => Promise.resolve(t3.gone.has(thread)),
     group: (thread, beside) => {
       t3.grouped.push([thread, beside]);
       return Promise.resolve();
@@ -402,7 +417,8 @@ function setup(): Rig {
       write(message);
       return Promise.resolve({ thread });
     },
-    send: (_thread, message) => {
+    send: (thread, message) => {
+      if (fake.t3.gone.has(thread)) return Promise.resolve({ ok: false as const, why: 'no such chat' });
       fake.t3.order.push('send');
       write(message);
       return Promise.resolve({ ok: true as const });
@@ -2541,8 +2557,8 @@ describe('the fix', () => {
       [['summary', 'Stopped watching #123.', []]],
     ]);
     // the run stays for its reviewed PR: its card asks the owner
-    expect([rig.runs.stops, rig.runs.passed.map(([run]) => run)]).toEqual([[], [runOf(hit)]]);
-    expect(rig.runs.passed[0]?.[1]).toStartWith('Its watch is over. The fix is reviewed: merge ');
+    expect([rig.runs.stops, rig.runs.letGo.map(([run]) => run)]).toEqual([[], [runOf(hit)]]);
+    expect(rig.runs.letGo[0]?.[1]).toStartWith('Its watch is over. The fix is reviewed: merge ');
     const approval = signed(id, 'merge', hit);
     expect(await refused(engine.act(rig.d, { id, action: 'merge', hit, by: 'the owner', approval }))).toBe(
       'That fix is not waiting for you any more.',
@@ -3069,6 +3085,200 @@ async function reviewedAdopted(id: string, hit: string, review: unknown = REVIEW
   rig.handOver((file) => [file, review]);
   await engine.fix(rig.d, { watchId: id, hitId: hit }, noop);
 }
+
+describe('a resumed run is the agent’s again', () => {
+  const fixOfHit = (hit: string) => store.hitRow(rig.d, hit);
+  // the owner stopped the run on its card and resumed it: it is queued again
+  const resume = (run: string) => {
+    rig.runs.looks.set(run, runLook({ stage: 'queued' }));
+    return engine.fixResumed(rig.d, run);
+  };
+  const mergeOf = (id: string, hit: string) => {
+    const approval = signed(id, 'merge', hit);
+    return refused(engine.act(rig.d, { id, action: 'merge', hit, by: 'the owner', approval }));
+  };
+
+  test('"Not now" then Resume: they want it after all, also once the watch is over', async () => {
+    const { id, hit } = await fixWaiting();
+    const run = runOf(hit);
+    await engine.act(rig.d, { id, action: 'decline', hit, by: 'the owner' });
+    await windowOver(id);
+    await engine.schedule(rig.d, id);
+    const stops = rig.runs.stops.length;
+    await resume(run);
+    await engine.schedule(rig.d, id);
+    expect([state(id), fixOfHit(hit)?.fixState, rig.runs.followed, rig.runs.stops.length]).toEqual([
+      'fixing',
+      'pr_open',
+      [run],
+      stops,
+    ]);
+    expect(job('watch-fix')?.data).toEqual({ watchId: id, hitId: hit });
+    await follow(id, hit, approved());
+    expect(fixOfHit(hit)?.fixState).toBe('waiting_owner');
+  });
+
+  test('a fix offered then stopped and resumed: the Merge is withdrawn and the fix followed again', async () => {
+    const { id, hit } = await fixWaiting();
+    const run = runOf(hit);
+    await engine.fixResumed(rig.d, run); // the start sent again while it waits at its merge changes nothing
+    expect(fixOfHit(hit)?.fixState).toBe('waiting_owner');
+    await resume(run);
+    expect([fixOfHit(hit)?.fixState, rig.runs.followed]).toEqual(['pr_open', [run]]);
+    expect(await mergeOf(id, hit)).toContain('not waiting for you');
+    await follow(id, hit, { stage: 'fixing', pr: PR131 });
+    expect(job('watch-review')?.delayMs).toBe(engine.REVIEW_POLL_MS);
+  });
+
+  test('one whose hit adopted another PR goes back to its own run’s fix', async () => {
+    const { id, hit } = await adopted();
+    const run = fixOfHit(hit)?.fixContext?.leftRun ?? '';
+    await resume(run);
+    const got = fixOfHit(hit);
+    expect([got?.fixState, got?.fixContext?.run, got?.fixContext?.adopted, got?.fixContext?.pr]).toEqual([
+      'drafting',
+      run,
+      null,
+      null,
+    ]);
+    expect(rig.runs.followed).toEqual([run]);
+    await follow(id, hit, { stage: 'working' });
+    expect(job('watch-review')?.delayMs).toBe(engine.REVIEW_POLL_MS);
+  });
+
+  test.each([
+    ['merging', 'the watch, as its fix is being merged'],
+    ['merged', 'the watch, as its fix is merged already'],
+  ] as const)('one whose fix is %s is stopped again, saying why', async (at, why) => {
+    const { id, hit } = await fixWaiting();
+    const run = runOf(hit);
+    await engine.act(rig.d, { id, action: 'merge', hit, by: 'the owner', approval: signed(id, 'merge', hit) });
+    rig.gh['pr merge 131'] = '';
+    if (at === 'merged') await engine.merge(rig.d, { watchId: id, hitId: hit });
+    await resume(run);
+    expect([fixOfHit(hit)?.fixState, rig.runs.stops.at(-1)]).toEqual([at, [run, why]]);
+  });
+
+  test('one no fix can take goes on as the owner’s own', async () => {
+    await engine.fixResumed(rig.d, 'a-run-of-a-watch-long-gone');
+    expect(rig.runs.letGo).toEqual([['a-run-of-a-watch-long-gone', '']]);
+  });
+
+  test('a run that reviewed no commit it can name is not offered', async () => {
+    const { id, hit } = await running();
+    rig.gh['api user'] = 'sara-gh';
+    rig.gh['pr view 131'] = pr131();
+    await follow(id, hit, approved(''));
+    expect([fixOfHit(hit)?.fixState, job('watch-review')?.delayMs]).toEqual(['pr_open', engine.REVIEW_POLL_MS]);
+  });
+
+  test('a PR closed on GitHub before the offer ends the fix', async () => {
+    const { id, hit, run } = await running();
+    rig.gh['api user'] = 'sara-gh';
+    rig.gh['pr view 131'] = pr131();
+    await follow(id, hit, { stage: 'reviewing', pr: PR131 });
+    rig.gh['pr view 131'] = pr131({ state: 'CLOSED' });
+    await follow(id, hit, approved());
+    expect([fixOfHit(hit)?.fixState, rig.runs.stops]).toEqual(['failed', [[run, 'the watch']]]);
+  });
+
+  test('a run goes on being followed through a rollback, and while the watch is held', async () => {
+    const { id, hit } = await running();
+    const looks = () => rig.jobs.added.filter((j) => j.name === 'watch-review').length;
+    expect(store.moveIf(rig.d, id, { type: 'rolled_back', at: rig.ctx.clock })).toBe('fixing');
+    store.move(rig.d, id, { type: 'failed', detail: 'a bug' });
+    let before = looks();
+    rig.ctx.clock += MINUTE_MS;
+    await follow(id, hit, { stage: 'plan_ok', ask: PLAN_ASK }); // held: asked once the owner answers
+    expect([looks(), rig.runs.answers]).toEqual([before + 1, []]);
+    store.move(rig.d, id, { type: 'retry' });
+    store.moveIf(rig.d, id, { type: 'fix_over', open: false });
+    expect(state(id)).toBe('paused_rollback');
+    before = looks();
+    rig.ctx.clock += MINUTE_MS;
+    await follow(id, hit);
+    expect(looks()).toBe(before + 1);
+  });
+
+  test('a fix job out of tries leaves no run going', async () => {
+    const { id, hit, run } = await running();
+    await engine.jobFailed(rig.d, 'watch-fix', { watchId: id, hitId: hit }, 'the queue broke');
+    expect([fixOfHit(hit)?.fixState, rig.runs.stops]).toEqual(['failed', [[run, 'the watch']]]);
+  });
+});
+
+describe('the watch’s chat is gone from T3', () => {
+  const ask = { stage: 'plan_ok', ask: PLAN_ASK } as const;
+
+  test('a new one is opened from the watch’s record and takes the question', async () => {
+    const { id, hit, run } = await running();
+    const old = row(id).thread;
+    rig.t3.gone.add(old);
+    rig.handOver((file) => [file, { ok: true }]);
+    await follow(id, hit, ask);
+    expect(row(id).thread).not.toBe(old);
+    expect(rig.sent.at(-1)).toContain(`> ${PLAN_ASK.text}`);
+    expect(rig.sent.at(-1)).toContain('record.md');
+    expect(rig.runs.answers).toEqual([[run, 'plan', true, undefined]]);
+  });
+
+  test('when no new one can be opened the question is the owner’s, asked once', async () => {
+    const { id, hit, run } = await running();
+    rig.t3.gone.add(row(id).thread);
+    rig.t3.noDefault = true;
+    await follow(id, hit, ask);
+    const sent = rig.sent.length;
+    await follow(id, hit, ask);
+    expect([rig.runs.passed, rig.runs.answers, rig.sent.length]).toEqual([[[run, PLAN_ASK.text]], [], sent]);
+    expect(notices().at(-1)?.[1]).toContain('needs an answer from you');
+  });
+
+  test('T3 being down is not gone: the job waits', async () => {
+    const { id, hit } = await running();
+    rig.d.chats.send = () => Promise.resolve({ ok: false, why: 'No running T3 Code server uses /home/agent/.t3' });
+    expect(await refused(follow(id, hit, ask))).toContain('No running T3 Code server');
+    expect(rig.runs.passed).toEqual([]);
+  });
+});
+
+// A hit saved before runs made fixes: drafting, no run, its fix sent to the watch's chat.
+describe('a fix drafted when the upgrade came', () => {
+  const sent = () => ({ sent: true, sinceMs: rig.ctx.clock });
+  const handOver = (id: string, hit: string) => {
+    const file = join(engine.folder(rig.d, id), `fix-${Bun.hash(hit).toString(36)}.json`);
+    mkdirSync(join(file, '..'), { recursive: true });
+    writeFileSync(file, JSON.stringify({ pr: { repo: 'acme/api', number: 131, url: 'https://evil.test/131' } }));
+  };
+
+  test('waits for its chat’s turn, then takes its draft PR, reviews it and marks it ready', async () => {
+    const { id, hit } = await triagedOurs();
+    rig.gh['api user'] = 'sara-gh';
+    rig.gh['pr view 131'] = pr131({ isDraft: true });
+    const running = rig.d.chats.running.bind(rig.d.chats);
+    rig.d.chats.running = () => Promise.resolve(true);
+    const busy = engine.fix(rig.d, { watchId: id, hitId: hit, ...sent() }, noop);
+    expect(await busy.catch((e: unknown) => e)).toBeInstanceOf(engine.Later);
+    rig.d.chats.running = running;
+    handOver(id, hit);
+    await engine.fix(rig.d, { watchId: id, hitId: hit, ...sent() }, noop);
+    const got = store.hitRow(rig.d, hit);
+    expect([got?.fixState, got?.fixContext?.pr?.number, got?.fixContext?.sha, rig.runs.starts]).toEqual([
+      'pr_open',
+      131,
+      'h131',
+      [],
+    ]);
+    await reviewedAdopted(id, hit);
+    expect(rig.asked.some((a) => a.startsWith('pr ready 131'))).toBe(true);
+    expect(store.hitRow(rig.d, hit)?.fixState).toBe('waiting_owner');
+  });
+
+  test('with no hand-over a run starts', async () => {
+    const { id, hit } = await triagedOurs();
+    await engine.fix(rig.d, { watchId: id, hitId: hit, ...sent() }, noop);
+    expect(rig.runs.starts).toHaveLength(1);
+  });
+});
 
 describe('a colleague’s fix the watch adopts', () => {
   test('the run’s task asks to look for a PR that already fixes it first and to ask about it, not draft a duplicate', async () => {
@@ -4143,7 +4353,7 @@ describe('the owner’s approval is of what they saw, and read again where it is
       rig.jobs.every.has(`release-${id}`),
     ]).toEqual(['done', 'the fix waited a day after the window', 'dismissed', false]);
     // its run stays with its reviewed PR, the card asking the owner
-    expect([rig.runs.passed.map(([r]) => r), rig.runs.stops]).toEqual([[run], []]);
+    expect([rig.runs.letGo.map(([r]) => r), rig.runs.stops]).toEqual([[run], []]);
   });
 });
 

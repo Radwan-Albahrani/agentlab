@@ -10,6 +10,8 @@ import { lookAt, type RunLook } from '#backend/src/features/runs/utils/look.ts';
 import {
   decide,
   fail,
+  follow as takeBack,
+  letGo,
   passOn,
   reportResumables,
   startRun,
@@ -381,6 +383,63 @@ describe('a pull request that moved after its review', () => {
     ]);
     expect(look(w).stage).toBe('reviewing');
     expect(w.github.merges).toEqual([]);
+  });
+});
+
+describe('the commit a review covers', () => {
+  test('a push during the agent’s own review is reviewed again, and only that one is offered', async () => {
+    const { w } = await world();
+    await follow(w);
+    await w.look();
+    await hand(w, 'card.json', PLAN);
+    await hand(w, 'card.json', PR);
+    w.github.pr.headRefOid = 'beef002';
+    await hand(w, 'review.json', { verdict: 'approve', summary: 'good' });
+    expect(look(w)).toMatchObject({ stage: 'reviewing', ask: null });
+    expect(w.t3.sent('t2').at(-1)).toContain('pushed new commits');
+    await hand(w, 'review.json', { verdict: 'approve', summary: 'still good' });
+    expect(look(w)).toMatchObject({ stage: 'merge_ok', review: { head: 'beef002' } });
+  });
+
+  test('a review that names no commit is done again, once', async () => {
+    const { w } = await world();
+    await toMergeOk(w);
+    w.deps.db.$client.run(`update runs set facts = json_set(facts, '$.review.head', '')`);
+    await w.later('2 minutes');
+    expect(look(w).stage).toBe('reviewing');
+    await hand(w, 'review.json', { verdict: 'approve', summary: 'good' });
+    await w.later('10 minutes');
+    expect(look(w)).toMatchObject({ stage: 'merge_ok', review: { head: 'c0ffee1' } });
+  });
+});
+
+describe('a run its follower let go', () => {
+  test('asks on its card from then on, also after a new commit, until they take it back', async () => {
+    const { w } = await world();
+    await toMergeOk(w);
+    expect(cardAsks(w)).toEqual([]);
+    await w.do('let_go', letGo('run1', 'Its watch is over: merge it?'));
+    await w.look();
+    expect(cardAsks(w).map((r) => r.ask)).toEqual([{ kind: 'merge', text: 'Its watch is over: merge it?' }]);
+    w.github.pr.headRefOid = 'beef002';
+    await w.later('2 minutes');
+    await hand(w, 'review.json', { verdict: 'approve', summary: 'still good' });
+    expect(cardAsks(w).at(-1)?.ask?.kind).toBe('merge');
+    expect(cardAsks(w)).toHaveLength(2);
+  });
+
+  test('resumed, it stays on its card until its follower takes it back', async () => {
+    const { w } = await world();
+    await follow(w);
+    await w.look();
+    await hand(w, 'card.json', PLAN);
+    await w.do('let_go', letGo('run1', ''));
+    await w.do('stop', stopRun('run1', 'owner'));
+    await w.later('1 minute');
+    await w.do('start', startRun(dispatch({ issue: CARD, resume: true })));
+    expect(w.facts()?.unfollowed).toBe(true);
+    await w.do('follow', takeBack('run1'));
+    expect(w.facts()?.unfollowed).toBe(false);
   });
 });
 

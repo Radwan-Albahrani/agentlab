@@ -54,8 +54,10 @@ export function startRun(start: Dispatch): Effect.Effect<boolean, never, Service
           touches,
           pr,
           handed,
+          unfollowed, // until its follower takes it back
         } = old.facts;
-        const kept = { note: last, reports, owed, project, picked, plan, parts, risk, reasons, touches, pr, handed };
+        const same = { note: last, reports, owed, project, picked, plan, parts, risk, reasons, touches, pr, handed };
+        const kept = { ...same, unfollowed };
         // a followed run's branch is named after its run: the issue can't give it again, as a card's can
         const branch = old.facts.branch.startsWith('fix/') ? old.facts.branch : '';
         old.facts = { ...freshFacts(), ...kept, branch, approved: approvedIn(old.facts) };
@@ -192,6 +194,39 @@ export function passOn(runId: string, text: string): Effect.Effect<void, never, 
       if (!kind || run.facts.passed) return;
       yield* noteUnlocked(runId, { detail: text.slice(0, 2000), ask: { kind, text } }, (f) => {
         f.passed = true;
+      });
+    }),
+  );
+}
+
+// Its follower is done with it, for good: what it waits on now, and every later ask, reaches its card. `text` asks it in
+// their words ('' : the run's own).
+export function letGo(runId: string, text: string): Effect.Effect<void, never, Services> {
+  return locked(
+    runId,
+    Effect.gen(function* letGo() {
+      const run = yield* load(runId);
+      if (run?.dispatch.followed === undefined || run.facts.unfollowed) return;
+      const kind = askOf(run.snapshot);
+      const said = text || run.facts.asked;
+      const report = kind && said ? { detail: said.slice(0, 2000), ask: { kind, text: said } } : {};
+      yield* noteUnlocked(runId, report, (f) => {
+        f.unfollowed = true;
+      });
+    }),
+  );
+}
+
+// Its follower takes it back: what it asks is theirs to answer again.
+export function follow(runId: string): Effect.Effect<void, never, Services> {
+  return locked(
+    runId,
+    Effect.gen(function* follow() {
+      const run = yield* load(runId);
+      if (!run?.facts.unfollowed) return;
+      yield* noteUnlocked(runId, {}, (f) => {
+        f.unfollowed = false;
+        f.passed = false;
       });
     }),
   );

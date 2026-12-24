@@ -31,6 +31,9 @@ export interface FixRuns {
   // what the run waits on is the owner's to answer: asked on its card, in these words
   passOn: (id: string, text: string) => Promise<void>;
   stop: (id: string, by: string) => Promise<void>;
+  // the watch is done with the run: its asks reach its card (`text`: in these words) until the watch takes it back
+  letGo: (id: string, text: string) => Promise<void>;
+  follow: (id: string) => Promise<void>;
   // the brief of the agent's own review of a PR no run made
   reviewOf: (review: ReviewAsk) => Promise<string>;
 }
@@ -61,6 +64,8 @@ export function fixRuns(runs: Runs, run: Promised): FixRuns {
       ),
     passOn: (id, text) => run(runs.passOn(id, text)),
     stop: (id, by) => run(runs.stop(id, by)),
+    letGo: (id, text) => run(runs.letGo(id, text)),
+    follow: (id) => run(runs.follow(id)),
     reviewOf: ({ pr, about, box }) => run(runs.reviewOf(pr, about, box)),
   };
 }

@@ -9,7 +9,17 @@ import { drain, pendingRuns } from './utils/effects.ts';
 import { startFollowed, type Followed } from './utils/followed.ts';
 import { lookAt, type RunLook } from './utils/look.ts';
 import { cardOf, loadedOf } from './utils/moves.ts';
-import { decide, fail, passOn, reportResumables, startRun, steer, stopRun } from './utils/owner-events.ts';
+import {
+  decide,
+  fail,
+  follow,
+  letGo,
+  passOn,
+  reportResumables,
+  startRun,
+  steer,
+  stopRun,
+} from './utils/owner-events.ts';
 import type { Lane } from './utils/owed.ts';
 import type { Decision, Dispatch } from './utils/pipeline.ts';
 import { tick } from './utils/reconcile.ts';
@@ -39,6 +49,9 @@ export class RunsService extends Context.Service<
     readonly startFollowed: (run: Followed) => Effect.Effect<void>;
     // a followed run's ask that whoever follows it can't answer: the owner is asked it on the card
     readonly passOn: (runId: string, text: string) => Effect.Effect<void>;
+    // its follower is done with it: its asks reach its card from now (`text`: in their words), until they take it back
+    readonly letGo: (runId: string, text: string) => Effect.Effect<void>;
+    readonly follow: (runId: string) => Effect.Effect<void>;
     // the run as whoever follows it reads it; undefined: no such run
     readonly look: (runId: string) => Effect.Effect<RunLook | undefined>;
     // the brief of the agent's own review of a PR no run made, its verdict to land in `box`/review.json
@@ -73,6 +86,8 @@ export class RunsService extends Context.Service<
       going: repo.going(),
       startFollowed: (f) => given('start_followed', { run: { id: f.runId } }, startFollowed(f)),
       passOn: (runId, text) => given('pass_on', { run: { id: runId } }, passOn(runId, text)),
+      letGo: (runId, text) => given('let_go', { run: { id: runId } }, letGo(runId, text)),
+      follow: (runId) => given('follow', { run: { id: runId } }, follow(runId)),
       look: (runId) => Effect.map(repo.row(runId), (row) => row && lookAt(loadedOf(row))),
       reviewOf: (pr, about, box) => Effect.provideContext(reviewOf(pr, about, box), services),
       card: (runId) => Effect.map(repo.row(runId), cardOf),

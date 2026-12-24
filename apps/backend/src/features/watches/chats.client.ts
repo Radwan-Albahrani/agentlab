@@ -43,6 +43,7 @@ export class WatchesChatsClient extends Context.Service<WatchesChatsClient, { re
         compacted: (thread) => t3(client().compacted(thread)),
         settle: (thread) => t3(client().settle(thread)),
         pinned: (thread) => t3(Effect.map(client().chatStates([thread]), (states) => states[thread]?.pinned ?? false)),
+        gone: (thread) => t3(Effect.map(client().turn(thread), (turn) => turn.gone !== '')),
         group: (thread, beside) =>
           t3(Effect.flatMap(client().groupAmong(beside), (found) => client().group(thread, found ?? WATCHES))),
         standard: (thread) =>

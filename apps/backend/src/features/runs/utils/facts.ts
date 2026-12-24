@@ -33,6 +33,9 @@ export const Facts = z.looseObject({
     head: z.string(),
     open: z.number(),
   }),
+  // the PR's head when a review last began, and the effect that began it: the commit the agent's own verdict is of
+  reviewStart: z.object({ key: z.string(), head: z.string() }),
+  unfollowed: z.boolean(), // a followed run its follower let go: its asks reach its card like any other run's
   ci: z.enum(['', 'passing', 'failing', 'running']),
   failing: z.array(z.object({ name: z.string(), url: z.string() })), // the checks that failed when the fix round began
   holding: z.enum(['', 'ci']), // an approved review with nothing open whose merge ask waits for CI to finish

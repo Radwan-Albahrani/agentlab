@@ -504,12 +504,28 @@ function reviewed(
     const ci = pr?.ci ?? '';
     const clean = verdict === 'approve' && open === 0;
     const ladder = plan ? `\n${ladderLine(plan)}` : '';
+    // the agent's own review read the PR as it was when it began: an approval never covers a commit pushed since
+    const began = after.review.head || run.facts.reviewStart.head;
+    if (clean && after.reviewBy === 'agent' && pr?.head && pr.head !== began) {
+      yield* apply(
+        runId,
+        { type: 'moved' },
+        { detail: `New commits during its review: reviewing it again. ${summary}`.slice(0, 2000) },
+        (f) => {
+          change(f);
+          Object.assign(f, { holding: '' });
+          f.review.head = '';
+        },
+        'reviewing',
+      );
+      return;
+    }
     if (clean && ci === 'running') {
       const detail = `Review: approved. ${summary}${ladder}\nCI is still running: the merge waits for it`;
       yield* note(runId, { detail: detail.slice(0, 2000) }, (f) => {
         change(f);
         Object.assign(f, { holding: 'ci', ciLooks: 0, ci, autoTried: false });
-        if (!f.review.head) f.review.head = pr?.head ?? '';
+        if (!f.review.head) f.review.head = f.reviewStart.head;
       });
       return;
     }
@@ -539,8 +555,7 @@ function reviewed(
       { detail: said.slice(0, 2000), ask },
       (f) => {
         change(f);
-        // the agent's own review chat read the PR as it was at the verdict
-        if (verdict === 'approve' && !f.review.head) f.review.head = pr?.head ?? '';
+        if (verdict === 'approve' && !f.review.head) f.review.head = f.reviewStart.head;
         Object.assign(f, { ci, failing: pr?.failing ?? [], holding: '', autoTried: false });
       },
       'reviewing',
@@ -622,7 +637,8 @@ function companionReview(d: PipelineDeps, runId: string, run: Loaded, limit: num
     if (row.state === 'done' && (row.verdict === 'approve' || row.verdict === 'changes')) {
       const { summary, url, head, findings } = row;
       yield* reviewed(runId, run, row.verdict, summary, (f) => {
-        f.review = { summary, findings: [], url, head, open: findings }; // they are on GitHub, in its published review
+        // one that names no commit reviewed the one it was handed; its findings are on GitHub, in its published review
+        f.review = { summary, findings: [], url, head: head || f.reviewStart.head, open: findings };
       });
       return d.pollMs;
     }
@@ -659,7 +675,7 @@ function mergeOk(runId: string, run: Loaded): Look {
       );
       return MERGE_LOOK_MS;
     }
-    if (pr?.head && run.facts.review.head && pr.head !== run.facts.review.head) {
+    if (pr?.head && pr.head !== run.facts.review.head) {
       // a change asked in one of its chats goes on: reviewed once that is done, not at each commit
       if ((yield* chatsOf(run)).some((c) => c.runs.going.length)) return MERGE_LOOK_MS;
       const detail = 'New commits since its review: reviewing it again';
