@@ -389,11 +389,15 @@ test('a private board is its owner’s alone: an admin sees how much is on it, n
   await sara.context.close();
 });
 
-test('no board yet: what a board is, and the ways to start one @one-theme', async ({ page }) => {
+test('a new person has an Agents board; with it archived, the ways to start one @one-theme', async ({ page }) => {
   const errors = await fresh(page, true);
   await page.goto('/docket');
   const main = page.getByRole('main');
-  await expect(main.getByText('No boards yet')).toBeVisible();
+  await expect(main.getByRole('heading', { level: 1 })).toHaveText('Agents');
+  await expect(main.getByRole('img', { name: 'Agents’ board' })).toBeVisible();
+  await more(page, 'Archive board…');
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Archive' }).click();
+  await expect(main.getByText('No boards', { exact: true })).toBeVisible();
   await expect(main.getByRole('button', { name: 'Import from Linear' })).toBeVisible();
   await main.getByRole('button', { name: 'New private board' }).click();
   const made = page.getByRole('dialog', { name: 'New board' });

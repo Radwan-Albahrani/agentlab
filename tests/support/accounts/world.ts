@@ -349,6 +349,7 @@ export class FakeLink {
   asked: string[] = []; // the ids of the issues asked for, in order
 
   readonly service: DocketLink = {
+    file: () => Effect.succeed(undefined), // takes none
     issue: (id: string) =>
       Effect.suspend((): Effect.Effect<Brief | undefined, LinkDown> => {
         this.asked.push(id);

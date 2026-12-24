@@ -12,7 +12,7 @@ import type {
 import { deleteLines, namesBoard } from '@/features/docket/utils/docket';
 import { useFeedback } from '@/shared/hooks/feedback';
 import { plural } from '@/shared/utils/format';
-import { EmptyState, Group, Icon, Row, GlyphTile, PageSheet, RowMenu, TypedConfirm } from '@agentlab/ui';
+import { BoardTile, EmptyState, Group, Icon, Row, PageSheet, RowMenu, TypedConfirm } from '@agentlab/ui';
 
 /** The board a delete asks about; `issues` when known. */
 export interface Doomed {
@@ -107,7 +107,7 @@ export function ArchivedBoards({
         {archived.map((b) => (
           <Row
             key={b.id}
-            icon={<GlyphTile icon={b.kind === 'private' ? 'lock' : 'archive'} />}
+            icon={<BoardTile linear={b.linear} agents={b.agents} icon={b.kind === 'private' ? 'lock' : 'archive'} />}
             title={b.name}
             detail={[b.key, plural(b.issues, 'issue'), b.linear ? 'Linear' : ''].filter(Boolean).join(' · ')}
             trailing={

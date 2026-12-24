@@ -26,6 +26,7 @@ export const boards = sqliteTable('boards', {
   name: text().notNull(),
   description: text().notNull().default(''),
   owner: text().notNull(), // a private board's person; a team board's maker
+  agents: integer({ mode: 'boolean' }).notNull().default(false), // its person's agents' board: where they file
   nextNumber: integer().notNull().default(1),
   estimates: text().$type<EstimateScale>().notNull().default('fibonacci'),
   archived: integer({ mode: 'boolean' }).notNull().default(false),

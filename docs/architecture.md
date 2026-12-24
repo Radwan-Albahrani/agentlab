@@ -994,14 +994,14 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   what the chat read.
 - **The watch's own chat decides, helpers dig** (`steps.ts`): agentlab runs what is fixed: the setup in a chat of its own
   that ends with it, and the scheduled checks. The watch's chat opens with the first thing to decide, from the record.
-  Each step that has to read much (a triage, a look into a claim, a fix, the review of a colleague's PR) is written as a brief file only a helper opens, a child thread the watch's
-  chat starts. The chat gets a short message, the helper's report of a few lines and a draft of the hand-over, and writes
+  Each step that has to read much (a triage, a look into a claim, the review of a colleague's PR) is written as a brief
+  file only a helper opens, a child thread the watch's chat starts. The chat gets a short message, the helper's report of a few lines and a draft of the hand-over, and writes
   the hand-over itself, so its context holds what was promised, found and decided, never a diff or a query's result. Before
   each step, and when the owner's reply goes on in it, the watch's record (`record.md` beside the briefs: claims, issues,
   fixes, what happened) is written again from the database, for what a compaction took from the chat.
-- **Triage, the looks into claims and the fix run on the standard tier's model**: each of those turns in the watch's own chat
-  sets the standard tier's model first (the middle model of the default provider's tiers, T3's default with Token efficiency mode off),
-  and the watch keeps which model ran each step for its card.
+- **Triage and the looks into claims run on the standard tier's model**: each of those turns in the watch's own chat
+  sets the standard tier's model first (the middle model of the default provider's tiers, T3's default with Token
+  efficiency mode off), and the watch keeps which model ran each step for its card (a fix's: its run's first chat).
 - **The plan is the approval**: a watch the owner (or an authorized member through a companion) starts arms with no
   confirm when its release signal is read-only: its checks' read tools are allowed by the watch itself ("automatically,
   read-only" in its log and plan), also when a plan is looked over again. Otherwise one signed Allow shows the exact
@@ -1035,11 +1035,18 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   new issue is triaged (and fixed when it is ours) while an earlier fix waits on the owner. Held, rolled back, needs
   you and ended still block it. A check names an issue once: the same error tracker issue
   (a Sentry id in the title, or an issue link in the evidence) under a new title updates its hit. "Ours" issues of one
-  wake share one draft fix PR, and a later wake's "ours" issue gets its own, started through the normal flow, reviewed
-  by a companion's GitHub App when there is one (the `handovers` review flow). It must be in the watched repository, authored by the owner's login, opened after the fix
-  started, and a draft. Nothing merges, deploys or rolls back without the owner: a merge is their button, run as them,
-  of the reviewed commit only (`--match-head-commit`), with 6 s to undo. A fix closed unmerged on GitHub counts as
-  declined; one nobody answers ends its watch a day after the window, freeing its slot.
+  wake share one draft fix PR, and a later wake's "ours" issue gets its own. Nothing merges, deploys or rolls back
+  without the owner: a merge is their button, run as them, of the reviewed commit only (`--match-head-commit`), with 6 s
+  to undo. A fix closed unmerged on GitHub counts as declined; one nobody answers ends its watch a day after the window,
+  freeing its slot.
+- **A fix runs as a Docket card does** (`utils/fix-runs.ts`, the runs feature): the watch files an issue on its owner's
+  agents' board, assigned to the agent, and starts its run: a chat of its own plans it, does it in a worktree and opens
+  a draft PR. A companion with a GitHub App reviews it when there is one (the `handovers` review flow), else a review
+  chat of the agent's own, and findings and failing CI go back to the run's chat until nothing is left. The watch reads
+  the run once a minute, decides what it asks (a plan's OK, a question) and passes to the owner only what nobody else
+  can answer (on the card, or in the watch's chat), and tells them once the fix is reviewed and green. The PR must be in
+  the watched repository and authored by the owner's login. When Docket can't be reached for a while, the run goes
+  without a card.
 - **Notices**: what the owner has to know or decide (something broke, a claim not working, a fix, an ask, any button) goes to
   their own chat, on whichever app the companion uses; how the watch goes along (started, released, the end) is posted
   where the watch was asked (its companion only). A fix the owner put off is reviewed and offered again once its PR has a
@@ -1075,7 +1082,11 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   never the message itself. A Docket run waiting on its owner (a plan's OK, a question, a held message) also pings their
   Bark iPhone, once per ask, as every other thing waiting on them does.
 - **Docket** is its own service (`entry/docket.ts`, stack `agentlab-docket`): team boards their members share and each
-  person's private boards. The hub forwards `/api/docket/*` to it with the gate's proof, and the service scopes every
+  person's private boards. Each person has an **agents' board**, a private board named Agents (`boards.agents`), where
+  their agents file what they found: it is made the first time they open Docket or an agent files (one, however many
+  calls come at once). Archiving it is their choice: opening Docket never brings it back, and filing makes a new one.
+  It only marks where agents file (a bot icon, as a Linear-synced board shows Linear's); people add issues to it as to
+  any other. The hub forwards `/api/docket/*` to it with the gate's proof, and the service scopes every
   request itself; admins get counts, never a private board's contents. Only a board's owners archive it, restore it
   or delete it; a delete (its key or name typed) cancels the board's queued jobs, stops its agents' runs, then removes
   the board and everything on it in one transaction, its uploads and its Linear key with it (nothing in Linear).

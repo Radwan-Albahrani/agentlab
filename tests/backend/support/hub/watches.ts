@@ -58,6 +58,8 @@ const fixOf = (state: Fix['state'], extra: Partial<Fix> = {}): Fix => ({
   sha: '',
   adopted: null,
   findings: '',
+  card: '',
+  question: '',
   ...extra,
 });
 
@@ -277,6 +279,9 @@ export function fakeWatches(now: number): WatchView[] {
             verdict: 'ours',
             summary: 'The packer sizes its array from the cached count.',
             pr: { repo: 'acme/shop', number: 6950, url: 'https://github.com/acme/shop/pull/6950' },
+            card: 'https://hub.example.com/docket/AG-12',
+            question:
+              'The packer could drop tiles past 40,000 files or page them. Paging changes what people see: which one?',
           }),
         }),
         hit('t4', {

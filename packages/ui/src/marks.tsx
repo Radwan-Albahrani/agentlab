@@ -174,6 +174,55 @@ const brand = stylex.create({
   ink: (color: string) => ({ color }),
 });
 
+const board = stylex.create({
+  named: { display: 'inline-grid', placeItems: 'center', verticalAlign: 'middle', flexShrink: 0 },
+});
+
+interface BoardKindOf {
+  /** It syncs with Linear. */
+  linear: boolean;
+  /** Its person's agents file here. */
+  agents: boolean;
+  /** The glyph of any other board. */
+  icon: IconName;
+}
+
+const boardName = ({ linear, agents }: BoardKindOf) =>
+  linear ? 'Synced with Linear' : agents ? 'Agents’ board' : undefined;
+
+// Linear's mark, else a bot, else the given glyph
+const boardPicture = ({ linear, agents, icon }: BoardKindOf) =>
+  linear ? (
+    <svg viewBox="0 0 24 24" width="1.25em" height="1.25em" fill="currentColor" aria-hidden focusable="false">
+      <path d={BRANDS['linear']?.d} />
+    </svg>
+  ) : (
+    <Icon name={agents ? 'bot' : icon} />
+  );
+
+/** A board's glyph, named for assistive tech when it says something: synced with Linear, or the agents' board. */
+export function BoardGlyph(props: BoardKindOf) {
+  const name = boardName(props);
+  if (!name) return <Icon name={props.icon} />;
+  return (
+    <span role="img" aria-label={name} title={name} {...stylex.props(board.named)}>
+      {boardPicture(props)}
+    </span>
+  );
+}
+
+/** The same on a row's neutral tile. */
+export function BoardTile(props: BoardKindOf) {
+  const name = boardName(props);
+  const tile = <Tile>{boardPicture(props)}</Tile>;
+  if (!name) return tile;
+  return (
+    <span role="img" aria-label={name} title={name} {...stylex.props(board.named)}>
+      {tile}
+    </span>
+  );
+}
+
 /** A sign-in provider or connector: its mark on a neutral tile, in its brand colour; one without a mark shows its
  * initial. */
 export function BrandTile({ name, label }: { name: string; label?: string }) {
