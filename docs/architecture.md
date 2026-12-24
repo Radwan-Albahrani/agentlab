@@ -939,6 +939,23 @@ page. The host agent gets the command and the skill from `agentctl`.
 stopped chat that ran long enough, unless a note of that chat already covered the run. "When the agent says so" pushes
 none of those; questions, approvals, replies needed and failures push in both.
 
+## Stopped chats
+
+A chat stopped by something that clears by itself is told to continue once it has (`features/waits`, the one place
+this is done). Every minute it reads T3's chats whose last run ended within a day on:
+
+| What stopped it                                    | Said when                                                                               | Which chats                                                   |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| a usage limit                                      | a minute after the reset                                                                | every chat                                                    |
+| a busy model or another passing error (429, 529 …) | after 30 s, 90 s and 3 min, then left; one first noticed over an hour later is left too | not a helper's, nor one a Docket run, mention or watch drives |
+| an expired sign-in                                 | once the agent's login is written                                                       | the same; given up after a day                                |
+
+Each stopped run is one row of the agent's `waits` table and one delayed job. Nothing is said to a chat that was
+archived, deleted, marked settled, written in or run since, and a chat the person stopped is never taken up. Giving up
+on a busy model or a sign-in is told once, as a note to the owner; a companion tells of its own chats. A companion's
+turn waits for the same "continue" and, with its retry setting off, asks the agent to leave the chat alone
+(`/api/t3/no-retry`). The hub's nudges list usage limits; the other waits show on its Jobs page.
+
 ## Watching a PR after release
 
 The owner asks their agent to watch a PR once it reaches production (`apps/backend/src/features/watches`). One T3 turn writes

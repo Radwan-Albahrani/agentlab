@@ -1,9 +1,8 @@
 // A turn whose T3 run failed because the agent's model login expired waits for sign-in instead of failing, and goes on
-// once the login is written again or the owner continues the chat in T3.
+// once the agent's waits or the owner continue the chat in T3.
 import { bot, fresh, t3Quiet } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
-import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
-import { briefs } from '#backend/src/features/briefs/index.ts';
+import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { publish } from '#backend/src/features/companions/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { machine, tasking as tasks } from '#backend/src/features/tasks/index.ts';
@@ -45,13 +44,8 @@ function expired(): string[] {
   return sent;
 }
 
-function loginWritten(at: number | null): void {
-  spyOn(t3, 'loginChangedAt').mockResolvedValue(at);
-}
-
 test('an expired sign-in waits instead of failing and goes on once the login is written again', async () => {
   const sent = expired();
-  loginWritten(1000); // written long before the failure
   const t = aTask();
   await tasks.tick(t);
   expect(machine.running(t)).toBe(true);
@@ -65,13 +59,7 @@ test('an expired sign-in waits instead of failing and goes on once the login is 
   expect(sent).toEqual([]);
   expect(machine.running(t)).toBe(true);
 
-  loginWritten(Date.now() + 5 * SECOND_MS); // the owner signed in again
-  await tasks.tick(t);
-  expect(sent).toEqual([briefs.resume('signin')]);
-  await tasks.tick(t); // said once, not every pass
-  expect(sent).toHaveLength(1);
-
-  turn('failed', FAILED_AT, true); // the chat runs again
+  turn('failed', FAILED_AT, true); // the agent's waits said "continue" after the new sign-in: the chat runs again
   await tasks.tick(t);
   expect('paused' in t).toBe(false);
   expect(publish.card('k', t).status).toBe('working');
@@ -86,7 +74,6 @@ test('an expired sign-in waits instead of failing and goes on once the login is 
 
 test('the owner continuing the chat in T3 ends the wait and the turn finishes as usual', async () => {
   const sent = expired();
-  loginWritten(null); // the agent can't say: it only waits
   const t = aTask();
   await tasks.tick(t);
   expect(t.paused?.why).toBe('signin');
@@ -102,7 +89,6 @@ test('the owner continuing the chat in T3 ends the wait and the turn finishes as
 
 test('a sign-in that never comes ends the turn as failed after a day', async () => {
   expired();
-  loginWritten(null);
   const t = aTask();
   await tasks.tick(t);
   if (!t.paused) throw new Error('not waiting');

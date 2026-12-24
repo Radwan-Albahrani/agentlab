@@ -309,7 +309,7 @@ const accountsProgram = (valkey: ConnectionOptions, queues: Queues) =>
           ),
         ),
       );
-    yield* Effect.forkScoped(waitsJobs.scanning); // chats a usage limit stopped go on after the reset
+    yield* Effect.forkScoped(waitsJobs.scanning); // stopped chats go on once what stopped them clears
     yield* Effect.forkScoped(models.following); // the model tiers follow T3, and the agent's instructions follow them
     yield* Effect.forkScoped(keepalive.following); // the usage window pings follow their switch
     yield* Effect.forkScoped(agentLink.repositories); // the workspace's repositories, for the board settings' Repository menu
