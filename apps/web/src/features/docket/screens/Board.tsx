@@ -326,6 +326,11 @@ function useLatest<T>(value: T) {
   return ref;
 }
 
+/** The bar's New issue; without `onNew` (a board you only read, an empty one) nothing, not the hub's own New issue. */
+function BoardActions({ onNew }: { onNew?: () => void }) {
+  return onNew ? <BarButton icon="plus" label="New issue" perf="open-sheet" onClick={onNew} /> : null;
+}
+
 function BoardView({
   d,
   older,
@@ -843,17 +848,15 @@ function BoardView({
         </>
       }
       actions={
-        canEdit &&
-        d.issues.length > 0 && (
-          <BarButton
-            icon="plus"
-            label="New issue"
-            perf="open-sheet"
-            onClick={() => {
-              create();
-            }}
-          />
-        )
+        <BoardActions
+          onNew={
+            canEdit && d.issues.length > 0
+              ? () => {
+                  create();
+                }
+              : undefined
+          }
+        />
       }
       menu={more}
     >

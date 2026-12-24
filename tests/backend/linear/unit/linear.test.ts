@@ -17,6 +17,7 @@ import {
   resolveThread,
   shareComment,
 } from '#tests/backend/support/docket/legacy/comments.ts';
+import { docketInbox, followers } from '#tests/backend/support/docket/inbox.ts';
 import { createIssue, editIssue, historyOf, saveLink } from '#tests/backend/support/docket/legacy/issues.ts';
 import { issues } from '#backend/src/features/issues/index.ts';
 import { LinearUnreachable } from '#backend/src/features/linear/index.ts';
@@ -205,6 +206,19 @@ describe('pulling', () => {
     expect(historyOf(w.ctx, issue.id)[0]).toMatchObject({ by: 'Linear', kind: 'edited', detail: 'title' });
     expect(await pull(w.ctx, deps, board)).toBe(0); // nothing new since
     expect(boardOf(w, board).linear.state).toBe('ok');
+  });
+
+  test('an issue closed in Linear closes here without a notice: Linear tells its followers', async () => {
+    const { w, deps, linear, board } = await connected();
+    linear.add({ labels: ['agent'], stateId: 's-doing', stateType: 'started' });
+    await pull(w.ctx, deps, board);
+    const issue = findLinear(w, 'lin-1');
+    expect(followers(w.ctx, issue)).toContain(SARA);
+    changeInLinear(linear, 'lin-1', { stateId: 's-done', stateType: 'completed' });
+    await pull(w.ctx, deps, board);
+    const status = w.ctx.issues.get(issue).status;
+    expect(w.ctx.boards.statuses(board).find((s) => s.id === status)?.type).toBe('completed');
+    expect(docketInbox(w.ctx, SARA).items).toEqual([]);
   });
 
   test('a failing pull marks the board and the job fails with Linear’s reason', async () => {
