@@ -2912,6 +2912,15 @@ describe('a fix is a run the watch follows', () => {
     ]);
   });
 
+  test('a question the owner answered on its card is shown no more', async () => {
+    const { id, hit } = await running();
+    rig.handOver((file) => [file, { owner: 'Delete the duplicate charges?' }]);
+    await follow(id, hit, { stage: 'blocked', ask: QUESTION });
+    expect(fixOfHit(hit)?.fixContext?.question).toBe('Delete the duplicate charges?');
+    await follow(id, hit, { stage: 'working' });
+    expect([fixOfHit(hit)?.fixContext?.question, fixOfHit(hit)?.fixContext?.asked]).toEqual(['', '']);
+  });
+
   test.each([
     ['a plan goes on', PLAN_ASK, [['plan', true, undefined]], []],
     ['a question goes to the owner', QUESTION, [], [QUESTION.text]],

@@ -55,13 +55,13 @@ describe('filing what an agent works on', () => {
     expect(w.ctx.runs.idsOf(row?.id ?? '', 5)).toEqual(['fix-1']);
   });
 
-  test('takes the private board the owner has, not a team board', async () => {
+  test('makes the agents’ board of its own, beside the boards the owner has', async () => {
     const w = world();
     await teamBoard(w);
     const mine = createBoard(w.ctx, person(OMAR), 'private', 'ME', 'Mine');
     const { issue } = await file(w, 'omar');
-    expect(issue.board.id).toBe(mine.id);
-    expect(privateBoards(w, OMAR)).toHaveLength(1);
+    expect(issue.board.id).not.toBe(mine.id);
+    expect(privateBoards(w, OMAR)).toHaveLength(2);
   });
 
   test('its run is reported like any card’s', async () => {

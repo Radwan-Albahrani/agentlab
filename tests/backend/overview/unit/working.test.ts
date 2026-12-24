@@ -78,11 +78,11 @@ describe('working now', () => {
   });
 
   test('a watch whose fix runs shows as that run alone', async () => {
-    t.up.docketWorking[WHO] = { runs: [{ run: 'h1', card: card('AG-1') }] };
+    t.up.docketWorking[WHO] = { runs: [{ run: 'fix-t3', card: card('AG-1') }] };
     const b = await board(ADMIN);
     expect(b.runs.map((r) => r.card.identifier)).toEqual(['AG-1']);
-    expect(watchRows(b)).not.toContain('w-hit');
-    expect(watchRows(b)).toContain('w-busy');
+    expect(watchRows(b)).not.toContain('w-busy');
+    expect(watchRows(b)).toContain('w-hit');
   });
 
   test('a QA kit being made and a mention being answered', async () => {
