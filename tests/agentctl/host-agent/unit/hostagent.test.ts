@@ -223,6 +223,11 @@ describe('Helpers in T3 child threads', () => {
     ]);
     expect((doc.permissions as { deny?: string[] }).deny).toEqual(hostagent.SUBAGENT_TOOLS);
     expect(hostagent.claudeSettings(once, hook)).toBeUndefined();
+    const { cleanupPeriodDays, ...before } = JSON.parse(once) as Record<string, unknown>;
+    expect(cleanupPeriodDays).toBe(3650); // its chats are the cleanup's to remove
+    expect(hostagent.claudeSettings(JSON.stringify(before), hook)).toBe(once);
+    const chosen = JSON.stringify({ ...before, cleanupPeriodDays: 5 });
+    expect(hostagent.claudeSettings(chosen, hook)).toBeUndefined();
     expect(hostagent.claudeSettings('not json', hook)).toBeUndefined();
     expect(hostagent.WRAPPERS).toContain('use-t3-threads');
     const managed = readFileSync(

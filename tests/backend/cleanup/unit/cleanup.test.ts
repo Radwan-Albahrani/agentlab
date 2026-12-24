@@ -22,6 +22,7 @@ import {
   accountsAnswer,
   fakeHost,
   NO_COPIES,
+  NO_SESSIONS,
   NO_SCRATCH,
   worktreesAnswer,
   write,
@@ -637,6 +638,7 @@ describe('the record', () => {
       store,
       NO_SCRATCH,
       NO_COPIES,
+      NO_SESSIONS,
     );
     await Effect.runPromise(cleanup.run(true, 'preview'));
     expect(await Effect.runPromise(store.read)).toMatchObject({

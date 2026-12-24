@@ -1,4 +1,4 @@
-// The sessions T3's chats use, as its database holds them.
+// The sessions T3's chats use and whose chats they are, as its database holds them.
 import { Database } from 'bun:sqlite';
 import { afterAll, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -12,22 +12,44 @@ afterAll(() => {
   rmSync(dir, { recursive: true });
 });
 
-test("a chat's session is its provider's own id; one that has none yet is left out", () => {
+test("a session belongs to a person's chat, to helpers alone, or to neither", () => {
   const path = join(dir, 'statev2.sqlite');
   const db = new Database(path);
   db.run(`create table orchestration_v2_projection_provider_threads (provider_thread_id text primary key,
     thread_id text, status text not null, payload_json text not null)`);
-  const add = (id: string, status: string, nativeThreadRef: object | null): void => {
-    db.run('insert into orchestration_v2_projection_provider_threads values (?, ?, ?, ?)', [
+  db.run(`create table orchestration_v2_projection_threads (thread_id text primary key, project_id text,
+    title text, created_at text, updated_at text, deleted_at text, payload_json text not null)`);
+  const chat = (id: string, payload: object, deleted: string | null = null): void => {
+    db.run('insert into orchestration_v2_projection_threads (thread_id, deleted_at, payload_json) values (?, ?, ?)', [
       id,
-      `chat-${id}`,
-      status,
-      JSON.stringify({ id, nativeThreadRef }),
+      deleted,
+      JSON.stringify(payload),
     ]);
   };
-  add('p1', 'active', { driver: 'claudeAgent', nativeId: 'session-1' });
-  add('p2', 'closed', { driver: 'codex', nativeId: 'session-2' });
-  add('p3', 'idle', null);
+  const uses = (thread: string, nativeId: string | null): void => {
+    db.run('insert into orchestration_v2_projection_provider_threads values (?, ?, ?, ?)', [
+      `${thread}-${nativeId}`,
+      thread,
+      'idle',
+      JSON.stringify({ nativeThreadRef: nativeId && { driver: 'claudeAgent', nativeId } }),
+    ]);
+  };
+  const subagent = { createdBy: 'agent', lineage: { relationshipToParent: 'subagent' } };
+  chat('mine', { createdBy: 'user', archivedAt: '2026-12-01T00:00:00Z' });
+  chat('deleted', { createdBy: 'user' }, '2026-12-01T00:00:00Z');
+  chat('review', { createdBy: 'agent' });
+  chat('helper', subagent);
+  chat('inside', { ...subagent, createdBy: 'user' }); // a subagent in the person's own session
+  uses('mine', 's-mine');
+  uses('deleted', 's-deleted');
+  uses('review', 's-review');
+  uses('helper', 's-helper');
+  uses('inside', 's-mine');
+  uses('nobody', 's-nobody');
+  uses('review', null); // none yet
   db.close();
-  expect(readSync(path, (t3) => sessions(t3)).toSorted()).toEqual(['session-1', 'session-2']);
+  const got = readSync(path, (t3) => sessions(t3));
+  expect(got.all.toSorted()).toEqual(['s-deleted', 's-helper', 's-mine', 's-nobody', 's-review']);
+  expect(got.own).toEqual(['s-mine']);
+  expect(got.helpers).toEqual(['s-helper']);
 });

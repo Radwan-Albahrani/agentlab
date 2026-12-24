@@ -2,7 +2,7 @@
 // deploys), the runs without a finished status (a restart's list of cut-off turns), and each worktree's chats (the
 // janitors: an agent's idle worktrees, the host agent's T3 worktrees, a finished review's).
 import type { WorktreeUse } from '@agentlab/core/runtime';
-import { inArray, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { DAY_MS } from '@agentlab/platform/utils/time';
 import {
@@ -11,6 +11,7 @@ import {
   field,
   inProgress,
   isOpen,
+  isSubagent,
   notFinished,
   query,
   startedBy,
@@ -42,15 +43,35 @@ export const inflight = (db: T3): Effect.Effect<[string, string][], T3DbError> =
     catch: dbError,
   });
 
-// The provider's own id of the session each chat runs in, whatever the chat's state.
-export const sessions = (db: T3): Effect.Effect<string[], T3DbError> =>
+// The provider's own ids of the sessions chats run in: every chat's, whatever its state; those of the chats a person
+// started and didn't delete; and those only helpers' chats (delegated tasks, subagents) use.
+export interface Sessions {
+  all: string[];
+  own: string[];
+  helpers: string[];
+}
+
+export const sessions = (db: T3): Effect.Effect<Sessions, T3DbError> =>
   Effect.try({
-    try: () =>
-      db
-        .select({ id: field(ProviderThread.payload, 'nativeThreadRef.nativeId') })
+    try: () => {
+      const rows = db
+        .select({
+          id: field(ProviderThread.payload, 'nativeThreadRef.nativeId'),
+          helper: sql<number>`${isSubagent()}`,
+          own: sql<number>`${field(Thread.payload, 'createdBy')} is 'user' and ${Thread.deletedAt} is null and ${Thread.threadId} is not null`,
+        })
         .from(ProviderThread)
+        .leftJoin(Thread, eq(Thread.threadId, ProviderThread.threadId))
         .all()
-        .flatMap((r) => (typeof r.id === 'string' && r.id ? [r.id] : [])),
+        .flatMap((r) => (typeof r.id === 'string' && r.id ? [{ ...r, id: r.id }] : []));
+      const ids = (of: typeof rows): Set<string> => new Set(of.map((r) => r.id));
+      const others = ids(rows.filter((r) => !r.helper));
+      return {
+        all: [...ids(rows)],
+        own: [...ids(rows.filter((r) => r.own && !r.helper))],
+        helpers: [...ids(rows.filter((r) => r.helper && !others.has(r.id)))],
+      };
+    },
     catch: dbError,
   });
 

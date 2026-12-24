@@ -1456,7 +1456,15 @@ nothing is stopped. Zombies are reported (they go when their orphaned parent is 
   host agent's home and each agent's, such a fork goes when all of this holds: T3 named it so ("T3 Code (background
   compaction)"), no chat of that T3 uses it (`runtime.sessions`, asked again just before) and no program runs it, it was
   last written over an hour ago, every message in it names one the original chat still holds, unchanged, and nothing else
-  was said in it. Otherwise it stays until the 30 day rule. A chat T3 meant to move there later compacts as usual instead.
+  was said in it. Otherwise it stays until its days are up (below). A chat T3 meant to move there later compacts as usual instead.
+- _Old chats' files._ T3 keeps the text of every chat; Claude's and Codex's own files of it (`~/.claude/projects`,
+  `~/.codex/sessions`) are what lets the chat go on. The agent's T3 says whose chat each session is
+  (`runtime.sessions`; while it can't say, none goes), in the host agent's home and each agent's: a chat a person started
+  keeps its files as long as T3 has the chat; those of a helper's chat (a delegated task, a subagent) go 7 days after
+  anything in them was written; the rest go after 30 days, or 14 in an agent whose storage is at 70 %. Claude's memory notes
+  (`<project>/memory/`) are never touched. Claude Code would delete every chat's file after 30 days itself, so agentlab sets
+  its `cleanupPeriodDays` to 3650 where the person set none (`agent-config chats`, `apply` for the host agent) and removes
+  what else Claude Code would have (`session-env`, `file-history`, `plans` and so on) after 30 days.
 - _The host agent's T3 worktrees_ (`<home>/.t3/worktrees/<project>/*`) by their branch's PR, asked of GitHub with the host
   agent's own `gh` login (`gh pr list --head <branch> --state all`): an open PR keeps its worktree; a merged or closed PR
   lets a clean worktree (no changes, no commit the PR does not hold) go once its chat was quiet for a day, instead of 7

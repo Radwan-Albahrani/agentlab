@@ -15,6 +15,7 @@ import { CleanupProcsService } from './procs.service.ts';
 import { CleanupScanService } from './scan.service.ts';
 import { CleanupScratchService } from './scratch.service.ts';
 import { CleanupService } from './service.ts';
+import { CleanupSessionsService } from './sessions.service.ts';
 import { CleanupTidyService } from './tidy.service.ts';
 import { CleanupWalkService } from './walk.service.ts';
 
@@ -28,7 +29,7 @@ const parts = Layer.mergeAll(
       Layer.mergeAll(CleanupScratchService.layer, CleanupCopiesService.layer).pipe(
         Layer.provideMerge(CleanupProcsService.layer),
       ),
-      CleanupScanService.layer,
+      CleanupSessionsService.layer.pipe(Layer.provideMerge(CleanupScanService.layer)),
       CleanupCachesService.layer,
       CleanupDedupeService.layer,
       CleanupLogService.layer,

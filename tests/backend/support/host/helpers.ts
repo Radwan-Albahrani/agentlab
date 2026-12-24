@@ -10,6 +10,7 @@ import { SECOND_MS } from '@agentlab/platform/utils/time';
 import type { Job } from 'bullmq';
 import { Effect } from 'effect';
 import type { CleanupCopies } from '#backend/src/features/cleanup/copies.service.ts';
+import type { CleanupSessions } from '#backend/src/features/cleanup/sessions.service.ts';
 import type { CleanupScratch } from '#backend/src/features/cleanup/scratch.service.ts';
 import { EventsLayer, eventSink, EventsService } from '#backend/src/features/events/index.ts';
 import { handlers as workerHandlers, type WorkerEnv } from '#backend/src/features/jobs/utils/worker.ts';
@@ -163,6 +164,13 @@ export const NO_SCRATCH: CleanupScratch = {
 // The cleanup's leftover copies of chats with none, for tests of the other parts.
 export const NO_COPIES: CleanupCopies = {
   sweep: () => Effect.succeed([]),
+  host: () => Effect.succeed([]),
+  agent: () => Effect.succeed([]),
+};
+
+export const NO_SESSIONS: CleanupSessions = {
+  old: () => Effect.succeed({ helpers: [], others: [] }),
+  state: () => Effect.succeed([]),
   host: () => Effect.succeed([]),
   agent: () => Effect.succeed([]),
 };
