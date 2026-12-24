@@ -27,6 +27,7 @@ test('every command is one executable bundle run by the Bun the image carries', 
     'docker-on-demand',
     'docket-mcp',
     'review-guard',
+    'review-pr',
     'watch',
   ]);
   for (const command of COMMANDS) {
