@@ -132,7 +132,11 @@ export function liveLayer(d: PipelineDeps): Layer.Layer<Services> {
         linkCall(d, 'file', (client) =>
           client.file(input).then(
             (got): Filed => got.issue,
-            (e: unknown): Filed => (e instanceof CallError && e.status === 410 ? 'gone' : (unknownCall(e) ?? 'old')),
+            (e: unknown): Filed => {
+              if (e instanceof CallError && e.status === 410) return 'gone';
+              unknownCall(e);
+              return 'old';
+            },
           ),
         ).pipe(Effect.catchTag('DocketRefused', () => Effect.succeed<Filed>('old'))),
       issue: (id) =>

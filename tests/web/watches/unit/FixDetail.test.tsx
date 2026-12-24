@@ -14,6 +14,7 @@ const fix: NonNullable<HitView['fix']> = {
   sha: '',
   adopted: null,
   findings: '',
+  run: '',
   card: '',
   question: '',
 };

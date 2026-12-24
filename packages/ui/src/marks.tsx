@@ -194,33 +194,33 @@ const boardName = ({ linear, agents }: BoardKindOf) =>
 const boardPicture = ({ linear, agents, icon }: BoardKindOf) =>
   linear ? (
     <svg viewBox="0 0 24 24" width="1.25em" height="1.25em" fill="currentColor" aria-hidden focusable="false">
-      <path d={BRANDS['linear']?.d} />
+      <path d={BRANDS.linear?.d} />
     </svg>
   ) : (
     <Icon name={agents ? 'bot' : icon} />
   );
 
+function Named({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- an <img> holds no inline SVG
+    <span role="img" aria-label={name} title={name} {...stylex.props(board.named)}>
+      {children}
+    </span>
+  );
+}
+
 /** A board's glyph, named for assistive tech when it says something: synced with Linear, or the agents' board. */
 export function BoardGlyph(props: BoardKindOf) {
   const name = boardName(props);
   if (!name) return <Icon name={props.icon} />;
-  return (
-    <span role="img" aria-label={name} title={name} {...stylex.props(board.named)}>
-      {boardPicture(props)}
-    </span>
-  );
+  return <Named name={name}>{boardPicture(props)}</Named>;
 }
 
 /** The same on a row's neutral tile. */
 export function BoardTile(props: BoardKindOf) {
   const name = boardName(props);
   const tile = <Tile>{boardPicture(props)}</Tile>;
-  if (!name) return tile;
-  return (
-    <span role="img" aria-label={name} title={name} {...stylex.props(board.named)}>
-      {tile}
-    </span>
-  );
+  return name ? <Named name={name}>{tile}</Named> : tile;
 }
 
 /** A sign-in provider or connector: its mark on a neutral tile, in its brand colour; one without a mark shows its

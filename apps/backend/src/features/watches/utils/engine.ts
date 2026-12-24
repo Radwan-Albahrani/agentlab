@@ -2001,7 +2001,7 @@ async function takePr(d: WatchDeps, w: store.WatchRow, hit: store.HitRow, run: s
         ? `#${pr.number} is the PR being watched`
         : info.author !== login
           ? `#${pr.number} is not the owner’s PR`
-          : info.openedAt !== null && info.openedAt < w.created && `#${pr.number} was opened before this watch started`;
+          : info.openedAt > 0 && info.openedAt < w.created && `#${pr.number} was opened before this watch started`;
   if (wrong) {
     await d.runs.stop(run, 'the watch');
     fixFailed(d, w, hit.id, `its run named a PR it may not use: ${wrong}`);
@@ -2039,7 +2039,15 @@ async function onward(
       return false;
     case 'merge_ok':
       return !(await ready(d, w, hit, look));
-    default:
+    case 'queued':
+    case 'planning':
+    case 'plan_ok':
+    case 'working':
+    case 'blocked':
+    case 'pr_open':
+    case 'reviewing':
+    case 'fixing':
+    case 'merging':
       if (look.ask?.kind === 'stalled') return unstick(d, w, hit, look, look.ask);
       if (look.ask?.kind === 'plan' || look.ask?.kind === 'question')
         return decide(d, w, hit, { id: look.ask.id, kind: look.ask.kind, text: look.ask.text }, data, checkpoint);

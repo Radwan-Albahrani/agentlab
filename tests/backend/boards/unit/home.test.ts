@@ -22,9 +22,9 @@ describe('the agents’ board', () => {
   test('their other private boards are left as they are and are not marked', async () => {
     const w = world();
     createBoard(w.ctx, person(SARA), 'private', 'NOTES', 'Notes');
-    expect((await mine(w)).map((b) => [b.name, b.agents]).toSorted()).toEqual([
-      ['Agents', true],
-      ['Notes', false],
+    expect((await mine(w)).map((b) => `${b.name} ${b.agents}`).toSorted((a, b) => a.localeCompare(b))).toEqual([
+      'Agents true',
+      'Notes false',
     ]);
   });
 
