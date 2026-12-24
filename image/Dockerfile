@@ -186,11 +186,12 @@ COPY --chmod=644 image/profile.sh /etc/profile.d/zz-agent.sh
 COPY --chmod=644 image/playwright-mcp.json image/agent-instructions.md image/load-env.sh image/tools.sh /etc/agent/
 COPY --chmod=644 image/supervisord.conf /etc/agent-supervisord.conf
 COPY image/skills /etc/agent/skills
+COPY image/docs /etc/agent/docs
 COPY --chmod=755 image/throttle/shim /usr/local/lib/agent-throttle/shim
 COPY image/nodump.c /tmp/
 RUN gcc -shared -fPIC -O2 -o /usr/local/lib/agent-nodump.so /tmp/nodump.c && rm /tmp/nodump.c
 # The build context may be on a Windows drive (everything 777).
-RUN chmod -R u=rwX,go=rX /opt/agentlab/bun /etc/agent/skills \
+RUN chmod -R u=rwX,go=rX /opt/agentlab/bun /etc/agent/skills /etc/agent/docs \
  && /opt/agentlab/bun/bun --version >/dev/null && valkey-server --version >/dev/null
 
 # The release the container mounts at /opt/agentlab/releases: the Accounts app is /opt/agentlab/app (run from its source),
