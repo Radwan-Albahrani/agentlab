@@ -15,7 +15,8 @@ export const INSTRUCTIONS = [
     'on an issue only its owner moves it.',
   '- Your owner’s agents’ board (list_boards: agents_board) is yours to run: create, start_work (also on a closed ' +
     'issue), stop_work, resume_work, answer_run and archive_issue, without asking. What you write there starts ' +
-    'without their OK; what a companion writes waits for it.',
+    'without their OK; what a companion writes waits for it. A run your owner stopped (get_issue’s history says who) ' +
+    'stays stopped until they ask for it.',
   '- What you change or say shows under your name in the issue’s history. Merging, deleting, approving a plan and ' +
     'your owner’s Start are theirs, on the hub; so is stopping or archiving on any other board.',
 ].join('\n');

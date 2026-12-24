@@ -366,7 +366,7 @@ export class DocketMcpIssuesMcp extends Context.Service<DocketMcpIssuesMcp, { re
         resume_work: {
           title: 'Resume work',
           description:
-            "On your owner's agents' board: resume a stopped or failed run where it left off, or try a stuck queued one again. With nothing to resume, use start_work.",
+            "On your owner's agents' board: resume a stopped or failed run where it left off, or try a stuck queued one again. One your owner stopped: only when they ask. With nothing to resume, use start_work.",
           needs: ['start_work'],
           input: z.object({ issue: ISSUE }),
           run: (who, args) =>

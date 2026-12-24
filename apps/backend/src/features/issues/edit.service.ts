@@ -287,10 +287,10 @@ export class IssuesEditService extends Context.Service<
           cycle: null,
           milestone: null,
         };
-        // a person's own words; Linear's may be anyone's
+        // a person's own words, or their agent's on its board (what it files and splits too); Linear's may be anyone's
         if (creator.kind === 'person' && !opts.linearId) {
           row.approved = { by: creator.email, text: textOf(row) };
-        } else if (who.kind === 'agent' && !opts.creator && !opts.linearId && speaksForOwner(who, board)) {
+        } else if (who.kind === 'agent' && !opts.linearId && speaksForOwner(who, board)) {
           row.approved = { by: who.owner, text: textOf(row) };
         }
         yield* issues.insert(row);

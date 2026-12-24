@@ -8,7 +8,7 @@ import { DocketMcpService } from '#backend/src/features/docket-mcp/index.ts';
 import { setGrant, setPipeline } from '#tests/backend/support/docket/legacy/boards.ts';
 import { createIssue, editIssue, historyOf, moveIssue } from '#tests/backend/support/docket/legacy/issues.ts';
 import { decide, report, runOf, stop } from '#tests/backend/support/docket/runs.ts';
-import { OMAR, SARA, agentWho, person, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
+import { OMAR, SARA, agentWho, linkHandlers, person, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
 
 type Message = Record<string, unknown>;
 const OMARS = { kind: 'agent', agent: 'omar' } as const;
@@ -158,6 +158,16 @@ describe('the agents’ board', () => {
     expect(run(key(1))).toMatchObject({ attempt: 2 });
     expect(stages(w)).toBe(2);
     expect(historyOf(w.ctx, issue(key(1)).id).some((h) => h.by === 'Omar')).toBe(false);
+  });
+
+  test('it resumes what it filed by itself, until someone else changes the text', async () => {
+    const { w, chat, own, key, over } = await setup();
+    await linkHandlers(w, 'omar').file({ runId: 'fix-1', title: 'Fix the login loop', body: 'It redirects twice.' });
+    await over();
+    expect((await own('resume_work', { issue: key(1) })).json['done']).toContain('Resumed');
+    await over();
+    await chat(agentWho('omar', OMAR, 'reviewer'))('update_issue', { issue: key(1), title: 'Else' });
+    expect((await own('resume_work', { issue: key(1) })).error).toBe(true);
   });
 
   test('it tries a stuck queued run again', async () => {
