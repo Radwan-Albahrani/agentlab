@@ -63,7 +63,7 @@ export const ENTRIES: Record<string, string[]> = {
     'alerts channels cleanup companions deps deploys events jobs secrets stacks storage t3-frontend throttle',
   ),
   't3-frontend': words('t3-frontend'),
-  'agent-tools': words('agent-settings cleanup throttle toolbox watches channels companions review-guard'),
+  'agent-tools': words('agent-settings cleanup throttle toolbox watches channels companions review-guard reviews'),
 };
 
 const CONSOLE = /\bconsole\.\w+/;

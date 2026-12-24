@@ -6,7 +6,7 @@ import { claimWaiting } from '@/features/watches/claim.machine.ts';
 import type { SigninKeeper } from '@/features/connectors/index.ts';
 import { issuesText } from '@agentlab/platform/rpc/fastify';
 import * as sheet from './batch.ts';
-import { verdictFor, watchEveryMs, type WatchDeps, type WatchJobs } from './engine.ts';
+import { hubOf, verdictFor, watchEveryMs, type WatchDeps, type WatchJobs } from './engine.ts';
 import { signalWords } from './release.ts';
 import * as store from './store.ts';
 
@@ -88,6 +88,7 @@ export async function viewOf(
     number: w.number,
     title: w.title,
     url: w.url,
+    hub: hubOf(d.ctx, w.id),
     by: w.by,
     batch: batchView(d, w),
     app: w.called?.app ?? '',

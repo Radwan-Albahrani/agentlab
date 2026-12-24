@@ -228,7 +228,9 @@ export function refuseCommand(line: string): string {
           ? git(args)
           : program === 'curl' || program === 'wget'
             ? http(program, args)
-            : '';
+            : program === 'review-pr' && positionals(args, new Set())[0] === 'post'
+              ? 'review-pr post'
+              : '';
     if (why) return why;
   }
   return '';

@@ -5,6 +5,7 @@ import type { Input } from '@agentlab/core';
 import type { notify } from '@agentlab/core/docket-notify';
 import type { ViewServices } from '@/features/display/index.ts';
 import { ping } from '@/features/push/index.ts';
+import { tell } from './tell.ts';
 
 type Notice = Input<typeof notify>;
 
@@ -26,17 +27,16 @@ export async function notifyDocket(h: ViewServices, n: Notice): Promise<void> {
     tag: `docket/${n.board}/${n.issue || 'invite'}`,
     badge: n.unread,
   };
-  for (const sub of h.push.subscriptions(person)) {
-    await h.background.webPush({ person, endpoint: sub.endpoint, case: message.tag, message });
-  }
-  if (n.kind === 'ask') await pingAsk(h, person, message.title, message.body);
-}
-
-// No phone linked, muted, or one Bark has no push token for: nothing to send.
-async function pingAsk(h: ViewServices, person: string, title: string, body: string): Promise<void> {
-  const s = h.push.settings(person);
-  if (s.muted || !s.device_key || s.reregister) return;
-  await h.background.bark(
-    ping({ person, title: `✋ ${title}`, body, level: 'timeSensitive', group: 'docket', kind: 'ask' }),
-  );
+  const phone =
+    n.kind === 'ask'
+      ? ping({
+          person,
+          title: `✋ ${message.title}`,
+          body: message.body,
+          level: 'timeSensitive',
+          group: 'docket',
+          kind: 'ask',
+        })
+      : undefined;
+  await tell(h, person, message, phone);
 }

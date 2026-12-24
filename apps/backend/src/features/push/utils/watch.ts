@@ -176,6 +176,11 @@ export function newRequests(t3: T3ActivityApi, w: Watched, from: string): [Found
   return [events, reqMark];
 }
 
+// The same as a browser notification: what happened and the chat's title, never what was said.
+export function browserFor(p: Ping, thread: string) {
+  return { title: p.title, body: p.subtitle, url: p.url, tag: `chat/${thread}` };
+}
+
 // The Bark ping for one finding about an agent's chat, to the agent's owner.
 export function pingFor(t3: T3ActivityApi, agent: string, person: string, f: Found): Ping {
   const [icon, action, level] = KINDS[f.kind];

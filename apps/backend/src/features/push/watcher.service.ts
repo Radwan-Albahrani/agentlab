@@ -1,6 +1,6 @@
-// The phone-ping loop: reads each agent's T3 database (the host agent's through its Accounts app) and pings its owner
-// once per finished top-level chat or pending request. It senses; each ping it decides on is a `bark` job in the hub's
-// queue, which delivers it.
+// The ping loop: reads each agent's T3 database (the host agent's through its Accounts app) and pings its owner once per
+// finished top-level chat or pending request. It senses; each ping it decides on is a `bark` job for their iPhone and a
+// `web-push` job per browser in the hub's queue, which delivers them.
 import { wide } from '@agentlab/platform/log/wide';
 import { HOUR_MS } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
@@ -11,9 +11,11 @@ import { PushService } from './service.ts';
 import { PushSentService } from './sent.service.ts';
 import type { BarkSettings } from './utils/settings.ts';
 import type { Ping } from './utils/types.ts';
+import type { WebPushData } from './jobs.ts';
 import {
   HOURLY_CAP,
   PER_THREAD_GAP_MS,
+  browserFor,
   finishedRuns,
   newRequests,
   pingFor,
@@ -23,8 +25,9 @@ import {
 
 export interface WatcherOptions {
   t3: T3ActivityApi;
-  owner: (agent: string) => string; // their phone alone hears about the agent
-  deliver: (p: Ping) => Promise<unknown>;
+  owner: (agent: string) => string; // their devices alone hear about the agent
+  deliver?: (p: Ping) => Promise<unknown>; // to their iPhone; none when no Bark server is set up
+  webPush: (data: WebPushData) => Promise<unknown>; // to each of their browsers
 }
 
 export interface WatcherApi {
@@ -40,7 +43,7 @@ export class PushWatcherService extends Context.Service<PushWatcherService, Watc
 ) {
   static make(options: WatcherOptions): Effect.Effect<WatcherApi, never, PushService | PushSentService> {
     return Effect.gen(function* watcher() {
-      const { t3, owner, deliver } = options;
+      const { t3, owner, deliver, webPush } = options;
       const settings = yield* PushService;
       const sent = yield* PushSentService; // each agent's watermarks and each chat's last ping, kept across restarts
       const status = new Map<string, string>();
@@ -50,8 +53,11 @@ export class PushWatcherService extends Context.Service<PushWatcherService, Watc
       const emit = (p: string, f: Found, s: BarkSettings, at: number): Effect.Effect<void, WatchFailed> =>
         Effect.gen(function* emitting() {
           const person = owner(p);
-          // no phone linked, or one Bark has no push token for: nothing to send, nothing logged
-          if (s.muted || !s.device_key || s.reregister || !person) return;
+          if (!person) return;
+          // no phone linked, muted, or one Bark has no push token for, and no browser: nothing to send, nothing logged
+          const phone = !s.muted && s.device_key && !s.reregister ? deliver : undefined;
+          const browsers = yield* settings.subscriptions(person);
+          if (!phone && !browsers.length) return;
           const recent = (hour.get(person) ?? []).filter((t) => at - t < HOUR_MS);
           hour.set(person, recent);
           if (recent.length >= HOURLY_CAP) return;
@@ -62,8 +68,15 @@ export class PushWatcherService extends Context.Service<PushWatcherService, Watc
             return;
           yield* sent.setPingedAt(f.tid, at);
           recent.push(at);
+          const ping = pingFor(t3, p, person, f);
+          const message = browserFor(ping, f.tid);
           yield* Effect.tryPromise({
-            try: () => deliver(pingFor(t3, p, person, f)),
+            try: async () => {
+              for (const sub of browsers) {
+                await webPush({ person, endpoint: sub.endpoint, case: message.tag, message });
+              }
+              await phone?.(ping);
+            },
             catch: (error) => new WatchFailed({ message: whyOf(error) }),
           }).pipe(wide('hub.push.ping', { agent: p, kind: f.kind }));
         });

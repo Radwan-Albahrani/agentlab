@@ -791,33 +791,56 @@ export function watchAsks(watches: readonly WatchView[]): number {
   return watches.reduce((n, w) => n + (heldOnNeed(w) ? 1 : 0) + fixesToMerge(w).length, 0);
 }
 
+// One thing a watch asks of its owner, as Needs you lists it and a push tells it. `told` names the ask itself: it
+// changes when what is asked changes.
+export interface WatchAsk {
+  watch: string;
+  slot: string; // which of the watch's asks: '' its need, else the problem whose fix waits
+  told: string;
+  title: string;
+  detail: string;
+  fix?: { key: string; ref: string }; // a fix to merge
+  since: number;
+}
+
+export function askedBy(agent: string, w: WatchView): WatchAsk[] {
+  const out: WatchAsk[] = [];
+  if (heldOnNeed(w) && w.need) {
+    const [title, detail] = WATCH_NEED[w.need.kind](w);
+    const { kind, server, detail: why } = w.need;
+    // an Allow is another ask once what it shows changed
+    const shown = kind === 'confirm' ? [w.seen, ...(w.batch?.pending.map((p) => p.id) ?? [])] : [];
+    const told = JSON.stringify([w.id, kind, server, why, ...shown]);
+    out.push({ watch: w.id, slot: '', told, title, detail, since: w.created });
+  }
+  for (const h of fixesToMerge(w)) {
+    if (!h.fix) continue;
+    const pr = h.fix.pr ? `${w.repo}#${h.fix.pr.number}` : 'its fix';
+    out.push({
+      watch: w.id,
+      slot: h.id,
+      told: JSON.stringify([w.id, h.id, h.fix.sha]),
+      title: w.title,
+      detail: `${agent} asks: merge ${pr}?`,
+      fix: { key: `watch:fix:${w.repo}#${w.number}:${h.fix.pr?.number ?? ''}`, ref: `${w.repo}#${w.number}` },
+      since: h.last,
+    });
+  }
+  return out;
+}
+
 function* watchNeeds(watches: Map<string, WatchView[]>): Generator<Need> {
   for (const [agent, list] of watches) {
     const open = link('Open', `/agents/${agent}#watches`, 'arrow');
-    for (const w of list) {
-      if (heldOnNeed(w) && w.need) {
-        const [title, detail] = WATCH_NEED[w.need.kind](w);
-        yield item(`own.${agent}`, 'warn', 'eye', title, detail, [open], {
-          badge: 'question',
-          actor: agentActor(agent),
-          count: 1,
-          to: open.href,
-          since: w.created,
-        });
-      }
-      for (const h of fixesToMerge(w)) {
-        if (!h.fix) continue;
-        const fix = h.fix.pr ? `${w.repo}#${h.fix.pr.number}` : 'its fix';
-        yield item(`own.${agent}`, 'warn', 'branch', w.title, `${agent} asks: merge ${fix}?`, [open], {
-          key: `watch:fix:${w.repo}#${w.number}:${h.fix.pr?.number ?? ''}`,
-          badge: 'merge',
-          actor: agentActor(agent),
-          ref: `${w.repo}#${w.number}`,
-          count: 1,
-          to: open.href,
-          since: h.last,
-        });
-      }
+    for (const a of list.flatMap((w) => askedBy(agent, w))) {
+      yield item(`own.${agent}`, 'warn', a.fix ? 'branch' : 'eye', a.title, a.detail, [open], {
+        ...(a.fix ? { key: a.fix.key, ref: a.fix.ref } : {}),
+        badge: a.fix ? 'merge' : 'question',
+        actor: agentActor(agent),
+        count: 1,
+        to: open.href,
+        since: a.since,
+      });
     }
   }
 }

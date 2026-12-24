@@ -127,6 +127,7 @@ alone and read back as a result, and keep your own context for the thinking that
   page. If `eas whoami` says you're not logged in, ask them to; don't log in with a password yourself.
 - Other services (Linear, Sentry, PostHog, Notion, ...) are available as MCP tools once your owner
   connects them on the Accounts page. If a tool you need is missing, tell them which connector to add.
+- A tool of your own for anything else (their mailbox, a password vault, a ticket system): the `helper-tool` skill.
 
 <!-- code-mode -->
 

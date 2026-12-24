@@ -141,6 +141,7 @@ export class Upstream {
   down = new Set<string>(); // agents (or 'host-api', 'docket') that don't answer
   agentJobs: Record<string, JobView[]> = {};
   watches: Record<string, WatchView[]> = { admin: fakeWatches(NOW_MS) }; // each agent's PR watches
+  notices: Record<string, Output<typeof watchOwner.notices>['items']> = {}; // and the notices nobody posted yet
   companionJobs: Record<string, JobView[]> = {}; // each companion's own (reviews, turns, sends)
   forced: Record<string, { status: number; body: unknown }> = {}; // an agent answering this to everything
   // the Bark server: the device keys it gave out, those it holds no push token for (the phone registered with
@@ -738,6 +739,12 @@ export class Upstream {
         repoHours: { 'acme/api': 12 },
       }),
     );
+    serve(app, watchOwner.notices, () => Promise.resolve({ items: this.notices[agent] ?? [] }));
+    serve(app, watchOwner.taken, (input) => {
+      did(watchOwner.taken.path, input);
+      this.notices[agent] = (this.notices[agent] ?? []).filter((n) => !input.ids.includes(n.id));
+      return Promise.resolve({ ok: true as const });
+    });
     serve(app, watchOwner.needs, () => {
       const list = this.watches[agent] ?? [];
       // a batch's one Allow is asked once, by the member that leads it

@@ -44,8 +44,13 @@ Connect had trusted (one log line with the count, no identities) and keeps `~/.c
 hub's card and `agentctl doctor` warn from. The host's firewall also drops an agent's traffic to port 7844, T3 Connect's
 tunnel.
 
-Skills: `skills/companion` and `skills/watch` are installed on every start into `~/.claude/skills/` and `$CODEX_HOME/skills/` (default
-`~/.codex/skills/`), marked `.agentlab-managed`; a same-named folder without that marker is left alone.
+Skills: `skills/companion`, `skills/helper-tool`, `skills/review` and `skills/watch` are installed on every start into
+`~/.claude/skills/` and `$CODEX_HOME/skills/` (default `~/.codex/skills/`), marked `.agentlab-managed`; a same-named
+folder without that marker is left alone.
+
+A tool an agent makes for its owner (`skills/helper-tool`) is a command in `~/.local/bin`, its secrets in
+`~/.config/agent/<tool>/` and lines in `~/.config/agent/notes.md`, all in the home; the agent runs `agent-config notes`
+after editing the notes, so new chats have them without a restart.
 
 Helpers: every helper goes through T3 (a child thread or a new thread), never the CLIs' own subagent tools.
 `claude-managed-settings.json` (`/etc/claude-code/managed-settings.json`, which user and project settings can't override)
@@ -255,14 +260,14 @@ on stderr before the command's output.
 
 ## Volumes and devices
 
-| Path                           | What                                                                                                                                                                                                                                    |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/home/agent`                  | the agent's home: sign-ins, T3 chats (`~/.t3/userdata`), tools, logs, `~/.android`; `~/.config/agent/notes.md` (optional, the owner's) is added to the agent's environment notes on every start, e.g. to tell it about tools of its own |
-| `/workspace`                   | repos                                                                                                                                                                                                                                   |
-| `/home/linuxbrew`              | Homebrew                                                                                                                                                                                                                                |
-| `/etc/t3code` (read-only)      | T3's managed policy: the cluster's `<data>/rendered/t3`, over the image's own `policy.json` (T3 Connect off)                                                                                                                            |
-| `/opt/android-sdk` (read-only) | the shared Android SDK from `<data>/shared/android-sdk` (when Android is on)                                                                                                                                                            |
-| `/dev/kvm`                     | for the emulator; the agent user (uid 1000) must be able to read and write it                                                                                                                                                           |
+| Path                           | What                                                                                                                                                                                                                                                     |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/home/agent`                  | the agent's home: sign-ins, T3 chats (`~/.t3/userdata`), tools, logs, `~/.android`; `~/.config/agent/notes.md` (optional, the owner's and their tools') is added to the agent's environment notes on every start, e.g. to tell it about tools of its own |
+| `/workspace`                   | repos                                                                                                                                                                                                                                                    |
+| `/home/linuxbrew`              | Homebrew                                                                                                                                                                                                                                                 |
+| `/etc/t3code` (read-only)      | T3's managed policy: the cluster's `<data>/rendered/t3`, over the image's own `policy.json` (T3 Connect off)                                                                                                                                             |
+| `/opt/android-sdk` (read-only) | the shared Android SDK from `<data>/shared/android-sdk` (when Android is on)                                                                                                                                                                             |
+| `/dev/kvm`                     | for the emulator; the agent user (uid 1000) must be able to read and write it                                                                                                                                                                            |
 
 Isolation: under `sysbox-runc` no extra options are needed; under `unconfined` (WSL) the container needs
 `seccomp=unconfined`, `apparmor=unconfined`, `systempaths=unconfined` and `/dev/fuse` + `/dev/net/tun`. Give it

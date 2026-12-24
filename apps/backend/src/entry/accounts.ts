@@ -78,7 +78,7 @@ import { MentionsService, mentionRun } from '@/features/mentions/index.ts';
 import { ModelsController, ModelsJobs, ModelsLive, ModelsService, ModelsT3Service } from '@/features/models/index.ts';
 import { PairingController } from '@/features/pairing/index.ts';
 import { QaKitsController, QaKitsJobs, QaKitsLayer } from '@/features/qa-kits/index.ts';
-import { ReviewsRunService, ReviewsService } from '@/features/reviews/index.ts';
+import { ReviewsChatController, ReviewsRunService, ReviewsService } from '@/features/reviews/index.ts';
 import { docketEffects, docketTick, pipelineStall, pipelineStep, runStagesLayer } from '@/features/runs/index.ts';
 import {
   FLOWS,
@@ -193,6 +193,7 @@ export const accountsLayer = (ctx: Ctx, db: Db, queues: Queues) => {
     WatchesHostService.layer.pipe(Layer.provide(AgentLinkRunsHostService.runsLayer)), // its fixes are runs
     ReviewsService.layer,
     ReviewsRunService.layer.pipe(Layer.provide(runStagesLayer)),
+    ReviewsChatController.layer,
     KeepaliveLayer,
     QaKitsLayer,
     WaitsJobs.layer,
@@ -378,6 +379,7 @@ export const accountsApp = (queues: Queues) =>
       yield* AgentSettingsController,
       yield* AgentLinkCompanionsController,
       yield* QaKitsController,
+      yield* ReviewsChatController,
     ];
     const waitsController = yield* WaitsController;
     useCompanions(records);

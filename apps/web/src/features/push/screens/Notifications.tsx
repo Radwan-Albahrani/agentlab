@@ -91,8 +91,8 @@ export default function Notifications() {
   );
 }
 
-/** Web push on this device: one notification per case, never the message; a tap opens it. On an iPhone only the hub
- * opened from the Home Screen gets them. */
+/** Web push on this device: one notification per thing, never a chat's messages; a tap opens it. On an iPhone only the
+ * hub opened from the Home Screen gets them. */
 function PushHere() {
   const [on, setOn] = useState<boolean | null>(null);
   const able = canPush() && !(onIos() && !installed());
@@ -115,10 +115,10 @@ function PushHere() {
       header="On this device"
       footer={
         able
-          ? 'One per case, replaced as it changes: who and where, never the message. A tap opens the decision.'
+          ? 'What waits on you, finished chats and how your PR watches went. Never a chat’s messages; a tap opens it.'
           : onIos()
             ? 'On an iPhone, add the hub to your Home Screen (Share, then Add to Home Screen) and turn them on there.'
-            : 'This browser can’t show notifications for the hub. Slack or Telegram tell you instead.'
+            : 'This browser can’t show notifications for the hub.'
       }
     >
       {able ? (

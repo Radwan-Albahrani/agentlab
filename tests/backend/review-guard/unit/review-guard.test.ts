@@ -47,6 +47,7 @@ describe('what a review chat may not do', () => {
     'curl -X POST -d @r.json https://api.github.com/repos/x/y/pulls/1/reviews',
     'curl --data \'{"text":"hi"}\' https://hooks.slack.com/services/x',
     'wget --post-data=text=hi https://api.telegram.org/bot1/sendMessage',
+    `review-pr post acme/api#7 ${'a'.repeat(40)}`,
   ])('refuses %s', (command) => {
     expect(refuseCommand(command)).not.toBe('');
   });
