@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
-import { type ReactNode, Icon, isIconName, Tile, type IconName } from 'liquid-glass-ui-sdk';
-import { type ReactNode, colors, font, radius, size, text } from 'liquid-glass-ui-sdk/tokens.stylex';
+import { Icon, isIconName, Tile, type IconName } from 'liquid-glass-ui-sdk';
+import { colors, font, radius, size, text } from 'liquid-glass-ui-sdk/tokens.stylex';
 import { type ReactNode, createContext, useContext } from 'react';
 import { AGENT_HUES, APP_COLORS, BRAND_COLORS } from './theme';
 
