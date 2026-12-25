@@ -25,7 +25,7 @@ import { key, keyOf, newTask, outboxFolderFor, save } from './state.ts';
 // the owner approved the guest's ask (requests channel), the ts of that card when the thread is mirrored under it, and
 // follow-ups that leave the ask come back to the owner; via: how it came, for the audit; reminder: the team reminder
 // this is the reply to (the case's first message); notice: the PR watch notice the
-// owner's reply is to: what it said, for the brief, and its watch and problem, whose chat the task goes on in when the watch has the context.
+// owner's reply is to: what it said, for the brief, and its watch, whose chat the task goes on in.
 export async function start(
   channel: string,
   threadTs: string,
@@ -36,7 +36,7 @@ export async function start(
   approved: string | boolean = false,
   via: string | null = null,
   reminder = '',
-  notice: { watch: string; hit: string; about: string } | null = null,
+  notice: { watch: string; about: string } | null = null,
 ): Promise<void> {
   const fresh = !elsewhere && threadTs === triggerTs;
   const about = notice?.about ?? '';
@@ -147,7 +147,6 @@ export async function start(
       guest: guest ?? '',
       opening,
       watch: notice?.watch ?? '',
-      hit: notice?.hit ?? '',
     },
     { jobId: turnId(k, triggerTs) },
   );

@@ -395,7 +395,7 @@ test("the owner's reply under a notice in their own chat starts a task that know
   expect(begun).toHaveBeenCalledTimes(1);
   const call = begun.mock.calls[0] ?? [];
   expect(call.slice(0, 4)).toEqual(['D_OWNER', at, '900.1', 'explore and solve it']);
-  expect([call[9]?.watch, call[9]?.hit]).toEqual(['w1', 'w1/broke/map']); // which decide the chat it goes on in
+  expect(call[9]?.watch).toBe('w1'); // whose chat it goes on in
   expect(call[9]?.about).toContain('acme/api#7');
   expect(call[9]?.about).toContain('https://github.com/acme/api/pull/7');
   expect(call[9]?.about).toContain('> Seen: a TypeError in the map');

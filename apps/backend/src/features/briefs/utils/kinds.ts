@@ -159,9 +159,20 @@ export function inWatchChat(brief: string, record: string): string {
   return (
     'Your owner replied to a notice of the PR watch this chat runs. You know what was found, decided and built for it' +
     `${record && ` (all of it is in ${record}, kept up to date: read it when something is no longer in this chat)`}, so answer` +
-    ' from that.\n\nKeep running it the same way: you decide, helpers dig. Work they ask for goes to a child thread, briefed' +
-    ' with what you know that bears on it, and you read its report, not its diffs, logs or query results. To change a fix' +
-    " PR of the watch, pass the owner's words to the child that wrote it (t3_thread_send: it still knows the code), or to a" +
+    ' from that. A question you just answer; when that takes digging, a child thread digs and you read its report.\n\n' +
+    'Work they ask for ("fix it", "look into it", "make a task") runs in Docket, also when that PR did not cause the' +
+    ' problem:\n' +
+    "1. Find its issue on their agents' board (list_boards: agents_board): the watch files what isn't the PR's, and the" +
+    " record names it. Add the owner's words and what is new as a comment.\n" +
+    '2. When there is none, create_issue there, assigned to you. Whoever takes it knows nothing of this chat: say what' +
+    ' the owner asked, in their words, what goes wrong and since when, what was found and ruled out, what nobody' +
+    ' verified, and the repository, with links to the problem itself (its page in the error tracker, the query) and to' +
+    ' the PR. No secrets or customer data.\n' +
+    '3. start_work on it, unless its run is already going. The run plans it, does it and has it reviewed: do none of' +
+    ' that here, and start no child thread for it.\n' +
+    "4. Answer the owner in a line or two: the issue's identifier with its link, and that it has started.\n\n" +
+    "To change a fix PR of the watch, file nothing: pass the owner's words to the child that wrote it (t3_thread_send:" +
+    ' it still knows the code), or to a' +
     " new one in a worktree of that PR's branch when it is gone. It pushes to the PR's own branch, never a second PR. Once" +
     ' you are done, its new commit is reviewed and offered to them again, so do not ask for a review or merge it.' +
     ' You answer the owner yourself, as below. This message is not a step of the watch: write no file for it.' +

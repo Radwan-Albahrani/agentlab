@@ -665,14 +665,15 @@ const BROKE = {
 };
 
 // The triage chat hands over a verdict for each issue, named by the ref the prompt gives it (the hit's id, without the watch's).
-function triage(id: string, ...issues: [hit: string, verdict: string, summary: string][]): void {
+function triage(id: string, ...issues: [hit: string, verdict: string, summary: string, issue?: string][]): void {
   rig.handOver((file) => [
     file,
     {
-      issues: issues.map(([hit, verdict, summary]) => ({
+      issues: issues.map(([hit, verdict, summary, issue]) => ({
         ref: hit.slice(id.length + 1),
         verdict,
         summary,
+        ...(issue && { issue }),
       })),
     },
   ]);
@@ -2097,6 +2098,25 @@ describe('triage, the looks and the fix run on the standard tier', () => {
     expect(rig.briefs.at(-1)).toContain('The PR claims it stops the payment timeouts, and a check saw it not working');
     expect(notices().at(-1)?.[1]).toBe(`#123: "stops the payment timeouts" isn’t working, but not because of this PR.`);
     expect(store.waitingNotices(rig.d).at(-1)?.hit).toBe(`${id}/claim/retry`); // what a reply to it is about
+  });
+
+  test('one not this PR’s names the Docket issue its chat filed, to the owner only; a made-up one is left out', async () => {
+    const id = await released();
+    await checked(id, { broke: ISSUES.slice(0, 2) });
+    const [declines, timeouts] = ISSUES.slice(0, 2).map((i) => hitFor(id, i.title).id) as [string, string];
+    triage(
+      id,
+      [declines, 'not_ours', 'A provider outage.', 'ag-12'],
+      [timeouts, 'not_ours', 'x', '[x](https://evil.example)'],
+    );
+    await engine.wake(rig.d, { watchId: id }, noop);
+    const card = 'https://hub.example.com/docket/AG-12';
+    expect([declines, timeouts].map((h) => store.hitRow(rig.d, h)?.fixContext?.card)).toEqual([card, '']);
+    const told = store.waitingNotices(rig.d).filter((n) => n.text.includes('not because of this PR'));
+    const of = (hit: string) => told.find((n) => n.hit === hit);
+    expect(of(declines)?.owner).toContain(`Card declines, but not because of this PR. Filed as [AG-12](${card}).`);
+    expect(of(declines)?.text).not.toContain('AG-12');
+    expect(of(timeouts)?.owner).not.toContain('Filed');
   });
 });
 

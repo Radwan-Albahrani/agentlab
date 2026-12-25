@@ -230,28 +230,6 @@ describe('the watch bridge', () => {
     expect([await may('owner-chat', 'sprout'), await may('', 'sprout')]).toEqual([false, false]);
   });
 
-  test("a reply about a problem that isn't the PR's, with nothing built for it, is told no chat", async () => {
-    const w = 'w-mine';
-    d.db.update(watches).set({ thread: 'watch-chat' }).where(eq(watches.id, w)).run();
-    const problem = (id: string, fix: Partial<FixContext>) =>
-      d.db
-        .insert(watchHits)
-        .values({ id, watchId: w, title: id, first: 1, last: 1, fixContext: { ...freshFix().context, ...fix } })
-        .run();
-    problem('looking', {}); // the triage hasn't said yet: the watch is the one looking into it
-    problem('ours', { verdict: 'ours' });
-    problem('theirs', { verdict: 'not_ours' });
-    problem('noise', { verdict: 'noise' });
-    problem('theirs-fixed', { verdict: 'not_ours', pr: { repo: 'acme/api', number: 9, url: '' } });
-    const chat = async (hit: string) => {
-      const payload = { id: w, hit };
-      const r = await app.inject({ method: 'POST', url: '/api/watch/chat', headers: as('sprout'), payload });
-      return r.json<{ thread: string }>().thread;
-    };
-    for (const hit of ['', 'looking', 'ours', 'theirs-fixed']) expect(await chat(hit)).toBe('watch-chat');
-    for (const hit of ['theirs', 'noise']) expect(await chat(hit)).toBe('');
-  });
-
   test("it relays the owner's buttons on its own watches, nothing else", async () => {
     const answer = await act('/api/watch/act', { id: 'w-mine', action: 'answer', text: 'x' }, as('sprout'));
     expect([answer.statusCode, answer.json()]).toEqual([403, { error: 'a companion relays buttons only' }]);

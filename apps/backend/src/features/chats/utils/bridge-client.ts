@@ -245,9 +245,9 @@ export async function startThread(
 }
 
 // The T3 chat the owner's reply under a PR watch's notice goes on in; '' when it needs a chat of its own.
-export async function watchChat(watch: string, hit: string): Promise<WatchChat> {
+export async function watchChat(watch: string): Promise<WatchChat> {
   try {
-    return await agentClient(watchBridge).chat({ id: watch, hit });
+    return await agentClient(watchBridge).chat({ id: watch });
   } catch (error) {
     if (error instanceof CallError && error.status === 403) return { thread: '', record: '' };
     throw error;

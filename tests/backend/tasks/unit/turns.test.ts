@@ -1230,12 +1230,12 @@ test("the owner's reply to a watch's notice goes on in the watch's own chat; wha
     prs: [{ url: 'https://github.com/acme/api/pull/131', number: 131 }],
     workers: [['T_HELPER', 'reads the logs', false]],
   });
-  const notice = { watch: 'w1', hit: 'w1/broke/slow', about: '\n\n## The message this answers\nthe page got slower' };
+  const notice = { watch: 'w1', about: '\n\n## The message this answers\nthe page got slower' };
   await tasks.start('D_OWNER', '70.1', '71.1', 'use the ORM instead', null, null, false, null, '', notice);
   const t = state.tasks[key('D_OWNER', '70.1')];
   expect([t?.thread, t?.prs, t?.workers_said]).toEqual(['T_WATCH', ['https://github.com/acme/api/pull/131'], 1]);
   expect(sent).toHaveLength(1);
-  expect(asked).toHaveBeenCalledWith('w1', 'w1/broke/slow');
+  expect(asked).toHaveBeenCalledWith('w1');
   expect(sent[0]).toContain('use the ORM instead');
   expect(sent[0]).toContain('/h/record.md'); // what the chat may have lost
   expect(sent[0]).toContain('the page got slower');
@@ -1244,7 +1244,7 @@ test("the owner's reply to a watch's notice goes on in the watch's own chat; wha
 
 test("a watch whose chat is gone or archived, or one this companion can't write in, gets a new chat", async () => {
   const opened = spyOn(t3, 'startThread').mockResolvedValue(['T_NEW', '']);
-  const notice = { watch: 'w1', hit: 'w1/broke/slow', about: 'the page got slower' };
+  const notice = { watch: 'w1', about: 'the page got slower' };
   const ask = (ts: string) => tasks.start('D_OWNER', ts, `${ts}1`, 'look', null, null, false, null, '', notice);
   spyOn(t3, 'watchChat').mockResolvedValue({ thread: '', record: '/h/record.md' });
   await ask('72.1');

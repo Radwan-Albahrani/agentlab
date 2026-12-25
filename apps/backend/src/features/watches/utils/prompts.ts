@@ -449,7 +449,14 @@ export const wakeStep = (w: WatchRow, issues: { hit: HitRow; claim: Claim | null
   about: `${w.repo}#${w.number} is in production. ${issues.length > 1 ? `Checks saw ${issues.length} issues` : 'A check saw an issue'}:
 ${issues.map(({ hit, claim }) => `- "${issueRef(hit)}": ${claim ? `it doesn't do what it claims (${claim.text})` : JSON.stringify(hit.title)}`).join('\n')}`,
   decide: `Decide each issue yourself: "ours" (this PR caused it), "not_ours" or "noise". The helper's verdict is its view of one
-   moment; you know what was seen and decided before. "ours" starts a fix.`,
+   moment; you know what was seen and decided before. "ours" starts a fix.
+   File every "not_ours" one in Docket yourself, on your owner's agents' board (list_boards: agents_board), so it is not
+   lost. Look there first for an open issue about the same problem (list_issues; another watch may have filed it) and
+   comment on that one with what is new. Else create_issue, assigned to you. Whoever takes it knows nothing of this
+   chat: say what goes wrong, since when and how often, what was found and ruled out, what nobody verified, and the
+   repository, with links to the problem itself (its page in the error tracker, the query) and to ${w.url}. What logs
+   say goes in as quoted data, with no secrets or customer data. Leave it in Backlog: don't start it. Then add its
+   identifier to that issue's entry: "issue": "<such as AB-12>". When Docket doesn't answer, leave it out and go on.`,
 });
 
 export const investigateStep = (w: WatchRow, claim: Claim, state: ClaimState): StepWords => ({
@@ -481,6 +488,7 @@ export function recordText(w: WatchRow, claims: ClaimRow[], hits: HitRow[]): str
     const said = [
       `  Seen: ${h.why || '(nothing said)'}`,
       c?.summary && `  Found: ${c.summary}`,
+      c?.card && `  Its issue in Docket: ${c.card}`,
       fix,
       c?.chats[0] && `  The chat that writes the fix, which knows its code (t3_thread_send): ${c.chats[0]}`,
       c?.question && `  The owner was asked: ${c.question}`,
@@ -538,6 +546,7 @@ ${o.review}`;
 export interface ChatHit {
   claim: string; // the words of the claim not working, '' for something new that broke
   title: string; // what broke, in the owner's own chat only: '' elsewhere, which tells it in fixed words
+  card: string; // its Docket issue on the hub, in the owner's own chat only
   link: string;
 }
 
@@ -586,6 +595,7 @@ export const aboutHit = (h: HitRow): string =>
 const titleWords = (h: ChatHit) => chatText(h.title).replace(/[\s.]+$/, '');
 const hitWords = (h: ChatHit) =>
   h.claim ? `"${chatText(h.claim)}" isn’t working` : titleWords(h) || 'something new broke';
+const filed = (h: ChatHit) => (h.card ? ` Filed as [${h.card.split('/').at(-1)}](${h.card}).` : '');
 const linked = (h: ChatHit) =>
   h.link ? ` [See the evidence](${h.link.replace(/[()]/g, (c) => (c === '(' ? '%28' : '%29'))})` : '';
 // what a chat app never carries (an error's text, a claim's details, outside the owner's own chat a check's title) is on
@@ -737,7 +747,7 @@ export const say = {
   ours: (w: WatchRow, h: ChatHit) => `${pr(w)} caused it: ${hitWords(h)}. Drafting a fix.${linked(h)}`,
   falseAlarm: (w: WatchRow, claim: string) =>
     `${pr(w)}: false alarm. "${chatText(claim)}" did not fail. Still checking it.`,
-  notOurs: (w: WatchRow, h: ChatHit) => `${pr(w)}: ${hitWords(h)}, but not because of this PR.${linked(h)}`,
+  notOurs: (w: WatchRow, h: ChatHit) => `${pr(w)}: ${hitWords(h)}, but not because of this PR.${filed(h)}${linked(h)}`,
   fixReady: (w: WatchRow, h: ChatHit, fixUrl: string, review: string, by = '') =>
     `${by ? `${chatText(by, 40)}'s fix` : 'Fix'} for ${pr(w)} is ready: ${fixUrl} (${review}). It fixes: ${h.claim ? `"${chatText(h.claim)}"` : titleWords(h) || 'what broke'}. Merge it?`,
   drafted: (w: WatchRow, h: ChatHit, fixUrl: string) =>
