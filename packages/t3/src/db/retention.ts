@@ -2,6 +2,7 @@
 // last moved, and what of T3's own still needs it.
 import { and, eq, inArray, isNull, max, sql } from 'drizzle-orm';
 import { Effect } from 'effect';
+import { PR_OPEN } from '@agentlab/core/runtime';
 import { isRecord } from '@agentlab/platform/utils/json';
 import { dbError, epochMs, field, outsideChecks, parentOf, query, SETTLED, type T3, type T3DbError } from './index.ts';
 import { Message, Request, Run, ScheduledTask, Thread } from './schema.ts';
@@ -174,12 +175,12 @@ export function retentionChats(
             ? 'running'
             : waiting.has(r.id)
               ? 'waiting on you'
-              : prHold(over, r.links, r.linked, r.branchPr)
-                ? 'pull request open'
-                : scheduled.has(r.id)
-                  ? 'scheduled task'
-                  : epochMs(r.snoozed) > now
-                    ? 'snoozed'
+              : scheduled.has(r.id)
+                ? 'scheduled task'
+                : epochMs(r.snoozed) > now
+                  ? 'snoozed'
+                  : prHold(over, r.links, r.linked, r.branchPr)
+                    ? PR_OPEN
                     : '';
         return {
           id: r.id,

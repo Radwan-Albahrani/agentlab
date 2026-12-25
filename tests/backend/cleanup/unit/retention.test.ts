@@ -29,6 +29,11 @@ test("a helper's chat is deleted a week after it went quiet", () => {
   expect(alone({ origin: 'helper', quietSince: ago(6) })).toBe('recent');
 });
 
+test("a review's chat is deleted a week after it went quiet", () => {
+  expect(alone({ origin: 'review', quietSince: ago(8) })).toBe('delete');
+  expect(alone({ origin: 'review', quietSince: ago(6) })).toBe('recent');
+});
+
 test('a chat agentlab started is deleted a month after it went quiet, archived or not', () => {
   expect(alone({ quietSince: ago(31) })).toBe('delete');
   expect(alone({ quietSince: ago(31), archived: true })).toBe('delete');

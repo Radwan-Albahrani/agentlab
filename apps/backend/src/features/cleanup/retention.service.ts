@@ -2,7 +2,7 @@
 // one at a time with a gap, each judged again right before, stopping at T3's first failure or slow answer. Whose a chat
 // is and whether its work is over come from runs.db, T3's database and the host's word on the companions.
 import type { Input, Output } from '@agentlab/core';
-import type { runtime } from '@agentlab/core/runtime';
+import { PR_OPEN, type runtime } from '@agentlab/core/runtime';
 import { WATCH_OVER } from '@agentlab/core/watch';
 import { DAY_MS } from '@agentlab/platform/utils/time';
 import type { T3Refused, T3Unreachable } from '@agentlab/t3';
@@ -36,8 +36,8 @@ export class CleanupRetentionService extends Context.Service<
     // What runs.db says: the chats agentlab started, the companion of each it started for one, and why a chat's work
     // is not over.
     const records = () => {
-      const started = db.all<{ thread: string; companion: string | null }>(
-        sql`select thread_id as thread, companion_id as companion from chats`,
+      const started = db.all<{ thread: string; companion: string | null; purpose: string }>(
+        sql`select thread_id as thread, companion_id as companion, purpose from chats`,
       );
       const over = sql.join(
         WATCH_OVER.map((s) => sql`${s}`),
@@ -73,24 +73,33 @@ export class CleanupRetentionService extends Context.Service<
             where state in ('waiting', 'resetting') and due_ms > ${ctx.now() - 7 * DAY_MS}`,
       );
       hold('running', sql`select thread from qa_kit_runs where state = 'making'`);
-      return { ours, holds, companions: new Map(started.map((r) => [r.thread, r.companion])) };
+      const reviews = started.filter((r) => r.purpose === 'review').map((r) => r.thread);
+      return { ours, holds, reviews, companions: new Map(started.map((r) => [r.thread, r.companion])) };
     };
 
     const judged = (ask: RetentionAsk, ids?: readonly string[]) =>
       Effect.map(ctx.t3.client().retention(ids), (found) => {
-        const { ours, holds, companions } = records();
+        const { ours, holds, reviews, companions } = records();
+        const reviewed = new Set([...ask.reviews, ...reviews]);
         const open = new Set(ask.open);
         const unread = new Set(ask.unread);
         const chats = found.map((c): RetentionChat => ({
           id: c.id,
           parents: c.parents,
-          origin: c.helper ? 'helper' : c.check || ours.has(c.id) ? 'agentlab' : 'person',
+          origin: c.helper
+            ? 'helper'
+            : reviewed.has(c.id)
+              ? 'review'
+              : c.check || ours.has(c.id)
+                ? 'agentlab'
+                : 'person',
           sideChat: c.sideChat,
           quietSince: c.quietSince,
           pinned: c.pinned,
           archived: c.archived,
           hold:
-            c.hold ||
+            // a review said what it had to on its pull request, open or not
+            (c.hold === PR_OPEN && reviewed.has(c.id) && !c.helper ? '' : c.hold) ||
             holds.get(c.id) ||
             (open.has(c.id) ? 'companion task open' : '') ||
             (unread.has(companions.get(c.id) ?? '') ? "its companion can't be read" : ''),
@@ -103,10 +112,19 @@ export class CleanupRetentionService extends Context.Service<
         Effect.gen(function* retiring() {
           const began = Date.now();
           const { chats, found } = yield* judged(ask);
-          const done: RetentionDone = { helpers: 0, started: 0, archived: 0, kept: {}, more: false, stopped: '' };
+          const done: RetentionDone = {
+            helpers: 0,
+            reviews: 0,
+            started: 0,
+            archived: 0,
+            kept: {},
+            more: false,
+            stopped: '',
+          };
           for (const v of found.values()) if (v.act === 'keep') done.kept[v.why] = (done.kept[v.why] ?? 0) + 1;
           const count = (act: 'delete' | 'archive', chat: RetentionChat): void => {
-            done[act === 'archive' ? 'archived' : chat.origin === 'helper' ? 'helpers' : 'started'] += 1;
+            const kind = { helper: 'helpers', review: 'reviews', agentlab: 'started', person: 'archived' } as const;
+            done[act === 'archive' ? 'archived' : kind[chat.origin]] += 1;
           };
           const todo = inOrder(chats, found);
           if (!ask.apply) {

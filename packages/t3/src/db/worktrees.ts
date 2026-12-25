@@ -44,7 +44,8 @@ export const inflight = (db: T3): Effect.Effect<[string, string][], T3DbError> =
   });
 
 // The provider's own ids of the sessions chats run in: every chat's, whatever its state; those of the chats a person
-// started or that are archived, and not deleted; and those only helpers' chats (delegated tasks, subagents) use.
+// started or that are archived, and not deleted; and those only helpers' chats (delegated tasks, subagents) or deleted
+// ones use.
 export interface Sessions {
   all: string[];
   own: string[];
@@ -58,6 +59,7 @@ export const sessions = (db: T3): Effect.Effect<Sessions, T3DbError> =>
         .select({
           id: field(ProviderThread.payload, 'nativeThreadRef.nativeId'),
           helper: sql<number>`${isSubagent()}`,
+          gone: sql<number>`${Thread.deletedAt} is not null`,
           own: sql<number>`(${field(Thread.payload, 'createdBy')} is 'user' or ${Thread.archivedAt} is not null) and ${Thread.deletedAt} is null and ${Thread.threadId} is not null`,
         })
         .from(ProviderThread)
@@ -65,11 +67,11 @@ export const sessions = (db: T3): Effect.Effect<Sessions, T3DbError> =>
         .all()
         .flatMap((r) => (typeof r.id === 'string' && r.id ? [{ ...r, id: r.id }] : []));
       const ids = (of: typeof rows): Set<string> => new Set(of.map((r) => r.id));
-      const others = ids(rows.filter((r) => !r.helper));
+      const others = ids(rows.filter((r) => !r.helper && !r.gone));
       return {
         all: [...ids(rows)],
         own: [...ids(rows.filter((r) => r.own && !r.helper))],
-        helpers: [...ids(rows.filter((r) => r.helper && !others.has(r.id)))],
+        helpers: [...ids(rows.filter((r) => (r.helper || r.gone) && !others.has(r.id)))],
       };
     },
     catch: dbError,

@@ -156,7 +156,7 @@ export class CleanupSessionsService extends Context.Service<CleanupSessionsServi
         if (chats) {
           const found = yield* old(root, chats, days);
           for (const [sessions, whose, kept] of [
-            [found.helpers, "helpers' chats", HELPER_DAYS],
+            [found.helpers, "helpers' chats and deleted ones", HELPER_DAYS],
             [found.others, 'chats no person started, or T3 no longer has', days],
           ] as const) {
             const name = `Claude's and Codex's files of ${plural(sessions.length, 'old chat')}`;

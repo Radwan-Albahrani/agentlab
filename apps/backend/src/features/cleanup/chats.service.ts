@@ -3,7 +3,7 @@
 import { join } from 'node:path';
 import type { CleanupItem } from '@agentlab/core/host';
 import { runtime } from '@agentlab/core/runtime';
-import { openCompanionThreads } from '@agentlab/platform/companion';
+import { companionChats } from '@agentlab/platform/companion';
 import { plural } from '@agentlab/platform/utils/text';
 import { Context, Effect, Layer } from 'effect';
 import { askAccounts } from '@/core/accounts-client.ts';
@@ -21,12 +21,14 @@ export class CleanupChatsService extends Context.Service<CleanupChatsService, Cl
   'agentlab/cleanup/CleanupChatsService',
 ) {
   static make(host: Host): CleanupChats {
-    const companions = (agent: string): { open: string[]; unread: string[] } => {
-      const out = { open: [] as string[], unread: [] as string[] };
+    const companions = (agent: string): { open: string[]; reviews: string[]; unread: string[] } => {
+      const out = { open: [] as string[], reviews: [] as string[], unread: [] as string[] };
       for (const c of host.cluster().companions.filter((x) => x.agent === agent)) {
-        const chats = openCompanionThreads(join(host.paths.companions, c.name, 'companion.db'));
-        if (chats) out.open.push(...chats);
-        else out.unread.push(c.name);
+        const chats = companionChats(join(host.paths.companions, c.name, 'companion.db'));
+        if (chats) {
+          out.open.push(...chats.open);
+          out.reviews.push(...chats.reviews);
+        } else out.unread.push(c.name);
       }
       return out;
     };
@@ -38,16 +40,17 @@ export class CleanupChatsService extends Context.Service<CleanupChatsService, Cl
         const item = (name: string, outcome: CleanupItem['outcome'], why: string): void => {
           items.push({ kind: 'chats', agent, name, outcome, why, bytes: 0 });
         };
-        const total = { helpers: 0, started: 0, archived: 0 };
+        const total = { helpers: 0, reviews: 0, started: 0, archived: 0 };
         let kept: RetentionDone['kept'] = {};
         let stopped = '';
         try {
           for (let first = true, more = true; more; first = false) {
-            const max = RUN_CAP - total.helpers - total.started - total.archived;
+            const max = RUN_CAP - total.helpers - total.reviews - total.started - total.archived;
             const got = await askAccounts(host, agent, cid, runtime.retention, { apply: !dry, max, ...said });
             if (first) kept = got.kept;
-            const n = got.helpers + got.started + got.archived;
+            const n = got.helpers + got.reviews + got.started + got.archived;
             total.helpers += got.helpers;
+            total.reviews += got.reviews;
             total.started += got.started;
             total.archived += got.archived;
             stopped = got.stopped;
@@ -60,6 +63,8 @@ export class CleanupChatsService extends Context.Service<CleanupChatsService, Cl
         const did = dry ? 'would be ' : '';
         if (total.helpers)
           item(`${plural(total.helpers, 'old helper chat')} ${did}deleted`, 'cleaned', `quiet ${HELPER_DAYS} days`);
+        if (total.reviews)
+          item(`${plural(total.reviews, 'old review chat')} ${did}deleted`, 'cleaned', `quiet ${HELPER_DAYS} days`);
         if (total.started)
           item(
             `${plural(total.started, 'old chat')} agentlab started ${did}deleted`,

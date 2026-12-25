@@ -105,7 +105,7 @@ test("Claude Code's records of old sessions go after a month, and a dry run only
   const used = statSync(join(root, helper)).blocks * 512;
   const items = await Effect.runPromise(sessions.agent('sara', 'c1', root, true, false));
   expect(items.map((i) => [i.name, i.why, i.bytes])).toEqual([
-    ["Claude's and Codex's files of 1 old chat", "helpers' chats, untouched 7 days", used],
+    ["Claude's and Codex's files of 1 old chat", "helpers' chats and deleted ones, untouched 7 days", used],
     ['1 record Claude Code kept of old sessions', '30 days old', 0],
   ]);
   expect(await left(root, { dry: true })).toHaveLength(3);

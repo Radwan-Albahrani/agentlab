@@ -1,5 +1,6 @@
 // The run over T3's old chats in the agent: what runs.db and the host say of each, the pace, and when it stops.
 import { expect, test } from 'bun:test';
+import { PR_OPEN } from '@agentlab/core/runtime';
 import { DAY_MS } from '@agentlab/platform/utils/time';
 import { T3Refused } from '@agentlab/t3';
 import type { T3Chat } from '@agentlab/t3';
@@ -30,6 +31,7 @@ const ask = (over: Partial<RetentionAsk> = {}): RetentionAsk => ({
   apply: true,
   max: 300,
   open: [],
+  reviews: [],
   unread: [],
   ...over,
 });
@@ -78,6 +80,7 @@ test('a dry run counts what would go by kind, says why the rest stays, and sends
   const w = world(HELD(), ['lead']);
   expect(await w.run(ask({ apply: false }))).toEqual({
     helpers: 1,
+    reviews: 0,
     started: 1,
     archived: 1,
     kept: { pinned: 1 },
@@ -107,6 +110,26 @@ test('what runs.db or the host says is not over stays', async () => {
     "its companion can't be read": 1,
   });
   expect(w.sent).toEqual(['archive forgotten']);
+});
+
+test("a review's chat goes after a week, whether its pull request is open or not, but not while it still works", async () => {
+  const week = { quietSince: Date.now() - 8 * DAY_MS };
+  const w = world(
+    [
+      chat('review', { ...week, hold: PR_OPEN }),
+      chat('busy', { ...week, hold: 'running' }),
+      chat('task', week),
+      chat('docket', week),
+    ],
+    ['review', 'busy', 'task'],
+  );
+  w.db.insert(chats).values({ threadId: 'docket', purpose: 'review', createdMs: old }).run();
+  expect(await w.run(ask({ reviews: ['review', 'busy'] }))).toMatchObject({
+    reviews: 2,
+    started: 0,
+    kept: { running: 1, recent: 1 },
+  });
+  expect(w.sent).toEqual(['delete review', 'delete docket']);
 });
 
 test('a chat picked up since the list was made is left', async () => {
