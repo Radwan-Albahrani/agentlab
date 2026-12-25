@@ -25,7 +25,7 @@ import {
 } from '@agentlab/ui';
 import { useModels, useSaveModels } from '@/features/models/api/models';
 import { useKeepalive, useSaveKeepalive } from '@/features/models/api/keepalive';
-import { lastPing, nextPing, providerOf } from '@/features/models/utils/keepalive';
+import { providerOf, windowLine } from '@/features/models/utils/keepalive';
 import {
   effortOptions,
   nameOf,
@@ -100,8 +100,8 @@ export default function Models() {
   );
 }
 
-/** One switch for the agent: a tiny ping to each signed-in provider just after its usage window resets, so the next
- * window is always already running; then each provider's last and next ping. */
+/** One switch for the agent: a tiny ping to each signed-in account just after its usage window resets, so the next
+ * window is always already running; then where each account's stands. */
 function Keepalive({ agent }: { agent: string }) {
   const read = useKeepalive(agent);
   const save = useSaveKeepalive(agent);
@@ -112,7 +112,7 @@ function Keepalive({ agent }: { agent: string }) {
     <>
       <Group
         header="Usage windows"
-        footer="Sends one tiny message to each signed-in provider’s quickest model, just after its usage window resets, so the next window is always already running."
+        footer="Sends one tiny message to each account’s quickest model just after its usage window resets, so the next window is always already running. In the account pool that’s every account, not only the one in use; one out of usage is left alone until it has some again."
       >
         <SwitchRow
           icon={<GlyphTile icon="clock" />}
@@ -123,9 +123,9 @@ function Keepalive({ agent }: { agent: string }) {
         />
       </Group>
       {d.enabled && (
-        <Group header="Providers">
+        <Group header="Accounts">
           {d.providers.length ? (
-            d.providers.map((p) => <PingRow key={p.instance} p={p} now={now} />)
+            d.providers.map((p) => <PingRow key={`${p.instance}:${p.account}`} p={p} now={now} />)
           ) : (
             <Row
               icon={<GlyphTile icon="key" />}
@@ -141,12 +141,11 @@ function Keepalive({ agent }: { agent: string }) {
 
 function PingRow({ p, now }: { p: KeepaliveProvider; now: number }) {
   const { name, brand } = providerOf(p.driver);
-  const lines = [lastPing(p, now), p.signedIn ? nextPing(p, now) : 'Signed out, so no ping'].filter(Boolean);
   return (
     <Row
       icon={brand ? <BrandTile name={brand} label={name} /> : <GlyphTile icon="clock" />}
-      title={name}
-      detail={<Wraps>{`${lines.join(' · ')} · ${p.model}`}</Wraps>}
+      title={p.account || name}
+      detail={<Wraps>{`${windowLine(p, now)} · ${p.model}`}</Wraps>}
       wrap
       trailing={
         !p.signedIn ? (

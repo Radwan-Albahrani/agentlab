@@ -35,14 +35,29 @@ export const AHEAD_MARGIN_MS = HOUR_MS;
 export const farAheadMs = (): number =>
   Math.max(DEFAULT_ROLLING.windowMs, ...Object.values(ROLLING).map((r) => r.windowMs)) + AHEAD_MARGIN_MS;
 
-// When a provider's current window resets (epoch ms): the first reset still ahead among its usable accounts' windows of
-// the label, the account requests go to first.
-export function resetOf(accounts: PoolAccount[], flow: string | undefined, label: string, now: number): number | null {
-  const resets = accounts
-    .filter((acc) => acc.provider === flow && !acc.disabled && !acc.problem)
-    .toSorted((x, y) => Number(y.current) - Number(x.current))
-    .flatMap((acc) => acc.windows.filter((w) => w.label === label).map((w) => w.resetsAt));
-  return resets.find((at) => at !== null && at > now) ?? null;
+export const WEEK = 'Week'; // the pool's label of the week's window
+
+export interface Usage {
+  runsUntil: number | null; // when its running window ends (epoch ms); null: none runs, or it isn't known
+  fullUntil: number | null; // when its used-up week ends; null: it has usage left
+}
+export const UNKNOWN: Usage = { runsUntil: null, fullUntil: null };
+
+// Where a pooled account stands in its windows, `label` its rolling one's.
+export function usageOf(account: PoolAccount | undefined, label: string, now: number): Usage {
+  const ahead = (w: PoolAccount['windows'][number] | undefined) =>
+    w?.resetsAt && w.resetsAt > now ? w.resetsAt : null;
+  return {
+    runsUntil: ahead(account?.windows.find((w) => w.label === label)),
+    fullUntil: ahead(account?.windows.find((w) => w.label === WEEK && w.used >= 100)),
+  };
+}
+
+// When an account that needs no ping now is looked at again (epoch ms), null when it needs one: its window runs already,
+// or its week is used up, so a ping would only fail. A used-up week is looked at every window, as it may be reset early.
+export function restUntil(now: number, { runsUntil, fullUntil }: Usage, windowMs: number): number | null {
+  const until = Math.max(runsUntil ?? 0, fullUntil ?? 0);
+  return until > now ? Math.min(until + AFTER_RESET_MS, now + windowMs + AFTER_RESET_MS) : null;
 }
 
 // When the next ping runs (epoch ms): just after the window's reset when that is known and still ahead, else a window's

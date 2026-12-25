@@ -8,6 +8,7 @@ import type { z } from 'zod';
 import { connectors, ConnectorsSigninService } from '@/features/connectors/index.ts';
 import { PairingService } from '@/features/pairing/index.ts';
 import { AgentCtx } from '@/core/agent-ctx.ts';
+import type { Aim } from '@/core/utils/aim.ts';
 import { IndexQueue } from '@/core/queue.ts';
 import { NoSuchSignIn, UnknownAction } from './errors.ts';
 import { act } from './utils/actions.ts';
@@ -32,6 +33,8 @@ export class SignInsService extends Context.Service<
       // when every pooled Claude account is next free (epoch ms), undefined when one is free now
       readonly freeAt: Effect.Effect<number | undefined>;
       readonly sync: Effect.Effect<void>;
+      // a call aimed at one of its accounts, by the account's provider and name
+      readonly aimedAt: (provider: string | undefined, name: string) => Aim;
     };
     // everything the Accounts page shows
     readonly page: Effect.Effect<Page>;
@@ -69,6 +72,7 @@ export class SignInsService extends Context.Service<
         state: Effect.promise(() => pool.state(ctx)),
         freeAt: Effect.promise(() => pool.freeAt(ctx)),
         sync: Effect.promise(() => pool.sync(ctx)),
+        aimedAt: (provider, name) => pool.aimedAt(ctx, provider, name),
       },
       page: Effect.gen(function* showPage() {
         const devices = yield* pairing.devices;

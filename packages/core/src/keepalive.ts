@@ -1,4 +1,4 @@
-// Keeping each provider's rolling usage window running: a tiny ping per signed-in provider (a subscription's window
+// Keeping each account's rolling usage window running: a tiny ping per signed-in account (a subscription's window
 // only starts on its first request, so a ping just after each reset means the next window is always already running).
 import { z } from 'zod';
 
@@ -9,11 +9,14 @@ export type KeepalivePing = z.infer<typeof KeepalivePing>;
 export const KeepaliveProvider = z.object({
   instance: z.string(),
   driver: z.string(),
+  account: z.string().default(''), // the pool's account it is; '' for the provider's own sign-in
   model: z.string(), // the quick tier's model the ping runs on
   last: KeepalivePing.nullable(), // null: never pinged
   next: z.number().nullable(), // when the next ping runs; null: none scheduled (off, or not signed in)
   signedIn: z.boolean(),
   tries: z.number(), // failed pings in a row
+  runsUntil: z.number().nullable().default(null), // when its running window ends, when that is known
+  fullUntil: z.number().nullable().default(null), // when its used-up week ends; null: it has usage left
 });
 export type KeepaliveProvider = z.infer<typeof KeepaliveProvider>;
 

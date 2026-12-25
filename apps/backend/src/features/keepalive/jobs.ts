@@ -1,4 +1,4 @@
-// The usage window ping's job, on the agent's queue: one per provider instance under its id, which runs its ping and
+// The usage window ping's job, on the agent's queue: one per provider instance, or per account of a pooled one, under its id, which runs its ping and
 // delays itself to the next one (its data keeps the last ping and the failures in a row, which the hub shows).
 // `usagePing` is its definition (the Accounts app registers it); `KeepaliveJobs` is what it does when it runs.
 import { delayUntil, handle, type Handler } from '@agentlab/platform/queue';
