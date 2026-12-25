@@ -12,7 +12,7 @@ afterAll(() => {
   rmSync(dir, { recursive: true });
 });
 
-test("a session belongs to a person's chat, to helpers alone, or to neither", () => {
+test("a session belongs to a person's chat, to helpers or deleted chats alone, or to neither", () => {
   const path = join(dir, 'statev2.sqlite');
   const db = new Database(path);
   db.run(`create table orchestration_v2_projection_provider_threads (provider_thread_id text primary key,
@@ -52,5 +52,5 @@ test("a session belongs to a person's chat, to helpers alone, or to neither", ()
   const got = readSync(path, (t3) => sessions(t3));
   expect(got.all.toSorted()).toEqual(['s-archived', 's-deleted', 's-helper', 's-mine', 's-nobody', 's-review']);
   expect(got.own.toSorted()).toEqual(['s-archived', 's-mine']);
-  expect(got.helpers).toEqual(['s-helper']);
+  expect(got.helpers.toSorted()).toEqual(['s-deleted', 's-helper']);
 });

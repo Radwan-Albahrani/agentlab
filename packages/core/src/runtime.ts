@@ -168,6 +168,9 @@ export type Project = z.infer<typeof Project>;
 export const ThreadIssue = z.object({ identifier: z.string(), title: z.string() });
 export type ThreadIssue = z.infer<typeof ThreadIssue>;
 
+// Why T3 still needs a chat whose pull request is open; T3 names it only when nothing else holds the chat.
+export const PR_OPEN = 'pull request open';
+
 export const runtime = {
   activity: call({ method: 'GET', path: '/api/t3/activity', input: z.object({}), output: Activity }),
   // which Docket issue a chat belongs to; none for a chat no run works in
@@ -209,7 +212,7 @@ export const runtime = {
     output: z.object({ known: z.boolean(), trees: z.record(z.string(), WorktreeUse) }),
   }),
   // the sessions (Claude's or Codex's own ids) its chats use, in any state; `own`: of chats a person started and kept;
-  // `helpers`: used by helpers' chats alone (an older agent leaves both out); known false before T3 has a database
+  // `helpers`: used by helpers' or deleted chats alone (an older agent leaves both out); known false before T3 has a database
   sessions: call({
     method: 'GET',
     path: '/api/t3/sessions',
@@ -222,8 +225,8 @@ export const runtime = {
     }),
   }),
   // old chats deleted or archived, a batch at a time (Accounts' cleanup has the rule). `apply` false only counts what
-  // would go; `max` caps what one batch acts on; `open`: the chats of companions' open tasks; `unread`: the companions
-  // that couldn't say. The counts are of what was (or would be) done; `kept` counts the other chats by why. `more`:
+  // would go; `max` caps what one batch acts on; `open`: the chats of companions' open tasks; `reviews`: those of their
+  // reviews; `unread`: the companions that couldn't say. The counts are of what was (or would be) done; `kept` counts the other chats by why. `more`:
   // another batch has work; `stopped`: why T3 ended it early ('' none).
   retention: call({
     method: 'POST',
@@ -232,10 +235,12 @@ export const runtime = {
       apply: z.boolean(),
       max: z.number().int().min(0),
       open: z.array(z.string()),
+      reviews: z.array(z.string()),
       unread: z.array(z.string()),
     }),
     output: z.object({
       helpers: z.number(),
+      reviews: z.number(),
       started: z.number(),
       archived: z.number(),
       kept: z.record(z.string(), z.number()),

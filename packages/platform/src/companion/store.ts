@@ -529,20 +529,25 @@ export function readConfig(path: string): ConfigSnapshot {
   return edge.sync(readConfigEffect(path));
 }
 
-// The T3 chats of a companion's tasks that are not over (read-only, live); undefined when companion.db can't be read.
-export function openCompanionThreads(path: string): string[] | undefined {
+// The T3 chats of a companion's tasks that are not over, and those only its reviews ran in (read-only, live); undefined
+// when companion.db can't be read.
+export function companionChats(path: string): { open: string[]; reviews: string[] } | undefined {
   let client: Database | undefined;
   try {
-    client = edge.sync(Effect.try({ try: () => new Database(path, { readonly: true }), catch: failure('open', path) }));
-    client.run('pragma busy_timeout = 3000');
-    const rows = client
-      .query(
-        `select thread_id from tasks where status not in ('done', 'failed', 'stopped')
-         union select c.thread_id from chat_states c join tasks t on t.id = c.owner_key
-         where t.status not in ('done', 'failed', 'stopped')`,
-      )
-      .all() as { thread_id: string }[];
-    return rows.map((r) => r.thread_id).filter(Boolean);
+    const opened = edge.sync(
+      Effect.try({ try: () => new Database(path, { readonly: true }), catch: failure('open', path) }),
+    );
+    client = opened;
+    opened.run('pragma busy_timeout = 3000');
+    const of = (where: string) =>
+      `select thread_id from tasks t where ${where}
+       union select c.thread_id from chat_states c join tasks t on t.id = c.owner_key where ${where}`;
+    const threads = (sql: string) =>
+      (opened.query(sql).all() as { thread_id: string }[]).map((r) => r.thread_id).filter(Boolean);
+    return {
+      open: threads(of("t.status not in ('done', 'failed', 'stopped')")),
+      reviews: threads(`select * from (${of("t.kind = 'review'")}) except select * from (${of("t.kind <> 'review'")})`),
+    };
   } catch {
     return undefined;
   } finally {

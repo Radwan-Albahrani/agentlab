@@ -1,7 +1,7 @@
 // The rules for Claude's and Codex's own files of each chat (sessions.service.ts removes them). T3 keeps every chat's
 // text, so an old chat stays readable and searchable without them; they are what lets a chat go on. So a chat a person
-// started keeps them as long as T3 has the chat, a helper's (a delegated task, a subagent) go after a week, and the rest
-// (chats other programs started, sessions no chat uses any more) after a month, sooner while storage fills up.
+// started keeps them as long as T3 has the chat, a helper's (a delegated task, a subagent) and a deleted chat's (a review
+// after its week) go after a week, and the rest (chats other programs started, sessions T3 never had) after a month, sooner while storage fills up.
 export const TRANSCRIPT_DAYS = 30;
 export const TRANSCRIPT_FULL_DAYS = 14; // the same while storage fills
 export const HELPER_DAYS = 7;
@@ -33,7 +33,7 @@ const CODEX_NAME = new RegExp(`(${ID})\\.jsonl`);
 // Whose chats use which sessions, by the agent's T3.
 export interface ChatSessions {
   own: ReadonlySet<string>; // chats a person started, still in T3
-  helpers: ReadonlySet<string>; // used by helpers' chats alone
+  helpers: ReadonlySet<string>; // used by helpers' or deleted chats alone
 }
 
 // The session a name in a Claude project folder belongs to; undefined for what is no session's (Claude's memory notes).
