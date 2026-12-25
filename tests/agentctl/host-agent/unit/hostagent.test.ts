@@ -142,12 +142,17 @@ describe('Config', () => {
       hostAgent.projects,
       hostAgent.context,
     ]).toEqual(['', 'auto', 'local', [], '']);
-    expect(hostagent.t3Defaults(on())).toEqual({ defaultRuntimeMode: 'auto', defaultThreadEnvMode: 'local' });
+    expect(hostagent.t3Defaults(on())).toEqual({
+      defaultRuntimeMode: 'auto',
+      defaultThreadEnvMode: 'local',
+      keepAwakeWhileAgentsWork: false,
+    });
     const set = on({ host_agent__model: 'claude-opus-5-5', host_agent__thread_mode: 'worktree' });
     expect(hostagent.t3Defaults(set)).toEqual({
       defaultModelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-5-5' },
       defaultRuntimeMode: 'auto',
       defaultThreadEnvMode: 'worktree',
+      keepAwakeWhileAgentsWork: false,
     });
     expect(hostagent.instanceOf('gpt-5.5')).toBe('codex');
     const listed = on({
@@ -533,6 +538,7 @@ describe('Setup', () => {
         defaultModelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-5-5' },
         defaultRuntimeMode: 'auto',
         defaultThreadEnvMode: 'local',
+        keepAwakeWhileAgentsWork: false,
       });
       expect(readFileSync(`${home}/${hostagent.CLAUDE_MD}`, 'utf8')).toBe(`@${d}/ctx.md\n`);
       expect(readFileSync(`${home}/${hostagent.AGENTS_MD}`, 'utf8')).toContain(`${d}/ctx.md`);
@@ -1150,7 +1156,7 @@ describe('Status', () => {
       );
       expect(by.get('host-agent-bypass')?.ok).toBe(false);
       expect(by.get('host-agent-setup')?.message).toBe(
-        'host agent: T3 lacks defaultRuntimeMode, defaultThreadEnvMode, project Lab from [host_agent]',
+        'host agent: T3 lacks defaultRuntimeMode, defaultThreadEnvMode, keepAwakeWhileAgentsWork, project Lab from [host_agent]',
       );
       expect(by.get('host-agent-sign-ins')?.message).toBe('host agent: not signed in to claude, gh'); // Codex is off
     } finally {
