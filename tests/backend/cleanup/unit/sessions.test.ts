@@ -7,7 +7,7 @@ import { DAY_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { Effect } from 'effect';
 import { CleanupScanService } from '#backend/src/features/cleanup/scan.service.ts';
 import { CleanupSessionsService } from '#backend/src/features/cleanup/sessions.service.ts';
-import { accountsAnswer, fakeHost, write } from '#tests/backend/support/host/helpers.ts';
+import { accountsAnswer, fakeHost, switchedOn, write } from '#tests/backend/support/host/helpers.ts';
 
 const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const [MINE, HELPER, AGENTS, GONE] = [id(1), id(2), id(3), id(4)];
@@ -17,8 +17,9 @@ const PROJECT = 'home/.claude/projects/-workspace-app';
 const fake = fakeHost();
 const sessions = CleanupSessionsService.make(fake.host, CleanupScanService.make(fake.host));
 const homes: string[] = [];
+const answering = switchedOn(() => accountsAnswer(CHATS));
 beforeAll(() => {
-  fake.answer = () => accountsAnswer(CHATS);
+  fake.answer = answering;
 });
 afterAll(() => {
   for (const home of homes) rmSync(home, { recursive: true });
@@ -90,12 +91,29 @@ test("while its T3 can't say whose chats they are, an older agent's included, no
     { known: true, sessions: [HELPER] },
     { ...CHATS, known: false },
   ]) {
-    fake.answer = () => accountsAnswer(answer);
+    fake.answer = switchedOn(() => accountsAnswer(answer));
     expect(await left(homeOf(files))).toHaveLength(2);
   }
-  fake.answer = () => accountsAnswer({ error: 'not found' }, 404);
+  fake.answer = switchedOn(() => accountsAnswer({ error: 'not found' }, 404));
   expect(await left(homeOf(files))).toHaveLength(2);
-  fake.answer = () => accountsAnswer(CHATS);
+  fake.answer = answering;
+});
+
+test('switched off, or with an agent too old or unreachable to say, no session goes, storage full or not', async () => {
+  const chats = () => accountsAnswer(CHATS);
+  const files = { [`${PROJECT}/${HELPER}.jsonl`]: 400, [`${PROJECT}/${GONE}.jsonl`]: 400 };
+  const stale = `home/.claude/session-env/${GONE}/env.sh`;
+  for (const answer of [
+    switchedOn(chats, {}),
+    switchedOn(chats, { helpers: true, reviews: true, started: true, own: true, copies: true }),
+    (cmd: string[]) => (cmd.at(-1)?.endsWith('/api/t3/chat-cleanup') ? accountsAnswer({}, 404) : chats()),
+    () => ({ code: 7, out: '' }),
+  ]) {
+    fake.answer = answer;
+    // Claude Code's own records are no chats: they go either way
+    expect(await left(homeOf({ ...files, [stale]: 31 }), { full: true })).toEqual(Object.keys(files).toSorted());
+  }
+  fake.answer = answering;
 });
 
 test("Claude Code's records of old sessions go after a month, and a dry run only counts", async () => {

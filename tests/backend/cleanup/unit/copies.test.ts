@@ -10,7 +10,7 @@ import { CleanupCopiesService } from '#backend/src/features/cleanup/copies.servi
 import type { CleanupProcs } from '#backend/src/features/cleanup/procs.service.ts';
 import { COPY_TITLE, PROJECTS } from '#backend/src/features/cleanup/utils/copies.ts';
 import type { Proc } from '#backend/src/features/cleanup/utils/procs.ts';
-import { accountsAnswer, fakeHost, write } from '#tests/backend/support/host/helpers.ts';
+import { accountsAnswer, fakeHost, switchedOn, write } from '#tests/backend/support/host/helpers.ts';
 
 const NOW = Date.now();
 const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -223,13 +223,20 @@ test("the agent's own T3 is asked which sessions its chats use, and an older one
   const { root, at } = homeOf({ [CHAT]: SAID, [COPY]: [...forked(SAID), ...compacted()] });
   const fake = fakeHost();
   const copies = CleanupCopiesService.make(fake.host, procsOf([['t3', 'serve']]));
-  fake.answer = () => accountsAnswer({ error: 'not found' }, 404);
+  fake.answer = switchedOn(() => accountsAnswer({ error: 'not found' }, 404));
   expect(await Effect.runPromise(copies.agent('sara', 'c1', root, false))).toEqual([]);
   let asked = '';
-  fake.answer = (cmd) => {
+  const answering = (cmd: string[]) => {
     asked = cmd.join(' ');
     return accountsAnswer({ known: true, sessions: [CHAT] });
   };
+  // switched off, or an agent too old to have the switch: nothing is looked at, a preview included
+  for (const off of [switchedOn(answering, { files: true }), () => accountsAnswer({ error: 'not found' }, 404)]) {
+    fake.answer = off;
+    for (const dry of [true, false]) expect(await Effect.runPromise(copies.agent('sara', 'c1', root, dry))).toEqual([]);
+  }
+  expect(existsSync(at(`${COPY}.jsonl`))).toBe(true);
+  fake.answer = switchedOn(answering, { copies: true });
   expect(brief(await Effect.runPromise(copies.agent('sara', 'c1', root, false)))).toEqual(GONE);
   expect(asked).toEndWith('/api/t3/sessions');
   expect(existsSync(at(`${COPY}.jsonl`))).toBe(false);

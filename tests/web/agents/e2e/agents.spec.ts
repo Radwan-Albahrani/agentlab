@@ -583,6 +583,7 @@ test('the host agent’s page: chat and pair, admins only, none of a container a
     /^Sign-ins/,
     /^Devices/,
     /^Usage-limit restarts/,
+    /^Chat cleanup/,
     /^Memory.*of this machine/,
     /^Jobs\s*Its chats’ restarts/,
   ]);

@@ -2,6 +2,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { NO_CHAT_CLEANUP, type ChatCleanup } from '@agentlab/core/chat-cleanup';
 import type { Container } from '@agentlab/core/host';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { exampleCluster } from '@agentlab/platform/cluster/testing';
@@ -187,6 +188,21 @@ export function write(path: string, text: string): void {
 export function accountsAnswer(body: unknown, status = 200): { code: number; out: string } {
   return { code: 0, out: `${JSON.stringify(body)}\n${status}` };
 }
+
+export const EVERY_CHAT_CLEANUP: ChatCleanup = {
+  helpers: true,
+  reviews: true,
+  started: true,
+  own: true,
+  copies: true,
+  files: true,
+};
+
+// An agent whose owner switched `on` those cleanups; every other call is `other`'s to answer.
+export const switchedOn =
+  (other: (cmd: string[]) => { code: number; out: string }, on: Partial<ChatCleanup> = EVERY_CHAT_CLEANUP) =>
+  (cmd: string[]): { code: number; out: string } =>
+    cmd.at(-1)?.endsWith('/api/t3/chat-cleanup') ? accountsAnswer({ ...NO_CHAT_CLEANUP, ...on }) : other(cmd);
 
 // Its answer to contracts' `runtime.worktrees`: when each worktree's last chat finished (epoch ms; null while one is
 // live). The agent's wire holds epoch seconds.

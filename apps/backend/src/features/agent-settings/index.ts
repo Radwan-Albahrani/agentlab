@@ -11,6 +11,7 @@ export { AgentSettingsConfigService } from './config.service.ts';
 export { AgentSettingsController } from './controller.ts';
 export { AgentConfigInvalid } from './errors.ts';
 export { AgentSettingsService } from './service.ts';
+export { CHAT_CLEANUP, readChatCleanup, writeChatCleanup } from './utils/chat-cleanup.ts';
 export * as envfile from './utils/envfile.ts';
 export { publicUrl, published } from './utils/public-url.ts';
 export { readSettings, SETTINGS, writeSetting } from './utils/settings.ts';

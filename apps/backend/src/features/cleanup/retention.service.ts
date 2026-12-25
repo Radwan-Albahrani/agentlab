@@ -1,5 +1,5 @@
-// Old T3 chats deleted or archived by T3's own commands, in the agent's Accounts app (utils/retention.ts has the rule):
-// one at a time with a gap, each judged again right before, stopping at T3's first failure or slow answer. Whose a chat
+// Old T3 chats deleted or archived by T3's own commands, in the agent's Accounts app (utils/retention.ts has the rule),
+// only the kinds the owner switched on: one at a time with a gap, each judged again right before, stopping at T3's first failure or slow answer. Whose a chat
 // is and whether its work is over come from runs.db, T3's database and the host's word on the companions.
 import type { Input, Output } from '@agentlab/core';
 import { PR_OPEN, type runtime } from '@agentlab/core/runtime';
@@ -10,7 +10,8 @@ import { sql, type SQL } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import { AgentCtx } from '@/core/agent-ctx.ts';
 import { Database } from '@/core/database.ts';
-import { inOrder, verdicts, type RetentionChat } from './utils/retention.ts';
+import { readChatCleanup } from '@/features/agent-settings/index.ts';
+import { anyChatsOn, inOrder, OFF, verdicts, type RetentionChat } from './utils/retention.ts';
 
 export type RetentionAsk = Input<(typeof runtime)['retention']>;
 export type RetentionDone = Output<(typeof runtime)['retention']>;
@@ -104,14 +105,14 @@ export class CleanupRetentionService extends Context.Service<
             (open.has(c.id) ? 'companion task open' : '') ||
             (unread.has(companions.get(c.id) ?? '') ? "its companion can't be read" : ''),
         }));
-        return { chats, found: verdicts(chats, ctx.now()) };
+        // read each time: a switch turned off during a run stops it
+        return { chats, found: verdicts(chats, ctx.now(), readChatCleanup(ctx.paths.settings)) };
       });
 
     return {
       run: (ask: RetentionAsk, pacing: Pacing = PACING) =>
         Effect.gen(function* retiring() {
           const began = Date.now();
-          const { chats, found } = yield* judged(ask);
           const done: RetentionDone = {
             helpers: 0,
             reviews: 0,
@@ -121,7 +122,11 @@ export class CleanupRetentionService extends Context.Service<
             more: false,
             stopped: '',
           };
-          for (const v of found.values()) if (v.act === 'keep') done.kept[v.why] = (done.kept[v.why] ?? 0) + 1;
+          if (!anyChatsOn(readChatCleanup(ctx.paths.settings))) return done;
+          const { chats, found } = yield* judged(ask);
+          // a kind turned off is not reported: nothing was going to happen to it
+          for (const v of found.values())
+            if (v.act === 'keep' && v.why !== OFF) done.kept[v.why] = (done.kept[v.why] ?? 0) + 1;
           const count = (act: 'delete' | 'archive', chat: RetentionChat): void => {
             const kind = { helper: 'helpers', review: 'reviews', agentlab: 'started', person: 'archived' } as const;
             done[act === 'archive' ? 'archived' : kind[chat.origin]] += 1;

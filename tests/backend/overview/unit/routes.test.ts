@@ -5,6 +5,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Nudge } from '@agentlab/core/accounts';
+import { NO_CHAT_CLEANUP } from '@agentlab/core/chat-cleanup';
 import { readApproval } from '@agentlab/platform/auth/approval';
 import { HOUR_MS } from '@agentlab/platform/utils/time';
 import type { Payload } from '@agentlab/t3/db';
@@ -166,6 +167,34 @@ describe('routes', () => {
     expect(state()).toBe('scheduled');
     expect((await post(t, '/api/agents/admin/nudges/restore', { run: 'r1' }, ADMIN)).status).toBe(400);
     expect((await post(t, '/api/agents/admin/nudges/cancel', { run: 'r2' }, ADMIN)).status).toBe(400); // already sent
+  });
+
+  test("an agent's chat cleanup switches are its owner's alone: off until saved, whole and as booleans", async () => {
+    const on = { helpers: true, reviews: true, started: true, own: true, copies: true, files: true };
+    editCluster(t, (conf) => {
+      conf['host_agent'] = {
+        id: 'host',
+        owner: 'admin@example.com',
+        upstream: 'http://10.207.0.1',
+        publish: { t3: 7181 },
+      };
+    });
+    for (const agent of ['admin', 'host']) {
+      const path = `/api/agents/${agent}/chat-cleanup`;
+      expect((await get(t, path, ADMIN)).json).toEqual(NO_CHAT_CLEANUP);
+      expect((await get(t, path, SARA)).status).toBe(403);
+      expect((await post(t, path, on, SARA)).status).toBe(403);
+      for (const bad of [{ own: true }, { ...on, own: 'true' }, {}]) {
+        expect((await post(t, path, bad, ADMIN)).status).toBe(400);
+      }
+      expect((await get(t, path, ADMIN)).json).toEqual(NO_CHAT_CLEANUP);
+      expect((await post(t, path, on, ADMIN)).status).toBe(200);
+      expect((await get(t, path, ADMIN)).json).toEqual(on);
+    }
+    // an admin is no owner of another's agent
+    expect((await get(t, '/api/agents/sara/chat-cleanup', ADMIN)).status).toBe(403);
+    expect((await post(t, '/api/agents/sara/chat-cleanup', on, ADMIN)).status).toBe(403);
+    expect(t.up.acts.filter((a) => a.path === '/api/chat-cleanup').map((a) => a.agent)).toEqual(['admin', 'host']);
   });
 
   test("an agent's PR watches are its owner's: read, started and acted on as the owner on the hub", async () => {

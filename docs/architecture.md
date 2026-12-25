@@ -1561,7 +1561,14 @@ headless browser or node/bun, has lived 2 h, runs as the agent user, and its fol
 chat's worktree (and, outside any worktree, no chat is running); when the agent's T3 or supervisord can't answer,
 nothing is stopped. Zombies are reported (they go when their orphaned parent is stopped).
 
-**What fills a disk between runs goes too, by rules with no setting** (`cleanup/utils/*.ts` has the constants):
+**What fills a disk between runs goes too** (`cleanup/utils/*.ts` has the constants). Everything here runs by rules with
+no setting, except what removes or archives chats and their files: that is six switches per agent (`ChatCleanup`,
+contracts' `chat-cleanup.ts`), all off until the agent's owner turns them on, on the agent's page under Chat cleanup
+(never an admin's to see or set): helper chats, review chats, the other chats agentlab started, the person's own chats,
+T3's copies, and the session files. They are the agent's `chat_cleanup` setting; a missing or unreadable value is off,
+and no update turns one on. The host asks the agent for them (`runtime.chatCleanup`) before it touches a chat or a
+chat's file, the host agent's the same way; an agent that can't answer, or is too old to have the call, counts as all
+off, full storage and a manual run included.
 
 - _Session scratch._ Claude Code's per-session scratch (`<tmp>/claude-<uid>/<project>/<session>/scratchpad/`; T3 frontend
   builds put gigabytes of caches there): the host agent's in the host's `/tmp`, each agent's in its own `/tmp` (read through
@@ -1570,14 +1577,15 @@ nothing is stopped. Zombies are reported (they go when their orphaned parent is 
   too. A session with a process working in it (its working folder, read from `/proc`) is never touched.
 - _Leftover copies of chats._ To compact a Claude chat that waits on background work, T3 forks its session, compacts the
   fork and moves the chat to it later; a fork it never moves to stays in `~/.claude/projects`, as big as the chat. In the
-  host agent's home and each agent's, such a fork goes when all of this holds: T3 named it so ("T3 Code (background
+  host agent's home and each agent's, with the copies switch on, such a fork goes when all of this holds: T3 named it so ("T3 Code (background
   compaction)"), no chat of that T3 uses it (`runtime.sessions`, asked again just before) and no program runs it, it was
   last written over an hour ago, every message in it names one the original chat still holds, unchanged, and nothing else
   was said in it. Otherwise it stays until its days are up (below). A chat T3 meant to move there later compacts as usual instead.
 - _Old chats._ T3 keeps every chat for ever, so its database only grows. In the host agent's T3 and each agent's, a
   helper's chat (a delegated task, a subagent) and a review's are deleted 7 days after they went quiet, any other chat
   agentlab started (a watch and its checks, a companion's, an errand, a board run) 30 days after, and a chat a person started, or one
-  nobody can place, is archived after 30 and never deleted. Quiet is counted from the chat's last change, run or message,
+  nobody can place, is archived after 30 and never deleted. Each of those four kinds is its own switch: a kind turned off
+  stays, is not counted in a preview or a report, and keeps the chat it was started by from being deleted over it. Quiet is counted from the chat's last change, run or message,
   so unarchiving a chat starts its 30 days again. A pinned chat is left. So is one whose work is not over: running or
   queued, waiting on the person or on a usage limit, snoozed, with a scheduled task, an open or watched pull request, a
   watch, Docket run or companion task still going (an open pull request alone keeps no review's chat); a helper stays while any chat above it is such a one. Where the
@@ -1591,7 +1599,8 @@ nothing is stopped. Zombies are reported (they go when their orphaned parent is 
   its `worktreeOnDelete` off); the worktree cleanup keeps any with unsaved work.
 
 - _Old chats' files._ T3 keeps the text of every chat it has; Claude's and Codex's own files of it (`~/.claude/projects`,
-  `~/.codex/sessions`) are what lets the chat go on. The agent's T3 says whose chat each session is
+  `~/.codex/sessions`) are what lets the chat go on. They go only with the files switch on (what Claude Code writes
+  beside them, below, goes either way). The agent's T3 says whose chat each session is
   (`runtime.sessions`; while it can't say, none goes), in the host agent's home and each agent's: a chat a person started,
   and an archived one, keeps its files as long as T3 has the chat; those of a helper's chat (a delegated task, a subagent) and of a deleted one go 7 days after
   anything in them was written; the rest go after 30 days, or 14 in an agent whose storage is at 70 %. Claude's memory notes

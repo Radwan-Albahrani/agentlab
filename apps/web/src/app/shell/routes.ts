@@ -12,6 +12,7 @@ export const ROUTES: readonly { path: string; load: Load }[] = [
   { path: '/agents/:name', load: () => import('@/features/agents/screens/Agent') },
   { path: '/agents/:name/accounts', load: () => import('@/features/sign-ins/screens/Accounts') },
   { path: '/agents/:name/models', load: () => import('@/features/models/screens/Models') },
+  { path: '/agents/:name/cleanup', load: () => import('@/features/cleanup/screens/ChatCleanup') },
   { path: '/agents/:name/onboarding', load: () => import('@/features/sign-ins/screens/Onboarding') },
   { path: '/companions', load: () => import('@/features/companions/screens/Companions') },
   { path: '/companions/:name/*', load: () => import('@/features/companions/screens/Companion') },

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { CleanupChatsService, RUN_CAP } from '#backend/src/features/cleanup/chats.service.ts';
 import { chatLine } from '#backend/src/features/cleanup/utils/janitor.ts';
-import { accountsAnswer, fakeHost } from '#tests/backend/support/host/helpers.ts';
+import { accountsAnswer, fakeHost, switchedOn } from '#tests/backend/support/host/helpers.ts';
 
 const fake = fakeHost();
 const chats = CleanupChatsService.make(fake.host);
@@ -16,7 +16,12 @@ afterAll(() => {
 
 const done = (over: object = {}) =>
   accountsAnswer({ helpers: 0, reviews: 0, started: 0, archived: 0, kept: {}, more: false, stopped: '', ...over });
-const asked = () => fake.calls.map((c) => JSON.parse(c.cmd[c.cmd.indexOf('--data-binary') + 1] ?? '{}') as object);
+// the batches asked for: the calls that carry a body
+const asked = () =>
+  fake.calls.flatMap((c) => {
+    const at = c.cmd.indexOf('--data-binary');
+    return at < 0 ? [] : [JSON.parse(c.cmd[at + 1] ?? '{}') as object];
+  });
 const tidy = (dry: boolean) => Effect.runPromise(chats.tidy('sara', 'c1', dry));
 
 test('batches are asked for up to the cap, and reported by kind with why the rest stays', async () => {
@@ -25,7 +30,7 @@ test('batches are asked for up to the cap, and reported by kind with why the res
     done({ helpers: 200, kept: { recent: 9 }, more: true }),
     done({ helpers: 40, reviews: 3, started: 2, archived: 1, kept: { recent: 9 } }),
   ];
-  fake.answer = () => batches.shift() ?? done();
+  fake.answer = switchedOn(() => batches.shift() ?? done());
   const items = await tidy(false);
   expect(asked()).toEqual([
     { apply: true, max: RUN_CAP, open: [], reviews: [], unread: ['helper'] },
@@ -39,17 +44,42 @@ test('batches are asked for up to the cap, and reported by kind with why the res
 
 test('a dry run says what would go, and an agent that cannot answer keeps its chats', async () => {
   fake.calls.length = 0;
-  fake.answer = () => done({ helpers: 1 });
+  fake.answer = switchedOn(() => done({ helpers: 1 }));
   expect(chatLine('sara', await tidy(true))).toBe('sara: 1 old helper chat would be deleted');
-  fake.answer = () => accountsAnswer({ error: 'down' }, 502);
+  fake.answer = switchedOn(() => accountsAnswer({ error: 'down' }, 502));
   const items = await tidy(false);
   expect(items).toMatchObject([{ name: 'old chats', outcome: 'skipped' }]);
   expect(chatLine('sara', items)).toBe('');
 });
 
+test('no chat is asked about where nothing is switched on, or the agent is too old or unreachable to say', async () => {
+  const filesOnly = switchedOn(() => done({ helpers: 1 }), { copies: true, files: true });
+  for (const answer of [
+    switchedOn(() => done({ helpers: 1 }), {}),
+    filesOnly,
+    () => accountsAnswer({ error: 'not found' }, 404), // an older agent
+    () => accountsAnswer({}),
+    () => ({ code: 7, out: '' }),
+  ]) {
+    fake.calls.length = 0;
+    fake.answer = answer;
+    expect(await tidy(false)).toEqual([]);
+    expect(asked()).toEqual([]);
+    expect(fake.calls.every((c) => c.cmd.at(-1)?.endsWith('/api/t3/chat-cleanup'))).toBe(true);
+  }
+});
+
+test('the host agent is asked the same way, on its own address, and its own chats may be switched alone', async () => {
+  fake.calls.length = 0;
+  fake.answer = switchedOn(() => done({ archived: 2 }), { own: true });
+  const items = await Effect.runPromise(chats.tidy('host', null, false));
+  expect(chatLine('host agent', items)).toBe('host agent: 2 of your chats archived');
+  expect(fake.calls.map((c) => c.cmd[0])).not.toContain('docker');
+});
+
 test("a companion's open tasks and its reviews are named, and one whose records cannot be read is said", async () => {
   fake.calls.length = 0;
-  fake.answer = () => done();
+  fake.answer = switchedOn(() => done());
   const companion = fake.cfg.companions.find((c) => c.agent === 'sara');
   if (!companion) throw new Error('no companion in the fixture');
   const folder = join(fake.host.paths.companions, companion.name);
