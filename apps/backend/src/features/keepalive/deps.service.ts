@@ -6,8 +6,8 @@ import { AgentCtx } from '@/core/agent-ctx.ts';
 import { Runner } from '@/core/runner.ts';
 import { ChatsTriageService, HEADLESS } from '@/features/chats/index.ts';
 import { SignInsService } from '@/features/sign-ins/index.ts';
-import { isOn, turn, type Deps } from './utils/keepalive.ts';
-import { resetOf, rollingOf } from './utils/plan.ts';
+import { isOn, turn, type Deps, type Provider } from './utils/keepalive.ts';
+import { rollingOf, UNKNOWN, usageOf } from './utils/plan.ts';
 
 export class KeepaliveDepsService extends Context.Service<KeepaliveDepsService, Deps>()(
   'agentlab/keepalive/KeepaliveDepsService',
@@ -17,6 +17,13 @@ export class KeepaliveDepsService extends Context.Service<KeepaliveDepsService, 
       const run = (yield* Runner).promise;
       const signIns = yield* SignInsService;
       const triage = yield* ChatsTriageService;
+      // a provider's accounts in the pool that the owner hasn't paused; none: it goes by its own sign-in
+      const pooled = async (driver: string) => {
+        const { flow } = rollingOf(driver);
+        const { accounts } = await run(signIns.pool.state);
+        return accounts.filter((a) => a.provider === flow && !a.disabled);
+      };
+      const inPool = async (p: Provider) => (await pooled(p.driver)).find((a) => a.name === p.account);
       return {
         now: () => Date.now(),
         enabled: () => isOn(ctx.paths.settings),
@@ -25,25 +32,30 @@ export class KeepaliveDepsService extends Context.Service<KeepaliveDepsService, 
         },
         providers: async () => {
           const resolved = await run(ctx.t3.client().providers);
-          return resolved
-            .filter((r) => HEADLESS.includes(r.driver))
-            .map((r) => ({
-              instance: r.instance,
-              driver: r.driver,
-              model: r.tiers.quick.model,
-              level: levelOf(r.tiers.quick, 'lowest'), // the lowest effort the quick tier's model offers
-            }));
+          const out: Provider[] = [];
+          for (const r of resolved.filter((one) => HEADLESS.includes(one.driver))) {
+            const names = (await pooled(r.driver)).map((a) => a.name);
+            for (const account of names.length ? names : [''])
+              out.push({
+                instance: r.instance,
+                account,
+                driver: r.driver,
+                model: r.tiers.quick.model,
+                level: levelOf(r.tiers.quick, 'lowest'), // the lowest effort the quick tier's model offers
+              });
+          }
+          return out;
         },
-        signedIn: async (driver) => {
-          const { flow } = rollingOf(driver);
+        signedIn: async (p) => {
+          if (p.account) return (await inPool(p))?.problem === '';
+          const { flow } = rollingOf(p.driver);
           return flow ? (await signIns.signIns.status(flow)).signedIn : true;
         },
-        resetAt: async (driver) => {
-          const { flow, label } = rollingOf(driver);
-          const pool = await run(signIns.pool.state);
-          return resetOf(pool.accounts, flow, label, Date.now()); // the pool's `resetsAt` is epoch ms (seconds only on the wire)
+        usage: async (p) => (p.account ? usageOf(await inPool(p), rollingOf(p.driver).label, Date.now()) : UNKNOWN),
+        call: (p, prompt) => {
+          const aim = p.account ? signIns.pool.aimedAt(rollingOf(p.driver).flow, p.account) : undefined;
+          return run(triage.call(p.driver, p.model, p.level, prompt, [], aim));
         },
-        call: (p, prompt) => run(triage.call(p.driver, p.model, p.level, prompt)),
         warn: (message) => {
           ctx.log.warn(message);
         },

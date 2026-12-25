@@ -88,7 +88,7 @@ const GROUP_ICON: Record<JobGroup, string> = {
 
 const GROUP_FOOT: Partial<Record<JobGroup, string>> = {
   waiting: 'Next in line, or held until someone resumes them.',
-  delayed: 'Each waits on something (the usage limit, a set time) and starts by itself.',
+  delayed: 'Nothing is late: each starts by itself at its time, or once what it waits for is over.',
   retrying: 'A try failed; the next one comes by itself.',
   failed: 'Out of tries. Retry once what stopped it is fixed.',
   done: `The ${DONE_SHOWN} most recent.`,

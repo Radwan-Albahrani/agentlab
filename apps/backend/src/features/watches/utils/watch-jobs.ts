@@ -20,7 +20,8 @@ const Step = Id.extend({
   sinceMs: z.number().optional(), // a job queued before ms (`since`, seconds) starts its chat's clock again
 });
 const HitStep = Step.extend({ hitId: z.string().min(1) });
-const short = (id: string) => id.replace(/-[a-z0-9]+$/, '').replace(/-(\d+)$/, '#$1');
+// "#7 (acme-api)": the number first, as a phone cuts a job's title short
+const short = (id: string) => id.replace(/-[a-z0-9]+$/, '').replace(/^(.+)-(\d+)$/, '#$2 ($1)');
 const opts = {
   attempts: 3,
   backoff: { type: 'exponential' as const, delay: 30_000 },

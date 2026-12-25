@@ -535,26 +535,31 @@ export class Upstream {
   private keepaliveView(agent: string): KeepaliveView {
     const enabled = this.keepalive[agent] ?? false;
     const now = Date.now();
+    const at = (hours: number) => (enabled ? now + hours * 3600_000 : null);
+    const claude = {
+      instance: 'claudeAgent',
+      account: '',
+      driver: 'claudeAgent',
+      model: 'claude-haiku-5-5',
+      last: null,
+      signedIn: true,
+      tries: 0,
+      runsUntil: null,
+      fullUntil: null,
+    };
     return {
       enabled,
       providers: [
+        { ...claude, account: 'sara@example.com', runsUntil: now + 3 * 3600_000, next: at(3) },
+        { ...claude, account: 'team@example.com', next: enabled ? now : null },
+        { ...claude, account: 'lab@example.com', fullUntil: now + 50 * 3600_000, next: at(5) },
         {
-          instance: 'claudeAgent',
-          driver: 'claudeAgent',
-          model: 'claude-haiku-5-5',
-          last: null,
-          next: enabled ? now : null,
-          signedIn: true,
-          tries: 0,
-        },
-        {
+          ...claude,
           instance: 'codex',
           driver: 'codex',
           model: 'gpt-daybreak-red-latest',
           last: enabled ? { at: now - 12 * 60_000, ok: true, reason: null } : null,
-          next: enabled ? now + 4.8 * 3600_000 : null,
-          signedIn: true,
-          tries: 0,
+          next: at(4.8),
         },
       ],
     };

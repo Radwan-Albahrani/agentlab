@@ -12,7 +12,7 @@ export type JobGroup = 'running' | 'waiting' | 'delayed' | 'retrying' | 'failed'
 export const GROUPS: { key: JobGroup; title: string; icon: string }[] = [
   { key: 'running', title: 'Running', icon: 'play' },
   { key: 'waiting', title: 'Waiting', icon: 'clock' },
-  { key: 'delayed', title: 'Delayed', icon: 'clock' },
+  { key: 'delayed', title: 'Scheduled', icon: 'clock' },
   { key: 'retrying', title: 'Retrying', icon: 'refresh' },
   { key: 'failed', title: 'Failed', icon: 'alert' },
   { key: 'done', title: 'Done', icon: 'check' },
@@ -62,7 +62,7 @@ export function stateLabel(j: JobView): string {
     cancelling: 'Cancelling',
     waiting: 'Waiting',
     paused: 'Paused',
-    delayed: 'Waiting',
+    delayed: j.why ? 'Waiting' : 'Scheduled',
     retrying: 'Retrying',
     failed: 'Failed',
     cancelled: 'Cancelled',
@@ -85,7 +85,7 @@ export function stateWords(j: JobView, now = Date.now()): string {
       return j.why ? capitalize(j.why) : 'Paused';
     case 'delayed':
       if (j.why) return `Waiting for ${j.why}${j.nextTryAt ? ` · until ${at(j.nextTryAt)}` : ''}`;
-      return 'Set to start later';
+      return j.nextTryAt ? `Starts ${at(j.nextTryAt)}` : 'Set to start later';
     case 'retrying':
       return `Try ${j.attempt + 1} of ${j.attempts}${j.nextTryAt ? ` at ${at(j.nextTryAt)}` : ''}${j.failedReason ? ` · last: ${reasonLine(j.failedReason)}` : ''}`;
     case 'failed':
@@ -108,14 +108,11 @@ export function clockAt(ms: number, now = Date.now()): string {
   return sameDay ? timeOfDay(ms) : clock(ms);
 }
 
-/** When it was queued, then when it starts, started or ended: "queued 2:41 PM · starts 3:03 PM". */
+/** When it was queued, then when it started or ended: "queued 2:41 PM · started 3:03 PM". */
 export function timeline(j: JobView, now = Date.now()): string {
   const t = (ms: number) => clockAt(ms, now);
   const queued = `queued ${t(j.createdAt)}`;
   switch (j.state) {
-    case 'delayed':
-      // a wait's end is in its state words already
-      return j.nextTryAt && !j.why ? `${queued} · starts ${t(j.nextTryAt)}` : queued;
     case 'retrying':
       return j.nextTryAt ? `${queued} · next try ${t(j.nextTryAt)}` : queued;
     case 'active':
@@ -127,6 +124,7 @@ export function timeline(j: JobView, now = Date.now()): string {
       return j.finishedAt ? `${queued} · ended ${t(j.finishedAt)}` : queued;
     case 'waiting':
     case 'paused':
+    case 'delayed': // when it starts is in its state words
       return queued;
   }
 }
@@ -153,7 +151,7 @@ export function filtered(jobs: HubJob[], f: JobFilter): HubJob[] {
   );
 }
 
-/** The jobs by group, in the page's order: running and waiting oldest first (next up on top), the rest newest first,
+/** The jobs by group, in the page's order: running and waiting oldest first, scheduled soonest first (next up on top), the rest newest first,
  * and only the recent finished ones. */
 export function grouped(jobs: HubJob[]): [JobGroup, HubJob[]][] {
   const out: [JobGroup, HubJob[]][] = [];
@@ -161,7 +159,11 @@ export function grouped(jobs: HubJob[]): [JobGroup, HubJob[]][] {
     const of = jobs.filter((j) => groupOf(j) === g.key);
     if (!of.length) continue;
     const oldestFirst = g.key === 'running' || g.key === 'waiting';
-    const sorted = [...of].toSorted((a, b) => (oldestFirst ? jobTime(a) - jobTime(b) : jobTime(b) - jobTime(a)));
+    const starts = (j: HubJob) => j.nextTryAt ?? Infinity;
+    const sorted =
+      g.key === 'delayed'
+        ? of.toSorted((a, b) => (starts(a) === starts(b) ? 0 : starts(a) - starts(b)))
+        : of.toSorted((a, b) => (oldestFirst ? jobTime(a) - jobTime(b) : jobTime(b) - jobTime(a)));
     out.push([g.key, g.key === 'done' ? sorted.slice(0, DONE_SHOWN) : sorted]);
   }
   return out;

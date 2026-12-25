@@ -66,6 +66,12 @@ describe('jobs', () => {
     ]);
   });
 
+  it('lists the scheduled ones soonest first, one with no time last', () => {
+    const at = (id: string, nextTryAt: number | null) => job(id, 'delayed', { nextTryAt });
+    const list = [at('none', null), at('late', NOW + 9000), at('soon', NOW + 1000)];
+    expect(grouped(list).map(([g, js]) => [g, js.map((j) => j.id)])).toEqual([['delayed', ['soon', 'late', 'none']]]);
+  });
+
   it('filters by where, kind and state', () => {
     const list = [job('a', 'failed'), job('b', 'failed', { source: 'host', name: 'update' }), job('c', 'active')];
     expect(filtered(list, { where: 'host', kind: '', group: '' }).map((j) => j.id)).toEqual(['b']);
@@ -96,10 +102,7 @@ describe('jobs', () => {
   it('says when a job was queued apart from when it starts, started or ended, as clock times', () => {
     const t = (ms: number) => clockAt(ms, NOW);
     const queued = NOW - 22 * 60_000;
-    expect(timeline(job('a', 'delayed', { createdAt: queued, nextTryAt: NOW + 3_600_000 }), NOW)).toBe(
-      `queued ${t(queued)} · starts ${t(NOW + 3_600_000)}`,
-    );
-    // a wait's end is said by its state words already
+    // when it starts is said by its state words already
     const limit = job('b', 'delayed', { createdAt: queued, why: 'the usage limit', nextTryAt: NOW + 60_000 });
     expect(timeline(limit, NOW)).toBe(`queued ${t(queued)}`);
     expect(timeline(job('c', 'active', { createdAt: queued, startedAt: NOW - 60_000 }), NOW)).toBe(
@@ -108,7 +111,8 @@ describe('jobs', () => {
     expect(timeline(job('d', 'completed', { createdAt: queued, finishedAt: NOW }), NOW)).toBe(
       `queued ${t(queued)} · ended ${t(NOW)}`,
     );
-    expect(stateWords(job('e', 'delayed', { nextTryAt: NOW + 60_000 }), NOW)).toBe('Set to start later');
+    expect(stateWords(job('e', 'delayed', { nextTryAt: NOW + 60_000 }), NOW)).toMatch(/^Starts \d/);
+    expect(stateWords(job('f', 'delayed', { nextTryAt: null }), NOW)).toBe('Set to start later');
     // another day says its weekday
     expect(clockAt(NOW - 3 * 86_400_000, NOW)).toMatch(/^[A-Z][a-z]{2}/);
   });

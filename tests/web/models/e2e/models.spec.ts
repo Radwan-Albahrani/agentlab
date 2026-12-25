@@ -19,9 +19,9 @@ async function look(page: Page, info: TestInfo, state: string) {
   }
 }
 
-// Models: the usage window pings are off until the owner turns them on, then each provider shows its last and next ping.
+// Models: the usage window pings are off until the owner turns them on, then each account shows its window or its pings.
 
-test('keeping the usage windows running: off at first, on shows each provider’s last and next ping', async ({
+test('keeping the usage windows running: off at first, on shows each account’s window or its pings', async ({
   page,
 }, info) => {
   const errors = await guard(page);
@@ -30,11 +30,13 @@ test('keeping the usage windows running: off at first, on shows each provider’
   const main = page.getByRole('main');
   const toggle = main.getByRole('switch', { name: 'Keep usage windows running' });
   await expect(toggle).not.toBeChecked();
-  await expect(main.getByText('Providers')).toHaveCount(0);
+  await expect(main.getByText('sara@example.com')).toHaveCount(0);
   await look(page, info, 'off');
   await toggle.click();
   await expect(toggle).toBeChecked();
   await expect(main.getByText(/Last\sping\s12\smin\sago · Next\sping\sin\s4\sh\s48\smin/)).toBeVisible();
+  await expect(main.getByText(/^Window\sruns\suntil/)).toBeVisible();
+  await expect(main.getByText(/^Out\sof\susage\suntil/)).toBeVisible();
   await expect(main.getByText(/Not pinged yet · Next\sping\snow · claude-haiku-5-5/)).toBeVisible();
   await look(page, info, 'on');
   await toggle.click();

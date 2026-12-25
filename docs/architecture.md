@@ -63,7 +63,12 @@ words read by code (`jobs`, `cancel 2`, `cancel all reviews` then `yes`), which 
 
 Usage windows (opt-in, per agent, the Models page): a subscription's rolling window starts on its first request, so with
 `usage_keepalive` on each provider T3 lists and that is signed in gets one `usage-ping` job on the agent's queue
-(`features/keepalive`), one per instance under its id so a redeploy adds none. The job asks the provider's quick tier
+(`features/keepalive`), one per instance under its id so a redeploy adds none. A provider served by the account pool gets
+one per account the owner hasn't paused: each ping goes to the pool's address for that account (`/tc-acct/<its id>`), as
+one through the pool's own address only reaches the account in use. An account whose window already runs isn't pinged,
+nor one whose week is used up; it is looked at again when that ends, at the latest a window later. TeamClaude's own
+warmer stays off: it knows no used-up week, skips Codex, and its `claude` reads the pool's address from the owner's
+settings, so every ping would land on the account in use. The job asks the provider's quick tier
 (`T3Client.providers`, Token efficiency mode counted as on) for one word through the headless call, no tools and no
 saved session, so nothing reaches a T3 chat list, then delays itself to just after the reset the account pool's usage
 data names, else a window later (a provider's window and sign-in are a row of data in `plan.ts`, 5 h when unlisted). A

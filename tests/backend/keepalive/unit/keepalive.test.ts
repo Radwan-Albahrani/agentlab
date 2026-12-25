@@ -22,7 +22,7 @@ import {
   nextPing,
   PING_PROMPT,
   reconcile,
-  resetOf,
+  restUntil,
   rollingOf,
   SIGNED_OUT_LOOK_MS,
   step,
@@ -31,16 +31,32 @@ import {
   type Deps,
   type PingData,
   type Provider,
+  UNKNOWN,
+  type Usage,
+  usageOf,
   usagePing,
 } from '#backend/src/features/keepalive/index.ts';
 
 const NOW = 1_800_000_000_000; // epoch ms
 const WINDOW_MS = 5 * HOUR_MS;
 
-const claude: Provider = { instance: 'claudeAgent', driver: 'claudeAgent', model: 'claude-haiku-5-5', level: 'low' };
-const codex: Provider = { instance: 'codex', driver: 'codex', model: 'gpt-daybreak-red-latest', level: 'low' };
+const claude: Provider = {
+  instance: 'claudeAgent',
+  account: '',
+  driver: 'claudeAgent',
+  model: 'claude-haiku-5-5',
+  level: 'low',
+};
+const codex: Provider = {
+  instance: 'codex',
+  account: '',
+  driver: 'codex',
+  model: 'gpt-daybreak-red-latest',
+  level: 'low',
+};
 const unknown: Provider = {
   instance: 'antigravity',
+  account: '',
   driver: 'antigravity',
   model: 'gemini-3.8-flash-low',
   level: undefined,
@@ -50,7 +66,7 @@ interface World {
   on: boolean;
   providers: Provider[];
   signedOut: Set<string>;
-  resets: Record<string, number | null>; // epoch ms, by driver
+  usage: Record<string, Usage>; // by account, or driver for one with none
   answer: { ok: boolean; text: string } | Error;
   called: { provider: Provider; prompt: string }[];
   warned: string[];
@@ -61,7 +77,7 @@ function world(): World {
     on: true,
     providers: [claude, codex, unknown],
     signedOut: new Set(),
-    resets: {},
+    usage: {},
     answer: { ok: true, text: 'ok' },
     called: [],
     warned: [],
@@ -76,8 +92,8 @@ function depsOf(w: World): Deps {
       w.on = on;
     },
     providers: () => Promise.resolve(w.providers),
-    signedIn: (driver) => Promise.resolve(!w.signedOut.has(driver)),
-    resetAt: (driver) => Promise.resolve(w.resets[driver] ?? null),
+    signedIn: (p) => Promise.resolve(!w.signedOut.has(p.account || p.driver)),
+    usage: (p) => Promise.resolve(w.usage[p.account || p.driver] ?? UNKNOWN),
     call: (provider, prompt) => {
       w.called.push({ provider, prompt });
       return w.answer instanceof Error ? Promise.reject(w.answer) : Promise.resolve(w.answer);
@@ -88,7 +104,7 @@ function depsOf(w: World): Deps {
   };
 }
 
-const fresh = (p: Provider): PingData => ({ instance: p.instance, last: null, tries: 0 });
+const fresh = (p: Provider): PingData => ({ instance: p.instance, account: p.account, last: null, tries: 0 });
 
 describe('the plan', () => {
   test('a known reset still ahead: just after it; otherwise a window from now', () => {
@@ -110,22 +126,42 @@ describe('the plan', () => {
       windows: [{ label: '5 hours', used: 10, resetsAt: NOW + 2 * HOUR_MS }],
       ...over,
     });
-    const reset = resetOf([account({})], 'claude', '5 hours', NOW);
-    expect(reset).toBe(NOW + 2 * HOUR_MS);
-    expect(nextPing(NOW, reset, WINDOW_MS) - NOW).toBe(2 * HOUR_MS + AFTER_RESET_MS);
-    // the account requests go to counts first; a disabled one, one that needs a sign-in, another provider and a stale reset don't
-    const windows = (resetsAt: number | null) => [{ label: '5 hours', used: 1, resetsAt }];
-    const accounts = [
-      account({ name: 'later', windows: windows(NOW + 4 * HOUR_MS) }),
-      account({ name: 'current', current: true, windows: windows(NOW + 3 * HOUR_MS) }),
-      account({ name: 'off', disabled: true, windows: windows(NOW + HOUR_MS) }),
-      account({ name: 'broken', problem: 'Needs a new sign-in.', windows: windows(NOW + HOUR_MS) }),
-      account({ name: 'codex', provider: 'codex', windows: windows(NOW + HOUR_MS) }),
-    ];
-    expect(resetOf(accounts, 'claude', '5 hours', NOW)).toBe(NOW + 3 * HOUR_MS);
-    expect(resetOf([account({ windows: windows(NOW - HOUR_MS) })], 'claude', '5 hours', NOW)).toBeNull();
-    expect(resetOf([account({ windows: windows(null) })], 'claude', '5 hours', NOW)).toBeNull();
-    expect(resetOf([account({})], 'claude', 'Week', NOW)).toBeNull();
+    const { runsUntil } = usageOf(account({}), '5 hours', NOW);
+    expect(runsUntil).toBe(NOW + 2 * HOUR_MS);
+    expect(nextPing(NOW, runsUntil, WINDOW_MS) - NOW).toBe(2 * HOUR_MS + AFTER_RESET_MS);
+    const windows = (resetsAt: number | null) => ({ windows: [{ label: '5 hours', used: 1, resetsAt }] });
+    expect(usageOf(account(windows(NOW - HOUR_MS)), '5 hours', NOW)).toEqual(UNKNOWN); // a stale reset says nothing
+    expect(usageOf(account(windows(null)), '5 hours', NOW)).toEqual(UNKNOWN);
+    expect(usageOf(undefined, '5 hours', NOW)).toEqual(UNKNOWN);
+  });
+
+  test('a used-up week is out of usage until it resets; a used-up model week or a nearly full one is not', () => {
+    const at = NOW + 48 * HOUR_MS;
+    const week = (used: number, label = 'Week') =>
+      usageOf(
+        {
+          name: 'a',
+          provider: 'claude',
+          disabled: false,
+          current: false,
+          problem: '',
+          resting: '',
+          windows: [{ label, used, resetsAt: at }],
+        },
+        '5 hours',
+        NOW,
+      ).fullUntil;
+    expect([week(100), week(99.9), week(100, 'Fable week')]).toEqual([at, null, null]);
+  });
+
+  test('an account whose window runs, or with a used-up week, rests until then, a window at most', () => {
+    const rest = (over: Partial<Usage>) => restUntil(NOW, { ...UNKNOWN, ...over }, WINDOW_MS);
+    expect(rest({})).toBeNull();
+    expect(rest({ runsUntil: NOW + HOUR_MS })).toBe(NOW + HOUR_MS + AFTER_RESET_MS);
+    expect(rest({ runsUntil: NOW + HOUR_MS, fullUntil: NOW + 2 * HOUR_MS })).toBe(NOW + 2 * HOUR_MS + AFTER_RESET_MS);
+    const long = rest({ fullUntil: NOW + 48 * HOUR_MS });
+    expect(long).toBe(NOW + WINDOW_MS + AFTER_RESET_MS);
+    expect(long).toBeLessThan(NOW + farAheadMs()); // or each reconcile would put it back to ping now
   });
 
   test('a ping further ahead than the longest window plus a margin is out of reach', () => {
@@ -154,13 +190,41 @@ describe('a ping', () => {
     expect(done.next).toBe(NOW + WINDOW_MS);
   });
 
-  test('a reset time that is known: the next ping is just after it', async () => {
+  test('a reset time known once it pinged: the next ping is just after it', async () => {
     const w = world();
-    w.resets['claudeAgent'] = NOW + 3 * HOUR_MS;
-    const done = await step(depsOf(w), fresh(claude));
-    expect(done.next).toBe(NOW + 3 * HOUR_MS + AFTER_RESET_MS);
+    const deps = depsOf(w);
+    const starts: Deps['call'] = (p, prompt) => {
+      w.usage['claudeAgent'] = { runsUntil: NOW + 3 * HOUR_MS, fullUntil: null };
+      return deps.call(p, prompt);
+    };
+    expect((await step({ ...deps, call: starts }, fresh(claude))).next).toBe(NOW + 3 * HOUR_MS + AFTER_RESET_MS);
     // another provider's reset is not this one's
-    expect((await step(depsOf(w), fresh(codex))).next).toBe(NOW + WINDOW_MS);
+    expect((await step(deps, fresh(codex))).next).toBe(NOW + WINDOW_MS);
+  });
+
+  test('every account of the pool is pinged for itself, but one running already or out of usage is never called', async () => {
+    const w = world();
+    const of = (account: string): Provider => ({ ...claude, account });
+    w.providers = ['idle', 'running', 'used up'].map(of);
+    w.usage = {
+      running: { runsUntil: NOW + HOUR_MS, fullUntil: null },
+      'used up': { runsUntil: null, fullUntil: NOW + 3 * HOUR_MS },
+    };
+    const next = [];
+    for (const p of w.providers) next.push((await step(depsOf(w), { ...fresh(p), tries: 2 })).next);
+    expect(w.called.map((c) => c.provider.account)).toEqual(['idle']);
+    expect(next).toEqual([NOW + WINDOW_MS, NOW + HOUR_MS + AFTER_RESET_MS, NOW + 3 * HOUR_MS + AFTER_RESET_MS]);
+    expect(w.warned).toEqual([]);
+    // its week is over: it is warm again
+    w.usage = {};
+    await step(depsOf(w), fresh(of('used up')));
+    expect(w.called.at(-1)?.provider.account).toBe('used up');
+  });
+
+  test('usage that can’t be read is no reason not to ping', async () => {
+    const w = world();
+    const done = await step({ ...depsOf(w), usage: () => Promise.reject(new Error('pool down')) }, fresh(claude));
+    expect([w.called.length, done.next]).toEqual([1, NOW + WINDOW_MS]);
   });
 
   test('a failed ping is recorded and tried again after a backoff that grows, never at once', async () => {
@@ -257,6 +321,21 @@ describe.skipIf(!socket)('the jobs, on a real queue', () => {
     ]);
   });
 
+  test('one job per account of a pooled provider, each shown with its own window', async () => {
+    const w = world();
+    w.providers = ['a@example.com', 'b@example.com'].map((account) => ({ ...claude, account }));
+    w.usage['b@example.com'] = { runsUntil: null, fullUntil: NOW + HOUR_MS };
+    for (let i = 0; i < 2; i++) await reconcile(queue, depsOf(w));
+    const made = await jobs();
+    expect(made.map((j) => (j.data as PingData).account).toSorted()).toEqual(['a@example.com', 'b@example.com']);
+    expect(made.some((j) => String(j.id).includes('example'))).toBe(false); // no account name in an id
+    const shown = await view(queue, depsOf(w));
+    expect(shown.providers.map((p) => [p.account, p.fullUntil])).toEqual([
+      ['a@example.com', null],
+      ['b@example.com', NOW + HOUR_MS],
+    ]);
+  });
+
   test('a provider that is not signed in is shown as signed out', async () => {
     const w = world();
     w.providers = [claude];
@@ -301,8 +380,14 @@ describe.skipIf(!socket)('the jobs, on a real queue', () => {
   test('a job pings, then delays itself to just after the reset, keeping what it did', async () => {
     const w = world();
     w.providers = [claude];
-    w.resets['claudeAgent'] = NOW + 2 * HOUR_MS;
-    const deps = depsOf(w);
+    const calm = depsOf(w);
+    const deps: Deps = {
+      ...calm,
+      call: (p, prompt) => {
+        w.usage['claudeAgent'] = { runsUntil: NOW + 2 * HOUR_MS, fullUntil: null };
+        return calm.call(p, prompt);
+      },
+    };
     const worker = workerOf(
       'agent',
       [

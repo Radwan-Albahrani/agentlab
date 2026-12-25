@@ -170,6 +170,23 @@ describe('the account pool', () => {
     expect(readdirSync(dirname(ctx.paths.teamclaude))).toEqual(['teamclaude.json']);
   });
 
+  test('a call is aimed at one account by its ids, or its name while they are not known', () => {
+    const ctx = testCtx();
+    mkdirSync(dirname(ctx.paths.teamclaude), { recursive: true });
+    const accounts = [
+      { name: 'a@x', type: 'oauth', accountUuid: 'u1', orgUuid: 'o1' },
+      { name: 'a@x', type: 'oauth', provider: 'codex', accountUuid: 'u2' }, // the same name on another provider
+      { name: 'b@x', type: 'oauth' },
+    ];
+    writeFileSync(ctx.paths.teamclaude, JSON.stringify({ accounts }));
+    expect(pool.aimedAt(ctx, 'claude', 'a@x').url).toBe(`${pool.URL}/tc-acct/u1%2Fo1`);
+    expect(pool.aimedAt(ctx, 'codex', 'a@x').codex).toEqual([
+      '-c',
+      `model_providers.agentlab_pool.base_url="${pool.URL}/tc-acct/u2/backend-api/codex"`,
+    ]);
+    expect(pool.aimedAt(ctx, 'claude', 'b@x').url).toBe(`${pool.URL}/tc-acct/b%40x`);
+  });
+
   test('every TeamClaude call goes through the wrapper', () => {
     expect(Object.values(pool.FLOWS).every((f) => f.login.startsWith('agent-teamclaude '))).toBe(true);
     expect(
