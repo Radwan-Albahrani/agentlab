@@ -17,3 +17,6 @@ export function useMedia(query: string): boolean {
 
 /** The sidebar layout (the kit's desktop: 900px and up). */
 export const useWide = () => useMedia('(min-width: 900px)');
+
+/** The narrowest phones (under 360px). */
+export const useNarrow = () => useMedia('(max-width: 359px)');

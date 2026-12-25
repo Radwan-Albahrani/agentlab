@@ -189,20 +189,33 @@ export function accountsAnswer(body: unknown, status = 200): { code: number; out
   return { code: 0, out: `${JSON.stringify(body)}\n${status}` };
 }
 
-export const EVERY_CHAT_CLEANUP: ChatCleanup = {
-  helpers: true,
-  reviews: true,
-  started: true,
-  own: true,
-  copies: true,
-  files: true,
-};
+// The cleanup with `chats`' kinds and the rest set, everything else kept and off.
+export const chatCleanup = (
+  chats: Partial<ChatCleanup['chats']> = {},
+  rest: Partial<Omit<ChatCleanup, 'chats'>> = {},
+): ChatCleanup => ({ ...NO_CHAT_CLEANUP, ...rest, chats: { ...NO_CHAT_CLEANUP.chats, ...chats } });
 
-// An agent whose owner switched `on` those cleanups; every other call is `other`'s to answer.
+const gone = (days: number) => ({ action: 'delete', days }) as const;
+
+// Every kind on: helpers' and reviews' chats deleted after a week, agentlab's others after a month, a person's archived.
+export const EVERY_CHAT_CLEANUP: ChatCleanup = chatCleanup(
+  {
+    helpers: gone(7),
+    reviews: gone(7),
+    watches: gone(30),
+    tasks: gone(30),
+    runs: gone(30),
+    other: gone(30),
+    own: { action: 'archive', days: 30 },
+  },
+  { copies: true, files: { ...NO_CHAT_CLEANUP.files, on: true } },
+);
+
+// An agent whose owner set the cleanup to `rules`; every other call is `other`'s to answer.
 export const switchedOn =
-  (other: (cmd: string[]) => { code: number; out: string }, on: Partial<ChatCleanup> = EVERY_CHAT_CLEANUP) =>
+  (other: (cmd: string[]) => { code: number; out: string }, rules: ChatCleanup = EVERY_CHAT_CLEANUP) =>
   (cmd: string[]): { code: number; out: string } =>
-    cmd.at(-1)?.endsWith('/api/t3/chat-cleanup') ? accountsAnswer({ ...NO_CHAT_CLEANUP, ...on }) : other(cmd);
+    cmd.at(-1)?.endsWith('/api/t3/chat-cleanup') ? accountsAnswer(rules) : other(cmd);
 
 // Its answer to contracts' `runtime.worktrees`: when each worktree's last chat finished (epoch ms; null while one is
 // live). The agent's wire holds epoch seconds.

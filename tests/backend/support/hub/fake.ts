@@ -342,7 +342,7 @@ export class Upstream {
   accountsKeys: [string, string][] = []; // each call on an agent's Accounts app: the agent and the key it carried
   modelSettings: Record<string, ModelSettings> = {}; // each agent's saved model settings (Token efficiency mode on by default)
   keepalive: Record<string, boolean> = {}; // whether each agent keeps its usage windows running (off by default)
-  chatCleanup: Record<string, ChatCleanup> = {}; // each agent's saved chat cleanup switches (all off by default)
+  chatCleanup: Record<string, ChatCleanup> = {}; // each agent's saved chat cleanup (all kept by default)
   docketListeners: string[] = []; // which of Docket's listeners each call reached
 
   onboarding(agent: string): Page['onboarding'] {
@@ -588,12 +588,12 @@ export class Upstream {
       this.modelSettings[agent] = input;
       return Promise.resolve(modelsView(this.modelSettings[agent] ?? DEFAULT_SETTINGS));
     });
-    const switches = () => Promise.resolve(this.chatCleanup[agent] ?? NO_CHAT_CLEANUP);
-    serve(app, accounts.chatCleanup, switches);
+    const cleanup = () => Promise.resolve(this.chatCleanup[agent] ?? NO_CHAT_CLEANUP);
+    serve(app, accounts.chatCleanup, cleanup);
     serve(app, accounts.saveChatCleanup, (input) => {
       did('/api/chat-cleanup', input);
       this.chatCleanup[agent] = input;
-      return switches();
+      return cleanup();
     });
     serve(app, accounts.keepalive, () => Promise.resolve(this.keepaliveView(agent)));
     serve(app, accounts.qaKits, () => Promise.resolve(this.qaKits()));

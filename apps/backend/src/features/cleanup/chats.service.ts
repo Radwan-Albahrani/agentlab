@@ -1,6 +1,8 @@
 // The cleanup of T3's old chats, in the host agent and in each agent: their Accounts apps delete and archive them
 // (retention.service.ts), a batch per call. The host says which chats its companions still work on.
 import { join } from 'node:path';
+import type { ChatCleanup } from '@agentlab/core/chat-cleanup';
+import { CHAT_KINDS, type ChatKind } from '@agentlab/core/cleanup-rules';
 import type { CleanupItem } from '@agentlab/core/host';
 import { runtime } from '@agentlab/core/runtime';
 import { companionChats } from '@agentlab/platform/companion';
@@ -9,11 +11,24 @@ import { Context, Effect, Layer } from 'effect';
 import { askAccounts } from '@/core/accounts-client.ts';
 import { HostContext, type Host } from '@/core/host-context.ts';
 import type { RetentionDone } from './retention.service.ts';
-import { anyChatsOn } from './utils/retention.ts';
-import { HELPER_DAYS, TRANSCRIPT_DAYS } from './utils/sessions.ts';
-import { switchesOf } from './utils/switches.ts';
+import { anyChatsOn, type Act } from './utils/retention.ts';
+import { rulesOf } from './utils/rules.ts';
 
 export const RUN_CAP = 300; // chats one run deletes or archives in an agent: a backlog goes over several runs
+
+// what each kind of chat is called in the report
+const CALLED: Readonly<Record<ChatKind, string>> = {
+  helpers: 'old helper chat',
+  reviews: 'old review chat',
+  watches: 'old watch chat',
+  tasks: 'old companion task chat',
+  runs: 'old board run chat',
+  other: 'old agentlab chat',
+  own: 'of your chats', // counted as "3 of your chats"
+};
+const ACTED: Readonly<Record<Act, string>> = { archive: 'archived', delete: 'deleted' };
+
+const called = (kind: ChatKind, n: number): string => (kind === 'own' ? `${n} ${CALLED.own}` : plural(n, CALLED[kind]));
 
 export interface CleanupChats {
   readonly tidy: (agent: string, cid: string | null, dry: boolean) => Effect.Effect<CleanupItem[]>;
@@ -35,26 +50,36 @@ export class CleanupChatsService extends Context.Service<CleanupChatsService, Cl
       return out;
     };
 
-    const retired = (agent: string, cid: string | null, dry: boolean): Effect.Effect<CleanupItem[]> =>
+    const retired = (
+      agent: string,
+      cid: string | null,
+      dry: boolean,
+      rules: ChatCleanup,
+    ): Effect.Effect<CleanupItem[]> =>
       Effect.promise(async () => {
         const said = companions(agent);
         const items: CleanupItem[] = [];
         const item = (name: string, outcome: CleanupItem['outcome'], why: string): void => {
           items.push({ kind: 'chats', agent, name, outcome, why, bytes: 0 });
         };
-        const total = { helpers: 0, reviews: 0, started: 0, archived: 0 };
+        const total = new Map<ChatKind, Record<Act, number>>();
+        let acted = 0;
         let kept: RetentionDone['kept'] = {};
         let stopped = '';
         try {
           for (let first = true, more = true; more; first = false) {
-            const max = RUN_CAP - total.helpers - total.reviews - total.started - total.archived;
+            const max = RUN_CAP - acted;
             const got = await askAccounts(host, agent, cid, runtime.retention, { apply: !dry, max, ...said });
             if (first) kept = got.kept;
-            const n = got.helpers + got.reviews + got.started + got.archived;
-            total.helpers += got.helpers;
-            total.reviews += got.reviews;
-            total.started += got.started;
-            total.archived += got.archived;
+            let n = 0;
+            for (const kind of CHAT_KINDS) {
+              const of = got.done[kind];
+              if (!of) continue;
+              const sum = total.get(kind) ?? { archive: 0, delete: 0 };
+              total.set(kind, { archive: sum.archive + of.archive, delete: sum.delete + of.delete });
+              n += of.archive + of.delete;
+            }
+            acted += n;
             stopped = got.stopped;
             more = got.more && n > 0 && n < max;
           }
@@ -63,31 +88,24 @@ export class CleanupChatsService extends Context.Service<CleanupChatsService, Cl
           item('old chats', 'skipped', `the agent couldn't say: ${String(error).slice(0, 200)}`);
         }
         const did = dry ? 'would be ' : '';
-        if (total.helpers)
-          item(`${plural(total.helpers, 'old helper chat')} ${did}deleted`, 'cleaned', `quiet ${HELPER_DAYS} days`);
-        if (total.reviews)
-          item(`${plural(total.reviews, 'old review chat')} ${did}deleted`, 'cleaned', `quiet ${HELPER_DAYS} days`);
-        if (total.started)
-          item(
-            `${plural(total.started, 'old chat')} agentlab started ${did}deleted`,
-            'cleaned',
-            `quiet ${TRANSCRIPT_DAYS} days`,
-          );
-        if (total.archived)
-          item(
-            `${total.archived} of your chats ${did}archived`,
-            'cleaned',
-            `quiet ${TRANSCRIPT_DAYS} days; unarchive one in T3 to have it back`,
-          );
+        for (const [kind, of] of total)
+          for (const act of ['delete', 'archive'] as const)
+            if (of[act])
+              item(
+                `${called(kind, of[act])} ${did}${ACTED[act]}`,
+                'cleaned',
+                `quiet ${plural(rules.chats[kind].days, 'day')}` +
+                  (act === 'archive' ? '; unarchive one in T3 to have it back' : ''),
+              );
         for (const [why, n] of Object.entries(kept)) item(plural(n, 'chat'), 'skipped', `kept: ${why}`);
         if (stopped) item('old chats', 'failed', `stopped until the next run: ${stopped}`);
         return items;
       });
 
-    // asked first: an older agent would delete chats its owner never switched on
+    // asked first: an older agent would delete chats its owner never turned on
     const tidy = (agent: string, cid: string | null, dry: boolean): Effect.Effect<CleanupItem[]> =>
-      Effect.flatMap(switchesOf(host, agent, cid), (on) =>
-        anyChatsOn(on) ? retired(agent, cid, dry) : Effect.succeed([]),
+      Effect.flatMap(rulesOf(host, agent, cid), (rules) =>
+        anyChatsOn(rules) ? retired(agent, cid, dry, rules) : Effect.succeed([]),
       );
 
     return { tidy };

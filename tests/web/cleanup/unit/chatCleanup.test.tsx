@@ -3,13 +3,13 @@ import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { NO_CHAT_CLEANUP, type ChatCleanup } from '@agentlab/core/chat-cleanup';
 import { useChatCleanup, useSaveChatCleanup } from '@/features/cleanup/api/chatCleanup';
-import { chatCleanupLine } from '@/features/cleanup/utils/chatCleanup';
+import { chatCleanupLine, ruleValue, type CleanupChange } from '@/features/cleanup/utils/chatCleanup';
 import { ApiProvider } from '@/shared/api/provider';
 import { FeedbackContext, type Feedback } from '@/shared/hooks/feedback';
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 
-// A hub holding the switches, whose saves answer only when the test lets them.
+// A hub holding the setting, whose saves answer only when the test lets them.
 function hub() {
   let saved: ChatCleanup = NO_CHAT_CLEANUP;
   const sends: { body: ChatCleanup; answer: (refusal?: string) => void }[] = [];
@@ -40,12 +40,12 @@ async function screen() {
   await waitFor(() => {
     expect(view.result.current.read.data).toBeDefined();
   });
-  const tap = (which: keyof ChatCleanup, on = true) => {
+  const save = (change: CleanupChange) => {
     act(() => {
-      view.result.current.save(which, on);
+      view.result.current.save(change);
     });
   };
-  return { view, tap, toast, shown: () => view.result.current.read.data };
+  return { view, save, toast, shown: () => view.result.current.read.data };
 }
 
 const answer = async (h: ReturnType<typeof hub>, n: number, refusal?: string) => {
@@ -57,18 +57,21 @@ const answer = async (h: ReturnType<typeof hub>, n: number, refusal?: string) =>
   });
 };
 
-describe('the chat cleanup switches', () => {
-  it('keeps both of two quick taps, on screen and saved', async () => {
+const helpers: CleanupChange = { chats: { helpers: { action: 'delete', days: 10 } } };
+const own: CleanupChange = { chats: { own: { action: 'archive', days: 45 } } };
+const both: ChatCleanup = { ...NO_CHAT_CLEANUP, chats: { ...NO_CHAT_CLEANUP.chats, ...helpers.chats, ...own.chats } };
+
+describe('saving the chat cleanup', () => {
+  it('keeps both of two quick saves, on screen and saved', async () => {
     const h = hub();
     const s = await screen();
-    s.tap('helpers');
-    s.tap('own');
-    const both = { ...NO_CHAT_CLEANUP, helpers: true, own: true };
+    s.save(helpers);
+    s.save(own);
     await waitFor(() => {
       expect(s.shown()).toEqual(both);
     });
     await answer(h, 0);
-    expect(s.shown()).toEqual(both); // the first answer doesn't undo the second tap
+    expect(s.shown()).toEqual(both); // the first answer doesn't undo the second save
     await answer(h, 1);
     await waitFor(() => {
       expect(h.saved()).toEqual(both);
@@ -77,14 +80,14 @@ describe('the chat cleanup switches', () => {
     expect(s.toast).not.toHaveBeenCalled();
   });
 
-  it('puts a refused switch back and says why, keeping the one tapped after it', async () => {
+  it('puts a refused change back and says why, keeping the one made after it', async () => {
     const h = hub();
     const s = await screen();
-    s.tap('files');
+    s.save({ files: { ...NO_CHAT_CLEANUP.files, on: true } });
     await waitFor(() => {
       expect(h.sends).toHaveLength(1);
     });
-    s.tap('copies');
+    s.save({ copies: true });
     await answer(h, 0, 'The agent did not answer.');
     await answer(h, 1);
     const copies = { ...NO_CHAT_CLEANUP, copies: true };
@@ -95,24 +98,31 @@ describe('the chat cleanup switches', () => {
     expect(s.toast).toHaveBeenCalledWith('The agent did not answer.', true);
   });
 
-  it('sends a tap made while the switches are read again, not the old ones over it', async () => {
+  it('sends a change made while the setting is read again, not the old one over it', async () => {
     const h = hub();
     const s = await screen();
-    s.tap('helpers');
-    s.tap('own');
+    s.save(helpers);
+    s.save(own);
     await act(() => s.view.result.current.read.refetch()); // the hub doesn't have either yet
     await answer(h, 0);
     await answer(h, 1);
     await waitFor(() => {
-      expect(h.saved()).toEqual({ ...NO_CHAT_CLEANUP, helpers: true, own: true });
+      expect(h.saved()).toEqual(both);
     });
     await waitFor(() => {
       expect(s.shown()).toEqual(h.saved());
     });
   });
 
-  it('says how many are on', () => {
+  it('says what a kind does and how many kinds are cleaned', () => {
+    expect(ruleValue({ action: 'keep', days: 7 })).toBe('Keep');
+    expect(ruleValue({ action: 'archive', days: 30 })).toBe('Archive, 30 days');
+    expect(ruleValue({ action: 'delete', days: 1 })).toBe('Delete, 1 day');
     expect(chatCleanupLine(NO_CHAT_CLEANUP)).toBe('Off');
-    expect(chatCleanupLine({ ...NO_CHAT_CLEANUP, own: true, files: true })).toBe('2 on');
+    expect(chatCleanupLine({ ...NO_CHAT_CLEANUP, copies: true })).toBe('Files only');
+    expect(chatCleanupLine(both)).toBe('2 kinds of chat');
+    expect(chatCleanupLine({ ...NO_CHAT_CLEANUP, chats: { ...NO_CHAT_CLEANUP.chats, ...own.chats } })).toBe(
+      '1 kind of chat',
+    );
   });
 });

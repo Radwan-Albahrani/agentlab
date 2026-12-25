@@ -26,7 +26,7 @@ import {
   type Copy,
 } from './utils/copies.ts';
 import type { Proc } from './utils/procs.ts';
-import { switchesOf } from './utils/switches.ts';
+import { rulesOf } from './utils/rules.ts';
 import { CleanupWalkService, type Walk } from './walk.service.ts';
 
 // Where to look: the agent's folder, who it is, and what says a session is in use (undefined when it can't say).
@@ -248,7 +248,7 @@ export class CleanupCopiesService extends Context.Service<CleanupCopiesService, 
 
     // The place swept when its owner switched copies on.
     const switched = (place: CopyPlace, cid: string | null, dry: boolean): Effect.Effect<CleanupItem[]> =>
-      Effect.flatMap(switchesOf(host, place.agent, cid), (on) => (on.copies ? sweep(place, dry) : Effect.succeed([])));
+      Effect.flatMap(rulesOf(host, place.agent, cid), (on) => (on.copies ? sweep(place, dry) : Effect.succeed([])));
 
     return {
       sweep,

@@ -653,7 +653,8 @@ describe('links an agent planted', () => {
     symlinkSync(outside, join(root, 'home/.claude'));
     const sessions = CleanupSessionsService.make({} as Host, scanOf);
     const nobody = { own: new Set<string>(), helpers: new Set<string>() };
-    expect(await Effect.runPromise(sessions.old(root, nobody, 30, now))).toEqual({ helpers: [], others: [] });
+    const days = { helpers: 7, others: 30 };
+    expect(await Effect.runPromise(sessions.old(root, nobody, days, now))).toEqual({ helpers: [], others: [] });
     expect(await Effect.runPromise(sessions.state(root, now))).toEqual([]);
     await clear(root, [join(root, 'home/.claude/projects/-x/keep.jsonl')], false);
     expect(existsSync(bait)).toBe(true);

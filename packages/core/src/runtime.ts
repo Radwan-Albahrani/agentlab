@@ -6,6 +6,7 @@
 // epoch seconds (wire-time.ts: the agent and its readers hold ms); a watch mark is T3's own time text, compared as text.
 import { z } from 'zod';
 import { ChatCleanup } from './chat-cleanup.ts';
+import { CHAT_KINDS } from './cleanup-rules.ts';
 import { call, Done } from './rpc.ts';
 import { fromWireSeconds, fromWireSecondsOrNull, wireSeconds, wireSecondsOrNull } from './wire-time.ts';
 
@@ -225,12 +226,13 @@ export const runtime = {
       helpers: z.array(z.string()).optional(),
     }),
   }),
-  // which chat cleanups the owner turned on: the host asks before it cleans (an older agent has no such call: all off)
+  // what the owner lets the cleanup do: the host asks before it cleans (an older agent has no such call, or answers in
+  // another shape: nothing)
   chatCleanup: call({ method: 'GET', path: '/api/t3/chat-cleanup', input: z.object({}), output: ChatCleanup }),
   // old chats deleted or archived, a batch at a time (Accounts' cleanup has the rule). `apply` false only counts what
   // would go; `max` caps what one batch acts on; `open`: the chats of companions' open tasks; `reviews`: those of their
-  // reviews; `unread`: the companions that couldn't say. The counts are of what was (or would be) done; `kept` counts the other chats by why. `more`:
-  // another batch has work; `stopped`: why T3 ended it early ('' none).
+  // reviews; `unread`: the companions that couldn't say. `done` counts what was (or would be) done, by kind of chat;
+  // `kept` counts the other chats by why. `more`: another batch has work; `stopped`: why T3 ended it early ('' none).
   retention: call({
     method: 'POST',
     path: '/api/t3/retention',
@@ -242,10 +244,7 @@ export const runtime = {
       unread: z.array(z.string()),
     }),
     output: z.object({
-      helpers: z.number(),
-      reviews: z.number(),
-      started: z.number(),
-      archived: z.number(),
+      done: z.partialRecord(z.enum(CHAT_KINDS), z.object({ archive: z.number(), delete: z.number() })),
       kept: z.record(z.string(), z.number()),
       more: z.boolean(),
       stopped: z.string(),

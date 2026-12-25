@@ -18,14 +18,13 @@ import {
   CODEX_SESSIONS,
   codexSession,
   daysOf,
-  HELPER_DAYS,
+  sessionDays,
   STATE_DAYS,
   STATE_FOLDERS,
-  TRANSCRIPT_DAYS,
-  TRANSCRIPT_FULL_DAYS,
   type ChatSessions,
+  type SessionDays,
 } from './utils/sessions.ts';
-import { switchesOf } from './utils/switches.ts';
+import { rulesOf } from './utils/rules.ts';
 import { CleanupWalkService, type Walk } from './walk.service.ts';
 
 // One session's files and folder, and when any of them was last written to (epoch ms).
@@ -41,7 +40,7 @@ export interface OldSessions {
 
 export interface CleanupSessions {
   // The sessions under the agent's folder `root` past their days, each with all its files.
-  readonly old: (root: string, chats: ChatSessions, days?: number, now?: number) => Effect.Effect<OldSessions>;
+  readonly old: (root: string, chats: ChatSessions, days: SessionDays, now?: number) => Effect.Effect<OldSessions>;
   // What Claude Code left beside its sessions, untouched for STATE_DAYS.
   readonly state: (root: string, now?: number) => Effect.Effect<string[]>;
   readonly host: (dry: boolean) => Effect.Effect<CleanupItem[]>;
@@ -102,7 +101,7 @@ export class CleanupSessionsService extends Context.Service<CleanupSessionsServi
       return out;
     };
 
-    const old: CleanupSessions['old'] = (root, chats, days = TRANSCRIPT_DAYS, now = Date.now()) =>
+    const old: CleanupSessions['old'] = (root, chats, days, now = Date.now()) =>
       Effect.sync(() => {
         const out: OldSessions = { helpers: [], others: [] };
         const all = [
@@ -145,7 +144,7 @@ export class CleanupSessionsService extends Context.Service<CleanupSessionsServi
       agent: string,
       cid: string | null,
       dry: boolean,
-      days: number,
+      full: boolean,
       known?: (path: string) => number | undefined,
     ): Effect.Effect<CleanupItem[]> =>
       Effect.gen(function* tidying() {
@@ -154,17 +153,18 @@ export class CleanupSessionsService extends Context.Service<CleanupSessionsServi
           Effect.map(scan.clear(root, paths, dry, known), ([, bytes]) => {
             if (paths.length) out.push({ kind: 'files', agent, name, outcome: 'cleaned', why, bytes });
           });
-        const on = (yield* switchesOf(host, agent, cid)).files;
-        const chats = on ? yield* chatsOf(agent, cid) : undefined;
+        const rule = (yield* rulesOf(host, agent, cid)).files;
+        const chats = rule.on ? yield* chatsOf(agent, cid) : undefined;
         if (chats) {
+          const days = sessionDays(rule, full);
           const found = yield* old(root, chats, days);
           for (const [sessions, whose, kept] of [
-            [found.helpers, "helpers' chats and deleted ones", HELPER_DAYS],
-            [found.others, 'chats no person started, or T3 no longer has', days],
+            [found.helpers, "helpers' chats and deleted ones", days.helpers],
+            [found.others, 'chats no person started, or T3 no longer has', days.others],
           ] as const) {
             const name = `Claude's and Codex's files of ${plural(sessions.length, 'old chat')}`;
             const paths = sessions.flatMap((s) => s.paths);
-            yield* add(paths, name, `${whose}, untouched ${Math.min(kept, days)} days`);
+            yield* add(paths, name, `${whose}, untouched ${plural(kept, 'day')}`);
           }
         }
         const left = yield* state(root);
@@ -178,10 +178,9 @@ export class CleanupSessionsService extends Context.Service<CleanupSessionsServi
       host: (dry) =>
         Effect.suspend(() => {
           const ha = host.cluster().host_agent;
-          return ha?.folder ? tidy(ha.folder, ha.id, null, dry, TRANSCRIPT_DAYS) : Effect.succeed([]);
+          return ha?.folder ? tidy(ha.folder, ha.id, null, dry, false) : Effect.succeed([]);
         }),
-      agent: (agent, cid, root, dry, full, known) =>
-        tidy(root, agent, cid, dry, full ? TRANSCRIPT_FULL_DAYS : TRANSCRIPT_DAYS, known),
+      agent: (agent, cid, root, dry, full, known) => tidy(root, agent, cid, dry, full, known),
     };
   }
 
