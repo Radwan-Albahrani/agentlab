@@ -42,10 +42,10 @@ export {
   Tag,
   Textarea,
   Tile,
-  useKeyboardUp,
   type SwipeAction,
   type Tone,
 } from 'liquid-glass-ui-sdk';
+export { useKeyboardUp } from './hooks/useKeyboardUp';
 export { ChipMenu, RowChipGroup, SheetChip, ToggleChip } from './ChipMenu';
 export { Group } from './Group';
 export { QuickActions } from './QuickActions';

@@ -170,6 +170,7 @@ interface FakeRuns {
   answers: [run: string, ask: string, yes: boolean, text: string | undefined][];
   passed: [run: string, text: string][];
   stops: [run: string, by: string][];
+  closed: string[]; // why each run stopped with nothing left to do
   letGo: [run: string, text: string][];
   followed: string[]; // taken back
   reviews: ReviewAsk[];
@@ -196,6 +197,7 @@ function fakeRuns(): { runs: FakeRuns; port: FixRuns } {
     answers: [],
     passed: [],
     stops: [],
+    closed: [],
     letGo: [],
     followed: [],
     reviews: [],
@@ -215,8 +217,9 @@ function fakeRuns(): { runs: FakeRuns; port: FixRuns } {
       runs.passed.push([id, text]);
       return Promise.resolve();
     },
-    stop: (id, by) => {
+    stop: (id, by, closes) => {
       runs.stops.push([id, by]);
+      if (closes) runs.closed.push(closes);
       return Promise.resolve();
     },
     letGo: (id, text) => {
@@ -665,15 +668,20 @@ const BROKE = {
 };
 
 // The triage chat hands over a verdict for each issue, named by the ref the prompt gives it (the hit's id, without the watch's).
-function triage(id: string, ...issues: [hit: string, verdict: string, summary: string, issue?: string][]): void {
+interface TriageMore {
+  issue?: string;
+  body?: string;
+  fixed_by?: number;
+}
+function triage(id: string, ...issues: [hit: string, verdict: string, summary: string, more?: string | TriageMore][]) {
   rig.handOver((file) => [
     file,
     {
-      issues: issues.map(([hit, verdict, summary, issue]) => ({
+      issues: issues.map(([hit, verdict, summary, more]) => ({
         ref: hit.slice(id.length + 1),
         verdict,
         summary,
-        ...(issue && { issue }),
+        ...(typeof more === 'string' ? { issue: more } : more),
       })),
     },
   ]);
@@ -3323,6 +3331,51 @@ describe('a colleague’s fix the watch adopts', () => {
     expect(task).toContain('one already merged');
     expect(task).toContain('"Adopt #<its number>? <why it fixes it>"');
     expect(task).toContain('post nothing on it');
+  });
+
+  test('a PR triage says already fixes the issue is followed with no run and no card; the owner hears it once', async () => {
+    const id = await released();
+    await checked(id, { ...verdict('working'), broke: [BROKE] });
+    const hit = (store.hitsOf(rig.d, id).find((h) => !h.claim) as store.HitRow).id;
+    triage(id, [hit, 'ours', 'The retry drops the key.', { fixed_by: COLLEAGUE }]);
+    await engine.wake(rig.d, { watchId: id }, noop);
+    rig.gh['api user'] = 'sara-gh';
+    rig.gh[`pr view ${COLLEAGUE}`] = colleaguePr({ state: 'MERGED', mergedBy: { login: 'sara-gh' } });
+    const before = notices().length;
+    await engine.fix(rig.d, { watchId: id, hitId: hit }, noop);
+    expect([rig.runs.starts, rig.runs.stops, store.hitRow(rig.d, hit)?.fixState]).toEqual([[], [], 'merged']);
+    expect(notices().length).toBe(before + 1);
+    expect(notices().at(-1)?.[1]).toContain('is already merged');
+  });
+
+  test('a PR triage named that can’t be the fix starts a run', async () => {
+    const id = await released();
+    await checked(id, { ...verdict('working'), broke: [BROKE] });
+    const hit = (store.hitsOf(rig.d, id).find((h) => !h.claim) as store.HitRow).id;
+    triage(id, [hit, 'ours', 'The retry drops the key.', { fixed_by: COLLEAGUE }]);
+    await engine.wake(rig.d, { watchId: id }, noop);
+    rig.gh[`pr view ${COLLEAGUE}`] = colleaguePr({ state: 'CLOSED' });
+    await engine.fix(rig.d, { watchId: id, hitId: hit }, noop);
+    expect(rig.runs.starts).toHaveLength(1);
+    expect(notices().at(-1)?.[1]).toContain('Drafting a fix');
+  });
+
+  test('the card carries the text triage wrote for someone who knows nothing, and so does the run’s task', async () => {
+    const id = await released();
+    await checked(id, { ...verdict('working'), broke: [BROKE] });
+    const hit = (store.hitsOf(rig.d, id).find((h) => !h.claim) as store.HitRow).id;
+    triage(id, [hit, 'ours', 'Same cause.', { body: 'Customers are charged twice when a payment is retried.' }]);
+    await engine.wake(rig.d, { watchId: id }, noop);
+    await engine.fix(rig.d, { watchId: id, hitId: hit }, noop);
+    const start = rig.runs.starts[0];
+    expect(start?.body).toStartWith('Customers are charged twice when a payment is retried.');
+    expect(start?.body).not.toContain('Same cause.');
+    expect(start?.task).toContain('Customers are charged twice when a payment is retried.');
+  });
+
+  test('the run stopped for another PR closes its card saying which', async () => {
+    await adopted();
+    expect(rig.runs.closed.at(-1)).toContain(`Being fixed by https://github.com/acme/api/pull/${COLLEAGUE}`);
   });
 
   test('an open PR of a colleague is verified, adopted and reviewed with nothing posted on it; the owner is offered the Merge pinned to its commit', async () => {

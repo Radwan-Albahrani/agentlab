@@ -848,6 +848,57 @@ for (const width of [390, 320])
     expect(errors).toEqual([]);
   });
 
+const bottom = (box: { y: number; height: number } | null) => (box ? box.y + box.height : 0);
+
+for (const width of [390, 320])
+  test(`a phone at ${width}: the Status sheet shows no shortcut keys, and reaches the screen's foot though iOS still reports a keyboard that is gone @phone @keyboard`, async ({
+    page,
+  }, info) => {
+    test.skip(!isPhone(info));
+    await fresh(page);
+    await fakeKeyboard(page);
+    await page.setViewportSize({ width, height: 812 });
+    await open(page, undefined, '/docket/ENG-1');
+    const composer = page.getByRole('region', { name: 'Comment on the issue' });
+    await expect(composer).toBeVisible();
+    const sheet = page.getByRole('dialog', { name: 'Status' });
+    const openSheet = async () => {
+      await page
+        .getByRole('main')
+        .getByRole('button', { name: /^Status/ })
+        .first()
+        .tap();
+      await expect(sheet.getByRole('button', { name: 'Backlog', exact: true })).toBeVisible();
+    };
+    // its box once it rests
+    const rested = async () => {
+      let was = '';
+      await expect
+        .poll(async () => {
+          const now = JSON.stringify(await sheet.boundingBox());
+          const still = now === was;
+          was = now;
+          return still;
+        })
+        .toBe(true);
+      return was;
+    };
+    await openSheet();
+    const usual = await rested();
+    if (shots) await page.screenshot({ path: `${shots}/status-sheet-usual-${width}-${info.project.name}.png` });
+    await sheet.getByRole('button', { name: 'Cancel', exact: true }).tap();
+    await expect(sheet).toBeHidden();
+    await page.evaluate(() => {
+      // the smaller viewport stays reported, with no keyboard drawn and no field in focus
+      (window as unknown as { testKeyboard: (px: number) => void }).testKeyboard(200);
+      document.querySelector('[data-test-keyboard]')?.remove();
+    });
+    await expect.poll(async () => Math.round(bottom(await composer.boundingBox()))).toBe(812);
+    await openSheet();
+    expect(await rested()).toBe(usual);
+    if (shots) await page.screenshot({ path: `${shots}/status-sheet-${width}-${info.project.name}.png` });
+  });
+
 test('a desktop row hovered keeps its swipe actions out of sight: its own Agent chip and status mark stay in reach @one-theme', async ({
   page,
 }) => {

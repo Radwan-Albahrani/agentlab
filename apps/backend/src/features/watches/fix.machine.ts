@@ -35,6 +35,8 @@ export type Adopted = z.infer<typeof Adopted>;
 export const FixContext = z.looseObject({
   verdict: z.enum(['', 'ours', 'not_ours', 'noise']),
   summary: z.string(), // triage's words: what broke and why
+  body: z.string().default(''), // the issue's text, written for someone who knows nothing of the watch
+  fixedBy: z.number().default(0), // the PR triage says already fixes it, taken instead of starting a run (0: none)
   pr: FixPr.nullable(),
   sha: z.string(), // the commit the review saw (the head when it was opened, without a review): the merge takes only it
   review: z.enum(['', 'approve', 'changes', 'none']),
@@ -59,8 +61,15 @@ export const FixContext = z.looseObject({
 export type FixContext = z.infer<typeof FixContext>;
 
 export type FixEvent =
-  | { type: 'verdict'; verdict: 'ours' | 'not_ours' | 'noise'; summary: string; card?: string } // card: the issue filed for one that isn't ours
-  | { type: 'covered'; by: string; summary: string } // ours too, but the fix PR of the hit `by` fixes it together
+  | {
+      type: 'verdict';
+      verdict: 'ours' | 'not_ours' | 'noise';
+      summary: string;
+      card?: string;
+      body?: string;
+      fixedBy?: number;
+    } // card: the issue filed for one that isn't ours
+  | { type: 'covered'; by: string; summary: string; body?: string } // ours too, but the fix PR of the hit `by` fixes it together
   | { type: 'pr_opened'; pr: FixPr; sha: string }
   | { type: 'adopted'; pr: FixPr; sha: string; by: string; title: string } // an open PR of someone else fixes it
   | { type: 'adopted_merged'; pr: FixPr; sha: string; by: string; title: string; mergedBy: string } // a PR that fixes it is already merged
@@ -119,12 +128,23 @@ export const fixMachine = setup({
     back: assign(({ context }) => ({ run: context.leftRun, leftRun: '', adopted: null, pr: null, sha: '' })),
     verdict: assign(({ event }) =>
       event.type === 'verdict'
-        ? { verdict: event.verdict, summary: event.summary.slice(0, 2000), card: event.card ?? '' }
+        ? {
+            verdict: event.verdict,
+            summary: event.summary.slice(0, 2000),
+            card: event.card ?? '',
+            body: event.body ?? '',
+            fixedBy: event.fixedBy ?? 0,
+          }
         : {},
     ),
     covered: assign(({ event }) =>
       event.type === 'covered'
-        ? { verdict: 'ours' as const, summary: event.summary.slice(0, 2000), coveredBy: event.by }
+        ? {
+            verdict: 'ours' as const,
+            summary: event.summary.slice(0, 2000),
+            body: event.body ?? '',
+            coveredBy: event.by,
+          }
         : {},
     ),
     pr: assign(({ event }) => (event.type === 'pr_opened' ? { pr: event.pr, sha: event.sha } : {})),
@@ -168,6 +188,8 @@ export const fixMachine = setup({
   context: {
     verdict: '',
     summary: '',
+    body: '',
+    fixedBy: 0,
     pr: null,
     sha: '',
     review: '',

@@ -102,6 +102,7 @@ export function freshFacts(): Facts {
     asked: '',
     passed: false,
     ended: '',
+    closes: '',
     reports: 0,
     owed: 0,
     turns: {},

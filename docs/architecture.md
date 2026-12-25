@@ -1101,7 +1101,10 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   a draft PR. A companion with a GitHub App reviews it when there is one (the `handovers` review flow), else a review
   chat of the agent's own, and findings and failing CI go back to the run's chat until nothing is left. The watch reads
   the run once a minute, decides what it asks (a plan's OK, a question) and passes to the owner only what nobody else
-  can answer (on the card, or in the watch's chat), and tells them once the fix is reviewed and green. The PR must be in
+  can answer (on the card, or in the watch's chat), and tells them once the fix is reviewed and green. The card's text is
+  triage's, written for someone who knows nothing of the watch. An issue triage finds fixed already by a pull request
+  starts no run and files no card: that PR is followed. A run the watch stops because nothing is left to fix says why in
+  a comment on its card, which is canceled (`closes` of the run's report). The PR must be in
   the watched repository, opened after the watch started and authored by the owner's login. The run starts without
   waiting for Docket: filing its card is a step of the run, asked under the run's id until Docket answers (a lost reply
   gives back the same card), and a late card is brought to the run's current state. The Merge button is offered only

@@ -354,7 +354,7 @@ export class DocketMcpIssuesMcp extends Context.Service<DocketMcpIssuesMcp, { re
         stop_work: {
           title: 'Stop work',
           description:
-            "Stop the running run of an issue on your owner's agents' board. Its worktree is kept; resume_work goes on with it.",
+            "Stop the running run of an issue on your owner's agents' board. Its worktree is kept; resume_work goes on with it. When nothing is left to do (fixed already, not a problem), comment why, then move it to Canceled.",
           needs: ['start_work'],
           input: z.object({ issue: ISSUE }),
           run: (who, args) =>

@@ -228,7 +228,7 @@ export function PropSheet({
           value: s.id,
           label: s.name,
           icon: <StatusMark status={s} decorative />,
-          hint: i < 9 ? String(i + 1) : undefined,
+          shortcut: i < 9 ? String(i + 1) : undefined,
         }))}
         onPick={(status) => onChange({ status })}
       />
@@ -242,7 +242,7 @@ export function PropSheet({
           value: String(p),
           label: PRIORITY_LABEL[p],
           icon: <PriorityIcon priority={p} label={PRIORITY_LABEL[p]} decorative />,
-          hint: String(i),
+          shortcut: String(i),
         }))}
         onPick={(v) => onChange({ priority: Number(v) as DocketCard['priority'] })}
       />

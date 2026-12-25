@@ -144,6 +144,22 @@ describe('starting a followed run', () => {
     expect(w.link.got.at(-1)).toMatchObject({ stage: 'stopped', caughtUp: true, halt: { state: 'halted' } });
   });
 
+  test('one stopped with nothing left to do says why once its chats are settled, and not when it is started again', async () => {
+    const { w } = await world();
+    await follow(w);
+    await w.look();
+    await w.do('stop', stopRun('run1', 'the watch', 'Fixed already by #9.'));
+    await w.later('30 minutes');
+    const closing = w.link.got.filter((r) => 'closes' in r);
+    expect(closing.map((r) => [r.stage, r.closes])).toEqual([['stopped', 'Fixed already by #9.']]);
+    await w.do('start', startRun({ ...dispatch(), runId: 'run1' }));
+    await w.look();
+    await w.do('stop', stopRun('run1', 'owner'));
+    await w.later('30 minutes');
+    expect(w.link.got.at(-1)).toMatchObject({ stage: 'stopped' });
+    expect(w.link.got.at(-1)).not.toHaveProperty('closes');
+  });
+
   test('one over for a week is no longer filed', async () => {
     const { w, filed, filing } = await world('down');
     await follow(w);

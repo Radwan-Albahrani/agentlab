@@ -2,6 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import { Button, Sheet, SheetContent, SheetTitle } from 'liquid-glass-ui-sdk';
 import { font, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
 import { useSyncExternalStore, type ReactNode } from 'react';
+import { useTyping } from './hooks/useKeyboardUp';
 import { useWide } from './hooks/useMedia';
 import { DeskDialog } from './DeskDialog';
 
@@ -68,7 +69,8 @@ export function FormSheet({
   children: ReactNode;
 }) {
   const wide = useWide();
-  const cover = useSyncExternalStore(watchViewport, keyboardCover, () => 0);
+  const covered = useSyncExternalStore(watchViewport, keyboardCover, () => 0);
+  const cover = useTyping() ? covered : 0;
   const cancel = () => {
     if (onCancel) onCancel();
     else onOpenChange(false);

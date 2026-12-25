@@ -187,6 +187,13 @@ export const Triage = z.object({
         ref: z.string().min(1).max(200),
         verdict: z.enum(['ours', 'not_ours', 'noise']),
         summary: z.string().min(1).max(2000), // what broke and why, in two or three sentences
+        // one that is the PR's: its issue's text, for people and agents who know nothing of the watch
+        body: z
+          .string()
+          .default('')
+          .transform((text) => text.slice(0, 10_000)),
+        // the number of the pull request that already fixes it, open or merged (0: none known)
+        fixed_by: z.number().int().positive().nullable().catch(null).default(null),
         // the Docket issue the watch's chat filed for one that isn't the PR's; anything that isn't an identifier is none
         issue: z
           .string()

@@ -1,8 +1,8 @@
 import * as stylex from '@stylexjs/stylex';
-import { useKeyboardUp } from 'liquid-glass-ui-sdk';
 import { colors, layer, media, space } from 'liquid-glass-ui-sdk/tokens.stylex';
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useKeyboardUp } from './hooks/useKeyboardUp';
 
 // A phone's composer pinned to the foot of the screen, as Linear's and Messages' are: in the tab bar's place while
 // reading, riding on the keyboard while typing, its formatting keys under it then. Placed the kit's KeyboardToolbar's
