@@ -1,10 +1,10 @@
 // The rules for Claude's and Codex's own files of each chat (sessions.service.ts removes them). T3 keeps every chat's
 // text, so an old chat stays readable and searchable without them; they are what lets a chat go on. So a chat a person
-// started keeps them as long as T3 has the chat, a helper's (a delegated task, a subagent) and a deleted chat's (a review
-// after its week) go after a week, and the rest (chats other programs started, sessions T3 never had) after a month, sooner while storage fills up.
-export const TRANSCRIPT_DAYS = 30;
-export const TRANSCRIPT_FULL_DAYS = 14; // the same while storage fills
-export const HELPER_DAYS = 7;
+// started keeps them as long as T3 has the chat. With the owner's files cleanup on, a helper's (a delegated task, a
+// subagent) and a deleted chat's go after its days, and the rest (chats other programs started, sessions T3 never had)
+// after theirs, both sooner while storage fills up.
+import type { FilesRule } from '@agentlab/core/chat-cleanup';
+
 export const STATE_DAYS = 30; // what Claude Code writes beside its sessions
 
 export const CLAUDE_PROJECTS = 'home/.claude/projects'; // under the agent's folder: <project>/<session>.jsonl, <session>/
@@ -45,8 +45,19 @@ export function claudeSession(name: string, dir: boolean): string | undefined {
 
 export const codexSession = (name: string): string => CODEX_NAME.exec(name)?.[1] ?? name;
 
+// The days of each group of sessions, in an agent whose storage is filling up no longer than `fullDays`.
+export interface SessionDays {
+  helpers: number; // helpers' chats and deleted ones
+  others: number;
+}
+
+export function sessionDays(rule: FilesRule, full: boolean): SessionDays {
+  const shorter = (days: number): number => (full ? Math.min(days, rule.fullDays) : days);
+  return { helpers: shorter(rule.deletedDays), others: shorter(rule.days) };
+}
+
 // How many days a session stays after it was last written to; undefined: always.
-export function daysOf(session: string, chats: ChatSessions, days: number): number | undefined {
+export function daysOf(session: string, chats: ChatSessions, days: SessionDays): number | undefined {
   if (chats.own.has(session)) return undefined;
-  return chats.helpers.has(session) ? Math.min(HELPER_DAYS, days) : days;
+  return chats.helpers.has(session) ? days.helpers : days.others;
 }

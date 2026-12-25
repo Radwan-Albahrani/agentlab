@@ -67,6 +67,7 @@ export {
   Text,
   Tiles,
   Wraps,
+  EndLines,
 } from './layout';
 export { LiveCard, LivePin } from './LiveCard';
 export { UsageBars, type UsageWindow } from './UsageBars';
@@ -109,5 +110,5 @@ export { revealRow } from 'liquid-glass-ui-sdk';
 export { ColorPicker, RingMark } from './Swatches';
 export { useEvent } from './hooks/useEvent';
 export { useFolded } from './hooks/useFolded';
-export { useMedia, useWide } from './hooks/useMedia';
+export { useMedia, useNarrow, useWide } from './hooks/useMedia';
 export { useNow, useNowFor } from './hooks/useNow';

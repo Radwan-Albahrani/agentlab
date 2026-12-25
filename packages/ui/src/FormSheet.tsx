@@ -53,6 +53,7 @@ export function FormSheet({
   danger,
   onSubmit,
   onCancel,
+  initialFocus = 'textarea, input',
   children,
 }: {
   open: boolean;
@@ -66,6 +67,8 @@ export function FormSheet({
   onSubmit: () => void;
   /** Asked before closing with something typed: resolve false to stay. */
   onCancel?: () => void;
+  /** What is focused as it opens: a phone's keyboard comes up for a field, so a sheet of choices names a choice. */
+  initialFocus?: string;
   children: ReactNode;
 }) {
   const wide = useWide();
@@ -83,7 +86,7 @@ export function FormSheet({
         onClose={cancel}
         title={title}
         width="sm"
-        initialFocus="textarea, input"
+        initialFocus={initialFocus}
         onSubmit={(e) => {
           e.preventDefault();
           if (canSubmit && !busy) onSubmit();
@@ -107,7 +110,7 @@ export function FormSheet({
       {/* with the keyboard up, the whole sheet fits above it: its fields and its button stay in sight */}
       <SheetContent
         material="solid"
-        initialFocus="textarea, input"
+        initialFocus={initialFocus}
         data-perf="sheet"
         style={cover ? { height: `calc(100dvh - ${cover}px - 56px)`, marginBottom: cover + 8 } : undefined}
       >

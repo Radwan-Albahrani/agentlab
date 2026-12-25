@@ -1,5 +1,5 @@
-// The Accounts app's routes for the chat cleanups, the owner's key: the switches (the hub saves them, the host's cleanup
-// asks them) and old chats' retention.
+// The Accounts app's routes for the chat cleanups, the owner's key: what they do (the hub saves it, the host's cleanup
+// asks it) and old chats' retention.
 import { accounts } from '@agentlab/core/accounts';
 import { runtime } from '@agentlab/core/runtime';
 import { serve } from '@agentlab/platform/rpc/fastify';

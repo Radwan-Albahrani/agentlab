@@ -1,17 +1,20 @@
 // Old T3 chats deleted or archived by T3's own commands, in the agent's Accounts app (utils/retention.ts has the rule),
-// only the kinds the owner switched on: one at a time with a gap, each judged again right before, stopping at T3's first failure or slow answer. Whose a chat
-// is and whether its work is over come from runs.db, T3's database and the host's word on the companions.
+// as the owner set for each kind: one at a time with a gap, each judged again right before, stopping at T3's first
+// failure or slow answer. What kind a chat is and whether its work is over come from runs.db, T3's database and the
+// host's word on the companions.
 import type { Input, Output } from '@agentlab/core';
+import type { ChatKind } from '@agentlab/core/cleanup-rules';
 import { PR_OPEN, type runtime } from '@agentlab/core/runtime';
 import { WATCH_OVER } from '@agentlab/core/watch';
 import { DAY_MS } from '@agentlab/platform/utils/time';
-import type { T3Refused, T3Unreachable } from '@agentlab/t3';
+import type { T3Chat, T3Refused, T3Unreachable } from '@agentlab/t3';
 import { sql, type SQL } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import { AgentCtx } from '@/core/agent-ctx.ts';
 import { Database } from '@/core/database.ts';
 import { readChatCleanup } from '@/features/agent-settings/index.ts';
-import { anyChatsOn, inOrder, OFF, verdicts, type RetentionChat } from './utils/retention.ts';
+import type { ChatPurpose } from '@/features/chats/index.ts';
+import { anyChatsOn, inOrder, OFF, verdicts, type Act, type RetentionChat } from './utils/retention.ts';
 
 export type RetentionAsk = Input<(typeof runtime)['retention']>;
 export type RetentionDone = Output<(typeof runtime)['retention']>;
@@ -34,10 +37,10 @@ export class CleanupRetentionService extends Context.Service<
     const threads = (query: SQL): string[] =>
       db.all<{ thread: string | null }>(query).flatMap((r) => (r.thread ? [r.thread] : []));
 
-    // What runs.db says: the chats agentlab started, the companion of each it started for one, and why a chat's work
-    // is not over.
+    // What runs.db says: the chats agentlab started, by kind, the companion of each it started for one, and why a chat's
+    // work is not over.
     const records = () => {
-      const started = db.all<{ thread: string; companion: string | null; purpose: string }>(
+      const started = db.all<{ thread: string; companion: string | null; purpose: ChatPurpose }>(
         sql`select thread_id as thread, companion_id as companion, purpose from chats`,
       );
       const over = sql.join(
@@ -45,12 +48,19 @@ export class CleanupRetentionService extends Context.Service<
         sql`, `,
       );
       const watched = sql`select id from watches where state not in (${over})`;
-      const ours = new Set([
-        ...started.map((r) => r.thread),
-        ...threads(sql`select thread from watches union select setup as thread from watches`),
-        ...threads(sql`select thread from watch_checks union select thread from watch_check_chats`),
-        ...threads(sql`select thread from mentions union select thread from qa_kit_runs`),
-      ]);
+      const of = (...purposes: ChatPurpose[]): string[] =>
+        started.filter((r) => purposes.includes(r.purpose)).map((r) => r.thread);
+      const ours = {
+        reviews: new Set(of('review')),
+        watches: new Set([
+          ...of('watch', 'check'),
+          ...threads(sql`select thread from watches union select setup as thread from watches`),
+          ...threads(sql`select thread from watch_checks union select thread from watch_check_chats`),
+        ]),
+        runs: new Set([...of('plan', 'work', 'fix', 'mention'), ...threads(sql`select thread from mentions`)]),
+        tasks: new Set(of('bridge')),
+        other: new Set(threads(sql`select thread from qa_kit_runs`)),
+      };
       const holds = new Map<string, string>();
       const hold = (why: string, query: SQL): void => {
         for (const thread of threads(query)) if (!holds.has(thread)) holds.set(thread, why);
@@ -74,26 +84,28 @@ export class CleanupRetentionService extends Context.Service<
             where state in ('waiting', 'resetting') and due_ms > ${ctx.now() - 7 * DAY_MS}`,
       );
       hold('running', sql`select thread from qa_kit_runs where state = 'making'`);
-      const reviews = started.filter((r) => r.purpose === 'review').map((r) => r.thread);
-      return { ours, holds, reviews, companions: new Map(started.map((r) => [r.thread, r.companion])) };
+      return { ours, holds, companions: new Map(started.map((r) => [r.thread, r.companion])) };
     };
 
     const judged = (ask: RetentionAsk, ids?: readonly string[]) =>
       Effect.map(ctx.t3.client().retention(ids), (found) => {
-        const { ours, holds, reviews, companions } = records();
-        const reviewed = new Set([...ask.reviews, ...reviews]);
+        const { ours, holds, companions } = records();
+        const reviewed = new Set([...ask.reviews, ...ours.reviews]);
         const open = new Set(ask.open);
         const unread = new Set(ask.unread);
+        // a chat that fits several is the first of these
+        const kindOf = (c: T3Chat): ChatKind => {
+          if (c.helper) return 'helpers';
+          if (reviewed.has(c.id)) return 'reviews';
+          if (c.check || ours.watches.has(c.id)) return 'watches';
+          if (ours.runs.has(c.id)) return 'runs';
+          if (ours.tasks.has(c.id)) return 'tasks';
+          return ours.other.has(c.id) ? 'other' : 'own';
+        };
         const chats = found.map((c): RetentionChat => ({
           id: c.id,
           parents: c.parents,
-          origin: c.helper
-            ? 'helper'
-            : reviewed.has(c.id)
-              ? 'review'
-              : c.check || ours.has(c.id)
-                ? 'agentlab'
-                : 'person',
+          kind: kindOf(c),
           sideChat: c.sideChat,
           quietSince: c.quietSince,
           pinned: c.pinned,
@@ -105,7 +117,7 @@ export class CleanupRetentionService extends Context.Service<
             (open.has(c.id) ? 'companion task open' : '') ||
             (unread.has(companions.get(c.id) ?? '') ? "its companion can't be read" : ''),
         }));
-        // read each time: a switch turned off during a run stops it
+        // read each time: a kind turned off during a run stops it
         return { chats, found: verdicts(chats, ctx.now(), readChatCleanup(ctx.paths.settings)) };
       });
 
@@ -113,23 +125,15 @@ export class CleanupRetentionService extends Context.Service<
       run: (ask: RetentionAsk, pacing: Pacing = PACING) =>
         Effect.gen(function* retiring() {
           const began = Date.now();
-          const done: RetentionDone = {
-            helpers: 0,
-            reviews: 0,
-            started: 0,
-            archived: 0,
-            kept: {},
-            more: false,
-            stopped: '',
-          };
+          const done: RetentionDone = { done: {}, kept: {}, more: false, stopped: '' };
           if (!anyChatsOn(readChatCleanup(ctx.paths.settings))) return done;
           const { chats, found } = yield* judged(ask);
           // a kind turned off is not reported: nothing was going to happen to it
           for (const v of found.values())
             if (v.act === 'keep' && v.why !== OFF) done.kept[v.why] = (done.kept[v.why] ?? 0) + 1;
-          const count = (act: 'delete' | 'archive', chat: RetentionChat): void => {
-            const kind = { helper: 'helpers', review: 'reviews', agentlab: 'started', person: 'archived' } as const;
-            done[act === 'archive' ? 'archived' : kind[chat.origin]] += 1;
+          const count = (act: Act, { kind }: RetentionChat): void => {
+            const of = (done.done[kind] ??= { archive: 0, delete: 0 });
+            of[act] += 1;
           };
           const todo = inOrder(chats, found);
           if (!ask.apply) {

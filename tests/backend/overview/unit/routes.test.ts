@@ -11,6 +11,7 @@ import { HOUR_MS } from '@agentlab/platform/utils/time';
 import type { Payload } from '@agentlab/t3/db';
 import * as actions from '#backend/src/features/companions/utils/actions.ts';
 import * as deploys from '#backend/src/features/deploys/utils/actions.ts';
+import { EVERY_CHAT_CLEANUP } from '#tests/backend/support/host/helpers.ts';
 import { addT3 } from '#tests/backend/support/hub/t3db.ts';
 import { overview } from '#backend/src/features/overview/index.ts';
 import { accessSetup } from '#backend/src/features/deploys/index.ts';
@@ -169,8 +170,9 @@ describe('routes', () => {
     expect((await post(t, '/api/agents/admin/nudges/cancel', { run: 'r2' }, ADMIN)).status).toBe(400); // already sent
   });
 
-  test("an agent's chat cleanup switches are its owner's alone: off until saved, whole and as booleans", async () => {
-    const on = { helpers: true, reviews: true, started: true, own: true, copies: true, files: true };
+  test("an agent's chat cleanup is its owner's alone: all kept until saved, whole and valid", async () => {
+    const on = EVERY_CHAT_CLEANUP;
+    const chats = { ...on.chats, own: { action: 'delete', days: 0 } };
     editCluster(t, (conf) => {
       conf['host_agent'] = {
         id: 'host',
@@ -184,7 +186,7 @@ describe('routes', () => {
       expect((await get(t, path, ADMIN)).json).toEqual(NO_CHAT_CLEANUP);
       expect((await get(t, path, SARA)).status).toBe(403);
       expect((await post(t, path, on, SARA)).status).toBe(403);
-      for (const bad of [{ own: true }, { ...on, own: 'true' }, {}]) {
+      for (const bad of [{ own: true }, { ...on, copies: 'true' }, { ...on, chats }, {}]) {
         expect((await post(t, path, bad, ADMIN)).status).toBe(400);
       }
       expect((await get(t, path, ADMIN)).json).toEqual(NO_CHAT_CLEANUP);

@@ -7,7 +7,14 @@ import { DAY_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { Effect } from 'effect';
 import { CleanupScanService } from '#backend/src/features/cleanup/scan.service.ts';
 import { CleanupSessionsService } from '#backend/src/features/cleanup/sessions.service.ts';
-import { accountsAnswer, fakeHost, switchedOn, write } from '#tests/backend/support/host/helpers.ts';
+import {
+  accountsAnswer,
+  chatCleanup,
+  EVERY_CHAT_CLEANUP,
+  fakeHost,
+  switchedOn,
+  write,
+} from '#tests/backend/support/host/helpers.ts';
 
 const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const [MINE, HELPER, AGENTS, GONE] = [id(1), id(2), id(3), id(4)];
@@ -99,13 +106,32 @@ test("while its T3 can't say whose chats they are, an older agent's included, no
   fake.answer = answering;
 });
 
+test('the files go after the days the owner set, sooner while storage fills and never later for it', async () => {
+  const at = (session: string, days: number) => ({ [`${PROJECT}/${session}.jsonl`]: days });
+  const set = (rule: { deletedDays: number; days: number; fullDays: number }) => {
+    fake.answer = switchedOn(() => accountsAnswer(CHATS), chatCleanup({}, { files: { on: true, ...rule } }));
+  };
+  set({ deletedDays: 3, days: 60, fullDays: 10 });
+  expect(await left(homeOf(at(HELPER, 2)))).toHaveLength(1);
+  expect(await left(homeOf(at(HELPER, 4)))).toEqual([]);
+  expect(await left(homeOf(at(AGENTS, 59)))).toHaveLength(1);
+  expect(await left(homeOf(at(AGENTS, 61)))).toEqual([]);
+  expect(await left(homeOf(at(AGENTS, 11)), { full: true })).toEqual([]);
+  expect(await left(homeOf(at(MINE, 400)), { full: true })).toHaveLength(1);
+  // a full-storage time longer than the normal one does not make files stay
+  set({ deletedDays: 3, days: 5, fullDays: 90 });
+  expect(await left(homeOf(at(HELPER, 4)), { full: true })).toEqual([]);
+  expect(await left(homeOf(at(AGENTS, 6)), { full: true })).toEqual([]);
+  fake.answer = answering;
+});
+
 test('switched off, or with an agent too old or unreachable to say, no session goes, storage full or not', async () => {
   const chats = () => accountsAnswer(CHATS);
   const files = { [`${PROJECT}/${HELPER}.jsonl`]: 400, [`${PROJECT}/${GONE}.jsonl`]: 400 };
   const stale = `home/.claude/session-env/${GONE}/env.sh`;
   for (const answer of [
-    switchedOn(chats, {}),
-    switchedOn(chats, { helpers: true, reviews: true, started: true, own: true, copies: true }),
+    switchedOn(chats, chatCleanup()),
+    switchedOn(chats, { ...EVERY_CHAT_CLEANUP, files: chatCleanup().files }),
     (cmd: string[]) => (cmd.at(-1)?.endsWith('/api/t3/chat-cleanup') ? accountsAnswer({}, 404) : chats()),
     () => ({ code: 7, out: '' }),
   ]) {

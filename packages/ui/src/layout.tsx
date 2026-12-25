@@ -71,6 +71,7 @@ const styles = stylex.create({
   longEnd: { flexShrink: 0, whiteSpace: 'pre' },
   // a word longer than the line (an error's name, a path) breaks rather than being cut
   wraps: { whiteSpace: 'normal', overflowWrap: 'anywhere' },
+  endLines: { whiteSpace: 'pre-line', textAlign: 'end' },
   code: {
     display: 'block',
     marginBlockStart: space.xs,
@@ -199,6 +200,11 @@ export const Mono = ({ children }: { children: ReactNode }) => <span {...stylex.
 
 /** A row's detail that wraps instead of being cut, for a line that must be read whole. */
 export const Wraps = ({ children }: { children: ReactNode }) => <span {...stylex.props(styles.wraps)}>{children}</span>;
+
+/** A short value broken at its newlines and set against the row's end, for a phone too narrow for one line. */
+export const EndLines = ({ children }: { children: string }) => (
+  <span {...stylex.props(styles.endLines)}>{children}</span>
+);
 
 /** Code shown whole, as written (a tool call's arguments): its own block in a row's detail, wrapped, never cut. */
 export const CodeText = ({ text }: { text: string }) => <code {...stylex.props(styles.code)}>{text}</code>;

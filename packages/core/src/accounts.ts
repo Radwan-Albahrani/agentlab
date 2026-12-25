@@ -344,7 +344,7 @@ export const accounts = {
   models: call({ method: 'GET', path: '/api/models', input: z.object({}), output: ModelsView }),
   // the owner's model settings, saved whole (Token efficiency mode, what each kind of work uses, the pinned tiers)
   saveModels: call({ method: 'POST', path: '/api/models', input: ModelSettings, output: ModelsView }),
-  // which chat cleanups the owner turned on (all off until they do), and the switches saved whole
+  // what the chat cleanup does with each kind of chat (nothing until the owner says), saved whole
   chatCleanup: call({ method: 'GET', path: '/api/chat-cleanup', input: z.object({}), output: ChatCleanup }),
   saveChatCleanup: call({ method: 'POST', path: '/api/chat-cleanup', input: ChatCleanup, output: ChatCleanup }),
   // keeping each signed-in provider's usage window running (off unless the owner turns it on), and the switch saved
