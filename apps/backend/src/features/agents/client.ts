@@ -36,6 +36,7 @@ const KEPT_READS: readonly (readonly [keyof Calls, readonly string[]])[] = [
   ['devices', ['devices', 't3-apps']],
   ['models', ['models']],
   ['keepalive', ['keepalive']],
+  ['chatCleanup', ['chat-cleanup']],
 ];
 
 // Told when the agent has something newer to show on these screens.

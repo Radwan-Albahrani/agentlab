@@ -42,7 +42,7 @@ const TONE: Record<CleanupItem['outcome'], 'ok' | 'bad' | undefined> = {
 };
 
 const WHAT_GOES =
-  'Leftovers and old helper and agentlab chats are deleted, your own chats only archived. Nothing running is touched.';
+  'Leftovers are deleted. Chats go only where their agent’s owner turned that on. Nothing running is touched.';
 
 function ItemRow({ i }: { i: CleanupItem }) {
   return (

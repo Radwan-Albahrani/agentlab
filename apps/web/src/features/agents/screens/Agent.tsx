@@ -41,6 +41,7 @@ import { ContainerRow, stackTitle } from '@/features/stacks';
 import { Conversion } from '@/features/storage';
 import { Watches } from '@/features/watches';
 import { useModels } from '@/features/models';
+import { chatCleanupLine, useChatCleanup } from '@/features/cleanup';
 
 /** "Ready · Claude + Codex · no GitHub", or why it isn't. */
 function readiness(a: AgentCard): string {
@@ -453,6 +454,7 @@ function Settings({ name, d, own }: { name: string; d: AgentPage; own: boolean }
   const r = a.resources;
   const connectors = a.connectors?.filter((c) => c.signedIn).length ?? 0;
   const models = useModels(name, d.mine && !a.host).data;
+  const cleanup = useChatCleanup(name, d.mine).data;
   // the jobs running for this agent, by name (its owner's jobs only: `owned`)
   const jobs = useJobs(d.mine && canSee('/jobs')).data?.jobs;
   const going = (jobs ?? []).filter((j) => j.agent === name && j.owned && groupOf(j) === 'running');
@@ -482,6 +484,15 @@ function Settings({ name, d, own }: { name: string; d: AgentPage; own: boolean }
         />
       )}
       {own && <OwnRows name={name} host={!!a.host} />}
+      {d.mine && (
+        <Row
+          icon={<GlyphTile icon="archive" />}
+          title="Chat cleanup"
+          detail={cleanup ? chatCleanupLine(cleanup) : undefined}
+          chevron
+          render={page(`/agents/${name}/cleanup`)}
+        />
+      )}
       {d.containers && !a.host && (
         <Row
           icon={<GlyphTile icon="server" tone={down ? 'bad' : undefined} />}

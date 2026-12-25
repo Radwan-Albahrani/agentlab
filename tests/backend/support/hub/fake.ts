@@ -16,6 +16,7 @@ import {
 import type { Output } from '@agentlab/core';
 import { docket } from '@agentlab/core/docket';
 import { DEFAULT_SETTINGS, type ModelSettings } from '@agentlab/core/models';
+import { NO_CHAT_CLEANUP, type ChatCleanup } from '@agentlab/core/chat-cleanup';
 import type { KeepaliveView } from '@agentlab/core/keepalive';
 import type { QaKitNow, QaKits } from '@agentlab/core/qa-kits';
 import { modelsView } from './models.ts';
@@ -341,6 +342,7 @@ export class Upstream {
   accountsKeys: [string, string][] = []; // each call on an agent's Accounts app: the agent and the key it carried
   modelSettings: Record<string, ModelSettings> = {}; // each agent's saved model settings (Token efficiency mode on by default)
   keepalive: Record<string, boolean> = {}; // whether each agent keeps its usage windows running (off by default)
+  chatCleanup: Record<string, ChatCleanup> = {}; // each agent's saved chat cleanup switches (all off by default)
   docketListeners: string[] = []; // which of Docket's listeners each call reached
 
   onboarding(agent: string): Page['onboarding'] {
@@ -585,6 +587,13 @@ export class Upstream {
       did('/api/models', input);
       this.modelSettings[agent] = input;
       return Promise.resolve(modelsView(this.modelSettings[agent] ?? DEFAULT_SETTINGS));
+    });
+    const switches = () => Promise.resolve(this.chatCleanup[agent] ?? NO_CHAT_CLEANUP);
+    serve(app, accounts.chatCleanup, switches);
+    serve(app, accounts.saveChatCleanup, (input) => {
+      did('/api/chat-cleanup', input);
+      this.chatCleanup[agent] = input;
+      return switches();
     });
     serve(app, accounts.keepalive, () => Promise.resolve(this.keepaliveView(agent)));
     serve(app, accounts.qaKits, () => Promise.resolve(this.qaKits()));

@@ -1,5 +1,5 @@
 // The cleanup of T3's leftover copies of Claude chats (utils/copies.ts has the rules), in the host agent's home and in
-// each agent's. The agent's own T3 says which sessions its chats use; the folders are read through open handles, never
+// each agent's, where the owner switched it on. The agent's own T3 says which sessions its chats use; the folders are read through open handles, never
 // through a link. A session file can be hundreds of megabytes: it is read a piece at a time, letting other work go on.
 import { closeSync, fstatSync, readSync } from 'node:fs';
 import type { CleanupItem } from '@agentlab/core/host';
@@ -26,6 +26,7 @@ import {
   type Copy,
 } from './utils/copies.ts';
 import type { Proc } from './utils/procs.ts';
+import { switchesOf } from './utils/switches.ts';
 import { CleanupWalkService, type Walk } from './walk.service.ts';
 
 // Where to look: the agent's folder, who it is, and what says a session is in use (undefined when it can't say).
@@ -245,6 +246,10 @@ export class CleanupCopiesService extends Context.Service<CleanupCopiesService, 
         Effect.orElseSucceed(() => undefined),
       );
 
+    // The place swept when its owner switched copies on.
+    const switched = (place: CopyPlace, cid: string | null, dry: boolean): Effect.Effect<CleanupItem[]> =>
+      Effect.flatMap(switchesOf(host, place.agent, cid), (on) => (on.copies ? sweep(place, dry) : Effect.succeed([])));
+
     return {
       sweep,
       host: (dry) =>
@@ -257,10 +262,10 @@ export class CleanupCopiesService extends Context.Service<CleanupCopiesService, 
             sessions: sessionsOf(ha.id, null),
             running: procs.readProcs(1),
           };
-          return sweep(place, dry);
+          return switched(place, null, dry);
         }),
       agent: (agent, cid, root, dry) =>
-        sweep({ root, agent, sessions: sessionsOf(agent, cid), running: procs.inContainer(cid) }, dry),
+        switched({ root, agent, sessions: sessionsOf(agent, cid), running: procs.inContainer(cid) }, cid, dry),
     };
   }
 

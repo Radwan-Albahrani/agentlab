@@ -9,7 +9,9 @@ import { Context, Effect, Layer } from 'effect';
 import { askAccounts } from '@/core/accounts-client.ts';
 import { HostContext, type Host } from '@/core/host-context.ts';
 import type { RetentionDone } from './retention.service.ts';
+import { anyChatsOn } from './utils/retention.ts';
 import { HELPER_DAYS, TRANSCRIPT_DAYS } from './utils/sessions.ts';
+import { switchesOf } from './utils/switches.ts';
 
 export const RUN_CAP = 300; // chats one run deletes or archives in an agent: a backlog goes over several runs
 
@@ -33,7 +35,7 @@ export class CleanupChatsService extends Context.Service<CleanupChatsService, Cl
       return out;
     };
 
-    const tidy = (agent: string, cid: string | null, dry: boolean): Effect.Effect<CleanupItem[]> =>
+    const retired = (agent: string, cid: string | null, dry: boolean): Effect.Effect<CleanupItem[]> =>
       Effect.promise(async () => {
         const said = companions(agent);
         const items: CleanupItem[] = [];
@@ -81,6 +83,12 @@ export class CleanupChatsService extends Context.Service<CleanupChatsService, Cl
         if (stopped) item('old chats', 'failed', `stopped until the next run: ${stopped}`);
         return items;
       });
+
+    // asked first: an older agent would delete chats its owner never switched on
+    const tidy = (agent: string, cid: string | null, dry: boolean): Effect.Effect<CleanupItem[]> =>
+      Effect.flatMap(switchesOf(host, agent, cid), (on) =>
+        anyChatsOn(on) ? retired(agent, cid, dry) : Effect.succeed([]),
+      );
 
     return { tidy };
   }

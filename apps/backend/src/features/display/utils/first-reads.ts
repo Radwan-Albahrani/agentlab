@@ -6,8 +6,12 @@ const PAGES: readonly (readonly [RegExp, (name: string) => readonly string[]])[]
   [/^\/(?:agents|companions)$/, () => ['/api/agents']],
   [
     /^\/agents\/([\w-]+)$/,
-    (a) => ['', '/models', '/devices', '/nudges', '/paused', '/failed', '/watches'].map((p) => `/api/agents/${a}${p}`),
+    (a) =>
+      ['', '/models', '/devices', '/nudges', '/paused', '/failed', '/watches', '/chat-cleanup'].map(
+        (p) => `/api/agents/${a}${p}`,
+      ),
   ],
+  [/^\/agents\/([\w-]+)\/cleanup$/, (a) => [`/api/agents/${a}`, `/api/agents/${a}/chat-cleanup`]],
   [/^\/agents\/([\w-]+)\/accounts$/, (a) => [`/api/agents/${a}`, `/api/agents/${a}/accounts`]],
   [/^\/agents\/([\w-]+)\/models$/, (a) => [`/api/agents/${a}/models`, `/api/agents/${a}/keepalive`]],
   [/^\/companions\/([\w-]+)(?:\/|$)/, (c) => [`/api/companions/${c}`]],

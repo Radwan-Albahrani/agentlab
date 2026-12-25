@@ -1,5 +1,6 @@
 // The cleanup of Claude's and Codex's own files of old chats (utils/sessions.ts has the rules), in the host agent's home
-// and in each agent's. The agent's own T3 says who started the chat each session belongs to; while it can't, nothing goes.
+// and in each agent's, where the owner switched it on. The agent's own T3 says who started the chat each session belongs
+// to; while it can't, nothing goes. Claude Code's records beside the sessions aren't chats and go either way.
 import { join } from 'node:path';
 import type { CleanupItem } from '@agentlab/core/host';
 import { runtime } from '@agentlab/core/runtime';
@@ -24,6 +25,7 @@ import {
   TRANSCRIPT_FULL_DAYS,
   type ChatSessions,
 } from './utils/sessions.ts';
+import { switchesOf } from './utils/switches.ts';
 import { CleanupWalkService, type Walk } from './walk.service.ts';
 
 // One session's files and folder, and when any of them was last written to (epoch ms).
@@ -152,7 +154,8 @@ export class CleanupSessionsService extends Context.Service<CleanupSessionsServi
           Effect.map(scan.clear(root, paths, dry, known), ([, bytes]) => {
             if (paths.length) out.push({ kind: 'files', agent, name, outcome: 'cleaned', why, bytes });
           });
-        const chats = yield* chatsOf(agent, cid);
+        const on = (yield* switchesOf(host, agent, cid)).files;
+        const chats = on ? yield* chatsOf(agent, cid) : undefined;
         if (chats) {
           const found = yield* old(root, chats, days);
           for (const [sessions, whose, kept] of [

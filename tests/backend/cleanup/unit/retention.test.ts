@@ -1,7 +1,9 @@
 // What becomes of an old chat: each rule of its own, then chats with chats under and above them.
 import { expect, test } from 'bun:test';
+import { NO_CHAT_CLEANUP, type ChatCleanup } from '@agentlab/core/chat-cleanup';
 import { DAY_MS } from '@agentlab/platform/utils/time';
 import { inOrder, verdicts, type RetentionChat } from '#backend/src/features/cleanup/utils/retention.ts';
+import { EVERY_CHAT_CLEANUP } from '#tests/backend/support/host/helpers.ts';
 
 const NOW = Date.parse('2026-11-15T12:00:00Z');
 const ago = (days: number): number => NOW - days * DAY_MS;
@@ -20,8 +22,9 @@ const chat = (id: string, over: Partial<RetentionChat> = {}): RetentionChat => (
 const helper = (id: string, parent: string, over: Partial<RetentionChat> = {}): RetentionChat =>
   chat(id, { origin: 'helper', parents: [parent], quietSince: ago(8), ...over });
 
-const found = (...chats: RetentionChat[]): Record<string, string> =>
-  Object.fromEntries([...verdicts(chats, NOW)].map(([id, v]) => [id, v.act === 'keep' ? v.why : v.act]));
+const found = (...chats: RetentionChat[]): Record<string, string> => switched(EVERY_CHAT_CLEANUP, ...chats);
+const switched = (on: ChatCleanup, ...chats: RetentionChat[]): Record<string, string> =>
+  Object.fromEntries([...verdicts(chats, NOW, on)].map(([id, v]) => [id, v.act === 'keep' ? v.why : v.act]));
 const alone = (over: Partial<RetentionChat>): string | undefined => found(chat('a', over))['a'];
 
 test("a helper's chat is deleted a week after it went quiet", () => {
@@ -109,5 +112,32 @@ test('a loop in the lineage keeps its chats', () => {
 
 test('chats under others are acted on first', () => {
   const chats = [chat('lead'), helper('h', 'lead'), helper('deep', 'h'), chat('kept', { pinned: true })];
-  expect(inOrder(chats, verdicts(chats, NOW)).map((t) => t.chat.id)).toEqual(['deep', 'h', 'lead']);
+  expect(inOrder(chats, verdicts(chats, NOW, EVERY_CHAT_CLEANUP)).map((t) => t.chat.id)).toEqual(['deep', 'h', 'lead']);
+});
+
+test('each switch lets its own kind of chat go and no other', () => {
+  const chats = () => (['helper', 'review', 'agentlab', 'person'] as const).map((origin) => chat(origin, { origin }));
+  const off = 'turned off';
+  const all = { helper: off, review: off, agentlab: off, person: off };
+  expect(switched(NO_CHAT_CLEANUP, ...chats())).toEqual(all);
+  expect(switched({ ...NO_CHAT_CLEANUP, copies: true, files: true }, ...chats())).toEqual(all);
+  for (const [which, origin, act] of [
+    ['helpers', 'helper', 'delete'],
+    ['reviews', 'review', 'delete'],
+    ['started', 'agentlab', 'delete'],
+    ['own', 'person', 'archive'],
+  ] as const)
+    expect(switched({ ...NO_CHAT_CLEANUP, [which]: true }, ...chats())).toEqual({ ...all, [origin]: act });
+});
+
+test('a chat of a kind turned off keeps what it was started by, and holds its helpers only while not over', () => {
+  const helpers = { ...NO_CHAT_CLEANUP, helpers: true };
+  expect(switched(helpers, chat('lead'), helper('h', 'lead'))).toEqual({ lead: 'turned off', h: 'delete' });
+  expect(switched(helpers, chat('lead', { hold: 'running' }), helper('h', 'lead'))['h']).toBe('its parent: running');
+  // deleting the lead would take the helper with it
+  const started = { ...NO_CHAT_CLEANUP, started: true };
+  expect(switched(started, chat('lead'), helper('h', 'lead'))).toEqual({
+    lead: 'a chat under it stays',
+    h: 'turned off',
+  });
 });

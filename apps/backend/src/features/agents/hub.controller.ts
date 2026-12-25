@@ -1,6 +1,7 @@
 // The agents' routes: the screens, and what the owner asks of an agent's Accounts app from the hub (scoped to its owner
 // here first).
 import { ActInput } from '@agentlab/core/watch';
+import { ChatCleanup } from '@agentlab/core/chat-cleanup';
 import { KeepaliveSave } from '@agentlab/core/keepalive';
 import { ModelSettings } from '@agentlab/core/models';
 import { QaKitAct } from '@agentlab/core/qa-kits';
@@ -51,6 +52,10 @@ export class AgentsHubController extends Context.Service<AgentsHubController, { 
           ),
           // the model tiers as T3 reports them and the owner's model settings (Token efficiency mode)
           route('GET', `/api/agents/${AGENT}/models`, OWN(), (v, m) => v.services.agents.get(m[0] ?? '', 'models', {})),
+          // which chat cleanups the owner turned on
+          route('GET', `/api/agents/${AGENT}/chat-cleanup`, OWN(), (v, m) =>
+            v.services.agents.get(m[0] ?? '', 'chatCleanup', {}),
+          ),
           // keeping each signed-in provider's usage window running: its switch and each provider's last and next ping
           route('GET', `/api/agents/${AGENT}/keepalive`, OWN(), (v, m) =>
             v.services.agents.get(m[0] ?? '', 'keepalive', {}),
@@ -124,6 +129,11 @@ export class AgentsHubController extends Context.Service<AgentsHubController, { 
               ),
             ),
           ),
+          route('POST', `/api/agents/${AGENT}/chat-cleanup`, OWN(), (v, m, b) => {
+            const saved = ChatCleanup.safeParse(b);
+            if (!saved.success) throw new Refusal('That setting is not valid.');
+            return v.services.agents.post(m[0] ?? '', 'saveChatCleanup', saved.data);
+          }),
           route('POST', `/api/agents/${AGENT}/keepalive`, OWN(), (v, m, b) => {
             const saved = KeepaliveSave.safeParse(b);
             if (!saved.success) throw new Refusal('That setting is not valid.');
