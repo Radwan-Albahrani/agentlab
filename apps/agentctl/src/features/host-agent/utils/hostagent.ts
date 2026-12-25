@@ -320,6 +320,7 @@ export function t3Defaults(cfg: Cluster): Json {
   if (ha.model) out['defaultModelSelection'] = { instanceId: instanceOf(ha.model), model: ha.model };
   out['defaultRuntimeMode'] = ha.runtime_mode;
   out['defaultThreadEnvMode'] = ha.thread_mode;
+  out['keepAwakeWhileAgentsWork'] = false; // the host is a server, and on WSL T3 can't reach Windows to do it
   return out;
 }
 
