@@ -9,7 +9,7 @@ import { sizeBytes } from '@/core/util.ts';
 
 export const WSL_VERIFIED = 'wsl-tasks';
 
-export const POWERSHELL = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe';
+export { POWERSHELL } from '@/core/utils/windows.ts';
 // agentlab's folder on Windows: on the system drive, so it is there the moment Windows boots
 export const WINDOWS_DATA = 'C:\\ProgramData\\agentlab';
 export const DATA = '/mnt/c/ProgramData/agentlab'; // the same folder from WSL

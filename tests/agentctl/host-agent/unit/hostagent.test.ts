@@ -20,6 +20,7 @@ import { dirname, join } from 'node:path';
 import { accounts } from '@agentlab/core/accounts';
 import * as config from '#agentctl/src/core/config.ts';
 import { Failed, OUT, Plan, REPO, type RunOptions, type UtilApi } from '#agentctl/src/core/util.ts';
+import { POWERSHELL } from '#agentctl/src/core/utils/windows.ts';
 import { hostagent } from '#agentctl/src/features/host-agent/index.ts';
 import { SUDO_LIMITED } from '#agentctl/src/features/privileges/index.ts';
 import { Checks, pins as pinned, render } from '#agentctl/src/features/stacks/index.ts';
@@ -546,6 +547,7 @@ describe('Setup', () => {
       }
       expect(readFileSync(`${folder}/bin/docker`, 'utf8')).toBe(hostagent.dockerShim());
       expect(mode(`${folder}/bin/docker`)).toBe(0o755);
+      expect(existsSync(`${folder}/bin/powershell.exe`)).toBe(false); // not on WSL
       for (const f of [
         `${folder}/supervisord.conf`,
         `${folder}/applied.json`,
@@ -790,6 +792,24 @@ describe('Rendering', () => {
     }
   });
 
+  test('on WSL its powershell.exe runs Windows’ own from a Windows folder, with its arguments and input', () => {
+    const cfg = on();
+    expect(hostagent.path(cfg).split(':')).toContain(dirname(hostagent.powershellShimPath(cfg)));
+    const [d, done] = tempDir();
+    try {
+      writeFileSync(`${d}/real`, '#!/bin/bash\necho "$PWD|$*|$(cat)"\n');
+      chmodSync(`${d}/real`, 0o755);
+      mkdirSync(`${d}/c`);
+      const shim = hostagent.powershellShim().replace(POWERSHELL, `${d}/real`).replace('/mnt/c ', `${d}/c `);
+      writeFileSync(`${d}/powershell.exe`, shim);
+      chmodSync(`${d}/powershell.exe`, 0o755);
+      const got = Bun.spawnSync([`${d}/powershell.exe`, '-Command', 'a b'], { stdin: Buffer.from('in') });
+      expect(got.stdout.toString().trim()).toBe(`${d}/c|-Command a b|in`);
+    } finally {
+      done();
+    }
+  });
+
   test('its docker, ahead of /usr/bin on its PATH, puts the containers it runs or creates in the pool', () => {
     const cfg = on();
     const dirs = hostagent.path(cfg).split(':');
@@ -946,6 +966,12 @@ describe('Apply', () => {
       await run(ha.ensure.settle(cfg, plan(false), false));
       expect(looked).toBe(1); // not asked again
       expect(OUT.changes).toEqual([]);
+      // Windows' PowerShell there now (a WSL host): it gets its own
+      host.powershell = Effect.succeed(true);
+      await run(ha.ensure.settle(cfg, plan(false), false));
+      expect(looked).toBe(2);
+      expect(readFileSync(hostagent.powershellShimPath(cfg), 'utf8')).toBe(hostagent.powershellShim());
+      looked = 1;
       // a file it keeps changed (here by a person): looked at again
       writeFileSync(`${cfg.host_agent.home}/.claude/settings.json`, '{"model":"x"}');
       await run(ha.ensure.settle(cfg, plan(false), false));

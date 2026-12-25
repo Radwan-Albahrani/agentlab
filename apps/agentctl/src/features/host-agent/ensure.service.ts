@@ -29,6 +29,8 @@ import {
   DROP_IN_PATH,
   dockerShim,
   dockerShimPath,
+  powershellShim,
+  powershellShimPath,
   folder,
   GITCONFIG,
   oldCodeIndex,
@@ -135,6 +137,7 @@ export class HostAgentEnsureService extends Context.Service<HostAgentEnsureServi
           supervisorConf(cfg),
           paths.unit,
           dockerShimPath(cfg),
+          powershellShimPath(cfg),
           `${folder(cfg)}/bin/notify`,
           `${home}/.claude/settings.json`,
           paths.codexRequirements,
@@ -164,6 +167,7 @@ export class HostAgentEnsureService extends Context.Service<HostAgentEnsureServi
           yield* environment.supervisord(cfg),
           unit(cfg),
           dockerShim(),
+          (yield* host.powershell) ? powershellShim() : '',
           t3Defaults(cfg),
           pinned.codeIndexVersion(yield* pins.builds(cfg)),
           yield* settings.codexRequirements(undefined, hook),
@@ -246,6 +250,10 @@ export class HostAgentEnsureService extends Context.Service<HostAgentEnsureServi
           0o755,
         );
         yield* files.chmod(plan, shim, 0o755);
+        if (yield* host.powershell) {
+          const windows = powershellShimPath(cfg);
+          yield* files.write(plan, "give the host agent Windows' PowerShell", windows, powershellShim(), 0o755);
+        }
         const active = start && (yield* host.active);
         // a running unit changes slice only on a stop and a start, never on a restart
         const moving = active ? !(yield* host.cgroup).startsWith(`/${POOL_SLICE}/`) : false;

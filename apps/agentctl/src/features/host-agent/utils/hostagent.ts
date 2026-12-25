@@ -11,6 +11,7 @@ import type { Project } from '@agentlab/core/runtime';
 import { dirname, join } from 'node:path';
 import { release, render } from '@/features/stacks/index.ts';
 import { HOST_AGENT_ADDRESS, HOST_AGENT_ID, type Cluster } from '@/core/config.ts';
+import { POWERSHELL } from '@/core/utils/windows.ts';
 import { BUN, HOST_VALKEY, RELEASE } from '@/features/setup/index.ts';
 import { isObject, REPO, type Json } from '@/core/util.ts';
 
@@ -263,6 +264,21 @@ export function dockerShim(): string {
     'esac\n' +
     "# builds run in BuildKit's own container, outside the memory pool\n" +
     `exec ${DOCKER} "$@"\n`
+  );
+}
+
+// On WSL, its powershell.exe, in its bin: T3 runs it by name to keep Windows awake while a chat works, and a service's
+// PATH has no Windows folder.
+export function powershellShimPath(cfg: Cluster): string {
+  return `${folder(cfg)}/bin/powershell.exe`;
+}
+
+export function powershellShim(): string {
+  return (
+    '#!/bin/sh\n' +
+    "# agentlab: Windows' PowerShell for the host agent, written by agentctl apply. Run from a Windows folder: Windows\n" +
+    "# programs don't start in one on a mounted disk (the agents' pool).\n" +
+    `cd /mnt/c && exec ${POWERSHELL} "$@"\n`
   );
 }
 

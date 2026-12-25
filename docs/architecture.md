@@ -288,7 +288,9 @@ connection to the host anyway). Turning it off removes the unit; its folder stay
 It shares the agents' memory pool: the unit runs in `agentlab.slice` with `CPUWeight=[host_agent] cpu_weight` (50
 unless set; an agent's is 100), and `<data>/hostagent/bin/docker`, ahead of `/usr/bin` on its PATH, adds
 `--cgroup-parent=agentlab.slice` to every `docker run` and `docker create` it makes, so the containers its checks
-start count against the pool too (image builds run in Docker's BuildKit, outside it). A running unit moves into the
+start count against the pool too (image builds run in Docker's BuildKit, outside it). On WSL the same folder holds a `powershell.exe` that starts
+Windows' own from a Windows folder: T3 runs it by name to keep Windows awake while a chat works, and a service has no
+Windows folder on its PATH. A running unit moves into the
 slice only on a stop and a start, which `apply` does when it finds it outside (after agentctl exits when run from the
 host agent itself). The hand-made `agentlab-host-agent.service.d/10-agents-pool.conf` that did this first is removed.
 

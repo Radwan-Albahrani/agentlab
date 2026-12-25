@@ -5,6 +5,7 @@ import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { dirname, resolve as resolvePath } from 'node:path';
 import type { Cluster, HostAgentProject } from '@/core/config.ts';
 import { Util, type Failed, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
+import { POWERSHELL } from '@/core/utils/windows.ts';
 import { RELEASE } from '@/features/setup/index.ts';
 import { pins as pinned, StacksPinsService, type StacksPins } from '@/features/stacks/index.ts';
 import { HostAgentAccountsService, type HostAgentAccounts } from './accounts.service.ts';
@@ -59,6 +60,8 @@ export interface HostAgentHost {
   readonly codeIndexCacheRefused: (bin: string, env: Record<string, string>) => Effect.Effect<string>;
   // every container's writable bind mounts (none when Docker doesn't answer)
   readonly dockerMounts: Effect.Effect<string[], Failure>;
+  // whether this host is a WSL that sees Windows' PowerShell
+  readonly powershell: Effect.Effect<boolean>;
   // a T3 project of the host agent's own, through its Accounts app
   readonly addProject: (cfg: Cluster, project: HostAgentProject) => Effect.Effect<void, Failed>;
 }
@@ -133,6 +136,7 @@ const liveHost = (util: UtilApi, accounts: HostAgentAccounts, pins: StacksPins):
     );
     return code ? [] : out.split('\n').filter((l) => l.startsWith('/'));
   }),
+  powershell: util.exists(POWERSHELL),
   addProject: (cfg, project) => accounts.addProject(cfg, project),
 });
 

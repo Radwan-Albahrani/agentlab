@@ -33,6 +33,7 @@ export const stoppedHost = (paths: HostPaths): FakeHost => ({
   codeIndexVersion: () => Effect.succeed(null),
   codeIndexCacheRefused: () => Effect.succeed(''),
   dockerMounts: Effect.succeed([]),
+  powershell: Effect.succeed(false),
   addProject: () => Effect.void,
 });
 
