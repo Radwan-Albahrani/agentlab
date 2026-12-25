@@ -27,7 +27,6 @@ import {
 } from './utils/engine.ts';
 import { WatchesHostService } from './host.service.ts';
 import { chatText } from './utils/prompts.ts';
-import { notItsOwn } from './utils/store.ts';
 import { groupOf, shownView } from './utils/view.ts';
 import { watchOver } from './watch.machine.ts';
 
@@ -63,9 +62,9 @@ export class WatchesService extends Context.Service<
     readonly companionOf: (id: string) => Effect.Effect<{ companion: string; over: boolean } | undefined>;
     // whether T3 chat `thread` is the own chat of a watch the companion `caller` was asked for or carries the notices of
     readonly chatIsOf: (thread: string, caller: string) => Effect.Effect<boolean>;
-    // the chat a reply about watch `id` (its problem `hit`, '' for the watch as a whole) goes on in, for `caller`: the
-    // watch's own and its record, '' when it has none or doesn't have the context, undefined when the watch is not the companion's
-    readonly chatFor: (id: string, hit: string, caller: string) => Effect.Effect<WatchChat | undefined>;
+    // the chat a reply about watch `id` goes on in, for `caller`: the watch's own and its record, '' when it has none,
+    // undefined when the watch is not the companion's
+    readonly chatFor: (id: string, caller: string) => Effect.Effect<WatchChat | undefined>;
     // the notices waiting for the companion `caller`: its own and, for one companion at a time, those of watches asked from
     // T3 or the hub
     readonly noticesFor: (caller: string) => Effect.Effect<Notice[]>;
@@ -131,13 +130,8 @@ export class WatchesService extends Context.Service<
           (w) => w && { companion: w.called?.companion ?? carrier.id, over: watchOver(w.state) },
         ),
       chatIsOf: (thread, caller) => Effect.map(repo.ofChat(thread), (w) => w !== undefined && speaksThrough(w, caller)),
-      chatFor: (id, hit, caller) =>
-        Effect.gen(function* chatFor() {
-          const w = yield* repo.get(id);
-          if (!w || !speaksThrough(w, caller)) return undefined;
-          const chat = chatOf(d, w);
-          return hit && notItsOwn(d, hit) ? { ...chat, thread: '' } : chat;
-        }),
+      chatFor: (id, caller) =>
+        Effect.map(repo.get(id), (w) => (w && speaksThrough(w, caller) ? chatOf(d, w) : undefined)),
       noticesFor: (caller) =>
         Effect.suspend(() => {
           const mine = carries(caller);

@@ -395,7 +395,7 @@ export type Invite = z.infer<typeof Invite>;
 // The PR watch notice under which the owner may write back.
 export const NoticeAt = z.strictObject({
   watch: z.string(),
-  hit: z.string().default(''),
+  hit: z.string().optional(), // on rows an older version kept
   pr: z.string(),
   title: z.string(),
   about: z.string(),

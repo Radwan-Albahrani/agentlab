@@ -187,6 +187,12 @@ export const Triage = z.object({
         ref: z.string().min(1).max(200),
         verdict: z.enum(['ours', 'not_ours', 'noise']),
         summary: z.string().min(1).max(2000), // what broke and why, in two or three sentences
+        // the Docket issue the watch's chat filed for one that isn't the PR's; anything that isn't an identifier is none
+        issue: z
+          .string()
+          .regex(/^[A-Za-z][A-Za-z0-9]*-\d+$/)
+          .catch('')
+          .default(''),
       }),
     )
     .min(1)

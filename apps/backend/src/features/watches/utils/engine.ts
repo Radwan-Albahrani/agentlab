@@ -173,6 +173,10 @@ export function hubOf(ctx: Ctx, watchId: string): string {
   return hubUrl ? `${hubUrl}/agents/${agentId}?watch=${encodeURIComponent(watchId)}#watches` : '';
 }
 
+// A Docket issue on the hub; '' for none, or when the hub's address is unknown.
+const issueLink = ({ env }: Ctx, issue: string): string =>
+  issue && env.hubUrl ? `${env.hubUrl}/docket/${issue.toUpperCase()}` : '';
+
 function must(d: store.Store, id: string): store.WatchRow {
   const row = store.watchRow(d, id);
   if (!row) throw new Error(`no watch ${id}`);
@@ -1647,7 +1651,7 @@ function confirmAdopted(d: store.Store, id: string, out: CheckOut, check: { at: 
 // something new (its words come from logs), and its first evidence link (one on GitHub or a read connector's site).
 function chatHit(d: store.Store, hit: store.HitRow): prompts.ChatHit {
   const claim = hit.claim ? store.claimsOf(d, hit.watchId).find((c) => c.spec.id === hit.claim)?.spec : undefined;
-  return { claim: claim?.text ?? '', title: '', link: hit.evidence[0]?.url ?? '' };
+  return { claim: claim?.text ?? '', title: '', card: '', link: hit.evidence[0]?.url ?? '' };
 }
 
 // A notice about a hit, whose words name what broke when it lands in the owner's own chat.
@@ -1659,8 +1663,9 @@ function tellHit(
   { buttons, tone }: { buttons?: NoticeButton[]; tone?: NoticeTone } = {},
 ): void {
   const h = chatHit(d, hit);
+  const card = store.hitRow(d, hit.id)?.fixContext?.card ?? '';
   store.notify(d, hit.watchId, kind, say(h), buttons, {
-    owner: say({ ...h, title: hit.title }),
+    owner: say({ ...h, title: hit.title, card }),
     about: prompts.aboutHit(store.hitRow(d, hit.id) ?? hit),
     hit: hit.id,
     ...(tone && { tone }),
@@ -1796,7 +1801,8 @@ async function triageIssues(d: WatchDeps, data: { watchId: string } & StepData, 
       tellHit(d, hit, 'hit', (h) => prompts.say.ours(w, h));
       continue;
     }
-    store.moveFixRow(d, hit.id, { type: 'verdict', verdict: t.verdict, summary: t.summary });
+    const card = t.verdict === 'not_ours' ? issueLink(d.ctx, t.issue) : '';
+    store.moveFixRow(d, hit.id, { type: 'verdict', verdict: t.verdict, summary: t.summary, card });
     if (t.verdict === 'noise') {
       store.log(d, w.id, 'triage', `${hit.title}: noise. ${t.summary}`.slice(0, 300));
       const claim = store.claimsOf(d, w.id).find((c) => hit.claim && c.spec.id === hit.claim);
@@ -1805,6 +1811,7 @@ async function triageIssues(d: WatchDeps, data: { watchId: string } & StepData, 
         store.notify(d, w.id, 'claim', prompts.say.falseAlarm(w, claim.spec.text), [], { tone: 'wait' });
       }
     } else if (t.verdict === 'not_ours') {
+      store.log(d, w.id, 'triage', `${hit.title}: not this PR${card && `, filed as ${t.issue}`}`.slice(0, 300));
       tellHit(d, hit, 'hit', (h) => prompts.say.notOurs(w, h));
     } else {
       // held on the owner meanwhile: its fix job is added once they answer

@@ -39,8 +39,8 @@ async function inTurn<R>(k: string, fn: () => Promise<R>): Promise<R> {
   }
 }
 
-// The task goes on in the watch's own chat when that has the context: it looks into the PR's problems and has them fixed.
-// '' when it doesn't, or is gone or not this companion's (a new chat starts instead).
+// The task goes on in the watch's own chat, which has the context and files what the owner asks for in Docket. '' when it
+// has none yet, or it is gone or not this companion's (a new chat starts instead).
 async function goOnInWatch(task: Task, d: StartData, { thread, record }: WatchChat): Promise<string> {
   const at = thread ? (await t3.states([thread]))[thread] : undefined;
   if (!at || at.closed) return '';
@@ -62,7 +62,7 @@ async function runStart(d: StartData, job: Job): Promise<void> {
   let message = d.message;
   if (!tid && d.watch) {
     try {
-      const chat = await t3.watchChat(d.watch, d.hit);
+      const chat = await t3.watchChat(d.watch);
       tid = await goOnInWatch(task, d, chat);
       if (!tid) message = briefs.withRecord(d.message, chat.record);
     } catch (error) {

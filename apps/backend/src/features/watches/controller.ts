@@ -41,7 +41,7 @@ export class WatchesController extends Context.Service<
       bridge: (scope, caller) => {
         serve(scope, watchBridge.chat, (input, req) =>
           run(
-            Effect.flatMap(watches.chatFor(input.id, input.hit, caller(req)), (chat) =>
+            Effect.flatMap(watches.chatFor(input.id, caller(req)), (chat) =>
               chat ? Effect.succeed(chat) : Effect.fail(refuse(403, 'not a watch of this companion')),
             ),
           ),

@@ -1045,8 +1045,11 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   that ends with it, and the scheduled checks. The watch's chat opens with the first thing to decide, from the record.
   Each step that has to read much (a triage, a look into a claim, the review of a colleague's PR) is written as a brief
   file only a helper opens, a child thread the watch's chat starts. The chat gets a short message, the helper's report of a few lines and a draft of the hand-over, and writes
-  the hand-over itself, so its context holds what was promised, found and decided, never a diff or a query's result. Before
-  each step, and when the owner's reply goes on in it, the watch's record (`record.md` beside the briefs: claims, issues,
+  the hand-over itself, so its context holds what was promised, found and decided, never a diff or a query's result. A problem
+  that isn't the PR's is filed by that chat on the owner's agents' board, in Backlog, with what was found and the links (an
+  open issue about it gets a comment instead), and the notice links it. The owner's reply under any notice goes on in that
+  chat: a question is answered, work they ask for is that issue (or a new one), started, so it runs as every card does.
+  Before each step, and when the owner's reply goes on in it, the watch's record (`record.md` beside the briefs: claims, issues,
   fixes, what happened) is written again from the database, for what a compaction took from the chat.
 - **Triage and the looks into claims run on the standard tier's model**: each of those turns in the watch's own chat
   sets the standard tier's model first (the middle model of the default provider's tiers, T3's default with Token

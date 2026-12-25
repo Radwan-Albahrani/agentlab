@@ -49,7 +49,7 @@ export const FixContext = z.looseObject({
   round: z.number().default(0), // how many times its head moved after a review: each round has a review of its own
   run: z.string().default(''), // the run that makes it ('' : none, such as a colleague's PR)
   leftRun: z.string().default(''), // the run it had before a colleague's PR was adopted: a Resume goes back to it
-  card: z.string().default(''), // the run's issue on the hub ('' : it has none)
+  card: z.string().default(''), // its issue on the hub: the run's, or the one filed when it isn't the PR's ('' : it has none)
   chats: z.array(z.string()).default([]), // the run's chats, the one that wrote it first
   asked: z.string().default(''), // the run's question the owner has now ('' : none)
   question: z.string().default(''), // that question, in the watch's words
@@ -59,7 +59,7 @@ export const FixContext = z.looseObject({
 export type FixContext = z.infer<typeof FixContext>;
 
 export type FixEvent =
-  | { type: 'verdict'; verdict: 'ours' | 'not_ours' | 'noise'; summary: string }
+  | { type: 'verdict'; verdict: 'ours' | 'not_ours' | 'noise'; summary: string; card?: string } // card: the issue filed for one that isn't ours
   | { type: 'covered'; by: string; summary: string } // ours too, but the fix PR of the hit `by` fixes it together
   | { type: 'pr_opened'; pr: FixPr; sha: string }
   | { type: 'adopted'; pr: FixPr; sha: string; by: string; title: string } // an open PR of someone else fixes it
@@ -118,7 +118,9 @@ export const fixMachine = setup({
     }),
     back: assign(({ context }) => ({ run: context.leftRun, leftRun: '', adopted: null, pr: null, sha: '' })),
     verdict: assign(({ event }) =>
-      event.type === 'verdict' ? { verdict: event.verdict, summary: event.summary.slice(0, 2000) } : {},
+      event.type === 'verdict'
+        ? { verdict: event.verdict, summary: event.summary.slice(0, 2000), card: event.card ?? '' }
+        : {},
     ),
     covered: assign(({ event }) =>
       event.type === 'covered'

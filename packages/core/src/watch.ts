@@ -277,7 +277,7 @@ export const HitView = z.object({
       adopted: z.object({ by: z.string(), title: z.string() }).nullable(), // a colleague's PR the watch took as the fix
       findings: z.string(), // what the review of an adopted PR found ('' for the watch's own fix)
       run: z.string().default(''), // the Docket run that makes it ('' : none)
-      card: z.string().default(''), // its issue on the hub, which shows its run ('' : it has none)
+      card: z.string().default(''), // its issue on the hub, which shows its run, or the one filed when it isn't the PR's ('' : it has none)
       question: z.string().default(''), // what the fix waits on the owner to answer ('' : nothing)
     })
     .nullable(),
@@ -406,12 +406,11 @@ export const watchBridge = {
   }),
   taken: call({ method: 'POST', path: '/api/watch/notices/taken', input: z.object({ id: z.string() }), output: Done }),
   act: call({ method: 'POST', path: '/api/watch/act', input: ActInput, output: z.object({ message: z.string() }) }),
-  // the T3 chat the owner's reply under a notice goes on in: the watch's own, '' when it has none or when the notice's
-  // problem (`hit`) isn't the PR's and the watch built nothing for it
+  // the T3 chat the owner's reply under a notice goes on in: the watch's own, '' when it has none
   chat: call({
     method: 'POST',
     path: '/api/watch/chat',
-    input: z.object({ id: z.string(), hit: z.string().default('') }),
+    input: z.object({ id: z.string() }),
     output: WatchChat,
   }),
 } as const;

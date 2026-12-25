@@ -137,12 +137,6 @@ export function hitRow(s: Store, id: string): HitRow | undefined {
   return row && completeHit(row);
 }
 
-// A problem the triage said isn't the PR's, with no fix the watch wrote or took on: its chat has nothing to go on with.
-export function notItsOwn(s: Store, id: string): boolean {
-  const c = hitRow(s, id)?.fixContext;
-  return (c?.verdict === 'not_ours' || c?.verdict === 'noise') && !c.pr;
-}
-
 // Whether the hit's fix takes that event now.
 export function fixCan(row: HitRow, event: FixEvent): boolean {
   if (!row.fixState || !row.fixContext) return false;
