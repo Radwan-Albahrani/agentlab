@@ -5,12 +5,13 @@ import type { toDocket } from '@agentlab/core/docket-link';
 import type { Handlers } from '@agentlab/platform/rpc/link';
 import { Context, Effect, Layer } from 'effect';
 import { Runner } from '@/core/runner.ts';
-import { BoardsAccessService } from '@/features/boards/index.ts';
+import { BoardsAccessService, BoardsService } from '@/features/boards/index.ts';
+import { CommentsEditService } from '@/features/comments/index.ts';
 import { CompanionsViewService } from '@/features/companions/index.ts';
 import { DocketMcpService } from '@/features/docket-mcp/index.ts';
-import { IssuesEditService } from '@/features/issues/index.ts';
+import { IssuesEditService, IssuesService } from '@/features/issues/index.ts';
 import { MentionsReportService } from '@/features/mentions/index.ts';
-import { RunsReportService } from '@/features/runs/index.ts';
+import { RunsCurrentService, RunsReportService, RunsViewService } from '@/features/runs/index.ts';
 import { callErrorOf } from './utils/refusal.ts';
 
 export class AgentLinkController extends Context.Service<
@@ -19,15 +20,33 @@ export class AgentLinkController extends Context.Service<
 >()('agentlab/agent-link/AgentLinkController', {
   make: Effect.gen(function* make() {
     const access = yield* BoardsAccessService;
+    const boards = yield* BoardsService;
+    const comments = yield* CommentsEditService;
+    const current = yield* RunsCurrentService;
     const companions = yield* CompanionsViewService;
     const edit = yield* IssuesEditService;
+    const issues = yield* IssuesService;
     const mcp = yield* DocketMcpService;
     const mentions = yield* MentionsReportService;
     const runs = yield* RunsReportService;
+    const views = yield* RunsViewService;
     const run = yield* Runner;
     // a refusal as the status the agent's call fails with, any other failure as it came
     const refusing = <A>(work: Effect.Effect<A, unknown>): Promise<A> =>
       run.promise(Effect.mapError(work, callErrorOf));
+    // the issue of a run with nothing left to do: the agent says why, then cancels it; the same report again adds nothing
+    const close = (agent: string, owner: string, runId: string, why: string) =>
+      Effect.gen(function* close() {
+        const ended = views.reported(runId);
+        const issue = ended && (yield* issues.byId(ended.issue));
+        if (!issue || (yield* current.runOf(issue))?.id !== runId || ended.stage !== 'stopped') return;
+        const canceled = yield* boards.roleStatus(issue.board, 'canceled');
+        if (issue.status === canceled.id) return;
+        const who = { kind: 'agent' as const, agent, owner };
+        const id = `closes-${Bun.hash(`${runId}/${ended.attempt}`).toString(36)}`;
+        yield* comments.comment(who, issue.id, why, '', id);
+        yield* edit.moveIssue(who, issue.id, canceled.id);
+      });
     return {
       handlers: (agent) => {
         const owner = Effect.flatMap(access.ownerOf(agent), (found) =>
@@ -60,8 +79,9 @@ export class AgentLinkController extends Context.Service<
           report: (input) =>
             refusing(
               Effect.gen(function* reportCall() {
-                yield* owner;
+                const person = yield* owner;
                 yield* runs.report(agent, input);
+                if (input.stage === 'stopped' && input.closes) yield* close(agent, person, input.runId, input.closes);
                 return { ok: true as const };
               }),
             ),

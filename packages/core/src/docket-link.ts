@@ -93,6 +93,8 @@ export const toDocket = {
         resumeTo: z.enum(RESUME_TO).optional(),
         stopCause: z.enum(STOP_CAUSES).optional(),
         stopBy: z.string().max(300).optional(), // the person (email) or the service that ended it
+        // a stopped run with nothing left to do: why, said on its issue as it is canceled (none: the issue stays open)
+        closes: z.string().max(4000).optional(),
       }),
     ),
     output: Done,

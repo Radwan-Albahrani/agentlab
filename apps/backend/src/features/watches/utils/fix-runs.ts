@@ -30,7 +30,8 @@ export interface FixRuns {
   answer: (id: string, ask: 'plan' | 'question' | 'stalled', yes: boolean, text?: string) => Promise<void>;
   // what the run waits on is the owner's to answer: asked on its card, in these words
   passOn: (id: string, text: string) => Promise<void>;
-  stop: (id: string, by: string) => Promise<void>;
+  // `closes`: nothing is left to fix, and why: its card says so and is canceled
+  stop: (id: string, by: string, closes?: string) => Promise<void>;
   // the watch is done with the run: its asks reach its card (`text`: in these words) until the watch takes it back
   letGo: (id: string, text: string) => Promise<void>;
   follow: (id: string) => Promise<void>;
@@ -63,7 +64,7 @@ export function fixRuns(runs: Runs, run: Promised): FixRuns {
           .pipe(Effect.catchTag('NotWaiting', () => Effect.void)),
       ),
     passOn: (id, text) => run(runs.passOn(id, text)),
-    stop: (id, by) => run(runs.stop(id, by)),
+    stop: (id, by, closes) => run(runs.stop(id, by, closes)),
     letGo: (id, text) => run(runs.letGo(id, text)),
     follow: (id) => run(runs.follow(id)),
     reviewOf: ({ pr, about, box }) => run(runs.reviewOf(pr, about, box)),

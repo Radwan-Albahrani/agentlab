@@ -1790,19 +1790,22 @@ async function triageIssues(d: WatchDeps, data: { watchId: string } & StepData, 
     store.moveFixRow(d, hit.id, { type: 'failed', why: 'the triage gave no verdict for it' });
     tellHit(d, hit, 'hit', (h) => prompts.say.reported(w, h));
   }
-  const lead = verdicts.find((v) => v.t.verdict === 'ours')?.hit; // the most severe: its fix PR covers the other ours
+  const ours = verdicts.filter((v) => v.t.verdict === 'ours');
+  const lead = ours.find((v) => !v.t.fixed_by)?.hit; // the most severe with no fix yet: its fix PR covers the others like it
   const state = store.move(d, w.id, {
     type: 'triaged',
-    open: Boolean(lead) || store.fixesOpen(d, w.id),
+    open: ours.length > 0 || store.fixesOpen(d, w.id),
   });
   for (const { hit, t } of verdicts) {
-    if (t.verdict === 'ours' && lead && hit.id !== lead.id) {
-      store.moveFixRow(d, hit.id, { type: 'covered', by: lead.id, summary: t.summary });
+    const { summary, body } = t;
+    if (t.verdict === 'ours' && !t.fixed_by && lead && hit.id !== lead.id) {
+      store.moveFixRow(d, hit.id, { type: 'covered', by: lead.id, summary, body });
       tellHit(d, hit, 'hit', (h) => prompts.say.ours(w, h));
       continue;
     }
     const card = t.verdict === 'not_ours' ? issueLink(d.ctx, t.issue) : '';
-    store.moveFixRow(d, hit.id, { type: 'verdict', verdict: t.verdict, summary: t.summary, card });
+    const fixedBy = t.fixed_by ?? 0;
+    store.moveFixRow(d, hit.id, { type: 'verdict', verdict: t.verdict, summary, card, body, fixedBy });
     if (t.verdict === 'noise') {
       store.log(d, w.id, 'triage', `${hit.title}: noise. ${t.summary}`.slice(0, 300));
       const claim = store.claimsOf(d, w.id).find((c) => hit.claim && c.spec.id === hit.claim);
@@ -1814,8 +1817,8 @@ async function triageIssues(d: WatchDeps, data: { watchId: string } & StepData, 
       store.log(d, w.id, 'triage', `${hit.title}: not this PR${card && `, filed as ${t.issue}`}`.slice(0, 300));
       tellHit(d, hit, 'hit', (h) => prompts.say.notOurs(w, h));
     } else {
-      // held on the owner meanwhile: its fix job is added once they answer
-      tellHit(d, hit, 'hit', (h) => prompts.say.ours(w, h));
+      // held on the owner meanwhile: its fix job is added once they answer; one fixed already is told as that PR is taken
+      if (!fixedBy) tellHit(d, hit, 'hit', (h) => prompts.say.ours(w, h));
       if (state === 'fixing')
         await d.jobs.add('watch-fix', { watchId: w.id, hitId: hit.id }, { id: `fix-${safeId(hit.id)}` });
     }
@@ -1891,13 +1894,29 @@ async function takeFix(
     store.fixOver(d, w.id);
     const what = `adopted ${adopted.by}'s fix #${pr.number}, already merged: following it to production`;
     store.log(d, w.id, 'the agent', what);
-    store.notify(d, w.id, 'fix', prompts.say.adoptedMerged(w, adopted.by, pr.url));
+    tellHit(d, hit, 'fix', (h) => prompts.say.adoptedMerged(w, h, adopted.by, pr.url));
     return;
   }
   store.moveFixRow(d, hit.id, { type: 'adopted', pr, sha: head, ...adopted });
   store.log(d, w.id, 'the agent', `adopted ${adopted.by}'s fix ${pr.url}`);
-  store.notify(d, w.id, 'fix', prompts.say.adopting(w, adopted.by, pr.url));
+  tellHit(d, hit, 'fix', (h) => prompts.say.adopting(w, h, adopted.by, pr.url));
   await d.jobs.add('watch-fix', { watchId: w.id, hitId: hit.id }, headJob(hit.id, head)); // its review
+}
+
+// The PR triage says already fixes the issue is taken, with no run and no card; false when there is none, or it can't be
+// the fix: a run makes one then.
+async function takeFixed(d: WatchDeps, w: store.WatchRow, hit: store.HitRow): Promise<boolean> {
+  const number = hit.fixContext?.fixedBy;
+  if (!number) return false;
+  const named = { repo: w.repo, number };
+  const checked = await fixRefused(d, w, named);
+  if ('why' in checked) {
+    store.log(d, w.id, 'agentlab', `#${number} can't be the fix of "${hit.title}": ${checked.why}`.slice(0, 300));
+    tellHit(d, hit, 'hit', (h) => prompts.say.ours(w, h));
+    return false;
+  }
+  await takeFix(d, w, hit, named, checked);
+  return true;
 }
 
 // The run that makes a hit's fix: one for each, so a step done again starts nothing twice.
@@ -1919,6 +1938,7 @@ export async function fix(
   }
   if (!hit.fixContext?.run) {
     if (fromBefore(d, hit, data) && (await aloneInChat(d, w.id, () => takeOld(d, w, hit, data)))) return;
+    if (await takeFixed(d, w, hit)) return;
     await startRun(d, w, hit);
   }
   await lookAgain(d, hit);
@@ -1987,7 +2007,12 @@ async function startRun(d: WatchDeps, w: store.WatchRow, hit: store.HitRow): Pro
   const also = store
     .hitsOf(d, w.id)
     .filter((h) => h.fixContext?.coveredBy === hit.id)
-    .map((h) => ({ title: h.title, summary: h.fixContext?.summary ?? '', url: h.evidence[0]?.url ?? '' }));
+    .map((h) => ({
+      title: h.title,
+      summary: h.fixContext?.summary ?? '',
+      text: prompts.issueText(h),
+      url: h.evidence[0]?.url ?? '',
+    }));
   const id = runOf(hit.id);
   const url = hubOf(d.ctx, w.id);
   const about = { watch: w, hit, summary, also };
@@ -1996,7 +2021,7 @@ async function startRun(d: WatchDeps, w: store.WatchRow, hit: store.HitRow): Pro
     number: w.number,
     repo: w.repo,
     title: hit.title.slice(0, 200),
-    body: prompts.fixIssue({ ...about, url }),
+    body: prompts.fixIssue({ ...about, url }).slice(0, 20_000), // the longest Docket files
     task: prompts.fixTask(about),
     url,
   });
@@ -2174,8 +2199,9 @@ async function ready(d: WatchDeps, w: store.WatchRow, hit: store.HitRow, look: R
   if (hit.fixState !== 'pr_open' || !pr) return false;
   const info = await prInfo(d.gh, pr.repo, pr.number).catch(() => undefined);
   if (info?.state === 'CLOSED') {
-    await d.runs.stop(hit.fixContext?.run ?? '', 'the watch');
-    dropFix(d, w, hit, `#${pr.number} was closed on GitHub without merging`);
+    const why = `#${pr.number} was closed on GitHub without merging`;
+    await d.runs.stop(hit.fixContext?.run ?? '', 'the watch', `${why}, so this fix is dropped.`);
+    dropFix(d, w, hit, why);
     return true;
   }
   if (info?.state !== 'OPEN' || !info.head) return false; // merged: the run's own look says so
@@ -2303,7 +2329,7 @@ async function carryOut(
   }
   if ('stop' in said) {
     dropFix(d, w, hit, said.stop);
-    await d.runs.stop(run, 'the watch');
+    await d.runs.stop(run, 'the watch', said.stop);
     tellHit(d, hit, 'fix', (h) => prompts.say.fixDropped(w, h));
     return false;
   }
@@ -2314,7 +2340,7 @@ async function carryOut(
     if ('why' in checked) return reply(false, `${checked.why}: make the fix yourself.`);
     store.patchFix(d, hit.id, { run: '', leftRun: run, asked: '', question: '' }); // from here it is that PR's fix
     await takeFix(d, w, hit, named, checked);
-    await d.runs.stop(run, 'the watch');
+    await d.runs.stop(run, 'the watch', prompts.fixedElsewhere(prLink(named), checked));
     return false;
   }
   if ('answer' in said) return reply(false, said.answer);

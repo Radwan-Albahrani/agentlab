@@ -260,6 +260,7 @@ function reportOf(
     ...(report.caughtUp ? { caughtUp: true } : {}),
     ...(report.resumable !== undefined ? { resumable: report.resumable, resumeTo: resumeToOf(report.resumable) } : {}),
     ...(why.stopCause ? why : {}),
+    ...(stage === 'stopped' && run.facts.closes ? { closes: run.facts.closes } : {}),
   };
 }
 

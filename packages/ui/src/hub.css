@@ -29,6 +29,12 @@ a {
   text-decoration: none;
 }
 
+/* A sheet keeps room for the on-screen keyboard (UI SDK's --keyboard-inset, inline) only while a field has the focus: iOS
+   can go on reporting the keyboard once it is gone, which left the sheet cut short over the page. */
+html:not(:has(:is(input, textarea, select, [contenteditable]):focus)) [data-keyboard][style*='--keyboard-inset'] {
+  --keyboard-inset: 0px !important;
+}
+
 /* Framed by the T3 desktop (embed mode, startEmbed): the page is T3's canvas, in T3's text. */
 html[data-embed] body {
   background-color: var(--t3-background, light-dark(#fcfcfc, #000000));

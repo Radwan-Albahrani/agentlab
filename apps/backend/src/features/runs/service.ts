@@ -31,7 +31,8 @@ export class RunsService extends Context.Service<
     // a run to start, or start again after it was stopped or failed; true: a followed run that goes on again
     readonly start: (dispatch: Dispatch) => Effect.Effect<boolean>;
     readonly decide: (decision: Decision) => Effect.Effect<void, NotWaiting>;
-    readonly stop: (runId: string, by: string) => Effect.Effect<void>;
+    // `closes`: nothing is left to do, and why: its card says so and is canceled
+    readonly stop: (runId: string, by: string, closes?: string) => Effect.Effect<void>;
     // the owner's comment reaches the run's work chat; whether it took it
     readonly steer: (runId: string, text: string) => Effect.Effect<boolean>;
     readonly fail: (runId: string, why: string) => Effect.Effect<void>;
@@ -76,7 +77,7 @@ export class RunsService extends Context.Service<
     return {
       start: (dispatch) => given('start', of(dispatch.runId), startRun(dispatch)),
       decide: (decision) => given('decide', of(decision.runId), decide(decision)),
-      stop: (runId, by) => given('stop', of(runId), stopRun(runId, by)),
+      stop: (runId, by, closes) => given('stop', of(runId), stopRun(runId, by, closes)),
       steer: (runId, text) => given('steer', of(runId), steer(runId, text)),
       fail: (runId, why) => given('fail', of(runId), fail(runId, why)),
       tick: (runId) => given('tick', of(runId), tick(runId)),

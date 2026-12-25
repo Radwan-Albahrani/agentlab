@@ -18,6 +18,9 @@ import {
   linkMachine,
   type LinksApi,
 } from '#backend/src/features/agent-link/index.ts';
+import { BoardsService } from '#backend/src/features/boards/index.ts';
+import { CommentsService } from '#backend/src/features/comments/index.ts';
+import { IssuesService } from '#backend/src/features/issues/index.ts';
 import type { DispatchData } from '#backend/src/core/utils/docket-jobs.ts';
 import { world } from '#tests/backend/support/docket/helpers.ts';
 
@@ -154,6 +157,34 @@ describe('the link', () => {
       ?.report({ runId: 'nope', stage: 'planning', atMs: 0, detail: '' })
       .catch((error: unknown) => error);
     expect(refused).toMatchObject({ status: 404, message: 'No run nope of omar.' });
+  });
+
+  test('a run that stops with nothing left to do: its agent says why on the issue and cancels it, once', async () => {
+    const omar = new FakeAgent('k-omar', 'omar');
+    const { w, links } = linked({ omar: 'k-omar' }, { omar });
+    await until(() => links.states()['omar'] === 'live');
+    const filed = await omar.service?.file({ runId: 'run-closes', title: 'Page is slow', body: 'The page is slow.' });
+    const id = filed?.issue.id ?? '';
+    const said = { runId: 'run-closes', atMs: Date.now(), detail: '' };
+    const why = 'Already fixed by #9.';
+    await omar.service?.report({ ...said, seq: 1, stage: 'planning' });
+    await omar.service?.report({ ...said, seq: 2, stage: 'stopping', halt: { state: 'requesting', why: '' } });
+    const stopped = {
+      ...said,
+      seq: 3,
+      stage: 'stopped' as const,
+      halt: { state: 'halted' as const, why: '' },
+      closes: why,
+    };
+    await omar.service?.report(stopped);
+    await omar.service?.report(stopped); // sent again after a lost reply
+    const issue = Context.get(w.services, IssuesService).byId(id);
+    const board = Context.get(w.services, BoardsService);
+    const found = await Effect.runPromise(issue);
+    const status = found && (await Effect.runPromise(board.status(found.board, found.status)));
+    expect(status?.role).toBe('canceled');
+    const comments = await Effect.runPromise(Context.get(w.services, CommentsService).ofIssue(id));
+    expect(comments.map((c) => [c.body, c.author])).toEqual([[why, { kind: 'agent', agent: 'omar' }]]);
   });
 
   test('a wrong key is refused and not dialled again; so is an agent answering as another', async () => {

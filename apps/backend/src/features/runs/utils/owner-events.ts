@@ -87,16 +87,19 @@ export function overUnlocked(
   event: PipelineEvent,
   ended: string,
   note?: string,
+  closes = '',
 ): Effect.Effect<void, never, Services> {
   return applyUnlocked(runId, event, { detail: ended.slice(0, 2000) }, (f) => {
     f.ended = ended.slice(0, 2000);
+    f.closes = closes.slice(0, 4000);
     if (note !== undefined) f.note = note;
   }).pipe(Effect.asVoid);
 }
 
-// The run is stopping, its chats halt and its companion review is withdrawn.
-export function stopRun(runId: string, by: string): Effect.Effect<void, never, Services> {
-  return locked(runId, overUnlocked(runId, { type: 'stop' }, `stopped by ${by}`));
+// The run is stopping, its chats halt and its companion review is withdrawn. `closes`: why nothing is left to do, which
+// its card says as it is canceled.
+export function stopRun(runId: string, by: string, closes = ''): Effect.Effect<void, never, Services> {
+  return locked(runId, overUnlocked(runId, { type: 'stop' }, `stopped by ${by}`, undefined, closes));
 }
 
 export function fail(runId: string, why: string): Effect.Effect<void, never, Services> {
