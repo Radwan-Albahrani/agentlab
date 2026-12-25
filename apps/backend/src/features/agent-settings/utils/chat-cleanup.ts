@@ -1,6 +1,6 @@
 // The chat cleanup in the agent's settings file: each kind is read on its own, and one that is missing or not valid is
 // kept (off).
-import { ChatCleanup, ChatRule, FilesRule, NO_CHAT_CLEANUP } from '@agentlab/core/chat-cleanup';
+import { type ChatCleanup, ChatRule, FilesRule, NO_CHAT_CLEANUP } from '@agentlab/core/chat-cleanup';
 import { CHAT_KINDS } from '@agentlab/core/cleanup-rules';
 import { isRecord } from '@agentlab/platform/utils/json';
 import { readSettings, writeSetting } from './settings.ts';

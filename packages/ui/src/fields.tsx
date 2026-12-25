@@ -71,7 +71,7 @@ const styles = stylex.create({
     // inset: a row's clipping never cuts it
     boxShadow: { default: 'none', ':focus-visible': `inset 0 0 0 2px ${colors.focus}` },
   },
-  well: { backgroundColor: colors.bg },
+  well: { backgroundColor: colors.bg, width: '88px', minWidth: 0 },
 });
 
 export const TitleField = forwardRef<HTMLTextAreaElement, ComponentProps<'textarea'>>(function TitleField(props, ref) {
@@ -96,7 +96,7 @@ export function FieldNote({ bad, children }: { bad?: boolean; children: ReactNod
   );
 }
 
-/** `well`: filled with the page's grey, for a field in a sheet's rows, which are white in light. */
+/** `well`: a short field at a sheet row's end, filled with the page's grey, since the row is white in light. */
 export const TextField = forwardRef<HTMLInputElement, ComponentProps<'input'> & { well?: boolean }>(function TextField(
   { well, ...props },
   ref,

@@ -132,8 +132,9 @@ export class CleanupRetentionService extends Context.Service<
           for (const v of found.values())
             if (v.act === 'keep' && v.why !== OFF) done.kept[v.why] = (done.kept[v.why] ?? 0) + 1;
           const count = (act: Act, { kind }: RetentionChat): void => {
-            const of = (done.done[kind] ??= { archive: 0, delete: 0 });
+            const of = done.done[kind] ?? { archive: 0, delete: 0 };
             of[act] += 1;
+            done.done[kind] = of;
           };
           const todo = inOrder(chats, found);
           if (!ask.apply) {

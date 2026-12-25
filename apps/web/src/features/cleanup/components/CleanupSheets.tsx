@@ -38,7 +38,6 @@ function DaysRow({ title, value, onChange }: { title: string; value: string; onC
           onChange={(e) => {
             onChange(e.target.value);
           }}
-          style={{ width: 88, minWidth: 0 }}
         />
       }
     />
@@ -170,7 +169,7 @@ export function FilesSheet({
       {on && (
         <Group
           header="Days untouched"
-          footer={host ? undefined : 'The last applies while storage is over 70\u00a0% full.'}
+          footer={host ? undefined : 'The last applies while storage is over 70\u00A0% full.'}
         >
           <DaysRow title="Deleted and helper chats" value={deleted} onChange={setDeleted} />
           <DaysRow title="Other chats" value={rest} onChange={setRest} />
