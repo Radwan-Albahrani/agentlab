@@ -61,7 +61,7 @@ export interface Agents {
   ) => Effect.Effect<Applied, Fails>;
   // [builds] share: who may find whose shared builds; Docket reads it from cluster.json, so no agent restarts
   readonly setBuildShare: (configPath: string, choice: string, dry?: boolean) => Effect.Effect<Applied, Fails>;
-  // whether published ports take plain http:[auth.tailscale] http, or with an agent (or "host") its own tailscale_http
+  // whether published ports take plain http: [auth.tailscale] http, or with an agent (or "host") its own tailscale_http
   readonly setHttp: (
     configPath: string,
     choice: string,
