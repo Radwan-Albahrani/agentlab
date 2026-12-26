@@ -41,10 +41,10 @@ const postOf = (label: string, url: string, body: Record<string, unknown>, prima
 const plan = need({
   key: 'docket:ask:ENG-12',
   badge: 'plan',
-  actor: { kind: 'agent', name: 'netzero', avatar: '', agent: 'netzero', app: '' },
+  actor: { kind: 'agent', name: 'atlas', avatar: '', agent: 'atlas', app: '' },
   ref: 'ENG-12',
   title: 'Retry failed webhook deliveries',
-  detail: 'netzero’s plan is ready to approve',
+  detail: 'atlas’s plan is ready to approve',
   to: '/docket/ENG-12#ask',
 });
 
@@ -53,7 +53,7 @@ const stopped = need({
   badge: 'plan',
   ref: 'ENG-6250',
   title: 'Rate-limit the public API',
-  detail: 'netzero’s run stopped after its plan was approved',
+  detail: 'atlas’s run stopped after its plan was approved',
   actions: [postOf('Resume · back to work', '/api/docket/resume', { issue: 'ENG-6250' }, true)],
   dismiss: postOf('Dismiss', '/api/docket/dismiss-resume', { issue: 'ENG-6250' }),
   to: '/docket/ENG-6250',
@@ -63,10 +63,10 @@ const mention = need({
   key: 'docket:notice:7',
   tone: 'info',
   badge: 'mention',
-  actor: { kind: 'person', name: 'Yosef', avatar: '', agent: '', app: '' },
+  actor: { kind: 'person', name: 'Noah', avatar: '', agent: '', app: '' },
   ref: 'ENG-9',
   title: 'Sign in with a passkey',
-  detail: 'Yosef mentioned you: can you check Safari on iOS?',
+  detail: 'Noah mentioned you: can you check Safari on iOS?',
   notice: { id: 7, read: false },
   dismiss: postOf('Dismiss', '/api/docket/dismiss-notice', { notice: 7 }),
   count: 0,
@@ -137,7 +137,7 @@ describe('Needs you', () => {
     const row = await screen.findByRole('link', { name: /Retry failed webhook deliveries/ });
     expect(row.getAttribute('href')).toBe('/docket/ENG-12#ask');
     expect(within(row).getByText('ENG-12')).toBeTruthy();
-    expect(within(row).getByText('netzero’s plan is ready to approve')).toBeTruthy();
+    expect(within(row).getByText('atlas’s plan is ready to approve')).toBeTruthy();
     expect(within(row).getByText('Plan to approve')).toBeTruthy();
     expect(screen.queryByText('All caught up')).toBeNull();
   });
@@ -160,7 +160,7 @@ describe('Needs you', () => {
     const row = await screen.findByRole('link', { name: /Sign in with a passkey/ });
     expect(row.getAttribute('href')).toBe('/docket/ENG-9#comment-c7');
     expect(within(row).getByText('Mentioned you, unread')).toBeTruthy();
-    expect(within(row).getByText('Yosef mentioned you: can you check Safari on iOS?')).toBeTruthy();
+    expect(within(row).getByText('Noah mentioned you: can you check Safari on iOS?')).toBeTruthy();
     fireEvent.click(row);
     await waitFor(() => {
       expect(posted).toEqual([{ path: '/api/docket/mark-notice', body: { notice: 7, read: true } }]);

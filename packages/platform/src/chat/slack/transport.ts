@@ -52,7 +52,7 @@ export const BROADCASTS = new Set(['here', 'channel', 'everyone']);
 // code, Slack's own <…> tokens (mentions, links) and bare URLs: never tagged
 const UNTOUCHED = /```[\s\S]*?(?:```|$)|`[^`\n]*`|<[^>\n]*>|https?:\/\/\S+/g;
 
-// A mention as the agent reads it (readable's ids): @Omar Hejazi (U087YF7QHKR)
+// A mention as the agent reads it (readable's ids): @Omar Haddad (U0000000003)
 const ID_MENTION = /@[^@()\n<>]{1,80}? \(([UW][A-Z0-9]{6,})\)/g;
 
 function errorOf(e: unknown): string {
@@ -556,7 +556,7 @@ export class SlackTransport implements ApiTransport {
   }
 
   // Slack markup -> plain text: <@U1> -> @name, <url|label> -> label (url). With `ids` (what the agent reads) a mention
-  // keeps its id: @Omar Hejazi (U087YF7QHKR), so the agent can address that person exactly.
+  // keeps its id: @Omar Haddad (U0000000003), so the agent can address that person exactly.
   readable(text: string | null | undefined, ids = false): string {
     return (text ?? '')
       .replace(/<@([A-Z0-9]+)>/g, (_m, id: string) => {

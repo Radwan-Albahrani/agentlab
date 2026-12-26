@@ -78,7 +78,7 @@ describe('needs', () => {
       queue: 'reviews',
       id,
       name: 'review',
-      title: `Review netzerosa/platform#${id}`,
+      title: `Review acme/platform#${id}`,
       state: 'failed',
       attempt: 1,
       attempts: 1,
@@ -94,9 +94,9 @@ describe('needs', () => {
       review('6907', 'GitHub 404: Not Found'),
     ]);
     const titles = ((await overview(local())) as { needs: Json[] }).needs.map((n) => String(n['title']));
-    expect(titles.filter((n) => n.includes('Review netzerosa/platform#'))).toEqual([
-      'Scout: Review netzerosa/platform#6907 failed',
-      'Helper: Review netzerosa/platform#6907 failed',
+    expect(titles.filter((n) => n.includes('Review acme/platform#'))).toEqual([
+      'Scout: Review acme/platform#6907 failed',
+      'Helper: Review acme/platform#6907 failed',
     ]);
     expect(reviewOfClosedPr(review('1', 'GitHub 0: the PR is closed'))).toBe(true);
     expect(reviewOfClosedPr({ ...review('1', 'the PR is closed'), name: 'turn' })).toBe(false);

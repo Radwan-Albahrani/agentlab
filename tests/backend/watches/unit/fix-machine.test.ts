@@ -17,8 +17,8 @@ const EVENTS: FixEvent[] = [
   { type: 'verdict', verdict: 'ours', summary: 'the retry loop drops the idempotency key' },
   { type: 'covered', by: 'w1/broke/a', summary: 'the same retry bug' },
   { type: 'pr_opened', pr: PR, sha: 'f00d' },
-  { type: 'adopted', pr: PR, sha: 'c0de', by: 'yosef-gh', title: 'fix: guard the retry' },
-  { type: 'adopted_merged', pr: PR, sha: 'c0de', by: 'yosef-gh', title: 'fix: guard the retry', mergedBy: 'sara-gh' },
+  { type: 'adopted', pr: PR, sha: 'c0de', by: 'noah-gh', title: 'fix: guard the retry' },
+  { type: 'adopted_merged', pr: PR, sha: 'c0de', by: 'noah-gh', title: 'fix: guard the retry', mergedBy: 'sara-gh' },
   { type: 'moved', sha: 'feed' },
   { type: 'reviewed', verdict: 'approve', url: 'https://github.com/acme/api/pull/131#review', sha: 'beef' },
   { type: 'review_skipped', why: 'no companion with a GitHub App' },
@@ -72,7 +72,7 @@ const at = (state: FixState, adopted = false) =>
   restoreFix(state, {
     ...freshFix().context,
     run: adopted ? '' : 'fix-run',
-    adopted: adopted ? { by: 'yosef-gh', title: 'fix: guard' } : null,
+    adopted: adopted ? { by: 'noah-gh', title: 'fix: guard' } : null,
   });
 
 describe('the fix machine', () => {
@@ -109,7 +109,7 @@ describe('the fix machine', () => {
       .reduce(moveFix, freshFix());
     expect([fixState(adopted), adopted.context.adopted, adopted.context.sha, adopted.context.releasedAt]).toEqual([
       'released',
-      { by: 'yosef-gh', title: 'fix: guard the retry' },
+      { by: 'noah-gh', title: 'fix: guard the retry' },
       'beef',
       1_800_000_000,
     ]);
@@ -123,7 +123,7 @@ describe('the fix machine', () => {
     ].reduce((s, e) => moveFix(s, e as FixEvent), freshFix());
     expect([fixState(merged), merged.context.adopted, merged.context.sha, merged.context.by]).toEqual([
       'merged',
-      { by: 'yosef-gh', title: 'fix: guard the retry' },
+      { by: 'noah-gh', title: 'fix: guard the retry' },
       'c0de',
       'sara-gh',
     ]);

@@ -59,7 +59,7 @@ describe('small rules', () => {
     expect(emailOf('Omar@Acme.test')).toBe('omar@acme.test');
     expect(emailOf('mailto:omar@acme.test')).toBe('omar@acme.test');
     expect(emailOf('<mailto:omar@acme.test|omar@acme.test>')).toBe('omar@acme.test');
-    for (const not of ['Omar Hejazi', '@omar.hejazi', '<@U087YF7QHKR>', 'omar@', 'a@b', 'a b@c.d', '']) {
+    for (const not of ['Omar Haddad', '@omar.haddad', '<@U0000000003>', 'omar@', 'a@b', 'a b@c.d', '']) {
       expect(emailOf(not)).toBe('');
     }
   });

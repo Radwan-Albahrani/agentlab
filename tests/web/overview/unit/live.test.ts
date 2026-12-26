@@ -12,7 +12,7 @@ const chat = (title: string): RunningChat => ({
   link: '',
 });
 const agent = (chats: RunningChat[], running = chats.length, background = 0) =>
-  ({ name: 'netzero', chats, running, background, waiting: 0 }) as unknown as NowAgent;
+  ({ name: 'atlas', chats, running, background, waiting: 0 }) as unknown as NowAgent;
 
 test("bug 10: a Docket run's chat is left to its issue's card, so the agent shows only what else runs", () => {
   const run = chat('ENG-6250 Agents docs refactor');
@@ -35,8 +35,8 @@ const card = (id: string, over: Partial<IssueCard> = {}) =>
     halt: null,
     ask: null,
     pr: null,
-    assignee: { kind: 'agent', agent: 'netzero' },
-    assigneeName: 'netzero',
+    assignee: { kind: 'agent', agent: 'atlas' },
+    assigneeName: 'atlas',
     ran: 0,
     entered: 0,
     ...over,
@@ -44,7 +44,7 @@ const card = (id: string, over: Partial<IssueCard> = {}) =>
 
 const watch = (state: Extract<WorkingRow, { kind: 'watch' }>['state']): WorkingRow => ({
   kind: 'watch',
-  agent: 'netzero',
+  agent: 'atlas',
   id: 'w1',
   repo: 'acme/app',
   number: 12,
@@ -69,7 +69,7 @@ test("runs of every board show, and a row's chat is not counted again as the age
   expect(shown(b)).toEqual([
     ['ENG-1 Retry webhooks', 'Working', '/docket/ENG-1'],
     ['OPS-4 Retry webhooks', 'Working', '/docket/OPS-4'],
-    ['app#12 Faster board', 'Watch · waiting for the release', '/agents/netzero?watch=w1#watches'],
+    ['app#12 Faster board', 'Watch · waiting for the release', '/agents/atlas?watch=w1#watches'],
   ]);
 });
 
@@ -78,8 +78,8 @@ test('what waits on the person comes first, and what only waits is never pinned'
     runs: [{ run: 'r1', card: card('ENG-1') }],
     rows: [
       watch('needs_you'),
-      { kind: 'limit', agent: 'netzero', chats: 2, until: null },
-      { kind: 'kit', agent: 'netzero', repo: 'acme/app', since: 0 },
+      { kind: 'limit', agent: 'atlas', chats: 2, until: null },
+      { kind: 'kit', agent: 'atlas', repo: 'acme/app', since: 0 },
     ],
   });
   const list = liveList(b, new Set(), 1000);

@@ -152,8 +152,8 @@ describe("Home's Docket rows", () => {
     board: 'ENG',
     title: 'Sign in with a passkey',
     kind,
-    by: 'Yosef',
-    actor: { kind: 'person' as const, name: 'Yosef', agent: '', companion: '' },
+    by: 'Noah',
+    actor: { kind: 'person' as const, name: 'Noah', agent: '', companion: '' },
     comment: kind === 'status' || kind === 'assigned' ? '' : `c${id}`,
     excerpt: kind === 'status' || kind === 'assigned' ? '' : 'Can you check Safari on iOS?',
     canceled: false,
@@ -190,25 +190,19 @@ describe("Home's Docket rows", () => {
     expect(rows.map((n) => [n['badge'], n['detail'], n['to'], n['count'], n['notice']])).toEqual([
       [
         'mention',
-        'Yosef mentioned you: Can you check Safari on iOS?',
+        'Noah mentioned you: Can you check Safari on iOS?',
         '/docket/ENG-9#comment-c4',
         0,
         { id: 4, read: false },
       ],
-      [
-        'comment',
-        'Yosef commented: Can you check Safari on iOS?',
-        '/docket/ENG-9#comment-c3',
-        0,
-        { id: 3, read: true },
-      ],
-      ['assigned', 'Assigned to you by Yosef', '/docket/ENG-9', 0, { id: 2, read: false }],
-      ['done', 'Yosef marked it done', '/docket/ENG-9', 0, { id: 1, read: false }],
+      ['comment', 'Noah commented: Can you check Safari on iOS?', '/docket/ENG-9#comment-c3', 0, { id: 3, read: true }],
+      ['assigned', 'Assigned to you by Noah', '/docket/ENG-9', 0, { id: 2, read: false }],
+      ['done', 'Noah marked it done', '/docket/ENG-9', 0, { id: 1, read: false }],
     ]);
     expect(rows[0]).toMatchObject({
       ref: 'ENG-9',
       title: 'Sign in with a passkey',
-      actor: { kind: 'person', name: 'Yosef' },
+      actor: { kind: 'person', name: 'Noah' },
       dismiss: { url: '/api/docket/dismiss-notice', body: { notice: 4 } },
     });
     t.up.docketNeeds['sara@example.com'] = {};

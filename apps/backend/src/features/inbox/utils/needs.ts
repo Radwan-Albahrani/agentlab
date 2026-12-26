@@ -36,7 +36,7 @@ const WAITING_LABEL: Record<string, string> = {
   answer: 'Answer a question',
 };
 const WAITING_ICON: Record<string, string> = { approval: 'alert', send: 'send', login: 'key', answer: 'chat' };
-// a resumable run's Needs-you row: when it ended ("netzero's run stopped after its plan was approved")
+// a resumable run's Needs-you row: when it ended ("atlas's run stopped after its plan was approved")
 const RESUMED: Record<keyof typeof RESUME_WORDS, string> = {
   plan: 'with its plan made',
   approved: 'after its plan was approved',
