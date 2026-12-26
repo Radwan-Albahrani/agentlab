@@ -251,8 +251,16 @@ describe('DoctorStacks', () => {
       expect(got.map((i) => [i.id, i.ok])).toEqual([['t3-connect-sara', true]]);
     });
 
-    test('says nothing when the cluster allows T3 Connect', async () => {
-      expect(await checked(resolve(BASE, { t3__connect: true }), { 'sara-c': status(true) })).toEqual([]);
+    test('with T3 Connect allowed, warns only for an agent T3 unlinked while it was off', async () => {
+      const state = (relink: string) => JSON.stringify({ on: false, allowed: true, revoked: 0, relink });
+      const allowed = resolve(BASE, { t3__connect: true });
+      const got = await checked(allowed, { 'sara-c': state('managed'), 'omar-c': state('') });
+      expect(got.map((i) => [i.id, i.ok, i.severity])).toEqual([
+        ['t3-connect-sara', false, 'warning'],
+        ['t3-connect-omar', true, 'ok'],
+      ]);
+      expect(got[0]?.fix).toContain('on the hub');
+      expect(await checked(allowed, {})).toEqual([]); // no state written: never linked, or not running
     });
   });
 });

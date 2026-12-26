@@ -1,7 +1,7 @@
 // Hub -> web app: the agents' pages (GET /api/agents, /api/agents/:id and its accounts, chats and watches). What an
 // agent's Accounts app answers is passed on in its own shapes (accounts.ts, watch.ts), with the hub's links added.
 import { z } from 'zod';
-import { Nudge, Page } from './accounts.ts';
+import { Nudge, Page, T3_LINK_MODES } from './accounts.ts';
 import { CompanionApp, CompanionState } from './hub-companions.ts';
 import { AgentOnline, ChatAppId, Convert, Pool, EpochMs, Stack } from './hub-parts.ts';
 import { GroupView, WatchRef, WatchView } from './watch.ts';
@@ -91,6 +91,7 @@ export const AgentPage = z.object({
   convert: Convert.nullable().optional(), // its disk's conversion to btrfs, while one is under way
   owner: z.string(),
   mine: z.boolean(), // false when an admin views someone else's
+  t3Relink: z.enum(T3_LINK_MODES).optional(), // the T3 Connect link to make again, for the owner alone
 });
 export type AgentPage = z.infer<typeof AgentPage>;
 

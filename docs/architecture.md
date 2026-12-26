@@ -508,6 +508,13 @@ the file system has it. Secrets of another person's companion or channel are not
      device, and writes `~/.config/agent/t3-connect.json` (on/off from `t3 status --json`, allowed, devices revoked), which
      the Accounts app puts in the agent's card. The hub shows a warning ("T3 Connect is on") for an agent where it is on
      although the cluster doesn't allow it; `agentctl doctor` says the same per agent.
+   - **Off and on again.** Turning `connect` off unlinks every agent: T3 drops the link and its sign-in when it starts
+     on the policy (a `"publish"` link too), and allowing it again doesn't bring them back. So while it is allowed the
+     watch remembers each agent's link in the same state file, and marks it lost once it is turned off. Allowed again,
+     an agent that was linked and isn't asks its owner alone to relink: a row in Waiting on you and a card on the
+     agent's page with the command for its terminal (`t3 connect link --headless`, with `--publish-only` for
+     notifications, then a T3 restart); `agentctl doctor` warns too. An agent never linked, or unlinked by its person,
+     is asked nothing.
    - **The firewall.** The tunnel (`cloudflared`) leaves an agent on TCP and UDP port 7844, so the rules drop an agent's
      packets to that port in the forward chain unless `[t3] connect = true`. The relay's own name (`relay.t3.codes`)
      shares Cloudflare's addresses with ordinary websites, so no address list could name it and none is kept.

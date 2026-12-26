@@ -4,7 +4,10 @@
 # devices T3 Connect already trusted, and keeps what the hub shows in ~/.config/agent/t3-connect.json (T3 Connect on or
 # off, allowed by the cluster, devices revoked since this started). Its log never names a device. "publish" allows only
 # sending agent activity (phone notifications): the firewall keeps the tunnel shut, and the devices are revoked here too.
+# T3 unlinks an agent when the policy turns Connect off, before anything here looks, so the state file also remembers the
+# link while it is allowed; once allowed again, an agent that had one and has none is asked to relink.
 STATE=${T3_CONNECT_STATE:-${HOME}/.config/agent/t3-connect.json}
+POLICY=${T3_CONNECT_POLICY:-/etc/t3code/policy.json}
 EVERY=${T3_CONNECT_EVERY:-300}      # seconds between looks
 RETRY=${T3_CONNECT_RETRY:-10}       # seconds before asking again while T3's CLI does not answer
 allowed=false
@@ -26,12 +29,49 @@ revoke_all() {
   echo "${n}"
 }
 
-# write_state ON: the state file the Accounts app reads for the agent's card.
+# write_state ON: the state file the Accounts app reads for the agent's card. "relink" is the kind of link to make again.
 write_state() {
+  local relink=''
+  if ${allowed} && ${lost}; then
+    relink=${link}
+    ${publish} && relink=publish_only
+  fi
   mkdir -p "$(dirname "${STATE}")"
   jq -n --argjson on "$1" --argjson allowed "${allowed}" --argjson revoked "${revoked}" \
-    '{on: $on, allowed: $allowed, revoked: $revoked}' >"${STATE}.tmp" && mv "${STATE}.tmp" "${STATE}"
+    --arg link "${link}" --argjson lost "${lost}" --arg relink "${relink}" \
+    '{on: $on, allowed: $allowed, revoked: $revoked, link: $link, lost: $lost, relink: $relink}' \
+    >"${STATE}.tmp" && mv "${STATE}.tmp" "${STATE}"
 }
+
+# denied: whether T3 is told to unlink, by the cluster or by the policy it reads.
+denied() {
+  ! ${allowed} || jq -e '.limits.connect == false' "${POLICY}" >/dev/null 2>&1
+}
+
+# record: keeps the link there is now, and whether it was lost to the policy (not unlinked by the person).
+record() {
+  local status now
+  if denied; then
+    [ -n "${link}" ] && lost=true
+    return 0
+  fi
+  status=$(t3 connect status --json 2>/dev/null) || return 0
+  now=$(jq -r 'if .linked == true then .linkMode // "managed" elif .linked == false then "none" else empty end' \
+    <<<"${status}" 2>/dev/null) || return 0
+  case "${now}" in
+    managed | publish_only) link=${now} lost=false ;;
+    none) ${lost} || link='' ;;
+  esac
+}
+
+link=$(jq -r '.link // empty' "${STATE}" 2>/dev/null)
+lost=false
+[ "$(jq -r '.lost // empty' "${STATE}" 2>/dev/null)" = true ] && lost=true
+# Written at once, before T3's CLI answers: a cluster that allows it again must still know the link was lost.
+if [ -n "${link}" ] && ! ${lost} && denied; then
+  lost=true
+  jq '.lost = true' "${STATE}" >"${STATE}.tmp" && mv "${STATE}.tmp" "${STATE}"
+fi
 
 revoked=0
 first=true
@@ -52,6 +92,7 @@ look() {
     if ${first} || [ "${n}" -gt 0 ]; then log "T3 Connect is ${off} for this cluster: revoked ${n} device(s)"; fi
   fi
   first=false
+  record
   write_state "${on}"
 }
 

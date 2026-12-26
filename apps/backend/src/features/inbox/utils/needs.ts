@@ -9,6 +9,7 @@ import { isDownish } from '@agentlab/core/channel-rules';
 import { adapter } from '@agentlab/core/chat-apps';
 import { isHostAgent, owners, type ClusterJson } from '@agentlab/platform/cluster';
 import { RESUME_WORDS, type NoticeActor } from '@agentlab/core/docket';
+import type { WaitingKind } from '@agentlab/core/companion-model';
 import { flakeWords, type Usage } from '@agentlab/core/host';
 import { gb } from '@agentlab/core/storage';
 import type { JobView } from '@agentlab/core/jobs';
@@ -29,20 +30,27 @@ import type { Summary } from '@/features/agents/index.ts';
 export const T3_WAIT_WARN_H = 6; // past the updater's own wait, after which it restarts T3 anyway
 export type Tone = 'bad' | 'warn' | 'info';
 const TONE_ORDER: Record<Tone, number> = { bad: 0, warn: 1, info: 2 };
-const WAITING_LABEL: Record<string, string> = {
-  approval: 'Approve a change',
-  send: 'Send the reply',
-  login: 'Send a login',
-  answer: 'Answer a question',
+// How each thing a task waits on reads, and where it is decided (decide: the companion page's Approvals; signin: the
+// agent's Sign-ins; chat: only where it was asked)
+interface Wait {
+  label: string;
+  icon: string;
+  where: 'decide' | 'signin' | 'chat';
+}
+export const WAITS: Readonly<Record<WaitingKind, Wait>> = {
+  approval: { label: 'Approve a change', icon: 'alert', where: 'decide' },
+  send: { label: 'Send the reply', icon: 'send', where: 'decide' },
+  post: { label: 'Approve a post', icon: 'send', where: 'decide' },
+  login: { label: 'Send a login', icon: 'key', where: 'decide' },
+  answer: { label: 'Answer a question', icon: 'chat', where: 'chat' },
+  signin: { label: 'Sign in again', icon: 'key', where: 'signin' },
 };
-const WAITING_ICON: Record<string, string> = { approval: 'alert', send: 'send', login: 'key', answer: 'chat' };
 // a resumable run's Needs-you row: when it ended ("atlas's run stopped after its plan was approved")
 const RESUMED: Record<keyof typeof RESUME_WORDS, string> = {
   plan: 'with its plan made',
   approved: 'after its plan was approved',
   review: 'with its PR in review',
 };
-const DECIDED_HERE = new Set(['approval', 'send', 'login']); // the companion page's Approvals take these
 
 export interface ShownDecision extends DecisionRow {
   avatar: string;
@@ -222,22 +230,28 @@ function* companionNeeds(ctx: Ctx, comps: Companion[]): Generator<Need> {
       const who = t.requester ? ` · ${by} ${t.requester}` : '';
       const trouble = troubleWord(t.view.phase);
       const asks = t.status === 'waiting' || t.view.phase === 'held';
-      const title = `${trouble ?? (asks ? (WAITING_LABEL[t.waiting] ?? 'Needs you') : 'Not sent')}: ${t.title}`;
-      const badge: NeedBadge = trouble ? 'failed' : t.waiting === 'answer' ? 'question' : '';
+      const wait = (WAITS as Partial<Record<string, Wait>>)[t.waiting];
+      // what it waits for names it first: a pause for the sign-in is a stall, but the owner knows what to do
+      const title = `${wait?.label ?? trouble ?? (asks ? 'Needs you' : 'Not sent')}: ${t.title}`;
+      const badge: NeedBadge = trouble && !wait ? 'failed' : t.waiting === 'answer' ? 'question' : '';
       const openSlack = t.slack ? [link(`Open in ${app}`, t.slack, c.app, true)] : [];
-      // approvals, replies and logins are decided on the companion's page; a question still needs the chat
-      const here = DECIDED_HERE.has(t.waiting) ? [link('Decide here', `${c.url}#work`, 'check')] : [];
+      const here =
+        wait?.where === 'decide'
+          ? [link('Decide here', `${c.url}#work`, 'check')]
+          : wait?.where === 'signin'
+            ? [link('Sign in', `/agents/${c.profile}/accounts`, 'key')]
+            : [];
       yield withDecisions(
         item(
           about,
           t.view.phase === 'failed' ? 'bad' : 'warn',
-          WAITING_ICON[t.waiting] ?? 'alert',
+          wait?.icon ?? 'alert',
           title,
           `${nice}${who}`,
           [...here, ...openSlack],
           {
             badge,
-            since: epochMs(t.started),
+            since: epochMs((!asks && t.ended) || t.started), // a failure is as old as its end
             count: 1,
             to: `${c.url}#work`,
             who: t.requester,
@@ -451,10 +465,20 @@ function* t3Updates(summaries: Map<string, Summary | null>): Generator<Need> {
 }
 
 // T3 Connect reaches an agent through a personal T3 account, past the gate. It is off unless the cluster allows it, so on
-// is an agent that runs T3 without the cluster's policy (an older container, or a T3 too old to read it).
+// is an agent that runs T3 without the cluster's policy (an older container, or a T3 too old to read it). Allowed again,
+// an agent T3 unlinked meanwhile waits for its owner to relink it.
 function* t3Connect(summaries: Map<string, Summary | null>): Generator<Need> {
   for (const [name, s] of summaries) {
     const c = s?.t3Connect;
+    if (c?.relink) {
+      const to = `/agents/${name}`;
+      const why =
+        c.relink === 'publish_only'
+          ? 'Phone notifications through T3 stopped when T3 Connect was turned off. Open it for the command.'
+          : 'T3 unlinked it when T3 Connect was turned off, so your T3 app can’t reach it. Open it for the command.';
+      const title = `${name}: relink T3 Connect`;
+      yield item(`own.${name}`, 'warn', 'key', title, why, [link('Open', to, 'arrow')], { to });
+    }
     if (!c?.on || c.allowed) continue;
     yield item(
       agentKey(name),

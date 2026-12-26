@@ -1,7 +1,7 @@
 // What the hub shows on this agent's card. Anyone who sees the agent sees it: sign-ins, connectors, memory and the
 // throttle's heavy jobs, never what it works on.
 import { dirname, join, normalize } from 'node:path';
-import type { Summary } from '@agentlab/core/accounts';
+import { T3_LINK_MODES, type Summary } from '@agentlab/core/accounts';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import { readJsonLoose, readText } from '@agentlab/platform/files';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
@@ -88,6 +88,7 @@ export function t3Connect(ctx: Ctx): Summary['t3Connect'] {
     on: s['on'],
     allowed: s['allowed'] === true,
     revoked: Number.isInteger(revoked) && revoked > 0 ? revoked : 0,
+    relink: T3_LINK_MODES.find((m) => m === s['relink']) ?? null,
   };
 }
 
