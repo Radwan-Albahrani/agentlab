@@ -16,6 +16,8 @@ import {
 import { T3_PUBLISH_ORGANIZATION, type T3Allowed } from '@agentlab/core/t3-connect-rules';
 import { KEYS_DIR as ACCOUNTS_KEYS } from '@agentlab/core/accounts';
 import { RELAY_PATH_PATTERN } from '@agentlab/core/local-rules';
+import { INSTRUCTIONS_IN_AGENT } from '@agentlab/core/instructions-rules';
+import { RENDERED_DIR } from '@agentlab/platform/files/instructions';
 import { createHash } from 'node:crypto';
 import { sha256Hex } from '@agentlab/platform/utils/hash';
 import {
@@ -760,6 +762,8 @@ export function agent(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
     `${home}/workspace:/workspace`,
     `${home}/linuxbrew:/home/linuxbrew`,
     `${data}/${APPROVERS_DIR}/${aid}:${APPROVERS_MOUNT}:ro`,
+    // the folder, not the file: a save renames a new file over the old one
+    `${data}/rendered/${RENDERED_DIR}:${INSTRUCTIONS_IN_AGENT}:ro`,
     // the Accounts app and the commands of our image are the current release (an image of the agent's own has none)
     ...(a.image ? [] : [RELEASES_MOUNT]),
   ];

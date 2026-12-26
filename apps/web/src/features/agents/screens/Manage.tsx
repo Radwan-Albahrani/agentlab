@@ -39,6 +39,7 @@ import { copyText, useAct } from '@/shared/hooks/act';
 import { PlainHttp } from './plainHttp';
 import { SharedBuilds } from './sharedBuilds';
 import { CpuRows, CpusForEveryone, cpuWords, useCpus } from './cpus';
+import { InstructionsForEveryone } from './instructions';
 
 const back = { label: 'System', to: '/system' };
 
@@ -218,6 +219,7 @@ export default function Manage() {
         />
       </Group>
       {d.defaults.cpus !== undefined && <CpusForEveryone cpus={d.defaults.cpus} disabled={!d.watcher} />}
+      <InstructionsForEveryone disabled={!d.watcher} />
       <T3Connect d={d} />
       {d.http && <PlainHttp http={d.http} disabled={!d.watcher} />}
       {d.builds && <SharedBuilds share={d.builds} disabled={!d.watcher} />}

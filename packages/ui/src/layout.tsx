@@ -84,6 +84,21 @@ const styles = stylex.create({
     whiteSpace: 'pre-wrap',
     overflowWrap: 'anywhere',
   },
+  // someone's own words to be read, as typed
+  prose: {
+    margin: 0,
+    paddingBlock: space.lg,
+    paddingInline: space.xl,
+    borderRadius: radius.md,
+    // the page's grey: a sheet and a dialog are white in light
+    backgroundColor: colors.bg,
+    color: colors.fg,
+    fontFamily: font.sans,
+    fontSize: type.body,
+    lineHeight: 1.45,
+    whiteSpace: 'pre-wrap',
+    overflowWrap: 'anywhere',
+  },
   // side by side on a desktop; on a phone its parts stand in the column it sits in
   split: {
     display: { default: 'contents', [media.desktop]: 'grid' },
@@ -208,6 +223,9 @@ export const EndLines = ({ children }: { children: string }) => (
 
 /** Code shown whole, as written (a tool call's arguments): its own block in a row's detail, wrapped, never cut. */
 export const CodeText = ({ text }: { text: string }) => <code {...stylex.props(styles.code)}>{text}</code>;
+
+/** A long text someone wrote, shown whole with its line breaks. */
+export const Prose = ({ children }: { children: string }) => <p {...stylex.props(styles.prose)}>{children}</p>;
 
 /** A long identifier shown whole on purpose (a link, a key): one line cut in its middle, selected whole on a click,
  * so it can be copied by hand where the clipboard is refused. */

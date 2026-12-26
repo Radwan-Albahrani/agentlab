@@ -3,6 +3,8 @@
 // job of the host queue (its state from `jobs` in jobs.ts, served on the same socket).
 import { BUILD_SHARES } from './build-rules.ts';
 import { CHAT_APPS } from './chat-apps.ts';
+import { SavedInstructions } from './hub-parts.ts';
+import { INSTRUCTIONS_MAX } from './instructions-rules.ts';
 import { LABEL } from './name-rules.ts';
 import { COMPANION_NAME, EMAIL, ID } from './names.ts';
 import { Budget } from './storage.ts';
@@ -375,6 +377,14 @@ export const host = {
     path: '/api/host/manage',
     input: z.object({ by: z.string(), job: Manage }),
     output: JobRef,
+  }),
+  // "Instructions for everyone", written at once; `revision` is the text the admin was editing
+  instructionsSet: call({
+    method: 'POST',
+    path: '/api/host/instructions',
+    // twice the limit: a CRLF text is that long before it is tidied
+    input: z.object({ by: z.string(), text: z.string().max(INSTRUCTIONS_MAX * 2), revision: z.string() }),
+    output: SavedInstructions,
   }),
   // a disk's conversion to btrfs started again (the copy so far is kept)
   convert: call({

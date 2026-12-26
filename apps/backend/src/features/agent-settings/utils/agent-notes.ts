@@ -1,5 +1,6 @@
 // What per-start configuration (agent-config) writes, as pure text-to-text rules: Codex's browser tool entry, the managed
 // block of CLAUDE.md / AGENTS.md, the models fill-in and rtk's config. The files themselves are the config service's.
+import { INSTRUCTIONS_FILE, INSTRUCTIONS_IN_AGENT } from '@agentlab/core/instructions-rules';
 import { LADDER_NOTE, TIERS, type ModelsView, type Resolved, type Tier } from '@agentlab/core/models';
 import { join } from 'node:path';
 
@@ -12,6 +13,9 @@ export const ALREADY_TOLD = ['agent-environment', 'Your environment (agent:', 'Y
 const BLOCK = /<!-- BEGIN agent-environment\b[^\n]*?-->(\r?\n)([\s\S]*?)<!-- END agent-environment -->/;
 export const BLOCK_BEGIN = '<!-- BEGIN agent-environment (managed by agentlab; edits here are overwritten) -->';
 export const BLOCK_END = '<!-- END agent-environment -->';
+export const SHARED_INSTRUCTIONS = join(INSTRUCTIONS_IN_AGENT, INSTRUCTIONS_FILE);
+// people's text inside our block: its end marker written out would cut the block short at the next refresh
+export const quoted = (text: string): string => text.replaceAll(BLOCK_END, '<!-- END agent-environment (quoted) -->');
 export const MANAGED = '.agentlab-managed'; // marks a skill folder as ours to replace
 export const USAGE = `usage:
   agent-config codex <config.toml> <command>   register the browser tool in Codex's config
@@ -117,6 +121,7 @@ export interface NotesOptions {
   gpu?: boolean;
   companions?: readonly string[];
   instructions?: string;
+  shared?: string; // the admins' "Instructions for everyone" (a file)
 }
 
 // The skills' roots for Claude Code and Codex under a home (CODEX_HOME moves Codex's).

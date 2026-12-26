@@ -299,6 +299,19 @@ export function usePost() {
   );
 }
 
+/** Saves "Instructions for everyone": resolves to the hub's answer, which says whether it was kept. */
+export function useSaveInstructions() {
+  const qc = useQueryClient();
+  return useCallback(
+    async (text: string, revision: string) => {
+      const answer = await api.saveInstructions(text, revision);
+      qc.setQueryData(['instructions'], { text: answer.text, revision: answer.revision });
+      return answer;
+    },
+    [qc],
+  );
+}
+
 /** As `usePost`, for an action whose word is a refusal when it has one: resolves to it, '' when it said none. */
 export function usePostWord() {
   const qc = useQueryClient();

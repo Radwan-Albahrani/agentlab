@@ -1,9 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 import {
   asksAll,
+  atRest,
+  fakeKeyboard,
   group,
   guard,
   isPhone,
+  keyboard,
   menuItem,
   opened,
   settled,
@@ -350,6 +353,125 @@ for (const on of ['', ' @phone']) {
       await sheet.getByRole('button', { name: 'Change' }).click();
       await expect.poll(() => asked.at(-1)).toEqual({ cpus: 'auto' });
       await sheetsSettled(page);
+    }
+  });
+}
+
+const LONG = [
+  '# How we work',
+  '',
+  '- Write commit messages in English, in the imperative.',
+  '- Ask before installing anything system-wide.',
+  '- Never push to `main`: open a pull request.',
+  '',
+  '## Deploys',
+  '',
+  'Deploys happen on weekdays. Check the status page at https://status.example.com/very/long/path/without-any-break first.',
+  '',
+  '```sh',
+  'make check && make test',
+  '```',
+  '',
+  'اكتب بالعربية عندما يكتب لك شخص بالعربية.',
+  ...Array.from({ length: 14 }, (_, i) => `- Rule ${i + 1}: keep changes small and say what you checked.`),
+].join('\n');
+
+/** The hub's answers about "Instructions for everyone", kept by the page's test. */
+async function instructions(page: Page, start = '') {
+  const kept = { text: start, revision: 'r0' };
+  const asked: { text: string; revision: string }[] = [];
+  await page.route(/\/api\/instructions$/, (route) => route.fulfill({ json: kept }));
+  await page.route(/\/api\/manage\/instructions$/, (route) => {
+    const body = route.request().postDataJSON() as { text: string; revision: string };
+    asked.push(body);
+    const saved = body.revision === kept.revision;
+    if (saved) Object.assign(kept, { text: body.text, revision: `r${asked.length}` });
+    return route.fulfill({ json: { ok: true, message: { ...kept, saved } } });
+  });
+  return { kept, asked };
+}
+
+for (const on of ['', ' @phone']) {
+  test(`instructions: one text for every agent, set on Manage agents, read on an agent (intercepted)${on}`, async ({
+    page,
+  }, info) => {
+    await guard(page);
+    await asksAll(page);
+    if (isPhone(info)) await fakeKeyboard(page);
+    const { kept, asked } = await instructions(page);
+    for (const width of isPhone(info) ? [390, 320] : [1440]) {
+      await page.setViewportSize({ width, height: isPhone(info) ? 844 : 1000 });
+      const shot = async (name: string) => {
+        if (shots) await page.screenshot({ path: shotName(info, `/instructions-${name}-${width}`) });
+      };
+      Object.assign(kept, { text: '', revision: 'r0' });
+      await page.goto('/manage');
+      await settled(page);
+      const row = page.getByRole('main').getByRole('button', { name: /^Instructions for everyone/ });
+      await expect(row).toContainText('Not set');
+      await row.evaluate((el) => {
+        el.scrollIntoView({ block: 'center' });
+      });
+      await shot('row-empty');
+      await row.click();
+      const sheet = await opened(page.getByRole('dialog', { name: 'Everyone' }));
+      const save = sheet.getByRole('button', { name: 'Save' });
+      // the whole header fits a narrow phone
+      await expect(save).toBeInViewport({ ratio: 1 });
+      await expect(save).toBeDisabled();
+      await shot('sheet-empty');
+      const box = sheet.getByRole('textbox', { name: 'Instructions for everyone' });
+      await box.fill('x'.repeat(8001));
+      await expect(save).toBeDisabled();
+      await box.fill(LONG);
+      await shot('sheet-long');
+      if (isPhone(info)) {
+        await box.focus();
+        await keyboard(page, 336);
+        await atRest(sheet);
+        await shot('sheet-keyboard');
+        await keyboard(page, 0);
+        await atRest(sheet);
+      }
+      await save.click();
+      await expect.poll(() => asked.at(-1)).toEqual({ text: LONG, revision: 'r0' });
+      await sheetsSettled(page);
+      await expect(row).toContainText('Set');
+      await shot('row-set');
+
+      // someone else saves while this sheet is open: nothing is overwritten unseen
+      await page.goto('/manage'); // the first save's toast would cover the sheet's header
+      await settled(page);
+      await row.click();
+      await opened(sheet);
+      await shot('sheet-filled');
+      await box.fill('Mine.');
+      Object.assign(kept, { text: 'Theirs: write tests first.', revision: 'other' });
+      await save.click();
+      await expect(sheet.getByText('Someone else saved this')).toBeVisible();
+      await sheet.getByText('Someone else saved this').scrollIntoViewIfNeeded();
+      await shot('sheet-conflict');
+      expect(kept.text).toBe('Theirs: write tests first.');
+      await sheet.getByRole('button', { name: 'Use their text' }).click();
+      await expect(box).toHaveValue('Theirs: write tests first.');
+      await sheet.getByRole('button', { name: 'Remove for everyone…' }).click();
+      await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
+      await expect.poll(() => asked.at(-1)).toEqual({ text: '', revision: 'other' });
+      await sheetsSettled(page);
+
+      Object.assign(kept, { text: LONG, revision: 'long' });
+      await page.goto('/agents/admin');
+      await settled(page);
+      const read = page.getByRole('main').getByRole('button', { name: /^Instructions for everyone/ });
+      await read.evaluate((el) => {
+        el.scrollIntoView({ block: 'center' });
+      });
+      await shot('agent-row');
+      await read.click();
+      const reading = await opened(page.getByRole('dialog', { name: 'Instructions for everyone' }));
+      await expect(reading).toContainText('How we work');
+      await expect(reading.getByRole('textbox')).toHaveCount(0);
+      await shot('agent-sheet');
     }
   });
 }

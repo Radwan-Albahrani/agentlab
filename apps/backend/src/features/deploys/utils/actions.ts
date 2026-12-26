@@ -1,7 +1,10 @@
 // What the Manage page's buttons and the stacks' Deploy ask of the host: add, resize or remove an agent, resize the
 // disks, set the short address, deploy a stack. Each is a job on the host's queue (agentctl in its own unit); each
 // answers the toast text, and a Refusal carries the reason for the person.
+import { dirname } from 'node:path';
 import { BUILD_SHARES } from '@agentlab/core/build-rules';
+import type { SavedInstructions, SharedInstructions } from '@agentlab/core/hub-parts';
+import { readInstructions, revisionOf, sharedFile, tooLong } from '@agentlab/platform/files/instructions';
 import { LABEL } from '@agentlab/core/name-rules';
 import { RESERVE } from '@agentlab/core/host';
 import { EMAIL, ID, RESERVED } from '@agentlab/core/names';
@@ -41,6 +44,22 @@ export async function cpusSet(h: ViewServices, ctx: Ctx, b: Json): Promise<strin
   if (!cpuCap(cpus)) throw new Refusal('CPUs is a number such as 2 or 4, or auto.');
   await h.host.manage(ctx.viewer.email, { op: 'cpus.set', cpus });
   return 'Changing CPUs for everyone; agents it changes restart.';
+}
+
+// "Instructions for everyone" as the agents have it now.
+export function instructionsNow(h: ViewServices): SharedInstructions {
+  const text = readInstructions(sharedFile(dirname(h.env.config))); // cluster.json sits in the rendered folder
+  return { text, revision: revisionOf(text) };
+}
+
+export async function instructionsSet(h: ViewServices, ctx: Ctx, b: Json): Promise<SavedInstructions> {
+  await h.host.needWatcher();
+  const text = typeof b['text'] === 'string' ? b['text'] : null;
+  if (text === null) throw new Refusal('Nothing to save.');
+  const why = tooLong(text);
+  if (why) throw new Refusal(why);
+  const revision = str(b['revision']);
+  return h.host.call(() => h.host.api.instructionsSet({ by: ctx.viewer.email, text, revision }));
 }
 
 export async function configDeploy(h: ViewServices, ctx: Ctx, b: Json): Promise<string> {

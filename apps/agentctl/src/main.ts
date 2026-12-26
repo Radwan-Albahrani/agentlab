@@ -278,6 +278,14 @@ export const CLI: Command = {
         },
       },
     },
+    instructions: {
+      help: 'the instructions for everyone: one text every agent gets (new chats)',
+      sub: {
+        show: { help: 'print them' },
+        set: { help: "replace them with a file's text ('-' reads stdin)", pos: [{ name: 'file' }] },
+        clear: { help: 'remove them from every agent' },
+      },
+    },
     builds: {
       help: 'shared builds: who may find whose',
       sub: {
@@ -494,6 +502,7 @@ export const CHANGES = new Set([
   'cpus',
   'builds',
   'http',
+  'instructions',
   'disk',
   'companion',
   'channel',
@@ -691,6 +700,12 @@ export const dispatch = (args: Args, argv: string[]) =>
     if (cmd === 'cpus' && action === 'set') {
       const agents = yield* AgentsCommand;
       return result(yield* agents.setDefaultCpus(path, yield* need(args, 'cpus'), dry));
+    }
+    if (cmd === 'instructions') {
+      const agents = yield* AgentsCommand;
+      if (action === 'show') return result(yield* agents.showInstructions(path));
+      const file = action === 'clear' ? null : yield* need(args, 'file');
+      return result(yield* agents.setInstructions(path, file));
     }
     if (cmd === 'builds' && action === 'share') {
       const agents = yield* AgentsCommand;

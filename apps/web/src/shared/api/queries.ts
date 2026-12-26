@@ -262,6 +262,7 @@ export const useJob = (ref: { source: string; queue: string; id: string } | null
     enabled: ref !== null,
     refetchInterval: (q) => (q.state.data && going(q.state.data.job.state) ? 2000 : 15_000),
   });
+export const useInstructions = () => useQuery({ queryKey: ['instructions'], queryFn: api.instructions });
 const working = (m: Manage | undefined) => !!m?.jobs.some((j) => j.state === 'queued' || j.state === 'running');
 export const useManage = () =>
   useQuery({

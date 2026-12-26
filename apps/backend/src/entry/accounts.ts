@@ -30,7 +30,7 @@ import { Runner } from '@/core/runner.ts';
 import { realShell } from '@/core/shell.ts';
 import { Shutdown } from '@/core/stopping.ts';
 import { Logins, tmuxSessions } from '@/core/utils/logins.ts';
-import { AgentSettingsController } from '@/features/agent-settings/index.ts';
+import { AgentSettingsController, AgentSettingsJobs } from '@/features/agent-settings/index.ts';
 import {
   AgentLinkAgentClient,
   AgentLinkAgentJobs,
@@ -211,6 +211,7 @@ export const accountsLayer = (ctx: Ctx, db: Db, queues: Queues) => {
     QaKitsLayer,
     WaitsJobs.layer,
     AgentSettingsController.layer,
+    AgentSettingsJobs.layer,
     PairingController.layer,
     SignInsController.layer,
     ChatsRuntimeController.layer,
@@ -258,6 +259,7 @@ const accountsProgram = (valkey: ConnectionOptions, queues: Queues) =>
     const chats = yield* ChatsService;
     const chatsJobs = yield* ChatsJobs;
     const keepalive = yield* KeepaliveJobs;
+    const agentSettings = yield* AgentSettingsJobs;
     const qaKits = yield* QaKitsJobs;
     const models = yield* ModelsJobs;
     const runs = yield* AgentLinkRunsJobs;
@@ -330,6 +332,7 @@ const accountsProgram = (valkey: ConnectionOptions, queues: Queues) =>
     yield* Effect.forkScoped(waitsJobs.scanning); // stopped chats go on once what stopped them clears
     yield* Effect.forkScoped(models.following); // the model tiers follow T3, and the agent's instructions follow them
     yield* Effect.forkScoped(keepalive.following); // the usage window pings follow their switch
+    yield* Effect.forkScoped(agentSettings.following); // the notes follow "Instructions for everyone"
     yield* Effect.forkScoped(agentLink.repositories); // the workspace's repositories, for the board settings' Repository menu
     yield* Effect.forkScoped(codeIndexJobs.indexing); // the T3 projects' repositories indexed, and updated after chat turns change them
     yield* Effect.forkScoped(qaKits.following); // what became of the chat making a QA kit
