@@ -107,6 +107,7 @@ export const janitorJob = defineJob({
   schema: z.object({ why: z.string() }),
   title: (d) => `Clean up leftovers and free disk space${d.why === 'scheduled' ? '' : ` (${d.why})`}`,
   options: { attempts: 3 },
+  whole: true,
 });
 
 // What a cleanup would do now, changing nothing (the hub's Cleanup page asks for it).
@@ -124,15 +125,17 @@ export const depsJob = defineJob({
   title: () => 'Upgrade dependencies',
   // it bisects and holds back what fails by itself; a failure here is the machinery's, tried again tomorrow
   options: { attempts: 2, backoff: { type: 'fixed', delay: 1_800_000 } },
+  whole: true,
 });
 
 // The T3 desktop's custom frontend, built for the T3 version the agents run. A failure is recorded with its key and waits
-// for a person (or a new key): it is not tried again by itself.
+// for a person (or a new key): it is not tried again by itself; the next build that works clears it.
 export const t3FrontendJob = defineJob({
   queue: CHORES,
   name: 't3-frontend',
   schema: z.object({ why: z.string() }),
   title: (d) => `Build the T3 desktop frontend${d.why === 'scheduled' ? '' : ` (${d.why})`}`,
+  whole: true,
 });
 
 export const joinJob = defineJob({
