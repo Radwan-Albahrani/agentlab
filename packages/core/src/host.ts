@@ -59,6 +59,10 @@ export const Manage = z.discriminatedUnion('op', [
   z
     .object({ op: z.literal('t3.set'), id: AgentId.optional(), connect: z.enum([...T3_CHOICES, 'default']) })
     .refine((m) => m.connect !== 'default' || m.id !== undefined, 'only an agent has a default to go back to'),
+  // whether published ports take plain http, for everyone or with an id that agent's own setting
+  z
+    .object({ op: z.literal('http.set'), id: AgentId.optional(), http: z.enum(['on', 'off', 'default']) })
+    .refine((m) => m.http !== 'default' || m.id !== undefined, 'only an agent has a default to go back to'),
   z
     .object({
       op: z.literal('storage.set'),

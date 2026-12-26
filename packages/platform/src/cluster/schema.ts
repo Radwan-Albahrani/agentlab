@@ -23,6 +23,8 @@ export const Agent = z.object({
   color: z.string(),
   gpu: z.boolean().optional(), // true: the host's NVIDIA GPU (its device nodes and driver libraries)
   t3_connect: z.union([z.boolean(), z.literal('publish')]).optional(), // this agent's own, over [t3] connect
+  tailscale_http: z.boolean().optional(), // this agent's own, over [auth.tailscale] http
+  address_set: z.boolean().optional(), // the host agent's alone: [host_agent] address says where it listens
 });
 export type Agent = z.infer<typeof Agent>;
 
@@ -77,7 +79,8 @@ export const Auth = z.object({
   }),
   tinyauth: z.object({ domain: z.string() }),
   // [auth.tailscale] https: every published port also has a tailnet HTTPS address (`tailscale serve`); absent: off
-  tailscale: z.object({ https: z.boolean(), https_offset: z.number().int() }).optional(),
+  // http false: published ports are https only, unless an agent's own tailscale_http says otherwise
+  tailscale: z.object({ https: z.boolean(), https_offset: z.number().int(), http: z.boolean().optional() }).optional(),
   // NetBird: who a request is comes from the management API (peer address -> user); no secret here, the token is a file
   netbird: z
     .object({
@@ -196,6 +199,8 @@ export const ClusterJson = z.object({
   }),
   // published port -> the tailnet HTTPS port it is served on now (what agentctl set up, not what was asked for)
   https_served: z.record(z.string(), z.number().int()).optional(),
+  // the published ports whose plain http is switched off (from the settings; see httpsOnly for what is so now)
+  http_off: z.array(z.number().int()).optional(),
   // the host agent, when it is on (HostAgentJson); its folder holds its home
   host_agent: z.looseObject({ id: z.string(), folder: z.string().optional() }).optional(),
 });
@@ -210,14 +215,31 @@ export function ownName(c: Pick<ClusterJson, 'domain' | 'short_host'>, host: str
   return name === full || name === (c.short_host || full.split('.')[0]);
 }
 
-// Where the page opened at `host` should reach a published port: https on the full name when it is served there.
+// Whether a published port takes https alone now: its plain http is switched off and HTTPS serves it. A port HTTPS
+// does not serve keeps plain http, so switching it off never leaves it unreachable.
+export function httpsOnly(c: Pick<ClusterJson, 'https_served' | 'http_off'>, port: number): boolean {
+  return Boolean(c.http_off?.includes(port)) && c.https_served?.[String(port)] !== undefined;
+}
+
+export const isLoopback = (address: string): boolean => address === '::1' || address.startsWith('127.');
+
+// Where a published port listens: publish_address, or loopback alone (behind `tailscale serve`) when https only.
+export function listenAddress(
+  c: Pick<ClusterJson, 'publish_address' | 'https_served' | 'http_off'>,
+  port: number,
+): string {
+  return httpsOnly(c, port) && !isLoopback(c.publish_address) ? '127.0.0.1' : c.publish_address;
+}
+
+// Where the page opened at `host` should reach a published port: https on the full name when it is served there, and
+// on every page when the port takes https alone.
 export function publishedOrigin(
-  c: Pick<ClusterJson, 'domain' | 'short_host' | 'https_served'>,
+  c: Pick<ClusterJson, 'domain' | 'short_host' | 'https_served' | 'http_off'>,
   host: string,
   port: number,
 ): string {
   const https = c.https_served?.[String(port)];
-  return https && ownName(c, host) ? `https://${c.domain}:${https}` : `http://${host}:${port}`;
+  return https && (httpsOnly(c, port) || ownName(c, host)) ? `https://${c.domain}:${https}` : `http://${host}:${port}`;
 }
 
 // The tailnet HTTPS port `tailscale serve` is to give each published port (published port -> HTTPS port): the hub's is

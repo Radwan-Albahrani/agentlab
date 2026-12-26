@@ -4,7 +4,9 @@ import {
   EDGE_IP,
   edgeScheme,
   HUB_WARP_IP,
+  httpsOnly,
   hubUrls,
+  listenAddress,
   sharedName,
   t3ConnectFor,
   t3FrontendAccess,
@@ -546,7 +548,7 @@ export function core(cfg: Cluster, reads: Reads): Doc & { services: Record<strin
   if (cfg.hub.publish) {
     // Requests on the published port skip the edge and the gate, so the hub treats them as this one person: only
     // there, never on :8080, which the edge, Docket, companions and the channels services reach.
-    hub['ports'] = [`${cfg.publish_address}:${cfg.hub.publish}:${HUB_PUBLISHED_PORT}`];
+    hub['ports'] = [`${listenAddress(cfg, cfg.hub.publish)}:${cfg.hub.publish}:${HUB_PUBLISHED_PORT}`];
     hub['networks'] = {
       ...(hub['networks'] as Doc),
       [HUB_PUBLISHED_NETWORK]: { ipv4_address: HUB_PUBLISHED_IP, gw_priority: 1 },
@@ -595,7 +597,11 @@ function t3FrontendService(cfg: Cluster): Doc {
       `${cfg.data}/t3-frontend:${T3_FRONTEND_BUILDS}:ro`,
       `${cfg.data}/secrets/t3-frontend:${T3_FRONTEND_SECRETS}`,
     ],
-    ...(published ? { ports: [`${cfg.publish_address}:${cfg.hub.t3_frontend_port}:${T3_FRONTEND_PORT}`] } : {}),
+    ...(published
+      ? {
+          ports: [`${listenAddress(cfg, cfg.hub.t3_frontend_port)}:${cfg.hub.t3_frontend_port}:${T3_FRONTEND_PORT}`],
+        }
+      : {}),
     networks: {
       // the edge stays the way out, so the published host port keeps answering on it
       [EDGE_NETWORK]: { aliases: ['t3-frontend'], ...(published ? { gw_priority: 1 } : {}) },
@@ -702,7 +708,14 @@ export function publishedHttps(cfg: Cluster, publish: Record<string, number>): R
     .filter(([, https]) => https)
     .sort(([x], [y]) => (x < y ? -1 : 1));
   if (!served.length) return {};
-  return { AGENTLAB_PUBLISHED_HTTPS: served.map(([tool, port]) => `${tool}=${port}`).join(',') };
+  const only = [...Object.entries(publish), ['hub', cfg.hub.publish] as const]
+    .filter(([, port]) => httpsOnly(cfg, port))
+    .map(([tool]) => tool)
+    .sort();
+  return {
+    AGENTLAB_PUBLISHED_HTTPS: served.map(([tool, port]) => `${tool}=${port}`).join(','),
+    ...(only.length ? { AGENTLAB_HTTPS_ONLY: only.join(',') } : {}),
+  };
 }
 
 export function agent(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
@@ -771,7 +784,7 @@ export function agent(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
   const published = Object.entries(a.publish).filter(([t]) => t !== 'files');
   if (published.length) {
     // One-person setups only: these ports skip the edge and the gate.
-    svc['ports'] = published.map(([tool, p]) => `${cfg.publish_address}:${p}:${PORTS[tool as keyof typeof PORTS]}`);
+    svc['ports'] = published.map(([tool, p]) => `${listenAddress(cfg, p)}:${p}:${PORTS[tool as keyof typeof PORTS]}`);
   }
   if (cfg.isolation === 'sysbox') {
     svc['runtime'] = 'sysbox-runc';
@@ -837,7 +850,8 @@ export function files(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
     networks: { [network(a.id)]: { aliases: [`files-${a.id}`], ipv4_address: filesIp(a) } },
     mem_limit: cfg.limits.service_memory,
   };
-  if (a.publish['files'] !== undefined) svc['ports'] = [`${cfg.publish_address}:${a.publish['files']}:80`];
+  const port = a.publish['files'];
+  if (port !== undefined) svc['ports'] = [`${listenAddress(cfg, port)}:${port}:80`];
   return svc;
 }
 
@@ -1196,7 +1210,9 @@ export function firewall(cfg: Cluster): string {
     }
     // routed out and back in (WSL's mirrored network sends a container's packet for a Windows-side address
     // through Windows), it arrives from the host's own address: stop it on the way out
-    const target = ha.address === '0.0.0.0' || ha.address === '::' ? 'fib daddr type local' : `ip daddr ${ha.address}`;
+    // the address it has with plain http on, so the rule stands before T3 is moved back there
+    const open = ha.open_address;
+    const target = open === '0.0.0.0' || open === '::' ? 'fib daddr type local' : `ip daddr ${open}`;
     forward = `        ${target} tcp dport ${ha.port} counter drop comment "host agent T3: no containers"\n`;
   }
   // [auth.tailscale] https: `tailscale serve` leads to the same ports on the tailnet's addresses. Containers get none of

@@ -23,6 +23,11 @@ export function command(m: Manage): [argv: string[], title: string] {
         ['t3', 'set', m.connect, ...(m.id ? ['--agent', m.id] : [])],
         `T3 Connect for ${m.id ?? 'everyone'}: ${m.connect === 'default' ? 'same as everyone' : T3_CHOICE_WORDS[m.connect].toLowerCase()}`,
       ];
+    case 'http.set':
+      return [
+        ['http', 'set', m.http, ...(m.id ? ['--agent', m.id] : [])],
+        `Plain http for ${m.id ?? 'everyone'}: ${m.http === 'default' ? 'same as everyone' : m.http}`,
+      ];
     case 'storage.set':
       return [
         [

@@ -1,5 +1,6 @@
 // The checks of how people reach the agents: Cloudflare (the tunnel, the token, Access), Tailscale, tinyauth, the edge.
 import { Effect, Layer, Context } from 'effect';
+import { httpsOnly } from '@agentlab/platform/cluster';
 import { constants } from 'node:fs';
 import * as config from '@/core/config.ts';
 import type { Cluster } from '@/core/config.ts';
@@ -516,7 +517,9 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
             );
           }
         }
-        const published = [...cfg.agents.flatMap((a) => Object.values(a.publish)), cfg.hub.publish].filter(Boolean);
+        const published = [...cfg.agents.flatMap((a) => Object.values(a.publish)), cfg.hub.publish].filter(
+          (port) => port && !httpsOnly(cfg, port),
+        );
         if (published.length) {
           c.add(
             'published',

@@ -1,7 +1,7 @@
 // cluster.json as the hub reads it: where an agent's Accounts app is, links to agents, the chat apps of companions, sizes.
 import { ADAPTERS, isChatApp, type ChatApp } from '@agentlab/core/chat-apps';
 import { sizeOf } from '@agentlab/core/size-rules';
-import { agents, agentsUrl, publishedOrigin, shortened, type ClusterJson } from '@agentlab/platform/cluster';
+import { agents, agentsUrl, httpsOnly, publishedOrigin, shortened, type ClusterJson } from '@agentlab/platform/cluster';
 import { urlQuote as quote } from '@agentlab/platform/utils/quote';
 import { KEYS_DIR } from '@agentlab/core/accounts';
 import type { ChatAppInfo } from '@agentlab/core/hub';
@@ -85,7 +85,7 @@ export function links(c: ClusterJson, agentId: string, host: string): Links {
     browser: link(c, agentId, '/_agentlab/accounts/browser'),
   };
   const ports = agents(c).get(agentId)?.publish ?? {};
-  if (host) {
+  if (host || c.http_off?.length) {
     const direct = {
       chat: ['t3', '/'],
       terminal: ['terminal', '/_agentlab/terminal/'],
@@ -95,9 +95,10 @@ export function links(c: ClusterJson, agentId: string, host: string): Links {
     const name = shortened(c, host);
     for (const [key, [tool, path]] of Object.entries(direct) as [keyof typeof direct, readonly [string, string]][]) {
       const port = ports[tool];
-      if (port !== undefined) out[key] = `${publishedOrigin(c, name, port)}${path}`;
+      // without a host name only a port that takes https alone has an address of its own
+      if (port !== undefined && (name || httpsOnly(c, port))) out[key] = `${publishedOrigin(c, name, port)}${path}`;
     }
-    if (Object.keys(ports).length) out.accounts = `/agents/${quote(agentId, '')}/accounts`;
+    if (host && Object.keys(ports).length) out.accounts = `/agents/${quote(agentId, '')}/accounts`;
   }
   return out;
 }

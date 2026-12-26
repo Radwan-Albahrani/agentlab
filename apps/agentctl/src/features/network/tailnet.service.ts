@@ -3,12 +3,12 @@
 import { Context, Effect, Layer } from 'effect';
 import { mkdirSync, readdirSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { t3FrontendAccess } from '@agentlab/platform/cluster';
+import { isLoopback, t3FrontendAccess } from '@agentlab/platform/cluster';
 import type { Cluster } from '@/core/config.ts';
 import { isObject, Util, type Failed, type Plan, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
 import { tailnetFile } from '@/core/utils/cluster.ts';
 import { WINDOWS_TAILSCALE } from '@/core/utils/tailscale.ts';
-import { mappings, ownTargets, RELAY_UNIT, relayUnits, serves, type Serve } from './utils/tailnet.ts';
+import { certsOff, mappings, ownTargets, RELAY_UNIT, relayUnits, serves, type Serve } from './utils/tailnet.ts';
 
 type Failure = Failed | TimeoutExpired;
 
@@ -98,7 +98,10 @@ export class NetworkTailnetService extends Context.Service<NetworkTailnetService
           const [down] = yield* util.run(['systemctl', 'is-active', '-q', name], { check: false });
           const service = name.replace(/socket$/, 'service');
           if (down || written.includes(name)) {
-            yield* plan.change(`start ${name}`, ['systemctl', 'enable', '--now', name]);
+            // its port may still be held by what is about to move off loopback: apply asks again once it has
+            yield* plan
+              .change(`start ${name}`, ['systemctl', 'enable', '--now', name])
+              .pipe(Effect.catch((error) => util.warn(`${name} did not start: ${error.message}`)));
           }
           if (written.includes(service)) {
             yield* plan.change(`restart ${service} if it runs`, ['systemctl', 'try-restart', service]);
@@ -141,6 +144,7 @@ export class NetworkTailnetService extends Context.Service<NetworkTailnetService
           status?.['BackendState'] === 'Running' &&
           Array.isArray(domains) &&
           domains.includes(cfg.domain.toLowerCase());
+        const lost = certsOff(cfg, status);
         if (wanted.length && !certs) {
           // `serve` waits for a person to turn certificates on: asked for only once they are
           yield* util.warn(
@@ -213,9 +217,16 @@ export class NetworkTailnetService extends Context.Service<NetworkTailnetService
             const args = ['serve', '--bg', `--https=${s.https}`, s.target];
             if (!(yield* run(`tailscale serve: ${s.https} -> ${s.target}`, args))) continue;
           }
+          // without certificates the mapping answers nobody: a port that would be https only gets its http back
+          if (lost && cfg.http_off?.includes(s.from)) continue;
           served[String(s.from)] = s.https;
         }
         if (plan.dry) return before;
+        for (const from of cfg.http_off ?? []) {
+          if (served[String(from)] === undefined) {
+            yield* util.warn(`port ${from}: HTTPS does not serve it, so its plain http stays on`);
+          }
+        }
         yield* save(served);
         return served;
       });
@@ -224,6 +235,8 @@ export class NetworkTailnetService extends Context.Service<NetworkTailnetService
       Effect.gen(function* finding() {
         const doc = command ? yield* asked(command, ['serve', 'status', '--json']) : null;
         const now = mappings(doc);
+        const off = cfg.http_off ?? [];
+        const lost = certsOff(cfg, command && off.length ? yield* asked(command, ['status', '--json']) : null);
         const out: TailnetFinding[] = [];
         for (const s of serves(cfg)) {
           const current = now.get(s.https);
@@ -232,15 +245,21 @@ export class NetworkTailnetService extends Context.Service<NetworkTailnetService
           const [relay] = s.relay
             ? yield* util.run(['systemctl', 'is-active', '-q', `agentlab-https-${s.from}.socket`], { check: false })
             : [0];
-          const ok = current === s.target && !relay;
+          const closed = off.includes(s.from);
+          const ok = current === s.target && !relay && !(lost && closed);
+          const seen = foreign
+            ? `${url} answers something else (${current || 'a Funnel, a path or a TCP forward'}), so port ${s.from} is http only`
+            : `port ${s.from} is not served on ${url}`;
           out.push([
             `tailnet-https-${s.from}`,
             ok,
-            foreign
-              ? `${url} answers something else (${current || 'a Funnel, a path or a TCP forward'}), so port ${s.from} is http only`
-              : ok
-                ? `port ${s.from} is served on ${url}`
-                : `port ${s.from} is not served on ${url}`,
+            ok
+              ? `port ${s.from} is served on ${url}${closed ? ', and takes https only' : ''}`
+              : !closed
+                ? seen
+                : isLoopback(s.address)
+                  ? `port ${s.from} is reachable on neither: plain http is off and HTTPS does not serve it on ${url}`
+                  : `port ${s.from} is not served on ${url}, so its plain http stays on`,
             foreign
               ? `tailscale serve --https=${s.https} off, or another [auth.tailscale] https_offset or [auth] hub_port; then agentctl apply`
               : 'agentctl apply',

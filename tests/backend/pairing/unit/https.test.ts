@@ -52,6 +52,44 @@ describe('links', () => {
   });
 });
 
+describe('plain http off', () => {
+  const closed = () => {
+    const made = hubOnTailnet();
+    editCluster(made.t, (conf) => {
+      conf['http_off'] = [7101, 7103, 7104];
+    });
+    return made;
+  };
+
+  test('its links are https on the full name from every page; a port HTTPS does not serve keeps http', () => {
+    const { t } = closed();
+    for (const host of ['192.0.2.5', 'localhost', 'box']) {
+      const l = links(t.hub.cluster(), 'sara', host);
+      expect(l.chat).toBe(`https://${FULL}:8101/`);
+      expect(l.terminal).toBe(`https://${FULL}:8103/_agentlab/terminal/`);
+      expect(l.files).toBe(`http://${host}:7104/_agentlab/files/`);
+    }
+    expect(links(t.hub.cluster(), 'sara', '').chat).toBe(`https://${FULL}:8101/`);
+  });
+
+  test("an agent's own links too", () => {
+    const env = agentEnv({
+      AGENTLAB_DOMAIN: FULL,
+      AGENTLAB_PUBLISHED: 't3=7101,browser=7102',
+      AGENTLAB_PUBLISHED_HTTPS: 't3=8101,browser=8102',
+      AGENTLAB_HTTPS_ONLY: 't3',
+    });
+    for (const host of ['192.0.2.5:7101', '']) expect(publicUrl(env, 't3', host)).toBe(`https://${FULL}:8101`);
+    expect(publicUrl(env, 'browser', '192.0.2.5:7102')).toBe('http://192.0.2.5:7102');
+  });
+
+  test('"Open T3" from a LAN address goes through the https hub', async () => {
+    const { get } = closed();
+    const r = await get('/api/agents/sara/t3?to=/x', { host: '192.0.2.5:7190' });
+    expect(new URL(String(r.headers['location'])).origin).toBe(`https://${FULL}:8443`);
+  });
+});
+
 describe('open T3', () => {
   test('from the full name it goes straight to the https address', async () => {
     const { get } = hubOnTailnet();

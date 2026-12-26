@@ -4,7 +4,7 @@ import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect } from 'effect';
-import { hubUrls, t3FrontendAccess } from '#packages/platform/src/cluster/index.ts';
+import { hubUrls, t3FrontendAccess, withServed } from '#packages/platform/src/cluster/index.ts';
 import { Plan, type UtilApi } from '#agentctl/src/core/util.ts';
 import { NetworkTailnetService, serves } from '#agentctl/src/features/network/index.ts';
 import { render } from '#agentctl/src/features/stacks/index.ts';
@@ -231,6 +231,43 @@ describe('tailscale serve', () => {
     expect(by['tailnet-https-7101']?.ok).toBe(true);
     expect(by['tailnet-https-7111']).toMatchObject({ ok: false, fix: 'agentctl apply' });
     expect(by['tailnet-https-7102']?.message).toContain('http://127.0.0.1:3000');
+  });
+});
+
+describe('plain http off', () => {
+  const OFF: Sections = { auth__tailscale: { https: true, http: false }, cluster__publish_address: '100.64.0.7' };
+  const ALL = { '7190': 8443, '7193': 8444, '7101': 8101, '7102': 8102, '7111': 8111 };
+  const off = (ports: Record<string, number> = ALL) => withServed(config(OFF), ports);
+
+  test('serve leads straight to loopback and the relays go', async () => {
+    const m = machine();
+    await m.ensure(config({ cluster__publish_address: '100.64.0.7' }));
+    expect(readdirSync(units)).not.toEqual([]);
+    expect(await m.ensure(off())).toEqual(ALL);
+    expect(readdirSync(units)).toEqual([]);
+    expect(m.mapped.get(8101)?.proxy).toBe('http://127.0.0.1:7101');
+  });
+
+  test('certificates turned off: nothing counts as served, so plain http comes back', async () => {
+    const m = machine();
+    await m.ensure(off());
+    const lost = machine({ mappings: [...m.mapped], certs: false });
+    expect(await lost.ensure(off())).toEqual({});
+  });
+
+  test('doctor names a port reachable on neither, and one whose plain http stays on', async () => {
+    const m = machine({ mappings: [[8101, { proxy: 'http://127.0.0.1:3000' }]] });
+    const said = async (cfg: ReturnType<typeof config>) =>
+      (await Effect.runPromise(m.tailnet.findings(cfg, 'tailscale', false))).find(
+        ([id]) => id === 'tailnet-https-7101',
+      );
+    expect(await said(off())).toEqual([
+      'tailnet-https-7101',
+      false,
+      'port 7101 is reachable on neither: plain http is off and HTTPS does not serve it on https://box.tail1234.ts.net:8101',
+      expect.stringContaining('agentctl apply'),
+    ]);
+    expect((await said(off({})))?.[2]).toContain('so its plain http stays on');
   });
 });
 

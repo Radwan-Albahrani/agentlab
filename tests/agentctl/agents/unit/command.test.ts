@@ -126,6 +126,69 @@ describe('t3 set', () => {
   });
 });
 
+describe('http set', () => {
+  // a one-person tailnet with published ports, served over HTTPS as the state file says
+  const tailnet = (served: Record<string, number>) => {
+    const text = BASE.replace('data = "/srv/agentlab"', `data = "${tmp}"`)
+      .replace('mode = "cloudflare-access"', 'mode = "tailscale"')
+      // a short name given, so no load looks one up on this machine
+      .replace('domain = "agents.example.com"', 'domain = "box.tail1234.ts.net"\nshort_host = "box"')
+      .replace('hub_domain = "agents-hub.example.com"\n', '')
+      .replace('owner = "idris@example.com"', 'owner = "sara@example.com"')
+      .replace('id = "sara"', 'id = "sara"\npublish = { t3 = 7101 }')
+      .replace('id = "idris"', 'id = "idris"\npublish = { t3 = 7111 }');
+    writeFileSync(
+      path,
+      `${text}\n[hub]\npublish = 7190\nt3_frontend_port = 0\n\n[auth.tailscale]\nhttps = true\n` +
+        '\n[host_agent]\nenabled = true\nport = 7181\n',
+    );
+    mkdirSync(`${tmp}/state`, { recursive: true });
+    writeFileSync(`${tmp}/state/tailnet-https.json`, JSON.stringify({ served }));
+  };
+  const all = { '7190': 8443, '7101': 8101, '7111': 8111, '7181': 8181 };
+  const read = () => config.load(path);
+
+  test('off and on for everyone, one agent or the host agent, "default" drops its own', async () => {
+    tailnet(all);
+    await Effect.runPromise(agents.setHttp(path, 'off', 'sara'));
+    expect(read().http_off).toEqual([7101]);
+    await Effect.runPromise(agents.setHttp(path, 'default', 'sara'));
+    expect(read().http_off).toBeUndefined();
+    await Effect.runPromise(agents.setHttp(path, 'off'));
+    expect(read().http_off).toEqual([7190, 7101, 7111, 7181]);
+    await Effect.runPromise(agents.setHttp(path, 'on', 'host'));
+    expect(read().host_agent.tailscale_http).toBe(true);
+    await Effect.runPromise(agents.setHttp(path, 'default', 'host'));
+    expect(read().host_agent.tailscale_http).toBeUndefined();
+    await Effect.runPromise(agents.setHttp(path, 'on'));
+    expect(read().http_off).toBeUndefined();
+    expect(applied).toHaveLength(6);
+  });
+
+  test('switching off is refused, with nothing written, while HTTPS does not serve a port it closes', async () => {
+    tailnet({ '7190': 8443, '7101': 8101 });
+    const before = readFileSync(path, 'utf8');
+    for (const id of [null, 'idris', 'host']) {
+      const refused = await Effect.runPromise(Effect.flip(agents.setHttp(path, 'off', id)));
+      expect(refused.message).toContain('would lock you out');
+    }
+    expect(readFileSync(path, 'utf8')).toBe(before);
+    expect(applied).toEqual([]);
+    await Effect.runPromise(agents.setHttp(path, 'off', 'sara'));
+    expect(read().http_off).toEqual([7101]);
+  });
+
+  test('refused without tailnet HTTPS, and for the host agent with an address of its own', async () => {
+    const off = await Effect.runPromise(Effect.flip(agents.setHttp(path, 'off')));
+    expect(off.message).toContain('https = true');
+    tailnet(all);
+    writeFileSync(path, `${readFileSync(path, 'utf8')}address = "100.64.0.7"\n`);
+    const set = await Effect.runPromise(Effect.flip(agents.setHttp(path, 'off', 'host')));
+    expect(set.message).toContain('[host_agent] address');
+    expect(applied).toEqual([]);
+  });
+});
+
 describe('t3 set for the host agent', () => {
   const host = () => {
     const text = BASE.replace('data = "/srv/agentlab"', `data = "${tmp}"`)

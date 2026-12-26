@@ -23,6 +23,7 @@ import {
   refusal,
   t3Db,
   testHub,
+  useMode,
   viewAs,
   type Answer,
   type TestHub,
@@ -371,6 +372,33 @@ describe('routes', () => {
     expect(t.up.manageAsked).toEqual([]);
     expect((await post(t, '/api/manage/t3', { id: 'sara', connect: 'remote' }, ADMIN)).status).toBe(200);
     expect(t.up.manageAsked.at(-1)?.job).toEqual({ op: 't3.set', id: 'sara', connect: 'remote' });
+  });
+
+  test('plain http: admins only, refused until HTTPS serves what it closes, then a job for the host', async () => {
+    const off = { http: 'off' };
+    expect((await post(t, '/api/manage/http', off, ADMIN)).status).not.toBe(200); // no tailnet HTTPS here
+    useMode(t, 'tailscale');
+    editCluster(t, (conf) => {
+      (conf['auth'] as Json)['tailscale'] = { https: true, https_offset: 1000 };
+      (conf['hub'] as Json)['publish'] = 7190;
+      conf['https_served'] = { '7190': 8443 };
+      conf['agents'] = (conf['agents'] as Json[]).map((a) =>
+        a['id'] === 'sara' ? { ...a, publish: { t3: 7101 } } : a,
+      );
+    });
+    expect((await post(t, '/api/manage/http', off, SARA)).status).toBe(403);
+    expect(said(await post(t, '/api/manage/http', off, ADMIN))).toBe(
+      'HTTPS isn’t serving sara’s t3 yet, so turning plain http off would lock you out.',
+    );
+    const page = (await get(t, '/api/manage', ADMIN)).json as { http: { blocked: string; agents: Json[] } };
+    expect(page.http.blocked).toContain('sara’s t3');
+    expect(page.http.agents.find((a) => a['id'] === 'sara')).toMatchObject({ value: 'default', held: false });
+    expect(t.up.manageAsked).toEqual([]);
+    editCluster(t, (conf) => {
+      conf['https_served'] = { '7190': 8443, '7101': 8101 };
+    });
+    expect((await post(t, '/api/manage/http', off, ADMIN)).status).toBe(200);
+    expect(t.up.manageAsked.at(-1)?.job).toEqual({ op: 'http.set', http: 'off' });
   });
 
   test("a T3 sign-in is its owner's alone, and its link and code go nowhere else", async () => {

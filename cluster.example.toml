@@ -50,6 +50,7 @@ https = false # private only: a Let's Encrypt certificate and the gate's own sig
 [auth.tailscale] # mode = "tailscale" with published ports (one person)
 https = false # true: every published port also gets https://<domain>:<port> through `tailscale serve` (tailnet
 # only, never Funnel). domain must be the machine's full ".ts.net" name, with HTTPS Certificates on; the http ports stay
+http = true # false (needs https): those ports answer on https only, once it serves them; also on the hub's Manage agents
 https_offset = 1000 # a port's HTTPS port is itself plus this (the hub: hub_port; the frontend: t3_frontend_https_port)
 
 [auth.netbird] # mode = "netbird": the people are the NetBird network's users; plain http over the tunnel
@@ -100,6 +101,7 @@ id = "sara"
 owner = "sara@example.com"
 memory = "16g" # optional overrides: memory, cpus, hostname, image
 # t3_connect = false               # this agent's own T3 Connect value, over [t3] connect below
+# tailscale_http = false           # this agent's own plain http value, over [auth.tailscale] http
 # color = "teal"                   # the hub's colour for this agent: green, pink, violet, amber, sky, red, teal or indigo
 # gpu = true                       # this host's NVIDIA GPU for the agent's own programs (CUDA, NVENC); on Linux apply again after a driver upgrade
 
@@ -250,7 +252,9 @@ max_per_agent = 0 # 0 = no cap
 # [host_agent]
 # enabled = true
 # port = 7181                       # T3's port on the host (not one of the published ports)
-# address = "100.64.0.1"            # where T3 listens (default: [cluster] publish_address), e.g. the tailnet address
+# address = "100.64.0.1"            # where T3 listens (default: [cluster] publish_address), e.g. the tailnet address;
+#                                   # set, it wins over the plain http switch
+# tailscale_http = false            # the host agent's own plain http value, over [auth.tailscale] http
 # model = "claude-opus-5-5"         # T3's default model for new chats (default: T3's own)
 # runtime_mode = "auto"             # auto (default), auto-accept-edits or approval-required; never full-access
 # thread_mode = "local"             # new chats run in the project folder (default), or "worktree" for a worktree of it

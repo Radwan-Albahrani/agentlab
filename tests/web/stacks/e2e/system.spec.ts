@@ -1,5 +1,16 @@
-import { expect, test } from '@playwright/test';
-import { group, guard, menuItem, settled, shotName, shots, withHostAgent } from '#tests/web/support/e2e.ts';
+import { expect, test, type Page } from '@playwright/test';
+import {
+  asksAll,
+  group,
+  guard,
+  isPhone,
+  menuItem,
+  settled,
+  sheetsSettled,
+  shotName,
+  shots,
+  withHostAgent,
+} from '#tests/web/support/e2e.ts';
 
 // System: the machine's pages (services, secrets, storage, notifications) and what shows while presenting.
 
@@ -155,6 +166,112 @@ test('notifications: this device, linking an iPhone, and the homelab alerts @one
   await expect(group(page, 'Finished chats').getByRole('radio', { name: 'Every chat' })).toBeChecked();
   await expect(group(page, 'Homelab alerts').getByRole('switch', { name: 'Memory pressure' })).toBeChecked();
 });
+
+// Manage agents as a tailnet with published ports answers it: sara is https only, lab can't be switched off yet.
+async function plainHttp(page: Page, https = true) {
+  await asksAll(page);
+  const agent = (id: string, more: object = {}) => ({
+    id,
+    value: 'default',
+    fixed: false,
+    host: false,
+    blocked: '',
+    held: false,
+    ...more,
+  });
+  const lab = 'HTTPS isn’t serving lab’s t3 yet, so turning plain http off would lock you out.';
+  await page.route(/\/api\/manage$/, async (route) => {
+    const answer = await route.fetch();
+    const json = (await answer.json()) as object;
+    const http = {
+      https,
+      url: https ? 'https://box.tail1234.ts.net:8443' : '',
+      everyone: true,
+      blocked: https ? lab : '',
+      held: false,
+      agents: https
+        ? [agent('sara', { value: 'off' }), agent('lab', { blocked: lab }), agent('host', { host: true })]
+        : [],
+    };
+    await route.fulfill({ response: answer, json: { ...json, http } });
+  });
+}
+
+// on desktops, and again on a phone
+for (const on of ['', ' @phone']) {
+  test(`manage: plain http for everyone, an agent and the host agent, refused while HTTPS lacks a port (intercepted)${on}`, async ({
+    page,
+  }, info) => {
+    await guard(page);
+    await plainHttp(page);
+    const asked: unknown[] = [];
+    await page.route(/\/api\/manage\/http$/, (route) => {
+      asked.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true, message: '(test) changing' } });
+    });
+    for (const width of isPhone(info) ? [390, 320] : [1440]) {
+      await page.setViewportSize({ width, height: isPhone(info) ? 844 : 1000 });
+      await page.goto('/manage');
+      await settled(page);
+      const rows = group(page, 'Plain HTTP');
+      await expect(rows).toContainText('HTTPS only');
+      const shot = async (name: string) => {
+        if (!shots) return;
+        await page.waitForTimeout(700); // the sheet has finished opening
+        await page.screenshot({ path: shotName(info, `/${name}-${width}`) });
+      };
+      // the whole group in view, clear of the tab bar
+      await rows.evaluate((el) => {
+        el.scrollIntoView({ block: 'center' });
+      });
+      await shot('rows');
+      const sheet = page.getByRole('dialog');
+      const off = sheet.getByRole('radio', { name: 'HTTPS only', exact: true });
+      for (const [row, name] of [
+        [/^Everyone/, 'everyone'],
+        [/^lab/, 'refused'],
+        [/^host/, 'host'],
+      ] as const) {
+        await rows.getByRole('button', { name: row }).click();
+        await expect(sheet).toBeVisible();
+        if (name !== 'host') {
+          await expect(sheet).toContainText('would lock you out');
+          await expect(off).toHaveCount(0);
+        }
+        await shot(name);
+        await page.keyboard.press('Escape');
+        await sheetsSettled(page);
+      }
+      await rows.getByRole('button', { name: /^host/ }).click();
+      await off.click();
+      const confirm = page.getByRole('alertdialog', { name: 'Plain HTTP for host?' });
+      await expect(confirm).toContainText('paired again on the https one');
+      await shot('confirm');
+      await confirm.getByRole('button', { name: 'Change' }).click();
+      await expect.poll(() => asked.at(-1)).toEqual({ id: 'host', http: 'off' });
+      await sheetsSettled(page);
+    }
+  });
+
+  test(`manage: without tailnet HTTPS, plain http says why there is nothing to choose (intercepted)${on}`, async ({
+    page,
+  }, info) => {
+    await guard(page);
+    await plainHttp(page, false);
+    for (const width of isPhone(info) ? [390, 320] : [1440]) {
+      await page.setViewportSize({ width, height: isPhone(info) ? 844 : 1000 });
+      await page.goto('/manage');
+      await settled(page);
+      const rows = group(page, 'Plain HTTP');
+      await expect(page.getByRole('main')).toContainText('Turn on [auth.tailscale] https in cluster.toml to choose.');
+      await expect(rows.getByRole('button')).toHaveCount(0);
+      await rows.evaluate((el) => {
+        el.scrollIntoView({ block: 'center' });
+      });
+      if (shots) await page.screenshot({ path: shotName(info, `/nohttps-${width}`) });
+    }
+  });
+}
 
 test('presenting: three states per item, and a hidden one is gone from its page @one-theme', async ({ page }) => {
   await guard(page);
