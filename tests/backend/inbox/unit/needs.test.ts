@@ -2,6 +2,7 @@
 // disk filling, and the rows each person sees of their own agents alone.
 import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { reviewOfClosedPr, secretNeeds } from '#backend/src/features/inbox/index.ts';
+import { backupJob } from '#backend/src/features/jobs/utils/defs.ts';
 import type { JobView } from '@agentlab/core/jobs';
 import { nav, overview } from '#backend/src/features/overview/index.ts';
 import { companionPage, health, outcome } from '#backend/src/features/companions/utils/screens.ts';
@@ -71,6 +72,42 @@ describe('needs', () => {
     ]);
     expect((await post(t, '/api/companions/scout/asks/dismiss', { id: 'ask-1' })).status).toBe(200);
     expect(await alert()).toBeUndefined();
+  });
+
+  test('host jobs that failed the same way are one row, and Dismiss takes them all', async () => {
+    const night = (id: string, day: number, failedReason: string): JobView => ({
+      queue: 'host',
+      id,
+      name: 'backup',
+      title: 'Back up',
+      state: 'failed',
+      attempt: 1,
+      attempts: 3,
+      nextTryAt: null,
+      failedReason,
+      progress: null,
+      createdAt: Date.UTC(2026, 0, day, 12),
+      finishedAt: Date.UTC(2026, 0, day, 12),
+    });
+    const base = await t.hub.host.snapshot();
+    const jobs = [night('b', 3, 'hung'), night('a', 2, 'hung'), night('c', 4, 'hung'), night('d', 5, 'disk full')];
+    spyOn(t.hub.host, 'snapshot').mockImplementation(() => Promise.resolve({ ...base, jobs }));
+    const rows = ((await overview(local())) as { needs: Json[] }).needs.filter((n) =>
+      String(n['title']).startsWith('Back up'),
+    );
+    expect(rows.map((n) => [n['title'], n['detail'], n['since']])).toEqual([
+      ['Back up failed 3 times', 'Since 2 Jan. hung', Date.UTC(2026, 0, 2, 12)],
+      ['Back up failed', 'disk full', Date.UTC(2026, 0, 5, 12)],
+    ]);
+    const actions = rows[0]?.['actions'] as { body: Json }[];
+    expect(actions.map((a) => a.body)).toEqual([
+      { queue: 'host', id: 'c' },
+      { queue: 'host', id: 'c', older: ['b', 'a'] },
+    ]);
+    const dismiss = spyOn(t.hub.host.api, 'dismiss').mockImplementation(() => Promise.resolve({ ok: true } as never));
+    expect((await post(t, '/api/host/jobs/dismiss', actions[1]?.body ?? {})).status).toBe(200);
+    expect(dismiss.mock.calls.map(([ref]) => ref.id)).toEqual(['b', 'a', 'c']);
+    expect(backupJob.whole).toBe(true); // a good backup clears the failed ones before it (queue control.test)
   });
 
   test('a review that failed because its PR was closed first is no alert, any other failed review is', async () => {

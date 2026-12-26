@@ -89,6 +89,7 @@ export interface RunOptions {
 
 export interface AsyncRunOptions extends Pick<RunOptions, 'check' | 'timeout' | 'env' | 'input'> {
   onLine?: (line: string) => void;
+  signal?: AbortSignal; // aborted: the program is killed
 }
 
 export interface Owner {
@@ -221,6 +222,7 @@ export class Util extends Context.Service<Util, UtilApi>()('agentlab/Util') {
           ...(opts.env ? { env: opts.env } : {}),
           ...(opts.input === undefined ? {} : { stdin: opts.input }),
           ...(opts.onLine ? { onLine: opts.onLine, onStderrLine: opts.onLine } : {}),
+          ...(opts.signal ? { signal: opts.signal } : {}),
         });
         if (got.timedOut) return yield* new TimeoutExpired(`${cmd.join(' ')} timed out`);
         if (got.missing) {

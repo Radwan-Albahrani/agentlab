@@ -692,8 +692,31 @@ function jobLink(source: string, j: JobView): string {
   return `/jobs?state=failed&job=${encodeURIComponent(`${source}|${j.queue}|${j.id}`)}`;
 }
 
+// The host's failed jobs, one row for those that failed the same way: how often, since when; Retry takes the latest,
+// Dismiss all of them.
+function* hostFailures(jobs: JobView[]): Generator<Need> {
+  const at = (j: JobView): number => j.finishedAt ?? j.createdAt;
+  const alike = Map.groupBy(jobs, (j) => JSON.stringify([j.queue, j.title, j.failedReason]));
+  for (const group of alike.values()) {
+    const [latest, ...older] = group.toSorted((a, b) => at(b) - at(a)) as [JobView, ...JobView[]];
+    const first = at(older.at(-1) ?? latest);
+    const buttons = again('/api/host/jobs', { queue: latest.queue, id: latest.id });
+    const dismiss = buttons[1] as PostButton;
+    if (older.length) dismiss.body = { ...dismiss.body, older: older.map((j) => j.id) };
+    const why = latest.failedReason ?? 'It ran out of tries.';
+    const since = new Date(first).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    const title = `${latest.title} failed${older.length ? ` ${group.length} times` : ''}`;
+    const detail = older.length ? `Since ${since}. ${why}` : why;
+    yield item('page.manage', 'bad', 'alert', title, detail, buttons, {
+      key: `${latest.title} failed`,
+      since: first,
+      to: jobLink('host', latest),
+    });
+  }
+}
+
 // Retry and Dismiss of one failed job: both are posted to `base` + /retry or /dismiss with the same body.
-function again(base: string, body: Record<string, string>): Button[] {
+function again(base: string, body: Record<string, string>): PostButton[] {
   const retry = post('Retry', `${base}/retry`, 'refresh');
   retry.body = body;
   const dismiss = post('Dismiss', `${base}/dismiss`, 'close');
@@ -725,13 +748,7 @@ function* failedJobs(f: FailedJobs, comps: Companion[]): Generator<Need> {
       );
     }
   }
-  for (const j of f.host) {
-    const buttons = again('/api/host/jobs', { queue: j.queue, id: j.id });
-    yield item('page.manage', 'bad', 'alert', `${j.title} failed`, j.failedReason ?? 'It ran out of tries.', buttons, {
-      since: j.finishedAt ?? j.createdAt,
-      to: jobLink('host', j),
-    });
-  }
+  yield* hostFailures(f.host);
   for (const [name, j] of f.asks) {
     const c = comps.find((x) => x.name === name);
     const buttons = again(`/api/companions/${name}/asks`, { id: j.id });
