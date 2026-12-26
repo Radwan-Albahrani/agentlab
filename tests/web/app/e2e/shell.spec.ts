@@ -14,6 +14,9 @@ import {
 // The shell around every screen: installing, live updates and new builds, search, the phone's tab bar, the theme,
 // losing the hub, and taps while a sheet or a question closes.
 
+// a handler passing a request through to the hub may still run as the test ends: let it finish before the page goes
+test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
+
 test.describe('installable', () => {
   test.use({ serviceWorkers: 'allow' });
   test('a manifest from the favicon set, and a service worker that keeps nothing itself @one-theme', async ({
