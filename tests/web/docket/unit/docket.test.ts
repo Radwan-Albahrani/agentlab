@@ -524,7 +524,7 @@ describe('docket', () => {
 
 describe('a queued run, in words', () => {
   const NOW = new Date(2026, 11, 7, 12, 0).getTime();
-  const queued = card({ assignee: { kind: 'agent', agent: 'netzero' }, stage: 'queued', note: 'attempt 1' });
+  const queued = card({ assignee: { kind: 'agent', agent: 'atlas' }, stage: 'queued', note: 'attempt 1' });
 
   it('says it waits for usage with when it starts, and that it is starting once that passed', () => {
     const at = (until: number) => ({ ...queued, wait: { why: 'usage' as const, until, ahead: 0 } });
@@ -541,13 +541,13 @@ describe('a queued run, in words', () => {
       'Waiting for a free slot · 1 run ahead',
     );
     expect(waitLine({ ...queued, wait: { why: 'agent', until: 0, ahead: 0 } }, NOW)).toBe(
-      'Waiting for netzero to come back online',
+      'Waiting for atlas to come back online',
     );
   });
 
   it('says to try again one that is stuck, and who starts one just queued', () => {
     expect(runNote({ ...queued, waitsOn: 'stuck' }, NOW)).toBe('Hasn’t started · try again');
-    expect(runNote(queued, NOW)).toBe('Queued · waiting for netzero to start it');
+    expect(runNote(queued, NOW)).toBe('Queued · waiting for atlas to start it');
   });
 
   it('holds a waiting run still, a stuck one in red, and a running one only for a usage limit', () => {

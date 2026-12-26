@@ -2442,7 +2442,7 @@ describe('the fix', () => {
   test.each([
     ['another repository', { repo: 'other/repo', number: 131 }, 'sara-gh', 'the fix is in other/repo, not acme/api'],
     ['the watched PR', { repo: 'acme/api', number: 123 }, 'sara-gh', '#123 is the PR being watched'],
-    ['somebody else’s PR', { repo: 'acme/api', number: 131 }, 'yosef-gh', '#131 is not the owner’s PR'],
+    ['somebody else’s PR', { repo: 'acme/api', number: 131 }, 'noah-gh', '#131 is not the owner’s PR'],
   ])('a run that names %s as its PR is stopped and its fix fails', async (_what, pr, author, why) => {
     const { id, hit } = await triagedOurs();
     rig.gh['api user'] = 'sara-gh';
@@ -3090,7 +3090,7 @@ const colleaguePr = (o: Record<string, unknown> = {}) =>
   prJson({
     title: 'fix: guard the retry key',
     url: `https://github.com/acme/api/pull/${COLLEAGUE}`,
-    author: { login: 'yosef-gh' },
+    author: { login: 'noah-gh' },
     headRefOid: 'h144',
     createdAt: iso(rig.ctx.clock - HOUR_MS),
     ...o,
@@ -3387,12 +3387,12 @@ describe('a colleague’s fix the watch adopts', () => {
       'fixing',
       'pr_open',
       'h144',
-      { by: 'yosef-gh', title: 'fix: guard the retry key' },
+      { by: 'noah-gh', title: 'fix: guard the retry key' },
     ]);
     expect([fix?.pr?.number, fix?.pr?.url]).toEqual([COLLEAGUE, `https://github.com/acme/api/pull/${COLLEAGUE}`]);
     expect(job('watch-fix')?.id).toBe(`adopt-${hit.replace(/[^\w.-]/g, '-')}-h144`);
     expect(notices().at(-1)?.[1]).toBe(
-      `yosef-gh already opened a fix for #123: https://github.com/acme/api/pull/${COLLEAGUE}. Reviewing it instead of drafting another; nothing is posted on it.`,
+      `noah-gh already opened a fix for #123: https://github.com/acme/api/pull/${COLLEAGUE}. Reviewing it instead of drafting another; nothing is posted on it.`,
     );
     await reviewedAdopted(id, hit);
     expect(rig.briefs.at(-1)).toContain('Review commit h144');
@@ -3411,7 +3411,7 @@ describe('a colleague’s fix the watch adopts', () => {
     expect([onColleague(), rig.d.db.select().from(handovers).all().length]).toEqual([[], 0]);
     expect(notices().at(-1)).toEqual([
       'fix',
-      `yosef-gh's fix for #123 is ready: https://github.com/acme/api/pull/${COLLEAGUE} (review: approved). It fixes: what broke. Merge it?`,
+      `noah-gh's fix for #123 is ready: https://github.com/acme/api/pull/${COLLEAGUE} (review: approved). It fixes: what broke. Merge it?`,
       ['merge', 'decline'],
     ]);
     expect(store.waitingNotices(rig.d).at(-1)?.buttons[0]).toEqual({
@@ -3424,7 +3424,7 @@ describe('a colleague’s fix the watch adopts', () => {
     const view = (await viewOf(rig.d, row(id))).hits.find((h) => h.id === hit)?.fix;
     expect([view?.state, view?.adopted?.by, view?.pr?.number, view?.findings, view?.sha]).toEqual([
       'waiting_owner',
-      'yosef-gh',
+      'noah-gh',
       COLLEAGUE,
       REVIEWED.findings,
       'h144',
@@ -3523,7 +3523,7 @@ describe('a colleague’s fix the watch adopts', () => {
     expect(store.hitRow(rig.d, hit)?.fixState).toBe('changes_asked');
     expect(notices().at(-1)).toEqual([
       'fix',
-      `The review of yosef-gh's fix for #123 asks for changes: https://github.com/acme/api/pull/${COLLEAGUE}. Nothing was posted on it; the findings are on the hub, and you can still merge it on GitHub.`,
+      `The review of noah-gh's fix for #123 asks for changes: https://github.com/acme/api/pull/${COLLEAGUE}. Nothing was posted on it; the findings are on the hub, and you can still merge it on GitHub.`,
       [],
     ]);
     const view = (await viewOf(rig.d, row(id))).hits.find((h) => h.id === hit)?.fix;
@@ -3655,10 +3655,10 @@ describe('a colleague’s fix the watch adopts', () => {
     );
     const live = store.hitRow(rig.d, hit);
     expect([state(id), live?.fixState, live?.fixContext?.adopted, live?.fixContext?.sha, live?.fixContext?.by]).toEqual(
-      ['watching', 'merged', { by: 'yosef-gh', title: 'fix: guard the retry key' }, 'h144', 'sara-gh'],
+      ['watching', 'merged', { by: 'noah-gh', title: 'fix: guard the retry key' }, 'h144', 'sara-gh'],
     );
     expect(row(id).log.at(-1)?.what).toBe(
-      `adopted yosef-gh's fix #${COLLEAGUE}, already merged: following it to production`,
+      `adopted noah-gh's fix #${COLLEAGUE}, already merged: following it to production`,
     );
     expect(notices().at(-1)?.[1]).toContain('is already merged');
     expect([rig.jobs.added.some((j) => j.id.startsWith('adopt-')), engine.asksOf(rig.d), onColleague()]).toEqual([

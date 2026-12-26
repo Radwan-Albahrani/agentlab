@@ -229,7 +229,7 @@ export class PeopleList {
     return shownName(i, adapter(this.appOfRow(i)).name);
   }
 
-  // A person's name: the fullest real name any of their identities has (a Slack "Omar Hejazi" over a contact saved as
+  // A person's name: the fullest real name any of their identities has (a Slack "Omar Haddad" over a contact saved as
   // "Omar"), else what the first is shown as.
   private nameOfPerson(members: readonly IdentityRow[]): string | undefined {
     const named = members.filter((i) => hasName(i.name));

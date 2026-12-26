@@ -236,9 +236,9 @@ test('the case says it is their WhatsApp chat with the owner', async () => {
 test('they are named as the owner saved them', async () => {
   allowed();
   agent();
-  await theirs('/leafy hi', { sender_display_name: 'Yosef Ahmed' }); // GOWA's: the owner's contact name, else theirs
-  expect(wa.name(FRIEND)).toBe('Yosef Ahmed');
-  expect(wa.via(FRIEND)).toBe('in your WhatsApp chat with Yosef Ahmed (+491700000002)');
+  await theirs('/leafy hi', { sender_display_name: 'Noah Berg' }); // GOWA's: the owner's contact name, else theirs
+  expect(wa.name(FRIEND)).toBe('Noah Berg');
+  expect(wa.via(FRIEND)).toBe('in your WhatsApp chat with Noah Berg (+491700000002)');
 });
 
 test('their status says only how long while it works, and the case ticks and mirrors', async () => {

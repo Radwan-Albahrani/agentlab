@@ -286,7 +286,7 @@ function direct(
   return [{ to: ids, ...(elsewhere ? { app } : {}), ...(elsewhere && via ? { via } : {}), text: said }, ''];
 }
 
-// '#general', 'Ali by DM' or, on another app than the task's, 'Omar Hejazi on WhatsApp' (mentions and a channel link in
+// '#general', 'Ali by DM' or, on another app than the task's, 'Omar Haddad on WhatsApp' (mentions and a channel link in
 // Markdown).
 export function where(post: Post, md = false): string {
   if (post.edit !== undefined) return post.where ?? '';

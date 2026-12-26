@@ -285,7 +285,7 @@ export function sending(
     `\n"owner" (where listed above) posts only to ${owner}, privately, and never reaches anyone else. "thread" posts` +
     " in this conversation's own thread: everyone who reads that thread reads it, so it is private only where the list" +
     ' above says it is. To message someone else, "to" is their name, id, @mention or email address. A mention in a message you read comes with' +
-    ' its id, "@Omar Hejazi (U087YF7QHKR)": write that id (or the @mention) as "to" to reach exactly that person.' +
+    ' its id, "@Omar Haddad (U0000000003)": write that id (or the @mention) as "to" to reach exactly that person.' +
     ' When a name matches several people, the refusal lists each with its id: write the id.' +
     onAnotherApp(owner) +
     `\nFiles: any message can carry them, whoever it is to. Save each file in ${box}/ first, then list just` +

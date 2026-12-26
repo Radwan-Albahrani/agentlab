@@ -244,7 +244,7 @@ describe("the owner's choices are facts the matcher never overrides", () => {
 
 describe('suggestions', () => {
   beforeEach(() => {
-    sync(SLACK, [entry('U1', 'Omar Hejazi')]);
+    sync(SLACK, [entry('U1', 'Omar Haddad')]);
     sync(WHATSAPP, [wa('491700000007', 'Omar')]);
     list.heard(SLACK, 'U1', 5_000); // a suggestion is for people who matter
   });
@@ -267,7 +267,7 @@ describe('suggestions', () => {
   });
 
   test('what was seen in use is a suggestion, with its reason; seen twice is one', () => {
-    sync(SLACK, [entry('U1', 'Omar Hejazi'), entry('U2', 'Sara Khan')]);
+    sync(SLACK, [entry('U1', 'Omar Haddad'), entry('U2', 'Sara Khan')]);
     sync(WHATSAPP, [wa('491700000007', 'Omar'), wa('491700000008', 'Sally K')]);
     list.seen({ channel: SLACK, id: 'U2' }, { channel: WHATSAPP, id: '491700000008@s.whatsapp.net' }, 'sent-on', at());
     list.seen({ channel: WHATSAPP, id: '491700000008@s.whatsapp.net' }, { channel: SLACK, id: 'U2' }, 'sent-on', at());
@@ -277,7 +277,7 @@ describe('suggestions', () => {
         .sort(),
     ).toEqual(['partial', 'sent-on']);
     // it survives the book being read again
-    sync(SLACK, [entry('U1', 'Omar Hejazi'), entry('U2', 'Sara Khan', { handle: 'sk' })]);
+    sync(SLACK, [entry('U1', 'Omar Haddad'), entry('U2', 'Sara Khan', { handle: 'sk' })]);
     expect(
       page()
         .suggestions.map((s) => s.reason)
@@ -286,7 +286,7 @@ describe('suggestions', () => {
   });
 
   test('seen of people who are one, apart or unknown is ignored', () => {
-    list.act({ do: 'dismiss', a: personOf('Omar Hejazi').id, b: personOf('Omar').id }, at());
+    list.act({ do: 'dismiss', a: personOf('Omar Haddad').id, b: personOf('Omar').id }, at());
     list.seen(
       { channel: SLACK, id: 'U1' },
       { channel: WHATSAPP, id: '491700000007@s.whatsapp.net' },
@@ -302,12 +302,12 @@ describe('whom a name means', () => {
   const OMAR_SLACK: [string, string] = [SLACK, 'U1'];
   const OMAR_WA = '491700000007@s.whatsapp.net';
   beforeEach(() => {
-    sync(SLACK, [entry('U1', 'Omar Hejazi', { phone: '+49 170 0000007' }), entry('U2', 'Sara Khan')]);
+    sync(SLACK, [entry('U1', 'Omar Haddad', { phone: '+49 170 0000007' }), entry('U2', 'Sara Khan')]);
     sync(WHATSAPP, [wa('491700000007', 'Omar H'), wa('491700000008', 'Sara Khan'), wa('491700000009', 'Alex Rivera')]);
   });
 
   test('the task’s own app first', () => {
-    const [m] = ask('Omar Hejazi', { own: SLACK }).matches;
+    const [m] = ask('Omar Haddad', { own: SLACK }).matches;
     expect(m?.pick).toMatchObject({ app: 'slack', id: 'U1' });
     expect(m?.via).toBe('task');
     expect(m?.apps.map((a) => a.app)).toEqual(['slack', 'whatsapp']);
@@ -315,12 +315,12 @@ describe('whom a name means', () => {
 
   test('the person is found by any of their names, and goes where the task is', () => {
     const [m] = ask('Omar H', { own: WHATSAPP }).matches;
-    expect(m?.name).toBe('Omar Hejazi');
+    expect(m?.name).toBe('Omar Haddad');
     expect(m?.pick).toMatchObject({ app: 'whatsapp', id: OMAR_WA });
   });
 
   test('"on" forces an app, and a person with none there is a match with nowhere to write', () => {
-    expect(ask('Omar Hejazi', { own: SLACK, on: 'whatsapp' }).matches[0]).toMatchObject({
+    expect(ask('Omar Haddad', { own: SLACK, on: 'whatsapp' }).matches[0]).toMatchObject({
       pick: { app: 'whatsapp', id: OMAR_WA },
       via: 'on',
     });
@@ -376,11 +376,11 @@ describe('whom a name means', () => {
 
   test('a person is named by @handle, by id, or by the ref the agent was given', () => {
     sync(SLACK, [
-      entry('U1', 'Omar Hejazi', { handle: 'omar.hejazi', phone: '+49 170 0000007' }),
+      entry('U1', 'Omar Haddad', { handle: 'omar.haddad', phone: '+49 170 0000007' }),
       entry('U2', 'Sara Khan'),
     ]);
-    expect(ask('@omar.hejazi', { own: SLACK }).matches[0]?.name).toBe('Omar Hejazi');
-    const id = personOf('Omar Hejazi').id;
+    expect(ask('@omar.haddad', { own: SLACK }).matches[0]?.name).toBe('Omar Haddad');
+    const id = personOf('Omar Haddad').id;
     expect(PERSON_REF.test(`person:${id}`)).toBe(true);
     expect(ask(`person:${id}`, { own: WHATSAPP }).matches[0]?.pick).toMatchObject({ app: 'whatsapp', id: OMAR_WA });
     expect(ask('person:p000000000000').matches).toEqual([]);

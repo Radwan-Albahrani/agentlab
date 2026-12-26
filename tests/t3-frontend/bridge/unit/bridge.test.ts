@@ -85,7 +85,7 @@ describe('hub paths', () => {
   test('the sidebar place of a path', () => {
     expect(placeOfPath('/')).toBe('needs');
     expect(placeOfPath('/docket/KEY-1')).toBe('docket');
-    expect(placeOfPath('/agents/netzero/accounts')).toBe('agents');
+    expect(placeOfPath('/agents/atlas/accounts')).toBe('agents');
     expect(placeOfPath('/companions/leafy')).toBe('companions');
     expect(placeOfPath('/channels/1')).toBe('companions');
     expect(placeOfPath('/people')).toBe('companions');

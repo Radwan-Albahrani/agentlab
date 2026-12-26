@@ -191,7 +191,7 @@ const NAME_GROUPS: readonly (readonly string[])[] = [
   ['mona', 'مني'],
   ['amina', 'amna', 'امينه'],
   ['sayed', 'sayyid', 'said', 'saeed', 'sayid', 'سيد', 'سعيد'],
-  ['hejazi', 'hijazi', 'حجازي'],
+  ['haddad', 'hijazi', 'حجازي'],
   ['najjar', 'naggar', 'nagar', 'نجار'],
   ['haddad', 'حداد'],
   ['khoury', 'khouri', 'خوري'],
@@ -350,7 +350,7 @@ function sameStart(initial: Word, full: Word): boolean {
 
 // How two names compare:
 //   equal    every word equal, in order, with at least two words ("Muhammad Al-Sayed" and "محمد السيد")
-//   partial  one name's words are among the other's in order, or an initial stands for a word ("Omar" and "Omar Hejazi",
+//   partial  one name's words are among the other's in order, or an initial stands for a word ("Omar" and "Omar Haddad",
 //            "M. Hassan" and "Mohammed Hassan"), or a single word is equal
 //   none     anything else
 export type NameMatch = 'equal' | 'partial' | 'none';
@@ -376,7 +376,7 @@ function within(short: readonly Word[], long: readonly Word[]): boolean {
 }
 
 // Does a person listed as `listed` answer to the name that was asked for? Every word asked for has to be there ("Omar" finds
-// "Omar Hejazi", "Omar Hejazi" never finds an "Omar"); an initial stands for a word only beside a word that is the same, and one
+// "Omar Haddad", "Omar Haddad" never finds an "Omar"); an initial stands for a word only beside a word that is the same, and one
 // in the listed name only when that name has no further word ("Omar H.", not "Omar H Khalil").
 export function answersTo(asked: Name, listed: Name): boolean {
   if (!asked.words.length || asked.words.length > listed.words.length) return false;

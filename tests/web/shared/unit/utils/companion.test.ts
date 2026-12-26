@@ -302,9 +302,9 @@ describe('deliveries', () => {
       what: 'Review',
       note: 'no findings · QA verified',
     });
-    expect(d('Message sent to Ali Al-Shaikh by DM', 'Ali Al-Shaikh by DM', '\nHi Ali,\nmore')).toMatchObject({
+    expect(d('Message sent to Ali Al-Amin by DM', 'Ali Al-Amin by DM', '\nHi Ali,\nmore')).toMatchObject({
       where: 'person',
-      to: 'Ali Al-Shaikh',
+      to: 'Ali Al-Amin',
       what: 'Message sent',
       note: 'Hi Ali,',
     });

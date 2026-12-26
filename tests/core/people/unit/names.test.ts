@@ -89,8 +89,8 @@ describe('names', () => {
 
   test('al- and el- prefixes, joined or apart, do not count', () => {
     expect(compare('Ahmed El-Sayed', 'Ahmad Sayed')).toBe('equal');
-    expect(compare('Omar Al Hejazi', 'Omar Hejazi')).toBe('equal');
-    expect(compare('omar al-hejazi', 'عمر الحجازي')).toBe('equal');
+    expect(compare('Omar Al Haddad', 'Omar Haddad')).toBe('equal');
+    expect(compare('omar al-haddad', 'عمر الحجازي')).toBe('equal');
     expect(compare('Nader Al-Shukri', 'نادر الشكري')).toBe('equal');
     expect(compare('Ahmed Alsayed', 'Ahmad Sayed')).toBe('equal');
     expect(compare('Omar Alkhatib', 'Omar Al-Khatib')).toBe('equal');

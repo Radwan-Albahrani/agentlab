@@ -499,7 +499,7 @@ test('contacts are found by name, number or JID; an unsaved number and an email 
   expect(chat.findUser('alex rivera')).toEqual([FRIEND, '']);
   expect(chat.findUser('+49 170 0000002')).toEqual([FRIEND, '']);
   expect(chat.findUser(FRIEND)).toEqual([FRIEND, '']);
-  expect(chat.findUser('Omar Hejazi')).toEqual([OMAR, '']); // listed by number and by LID: one person, the number
+  expect(chat.findUser('Omar Haddad')).toEqual([OMAR, '']); // listed by number and by LID: one person, the number
   expect(chat.findUser('Lina')).toEqual([LINA, '']); // known by a LID only
   expect(chat.findUser('423456789012345@lid')[1]).toContain('is not one of your WhatsApp contacts'); // unnamed
   expect(await chat.openDm(LINA)).toBe(LINA);

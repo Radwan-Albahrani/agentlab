@@ -5,7 +5,7 @@ import { describeHit, isAmbiguous, pickUser, type UserHit } from '#packages/plat
 const hit = (id: string, over: Partial<UserHit> = {}): UserHit => ({
   id,
   ref: id,
-  name: 'Omar Hejazi',
+  name: 'Omar Haddad',
   handle: '',
   title: '',
   ...over,
@@ -17,9 +17,9 @@ test('one match is the person', () => {
 
 test('of several the one the task is about is the person; two of them are not guessed', () => {
   const hits = [hit('U1'), hit('U2'), hit('U3')];
-  expect(pickUser('Omar Hejazi', hits, ['U2'])).toEqual(['U2', '']);
-  expect(pickUser('Omar Hejazi', hits, ['U9'])[0]).toBeNull();
-  const [id, why] = pickUser('Omar Hejazi', hits, ['U1', 'U3']);
+  expect(pickUser('Omar Haddad', hits, ['U2'])).toEqual(['U2', '']);
+  expect(pickUser('Omar Haddad', hits, ['U9'])[0]).toBeNull();
+  const [id, why] = pickUser('Omar Haddad', hits, ['U1', 'U3']);
   expect(id).toBeNull();
   expect(why).toContain('matches 3 people');
   expect(why).toContain('U1');
@@ -29,13 +29,13 @@ test('of several the one the task is about is the person; two of them are not gu
 
 test('a refusal lists each match with its id, @handle and title, and at most five', () => {
   const [, why] = pickUser(
-    'Omar Hejazi',
+    'Omar Haddad',
     [hit('U1', { handle: 'omar.h', title: 'Head of Ops' }), hit('U2', { handle: 'omar', title: 'Intern' }), hit('U3')],
     [],
   );
   expect(why).toBe(
-    '"Omar Hejazi" matches 3 people: Omar Hejazi (U1, @omar.h, Head of Ops); Omar Hejazi (U2, @omar, Intern);' +
-      ' Omar Hejazi (U3). Write the id of the one you mean as "to".',
+    '"Omar Haddad" matches 3 people: Omar Haddad (U1, @omar.h, Head of Ops); Omar Haddad (U2, @omar, Intern);' +
+      ' Omar Haddad (U3). Write the id of the one you mean as "to".',
   );
   const many = pickUser(
     'x',

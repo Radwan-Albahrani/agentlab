@@ -60,7 +60,7 @@ export const ReleaseSignal = z.discriminatedUnion('kind', [
 export type ReleaseSignal = z.output<typeof ReleaseSignal>;
 
 // How one source names production: the field its events carry and the value that means production. A source can have
-// several (netzero's GitHub environments 1-api-prod and 1-treemap-prod); an empty value says the source doesn't tag it.
+// several (atlas's GitHub environments 1-api-prod and 1-treemap-prod); an empty value says the source doesn't tag it.
 export const ProductionTag = z.object({
   source: z.string().min(1).max(40), // a connector's name, or "github" for deploy environments
   field: z.string().max(80).default(''), // "environment" (Sentry), "deployment.environment" (an Axiom field)

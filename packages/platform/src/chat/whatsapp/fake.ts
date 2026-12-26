@@ -30,8 +30,8 @@ export const LINA = '323456789012345@lid'; // a contact GOWA knows only by a LID
 // GOWA's /user/my/contacts as seen live: {results: {data: [{jid, name}]}}, with @lid entries, some of them unnamed
 const CONTACTS: Json[] = [
   { jid: FRIEND, name: 'Alex Rivera' },
-  { jid: OMAR, name: 'Omar Hejazi' },
-  { jid: OMAR_LID, name: 'Omar Hejazi' },
+  { jid: OMAR, name: 'Omar Haddad' },
+  { jid: OMAR_LID, name: 'Omar Haddad' },
   { jid: LINA, name: 'Lina Park' },
   { jid: '423456789012345@lid', name: '' },
   { jid: '491700000004@s.whatsapp.net', name: 'Sara Khan' },
