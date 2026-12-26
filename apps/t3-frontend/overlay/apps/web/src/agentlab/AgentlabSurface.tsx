@@ -1,5 +1,4 @@
 import { scopeThreadRef } from '@t3tools/client-runtime/environment';
-import { EnvironmentId, ThreadId } from '@t3tools/contracts';
 import { useMatch, useNavigate } from '@tanstack/react-router';
 import { PlugZapIcon } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
@@ -167,7 +166,9 @@ function AgentlabSurface({ splat, q, active }: { splat: string | undefined; q: s
       case 'open-thread': {
         const environmentId = pickEnvironment(environments, message, primaryEnvironmentId);
         if (environmentId === null) break;
-        const ref = scopeThreadRef(EnvironmentId.make(environmentId), ThreadId.make(message.threadId));
+        // T3's branded ids, typed from its function: the module that makes them moved between T3 releases
+        const ids = [environmentId, message.threadId] as unknown as Parameters<typeof scopeThreadRef>;
+        const ref = scopeThreadRef(...ids);
         void navigate({ to: '/$environmentId/$threadId', params: buildThreadRouteParams(ref) });
         break;
       }
