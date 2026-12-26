@@ -363,23 +363,29 @@ function Disks({ d, onEdit }: { d: Data; onEdit: () => void }) {
   );
 }
 
-/** The short tailnet name links use, with the full name for a device that can't reach it. */
+/** The short tailnet name links use, with the full name for a device that can't reach it; over HTTPS, the full one. */
 function Address({ a, disabled, onEdit }: { a: Addresses; disabled: boolean; onEdit: () => void }) {
+  // a certificate names the full name alone
+  const secure = a.hub === a.hubFull && a.hubFull.startsWith('https:');
   return (
     <Group
       header="Address"
       footer={
-        a.short
-          ? 'Links in the hub use this machine’s short tailnet name. Tap one to copy it.'
-          : 'Links use the full tailnet name until the machine has a short one.'
+        secure
+          ? 'Links in the hub use HTTPS on this machine’s full tailnet name. Tap it to copy it.'
+          : a.short
+            ? 'Links in the hub use this machine’s short tailnet name. Tap one to copy it.'
+            : 'Links use the full tailnet name until the machine has a short one.'
       }
     >
-      <Row
-        icon={<GlyphTile icon="link" tone={a.short ? undefined : 'warn'} />}
-        title={a.short ? a.hub : 'No short name'}
-        detail={a.short ? (a.set ? 'Set by you' : 'Found on this machine') : 'None found; set one'}
-        render={a.short ? press(() => void copyText(a.hub)) : undefined}
-      />
+      {!secure && (
+        <Row
+          icon={<GlyphTile icon="link" tone={a.short ? undefined : 'warn'} />}
+          title={a.short ? a.hub : 'No short name'}
+          detail={a.short ? (a.set ? 'Set by you' : 'Found on this machine') : 'None found; set one'}
+          render={a.short ? press(() => void copyText(a.hub)) : undefined}
+        />
+      )}
       <Row
         icon={<GlyphTile icon="globe" />}
         title={a.hubFull}

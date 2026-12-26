@@ -5,12 +5,15 @@
 # shellcheck source=lib.sh
 source "$(dirname "$0")/lib.sh"
 [ "${AGENTLAB_INGRESS}" = tailscale ] || AGENTLAB_SERVE=
-[ -n "${AGENTLAB_SERVE}" ] || [ -n "${AGENTLAB_SERVE_EXTRA}" ] ||
+[ -n "${AGENTLAB_SERVE}" ] || [ -n "${AGENTLAB_SERVE_EXTRA}" ] || [ -n "${AGENTLAB_TAILNET_HTTPS:-}" ] ||
   { ok "ingress is ${AGENTLAB_INGRESS}, or everything is on published ports: tailscale serve not used"; exit 0; }
 # On WSL use Windows' Tailscale CLI (mirrored networking reaches WSL's loopback).
 ts=tailscale
 windows="/mnt/c/Program Files/Tailscale/tailscale.exe"
-if ! have tailscale && grep -qi microsoft /proc/version && [ -x "${windows}" ]; then ts=${windows}; fi
+if ! have tailscale && grep -qi microsoft /proc/version && [ -x "${windows}" ]; then
+  ts=${windows}
+  cd /mnt/c # a Windows program refuses to start from a Linux folder
+fi
 if [ "${ts}" = tailscale ] && ! have tailscale; then
   # Tailscale's signed apt repository (what its install script sets up), not the script piped to a shell
   # shellcheck disable=SC1091

@@ -10,10 +10,12 @@ import {
   NetworkChecksService,
   NetworkPermissionsService,
   NetworkSetupService,
+  NetworkTailnetService,
   type NetworkApi,
   type NetworkChecks,
   type NetworkPermissions,
   type NetworkSetup,
+  type TailnetHttps,
 } from '@/features/network/index.ts';
 import { render, StacksDeployService, StacksPinsService } from '@/features/stacks/index.ts';
 import type { Checks } from '@/features/stacks/index.ts';
@@ -55,6 +57,7 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
     permissions: NetworkPermissions,
     setup: NetworkSetup,
     checks: NetworkChecks,
+    tailnet: TailnetHttps,
   ): DoctorNetwork {
     // What a call to Cloudflare answers; when it fails, the check `id` records why and the answer is undefined.
     const asked = <A, E>(c: Checks, id: string, call: Effect.Effect<A, E>): Effect.Effect<A | undefined> =>
@@ -234,6 +237,29 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
           `Tailscale ${state || 'not running'}${cli === WINDOWS_TAILSCALE ? ' (Windows)' : ''}`,
           'install Tailscale and run: sudo tailscale up (on WSL: Tailscale for Windows, signed in)',
         );
+        if (cfg.auth.tailscale?.https) {
+          if (state === 'Running') {
+            const certs = status['CertDomains'];
+            c.add(
+              'tailscale-https',
+              Array.isArray(certs) && certs.length > 0,
+              'tailnet HTTPS certificates (tailscale serve needs them)',
+              'manual: Tailscale admin console → DNS → enable MagicDNS and HTTPS Certificates, then agentctl apply',
+            );
+          }
+          const root = yield* util.isRoot;
+          for (const found of yield* tailnet.findings(cfg, cli, root)) c.add(...found);
+          if (!root && cfg.host_agent.enabled)
+            c.sudo('tailnet-https-host-agent', "the firewall around the host agent's HTTPS port (nft needs root)");
+          c.add(
+            'tailscale-acl',
+            false,
+            "who may reach the published ports is decided by your tailnet ACL and this host's firewall",
+            'manual: allow only your own devices to reach this node on the published ports and their HTTPS ports',
+            'warning',
+          );
+          return;
+        }
         const extra = render.tailnetServes(cfg);
         const portsOnly = config.portsOnly(cfg);
         if (portsOnly && extra.length === 0) {
@@ -516,6 +542,7 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
     | NetworkPermissionsService
     | NetworkSetupService
     | NetworkChecksService
+    | NetworkTailnetService
   > = Layer.effect(
     DoctorNetworkService,
     Effect.gen(function* made() {
@@ -529,6 +556,7 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
           yield* NetworkPermissionsService,
           yield* NetworkSetupService,
           yield* NetworkChecksService,
+          yield* NetworkTailnetService,
         ),
       );
     }),

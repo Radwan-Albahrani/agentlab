@@ -14,6 +14,7 @@ export interface AgentEnv {
   authMode: string;
   published: string; // "t3=7101,accounts=7102,..." when the tools are published on host ports
   publishedHub: string;
+  publishedHttps: string; // "t3=8101,hub=8443": their tailnet HTTPS ports on `domain` ('' none)
   codexHome: string;
   t3Url: string; // T3's server, which only this app calls
   t3Mcp: string; // T3's own MCP endpoint
@@ -44,6 +45,7 @@ export function agentEnv(env: NodeJS.ProcessEnv = process.env): AgentEnv {
     authMode: env['AGENTLAB_AUTH_MODE'] ?? '',
     published: env['AGENTLAB_PUBLISHED'] ?? '',
     publishedHub: env['AGENTLAB_PUBLISHED_HUB'] ?? '',
+    publishedHttps: env['AGENTLAB_PUBLISHED_HTTPS'] ?? '',
     codexHome: env['CODEX_HOME'] || join(home, '.codex'),
     t3Url,
     t3Mcp: `${t3Url}/mcp`,

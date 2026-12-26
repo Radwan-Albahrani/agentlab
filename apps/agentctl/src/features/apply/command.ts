@@ -102,6 +102,7 @@ export interface Apply {
   readonly releaseSwitchedAt: ApplyHost['releaseSwitchedAt'];
   readonly hostServices: ApplyHost['hostServices'];
   readonly finishHttps: ApplyHost['finishHttps'];
+  readonly tailnetHttps: ApplyHost['tailnetHttps'];
 }
 
 export class ApplyCommand extends Context.Service<ApplyCommand, Apply>()('agentlab/apply/ApplyCommand') {
@@ -135,7 +136,7 @@ export class ApplyCommand extends Context.Service<ApplyCommand, Apply>()('agentl
     hostagent: HostAgentEnsure,
   ): Apply {
     const apply = (
-      cfg: Cluster,
+      given: Cluster,
       configPath: string,
       dry = false,
       stack: string | null = null,
@@ -145,6 +146,7 @@ export class ApplyCommand extends Context.Service<ApplyCommand, Apply>()('agentl
       inPlace = true,
     ): Effect.Effect<Applied, ApplyFailure> =>
       Effect.gen(function* applying() {
+        let cfg = given;
         const plan = new Plan(dry, util);
         // a host with no release (a checkout run in development) has nothing to restart in place
         const reloads = only === null && inPlace && (yield* reload.currentRelease()) !== null;
@@ -206,6 +208,13 @@ export class ApplyCommand extends Context.Service<ApplyCommand, Apply>()('agentl
         const rendered = yield* renderSvc.allFiles(cfg);
         const changed = yield* timed('rendered files', renderSvc.writeRendered(cfg, plan));
         yield* timed('firewall', host.firewall(changed, plan));
+        // after the firewall, which keeps containers off the host agent's new port; what is served names the addresses
+        // the rest of the files and the units are made with
+        const served = yield* timed('tailnet https', host.tailnetHttps(cfg, plan));
+        if (cfg.https_served && !Bun.deepEquals(served, cfg.https_served)) {
+          cfg = { ...cfg, https_served: served };
+          changed.push(...(yield* renderSvc.writeRendered(cfg, plan)));
+        }
         // before the units: agentlab-disks reads it
         yield* timed('pool mounts', poolfolders.writeMounts(cfg, plan));
         yield* timed('units', install.units(cfg, configPath, plan));
@@ -297,6 +306,7 @@ export class ApplyCommand extends Context.Service<ApplyCommand, Apply>()('agentl
       releaseSwitchedAt: host.releaseSwitchedAt,
       hostServices: host.hostServices,
       finishHttps: host.finishHttps,
+      tailnetHttps: host.tailnetHttps,
     };
   }
 

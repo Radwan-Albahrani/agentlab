@@ -218,8 +218,34 @@ themselves go Bark → Apple → phone and arrive without it. `doctor` warns whe
 **Published ports (one person).** With `auth.mode` `tailscale`, `netbird` or `none` and a single owner, `[agents.publish]` and
 `[hub] publish` put the tools on host ports, reached over the person's own network (tailnet, NetBird network or LAN).
 When the hub and every agent's T3 are published, agentlab doesn't use `tailscale serve` or tailnet HTTPS at all and
-never touches Tailscale's settings (unless `[hub] t3_frontend_https_port` is set, below); links (pairing, Open T3, Files, the browser view) are built as
+never touches Tailscale's settings (unless `[hub] t3_frontend_https_port` or `[auth.tailscale] https` is set, below); links (pairing, Open T3, Files, the browser view) are built as
 `http://<the host the page was opened on>:<port>`.
+
+**Tailnet HTTPS for published ports.** `[auth.tailscale] https = true` (off by default; needs `auth.mode = "tailscale"`,
+the hub and every agent's T3 published, and `domain` the machine's full `*.ts.net` name) gives every published port an
+HTTPS address as well, through `tailscale serve`, tailnet only, never Funnel. The http ports stay as they are.
+
+- **Ports.** The hub gets `[auth] hub_port`, the T3 desktop's frontend `[hub] t3_frontend_https_port` (default 8444),
+  every other published port (agents' tools, the host agent's T3) itself plus `https_offset` (default 1000). Clashes
+  are refused when the config is read.
+- **Who sets it up.** `apply` (`apps/agentctl/src/features/network/tailnet.service.ts`), after it has loaded the
+  firewall: relays, then `tailscale serve --bg --https=<port> http://127.0.0.1:<published port>` (on WSL the Windows
+  `tailscale.exe`). The install step only sees to Tailscale and its certificates. A port that already answers something
+  else (another app, a Funnel, a path or TCP forward) is never touched: apply names it and that port stays http only.
+  What agentlab added is recorded in `<data>/state/tailnet-https.json`; turning the switch off removes those mappings
+  and relays and nothing else.
+- **Relays.** `tailscale serve` proxies to loopback (Windows' Tailscale can't reach the machine's own tailnet address
+  from WSL). A port that listens on one non-loopback address (the host agent's T3 on the tailnet address) gets a
+  `systemd-socket-proxyd` socket on `127.0.0.1:<the same port>` (`agentlab-https-<port>.socket`/`.service`).
+- **Links.** `cluster.json`'s `https_served` lists what is served now, and only that is linked: a page opened on the
+  full or short tailnet name gets `https://<domain>:…` links (pairing and QR, Open T3, Files, the browser view, the
+  terminal, the hub's and the host agent's addresses), a page opened on another address keeps http ones. Notices carry
+  the hub's HTTPS address. "Open T3" from the short name passes through the HTTPS hub first, with a 30 second pass only
+  the hub can make, because T3's cookie belongs to the name it is set on. The published listener sends no
+  `Strict-Transport-Security`: it would cover the whole name and take the http ports with it.
+- **Containers.** The host agent's HTTPS port is closed to every container bridge, on the way in and toward the
+  tailnet's addresses; it is served only once the loaded firewall says so. Agents' containers are refused every one of
+  these HTTPS ports on the tailnet's addresses.
 
 **The T3 desktop frontend.** `[hub] t3_frontend_port` (default 7193; `0` turns it off) runs a small Bun server,
 `t3-frontend` (`apps/backend/src/entry/t3-frontend.ts`, the hub image running from the release), reached the way the

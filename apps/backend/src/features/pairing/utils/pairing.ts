@@ -7,7 +7,7 @@ import type { Device, accounts } from '@agentlab/core/accounts';
 import { isHostName } from '@agentlab/core/names';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import type { RunApi } from '@/core/runner.ts';
-import { published } from '@/features/agent-settings/index.ts';
+import { httpsOrigin, published } from '@/features/agent-settings/index.ts';
 
 const TTL = { browser: '5m', app: '10m' } as const;
 export type Kind = keyof typeof TTL;
@@ -24,12 +24,13 @@ function tailnetName(ctx: Ctx, name: string): string {
   return cgnat || name === domain.split('.')[0] ? domain : name;
 }
 
-// http://host:port when T3 is published on a port and `host` is a plain host name, else ''.
+// http://host:port when T3 is published on a port and `host` is a plain host name, else ''; its tailnet HTTPS address
+// when it has one and `host` is this machine's tailnet name.
 function publishedBase(ctx: Ctx, host: string): string {
   const port = published(ctx.env, 't3');
   const name = tailnetName(ctx, host.trim().toLowerCase());
   const ok = Boolean(port) && isHostName(name);
-  return ok ? `http://${name}:${port}` : '';
+  return ok ? httpsOrigin(ctx.env, 't3', name) || `http://${name}:${port}` : '';
 }
 
 function hostFor(ctx: Ctx, kind: keyof typeof TTL): { host: string; reason: string } {

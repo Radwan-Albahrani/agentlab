@@ -490,6 +490,13 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
       server: (options = {}) => {
         const published = options.published ?? false;
         const app = Fastify({ logger: false, bodyLimit: 4 * 1024 * 1024 });
+        // HSTS covers a whole host name: sent over `tailscale serve`, it would take the http published ports with it
+        if (published) {
+          app.addHook('onSend', (_req, reply, payload, done) => {
+            reply.removeHeader('strict-transport-security');
+            done(null, payload);
+          });
+        }
         app.removeAllContentTypeParsers();
         app.addContentTypeParser('*', { parseAs: 'buffer' }, (_req, body, done) => {
           done(null, body);

@@ -42,6 +42,8 @@ export const stepVars = (cfg: Cluster, configPath: string): Record<string, strin
     AGENTLAB_MEMORY_SWAP: String(Math.floor(total / 6)),
     AGENTLAB_MEMORY_HIGH: String(Math.floor(total * 0.98)), // further below, a runaway crawls there and is never killed
     AGENTLAB_SERVE: portsOnly(cfg) ? '' : '1',
+    // published ports with tailnet HTTPS: apply serves them, so the step only sees to Tailscale and its certificates
+    ...(cfg.auth.tailscale?.https ? { AGENTLAB_TAILNET_HTTPS: '1' } : {}),
     AGENTLAB_SERVE_EXTRA: render
       .tailnetServes(cfg)
       .map((s) => `${s.https}=${s.target}`)

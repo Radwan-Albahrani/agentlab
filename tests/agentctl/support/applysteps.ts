@@ -8,7 +8,7 @@ import { ApplyFilesService } from '#agentctl/src/features/apply/files.service.ts
 import { ApplyHostService } from '#agentctl/src/features/apply/host.service.ts';
 import { ApplyKeysService } from '#agentctl/src/features/apply/keys.service.ts';
 import type { CompanionsBuild } from '#agentctl/src/features/companions/index.ts';
-import { NetworkGateService, type NetworkSetup } from '#agentctl/src/features/network/index.ts';
+import { NetworkGateService, NetworkTailnetService, type NetworkSetup } from '#agentctl/src/features/network/index.ts';
 import type { StorageDisks } from '#agentctl/src/features/storage/index.ts';
 import { utilWith } from '#tests/agentctl/support/layers.ts';
 import { disksWith } from '#tests/agentctl/support/storage.ts';
@@ -31,6 +31,10 @@ export function applyWith(util: UtilApi = utilWith(), parts: ApplyParts = {}) {
     build as CompanionsBuild,
     parts.disks ?? disksWith(util),
   );
-  const host = ApplyHostService.make(util, { finishHttps: () => Effect.void, ...parts.setup } as NetworkSetup);
+  const host = ApplyHostService.make(
+    util,
+    { finishHttps: () => Effect.void, ...parts.setup } as NetworkSetup,
+    NetworkTailnetService.make(util, '/nonexistent'),
+  );
   return { folders, keys, files, host };
 }
