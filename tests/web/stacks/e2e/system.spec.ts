@@ -319,6 +319,41 @@ for (const on of ['', ' @phone']) {
   });
 }
 
+for (const on of ['', ' @phone']) {
+  test(`cpus: everyone can share the machine, set on Manage agents (intercepted)${on}`, async ({ page }, info) => {
+    await guard(page);
+    await asksAll(page);
+    const asked: unknown[] = [];
+    await page.route(/\/api\/manage\/cpus$/, (route) => {
+      asked.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true, message: '(test) changing' } });
+    });
+    for (const width of isPhone(info) ? [390, 320] : [1440]) {
+      await page.setViewportSize({ width, height: isPhone(info) ? 844 : 1000 });
+      const shot = async (name: string) => {
+        if (shots) await page.screenshot({ path: shotName(info, `/cpus-${name}-${width}`) });
+      };
+      await page.goto('/manage');
+      await settled(page);
+      const row = page.getByRole('main').getByRole('button', { name: /^CPUs for everyone/ });
+      await row.evaluate((el) => {
+        el.scrollIntoView({ block: 'center' });
+      });
+      await shot('row');
+      await row.click();
+      const sheet = await opened(page.getByRole('dialog', { name: 'CPUs' }));
+      await expect(sheet.getByRole('button', { name: 'Change' })).toBeDisabled();
+      await shot('number');
+      await sheet.getByRole('switch', { name: 'Share the machine' }).click();
+      await expect(sheet.getByRole('textbox', { name: 'CPUs' })).toHaveCount(0);
+      await shot('shared');
+      await sheet.getByRole('button', { name: 'Change' }).click();
+      await expect.poll(() => asked.at(-1)).toEqual({ cpus: 'auto' });
+      await sheetsSettled(page);
+    }
+  });
+}
+
 test('presenting: three states per item, and a hidden one is gone from its page @one-theme', async ({ page }) => {
   await guard(page);
   await page.goto('/display');
