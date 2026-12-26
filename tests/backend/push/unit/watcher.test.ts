@@ -513,7 +513,7 @@ describe('notes an agent sends its owner', () => {
     add(finished);
     waiting = [note({ quiet: true })];
     answers = false;
-    expect(Effect.runPromise(watcher.check('lab'))).rejects.toThrow('the agent restarts');
+    await expect(Effect.runPromise(watcher.check('lab'))).rejects.toThrow('the agent restarts');
     answers = true;
     await Effect.runPromise(watcher.check('lab'));
     await Effect.runPromise(watcher.check('lab'));

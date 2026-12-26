@@ -2,7 +2,7 @@
 # it is the owner's agent's checkout, mounted read-only at /app (companion-launcher.ts). Built by agentctl with the
 # release as context, after it made dist/companion-template (the template with its bun.lock):
 #   docker build -f apps/backend/docker/companion.Dockerfile .
-ARG BUN_VERSION=1.4.5
+ARG BUN_VERSION=1.5.0
 FROM oven/bun:${BUN_VERSION}-slim AS build
 WORKDIR /opt/companion
 COPY dist/companion-template/package.json dist/companion-template/bun.lock dist/companion-template/bunfig.toml ./

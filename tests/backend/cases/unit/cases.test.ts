@@ -323,9 +323,10 @@ test('a T3 turn has no place in Slack, and nothing else is at T3', async () => {
   }
   machine.beginTurn(t, 't3', 't3');
   expect(machine.finalGoesTo(t)).toBe('t3');
-  for (const lookup of [conversations.where, conversations.answerPlace, (task: Task) => conversations.at(task, 't3')]) {
+  for (const lookup of [conversations.where, (task: Task) => conversations.at(task, 't3')]) {
     expect(() => lookup(t)).toThrow('nothing of it goes to Slack');
   }
+  await expect(conversations.answerPlace(t)).rejects.toThrow('nothing of it goes to Slack');
   expect(conversations.at(t, 'thread')).toEqual([t.channel, t.thread_ts]); // a Slack question meanwhile is answered in Slack
   machine.retakeTurn(t, 'owner', 'case'); // the owner writes in Slack: the turn is answered there now
   expect(machine.inT3(t)).toBe(false);

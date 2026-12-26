@@ -347,7 +347,7 @@ describe('DiskSizes: an offline shrink', () => {
 
   test('a live shrink cuts the image only after btrfs moved the data', async () => {
     expect(await live()).toEqual([['btrfs filesystem resize', 'losetup -c /dev/loop9'], 4 * MIB]);
-    expect(live(1)).rejects.toThrow(/not shrunk .*no space left/);
+    await expect(live(1)).rejects.toThrow(/not shrunk .*no space left/);
   });
 });
 
@@ -460,7 +460,7 @@ describe('DiskSizes: unmounting and the filesystem', () => {
   test('the disk is unmounted in every namespace before anything works on it', async () => {
     expect(await unmount(false)).toEqual(['umount <mnt>', 'nsenter -t 30 -m umount <mnt>']);
     // a copy that would not go: nothing works on the disk
-    expect(unmount(true)).rejects.toThrow(/still in use after unmounting it: .*\/mnt \(pid 30\)/);
+    await expect(unmount(true)).rejects.toThrow(/still in use after unmounting it: .*\/mnt \(pid 30\)/);
   });
 
   // an agent's folder over a fake host whose filesystem is `fs()`

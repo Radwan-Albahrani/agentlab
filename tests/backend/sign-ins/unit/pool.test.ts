@@ -212,7 +212,7 @@ describe('the account pool', () => {
     mkdirSync(dirname(ctx.paths.teamclaude), { recursive: true });
     writeFileSync(ctx.paths.teamclaude, JSON.stringify({ accounts: [{ name: 'me@x', type: 'oauth' }] }));
     const signIns = new SignIns(ctx);
-    expect(act(ctx, signIns, { action: 'pool-remove', p: 'nobody' })).rejects.toThrow('Unknown account.');
+    await expect(act(ctx, signIns, { action: 'pool-remove', p: 'nobody' })).rejects.toThrow('Unknown account.');
     expect(await act(ctx, signIns, { action: 'pool-first', p: 'me@x' })).toBe('');
     expect(ctx.sh.ran).toEqual(["agent-teamclaude priority 'me@x' --first"]);
   });

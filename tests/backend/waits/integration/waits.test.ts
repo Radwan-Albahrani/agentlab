@@ -182,7 +182,7 @@ describe('the nudge', () => {
     // T3 could not say which chats are stopped: a scheduled one waits, the hub's "Nudge now" is sent
     addWait(db, 'r3');
     w.stopped = undefined;
-    expect(run(jobs.resume(dataOf('r3'), later, NOW_MS))).rejects.toThrow('later');
+    await expect(run(jobs.resume(dataOf('r3'), later, NOW_MS))).rejects.toThrow('later');
     expect(waitOf(db, 'r3')?.state).toBe('waiting');
     expect(await run(jobs.resume(dataOf('r3', 'hub'), later, NOW_MS))).toEqual({ outcome: 'sent' });
     expect(w.sent).toEqual(['t-r2', 't-r3']);
@@ -194,7 +194,7 @@ describe('the nudge', () => {
     addWait(db, 'r1');
     w.stopped = [stopped('r1', null)];
     w.refuse = () => 'server down';
-    expect(run(jobs.resume(data('hub'), later, NOW_MS))).rejects.toThrow('server down');
+    await expect(run(jobs.resume(data('hub'), later, NOW_MS))).rejects.toThrow('server down');
     expect(waitOf(db, 'r1')?.state).toBe('resetting');
     w.refuse = () => '';
     expect(await run(jobs.resume(data(), later, NOW_MS))).toEqual({ outcome: 'sent' });
@@ -229,7 +229,7 @@ describe('the nudge', () => {
       });
     }
     w.settled = undefined;
-    expect(run(jobs.resume(data(), later, NOW_MS))).rejects.toThrow('later');
+    await expect(run(jobs.resume(data(), later, NOW_MS))).rejects.toThrow('later');
     expect(w.sent).toEqual([]);
   });
 });

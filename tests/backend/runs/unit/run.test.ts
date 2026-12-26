@@ -136,7 +136,7 @@ describe('a run', () => {
     await w.do('start', startRun(dispatch()));
     const cancel = new AbortController();
     cancel.abort();
-    expect(run(w.deps, 'tick', {}, tick('run1'), cancel.signal)).rejects.toBeDefined();
+    await expect(run(w.deps, 'tick', {}, tick('run1'), cancel.signal)).rejects.toBeDefined();
     expect(w.stage()).toBe('queued');
     expect(w.t3.chats).toEqual([]);
     await w.look();

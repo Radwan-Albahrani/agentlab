@@ -612,7 +612,7 @@ test("a failure at the turn's end stops it there", async () => {
   spyOn(errands, 'afterTurn').mockRejectedValue(new Error('division by zero'));
   const t = aTask({ who: 'U_ALEX', kind: 'errand', extra: { channel: 'D_OWNER' } });
   await agentSends(t, [{ type: 'no_action', why: 'nothing to do' }]);
-  expect(tasks.tick(t)).rejects.toThrow('division by zero');
+  await expect(tasks.tick(t)).rejects.toThrow('division by zero');
   await Bun.sleep(0);
   expect(machine.running(t)).toBe(true);
 });

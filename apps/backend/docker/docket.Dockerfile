@@ -1,7 +1,7 @@
 # Docket's runtime: Bun. Its code is not in the image: it is the current release, which the stack mounts read-only and
 # starts the program from (built by apps/agentctl/src/features/stacks/release.service.ts). Built by agentctl:
 # docker build -f apps/backend/docker/docket.Dockerfile .
-ARG BUN_VERSION=1.4.5
+ARG BUN_VERSION=1.5.0
 FROM oven/bun:${BUN_VERSION}-slim
 # agentctl runs it as its own uid (DOCKET_UID), its data and secrets that uid's
 USER 10002:10002
