@@ -7,6 +7,7 @@ import {
   hubUrls,
   sharedName,
   t3FrontendAccess,
+  tailnetHttpsPorts,
   type T3FrontendRoute,
 } from '@agentlab/platform/cluster';
 import { KEYS_DIR as ACCOUNTS_KEYS } from '@agentlab/core/accounts';
@@ -163,6 +164,7 @@ export interface TailnetServe {
 // and with published ports (no edge) the hub as well, whose HTTPS the desktop's page needs. Tailnet only, never Funnel.
 export function tailnetServes(cfg: Cluster): TailnetServe[] {
   if (cfg.auth.mode === 'netbird') return []; // `tailscale serve` is Tailscale's: NetBird's edge ports are the routes
+  if (cfg.auth.tailscale?.https) return []; // every published port is then network's to serve (tailnet.service.ts)
   const access = t3FrontendAccess(cfg);
   const host = cfg.publish_address === '0.0.0.0' || cfg.publish_address === '::' ? '127.0.0.1' : cfg.publish_address;
   if (access.route === 'edge')
@@ -685,6 +687,16 @@ function g(n: number): string {
   return Number.isInteger(n) ? String(n) : String(Number(n.toPrecision(6)));
 }
 
+// The tailnet HTTPS ports of what is published ("t3=8101,hub=8443"), as served now; absent when none is.
+export function publishedHttps(cfg: Cluster, publish: Record<string, number>): Record<string, string> {
+  const served = [...Object.entries(publish), ['hub', cfg.hub.publish] as const]
+    .map(([tool, port]) => [tool, cfg.https_served?.[String(port)]] as const)
+    .filter(([, https]) => https)
+    .sort(([x], [y]) => (x < y ? -1 : 1));
+  if (!served.length) return {};
+  return { AGENTLAB_PUBLISHED_HTTPS: served.map(([tool, port]) => `${tool}=${port}`).join(',') };
+}
+
 export function agent(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
   const { data } = cfg;
   const aid = a.id;
@@ -702,6 +714,7 @@ export function agent(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
       .map(([t, p]) => `${t}=${p}`)
       .join(','),
     AGENTLAB_PUBLISHED_HUB: cfg.hub.publish ? String(cfg.hub.publish) : '',
+    ...publishedHttps(cfg, a.publish),
     AGENTLAB_AUTH_MODE: cfg.auth.mode,
     AGENTLAB_ISOLATION: cfg.isolation,
     AGENTLAB_QUEUE: AGENT_QUEUE_SOCKET,
@@ -1154,6 +1167,8 @@ export function edge(cfg: Cluster): Doc {
   return { http: { routers, services, middlewares } };
 }
 
+const TAILNET = ['ip daddr 100.64.0.0/10', 'ip6 daddr fd7a:115c:a1e0::/48']; // Tailscale's addresses
+
 // nftables rules: agents and their File Browser sidecars may answer but never open connections to the core, other
 // agents, Docket or the host.
 export function firewall(cfg: Cluster): string {
@@ -1174,6 +1189,23 @@ export function firewall(cfg: Cluster): string {
     // through Windows), it arrives from the host's own address: stop it on the way out
     const target = ha.address === '0.0.0.0' || ha.address === '::' ? 'fib daddr type local' : `ip daddr ${ha.address}`;
     forward = `        ${target} tcp dport ${ha.port} counter drop comment "host agent T3: no containers"\n`;
+  }
+  // [auth.tailscale] https: `tailscale serve` leads to the same ports on the tailnet's addresses. Containers get none of
+  // them for the host agent's, and agents none at all (on WSL a container's packet goes out through Windows to get there).
+  const https = tailnetHttpsPorts(cfg, ha.enabled ? ha.port : 0);
+  const hostHttps = ha.enabled ? https.get(ha.port) : undefined;
+  if (hostHttps) {
+    for (const bridges of ['docker0', 'br-*', 'al-*']) {
+      hostAgent += `        iifname "${bridges}" tcp dport ${hostHttps} counter drop comment "host agent T3 https: no containers"\n`;
+    }
+    for (const target of TAILNET) {
+      forward += `        ${target} tcp dport ${hostHttps} counter drop comment "host agent T3 https: no containers"\n`;
+    }
+  }
+  if (https.size) {
+    forward +=
+      `        ip saddr @agents ${TAILNET[0]} tcp dport { ${[...https.values()].join(', ')} } counter drop ` +
+      'comment "agents: no tailnet HTTPS of this machine"\n';
   }
   // T3 Connect: its tunnel leaves an agent on one port (the relay's own name shares Cloudflare's addresses with
   // ordinary websites, so no address list could name it), which agents may not use unless the cluster allows T3 Connect.

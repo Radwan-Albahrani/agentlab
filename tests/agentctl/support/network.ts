@@ -15,6 +15,7 @@ import {
   NetworkPermissionsService,
   NetworkProbeService,
   NetworkSetupService,
+  NetworkTailnetService,
   NetworkTunnelService,
   type NetworkApi,
   type NetworkClient,
@@ -45,7 +46,23 @@ export function networkWith(parts: NetworkParts = {}) {
   const checks = NetworkChecksService.make(api, client, gate, probe);
   const setup = NetworkSetupService.make(util, api, tunnels, access, https, gate, gateway, client, permissions, probe);
   const hosts = NetworkHostsService.make(util);
-  return { util, api, gate, probe, https, access, tunnels, gateway, client, permissions, checks, setup, hosts };
+  const tailnet = NetworkTailnetService.make(util, '/nonexistent');
+  return {
+    util,
+    api,
+    gate,
+    probe,
+    https,
+    access,
+    tunnels,
+    gateway,
+    client,
+    permissions,
+    checks,
+    setup,
+    hosts,
+    tailnet,
+  };
 }
 
 export type Network = ReturnType<typeof networkWith>;

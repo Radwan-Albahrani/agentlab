@@ -4,7 +4,13 @@ import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Cluster } from '@/core/config.ts';
 import { REPO, Util, type Plan, type UtilApi } from '@/core/util.ts';
-import { HttpsNotReady, NetworkSetupService, type NetworkSetup } from '@/features/network/index.ts';
+import {
+  HttpsNotReady,
+  NetworkSetupService,
+  NetworkTailnetService,
+  type NetworkSetup,
+  type TailnetHttps,
+} from '@/features/network/index.ts';
 import { install } from '@/features/setup/index.ts';
 import { FIREWALL_UNIT, HOST_SERVICES, type ApplyFailure } from './utils/applied.ts';
 import { failing } from './utils/steps.ts';
@@ -24,12 +30,14 @@ export interface ApplyHost {
   readonly hostServices: (plan: Plan, changed?: number) => Step;
   // the next HTTPS step; a known gap is a warning, HTTPS stays and apply carries on
   readonly finishHttps: (cfg: Cluster, plan: Plan) => Step;
+  // [auth.tailscale] https: what is served now; a failure is a warning, the http ports stay
+  readonly tailnetHttps: (cfg: Cluster, plan: Plan) => Effect.Effect<Record<string, number>>;
 }
 
 export class ApplyHostService extends Context.Service<ApplyHostService, ApplyHost>()(
   'agentlab/apply/ApplyHostService',
 ) {
-  static make(util: UtilApi, setup: NetworkSetup): ApplyHost {
+  static make(util: UtilApi, setup: NetworkSetup, tailnet: TailnetHttps): ApplyHost {
     const firewall = (changed: string[], plan: Plan): Step =>
       Effect.gen(function* loading() {
         if (!changed.includes('firewall/agentlab.nft')) return;
@@ -105,13 +113,24 @@ export class ApplyHostService extends Context.Service<ApplyHostService, ApplyHos
         failing,
       );
 
-    return { firewall, codeChangedAt, startedAt, releaseSwitchedAt, hostServices, finishHttps };
+    const tailnetHttps = (cfg: Cluster, plan: Plan): Effect.Effect<Record<string, number>> =>
+      tailnet
+        .ensure(cfg, plan)
+        .pipe(
+          Effect.catch((error) =>
+            Effect.as(util.warn(`tailnet HTTPS is not set up: ${error.message}`), cfg.https_served ?? {}),
+          ),
+        );
+
+    return { firewall, codeChangedAt, startedAt, releaseSwitchedAt, hostServices, finishHttps, tailnetHttps };
   }
 
-  static layer: Layer.Layer<ApplyHostService, never, Util | NetworkSetupService> = Layer.effect(
+  static layer: Layer.Layer<ApplyHostService, never, Util | NetworkSetupService | NetworkTailnetService> = Layer.effect(
     ApplyHostService,
     Effect.gen(function* made() {
-      return ApplyHostService.of(ApplyHostService.make(yield* Util, yield* NetworkSetupService));
+      return ApplyHostService.of(
+        ApplyHostService.make(yield* Util, yield* NetworkSetupService, yield* NetworkTailnetService),
+      );
     }),
   );
 }

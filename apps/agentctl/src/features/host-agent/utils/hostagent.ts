@@ -4,7 +4,7 @@
 // same way. Its sign-ins live only in its own root-only HOME and nothing it loads comes from a path a container can
 // write. `apply` installs its tools and runs it as a systemd unit; turned off, the unit goes and its files stay. What
 // it is made of (paths, rendered files, the rules for merging T3's settings) is here; the services do the work.
-import { agentsPort, edgeScheme, hubUrls } from '@agentlab/platform/cluster';
+import { agentsPort, edgeScheme, hubUrls, publishedOrigin } from '@agentlab/platform/cluster';
 import { keepingChats } from '@agentlab/platform/files/claude';
 import { serverArgs } from '@agentlab/platform/queue';
 import type { Project } from '@agentlab/core/runtime';
@@ -162,6 +162,7 @@ export function environment(
     AGENTLAB_AGENTS_PORT: agentsPort(cfg),
     AGENTLAB_PUBLISHED: `t3=${ha.port}`,
     AGENTLAB_PUBLISHED_HUB: cfg.hub.publish ? String(cfg.hub.publish) : '',
+    ...render.publishedHttps(cfg, { t3: ha.port }),
     AGENTLAB_AUTH_MODE: cfg.auth.mode,
     AGENTLAB_QUEUE: queueSocket(cfg),
     AGENT_CODEBASE_MEMORY: codeIndexLink(cfg),
@@ -293,12 +294,12 @@ export function unit(cfg: Cluster): string {
 
 // On the full name: a paired app keeps this address, so it must not depend on the device's search domains.
 export function url(cfg: Cluster): string {
-  return `http://${cfg.domain}:${cfg.host_agent.port}`;
+  return publishedOrigin(cfg, cfg.domain, cfg.host_agent.port);
 }
 
-// What people are shown: on the short tailnet name when there is one.
+// What people are shown: on the short tailnet name when there is one (HTTPS always names the full one).
 export function shortUrl(cfg: Cluster): string {
-  return `http://${cfg.short_host || cfg.domain}:${cfg.host_agent.port}`;
+  return publishedOrigin(cfg, cfg.short_host || cfg.domain, cfg.host_agent.port);
 }
 
 // Each sign-in, its own (`present`: whether its file is there) or through its pool (an account in TeamClaude counts for

@@ -24,11 +24,20 @@ export function published(env: AgentEnv, app: App): string {
   return /^\d+$/.test(port) ? port : '';
 }
 
+// app's tailnet HTTPS origin, for a page opened at `name`, this machine's full or short tailnet name; else ''.
+export function httpsOrigin(env: AgentEnv, app: App, name: string): string {
+  const full = env.domain.toLowerCase();
+  if (![full, full.split('.')[0]].includes(name.toLowerCase())) return '';
+  const port = env.publishedHttps.split(',').find((pair) => pair.startsWith(`${app}=`));
+  return port ? `https://${env.domain}:${port.slice(app.length + 1)}` : '';
+}
+
 // The address people reach app at (via the edge, or a published port); '' if unknown.
 export function publicUrl(env: AgentEnv, app: App, host = '', proto = 'https'): string {
   const port = published(env, app);
   const name = hostOfHeader(host);
-  if (port && name) return `http://${name}:${port}${app === 'terminal' ? PATHS.terminal : ''}`;
+  const path = app === 'terminal' ? PATHS.terminal : '';
+  if (port && name) return (httpsOrigin(env, app, name) || `http://${name}:${port}`) + path;
   if (app === 'hub') return env.hubUrl;
   const domain = env.domain || host;
   if (!domain) return '';

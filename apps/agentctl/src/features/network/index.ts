@@ -12,6 +12,7 @@ import { NetworkHttpsService } from './https.service.ts';
 import { NetworkPermissionsService } from './permissions.service.ts';
 import { NetworkProbeService } from './probe.service.ts';
 import { NetworkSetupService } from './setup.service.ts';
+import { NetworkTailnetService } from './tailnet.service.ts';
 import { NetworkTunnelService } from './tunnel.service.ts';
 
 // every service of the feature, each wired to those it needs (left to provide: Util)
@@ -20,6 +21,7 @@ const leaves = Layer.mergeAll(
   NetworkGateService.layer,
   NetworkProbeService.layer,
   NetworkHostsService.layer,
+  NetworkTailnetService.layer,
 );
 const withHttps = NetworkHttpsService.layer.pipe(Layer.provideMerge(leaves));
 const withAccess = NetworkAccessService.layer.pipe(Layer.provideMerge(withHttps));
@@ -45,6 +47,8 @@ export { HTTPS, httpsState, type HttpsFacts, type HttpsState } from './machine.t
 export { NetworkPermissionsService, type NetworkPermissions } from './permissions.service.ts';
 export { NetworkProbeService, type NetworkProbe } from './probe.service.ts';
 export { NetworkSetupService, type NetworkSetup } from './setup.service.ts';
+export { NetworkTailnetService, type TailnetHttps } from './tailnet.service.ts';
+export { serves } from './utils/tailnet.ts';
 export { NetworkTunnelService, type NetworkTunnel } from './tunnel.service.ts';
 export type { Cloud, CloudflareApi } from './utils/cloud.ts';
 export * as hostsfile from './utils/hostsfile.ts';

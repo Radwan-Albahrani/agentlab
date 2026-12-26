@@ -6,7 +6,7 @@ import { LABEL } from '@agentlab/core/name-rules';
 import { CLOUDFLARE_TEAM, COMPANION_NAME, EMAIL, ID, RESERVED } from '@agentlab/core/names';
 import { person } from '@agentlab/core/person-rules';
 import { sizeOf } from '@agentlab/core/size-rules';
-import { ClusterChannel, type Agent, type ClusterJson, type Companion } from './schema.ts';
+import { ClusterChannel, tailnetHttpsPorts, type Agent, type ClusterJson, type Companion } from './schema.ts';
 
 type Table = Record<string, unknown>;
 
@@ -217,6 +217,11 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     cloudflare: {},
     tinyauth: {},
     netbird: {},
+    tailscale: {},
+  },
+  'auth.tailscale': {
+    https: false, // published ports also get tailnet HTTPS addresses (`tailscale serve`, never Funnel)
+    https_offset: 1000, // a port's HTTPS port is itself plus this (the hub: hub_port; the frontend: t3_frontend_https_port)
   },
   'auth.cloudflare': {
     team: '',
@@ -699,14 +704,20 @@ function netbird(nb: Table, problems: string[]): void {
   nb['users'] = users;
 }
 
-function auth(raw: Table, problems: string[]): [Table, Table, Table, Table] {
+function auth(raw: Table, problems: string[]): [Table, Table, Table, Table, Table] {
   const a = section(raw['auth'] ?? {}, 'auth', problems);
   const cf = section(a['cloudflare'] || {}, 'auth.cloudflare', problems);
   const ta = section(a['tinyauth'] || {}, 'auth.tinyauth', problems);
   const nb = section(a['netbird'] || {}, 'auth.netbird', problems);
+  const ts = section(a['tailscale'] || {}, 'auth.tailscale', problems);
   delete a['cloudflare'];
   delete a['tinyauth'];
   delete a['netbird'];
+  delete a['tailscale'];
+  if (typeof ts['https'] !== 'boolean') problems.push('[auth.tailscale] https must be true or false');
+  if (!isInt(ts['https_offset']) || ts['https_offset'] < 1) {
+    problems.push('[auth.tailscale] https_offset must be a whole number above 0');
+  }
   let mode = str(a['mode']) as AuthMode;
   if (!(mode in MODES)) {
     problems.push(`[auth] mode must be one of ${Object.keys(MODES).join(', ')}`);
@@ -779,13 +790,14 @@ function auth(raw: Table, problems: string[]): [Table, Table, Table, Table] {
     netbird(nb, problems);
     if (nb['port'] === hubPort) problems.push('[auth.netbird] port and [auth] hub_port must differ');
   }
-  return [a, cf, ta, nb];
+  return [a, cf, ta, nb, ts];
 }
 
 export interface ResolveOptions {
   previous?: Record<string, number>; // previousSubnets of the last cluster.json
   state?: CompanionState;
   channels?: ChannelsState;
+  served?: Record<string, number>; // what agentctl serves on tailnet HTTPS now: published port -> HTTPS port
   ramBytes?: () => number; // for total_memory = "auto"
   shortHost?: (domain: string) => string; // for short_host = "": the domain's short name if this machine resolves it
   warn?: (msg: string) => void;
@@ -797,7 +809,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   const problems: string[] = [];
   for (const k of Object.keys(raw).sort()) if (!SECTIONS.has(k)) problems.push(`unknown section [${k}]`);
   const c = section(raw['cluster'] ?? {}, 'cluster', problems);
-  const [a, authCf, authTa, authNb] = auth(raw, problems);
+  const [a, authCf, authTa, authNb, authTs] = auth(raw, problems);
+  const tailnetHttps = authTs['https'] === true;
   const defaults = section(raw['defaults'] ?? {}, 'defaults', problems);
   const st = storage(raw, problems);
   const hub = section(raw['hub'] ?? {}, 'hub', problems);
@@ -1015,7 +1028,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     !(hubPublish && agents.length > 0 && agents.every((x) => 't3' in x.publish));
   const t3FrontendHttps =
     (isInt(hub['t3_frontend_https_port']) ? hub['t3_frontend_https_port'] : 0) ||
-    (t3FrontendOn && throughEdge ? T3_FRONTEND_HTTPS_PORT : 0);
+    (t3FrontendOn && (throughEdge || tailnetHttps) ? T3_FRONTEND_HTTPS_PORT : 0);
   const netbirdEdge = mode === 'netbird' && throughEdge;
   if (netbirdEdge && !authNb['address']) {
     problems.push("[auth.netbird] address is this machine's NetBird address (agentctl setup finds it)");
@@ -1056,6 +1069,46 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   }
   for (const v of slugs.values()) {
     if (v.length > 1) problems.push(`owners ${[...v].sort().join(' and ')} map to the same storage name; rename one`);
+  }
+  if (tailnetHttps) {
+    if (mode !== 'tailscale' || !hubPublish || throughEdge) {
+      problems.push(
+        '[auth.tailscale] https is for auth.mode "tailscale" with [hub] publish and every agent\'s t3 published ' +
+          '(without published ports, tailnet HTTPS is on already)',
+      );
+    } else if (!str(c['domain']).endsWith('.ts.net')) {
+      problems.push(
+        '[auth.tailscale] https needs [cluster] domain to be this machine\'s full name, ending in ".ts.net"',
+      );
+    } else {
+      const serves = tailnetHttpsPorts(
+        {
+          auth: {
+            hub_port: a['hub_port'],
+            tailscale: { https: true, https_offset: authTs['https_offset'] },
+          } as ClusterJson['auth'],
+          hub: {
+            publish: hubPublish,
+            t3_frontend_port: t3FrontendPort,
+            t3_frontend_https_port: t3FrontendHttps,
+          } as ClusterJson['hub'],
+          agents,
+        },
+        hostAgentCfg.enabled ? hostAgentCfg.port : 0,
+      );
+      // a number in use would answer as two things: 443 is left to whatever else this machine serves
+      const inUse = new Set([443, ...serves.keys(), ...(barkTaken ? [barkTaken] : [])]);
+      const taken = new Set<number>();
+      for (const [from, https] of serves) {
+        if (https > 65535 || inUse.has(https) || taken.has(https)) {
+          problems.push(
+            `[auth.tailscale] port ${from} would get HTTPS port ${https}, which is not free: change ` +
+              '[auth.tailscale] https_offset, [auth] hub_port or [hub] t3_frontend_https_port',
+          );
+        }
+        taken.add(https);
+      }
+    }
   }
   const personSizes = st['person_sizes'] as Record<string, string>;
   const owners = new Set(agents.map((x) => x.owner));
@@ -1172,6 +1225,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
         https: authCf['https'] === true && mode === 'cloudflare-access' && network === 'private',
       },
       tinyauth: { domain: mode === 'tinyauth' ? str(authTa['domain']) : '' },
+      ...(tailnetHttps ? { tailscale: { https: true, https_offset: authTs['https_offset'] as number } } : {}),
       netbird: {
         management_url: str(authNb['management_url']),
         address: str(authNb['address']),
@@ -1212,6 +1266,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     pair_domain: str(c['pair_domain']),
     short_host: shortGiven || (opts.shortHost?.(str(c['domain'])) ?? ''),
     short_host_set: Boolean(shortGiven),
+    ...(tailnetHttps ? { https_served: opts.served ?? {} } : {}),
     agents,
     defaults: { memory: defaultMemory, cpus: defaultCpus },
     storage: {
