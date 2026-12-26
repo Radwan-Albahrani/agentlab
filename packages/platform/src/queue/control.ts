@@ -373,10 +373,10 @@ export async function scheduleRan(q: Base, name: string, ok: boolean, reason?: s
   await client.hset(key(q, 'schedules-last'), name, JSON.stringify(run));
 }
 
-// A schedule's run went fine: its earlier failed runs are behind it (the next run is a schedule's retry), so they go.
-export async function clearFailedRuns(queue: Queue, name: string): Promise<void> {
+// A run of the same work went fine: the earlier failed ones are behind it (a schedule's next run is its retry), so they go.
+export async function clearFailedRuns(queue: Queue, same: (failed: Job) => boolean): Promise<void> {
   for (const job of await queue.getFailed(0, -1)) {
-    if (job.repeatJobKey === name) await job.remove().catch(() => undefined);
+    if (same(job)) await job.remove().catch(() => undefined);
   }
 }
 
