@@ -90,7 +90,7 @@ export function pinsAt(root: string): Map<string, string> {
 
 // A semver from a version or an image tag (v2.4.0, 2.1.0-stable, 9.2.1-alpine), else null.
 function semverOf(version: string, image: boolean): string | null {
-  const raw = image ? parseImage(version).tag : version;
+  const raw = image ? parseImage(version).tag : (version.split('@')[0] ?? version); // a build pin's checksum off
   const bare = raw.replace(/^v/, '');
   const core = /^(\d+\.\d+\.\d+)(-.+)?$/.exec(bare);
   if (!core?.[1]) return null;

@@ -221,7 +221,7 @@ describe('the review-guard command', () => {
         env: { PATH: process.env['PATH'] ?? '', HOME: home, ...(thread ? { T3CODE_THREAD_ID: thread } : {}) },
       },
     );
-    return { code: ran.exitCode, stderr: ran.stderr.toString() };
+    return { code: ran.success ? 0 : ran.exitCode || 1, stderr: ran.stderr.toString() };
   };
 
   test('lets a read, and any call outside T3, through without asking the Accounts app', () => {

@@ -2091,9 +2091,15 @@ typecheck` (a sandboxed unit without network, the same cap, 15 min; a failure li
     base holds the upgrade back. Red on the base too fails on this machine without the upgrade (a missing tool, say);
     green on the rerun is a flake. Either way the upgrade is taken (when nothing else failed) and the test is recorded
     as a flake: shown once, on the run's card, as a bug to fix. A test already red on the base this run is the base's
-    at once, without reruns.
+    at once, without reruns. A test found red on the base later in the run frees what was held for it alone, to be
+    tried again.
+  - **A build pin's program runs here first.** A new `codebase-memory-mcp`, `pctx` or `ttyd` is downloaded, its
+    checksum checked, and asked its `--version` in the same sandbox before anything else: an upstream build can start
+    asking for processor instructions this machine lacks without saying so. One that does not run is held (`run`) and
+    only a newer release is tried; one that can't be downloaded is left for the next run.
   - **A real failure explains itself.** A held upgrade (`held.json`) keeps its check (`install`, `typecheck`,
-    `download`, `test`) and, for tests, which failed twice with it and passed without it and their failed cases; the
+    `download`, `run`, `test`) and, for tests, which failed twice with it and passed without it and their failed cases,
+    with what they expected and got; the
     hub says the first one in a sentence and Jobs has the whole log, as the task for whoever fixes the code. Nothing
     fixes code by itself. A set of many that is held is bisected: each upgrade alone on top of what passed, at most 4 a
     run (the rest wait for the next run).

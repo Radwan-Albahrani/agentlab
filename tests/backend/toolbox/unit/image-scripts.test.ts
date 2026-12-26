@@ -39,7 +39,7 @@ function run(cmd: string[], env: Record<string, string>, input?: string): Ran {
   const stdin = input === undefined ? 'ignore' : Buffer.from(input);
   const p = Bun.spawnSync(cmd, { env, cwd: dir, stdin, timeout: 30_000 }); // a core would land in the test folder
   return {
-    code: p.exitCode,
+    code: p.success ? 0 : p.exitCode || 1,
     signal: p.signalCode ? String(p.signalCode) : null,
     stdout: p.stdout.toString(),
     stderr: p.stderr.toString(),

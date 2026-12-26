@@ -60,7 +60,7 @@ export function installed(ctx: Ctx): boolean {
   return pathExists(ctx.env.codebaseMemory);
 }
 
-const versions = new Map<string, string | null>(); // the binary's path, size and time -> what --version printed
+const versions = new Map<string, string | null>(); // the binary's path, file and times -> what --version printed
 
 // What `codebase-memory-mcp --version` prints (its version number), or null when it is missing or does not start;
 // asked again only once the binary changes.
@@ -68,7 +68,8 @@ export async function version(ctx: Ctx): Promise<string | null> {
   let key;
   try {
     const s = statOf(ctx.env.codebaseMemory);
-    key = `${ctx.env.codebaseMemory}\0${s.size}\0${s.mtimeMs}`;
+    // the file's number and change time too: a reinstall of the same size can land in one tick of a coarse clock
+    key = `${ctx.env.codebaseMemory}\0${s.ino}\0${s.size}\0${s.mtimeMs}\0${s.ctimeMs}`;
   } catch {
     return null;
   }

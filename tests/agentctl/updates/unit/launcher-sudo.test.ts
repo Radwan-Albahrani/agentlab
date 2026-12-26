@@ -26,7 +26,7 @@ let d: string;
 
 function run(cmd: string[], env: Record<string, string> = {}): { code: number; out: string } {
   const p = Bun.spawnSync(cmd, { env: { ...process.env, ...env }, stdout: 'pipe', stderr: 'pipe' });
-  return { code: p.exitCode, out: p.stdout.toString() + p.stderr.toString() };
+  return { code: p.success ? 0 : p.exitCode || 1, out: p.stdout.toString() + p.stderr.toString() };
 }
 
 // What sudo says the caller may run: the launcher asks `sudo -n -U <caller> -l`.

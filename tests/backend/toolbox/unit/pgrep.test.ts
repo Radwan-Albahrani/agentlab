@@ -21,7 +21,8 @@ const run = (script: string) =>
 
 test('a loop that waits for a program by its command line ends with the program', () => {
   const name = `up-${basename(bin)}`;
-  const waits = `(exec -a ${name} sleep 0.5) & sleep 0.1; pgrep -f ${name} >/dev/null && echo found; while pgrep -f ${name} >/dev/null; do sleep 0.1; done; echo over`;
+  // the loop ends the program itself: nothing here depends on how long a busy machine takes to start one
+  const waits = `(exec -a ${name} sleep 9) & while pgrep -f ${name} >/dev/null; do echo found; kill $!; wait; done; echo over`;
   const p = run(waits);
   expect([p.exitCode, p.stdout.toString()]).toEqual([0, 'found\nover\n']);
 });

@@ -25,6 +25,7 @@ import type { Ran, RunOptions } from '@/core/run.ts';
 import { DepsRunFailed } from './errors.ts';
 import { DepsTreeService } from './tree.service.ts';
 import { attribute } from './utils/attribute.ts';
+import { doesNotRun, programOf } from './utils/binaries.ts';
 import { problems, whyFailed } from './utils/logs.ts';
 import {
   begin,
@@ -36,6 +37,7 @@ import {
   stateOf,
   type Failure,
   type Flake,
+  type Hold,
   type RunEvent,
   type RunSnapshot,
   type Verdict,
@@ -57,8 +59,11 @@ import {
   named,
   outputTail,
   PINS,
+  PROGRAM,
+  PROGRAM_STARTED,
   sandboxed,
   testName,
+  triedInSandbox,
   type Candidate,
   type DepsEnv,
   type Outcome,
@@ -212,6 +217,44 @@ export class DepsUpgradeService extends Context.Service<DepsUpgradeService, Deps
           yield* fs.mkdir(dirname(dest), { recursive: true });
           yield* fs.rename(tmp, dest);
           return binary;
+        });
+
+      // Whether a build pin's new program runs on this machine: 'runs' (or there is none to run), the hold when it does
+      // not, 'unknown' when that could not be told (no download, no sandbox), so it is not taken this time.
+      const tryProgram = (env: DepsEnv, c: Candidate): Effect.Effect<'runs' | 'unknown' | Hold, FsError> =>
+        Effect.gen(function* tryingProgram() {
+          const program = c.kind === 'build' ? programOf(c.name, c.to) : undefined;
+          if (!program) return 'runs';
+          const unknown = (cause: string) =>
+            warn(`deps: ${c.name} ${c.to}: ${cause}`).pipe(Effect.as('unknown' as const));
+          const held = (check: string, log: string): Hold => ({ candidate: c, check, log });
+          yield* stepOf(env)(`Trying ${c.name} ${c.to.split('@')[0] ?? c.to} on this machine`);
+          const got = yield* asked(async () => {
+            const res = await env.sources.fetch(program.url);
+            return res.ok
+              ? { bytes: new Uint8Array(await res.arrayBuffer()) }
+              : { failed: `${program.url}: ${res.status}` };
+          }).pipe(Effect.catch((error) => Effect.succeed({ failed: errorText(error) })));
+          if ('failed' in got) return yield* unknown(got.failed);
+          if (createHash('sha256').update(got.bytes).digest('hex') !== program.sum)
+            return held('download', `Error: ${program.file}: checksum mismatch`);
+          const dir = join(env.dir, PROGRAM);
+          yield* fs.rm(dir, { recursive: true, force: true });
+          yield* fs.mkdir(dir, { recursive: true });
+          yield* fs.writeFile(join(dir, program.file), got.bytes);
+          if (program.member) {
+            const unpacked = yield* sh(['tar', '-xzf', join(dir, program.file), '-C', dir, program.member]);
+            if (unpacked.code !== 0) return held('download', `Error: ${program.file}: ${unpacked.out.slice(-200)}`);
+          }
+          const root = yield* tree.sandboxRoot(env);
+          const ran = yield* sh(triedInSandbox(root, dir, program.member ?? program.file), {
+            timeoutMs: 2 * MINUTE_MS,
+          });
+          yield* fs.rm(dir, { recursive: true, force: true });
+          if (!ran.out.includes(PROGRAM_STARTED)) return yield* unknown(`it could not be tried: ${why(ran)}`);
+          if (ran.code === 0) return 'runs';
+          const said = ran.out.split(PROGRAM_STARTED)[1]?.trim().split('\n')[0] ?? '';
+          return held('run', doesNotRun(ran.code, said));
         });
 
       // The test runs for what the set can affect: the folders the copy's own scripts/ci/affected.ts picks, reading its
@@ -462,7 +505,17 @@ export class DepsUpgradeService extends Context.Service<DepsUpgradeService, Deps
                 yield* step(`Looking for newer versions (at least 7 days old) on release ${shortSha(release)}`);
                 const all = yield* candidates(env, yield* tree.readHeld(env), release);
                 yield* step(all.length ? `Found ${all.length}: ${named(all)}` : 'Nothing newer to try');
-                yield* send({ type: 'found', release, candidates: all });
+                const runnable: Candidate[] = [];
+                const refused: Hold[] = [];
+                for (const found of all) {
+                  const got = yield* tryProgram(env, found);
+                  if (got === 'runs') runnable.push(found);
+                  else if (got !== 'unknown') {
+                    refused.push(got);
+                    yield* step(`Not taken, ${named([found])}: ${got.log}`);
+                  }
+                }
+                yield* send({ type: 'found', release, candidates: runnable, refused });
                 break;
               }
               case 'checking': {

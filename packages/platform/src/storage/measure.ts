@@ -79,7 +79,7 @@ export const runEffect = (argv: string[], timeoutMs = 600_000): Effect.Effect<{ 
   Effect.try({
     try: () => {
       const p = Bun.spawnSync(argv, { stdout: 'pipe', stderr: 'ignore', timeout: timeoutMs });
-      return { code: p.exitCode, out: p.stdout.toString() };
+      return { code: p.success ? 0 : p.exitCode || 1, out: p.stdout.toString() }; // killed (timeout): no code of its own
     },
     catch: (cause) => new SpawnError({ argv, cause }),
   }).pipe(Effect.orElseSucceed(() => ({ code: 127, out: '' })));

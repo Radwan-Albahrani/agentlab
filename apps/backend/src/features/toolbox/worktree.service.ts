@@ -48,7 +48,8 @@ export class ToolboxWorktreeService extends Context.Service<
           stderr: quiet ? 'pipe' : 'inherit',
           stdin: 'ignore',
         });
-        return { code: p.exitCode, stdout: p.stdout?.toString() ?? '', stderr: p.stderr?.toString() ?? '' };
+        const code = p.success ? 0 : p.exitCode || 1; // killed by a signal: no exit code of its own
+        return { code, stdout: p.stdout?.toString() ?? '', stderr: p.stderr?.toString() ?? '' };
       });
 
     const git = (...args: string[]): Effect.Effect<string, ToolboxFailed> =>
