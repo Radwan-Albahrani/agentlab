@@ -75,7 +75,7 @@ export class T3FrontendBuildService extends Context.Service<T3FrontendBuildServi
       );
 
     // The deployed release, whose overlay is built: a long-running host process started from an older one (a deploy that
-    // changed no container restarts none) would otherwise build that one's patches under the current one's name.
+    // changed no container restarts none) would otherwise build that one's edits under the current one's name.
     const releaseDir = (): string => {
       try {
         return realpathSync(options.currentLink ?? CURRENT_RELEASE);
