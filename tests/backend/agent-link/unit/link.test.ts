@@ -42,6 +42,7 @@ class FakeAgent {
     this.answersAs = answersAs;
     const handlers: Handlers<typeof toAgent> = {
       hello: () => Promise.resolve({ agent: this.answersAs }),
+      chats: () => Promise.resolve({ chats: [] }),
       runMention: (input) => this.record('run-mention', input),
       startRun: (input) => this.record('start-run', input),
       decide: (input) => this.record('decide', input),

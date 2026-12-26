@@ -60,6 +60,7 @@ const card = (identifier: string, over: Partial<IssueCard> = {}): IssueCard => (
   ran: 1,
   waitsOn: '',
   watcher: '',
+  chat: '',
   linear: { key: '', url: '', synced: '' },
   archived: false,
   created: 1,

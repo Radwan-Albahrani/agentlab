@@ -20,6 +20,7 @@ import { Runner } from '@/core/runner.ts';
 import { Transaction } from '@/core/transaction.ts';
 import {
   AgentLinkCallsService,
+  AgentLinkChatsService,
   AgentLinkController,
   AgentLinkOptions,
   AgentLinkService,
@@ -187,7 +188,7 @@ export const docketOf = (base: Base, jobs: DocketJobsApi, edge: Layer.Layer<Edge
   const reports = MentionReportLayer.pipe(Layer.provideMerge(commentsEdit));
   // the agents' MCP server, over which the links dial and the calls to the agents are made
   const runs = RunsDocketLayer.pipe(Layer.provideMerge(reports));
-  const links = AgentLinkCallsService.layer.pipe(
+  const links = Layer.mergeAll(AgentLinkCallsService.layer, AgentLinkChatsService.layer).pipe(
     Layer.provideMerge(AgentLinkService.layer.pipe(Layer.provide(Layer.succeed(AgentLinkOptions, settings.link)))),
     Layer.provideMerge(Layer.mergeAll(DocketMcpMcp.layer, DocketMcpService.layer)),
     Layer.provideMerge(runs),
@@ -276,6 +277,7 @@ export const workersOf = (attempt: <A, E>(work: Effect.Effect<A, E, Docket>) => 
       linear((j) => j.repair(board, (done, total) => Effect.promise(() => progress(done, total)))),
     linearResync: (board) => linear((j) => j.resync(board)),
     runStuck: (runId) => runs((j) => j.runStuck(runId)),
+    chatCards: () => attempt(Effect.flatMap(Effect.service(AgentLinkChatsService), (c) => c.sweep)),
   };
 };
 
@@ -341,6 +343,7 @@ const program = Effect.gen(function* docketProgram() {
     ),
   );
   yield* queue.work(workersOf(attempt));
+  yield* queue.schedule;
   const recovered = yield* queue.recover;
   if (recovered.length) log.info(`stopped by a restart, back in line: ${recovered.join(', ')}`);
   yield* Effect.promise(() => attempt(linear.start));

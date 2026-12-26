@@ -13,13 +13,14 @@ import {
 } from '@/features/boards/index.ts';
 import { CompanionsViewService } from '@/features/companions/index.ts';
 import { identifier, IssuesEditService, IssuesService, type IssueRow } from '@/features/issues/index.ts';
+import { DocketMcpChatService } from './chat.service.ts';
 import { McpRefused } from './errors.ts';
 import { DocketMcpFieldsService } from './fields.service.ts';
 import { DocketMcpListService } from './list.service.ts';
 import { DocketMcpRunsService } from './runs.service.ts';
 import { DocketMcpScopeService } from './scope.service.ts';
 import { DocketMcpViewService } from './view.service.ts';
-import { FIELDS, FILTERS, ISSUE, num, str, type Args } from './utils/args.ts';
+import { FIELDS, FILTERS, HERE, ISSUE, num, str, type Args } from './utils/args.ts';
 import { grantsSay, type Def } from './utils/tool.ts';
 import { branchName, tidy } from './utils/view.ts';
 
@@ -37,6 +38,13 @@ export class DocketMcpIssuesMcp extends Context.Service<DocketMcpIssuesMcp, { re
       const runs = yield* DocketMcpRunsService;
       const scope = yield* DocketMcpScopeService;
       const view = yield* DocketMcpViewService;
+      const chat = yield* DocketMcpChatService;
+
+      // `here` sets the status and the assignee itself
+      const hereAlone = (args: Args) =>
+        str(args, 'status') || str(args, 'before') || args['assignee'] !== undefined
+          ? new McpRefused({ message: '`here` sets the status and the assignee itself: leave them out.' })
+          : Effect.void;
 
       // On the agent's owner's agents' board nothing gets past what waits on the owner; other boards as they were.
       const notHeld = (who: AgentWho, issue: IssueRow, board: BoardRow) =>
@@ -144,11 +152,21 @@ export class DocketMcpIssuesMcp extends Context.Service<DocketMcpIssuesMcp, { re
             parent: ISSUE.optional(),
             ...FIELDS,
             title: z.string(),
+            here: HERE,
           }),
           run: (who, args) =>
             Effect.gen(function* createIssue() {
               const parent = str(args, 'parent') ? (yield* scope.issueOf(who, args, 'parent', 'work')).issue : null;
-              return yield* fields.newIssue(who, args, parent);
+              if (args['here'] !== true) return yield* fields.newIssue(who, args, parent);
+              yield* hereAlone(args);
+              const board = parent ? yield* access.boardOf(parent) : yield* scope.workBoard(who, str(args, 'board'));
+              yield* chat.allowed(who, board); // before anything is made
+              const working = yield* boards.roleStatus(board.id, 'working');
+              const first = { ...args, board: board.key, status: working.name, assignee: 'none' };
+              const made = yield* fields.newIssue(who, first, parent);
+              const { issue } = yield* scope.issueOf(who, { issue: made['identifier'] }, 'issue', 'work');
+              const now = yield* chat.take(who, issue, board);
+              return { ...made, ...(yield* view.brief(who, now)) };
             }),
         },
         create_sub_issue: {
@@ -176,18 +194,21 @@ export class DocketMcpIssuesMcp extends Context.Service<DocketMcpIssuesMcp, { re
             parent: z.string().optional().describe("An issue, or '' for none"),
             add_labels: z.array(z.string()).optional(),
             remove_labels: z.array(z.string()).optional(),
+            here: HERE,
           }),
           run: (who, args, grants) =>
             Effect.gen(function* updateIssue() {
               const { issue, board } = yield* scope.issueOf(who, args, 'issue', 'work');
+              const here = args['here'] === true;
+              if (here) yield* hereAlone(args);
               const moving = str(args, 'status') !== '' || str(args, 'before') !== '';
               const changes = yield* fields.fieldsOf(who, board, args, issue);
               const editing = Object.keys(changes).length > 0;
-              if (!moving && !editing) return yield* new McpRefused({ message: 'Nothing to change.' });
-              if (moving && !grants.has('move_issue')) {
+              if (!moving && !editing && !here) return yield* new McpRefused({ message: 'Nothing to change.' });
+              if ((moving || here) && !grants.has('move_issue')) {
                 return yield* new McpRefused({ message: `Its status: ${grantsSay('move_issue')}.` });
               }
-              if (editing && !grants.has('update_issue')) {
+              if ((editing || here) && !grants.has('update_issue')) {
                 return yield* new McpRefused({ message: `Its fields: ${grantsSay('update_issue')}.` });
               }
               const status = moving
@@ -205,7 +226,8 @@ export class DocketMcpIssuesMcp extends Context.Service<DocketMcpIssuesMcp, { re
               }
               if (moving || changes.assignee !== undefined) yield* notHeld(who, issue, board);
               const before = str(args, 'before') ? (yield* scope.issueOf(who, args, 'before')).issue.id : undefined;
-              let now = editing ? yield* edit.applyEdit(who, issue, board, changes, whoKey(who)) : issue;
+              let now = here ? yield* chat.take(who, issue, board) : issue;
+              if (editing) now = yield* edit.applyEdit(who, now, board, changes, whoKey(who));
               if (status) now = yield* edit.moveIssue(who, now.id, status.id, before);
               return yield* view.brief(who, (yield* allIssues.find(now.id)) ?? now);
             }),
@@ -417,6 +439,7 @@ export class DocketMcpIssuesMcp extends Context.Service<DocketMcpIssuesMcp, { re
         DocketMcpFieldsService.layer,
         DocketMcpListService.layer,
         DocketMcpRunsService.layer,
+        DocketMcpChatService.layer,
         DocketMcpScopeService.layer,
         DocketMcpViewService.layer,
       ),

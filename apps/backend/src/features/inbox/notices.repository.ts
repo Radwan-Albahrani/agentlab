@@ -41,7 +41,7 @@ export class InboxNoticesRepository extends Context.Service<
     readonly newest: (email: string, limit: number) => Effect.Effect<NoticeRow[]>;
     // their newest notices since `since` that are not asks
     readonly shown: (email: string, since: number, limit: number) => Effect.Effect<NoticeRow[]>;
-    readonly comment: (id: string) => Effect.Effect<{ deleted: boolean; body: string } | undefined>;
+    readonly comment: (id: string) => Effect.Effect<{ deleted: boolean; body: string; parent: string } | undefined>;
     readonly mark: (email: string, id: number, read: boolean) => Effect.Effect<boolean>; // false: not theirs
     readonly dismiss: (email: string, id: number) => Effect.Effect<boolean>; // false: not theirs
     // every unread notice of the person (of one issue) read: how many there were
@@ -102,7 +102,11 @@ export class InboxNoticesRepository extends Context.Service<
         ),
       comment: (id) =>
         Effect.sync(() =>
-          db.select({ deleted: comments.deleted, body: comments.body }).from(comments).where(eq(comments.id, id)).get(),
+          db
+            .select({ deleted: comments.deleted, body: comments.body, parent: comments.parent })
+            .from(comments)
+            .where(eq(comments.id, id))
+            .get(),
         ),
       mark: (email, id, read) =>
         Effect.sync(

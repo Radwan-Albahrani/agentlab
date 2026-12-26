@@ -27,6 +27,7 @@ import { Log } from './log.ts';
 import { DOCKET, failureLine } from './queue.ts';
 import { safeJobId } from './utils/ids.ts';
 import {
+  chatCards,
   DEFS,
   dispatch,
   linearImport,
@@ -90,6 +91,7 @@ function effectJobs(jobs: Jobs, queue = DOCKET): DocketJobsApi {
 const STATES: JobType[] = ['waiting', 'prioritized', 'delayed', 'active', 'failed'];
 const LIMIT = 500;
 const PUSH_DEBOUNCE_MS = 2000; // edits made within this collapse into one push
+const CHAT_CARDS_MS = 3_600_000;
 
 function idOf(d: DispatchData, now: number): string {
   switch (d.call) {
@@ -288,6 +290,7 @@ export interface Workers {
   linearRepair: (board: string, progress: (done: number, total: number) => Promise<void>) => Promise<void>;
   linearResync: (board: string) => Promise<void>;
   runStuck: (runId: string) => Promise<void>;
+  chatCards: () => Promise<void>;
 }
 
 // A call the agent refused for a reason no retry changes (it doesn't know the run, the input broke the contract).
@@ -343,6 +346,7 @@ function startWorker(connection: ConnectionOptions, ctx: { log: Logger; db: Db }
       ),
       handle(linearResync, async (data) => w.linearResync(data.board)),
       handle(runStuck, async (data) => w.runStuck(data.runId)),
+      handle(chatCards, async () => w.chatCards()),
     ],
     connection,
     { concurrency: 8 },
@@ -382,6 +386,8 @@ export interface DocketQueueApi {
   readonly recover: Effect.Effect<string[], QueueError>;
   // the worker that runs the jobs, stopped when the scope it is made in ends
   readonly work: (workers: Workers) => Effect.Effect<Worker, never, Scope.Scope>;
+  // the jobs that run on a schedule of their own, put in the queue at start
+  readonly schedule: Effect.Effect<void, QueueError>;
 }
 
 export class DocketQueue extends Context.Service<DocketQueue, DocketQueueApi>()('agentlab/DocketQueue') {
@@ -400,6 +406,17 @@ export class DocketQueue extends Context.Service<DocketQueue, DocketQueueApi>()(
         jobs: effectJobs(bullJobs(queue, now)),
         promote: (agent) => Effect.tryPromise({ try: () => promoteFor(queue, agent), catch: failing }),
         recover: Effect.tryPromise({ try: () => recoverStalled(queue), catch: failing }),
+        schedule: Effect.asVoid(
+          Effect.tryPromise({
+            try: () =>
+              queue.upsertJobScheduler(
+                chatCards.name,
+                { every: CHAT_CARDS_MS },
+                { name: chatCards.name, data: {}, opts: chatCards.options },
+              ),
+            catch: failing,
+          }),
+        ),
         work: (workers) =>
           Effect.acquireRelease(
             Effect.sync(() => startWorker(connection, { log, db }, workers)),

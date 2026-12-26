@@ -56,6 +56,7 @@ const card = (over: Partial<DocketCard>): DocketCard => ({
   picked: '',
   waitsOn: '',
   watcher: '',
+  chat: '',
   linear: { key: '', url: '', synced: '' },
   archived: false,
   created: 0,
@@ -98,6 +99,16 @@ describe('the To do ring and line', () => {
     });
     // no step reported yet: the stage, and its PR once there is one
     expect(todoLine(card({ stage: 'reviewing', pr }), S.review, NOW).rest).toBe('In review · PR #42');
+  });
+
+  it('says a chat is on a card with no run, its ring still', () => {
+    const c = card({ assignee: myAgent, status: 'working', chat: 't3code://threads/env-1/t-1' });
+    expect(todoLine(c, S.working, NOW)).toEqual({
+      ring: 'started',
+      lead: '',
+      rest: 'A chat is on it · ENG-1',
+      tone: '',
+    });
   });
 
   it('says a queued run waits for its agent, and names the attempt only from a retry on', () => {

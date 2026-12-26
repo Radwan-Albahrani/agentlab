@@ -20,6 +20,7 @@ import {
   ymd,
 } from '@/features/docket/utils/docket';
 import { DEFAULT_DISPLAY, type CardProp, type Display } from '@/features/docket/utils/docketPrefs';
+import { useOpenT3 } from '@/shared/api/t3';
 import { ago, dayMonth } from '@/shared/utils/format';
 import { couldNot } from '@/shared/utils/jobs';
 import { useNowFor, AgentMark, PersonMark, LiveLine } from '@agentlab/ui';
@@ -65,6 +66,25 @@ const styles = stylex.create({
     borderColor: colors.line,
     whiteSpace: 'nowrap',
     fontVariantNumeric: 'tabular-nums',
+  },
+  chat: {
+    appearance: 'none',
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: space.xxs,
+    minHeight: { default: 20, [media.coarse]: 32 },
+    marginBlock: { default: 0, [media.coarse]: `calc(-1 * ${space.xs})` },
+    paddingBlock: 0,
+    paddingInline: space.xs,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: colors.line,
+    backgroundColor: { default: 'transparent', ':hover': colors.hover },
+    color: colors.accent,
+    font: 'inherit',
+    whiteSpace: 'nowrap',
+    cursor: 'pointer',
   },
   // the offer to hand an unassigned card to the agent waits for a hover or focus (a finger always sees it)
   offer: {
@@ -394,6 +414,20 @@ export function RunLine({ card }: { card: DocketCard }) {
   );
 }
 
+/** A chat does it, with no run: a tap opens that chat. */
+export function ChatLine({ card }: { card: Pick<DocketCard, 'chat'> }) {
+  const openT3 = useOpenT3();
+  if (!card.chat) return null;
+  return (
+    <span {...stylex.props(styles.above)}>
+      <button type="button" {...stylex.props(styles.chat)} onClick={openT3(card.chat)}>
+        <Icon name="chat" size={12} />
+        Chat is on it
+      </button>
+    </span>
+  );
+}
+
 const today = (now: number) => ymd(new Date(now));
 
 /** How long it has been in its status: "3 d". */
@@ -657,6 +691,7 @@ function Chips({ d, card, display }: { d: DocketBoard; card: DocketCard; display
       </span>
     ),
     run && <RunLine key="run" card={card} />,
+    card.chat && <ChatLine key="chat" card={card} />,
     on('comments') && <Comments key="comments" card={card} />,
     on('subs') && <Subs key="subs" card={card} />,
     <Blocked key="blocked" card={card} />,
@@ -844,6 +879,7 @@ export function IssueRow({
         <span {...stylex.props(styles.rowDeskOnly)}>
           <Waits card={card} />
           {(!urgent || stuckQueued(card)) && <RunLine card={card} />}
+          <ChatLine card={card} />
           {card.pr && <PrLine card={card} />}
           <JobLine d={d} card={card} />
           <SyncMark card={card} />

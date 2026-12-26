@@ -116,6 +116,12 @@ export function todoLine(
     const ring = runHeld(card) ? 'started' : 'working';
     return { ring, lead: '', rest: firstLine(runNote(card, now)) || join(stageLabel(card.stage), pr), tone: '' };
   }
+  // a chat does it, with no run: nothing spins, and its open chat is on the card
+  if (card.chat) {
+    const due = dueHint(card.due, ymd(new Date(now)));
+    const tone = dueState(card.due, ymd(new Date(now))) === 'overdue' ? 'bad' : '';
+    return { ring: 'started', lead: '', rest: join('A chat is on it', due, card.identifier), tone };
+  }
   const agent = card.assignee?.kind === 'agent' ? card.assigneeName || card.assignee.agent : '';
   // handed to an agent in Ready: its run is starting, or waits for a free slot (its wait or note says why)
   if (agent && status?.role === 'ready') {

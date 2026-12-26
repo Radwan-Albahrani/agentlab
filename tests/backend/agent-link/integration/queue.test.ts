@@ -131,6 +131,7 @@ describe.skipIf(!socket)('on a real queue', () => {
         stuckLooks.push(runId);
         return Promise.resolve();
       },
+      chatCards: () => Promise.resolve(),
     };
     await Effect.runPromise(docket.work(handlers).pipe(Effect.provideService(Scope.Scope, workerScope)));
   });

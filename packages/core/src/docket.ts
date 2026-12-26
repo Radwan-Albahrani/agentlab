@@ -237,6 +237,7 @@ export const IssueCard = z.object({
   halt: z.object({ state: HaltShown, why: z.string() }).nullable(),
   // its run failed or stopped and the agent keeps a chat holding its plan (the OK given, or not): Resume goes back to it
   resume: Resumable,
+  chat: z.string(), // the T3 link of the chat doing it now, with no run ('' : none)
   ask: AskView.nullable(),
   pr: z.object({ repo: z.string(), number: z.number().int(), url: z.string() }).nullable(),
   note: z.string(), // where its run stands, in a line

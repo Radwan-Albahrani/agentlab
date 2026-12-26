@@ -4,10 +4,12 @@
 // and the service offers and allows only that companion's tools (or the agent's own chats' set). The channels tools
 // come the same way, to their own route, and are the agent's own chats' only.
 import { THREAD_HEADER } from '@agentlab/core/mcp';
+import { readText } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
 import { errorText } from '@agentlab/platform/utils/text';
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { dirname, join } from 'node:path';
 import { AgentCtx } from '@/core/agent-ctx.ts';
 import { keyMatches } from '@/core/key.ts';
 import type { Message } from '@/core/mcp-transport.ts';
@@ -110,9 +112,16 @@ export class DocketMcpController extends Context.Service<
           return rpcError(msg, "This chat's companion is gone or still starting: it has no Docket tools.");
         if (!client) return rpcError(msg, 'Docket is unreachable right now: try again in a minute.');
         const work = yield* owners.runOf(thread);
+        const environment = (readText(join(dirname(ctx.paths.t3Db), 'environment-id')) ?? '').trim();
         const sent = yield* Effect.tryPromise({
           try: () =>
-            client.mcp({ thread, ...(who ? { companion: who } : {}), ...(work ? { run: work } : {}), message: msg }),
+            client.mcp({
+              thread,
+              ...(environment ? { environment } : {}),
+              ...(who ? { companion: who } : {}),
+              ...(work ? { run: work } : {}),
+              message: msg,
+            }),
           catch: (error) => error,
         }).pipe(Effect.result);
         return sent._tag === 'Success'

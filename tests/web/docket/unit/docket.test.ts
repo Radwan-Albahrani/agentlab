@@ -98,6 +98,7 @@ const card = (over: Partial<DocketCard>): DocketCard => ({
   picked: '',
   waitsOn: '',
   watcher: '',
+  chat: '',
   linear: { key: '', url: '', synced: '' },
   archived: false,
   created: 0,
@@ -399,6 +400,10 @@ describe('docket', () => {
     expect(line('asked_companion', { detail: 'QA' })).toBe('You asked QA');
     expect(line('asked', { by: 'pipeline', detail: 'stalled: ' })).toBe('The agent asked to nudge or stop: ');
     expect(line('asked', { by: 'pipeline', detail: 'stalled' })).toBe('The agent asked to nudge or stop');
+    const chat = 't3code://threads/env-1/t-1';
+    expect(line('linked', { to: 'Chat', detail: chat })).toBe('You linked a chat');
+    expect(line('unlinked', { from: 'Chat', detail: chat })).toBe('You removed a chat’s link');
+    expect(line('linked', { detail: 'https://example.com/a' })).toBe('https://example.com/a');
     expect(line('commented')).toBeUndefined();
     expect(line('reordered')).toBeUndefined();
   });

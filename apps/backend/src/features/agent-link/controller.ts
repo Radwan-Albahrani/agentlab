@@ -9,7 +9,7 @@ import { BoardsAccessService, BoardsService } from '@/features/boards/index.ts';
 import { CommentsEditService } from '@/features/comments/index.ts';
 import { CompanionsViewService } from '@/features/companions/index.ts';
 import { DocketMcpService } from '@/features/docket-mcp/index.ts';
-import { IssuesEditService, IssuesService } from '@/features/issues/index.ts';
+import { chatUrl, IssuesEditService, IssuesService } from '@/features/issues/index.ts';
 import { MentionsReportService } from '@/features/mentions/index.ts';
 import { RunsCurrentService, RunsReportService, RunsViewService } from '@/features/runs/index.ts';
 import { callErrorOf } from './utils/refusal.ts';
@@ -64,6 +64,7 @@ export class AgentLinkController extends Context.Service<
                   owner: yield* owner,
                   ...(input.companion ? { companion: input.companion } : {}),
                   ...(input.run ? { run: input.run } : {}),
+                  ...(input.thread && input.environment ? { chat: chatUrl(input.environment, input.thread) } : {}),
                 };
                 return { message: yield* mcp.handle(who, input.thread, input.message) };
               }),

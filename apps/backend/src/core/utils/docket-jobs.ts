@@ -117,6 +117,15 @@ export const runStuck = defineJob({
   options: { attempts: 1, removeOnComplete: { count: 20 } },
 });
 
+// Every hour: a card a chat is on goes back once that chat was deleted, archived or went quiet.
+export const chatCards = defineJob({
+  queue: DOCKET,
+  name: 'chat-cards',
+  schema: z.object({}),
+  title: () => 'Put back cards whose chat is gone or quiet',
+  options: { attempts: 1, removeOnComplete: { count: 20 } },
+});
+
 export const LinearSyncData = z.object({ board: z.string() });
 export const linearSync = defineJob({
   queue: DOCKET,
@@ -177,4 +186,5 @@ export const DEFS = [
   linearRepair,
   linearResync,
   runStuck,
+  chatCards,
 ];

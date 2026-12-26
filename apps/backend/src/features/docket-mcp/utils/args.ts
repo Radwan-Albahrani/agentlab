@@ -12,6 +12,10 @@ export const BOARD = z.string().optional().describe('A board key (ENG); without 
 export const PRIORITY = z
   .union([z.number().int().min(0).max(4), z.enum(PRIORITY_NAMES)])
   .describe('0 none, 1 urgent, 2 high, 3 medium, 4 low (or the word)');
+export const HERE = z
+  .boolean()
+  .optional()
+  .describe('This chat does the work: yours, in progress, linked to this chat; no run starts (your agents’ board)');
 export const FIELDS = {
   title: z.string().optional(),
   description: z.string().optional().describe('Markdown'),
