@@ -42,6 +42,13 @@ export function destinationText(destination: string): string {
   return d['port_range'] ? `${target} port ${s(d['port_range'])}` : target;
 }
 
+// Who a policy's include rules let in, as counts (never the addresses).
+export function counted(include: Json[]): string {
+  const emails = include.filter((r) => r['email']).length;
+  const domains = include.filter((r) => r['email_domain']).length;
+  return `${emails} people${domains ? ` and ${domains} email domains` : ''}`;
+}
+
 // An Access application's destinations as sorted JSON: the fields agentlab sets, without the empty ones (what
 // Cloudflare adds besides, like a protocol or network id, is not compared).
 export function destinations(app: Json): string[] {
