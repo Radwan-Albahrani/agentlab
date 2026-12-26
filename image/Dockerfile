@@ -1,7 +1,7 @@
 # The agent image. Built by agentctl with the repo root as context: docker build -f image/Dockerfile . (with the Bun
 # the release names, the Valkey agentctl built from host/valkey/Dockerfile and the pins in versions.json, which
 # image/build-args prints for a build by hand).
-ARG BUN_VERSION=1.4.5
+ARG BUN_VERSION=1.5.0
 ARG VALKEY_IMAGE
 ARG NODE_IMAGE
 FROM oven/bun:${BUN_VERSION} AS bun
