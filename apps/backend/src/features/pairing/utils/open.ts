@@ -27,8 +27,8 @@ export async function openT3(v: View, agentId: string, to: string, browser: Brow
   const published = port !== undefined && (v.ctx.host !== '' || httpsOnly(c, port));
   // the host the hub was opened at, exactly: the cookie set here is that host's
   const plain = published ? `${publishedOrigin(c, v.ctx.host, port)}${path}` : link(c, agentId, path);
-  // admins into others' agents are never paired; the host agent's T3 takes no container's calls
-  if (!mine(v.ctx, agentId) || isHostAgent(c, agentId)) return { location: plain, cookies: [] };
+  // admins into others' agents are never paired; the gate knows no host agent, so without a published port it opens plainly
+  if (!mine(v.ctx, agentId) || (!published && isHostAgent(c, agentId))) return { location: plain, cookies: [] };
   if (!published)
     return {
       location: `${agentsUrl(c)}/_agentlab/t3/${urlQuote(agentId, '')}?next=${urlQuote(path, '')}`,
