@@ -331,6 +331,31 @@ describe('how soon a ping goes', () => {
     expect(kinds()).toEqual([['done', 'lead']]);
   });
 
+  test('a chat that ends on a question asks at once, while its own workers still run', async () => {
+    const watcher = process_();
+    await look(watcher, 0);
+    add(chat('lead'));
+    add(chat('helper', 'lead'));
+    add(ran('h1', 'helper', 2, null));
+    add(ran('r1', 'lead', 1, 10));
+    add({
+      messages: [
+        {
+          messageId: 'm1',
+          threadId: 'lead',
+          runId: 'r1',
+          role: 'assistant',
+          createdAt: iso(10),
+          payload: { text: 'Ship it?' },
+        },
+      ],
+    });
+    await look(watcher, 11);
+    expect(kinds()).toEqual([['reply', 'lead']]);
+    await look(watcher, 13);
+    expect(kinds()).toHaveLength(1);
+  });
+
   test('a chat still settling when the hub restarts is pinged once', async () => {
     const first = process_();
     await look(first, 0);
