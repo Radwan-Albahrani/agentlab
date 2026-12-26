@@ -1235,7 +1235,11 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
 - **QA kits** (`apps/backend/src/features/qa-kits`; contract `packages/platform/src/review/kit.ts`). A repository's kit
   is the folder `~/.agentlab/qa/<owner>-<repo>/` whose scripts bring its app up for a review's QA, described by its
   `kit.json`. The owner can have the agent make or remake it from the old reviews (the hub's Sign-ins page, "QA kits"): one
-  chat at a time on the standard tier, which builds in `<kit>.next` and switches only once the new kit is proven.
+  chat at a time on the standard tier, which builds in `<kit>.next` and switches only once the new kit is proven. A kit
+  also holds tested flows (`flows.mjs`, proven by `flows.check.mjs`) for the pages and controls reviews keep visiting; a
+  review checks them once and uses them before writing a locator. Kits made before have none and work as before. In
+  `qa-browser check` and `page` (`image/qa-check.ts`) a wait for an element is 10 s at most, and a check whose locator
+  matched nothing is reported as `NO MATCH` after one try; the unchanged file run again tries it twice.
 - **One service for a review** (`apps/backend/src/features/reviews`). Every source asks the same way:
   `reviews.request({pr, by, via, rereview?, approvedBy?})` with `via` one of chat, hub, docket or agent (a thread reply is
   not a request: it routes text into a running chat). Its one gate (`utils/gate.ts`) says go, queue (follow the review

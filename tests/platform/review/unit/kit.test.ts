@@ -80,6 +80,17 @@ describe('the prompt', () => {
     expect(prompt).toContain('leave the live kit untouched');
   });
 
+  test('asks for flows from what reviews kept coming back to, proven and listed', () => {
+    for (const part of [
+      'which selectors failed there',
+      'flows.mjs: small named functions',
+      'flows.check.mjs: a file for `qa-browser check`',
+      '`qa-browser check run/<name>/flows.check.mjs` until every flow is ok',
+      'flows.mjs with a line saying what it covers',
+    ])
+      expect(prompt).toContain(part);
+  });
+
   test('names no framework, product or company', () => {
     expect(prompt).not.toMatch(
       /react|next\.js|vite|rails|django|laravel|postgres|mysql|redis|docker\b|node\.js|chrome|playwright|supabase|stripe|leafy/i,

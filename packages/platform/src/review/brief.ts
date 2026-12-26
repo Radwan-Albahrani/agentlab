@@ -404,6 +404,10 @@ for word in the first message of every QA child: a child sees only what you send
    It does not try claims, probe pages, measure how often something fails, or make data and scripts for a single claim:
    the group that has the claim does that, while the others are at work too. Something odd it sees goes into the plan as
    a line, not into an investigation.
+   A kit with ${KIT_FILES.flows} has tested flows for the pages and controls reviews keep coming to: once the app is up,
+   run their checks once (\`qa-browser check\` on run/<name>/${KIT_FILES.flowsCheck} in the kit; they are quick), repair a
+   flow the app has outgrown, and name in the plan those that do not hold on this change (one that breaks only on the
+   PR's copy may be a finding).
    What more than one group needs and the kit lacks (a signed-in browser helper, a stand-in for an outside service, common
    test data) goes into the kit and its ${KIT_FILES.manifest} list, for every review after this one, never into this review's own folder. The kit has it already? Then
    it is used as it is and named in the plan: nobody writes a second helper.
@@ -421,7 +425,8 @@ for word in the first message of every QA child: a child sees only what you send
 4. Every QA child works like this:
    - It never waits a fixed time for a page: no waitForTimeout and no sleep to let something load. It waits for the thing
      itself (waitForSelector, waitForResponse, waitForFunction, a health check in a loop of half seconds) with a limit
-     of 15 seconds, and a limit reached is something to look into. A fixed wait is only for something that is itself about
+     of 15 seconds (\`check\` and \`page\` give something on the page 10 at most), and a limit reached is something to look
+     into. A fixed wait is only for something that is itself about
      time (an animation, a debounce), and as short as that.
    - Everything that is about how pages look goes through one \`qa-browser shots <plan.json>\`: every page, width, language,
      theme and copy (the PR beside its base) in a single plan. It loads each page once and resizes it, checks every shot
@@ -445,6 +450,10 @@ for word in the first message of every QA child: a child sees only what you send
      A check that fails was already run twice, the second time on a new page at the real clock: that is its confirmation. A
      check stands alone, asserts or returns what it saw, and waits for things, not for time. A check that cannot fail is no
      check: assert what the claim promises, and compare with the base what it says has changed.
+     NO MATCH is not a result: fix the locator and run that check by name; if the app is what lacks the element, run the
+     file again unchanged, and it is tried twice.
+   - Use the kit's flows (${KIT_FILES.flows}) before writing a selector of your own. One you had to work out that another
+     review would need goes into them, with its check.
    - \`qa-browser page <name>\` keeps one page open and runs steps on it. It is for finding out how something works or why a
      check fails, a few steps, never for going through claims: it takes 15 steps and then refuses. End it when you are done.
    - \`qa-browser run node <script>\` is only for what neither can do: many people at once, a load repeated to measure it. It

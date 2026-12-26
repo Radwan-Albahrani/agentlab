@@ -121,6 +121,13 @@ describe('what a repository has', () => {
     expect(await shown(service())).toEqual({ repo: REPO, reviews: 2, kit: null, run: null });
   });
 
+  test('a kit made before there were flows is still one', async () => {
+    kit('acme-web', NOW); // up.sh and kit.json only: no flows.mjs
+    const folders = QaKitsFoldersService.make(w.home, w.workspace);
+    expect(folders.madeSince(folders.dir(REPO), NOW)).toBe(true);
+    expect((await shown(service())).kit).toMatchObject({ made: NOW, reviews: 3, upSeconds: 40 });
+  });
+
   test('a kit without kit.json, or with a broken one, is made with no numbers', async () => {
     kit('acme-web', null);
     writeFileSync(join(w.home, '.agentlab/qa/acme-web/kit.json'), '{ nope');

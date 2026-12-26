@@ -9,6 +9,9 @@ export const KIT_FILES = {
   down: 'down.sh', // down.sh <name>
   readme: 'README.md',
   manifest: 'kit.json',
+  // kits made before these have neither: nothing may depend on them
+  flows: 'flows.mjs',
+  flowsCheck: 'flows.check.mjs',
 } as const;
 
 export const KitManifest = z.object({

@@ -17,7 +17,11 @@ const PLAYWRIGHT = `exports.chromium = { connectOverCDP: async () => {
     contexts.push(c);
     return page;
   };
-  const browser = { said, contexts: () => contexts, open: context, newContext: async (o) => { const p = context(); p.made = o; return p.context(); }, on: (name, fn) => left.push(fn), newBrowserCDPSession: async () => ({ send: () => new Promise((done) => setTimeout(done, 200)) }) };
+  const sent = [];
+  class Connection { sendMessageToServer(object, method, params, options) { sent.push(options.timeout); } }
+  const _connection = new Connection();
+  const send = (method, timeout) => _connection.sendMessageToServer({ _type: 'Frame' }, method, {}, { timeout });
+  const browser = { _connection, sent, send, said, contexts: () => contexts, open: context, newContext: async (o) => { const p = context(); p.made = o; return p.context(); }, on: (name, fn) => left.push(fn), newBrowserCDPSession: async () => ({ send: () => new Promise((done) => setTimeout(done, 200)) }) };
   return browser;
 } };`;
 
@@ -157,6 +161,12 @@ describe('an open page', () => {
       `await pace(page, 1); await page.waitForTimeout(300); return browser.said.slice(3)`,
     );
     expect(next.out).toBe(`[ 1, 'wait 300' ]`);
+  });
+
+  test('a wait for an element is cut to 10 s once a page is open, not in the step that opens it', async () => {
+    const click = `browser.send('click', 45000); browser.send('goto', 45000); return browser.sent.splice(0)`;
+    expect((await page('cuts', `state.page = browser.open(); ${click}`)).out).toBe('[ 45000, 45000 ]');
+    expect((await page('cuts', click)).out).toBe('[ 10000, 45000 ]');
   });
 
   test('takes 15 steps, then says to write the rest as checks', async () => {
