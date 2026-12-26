@@ -108,6 +108,7 @@ export const FinishedRun = z.object({
   projId: z.string().nullable(),
   proj: z.string().nullable(),
   limited: z.boolean(), // failed on a usage limit: paused, not failed (the agent's resumer continues it)
+  visitedAt: z.string().nullable().optional(), // when the owner last opened the chat
 });
 export type FinishedRun = z.infer<typeof FinishedRun>;
 
@@ -126,6 +127,8 @@ export const WorkerRun = z.object({
   projectId: z.string(),
   requestedAt: z.string(),
   going: z.boolean(), // no end time, and not cancelled
+  root: z.string().nullable().optional(), // the chat at the top of its family; null: nobody's (started through the API)
+  completedAt: z.string().nullable().optional(),
 });
 export type WorkerRun = z.infer<typeof WorkerRun>;
 
@@ -197,6 +200,13 @@ export const runtime = {
     output: Done,
   }),
   watch: call({ method: 'POST', path: '/api/t3/watch', input: WatchAsk, output: Watched }),
+  // held until T3 or the Accounts app wrote something since `seen` (at most waitS): the hub's cue to look
+  changed: call({
+    method: 'POST',
+    path: '/api/t3/changed',
+    input: z.object({ seen: z.string().max(400), waitS: z.number().min(0).max(30) }),
+    output: z.object({ state: z.string() }),
+  }),
   // whether a run is in progress (no T3 database yet: none)
   busy: call({ method: 'GET', path: '/api/t3/busy', input: z.object({}), output: z.object({ busy: z.boolean() }) }),
   // [run id, thread id] of every run without a finished status

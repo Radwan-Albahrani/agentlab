@@ -12,6 +12,7 @@ import type { Mark } from './utils/api.ts';
 const WEB_PUSH = 'web-push:'; // + the person's email
 const RUNS = 'ping-runs';
 const REQUESTS = 'ping-requests';
+const HELD = 'ping-held';
 const THREAD = 'ping-thread';
 const ALERT = 'alert';
 const NOTE = 'note'; // '<agent>/<id>': delivered, so a look that could not say so delivers nothing twice
@@ -31,6 +32,9 @@ export class PushSentService extends Context.Service<
     // undefined: none, or too old to catch up from
     readonly pingMark: (agent: string, nowMs: number) => Effect.Effect<Mark | undefined>;
     readonly setPingMark: (agent: string, mark: Mark) => Effect.Effect<void>;
+    // where a new process reads the runs again from: before the oldest job still settling (undefined: none is)
+    readonly heldRuns: (agent: string) => Effect.Effect<number | undefined>;
+    readonly setHeldRuns: (agent: string, atMs: number | undefined) => Effect.Effect<void>;
     readonly pingedAt: (thread: string) => Effect.Effect<number | undefined>;
     readonly setPingedAt: (thread: string, atMs: number) => Effect.Effect<void>;
     // when the agent's note was delivered; the chat's newest note
@@ -71,6 +75,8 @@ export class PushSentService extends Context.Service<
           yield* repo.put(RUNS, agent, ms(mark.runs));
           yield* repo.put(REQUESTS, agent, ms(mark.requests));
         }),
+      heldRuns: (agent) => repo.at(HELD, agent),
+      setHeldRuns: (agent, atMs) => (atMs === undefined ? repo.drop(HELD, agent) : repo.put(HELD, agent, atMs)),
       pingedAt: (thread) => repo.at(THREAD, thread),
       setPingedAt: (thread, atMs) =>
         Effect.gen(function* pinging() {

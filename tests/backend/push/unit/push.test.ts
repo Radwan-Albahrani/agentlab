@@ -43,13 +43,15 @@ beforeEach(() => {
 });
 
 // The pusher over the hub's own settings and record of what was sent, looking at these cases
-const pusherOf = (waiting: () => Cases) =>
+const pusherOf = (waiting: () => Cases, link?: (path: string) => string) =>
   Effect.runSync(
     Effect.service(PushPusherService).pipe(
       Effect.provide(
-        PushPusherService.layer({ background: t.background, cases: () => Promise.resolve(waiting()) }).pipe(
-          Layer.provide(t.hub.pushLayer),
-        ),
+        PushPusherService.layer({
+          background: t.background,
+          cases: () => Promise.resolve(waiting()),
+          ...(link ? { link } : {}),
+        }).pipe(Layer.provide(t.hub.pushLayer)),
       ),
     ),
   );
@@ -154,6 +156,21 @@ describe('web push', () => {
     expect(t.background.pushes.map((p) => p.case)).toEqual(['b']);
   });
 
+  test('a new case wakes the iPhone once, also for someone with no browser and after a restart', async () => {
+    t.hub.push.update('sara@example.com', { device_key: 'SaraKey' });
+    const link = (path: string) => `https://hub.example.com${path}`;
+    const waiting: Record<string, Record<string, unknown>> = {};
+    const round = async (pusher: ReturnType<typeof pusherOf>) => Effect.runPromise(pusher.round(() => undefined));
+    await round(pusherOf(() => ({ ...waiting }), link)); // looked at: nothing waits
+    waiting['scout/t1'] = { title: 'Scout needs your OK', body: 'Omar is waiting', url: '/?decision=t1' };
+    const restarted = pusherOf(() => ({ ...waiting }), link);
+    await round(restarted);
+    await round(restarted);
+    expect(t.background.pings.map((p) => [p.person, p.level, p.group, p.url])).toEqual([
+      ['sara@example.com', 'timeSensitive', 'scout', 'https://hub.example.com/?decision=t1'],
+    ]);
+  });
+
   test('a subscription the push service calls gone is dropped', async () => {
     const { sub } = browser();
     Effect.runSync(t.hub.push.subscribe('gone@example.com', sub));
@@ -195,6 +212,14 @@ describe('Bark', () => {
     expect(t.hub.push.history('sara@example.com')).toHaveLength(1); // a try that will be retried is not logged
     await refusal(sendBark(senders(t.up.fetch), p, { attemptsMade: 2, opts: { attempts: 3 } }));
     expect(t.hub.push.history('sara@example.com').map((s) => s.ok)).toEqual([false, true]);
+  });
+
+  test('a late push says how long ago it happened, and the history keeps the delay', async () => {
+    t.hub.push.update('sara@example.com', { device_key: 'SaraKey' });
+    const p = ping({ person: 'sara@example.com', title: 't', body: 'Done.', at: Date.now() - 5 * 60_000 });
+    await sendBark(senders(t.up.fetch), p, { attemptsMade: 0, opts: { attempts: 3 } });
+    expect(t.up.barkPushes.at(-1)?.['body']).toBe('5 min ago · Done.');
+    expect(t.hub.push.history('sara@example.com')[0]?.detail).toBe('after 5 min');
   });
 
   test('nothing goes to a person without a linked phone', async () => {

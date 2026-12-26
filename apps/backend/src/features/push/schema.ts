@@ -72,6 +72,7 @@ export const notifyLog = sqliteTable(
 
 // What a sender has sent or seen: kind 'web-push' (key '<email>\n<case>': a case waiting at the last look), 'alert'
 // (key: the notice id, at_ms its time), 'ping-runs' and 'ping-requests' (key: the agent, at_ms its watermark),
+// 'ping-held' (key: the agent, at_ms just before its oldest job still settling),
 // 'ping-thread' (key: the chat, at_ms its last ping), 'note' (key '<agent>/<id>': a note delivered) and 'note-thread'
 // (key: the chat, at_ms when it last sent one).
 export const sent = sqliteTable(

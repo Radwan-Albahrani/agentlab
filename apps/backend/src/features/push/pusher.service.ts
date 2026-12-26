@@ -1,8 +1,8 @@
-// A look for each person with a web push subscription at the cases waiting on them: a case that was not waiting at the
-// last look becomes one `web-push` job per device. The cases seen are kept (hub.db), so a case that began waiting while
-// the hub was down still goes out; a person's first look in a run with nothing kept starts from what waits now: no
-// backlog. A look is made when something changed (a change event) and by a slow sweep for the sources that tell
-// nothing yet.
+// A look for each person with a web push subscription or a linked iPhone at the cases waiting on them: a case that was
+// not waiting at the last look becomes one `web-push` job per device and a `bark` job for the phone. The cases seen are
+// kept (hub.db), so a case that began waiting while the hub was down still goes out; a person's first look ever starts
+// from what waits now: no backlog. A look is made when something changed (a change event) and by a short sweep for the
+// sources that tell nothing.
 import { wide } from '@agentlab/platform/log/wide';
 import { Context, Effect, Layer } from 'effect';
 import { whyOf } from '@/core/errors.ts';
@@ -11,15 +11,18 @@ import { SECOND_MS } from '@agentlab/platform/utils/time';
 import type { PushBackground } from './jobs.ts';
 import { PushService } from './service.ts';
 import { PushSentService } from './sent.service.ts';
+import { ping } from './utils/bark.ts';
 import type { Message } from './utils/types.ts';
 
-export const SWEEP_MS = 30 * SECOND_MS; // between looks nothing prompted
+export const SWEEP_MS = 2 * SECOND_MS; // between looks nothing prompted
+const LOOKED = ''; // kept beside the cases: the person has been looked at, so an empty list is no first look
 
 export type Cases = Record<string, Message>; // {case key: {title, body, url}}
 
 export interface PusherOptions {
   background: PushBackground;
   cases: (person: string) => Promise<Cases>; // what waits on the person now
+  link?: (path: string) => string; // a case's page as the iPhone opens it; none when no Bark server is set up
 }
 
 export interface PusherApi {
@@ -33,7 +36,7 @@ export class PushPusherService extends Context.Service<PushPusherService, Pusher
 ) {
   static make(options: PusherOptions): Effect.Effect<PusherApi, never, PushService | PushSentService> {
     return Effect.gen(function* pusher() {
-      const { background, cases } = options;
+      const { background, cases, link } = options;
       const push = yield* PushService;
       const sent = yield* PushSentService;
       const looked = new Set<string>(); // the people looked at since the hub started
@@ -51,6 +54,23 @@ export class PushPusherService extends Context.Service<PushPusherService, Pusher
               }),
             { discard: true },
           );
+          if (!link) return;
+          const s = yield* push.settings(person);
+          if (s.muted || !s.device_key || s.reregister) return;
+          const phone = ping({
+            person,
+            title: `✋ ${String(message['title'])}`,
+            body: String(message['body']),
+            level: 'timeSensitive',
+            group: key.split('/')[0] ?? 'agents',
+            kind: 'ask',
+            url: link(String(message['url'])),
+            at: Date.now(),
+          });
+          yield* Effect.tryPromise({
+            try: () => background.bark(phone),
+            catch: (error) => new PushFailed({ message: whyOf(error) }),
+          });
         }).pipe(wide('hub.push.case', { person, case: key }));
 
       const check = (person: string): Effect.Effect<void, PushFailed> =>
@@ -67,14 +87,15 @@ export class PushPusherService extends Context.Service<PushPusherService, Pusher
           for (const key of keys.filter((k) => !before.has(k))) {
             yield* send(person, key, { ...now[key], tag: key, badge: keys.length });
           }
-          yield* sent.setWebPushSeen(person, keys);
+          yield* sent.setWebPushSeen(person, [LOOKED, ...keys]);
         });
 
       return {
         check,
         round: (onError) =>
           Effect.gen(function* looking() {
-            const people = yield* push.people;
+            const phones = link ? yield* push.phones : [];
+            const people = [...new Set([...(yield* push.people), ...phones])];
             yield* Effect.forEach(
               people,
               (person) =>

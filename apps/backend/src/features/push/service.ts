@@ -4,7 +4,7 @@ import { ALERT_KINDS } from '@agentlab/core/host';
 import { emailKey } from '@agentlab/core/person-rules';
 import { Context, Effect, Layer } from 'effect';
 import { HubBase } from '@/core/base.ts';
-import { tokenless, type Result } from './utils/bark.ts';
+import { delayOf, tokenless, type Result } from './utils/bark.ts';
 import { NotASubscription } from './errors.ts';
 import { PushRepository, type BarkRow } from './repository.ts';
 import { ALERTS_ON, DEFAULTS, randomText, type BarkSettings, type Reregister } from './utils/settings.ts';
@@ -33,6 +33,7 @@ export class PushService extends Context.Service<
   PushService,
   {
     readonly people: Effect.Effect<string[]>; // everyone with a web push subscription
+    readonly phones: Effect.Effect<string[]>; // everyone with a linked iPhone
     readonly subscriptions: (email: string) => Effect.Effect<Subscription[]>;
     // adds this browser's subscription to the person's own (the newest MAX_SUBSCRIPTIONS)
     readonly subscribe: (email: string, sub: unknown) => Effect.Effect<string, NotASubscription>;
@@ -94,6 +95,7 @@ export class PushService extends Context.Service<
       Effect.map(repo.bark(email), (kept) => (kept ? settingsOf(kept.device, new Set()).reregister : null));
     return {
       people: repo.people,
+      phones: repo.phones,
       subscriptions: (email) =>
         Effect.map(repo.subscriptions(emailKey(email)), (rows) =>
           rows.map((r) => ({ endpoint: r.endpoint, keys: { p256dh: r.p256dh, auth: r.auth }, at: r.createdMs })),
@@ -153,7 +155,7 @@ export class PushService extends Context.Service<
               subtitle: p.subtitle,
               body: p.body.slice(0, 160),
               ok: result[0],
-              detail: result[0] ? '' : result[1],
+              detail: result[0] ? delayOf(p, now()) : result[1],
             },
             HISTORY,
           )

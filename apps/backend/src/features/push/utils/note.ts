@@ -22,6 +22,7 @@ export function notePing(agent: string, person: string, note: Note, chat: string
     kind: 'note',
     profile: agent,
     url,
+    at: note.created,
   });
 }
 

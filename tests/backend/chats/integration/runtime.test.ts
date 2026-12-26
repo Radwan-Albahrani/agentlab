@@ -23,10 +23,10 @@ afterEach(async () => {
   for (const stop of stops.splice(0)) await stop();
 });
 
-async function served(ctx: TestCtx) {
+async function served(ctx: TestCtx, db?: Parameters<typeof chatsRoutesOf>[2]) {
   const app: FastifyInstance = Fastify();
   useContracts(app);
-  const { runtime } = chatsRoutesOf(ctx, () => Promise.resolve([]));
+  const { runtime } = chatsRoutesOf(ctx, () => Promise.resolve([]), db);
   runtime.owner(app);
   runtime.companion(app);
   await app.ready();
@@ -81,6 +81,23 @@ describe('what the agent is doing', () => {
     expect(queries.mock.calls.length).toBe(0);
     writeRuns(db, [{ ...asked, status: 'interrupted', completed: at }]);
     expect(await running()).toBe(0);
+  });
+});
+
+describe('the changes feed', () => {
+  test('answers once something was written since what the caller saw, and holds otherwise', async () => {
+    const ctx = testCtx();
+    mkdirSync(dirname(ctx.paths.t3Db), { recursive: true });
+    writeProjects(ctx.paths.t3Db, []);
+    // of the Accounts app's database only its path is read here
+    const { call } = await served(ctx, { $client: { filename: '' } } as Parameters<typeof chatsRoutesOf>[2]);
+    const changed = async (seen: string, waitS: number) =>
+      (await call('POST', runtime.changed.path, { seen, waitS })).body['state'] as string;
+    const first = await changed('', 0);
+    expect(await changed(first, 0)).toBe(first);
+    const held = changed(first, 5);
+    utimesSync(ctx.paths.t3Db, new Date(), new Date(Date.now() + 1000)); // T3 wrote
+    expect(await held).not.toBe(first);
   });
 });
 
