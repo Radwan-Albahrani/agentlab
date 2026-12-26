@@ -2,6 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useLocation, useParams } from 'react-router';
 import { ApiError } from '@/shared/api/client';
 import { openOutside } from '@/shared/api/embed';
+import { useOpenT3 } from '@/shared/api/t3';
+import { isT3Link } from '@/shared/utils/t3';
 import { errorText } from '@agentlab/core/text-rules';
 import {
   useDocketAct,
@@ -62,6 +64,7 @@ import {
   PersonMark,
   PickerSheet,
   PinnedComposer,
+  press,
   SendButton,
   RowMenu,
   say,
@@ -568,7 +571,7 @@ function Body({
         {/* what waits on the viewer, then the run it is part of */}
         {card.ask && <Decision card={card} d={d} act={act} />}
         <Jobs card={card} d={d} whole={whole} act={act} />
-        {agentBox && <Agent card={card} d={d} canEdit={canEdit} act={act} />}
+        {card.chat ? <ChatPanel card={card} /> : agentBox && <Agent card={card} d={d} canEdit={canEdit} act={act} />}
         <SubIssues card={card} d={d} whole={whole} canEdit={canEdit} act={act} onCreate={create} />
         <Relations card={card} d={d} whole={whole} canEdit={canEdit} act={act} />
         <Links
@@ -947,6 +950,27 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
   );
 }
 
+/** A card a chat is doing itself: no run, so no steps and nothing to start or stop, only the way into the chat. */
+function ChatPanel({ card }: { card: DocketCard }) {
+  const openT3 = useOpenT3();
+  return (
+    <AgentPanel
+      label="A chat is on it"
+      actions={
+        <Button variant="gray" size="sm" onClick={openT3(card.chat)}>
+          <Icon name="chat" />
+          Open chat
+        </Button>
+      }
+    >
+      <Text variant="subhead">A chat is on it.</Text>
+      <Text variant="footnote" tone="muted">
+        It keeps this card up to date as it goes.
+      </Text>
+    </AgentPanel>
+  );
+}
+
 /** Its sub-issues with how many are done, and a row to add one. */
 function SubIssues({
   card,
@@ -1129,7 +1153,9 @@ function Links({
   onAdded: () => void;
   act: DocketAct;
 }) {
-  const links = whole?.links ?? [];
+  const openT3 = useOpenT3();
+  // the chat on it has its own panel above
+  const links = (whole?.links ?? []).filter((l) => l.url !== card.chat);
   if (!links.length && !(canEdit && adding)) return null;
   return (
     <IssueSection title="Links" count={links.length}>
@@ -1141,7 +1167,7 @@ function Links({
               icon={<GlyphTile icon={l.pr ? 'branch' : 'link'} />}
               title={l.title || (l.pr ? `${l.pr.repo}#${l.pr.number}` : l.url)}
               detail={l.pr?.state}
-              render={link(l.url)}
+              render={isT3Link(l.url) ? press(openT3(l.url)) : link(l.url)}
               accessory={
                 canEdit ? (
                   <RowMenu

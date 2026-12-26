@@ -43,7 +43,14 @@ export const toDocket = {
     method: 'POST',
     path: 'mcp',
     // run: the Docket run the chat works for, when it is a run's own chat
-    input: z.object({ thread: z.string(), companion: Handle.optional(), run: Id.optional(), message: JsonRpc }),
+    // environment: the agent's T3 environment id, which with the thread makes the chat's link
+    input: z.object({
+      thread: z.string(),
+      environment: z.string().max(200).optional(),
+      companion: Handle.optional(),
+      run: Id.optional(),
+      message: JsonRpc,
+    }),
     output: z.object({ message: JsonRpc.nullable() }),
   }),
   // the agent's companions as Docket knows them, the tools of its own chats and the repositories in its workspace (a
@@ -144,6 +151,22 @@ export const toDocket = {
 // dedupes by mentionId and runId.
 export const toAgent = {
   hello: call({ method: 'GET', path: 'hello', input: z.object({}), output: z.object({ agent: z.string() }) }),
+  // what the agent's T3 says of the chats cards are on; it fails when T3 can't be read
+  chats: call({
+    method: 'POST',
+    path: 'chats',
+    input: z.object({ threads: z.array(z.string()).max(1000) }),
+    output: z.object({
+      chats: z.array(
+        z.object({
+          thread: z.string(),
+          state: z.enum(['live', 'archived', 'deleted']),
+          quietSince: z.number(), // its or a chat it started: the newest change, run or message (epoch ms, 0: unknown)
+          busy: z.boolean(), // a run, a question, a scheduled task or a snooze: not dead however quiet
+        }),
+      ),
+    }),
+  }),
   // run the mentioning person's companion on this agent, in its role, with the issue as context
   runMention: call({
     method: 'POST',

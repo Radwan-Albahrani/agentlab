@@ -82,6 +82,7 @@ export { IssuesService } from './service.ts';
 export { briefOf } from './utils/brief.ts';
 export { CLOSED_DAYS, CLOSED_PAGE } from './utils/board-view.ts';
 export type { CardParts, Lookups } from './utils/card.ts';
+export { chatOf, chatOn, chatUrl, isChatUrl, type CardChat } from './utils/chat.ts';
 export { keyOf } from './utils/history.ts';
 export { identifier } from './utils/identifier.ts';
 export { LINK_KEYS, NO_LINK, linkOf, nextRev, type IssueLink, type Push } from './utils/linear.ts';

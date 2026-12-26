@@ -28,7 +28,7 @@ export class DocketMcpService extends Context.Service<
       handle: (who, thread, message) =>
         Effect.gen(function* handle() {
           // the session's tools keep `who`, so a chat bound to another run since opens a new one
-          const key = `${who.agent}\n${thread}\n${who.companion ?? ''}\n${who.run ?? ''}`;
+          const key = `${who.agent}\n${thread}\n${who.companion ?? ''}\n${who.run ?? ''}\n${who.chat ?? ''}`;
           let session = sessions.get(key);
           if (session) sessions.delete(key);
           else session = yield* opening.open(who, defs);

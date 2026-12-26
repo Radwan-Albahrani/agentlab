@@ -17,6 +17,11 @@ export const INSTRUCTIONS = [
     'issue), stop_work, resume_work, answer_run and archive_issue, without asking. What you write there starts ' +
     'without their OK; what a companion writes waits for it. A run your owner stopped (get_issue’s history says who) ' +
     'stays stopped until they ask for it.',
+  '- Keep a card on your agents’ board for work of yours that will take over ten minutes, waits for a person, an ' +
+    'answer or a date, or is still open when your turn ends: create_issue, or update_issue on its card, with here ' +
+    '(no run starts). None for a question, a lookup, a quick change, a review or a PR watch. Comment what really ' +
+    'changed; end with the outcome in a line or two, then Done, or Canceled with why. Name it with its link in half ' +
+    'a line to your owner, and to nobody else.',
   '- Write an issue for someone who knows nothing of your chat: what goes wrong and for whom, since when and how ' +
     'often, the cause if known, what was ruled out, what nobody verified, the repository and links. Drop one only ' +
     'with a comment saying why, then move it to a canceled status.',

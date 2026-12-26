@@ -1177,7 +1177,15 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   companion's, which may relay others' words) counts as OK'd, so it starts without asking; an issue they make with no
   assignee is theirs; and they start and reopen, stop, resume or retry, answer a question or a quiet chat (never the
   run's own chat) and archive. A merge's OK, a plan's approval, the owner's Start, a stop they are asked about, Undo
-  and deleting stay the owner's, and no other board changes. The hub forwards `/api/docket/*` to it with the gate's proof, and the service scopes every
+  and deleting stay the owner's, and no other board changes.
+  Work a chat does itself that lasts or waits gets a card there too: `create_issue` or `update_issue` with `here` gives
+  it to the agent, in progress, with the chat kept as an issue link (from the thread id and T3 environment the call
+  came with; never pushed to Linear), and starts no run. A companion's chat may, on its owner's board only, and every
+  chat names such a card to the owner alone. The card says a chat is on it and opens it, and the agent's moves and
+  new comments on it notify nobody. An hourly `chat-cards` job on Docket's queue asks each agent about those chats
+  (`chats` on the link): a card whose chat was deleted or archived, or where neither chat nor card moved for 7 days,
+  goes back to Backlog with a comment saying why. A running, asking, scheduled or snoozed chat counts as moving, and an
+  agent that can't read T3 changes nothing. The hub forwards `/api/docket/*` to it with the gate's proof, and the service scopes every
   request itself; admins get counts, never a private board's contents. Only a board's owners archive it, restore it
   or delete it; a delete (its key or name typed) cancels the board's queued jobs, stops its agents' runs, then removes
   the board and everything on it in one transaction, its uploads and its Linear key with it (nothing in Linear).

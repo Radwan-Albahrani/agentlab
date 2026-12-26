@@ -42,6 +42,7 @@ import { IssuesRepository } from './repository.ts';
 import { IssuesNoticesService } from './notices.service.ts';
 import { IssuesRunsService } from './runs.service.ts';
 import { IssuesService } from './service.ts';
+import { isChatUrl } from './utils/chat.ts';
 import { checkedPlain, FIELDS, isIssueId, said } from './utils/fields.ts';
 import { identifier } from './utils/identifier.ts';
 import { NO_LINK } from './utils/linear.ts';
@@ -464,6 +465,12 @@ export class IssuesEditService extends Context.Service<
         const keepsLinear = issue.linearId !== '' && target.linear.on;
         const parentGoes = !issue.parent || moving.has(issue.parent);
         yield* repo.keepKey(`${from.key}-${issue.number}`, issue.id);
+        // a chat's link stays on its owner's private agents' board
+        if (!target.agents) {
+          for (const l of (yield* issues.linksOf([issue.id])).get(issue.id) ?? []) {
+            if (isChatUrl(l.url)) yield* repo.dropLinkEntry(l.id);
+          }
+        }
         if (issue.linearKey && !keepsLinear) {
           yield* repo.keepKey(issue.linearKey, issue.id);
           yield* repo.addLinkEntry({

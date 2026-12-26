@@ -2,6 +2,7 @@
 // steer) and what the agent tells it each time it links in: its companions, its repositories and the runs it owes.
 import { refuse } from '@agentlab/platform/rpc/fastify';
 import { Context, Effect, Layer } from 'effect';
+import { existsSync } from 'node:fs';
 import { AgentCtx } from '@/core/agent-ctx.ts';
 import { Runner } from '@/core/runner.ts';
 import { records as companions } from '@/features/companions/index.ts';
@@ -12,6 +13,7 @@ import { WorkspaceService } from '@/features/workspace/index.ts';
 import { AgentLinkAgentClient, type ToDocket } from './agent.client.ts';
 import { AgentLinkMentionsJobs } from './mentions.jobs.ts';
 import { AgentLinkRunsHostService } from './runs-host.service.ts';
+import { saidOf } from './utils/chats.ts';
 
 export class AgentLinkHandlersService extends Context.Service<
   AgentLinkHandlersService,
@@ -45,6 +47,15 @@ export class AgentLinkHandlersService extends Context.Service<
 
     link.handlers = {
       hello: () => Promise.resolve({ agent: ctx.env.agentId }),
+      chats: (input) =>
+        run(
+          Effect.gen(function* chats() {
+            // with no database T3 lists no chat, which would read as every one deleted
+            if (!existsSync(ctx.paths.t3Db)) return yield* Effect.fail(refuse(503, 'T3 has no database to read'));
+            const found = yield* ctx.t3.client().retention(input.threads);
+            return { chats: saidOf(input.threads, found) };
+          }),
+        ),
       runMention: (input) =>
         run(
           Effect.gen(function* runMention() {

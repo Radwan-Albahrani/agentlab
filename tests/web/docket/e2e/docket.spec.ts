@@ -1013,3 +1013,37 @@ for (const phone of [false, true]) {
     expect(errors).toEqual([]);
   });
 }
+
+test('a card a chat is on says so on the board and opens the chat, with no run controls', async ({ page }, info) => {
+  const errors = await fresh(page);
+  const theme = info.project.name.endsWith('dark') ? 'dark' : 'light';
+  await page.addInitScript(() => {
+    localStorage.setItem('docket.saved-view.ADM', 'all');
+  });
+  const said = await page.request.post(`${docketOf(info.project.use.baseURL ?? '')}/test/chat`, {
+    data: { title: 'Renew the example.com domain before Friday' },
+  });
+  expect(said.ok()).toBe(true);
+  for (const width of [390, 320, 1440]) {
+    await page.setViewportSize({ width, height: width < 700 ? 844 : 900 });
+    // a phone's board has one layout; a desktop picks between three
+    for (const layout of width < 700 ? [undefined] : (['To do', 'Board', 'List'] as const)) {
+      await open(page, layout, '/docket/ADM');
+      await expect(
+        page
+          .getByRole('main')
+          .getByText(/chat is on it/i)
+          .first(),
+      ).toBeVisible();
+      const name = layout?.replace(' ', '-').toLowerCase() ?? 'phone';
+      if (shots) await page.screenshot({ path: `${shots}/chat-${name}-${width}-${theme}.png` });
+    }
+    await open(page, undefined, '/docket/ADM-1');
+    const panel = page.getByRole('main').getByRole('region', { name: 'A chat is on it' });
+    await expect(panel.getByRole('button', { name: 'Open chat' })).toBeVisible();
+    await expect(page.getByRole('main').getByRole('button', { name: /^(Start now|Stop)$/ })).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if (shots) await page.screenshot({ path: `${shots}/chat-issue-${width}-${theme}.png`, fullPage: true });
+  }
+  expect(errors).toEqual([]);
+});

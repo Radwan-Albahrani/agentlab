@@ -21,6 +21,7 @@ describe('a chat’s message to Docket', () => {
   test('says which run the chat works for, when it is a run’s', async () => {
     const docketMcpKey = join(dir, 'key');
     writeFileSync(docketMcpKey, 'x'.repeat(12));
+    writeFileSync(join(dir, 'environment-id'), 'env-1\n');
     const sent: object[] = [];
     const owners: Owners = {
       speaksFor: () => Effect.succeed(''),
@@ -40,7 +41,9 @@ describe('a chat’s message to Docket', () => {
         Effect.provide(DocketMcpController.layer),
         Effect.provide(
           Layer.mergeAll(
-            AgentCtx.layer({ paths: { docketMcpKey } } as Parameters<typeof AgentCtx.layer>[0]),
+            AgentCtx.layer({ paths: { docketMcpKey, t3Db: join(dir, 'statev2.sqlite') } } as Parameters<
+              typeof AgentCtx.layer
+            >[0]),
             Runner.layer(Effect),
           ),
         ),
@@ -51,7 +54,10 @@ describe('a chat’s message to Docket', () => {
       const headers = { authorization: `Bearer ${'x'.repeat(12)}`, [THREAD_HEADER]: thread };
       await app.inject({ method: 'POST', url: '/mcp', headers, payload: { jsonrpc: '2.0', method: 'ping' } });
     }
-    expect(sent).toMatchObject([{ thread: 't-run', run: 'run-1' }, { thread: 't-own' }]);
+    expect(sent).toMatchObject([
+      { thread: 't-run', run: 'run-1', environment: 'env-1' },
+      { thread: 't-own', environment: 'env-1' },
+    ]);
     expect(sent[1]).not.toHaveProperty('run');
   });
 });

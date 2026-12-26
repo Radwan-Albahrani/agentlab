@@ -8,7 +8,7 @@ import { Context, Effect, Layer } from 'effect';
 import { DocketBase } from '@/core/docket-base.ts';
 import { DocketJobs } from '@/core/docket-jobs.ts';
 import { BoardsAccessService, BoardsService, type BoardRow } from '@/features/boards/index.ts';
-import { identifier, IssuesService, keyOf, type IssueRow } from '@/features/issues/index.ts';
+import { chatOf, identifier, IssuesService, keyOf, type IssueRow } from '@/features/issues/index.ts';
 import { RunsViewService } from '@/features/runs/index.ts';
 import { InboxNoticesRepository } from './notices.repository.ts';
 import { actorOf, noticeView, type NoticeKind } from './utils/notices.ts';
@@ -77,10 +77,20 @@ export class InboxNoticesService extends Context.Service<
         for (const issue of asks) if (issue !== null && (yield* stillAsks(issue))) open++;
         return (yield* repo.unreadOthers(email)) + open;
       });
+    // A card a chat is on tells nobody by itself: its agent's moves and new comments on it make no notice. A reply in a
+    // thread, an @mention and an ask still do.
+    const quiet = (n: NewNoticeInput, by: string) =>
+      Effect.gen(function* quietly() {
+        if (!n.issue || !by.startsWith('agent:') || !['assigned', 'reply', 'status'].includes(n.kind)) return false;
+        const links = (yield* issues.linksOf([n.issue.id])).get(n.issue.id) ?? [];
+        if (!chatOf(links, runs.latest([n.issue.id]).get(n.issue.id))) return false;
+        return n.kind !== 'reply' || !(yield* repo.comment(n.comment ?? ''))?.parent;
+      });
     const addNotice = (n: NewNoticeInput) =>
       Effect.gen(function* adding() {
         const by = keyOf(n.by);
         if (by === `person:${n.person}`) return;
+        if (yield* quiet(n, by)) return;
         const id = yield* repo.insert({
           person: n.person,
           board: n.issue ? null : n.board.id, // an issue's notice finds its board through the issue, which may move
