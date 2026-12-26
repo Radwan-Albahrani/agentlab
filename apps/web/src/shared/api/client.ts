@@ -1,7 +1,7 @@
 import { seenBuild } from '@/shared/utils/newVersion';
 import { readsHeld, takeFirst } from './first';
 import type { T3Agent } from '@/shared/utils/t3';
-import type { AgentCompanions, Device, PairLink } from '@agentlab/core/accounts';
+import type { AgentCompanions, Device, PairLink, T3Link } from '@agentlab/core/accounts';
 import type {
   Reply as DocketReply,
   Archived as DocketArchived,
@@ -174,6 +174,7 @@ export const api = {
   agents: () => get<Agents>('/api/agents'),
   agent: (name: string) => get<AgentPage>(`/api/agents/${name}`),
   accounts: (name: string) => get<AccountsPage>(`/api/agents/${name}/accounts`),
+  t3Link: (name: string) => get<T3Link>(`/api/agents/${name}/t3-connect`),
   qaKits: (name: string) => get<QaKits>(`/api/agents/${name}/qa-kits`),
   envValue: (name: string, key: string) =>
     get<{ value: string | null }>(`/api/agents/${name}/accounts/env-value?${q({ k: key })}`),

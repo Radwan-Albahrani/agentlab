@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { useJobLog, useManage } from '@/shared/api/queries';
 import { agentIdFromEmail, LABEL } from '@agentlab/core/name-rules';
 import { emailKey } from '@agentlab/core/person-rules';
+import { T3_CHOICES, T3_CHOICE_WORDS } from '@agentlab/core/t3-connect-rules';
 import type {
   Addresses,
   Manage as Data,
@@ -20,6 +21,9 @@ import {
   OutputSheet,
   page,
   press,
+  choose,
+  PageSheet,
+  Wraps,
   RowMenu,
   Screen,
   TextField,
@@ -44,8 +48,9 @@ type Opened =
   | null;
 
 const live = (j: Job) => j.state === 'queued' || j.state === 'running';
-/** The agent a change is about, read from its title ("Resize sara", "Add sara for …"). */
-const jobAgent = (j: Job) => /^(?:Add|Resize|Remove) ([a-z0-9-]+)/.exec(j.title || '')?.[1];
+/** The agent a change is about, read from its title ("Resize sara", "T3 Connect for sara: off"). */
+const jobAgent = (j: Job) =>
+  /^(?:Add |Resize |Remove |T3 Connect for (?!everyone:))([a-z0-9-]+)/.exec(j.title || '')?.[1];
 
 const STATE: Record<ManagedAgent['state'], [string, 'ok' | 'warn' | 'bad']> = {
   up: ['Running', 'ok'],
@@ -208,6 +213,7 @@ export default function Manage() {
           })}
         />
       </Group>
+      <T3Connect d={d} />
       <Disks
         d={d}
         onEdit={() => {
@@ -275,6 +281,103 @@ export default function Manage() {
       {opened?.kind === 'address' && d.address && <AddressSheet a={d.address} onClose={close} />}
       {opened?.kind === 'log' && <JobLog job={opened.job} onClose={close} />}
     </Screen>
+  );
+}
+
+const T3_SAME = 'Same as everyone';
+
+/** Who may connect T3: one setting for everyone, and an agent's own over it. */
+function T3Connect({ d }: { d: Data }) {
+  // '' is everyone
+  const [who, setWho] = useState<string | null>(null);
+  const words = (a: ManagedAgent) => (a.t3 === 'default' ? T3_SAME : T3_CHOICE_WORDS[a.t3]);
+  const picked = d.agents.find((a) => a.id === who);
+  return (
+    <>
+      <Group
+        header="T3 Connect"
+        footer="T3’s cloud service. Allowing it connects nobody: each person signs in on their Notifications page."
+      >
+        <Row
+          icon={<GlyphTile icon="globe" />}
+          title="Everyone"
+          detail={T3_CHOICE_WORDS[d.t3]}
+          chevron
+          disabled={!d.watcher}
+          render={press(() => {
+            setWho('');
+          })}
+        />
+        {d.agents.map((a) => (
+          <Row
+            key={a.id}
+            icon={<AgentMark name={a.id} size="small" />}
+            title={a.id}
+            detail={words(a)}
+            chevron
+            disabled={!d.watcher}
+            render={press(() => {
+              setWho(a.id);
+            })}
+          />
+        ))}
+      </Group>
+      {who !== null && (
+        <T3Sheet
+          d={d}
+          agent={picked}
+          onClose={() => {
+            setWho(null);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** The choices for one agent, or for everyone without one; a change is confirmed first. */
+function T3Sheet({ d, agent, onClose }: { d: Data; agent?: ManagedAgent; onClose: () => void }) {
+  const act = useAct();
+  const [open, setOpen] = useState(true);
+  const now = agent ? agent.t3 : d.t3;
+  const shut = (o: boolean) => {
+    setOpen(o);
+    if (!o) onClose();
+  };
+  const pick = async (connect: ManagedAgent['t3']) => {
+    if (connect === now) {
+      shut(false);
+      return;
+    }
+    const remote = (connect === 'default' ? d.t3 : connect) === 'remote';
+    const warning = remote
+      ? 'Remote access lets people reach their agent through T3’s cloud, past this server’s own sign-in. '
+      : '';
+    const restarts = agent
+      ? `If this changes what ${agent.id} may do, it restarts now; a running chat stops and T3 picks it up again.`
+      : 'Each agent this changes restarts now; its running chats stop and T3 picks them up again.';
+    const done = await act(
+      '/api/manage/t3',
+      { ...(agent && { id: agent.id }), connect },
+      { confirm: { title: `T3 Connect for ${agent?.id ?? 'everyone'}?`, text: warning + restarts, confirm: 'Change' } },
+    );
+    if (done) shut(false);
+  };
+  const choices: ManagedAgent['t3'][] = agent ? ['default', ...T3_CHOICES] : [...T3_CHOICES];
+  return (
+    <PageSheet open={open} onOpenChange={shut} title={agent ? `T3 Connect: ${agent.id}` : 'T3 Connect: everyone'}>
+      <Group footer="Notifications only sends pushes and Live Activities. Remote access also opens the agent in the T3 app from anywhere.">
+        {choices.map((c) => (
+          <Row
+            key={c}
+            title={<Wraps>{c === 'default' ? T3_SAME : T3_CHOICE_WORDS[c]}</Wraps>}
+            detail={c === 'default' ? T3_CHOICE_WORDS[d.t3] : undefined}
+            trailing={c === now ? <Icon name="check" /> : undefined}
+            render={choose(c === now, () => void pick(c))}
+          />
+        ))}
+      </Group>
+    </PageSheet>
   );
 }
 

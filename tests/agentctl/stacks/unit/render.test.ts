@@ -494,7 +494,7 @@ google_client_secret_file = "/s/secret"
       '        ip saddr @agents counter drop comment "agent to host"',
       '        ip saddr @agents ip daddr 10.207.0.0/16 ct state new counter drop comment "agent to cluster"',
       // T3 Connect's tunnel port (tests/agentctl/stacks/unit/t3-connect.test.ts)
-      '        ip saddr @agents meta l4proto { tcp, udp } th dport 7844 counter drop comment "T3 Connect: its tunnel is off unless [t3] connect = true"',
+      '        ip saddr @agents meta l4proto { tcp, udp } th dport 7844 counter drop comment "T3 Connect: its tunnel is off unless the agent may use it for remote access"',
     ]);
     // no rule reads the destination as an agent or sidecar address, so edge -> files-<id> is untouched
     expect(rules).not.toContain('daddr @agents');

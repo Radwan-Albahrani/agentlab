@@ -295,6 +295,14 @@ export const useAccounts = (name: string) =>
     refetchInterval: (q) => (q.state.data && signingIn(q.state.data) ? 2000 : 15_000),
   });
 
+/** The owner's T3 Connect link of one agent, looked at often while it is on its way. */
+export const useT3Link = (name: string) =>
+  useQuery({
+    queryKey: ['t3-link', name],
+    queryFn: () => api.t3Link(name),
+    refetchInterval: (q) => (['waiting', 'restarting'].includes(q.state.data?.state ?? '') ? 2000 : 15_000),
+  });
+
 export const useQaKits = (name: string) =>
   useQuery({
     queryKey: ['qa-kits', name],

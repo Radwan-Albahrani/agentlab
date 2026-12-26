@@ -484,44 +484,64 @@ the file system has it. Secrets of another person's companion or channel are not
    watcher runs each as `agentctl` in its own systemd unit, one at a time, with the log streamed back to the page.
 6. **T3 has its own sign-in too.** T3 only answers paired devices (bearer sessions from one-time pairing links), so
    even a routing mistake doesn't open someone's chats.
-   **T3 Connect is off** (`[t3] connect = false`, the default). T3 Connect is T3's cloud relay: a tunnel from the agent
-   to Cloudflare that any device signed in to the same personal T3 account reaches the agent through, without the gate,
+   **T3 Connect gives no way in unless an admin says so.** T3 Connect is T3's cloud relay: a tunnel from the agent to
+   Cloudflare that any device signed in to the same personal T3 account reaches the agent through, without the gate,
    Cloudflare Access, WARP posture, the per-person rules, admin revocation or the audit log: access would follow a T3
-   account, not the company's identity. Three layers keep it off, none of which changes agentlab's own routes (pairing,
-   Open T3, the companion bridge and the T3 desktop frontend never use T3 Connect, and linked environments are a
-   separate T3 setting that the policy leaves as it is):
+   account, not the company's identity. Its relay also carries T3's phone notifications, which need no way in.
+
+   | `connect`             | in the hub                      | the agent's policy | port 7844 | trusted devices |
+   | --------------------- | ------------------------------- | ------------------ | --------- | --------------- |
+   | `false`               | Off                             | denies T3 Connect  | dropped   | revoked         |
+   | `"publish"` (default) | Notifications only              | manages nothing    | dropped   | revoked         |
+   | `true`                | Notifications and remote access | manages nothing    | open      | kept            |
+
+   One source of truth, cluster.toml: an agent's own `[[agents]] t3_connect` when set, else `[t3] connect`, which also
+   covers agents added later. It goes either way (one person off while everyone else has notifications, or more than
+   everyone else). The hub's Manage agents page (admins only) queues `agentctl t3 set`, a job like any other;
+   `agentctl config` and `agentctl doctor` show the value in effect per agent. Allowing links nobody: each person signs
+   in to their own T3 account. The enforcement layers, none of which changes agentlab's own routes (pairing, Open T3,
+   the companion bridge and the T3 desktop frontend never use T3 Connect, and linked environments are a separate T3
+   setting that the policy leaves as it is):
    - **T3's managed policy.** The image ships `/etc/t3code/policy.json` (root-owned, 0644, the agent user can't write
      it): `{"schemaVersion": 1, "organization": "agentlab", "limits": {"connect": false}}`, and nothing else, so no other
-     T3 behaviour changes. T3 reads it at its start and enforces it for every client. Every agent also mounts
-     `<data>/rendered/t3` read-only over `/etc/t3code`, which `apply` fills with the policy the cluster asks (the same
-     text, or with `connect = true` a policy that manages nothing), so an agent on its own image gets it too. The setting
-     reaches the container as `AGENTLAB_T3_CONNECT`, so changing it recreates the agent's container at the next
-     `apply` or `update`, and T3 starts on the new policy. T3 refuses to start on a policy it can't read, so T3 must be a
-     release that has managed policies and `limits.connect` (0.1.7 or newer; before it T3 ignores the file, and the
-     firewall rule still stands), which every agent's tools updater keeps it at.
-   - **Notifications only** (`connect = "publish"`): T3's phone notifications and Live Activities go through the same relay
-     but need no tunnel (`t3 connect link --publish-only`). T3's policy limit is all or nothing, so this mounts the policy
-     that manages nothing, while the firewall rule stays and the watch goes on revoking devices: activity goes out (chat
-     and project titles, the model and what the chat is doing), and nothing comes in.
+     T3 behaviour changes. T3 reads it at its start and enforces it for every client. Every agent also mounts one of two
+     rendered folders read-only over `/etc/t3code` (`<data>/rendered/t3`, the same text, or `rendered/t3-open`, a policy
+     that manages nothing) by its effective value, so an agent on its own image gets it too. The value reaches the
+     container as `AGENTLAB_T3_CONNECT`, so a change recreates, at once, the containers of only the agents whose value
+     changed: a running chat stops, T3 picks it up again, and the hub says so before an admin confirms. T3 refuses to
+     start on a policy it can't read, so T3 must be a release that has managed policies and `limits.connect` (0.1.7 or
+     newer; before it T3 ignores the file, and the firewall rule still stands), which every agent's tools updater keeps
+     it at.
+   - **What the policy can say** (T3 0.1.18): `limits.connect` is a yes or no, and `limits.clients` without `remote`
+     also denies Connect (and every other remote client). Publishing agent activity and remote access are not managed
+     settings (`t3 policy settings` lists none for either), so no policy expresses "notifications only": the firewall
+     and the watch do.
+   - **Notifications only** (`"publish"`): T3's phone notifications and Live Activities go through the relay but need no
+     tunnel (`t3 connect link --publish-only`). Activity goes out (chat and project titles, the model and what the chat
+     is doing), and nothing comes in.
+   - **The person's own sign-in.** The Notifications page lists the viewer's agents with their link: Connect runs T3's
+     headless link in the agent (a sign-in link and a code, shown to the owner alone, admins included out; neither is
+     logged or stored), Disconnect stops publishing and signs out. T3 picks a new link up when it starts, so a job on
+     the agent's queue (no data) restarts T3 once no chat is running. Remote access is offered only where allowed.
    - **The agent's own watch** (`agent-t3-connect`, supervisord's `t3-connect`): when T3 Connect isn't allowed it revokes
      every device T3 Connect had trusted (`t3 auth connect-device revoke`), logging one line with the count and never a
      device, and writes `~/.config/agent/t3-connect.json` (on/off from `t3 status --json`, allowed, devices revoked), which
      the Accounts app puts in the agent's card. The hub shows a warning ("T3 Connect is on") for an agent where it is on
-     although the cluster doesn't allow it; `agentctl doctor` says the same per agent.
-   - **Off and on again.** Turning `connect` off unlinks every agent: T3 drops the link and its sign-in when it starts
-     on the policy (a `"publish"` link too), and allowing it again doesn't bring them back. So while it is allowed the
-     watch remembers each agent's link in the same state file, and marks it lost once it is turned off. Allowed again,
-     an agent that was linked and isn't asks its owner alone to relink: a row in Waiting on you and a card on the
-     agent's page with the command for its terminal (`t3 connect link --headless`, with `--publish-only` for
-     notifications, then a T3 restart); `agentctl doctor` warns too. An agent never linked, or unlinked by its person,
-     is asked nothing.
+     although its value doesn't allow it; `agentctl doctor` says the same per agent.
+   - **Off and on again.** Turning an agent off unlinks it: T3 drops the link and its sign-in when it starts on the
+     policy (a `"publish"` link too), and allowing it again doesn't bring them back. So while it is allowed the watch
+     remembers the agent's link in the same state file, and marks it lost once it is turned off. Allowed again, an
+     agent that was linked and isn't asks its owner alone to reconnect: a row in Waiting on you and a card on the
+     agent's page, both leading to the Notifications page; `agentctl doctor` warns too. An agent never linked, or
+     unlinked by its person, is asked nothing, and one that is off is asked nothing.
    - **The firewall.** The tunnel (`cloudflared`) leaves an agent on TCP and UDP port 7844, so the rules drop an agent's
-     packets to that port in the forward chain unless `[t3] connect = true`. The relay's own name (`relay.t3.codes`)
+     packets to that port in the forward chain unless that agent's value is `true`. The relay's own name (`relay.t3.codes`)
      shares Cloudflare's addresses with ordinary websites, so no address list could name it and none is kept.
      The agent user can reach root inside its container (it is in the `docker` group), so the policy file is a guardrail
      against a person turning T3 Connect on, not a wall against someone set on it; the firewall rule and the host's own
      gate are what stand outside the container. The host agent (`[host_agent]`, T3 on the host) is not an agent
      container and is not covered.
+
 7. **Volumes are the only folders agents share** (`[volumes.<name>]`, none by default): a host folder bind-mounted
    into the agents it names (every agent unless `owners` or `agents` narrow it), read-only unless `read_only = false`.
    A writable one may only go to one person's agents: what an agent writes there (a skill in `~/.agents`, a script)
@@ -1569,15 +1589,15 @@ Stacks (one Compose project / Coolify service each, so deploying one never resta
 
 ## Host services (systemd)
 
-| Unit                        | What                                                                                                                                                                                                                        |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `agentlab.slice`            | memory cap for all agents together, the host agent included (`limits.total_memory`; `"auto"` is RAM minus `limits.host_reserve`, whose default `"auto"` keeps 15% and at least 8 GiB)                                       |
-| `agentlab-disks.service`    | mounts the storage images (pool or per person) before Docker starts                                                                                                                                                         |
-| `agentlab-queue.service`    | the host's queue: Valkey on `/run/agentlab/queue.sock` (root only), data in `<data>/queues/host`                                                                                                                            |
-| `agentlab-throttle.service` | admission control for heavy jobs across all agents                                                                                                                                                                          |
-| `agentlab-watch.service`    | always-on watcher: usage, containers, events, the host API for the hub (`<data>/hub/host.sock`), agents' companion requests (within ~1 s), and the host queue's workers and schedules (below)                               |
-| `agentlab-firewall.service` | loads `<data>/rendered/firewall/agentlab.nft` (agents and their File Browser sidecars can't open connections to shared services or the host; agents can't reach T3 Connect's tunnel port 7844 unless `[t3] connect = true`) |
-| `cloudflared.service`       | the tunnel (token in `<data>/secrets/cloudflare-tunnel.token`)                                                                                                                                                              |
+| Unit                        | What                                                                                                                                                                                                                                   |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agentlab.slice`            | memory cap for all agents together, the host agent included (`limits.total_memory`; `"auto"` is RAM minus `limits.host_reserve`, whose default `"auto"` keeps 15% and at least 8 GiB)                                                  |
+| `agentlab-disks.service`    | mounts the storage images (pool or per person) before Docker starts                                                                                                                                                                    |
+| `agentlab-queue.service`    | the host's queue: Valkey on `/run/agentlab/queue.sock` (root only), data in `<data>/queues/host`                                                                                                                                       |
+| `agentlab-throttle.service` | admission control for heavy jobs across all agents                                                                                                                                                                                     |
+| `agentlab-watch.service`    | always-on watcher: usage, containers, events, the host API for the hub (`<data>/hub/host.sock`), agents' companion requests (within ~1 s), and the host queue's workers and schedules (below)                                          |
+| `agentlab-firewall.service` | loads `<data>/rendered/firewall/agentlab.nft` (agents and their File Browser sidecars can't open connections to shared services or the host; an agent can't reach T3 Connect's tunnel port 7844 unless its T3 Connect value is `true`) |
+| `cloudflared.service`       | the tunnel (token in `<data>/secrets/cloudflare-tunnel.token`)                                                                                                                                                                         |
 
 `agentlab-throttle.service` is sandboxed (systemd-analyze security 9.4 → 4.9): `ProtectSystem=strict` with write access only to
 the agents' folders (`<data>/agents`, `<data>/people`, each may be absent), `<data>/hub/watch` (the host program's

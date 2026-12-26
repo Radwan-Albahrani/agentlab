@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { ChannelId, Triggers } from './channels.ts';
 import { call, Done } from './rpc.ts';
 import { SIZE_PATTERN } from './size-rules.ts';
+import { T3_CHOICES } from './t3-connect-rules.ts';
 import { T3Frontend } from './t3-frontend.ts';
 
 // Values that end up on agentctl's command line: each fully matched, so none can be read as an option.
@@ -54,6 +55,10 @@ export const Manage = z.discriminatedUnion('op', [
     .object({ op: z.literal('agent.set'), id: AgentId, memory: Memory.optional(), cpus: Cpus.optional() })
     .refine((m) => m.memory !== undefined || m.cpus !== undefined, 'nothing to change'),
   z.object({ op: z.literal('agent.remove'), id: AgentId, deleteData: z.boolean() }),
+  // what everyone may use T3 Connect for, or with an id that agent's own setting
+  z
+    .object({ op: z.literal('t3.set'), id: AgentId.optional(), connect: z.enum([...T3_CHOICES, 'default']) })
+    .refine((m) => m.connect !== 'default' || m.id !== undefined, 'only an agent has a default to go back to'),
   z
     .object({
       op: z.literal('storage.set'),

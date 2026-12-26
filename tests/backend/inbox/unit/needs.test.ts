@@ -248,14 +248,16 @@ describe('needs', () => {
 
   test('an agent T3 unlinked asks its owner to relink, and nobody else, admins included', async () => {
     const rows = async (email: string): Promise<Json[]> =>
-      ((await overview(as(email))) as { needs: Json[] }).needs.filter((n) => String(n['title']).includes('relink'));
+      ((await overview(as(email))) as { needs: Json[] }).needs.filter((n) =>
+        String(n['title']).includes('reconnect T3'),
+      );
     t.up.t3Connect = {
       admin: { on: true, allowed: true, revoked: 0 },
       sara: { on: false, allowed: true, revoked: 0, relink: 'publish_only' },
     };
     expect(await rows('admin@example.com')).toEqual([]);
     const [mine, ...rest] = await rows('sara@example.com');
-    expect([mine?.['title'], mine?.['to'], rest]).toEqual(['sara: relink T3 Connect', '/agents/sara', []]);
+    expect([mine?.['title'], mine?.['to'], rest]).toEqual(['sara: reconnect T3 Connect', '/notifications', []]);
     expect(String(mine?.['detail'])).toStartWith('Phone notifications through T3 stopped');
     expect((await agent(as('sara@example.com'), 'sara'))['t3Relink']).toBe('publish_only');
     expect((await agent(as('admin@example.com'), 'sara'))['t3Relink']).toBeUndefined();

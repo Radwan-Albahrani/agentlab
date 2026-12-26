@@ -1,8 +1,9 @@
-// T3 Connect (T3's cloud relay, which skips the gate) is off in every agent unless [t3] connect allows it: the setting's
-// parsing, the policy file and mount each agent gets, the firewall rule, and the agent image's own files.
+// T3 Connect (T3's cloud relay, which skips the gate): what [t3] connect and an agent's own t3_connect allow, the policy
+// file and mount each agent gets, the firewall rule, and the agent image's own files.
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { readFileSync, statSync } from 'node:fs';
 import { Effect } from 'effect';
+import { t3ConnectFor } from '@agentlab/platform/cluster';
 import { render, type StacksRenderService } from '#agentctl/src/features/stacks/index.ts';
 import * as config from '#tests/agentctl/support/config.ts';
 import { at, BASE, problems, quiet, resolve } from '#tests/agentctl/support/helpers.ts';
@@ -20,89 +21,155 @@ afterEach(() => {
 const REPO = `${import.meta.dir}/../../../..`;
 const image = (name: string): string => readFileSync(`${REPO}/image/${name}`, 'utf8');
 const rendering: typeof StacksRenderService.Service = stacksOver(utilWith()).render;
-const allowed = (): config.Cluster => resolve(BASE, { t3__connect: true });
+const off = (): config.Cluster => resolve(BASE, { t3__connect: false });
+const remote = (): config.Cluster => resolve(BASE, { t3__connect: true });
 const publishing = (): config.Cluster => resolve(BASE, { t3__connect: 'publish' });
+// BASE with sara's own setting over the cluster's
+const saraSet = (own: string, everyone: boolean | string): config.Cluster =>
+  resolve(BASE.replace('id = "sara"', `id = "sara"\nt3_connect = ${own}`), { t3__connect: everyone });
+
+const volumesOf = (cfg: config.Cluster, i: number): unknown =>
+  at(Effect.runSync(rendering.agent(cfg, cfg.agents[i] as config.AgentCfg)), 'services', 'agent', 'volumes');
+const envOf = (cfg: config.Cluster, i: number): unknown =>
+  at(
+    Effect.runSync(rendering.agent(cfg, cfg.agents[i] as config.AgentCfg)),
+    'services',
+    'agent',
+    'environment',
+    'AGENTLAB_T3_CONNECT',
+  );
+const tunnelRule = (cfg: config.Cluster): string =>
+  render
+    .firewall(cfg)
+    .split('\n')
+    .find((l) => l.includes('th dport 7844 counter drop')) ?? '';
 
 describe('[t3] connect', () => {
-  test('is off unless the cluster says true, and says so in cluster.json', () => {
-    expect(resolve(BASE).t3.connect).toBe(false);
-    expect(allowed().t3.connect).toBe(true);
-    const json = JSON.parse(config.toJson(resolve(BASE))) as { t3: { connect: boolean } };
-    expect(json.t3).toEqual({ connect: false });
-  });
-
-  test('"publish" allows only the publishing: T3’s policy lets it link, and the tunnel stays shut', () => {
-    const cfg = publishing();
-    expect(cfg.t3.connect).toBe('publish');
-    expect(render.t3Policy(cfg)).toBe(render.t3Policy(allowed()));
-    expect(render.firewall(cfg)).toBe(render.firewall(resolve(BASE)));
+  test('allows notifications only unless the cluster says otherwise, and says so in cluster.json', () => {
+    expect(resolve(BASE).t3.connect).toBe('publish');
+    expect(off().t3.connect).toBe(false);
+    expect(remote().t3.connect).toBe(true);
+    const json = JSON.parse(config.toJson(resolve(BASE))) as { t3: { connect: string } };
+    expect(json.t3).toEqual({ connect: 'publish' });
   });
 
   test('takes true, false or "publish" only, and no other key', () => {
     for (const bad of ['yes', 1, 'true']) expect(problems(BASE, { t3__connect: bad })).toContain('[t3] connect');
     expect(problems(BASE, { t3__relay: true })).toContain("unknown key 'relay'");
   });
+
+  test('an agent’s own t3_connect goes over the cluster’s, for that agent alone', () => {
+    const cfg = saraSet('true', false);
+    expect(cfg.agents.map((a) => t3ConnectFor(cfg, a))).toEqual([true, false]);
+    expect(problems(BASE.replace('id = "sara"', 'id = "sara"\nt3_connect = "on"'))).toContain('t3_connect must be');
+  });
 });
 
 describe('the policy T3 reads at its start', () => {
-  test('turns T3 Connect off and manages nothing else', () => {
-    expect(JSON.parse(render.t3Policy(resolve(BASE)))).toEqual({
+  test('turns T3 Connect off and manages nothing else, or manages nothing at all', () => {
+    expect(JSON.parse(render.t3Policy(false))).toEqual({
       schemaVersion: 1,
       organization: 'agentlab',
       limits: { connect: false },
     });
+    expect(JSON.parse(render.t3Policy(true))).toEqual({ schemaVersion: 1, organization: 'agentlab' });
+    expect(render.t3Policy('publish')).toBe(render.t3Policy(true));
   });
 
-  test('manages nothing at all when the cluster allows T3 Connect', () => {
-    expect(JSON.parse(render.t3Policy(allowed()))).toEqual({ schemaVersion: 1, organization: 'agentlab' });
+  test('both are rendered, and each agent mounts read-only the one it may use', () => {
+    const files = Effect.runSync(rendering.allFiles(off()));
+    expect(files.get('t3/policy.json')).toBe(render.t3Policy(false));
+    expect(files.get('t3-open/policy.json')).toBe(render.t3Policy(true));
+    const cfg = saraSet('"publish"', false);
+    expect(volumesOf(cfg, 0)).toContain(`${cfg.data}/rendered/t3-open:/etc/t3code:ro`);
+    expect(volumesOf(cfg, 1)).toContain(`${cfg.data}/rendered/t3:/etc/t3code:ro`);
   });
 
-  test('is rendered for both settings, where every agent mounts it read-only over the image’s own', () => {
-    for (const [cfg, text] of [
-      [resolve(BASE), render.t3Policy(resolve(BASE))],
-      [allowed(), render.t3Policy(allowed())],
+  test('reaches each container as its own environment, so the next apply recreates only those that changed', () => {
+    expect([envOf(off(), 0), envOf(remote(), 0), envOf(publishing(), 0)]).toEqual(['', '1', 'publish']);
+    const one = saraSet('true', 'publish');
+    expect([envOf(one, 0), envOf(one, 1)]).toEqual(['1', 'publish']);
+    const same = publishing();
+    expect(volumesOf(one, 1)).toEqual(volumesOf(same, 1));
+    expect(envOf(one, 1)).toBe(envOf(same, 1));
+  });
+});
+
+describe('one person’s own setting, either way', () => {
+  const mount = (cfg: config.Cluster, i: number, folder: string): void => {
+    expect(volumesOf(cfg, i)).toContain(`${cfg.data}/rendered/${folder}:/etc/t3code:ro`);
+  };
+
+  test('off for one while everyone else has notifications: the deny policy, no link to make, the port shut', () => {
+    const cfg = saraSet('false', 'publish');
+    expect([envOf(cfg, 0), envOf(cfg, 1)]).toEqual(['', 'publish']);
+    mount(cfg, 0, 't3');
+    mount(cfg, 1, 't3-open');
+    expect(tunnelRule(cfg)).toContain('ip saddr @agents meta');
+  });
+
+  test('more for one while everyone else is off: the others keep the deny policy', () => {
+    for (const [own, env] of [
+      ['"publish"', 'publish'],
+      ['true', '1'],
     ] as const) {
-      expect(Effect.runSync(rendering.allFiles(cfg)).get('t3/policy.json')).toBe(text);
-      for (const a of cfg.agents) {
-        const doc = Effect.runSync(rendering.agent(cfg, a));
-        expect(at(doc, 'services', 'agent', 'volumes')).toContain(`${cfg.data}/rendered/t3:/etc/t3code:ro`);
-      }
+      const cfg = saraSet(own, false);
+      expect([envOf(cfg, 0), envOf(cfg, 1)]).toEqual([env, '']);
+      mount(cfg, 0, 't3-open');
+      mount(cfg, 1, 't3');
+      expect(tunnelRule(cfg)).not.toBe('');
     }
   });
 
-  test('reaches the container as a changed environment, so the next apply recreates it', () => {
-    const env = (cfg: config.Cluster): unknown => {
-      const a = cfg.agents[0] as config.AgentCfg;
-      return at(Effect.runSync(rendering.agent(cfg, a)), 'services', 'agent', 'environment', 'AGENTLAB_T3_CONNECT');
-    };
-    expect(env(resolve(BASE))).toBe('');
-    expect(env(allowed())).toBe('1');
-    expect(env(publishing())).toBe('publish');
+  test('a person added later follows everyone', () => {
+    const added = `${BASE.replace('id = "sara"', 'id = "sara"\nt3_connect = false')}
+[[agents]]
+id = "kim"
+owner = "kim@example.com"
+`;
+    for (const everyone of [false, 'publish', true] as const) {
+      const cfg = resolve(added, { t3__connect: everyone });
+      const kim = cfg.agents.find((a) => a.id === 'kim') as config.AgentCfg;
+      expect(t3ConnectFor(cfg, kim)).toBe(everyone);
+    }
   });
 });
 
 describe('the firewall', () => {
-  const rule = 'th dport 7844 counter drop';
+  test('stops every agent reaching the tunnel (port 7844, TCP and UDP) with off or notifications only', () => {
+    for (const cfg of [off(), publishing()]) {
+      const line = tunnelRule(cfg);
+      expect(line).toContain('ip saddr @agents meta l4proto { tcp, udp }');
+      const rules = render.firewall(cfg);
+      expect(rules.indexOf(line)).toBeGreaterThan(rules.indexOf('chain forward'));
+    }
+    expect(render.firewall(publishing())).toBe(render.firewall(off()));
+    expect(render.firewall(remote())).not.toContain('7844');
+  });
 
-  test('stops agents reaching T3 Connect’s tunnel (Cloudflare’s port 7844, TCP and UDP) unless the cluster allows it', () => {
-    const rules = render.firewall(resolve(BASE));
-    const line = rules.split('\n').find((l) => l.includes(rule)) ?? '';
-    expect(line).toContain('ip saddr @agents meta l4proto { tcp, udp }');
-    // it sits in the forward chain, where an agent's traffic to the internet passes
-    expect(rules.indexOf(line)).toBeGreaterThan(rules.indexOf('chain forward'));
-    expect(render.firewall(allowed())).not.toContain('7844');
+  test('opens the port for an agent allowed remote access, and for no other', () => {
+    for (const everyone of [false, 'publish']) {
+      const cfg = saraSet('true', everyone);
+      expect(tunnelRule(cfg)).toContain(
+        `ip saddr @agents ip saddr != { ${config.agentIp(cfg.agents[0] as config.AgentCfg)} } meta`,
+      );
+    }
+    const closed = saraSet('false', true);
+    const omar = config.agentIp(closed.agents[1] as config.AgentCfg);
+    expect(tunnelRule(closed)).toContain(`ip saddr != { ${omar} }`);
+    expect(tunnelRule(closed)).not.toContain(config.agentIp(closed.agents[0] as config.AgentCfg));
   });
 
   test('changes nothing else in the rules', () => {
     const lines = (cfg: config.Cluster) => render.firewall(cfg).split('\n');
-    const closed = lines(resolve(BASE)).filter((l) => !l.includes(rule));
-    expect(closed).toEqual(lines(allowed()));
+    const closed = lines(off()).filter((l) => !l.includes('7844'));
+    expect(closed).toEqual(lines(remote()));
   });
 });
 
 describe('the agent image', () => {
   test('ships T3’s policy, root-owned and read-only to the agent: T3 Connect off, nothing else', () => {
-    expect(JSON.parse(image('t3-policy.json'))).toEqual(JSON.parse(render.t3Policy(resolve(BASE))));
+    expect(JSON.parse(image('t3-policy.json'))).toEqual(JSON.parse(render.t3Policy(false)));
     const dockerfile = image('Dockerfile');
     expect(dockerfile).toContain('COPY --chmod=644 image/t3-policy.json /etc/t3code/policy.json');
     expect(dockerfile).toMatch(/install -d -m 755 [^\n]*\/etc\/t3code /);

@@ -237,18 +237,32 @@ describe('DoctorStacks', () => {
     }
 
     test('warns for each agent whose T3 Connect is on while the cluster does not allow it', async () => {
-      const got = await checked(resolve(BASE), { 'sara-c': status(true), 'omar-c': status(false) });
+      const off = resolve(BASE, { t3__connect: false });
+      const got = await checked(off, { 'sara-c': status(true), 'omar-c': status(false) });
       expect(got.map((i) => [i.id, i.ok, i.severity])).toEqual([
         ['t3-connect-sara', false, 'warning'],
         ['t3-connect-omar', true, 'ok'],
       ]);
-      expect(got[0]?.message).toContain('sara: T3 Connect is on');
+      expect(got[0]?.message).toContain('but it is on');
       expect(got[0]?.fix).toContain('agentctl update --resume');
+      expect(got[1]?.message).toBe('omar: T3 Connect "Off" (same as everyone)');
     });
 
     test('a null answer is off, and an agent whose T3 does not answer or is not running says nothing', async () => {
-      const got = await checked(resolve(BASE), { 'sara-c': status(null), 'omar-c': 'not json' });
+      const off = resolve(BASE, { t3__connect: false });
+      const got = await checked(off, { 'sara-c': status(null), 'omar-c': 'not json' });
       expect(got.map((i) => [i.id, i.ok])).toEqual([['t3-connect-sara', true]]);
+    });
+
+    test('checks each agent against its own setting', async () => {
+      const cfg = resolve(BASE.replace('id = "sara"', 'id = "sara"\nt3_connect = false'));
+      const got = await checked(cfg, { 'sara-c': status(true) });
+      expect(got.map((i) => [i.id, i.ok])).toEqual([
+        ['t3-connect-sara', false],
+        ['t3-connect-omar', true],
+      ]);
+      expect(got[0]?.message).toContain('(its own setting)');
+      expect(got[1]?.message).toBe('omar: T3 Connect "Notifications only" (same as everyone)');
     });
 
     test('with T3 Connect allowed, warns only for an agent T3 unlinked while it was off', async () => {
@@ -260,7 +274,8 @@ describe('DoctorStacks', () => {
         ['t3-connect-omar', true, 'ok'],
       ]);
       expect(got[0]?.fix).toContain('on the hub');
-      expect(await checked(allowed, {})).toEqual([]); // no state written: never linked, or not running
+      const unread = await checked(allowed, {}); // no state written: never linked
+      expect(unread.map((i) => i.ok)).toEqual([true, true]);
     });
   });
 });

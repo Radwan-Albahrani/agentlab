@@ -99,6 +99,7 @@ owner = "admin@example.com"
 id = "sara"
 owner = "sara@example.com"
 memory = "16g" # optional overrides: memory, cpus, hostname, image
+# t3_connect = false               # this agent's own T3 Connect value, over [t3] connect below
 # color = "teal"                   # the hub's colour for this agent: green, pink, violet, amber, sky, red, teal or indigo
 # gpu = true                       # this host's NVIDIA GPU for the agent's own programs (CUDA, NVENC); on Linux apply again after a driver upgrade
 
@@ -211,11 +212,13 @@ project = "agentlab"
 # agent = "admin"
 
 [t3]
-# true: agents may use T3 Connect (T3's cloud relay). Off by default: it reaches an agent through a personal T3 account,
-# skipping the gate (your sign-in, WARP posture, per-person rules, revocation and the audit log). Takes effect at the next apply.
-# "publish": only T3's phone notifications and Live Activities, with no way in: each person runs
-# `t3 connect link --publish-only` and then `t3 connect publish` in their agent's terminal. Chat and project titles go to T3's relay.
-connect = false
+# What agents may use T3 Connect (T3's cloud relay) for; an agent's own `t3_connect` goes over it. Also set in the hub
+# (Manage agents) or with `agentctl t3 set`. Allowing links nobody: each person signs in on the hub's Notifications page.
+# "publish" (default): only T3's phone notifications and Live Activities, no way in. Chat and project titles go to T3's relay.
+# true: also remote access, which reaches an agent through a personal T3 account, skipping the gate (your sign-in, WARP
+# posture, per-person rules, revocation and the audit log).
+# false: off. Takes effect at the next apply.
+connect = "publish"
 
 [companion_policy] # each agent creates and controls its own companions
 self_service = true

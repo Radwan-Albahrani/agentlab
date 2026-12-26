@@ -6,10 +6,12 @@ import {
   HUB_WARP_IP,
   hubUrls,
   sharedName,
+  t3ConnectFor,
   t3FrontendAccess,
   tailnetHttpsPorts,
   type T3FrontendRoute,
 } from '@agentlab/platform/cluster';
+import type { T3Allowed } from '@agentlab/core/t3-connect-rules';
 import { KEYS_DIR as ACCOUNTS_KEYS } from '@agentlab/core/accounts';
 import { RELAY_PATH_PATTERN } from '@agentlab/core/local-rules';
 import { createHash } from 'node:crypto';
@@ -131,18 +133,21 @@ const T3_FRONTEND_PORT = 8080;
 export const AGENT_QUEUE_SOCKET = '/run/agent/queue.sock'; // inside the agent container (supervisord's `queue`)
 
 // T3 reads its managed policy at start: the image ships the one that turns T3 Connect off (image/t3-policy.json), and
-// every agent mounts this folder (rendered/t3, read-only) over /etc/t3code with the policy the cluster's [t3] connect asks.
+// every agent mounts one of two rendered folders (read-only) over /etc/t3code, by what it may use T3 Connect for.
 export const T3_POLICY_DIR = '/etc/t3code';
 // T3 Connect's tunnel (cloudflared) dials Cloudflare's edge on this port, TCP and UDP, whatever the address.
 export const T3_CONNECT_PORT = 7844;
 
-// T3's policy file: T3 Connect off, or (when the cluster allows it, or only its publishing: T3's limit is all or nothing,
-// so the firewall keeps the tunnel shut) a policy that manages nothing.
-export function t3Policy(cfg: Cluster): string {
+// The rendered folder of the policy: `t3` turns T3 Connect off, `t3-open` manages nothing.
+const t3PolicyFolder = (allowed: T3Allowed): string => (allowed ? 't3-open' : 't3');
+
+// T3's policy file: T3 Connect off, or (when it is allowed, or only its publishing: T3's limit is all or nothing, so
+// the firewall keeps the tunnel shut) a policy that manages nothing.
+export function t3Policy(allowed: T3Allowed): string {
   const policy = {
     schemaVersion: 1,
     organization: 'agentlab',
-    ...(cfg.t3.connect ? {} : { limits: { connect: false } }),
+    ...(allowed ? {} : { limits: { connect: false } }),
   };
   return `${JSON.stringify(policy, null, 2)}\n`;
 }
@@ -702,6 +707,7 @@ export function agent(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
   const { data } = cfg;
   const aid = a.id;
   const home = a.path;
+  const t3 = t3ConnectFor(cfg, a);
   const env: Record<string, string> = {
     AGENT_ID: aid,
     AGENT_OWNER: a.owner,
@@ -726,14 +732,14 @@ export function agent(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
     AGENTLAB_UPDATE_HOURS: g(cfg.updates.agent_tools_hours),
     AGENTLAB_UPDATE_WAIT_HOURS: g(cfg.updates.wait_hours),
     AGENTLAB_ON_BUSY: cfg.updates.on_busy,
-    // whether the cluster allows T3 Connect: a change recreates the container, so T3 starts on the new policy
-    AGENTLAB_T3_CONNECT: cfg.t3.connect === 'publish' ? 'publish' : cfg.t3.connect ? '1' : '',
+    // what this agent may use T3 Connect for: a change recreates the container, so T3 starts on the new policy
+    AGENTLAB_T3_CONNECT: t3 === 'publish' ? 'publish' : t3 ? '1' : '',
     TZ: cfg.timezone,
   };
   const devices = ['/dev/fuse', '/dev/net/tun'];
   const volumes = [
     `${home}/home:/home/agent`,
-    `${data}/rendered/t3:${T3_POLICY_DIR}:ro`,
+    `${data}/rendered/${t3PolicyFolder(t3)}:${T3_POLICY_DIR}:ro`,
     `${home}/workspace:/workspace`,
     `${home}/linuxbrew:/home/linuxbrew`,
     `${data}/${APPROVERS_DIR}/${aid}:${APPROVERS_MOUNT}:ro`,
@@ -1209,11 +1215,13 @@ export function firewall(cfg: Cluster): string {
       'comment "agents: no tailnet HTTPS of this machine"\n';
   }
   // T3 Connect: its tunnel leaves an agent on one port (the relay's own name shares Cloudflare's addresses with
-  // ordinary websites, so no address list could name it), which agents may not use unless the cluster allows T3 Connect.
-  if (cfg.t3.connect !== true) {
+  // ordinary websites, so no address list could name it), which only an agent allowed remote access may use.
+  const remote = cfg.agents.filter((a) => t3ConnectFor(cfg, a) === true);
+  if (remote.length < cfg.agents.length || cfg.t3.connect !== true) {
+    const except = remote.length ? ` ip saddr != { ${remote.map(agentIp).join(', ')} }` : '';
     forward +=
-      `        ip saddr @agents meta l4proto { tcp, udp } th dport ${T3_CONNECT_PORT} counter drop ` +
-      'comment "T3 Connect: its tunnel is off unless [t3] connect = true"\n';
+      `        ip saddr @agents${except} meta l4proto { tcp, udp } th dport ${T3_CONNECT_PORT} counter drop ` +
+      'comment "T3 Connect: its tunnel is off unless the agent may use it for remote access"\n';
   }
   // NetBird ingress: the edge's ports take new connections from the NetBird interface (and the cluster's own
   // networks) alone, since the gate trusts the source address to be a peer's
@@ -1257,7 +1265,8 @@ export function allFiles(cfg: Cluster, reads: Reads): Map<string, string> {
     ['cluster.json', toJson(cfg)],
     ['edge/dynamic.yml', dump(edge(cfg), GENERATED)],
     ['firewall/agentlab.nft', firewall(cfg)],
-    ['t3/policy.json', t3Policy(cfg)],
+    ['t3/policy.json', t3Policy(false)],
+    ['t3-open/policy.json', t3Policy(true)],
   ]);
   for (const [stack, [kind, key]] of stacks(cfg)) {
     out.set(

@@ -3,9 +3,14 @@
 import { Layer } from 'effect';
 import { SignInsController } from './controller.ts';
 import { SignInsService } from './service.ts';
+import { SignInsT3Service } from './t3.service.ts';
 
-// What the Accounts entry needs: the agent's context and its index queue.
-export const SignInsLayer = SignInsController.layer.pipe(Layer.provideMerge(SignInsService.layer));
+// What the Accounts entry needs: the agent's context, its index and agent queues and the runner.
+export const SignInsLayer = SignInsController.layer.pipe(
+  Layer.provideMerge(Layer.mergeAll(SignInsService.layer, SignInsT3Service.layer)),
+);
+export { SignInsT3Service } from './t3.service.ts';
+export { t3Link } from './utils/defs.ts';
 
 export { SignInsCardService } from './card.service.ts';
 export { SignInsController } from './controller.ts';

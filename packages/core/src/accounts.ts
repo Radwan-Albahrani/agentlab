@@ -10,6 +10,7 @@ import { ModelSettings, ModelsView } from './models.ts';
 import { QaKitAct, QaKitNow, QaKits } from './qa-kits.ts';
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
+import { T3_CHOICES } from './t3-connect-rules.ts';
 import { fromWireSeconds, fromWireSecondsOrNull } from './wire-time.ts';
 
 export const PORT = 8790;
@@ -287,6 +288,24 @@ export type AgentCompanion = AgentCompanions['companions'][number];
 
 const Message = z.object({ message: z.string() }); // '' when it simply worked
 
+// The owner's link of this agent to T3 Connect. url, code and screen are the running sign-in's, the owner's alone.
+export const T3Link = z.object({
+  allowed: z.enum(T3_CHOICES), // what this agent may use it for
+  // restarting: signed in, linked once T3 restarts (which waits for running chats)
+  state: z.enum(['off', 'none', 'waiting', 'restarting', 'connected', 'failed']),
+  mode: z.enum(T3_LINK_MODES).nullable(), // how it is linked
+  url: z.string(),
+  code: z.string(),
+  screen: z.string(),
+});
+export type T3Link = z.infer<typeof T3Link>;
+
+export const T3LinkAct = z.object({
+  action: z.enum(['connect', 'cancel', 'disconnect']),
+  how: z.enum(['publish', 'remote']).default('publish'),
+});
+export type T3LinkAct = z.input<typeof T3LinkAct>;
+
 // A pairing link for a browser or the T3 app, or why none can be made.
 export const PairLink = z.discriminatedUnion('available', [
   z.object({
@@ -319,6 +338,8 @@ export const accounts = {
     output: z.union([Flow, LoginState]),
   }),
   summary: call({ method: 'GET', path: '/api/summary', input: z.object({}), output: Summary }),
+  t3Link: call({ method: 'GET', path: '/api/t3-connect', input: z.object({}), output: T3Link }),
+  t3LinkAct: call({ method: 'POST', path: '/api/t3-connect', input: T3LinkAct, output: Message }),
   // the owner's repositories with their QA kits, and Make or Stop on one (message: '' when done, else why not)
   qaKits: call({ method: 'GET', path: '/api/qa-kits', input: z.object({}), output: QaKits }),
   qaKitNow: call({ method: 'GET', path: '/api/qa-kits/now', input: z.object({}), output: QaKitNow }),

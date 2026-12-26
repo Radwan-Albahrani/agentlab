@@ -65,7 +65,7 @@ describe('architecture', () => {
     // scripts/boundaries.ts also holds every name the hub's contracts export to this
     expect(offenders(/\btype\s+Tone\s*=/)).toEqual([]);
     const value =
-      /^(?:import|export)\s+(?!type\b)[^;]*from\s+'@agentlab\/(?!core\/(?:[a-z]+-rules|chat-apps|emoji)'|ui(?:\/[\w.]+)?')[^']+';$/m;
+      /^(?:import|export)\s+(?!type\b)[^;]*from\s+'@agentlab\/(?!core\/(?:[a-z0-9-]+-rules|chat-apps|emoji)'|ui(?:\/[\w.]+)?')[^']+';$/m;
     expect(offenders(value)).toEqual([]);
   });
 

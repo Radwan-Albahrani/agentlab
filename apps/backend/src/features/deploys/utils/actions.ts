@@ -6,7 +6,8 @@ import { RESERVE } from '@agentlab/core/host';
 import { EMAIL, ID, RESERVED } from '@agentlab/core/names';
 import { emailKey } from '@agentlab/core/person-rules';
 import { SIZE } from '@agentlab/core/size-rules';
-import { agents, companions } from '@agentlab/platform/cluster';
+import { T3_CHOICES } from '@agentlab/core/t3-connect-rules';
+import { agents, companions, isHostAgent } from '@agentlab/platform/cluster';
 import { fixedOwner } from '@/features/agents/index.ts';
 import type { Ctx, ViewServices } from '@/features/display/index.ts';
 import { Refusal } from '@/core/answer.ts';
@@ -72,6 +73,17 @@ export async function manage(h: ViewServices, ctx: Ctx, what: string, b: Json): 
   if (tied.length) throw new Refusal(`${aid} has companions (${tied.join(', ')}): remove them first, on their pages.`);
   await h.host.manage(by, { op: 'agent.remove', id: aid, deleteData });
   return `Removing ${aid}.`;
+}
+
+// What everyone, or with an id one agent, may use T3 Connect for.
+export async function t3Set(h: ViewServices, ctx: Ctx, b: Json): Promise<string> {
+  await h.host.needWatcher();
+  const id = str(b['id']).trim().toLowerCase();
+  const connect = [...T3_CHOICES, 'default' as const].find((c) => c === str(b['connect']));
+  if (id && (!agents(ctx.cluster).has(id) || isHostAgent(ctx.cluster, id))) throw new Refusal('Unknown agent.');
+  if (!connect || (connect === 'default' && !id)) throw new Refusal('Unknown T3 Connect setting.');
+  await h.host.manage(ctx.viewer.email, { op: 't3.set', ...(id ? { id } : {}), connect });
+  return `Changing T3 Connect for ${id || 'everyone'}; an agent it changes restarts.`;
 }
 
 export async function diskSizes(h: ViewServices, ctx: Ctx, b: Json): Promise<string> {

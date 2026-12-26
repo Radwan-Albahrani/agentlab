@@ -1,6 +1,6 @@
 #!/bin/bash
-# T3 Connect (T3's cloud relay, which skips the gate) is off in every agent unless the cluster allows it ([t3] connect,
-# AGENTLAB_T3_CONNECT). T3 enforces that from /etc/t3code/policy.json; this does what the policy can't: it revokes the
+# What this agent may use T3 Connect (T3's cloud relay, which skips the gate) for is AGENTLAB_T3_CONNECT, from its own
+# setting or the cluster's. T3 enforces "off" from /etc/t3code/policy.json; this does what the policy can't: it revokes the
 # devices T3 Connect already trusted, and keeps what the hub shows in ~/.config/agent/t3-connect.json (T3 Connect on or
 # off, allowed by the cluster, devices revoked since this started). Its log never names a device. "publish" allows only
 # sending agent activity (phone notifications): the firewall keeps the tunnel shut, and the devices are revoked here too.
@@ -85,11 +85,11 @@ look() {
   on=$(jq -r 'if .connect.enabled == true then "true" else "false" end' <<<"${status}" 2>/dev/null) || return 1
   [ -n "${on}" ] || return 1
   if ${allowed} && ! ${publish}; then
-    ${first} && log "T3 Connect is allowed by the cluster ([t3] connect = true)"
+    ${first} && log "T3 Connect is allowed for this agent, remote access too"
   else
     n=$(revoke_all) || return 1
     revoked=$((revoked + n))
-    if ${first} || [ "${n}" -gt 0 ]; then log "T3 Connect is ${off} for this cluster: revoked ${n} device(s)"; fi
+    if ${first} || [ "${n}" -gt 0 ]; then log "T3 Connect is ${off} for this agent: revoked ${n} device(s)"; fi
   fi
   first=false
   record

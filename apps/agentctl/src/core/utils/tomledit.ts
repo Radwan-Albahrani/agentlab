@@ -85,7 +85,7 @@ export function removeAgent(text: string, agentId: string): string {
 }
 
 // Set `key = value` in that agent's [[agents]] block, or drop the key when value is null.
-export function setAgentKey(text: string, agentId: string, key: string, val: string | number | null): string {
+export function setAgentKey(text: string, agentId: string, key: string, val: string | number | boolean | null): string {
   const lines = splitLines(text);
   for (const [start, last] of blocks(lines, 'agents')) {
     if (value(lines, start, last, 'id') !== agentId) continue;

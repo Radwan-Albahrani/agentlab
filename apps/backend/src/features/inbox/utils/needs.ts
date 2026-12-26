@@ -471,13 +471,13 @@ function* t3Connect(summaries: Map<string, Summary | null>): Generator<Need> {
   for (const [name, s] of summaries) {
     const c = s?.t3Connect;
     if (c?.relink) {
-      const to = `/agents/${name}`;
+      const to = '/notifications';
       const why =
         c.relink === 'publish_only'
-          ? 'Phone notifications through T3 stopped when T3 Connect was turned off. Open it for the command.'
-          : 'T3 unlinked it when T3 Connect was turned off, so your T3 app can’t reach it. Open it for the command.';
-      const title = `${name}: relink T3 Connect`;
-      yield item(`own.${name}`, 'warn', 'key', title, why, [link('Open', to, 'arrow')], { to });
+          ? 'Phone notifications through T3 stopped when T3 Connect was turned off.'
+          : 'T3 unlinked it when T3 Connect was turned off, so your T3 app can’t reach it.';
+      const title = `${name}: reconnect T3 Connect`;
+      yield item(`own.${name}`, 'warn', 'key', title, why, [link('Connect', to, 'arrow')], { to });
     }
     if (!c?.on || c.allowed) continue;
     yield item(
