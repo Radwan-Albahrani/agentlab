@@ -140,7 +140,7 @@ describe.skipIf(!socket)('the Accounts app', () => {
         byName: 'Idris',
       },
     };
-    expect(handlers?.runMention(input)).rejects.toMatchObject({ status: 403 });
+    await expect(handlers?.runMention(input)).rejects.toMatchObject({ status: 403 });
     expect(await queues.docket.getJob('mention-m1')).toBeUndefined();
   });
 });

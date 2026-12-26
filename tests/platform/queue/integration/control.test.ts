@@ -145,7 +145,7 @@ describe.skipIf(!socket)('job controls on a real queue', () => {
       (gone) => gone,
     );
     expect(await add(queue, work, { n: 3 }, { jobId: 'a-1' })).toBeNull();
-    expect(retryJob(queue, 'a-1', 'owner@x.io')).rejects.toBeInstanceOf(Refused);
+    await expect(retryJob(queue, 'a-1', 'owner@x.io')).rejects.toBeInstanceOf(Refused);
   }, 30_000);
 
   test("a cancel made in another process reaches the running job through the worker's look", async () => {
@@ -220,7 +220,7 @@ describe.skipIf(!socket)('job controls on a real queue', () => {
     expect(await stateIn(queue, waiting.id ?? '')).toBe('paused');
     await resumeJob(queue, delayed.id ?? '', 'owner@x.io'); // back to its minute
     expect(await stateIn(queue, delayed.id ?? '')).toBe('delayed');
-    expect(resumeJob(queue, delayed.id ?? '', 'owner@x.io')).rejects.toThrow('It is not paused.');
+    await expect(resumeJob(queue, delayed.id ?? '', 'owner@x.io')).rejects.toThrow('It is not paused.');
     await resumeJob(queue, waiting.id ?? '', 'owner@x.io');
     await until(
       () => waiting.getState(),
@@ -243,7 +243,7 @@ describe.skipIf(!socket)('job controls on a real queue', () => {
       () => job.getState(),
       (s) => s === 'active',
     );
-    expect(pauseJob(queue, job.id ?? '', 'owner@x.io')).rejects.toThrow('cancel it instead');
+    await expect(pauseJob(queue, job.id ?? '', 'owner@x.io')).rejects.toThrow('cancel it instead');
     await cancelJob(queue, job.id ?? '', 'owner@x.io', view(queue));
   }, 30_000);
 
@@ -437,7 +437,7 @@ describe.skipIf(!socket)('job controls on a real queue', () => {
       expect(bulk.results.map((r) => r.ok)).toEqual([true, true, false]);
       expect(bulk.results[2]?.error).toBe('That job is gone.');
       expect((await api.list({ state: 'cancelled' })).jobs.length).toBe(2);
-      expect(api.act({ queue: queue.name, id: a.id ?? '', action: 'retry', by: 'x' })).rejects.toThrow();
+      await expect(api.act({ queue: queue.name, id: a.id ?? '', action: 'retry', by: 'x' })).rejects.toThrow();
       await api.queue({ queue: queue.name, action: 'pause', by: 'admin@x.io' });
       const { queues, schedules } = await api.queues({});
       expect(queues[0]).toMatchObject({ name: queue.name, paused: true });

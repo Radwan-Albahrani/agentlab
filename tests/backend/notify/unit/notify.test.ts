@@ -80,7 +80,7 @@ describe('the routes', () => {
       () => client(notifyHub, { base }).pending({}),
       () => client(notifyHub, { base, headers: { 'x-key': 'wrong' } }).taken({ id: 'x', outcome: SENT }),
     ])
-      expect(call()).rejects.toMatchObject({ status: 403 });
+      await expect(call()).rejects.toMatchObject({ status: 403 });
   });
 
   test('a note waits until the hub takes it, once, across a restart', async () => {
@@ -112,20 +112,20 @@ describe('the routes', () => {
     expect((await hub.pending({})).notes).toMatchObject([
       { text: 'a bc', title: 'x y', link: 'https://example.com/pr/1' },
     ]);
-    expect(own.send(note({ text: '\u200B ' }))).rejects.toMatchObject({ status: 400 });
-    expect(own.send(note({ link: 'ftp://example.com/file' }))).rejects.toMatchObject({ status: 400 });
-    expect(own.send(note({ link: 'https://user:pw@example.com' }))).rejects.toMatchObject({ status: 400 });
-    expect(own.send(note({ text: 'x'.repeat(301) }))).rejects.toThrow();
+    await expect(own.send(note({ text: '\u200B ' }))).rejects.toMatchObject({ status: 400 });
+    await expect(own.send(note({ link: 'ftp://example.com/file' }))).rejects.toMatchObject({ status: 400 });
+    await expect(own.send(note({ link: 'https://user:pw@example.com' }))).rejects.toMatchObject({ status: 400 });
+    await expect(own.send(note({ text: 'x'.repeat(301) }))).rejects.toThrow();
   });
 
   test('a chat and an agent may send only so many an hour, and are told', async () => {
     const clock = { at: 10 * HOUR };
     const { own } = await accounts(folder(), clock);
     for (let i = 0; i < 6; i++) await own.send(note());
-    expect(own.send(note())).rejects.toThrow('this chat sent 6 notes');
-    expect(own.send(note())).rejects.toMatchObject({ status: 429 });
+    await expect(own.send(note())).rejects.toThrow('this chat sent 6 notes');
+    await expect(own.send(note())).rejects.toMatchObject({ status: 429 });
     for (let i = 0; i < 14; i++) await own.send(note({ thread: `other${i}` }));
-    expect(own.send(note({ thread: 'new' }))).rejects.toThrow('your chats sent 20 notes');
+    await expect(own.send(note({ thread: 'new' }))).rejects.toThrow('your chats sent 20 notes');
     clock.at += HOUR;
     await own.send(note());
   });
@@ -156,8 +156,8 @@ describe('the command', () => {
     const { own } = await accounts(folder(), { at: HOUR });
     expect(await noteOf(own, ['--help'], '')).toBe(USAGE);
     expect(await noteOf(own, [], '')).toBe(USAGE);
-    expect(noteOf(own, ['--urgent', '--quiet', 'x'], '')).rejects.toThrow('don’t go together');
-    expect(noteOf(own, ['--loud', 'x'], '')).rejects.toThrow();
+    await expect(noteOf(own, ['--urgent', '--quiet', 'x'], '')).rejects.toThrow('don’t go together');
+    await expect(noteOf(own, ['--loud', 'x'], '')).rejects.toThrow();
   });
 
   test('says muted, no device, and how the person hears of finished chats', () => {

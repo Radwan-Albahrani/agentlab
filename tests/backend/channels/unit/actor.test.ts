@@ -362,9 +362,9 @@ describe('the lifecycle', () => {
     const actor = run(SLACK, w);
     await actor.start();
     expect(actor.status().state).toBe('connecting');
-    expect(actor.send('leafy', { op: 'post', conversation: 'D_OWNER', thread: null, text: 'hi' })).rejects.toThrow(
-      NotLive,
-    );
+    await expect(
+      actor.send('leafy', { op: 'post', conversation: 'D_OWNER', thread: null, text: 'hi' }),
+    ).rejects.toThrow(NotLive);
   });
 });
 
@@ -757,7 +757,7 @@ describe('Telegram, through its fake', () => {
     await actor.start();
     const sent = await actor.send('mallory', { op: 'post', conversation: '1001', thread: null, text: 'hi' });
     expect(sent.refused).toContain('not attached');
-    expect(actor.query('mallory', { op: 'botIn', conversation: '1001' })).rejects.toThrow('not attached');
+    await expect(actor.query('mallory', { op: 'botIn', conversation: '1001' })).rejects.toThrow('not attached');
   });
 });
 

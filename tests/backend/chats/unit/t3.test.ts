@@ -68,7 +68,7 @@ describe("the T3 app's ids", () => {
 describe("the hub's ping polls of the host agent", () => {
   test("none before T3 has run; then where T3 is now, then the runs since, in the contract's shape", async () => {
     const ctx = testCtx();
-    expect(watched(ctx, { mark: null, jobs: [] })).rejects.toThrow();
+    await expect(watched(ctx, { mark: null, jobs: [] })).rejects.toThrow();
     mkdirSync(dirname(ctx.paths.t3Db), { recursive: true });
     writeThreads(ctx.paths.t3Db, [
       { id: 'mine', updated: '2026-12-01T10:00:00.000Z', deleted: null, createdBy: 'user' },

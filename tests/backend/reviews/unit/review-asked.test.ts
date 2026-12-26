@@ -156,13 +156,13 @@ describe('posting it', () => {
   test('a head that moved is not posted on', async () => {
     await reviewed({ findings: [FINDING] });
     hub.pr.head = 'c'.repeat(40);
-    expect(post(d, 'acme/api#7', HEAD)).rejects.toThrow('moved');
+    await expect(post(d, 'acme/api#7', HEAD)).rejects.toThrow('moved');
     expect(hub.sent).toHaveLength(0);
   });
 
   test('a commit that was not reviewed is refused', async () => {
     await reviewed({});
-    expect(post(d, 'acme/api#7', 'd'.repeat(40))).rejects.toThrow('no finished review');
+    await expect(post(d, 'acme/api#7', 'd'.repeat(40))).rejects.toThrow('no finished review');
   });
 
   test('only its own marked threads are settled, never the person’s or a colleague’s', async () => {

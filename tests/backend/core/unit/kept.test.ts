@@ -64,7 +64,7 @@ test('a read behind it that fails is told, and the next ask says why', async () 
   expect(told).toEqual(['a']);
   const next = kept.get('a', read);
   asks[2]?.fail();
-  expect(next).rejects.toThrow('down');
+  await expect(next).rejects.toThrow('down');
   await settled();
 });
 
