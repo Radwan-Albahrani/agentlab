@@ -184,6 +184,45 @@ export function sandboxed(
   const packages = cache
     ? ['-p', `BindPaths=${cache}:${SANDBOX_CACHE}`, '-E', `BUN_INSTALL_CACHE_DIR=${SANDBOX_CACHE}`]
     : [];
+  return confined(root, scratch, [
+    '-p',
+    `BindReadOnlyPaths=${dirname(bun)}:${SANDBOX_BUN}`,
+    ...queue,
+    ...packages,
+    '-p',
+    `WorkingDirectory=${join(SANDBOX_SCRATCH, cwd)}`,
+    '-E',
+    'HOME=/tmp',
+    '-E',
+    `PATH=${SANDBOX_BUN}:/usr/local/bin:/usr/bin:/bin`,
+    // systemd-run looks the program up outside the sandbox, where the bound path isn't
+    '/usr/bin/env',
+    ...(valkey ? ['sh', '-c', START_QUEUE] : []),
+    join(SANDBOX_BUN, basename(bun)),
+    ...args,
+  ]);
+}
+
+export const PROGRAM_STARTED = 'the-program-was-started'; // without it in the output, the sandbox never got to it
+
+// A downloaded program asked its version, in the same sandbox with `dir` (where it is) as the only thing to write. The
+// shell stays its parent, so a program ended by a signal answers 128 + the signal.
+export function triedInSandbox(root: string, dir: string, program: string): string[] {
+  const script = `echo ${PROGRAM_STARTED}; chmod 755 "$0" && "$0" --version; exit $?`;
+  return confined(root, dir, [
+    '-p',
+    `WorkingDirectory=${SANDBOX_SCRATCH}`,
+    '-E',
+    'HOME=/tmp',
+    '/bin/sh',
+    '-c',
+    script,
+    join(SANDBOX_SCRATCH, program),
+  ]);
+}
+
+// The sandbox's command line: `scratch` to write, then `more` of its properties and what it runs.
+function confined(root: string, scratch: string, more: readonly string[]): string[] {
   return [
     'systemd-run',
     `--unit=${CHECK_UNIT}`,
@@ -210,27 +249,13 @@ export function sandboxed(
     ...SANDBOX_LIMITS.flatMap((p) => ['-p', p]),
     '-p',
     `BindPaths=${scratch}:${SANDBOX_SCRATCH}`,
-    '-p',
-    `BindReadOnlyPaths=${dirname(bun)}:${SANDBOX_BUN}`,
-    ...queue,
-    ...packages,
-    '-p',
-    `WorkingDirectory=${join(SANDBOX_SCRATCH, cwd)}`,
-    '-E',
-    'HOME=/tmp',
-    '-E',
-    `PATH=${SANDBOX_BUN}:/usr/local/bin:/usr/bin:/bin`,
-    // systemd-run looks the program up outside the sandbox, where the bound path isn't
-    '/usr/bin/env',
-    ...(valkey ? ['sh', '-c', START_QUEUE] : []),
-    join(SANDBOX_BUN, basename(bun)),
-    ...args,
+    ...more,
   ];
 }
 
-// What needs an install and a typecheck: the workspace's packages and Bun. The image and build pins are checked by
-// the tests that read them (the stacks' renders) and, after the deploy, by agentctl's rollout and update, which roll a
-// bad pin back and hold it.
+// What needs an install and a typecheck: the workspace's packages and Bun. A build pin that is a program is run first
+// (binaries.ts); the image and build pins are otherwise checked by the tests that read them (the stacks' renders) and,
+// after the deploy, by agentctl's rollout and update, which roll a bad pin back and hold it.
 export const checked = (c: Candidate): boolean => c.kind === 'npm' || c.kind === 'bun';
 
 // What a failed command said, or that it said nothing.
@@ -256,7 +281,8 @@ export const PINS = 'pins.json';
 export const RUN = 'run.json';
 export const LOCK = 'run.lock';
 // the base, the copy under check, what passed last, the packages they were installed from
-export const WORK = ['base', 'scratch', 'passing', CACHE] as const;
+export const PROGRAM = 'program'; // a build pin's download, tried
+export const WORK = ['base', 'scratch', 'passing', PROGRAM, CACHE] as const;
 // what the job left when CI decided (its git, branches' files and lease): gone once a run here starts
 export const LEFTOVERS = ['git', 'tried', 'control', 'based', 'lease.json'];
 

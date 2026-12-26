@@ -437,7 +437,8 @@ function heldName(h: HeldUpdate): string {
 
 function heldWhy(h: HeldUpdate, now: number): string {
   const error = (h.error ?? `It failed the ${h.check} check`).replace(/\.?$/, '.');
-  if (h.rolledBack) return `${error} Rolled back after the update; the version before it runs.`;
+  const rolled = h.rolledBack ? ' Rolled back after the update; the version before it runs.' : '';
+  if (h.waits) return `${error}${rolled} ${h.waits}`;
   const next = h.retryAt ? `, ${when(h.retryAt, now)},` : '';
   return `${error} Tried again at the next dependency run${next} once agentlab is updated or a newer version is out.`;
 }
@@ -456,7 +457,9 @@ function Held({ list, open, onOpen }: { list: HeldUpdate[]; open: string | null;
             key={h.name}
             icon={<GlyphTile icon={h.rolledBack ? 'alert' : 'restart'} tone={h.rolledBack ? 'warn' : undefined} />}
             title={heldName(h)}
-            detail={h.error ?? `Failed the ${h.check} check`}
+            // the title names the version; this line has to fit a narrow phone
+            detail={h.waits ? 'Needs a newer release' : (h.error ?? `Failed the ${h.check} check`)}
+            wrap
             chevron
             render={press(() => {
               onOpen(h.name);
@@ -483,7 +486,7 @@ function Held({ list, open, onOpen }: { list: HeldUpdate[]; open: string | null;
             <Group>
               <Row title="Check" value={kept.check} />
               <Row title="Held since" value={clockAt(kept.at, now)} />
-              {kept.retryAt && !kept.rolledBack && <Row title="Next run" value={clockAt(kept.retryAt, now)} />}
+              {kept.retryAt && !kept.waits && <Row title="Next run" value={clockAt(kept.retryAt, now)} />}
             </Group>
             {kept.log && <Console label="Log">{kept.log}</Console>}
           </>

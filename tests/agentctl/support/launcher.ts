@@ -12,5 +12,5 @@ export const WARM_CACHE = process.env['BUN_INSTALL_CACHE_DIR'] ?? join(homedir()
 
 export function run(cmd: string[], env: Record<string, string> = {}): { code: number; out: string } {
   const p = Bun.spawnSync(cmd, { env: { ...process.env, ...env }, stdout: 'pipe', stderr: 'pipe' });
-  return { code: p.exitCode, out: p.stdout.toString() + p.stderr.toString() };
+  return { code: p.success ? 0 : p.exitCode || 1, out: p.stdout.toString() + p.stderr.toString() };
 }

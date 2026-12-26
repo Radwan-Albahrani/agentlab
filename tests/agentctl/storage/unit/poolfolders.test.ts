@@ -111,7 +111,7 @@ function poolAt(d: string, bytes = 0): Pool {
   const answer = (cmd: string[]): [number, string] => {
     const line = cmd.join(' ');
     if (host.fail && line.startsWith(host.fail)) return [1, 'no'];
-    if (cmd[0] === 'mv' || cmd[0] === 'rmdir') return [Bun.spawnSync(cmd).exitCode, ''];
+    if (cmd[0] === 'mv' || cmd[0] === 'rmdir') return [Bun.spawnSync(cmd).success ? 0 : 1, ''];
     if (cmd[0] === 'btrfs') mkdirSync(cmd.at(-1) ?? '', { recursive: true });
     if (cmd[0] === 'findmnt') return [0, host.inside.join('\n')];
     if (cmd[0] === 'systemctl' && cmd[1] === 'is-active') {

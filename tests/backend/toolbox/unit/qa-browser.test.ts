@@ -72,6 +72,12 @@ describe('the shared test browser', () => {
     expect(readFileSync(join(home, 'up'), 'utf8')).toBe('x\n');
   });
 
+  test('where /proc/stat is hidden a script still gets a slot, with nothing said about it', () => {
+    const env = { ...browser(home), QA_BROWSER_STAT: join(home, 'no-stat') };
+    const p = Bun.spawnSync([join(IMAGE, 'qa-browser'), 'run', 'echo', 'ran'], { env, timeout: 20_000 });
+    expect([p.exitCode, p.stdout.toString(), p.stderr.toString()]).toEqual([0, 'ran\n', '']);
+  });
+
   test('a second Chrome on another port shares the same slots', () => {
     const env = { ...browser(home), QA_BROWSER_SLOTS: '2' };
     const run = (port: string) =>

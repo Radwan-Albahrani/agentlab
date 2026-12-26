@@ -66,8 +66,8 @@ max=${QA_BROWSER_MAX:-$(nproc)}
 if [[ "${mode}" == page && -S "${QA_PAGE_DIR:-/tmp/qa-page}/${3:-}.sock" ]]; then
   slot+=-step slots=${QA_PAGE_STEPS:-$(nproc)} max=0
 fi
-# processor ticks so far, a hundredth of a second of one processor each: idle ones
-idle_ticks() { awk 'NR == 1 { print $5 }' "${QA_BROWSER_STAT:-/proc/stat}"; }
+# processor ticks so far, a hundredth of a second of one processor each: idle ones (0 where /proc/stat is hidden)
+idle_ticks() { awk 'NR == 1 { print $5 }' "${QA_BROWSER_STAT:-/proc/stat}" 2>/dev/null || echo 0; }
 since=${SECONDS} told=''
 # The queue: one waiter at a time holds it and looks for a free slot. The kernel hands it on in the order they came.
 exec 7>"${slot}-queue"

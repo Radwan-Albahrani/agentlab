@@ -6,6 +6,7 @@ import {
   diskAt,
   freshStored,
   measureParts,
+  run,
   sourceOf,
   type Kept,
   type Places,
@@ -15,6 +16,12 @@ import {
 const dir = mkdtempSync(join(tmpdir(), 'storage-measure-'));
 afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
+});
+
+test('a program ended for running too long answers a number that is not zero', () => {
+  const got = run(['sleep', '5'], 100);
+  expect(typeof got.code).toBe('number');
+  expect(got.code).not.toBe(0);
 });
 
 describe('which disk a path is on', () => {

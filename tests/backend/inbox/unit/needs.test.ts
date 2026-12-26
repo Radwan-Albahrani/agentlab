@@ -45,6 +45,24 @@ describe('needs', () => {
     expect(held?.['to']).toBe('/jobs?held=npm%3Aoxlint-tsgolint');
   });
 
+  test('a held program this machine cannot run says it waits for a newer release, not the next run', async () => {
+    t.up.hostHeld = [
+      {
+        name: 'build:codebase-memory-mcp',
+        version: `0.13.0@sha256:${'a'.repeat(64)}`,
+        check: 'run',
+        at: Date.now(),
+        rolledBack: false,
+        error: 'It does not run on this machine',
+        retryAt: Date.now() + 3_600_000,
+        waits: 'Waits for a release newer than 0.13.0.',
+      },
+    ];
+    const needs = ((await overview(local())) as { needs: Json[] }).needs;
+    const held = needs.find((n) => n['title'] === 'Update held back: codebase-memory-mcp 0.13.0');
+    expect(held?.['detail']).toBe('Not taken. It does not run on this machine. Waits for a release newer than 0.13.0.');
+  });
+
   test('a failed ask offers Retry and Dismiss, and Dismiss clears the alert', async () => {
     const view = {
       queue: 'asks',

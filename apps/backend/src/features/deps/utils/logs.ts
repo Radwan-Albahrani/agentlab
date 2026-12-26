@@ -3,11 +3,24 @@
 // oxlint's "x rule: message" and its ",-[path:line:col]", a type error, a failed test, an error line
 const SAYS_WHY = [/^\s*[x×] [\w-]*\(?[\w-]+\)?: /, /^\s*,-\[.+:\d+:\d+\]/, /^\s*\(fail\) /, /\bFAIL\b|✗/, /\berror\b/i];
 
-// A check's output cut to what says why: its failed tests, lint findings and errors, else its last lines.
+// Bun's report of a failed expect: what was expected and received follows its `error:` line, up to the stack.
+const EXPECTED = 'error: expect(';
+const EXPECTED_ENDS = /^\s+at |^\(fail\) /;
+const EXPECTED_LINES = 20;
+
+// A check's output cut to what says why: its failed tests (with what they expected and got), lint findings and errors,
+// else its last lines.
 export function whyFailed(log: string): string {
   const lines = log.split('\n').map((l) => l.trimEnd());
-  const said = lines.filter((l) => SAYS_WHY.some((r) => r.test(l)));
-  return (said.length ? said.slice(0, 40) : lines.filter(Boolean).slice(-60)).join('\n');
+  const said: string[] = [];
+  let expected = 0; // lines of a failed expect still to keep
+  for (const l of lines) {
+    if (l.startsWith(EXPECTED)) expected = EXPECTED_LINES;
+    else if (EXPECTED_ENDS.test(l)) expected = 0;
+    if ((expected > 0 && l) || SAYS_WHY.some((r) => r.test(l))) said.push(l);
+    if (expected > 0) expected--;
+  }
+  return (said.length ? said.slice(0, 80) : lines.filter(Boolean).slice(-60)).join('\n');
 }
 
 // The code a failed check points at, as "path:line message": oxlint's findings and type errors, in the log's order.

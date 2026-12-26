@@ -279,6 +279,8 @@ export function firstError(check: string, log: string): string {
       .find(Boolean);
     return `${step} failed: ${at ? `${at[1]}:${at[2]} ` : ''}${lint[2]} (${lint[1]})`;
   }
+  // a program this machine cannot run: the log is the sentence
+  if (check === 'run' && lines[0]) return lines[0];
   // a type error ("path(line,col): error TS1: ...", "path:line:col - error TS1: ...") or a failed test ("(fail) name")
   const typed = lines.find((l) => /error TS\d+:/.test(l));
   if (typed) return `${step} failed: ${typed}`;

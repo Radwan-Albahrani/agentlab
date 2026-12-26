@@ -502,7 +502,7 @@ const sentence = (text: string | undefined): string => (text ? ` ${text.replace(
 function* heldUpdates(snapshot: Snapshot): Generator<Need> {
   const label = (name: string, version: string): string => `${shortName(name)} ${shortVersion(version)}`;
   for (const h of snapshot.held.filter((x) => x.rolledBack)) {
-    const why = `It broke on ${h.check} after the update, so the version before it runs again.${sentence(h.error)}`;
+    const why = `It broke on ${h.check} after the update, so the version before it runs again.${sentence(h.error)}${sentence(h.waits)}`;
     yield item('page.manage', 'warn', 'refresh', `Update held back: ${label(h.name, h.version)}`, why, [], {
       since: h.at,
       to: `/jobs?held=${encodeURIComponent(h.name)}`,
@@ -520,7 +520,7 @@ function* heldUpdates(snapshot: Snapshot): Generator<Need> {
       'info',
       'refresh',
       `Update held back: ${label(lone.name, lone.version)}`,
-      `Not taken.${sentence(lone.error)} ${retry}`,
+      `Not taken.${sentence(lone.error)} ${lone.waits ?? retry}`,
       [],
       {
         since: lone.at,
@@ -533,11 +533,13 @@ function* heldUpdates(snapshot: Snapshot): Generator<Need> {
     held.length && `${plural(held.length, 'update')} held back`,
     flakes.length && `${plural(flakes.length, 'flaky check')} to fix`,
   ].filter(Boolean);
-  const holds = held.map((h) => `${label(h.name, h.version)}:${sentence(h.error) || ' not taken.'}`);
+  const holds = held.map(
+    (h) => `${label(h.name, h.version)}:${sentence(h.error) || ' not taken.'}${sentence(h.waits)}`,
+  );
   const bugs = flakeWords(flakes);
   const why = [
     ...holds,
-    held.length ? retry : '',
+    held.some((h) => !h.waits) ? retry : '',
     bugs.length
       ? `Tested on this machine. Not the upgrades' fault, so they were taken; fix these: ${bugs.join('; ')}.`
       : '',

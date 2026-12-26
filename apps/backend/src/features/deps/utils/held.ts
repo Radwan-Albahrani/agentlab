@@ -1,6 +1,7 @@
 // What the dependency job left for the hub to show: the updates held back, and its last run.
 import { DepsRun, type HeldUpdate } from '@agentlab/core/host';
 import { firstError, Holds, type Hold } from '@agentlab/platform/releases';
+import { shortVersion } from '@agentlab/platform/utils/text';
 
 // The updates held back on the running release, newest first, each with its first error in a sentence and its log:
 // the dependency job's (`live`, held.json's holds that still count, tried again at its next run, `retryAt`) and agentctl
@@ -22,7 +23,11 @@ export function heldUpdates(
   ];
   for (const [holds, rolledBack] of sources) {
     for (const [name, h] of Object.entries(holds)) {
+      if (rolledBack && name in live) continue; // one row a name: the newer version held since says it
+      // rolled back, or a program this machine can't run: trying the same version again would end the same
+      const waits = rolledBack || h.check === 'run';
       out.push({
+        ...(waits ? { waits: `Waits for a release newer than ${shortVersion(h.version)}.` } : {}),
         name,
         version: h.version,
         check: h.check,
