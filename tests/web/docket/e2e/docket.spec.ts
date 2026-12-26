@@ -1017,7 +1017,9 @@ for (const phone of [false, true]) {
 test('a card a chat is on says so on the board and opens the chat, with no run controls', async ({ page }, info) => {
   const errors = await fresh(page);
   const theme = info.project.name.endsWith('dark') ? 'dark' : 'light';
-  await page.addInitScript(() => localStorage.setItem('docket.saved-view.ADM', 'all'));
+  await page.addInitScript(() => {
+    localStorage.setItem('docket.saved-view.ADM', 'all');
+  });
   const said = await page.request.post(`${docketOf(info.project.use.baseURL ?? '')}/test/chat`, {
     data: { title: 'Renew the example.com domain before Friday' },
   });
