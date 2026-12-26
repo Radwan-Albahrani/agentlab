@@ -163,8 +163,9 @@ export const ClusterJson = z.object({
   android: z.object({ enabled: z.boolean(), system_image: z.string() }),
   // agents' Chrome draws on this Windows PC's graphics card (WSL); off unless an admin allows it
   gpu: z.object({ enabled: z.boolean() }).default({ enabled: false }),
-  // [t3] connect: agents may use T3 Connect (T3's cloud relay, which skips the gate); off unless an admin allows it
-  t3: z.object({ connect: z.boolean() }).default({ connect: false }),
+  // [t3] connect: agents may use T3 Connect (T3's cloud relay, which skips the gate); off unless an admin allows it.
+  // 'publish': only to send agent activity to its owner's phone (notifications, Live Activities); its tunnel stays shut
+  t3: z.object({ connect: z.union([z.boolean(), z.literal('publish')]) }).default({ connect: false }),
   // recipient: an age public key each night's set is encrypted to; '' (or absent in an older cluster.json) none
   backups: z.object({
     enabled: z.boolean(),

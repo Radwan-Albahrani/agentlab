@@ -499,6 +499,10 @@ the file system has it. Secrets of another person's companion or channel are not
      `apply` or `update`, and T3 starts on the new policy. T3 refuses to start on a policy it can't read, so T3 must be a
      release that has managed policies and `limits.connect` (0.1.7 or newer; before it T3 ignores the file, and the
      firewall rule still stands), which every agent's tools updater keeps it at.
+   - **Notifications only** (`connect = "publish"`): T3's phone notifications and Live Activities go through the same relay
+     but need no tunnel (`t3 connect link --publish-only`). T3's policy limit is all or nothing, so this mounts the policy
+     that manages nothing, while the firewall rule stays and the watch goes on revoking devices: activity goes out (chat
+     and project titles, the model and what the chat is doing), and nothing comes in.
    - **The agent's own watch** (`agent-t3-connect`, supervisord's `t3-connect`): when T3 Connect isn't allowed it revokes
      every device T3 Connect had trusted (`t3 auth connect-device revoke`), logging one line with the count and never a
      device, and writes `~/.config/agent/t3-connect.json` (on/off from `t3 status --json`, allowed, devices revoked), which
