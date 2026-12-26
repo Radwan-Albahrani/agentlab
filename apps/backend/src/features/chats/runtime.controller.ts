@@ -29,6 +29,9 @@ export class ChatsRuntimeController extends Context.Service<
       owner: (app) => {
         serve(app, runtime.activity, () => mapped(r.activity));
         serve(app, runtime.watch, (input) => mapped(r.watch(input)));
+        serve(app, runtime.changed, (input) =>
+          run(Effect.map(r.wrote(input.seen, input.waitS * SECOND_MS), (state) => ({ state }))),
+        );
         serve(app, runtime.thread, (input) => run(Effect.map(r.issue(input.thread), (issue) => ({ issue }))));
         serve(app, runtime.review, (input) => mapped(Effect.map(r.review(input.thread), (review) => ({ review }))));
         serve(app, runtime.refused, (input) =>

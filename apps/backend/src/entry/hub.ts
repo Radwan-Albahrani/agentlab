@@ -138,6 +138,10 @@ export interface Hub {
 
 const run = Effect.runSync;
 
+const CHANGE_WAIT_S = 10; // how long an agent holds a `changed` with nothing written
+const CHANGE_GAP_MS = 500; // the least between two looks a busy chat's writes prompt
+const CHANGE_RETRY_MS = 5_000; // an agent with no changes feed to wait on is asked again this often
+
 // How what takes a Promise or answers at once (the companions' database reads, the push worker's start) runs an Effect.
 const runnerLayer = Runner.layer(Effect);
 
@@ -591,11 +595,18 @@ const program = Effect.gen(function* hubProgram() {
           taken: (p, id, outcome) => services.agents.noteTaken(p, id, outcome),
         },
         page: (p) => `${hubUrls(services.cluster()).url}/agents/${p}`,
+        changed: (p, seen) => services.agents.t3Changed(p, seen, CHANGE_WAIT_S),
       }).pipe(Layer.provide(pushed)),
     ),
   );
   services.watcher = watcher satisfies WatcherApi;
   yield* loop('chat pings', PING_POLL_MS, () => Effect.runPromise(watcher.round(agentIds(services.cluster()))));
+  // each agent's writes are looked at as they come; the loop above covers what time alone decides
+  for (const agent of agentIds(services.cluster())) {
+    yield* loop(`chat changes of ${agent}`, CHANGE_GAP_MS, async () => {
+      if (!(await Effect.runPromise(watcher.follow(agent)))) await Bun.sleep(CHANGE_RETRY_MS);
+    });
+  }
   // each agent's watches: one that doesn't answer never stops the others'
   yield* loop('watch pushes', SWEEP_MS, async () => {
     for (const agent of agentIds(services.cluster())) {
@@ -632,6 +643,7 @@ const program = Effect.gen(function* hubProgram() {
     Effect.provide(
       PushPusherService.layer({
         background: queues,
+        ...(env.barkUrl ? { link: (path) => `${hubUrls(services.cluster()).url}${path}` } : {}),
         cases: (person) => {
           const ctx = as(
             { cluster: services.cluster(), viewer: LOCAL, host: '', display: services.display.load() },

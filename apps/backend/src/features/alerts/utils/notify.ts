@@ -5,7 +5,7 @@ import type { AlertNotice } from '@agentlab/core/host';
 import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { ping, type Ping, type PushApi, type SentApi } from '@/features/push/index.ts';
 
-export const POLL_MS = 10 * SECOND_MS;
+export const POLL_MS = 2 * SECOND_MS;
 export const BACKLOG_MS = 30 * MINUTE_MS; // a first start sends notices this recent, no older
 
 const ICONS: Readonly<Record<AlertNotice['kind'], string>> = {
@@ -36,5 +36,6 @@ export function pingOf(url: string, person: string, n: AlertNotice): Ping {
     group: 'homelab',
     kind: `alert-${n.kind}`,
     url,
+    at: n.at,
   });
 }

@@ -22,7 +22,7 @@ export async function notifications(v: View): Promise<Json> {
     kind: r.ok ? 'sent' : 'failed',
     ok: r.ok,
     title: r.title + (r.subtitle ? ` · ${r.subtitle}` : ''),
-    detail: r.ok ? r.body : `not sent: ${r.detail}`,
+    detail: r.ok ? [r.detail, r.body].filter(Boolean).join(' · ') : `not sent: ${r.detail}`,
   }));
   return {
     configured: Boolean(v.services.bark.url),

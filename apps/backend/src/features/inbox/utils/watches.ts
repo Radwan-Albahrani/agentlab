@@ -80,6 +80,7 @@ async function notices(h: ViewServices, agent: string, person: string): Promise<
       kind: 'watch',
       profile: agent,
       url: to.url,
+      at: n.created,
     });
     await tell(h, person, message, phone);
     // the floor moves past what was told: a mark that never reaches the agent tells nothing twice
