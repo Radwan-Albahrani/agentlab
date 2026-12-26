@@ -39,6 +39,8 @@ export interface Job {
   projId: string | null;
   last: string | null; // when its latest run was requested
   visitedAt?: string | null;
+  asked?: boolean; // a person's message started its latest run
+  told?: string; // the run told while the job's workers go on
 }
 
 export interface Found {
@@ -77,14 +79,26 @@ export class Reads {
     return this.workers.filter((w) => w.projectId === projId && w.requestedAt >= start && (!w.root || w.root === tid));
   }
 
-  // The chat, or a worker it holds for, still has a run going. A question waits on no worker: it needs its owner now.
+  working(tid: string, job: Job): boolean {
+    return this.held(tid, job).some((w) => w.going);
+  }
+
+  // The chat, or a worker it holds for, still has a run going. A question, and the answer to a person's message, wait
+  // on no worker.
   busy(tid: string, job: Job, asks = false): boolean {
-    return this.running.has(tid) || (!asks && this.held(tid, job).some((w) => w.going));
+    return this.running.has(tid) || (!asks && !job.asked && this.working(tid, job));
+  }
+
+  // When a job went quiet: its last run's end, or a later worker's, whose report is about to wake the chat.
+  quietSince(tid: string, job: Job): number {
+    const ends = job.asked ? [] : this.held(tid, job).map((w) => epochMs(w.completedAt ?? null));
+    return Math.max(epochMs(job.end), ...ends);
   }
 
   // Ms of quiet before a job is done: longer for orchestrators, woken once per worker report. One whose latest run
   // began after every worker of its family ended has had its reports.
   settle(tid: string, job: Job): number {
+    if (job.asked) return QUICK_SETTLE_MS;
     const last = job.last ?? '';
     const heard = this.held(tid, job).every((w) => w.root === tid && w.completedAt && w.completedAt <= last);
     return heard ? QUICK_SETTLE_MS : SETTLE_MS;
@@ -141,6 +155,7 @@ export function finishedRuns(
       projId: r.projId,
       last: r.started,
       visitedAt: r.visitedAt ?? null,
+      asked: r.asked ?? false,
     });
     if (r.status === 'failed' && r.limited) {
       jobs.delete(r.tid); // a usage limit: paused, not failed; the agent's resumer starts it again, no ping
@@ -154,8 +169,12 @@ export function finishedRuns(
   }
   for (const [tid, job] of jobs) {
     const asks = endsWithQuestion(reads.text(job.rid));
-    if (reads.busy(tid, job, asks) || (!asks && at - epochMs(job.end) < reads.settle(tid, job))) continue;
-    jobs.delete(tid);
+    if (reads.busy(tid, job, asks) || (!asks && at - reads.quietSince(tid, job) < reads.settle(tid, job))) continue;
+    const told = job.told === job.rid;
+    // an answer given while its workers go on: the job stays, so their reports still make one ping at the end
+    if (!asks && reads.working(tid, job)) job.told = job.rid;
+    else jobs.delete(tid);
+    if (told) continue;
     if (asks) events.push(outcome(reads, tid, job, 'reply'));
     else if (epochMs(job.end) - epochMs(job.start) >= s.min_minutes * MINUTE_MS) {
       events.push(outcome(reads, tid, job, job.status === 'interrupted' ? 'stopped' : 'done'));

@@ -55,14 +55,16 @@ export function watch(db: T3, ask: WatchAsk, checks: string): Effect.Effect<Watc
           projId: Thread.projectId,
           proj: Project.title,
           visitedAt: field(Thread.payload, 'lastVisitedAt'),
+          asked: sql<number>`${field(Message.payload, 'createdBy')} = 'user'`,
         })
         .from(Run)
         .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
+        .leftJoin(Message, eq(Message.messageId, field(Run.payload, 'userMessageId')))
         .leftJoin(Project, eq(Project.projectId, Thread.projectId))
         .where(and(gt(Run.completedAt, mark.runs), outsideChecks(checks)))
         .orderBy(asc(Run.completedAt))
         .all(),
-    )).map((r) => ({ ...r, worker: Boolean(r.worker) }));
+    )).map((r) => ({ ...r, worker: Boolean(r.worker), asked: Boolean(r.asked) }));
     const requests = yield* query(() =>
       db
         .select({
