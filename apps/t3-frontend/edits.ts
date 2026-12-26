@@ -49,6 +49,25 @@ export const EDITS: readonly Edit[] = [
     ],
   },
   {
+    // T3's own permission locks the tunnel under "publish" (render.t3Policy names the organization): our words for why
+    file: 'src/components/settings/SavedEnvironmentRows.tsx',
+    puts: [
+      {
+        at: 'const tunnelNeedsConfigure = ',
+        before:
+          'const agentlabRemoteOff = useManagedPolicy(environmentId)?.organization === "agentlab (remote access off)";\n  ',
+      },
+      {
+        at: '(tunnelNeedsConfigure\n                    ? ',
+        after: 'agentlabRemoteOff ? "Managed by agentlab: remote access is off." : ',
+      },
+      {
+        at: '(publishNeedsConfigure ? ',
+        after: 'agentlabRemoteOff ? "Set this up on the hub\'s Notifications page." : ',
+      },
+    ],
+  },
+  {
     file: 'src/routes/_chat.tsx',
     imports: 'import { AgentlabHost } from "../agentlab/AgentlabSurface";',
     puts: [{ at: '<GlobalVoiceInputIndicator ', before: '<AgentlabHost />\n      ' }],

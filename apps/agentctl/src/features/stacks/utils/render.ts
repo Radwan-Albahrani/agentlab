@@ -11,7 +11,7 @@ import {
   tailnetHttpsPorts,
   type T3FrontendRoute,
 } from '@agentlab/platform/cluster';
-import type { T3Allowed } from '@agentlab/core/t3-connect-rules';
+import { T3_PUBLISH_ORGANIZATION, type T3Allowed } from '@agentlab/core/t3-connect-rules';
 import { KEYS_DIR as ACCOUNTS_KEYS } from '@agentlab/core/accounts';
 import { RELAY_PATH_PATTERN } from '@agentlab/core/local-rules';
 import { createHash } from 'node:crypto';
@@ -133,21 +133,22 @@ const T3_FRONTEND_PORT = 8080;
 export const AGENT_QUEUE_SOCKET = '/run/agent/queue.sock'; // inside the agent container (supervisord's `queue`)
 
 // T3 reads its managed policy at start: the image ships the one that turns T3 Connect off (image/t3-policy.json), and
-// every agent mounts one of two rendered folders (read-only) over /etc/t3code, by what it may use T3 Connect for.
+// every agent mounts one of three rendered folders (read-only) over /etc/t3code, by what it may use T3 Connect for.
 export const T3_POLICY_DIR = '/etc/t3code';
 // T3 Connect's tunnel (cloudflared) dials Cloudflare's edge on this port, TCP and UDP, whatever the address.
 export const T3_CONNECT_PORT = 7844;
 
-// The rendered folder of the policy: `t3-off` turns T3 Connect off, `t3-open` manages nothing. (The `t3` of a
-// release before these is left as it is: a container still on it keeps its link until it is recreated.)
-const t3PolicyFolder = (allowed: T3Allowed): string => (allowed ? 't3-open' : 't3-off');
+// The rendered folder of the policy: `t3-off` turns T3 Connect off, `t3-open` and `t3-publish` manage nothing. (The `t3`
+// of a release before these is left as it is: a container still on it keeps its link until it is recreated.)
+const t3PolicyFolder = (allowed: T3Allowed): string =>
+  allowed === 'publish' ? 't3-publish' : allowed ? 't3-open' : 't3-off';
 
 // T3's policy file: T3 Connect off, or (when it is allowed, or only its publishing: T3's limit is all or nothing, so
-// the firewall keeps the tunnel shut) a policy that manages nothing.
+// the firewall keeps the tunnel shut and the organization's name says so) a policy that manages nothing.
 export function t3Policy(allowed: T3Allowed): string {
   const policy = {
     schemaVersion: 1,
-    organization: 'agentlab',
+    organization: allowed === 'publish' ? T3_PUBLISH_ORGANIZATION : 'agentlab',
     ...(allowed ? {} : { limits: { connect: false } }),
   };
   return `${JSON.stringify(policy, null, 2)}\n`;
@@ -1268,6 +1269,7 @@ export function allFiles(cfg: Cluster, reads: Reads): Map<string, string> {
     ['firewall/agentlab.nft', firewall(cfg)],
     ['t3-off/policy.json', t3Policy(false)],
     ['t3-open/policy.json', t3Policy(true)],
+    ['t3-publish/policy.json', t3Policy('publish')],
   ]);
   for (const [stack, [kind, key]] of stacks(cfg)) {
     out.set(

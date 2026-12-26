@@ -80,8 +80,10 @@ export async function t3Set(h: ViewServices, ctx: Ctx, b: Json): Promise<string>
   await h.host.needWatcher();
   const id = str(b['id']).trim().toLowerCase();
   const connect = [...T3_CHOICES, 'default' as const].find((c) => c === str(b['connect']));
-  if (id && (!agents(ctx.cluster).has(id) || isHostAgent(ctx.cluster, id))) throw new Refusal('Unknown agent.');
-  if (!connect || (connect === 'default' && !id)) throw new Refusal('Unknown T3 Connect setting.');
+  if (id && !agents(ctx.cluster).has(id)) throw new Refusal('Unknown agent.');
+  const host = isHostAgent(ctx.cluster, id);
+  if (!connect || (connect === 'default' && !id) || (host && connect !== 'off' && connect !== 'publish'))
+    throw new Refusal('Unknown T3 Connect setting.');
   await h.host.manage(ctx.viewer.email, { op: 't3.set', ...(id ? { id } : {}), connect });
   return `Changing T3 Connect for ${id || 'everyone'}; an agent it changes restarts.`;
 }

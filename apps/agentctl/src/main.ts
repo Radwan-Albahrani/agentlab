@@ -261,7 +261,7 @@ export const CLI: Command = {
       help: 'what agents may use T3 Connect for',
       sub: {
         set: {
-          help: 'off, publish (phone notifications) or remote (remote access too), for everyone or one agent, then apply',
+          help: 'off, publish (phone notifications) or remote (remote access too; never for the host agent), for everyone or one agent, then apply',
           pos: [{ name: 'choice', choices: [...T3_CHOICES, 'default'] }],
           opts: [{ flag: '--agent', kind: 'value', help: 'this agent only ("default" drops its own setting)' }, dryRun],
         },

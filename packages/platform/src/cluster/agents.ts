@@ -48,6 +48,7 @@ export function withHostAgent(c: ClusterJson, raw: unknown): ClusterJson {
     subnet: '',
     pair_host: '',
     color: '',
+    t3_connect: h['t3_connect'] === 'publish' ? 'publish' : false, // never [t3] connect's
   };
   const out = { ...c, agents: [...c.agents, listed] };
   HOST_AGENTS.set(out, id);

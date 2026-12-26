@@ -87,6 +87,28 @@ describe.skipIf(!socket)('the T3 Connect link job', () => {
     ).toBe(1);
   });
 
+  test('a restart that failed shows, until Connect is pressed again', async () => {
+    const client = ctx.t3.client();
+    ctx.t3 = {
+      ...ctx.t3,
+      client: (): T3Client => ({ ...client, restartServer: Effect.fail({ why: 'no such process' } as never) }),
+    };
+    busy = false;
+    const t3 = await service();
+    await Effect.runPromise(t3.act({ action: 'connect', how: 'publish' }));
+    ctx.sessions.screens.delete('t3');
+    await Effect.runPromise(t3.state);
+    worker = workerOf(AGENT, t3.handlers, connection(socket));
+    const failed = await until(
+      () => Effect.runPromise(t3.state),
+      (link) => link.state === 'failed',
+    );
+    expect([failed.state, failed.screen]).toEqual(['failed', 'no such process']);
+    await Effect.runPromise(t3.act({ action: 'connect', how: 'publish' }));
+    ctx.sessions.screens.delete('t3');
+    expect((await Effect.runPromise(t3.state)).state).toBe('restarting');
+  });
+
   test('a refused start queues nothing', async () => {
     const t3 = await service();
     expect(await Effect.runPromise(t3.act({ action: 'connect', how: 'remote' }))).toContain('notifications only');

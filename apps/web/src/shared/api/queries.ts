@@ -296,8 +296,9 @@ export const useAccounts = (name: string) =>
   });
 
 /** The owner's T3 Connect link of one agent, looked at often while it is on its way. */
-export const useT3Link = (name: string) =>
+export const useT3Link = (name: string, enabled = true) =>
   useQuery({
+    enabled,
     queryKey: ['t3-link', name],
     queryFn: () => api.t3Link(name),
     refetchInterval: (q) => (['waiting', 'restarting'].includes(q.state.data?.state ?? '') ? 2000 : 15_000),

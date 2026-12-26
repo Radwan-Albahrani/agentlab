@@ -40,6 +40,7 @@ export async function manage(v: View): Promise<Json> {
     (u?.scan?.stored ? u.scan.items : []).filter((i) => i.path === '').map((i) => [i.agent, i.bytes]),
   );
   const people = peopleDisks(u);
+  const host = c.agents.find((a) => isHostAgent(c, a.id));
   // the host agent is no container to resize or remove: [host_agent] in cluster.toml is its settings
   const agentRows = c.agents
     .filter((a) => !isHostAgent(c, a.id))
@@ -80,6 +81,7 @@ export async function manage(v: View): Promise<Json> {
     jobs: snapshot.jobs.filter((j) => j.state !== 'delayed').map(manageJob),
     watcher: watcherAlive(snapshot),
     t3: t3Choice(c.t3.connect),
+    ...(host ? { host: { id: host.id, t3: host.t3_connect === 'publish' ? 'publish' : 'off' } } : {}),
     access: accessSetup(v.ctx),
     ...(c.auth.mode === 'tailscale' ? { address: address(c) } : {}),
     ...(c.auth.mode === 'netbird' ? { netbird: netbirdLinks(c) } : {}),

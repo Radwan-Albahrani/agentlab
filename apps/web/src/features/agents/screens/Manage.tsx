@@ -286,12 +286,16 @@ export default function Manage() {
 
 const T3_SAME = 'Same as everyone';
 
+/** Whose T3 Connect a row sets; the host agent has no "same as everyone" and no remote access. */
+type T3Who = Pick<ManagedAgent, 'id' | 't3'> & { host?: true };
+
 /** Who may connect T3: one setting for everyone, and an agent's own over it. */
 function T3Connect({ d }: { d: Data }) {
   // '' is everyone
   const [who, setWho] = useState<string | null>(null);
-  const words = (a: ManagedAgent) => (a.t3 === 'default' ? T3_SAME : T3_CHOICE_WORDS[a.t3]);
-  const picked = d.agents.find((a) => a.id === who);
+  const words = (a: T3Who) => (a.t3 === 'default' ? T3_SAME : T3_CHOICE_WORDS[a.t3]);
+  const all: T3Who[] = [...d.agents, ...(d.host ? [{ ...d.host, host: true as const }] : [])];
+  const picked = all.find((a) => a.id === who);
   return (
     <>
       <Group
@@ -308,7 +312,7 @@ function T3Connect({ d }: { d: Data }) {
             setWho('');
           })}
         />
-        {d.agents.map((a) => (
+        {all.map((a) => (
           <Row
             key={a.id}
             icon={<AgentMark name={a.id} size="small" />}
@@ -336,7 +340,7 @@ function T3Connect({ d }: { d: Data }) {
 }
 
 /** The choices for one agent, or for everyone without one; a change is confirmed first. */
-function T3Sheet({ d, agent, onClose }: { d: Data; agent?: ManagedAgent; onClose: () => void }) {
+function T3Sheet({ d, agent, onClose }: { d: Data; agent?: T3Who; onClose: () => void }) {
   const act = useAct();
   const [open, setOpen] = useState(true);
   const now = agent ? agent.t3 : d.t3;
@@ -354,7 +358,7 @@ function T3Sheet({ d, agent, onClose }: { d: Data; agent?: ManagedAgent; onClose
       ? 'Remote access lets people reach their agent through T3’s cloud, past this server’s own sign-in. '
       : '';
     const restarts = agent
-      ? `If this changes what ${agent.id} may do, it restarts now; a running chat stops and T3 picks it up again.`
+      ? `If this changes what ${agent.host ? 'the host agent' : agent.id} may do, it restarts now; a running chat stops and T3 picks it up again.`
       : 'Each agent this changes restarts now; its running chats stop and T3 picks them up again.';
     const done = await act(
       '/api/manage/t3',
@@ -363,10 +367,14 @@ function T3Sheet({ d, agent, onClose }: { d: Data; agent?: ManagedAgent; onClose
     );
     if (done) shut(false);
   };
-  const choices: ManagedAgent['t3'][] = agent ? ['default', ...T3_CHOICES] : [...T3_CHOICES];
+  const own: ManagedAgent['t3'][] = agent?.host ? ['off', 'publish'] : ['default', ...T3_CHOICES];
+  const choices: ManagedAgent['t3'][] = agent ? own : [...T3_CHOICES];
+  const footer = agent?.host
+    ? 'Notifications only sends pushes and Live Activities. It runs as root here, so it never gets remote access.'
+    : 'Notifications only sends pushes and Live Activities. Remote access also opens the agent in the T3 app from anywhere.';
   return (
     <PageSheet open={open} onOpenChange={shut} title={agent ? `T3 Connect: ${agent.id}` : 'T3 Connect: everyone'}>
-      <Group footer="Notifications only sends pushes and Live Activities. Remote access also opens the agent in the T3 app from anywhere.">
+      <Group footer={footer}>
         {choices.map((c) => (
           <Row
             key={c}
