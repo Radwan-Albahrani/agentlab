@@ -267,6 +267,16 @@ export const CLI: Command = {
         },
       },
     },
+    http: {
+      help: 'whether published ports take plain http beside tailnet HTTPS',
+      sub: {
+        set: {
+          help: 'on or off, for everyone or one agent ("host" the host agent), then apply; off only once HTTPS serves the ports',
+          pos: [{ name: 'choice', choices: ['on', 'off', 'default'] }],
+          opts: [{ flag: '--agent', kind: 'value', help: 'this agent only ("default" drops its own setting)' }, dryRun],
+        },
+      },
+    },
     disk: {
       help: 'the disk images, and those no agent uses',
       sub: {
@@ -460,6 +470,7 @@ export const CHANGES = new Set([
   'storage',
   'address',
   't3',
+  'http',
   'disk',
   'companion',
   'channel',
@@ -653,6 +664,11 @@ export const dispatch = (args: Args, argv: string[]) =>
       const agents = yield* AgentsCommand;
       const choice = yield* need(args, 'choice');
       return result(yield* agents.setT3(path, choice, args.value('agent'), dry));
+    }
+    if (cmd === 'http' && action === 'set') {
+      const agents = yield* AgentsCommand;
+      const choice = yield* need(args, 'choice');
+      return result(yield* agents.setHttp(path, choice, args.value('agent'), dry));
     }
     if (cmd === 'address' && action === 'set') {
       return result(yield* (yield* NetworkCommand).set(path, yield* need(args, 'name'), dry));

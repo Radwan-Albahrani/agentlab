@@ -15,6 +15,35 @@ export function t3ConnectFor(c: Pick<ClusterJson, 't3'>, a: Pick<Agent, 't3_conn
   return a.t3_connect ?? c.t3.connect;
 }
 
+type HttpCluster = Pick<ClusterJson, 'auth' | 'hub' | 'agents' | 'https_served'>;
+
+// The published ports a plain http setting decides, with what each is: an agent's own, or without an id everyone's
+// (the hub, the T3 desktop page and each agent with no setting of its own).
+export function httpPorts(c: HttpCluster, id: string): [name: string, port: number][] {
+  const out: [string, number][] = [];
+  if (!id) {
+    if (c.hub.publish) out.push(['the hub', c.hub.publish]);
+    if (c.hub.publish && c.hub.t3_frontend_port) out.push(['the T3 desktop page', c.hub.t3_frontend_port]);
+  }
+  for (const a of c.agents) {
+    if (a.address_set || (id ? a.id !== id : a.tailscale_http !== undefined)) continue;
+    for (const [tool, port] of Object.entries(a.publish)) out.push([`${a.id}’s ${tool}`, port]);
+  }
+  return out;
+}
+
+// Why plain http can't be switched to this now ('' when it can): switching it off waits until HTTPS serves every port
+// it closes, so nobody is locked out.
+export function httpRefusal(c: HttpCluster, id: string, to: 'on' | 'off' | 'default'): string {
+  if (to === 'on' || (to === 'default' && c.auth.tailscale?.http !== false)) return '';
+  const unserved = httpPorts(c, id)
+    .filter(([, port]) => c.https_served?.[String(port)] === undefined)
+    .map(([name]) => name);
+  return unserved.length
+    ? `HTTPS isn’t serving ${unserved.join(', ')} yet, so turning plain http off would lock you out.`
+    : '';
+}
+
 export function agents(c: Pick<ClusterJson, 'agents'>): Map<string, Agent> {
   return new Map(c.agents.filter((a) => a.id).map((a) => [a.id, a]));
 }
@@ -49,6 +78,8 @@ export function withHostAgent(c: ClusterJson, raw: unknown): ClusterJson {
     pair_host: '',
     color: '',
     t3_connect: h['t3_connect'] === 'publish' ? 'publish' : false, // never [t3] connect's
+    ...(typeof h['tailscale_http'] === 'boolean' ? { tailscale_http: h['tailscale_http'] } : {}),
+    ...(h['address_set'] === true ? { address_set: true } : {}),
   };
   const out = { ...c, agents: [...c.agents, listed] };
   HOST_AGENTS.set(out, id);

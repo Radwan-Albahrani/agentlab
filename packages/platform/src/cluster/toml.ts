@@ -7,7 +7,15 @@ import { CLOUDFLARE_TEAM, COMPANION_NAME, EMAIL, ID, RESERVED } from '@agentlab/
 import { person } from '@agentlab/core/person-rules';
 import { sizeOf } from '@agentlab/core/size-rules';
 import type { T3Allowed } from '@agentlab/core/t3-connect-rules';
-import { ClusterChannel, tailnetHttpsPorts, type Agent, type ClusterJson, type Companion } from './schema.ts';
+import {
+  ClusterChannel,
+  isLoopback,
+  listenAddress,
+  tailnetHttpsPorts,
+  type Agent,
+  type ClusterJson,
+  type Companion,
+} from './schema.ts';
 
 type Table = Record<string, unknown>;
 
@@ -75,7 +83,10 @@ export type WslDiskType = (typeof WSL_DISK_TYPES)[number];
 export interface HostAgentCfg {
   enabled: boolean;
   port: number; // T3's port on the host
-  address: string; // the address T3 listens on
+  address: string; // the address T3 listens on now
+  open_address: string; // where it listens with plain http on: what the firewall closes to containers
+  address_set: boolean; // [host_agent] address is set, which the plain http switch leaves as it is
+  tailscale_http?: boolean; // its own, over [auth.tailscale] http
   home: string; // its HOME: tools, sign-ins, T3's data
   workspace: string;
   model: string; // T3's default model for new chats ('' leaves T3's own)
@@ -105,7 +116,17 @@ export interface HostAgentJson {
   publish: { t3: number };
   folder: string; // its folder on the host (HOME's parent), whose bytes count toward the storage budget
   t3_connect: HostAgentT3;
+  tailscale_http?: boolean;
+  address_set?: boolean;
   host: true;
+}
+
+// The cluster with what HTTPS serves now, and the host agent on the address that leaves it.
+export function withServed(cfg: ClusterConfig, served: Record<string, number>): ClusterConfig {
+  const next = { ...cfg, https_served: served };
+  const ha = cfg.host_agent;
+  if (!ha.enabled || ha.address_set) return next;
+  return { ...next, host_agent: { ...ha, address: listenAddress(next, ha.port) } };
 }
 
 // <data>/state/companions.json: entries are companions plus created_at, unchecked until fromState
@@ -176,6 +197,7 @@ const AGENT_KEYS = new Set([
   'color',
   'gpu',
   't3_connect',
+  'tailscale_http',
 ]);
 const T3_CONNECT_SAYS = 'true, false or "publish"';
 const isT3Allowed = (v: unknown): v is T3Allowed => v === true || v === false || v === 'publish';
@@ -240,6 +262,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
   'auth.tailscale': {
     https: false, // published ports also get tailnet HTTPS addresses (`tailscale serve`, never Funnel)
     https_offset: 1000, // a port's HTTPS port is itself plus this (the hub: hub_port; the frontend: t3_frontend_https_port)
+    http: true, // false: once HTTPS serves a port it listens on loopback alone, so it takes https only
   },
   'auth.cloudflare': {
     team: '',
@@ -318,6 +341,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     context: '',
     cpu_weight: 50,
     t3_connect: false,
+    tailscale_http: undefined, // unset: [auth.tailscale] http
   },
   wsl: {
     watchdog: true,
@@ -509,6 +533,9 @@ function hostAgent(given: unknown, c: Table, mode: AuthMode, taken: number[], pr
     enabled: s['enabled'] === true,
     port: 0,
     address: str(s['address']) || str(c['publish_address']),
+    open_address: str(s['address']) || str(c['publish_address']),
+    address_set: Boolean(str(s['address'])),
+    ...(typeof s['tailscale_http'] === 'boolean' ? { tailscale_http: s['tailscale_http'] } : {}),
     home: `${folder}/home`,
     workspace: `${folder}/workspace`,
     model: str(s['model']),
@@ -526,6 +553,9 @@ function hostAgent(given: unknown, c: Table, mode: AuthMode, taken: number[], pr
     );
   } else if (s['t3_connect'] !== false && s['t3_connect'] !== 'publish') {
     problems.push('[host_agent] t3_connect must be false or "publish"');
+  }
+  if (s['tailscale_http'] !== undefined && typeof s['tailscale_http'] !== 'boolean') {
+    problems.push('[host_agent] tailscale_http must be true or false');
   }
   const weight = s['cpu_weight'];
   if (Number.isInteger(weight) && (weight as number) >= 1 && (weight as number) <= 10000)
@@ -1032,7 +1062,11 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       color,
       ...(entry['gpu'] === true ? { gpu: true } : {}),
       ...(isT3Allowed(entry['t3_connect']) ? { t3_connect: entry['t3_connect'] } : {}),
+      ...(typeof entry['tailscale_http'] === 'boolean' ? { tailscale_http: entry['tailscale_http'] } : {}),
     });
+    if (entry['tailscale_http'] !== undefined && typeof entry['tailscale_http'] !== 'boolean') {
+      problems.push(`${where} (${aid}): tailscale_http must be true or false`);
+    }
     if (entry['t3_connect'] !== undefined && !isT3Allowed(entry['t3_connect'])) {
       problems.push(`${where} (${aid}): t3_connect must be ${T3_CONNECT_SAYS}`);
     }
@@ -1145,6 +1179,28 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       }
     }
   }
+  const everyoneHttp = authTs['http'] !== false;
+  if (typeof authTs['http'] !== 'boolean') problems.push('[auth.tailscale] http must be true or false');
+  if (!tailnetHttps) {
+    for (const where of [
+      ...(everyoneHttp ? [] : ['[auth.tailscale] http']),
+      ...agents.filter((x) => x.tailscale_http === false).map((x) => `[[agents]] (${x.id}) tailscale_http`),
+      ...(hostAgentCfg.tailscale_http === false ? ['[host_agent] tailscale_http'] : []),
+    ]) {
+      problems.push(`${where} = false needs [auth.tailscale] https = true: without it nobody could reach those ports`);
+    }
+  }
+  // the published ports whose plain http is switched off; an explicit [host_agent] address decides the host agent's
+  const hostOff = hostAgentCfg.address_set
+    ? isLoopback(hostAgentCfg.address)
+    : !(hostAgentCfg.tailscale_http ?? everyoneHttp);
+  const httpOff = tailnetHttps
+    ? [
+        ...(everyoneHttp ? [] : [hubPublish, t3FrontendPort]),
+        ...agents.flatMap((x) => ((x.tailscale_http ?? everyoneHttp) ? [] : Object.values(x.publish))),
+        ...(hostAgentCfg.enabled && hostOff ? [hostAgentCfg.port] : []),
+      ].filter(Boolean)
+    : [];
   const personSizes = st['person_sizes'] as Record<string, string>;
   const owners = new Set(agents.map((x) => x.owner));
   for (const email of Object.keys(personSizes)) {
@@ -1236,8 +1292,9 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   // with a private name the Bark server is on the edge network only, so the hub reaches it there
   const barkUrl = barkHost ? 'http://bark:8080' : barkPort ? `http://host.docker.internal:${barkPort}` : '';
   const scheme = authCf['https'] === true ? 'https' : 'http';
+  const served = opts.served ?? {};
   const network = authCf['network'] as 'private' | 'public';
-  return {
+  const resolved: ClusterConfig = {
     name: str(c['name']),
     domain: str(c['domain']),
     timezone: str(c['timezone']),
@@ -1260,7 +1317,15 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
         https: authCf['https'] === true && mode === 'cloudflare-access' && network === 'private',
       },
       tinyauth: { domain: mode === 'tinyauth' ? str(authTa['domain']) : '' },
-      ...(tailnetHttps ? { tailscale: { https: true, https_offset: authTs['https_offset'] as number } } : {}),
+      ...(tailnetHttps
+        ? {
+            tailscale: {
+              https: true,
+              https_offset: authTs['https_offset'] as number,
+              ...(everyoneHttp ? {} : { http: false }),
+            },
+          }
+        : {}),
       netbird: {
         management_url: str(authNb['management_url']),
         address: str(authNb['address']),
@@ -1301,7 +1366,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     pair_domain: str(c['pair_domain']),
     short_host: shortGiven || (opts.shortHost?.(str(c['domain'])) ?? ''),
     short_host_set: Boolean(shortGiven),
-    ...(tailnetHttps ? { https_served: opts.served ?? {} } : {}),
+    ...(tailnetHttps ? { https_served: served } : {}),
+    ...(httpOff.length ? { http_off: httpOff } : {}),
     agents,
     defaults: { memory: defaultMemory, cpus: defaultCpus },
     storage: {
@@ -1373,6 +1439,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     wsl,
     volumes: vols,
   };
+  return tailnetHttps ? withServed(resolved, served) : resolved;
 }
 
 const WINDOWS_PATH = /^[A-Za-z]:\\[^'"`\n\r]+$/;
@@ -1554,6 +1621,8 @@ export function publicCluster(cfg: ClusterConfig): ClusterJson & { host_agent?: 
       publish: { t3: ha.port },
       folder: dirname(ha.home),
       t3_connect: ha.t3_connect,
+      ...(ha.tailscale_http === undefined ? {} : { tailscale_http: ha.tailscale_http }),
+      ...(ha.address_set && cfg.auth.tailscale?.https ? { address_set: true } : {}),
       host: true,
     };
     out['host_agent'] = listed;

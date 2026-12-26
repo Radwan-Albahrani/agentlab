@@ -7,7 +7,7 @@ import { EMAIL, ID, RESERVED } from '@agentlab/core/names';
 import { emailKey } from '@agentlab/core/person-rules';
 import { SIZE } from '@agentlab/core/size-rules';
 import { T3_CHOICES } from '@agentlab/core/t3-connect-rules';
-import { agents, companions, isHostAgent } from '@agentlab/platform/cluster';
+import { agents, companions, httpRefusal, isHostAgent } from '@agentlab/platform/cluster';
 import { fixedOwner } from '@/features/agents/index.ts';
 import type { Ctx, ViewServices } from '@/features/display/index.ts';
 import { Refusal } from '@/core/answer.ts';
@@ -86,6 +86,24 @@ export async function t3Set(h: ViewServices, ctx: Ctx, b: Json): Promise<string>
     throw new Refusal('Unknown T3 Connect setting.');
   await h.host.manage(ctx.viewer.email, { op: 't3.set', ...(id ? { id } : {}), connect });
   return `Changing T3 Connect for ${id || 'everyone'}; an agent it changes restarts.`;
+}
+
+// Whether published ports take plain http beside HTTPS, for everyone or with an id one agent.
+export async function httpSet(h: ViewServices, ctx: Ctx, b: Json): Promise<string> {
+  await h.host.needWatcher();
+  const id = str(b['id']).trim().toLowerCase();
+  const to = (['on', 'off', 'default'] as const).find((c) => c === str(b['http']));
+  if (!ctx.cluster.auth.tailscale?.https)
+    throw new Refusal('Plain http is the only way in here, so there is nothing to switch.');
+  const agent = agents(ctx.cluster).get(id);
+  if (id && !agent) throw new Refusal('Unknown agent.');
+  if (!to || (to === 'default' && !id)) throw new Refusal('Unknown setting.');
+  if (agent?.address_set)
+    throw new Refusal('[host_agent] address in cluster.toml says where it listens, so this switch leaves it alone.');
+  const refusal = httpRefusal(ctx.cluster, id, to);
+  if (refusal) throw new Refusal(refusal);
+  await h.host.manage(ctx.viewer.email, { op: 'http.set', ...(id ? { id } : {}), http: to });
+  return `Changing plain http for ${id || 'everyone'}; what it changes restarts.`;
 }
 
 export async function diskSizes(h: ViewServices, ctx: Ctx, b: Json): Promise<string> {

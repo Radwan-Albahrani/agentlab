@@ -248,6 +248,29 @@ export const NetbirdLinks = z.object({
 });
 export type NetbirdLinks = z.infer<typeof NetbirdLinks>;
 
+const PlainHttpState = {
+  blocked: z.string(), // why it can't be switched off now ('' when it can)
+  held: z.boolean(), // switched off, but still on because HTTPS doesn't serve it
+};
+
+export const PlainHttpAgent = z.object({
+  id: z.string(),
+  value: z.enum(['default', 'on', 'off']), // its own setting
+  fixed: z.boolean(), // [host_agent] address in cluster.toml decides it
+  host: z.boolean(),
+  ...PlainHttpState,
+});
+export type PlainHttpAgent = z.infer<typeof PlainHttpAgent>;
+
+export const PlainHttp = z.object({
+  https: z.boolean(), // false: tailnet HTTPS is off, so there is nothing to choose
+  url: z.string(), // the hub's HTTPS address ('' none)
+  everyone: z.boolean(),
+  agents: z.array(PlainHttpAgent),
+  ...PlainHttpState,
+});
+export type PlainHttp = z.infer<typeof PlainHttp>;
+
 export const Manage = z.object({
   agents: z.array(ManagedAgent),
   owners: z.array(z.string()),
@@ -264,6 +287,7 @@ export const Manage = z.object({
   watcher: z.boolean(),
   t3: z.enum(T3_CHOICES), // what everyone may use T3 Connect for
   host: z.object({ id: z.string(), t3: z.enum(['off', 'publish']) }).optional(), // the host agent's own, when it is on
+  http: PlainHttp.optional(), // on a tailnet: whether published ports take plain http
   access: z.object({
     mode: z.string(),
     cloudflare: z.boolean(),

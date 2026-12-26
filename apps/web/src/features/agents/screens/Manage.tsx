@@ -36,6 +36,7 @@ import {
   SwitchRow,
 } from '@agentlab/ui';
 import { copyText, useAct } from '@/shared/hooks/act';
+import { PlainHttp } from './plainHttp';
 
 const back = { label: 'System', to: '/system' };
 
@@ -50,7 +51,7 @@ type Opened =
 const live = (j: Job) => j.state === 'queued' || j.state === 'running';
 /** The agent a change is about, read from its title ("Resize sara", "T3 Connect for sara: off"). */
 const jobAgent = (j: Job) =>
-  /^(?:Add |Resize |Remove |T3 Connect for (?!everyone:))([a-z0-9-]+)/.exec(j.title || '')?.[1];
+  /^(?:Add |Resize |Remove |(?:T3 Connect|Plain http) for (?!everyone:))([a-z0-9-]+)/.exec(j.title || '')?.[1];
 
 const STATE: Record<ManagedAgent['state'], [string, 'ok' | 'warn' | 'bad']> = {
   up: ['Running', 'ok'],
@@ -214,6 +215,7 @@ export default function Manage() {
         />
       </Group>
       <T3Connect d={d} />
+      {d.http && <PlainHttp http={d.http} disabled={!d.watcher} />}
       <Disks
         d={d}
         onEdit={() => {

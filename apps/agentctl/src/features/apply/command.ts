@@ -1,6 +1,7 @@
 // `agentctl apply`: idempotent; every step reads current state and changes only what differs.
 import { Context, Effect, Layer } from 'effect';
 import { join } from 'node:path';
+import { withServed } from '@agentlab/platform/cluster';
 import { Config, type AgentCfg, type Cluster, type ConfigApi } from '@/core/config.ts';
 import { Steps, type StepsApi } from '@/core/steps.ts';
 import { Plan, Util, type UtilApi } from '@/core/util.ts';
@@ -8,6 +9,7 @@ import { CompanionsTemplateService, type CompanionsTemplate, type Result } from 
 import {
   NetworkHostsService,
   NetworkSetupService,
+  serves,
   type NetworkHosts,
   type NetworkSetup,
 } from '@/features/network/index.ts';
@@ -212,7 +214,7 @@ export class ApplyCommand extends Context.Service<ApplyCommand, Apply>()('agentl
         // the rest of the files and the units are made with
         const served = yield* timed('tailnet https', host.tailnetHttps(cfg, plan));
         if (cfg.https_served && !Bun.deepEquals(served, cfg.https_served)) {
-          cfg = { ...cfg, https_served: served };
+          cfg = withServed(cfg, served);
           changed.push(...(yield* renderSvc.writeRendered(cfg, plan)));
         }
         // before the units: agentlab-disks reads it
@@ -256,6 +258,8 @@ export class ApplyCommand extends Context.Service<ApplyCommand, Apply>()('agentl
             }),
           ),
         );
+        // a port that left loopback only now is free for its relay (plain http switched back on)
+        if (!dry && serves(cfg).some((s) => s.relay)) yield* timed('tailnet relays', host.tailnetHttps(cfg, plan));
         yield* timed('companion lists', files.companionLists(cfg, plan));
         for (const a of existing) yield* files.adopt(a, plan);
         yield* timed('revive', deploy.revive(cfg, plan, only ?? undefined));

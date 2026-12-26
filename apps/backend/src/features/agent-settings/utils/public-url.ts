@@ -24,10 +24,16 @@ export function published(env: AgentEnv, app: App): string {
   return /^\d+$/.test(port) ? port : '';
 }
 
-// app's tailnet HTTPS origin, for a page opened at `name`, this machine's full or short tailnet name; else ''.
+// Whether app's plain http is switched off, so it is linked over HTTPS from any page.
+export function httpsOnly(env: AgentEnv, app: App): boolean {
+  return env.httpsOnly.split(',').includes(app);
+}
+
+// app's tailnet HTTPS origin, for a page opened at `name`, this machine's full or short tailnet name (any name when
+// app takes https alone); else ''.
 export function httpsOrigin(env: AgentEnv, app: App, name: string): string {
   const full = env.domain.toLowerCase();
-  if (![full, full.split('.')[0]].includes(name.toLowerCase())) return '';
+  if (!httpsOnly(env, app) && ![full, full.split('.')[0]].includes(name.toLowerCase())) return '';
   const port = env.publishedHttps.split(',').find((pair) => pair.startsWith(`${app}=`));
   return port ? `https://${env.domain}:${port.slice(app.length + 1)}` : '';
 }
@@ -37,7 +43,7 @@ export function publicUrl(env: AgentEnv, app: App, host = '', proto = 'https'): 
   const port = published(env, app);
   const name = hostOfHeader(host);
   const path = app === 'terminal' ? PATHS.terminal : '';
-  if (port && name) return (httpsOrigin(env, app, name) || `http://${name}:${port}`) + path;
+  if (port && (name || httpsOnly(env, app))) return (httpsOrigin(env, app, name) || `http://${name}:${port}`) + path;
   if (app === 'hub') return env.hubUrl;
   const domain = env.domain || host;
   if (!domain) return '';

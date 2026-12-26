@@ -7,7 +7,7 @@ import type { Device, accounts } from '@agentlab/core/accounts';
 import { isHostName } from '@agentlab/core/names';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import type { RunApi } from '@/core/runner.ts';
-import { httpsOrigin, published } from '@/features/agent-settings/index.ts';
+import { httpsOnly, httpsOrigin, published } from '@/features/agent-settings/index.ts';
 
 const TTL = { browser: '5m', app: '10m' } as const;
 export type Kind = keyof typeof TTL;
@@ -31,6 +31,7 @@ function tailnetName(ctx: Ctx, name: string): string {
 // when it has one and `host` is this machine's tailnet name.
 function publishedBase(ctx: Ctx, host: string): string {
   const port = published(ctx.env, 't3');
+  if (port && httpsOnly(ctx.env, 't3')) return httpsOrigin(ctx.env, 't3', ''); // whatever the page was opened on
   const name = tailnetName(ctx, host.trim().toLowerCase());
   const ok = Boolean(port) && isHostName(name);
   return ok ? httpsOrigin(ctx.env, 't3', name) || `http://${name}:${port}` : '';

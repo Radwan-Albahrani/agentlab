@@ -1,6 +1,7 @@
 // The Manage page: every agent with its limits and disk, disk sizing, the short address, and the host's jobs, the
 // deploys among them.
-import { hubUrls, isHostAgent, owners, type ClusterJson } from '@agentlab/platform/cluster';
+import { httpPorts, httpRefusal, hubUrls, isHostAgent, owners, type ClusterJson } from '@agentlab/platform/cluster';
+import type { PlainHttp } from '@agentlab/core/hub-system';
 import type { JobView } from '@agentlab/core/jobs';
 import { emailKey } from '@agentlab/core/person-rules';
 import { t3Choice } from '@agentlab/core/t3-connect-rules';
@@ -82,9 +83,37 @@ export async function manage(v: View): Promise<Json> {
     watcher: watcherAlive(snapshot),
     t3: t3Choice(c.t3.connect),
     ...(host ? { host: { id: host.id, t3: host.t3_connect === 'publish' ? 'publish' : 'off' } } : {}),
+    ...(c.auth.mode === 'tailscale' ? { http: plainHttp(c) } : {}),
     access: accessSetup(v.ctx),
     ...(c.auth.mode === 'tailscale' ? { address: address(c) } : {}),
     ...(c.auth.mode === 'netbird' ? { netbird: netbirdLinks(c) } : {}),
+  };
+}
+
+// Whether published ports take plain http beside HTTPS: everyone's switch, and each agent's own.
+function plainHttp(c: ClusterJson): PlainHttp {
+  const https = Boolean(c.auth.tailscale?.https && c.hub.publish);
+  if (!https) return { https, url: '', everyone: true, blocked: '', held: false, agents: [] };
+  const everyone = c.auth.tailscale?.http !== false;
+  const unserved = (id: string): boolean =>
+    httpPorts(c, id).some(([, port]) => c.https_served?.[String(port)] === undefined);
+  return {
+    https,
+    url: hubUrls(c).full,
+    everyone,
+    blocked: httpRefusal(c, '', 'off'),
+    held: !everyone && unserved(''),
+    agents: c.agents.map((a) => {
+      const fixed = Boolean(a.address_set);
+      return {
+        id: a.id,
+        value: a.tailscale_http === undefined ? 'default' : a.tailscale_http ? 'on' : 'off',
+        fixed,
+        host: isHostAgent(c, a.id),
+        blocked: httpRefusal(c, a.id, 'off'),
+        held: !fixed && !(a.tailscale_http ?? everyone) && unserved(a.id),
+      };
+    }),
   };
 }
 

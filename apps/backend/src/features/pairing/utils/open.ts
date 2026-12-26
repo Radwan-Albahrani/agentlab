@@ -2,7 +2,7 @@
 import type { Input } from '@agentlab/core';
 import type { accounts } from '@agentlab/core/accounts';
 import { urlQuote } from '@agentlab/platform/utils/quote';
-import { agents, agentsUrl, isHostAgent, publishedOrigin } from '@agentlab/platform/cluster';
+import { agents, agentsUrl, httpsOnly, isHostAgent, publishedOrigin } from '@agentlab/platform/cluster';
 import { link } from '@/features/agents/index.ts';
 import { mine, type View } from '@/features/display/index.ts';
 
@@ -24,7 +24,7 @@ export async function openT3(v: View, agentId: string, to: string, browser: Brow
   const c = v.ctx.cluster;
   const path = t3Path(to);
   const port = agents(c).get(agentId)?.publish['t3'];
-  const published = port !== undefined && v.ctx.host !== '';
+  const published = port !== undefined && (v.ctx.host !== '' || httpsOnly(c, port));
   // the host the hub was opened at, exactly: the cookie set here is that host's
   const plain = published ? `${publishedOrigin(c, v.ctx.host, port)}${path}` : link(c, agentId, path);
   // admins into others' agents are never paired; the host agent's T3 takes no container's calls

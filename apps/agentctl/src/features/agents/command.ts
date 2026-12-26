@@ -1,6 +1,6 @@
 // `agentctl agent add | set | remove | list | adopt`.
 import { T3_CHOICE_WORDS, t3Allowed, t3Choice, type T3Choice } from '@agentlab/core/t3-connect-rules';
-import { t3ConnectFor } from '@agentlab/platform/cluster';
+import { httpRefusal, publicCluster, t3ConnectFor, withHostAgent } from '@agentlab/platform/cluster';
 import { Context, Effect, Layer } from 'effect';
 import { readFileSync, statSync } from 'node:fs';
 import {
@@ -53,6 +53,13 @@ export interface Agents {
   // what agents may use T3 Connect for: [t3] connect, or with an agent its own setting ('default' drops it); apply
   // redeploys only the agents it changes
   readonly setT3: (
+    configPath: string,
+    choice: string,
+    agentId?: string | null,
+    dry?: boolean,
+  ) => Effect.Effect<Applied, Fails>;
+  // whether published ports take plain http: [auth.tailscale] http, or with an agent (or "host") its own tailscale_http
+  readonly setHttp: (
     configPath: string,
     choice: string,
     agentId?: string | null,
@@ -231,6 +238,53 @@ export class AgentsCommand extends Context.Service<AgentsCommand, Agents>()('age
         return yield* apply.apply(cfg, configPath);
       });
 
+    const setHttp = (
+      configPath: string,
+      choice: string,
+      agentId: string | null = null,
+      dry = false,
+    ): Effect.Effect<Applied, Fails> =>
+      Effect.gen(function* setting() {
+        const to = choice as 'on' | 'off' | 'default'; // the CLI takes only these
+        if (to === 'default' && !agentId)
+          return yield* new Needs('"default" drops an agent’s own setting: give --agent');
+        const now = yield* config.load(configPath);
+        if (!now.auth.tailscale?.https) {
+          return yield* new Needs(
+            'there is nothing to switch: plain http is the only way in until [auth.tailscale] https = true',
+          );
+        }
+        if (agentId === HOST_AGENT_ID) {
+          if (!now.host_agent.enabled) {
+            return yield* new Needs('the host agent is off: set [host_agent] enabled = true first');
+          }
+          if (now.host_agent.address_set) {
+            return yield* new Needs(
+              '[host_agent] address in cluster.toml says where its T3 listens, over this switch: remove that line first',
+            );
+          }
+        } else if (agentId) yield* worked(() => agentOf(now, agentId));
+        // refused before anything is written: switching off a port HTTPS does not serve would lock people out
+        const seen = publicCluster(now);
+        const refusal = httpRefusal(withHostAgent(seen, seen), agentId ?? '', to);
+        if (refusal) return yield* new Needs(`${refusal} Run agentctl apply, then agentctl doctor.`);
+        const text = yield* Effect.sync(() => readFileSync(configPath, 'utf8'));
+        const value = to === 'default' ? null : to === 'on';
+        let next: string;
+        if (!agentId) next = tomledit.setKey(text, 'auth.tailscale', 'http', value);
+        else if (agentId !== HOST_AGENT_ID) {
+          next = yield* edited(() => tomledit.setAgentKey(text, agentId, 'tailscale_http', value));
+        } else if (value === null) next = tomledit.removeKey(text, 'host_agent', 'tailscale_http');
+        else next = tomledit.setKey(text, 'host_agent', 'tailscale_http', value);
+        const cfg = yield* config.loads(next);
+        const off = cfg.http_off ?? [];
+        yield* util.say(off.length ? `https only: ports ${off.join(', ')}` : 'every port takes plain http too');
+        if (dry) return yield* apply.apply(cfg, configPath, true);
+        yield* util.needRoot('agentctl http set');
+        yield* util.editKeeping(configPath, next);
+        return yield* apply.apply(cfg, configPath);
+      });
+
     const personDisk = (cfg: Cluster, a: AgentCfg): Effect.Effect<string[]> =>
       Effect.gen(function* disking() {
         if (cfg.storage.mode !== 'per-person') return [];
@@ -290,7 +344,7 @@ export class AgentsCommand extends Context.Service<AgentsCommand, Agents>()('age
         return { plan: planText };
       });
 
-    return { listing, adopt, add, cloudflareNames, setLimits, setT3, personDisk, remove };
+    return { listing, adopt, add, cloudflareNames, setLimits, setT3, setHttp, personDisk, remove };
   }
 
   static layer: Layer.Layer<

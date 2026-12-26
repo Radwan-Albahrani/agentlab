@@ -131,6 +131,19 @@ function comment(rest: string): string {
   return ' '.repeat(Math.max(before.length - before.trimEnd().length, 1)) + tail.slice(hash);
 }
 
+// The text without `key` in [section]; unchanged when either is missing.
+export function removeKey(text: string, section: string, key: string): string {
+  const lines = splitLines(text);
+  const heads = headers(lines);
+  const head = heads.find(([, n, array]) => n === section && !array)?.[0];
+  if (head === undefined) return text;
+  const end = heads.find(([i]) => i > head)?.[0] ?? lines.length;
+  const at = lines.findIndex((line, i) => i > head && i < end && KEY.exec(line)?.[1] === key);
+  if (at < 0) return text;
+  lines.splice(at, 1);
+  return join(lines);
+}
+
 // Set `key = value` in [section], adding the key or section when missing; keeps a trailing comment.
 export function setKey(text: string, section: string, key: string, val: unknown): string {
   const lines = splitLines(text);

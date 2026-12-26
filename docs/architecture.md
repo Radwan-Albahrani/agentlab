@@ -223,7 +223,8 @@ never touches Tailscale's settings (unless `[hub] t3_frontend_https_port` or `[a
 
 **Tailnet HTTPS for published ports.** `[auth.tailscale] https = true` (off by default; needs `auth.mode = "tailscale"`,
 the hub and every agent's T3 published, and `domain` the machine's full `*.ts.net` name) gives every published port an
-HTTPS address as well, through `tailscale serve`, tailnet only, never Funnel. The http ports stay as they are.
+HTTPS address as well, through `tailscale serve`, tailnet only, never Funnel. The http ports stay as they are, unless
+plain http is turned off (below).
 
 - **Ports.** The hub gets `[auth] hub_port`, the T3 desktop's frontend `[hub] t3_frontend_https_port` (default 8444),
   every other published port (agents' tools, the host agent's T3) itself plus `https_offset` (default 1000). Clashes
@@ -246,6 +247,16 @@ HTTPS address as well, through `tailscale serve`, tailnet only, never Funnel. Th
 - **Containers.** The host agent's HTTPS port is closed to every container bridge, on the way in and toward the
   tailnet's addresses; it is served only once the loaded firewall says so. Agents' containers are refused every one of
   these HTTPS ports on the tailnet's addresses.
+- **Plain http off.** `[auth.tailscale] http` (default `true`; `false` needs `https = true`) turns the http addresses
+  off, and `tailscale_http` on an `[[agents]]` entry or `[host_agent]` overrides it for one. The hub's Manage agents page
+  (admins only) queues `agentctl http set`, a job like any other. Off means the port listens on loopback, where
+  `tailscale serve` leads with no relay. The hub and the T3 desktop's frontend follow the everyone value, an agent's
+  ports its own, the host agent's T3 its own; an explicit `[host_agent] address` wins over the switch. Links to such a
+  port are HTTPS whichever address the page was opened on. The firewall's rules don't change with the switch.
+- **Never locked out.** Turning http off is refused unless every affected port is in `https_served`. A port HTTPS later
+  stops serving (another app took it, certificates are off) keeps plain http until an `apply` serves it again: a way in
+  on the person's own network is better than none. `doctor` says which, and names a port reachable on neither until
+  that `apply`. A Tailscale that is stopped or not answering changes nothing.
 
 **The T3 desktop frontend.** `[hub] t3_frontend_port` (default 7193; `0` turns it off) runs a small Bun server,
 `t3-frontend` (`apps/backend/src/entry/t3-frontend.ts`, the hub image running from the release), reached the way the
