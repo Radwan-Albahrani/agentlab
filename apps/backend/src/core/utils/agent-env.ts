@@ -28,6 +28,7 @@ export interface AgentEnv {
   // The public keys whose signatures approve a watch's call, merge or undo (hub.pub, chat.pub), mounted read-only
   // from the host: nothing in the agent's container can write them or holds their private keys.
   approvers: string;
+  t3Connect: string; // AGENTLAB_T3_CONNECT: what this agent may use T3 Connect for ('' off, 'publish', '1' remote too)
 }
 
 export function agentEnv(env: NodeJS.ProcessEnv = process.env): AgentEnv {
@@ -55,6 +56,7 @@ export function agentEnv(env: NodeJS.ProcessEnv = process.env): AgentEnv {
     approvers: env['AGENT_APPROVERS'] || '/etc/agentlab-approvers',
     codebaseMemory: env['AGENT_CODEBASE_MEMORY'] || '/usr/local/bin/codebase-memory-mcp',
     codeIndexCache: env['CBM_CACHE_DIR'] || join(home, '.cache', 'codebase-memory-mcp'),
+    t3Connect: env['AGENTLAB_T3_CONNECT'] ?? '',
   };
 }
 

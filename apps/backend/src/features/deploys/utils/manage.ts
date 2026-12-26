@@ -1,5 +1,6 @@
 // The admin's Manage screens' jobs: each one agentctl command, its arguments only ever values the contract checked.
 import type { Manage } from '@agentlab/core/host';
+import { T3_CHOICE_WORDS } from '@agentlab/core/t3-connect-rules';
 import { capitalize } from '@agentlab/core/text-rules';
 
 function limits(m: { memory?: string | undefined; cpus?: string | undefined }): string[] {
@@ -17,6 +18,11 @@ export function command(m: Manage): [argv: string[], title: string] {
       return m.deleteData
         ? [['agent', 'remove', m.id, '--yes'], `Remove ${m.id} and delete its files`]
         : [['agent', 'remove', m.id, '--keep-data'], `Remove ${m.id} (files kept)`];
+    case 't3.set':
+      return [
+        ['t3', 'set', m.connect, ...(m.id ? ['--agent', m.id] : [])],
+        `T3 Connect for ${m.id ?? 'everyone'}: ${m.connect === 'default' ? 'same as everyone' : T3_CHOICE_WORDS[m.connect].toLowerCase()}`,
+      ];
     case 'storage.set':
       return [
         [

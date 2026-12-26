@@ -13,6 +13,7 @@ import {
   type Page,
   type Summary,
   type T3LinkMode,
+  type T3Link,
 } from '@agentlab/core/accounts';
 import type { Output } from '@agentlab/core';
 import { docket } from '@agentlab/core/docket';
@@ -394,6 +395,13 @@ export class Upstream {
   // What an agent reports of T3 Connect in its summary: nothing unless a test sets it.
   t3Connect: Record<string, { on: boolean; allowed: boolean; revoked: number; relink?: T3LinkMode }> = {};
 
+  // An agent's T3 Connect link: notifications allowed and not linked unless a test sets it.
+  t3Link: Record<string, Partial<T3Link>> = {};
+
+  t3LinkView(agent: string): T3Link {
+    return { allowed: 'publish', state: 'none', mode: null, url: '', code: '', screen: '', ...this.t3Link[agent] };
+  }
+
   // The code index an agent reports in its summary: none unless a test sets one (codeIndexTrouble).
   codeIndex: Record<string, CodeIndexHealth> = {};
 
@@ -595,6 +603,11 @@ export class Upstream {
       did('/api/chat-cleanup', input);
       this.chatCleanup[agent] = input;
       return cleanup();
+    });
+    serve(app, accounts.t3Link, () => Promise.resolve(this.t3LinkView(agent)));
+    serve(app, accounts.t3LinkAct, (input) => {
+      did('/api/t3-connect', input);
+      return Promise.resolve({ message: '' });
     });
     serve(app, accounts.keepalive, () => Promise.resolve(this.keepaliveView(agent)));
     serve(app, accounts.qaKits, () => Promise.resolve(this.qaKits()));

@@ -6,6 +6,7 @@ import { LABEL } from '@agentlab/core/name-rules';
 import { CLOUDFLARE_TEAM, COMPANION_NAME, EMAIL, ID, RESERVED } from '@agentlab/core/names';
 import { person } from '@agentlab/core/person-rules';
 import { sizeOf } from '@agentlab/core/size-rules';
+import type { T3Allowed } from '@agentlab/core/t3-connect-rules';
 import { ClusterChannel, tailnetHttpsPorts, type Agent, type ClusterJson, type Companion } from './schema.ts';
 
 type Table = Record<string, unknown>;
@@ -160,7 +161,20 @@ export const HOST_AGENT_ADDRESS = '10.207.0.1'; // the host on agentlab-edge: it
 const SUBNET = (n: number): string => `10.207.${n}.0/24`; // agent n's network; 10.207.0.0/24 is the edge's
 const AGENTS_MAX = 252; // 10.207.253-255.0/24 are the hub over WARP, the published port and Docket
 const PROJECT = /^[a-z0-9][a-z0-9_-]*$/; // what Docker Compose accepts as a project name
-const AGENT_KEYS = new Set(['id', 'owner', 'memory', 'cpus', 'publish', 'hostname', 'image', 'color', 'gpu']);
+const AGENT_KEYS = new Set([
+  'id',
+  'owner',
+  'memory',
+  'cpus',
+  'publish',
+  'hostname',
+  'image',
+  'color',
+  'gpu',
+  't3_connect',
+]);
+const T3_CONNECT_SAYS = 'true, false or "publish"';
+const isT3Allowed = (v: unknown): v is T3Allowed => v === true || v === false || v === 'publish';
 const COMPANION_KEYS = new Set(['name', 'agent', 'display_name']);
 
 const T3_FRONTEND_HTTPS_PORT = 8444; // Tailscale ingress: beside the hub's 8443
@@ -268,9 +282,9 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
   },
   android: { enabled: false, system_image: 'system-images;android-35;google_apis;x86_64' },
   gpu: { enabled: false }, // true lets agents' Chrome draw on the PC's graphics card (WSL only)
-  // true lets agents use T3 Connect (T3's cloud relay), which skips every agentlab sign-in rule; "publish" only lets them
-  // send agent activity through it (phone notifications, Live Activities), with its tunnel shut
-  t3: { connect: false },
+  // "publish" lets agents send agent activity through T3 Connect (phone notifications, Live Activities), tunnel shut;
+  // true allows remote access too, which skips every agentlab sign-in rule; false neither
+  t3: { connect: 'publish' },
   backups: { enabled: true, keep_days: 14, time: '03:30', recipient: '' }, // recipient '': sets are not encrypted
   alerts: { watchdog_log: '' }, // '' : no out-of-band watchdog log to report firings from
   cloudflare: { account_id: '', zone: '', api_token_file: '', acme_token_file: '', protocol: 'http2' },
@@ -848,8 +862,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   const gpu = section(raw['gpu'] ?? {}, 'gpu', problems);
   if (typeof gpu['enabled'] !== 'boolean') problems.push('[gpu] enabled must be true or false');
   const t3 = section(raw['t3'] ?? {}, 't3', problems);
-  const connect = t3['connect'] === 'publish' || t3['connect'] === true ? t3['connect'] : false;
-  if (connect !== t3['connect']) problems.push('[t3] connect must be true, false or "publish"');
+  const connect = isT3Allowed(t3['connect']) ? t3['connect'] : false;
+  if (connect !== t3['connect']) problems.push(`[t3] connect must be ${T3_CONNECT_SAYS}`);
   const backups = section(raw['backups'] ?? {}, 'backups', problems);
   const alerts = section(raw['alerts'] ?? {}, 'alerts', problems);
   const watchdogLog = str(alerts['watchdog_log']);
@@ -1003,7 +1017,11 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       pair_host: pairHost,
       color,
       ...(entry['gpu'] === true ? { gpu: true } : {}),
+      ...(isT3Allowed(entry['t3_connect']) ? { t3_connect: entry['t3_connect'] } : {}),
     });
+    if (entry['t3_connect'] !== undefined && !isT3Allowed(entry['t3_connect'])) {
+      problems.push(`${where} (${aid}): t3_connect must be ${T3_CONNECT_SAYS}`);
+    }
   });
   const hubPublish = isInt(hub['publish']) ? hub['publish'] : 0;
   const published = [...agents.flatMap((x) => Object.values(x.publish)), ...(hubPublish ? [hubPublish] : [])];

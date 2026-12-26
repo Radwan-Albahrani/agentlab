@@ -1,5 +1,6 @@
 // The agents' routes: the screens, and what the owner asks of an agent's Accounts app from the hub (scoped to its owner
 // here first).
+import { T3LinkAct } from '@agentlab/core/accounts';
 import { ActInput } from '@agentlab/core/watch';
 import { ChatCleanup } from '@agentlab/core/chat-cleanup';
 import { KeepaliveSave } from '@agentlab/core/keepalive';
@@ -90,6 +91,18 @@ export class AgentsHubController extends Context.Service<AgentsHubController, { 
               (out) => out.message,
             ),
           ),
+          // the owner's link of their agent to T3 Connect: the sign-in link and code are theirs alone
+          route('GET', `/api/agents/${AGENT}/t3-connect`, OWN(), (v, m) =>
+            v.services.agents.get(m[0] ?? '', 't3Link', {}),
+          ),
+          route('POST', `/api/agents/${AGENT}/t3-connect`, OWN(), (v, m, b) => {
+            const ask = T3LinkAct.safeParse(b);
+            if (!ask.success) throw new Refusal('That is not something T3 Connect does.');
+            return Effect.map(
+              Effect.promise(() => v.services.agents.post(m[0] ?? '', 't3LinkAct', ask.data)),
+              (out) => out.message,
+            );
+          }),
           route('POST', `/api/agents/${AGENT}/accounts/env/(set|delete|import)`, OWN(['agent.env']), (v, m, b) =>
             Effect.promise(() => envChange(v, m[0] ?? '', m[1] ?? '', b)),
           ),

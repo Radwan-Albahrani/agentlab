@@ -9,6 +9,7 @@ import { Convert, Event, Pool, EpochMs, Stack } from './hub-parts.ts';
 import { JobView, QueueView, ScheduleView } from './jobs.ts';
 import { Finished } from './notify.ts';
 import { T3Frontend } from './t3-frontend.ts';
+import { T3_CHOICES } from './t3-connect-rules.ts';
 
 export const Services = z.object({
   domains: z.array(z.object({ profile: z.string(), stacks: z.array(Stack) })),
@@ -209,6 +210,7 @@ export const ManagedAgent = z.object({
   state: z.enum(['up', 'starting', 'down']),
   used: z.number().nullable().optional(), // bytes in its folder, from the last storage scan
   disk: Pool.nullable().optional(), // its person's disk (per-person storage)
+  t3: z.enum([...T3_CHOICES, 'default']), // its own T3 Connect setting; default: everyone's
 });
 export type ManagedAgent = z.infer<typeof ManagedAgent>;
 
@@ -260,6 +262,7 @@ export const Manage = z.object({
   }),
   jobs: z.array(ManageJob),
   watcher: z.boolean(),
+  t3: z.enum(T3_CHOICES), // what everyone may use T3 Connect for
   access: z.object({
     mode: z.string(),
     cloudflare: z.boolean(),

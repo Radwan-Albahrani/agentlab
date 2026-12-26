@@ -1,12 +1,18 @@
 // The agents and companions cluster.json lists, and who owns them: one reader for the hub's pages, the host and the
 // agents' cards.
 import { emailKey } from '@agentlab/core/person-rules';
+import type { T3Allowed } from '@agentlab/core/t3-connect-rules';
 import type { Agent, ClusterJson } from './schema.ts';
 
 // The ids of the agents an owner has, by their address in any case.
 export function agentsOf(c: Pick<ClusterJson, 'agents'>, email: string): string[] {
   const owner = emailKey(email);
   return c.agents.filter((a) => emailKey(a.owner) === owner).map((a) => a.id);
+}
+
+// What this agent may use T3 Connect for: its own [[agents]] t3_connect, else [t3] connect.
+export function t3ConnectFor(c: Pick<ClusterJson, 't3'>, a: Pick<Agent, 't3_connect'>): T3Allowed {
+  return a.t3_connect ?? c.t3.connect;
 }
 
 export function agents(c: Pick<ClusterJson, 'agents'>): Map<string, Agent> {

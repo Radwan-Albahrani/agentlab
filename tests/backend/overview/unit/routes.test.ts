@@ -363,6 +363,30 @@ describe('routes', () => {
     expect(t.up.manageAsked).toEqual([]);
   });
 
+  test("only an admin sets who may use T3 Connect, and never the host agent's", async () => {
+    expect((await post(t, '/api/manage/t3', { connect: 'remote' }, SARA)).status).toBe(403);
+    expect((await post(t, '/api/manage/t3', { id: 'sara', connect: 'remote' }, SARA)).status).toBe(403);
+    expect((await post(t, '/api/manage/t3', { id: 'nobody', connect: 'off' }, ADMIN)).status).not.toBe(200);
+    expect((await post(t, '/api/manage/t3', { connect: 'default' }, ADMIN)).status).not.toBe(200);
+    expect(t.up.manageAsked).toEqual([]);
+    expect((await post(t, '/api/manage/t3', { id: 'sara', connect: 'remote' }, ADMIN)).status).toBe(200);
+    expect(t.up.manageAsked.at(-1)?.job).toEqual({ op: 't3.set', id: 'sara', connect: 'remote' });
+  });
+
+  test("a T3 sign-in is its owner's alone, and its link and code go nowhere else", async () => {
+    t.up.t3Link['sara'] = { state: 'waiting', url: 'https://connect.example.com/device', code: 'ABCD-EFGH' };
+    const own = await get(t, '/api/agents/sara/t3-connect', SARA);
+    expect((own.json as Json)['code']).toBe('ABCD-EFGH');
+    for (const viewer of [ADMIN, proved('omar@example.com')]) {
+      expect((await get(t, '/api/agents/sara/t3-connect', viewer)).status).toBe(403);
+      expect((await post(t, '/api/agents/sara/t3-connect', { action: 'connect' }, viewer)).status).toBe(403);
+    }
+    expect(t.up.acts).toEqual([]);
+    expect((await post(t, '/api/agents/sara/t3-connect', { action: 'connect' }, SARA)).status).toBe(200);
+    expect(t.up.acts.at(-1)).toMatchObject({ agent: 'sara', path: '/api/t3-connect' });
+    expect((await post(t, '/api/agents/sara/t3-connect', { action: 'steal' }, SARA)).status).toBe(400);
+  });
+
   test('stacks are read-only', () => {
     expect(t.hub.stacks.list()[0]?.id).toBe('agentlab-agent-admin');
     expect(() => t.hub.stacks.read('../../cluster.json')).toThrow();

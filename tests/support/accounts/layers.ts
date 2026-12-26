@@ -44,7 +44,12 @@ import { ModelsController, ModelsLayer, ModelsService } from '#backend/src/featu
 import { PairingController } from '#backend/src/features/pairing/index.ts';
 import { ReviewsRunService, ReviewsService } from '#backend/src/features/reviews/index.ts';
 import { liveLayer, runStagesLayer, RunsService, type PipelineDeps } from '#backend/src/features/runs/index.ts';
-import { SignInsCardService, SignInsController, SignInsService } from '#backend/src/features/sign-ins/index.ts';
+import {
+  SignInsCardService,
+  SignInsController,
+  SignInsService,
+  SignInsT3Service,
+} from '#backend/src/features/sign-ins/index.ts';
 import { WaitsController, WaitsJobs, WaitsService } from '#backend/src/features/waits/index.ts';
 import {
   WatchesController,
@@ -154,6 +159,7 @@ const noQueue = {
 export function appFeaturesOf(ctx: Ctx, indexQueue?: Queue): AppFeatures {
   const services = Layer.mergeAll(
     SignInsService.layer,
+    SignInsT3Service.layer,
     ConnectorsService.layer,
     ConnectorsSigninService.layer,
     CodeIndexService.layer,

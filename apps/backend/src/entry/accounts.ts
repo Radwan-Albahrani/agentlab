@@ -88,6 +88,8 @@ import {
   SignInsCardService,
   SignInsController,
   SignInsService,
+  SignInsT3Service,
+  t3Link,
 } from '@/features/sign-ins/index.ts';
 import {
   migrateAccounts,
@@ -171,6 +173,7 @@ export const accountsLayer = (ctx: Ctx, db: Db, queues: Queues) => {
     ChatsJobs.layer,
     ChatsBridgeService.layer,
     SignInsService.layer,
+    SignInsT3Service.layer,
     ConnectorsService.layer,
     ConnectorsMcpService.layer,
     ConnectorsSigninService.layer,
@@ -255,6 +258,7 @@ const accountsProgram = (valkey: ConnectionOptions, queues: Queues) =>
     const codeIndexJobs = yield* CodeIndexJobs;
     const watches = yield* WatchesJobs;
     const signIns = yield* SignInsService;
+    const signInsT3 = yield* SignInsT3Service;
     const connectors = yield* ConnectorsService;
     const signin = yield* ConnectorsSigninService;
     const index = yield* CodeIndexService;
@@ -267,7 +271,13 @@ const accountsProgram = (valkey: ConnectionOptions, queues: Queues) =>
     const running: Worker[] = [
       workerOf(
         AGENT,
-        [...waitsJobs.handlers, ...chatsJobs.handlers, ...keepalive.handlers, ...signin.handlers],
+        [
+          ...waitsJobs.handlers,
+          ...chatsJobs.handlers,
+          ...keepalive.handlers,
+          ...signin.handlers,
+          ...signInsT3.handlers,
+        ],
         valkey,
         { concurrency: 4 },
       ),
@@ -428,6 +438,7 @@ export const accountsApp = (queues: Queues) =>
           codeIndexNightly,
           usagePing,
           signinCheck,
+          t3Link,
           ...WATCH_DEFS,
         ],
       );

@@ -1,5 +1,7 @@
 // agentctl CLI: exit 0 done, 1 failed, 2 needs --yes, sudo or a manual step.
 import { CHAT_APPS } from '@agentlab/core/chat-apps';
+import { T3_CHOICES } from '@agentlab/core/t3-connect-rules';
+import { t3ConnectFor } from '@agentlab/platform/cluster';
 import { initWideEvents } from '@agentlab/platform/log';
 import { Cause, Effect, Exit, Layer } from 'effect';
 import { resolve } from 'node:path';
@@ -255,6 +257,16 @@ export const CLI: Command = {
         },
       },
     },
+    t3: {
+      help: 'what agents may use T3 Connect for',
+      sub: {
+        set: {
+          help: 'off, publish (phone notifications) or remote (remote access too), for everyone or one agent, then apply',
+          pos: [{ name: 'choice', choices: [...T3_CHOICES, 'default'] }],
+          opts: [{ flag: '--agent', kind: 'value', help: 'this agent only ("default" drops its own setting)' }, dryRun],
+        },
+      },
+    },
     disk: {
       help: 'the disk images, and those no agent uses',
       sub: {
@@ -447,6 +459,7 @@ export const CHANGES = new Set([
   'agent',
   'storage',
   'address',
+  't3',
   'disk',
   'companion',
   'channel',
@@ -635,6 +648,11 @@ export const dispatch = (args: Args, argv: string[]) =>
         dry,
       );
       return result(sizes);
+    }
+    if (cmd === 't3' && action === 'set') {
+      const agents = yield* AgentsCommand;
+      const choice = yield* need(args, 'choice');
+      return result(yield* agents.setT3(path, choice, args.value('agent'), dry));
     }
     if (cmd === 'address' && action === 'set') {
       return result(yield* (yield* NetworkCommand).set(path, yield* need(args, 'name'), dry));
@@ -839,8 +857,11 @@ export const dispatch = (args: Args, argv: string[]) =>
       return {};
     }
     if (cmd === 'config') {
-      if (!OUT.json) process.stdout.write(`${JSON.stringify(cfg, null, 2)}\n`);
-      return { config: cfg };
+      // each agent with what it may use T3 Connect for in effect: its own setting, else [t3] connect
+      const agents = cfg.agents.map((a) => ({ ...a, t3_connect_effective: t3ConnectFor(cfg, a) }));
+      const shown = { ...cfg, agents };
+      if (!OUT.json) process.stdout.write(`${JSON.stringify(shown, null, 2)}\n`);
+      return { config: shown };
     }
     return {};
   });

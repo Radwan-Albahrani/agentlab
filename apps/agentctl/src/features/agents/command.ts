@@ -1,4 +1,6 @@
 // `agentctl agent add | set | remove | list | adopt`.
+import { T3_CHOICE_WORDS, t3Allowed, t3Choice, type T3Choice } from '@agentlab/core/t3-connect-rules';
+import { t3ConnectFor } from '@agentlab/platform/cluster';
 import { Context, Effect, Layer } from 'effect';
 import { readFileSync, statSync } from 'node:fs';
 import { agent as agentOf, Config, person, type AgentCfg, type Cluster, type ConfigApi } from '@/core/config.ts';
@@ -37,6 +39,14 @@ export interface Agents {
     agentId: string,
     memory?: string | null,
     cpus?: string | null,
+    dry?: boolean,
+  ) => Effect.Effect<Applied, Fails>;
+  // what agents may use T3 Connect for: [t3] connect, or with an agent its own setting ('default' drops it); apply
+  // redeploys only the agents it changes
+  readonly setT3: (
+    configPath: string,
+    choice: string,
+    agentId?: string | null,
     dry?: boolean,
   ) => Effect.Effect<Applied, Fails>;
   // what becomes of the agent's per-person disk, which `agent remove` keeps: said, so nobody thinks it went
@@ -158,6 +168,30 @@ export class AgentsCommand extends Context.Service<AgentsCommand, Agents>()('age
         return yield* apply.apply(cfg, configPath);
       });
 
+    const setT3 = (
+      configPath: string,
+      choice: string,
+      agentId: string | null = null,
+      dry = false,
+    ): Effect.Effect<Applied, Fails> =>
+      Effect.gen(function* setting() {
+        const text = yield* Effect.sync(() => readFileSync(configPath, 'utf8'));
+        const allowed = choice === 'default' ? null : t3Allowed(choice as T3Choice); // the CLI takes only these
+        if (allowed === null && !agentId)
+          return yield* new Needs('"default" drops an agent’s own setting: give --agent');
+        if (agentId) yield* Effect.flatMap(config.load(configPath), (cfg) => worked(() => agentOf(cfg, agentId)));
+        const next = agentId
+          ? yield* edited(() => tomledit.setAgentKey(text, agentId, 't3_connect', allowed))
+          : tomledit.setKey(text, 't3', 'connect', allowed);
+        const cfg = yield* config.loads(next);
+        for (const a of cfg.agents)
+          yield* util.say(`${a.id}: T3 Connect "${T3_CHOICE_WORDS[t3Choice(t3ConnectFor(cfg, a))]}"`);
+        if (dry) return yield* apply.apply(cfg, configPath, true);
+        yield* util.needRoot('agentctl t3 set');
+        yield* util.editKeeping(configPath, next);
+        return yield* apply.apply(cfg, configPath);
+      });
+
     const personDisk = (cfg: Cluster, a: AgentCfg): Effect.Effect<string[]> =>
       Effect.gen(function* disking() {
         if (cfg.storage.mode !== 'per-person') return [];
@@ -217,7 +251,7 @@ export class AgentsCommand extends Context.Service<AgentsCommand, Agents>()('age
         return { plan: planText };
       });
 
-    return { listing, adopt, add, cloudflareNames, setLimits, personDisk, remove };
+    return { listing, adopt, add, cloudflareNames, setLimits, setT3, personDisk, remove };
   }
 
   static layer: Layer.Layer<

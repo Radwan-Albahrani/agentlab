@@ -3,6 +3,7 @@
 import { hubUrls, isHostAgent, owners, type ClusterJson } from '@agentlab/platform/cluster';
 import type { JobView } from '@agentlab/core/jobs';
 import { emailKey } from '@agentlab/core/person-rules';
+import { t3Choice } from '@agentlab/core/t3-connect-rules';
 import { anyPublished, fixedOwner } from '@/features/agents/index.ts';
 import type { Ctx, View } from '@/features/display/index.ts';
 import { peopleDisks } from '@/core/utils/disks.ts';
@@ -55,6 +56,7 @@ export async function manage(v: View): Promise<Json> {
         state,
         used: scan.get(a.id) ?? null,
         disk: perPerson ? (people.get(emailKey(a.owner)) ?? null) : null,
+        t3: a.t3_connect === undefined ? 'default' : t3Choice(a.t3_connect),
       };
     });
   return {
@@ -77,6 +79,7 @@ export async function manage(v: View): Promise<Json> {
     },
     jobs: snapshot.jobs.filter((j) => j.state !== 'delayed').map(manageJob),
     watcher: watcherAlive(snapshot),
+    t3: t3Choice(c.t3.connect),
     access: accessSetup(v.ctx),
     ...(c.auth.mode === 'tailscale' ? { address: address(c) } : {}),
     ...(c.auth.mode === 'netbird' ? { netbird: netbirdLinks(c) } : {}),

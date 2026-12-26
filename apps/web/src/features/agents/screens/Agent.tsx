@@ -3,14 +3,12 @@ import { useLocation, useParams } from 'react-router';
 import { useRestart } from '@/shared/api/actions';
 import { useAgent, useDevices, useJobs, useNowBoard, useWatches } from '@/shared/api/queries';
 import { useOpenT3 } from '@/shared/api/t3';
-import { copyText } from '@/shared/hooks/act';
 import type { RunningChat } from '@agentlab/core/hub';
 import type { AgentCard, AgentPage } from '@agentlab/core/hub-agents';
 import { AGENT_STATES, agentState, chatSince, chatTitle, ONLINE, stateLink } from '@/shared/utils/agentState';
 import {
   useNow,
   AgentMark,
-  CopyBlock,
   GlyphTile,
   LiveCard,
   page,
@@ -310,27 +308,21 @@ function AgentView({ name, title, d }: { name: string; title: string; d?: AgentP
 }
 
 const RELINK = {
-  managed: {
-    flag: '',
-    why: 'T3 unlinked this agent while T3 Connect was off, so your T3 app can’t reach it.',
-  },
-  publish_only: {
-    flag: ' --publish-only',
-    why: 'T3 unlinked this agent while T3 Connect was off, so your phone gets no notifications from it.',
-  },
+  managed: 'T3 unlinked this agent while T3 Connect was off, so your T3 app can’t reach it.',
+  publish_only: 'T3 unlinked this agent while T3 Connect was off, so your phone gets no notifications from it.',
 } as const;
 
-/** The one command that links the agent to T3 Connect again, for its owner to run in its terminal. */
+/** The agent T3 unlinked, sent to where its owner connects it again. */
 function T3Relink({ mode }: { mode: keyof typeof RELINK }) {
-  const { flag, why } = RELINK[mode];
   return (
-    <CopyBlock
-      header="Relink T3 Connect"
-      text={`t3 connect link${flag} --headless && supervisorctl -c /etc/agent-supervisord.conf restart t3`}
-      wrap
-      footer={`${why} Run this in its Terminal and approve the code it prints within 10 minutes. T3 then restarts.`}
-      onCopy={(text) => void copyText(text, 'Command copied')}
-    />
+    <Group footer={RELINK[mode]}>
+      <Row
+        icon={<GlyphTile icon="key" tone="warn" />}
+        title="Reconnect T3 Connect"
+        chevron
+        render={page('/notifications')}
+      />
+    </Group>
   );
 }
 

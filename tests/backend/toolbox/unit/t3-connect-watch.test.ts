@@ -98,7 +98,7 @@ test('with T3 Connect not allowed, it revokes every trusted device and says how 
   fakeT3(OFF, ['K7QM-2XFD', 'ABCD-1234']);
   const got = await watch();
   expect(got.revoked).toEqual(['K7QM-2XFD', 'ABCD-1234']);
-  expect(got.log).toContain('T3 Connect is off for this cluster: revoked 2 device(s)');
+  expect(got.log).toContain('T3 Connect is off for this agent: revoked 2 device(s)');
   expect(got.log).not.toContain('K7QM');
   expect(got.state).toMatchObject({ on: false, allowed: false, revoked: 2 });
 });
@@ -120,7 +120,7 @@ test('with T3 Connect allowed by the cluster, it revokes nothing and reports it 
   fakeT3(ON, ['K7QM-2XFD']);
   const got = await watch({ AGENTLAB_T3_CONNECT: '1' });
   expect(got.revoked).toEqual([]);
-  expect(got.log).toContain('T3 Connect is allowed by the cluster');
+  expect(got.log).toContain('T3 Connect is allowed for this agent');
   expect(got.state).toMatchObject({ on: true, allowed: true, revoked: 0 });
 });
 
@@ -128,7 +128,7 @@ test('allowed for notifications only, it still revokes every device, and reports
   fakeT3(ON, ['K7QM-2XFD']);
   const got = await watch({ AGENTLAB_T3_CONNECT: 'publish' });
   expect(got.revoked).toEqual(['K7QM-2XFD']);
-  expect(got.log).toContain('T3 Connect is for notifications only for this cluster: revoked 1 device(s)');
+  expect(got.log).toContain('T3 Connect is for notifications only for this agent: revoked 1 device(s)');
   expect(got.state).toMatchObject({ on: true, allowed: true, revoked: 1 });
 });
 

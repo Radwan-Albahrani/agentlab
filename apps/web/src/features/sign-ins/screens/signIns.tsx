@@ -242,7 +242,7 @@ function SecondStep({ f, send }: { f: Flow; send: (text: string) => unknown }) {
 }
 
 /** The agent's terminal for a sign-in, folded until asked for, with the keys it may need pressed. */
-function Terminal({ screen, keys, onKey }: { screen: string; keys?: Keys; onKey?: (key: string) => void }) {
+export function Terminal({ screen, keys, onKey }: { screen: string; keys?: Keys; onKey?: (key: string) => void }) {
   const [shown, setShown] = useState(false);
   return (
     <Group header="Terminal">
@@ -280,7 +280,7 @@ function Terminal({ screen, keys, onKey }: { screen: string; keys?: Keys; onKey?
   );
 }
 
-function OpenStep({
+export function OpenStep({
   name,
   url,
   hint,

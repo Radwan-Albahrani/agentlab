@@ -100,6 +100,31 @@ describe('agent set', () => {
   });
 });
 
+describe('t3 set', () => {
+  test('one value for everyone, an override per agent, "default" drops it', async () => {
+    const read = () => config.load(path);
+    await Effect.runPromise(agents.setT3(path, 'off'));
+    expect(read().t3.connect).toBe(false);
+    await Effect.runPromise(agents.setT3(path, 'remote', 'sara'));
+    expect(config.agent(read(), 'sara').t3_connect).toBe(true);
+    expect(config.agent(read(), 'omar').t3_connect).toBeUndefined();
+    await Effect.runPromise(agents.setT3(path, 'default', 'sara'));
+    expect(config.agent(read(), 'sara').t3_connect).toBeUndefined();
+    expect(applied).toEqual([false, false, false]);
+  });
+
+  test('a dry run changes nothing; "default" without an agent and unknown agents are refused', async () => {
+    const before = readFileSync(path, 'utf8');
+    await Effect.runPromise(agents.setT3(path, 'remote', 'sara', true));
+    expect(readFileSync(path, 'utf8')).toBe(before);
+    for (const [choice, id] of [['default'], ['off', 'nobody']] as const) {
+      await Effect.runPromise(Effect.flip(agents.setT3(path, choice, id)));
+    }
+    expect(readFileSync(path, 'utf8')).toBe(before);
+    expect(applied).toEqual([true]);
+  });
+});
+
 describe('agent remove', () => {
   test('a dry run lists what would go; without --yes or --keep-data it refuses', async () => {
     const out = await Effect.runPromise(agents.remove(path, 'omar', false, false, true));

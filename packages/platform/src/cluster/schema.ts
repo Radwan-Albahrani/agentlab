@@ -22,6 +22,7 @@ export const Agent = z.object({
   pair_host: z.string(), // '' = app pairing unavailable
   color: z.string(),
   gpu: z.boolean().optional(), // true: the host's NVIDIA GPU (its device nodes and driver libraries)
+  t3_connect: z.union([z.boolean(), z.literal('publish')]).optional(), // this agent's own, over [t3] connect
 });
 export type Agent = z.infer<typeof Agent>;
 
@@ -163,9 +164,9 @@ export const ClusterJson = z.object({
   android: z.object({ enabled: z.boolean(), system_image: z.string() }),
   // agents' Chrome draws on this Windows PC's graphics card (WSL); off unless an admin allows it
   gpu: z.object({ enabled: z.boolean() }).default({ enabled: false }),
-  // [t3] connect: agents may use T3 Connect (T3's cloud relay, which skips the gate); off unless an admin allows it.
-  // 'publish': only to send agent activity to its owner's phone (notifications, Live Activities); its tunnel stays shut
-  t3: z.object({ connect: z.union([z.boolean(), z.literal('publish')]) }).default({ connect: false }),
+  // [t3] connect: what agents may use T3 Connect (T3's cloud relay) for. 'publish' (the default): only to send agent
+  // activity to its owner's phone, tunnel shut; true: remote access too, which skips the gate; false: neither
+  t3: z.object({ connect: z.union([z.boolean(), z.literal('publish')]) }).default({ connect: 'publish' }),
   // recipient: an age public key each night's set is encrypted to; '' (or absent in an older cluster.json) none
   backups: z.object({
     enabled: z.boolean(),

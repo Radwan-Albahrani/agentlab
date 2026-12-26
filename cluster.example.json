@@ -133,7 +133,7 @@
     "system_image": "system-images;android-35;google_apis;x86_64"
   },
   "t3": {
-    "connect": false
+    "connect": "publish"
   },
   "gpu": {
     "enabled": false

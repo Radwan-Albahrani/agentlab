@@ -3,7 +3,7 @@
 import { Context, Effect, Layer } from 'effect';
 import type { Ctx, ViewServices } from '@/features/display/index.ts';
 import { refusing, type Refusal } from '@/core/answer.ts';
-import { configDeploy, diskSizes, manage, shortHost } from './utils/actions.ts';
+import { configDeploy, diskSizes, manage, shortHost, t3Set } from './utils/actions.ts';
 
 type Said = Effect.Effect<string, Refusal>; // the toast text
 type Json = Record<string, unknown>;
@@ -15,6 +15,7 @@ export class DeploysService extends Context.Service<
     readonly disks: (hub: ViewServices, ctx: Ctx, body: Json) => Said;
     readonly address: (hub: ViewServices, ctx: Ctx, body: Json) => Said;
     readonly stack: (hub: ViewServices, ctx: Ctx, body: Json) => Said; // deploy a stack
+    readonly t3: (hub: ViewServices, ctx: Ctx, body: Json) => Said; // who may use T3 Connect for what
   }
 >()('agentlab/deploys/DeploysService', {
   make: Effect.sync(() => ({
@@ -22,6 +23,7 @@ export class DeploysService extends Context.Service<
     disks: (hub, ctx, body) => Effect.tryPromise({ try: () => diskSizes(hub, ctx, body), catch: refusing }),
     address: (hub, ctx, body) => Effect.tryPromise({ try: () => shortHost(hub, ctx, body), catch: refusing }),
     stack: (hub, ctx, body) => Effect.tryPromise({ try: () => configDeploy(hub, ctx, body), catch: refusing }),
+    t3: (hub, ctx, body) => Effect.tryPromise({ try: () => t3Set(hub, ctx, body), catch: refusing }),
   })),
 }) {
   static readonly layer = Layer.effect(this, this.make);

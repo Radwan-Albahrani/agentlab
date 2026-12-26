@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { canPush, installed, onIos, pushing, startPush, stopPush } from '@/features/push/api/push';
 import { useNotifications } from '@/shared/api/queries';
+import { T3Notifications } from '@/features/sign-ins';
 import type { AlertKind } from '@agentlab/core/host';
 import type { Notifications as Data } from '@agentlab/core/hub-system';
 import { exact, plural } from '@/shared/utils/format';
@@ -66,6 +67,7 @@ export default function Notifications() {
       }
     >
       <PushHere />
+      <T3Notifications bark={!!d?.settings.deviceKey} />
       {d && <FinishedChats d={d} />}
       {!d ? (
         read.isError ? (
