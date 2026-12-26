@@ -43,8 +43,9 @@ the file (`AGENTLAB_T3_CONNECT=1`), and the watch only reports. `connect = "publ
 mounts the same policy for T3's phone notifications and Live Activities alone: the tunnel's port stays shut and the watch
 still revokes. Otherwise `agent-t3-connect` revokes every device T3
 Connect had trusted (one log line with the count, no identities) and keeps `~/.config/agent/t3-connect.json`, which the
-hub's card and `agentctl doctor` warn from. The host's firewall also drops an agent's traffic to port 7844, T3 Connect's
-tunnel.
+hub's card and `agentctl doctor` warn from. While `connect` is allowed it also remembers the agent's link there, so
+an agent T3 unlinked while it was off asks its owner to relink once it is allowed again. The host's firewall also drops
+an agent's traffic to port 7844, T3 Connect's tunnel.
 
 Skills: `skills/companion`, `skills/helper-tool`, `skills/notify`, `skills/review` and `skills/watch` are installed on every start into
 `~/.claude/skills/` and `$CODEX_HOME/skills/` (default `~/.codex/skills/`), marked `.agentlab-managed`; a same-named
@@ -248,23 +249,23 @@ on stderr before the command's output.
 
 ## Environment
 
-| Variable                                                                                      | Set by             | Meaning                                                                                                            |
-| --------------------------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| `AGENT_ID`                                                                                    | compose (required) | the agent's id                                                                                                     |
-| `AGENT_OWNER`                                                                                 | compose            | the owner's email, shown on the Accounts page                                                                      |
-| `AGENTLAB_DOMAIN`                                                                             | compose            | the cluster domain people reach their agent on (links, pairing)                                                    |
-| `AGENTLAB_HUB_URL`                                                                            | compose            | where people open the hub (the Accounts page's `/`, links)                                                         |
-| `AGENTLAB_ISOLATION`                                                                          | compose            | `sysbox` or `unconfined`: which Docker engine the agent gets (see `agent-dockerd`)                                 |
-| `AGENTLAB_AUTH_MODE`                                                                          | compose            | `cloudflare-access`, `tailscale`, `netbird`, `tinyauth` or `none` (app pairing depends on it)                      |
-| `AGENTLAB_SCHEME`, `AGENTLAB_AGENTS_PORT`                                                     | compose            | `https` (`http` with NetBird: plain http over the tunnel) and the port the agents' name is on, if not the scheme's |
-| `AGENTLAB_PAIR_HOST`                                                                          | compose            | this agent's host for the T3 app (empty: app pairing unavailable, except on a tailnet)                             |
-| `AGENTLAB_PUBLISHED`, `AGENTLAB_PUBLISHED_HUB`                                                | compose            | one-person setups: the host ports its tools (`t3=7101,...`) and the hub are published on, for links                |
-| `AGENTLAB_WAIT_NETWORK`                                                                       | compose            | Coolify only: the entrypoint waits until this is the container's only address                                      |
+| Variable                                                                                      | Set by             | Meaning                                                                                                                |
+| --------------------------------------------------------------------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `AGENT_ID`                                                                                    | compose (required) | the agent's id                                                                                                         |
+| `AGENT_OWNER`                                                                                 | compose            | the owner's email, shown on the Accounts page                                                                          |
+| `AGENTLAB_DOMAIN`                                                                             | compose            | the cluster domain people reach their agent on (links, pairing)                                                        |
+| `AGENTLAB_HUB_URL`                                                                            | compose            | where people open the hub (the Accounts page's `/`, links)                                                             |
+| `AGENTLAB_ISOLATION`                                                                          | compose            | `sysbox` or `unconfined`: which Docker engine the agent gets (see `agent-dockerd`)                                     |
+| `AGENTLAB_AUTH_MODE`                                                                          | compose            | `cloudflare-access`, `tailscale`, `netbird`, `tinyauth` or `none` (app pairing depends on it)                          |
+| `AGENTLAB_SCHEME`, `AGENTLAB_AGENTS_PORT`                                                     | compose            | `https` (`http` with NetBird: plain http over the tunnel) and the port the agents' name is on, if not the scheme's     |
+| `AGENTLAB_PAIR_HOST`                                                                          | compose            | this agent's host for the T3 app (empty: app pairing unavailable, except on a tailnet)                                 |
+| `AGENTLAB_PUBLISHED`, `AGENTLAB_PUBLISHED_HUB`                                                | compose            | one-person setups: the host ports its tools (`t3=7101,...`) and the hub are published on, for links                    |
+| `AGENTLAB_WAIT_NETWORK`                                                                       | compose            | Coolify only: the entrypoint waits until this is the container's only address                                          |
 | `AGENTLAB_T3_CONNECT`                                                                         | compose            | `1` when the cluster allows T3 Connect (`[t3] connect = true`), `publish` for its notifications only; empty: it is off |
-| `ANDROID_ENABLED`                                                                             | compose            | `1` to offer the emulator (also needs `/dev/kvm` and the shared SDK)                                               |
-| `ANDROID_SYSTEM_IMAGE`                                                                        | compose            | SDK package of the phone image, default `system-images;android-35;google_apis;x86_64`                              |
-| `TZ`                                                                                          | compose            | time zone                                                                                                          |
-| `DOCKER_IDLE_MINUTES`, `BROWSER_IDLE_MINUTES`, `ANDROID_IDLE_MINUTES`, `JANITOR_IDLE_MINUTES` | optional           | idle timeouts                                                                                                      |
+| `ANDROID_ENABLED`                                                                             | compose            | `1` to offer the emulator (also needs `/dev/kvm` and the shared SDK)                                                   |
+| `ANDROID_SYSTEM_IMAGE`                                                                        | compose            | SDK package of the phone image, default `system-images;android-35;google_apis;x86_64`                                  |
+| `TZ`                                                                                          | compose            | time zone                                                                                                              |
+| `DOCKER_IDLE_MINUTES`, `BROWSER_IDLE_MINUTES`, `ANDROID_IDLE_MINUTES`, `JANITOR_IDLE_MINUTES` | optional           | idle timeouts                                                                                                          |
 
 ## Volumes and devices
 

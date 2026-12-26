@@ -142,6 +142,10 @@ export const CodeIndexHealth = z.object({
 });
 export type CodeIndexHealth = z.infer<typeof CodeIndexHealth>;
 
+// How an agent is linked to T3 Connect (`t3 connect status`'s linkMode): with a tunnel, or for notifications only
+export const T3_LINK_MODES = ['managed', 'publish_only'] as const;
+export type T3LinkMode = (typeof T3_LINK_MODES)[number];
+
 // What the hub shows on the agent's card; anyone who sees the agent sees this (no names of what it works on).
 export const Summary = z.object({
   agent: z.string(),
@@ -163,7 +167,16 @@ export const Summary = z.object({
   t3Update: z.object({ installed: z.string(), running: z.string(), since: z.number() }).nullable(),
   // T3 Connect (T3's cloud relay, which skips the gate): on now, whether the cluster allows it, and how many of its
   // devices were revoked; null before the agent's watch reported (default: an agent on an image from before it)
-  t3Connect: z.object({ on: z.boolean(), allowed: z.boolean(), revoked: z.number().int() }).nullable().default(null),
+  // relink: the kind of link T3 dropped while the cluster had it off, to make again now it is allowed
+  t3Connect: z
+    .object({
+      on: z.boolean(),
+      allowed: z.boolean(),
+      revoked: z.number().int(),
+      relink: z.enum(T3_LINK_MODES).nullable().default(null),
+    })
+    .nullable()
+    .default(null),
   // its CLIs' updates that failed their check and were rolled back (default: an agent on an image from before them)
   toolsHeld: z
     .array(

@@ -12,6 +12,7 @@ import {
   type Nudge,
   type Page,
   type Summary,
+  type T3LinkMode,
 } from '@agentlab/core/accounts';
 import type { Output } from '@agentlab/core';
 import { docket } from '@agentlab/core/docket';
@@ -381,7 +382,7 @@ export class Upstream {
       resources: { usedMB: 3100, limitMB: 12288, running: ['bun test'], waiting: [], paused: 0 },
       browserUp: agent === 'admin',
       t3Update: agent === 'lab' ? { installed: '0.1.10', running: '0.1.9', since: NOW - 7 * 3600 } : null,
-      t3Connect: this.t3Connect[agent] ?? null,
+      t3Connect: this.t3Connect[agent] ? { relink: null, ...this.t3Connect[agent] } : null,
       toolsHeld: [],
       codeIndex: this.codeIndex[agent] ?? null,
     };
@@ -391,7 +392,7 @@ export class Upstream {
   signinLost = new Set<string>();
 
   // What an agent reports of T3 Connect in its summary: nothing unless a test sets it.
-  t3Connect: Record<string, { on: boolean; allowed: boolean; revoked: number }> = {};
+  t3Connect: Record<string, { on: boolean; allowed: boolean; revoked: number; relink?: T3LinkMode }> = {};
 
   // The code index an agent reports in its summary: none unless a test sets one (codeIndexTrouble).
   codeIndex: Record<string, CodeIndexHealth> = {};

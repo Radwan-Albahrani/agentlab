@@ -8,7 +8,7 @@ import {
   type PullRow,
   type TaskStatus,
 } from '@agentlab/platform/companion';
-import type { Phase } from '@agentlab/core/companion-model';
+import type { Phase, WaitingKind } from '@agentlab/core/companion-model';
 import { chat } from '@/features/channels/index.ts';
 import { COMP, config, isOwner, mode } from '@/core/companion-config.ts';
 import {
@@ -46,7 +46,7 @@ export const STATUS: Readonly<Record<Phase, TaskStatus>> = {
 };
 
 // The task card's word for each decision a ledger item can be (the hub reads these words).
-export const WAITING: Readonly<Record<string, string>> = {
+export const WAITING: Readonly<Record<decisions.ItemDecision, WaitingKind>> = {
   approval: 'approval',
   login: 'login',
   edit: 'post',
@@ -61,11 +61,11 @@ export function reset(): void {
 }
 
 // What the owner is asked for: the first item waiting on them, else an answer to the agent's question.
-function waiting(t: Task): string {
+function waiting(t: Task): WaitingKind | '' {
   const first = ledger.pending(t)[0];
   if (first) {
     const kind = decisions.kindOf(first);
-    return kind ? (WAITING[kind] ?? '') : '';
+    return kind ? WAITING[kind] : '';
   }
   return t.phase === 'waiting_answer' ? 'answer' : '';
 }

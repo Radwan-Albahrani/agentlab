@@ -5,6 +5,7 @@ import { reviewOfClosedPr, secretNeeds } from '#backend/src/features/inbox/index
 import { backupJob } from '#backend/src/features/jobs/utils/defs.ts';
 import type { JobView } from '@agentlab/core/jobs';
 import { nav, overview } from '#backend/src/features/overview/index.ts';
+import { agent } from '#backend/src/features/agents/utils/screens.ts';
 import { companionPage, health, outcome } from '#backend/src/features/companions/utils/screens.ts';
 import type { AppLink } from '#backend/src/features/companions/utils/view.ts';
 import { MINUTE_MS } from '@agentlab/platform/utils/time';
@@ -225,6 +226,21 @@ describe('needs', () => {
       sara: { on: true, allowed: true, revoked: 0 },
     };
     expect(await titles()).toEqual(['admin: T3 Connect is on']);
+  });
+
+  test('an agent T3 unlinked asks its owner to relink, and nobody else, admins included', async () => {
+    const rows = async (email: string): Promise<Json[]> =>
+      ((await overview(as(email))) as { needs: Json[] }).needs.filter((n) => String(n['title']).includes('relink'));
+    t.up.t3Connect = {
+      admin: { on: true, allowed: true, revoked: 0 },
+      sara: { on: false, allowed: true, revoked: 0, relink: 'publish_only' },
+    };
+    expect(await rows('admin@example.com')).toEqual([]);
+    const [mine, ...rest] = await rows('sara@example.com');
+    expect([mine?.['title'], mine?.['to'], rest]).toEqual(['sara: relink T3 Connect', '/agents/sara', []]);
+    expect(String(mine?.['detail'])).toStartWith('Phone notifications through T3 stopped');
+    expect((await agent(as('sara@example.com'), 'sara'))['t3Relink']).toBe('publish_only');
+    expect((await agent(as('admin@example.com'), 'sara'))['t3Relink']).toBeUndefined();
   });
 
   test('one needs-you number is the sum of the counted items', async () => {
