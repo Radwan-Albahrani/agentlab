@@ -2,6 +2,7 @@
 // agent, so its notes are written again (agent-config notes) when it does. New chats read them; running ones don't.
 import { readInstructions } from '@agentlab/platform/files/instructions';
 import { Context, Effect, Layer } from 'effect';
+import { existsSync } from 'node:fs';
 import { AgentCtx } from '@/core/agent-ctx.ts';
 import { shQuote } from '@/core/shell.ts';
 import { every } from '@/core/utils/loop.ts';
@@ -14,8 +15,9 @@ export class AgentSettingsJobs extends Context.Service<
 >()('agentlab/agent-settings/AgentSettingsJobs', {
   make: Effect.gen(function* make() {
     const ctx = yield* AgentCtx;
-    let written = ''; // the entrypoint's notes may predate a change, so any text there is writes them once more
+    let written: string | null = null; // the notes may predate a change made while this was down: written once more
     const follow = Effect.promise(async () => {
+      if (written === null && !existsSync(ctx.env.sharedInstructions)) return; // no mount: the host agent
       const text = readInstructions(ctx.env.sharedInstructions);
       if (text === written) return;
       const r = await ctx.sh.run(`agent-config notes ${shQuote(ctx.env.agentId)}`);

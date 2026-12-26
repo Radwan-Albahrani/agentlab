@@ -12,16 +12,15 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test('the notes follow the file: written for a new text, again when it is emptied, retried after a failure', async () => {
-  const path = join(dir, 'instructions.md');
+function following(path: string) {
   const ran: string[] = [];
-  let code = 0;
+  const result = { code: 0 };
   const ctx = {
     env: { agentId: 'sara', sharedInstructions: path },
     sh: {
       run: (cmd: string) => {
         ran.push(cmd);
-        return Promise.resolve({ code, out: '' });
+        return Promise.resolve({ code: result.code, out: '' });
       },
     },
     log: { warn: () => {} },
@@ -31,17 +30,31 @@ test('the notes follow the file: written for a new text, again when it is emptie
       Effect.provide(AgentSettingsJobs.layer.pipe(Layer.provide(Layer.succeed(AgentCtx, ctx)))),
     ),
   );
-  const follow = () => Effect.runPromise(jobs.follow);
+  return { ran, result, follow: () => Effect.runPromise(jobs.follow) };
+}
+
+test('the notes follow the file: written for a new text, again when it is emptied, retried after a failure', async () => {
+  const path = join(dir, 'instructions.md');
+  const { ran, result, follow } = following(path);
   await follow(); // no file yet (the host agent never has one)
   expect(ran).toEqual([]);
   writeFileSync(path, 'be kind');
-  code = 1;
+  result.code = 1;
   await follow();
-  code = 0;
+  result.code = 0;
   await follow();
   await follow();
   expect(ran).toEqual(["agent-config notes 'sara'", "agent-config notes 'sara'"]);
   writeFileSync(path, '');
   await follow();
   expect(ran).toHaveLength(3);
+});
+
+test('a text emptied while the service was down leaves the notes too', async () => {
+  const path = join(dir, 'emptied.md');
+  writeFileSync(path, '');
+  const { ran, follow } = following(path);
+  await follow();
+  await follow();
+  expect(ran).toEqual(["agent-config notes 'sara'"]);
 });
