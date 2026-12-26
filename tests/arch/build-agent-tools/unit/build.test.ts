@@ -29,6 +29,7 @@ test('every command is one executable bundle run by the Bun the image carries', 
     'notify',
     'review-guard',
     'review-pr',
+    'shared-build',
     'watch',
   ]);
   for (const command of COMMANDS) {

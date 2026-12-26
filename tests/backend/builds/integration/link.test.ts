@@ -2,7 +2,16 @@
 // HTTP server, Docket dialling them and moving the files, and the `shared-build` command in front.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { open } from 'node:fs/promises';
 import { connect, createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -50,12 +59,21 @@ interface Proxy {
   // drops both ends once this many bytes went through, or (stall) lets no more through
   cut: { after: number; stall: boolean } | undefined;
   through: number;
+  // breaks every connection now
+  drop: () => void;
 }
 
 // Stands between Docket and one agent's door, to break a transfer half-way.
 async function proxyTo(port: number): Promise<Proxy> {
   const sockets = new Set<Socket>();
-  const proxy: Proxy = { url: '', cut: undefined, through: 0 };
+  const proxy: Proxy = {
+    url: '',
+    cut: undefined,
+    through: 0,
+    drop: () => {
+      for (const s of sockets) s.destroy();
+    },
+  };
   const server: Server = createServer((from) => {
     const to = connect(port, '127.0.0.1');
     for (const [a, b] of [
@@ -88,7 +106,7 @@ async function proxyTo(port: number): Promise<Proxy> {
   const { port: at } = server.address() as { port: number };
   proxy.url = `http://127.0.0.1:${at}`;
   closers.push(() => {
-    for (const s of sockets) s.destroy();
+    proxy.drop();
     server.close();
   });
   return proxy;
@@ -208,6 +226,19 @@ async function hashOf(path: string): Promise<string> {
   return hash.digest('hex');
 }
 
+// How far this process has read the open file `path` (0: it isn't open).
+function readTo(path: string): number {
+  for (const fd of readdirSync('/proc/self/fd')) {
+    try {
+      if (readlinkSync(`/proc/self/fd/${fd}`) !== path) continue;
+      return Number(/^pos:\s+(\d+)/.exec(readFileSync(`/proc/self/fdinfo/${fd}`, 'utf8'))?.[1] ?? 0);
+    } catch {
+      // closed since it was listed
+    }
+  }
+  return 0;
+}
+
 // `shared-build <args>` in a chat of `agent`.
 async function command(agent: string, args: string[], thread = 'chat-1') {
   let said = '';
@@ -288,27 +319,45 @@ describe('shared builds through the link', () => {
     await drop('sam', KEY);
   });
 
-  test('200 MB goes both ways without being held in memory', async () => {
-    const file = await fileOf(200 * 1024 * 1024);
-    Bun.gc(true);
-    const before = process.memoryUsage.rss();
-    let peak = before;
-    // collecting as it goes: what counts is what is still held, not what the collector has not got to yet
-    const sample = setInterval(() => {
-      Bun.gc(false);
-      peak = Math.max(peak, process.memoryUsage.rss());
-    }, 10);
-    try {
-      expect((await put('sam', KEY, file.path)).code).toBe(0);
-      expect((await get('sam-two', KEY, join(root, 'big.out'))).code).toBe(0);
-    } finally {
-      clearInterval(sample);
-    }
-    console.info(`memory grew ${Math.round((peak - before) / 1024 / 1024)} MB over a 200 MB file both ways`);
-    expect(peak - before).toBeLessThan(120 * 1024 * 1024);
-    expect(await hashOf(join(root, 'big.out'))).toBe(file.sha256);
-    await drop('sam', KEY);
-    rmSync(join(root, 'big.out'));
+  test('a big file arrives unchanged, and a side that stops taking stops the other from reading on', async () => {
+    const size = 100 * 1024 * 1024;
+    const file = await fileOf(size);
+    const out = join(root, 'big.out');
+    const stall = (agent: string) => {
+      const door = doorOf(agent);
+      door.through = 0;
+      door.cut = { after: 3 * 1024 * 1024, stall: true };
+      return door;
+    };
+    // what the reader of `path` got through once it stands still: only the buffers on the way, never the file
+    const readOf = async (path: string, from: Proxy) => {
+      let at = -1;
+      await until(() => {
+        const last = at;
+        at = readTo(path);
+        return at > 0 && at === last;
+      });
+      from.cut = undefined;
+      from.drop();
+      return at;
+    };
+    const near = 32 * 1024 * 1024;
+
+    const door = stall('sam');
+    const putting = put('sam', KEY, file.path);
+    await until(() => door.through > 3 * 1024 * 1024);
+    expect(await readOf(file.path, door)).toBeLessThan(near);
+    expect((await putting).code).toBe(1);
+    expect((await put('sam', KEY, file.path)).code).toBe(0);
+
+    const second = stall('sam-two');
+    const getting = get('sam-two', KEY, out);
+    await until(() => second.through > 3 * 1024 * 1024);
+    expect(await readOf(join(store, readdirSync(store)[0] ?? ''), second)).toBeLessThan(near);
+    expect((await getting).code).toBe(1);
+    expect((await get('sam-two', KEY, out)).code).toBe(0);
+    expect(await hashOf(out)).toBe(file.sha256);
+    rmSync(out);
     rmSync(file.path);
   });
 
