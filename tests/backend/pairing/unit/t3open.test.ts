@@ -82,6 +82,23 @@ describe('open T3 signed in, on a published T3 port', () => {
     expect(t.up.pairBodies).toEqual([]);
   });
 
+  test('the host agent’s owner is paired into it by its own Accounts app; nobody else opens it', async () => {
+    editCluster(t, (conf) => {
+      conf['host_agent'] = {
+        id: 'host',
+        owner: 'admin@example.com',
+        upstream: 'http://10.207.0.1',
+        publish: { t3: 7181 },
+      };
+    });
+    const r = await open('host', CHAT, ADMIN);
+    expect(r.headers['location']).toBe(`http://homebox:7181${CHAT}`);
+    expect(cookies(r.headers)).toEqual(['t3_session_3773_host=s1; Path=/; HttpOnly; SameSite=Lax']);
+    expect(t.up.t3Redeemed.map((p) => p.agent)).toEqual(['host']);
+    expect((await open('host', CHAT, SARA)).status).toBe(403);
+    expect(t.up.t3Redeemed).toHaveLength(1);
+  });
+
   test("someone else's agent is refused", async () => {
     publishT3('admin', 7102);
     const r = await open('admin', '/', SARA);

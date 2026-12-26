@@ -661,8 +661,8 @@ People use their own Claude / Codex accounts, so a new agent starts at onboardin
    to the agent's Accounts app (`POST /api/browser-session`, which alone talks to T3); when T3 doesn't take them, it mints a one-time browser credential (`t3 auth
 pairing create --ttl 5m`), redeems it with T3 (`POST /api/auth/browser-session`, as the browser's user agent and
    address) and hands the browser T3's Set-Cookie with the redirect, so the credential never reaches the browser, a
-   URL or a log. Only the agent's owner is paired; an admin opening someone else's agent and the host agent (whose T3
-   takes no container's calls) are sent there plainly, and so is anyone when T3 doesn't answer. The hub route refuses a
+   URL or a log. Only the agent's owner is paired; an admin opening someone else's agent is sent there plainly, and so
+   is anyone when T3 doesn't answer. The host agent's owner is paired the same way, by the Accounts app on the host. The hub route refuses a
    `Sec-Fetch-Site: cross-site` request.
 6. **One place for all of it.** Pairing links, the device list, revoking a device and the browser sign-in above (and
    `agentctl host-agent pair`, run as the host agent) go through `@agentlab/t3/auth` alone, with typed errors and one
