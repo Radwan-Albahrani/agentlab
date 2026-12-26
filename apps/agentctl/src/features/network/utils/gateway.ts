@@ -118,6 +118,17 @@ export function places(theirs: Json[], n: number): [number[], [Json, number][]] 
   return [slots, moves.toReversed()];
 }
 
+// What an update of the rule `have` to `body` changes, in words (who it lets in without the addresses).
+export function differences(have: Json, body: Rule): string {
+  const changed = [
+    have['traffic'] !== body.traffic ? `traffic ${String(have['traffic'])} -> ${body.traffic}` : '',
+    have['identity'] !== body.identity ? 'who it lets in' : '',
+    have['action'] !== body.action ? `action ${String(have['action'])} -> ${body.action}` : '',
+    have['enabled'] ? '' : 'turn it back on',
+  ].filter(Boolean);
+  return changed.join('; ') || 'its settings';
+}
+
 export function specOf(body: Rule): RuleSpec {
   return { filters: body.filters, action: body.action, traffic: body.traffic, identity: body.identity };
 }

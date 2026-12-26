@@ -1962,6 +1962,11 @@ questions or flags, cluster.toml, then everything below in order), `secret set|l
 `backup run|list|restore`, `images build|pull`, `storage convert`, `disk list|peek|remove`, `wsl setup|remove`,
 `status`, `config [edit]`.
 
+`cloudflare setup` prints one line for every change it makes in the account (the Cloudflare client only reads by type;
+`NetworkApi.write` is the one way to write, and takes the line's words), with before → after where it is short and people
+only as counts, and `no changes` when nothing differed. `--dry-run` prints the same plan and sends only reads. Changes
+`update` makes to Cloudflare go to its log like its other details (`<data>/state/update.log`).
+
 `setup` finishes in one run: before it changes anything it checks name resolution (on the host and from a container on
 a user-defined network), outbound HTTPS, Docker's version against Sysbox's, `fusermount3`, the sign-in backend at the
 URL as written and `/etc/docker/daemon.json`, and stops at once, naming every problem it cannot fix (an outside

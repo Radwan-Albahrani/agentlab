@@ -8,16 +8,17 @@ import { NetworkGateService, type NetworkGate } from './gate.service.ts';
 import { NetworkHttpsService, type NetworkHttps } from './https.service.ts';
 import { named, type Cloud } from './utils/cloud.ts';
 import { deniedNeeds } from './utils/denied.ts';
-import { destinations, destinationText, hasPort443, obj, objs, rules, s, same } from './utils/json.ts';
+import { counted, destinations, destinationText, hasPort443, obj, objs, rules, s, same } from './utils/json.ts';
 import { frontendCidrs, FRONTEND_PORT, people, pairHosts, signedInHosts } from './utils/names.ts';
 import { APP_READ_ONLY, PERMISSIONS } from './utils/permissions.ts';
 import { loginMethods } from './utils/reauth.ts';
 import type { NetworkFailure } from './utils/types.ts';
 
-// What the people's Access application is now: its audience, and whether it covers port 443.
+// What the people's Access application is now: its audience, whether it covers port 443, and the people's policy.
 export interface People {
   aud: string;
   port_443: boolean;
+  policy: string;
 }
 
 export interface NetworkAccess {
@@ -70,9 +71,13 @@ export class NetworkAccessService extends Context.Service<NetworkAccessService, 
           return isObject(made) ? s(made['id']) : `<new ${name} policy id>`;
         }
         if (found['decision'] !== decision || !same(rules(found), rules(body))) {
+          const was =
+            decision === 'allow'
+              ? ` (was ${counted(objs(found['include']))}${objs(found['require']).length ? ' on the client' : ''})`
+              : '';
           yield* api.write(
             cloud,
-            `update Access policy ${describe}`,
+            `update Access policy ${describe}${was}`,
             'PUT',
             `/accounts/${cloud.account}/access/policies/${s(found['id'])}`,
             body,
@@ -163,7 +168,7 @@ export class NetworkAccessService extends Context.Service<NetworkAccessService, 
             .map((d) => `add destination ${s(d['cidr'])} port ${s(d['port_range'])}`);
           const made = yield* api.write(
             cloud,
-            `create Access application ${name}: ${hosts.join(', ')}${addresses.length ? ` (${addresses.join('; ')})` : ''}`,
+            `create Access application ${s(body['name'])}: ${hosts.join(', ')}${addresses.length ? ` (${addresses.join('; ')})` : ''}`,
             'POST',
             `/accounts/${cloud.account}/access/apps`,
             body,
@@ -174,20 +179,19 @@ export class NetworkAccessService extends Context.Service<NetworkAccessService, 
         const haveIdps = (
           Array.isArray(found['allowed_idps']) ? (found['allowed_idps'] as unknown[]).map(s) : []
         ).sort();
-        if (
-          !same(destinations(found), destinations(body)) ||
-          !same(havePolicies, [policyId]) ||
-          !same(haveIdps, [...idps].sort()) ||
-          Boolean(found['allow_authenticate_via_warp']) !== warp
-        ) {
-          const [had, now] = [destinations(found), destinations(body)];
-          const moved = [
-            ...now.filter((d) => !had.includes(d)).map((d) => `add destination ${destinationText(d)}`),
-            ...had.filter((d) => !now.includes(d)).map((d) => `remove destination ${destinationText(d)}`),
-          ];
+        const [had, now] = [destinations(found), destinations(body)];
+        const moved = [
+          ...now.filter((d) => !had.includes(d)).map((d) => `add destination ${destinationText(d)}`),
+          ...had.filter((d) => !now.includes(d)).map((d) => `remove destination ${destinationText(d)}`),
+        ];
+        if (!same(havePolicies, [policyId])) moved.push('its policy');
+        if (!same(haveIdps, [...idps].sort())) moved.push(`login methods ${haveIdps.length} -> ${idps.length}`);
+        if (Boolean(found['allow_authenticate_via_warp']) !== warp)
+          moved.push(`client sign-in ${warp ? 'off -> on' : 'on -> off'}`);
+        if (!same(had, now) || moved.length) {
           yield* api.write(
             cloud,
-            `update Access application ${name}: ${hosts.join(', ')}${moved.length ? ` (${moved.join('; ')})` : ''}`,
+            `update Access application ${s(body['name'])}: ${hosts.join(', ')}${moved.length ? ` (${moved.join('; ')})` : ''}`,
             'PUT',
             `/accounts/${cloud.account}/access/apps/${s(found['id'])}`,
             body,
@@ -227,7 +231,7 @@ export class NetworkAccessService extends Context.Service<NetworkAccessService, 
           const bypass = yield* policy(cloud, 'apps', 'bypass', [{ everyone: {} }], 'for the T3 apps (bypass)');
           yield* app(cloud, 'apps', pairHosts(cfg), bypass, []);
         }
-        return { aud, port_443: ports.includes('443') };
+        return { aud, port_443: ports.includes('443'), policy: policyId };
       });
 
     const dropAppsBypass = (cloud: Cloud): Effect.Effect<void, NetworkFailure> =>

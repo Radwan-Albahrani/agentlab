@@ -69,6 +69,12 @@ export class NetworkTunnelService extends Context.Service<NetworkTunnelService, 
         Object.fromEntries(['hostname', 'service'].filter((k) => r[k]).map((k) => [k, r[k]])),
       );
 
+    // the public names a tunnel's ingress sends somewhere, in words
+    const sent = (rules: Json[]): string => {
+      const names = rules.map((r) => s(r['hostname'])).filter(Boolean);
+      return names.length ? `sending ${names.join(', ')}` : 'sending no names';
+    };
+
     const ingress = (cloud: Cloud, tunnelId: string): Effect.Effect<void, NetworkFailure> =>
       Effect.gen(function* routing() {
         const want: Json[] = [
@@ -81,7 +87,7 @@ export class NetworkTunnelService extends Context.Service<NetworkTunnelService, 
         if (!same(have, want)) {
           yield* api.write(
             cloud,
-            `set the tunnel to send ${hostnames(cloud.cfg).join(', ')} to the edge`,
+            `set the tunnel to send ${hostnames(cloud.cfg).join(', ')} to the edge (was ${sent(have)})`,
             'PUT',
             path,
             { config: { ingress: want } },
@@ -96,7 +102,8 @@ export class NetworkTunnelService extends Context.Service<NetworkTunnelService, 
         const current = tunnelId.startsWith('<') ? {} : yield* cloud.api.object('GET', path);
         const have = obj(current['config']);
         if (!same(ingressRules(have), want.ingress) || !obj(have['warp-routing'])['enabled']) {
-          yield* api.write(cloud, 'set the tunnel to private routing only (no public hostnames)', 'PUT', path, {
+          const was = sent(ingressRules(have));
+          yield* api.write(cloud, `set the tunnel to private routing only (was ${was})`, 'PUT', path, {
             config: want,
           });
         }
@@ -111,7 +118,7 @@ export class NetworkTunnelService extends Context.Service<NetworkTunnelService, 
         }
         const value = s(yield* cloud.api.call('GET', `/accounts/${cloud.account}/cfd_tunnel/${tunnelId}/token`));
         if (cloud.plan.dry) {
-          if (!(yield* util.isFile(path))) yield* cloud.plan.change(`save the tunnel token to ${path}`);
+          if (yield* util.differs(path, value)) yield* cloud.plan.change(`save the tunnel token to ${path}`);
           return;
         }
         if (yield* util.writeIfChanged(path, value, 0o600))
@@ -138,7 +145,9 @@ export class NetworkTunnelService extends Context.Service<NetworkTunnelService, 
             }
             yield* api.write(
               cloud,
-              `point ${host} at the tunnel`,
+              first['content'] === target
+                ? `turn on the Cloudflare proxy for ${host} (it was off)`
+                : `point ${host} at the tunnel (was ${s(first['content'])})`,
               'PUT',
               `/zones/${zone}/dns_records/${s(first['id'])}`,
               body,

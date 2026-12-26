@@ -4,14 +4,14 @@ import type { Json, Plan } from '@/core/util.ts';
 import type { Effect } from 'effect';
 import type { ApiError } from '@/features/network/errors.ts';
 import { s } from './json.ts';
-import type { Method } from './types.ts';
 
+// Reads only, by type: NetworkApi.write is the one way to change the account, so every change has its line.
 export interface CloudflareApi {
   readonly token: string;
   // Cloudflare's `result`: an object, a list of them, a string (tunnel token) or null.
-  call(method: Method, path: string, body?: unknown): Effect.Effect<unknown, ApiError>;
-  list(method: Method, path: string): Effect.Effect<Json[], ApiError>;
-  object(method: Method, path: string, body?: unknown): Effect.Effect<Json, ApiError>;
+  call(method: 'GET', path: string): Effect.Effect<unknown, ApiError>;
+  list(method: 'GET', path: string): Effect.Effect<Json[], ApiError>;
+  object(method: 'GET', path: string): Effect.Effect<Json, ApiError>;
 }
 
 export interface Cloud {

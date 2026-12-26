@@ -28,7 +28,7 @@ export interface NetworkApi {
   readonly write: (
     cloud: Cloud,
     what: string,
-    method: Method,
+    method: Exclude<Method, 'GET'>,
     path: string,
     body?: unknown,
   ) => Effect.Effect<unknown, NetworkFailure>;
@@ -39,6 +39,11 @@ export interface NetworkApi {
   // whether the account lets every Access application sign in with the client session (read once)
   readonly accountAllowsClientSignIn: (cloud: Cloud) => Effect.Effect<boolean>;
 }
+
+type Send = (method: Method, path: string, body?: unknown) => Effect.Effect<unknown, ApiError>;
+
+// each client's full sender, for `write` alone
+const senders = new WeakMap<CloudflareApi, Send>();
 
 export class NetworkApiService extends Context.Service<NetworkApiService, NetworkApi>()(
   'agentlab/network/NetworkApiService',
@@ -77,12 +82,14 @@ export class NetworkApiService extends Context.Service<NetworkApiService, Networ
             });
           return reply['result'] ?? null;
         });
-      return {
+      const reads: CloudflareApi = {
         token,
-        call,
+        call: (method, path) => call(method, path),
         list: (method, path) => Effect.map(call(method, path), objs),
-        object: (method, path, body) => Effect.map(call(method, path, body), obj),
+        object: (method, path) => Effect.map(call(method, path), obj),
       };
+      senders.set(reads, call);
+      return reads;
     };
 
     const configured = (cfg: Cluster): Effect.Effect<boolean> => util.isFile(cfg.cloudflare.api_token_file);
@@ -171,7 +178,7 @@ export class NetworkApiService extends Context.Service<NetworkApiService, Networ
     const write = (
       cloud: Cloud,
       what: string,
-      method: Method,
+      method: Exclude<Method, 'GET'>,
       path: string,
       body?: unknown,
     ): Effect.Effect<unknown, NetworkFailure> =>
@@ -180,9 +187,11 @@ export class NetworkApiService extends Context.Service<NetworkApiService, Networ
           yield* cloud.plan.change(`${what}: ${method} ${path}`);
           return null;
         }
-        const result = yield* cloud.api
-          .call(method, path, body)
-          .pipe(Effect.catchTag('ApiError', (error) => Effect.fail(refused(error, what) ?? error)));
+        const send = senders.get(cloud.api);
+        if (!send) return yield* new Failed('this Cloudflare API cannot write: it was not made by client()');
+        const result = yield* send(method, path, body).pipe(
+          Effect.catchTag('ApiError', (error) => Effect.fail(refused(error, what) ?? error)),
+        );
         yield* cloud.plan.change(what);
         return result;
       });
