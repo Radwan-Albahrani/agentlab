@@ -127,8 +127,61 @@ describe('the pool of connectors', () => {
     const error = await failure(poolOf(fake).tools('logs'));
     expect([error?.kind, error?.message]).toEqual([
       'auth',
-      'logs needs a new sign-in: Please authorize this client by visiting: https://auth.example.com/authorize?x',
+      'logs needs a new sign-in: Please authorize this client by visiting: https://auth.example.com/authorize',
     ]);
+  });
+
+  // mcp-remote 0.19.1's own lines, as it writes them to stderr
+  const DISCOVERING = '[41] Discovering OAuth server configuration...\n';
+  const ASKS = [
+    '[41] \nPlease authorize this client by visiting:\nhttps://auth.example.com/authorize?state=x\n',
+    '[41] Authentication required. Waiting for authorization...\n',
+  ].join('');
+  const NETWORK =
+    '[mcp-sdk] Could not refresh OAuth tokens; falling back to a new authorization request. Cause: "fetch failed"\n';
+  const said = async (stderr: string) => {
+    TIMES.connectMs = 50;
+    const fake = Object.assign(fresh(), { silent: true, stderr: DISCOVERING + stderr });
+    return (await failure(poolOf(fake).tools('logs')))?.kind;
+  };
+
+  test.each([
+    ['a slow start', ''],
+    ['the host closing its input', '[41] The host closed standard input before the proxy was running; shutting down\n'],
+    ['a renewal that found no network', `[41] Authentication required. Initializing auth...\n${NETWORK}${ASKS}`],
+    ['a 5xx on the renewal', `${NETWORK.replace('fetch failed', 'HTTP 503: Invalid OAuth error response')}${ASKS}`],
+    ['a renewal mcp-remote gave up on', '[41] Proactive token refresh failed, falling back to the stored token\n'],
+  ])('%s is down, not a refusal', async (_, stderr) => {
+    expect(await said(stderr)).toBe('down');
+  });
+
+  test.each([
+    [
+      'invalid_grant',
+      `[mcp-sdk] OAuth "invalid_grant" — invalidating the stored tokens and retrying authorization.\n${ASKS}`,
+    ],
+    ['a refused client', '[mcp-sdk] OAuth "invalid_client" — invalidating the stored client credentials and tokens\n'],
+    [
+      'another refusal of the refresh',
+      '[41] The authorization server refused the token refresh (access_denied); signing in again\n',
+    ],
+    ['a 401 on the renewal', `${NETWORK.replace('fetch failed', 'HTTP 401: Invalid OAuth error response')}${ASKS}`],
+    ['no refresh token left', `[41] Authentication required. Initializing auth...\n${ASKS}`],
+    ['a header that is refused', '[41] Fatal error: Error: Error POSTing to endpoint (HTTP 401): invalid_token\n'],
+  ])('%s is a refusal', async (_, stderr) => {
+    expect(await said(stderr)).toBe('auth');
+  });
+
+  test('what a failure says holds no token, email or URL query', async () => {
+    TIMES.connectMs = 50;
+    const fake = Object.assign(fresh(), {
+      silent: true,
+      stderr: `[41] refused the token refresh (ana@example.com ${'x'.repeat(40)}) https://auth.example.com/t?code=abc\n`,
+    });
+    const message = (await failure(poolOf(fake).tools('logs')))?.message;
+    expect(message).toBe(
+      'logs needs a new sign-in: [41] refused the token refresh (<email> <redacted>) https://auth.example.com/t',
+    );
   });
 
   test('a connector that stays silent is down, with the last of its stderr', async () => {
