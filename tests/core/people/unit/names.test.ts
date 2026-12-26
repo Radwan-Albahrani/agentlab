@@ -90,7 +90,7 @@ describe('names', () => {
   test('al- and el- prefixes, joined or apart, do not count', () => {
     expect(compare('Ahmed El-Sayed', 'Ahmad Sayed')).toBe('equal');
     expect(compare('Omar Al Haddad', 'Omar Haddad')).toBe('equal');
-    expect(compare('omar al-haddad', 'عمر الحجازي')).toBe('equal');
+    expect(compare('rami al-hijazi', 'رامي الحجازي')).toBe('equal');
     expect(compare('Nader Al-Shukri', 'نادر الشكري')).toBe('equal');
     expect(compare('Ahmed Alsayed', 'Ahmad Sayed')).toBe('equal');
     expect(compare('Omar Alkhatib', 'Omar Al-Khatib')).toBe('equal');
@@ -109,6 +109,8 @@ describe('names', () => {
   test('different people with similar names are not the same name', () => {
     expect(compare('Omar Haddad', 'Amir Haddad')).toBe('none');
     expect(compare('Omar Haddad', 'Omar Khalil')).toBe('none');
+    expect(compare('Rami Hijazi', 'Rami Haddad')).toBe('none');
+    expect(compare('رامي حجازي', 'Rami Haddad')).toBe('none');
     expect(compare('Ali Haddad', 'Ola Haddad')).toBe('none');
     expect(compare('Salah Rahal', 'Saleh Rahal')).toBe('none');
     expect(compare('Hasan Rahal', 'Hussein Rahal')).toBe('none');

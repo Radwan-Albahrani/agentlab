@@ -191,7 +191,7 @@ const NAME_GROUPS: readonly (readonly string[])[] = [
   ['mona', 'مني'],
   ['amina', 'amna', 'امينه'],
   ['sayed', 'sayyid', 'said', 'saeed', 'sayid', 'سيد', 'سعيد'],
-  ['haddad', 'hijazi', 'حجازي'],
+  ['hejazi', 'hijazi', 'حجازي'],
   ['najjar', 'naggar', 'nagar', 'نجار'],
   ['haddad', 'حداد'],
   ['khoury', 'khouri', 'خوري'],
