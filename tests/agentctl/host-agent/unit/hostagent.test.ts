@@ -113,6 +113,7 @@ describe('Config', () => {
       upstream: 'http://10.207.0.1',
       publish: { t3: 7181 },
       folder: '/srv/agentlab/hostagent',
+      t3_connect: false,
       host: true,
     });
     expect(config.HOST_AGENT_ADDRESS).toBe(config.gateway(render.EDGE_SUBNET));
@@ -131,6 +132,17 @@ describe('Config', () => {
     expect(problems(ONE, { host_agent__enabled: 'yes' })).toContain('enabled must be true or false');
     expect(problems(ONE.replace('id = "idris"', 'id = "host"'), port)).toContain("named 'host'");
     expect(problems(ONE, { host_agent__pool: 'sara' })).toContain("unknown key 'pool'");
+  });
+
+  test('T3 Connect is off unless it asks for notifications, never remote access, and never [t3] connect’s', async () => {
+    expect(on({ t3__connect: true }).host_agent.t3_connect).toBe(false);
+    const publishing = on({ host_agent__t3_connect: 'publish' });
+    expect(publishing.host_agent.t3_connect).toBe('publish');
+    const port = { host_agent__enabled: true, host_agent__port: 7181 };
+    expect(problems(ONE, { ...port, host_agent__t3_connect: true })).toContain('t3_connect = true is refused');
+    expect(problems(ONE, { ...port, host_agent__t3_connect: 'remote' })).toContain('must be false or "publish"');
+    const connect = async (cfg: config.Cluster) => (await run(ha.environment.environment(cfg)))['AGENTLAB_T3_CONNECT'];
+    expect([await connect(publishing), await connect(on({ t3__connect: true }))]).toEqual(['publish', undefined]);
   });
 
   test('T3 defaults to auto mode in the project folder, with no projects or context of its own', () => {
@@ -1131,6 +1143,32 @@ describe('Status', () => {
     await run(ha.checks.checks(on(), outside));
     expect(outside.items[1]?.ok).toBe(false);
     expect(outside.items[1]?.message).toBe(`host agent: outside agentlab.slice (/system.slice/${hostagent.UNIT})`);
+  });
+
+  test('doctor says what T3 Connect is, and warns when it is off and T3 is still linked', async () => {
+    const [d, done] = tempDir();
+    try {
+      running(true);
+      ha = make({ isRoot: Effect.succeed(true) });
+      const found = async (cfg: config.Cluster) => {
+        const c = new Checks();
+        await run(ha.checks.checks(cfg, c));
+        return c.items.find((x) => x.id === 'host-agent-t3-connect');
+      };
+      const publishing = on({ cluster__data: d, host_agent__t3_connect: 'publish' });
+      const [linked] = hostagent.t3LinkFiles(publishing) as [string];
+      expect((await found(publishing))?.message).toContain('T3 Connect "Notifications only"');
+      mkdirSync(dirname(linked), { recursive: true });
+      writeFileSync(linked, 'user');
+      expect((await found(publishing))?.ok).toBe(true);
+      const off = await found(on({ cluster__data: d }));
+      expect([off?.ok, off?.message]).toEqual([
+        false,
+        'host agent: T3 Connect is off, but its T3 is still linked to it',
+      ]);
+    } finally {
+      done();
+    }
   });
 
   test('doctor flags full access, a T3 behind its config, and paths a container can write', async () => {

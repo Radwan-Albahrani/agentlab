@@ -169,6 +169,7 @@ export function environment(
     CBM_CACHE_DIR: codeIndexCache,
     AGENT_APPROVERS: approversDir(cfg),
     TEAMCLAUDE_DISABLE_AUTOUPDATE: '1',
+    ...(ha.t3_connect ? { AGENTLAB_T3_CONNECT: ha.t3_connect } : {}), // never '1': no remote access for root
     // agent_tools_hours = 0: its Claude Code does not update itself either (the agents' image always sets this)
     ...(cfg.updates.agent_tools_hours === 0 ? { DISABLE_AUTOUPDATER: '1' } : {}),
     TZ: cfg.timezone,
@@ -312,6 +313,18 @@ export function signIns(present: Record<string, boolean>, pool: unknown): Record
     if (isObject(a) && !a['disabled']) out[a['provider'] === 'codex' ? 'codex' : 'claude'] = true;
   }
   return out;
+}
+
+// The files its T3 keeps while linked to T3 Connect, or asked to link when it next starts.
+export function t3LinkFiles(cfg: Cluster): string[] {
+  const secrets = `${cfg.host_agent.home}/.t3/userdata/secrets`;
+  return [`${secrets}/cloud-linked-user-id.bin`, `${secrets}/cloud-cli-desired-link.bin`];
+}
+
+// Unlinks its T3 from T3 Connect; a running server takes it without a restart, and the CLI's sign-in stays.
+export function t3Unlink(cfg: Cluster): string[] {
+  const home = cfg.host_agent.home;
+  return ['env', `HOME=${home}`, `${home}/${TOOLS['t3']}`, 'connect', 'unlink'];
 }
 
 // T3's defaults for new chats as [host_agent] sets them (settings.json keys).

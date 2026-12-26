@@ -31,6 +31,7 @@ export class SignInsT3Service extends Context.Service<
     const follow = async (): Promise<void> => {
       await add(queue, t3Link, {}, { jobId: JOB_ID }); // one waits or runs at a time
     };
+    let failed = ''; // why the last restart onto the link did not happen; Connect tries again
     const busy = () =>
       run(
         Effect.suspend(() => ctx.t3.client().busy).pipe(Effect.orElseSucceed(() => true)), // unknown is busy
@@ -45,12 +46,19 @@ export class SignInsT3Service extends Context.Service<
         return;
       }
       await ctx.logins.stop(T3_FLOW);
-      await run(Effect.suspend(() => ctx.t3.client().restartServer));
+      failed = await run(
+        Effect.suspend(() => ctx.t3.client().restartServer).pipe(
+          Effect.as(''),
+          Effect.catch((e) => Effect.succeed(e.why)),
+        ),
+      );
     };
     return {
-      state: Effect.promise(async () => {
+      state: Effect.promise(async (): Promise<T3Link> => {
         const link = await t3LinkOf(ctx);
-        if (link.state === 'restarting') await follow(); // the job is queued again if it was lost
+        if (link.state !== 'restarting') return link;
+        if (failed) return { ...link, state: 'failed', screen: failed };
+        await follow(); // the job is queued again if it was lost
         return link;
       }),
       act: ({ action, how }) =>
@@ -60,6 +68,7 @@ export class SignInsT3Service extends Context.Service<
             await ctx.logins.stop(T3_FLOW);
             return '';
           }
+          failed = '';
           const why = await connect(ctx, how);
           if (!why) await follow();
           return why;

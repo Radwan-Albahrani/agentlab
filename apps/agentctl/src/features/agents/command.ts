@@ -3,7 +3,16 @@ import { T3_CHOICE_WORDS, t3Allowed, t3Choice, type T3Choice } from '@agentlab/c
 import { t3ConnectFor } from '@agentlab/platform/cluster';
 import { Context, Effect, Layer } from 'effect';
 import { readFileSync, statSync } from 'node:fs';
-import { agent as agentOf, Config, person, type AgentCfg, type Cluster, type ConfigApi } from '@/core/config.ts';
+import {
+  agent as agentOf,
+  Config,
+  HOST_AGENT_ID,
+  person,
+  type AgentCfg,
+  type Cluster,
+  type ConfigApi,
+} from '@/core/config.ts';
+import { hostagent } from '@/features/host-agent/index.ts';
 import { Failed, Needs, Plan, Util, type UtilApi } from '@/core/util.ts';
 import * as tomledit from '@/core/utils/tomledit.ts';
 import { ApplyCommand, type Apply } from '@/features/apply/command.ts';
@@ -168,6 +177,35 @@ export class AgentsCommand extends Context.Service<AgentsCommand, Agents>()('age
         return yield* apply.apply(cfg, configPath);
       });
 
+    // [host_agent] t3_connect: off or notifications only; off also unlinks its T3, which no policy does on the host
+    const setHostT3 = (configPath: string, choice: string, dry: boolean): Effect.Effect<Applied, Fails> =>
+      Effect.gen(function* setting() {
+        if (choice !== 'off' && choice !== 'publish') {
+          return yield* new Needs(
+            'the host agent takes "off" or "publish": it is root on this machine, so it never gets remote access',
+          );
+        }
+        if (!(yield* config.load(configPath)).host_agent.enabled) {
+          return yield* new Needs('the host agent is off: set [host_agent] enabled = true first');
+        }
+        const text = yield* Effect.sync(() => readFileSync(configPath, 'utf8'));
+        const next = tomledit.setKey(text, 'host_agent', 't3_connect', t3Allowed(choice));
+        const cfg = yield* config.loads(next);
+        yield* util.say(`host agent: T3 Connect "${T3_CHOICE_WORDS[choice]}"`);
+        if (dry) return yield* apply.apply(cfg, configPath, true);
+        yield* util.needRoot('agentctl t3 set');
+        yield* util.editKeeping(configPath, next);
+        if (choice === 'off') {
+          let linked = false;
+          for (const file of hostagent.t3LinkFiles(cfg)) linked ||= yield* util.isFile(file);
+          if (linked) {
+            const [rc, out] = yield* util.run(hostagent.t3Unlink(cfg), { check: false });
+            if (rc) yield* util.warn(`the host agent's T3 is still linked to T3 Connect: ${out.trim().slice(-200)}`);
+          }
+        }
+        return yield* apply.apply(cfg, configPath);
+      });
+
     const setT3 = (
       configPath: string,
       choice: string,
@@ -175,6 +213,7 @@ export class AgentsCommand extends Context.Service<AgentsCommand, Agents>()('age
       dry = false,
     ): Effect.Effect<Applied, Fails> =>
       Effect.gen(function* setting() {
+        if (agentId === HOST_AGENT_ID) return yield* setHostT3(configPath, choice, dry);
         const text = yield* Effect.sync(() => readFileSync(configPath, 'utf8'));
         const allowed = choice === 'default' ? null : t3Allowed(choice as T3Choice); // the CLI takes only these
         if (allowed === null && !agentId)

@@ -1,5 +1,7 @@
 // The owner's T3 Connect link: the admin's setting bounds what can be started, and T3's CLI is all that holds it.
 import { describe, expect, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { connect, disconnect, t3LinkOf } from '#backend/src/features/sign-ins/utils/t3.ts';
 import { testCtx, type TestCtx } from '#tests/support/accounts/agent.ts';
 
@@ -58,6 +60,20 @@ describe('T3 Connect sign-in', () => {
     const linked = { ...approved, linked: true };
     const link = await t3LinkOf(ctxWith('publish', linked));
     expect([link.state, link.mode, link.url, link.code]).toEqual(['connected', 'publish_only', '', '']);
+  });
+
+  test('a link has remote access only with a stored tunnel, whatever linkMode says', async () => {
+    const app = { linked: true, linkMode: 'managed', publishAgentActivity: true }; // as for a link made in an app
+    const ctx = ctxWith('true', app);
+    expect((await t3LinkOf(ctx)).mode).toBe('publish_only');
+    mkdirSync(ctx.paths.t3Secrets, { recursive: true });
+    writeFileSync(join(ctx.paths.t3Secrets, 'cloud-endpoint-runtime-config.bin'), '{}');
+    expect((await t3LinkOf(ctx)).mode).toBe('managed');
+  });
+
+  test('a notifications link with activity off reads as off', async () => {
+    const ctx = ctxWith('publish', { linked: true, publishAgentActivity: false });
+    expect((await t3LinkOf(ctx)).state).toBe('none');
   });
 
   test('a command that ended with nothing linked failed; a revoked link is not connected', async () => {

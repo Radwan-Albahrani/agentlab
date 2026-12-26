@@ -73,15 +73,19 @@ describe('the policy T3 reads at its start', () => {
       limits: { connect: false },
     });
     expect(JSON.parse(render.t3Policy(true))).toEqual({ schemaVersion: 1, organization: 'agentlab' });
-    expect(render.t3Policy('publish')).toBe(render.t3Policy(true));
+    expect(JSON.parse(render.t3Policy('publish'))).toEqual({
+      schemaVersion: 1,
+      organization: 'agentlab (remote access off)',
+    });
   });
 
-  test('both are rendered, and each agent mounts read-only the one it may use', () => {
+  test('all are rendered, and each agent mounts read-only the one it may use', () => {
     const files = Effect.runSync(rendering.allFiles(off()));
     expect(files.get('t3-off/policy.json')).toBe(render.t3Policy(false));
     expect(files.get('t3-open/policy.json')).toBe(render.t3Policy(true));
+    expect(files.get('t3-publish/policy.json')).toBe(render.t3Policy('publish'));
     const cfg = saraSet('"publish"', false);
-    expect(volumesOf(cfg, 0)).toContain(`${cfg.data}/rendered/t3-open:/etc/t3code:ro`);
+    expect(volumesOf(cfg, 0)).toContain(`${cfg.data}/rendered/t3-publish:/etc/t3code:ro`);
     expect(volumesOf(cfg, 1)).toContain(`${cfg.data}/rendered/t3-off:/etc/t3code:ro`);
   });
 
@@ -104,7 +108,7 @@ describe('one person’s own setting, either way', () => {
     const cfg = saraSet('false', 'publish');
     expect([envOf(cfg, 0), envOf(cfg, 1)]).toEqual(['', 'publish']);
     mount(cfg, 0, 't3-off');
-    mount(cfg, 1, 't3-open');
+    mount(cfg, 1, 't3-publish');
     expect(tunnelRule(cfg)).toContain('ip saddr @agents meta');
   });
 
@@ -115,7 +119,7 @@ describe('one person’s own setting, either way', () => {
     ] as const) {
       const cfg = saraSet(own, false);
       expect([envOf(cfg, 0), envOf(cfg, 1)]).toEqual([env, '']);
-      mount(cfg, 0, 't3-open');
+      mount(cfg, 0, own === 'true' ? 't3-open' : 't3-publish');
       mount(cfg, 1, 't3-off');
       expect(tunnelRule(cfg)).not.toBe('');
     }

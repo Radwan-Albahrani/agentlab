@@ -310,7 +310,8 @@ without a login):
 
 `cluster.json` carries it as `host_agent` (id `host`, owned by the first admin), and the hub lists it next to the
 agents, so only admins see it, with the same Sign-ins page (Claude, Codex, the pool, GitHub, connectors) and pairing
-as an agent. Its sign-ins live only in its own HOME: never in a container, never through a container's pool. Nothing
+as an agent. `t3_connect` (`false` or `"publish"`) is its T3 Connect value (above, "The host agent"). Its sign-ins live
+only in its own HOME: never in a container, never through a container's pool. Nothing
 it runs or loads comes from a path a container can write (its tools, settings and workspace are under
 `<data>/hostagent`; the Accounts app runs from agentlab's release folder, root's alone). The firewall keeps containers off its ports:
 the Accounts port takes only the edge network, T3's port no container bridge at all (agents are refused any
@@ -504,9 +505,11 @@ the file system has it. Secrets of another person's companion or channel are not
    setting that the policy leaves as it is):
    - **T3's managed policy.** The image ships `/etc/t3code/policy.json` (root-owned, 0644, the agent user can't write
      it): `{"schemaVersion": 1, "organization": "agentlab", "limits": {"connect": false}}`, and nothing else, so no other
-     T3 behaviour changes. T3 reads it at its start and enforces it for every client. Every agent also mounts one of two
-     rendered folders read-only over `/etc/t3code` (`<data>/rendered/t3-off`, the same text, or `rendered/t3-open`, a policy
-     that manages nothing) by its effective value, so an agent on its own image gets it too. The value reaches the
+     T3 behaviour changes. T3 reads it at its start and enforces it for every client. Every agent also mounts one of three
+     rendered folders read-only over `/etc/t3code` (`<data>/rendered/t3-off`, the same text, `rendered/t3-open`, a policy
+     that manages nothing, or `rendered/t3-publish`, the same with `"organization": "agentlab (remote access off)"`, which
+     T3 shows and our T3 frontend words its locked switches by) by its effective value, so an agent on its own image gets
+     it too. The value reaches the
      container as `AGENTLAB_T3_CONNECT`, so a change recreates, at once, the containers of only the agents whose value
      changed: a running chat stops, T3 picks it up again, and the hub says so before an admin confirms. T3 refuses to
      start on a policy it can't read, so T3 must be a release that has managed policies and `limits.connect` (0.1.7 or
@@ -514,15 +517,19 @@ the file system has it. Secrets of another person's companion or channel are not
      it at.
    - **What the policy can say** (T3 0.1.18): `limits.connect` is a yes or no, and `limits.clients` without `remote`
      also denies Connect (and every other remote client). Publishing agent activity and remote access are not managed
-     settings (`t3 policy settings` lists none for either), so no policy expresses "notifications only": the firewall
-     and the watch do.
+     settings (`t3 policy settings` lists none for either), so no policy expresses "notifications only": the pairing
+     scope (above), the firewall and the watch do.
    - **Notifications only** (`"publish"`): T3's phone notifications and Live Activities go through the relay but need no
      tunnel (`t3 connect link --publish-only`). Activity goes out (chat and project titles, the model and what the chat
      is doing), and nothing comes in.
    - **The person's own sign-in.** The Notifications page lists the viewer's agents with their link: Connect runs T3's
      headless link in the agent (a sign-in link and a code, shown to the owner alone, admins included out; neither is
-     logged or stored), Disconnect stops publishing and signs out. T3 picks a new link up when it starts, so a job on
-     the agent's queue (no data) restarts T3 once no chat is running. Remote access is offered only where allowed.
+     logged or stored; none is asked while the CLI's stored sign-in is still valid), Disconnect stops publishing and signs
+     out. T3 picks a new link up when it starts, so a job on the agent's queue (no data) restarts T3 once no chat is
+     running; a restart that fails shows on the row. Remote access is offered only where allowed. Whether a link has a
+     tunnel is T3's stored tunnel config (`~/.t3/userdata/secrets/cloud-endpoint-runtime-config.bin`), not `linkMode`,
+     which reads `managed` for a link made in an app. An app that turns activity off unlinks (T3's doing), and the row
+     then reads Off.
    - **The agent's own watch** (`agent-t3-connect`, supervisord's `t3-connect`): when T3 Connect isn't allowed it revokes
      every device T3 Connect had trusted (`t3 auth connect-device revoke`), logging one line with the count and never a
      device, and writes `~/.config/agent/t3-connect.json` (on/off from `t3 status --json`, allowed, devices revoked), which
@@ -539,8 +546,14 @@ the file system has it. Secrets of another person's companion or channel are not
      shares Cloudflare's addresses with ordinary websites, so no address list could name it and none is kept.
      The agent user can reach root inside its container (it is in the `docker` group), so the policy file is a guardrail
      against a person turning T3 Connect on, not a wall against someone set on it; the firewall rule and the host's own
-     gate are what stand outside the container. The host agent (`[host_agent]`, T3 on the host) is not an agent
-     container and is not covered.
+     gate are what stand outside the container.
+   - **The host agent** (`[host_agent] t3_connect`: `false`, the default, or `"publish"`; `true` is refused, since it is
+     root on the host; `[t3] connect` is not for it). Its devices never get `relay:configure`, so T3 itself keeps remote
+     access locked for them; no firewall rule, policy file or watch is added on the host (T3 reads its policy only from
+     the machine-wide `/etc/t3code`). `"publish"` gives its owner a row on the Notifications page with the same Connect,
+     Disconnect and idle restart as an agent's (its Accounts app, its supervisord's `t3`). Set it with
+     `agentctl t3 set off|publish --agent host` or on Manage agents; either restarts the host agent. `off` through them
+     also unlinks its T3 (`t3 connect unlink`); edited by hand, `agentctl doctor` warns that it is still linked.
 
 7. **Volumes are the only folders agents share** (`[volumes.<name>]`, none by default): a host folder bind-mounted
    into the agents it names (every agent unless `owners` or `agents` narrow it), read-only unless `read_only = false`.
@@ -644,9 +657,10 @@ pairing create --ttl 5m`), redeems it with T3 (`POST /api/auth/browser-session`,
    `agentctl host-agent pair`, run as the host agent) go through `@agentlab/t3/auth` alone, with typed errors and one
    wide event per call; `scripts/boundaries.ts` refuses `t3 auth` calls, T3's session cookie and its auth endpoints
    anywhere else.
-   A device paired from the hub may also change T3 Connect's settings in the T3 app (`relay:configure`), where the admin
-   allows this agent T3 Connect; the policy and the firewall still decide what works. The host agent's devices never may.
-   T3 can't add a scope to a paired device, so one paired before has to pair again.
+   A device paired from the hub may change what links T3 Connect in the T3 app (`relay:configure`) only where the agent's
+   value is `true`. Under `"publish"` T3 itself locks its T3 Connect switch for the device, and Publish agent activity goes
+   on and off while the agent is linked. The host agent's devices never have the scope. T3 can't take a scope from a
+   paired device or add one, so one paired before has to pair again.
 
 ## Companions the agent can change
 

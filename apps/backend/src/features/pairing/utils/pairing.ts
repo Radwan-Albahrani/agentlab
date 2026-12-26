@@ -13,8 +13,8 @@ const TTL = { browser: '5m', app: '10m' } as const;
 export type Kind = keyof typeof TTL;
 export const NO_DEVICE = 'No such device.';
 
-// A device may change T3 Connect's settings in the T3 app where the admin allows this agent T3 Connect at all.
-const mayConnect = (ctx: Ctx): boolean => ctx.env.t3Connect !== '';
+// A device may change what links T3 Connect in the T3 app only where the admin allows this agent remote access.
+const mayConnect = (ctx: Ctx): boolean => ctx.env.t3Connect === '1';
 
 type Paired = z.infer<typeof accounts.pair.output>;
 

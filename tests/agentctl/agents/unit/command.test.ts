@@ -1,7 +1,8 @@
 // `agentctl agent add | set | remove` over the real config files, with an apply that records what it was asked and no host.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import * as config from '#tests/agentctl/support/config.ts';
 import { Util } from '#agentctl/src/core/util.ts';
 import { AgentsCommand } from '#agentctl/src/features/agents/command.ts';
@@ -122,6 +123,54 @@ describe('t3 set', () => {
     }
     expect(readFileSync(path, 'utf8')).toBe(before);
     expect(applied).toEqual([true]);
+  });
+});
+
+describe('t3 set for the host agent', () => {
+  const host = () => {
+    const text = BASE.replace('data = "/srv/agentlab"', `data = "${tmp}"`)
+      .replace('mode = "cloudflare-access"', 'mode = "none"')
+      .replace('owner = "idris@example.com"', 'owner = "sara@example.com"');
+    writeFileSync(path, `${text}\n[host_agent]\nenabled = true\nport = 7181\naddress = "127.0.0.1"\n`);
+  };
+
+  test('takes off and publish alone', async () => {
+    host();
+    await Effect.runPromise(agents.setT3(path, 'publish', 'host'));
+    expect(config.load(path).host_agent.t3_connect).toBe('publish');
+    for (const choice of ['remote', 'default']) {
+      const refused = await Effect.runPromise(Effect.flip(agents.setT3(path, choice, 'host')));
+      expect(refused.message).toContain('never gets remote access');
+    }
+    expect(applied).toEqual([false]);
+  });
+
+  test('off unlinks a T3 that is linked, before it applies', async () => {
+    host();
+    const ran: string[][] = [];
+    const linking = utilWith({
+      needRoot: () => Effect.void,
+      run: (cmd) => {
+        ran.push(cmd);
+        return Effect.succeed([0, ''] as [number, string]);
+      },
+    });
+    const command = AgentsCommand.make(
+      linking,
+      config.Config.make(Util.make()),
+      applying as Apply,
+      deploying as StacksDeploy,
+      {} as NetworkApi,
+      {} as NetworkSetup,
+      disksWith(linking),
+    );
+    await Effect.runPromise(command.setT3(path, 'off', 'host'));
+    expect(ran).toEqual([]);
+    const linked = `${config.load(path).host_agent.home}/.t3/userdata/secrets/cloud-linked-user-id.bin`;
+    mkdirSync(dirname(linked), { recursive: true });
+    writeFileSync(linked, 'user');
+    await Effect.runPromise(command.setT3(path, 'off', 'host'));
+    expect(ran.map((cmd) => cmd.slice(-2))).toEqual([['connect', 'unlink']]);
   });
 });
 

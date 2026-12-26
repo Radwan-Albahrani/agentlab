@@ -33,12 +33,16 @@ const REMOTE_WARNING = 'This lets you reach your agent through T3’s cloud, pas
 
 /** The "T3 notifications" group; `bark`: the viewer's iPhone also gets Bark's pushes. */
 export function T3Notifications({ bark }: { bark: boolean }) {
-  const agents = useNav().data?.agents.filter((a) => a.mine && !a.host) ?? [];
+  const mine = useNav().data?.agents.filter((a) => a.mine) ?? [];
+  const host = mine.find((a) => a.host)?.name;
+  // the host agent has a row only where its own setting allows notifications
+  const hostAllowed = useT3Link(host ?? '', !!host).data?.allowed === 'publish';
+  const agents = mine.filter((a) => !a.host || hostAllowed);
   if (!agents.length) return null;
   return (
     <Group
       header="T3 notifications"
-      footer={`Notifications and Live Activities in the T3 app, signed in with your own T3 account.${
+      footer={`Notifications and Live Activities in the T3 app, signed in with your own T3 account. Connecting restarts T3 once no chat is running.${
         bark ? ' Bark is linked too, so one event may ring twice: turn kinds off in either app.' : ''
       }`}
     >
@@ -52,7 +56,7 @@ export function T3Notifications({ bark }: { bark: boolean }) {
 /** Where the link stands, under the agent's name. */
 function Standing({ link }: { link: T3Link }) {
   if (link.state === 'off') return <Wraps>Turned off by your admin</Wraps>;
-  if (link.state === 'none') return 'Not connected';
+  if (link.state === 'none') return 'Off';
   if (link.state === 'failed') return <Status tone="bad">Failed</Status>;
   if (link.state === 'connected')
     return <Status tone="ok">{link.mode === 'managed' ? 'Connected, remote too' : 'Connected'}</Status>;

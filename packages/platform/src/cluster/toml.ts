@@ -84,7 +84,10 @@ export interface HostAgentCfg {
   projects: HostAgentProject[]; // T3 projects it starts with
   context: string; // a file its Claude Code and Codex read at the start of every session ('' for none)
   cpu_weight: number; // its systemd CPUWeight in agentlab.slice (the default, an agent's, is 100)
+  t3_connect: HostAgentT3; // its own: [t3] connect is not for it, and remote access never is
 }
+
+export type HostAgentT3 = false | 'publish';
 
 export const HOST_AGENT_RUNTIME_MODES = ['approval-required', 'auto-accept-edits', 'auto'] as const;
 export type HostAgentRuntimeMode = (typeof HOST_AGENT_RUNTIME_MODES)[number];
@@ -101,6 +104,7 @@ export interface HostAgentJson {
   upstream: string;
   publish: { t3: number };
   folder: string; // its folder on the host (HOME's parent), whose bytes count toward the storage budget
+  t3_connect: HostAgentT3;
   host: true;
 }
 
@@ -313,6 +317,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     projects: [],
     context: '',
     cpu_weight: 50,
+    t3_connect: false,
   },
   wsl: {
     watchdog: true,
@@ -512,7 +517,16 @@ function hostAgent(given: unknown, c: Table, mode: AuthMode, taken: number[], pr
     projects: [],
     context: str(s['context']),
     cpu_weight: 50,
+    t3_connect: s['t3_connect'] === 'publish' ? 'publish' : false,
   };
+  if (s['t3_connect'] === true) {
+    problems.push(
+      '[host_agent] t3_connect = true is refused: the host agent is root on this machine, so remote access through ' +
+        'T3’s cloud is never opened; use false or "publish"',
+    );
+  } else if (s['t3_connect'] !== false && s['t3_connect'] !== 'publish') {
+    problems.push('[host_agent] t3_connect must be false or "publish"');
+  }
   const weight = s['cpu_weight'];
   if (Number.isInteger(weight) && (weight as number) >= 1 && (weight as number) <= 10000)
     out.cpu_weight = weight as number;
@@ -1539,6 +1553,7 @@ export function publicCluster(cfg: ClusterConfig): ClusterJson & { host_agent?: 
       upstream: `http://${HOST_AGENT_ADDRESS}`,
       publish: { t3: ha.port },
       folder: dirname(ha.home),
+      t3_connect: ha.t3_connect,
       host: true,
     };
     out['host_agent'] = listed;

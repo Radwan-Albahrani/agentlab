@@ -87,10 +87,10 @@ describe('pairing', () => {
     expect(ctx.sh.execs[0]?.opts).toMatchObject({ cwd: ctx.env.workspace, timeoutMs: 30_000 });
   });
 
-  test('a device may change T3 Connect only where the admin allows the agent T3 Connect', async () => {
+  test('a device may change T3 Connect only where the admin allows the agent remote access', async () => {
     for (const [allowed, may] of [
       ['', false],
-      ['publish', true],
+      ['publish', false],
       ['1', true],
     ] as const) {
       const ctx = t3();

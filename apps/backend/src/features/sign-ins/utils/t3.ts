@@ -3,7 +3,9 @@
 import { T3_LINK_MODES, type T3Link } from '@agentlab/core/accounts';
 import type { T3Choice } from '@agentlab/core/t3-connect-rules';
 import { isRecord } from '@agentlab/platform/utils/json';
+import { join } from 'node:path';
 import type { Ctx } from '@/core/agent-ctx.ts';
+import { pathExists } from '@/core/files.ts';
 
 export const T3_FLOW = 't3';
 const COMMANDS = {
@@ -13,6 +15,7 @@ const COMMANDS = {
 const URL_LINE = /^\s*(https:\/\/\S+)\s*$/m;
 const CODE_LINE = /^\s*Code: (\S+)\s*$/m;
 const FINISHED = '[login finished]';
+const TUNNEL_CONFIG = 'cloud-endpoint-runtime-config.bin'; // in T3's secrets, while its link has a managed tunnel
 
 export type T3How = keyof typeof COMMANDS;
 
@@ -46,8 +49,14 @@ export async function t3LinkOf(ctx: Ctx): Promise<T3Link> {
     return { ...none, state: 'waiting', url, code: CODE_LINE.exec(screen)?.[1] ?? '', screen: screen.slice(-4000) };
   }
   const d = await linkStatus(ctx);
-  const mode = T3_LINK_MODES.find((m) => m === d?.['linkMode']) ?? null;
-  if (d?.['linked'] === true && d['revoked'] !== true) return { ...none, state: 'connected', mode };
+  let mode = T3_LINK_MODES.find((m) => m === d?.['linkMode']) ?? null;
+  if (d?.['linked'] === true && d['revoked'] !== true) {
+    // `linkMode` is what the CLI last asked for ("managed" for a link made in an app): the tunnel is what T3 stores
+    mode = pathExists(join(ctx.paths.t3Secrets, TUNNEL_CONFIG)) ? 'managed' : 'publish_only';
+    // a notifications link with activity turned off sends nothing: not connected
+    if (mode === 'publish_only' && d['publishAgentActivity'] === false) return none;
+    return { ...none, state: 'connected', mode };
+  }
   if (d?.['desired'] === true && d['authenticated'] === true && d['revoked'] !== true)
     return { ...none, state: 'restarting', mode };
   // the command ended and left nothing linked

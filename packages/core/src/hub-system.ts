@@ -263,6 +263,7 @@ export const Manage = z.object({
   jobs: z.array(ManageJob),
   watcher: z.boolean(),
   t3: z.enum(T3_CHOICES), // what everyone may use T3 Connect for
+  host: z.object({ id: z.string(), t3: z.enum(['off', 'publish']) }).optional(), // the host agent's own, when it is on
   access: z.object({
     mode: z.string(),
     cloudflare: z.boolean(),

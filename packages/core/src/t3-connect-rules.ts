@@ -3,6 +3,9 @@
 // cluster.toml's values: true remote access too, 'publish' phone notifications only, false neither
 export type T3Allowed = boolean | 'publish';
 
+// The policy's organization under "publish": T3 shows "managed by <this>", and our T3 frontend blocks the tunnel on it.
+export const T3_PUBLISH_ORGANIZATION = 'agentlab (remote access off)';
+
 export const T3_CHOICES = ['off', 'publish', 'remote'] as const;
 export type T3Choice = (typeof T3_CHOICES)[number];
 
