@@ -77,9 +77,9 @@ export class Reads {
     return this.workers.filter((w) => w.projectId === projId && w.requestedAt >= start && (!w.root || w.root === tid));
   }
 
-  // The chat, or a worker it holds for, still has a run going. A question waits only on the chat's own family.
+  // The chat, or a worker it holds for, still has a run going. A question waits on no worker: it needs its owner now.
   busy(tid: string, job: Job, asks = false): boolean {
-    return this.running.has(tid) || this.held(tid, job).some((w) => w.going && (!asks || w.root === tid));
+    return this.running.has(tid) || (!asks && this.held(tid, job).some((w) => w.going));
   }
 
   // Ms of quiet before a job is done: longer for orchestrators, woken once per worker report. One whose latest run
