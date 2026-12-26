@@ -5,6 +5,7 @@ import {
   guard,
   isPhone,
   menuItem,
+  opened,
   settled,
   sheetsSettled,
   shotName,
@@ -300,7 +301,7 @@ for (const on of ['', ' @phone']) {
       });
       await shot('row');
       await rows.getByRole('button', { name: /^Who shares/ }).click();
-      const sheet = page.getByRole('dialog');
+      const sheet = await opened(page.getByRole('dialog', { name: 'Shared builds' }));
       await expect(sheet.getByRole('radio')).toHaveCount(3);
       await shot('choices');
       await sheet.getByRole('radio', { name: /^Everyone who has the same code/ }).click();
