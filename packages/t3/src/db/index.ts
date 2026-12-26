@@ -51,7 +51,7 @@ export function parentOf(payload: AnySQLiteColumn): SQL<string | null> {
 }
 
 // T3's root-thread index expression, written as the index has it.
-function rootOf(payload: SQL | AnySQLiteColumn): SQL {
+export function rootOf(payload: SQL | AnySQLiteColumn): SQL {
   return sql`case when json_valid(${payload}) then json_extract(${payload}, '$.lineage.rootThreadId') end`;
 }
 

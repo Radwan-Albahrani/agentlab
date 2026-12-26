@@ -9,6 +9,7 @@ export interface Ping {
   kind: string; // question, approval, reply, failed, done, stopped, note, test
   profile: string; // the agent it is about
   url: string;
+  at?: number | undefined; // when what it tells of happened (ms): a late push says so, and the delay is kept
 }
 
 export interface Sent {

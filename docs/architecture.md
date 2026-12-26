@@ -1006,6 +1006,15 @@ page. The host agent gets the command and the skill from `agentctl`.
 stopped chat that ran long enough, unless a note of that chat already covered the run. "When the agent says so" pushes
 none of those; questions, approvals, replies needed and failures push in both.
 
+**How soon a push leaves.** The hub holds a `runtime.changed` call on each agent's Accounts app, which answers as soon as
+T3 or the app wrote something, and looks then; a 2 s poll covers what time alone decides and agents without that call.
+A finished chat waits 2 s for a follow-up. It also waits for its own workers (and the API-started chats of its project,
+which T3 names no lead for), and then 2 min unless it has started a run since they all ended. A question waits on its
+own workers only. Questions, approvals and replies needed are never held by the hourly cap and go ahead of the queue.
+A push more than a minute late opens with how long ago it happened, and a finished chat its owner opened since is not
+pushed. A failed Bark push is retried after 1 s, 2 s, 4 s and so on for about two minutes. Chats still settling are
+remembered across a hub restart. The Notifications page shows each push's delay, event to accepted by Bark.
+
 ## Stopped chats
 
 A chat stopped by something that clears by itself is told to continue once it has (`features/waits`, the one place
@@ -1185,7 +1194,7 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   new commit. A notice has the PR's number, a claim's own words
   or fixed words and links on the connected tool's or GitHub's site, never a check's or a log's raw text. A watch
   started in T3 or the hub goes to the owner's own chat.
-- **With no companion the hub tells it**: every 30 s it reads the agent's watches and pushes each new ask (web push and
+- **With no companion the hub tells it**: every 2 s it reads the agent's watches and pushes each new ask (web push and
   Bark) to its owner, once per ask: an ask that changed is told again, an answered one is not. It also carries the
   notice rows: it pushes what broke, what didn't hold, a failed fix and how the watch ended (not progress), then marks
   every row posted. With a companion it pushes neither: the companion tells them, never both. Rows from before its first look, or older than a
@@ -1230,7 +1239,8 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   The Activity page adds how their runs (`/api/docket/ended`) and watches ended.
 - It is an installable app (an offline-only service worker) with web push per person: one notification per case,
   never the message itself. A T3 chat that finished, failed or asks reaches the owner's browsers (what happened and the
-  chat's title) as well as their Bark iPhone, under the same gap and hourly cap. A Docket run waiting on its owner (a plan's OK, a question, a held message) also pings their
+  chat's title) as well as their Bark iPhone, under the same gap and hourly cap. A companion's new decision wakes their
+  Bark iPhone too. A Docket run waiting on its owner (a plan's OK, a question, a held message) also pings their
   Bark iPhone, once per ask, as every other thing waiting on them does.
 - **Docket** is its own service (`entry/docket.ts`, stack `agentlab-docket`): team boards their members share and each
   person's private boards. Each person has an **agents' board**, a private board named Agents (`boards.agents`), where

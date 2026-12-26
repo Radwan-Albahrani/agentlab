@@ -36,6 +36,7 @@ export async function notifyDocket(h: ViewServices, n: Notice): Promise<void> {
           level: 'timeSensitive',
           group: 'docket',
           kind: 'ask',
+          at: Date.now(),
         })
       : undefined;
   await tell(h, person, message, phone);

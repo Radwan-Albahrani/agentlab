@@ -8,9 +8,9 @@ import type { Ping } from './types.ts';
 import { ping } from './bark.ts';
 import type { BarkSettings } from './settings.ts';
 
-export const POLL_MS = 4 * SECOND_MS; // until the agents' Accounts apps tell what their chats did through a changes feed
+export const POLL_MS = 2 * SECOND_MS; // for what time alone decides (a settled job) and agents without the changes feed
 export const SETTLE_MS = 2 * MINUTE_MS; // without a new run before an orchestrator's job is done
-export const QUICK_SETTLE_MS = 10 * SECOND_MS;
+export const QUICK_SETTLE_MS = 2 * SECOND_MS; // covers a follow-up T3 queues as the run ends
 export const PER_THREAD_GAP_MS = 30 * SECOND_MS;
 export const HOURLY_CAP = 40;
 
@@ -25,6 +25,8 @@ export const KINDS: Readonly<Record<Kind, readonly [string, string, string]>> = 
   done: ['✅', 'Done', 'active'],
   stopped: ['⏸', 'Stopped', 'active'],
 };
+// the chat waits on its owner: sent however many pings went before
+export const URGENT: ReadonlySet<Kind> = new Set(['question', 'approval', 'reply']);
 
 // A top-level chat at work: from its first finished run until it pings (or a run of it is cancelled).
 export interface Job {
@@ -35,7 +37,8 @@ export interface Job {
   title: string | null;
   proj: string | null;
   projId: string | null;
-  workers: boolean; // orchestrator: worker chats ran in its project since it began
+  last: string | null; // when its latest run was requested
+  visitedAt?: string | null;
 }
 
 export interface Found {
@@ -46,6 +49,8 @@ export interface Found {
   head: string;
   detail: string;
   since?: string | null; // when the job's first run was asked for (a finished chat's)
+  at: number; // when it happened (ms)
+  visitedAt?: string | null;
 }
 
 // What one poll needs to judge its jobs (contracts' `runtime.watch`).
@@ -64,44 +69,42 @@ export class Reads {
     return this.texts.get(rid) ?? '';
   }
 
-  // A worker chat in the job's project had a run since the job began (`running`: one still going).
-  ran(job: Job, running: boolean): boolean {
-    if (job.projId === null || job.start === null) return false;
-    const start = job.start;
-    return this.workers.some((w) => w.projectId === job.projId && w.requestedAt >= start && (w.going || !running));
+  // The worker runs since the job began that are its own: its family's, or nobody's in its project (started through
+  // the API, which T3 names no lead for).
+  held(tid: string, job: Job): WorkerRun[] {
+    const { projId, start } = job;
+    if (projId === null || start === null) return [];
+    return this.workers.filter((w) => w.projectId === projId && w.requestedAt >= start && (!w.root || w.root === tid));
   }
 
-  // The chat, or a worker in its project since the job began, still has a run going.
-  busy(tid: string, job: Job): boolean {
-    return this.running.has(tid) || this.ran(job, true);
+  // The chat, or a worker it holds for, still has a run going. A question waits only on the chat's own family.
+  busy(tid: string, job: Job, asks = false): boolean {
+    return this.running.has(tid) || this.held(tid, job).some((w) => w.going && (!asks || w.root === tid));
   }
 
-  // Ms of quiet before a job is done: longer for orchestrators, woken once per worker report.
-  settle(job: Job): number {
-    if (!job.workers) job.workers = this.ran(job, false);
-    return job.workers ? SETTLE_MS : QUICK_SETTLE_MS;
+  // Ms of quiet before a job is done: longer for orchestrators, woken once per worker report. One whose latest run
+  // began after every worker of its family ended has had its reports.
+  settle(tid: string, job: Job): number {
+    const last = job.last ?? '';
+    const heard = this.held(tid, job).every((w) => w.root === tid && w.completedAt && w.completedAt <= last);
+    return heard ? QUICK_SETTLE_MS : SETTLE_MS;
   }
 }
 
 function newJob(start: string | null): Job {
-  return { start, end: '', rid: '', status: null, title: null, proj: null, projId: null, workers: false };
+  return { start, end: '', rid: '', status: null, title: null, proj: null, projId: null, last: null };
 }
 
 function outcome(reads: Reads, tid: string, job: Job, kind: Outcome): Found {
+  const found = { tid, kind, title: job.title, proj: job.proj, at: epochMs(job.end), visitedAt: job.visitedAt ?? null };
   return kind === 'reply'
     ? {
-        tid,
-        kind,
-        title: job.title,
-        proj: job.proj,
+        ...found,
         head: lastQuestion(plain(reads.text(job.rid), 10 ** 6)),
         detail: plain(reads.text(job.rid)),
       }
     : {
-        tid,
-        kind,
-        title: job.title,
-        proj: job.proj,
+        ...found,
         head: '',
         detail: plain(reads.text(job.rid)) || (kind === 'failed' ? 'The run stopped with an error.' : 'Finished.'),
         since: job.start,
@@ -136,21 +139,24 @@ export function finishedRuns(
       title: r.title,
       proj: r.proj,
       projId: r.projId,
+      last: r.started,
+      visitedAt: r.visitedAt ?? null,
     });
     if (r.status === 'failed' && r.limited) {
       jobs.delete(r.tid); // a usage limit: paused, not failed; the agent's resumer starts it again, no ping
     } else if (r.status === 'failed') {
       jobs.delete(r.tid);
       events.push(outcome(reads, r.tid, job, 'failed'));
-    } else if (endsWithQuestion(reads.text(r.rid)) && !reads.busy(r.tid, job)) {
+    } else if (endsWithQuestion(reads.text(r.rid)) && !reads.busy(r.tid, job, true)) {
       jobs.delete(r.tid);
       events.push(outcome(reads, r.tid, job, 'reply'));
     }
   }
   for (const [tid, job] of jobs) {
-    if (at - epochMs(job.end) < reads.settle(job) || reads.busy(tid, job)) continue;
+    const asks = endsWithQuestion(reads.text(job.rid));
+    if (reads.busy(tid, job, asks) || (!asks && at - epochMs(job.end) < reads.settle(tid, job))) continue;
     jobs.delete(tid);
-    if (endsWithQuestion(reads.text(job.rid))) events.push(outcome(reads, tid, job, 'reply'));
+    if (asks) events.push(outcome(reads, tid, job, 'reply'));
     else if (epochMs(job.end) - epochMs(job.start) >= s.min_minutes * MINUTE_MS) {
       events.push(outcome(reads, tid, job, job.status === 'interrupted' ? 'stopped' : 'done'));
     }
@@ -173,6 +179,7 @@ export function newRequests(t3: T3ActivityApi, w: Watched, from: string): [Found
       proj: r.proj,
       head,
       detail,
+      at: epochMs(r.created),
     });
   }
   return [events, reqMark];
@@ -196,5 +203,6 @@ export function pingFor(t3: T3ActivityApi, agent: string, person: string, f: Fou
     kind: f.kind,
     profile: agent,
     url: t3.threadLink(agent, f.tid),
+    at: f.at,
   });
 }

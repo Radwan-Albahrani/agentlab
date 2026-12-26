@@ -82,6 +82,8 @@ export interface AgentsApi {
   t3Activity(agent: string): Promise<Activity>;
   // what a phone-ping poll reads of the agent's T3 (contracts' `runtime.watch`); short, as the poll waits on it
   t3Watch(agent: string, ask: WatchAsk): Promise<Watched>;
+  // held until that agent's T3 (or Accounts app) wrote something since `seen`, at most waitS: the state it is at now
+  t3Changed(agent: string, seen: string, waitS: number): Promise<string>;
   // the notes its chats sent their owner (`notify`), not yet taken; and what came of one
   notes(agent: string): Promise<Note[]>;
   noteTaken(agent: string, id: string, outcome: Outcome): Promise<void>;
@@ -261,6 +263,8 @@ export class AgentsClient extends Context.Service<AgentsClient, AgentsApi>()('ag
       },
       t3Activity: async (agent) => activityFromWire(await client(runtime, options(agent, 10_000)).activity({})),
       t3Watch: (agent, ask) => client(runtime, options(agent, 3_000)).watch(ask),
+      t3Changed: async (agent, seen, waitS) =>
+        (await client(runtime, options(agent, (waitS + 3) * 1000)).changed({ seen, waitS })).state,
       notes: async (agent) => (await client(notifyHub, options(agent, 3_000)).pending({})).notes,
       noteTaken: async (agent, id, outcome) => {
         await client(notifyHub, options(agent, 3_000)).taken({ id, outcome });

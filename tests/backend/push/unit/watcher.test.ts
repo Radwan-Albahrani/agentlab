@@ -241,6 +241,160 @@ describe('pings', () => {
   });
 });
 
+// on a clock of the test's own: each look says what time it is
+describe('how soon a ping goes', () => {
+  const PERSON = 'sara@example.com';
+  let pinged: Ping[];
+  beforeEach(() => {
+    pinged = [];
+    t.hub.push.update(PERSON, { device_key: 'sarakey' });
+    add({ projects: [{ projectId: 'p', title: 'web' }] });
+  });
+
+  const process_ = (more: Pick<WatcherOptions, 'changed'> = {}) => {
+    const made = watcherOf(
+      t.hub.t3,
+      () => PERSON,
+      (p) => {
+        pinged.push(p);
+        return Promise.resolve();
+      },
+    );
+    return Object.keys(more).length
+      ? Effect.runSync(
+          Effect.service(PushWatcherService).pipe(
+            Effect.provide(
+              PushWatcherService.layer({
+                t3: t.hub.t3,
+                owner: () => PERSON,
+                webPush: (d) => t.background.webPush(d),
+                ...more,
+              }).pipe(Layer.provide(t.hub.pushLayer)),
+            ),
+          ),
+        )
+      : made;
+  };
+  const start = Date.now();
+  const iso = (seconds: number) => new Date(start + seconds * 1000).toISOString();
+  const look = (watcher: WatcherApi, seconds: number) =>
+    Effect.runPromise(watcher.check('lab', start + seconds * 1000));
+  const kinds = () => pinged.map((p) => [p.kind, p.subtitle]);
+
+  const chat = (id: string, lead?: string): T3Rows => ({
+    threads: [
+      {
+        threadId: id,
+        projectId: 'p',
+        title: id,
+        payload: lead ? { ...PAYLOADS.subagent, lineage: { parentThreadId: lead, rootThreadId: lead } } : PAYLOADS.user,
+      },
+    ],
+  });
+  const ran = (id: string, thread: string, from: number, to: number | null): T3Rows => ({
+    runs: [
+      {
+        runId: id,
+        threadId: thread,
+        status: to === null ? 'running' : 'completed',
+        requestedAt: iso(from),
+        completedAt: to === null ? null : iso(to),
+      },
+    ],
+  });
+
+  test('a finished chat goes within seconds, whatever another chat’s workers do', async () => {
+    const watcher = process_();
+    await look(watcher, 0);
+    add(chat('mine'));
+    add(chat('other'));
+    add(chat('theirs', 'other'));
+    add(ran('r1', 'theirs', 1, null));
+    add(ran('r2', 'mine', 1, 100));
+    await look(watcher, 101);
+    expect(kinds()).toEqual([]); // a follow-up may still be queued
+    await look(watcher, 103);
+    expect(kinds()).toEqual([['done', 'mine']]);
+  });
+
+  test('a chat waits for its own workers, then goes at once when it has had their reports', async () => {
+    const watcher = process_();
+    await look(watcher, 0);
+    add(chat('lead'));
+    add(chat('helper', 'lead'));
+    add(ran('h1', 'helper', 2, 50));
+    add(ran('r1', 'lead', 1, 10));
+    await look(watcher, 40);
+    expect(kinds()).toEqual([]); // ended before its helper did: the report is still to come
+    add(ran('r2', 'lead', 51, 90));
+    await look(watcher, 93);
+    expect(kinds()).toEqual([['done', 'lead']]);
+  });
+
+  test('a chat still settling when the hub restarts is pinged once', async () => {
+    const first = process_();
+    await look(first, 0);
+    add(chat('lead'));
+    add(chat('helper', 'lead'));
+    add(ran('h1', 'helper', 2, 120));
+    add(ran('r1', 'lead', 1, 100));
+    add(chat('quick'));
+    add(ran('q1', 'quick', 1, 90));
+    await look(first, 110);
+    expect(kinds()).toEqual([['done', 'quick']]); // lead settles; the hub stops here
+    const restarted = process_();
+    await look(restarted, 400);
+    await look(restarted, 402);
+    expect(kinds()).toEqual([
+      ['done', 'quick'],
+      ['done', 'lead'],
+    ]);
+  });
+
+  test('a question is never held by the hourly cap', async () => {
+    const watcher = process_();
+    await look(watcher, 0);
+    for (let i = 0; i <= HOURLY_CAP; i++) {
+      add(chat(`c${i}`));
+      add({
+        runs: [{ runId: `r${i}`, threadId: `c${i}`, status: 'failed', requestedAt: iso(1), completedAt: iso(2) }],
+      });
+    }
+    add(chat('asks'));
+    add({
+      requests: [
+        {
+          runtimeRequestId: 'q1',
+          threadId: 'asks',
+          kind: 'command',
+          status: 'pending',
+          createdAt: iso(3),
+          payload: {},
+        },
+      ],
+    });
+    await look(watcher, 4);
+    expect([pinged.length, pinged.at(-1)?.kind]).toEqual([HOURLY_CAP + 1, 'approval']);
+  });
+
+  test('a write in the agent is looked at once; an agent with no feed is left to the poll', async () => {
+    let state = 'a';
+    let asked = 0;
+    const watcher = process_({
+      changed: (_agent, seen) => {
+        asked++;
+        return state ? Promise.resolve(state === seen ? seen : state) : Promise.reject(new Error('404'));
+      },
+    });
+    const followed = () => Effect.runPromise(watcher.follow('lab'));
+    expect(await followed()).toBe(true);
+    expect(watcher.status.get('lab')).toBe('watching');
+    state = '';
+    expect(await followed()).toBe(false);
+    expect(asked).toBe(2);
+  });
+});
+
 describe('browser pushes', () => {
   const SUB = { endpoint: 'https://push.example.com/send/lab', keys: { p256dh: 'x'.repeat(12), auth: 'x'.repeat(12) } };
   let pinged: Ping[];

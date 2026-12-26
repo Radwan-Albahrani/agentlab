@@ -10,7 +10,9 @@ import {
   isOpen,
   isWorker,
   outsideChecks,
+  parentOf,
   query,
+  rootOf,
   textOf,
   type T3,
   type T3DbError,
@@ -52,6 +54,7 @@ export function watch(db: T3, ask: WatchAsk, checks: string): Effect.Effect<Watc
           worker: sql<number>`${isWorker()}`,
           projId: Thread.projectId,
           proj: Project.title,
+          visitedAt: field(Thread.payload, 'lastVisitedAt'),
         })
         .from(Run)
         .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
@@ -196,15 +199,28 @@ export const workerRuns = (
     try: () => {
       if (!projectIds.size) return [];
       const going = sql<number>`${and(isOpen(), notInArray(Run.status, ['cancelled']))}`;
+      const root = sql<
+        string | null
+      >`case when ${parentOf(Thread.payload)} is not null then ${rootOf(Thread.payload)} end`;
       const rows = db
-        .select({ project: Thread.projectId, at: Run.requestedAt, going })
+        .select({ project: Thread.projectId, at: Run.requestedAt, completedAt: Run.completedAt, going, root })
         .from(Run)
         .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
         .where(and(isWorker(), inArray(Thread.projectId, [...projectIds]), gte(Run.requestedAt, since)))
         .all();
-      return rows
-        .filter((r): r is { project: string; at: string; going: number } => r.project !== null && r.at !== null)
-        .map((r) => ({ projectId: r.project, requestedAt: r.at, going: Boolean(r.going) }));
+      return rows.flatMap((r) =>
+        r.project === null || r.at === null
+          ? []
+          : [
+              {
+                projectId: r.project,
+                requestedAt: r.at,
+                going: Boolean(r.going),
+                root: r.root,
+                completedAt: r.completedAt,
+              },
+            ],
+      );
     },
     catch: dbError,
   });
