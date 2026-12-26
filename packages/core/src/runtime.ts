@@ -109,6 +109,7 @@ export const FinishedRun = z.object({
   proj: z.string().nullable(),
   limited: z.boolean(), // failed on a usage limit: paused, not failed (the agent's resumer continues it)
   visitedAt: z.string().nullable().optional(), // when the owner last opened the chat
+  asked: z.boolean().optional(), // a person's message started it, not a helper's report or a background task
 });
 export type FinishedRun = z.infer<typeof FinishedRun>;
 

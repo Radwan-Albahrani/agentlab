@@ -4,6 +4,7 @@ import type { Note, Outcome } from '@agentlab/core/notify';
 import { runtime } from '@agentlab/core/runtime';
 import type { Payload } from '@agentlab/t3/db';
 import { watch } from '@agentlab/t3/db/watch';
+import { Database } from 'bun:sqlite';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -303,6 +304,16 @@ describe('how soon a ping goes', () => {
     ],
   });
 
+  // a run still going ends, as T3 writes it: the same row
+  const ends = (id: string, at: number): void => {
+    const client = new Database(db);
+    client.run("update orchestration_v2_projection_runs set status = 'completed', completed_at = ? where run_id = ?", [
+      iso(at),
+      id,
+    ]);
+    client.close();
+  };
+
   test('a finished chat goes within seconds, whatever another chat’s workers do', async () => {
     const watcher = process_();
     await look(watcher, 0);
@@ -329,6 +340,59 @@ describe('how soon a ping goes', () => {
     add(ran('r2', 'lead', 51, 90));
     await look(watcher, 93);
     expect(kinds()).toEqual([['done', 'lead']]);
+  });
+
+  test('a worker that ends long after its chat does not send the old answer: the report wakes the chat first', async () => {
+    const watcher = process_();
+    await look(watcher, 0);
+    add(chat('lead'));
+    add(chat('helper', 'lead'));
+    add(ran('r1', 'lead', 1, 10));
+    add(ran('h1', 'helper', 2, null));
+    await look(watcher, 400);
+    ends('h1', 500);
+    await look(watcher, 500); // the report has not woken the chat yet
+    expect(kinds()).toEqual([]);
+    add(ran('r2', 'lead', 501, 540));
+    await look(watcher, 543);
+    expect(kinds()).toEqual([['done', 'lead']]);
+    expect(pinged[0]?.at).toBe(start + 540 * 1000);
+  });
+
+  test("the answer to a person's message goes at once while workers run, and their reports make one ping more", async () => {
+    const watcher = process_();
+    await look(watcher, 0);
+    add(chat('lead'));
+    add(chat('helper', 'lead'));
+    add(ran('h1', 'helper', 2, null));
+    add(ran('h2', 'helper', 3, null));
+    const asked = ran('r1', 'lead', 1, 70);
+    add({
+      runs: (asked.runs ?? []).map((r) => ({ ...r, payload: { userMessageId: 'm1' } })),
+      messages: [
+        {
+          messageId: 'm1',
+          threadId: 'lead',
+          role: 'user',
+          createdAt: iso(1),
+          payload: { createdBy: 'user', text: 'Go' },
+        },
+      ],
+    });
+    await look(watcher, 73);
+    await look(watcher, 80);
+    expect(kinds()).toEqual([['done', 'lead']]);
+    ends('h1', 200);
+    add(ran('r2', 'lead', 201, 270));
+    await look(watcher, 280);
+    expect(kinds()).toHaveLength(1); // one worker still runs
+    ends('h2', 400);
+    add(ran('r3', 'lead', 401, 410));
+    await look(watcher, 413);
+    expect(kinds()).toEqual([
+      ['done', 'lead'],
+      ['done', 'lead'],
+    ]);
   });
 
   test('a chat that ends on a question asks at once, while its own workers still run', async () => {
