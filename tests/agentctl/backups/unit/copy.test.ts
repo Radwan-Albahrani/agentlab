@@ -76,7 +76,7 @@ describe('a database’s copy', () => {
           runAsync: (cmd, opts) =>
             Effect.promise(async () => {
               halfCopy(cmd.at(-2) ?? '');
-              await new Promise<void>((resolve) => opts?.signal?.addEventListener('abort', () => resolve()));
+              await new Promise((resolve) => opts?.signal?.addEventListener('abort', resolve));
               return [1, ''];
             }),
           ...clock,
