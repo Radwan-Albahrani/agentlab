@@ -166,7 +166,7 @@ test('the storage check reports every agent', async () => {
   const { host, calls } = fakeHost();
   await check(host, {});
   const usage = host.store.load('usage.json') as { disks: Record<string, unknown>; pool: unknown };
-  expect(Object.keys(usage.disks).sort()).toEqual(['omar', 'sara']);
+  expect(Object.keys(usage.disks).sort()).toEqual(['idris', 'sara']);
   expect(usage.pool).toBeTruthy();
   // no breakdown yet: a scan unit is started
   const scan = calls.find((c) => c.cmd[0] === 'systemd-run' && c.cmd.includes('agentlab-watch-scan'))?.cmd ?? [];
@@ -244,13 +244,13 @@ describe('the disk budget', () => {
     const shared = { ...cfg, storage: { ...cfg.storage, mode: 'shared' as const } };
     storage.saveUsage(host.store, { budget: budgetAt(96, t) });
     const all = heavyRefusals(host.store, shared, 'This build', t);
-    expect([...all.keys()].sort()).toEqual(['omar', 'sara']);
+    expect([...all.keys()].sort()).toEqual(['idris', 'sara']);
     expect(all.get('sara')).toStartWith("This build refused: agentlab's pool uses 96 GB of its 100 GB budget");
     expect(budgetRefusal(host.store, 'The backup', t)).toStartWith('The backup refused:');
     expect(heavyRefusals(host.store, shared, 'This build', t + HOUR_MS).size).toBe(0);
     storage.saveUsage(host.store, { budget: budgetAt(70, t, 59 * GB, 62 * GB) });
     expect(budgetRefusal(host.store, 'The backup', t)).toBeNull();
-    expect(heavyRefusals(host.store, shared, 'This build', t).get('omar')).toBe(
+    expect(heavyRefusals(host.store, shared, 'This build', t).get('idris')).toBe(
       "This build refused: the agents' storage is 95% full (59 GB of 62 GB, the limit for new work is 95%). " +
         'Free space (sudo agentctl storage clean) or raise [storage] budget.',
     );
@@ -261,7 +261,7 @@ test('disk conversions reach the hub with whose disk it is', async () => {
   const { host, calls, cfg } = fakeHost();
   const progress = { state: 'copying', at: 1, why: '', data: 9, started: 1, copied: 3, fresh: true };
   write(join(host.paths.state, 'convert-sara-example-com.json'), JSON.stringify(progress));
-  write(join(host.paths.state, 'convert-omar-example-com.json'), JSON.stringify({ ...progress, state: 'done' }));
+  write(join(host.paths.state, 'convert-idris-example-com.json'), JSON.stringify({ ...progress, state: 'done' }));
   write(join(host.paths.state, 'convert-broken.json'), '{');
   const base = cfg.agents[0];
   if (!base) throw new Error('no agent');
@@ -275,10 +275,10 @@ test('disk conversions reach the hub with whose disk it is', async () => {
     },
     {
       ...base,
-      id: 'omar',
-      owner: 'omar@example.com',
-      path: '/p/omar-example-com/omar',
-      storage_unit: '/p/omar-example-com',
+      id: 'idris',
+      owner: 'idris@example.com',
+      path: '/p/idris-example-com/idris',
+      storage_unit: '/p/idris-example-com',
     },
   ];
   const fake = fakeHost({ data: host.paths.data });
@@ -294,7 +294,7 @@ test('disk conversions reach the hub with whose disk it is', async () => {
   });
   expect(fake.calls.map((c) => c.cmd)).toEqual([['systemctl', 'is-active', 'agentlab-convert-sara-example-com']]);
   write(join(host.paths.state, 'convert-pool.json'), JSON.stringify(progress));
-  expect((await Effect.runPromise(disks.converts(host, agents)))['pool']?.agents).toEqual(['sara', 'omar']); // the pool holds everyone
+  expect((await Effect.runPromise(disks.converts(host, agents)))['pool']?.agents).toEqual(['sara', 'idris']); // the pool holds everyone
   expect(calls).toBeDefined();
 });
 
@@ -303,15 +303,15 @@ test('each disk says its filesystem, and when it became btrfs', () => {
   const mounts = join(dir, 'mounts');
   writeFileSync(
     mounts,
-    '/dev/loop0 /p/sara-example-com ext4 rw 0 0\n/dev/loop1 /p/omar-example-com ext4 rw 0 0\n' +
-      '/dev/loop2 /p/omar-example-com btrfs rw,compress=zstd:1 0 0\n/dev/loop3 /p/lina-example-com btrfs rw 0 0\n',
+    '/dev/loop0 /p/sara-example-com ext4 rw 0 0\n/dev/loop1 /p/idris-example-com ext4 rw 0 0\n' +
+      '/dev/loop2 /p/idris-example-com btrfs rw,compress=zstd:1 0 0\n/dev/loop3 /p/lina-example-com btrfs rw 0 0\n',
   );
-  write(join(dir, 'convert-omar-example-com.json'), JSON.stringify({ state: 'done', at: 1764600000 }));
+  write(join(dir, 'convert-idris-example-com.json'), JSON.stringify({ state: 'done', at: 1764600000 }));
   write(join(dir, 'convert-sara-example-com.json'), JSON.stringify({ state: 'copying', at: 5 }));
   const kind = (mount: string, disk: string) => Effect.runSync(disks.kind(mount, disk, dir, mounts));
   expect(kind('/p/sara-example-com', 'sara-example-com')).toEqual({ fs: 'ext4' }); // converting
   // the btrfs mount over the old one is what is in use
-  expect(kind('/p/omar-example-com', 'omar-example-com')).toEqual({
+  expect(kind('/p/idris-example-com', 'idris-example-com')).toEqual({
     fs: 'btrfs',
     converted: 1764600000 * SECOND_MS, // convert-*.json is agentctl's, in epoch seconds
   });

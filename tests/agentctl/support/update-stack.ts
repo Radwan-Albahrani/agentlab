@@ -25,8 +25,8 @@ id = "sara"
 owner = "sara@example.com"
 
 [[agents]]
-id = "omar"
-owner = "omar@example.com"
+id = "idris"
+owner = "idris@example.com"
 `;
 
 export function cluster(data = '/srv/agentlab', extra = ''): config.Cluster {
@@ -59,7 +59,7 @@ const SETTLED = new Set(['completed', 'cancelled', 'failed', 'interrupted', 'rol
 export class Stack {
   readonly cfg: config.Cluster;
   readonly sara: config.AgentCfg;
-  readonly omar: config.AgentCfg;
+  readonly idris: config.AgentCfg;
   readonly stack = 'agentlab-agent-sara';
   readonly text = 'services: {}\n';
   // the container runs sha256:running; the tag names this image now ('' when it cannot be read)
@@ -72,10 +72,10 @@ export class Stack {
   constructor(data: string, util: Partial<UtilApi> = {}) {
     this.cfg = cluster(data);
     this.sara = this.cfg.agents[0] as config.AgentCfg;
-    this.omar = this.cfg.agents[1] as config.AgentCfg;
+    this.idris = this.cfg.agents[1] as config.AgentCfg;
     this.util = utilWith({ run: fakeRun((cmd) => this.docker(cmd)), sleep: () => Effect.void, ...util });
     this.real = stacksOver(this.util);
-    for (const stack of [this.stack, 'agentlab-agent-omar']) {
+    for (const stack of [this.stack, 'agentlab-agent-idris']) {
       mkdirSync(stackFiles.stackFolder(this.cfg, stack), { recursive: true });
       writeFileSync(stackFiles.composeFile(this.cfg, stack), this.text);
       Effect.runSync(this.real.deploy.markDeployed(this.cfg, stack, this.text));

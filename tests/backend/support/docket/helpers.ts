@@ -1,5 +1,5 @@
 // A Docket service in memory for tests: its database, a clock that moves only when told, a cluster of three people
-// (sara and omar own agents, ada is an admin), and a queue that records what would be queued.
+// (sara and idris own agents, ada is an admin), and a queue that records what would be queued.
 import { expect } from 'bun:test';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { logger } from '@agentlab/platform/log';
@@ -21,7 +21,7 @@ import { openDb } from './database.ts';
 import { clusterOf, RecordedJobs, servicesFor } from './memory.ts';
 
 export const SARA = 'sara@example.com';
-export const OMAR = 'omar@example.com';
+export const IDRIS = 'idris@example.com';
 export const ADA = 'ada@example.com';
 
 export interface World {
@@ -105,10 +105,10 @@ export function oldBoard(
   );
 }
 
-// A team board ENG that sara owns and omar is a member of.
+// A team board ENG that sara owns and idris is a member of.
 export async function teamBoard(w: World, key = 'ENG') {
   const board = createBoard(w.ctx, person(SARA), 'team', key, 'Engineering');
-  await setMember(w.ctx, person(SARA), board.id, OMAR, 'member');
+  await setMember(w.ctx, person(SARA), board.id, IDRIS, 'member');
   w.tick();
   return board;
 }

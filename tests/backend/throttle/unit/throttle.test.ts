@@ -94,7 +94,7 @@ const GB = 1024;
 const POOL: MemoryUse = [2 * GB, 15 * GB];
 const AGENTS = new Map<string, MemoryUse | undefined>([
   ['sara', [GB, 12 * GB]],
-  ['omar', [GB, 12 * GB]],
+  ['idris', [GB, 12 * GB]],
 ]);
 
 function job(
@@ -139,13 +139,13 @@ describe('admission', () => {
   });
 
   test('one start at a time, and spaced', () => {
-    const running = job('omar', 0, 2 * GB, { admitted: true });
+    const running = job('idris', 0, 2 * GB, { admitted: true });
     expect(admit([running, job('sara', 1)], { gap: ADMIT_GAP_MS - 1 })).toEqual([]);
     expect(admit([running, job('sara', 1)])).toEqual(['sara-1']);
   });
 
   test('a job known to be light does not wait for the gap, one never measured does', () => {
-    const running = job('omar', 0, 2 * GB, { admitted: true });
+    const running = job('idris', 0, 2 * GB, { admitted: true });
     const soon = { gap: ADMIT_GAP_MS - 1 };
     expect(admit([running, job('sara', 1), job('sara', 2, LIGHT_MB)], soon)).toEqual(['sara-2']);
     expect(admit([running, job('sara', 1, LIGHT_MB, { known: false })], soon)).toEqual([]);
@@ -153,7 +153,7 @@ describe('admission', () => {
   });
 
   test('disk and memory pressure hold new jobs', () => {
-    const running = job('omar', 0, 2 * GB, { admitted: true });
+    const running = job('idris', 0, 2 * GB, { admitted: true });
     expect(admit([running, job('sara', 1)], { io: IO_PRESSURE_DEFAULT + 1 })).toEqual([]);
     expect(admit([job('sara', 1)], { io: IO_PRESSURE_DEFAULT + 1 })).toEqual(['sara-1']);
     expect(admit([running, job('sara', 1)], { memory: MEMORY_PRESSURE_MAX + 1 })).toEqual([]);
@@ -161,19 +161,19 @@ describe('admission', () => {
   });
 
   test('pool and agent room', () => {
-    const running = job('omar', 0, 6 * GB, { admitted: true });
+    const running = job('idris', 0, 6 * GB, { admitted: true });
     expect(admit([running, job('sara', 1, 7 * GB)])).toEqual([]);
     expect(admit([running, job('sara', 1, 4 * GB)])).toEqual(['sara-1']);
-    expect(admit([running, job('omar', 1, 6 * GB), job('sara', 2, 6 * GB)], { pool: [GB, 30 * GB] })).toEqual([
+    expect(admit([running, job('idris', 1, 6 * GB), job('sara', 2, 6 * GB)], { pool: [GB, 30 * GB] })).toEqual([
       'sara-2',
     ]);
   });
 
   test('fair between agents, and a new signature is measured once before another runs', () => {
     const running = [job('sara', 0, GB, { admitted: true }), job('sara', 1, GB, { admitted: true })];
-    expect(admit([...running, job('sara', 2, GB), job('omar', 3, GB)])).toEqual(['omar-3']);
+    expect(admit([...running, job('sara', 2, GB), job('idris', 3, GB)])).toEqual(['idris-3']);
     const first = job('sara', 0, GB, { admitted: true, known: false, signature: 'npm build x' });
-    expect(admit([first, job('omar', 1, GB, { known: false, signature: 'npm build x' })])).toEqual([]);
+    expect(admit([first, job('idris', 1, GB, { known: false, signature: 'npm build x' })])).toEqual([]);
   });
 });
 
@@ -206,7 +206,7 @@ describe('the spool', () => {
 
   test('round trip with the shim, homes from cluster.json', () => {
     const homes = spool.present(cfg);
-    expect([...homes.keys()].sort()).toEqual(['omar', 'sara']);
+    expect([...homes.keys()].sort()).toEqual(['idris', 'sara']);
     const home = homes.get('sara') ?? '';
     spool.prepare(home);
     const folder = join(home, SPOOL_DIR);
@@ -339,12 +339,12 @@ describe('the disk budget', () => {
     const d = mkdtempSync(join(tmpdir(), 'broker-'));
     try {
       const c = clusterIn(d);
-      const [sara, omar] = c.agents.map((a) => join(a.path, 'home', SPOOL_DIR));
-      for (const dir of [sara, omar]) mkdirSync(dir ?? '', { recursive: true });
+      const [sara, idris] = c.agents.map((a) => join(a.path, 'home', SPOOL_DIR));
+      for (const dir of [sara, idris]) mkdirSync(dir ?? '', { recursive: true });
       const now = Date.now() / 1000;
       const job = (label: string): string => JSON.stringify({ signature: label, tool: 'npm', label, created: now });
       writeFileSync(join(sara ?? '', 'aaaaaaaaaaaa.job'), job('npm run build · shop'));
-      writeFileSync(join(omar ?? '', 'bbbbbbbbbbbb.job'), job('npm test · site'));
+      writeFileSync(join(idris ?? '', 'bbbbbbbbbbbb.job'), job('npm test · site'));
       const facts: Facts = {
         pool: Effect.succeed([1000, 64_000]),
         agent: () => Effect.succeed([500, 12_000]),
@@ -358,7 +358,7 @@ describe('the disk budget', () => {
         reason: 'This build or test run refused: the agents disk is 96% full.',
       });
       expect(existsSync(join(sara ?? '', 'aaaaaaaaaaaa.go'))).toBe(false);
-      expect(existsSync(join(omar ?? '', 'bbbbbbbbbbbb.go'))).toBe(true);
+      expect(existsSync(join(idris ?? '', 'bbbbbbbbbbbb.go'))).toBe(true);
     } finally {
       rmSync(d, { recursive: true, force: true });
     }

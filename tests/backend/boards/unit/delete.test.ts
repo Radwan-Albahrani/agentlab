@@ -34,11 +34,11 @@ import { docketInbox as inbox } from '#tests/backend/support/docket/inbox.ts';
 import { history, issues, relations, subscribers } from '#backend/src/features/issues/index.ts';
 import { runView } from '#backend/src/features/runs/index.ts';
 import { clusterOf } from '#tests/backend/support/docket/memory.ts';
-import { ADA, OMAR, SARA, person, teamBoard, world, type World } from '#tests/backend/support/docket/helpers.ts';
+import { ADA, IDRIS, SARA, person, teamBoard, world, type World } from '#tests/backend/support/docket/helpers.ts';
 
 const KEY = new Uint8Array(32).fill(7);
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
-const OMARS = { kind: 'agent', agent: 'omar' } as const;
+const IDRISS = { kind: 'agent', agent: 'idris' } as const;
 
 const temps: string[] = [];
 function temp(): string {
@@ -87,7 +87,7 @@ const ready = (rows: StatusRow[]) => rows.find((s) => s.role === 'ready')?.id ??
 describe('deleting a board', () => {
   test('only its owners, and only once its key or name is typed', async () => {
     const { a, board } = await setup();
-    expect((await post(a, OMAR, 'delete-board', { board: board.id, confirm: 'ENG' })).status).toBe(403); // a member
+    expect((await post(a, IDRIS, 'delete-board', { board: board.id, confirm: 'ENG' })).status).toBe(403); // a member
     expect((await post(a, ADA, 'delete-board', { board: board.id, confirm: 'ENG' })).status).toBe(403); // a viewer
     const wrong = await post(a, SARA, 'delete-board', { board: board.id, confirm: 'ENGG' });
     expect([wrong.status, wrong.body['error']]).toEqual([400, 'Type ENG to delete the board.']);
@@ -99,23 +99,23 @@ describe('deleting a board', () => {
 
   test('a private board’s person deletes it by its key in any case', async () => {
     const { w, a } = await setup();
-    const mine = createBoard(w.ctx, person(OMAR), 'private', 'ME', 'Mine');
+    const mine = createBoard(w.ctx, person(IDRIS), 'private', 'ME', 'Mine');
     expect((await post(a, SARA, 'delete-board', { board: mine.id, confirm: 'ME' })).status).toBe(404);
-    const done = await post(a, OMAR, 'delete-board', { board: mine.id, confirm: 'me' });
+    const done = await post(a, IDRIS, 'delete-board', { board: mine.id, confirm: 'me' });
     expect([done.status, done.body['message']]).toEqual([200, 'Deleted Mine.']);
   });
 
   test('its jobs are cancelled and its running runs stopped first, then all on it goes, its files and key too', async () => {
     const { w, a, files, secrets, board } = await setup();
     await setPipeline(w.ctx, person(SARA), board.id, { repo: 'acme/app' });
-    await setGrant(w.ctx, person(OMAR), board.id, 'omar', 'work');
+    await setGrant(w.ctx, person(IDRIS), board.id, 'idris', 'work');
     await invite(w.ctx, board, 'guest@example.com', SARA);
-    const running = await createIssue(w.ctx, person(OMAR), board, { title: 'Fix login', assignee: OMARS });
-    await moveIssue(w.ctx, person(OMAR), running.id, ready(w.ctx.boards.statuses(board.id)));
+    const running = await createIssue(w.ctx, person(IDRIS), board, { title: 'Fix login', assignee: IDRISS });
+    await moveIssue(w.ctx, person(IDRIS), running.id, ready(w.ctx.boards.statuses(board.id)));
     const runId = w.ctx.runs.idsOf(running.id, 1)[0] ?? '';
     expect(runId).not.toBe('');
-    const said = await comment(w.ctx, person(SARA), running.id, 'Looks right @omar');
-    react(w.ctx, person(OMAR), said.comment.id, '👍');
+    const said = await comment(w.ctx, person(SARA), running.id, 'Looks right @idris');
+    react(w.ctx, person(IDRIS), said.comment.id, '👍');
     const up = await a.inject({
       method: 'POST',
       url: `/api/docket/upload?board=ENG&issue=${running.id}&name=shot.png`,
@@ -144,7 +144,7 @@ describe('deleting a board', () => {
     expect(w.jobs.cancelled).toEqual([{ board: board.id, issues: [blocker.id, running.id].sort(), by: SARA }]);
     expect(w.jobs.scheduled.get(board.id)).toBe(false);
     expect(w.jobs.calls('stopRun')).toEqual([
-      { call: 'stopRun', agent: 'omar', issue: running.id, input: { runId, by: `person:${SARA}` } },
+      { call: 'stopRun', agent: 'idris', issue: running.id, input: { runId, by: `person:${SARA}` } },
     ]);
     const left = (table: SQLiteTable, where: SQL | undefined) =>
       w.ctx.db.select({ n: count() }).from(table).where(where).get()?.n;
@@ -173,12 +173,12 @@ describe('deleting a board', () => {
   test('a notice follows its issue to another board: kept when the old board goes, gone with the new one', async () => {
     const { w, a, board } = await setup();
     const issue = await createIssue(w.ctx, person(SARA), board, { title: 'Passkeys' });
-    await comment(w.ctx, person(SARA), issue.id, 'Have a look @omar');
+    await comment(w.ctx, person(SARA), issue.id, 'Have a look @idris');
     const other = createBoard(w.ctx, person(SARA), 'team', 'OPS', 'Operations');
-    await setMember(w.ctx, person(SARA), other.id, OMAR, 'member');
+    await setMember(w.ctx, person(SARA), other.id, IDRIS, 'member');
     await moveIssues(w.ctx, person(SARA), [issue.id], 'OPS');
     expect((await post(a, SARA, 'delete-board', { board: board.id, confirm: 'ENG' })).status).toBe(200);
-    const mentions = () => inbox(w.ctx, OMAR).items.filter((n) => n.kind === 'mention');
+    const mentions = () => inbox(w.ctx, IDRIS).items.filter((n) => n.kind === 'mention');
     expect(mentions()).toMatchObject([{ issue: 'OPS-1', board: 'OPS', title: 'Passkeys' }]);
     expect((await post(a, SARA, 'delete-board', { board: other.id, confirm: 'OPS' })).status).toBe(200);
     expect(mentions()).toEqual([]);
@@ -189,18 +189,18 @@ describe('archived boards', () => {
   test('its owners see it under Archived and bring it back; members and viewers cannot', async () => {
     const { w, a, board } = await setup();
     await createIssue(w.ctx, person(SARA), board, { title: 'One' });
-    expect((await post(a, OMAR, 'archive-board', { board: board.id })).status).toBe(403);
+    expect((await post(a, IDRIS, 'archive-board', { board: board.id })).status).toBe(403);
     expect((await post(a, SARA, 'archive-board', { board: board.id })).status).toBe(200);
     const seen = await boardsOf(a, SARA);
     expect(seen.boards.map((b) => b.key)).not.toContain('ENG');
     expect(seen.archived).toMatchObject([{ key: 'ENG', issues: 1, linear: false }]);
-    expect((await boardsOf(a, OMAR)).archived).toEqual([]);
+    expect((await boardsOf(a, IDRIS)).archived).toEqual([]);
     expect((await boardsOf(a, ADA)).archived).toEqual([]);
-    expect((await post(a, OMAR, 'restore-board', { board: board.id })).status).toBe(403);
+    expect((await post(a, IDRIS, 'restore-board', { board: board.id })).status).toBe(403);
     expect((await post(a, ADA, 'restore-board', { board: board.id })).status).toBe(403);
     const back = await post(a, SARA, 'restore-board', { board: 'eng' });
     expect([back.status, back.body['message']]).toEqual([200, 'Engineering is back.']);
-    expect((await boardsOf(a, OMAR)).boards.map((b) => b.key)).toContain('ENG');
+    expect((await boardsOf(a, IDRIS)).boards.map((b) => b.key)).toContain('ENG');
     expect((await boardsOf(a, SARA)).archived).toEqual([]);
     expect((await post(a, SARA, 'restore-board', { board: board.id })).status).toBe(400); // not archived
   });
@@ -208,7 +208,7 @@ describe('archived boards', () => {
   test('an archived board is deleted from there too', async () => {
     const { a, board } = await setup();
     await post(a, SARA, 'archive-board', { board: board.id });
-    expect((await post(a, OMAR, 'delete-board', { board: board.id, confirm: 'ENG' })).status).toBe(403);
+    expect((await post(a, IDRIS, 'delete-board', { board: board.id, confirm: 'ENG' })).status).toBe(403);
     expect((await post(a, SARA, 'delete-board', { board: board.id, confirm: 'ENG' })).status).toBe(200);
     expect((await boardsOf(a, SARA)).archived).toEqual([]);
   });

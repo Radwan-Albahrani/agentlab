@@ -296,7 +296,7 @@ describe('docket', () => {
     );
     expect(haltWhy('the chat: runtime_mode_escalation_denied')).toBe('T3 refused: the chat runs in auto mode');
     expect(haltWhy('T3 did not answer in time')).toBe('T3 didn’t answer');
-    expect(haltWhy('the stop did not reach omar: down')).toBe('The stop didn’t reach the agent');
+    expect(haltWhy('the stop did not reach idris: down')).toBe('The stop didn’t reach the agent');
     expect(haltLine(card({ stage: 'failed', halt: { state: 'halted', why: 'settled' } }))).toBe('');
     // Resume says where it goes: the plan, the work, or the review of a PR that was handed over whole
     expect(Object.values(RESUME_LABEL)).toEqual([
@@ -389,8 +389,8 @@ describe('docket', () => {
     expect(line('halt', { to: 'stuck', detail: 'the chat: runtime_mode_escalation_denied' })).toBe(
       'Its T3 chat didn’t stop: T3 refused: the chat runs in auto mode — stop it in T3 yourself.',
     );
-    expect(line('unreached', { detail: 'Your comment didn’t get through (omar isn’t reachable right now).' })).toBe(
-      'Your comment didn’t get through (omar isn’t reachable right now).',
+    expect(line('unreached', { detail: 'Your comment didn’t get through (idris isn’t reachable right now).' })).toBe(
+      'Your comment didn’t get through (idris isn’t reachable right now).',
     );
     expect(line('edited', { by: 'linear', detail: 'priority', to: '2' })).toBe('Linear set the priority to High');
     expect(line('edited', { detail: 'body' })).toBe('You changed the description');

@@ -401,9 +401,9 @@ describe('the agents', () => {
     switchTo('b');
     const host = docker();
     const out = await go(host, c);
-    expect(out.restarted).toEqual(['agent-omar', 'agent-sara']);
+    expect(out.restarted).toEqual(['agent-idris', 'agent-sara']);
     expect(programs(host.calls, 'sara')).toEqual(['agent-worker']);
-    expect(programs(host.calls, 'omar')).toEqual(['agent-worker']);
+    expect(programs(host.calls, 'idris')).toEqual(['agent-worker']);
     expect(host.calls.restarted.some((r) => r.includes('c-agentlab-core-hub'))).toBe(false);
     const recorded = await Effect.runPromise(host.reload.recorded(c));
     expect(recorded['agent-sara/agent-worker']?.release).toBe('b');
@@ -436,10 +436,10 @@ describe('the agents', () => {
     await first(c);
     agentRelease('b', { 'bin/agent-worker': 'worker 2' });
     switchTo('b');
-    const host = docker({ unmounted: ['agent-omar'] });
+    const host = docker({ unmounted: ['agent-idris'] });
     const out = await go(host, c);
     expect(out.restarted).toEqual(['agent-sara']);
-    expect(programs(host.calls, 'omar')).toEqual([]);
+    expect(programs(host.calls, 'idris')).toEqual([]);
   });
 
   test('a release before the agents mount (layout 2) restarts services only', async () => {
@@ -457,13 +457,13 @@ describe('the agents', () => {
     await first(c);
     agentRelease('b', { 'bin/agent-worker': 'worker 2' });
     switchTo('b');
-    const host = docker({ hung: ['omar'] });
+    const host = docker({ hung: ['idris'] });
     const out = await go(host, c);
-    expect(out.restarted).toEqual(['agent-omar', 'agent-sara']);
+    expect(out.restarted).toEqual(['agent-idris', 'agent-sara']);
     expect(out.stuck).toEqual([]);
-    expect(host.calls.containers).toEqual(['c-agentlab-agent-omar-agent']);
+    expect(host.calls.containers).toEqual(['c-agentlab-agent-idris-agent']);
     expect(programs(host.calls, 'sara')).toEqual(['agent-worker']);
-    expect((await Effect.runPromise(host.reload.recorded(c)))['agent-omar/agent-worker']?.release).toBe('b');
+    expect((await Effect.runPromise(host.reload.recorded(c)))['agent-idris/agent-worker']?.release).toBe('b');
   });
 
   test('a busy agent whose program would not stop keeps its container and its turn: it is left, named, and the others go on', async () => {
@@ -471,22 +471,26 @@ describe('the agents', () => {
     await first(c);
     agentRelease('b', { 'bin/agent-worker': 'worker 2' });
     switchTo('b');
-    const host = docker({ hung: ['omar'], busy: ['omar'] });
+    const host = docker({ hung: ['idris'], busy: ['idris'] });
     const out = await go(host, c);
     expect(out.restarted).toEqual(['agent-sara']);
     expect(host.calls.containers).toEqual([]);
     expect(out.stuck).toHaveLength(1);
-    expect(out.stuck[0]).toMatchObject({ job: 'agent-omar', agent: 'omar', container: 'c-agentlab-agent-omar-agent' });
+    expect(out.stuck[0]).toMatchObject({
+      job: 'agent-idris',
+      agent: 'idris',
+      container: 'c-agentlab-agent-idris-agent',
+    });
     expect(out.stuck[0]?.why).toContain('agent-worker would not stop');
     expect(out.stuck[0]?.why).toContain('a T3 turn is running');
     // still on the code it had: the next reload restarts it again; a second reload of this run leaves it be
     const recorded = await Effect.runPromise(host.reload.recorded(c));
-    expect(recorded['agent-omar/agent-worker']?.release).toBe('a');
+    expect(recorded['agent-idris/agent-worker']?.release).toBe('a');
     expect(recorded['agent-sara/agent-worker']?.release).toBe('b');
-    const again = docker({ hung: ['omar'], busy: ['omar'] });
-    const second = await Effect.runPromise(host.reload.reload(c, new Plan(false, again.util), dir, ['agent-omar']));
+    const again = docker({ hung: ['idris'], busy: ['idris'] });
+    const second = await Effect.runPromise(host.reload.reload(c, new Plan(false, again.util), dir, ['agent-idris']));
     expect(second.stuck).toEqual([]);
-    expect(programs(again.calls, 'omar')).toEqual([]);
+    expect(programs(again.calls, 'idris')).toEqual([]);
   });
 
   test('an agent whose docker exec never answers is left as stuck, the others are reloaded, and every exec is bounded', async () => {
@@ -494,11 +498,11 @@ describe('the agents', () => {
     await first(c);
     agentRelease('b', { 'bin/agent-worker': 'worker 2' });
     switchTo('b');
-    const host = docker({ frozen: ['omar'] });
+    const host = docker({ frozen: ['idris'] });
     const out = await go(host, c);
     expect(out.restarted).toEqual(['agent-sara']);
     expect(out.stuck).toHaveLength(1);
-    expect(out.stuck[0]).toMatchObject({ job: 'agent-omar', agent: 'omar' });
+    expect(out.stuck[0]).toMatchObject({ job: 'agent-idris', agent: 'idris' });
     expect(out.stuck[0]?.why).toContain('did not answer within 30 s');
     expect(host.calls.containers).toEqual([]); // not retried, nor its container restarted over a frozen exec
     expect(host.calls.execTimeouts.length).toBeGreaterThan(0);
@@ -510,11 +514,11 @@ describe('the agents', () => {
     await first(c);
     agentRelease('b', { 'bin/agent-worker': 'worker 2' });
     switchTo('b');
-    const host = docker({ hung: ['omar'], busy: ['omar'] });
+    const host = docker({ hung: ['idris'], busy: ['idris'] });
     const out = await Effect.runPromise(host.reload.reload(c, new Plan(false, host.util), dir, [], true));
     expect(out.stuck).toEqual([]);
-    expect(out.restarted).toEqual(['agent-omar', 'agent-sara']);
-    expect(host.calls.containers).toEqual(['c-agentlab-agent-omar-agent']);
+    expect(out.restarted).toEqual(['agent-idris', 'agent-sara']);
+    expect(host.calls.containers).toEqual(['c-agentlab-agent-idris-agent']);
     expect(OUT.messages.join('\n')).toContain('--resume: a T3 turn was running, T3 resumes it');
   });
 
@@ -523,9 +527,9 @@ describe('the agents', () => {
     await first(c);
     agentRelease('b', { 'bin/agent-worker': 'worker 2' });
     switchTo('b');
-    const host = docker({ hung: ['omar'], failsAfterRestart: true });
+    const host = docker({ hung: ['idris'], failsAfterRestart: true });
     const out = await go(host, c);
-    expect(host.calls.containers).toEqual(['c-agentlab-agent-omar-agent']);
+    expect(host.calls.containers).toEqual(['c-agentlab-agent-idris-agent']);
     expect(out.restarted).toEqual(['agent-sara']);
     expect(out.stuck[0]?.why).toContain('its container restarted, but agent-worker FATAL');
   });
@@ -539,7 +543,7 @@ describe('the agents', () => {
     const out = await go(host, c);
     expect(out.recorded).toEqual(['agent-sara']);
     expect(programs(host.calls, 'sara')).toEqual([]);
-    expect(programs(host.calls, 'omar').length).toBeGreaterThan(0); // never recorded: its programs restart once
+    expect(programs(host.calls, 'idris').length).toBeGreaterThan(0); // never recorded: its programs restart once
   });
 });
 

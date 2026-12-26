@@ -542,7 +542,7 @@ const TEAM: Json[] = [
   { id: 'U_RILEY', real_name: 'Riley Stone', profile: { display_name: 'rileys' } },
   { id: 'U_RILEYS', real_name: 'Rileyann Shaw', profile: {} },
   { id: 'U_SARA1', real_name: 'Sara Ali', profile: {} },
-  { id: 'U_SARA2', real_name: 'Sara Omar', profile: {} },
+  { id: 'U_SARA2', real_name: 'Sara Idris', profile: {} },
   { id: 'U_NOURA', real_name: 'نورة الحربي', profile: {} },
   { id: 'U_HERE', real_name: 'Here', profile: { display_name: 'channel' } },
 ];
@@ -558,7 +558,7 @@ test.each([
   ['thanks @Riley.', 'thanks <@U_RILEY>.'], // unique first name, full stop after
   ['@Rileyann Shaw and @Riley Stone', '<@U_RILEYS> and <@U_RILEY>'], // longest match, not "@Riley" + "ann Shaw"
   ['@Sara can you check?', '@Sara can you check?'], // two Saras: ambiguous, left as text
-  ['@Sara Omar can you check?', '<@U_SARA2> can you check?'],
+  ['@Sara Idris can you check?', '<@U_SARA2> can you check?'],
   ['مرحبا @نورة الحربي، شكرا', 'مرحبا <@U_NOURA>، شكرا'], // Arabic name
   ['@نورة?', '<@U_NOURA>?'], // Arabic first name
   ['run `@Riley Stone` and\n```\n@Riley\n```', 'run `@Riley Stone` and\n```\n@Riley\n```'], // code

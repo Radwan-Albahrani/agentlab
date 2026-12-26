@@ -52,7 +52,7 @@ describe('approvals', () => {
     await change({ id: 'item|t2|4', text: ' Say 09:40 UTC ' });
     expect(asked).toEqual([[COMPANION, { type: 'change', decision: 'item|t2|4', text: 'Say 09:40 UTC' }]]);
     asked.length = 0;
-    expect(String(said(await change({ id: 'ask|C0REQ:7.1', text: 'Ask Omar which database' })))).toContain(
+    expect(String(said(await change({ id: 'ask|C0REQ:7.1', text: 'Ask Idris which database' })))).toContain(
       'cannot take a change',
     );
     expect(String(said(await change({ id: 'item|t2|4', text: '  ' })))).toContain('what to change');

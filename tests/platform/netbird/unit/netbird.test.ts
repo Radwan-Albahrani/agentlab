@@ -14,7 +14,7 @@ import {
 import { FakeNetbird, TOKEN } from '#tests/support/netbird.ts';
 
 const rules = (over: Partial<Rules> = {}): Rules => ({
-  people: new Set(['sara@example.com', 'omar@example.com', 'boss@example.com']),
+  people: new Set(['sara@example.com', 'idris@example.com', 'boss@example.com']),
   admins: new Set(['boss@example.com']),
   pins: {},
   usersGroup: '',
@@ -133,9 +133,9 @@ describe('who a peer is', () => {
       [
         peer({ ip: '100.64.0.1', name: 'phone' }),
         peer({ ip: '100.64.0.2', name: 'laptop' }),
-        peer({ ip: '100.64.0.3', name: 'omar-pc', user_id: 'u-omar' }),
+        peer({ ip: '100.64.0.3', name: 'idris-pc', user_id: 'u-idris' }),
       ],
-      [user({}), user({ id: 'u-omar', email: 'omar@example.com' })],
+      [user({}), user({ id: 'u-idris', email: 'idris@example.com' })],
     );
     const who = (ip: string) => {
       const got = whoIs(d, ip, rules());
@@ -144,7 +144,7 @@ describe('who a peer is', () => {
     expect(['100.64.0.1', '100.64.0.2', '100.64.0.3'].map(who)).toEqual([
       'sara@example.com',
       'sara@example.com',
-      'omar@example.com',
+      'idris@example.com',
     ]);
   });
 

@@ -113,7 +113,7 @@ describe('an issue', () => {
         expect(yield* repo.parentOf('c')).toBe('p');
         expect(yield* repo.childrenOf('p')).toEqual(['c']);
         expect(yield* repo.hasOpenFor('b1', 'sara')).toBe(true);
-        expect(yield* repo.hasOpenFor('b1', 'omar')).toBe(false);
+        expect(yield* repo.hasOpenFor('b1', 'idris')).toBe(false);
       }),
     );
   });

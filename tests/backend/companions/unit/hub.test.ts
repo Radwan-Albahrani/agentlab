@@ -47,7 +47,7 @@ import {
   OUTCOMES,
 } from '#backend/src/features/companions/utils/screens.ts';
 import { checked, type Companion } from '#backend/src/features/companions/utils/view.ts';
-import { channelsOf, COMPANION, iso, NOW, OMAR, PYTHON } from '#tests/backend/support/hub/fixtures.ts';
+import { channelsOf, COMPANION, iso, NOW, IDRIS, PYTHON } from '#tests/backend/support/hub/fixtures.ts';
 import { HOUR_MS } from '@agentlab/platform/utils/time';
 import {
   editCluster,
@@ -781,7 +781,7 @@ describe('cases and tasks', () => {
   test("an errand keeps where each message went, and the page has the chat apps' pictures", () => {
     const c = page('scout');
     const errand = (companionTask(local(), 'scout', 't3')?.['items'] ?? []) as Json[];
-    // the thread with Omar, the errand's own thread in the owner's DM, and T3 stay apart (lib/companion.ts lineOf)
+    // the thread with Idris, the errand's own thread in the owner's DM, and T3 stay apart (lib/companion.ts lineOf)
     expect(errand.slice(2).map((i) => [i['kind'], i['to'] ?? ''])).toEqual([
       ['final', 'thread'],
       ['in', ''],
@@ -789,7 +789,7 @@ describe('cases and tasks', () => {
       ['final', 't3'],
     ]);
     const pictures = c['faces'] as Json;
-    expect(pictures['people']).toEqual({ Omar: OMAR }); // the heartbeat's people with a picture
+    expect(pictures['people']).toEqual({ Idris: IDRIS }); // the heartbeat's people with a picture
     expect([pictures['companion'], pictures['owner']]).toEqual(['', '']); // no saved line has one
     const lines = [
       { who: 'Scout', kind: 'companion', avatar: 'https://a/new.png' },
@@ -1045,7 +1045,7 @@ describe('cases and tasks', () => {
       outcome: { any: everyone, done: everyone - 2, failed: 0, working: 2 }, // t1 waits, t2 works
       who: [
         { name: '', count: everyone - 3 },
-        { name: 'Omar', count: 1 },
+        { name: 'Idris', count: 1 },
         { name: 'Sara', count: 2 },
       ],
     });

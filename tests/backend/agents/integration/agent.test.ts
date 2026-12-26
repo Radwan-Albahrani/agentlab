@@ -136,8 +136,8 @@ describe.skipIf(!socket)('the Accounts app', () => {
       comment: {
         id: 'c1',
         body: '@maya look',
-        by: { kind: 'person' as const, email: 'omar@example.com' },
-        byName: 'Omar',
+        by: { kind: 'person' as const, email: 'idris@example.com' },
+        byName: 'Idris',
       },
     };
     expect(handlers?.runMention(input)).rejects.toMatchObject({ status: 403 });

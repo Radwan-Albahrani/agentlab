@@ -16,11 +16,11 @@ import {
 } from '#tests/backend/support/docket/legacy/issues.ts';
 import { history, issueLinear, issues, relations } from '#backend/src/features/issues/index.ts';
 import { REPAIR_VERSION } from '#backend/src/features/linear/index.ts';
-import { OMAR, SARA, person } from '#tests/backend/support/docket/helpers.ts';
+import { IDRIS, SARA, person } from '#tests/backend/support/docket/helpers.ts';
 import {
   JORDAN,
   ME,
-  OMAR_L,
+  IDRIS_L,
   boardOf,
   changeInLinear,
   connected,
@@ -87,7 +87,7 @@ describe('assignees', () => {
   test('the key’s user is its owner, a member by email, anyone else Linear’s person, read-only; it follows Linear', async () => {
     const s = await plain();
     const mine = s.linear.add({ assignee: ME });
-    const omars = s.linear.add({ assignee: OMAR_L });
+    const idriss = s.linear.add({ assignee: IDRIS_L });
     const jordans = s.linear.add({ assignee: JORDAN });
     const nobody = s.linear.add();
     await pull(s.w.ctx, s.deps, s.board);
@@ -97,7 +97,7 @@ describe('assignees', () => {
       linearAssignee: null,
       mine: true,
     });
-    expect(await card(omars.id)).toMatchObject({ assignee: { kind: 'person', email: OMAR }, mine: false });
+    expect(await card(idriss.id)).toMatchObject({ assignee: { kind: 'person', email: IDRIS }, mine: false });
     expect(await card(jordans.id)).toMatchObject({
       assignee: null,
       assigneeName: 'Jordan',

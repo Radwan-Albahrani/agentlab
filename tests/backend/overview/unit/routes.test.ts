@@ -377,7 +377,7 @@ describe('routes', () => {
     t.up.t3Link['sara'] = { state: 'waiting', url: 'https://connect.example.com/device', code: 'ABCD-EFGH' };
     const own = await get(t, '/api/agents/sara/t3-connect', SARA);
     expect((own.json as Json)['code']).toBe('ABCD-EFGH');
-    for (const viewer of [ADMIN, proved('omar@example.com')]) {
+    for (const viewer of [ADMIN, proved('idris@example.com')]) {
       expect((await get(t, '/api/agents/sara/t3-connect', viewer)).status).toBe(403);
       expect((await post(t, '/api/agents/sara/t3-connect', { action: 'connect' }, viewer)).status).toBe(403);
     }

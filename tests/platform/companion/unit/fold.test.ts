@@ -23,7 +23,7 @@ function older(): string {
   cpSync(PYTHON, path);
   const db = new Database(path);
   db.run(
-    `insert into tasks values ('C_OLD:1.1', 'Gone', 'task', 'Omar', 'working', '', '', '2026-12-01T10:00:00.000Z', '',
+    `insert into tasks values ('C_OLD:1.1', 'Gone', 'task', 'Idris', 'working', '', '', '2026-12-01T10:00:00.000Z', '',
       'T9', 'https://slack/x', 'slack', 1764583200, '', '', '', '', 'colleague', 'working', '', '', '', '', '', '3/5', '')`,
   );
   db.run(
@@ -33,7 +33,7 @@ function older(): string {
   db.run(
     `insert into decisions (id, kind, state, at, data) values
       ('item|C_TECH:300.1|1', 'post', 'waiting', 1764583300, '{"title": "Post this?", "task": "C_TECH:300.1", "change": true}'),
-      ('ask|C0REQ:7.1', 'request', 'waiting', 1764583400, '{"title": "Omar asks", "task": "nowhere"}')`,
+      ('ask|C0REQ:7.1', 'request', 'waiting', 1764583400, '{"title": "Idris asks", "task": "nowhere"}')`,
   );
   db.close();
   writeFileSync(join(dir, 'settings.json'), JSON.stringify({ mode: 'team', access: ['U1'] }));
@@ -91,7 +91,7 @@ test('an older companion.db folds into v2 once, keeping every task, item, decisi
       { task_id: 'C_TECH:300.1', seq: 1, kind: 'message', state: 'received', at_ms: expect.any(Number) as number },
     ]);
     expect(all(client, 'select id, task_id, title, change, at_ms from decisions order by id')).toEqual([
-      { id: 'ask|C0REQ:7.1', task_id: null, title: 'Omar asks', change: 0, at_ms: 1764583400000 },
+      { id: 'ask|C0REQ:7.1', task_id: null, title: 'Idris asks', change: 0, at_ms: 1764583400000 },
       { id: 'item|C_TECH:300.1|1', task_id: 'C_TECH:300.1', title: 'Post this?', change: 1, at_ms: 1764583300000 },
     ]);
     expect(all(client, 'select key, value, version from settings order by key')).toEqual([

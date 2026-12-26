@@ -10,7 +10,7 @@ import { chatUrl, IssuesReadService } from '#backend/src/features/issues/index.t
 import { setGrant, setPipeline } from '#tests/backend/support/docket/legacy/boards.ts';
 import { comment } from '#tests/backend/support/docket/legacy/comments.ts';
 import { historyOf, moveIssue } from '#tests/backend/support/docket/legacy/issues.ts';
-import { OMAR, agentWho, linkHandlers, person, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
+import { IDRIS, agentWho, linkHandlers, person, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
 
 type Message = Record<string, unknown>;
 interface Said {
@@ -22,7 +22,7 @@ interface Said {
 const DAY = 86_400_000;
 const LINK = chatUrl('env-1', 't-own');
 const chatWho = (thread = 't-own', companion?: string): AgentWho => ({
-  ...agentWho('omar', OMAR, companion),
+  ...agentWho('idris', IDRIS, companion),
   chat: chatUrl('env-1', thread),
 });
 
@@ -30,10 +30,10 @@ async function setup() {
   const w = world();
   const eng = await teamBoard(w);
   const tools: Tool[] = [...TOOLS];
-  w.ctx.companions.setCompanions('omar', tools, [{ handle: 'reviewer', displayName: 'Rex', tools, bot: '' }]);
-  await setGrant(w.ctx, person(OMAR), eng.id, 'omar', 'work');
-  const made = await w.run(Effect.flatMap(BoardsHomeService, (h) => h.homeOf(OMAR)));
-  const settings = await setPipeline(w.ctx, person(OMAR), made.id, { repo: 'acme/app', start: 'auto' });
+  w.ctx.companions.setCompanions('idris', tools, [{ handle: 'reviewer', displayName: 'Rex', tools, bot: '' }]);
+  await setGrant(w.ctx, person(IDRIS), eng.id, 'idris', 'work');
+  const made = await w.run(Effect.flatMap(BoardsHomeService, (h) => h.homeOf(IDRIS)));
+  const settings = await setPipeline(w.ctx, person(IDRIS), made.id, { repo: 'acme/app', start: 'auto' });
   const home = { ...made, pipeline: settings };
   const mcp = Context.get(w.services, DocketMcpService);
   let id = 0;
@@ -51,7 +51,7 @@ async function setup() {
   const issue = () => w.ctx.issues.find(key) as NonNullable<ReturnType<typeof w.ctx.issues.find>>;
   const status = () => w.ctx.boards.statuses(home.id).find((s) => s.id === issue().status)?.name;
   const links = () => w.ctx.issues.linksOf([issue().id]).get(issue().id) ?? [];
-  const card = () => w.run(Effect.flatMap(IssuesReadService, (r) => r.card(issue(), home, OMAR)));
+  const card = () => w.run(Effect.flatMap(IssuesReadService, (r) => r.card(issue(), home, IDRIS)));
   // about an issue: the team board's invite in the setup is not one
   const notices = () => w.jobs.notified.filter((n) => n.issue).length;
   const take = () => call('create_issue', { board: home.key, title: 'Renew the domain', here: true });
@@ -85,8 +85,8 @@ describe('here: the chat does the card', () => {
     expect(made.error).toBe(false);
     expect(made.json).toMatchObject({ mine: true, status: 'Working' });
     expect(status()).toBe('Working');
-    expect(issue().assignee).toEqual({ kind: 'agent', agent: 'omar' });
-    expect(links().map((l) => [l.url, l.title, l.by])).toEqual([[LINK, 'Chat', 'agent:omar']]);
+    expect(issue().assignee).toEqual({ kind: 'agent', agent: 'idris' });
+    expect(links().map((l) => [l.url, l.title, l.by])).toEqual([[LINK, 'Chat', 'agent:idris']]);
     expect(await card()).toMatchObject({ chat: LINK, stage: null });
     expect(w.jobs.calls('startRun')).toEqual([]);
     expect(notices()).toBe(0);
@@ -116,7 +116,7 @@ describe('here: the chat does the card', () => {
     const { w, home, call, eng } = await setup();
     const other = await call('create_issue', { board: eng.key, title: 'x', here: true });
     expect(other).toMatchObject({ error: true, text: '`here` is only for your owner’s agents’ board.' });
-    const none = await call('create_issue', { board: home.key, title: 'x', here: true }, agentWho('omar', OMAR));
+    const none = await call('create_issue', { board: home.key, title: 'x', here: true }, agentWho('idris', IDRIS));
     expect(none.text).toBe('`here` needs a chat of yours: this call came without one.');
     const both = await call('create_issue', { board: home.key, title: 'x', here: true, status: 'Ready' });
     expect(both.text).toContain('leave them out');
@@ -132,18 +132,18 @@ describe('here: the chat does the card', () => {
     const who = chatWho('t-rex', 'reviewer');
     const made = await call('create_issue', { board: home.key, title: 'Chase the invoice', here: true }, who, 't-rex');
     expect(made.error).toBe(false);
-    expect(issue().assignee).toEqual({ kind: 'agent', agent: 'omar', companion: 'reviewer' });
+    expect(issue().assignee).toEqual({ kind: 'agent', agent: 'idris', companion: 'reviewer' });
     expect(w.jobs.calls('startRun')).toEqual([]);
   });
 
   test('the link’s relay gives the chat from the thread and the agent’s environment', async () => {
     const { home, w, issue, links } = await setup();
-    const handlers = linkHandlers(w, 'omar');
+    const handlers = linkHandlers(w, 'idris');
     const send = (method: string, params: Message) =>
       handlers.mcp({ thread: 't-9', environment: 'env-1', message: { jsonrpc: '2.0', id: 1, method, params } });
     await send('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't' } });
     await send('tools/call', { name: 'create_issue', arguments: { board: home.key, title: 'x', here: true } });
-    expect(issue().assignee).toEqual({ kind: 'agent', agent: 'omar' });
+    expect(issue().assignee).toEqual({ kind: 'agent', agent: 'idris' });
     expect(links().map((l) => l.url)).toEqual([chatUrl('env-1', 't-9')]);
   });
 
@@ -207,7 +207,7 @@ describe('the sweep', () => {
     await take();
     const then = w.clock.now;
     w.tick(8 * DAY);
-    await comment(w.ctx, person(OMAR), issue().id, 'Still waiting for their answer.');
+    await comment(w.ctx, person(IDRIS), issue().id, 'Still waiting for their answer.');
     await sweep({ quietSince: then });
     expect(status()).toBe('Working');
   });
@@ -217,7 +217,7 @@ describe('the sweep', () => {
     await take();
     const done = w.ctx.boards.statuses(home.id).find((s) => s.name === 'Done')?.id ?? '';
     await sweep({ state: 'deleted' }, async () => {
-      await moveIssue(w.ctx, person(OMAR), issue().id, done);
+      await moveIssue(w.ctx, person(IDRIS), issue().id, done);
     });
     expect(status()).toBe('Done');
   });
@@ -239,7 +239,7 @@ describe('the sweep', () => {
     w.tick(30 * DAY);
     await sweep();
     const unlinked = {
-      clientOf: () => Effect.fail(new AgentUnreachable({ message: 'omar is not reachable' })),
+      clientOf: () => Effect.fail(new AgentUnreachable({ message: 'idris is not reachable' })),
     } as unknown as AgentLinkService['Service'];
     await w.run(
       AgentLinkChatsService.make.pipe(

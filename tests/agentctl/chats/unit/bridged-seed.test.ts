@@ -18,7 +18,7 @@ let cfg: Cluster;
 
 const COMPANIONS =
   '\n[[companions]]\nname = "leafy"\nagent = "sara"\n\n[[companions]]\nname = "sage"\nagent = "sara"\n' +
-  '\n[[companions]]\nname = "bolt"\nagent = "omar"\n';
+  '\n[[companions]]\nname = "bolt"\nagent = "idris"\n';
 
 beforeEach(() => {
   [tmp, done] = tempDir();

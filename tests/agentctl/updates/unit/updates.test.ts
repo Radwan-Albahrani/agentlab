@@ -251,45 +251,49 @@ describe('Waiting', () => {
 
   test('idle agents go at once, and busy ones as soon as they are idle', async () => {
     s.runs(s.sara, [['r1', 't1', 'completed']]);
-    s.runs(s.omar, [['r2', 't2', 'running']]);
+    s.runs(s.idris, [['r2', 't2', 'running']]);
     const got = await wait('defer', (n) => {
-      if (n === 3) s.setStatus(s.omar, 'completed');
+      if (n === 3) s.setStatus(s.idris, 'completed');
     });
-    expect(got.updated).toEqual(['sara', 'omar']);
-    expect(deployed).toEqual(['agentlab-agent-sara', 'agentlab-agent-omar']);
+    expect(got.updated).toEqual(['sara', 'idris']);
+    expect(deployed).toEqual(['agentlab-agent-sara', 'agentlab-agent-idris']);
     expect(got.deferred).toEqual([]);
   });
 
   test('still busy at the end is deferred', async () => {
     s.runs(s.sara, []);
-    s.runs(s.omar, [['r2', 't2', 'running']]);
-    expect(await wait('defer')).toEqual({ updated: ['sara'], deferred: ['omar'], resumed: {} });
+    s.runs(s.idris, [['r2', 't2', 'running']]);
+    expect(await wait('defer')).toEqual({ updated: ['sara'], deferred: ['idris'], resumed: {} });
     expect(now - 1_000_000).toBeGreaterThanOrEqual(4 * 3600);
-    expect(deployed).not.toContain('agentlab-agent-omar');
+    expect(deployed).not.toContain('agentlab-agent-idris');
   });
 
   test('resume restarts, and leaves the cut-off turns to T3', async () => {
     s.runs(s.sara, []);
-    s.runs(s.omar, [
+    s.runs(s.idris, [
       ['r1', 't1', 'running'],
       ['r2', 't2', 'running'],
       ['r3', 't3', 'completed'],
       ['r4', 't1', 'running'],
     ]);
-    expect(await wait('resume')).toEqual({ updated: ['sara', 'omar'], deferred: [], resumed: { omar: ['t1', 't2'] } });
-    expect(deployed).toEqual(['agentlab-agent-sara', 'agentlab-agent-omar']);
+    expect(await wait('resume')).toEqual({
+      updated: ['sara', 'idris'],
+      deferred: [],
+      resumed: { idris: ['t1', 't2'] },
+    });
+    expect(deployed).toEqual(['agentlab-agent-sara', 'agentlab-agent-idris']);
   });
 
   test('resume now does not wait', async () => {
     s.runs(s.sara, []);
-    s.runs(s.omar, [['r2', 't2', 'running']]);
+    s.runs(s.idris, [['r2', 't2', 'running']]);
     const got = await wait('resume', undefined, 0);
-    expect([got.updated, got.deferred, slept]).toEqual([['sara', 'omar'], [], []]);
+    expect([got.updated, got.deferred, slept]).toEqual([['sara', 'idris'], [], []]);
   });
 
   test('each agent leaves pending once', async () => {
     s.runs(s.sara, []);
-    s.runs(s.omar, [['r2', 't2', 'running']]);
+    s.runs(s.idris, [['r2', 't2', 'running']]);
     const real = machine.moveTo;
     const moves: [unknown, unknown][] = [];
     spyOn(machine, 'moveTo').mockImplementation((m, state, to) => {
@@ -321,9 +325,9 @@ describe('Waiting', () => {
   test('a stack apply deployed is not deployed again', async () => {
     stackFiles.DEPLOYED.add('agentlab-agent-sara');
     s.runs(s.sara, []);
-    s.runs(s.omar, []);
-    expect((await wait('defer')).updated).toEqual(['omar']);
-    expect(deployed).toEqual(['agentlab-agent-omar']);
+    s.runs(s.idris, []);
+    expect((await wait('defer')).updated).toEqual(['idris']);
+    expect(deployed).toEqual(['agentlab-agent-idris']);
   });
 
   test('the check interval is five minutes', () => {
@@ -362,9 +366,9 @@ describe('Record', () => {
     try {
       const cfg = cluster(d);
       const { command } = updatesWith();
-      await Effect.runPromise(command.record(cfg, { scheduled: true, result: 'deferred', agents_deferred: ['omar'] }));
+      await Effect.runPromise(command.record(cfg, { scheduled: true, result: 'deferred', agents_deferred: ['idris'] }));
       const last = await Effect.runPromise(command.last(cfg));
-      expect([last.result, last.agents_deferred]).toEqual(['deferred', ['omar']]);
+      expect([last.result, last.agents_deferred]).toEqual(['deferred', ['idris']]);
       const raw = readFileSync(statePath(cfg), 'utf8');
       expect(raw).toBe(JSON.stringify(JSON.parse(raw), null, 2));
       expect(last.at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$/);
@@ -429,9 +433,9 @@ describe('Update', () => {
       const cfg = cluster(d);
       const reloaded = { host: [], restarted: ['hub'], recorded: [], containers: [] };
       const stuck = {
-        job: 'agent-omar',
-        agent: 'omar',
-        container: 'c-omar',
+        job: 'agent-idris',
+        agent: 'idris',
+        container: 'c-idris',
         why: 'agent-worker would not stop (no answer from supervisorctl in 120 s)',
       };
       const host = new Stack(d, {
@@ -475,8 +479,8 @@ describe('Update', () => {
       const message = await failureOf(command.runUpdate(cfg, '/dev/null', { pulled: true }));
       expect(companions).toBe(1);
       expect(message).toContain('everything else was updated');
-      expect(message).toContain('agent omar: agent-worker would not stop');
-      expect(message).toContain('docker restart c-omar');
+      expect(message).toContain('agent idris: agent-worker would not stop');
+      expect(message).toContain('docker restart c-idris');
       expect(message).toContain('agentctl update --resume` retries just it');
       const record = JSON.parse(readFileSync(join(d, 'state', 'update.json'), 'utf8')) as Record<string, unknown>;
       expect(record['result']).toBe('failed');

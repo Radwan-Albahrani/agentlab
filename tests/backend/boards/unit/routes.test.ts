@@ -19,7 +19,7 @@ import { issues } from '#backend/src/features/issues/index.ts';
 import { LinearClient, LinearKeysService, type LinearApi } from '#backend/src/features/linear/index.ts';
 import { report, runOf } from '#tests/backend/support/docket/runs.ts';
 import { down } from '#tests/backend/support/docket/linear-fake.ts';
-import { ADA, OMAR, SARA, person, teamBoard, world, type World } from '#tests/backend/support/docket/helpers.ts';
+import { ADA, IDRIS, SARA, person, teamBoard, world, type World } from '#tests/backend/support/docket/helpers.ts';
 import { clusterOf } from '#tests/backend/support/docket/memory.ts';
 
 const KEY = new Uint8Array(32).fill(7);
@@ -54,8 +54,8 @@ describe('who is asking', () => {
     expect((await get(a, '/api/docket/boards', {})).status).toBe(401);
     const forged = { 'x-agentlab-user': SARA, 'x-agentlab-proof': proof(new Uint8Array(32), SARA, '', '') };
     expect((await get(a, '/api/docket/boards', forged)).status).toBe(401);
-    const signedAsOmar = { 'x-agentlab-user': SARA, 'x-agentlab-proof': proof(KEY, OMAR, '', '') };
-    expect((await get(a, '/api/docket/boards', signedAsOmar)).status).toBe(401);
+    const signedAsIdris = { 'x-agentlab-user': SARA, 'x-agentlab-proof': proof(KEY, IDRIS, '', '') };
+    expect((await get(a, '/api/docket/boards', signedAsIdris)).status).toBe(401);
     const ok = await get(a, '/api/docket/boards', as(SARA));
     expect(ok.status).toBe(200);
     expect(ok.body['me']).toEqual({ email: SARA, handle: 'sara', name: 'Sara' });
@@ -82,11 +82,11 @@ describe('scope', () => {
     await createIssue(w.ctx, person(SARA), board, { title: 'Team work' });
     createBoard(w.ctx, person(SARA), 'private', 'ME', 'Mine');
     const a = app(w);
-    expect((await get(a, '/api/docket/board?board=ENG', as(OMAR))).status).toBe(200);
-    expect((await get(a, '/api/docket/issue?ref=ENG-1', as(OMAR))).body).toMatchObject({
+    expect((await get(a, '/api/docket/board?board=ENG', as(IDRIS))).status).toBe(200);
+    expect((await get(a, '/api/docket/issue?ref=ENG-1', as(IDRIS))).body).toMatchObject({
       issue: { identifier: 'ENG-1', title: 'Team work', subscribed: false },
     });
-    expect(await get(a, '/api/docket/board?board=ME', as(OMAR))).toEqual({
+    expect(await get(a, '/api/docket/board?board=ME', as(IDRIS))).toEqual({
       status: 404,
       body: { error: 'No such board.' },
     });
@@ -100,9 +100,9 @@ describe('scope', () => {
     const board = await teamBoard(w);
     await createIssue(w.ctx, person(SARA), board, { title: 'Old' });
     const a = app(w);
-    expect((await post(a, '/api/docket/archive-issue', as(OMAR), { issue: 'ENG-1' })).status).toBe(200);
-    const listed = await get(a, '/api/docket/archived?board=ENG', as(OMAR));
-    expect(listed.body).toMatchObject({ issues: [{ identifier: 'ENG-1', title: 'Old', by: 'Omar', linear: false }] });
+    expect((await post(a, '/api/docket/archive-issue', as(IDRIS), { issue: 'ENG-1' })).status).toBe(200);
+    const listed = await get(a, '/api/docket/archived?board=ENG', as(IDRIS));
+    expect(listed.body).toMatchObject({ issues: [{ identifier: 'ENG-1', title: 'Old', by: 'Idris', linear: false }] });
     expect((await get(a, '/api/docket/archived?board=ENG', as(ADA))).status).toBe(404);
     const back = await post(a, '/api/docket/unarchive-issue', as(SARA), { issue: 'ENG-1' });
     expect(back).toMatchObject({
@@ -117,16 +117,19 @@ describe('scope', () => {
     const made = await teamBoard(w);
     const board = { ...made, pipeline: await setPipeline(w.ctx, person(SARA), made.id, { repo: 'acme/app' }) };
     const ready = w.ctx.boards.statuses(board.id).find((s) => s.role === 'ready')?.id ?? '';
-    await createIssue(w.ctx, person(OMAR), board, {
+    await createIssue(w.ctx, person(IDRIS), board, {
       title: 'R',
-      assignee: { kind: 'agent', agent: 'omar' },
+      assignee: { kind: 'agent', agent: 'idris' },
       status: ready,
     });
     const a = app(w);
-    expect((await post(a, '/api/docket/stop', as(OMAR), { issue: 'ENG-1' })).status).toBe(200);
+    expect((await post(a, '/api/docket/stop', as(IDRIS), { issue: 'ENG-1' })).status).toBe(200);
     const halt = { stage: 'stopping', halt: { state: 'requesting', why: '' } };
-    expect(await get(a, '/api/docket/issue?ref=ENG-1', as(OMAR))).toMatchObject({ status: 200, body: { issue: halt } });
-    expect(await get(a, '/api/docket/board?board=ENG', as(OMAR))).toMatchObject({
+    expect(await get(a, '/api/docket/issue?ref=ENG-1', as(IDRIS))).toMatchObject({
+      status: 200,
+      body: { issue: halt },
+    });
+    expect(await get(a, '/api/docket/board?board=ENG', as(IDRIS))).toMatchObject({
       status: 200,
       body: { issues: [halt] },
     });
@@ -136,14 +139,14 @@ describe('scope', () => {
     const w = world();
     const board = await teamBoard(w);
     await createIssue(w.ctx, person(SARA), board, { title: 'Secret plan' });
-    createBoard(w.ctx, person(OMAR), 'private', 'OM', 'Omar’s own');
+    createBoard(w.ctx, person(IDRIS), 'private', 'OM', 'Idris’s own');
     const a = app(w);
     const seen = await get(a, '/api/docket/boards', as(ADA));
     expect(seen.body['boards']).toMatchObject([{ name: 'Agents', agents: true }]); // only their own
     const others = seen.body['others'] as { id: string; kind: string; label: string; counts: unknown }[];
     expect(others.map((o) => [o.kind, o.label])).toEqual([
       ['team', 'ENG Engineering'],
-      ['private', 'Omar’s private board'],
+      ['private', 'Idris’s private board'],
     ]);
     expect(others[0]).toEqual({
       id: board.id,
@@ -153,43 +156,45 @@ describe('scope', () => {
     });
     expect(Object.keys(others[1] ?? {}).sort()).toEqual(['counts', 'id', 'kind', 'label']);
     expect(JSON.stringify(seen.body)).not.toContain('Secret plan');
-    expect((await get(a, '/api/docket/boards', as(OMAR))).body['others']).toEqual([]); // not an admin
+    expect((await get(a, '/api/docket/boards', as(IDRIS))).body['others']).toEqual([]); // not an admin
   });
 
   test('a change answers with the issue’s card, or why not', async () => {
     const w = world();
     await teamBoard(w);
     const a = app(w);
-    const made = await post(a, '/api/docket/create-issue', as(OMAR), { board: 'ENG', title: 'New one', priority: 2 });
+    const made = await post(a, '/api/docket/create-issue', as(IDRIS), { board: 'ENG', title: 'New one', priority: 2 });
     expect(made).toMatchObject({ status: 200, body: { message: 'Made ENG-1.', issue: { title: 'New one' } } });
-    const bad = await post(a, '/api/docket/edit-issue', as(OMAR), { issue: 'ENG-1', priority: 9 });
+    const bad = await post(a, '/api/docket/edit-issue', as(IDRIS), { issue: 'ENG-1', priority: 9 });
     expect(bad.status).toBe(400);
-    const wrong = await post(a, '/api/docket/edit-issue', as(OMAR), { issue: 'ENG-1', estimate: 4 });
+    const wrong = await post(a, '/api/docket/edit-issue', as(IDRIS), { issue: 'ENG-1', estimate: 4 });
     expect(wrong.status).toBe(400);
     expect(String(wrong.body['error'])).toContain('An estimate is one of');
-    const said = await post(a, '/api/docket/comment', as(SARA), { issue: 'ENG-1', body: 'Nice @omar' });
+    const said = await post(a, '/api/docket/comment', as(SARA), { issue: 'ENG-1', body: 'Nice @idris' });
     expect(said.body['message']).toBe('Commented.');
     const thread = ((await get(a, '/api/docket/issue?ref=ENG-1', as(SARA))).body['comments'] as { id: string }[])[0];
     const resolved = await post(a, '/api/docket/resolve-thread', as(SARA), { comment: thread?.id, resolved: true });
     expect(resolved.body['message']).toBe('Resolved.');
     const shown = (await get(a, '/api/docket/issue?ref=ENG-1', as(SARA))).body['comments'] as { resolved: number }[];
     expect(shown[0]?.resolved).toBeGreaterThan(0);
-    expect((await get(a, '/api/docket/inbox', as(OMAR))).body['unread']).toBe(2); // the invite and the mention
-    expect((await get(a, '/api/docket/needs', as(OMAR))).body).toMatchObject({ unread: 2, asks: [], failed: [] });
+    expect((await get(a, '/api/docket/inbox', as(IDRIS))).body['unread']).toBe(2); // the invite and the mention
+    expect((await get(a, '/api/docket/needs', as(IDRIS))).body).toMatchObject({ unread: 2, asks: [], failed: [] });
     // one notice read and dismissed, by its person alone
-    const [mention] = (await get(a, '/api/docket/needs', as(OMAR))).body['notices'] as { id: number; kind: string }[];
+    const [mention] = (await get(a, '/api/docket/needs', as(IDRIS))).body['notices'] as { id: number; kind: string }[];
     expect(mention?.kind).toBe('mention');
     expect((await post(a, '/api/docket/mark-notice', as(SARA), { notice: mention?.id, read: true })).status).toBe(404);
-    expect((await post(a, '/api/docket/mark-notice', as(OMAR), { notice: mention?.id, read: true })).status).toBe(200);
-    expect((await get(a, '/api/docket/needs', as(OMAR))).body).toMatchObject({ unread: 1 });
-    expect((await post(a, '/api/docket/mark-notice', as(OMAR), { notice: mention?.id, read: false })).status).toBe(200);
+    expect((await post(a, '/api/docket/mark-notice', as(IDRIS), { notice: mention?.id, read: true })).status).toBe(200);
+    expect((await get(a, '/api/docket/needs', as(IDRIS))).body).toMatchObject({ unread: 1 });
+    expect((await post(a, '/api/docket/mark-notice', as(IDRIS), { notice: mention?.id, read: false })).status).toBe(
+      200,
+    );
     // an issue that is gone (a page open from before it was deleted) reads nothing
-    await post(a, '/api/docket/read-inbox', as(OMAR), { issue: 'gone0000000000' });
-    expect((await get(a, '/api/docket/needs', as(OMAR))).body).toMatchObject({ unread: 2 });
-    await post(a, '/api/docket/read-inbox', as(OMAR), {});
-    expect((await get(a, '/api/docket/needs', as(OMAR))).body).toMatchObject({ unread: 0 });
-    expect((await post(a, '/api/docket/dismiss-notice', as(OMAR), { notice: mention?.id })).status).toBe(200);
-    const left = (await get(a, '/api/docket/needs', as(OMAR))).body['notices'] as { kind: string }[];
+    await post(a, '/api/docket/read-inbox', as(IDRIS), { issue: 'gone0000000000' });
+    expect((await get(a, '/api/docket/needs', as(IDRIS))).body).toMatchObject({ unread: 2 });
+    await post(a, '/api/docket/read-inbox', as(IDRIS), {});
+    expect((await get(a, '/api/docket/needs', as(IDRIS))).body).toMatchObject({ unread: 0 });
+    expect((await post(a, '/api/docket/dismiss-notice', as(IDRIS), { notice: mention?.id })).status).toBe(200);
+    const left = (await get(a, '/api/docket/needs', as(IDRIS))).body['notices'] as { kind: string }[];
     expect(left.map((n) => n.kind)).toEqual(['invite']);
   });
 
@@ -198,38 +203,42 @@ describe('scope', () => {
     const made = await teamBoard(w);
     const board = { ...made, pipeline: await setPipeline(w.ctx, person(SARA), made.id, { repo: 'acme/app' }) };
     const ready = w.ctx.boards.statuses(board.id).find((s) => s.role === 'ready')?.id ?? '';
-    const issue = await createIssue(w.ctx, person(OMAR), board, {
+    const issue = await createIssue(w.ctx, person(IDRIS), board, {
       title: 'R',
-      assignee: { kind: 'agent', agent: 'omar' },
+      assignee: { kind: 'agent', agent: 'idris' },
       status: ready,
     });
     const runId = runOf(w.ctx, issue)?.id ?? '';
-    await report(w.ctx, 'omar', { runId, stage: 'failed', atMs: w.clock.now, detail: 'broke', resumable: 'approved' });
+    await report(w.ctx, 'idris', { runId, stage: 'failed', atMs: w.clock.now, detail: 'broke', resumable: 'approved' });
     const a = app(w);
-    const resumes = [{ issue: 'ENG-1', board: 'ENG', title: 'R', stage: 'failed', kind: 'approved', agent: 'omar' }];
-    expect((await get(a, '/api/docket/needs', as(OMAR))).body).toMatchObject({ resumes });
+    const resumes = [{ issue: 'ENG-1', board: 'ENG', title: 'R', stage: 'failed', kind: 'approved', agent: 'idris' }];
+    expect((await get(a, '/api/docket/needs', as(IDRIS))).body).toMatchObject({ resumes });
     expect((await get(a, '/api/docket/needs', as(SARA))).body).toMatchObject({ resumes: [] });
-    expect(await get(a, '/api/docket/issue?ref=ENG-1', as(OMAR))).toMatchObject({
+    expect(await get(a, '/api/docket/issue?ref=ENG-1', as(IDRIS))).toMatchObject({
       body: { issue: { resume: 'approved' } },
     });
     expect((await post(a, '/api/docket/resume', as(SARA), { issue: 'ENG-1' })).status).toBe(403);
     expect((await post(a, '/api/docket/dismiss-resume', as(SARA), { issue: 'ENG-1' })).status).toBe(403);
-    expect((await post(a, '/api/docket/dismiss-resume', as(OMAR), { issue: 'ENG-1' })).status).toBe(200);
-    expect((await get(a, '/api/docket/needs', as(OMAR))).body).toMatchObject({ resumes: [] });
-    expect((await post(a, '/api/docket/resume', as(OMAR), { issue: 'ENG-1' })).status).toBe(400); // dismissed: Start it
+    expect((await post(a, '/api/docket/dismiss-resume', as(IDRIS), { issue: 'ENG-1' })).status).toBe(200);
+    expect((await get(a, '/api/docket/needs', as(IDRIS))).body).toMatchObject({ resumes: [] });
+    expect((await post(a, '/api/docket/resume', as(IDRIS), { issue: 'ENG-1' })).status).toBe(400); // dismissed: Start it
   });
 
   test('working: the runs of every board of the viewer, and how their own agents’ ended', async () => {
     const w = world();
     const team = await teamBoard(w);
-    const own = createBoard(w.ctx, person(OMAR), 'private', 'OM', 'Omar’s own');
+    const own = createBoard(w.ctx, person(IDRIS), 'private', 'OM', 'Idris’s own');
     const issueOn = async (board: typeof team, title: string) => {
       const on = {
         ...board,
         pipeline: await setPipeline(w.ctx, person(board.owner || SARA), board.id, { repo: 'acme/app' }),
       };
       const ready = w.ctx.boards.statuses(board.id).find((s) => s.role === 'ready')?.id ?? '';
-      return createIssue(w.ctx, person(OMAR), on, { title, assignee: { kind: 'agent', agent: 'omar' }, status: ready });
+      return createIssue(w.ctx, person(IDRIS), on, {
+        title,
+        assignee: { kind: 'agent', agent: 'idris' },
+        status: ready,
+      });
     };
     await issueOn(team, 'Team run');
     const mine = await issueOn(own, 'Own run');
@@ -238,14 +247,14 @@ describe('scope', () => {
       ((await get(a, '/api/docket/working', as(email))).body['runs'] as { card: { title: string } }[])
         .map((r) => r.card.title)
         .toSorted();
-    expect(await titles(OMAR)).toEqual(['Own run', 'Team run']);
-    expect(await titles(SARA)).toEqual(['Team run']); // never Omar's private board
+    expect(await titles(IDRIS)).toEqual(['Own run', 'Team run']);
+    expect(await titles(SARA)).toEqual(['Team run']); // never Idris's private board
     expect(await titles(ADA)).toEqual([]); // an admin on neither board
     const runId = runOf(w.ctx, mine)?.id ?? '';
-    await report(w.ctx, 'omar', { runId, stage: 'failed', atMs: w.clock.now, detail: 'broke' });
-    expect(await titles(OMAR)).toEqual(['Team run']);
-    expect((await get(a, '/api/docket/ended', as(OMAR))).body['runs']).toMatchObject([
-      { title: 'Own run', stage: 'failed', agent: 'omar' },
+    await report(w.ctx, 'idris', { runId, stage: 'failed', atMs: w.clock.now, detail: 'broke' });
+    expect(await titles(IDRIS)).toEqual(['Team run']);
+    expect((await get(a, '/api/docket/ended', as(IDRIS))).body['runs']).toMatchObject([
+      { title: 'Own run', stage: 'failed', agent: 'idris' },
     ]);
     expect((await get(a, '/api/docket/ended', as(SARA))).body['runs']).toEqual([]);
   });
@@ -253,10 +262,10 @@ describe('scope', () => {
   test('the tools route lists every tool and the viewer’s own agents’ sets only', async () => {
     const w = world();
     const board = await teamBoard(w);
-    await setGrant(w.ctx, person(OMAR), board.id, 'omar', 'read');
+    await setGrant(w.ctx, person(IDRIS), board.id, 'idris', 'read');
     const a = app(w);
-    const seen = await get(a, '/api/docket/tools', as(OMAR));
-    expect((seen.body['agents'] as { agent: string }[]).map((x) => x.agent)).toEqual(['omar']);
+    const seen = await get(a, '/api/docket/tools', as(IDRIS));
+    expect((seen.body['agents'] as { agent: string }[]).map((x) => x.agent)).toEqual(['idris']);
     expect((seen.body['tools'] as unknown[]).length).toBe(11);
   });
 });
@@ -284,34 +293,34 @@ describe('jobs', () => {
       queue: 'docket',
       id,
       name: 'dispatch',
-      title: 'Start omar’s work',
+      title: 'Start idris’s work',
       state: 'failed' as const,
       attempt: 8,
       attempts: 8,
       nextTryAt: null,
-      failedReason: 'omar isn’t reachable right now',
+      failedReason: 'idris isn’t reachable right now',
       progress: null,
       createdAt: 1,
       finishedAt: 2,
     });
-    w.jobs.failed.push({ view: view('start-1'), issue: issue.id, agent: 'omar', person: '', data: undefined });
+    w.jobs.failed.push({ view: view('start-1'), issue: issue.id, agent: 'idris', person: '', data: undefined });
     w.jobs.failed.push({ view: view('notify-9'), issue: '', agent: '', person: SARA, data: undefined });
     const a = app(w);
     const forAda = await get(a, '/api/jobs', as(ADA));
     expect(forAda.body).toEqual({ jobs: [] });
-    const forOmar = await get(a, '/api/jobs', as(OMAR));
-    expect((forOmar.body['jobs'] as { id: string }[]).map((j) => j.id)).toEqual(['start-1']);
+    const forIdris = await get(a, '/api/jobs', as(IDRIS));
+    expect((forIdris.body['jobs'] as { id: string }[]).map((j) => j.id)).toEqual(['start-1']);
     const ref = (id: string) => ({ queue: 'docket', id });
-    expect((await post(a, '/api/jobs/retry', as(OMAR), ref('notify-9'))).status).toBe(404);
-    // a call to omar's agent may carry his decision: Sara sees it on her board's issue, only he sends it again
+    expect((await post(a, '/api/jobs/retry', as(IDRIS), ref('notify-9'))).status).toBe(404);
+    // a call to idris's agent may carry his decision: Sara sees it on her board's issue, only he sends it again
     expect((await post(a, '/api/jobs/retry', as(SARA), ref('start-1'))).status).toBe(403);
     const bySara = await post(a, '/api/docket/retry-job', as(SARA), { issue: 'ENG-1', job: 'start-1' });
     expect(bySara.status).toBe(403);
     expect(w.jobs.retried).toEqual([]);
-    expect((await post(a, '/api/jobs/retry', as(OMAR), ref('start-1'))).status).toBe(200);
+    expect((await post(a, '/api/jobs/retry', as(IDRIS), ref('start-1'))).status).toBe(200);
     expect(w.jobs.retried).toEqual(['start-1']);
     expect((await post(a, '/api/jobs/dismiss', as(SARA), ref('start-1'))).status).toBe(403); // she sees it, not hers
-    expect((await post(a, '/api/jobs/dismiss', as(OMAR), ref('start-1'))).status).toBe(200);
+    expect((await post(a, '/api/jobs/dismiss', as(IDRIS), ref('start-1'))).status).toBe(200);
     const retried = await post(a, '/api/docket/retry-job', as(SARA), { issue: 'ENG-1', job: 'notify-9' });
     expect(retried.status).toBe(404);
   });
@@ -336,17 +345,17 @@ describe('a board’s closed issues', () => {
     const four = w.ctx.db.select({ id: issues.id }).from(issues).where(eq(issues.number, 4)).get();
     saveLink(w.ctx, four?.id ?? '', { linearSeen });
     const a = app(w);
-    const shown = (await get(a, '/api/docket/board?board=ENG', as(OMAR))).body;
+    const shown = (await get(a, '/api/docket/board?board=ENG', as(IDRIS))).body;
     expect(ids(shown)).toEqual(['ENG-1', 'ENG-2']);
     const since = w.ctx.now() - 14 * DAY;
     expect(shown['closed']).toEqual({ since, older: 2, next: `${since}:` });
     const counted = (shown['statuses'] as { id: string; count: number }[]).find((s) => s.id === done(w, board.id));
     expect(counted?.count).toBe(3); // the closed ones left out still count
-    const page = await get(a, '/api/docket/closed?board=ENG&before=' + encodeURIComponent(`${since}:`), as(OMAR));
+    const page = await get(a, '/api/docket/closed?board=ENG&before=' + encodeURIComponent(`${since}:`), as(IDRIS));
     expect([ids(page.body), page.body['next']]).toEqual([['ENG-3', 'ENG-4'], '']);
-    expect((await get(a, '/api/docket/closed?board=ENG', as(OMAR))).body).toEqual(page.body); // '' : the window's start
+    expect((await get(a, '/api/docket/closed?board=ENG', as(IDRIS))).body).toEqual(page.body); // '' : the window's start
     expect((await get(a, '/api/docket/closed?board=ENG', as(ADA))).status).toBe(404);
-    expect((await get(a, '/api/docket/closed?board=ENG&before=nope', as(OMAR))).status).toBe(400);
+    expect((await get(a, '/api/docket/closed?board=ENG&before=nope', as(IDRIS))).status).toBe(400);
   });
 
   test('pages of 50 follow each other with no issue twice, also when they closed at the same time', async () => {
@@ -387,8 +396,8 @@ describe('a board’s closed issues', () => {
     const changed = await ask({ 'if-none-match': tag });
     expect(changed.statusCode).toBe(200);
     expect(changed.headers['etag']).not.toBe(tag);
-    const omars = await ask({ ...as(OMAR), 'if-none-match': String(changed.headers['etag']) });
-    expect(omars.statusCode).toBe(200); // another person's board differs (their me, their companions)
+    const idriss = await ask({ ...as(IDRIS), 'if-none-match': String(changed.headers['etag']) });
+    expect(idriss.statusCode).toBe(200); // another person's board differs (their me, their companions)
   });
 });
 
@@ -452,6 +461,6 @@ describe('importing from Linear', () => {
     });
     const url = `/api/docket/linear-import?job=${job}`;
     expect((await get(a, url, as(SARA))).body).toMatchObject({ job: { progress: { done: 4, total: 12 } } });
-    expect((await get(a, url, as(OMAR))).status).toBe(404);
+    expect((await get(a, url, as(IDRIS))).status).toBe(404);
   });
 });

@@ -73,7 +73,7 @@ test('the companion page: what to decide first, then what runs, its pull request
   await expect(main.getByRole('heading', { level: 1 })).toHaveText('Scout');
   const post = main.getByRole('region', { name: /^Post this\?/ });
   await expect(post).toContainText('Postmortem summary');
-  await expect(main.getByRole('region', { name: /^Omar asks/ })).toBeVisible();
+  await expect(main.getByRole('region', { name: /^Idris asks/ })).toBeVisible();
   await expect(group(page, 'Working now')).toContainText('Summarise the incident thread');
   await expect(main.getByRole('link', { name: /open pull requests/ })).toHaveAttribute(
     'href',
@@ -174,9 +174,9 @@ test('cases: a refused Copy again says why in a toast, and an errand has none to
   // it opens on what needs you: the errand is done, so it is under All
   await main.getByRole('button', { name: /^Show: Needs you/ }).click();
   await menuItem(page, /^All/, { role: 'menuitemradio' }).click();
-  await main.getByRole('link', { name: /^Book the meeting room Omar/ }).click();
+  await main.getByRole('link', { name: /^Book the meeting room Idris/ }).click();
   await settled(page);
-  await expect(main).toContainText('Booked Room 2 and told Omar.'); // its thread has loaded
+  await expect(main).toContainText('Booked Room 2 and told Idris.'); // its thread has loaded
   await expect(main.getByRole('button', { name: /^Copy again/ })).toHaveCount(0);
   await page.goBack();
   await settled(page);
@@ -204,12 +204,12 @@ test('tasks: filter by kind, outcome and who asked; Slack links read as links @o
   await main.getByRole('button', { name: /^Kind:/ }).click();
   await menuItem(page, /^Errands/, { role: 'menuitemradio' }).click();
   await expect(rows).toHaveCount(1);
-  await expect(rows).toContainText('Errand · for Omar');
+  await expect(rows).toContainText('Errand · for Idris');
   await main.getByRole('button', { name: /^Kind:/ }).click();
   await menuItem(page, /^All kinds/, { role: 'menuitemradio' }).click();
   await main.getByRole('button', { name: /^Asked by:/ }).click();
   // everyone who asked, with the hub's count of their tasks
-  await expect(page.getByRole('menuitemradio')).toHaveText(['Anyone · 4', 'You · 1', 'Omar · 1', 'Sara · 2']);
+  await expect(page.getByRole('menuitemradio')).toHaveText(['Anyone · 4', 'You · 1', 'Idris · 1', 'Sara · 2']);
   await menuItem(page, 'Sara · 2', { role: 'menuitemradio' }).click();
   await expect(rows).toHaveCount(2);
   await expect(rows.first()).toContainText('started by Sara in the requests channel #asks · approved by Admin');

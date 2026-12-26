@@ -12,7 +12,7 @@ import {
   saveLink,
 } from '#tests/backend/support/docket/legacy/issues.ts';
 import { pickUp, report, runOf, start, stop } from '#tests/backend/support/docket/runs.ts';
-import { OMAR, SARA, person, refused, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
+import { IDRIS, SARA, person, refused, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
 
 const SARAS = { kind: 'agent', agent: 'sara' } as const;
 
@@ -96,7 +96,7 @@ describe('auto pickup', () => {
 
   test('never another person’s (Linear’s too), a blocked one or a closed one', async () => {
     const { w, board, role } = await setup({ wip: 5 });
-    const omars = await ready(w, board, role, 'Omar’s', { assignee: { kind: 'person', email: OMAR } });
+    const idriss = await ready(w, board, role, 'Idris’s', { assignee: { kind: 'person', email: IDRIS } });
     const linears = await ready(w, board, role, 'Jordan’s in Linear', { assignee: null });
     saveLink(w.ctx, linears.id, { linearAssignee: { id: 'u-b', name: 'Jordan', email: 'jordan@x', avatar: '' } });
     const blocker = await createIssue(w.ctx, person(SARA), board, { title: 'Blocker' });
@@ -107,7 +107,7 @@ describe('auto pickup', () => {
     await setPipeline(w.ctx, person(SARA), board.id, { autoPickup: true });
     await pickUp(w.ctx, board.id);
     expect(w.jobs.calls('startRun')).toEqual([]);
-    for (const i of [omars, linears, blocked, done]) expect(w.ctx.issues.get(i.id).assignee?.kind).not.toBe('agent');
+    for (const i of [idriss, linears, blocked, done]) expect(w.ctx.issues.get(i.id).assignee?.kind).not.toBe('agent');
     await moveIssue(w.ctx, person(SARA), blocker.id, role('done')); // the blocked one is free now
     expect(w.jobs.calls('startRun').map((c) => c.issue)).toEqual([blocked.id]);
   });
@@ -147,7 +147,7 @@ describe('auto pickup', () => {
 
   test('the default agent is one of its setter’s own', async () => {
     const { w, board } = await setup();
-    await refused(setPipeline(w.ctx, person(SARA), board.id, { agent: 'omar' }), 'your own agents');
+    await refused(setPipeline(w.ctx, person(SARA), board.id, { agent: 'idris' }), 'your own agents');
     expect((await setPipeline(w.ctx, person(SARA), board.id, { autoPickup: true })).agent).toBe('sara');
   });
 });

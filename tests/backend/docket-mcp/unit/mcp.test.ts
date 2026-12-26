@@ -31,7 +31,7 @@ import {
 import type { BoardRow } from '#backend/src/features/boards/index.ts';
 import { runOf } from '#tests/backend/support/docket/runs.ts';
 import { connected, boardOf } from '#tests/backend/support/docket/linear-fake.ts';
-import { OMAR, SARA, agentWho, person, teamBoard, world, type World } from '#tests/backend/support/docket/helpers.ts';
+import { IDRIS, SARA, agentWho, person, teamBoard, world, type World } from '#tests/backend/support/docket/helpers.ts';
 
 type Message = Record<string, unknown>;
 
@@ -121,17 +121,17 @@ const READS = [
 async function setup(own: Tool[] = EVERYTHING, rex: Tool[] = ['get_issue', 'comment']) {
   const w = world();
   const board = await teamBoard(w);
-  w.ctx.companions.setCompanions('omar', own, [{ handle: 'reviewer', displayName: 'Rex', tools: rex, bot: '' }]);
-  await setGrant(w.ctx, person(OMAR), board.id, 'omar', 'work');
+  w.ctx.companions.setCompanions('idris', own, [{ handle: 'reviewer', displayName: 'Rex', tools: rex, bot: '' }]);
+  await setGrant(w.ctx, person(IDRIS), board.id, 'idris', 'work');
   const mcp = mcpOf(w);
-  const chat = new Chat(mcp, agentWho('omar', OMAR), 't-own');
+  const chat = new Chat(mcp, agentWho('idris', IDRIS), 't-own');
   await chat.open();
   return { w, board, mcp, chat };
 }
 
 // The agent's grant on ENG taken away: only what is assigned to it reaches it.
 async function removeGrant(w: World): Promise<void> {
-  await setGrant(w.ctx, person(OMAR), 'ENG', 'omar', 'none');
+  await setGrant(w.ctx, person(IDRIS), 'ENG', 'idris', 'none');
 }
 
 function statusId(w: World, board: string, name: string): string {
@@ -146,7 +146,7 @@ function keys(list: unknown): string[] {
   return (list as { identifier: string }[]).map((i) => i.identifier);
 }
 
-// ENG-1 whole: assigned to omar's agent, blocked by ENG-2, related to ENG-4, duplicated by ENG-3, two sub-issues (one
+// ENG-1 whole: assigned to idris's agent, blocked by ENG-2, related to ENG-4, duplicated by ENG-3, two sub-issues (one
 // done), a PR, a thread with a reply and a reaction, a cycle and a milestone from Linear.
 async function picture(w: World, row: BoardRow) {
   setProjects(w.ctx, person(SARA), row.id, [{ name: 'App', repo: 'acme/app' }]);
@@ -165,7 +165,7 @@ async function picture(w: World, row: BoardRow) {
     project: app,
     estimate: 3,
     due: '2026-06-05',
-    assignee: { kind: 'agent', agent: 'omar' },
+    assignee: { kind: 'agent', agent: 'idris' },
   });
   w.tick();
   const api = await createIssue(w.ctx, sara, row, { title: 'Design the login API', labels: ['api'], priority: 1 });
@@ -187,7 +187,7 @@ async function picture(w: World, row: BoardRow) {
   w.tick();
   const { comment: first } = await comment(w.ctx, sara, main.id, 'Which provider sends the magic link?');
   w.tick();
-  await comment(w.ctx, agentWho('omar', OMAR), main.id, 'Postmark, as the signup mail does.', first.id);
+  await comment(w.ctx, agentWho('idris', IDRIS), main.id, 'Postmark, as the signup mail does.', first.id);
   react(w.ctx, sara, first.id, '👍');
   w.ctx.issues.save(main.id, {
     cycle: { id: 'c12', number: 12, name: '', starts: '2026-05-25', ends: '2026-06-07' },
@@ -200,7 +200,7 @@ describe('which tools a chat gets', () => {
   test('a companion’s chat lists and calls only what its grants turn on', async () => {
     const { w, board, mcp } = await setup();
     const issue = await createIssue(w.ctx, person(SARA), board, { title: 'Review me' });
-    const chat = new Chat(mcp, agentWho('omar', OMAR, 'reviewer'), 't-rex');
+    const chat = new Chat(mcp, agentWho('idris', IDRIS, 'reviewer'), 't-rex');
     await chat.open();
     expect(await chat.tools()).toEqual([
       'get_issue',
@@ -250,10 +250,10 @@ describe('which tools a chat gets', () => {
       'answer_run',
       'archive_issue',
     ]);
-    w.ctx.companions.setCompanions('omar', ['search_issues'], []);
+    w.ctx.companions.setCompanions('idris', ['search_issues'], []);
     expect(await chat.tools()).toEqual(['list_issues', 'list_my_issues']);
     expect(await chat.call('get_issue', { issue: 'ENG-1' })).toMatchObject({ error: true });
-    const gone = new Chat(mcp, agentWho('omar', OMAR, 'reviewer'), 't-rex');
+    const gone = new Chat(mcp, agentWho('idris', IDRIS, 'reviewer'), 't-rex');
     await gone.open();
     expect(await gone.tools()).toEqual([]); // a removed companion keeps nothing
   });
@@ -303,7 +303,7 @@ describe('which tools a chat gets', () => {
     const renamed = await chat.call('update_issue', { issue: 'ENG-1', title: 'Renamed' });
     expect(renamed.error).toBe(true);
     expect(renamed.text).toContain('(update_issue)');
-    w.ctx.companions.setCompanions('omar', ['get_issue', 'update_issue'], []);
+    w.ctx.companions.setCompanions('idris', ['get_issue', 'update_issue'], []);
     const blocked = await chat.call('update_issue', { issue: 'ENG-1', status: 'Backlog', title: 'Both' });
     expect(blocked.error).toBe(true);
     expect(blocked.text).toContain('(move_issue)');
@@ -312,7 +312,7 @@ describe('which tools a chat gets', () => {
 
   test('the instructions say how issues read and what never starts', async () => {
     const { mcp } = await setup();
-    const hello = await new Chat(mcp, agentWho('omar', OMAR), 't-hi').open();
+    const hello = await new Chat(mcp, agentWho('idris', IDRIS), 't-hi').open();
     const said = (hello['result'] as { instructions: string }).instructions;
     expect(said).toBe(INSTRUCTIONS);
     expect(said).toContain('closed: never start');
@@ -337,7 +337,7 @@ describe('get_issue: the whole issue in one call', () => {
       estimate: 3,
       due: '2026-06-05',
       labels: ['web'],
-      assignee: { kind: 'agent', agent: 'omar', name: 'omar' },
+      assignee: { kind: 'agent', agent: 'idris', name: 'idris' },
       mine: true,
       board: { key: 'ENG', name: 'Engineering', kind: 'team' },
       project: { name: 'App', repo: 'acme/app', milestone: 'Beta' },
@@ -363,7 +363,7 @@ describe('get_issue: the whole issue in one call', () => {
           author: 'Sara',
           body: 'Which provider sends the magic link?',
           reactions: { '👍': ['Sara'] },
-          replies: [{ author: 'omar', body: 'Postmark, as the signup mail does.', yours: true }],
+          replies: [{ author: 'idris', body: 'Postmark, as the signup mail does.', yours: true }],
         },
       ],
     });
@@ -392,14 +392,14 @@ describe('get_issue: the whole issue in one call', () => {
   test('the live run, and limits on threads and history', async () => {
     const { w, board, chat } = await setup();
     await setPipeline(w.ctx, person(SARA), board.id, { repo: 'acme/app' });
-    await createIssue(w.ctx, person(OMAR), board, { title: 'Run me' });
+    await createIssue(w.ctx, person(IDRIS), board, { title: 'Run me' });
     for (const n of [1, 2, 3]) {
       w.tick();
       await comment(w.ctx, person(SARA), idOf(w, 'ENG-1'), `Note ${n}`);
     }
     await chat.ok('start_work', { issue: 'ENG-1' });
     const issue = await chat.ok('get_issue', { issue: 'ENG-1', comments: 2, history: 2 });
-    expect(issue).toMatchObject({ stage: 'queued', run: { agent: 'omar', stage: 'queued', attempt: 1 } });
+    expect(issue).toMatchObject({ stage: 'queued', run: { agent: 'idris', stage: 'queued', attempt: 1 } });
     expect((issue['threads'] as { body: string }[]).map((t) => t.body)).toEqual(['Note 2', 'Note 3']);
     expect(issue['older_threads']).toBe(1);
     expect(issue['history']).toHaveLength(2);
@@ -417,7 +417,7 @@ describe('get_issue: the whole issue in one call', () => {
     const ops = await teamBoard(w, 'OPS');
     const mine = await createIssue(w.ctx, person(SARA), ops, {
       title: 'Rotate the keys',
-      assignee: { kind: 'agent', agent: 'omar' },
+      assignee: { kind: 'agent', agent: 'idris' },
     });
     const hidden = await createIssue(w.ctx, person(SARA), ops, { title: 'Secret plan' });
     await relate(w.ctx, person(SARA), hidden.id, 'blocks', mine.id);
@@ -454,7 +454,7 @@ describe('list_issues: Linear’s filters', () => {
     const s = await setup();
     const { w, board } = s;
     const p = await picture(w, board);
-    const ops = await teamBoard(w, 'OPS'); // never given to omar's agent
+    const ops = await teamBoard(w, 'OPS'); // never given to idris's agent
     await createIssue(w.ctx, person(SARA), ops, { title: 'Ship the secret' });
     await createIssue(w.ctx, person(SARA), board, {
       title: 'Sara’s own',
@@ -494,7 +494,7 @@ describe('list_issues: Linear’s filters', () => {
     expect(await list(chat, { assignee: 'me' })).toEqual(['ENG-1']);
     expect(await list(chat, {}, 'list_my_issues')).toEqual(['ENG-1']);
     expect(await list(chat, { assignee: '@sara' })).toEqual(['ENG-7', 'ENG-6', 'ENG-2']);
-    expect(await list(chat, { assignee: 'omar' })).toEqual(['ENG-1']);
+    expect(await list(chat, { assignee: 'idris' })).toEqual(['ENG-1']);
     expect(await list(chat, { assignee: 'agents' })).toEqual(['ENG-1']);
     expect(await list(chat, { assignee: 'none' })).toEqual(['ENG-4']);
   });
@@ -540,7 +540,7 @@ describe('list_issues: Linear’s filters', () => {
       status_type: 'backlog',
       closed: false,
       priority: 'high',
-      assignee: { kind: 'agent', agent: 'omar', name: 'omar' },
+      assignee: { kind: 'agent', agent: 'idris', name: 'idris' },
       mine: true,
       labels: ['web'],
       project: 'App',
@@ -560,7 +560,7 @@ describe('reference tools', () => {
     await picture(w, board);
     const boards = await chat.ok('list_boards');
     expect(boards).toMatchObject({
-      you: 'omar',
+      you: 'idris',
       boards: [
         {
           key: 'ENG',
@@ -594,11 +594,11 @@ describe('reference tools', () => {
     ]);
     const members = (await chat.ok('list_members', { board: 'ENG' }))['members'] as Message[];
     expect(members).toContainEqual({ kind: 'person', name: 'Sara', handle: '@sara', role: 'owner' });
-    expect(members).toContainEqual({ kind: 'person', name: 'Omar', handle: '@omar', role: 'member' });
+    expect(members).toContainEqual({ kind: 'person', name: 'Idris', handle: '@idris', role: 'member' });
     expect(members).toContainEqual({
       kind: 'agent',
-      agent: 'omar',
-      owner: 'Omar',
+      agent: 'idris',
+      owner: 'Idris',
       companions: ['@reviewer (Rex)'],
       you: true,
     });
@@ -640,7 +640,7 @@ describe('writes', () => {
     });
     expect(w.ctx.issues.get(idOf(w, 'ENG-4')).body).toBe('Both flows.');
     const said = (await chat.ok('get_issue_history', { issue: 'ENG-4' }))['history'] as { by: string; what: string }[];
-    expect(said.filter((h) => h.by === 'omar').map((h) => h.what)).toEqual([
+    expect(said.filter((h) => h.by === 'idris').map((h) => h.what)).toEqual([
       'moved it from Backlog to Ready',
       'set the project to App',
       'set the parent to Ship the login page',
@@ -656,7 +656,7 @@ describe('writes', () => {
     expect(cleared['assignee']).toBeUndefined();
     expect(cleared['parent']).toBeUndefined();
     expect(cleared['labels']).toEqual(['api']);
-    expect(historyOf(w.ctx, idOf(w, 'ENG-4')).some((h) => h.by === 'omar' && h.kind === 'edited')).toBe(true);
+    expect(historyOf(w.ctx, idOf(w, 'ENG-4')).some((h) => h.by === 'idris' && h.kind === 'edited')).toBe(true);
     expect(await chat.call('update_issue', { issue: 'ENG-4', status: 'Nope' })).toMatchObject({ error: true });
     expect(await chat.call('update_issue', { issue: 'ENG-4', assignee: '@nobody' })).toMatchObject({ error: true });
     expect(await chat.call('update_issue', { issue: 'ENG-4' })).toMatchObject({
@@ -728,10 +728,10 @@ describe('writes', () => {
     expect(threads).toMatchObject([
       {
         id: first['comment'],
-        author: 'omar',
+        author: 'idris',
         body: 'Starting on it.',
         yours: true,
-        reactions: { '🚀': ['omar'] },
+        reactions: { '🚀': ['idris'] },
         replies: [{ body: 'Done the first half.' }],
       },
     ]);
@@ -747,7 +747,7 @@ describe('writes', () => {
       resolved: true,
     });
     const threads = async () => (await chat.ok('get_issue', { issue: 'ENG-1' }))['threads'] as Message[];
-    expect((await threads())[0]).toMatchObject({ resolved: { by: 'omar' } });
+    expect((await threads())[0]).toMatchObject({ resolved: { by: 'idris' } });
     await chat.ok('resolve_thread', { comment: first['comment'], resolved: false });
     expect((await threads())[0]?.['resolved']).toBeUndefined();
   });
@@ -758,9 +758,9 @@ describe('writes', () => {
     const ops = await teamBoard(w, 'OPS');
     expect(await chat.call('move_to_board', { issues: ['ENG-1'], board: 'OPS' })).toMatchObject({ error: true });
     expect(w.ctx.issues.find('ENG-1')?.board).toBe(board.id);
-    await setGrant(w.ctx, person(OMAR), ops.id, 'omar', 'read');
+    await setGrant(w.ctx, person(IDRIS), ops.id, 'idris', 'read');
     expect(await chat.call('move_to_board', { issues: ['ENG-1'], board: 'OPS' })).toMatchObject({ error: true });
-    await setGrant(w.ctx, person(OMAR), ops.id, 'omar', 'work');
+    await setGrant(w.ctx, person(IDRIS), ops.id, 'idris', 'work');
     expect(await chat.ok('move_to_board', { issues: ['ENG-1'], board: 'OPS' })).toEqual({
       results: [{ issue: 'ENG-1', moved: true, now: 'OPS-1' }],
     });
@@ -778,21 +778,21 @@ describe('writes', () => {
     expect(made).toMatchObject({ identifier: 'ENG-1', status: 'Backlog', priority: 'high', labels: ['qa'] });
     const kid = await chat.ok('create_sub_issue', { parent: 'ENG-1', title: 'Unit tests' });
     expect(kid).toMatchObject({ identifier: 'ENG-2', parent: 'ENG-1' });
-    expect(await chat.ok('get_branch_name', { issue: 'ENG-1' })).toEqual({ branch: 'omar/eng-1-write-tests' });
+    expect(await chat.ok('get_branch_name', { issue: 'ENG-1' })).toEqual({ branch: 'idris/eng-1-write-tests' });
   });
 
   test('an issue it makes with no assignee is its owner’s; a named assignee, or none, wins', async () => {
     const { w, chat } = await setup();
     const mine = await chat.ok('create_issue', { title: 'Follow up' });
     expect(mine['assignee']).toMatchObject({ kind: 'person' });
-    expect(w.ctx.issues.get(idOf(w, 'ENG-1')).assignee).toEqual({ kind: 'person', email: OMAR });
+    expect(w.ctx.issues.get(idOf(w, 'ENG-1')).assignee).toEqual({ kind: 'person', email: IDRIS });
     const kid = await chat.ok('create_sub_issue', { parent: 'ENG-1', title: 'Part' });
     expect(kid['identifier']).toBe('ENG-2');
-    expect(w.ctx.issues.get(idOf(w, 'ENG-2')).assignee).toEqual({ kind: 'person', email: OMAR });
+    expect(w.ctx.issues.get(idOf(w, 'ENG-2')).assignee).toEqual({ kind: 'person', email: IDRIS });
     await chat.ok('create_issue', { title: 'For Sara', assignee: SARA.split('@')[0] });
     expect(w.ctx.issues.get(idOf(w, 'ENG-3')).assignee).toEqual({ kind: 'person', email: SARA });
     await chat.ok('create_issue', { title: 'For me', assignee: 'me' });
-    expect(w.ctx.issues.get(idOf(w, 'ENG-4')).assignee).toEqual({ kind: 'agent', agent: 'omar' });
+    expect(w.ctx.issues.get(idOf(w, 'ENG-4')).assignee).toEqual({ kind: 'agent', agent: 'idris' });
     await chat.ok('create_issue', { title: 'For no one', assignee: 'none' });
     expect(w.ctx.issues.get(idOf(w, 'ENG-5')).assignee).toBeNull();
   });
@@ -805,9 +805,9 @@ describe('writes', () => {
     expect(plain.w.jobs.pushed).toEqual([]);
 
     const { w, board } = await connected();
-    w.ctx.companions.setCompanions('omar', EVERYTHING, []);
-    await setGrant(w.ctx, person(OMAR), board, 'omar', 'work');
-    const chat = new Chat(mcpOf(w), agentWho('omar', OMAR), 't-linear');
+    w.ctx.companions.setCompanions('idris', EVERYTHING, []);
+    await setGrant(w.ctx, person(IDRIS), board, 'idris', 'work');
+    const chat = new Chat(mcpOf(w), agentWho('idris', IDRIS), 't-linear');
     await chat.open();
     const made = await chat.ok('create_issue', { title: 'Follow up' });
     expect(made['in_linear']).toMatch(/made in Linear too/);
@@ -823,7 +823,7 @@ describe('writes', () => {
   });
 
   describe('on a board only an assigned issue gives it', () => {
-    const assigned = { kind: 'agent', agent: 'omar' } as const;
+    const assigned = { kind: 'agent', agent: 'idris' } as const;
 
     test('create_issue adds to the board of an issue assigned to it, and list_boards says it may work there', async () => {
       const { w, chat } = await setup();
@@ -839,7 +839,7 @@ describe('writes', () => {
       const { w, chat } = await setup();
       await removeGrant(w);
       const ops = await teamBoard(w, 'OPS');
-      await setMember(w.ctx, person(SARA), ops.id, OMAR, 'viewer');
+      await setMember(w.ctx, person(SARA), ops.id, IDRIS, 'viewer');
       await createIssue(w.ctx, person(SARA), ops, { title: 'Rotate the keys', assignee: assigned });
       const listed = (await chat.ok('list_boards'))['boards'] as { key: string; you_may: string }[];
       expect(listed.find((b) => b.key === 'OPS')?.you_may).toBe('read, comment');
@@ -874,7 +874,7 @@ describe('writes', () => {
 
   test('they change the board under the agent’s name, within its scope', async () => {
     const { w, chat } = await setup();
-    const elsewhere = await teamBoard(w, 'OPS'); // sara's, never given to omar's agent
+    const elsewhere = await teamBoard(w, 'OPS'); // sara's, never given to idris's agent
     await createIssue(w.ctx, person(SARA), elsewhere, { title: 'Secret' });
     await chat.ok('create_issue', { title: 'Write tests' });
     await chat.ok('update_issue', { issue: 'ENG-1', assignee: 'me' });
@@ -885,7 +885,7 @@ describe('writes', () => {
     expect(await chat.call('update_issue', { issue: 'OPS-1', title: 'Mine now' })).toMatchObject({ error: true });
     expect(keys((await chat.ok('list_issues', { query: 'secret' }))['issues'])).toEqual([]);
     const issue = w.ctx.issues.get(idOf(w, 'ENG-1'));
-    expect(historyOf(w.ctx, issue.id).some((h) => h.by === 'omar' && h.kind === 'edited')).toBe(true);
+    expect(historyOf(w.ctx, issue.id).some((h) => h.by === 'idris' && h.kind === 'edited')).toBe(true);
   });
 });
 
@@ -893,7 +893,7 @@ describe('start_work', () => {
   test('on its owner’s issue it assigns it to the agent and starts it; again is refused', async () => {
     const { w, board, chat } = await setup();
     await setPipeline(w.ctx, person(SARA), board.id, { repo: 'acme/app' });
-    await createIssue(w.ctx, person(OMAR), board, { title: 'Pick me' });
+    await createIssue(w.ctx, person(IDRIS), board, { title: 'Pick me' });
     const out = await chat.ok('start_work', { issue: 'ENG-1' });
     expect(out).toMatchObject({ mine: true, pipeline: 'auto' });
     const working = w.ctx.boards.statuses(board.id).find((s) => s.role === 'working');
@@ -920,7 +920,7 @@ describe('start_work', () => {
     await chat.call('start_work', { issue: 'ENG-2' });
     expect(w.ctx.issues.get(idOf(w, 'ENG-2')).start).toMatchObject({
       state: 'ask',
-      why: 'omar wrote it: it runs on this text, as it is now.',
+      why: 'idris wrote it: it runs on this text, as it is now.',
     });
     expect(w.jobs.calls('startRun')).toHaveLength(0);
   });

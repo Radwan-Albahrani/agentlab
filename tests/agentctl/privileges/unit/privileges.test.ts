@@ -102,7 +102,7 @@ describe('Privileges', () => {
     expect(error('agent', 'bogus')[0]).toBe('agentctl agent');
     expect(error('agent', 'remove')).toEqual(['agentctl agent remove', 'the following arguments are required: id']);
     // what no level knows is named once, by agentctl itself
-    expect(error('agent', 'remove', 'omar', 'more', '--bogus')).toEqual([
+    expect(error('agent', 'remove', 'idris', 'more', '--bogus')).toEqual([
       'agentctl',
       'unrecognized arguments: more --bogus',
     ]);
@@ -117,7 +117,7 @@ describe('Privileges', () => {
       ['backup', 'run'],
       ['backup', 'restore', '2026-01-01', 'sara'],
       ['agent', 'add', 'kim', 'kim@example.com'],
-      ['agent', 'remove', 'omar', '--yes'],
+      ['agent', 'remove', 'idris', '--yes'],
       ['agent', 'adopt', 'sara'],
       ['companion', 'create', 'sara', 'helper'],
       ['companion', 'remove', 'sara', 'helper'],
@@ -131,7 +131,7 @@ describe('Privileges', () => {
       ['backup', 'list'],
       ['apply', '--dry-run'],
       ['agent', 'add', 'kim', 'kim@example.com', '--dry-run'],
-      ['agent', 'remove', 'omar'],
+      ['agent', 'remove', 'idris'],
       ['images', 'build'],
     ];
     for (const argv of root) expect([argv, needsRoot(...argv)]).toEqual([argv, true]);

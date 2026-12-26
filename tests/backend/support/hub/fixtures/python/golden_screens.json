@@ -841,7 +841,7 @@
               "at": "NOW-7200",
               "history": [["received", "NOW-7200"]],
               "kind": "in",
-              "label": "Omar",
+              "label": "Idris",
               "seq": 1,
               "state": "received",
               "text": "Can you book a room for the 10:00 sync?"
@@ -853,7 +853,7 @@
                 ["sent", "NOW-6995"]
               ],
               "kind": "message",
-              "label": "Omar",
+              "label": "Idris",
               "seq": 2,
               "state": "sent",
               "text": "Booked: Room 2 at 10:00.",
@@ -865,7 +865,7 @@
               "kind": "final",
               "seq": 3,
               "state": "sent",
-              "text": "Booked Room 2 and told Omar.",
+              "text": "Booked Room 2 and told Idris.",
               "to": "thread"
             },
             {
@@ -901,7 +901,7 @@
           "party": "errand",
           "phase": "answered",
           "poll": null,
-          "requester": "Omar",
+          "requester": "Idris",
           "resumesAt": null,
           "route": null,
           "slack": "https://example.slack.com/archives/C0EXAMPLE/p1",
@@ -1588,8 +1588,8 @@
           "result": "Send: done.",
           "state": "approved",
           "task": "t3",
-          "title": "Send to Omar?",
-          "who": "Omar",
+          "title": "Send to Idris?",
+          "who": "Idris",
           "yes": "Approve"
         },
         {
@@ -1616,8 +1616,8 @@
           "result": "",
           "state": "waiting",
           "task": "",
-          "title": "Omar asks",
-          "who": "Omar",
+          "title": "Idris asks",
+          "who": "Idris",
           "yes": "Approve"
         }
       ],
@@ -1647,7 +1647,7 @@
           "ok": false,
           "task": null,
           "title": "Review result for app#12",
-          "to": "Omar"
+          "to": "Idris"
         },
         {
           "at": "NOW-2500",
@@ -1749,7 +1749,7 @@
           "ok": false,
           "task": null,
           "title": "Review result for app#12",
-          "to": "Omar"
+          "to": "Idris"
         },
         {
           "at": "NOW-2500",
@@ -1783,7 +1783,7 @@
         "companion": "",
         "owner": "",
         "people": {
-          "Omar": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%230d9488'/%3E%3C/svg%3E"
+          "Idris": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%230d9488'/%3E%3C/svg%3E"
         }
       },
       "health": {
@@ -2056,7 +2056,7 @@
           "ok": false,
           "task": null,
           "title": "Review result for app#12",
-          "to": "Omar"
+          "to": "Idris"
         },
         {
           "at": "NOW-2500",
@@ -2118,8 +2118,8 @@
             },
             {
               "avatar": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%230d9488'/%3E%3C/svg%3E",
-              "label": "Omar",
-              "value": "U0OMAR"
+              "label": "Idris",
+              "value": "U0IDRIS"
             }
           ],
           "type": "people",
@@ -2508,7 +2508,7 @@
               "at": "NOW-7200",
               "history": [["received", "NOW-7200"]],
               "kind": "in",
-              "label": "Omar",
+              "label": "Idris",
               "seq": 1,
               "state": "received",
               "text": "Can you book a room for the 10:00 sync?"
@@ -2520,7 +2520,7 @@
                 ["sent", "NOW-6995"]
               ],
               "kind": "message",
-              "label": "Omar",
+              "label": "Idris",
               "seq": 2,
               "state": "sent",
               "text": "Booked: Room 2 at 10:00.",
@@ -2532,7 +2532,7 @@
               "kind": "final",
               "seq": 3,
               "state": "sent",
-              "text": "Booked Room 2 and told Omar.",
+              "text": "Booked Room 2 and told Idris.",
               "to": "thread"
             },
             {
@@ -2568,7 +2568,7 @@
           "party": "errand",
           "phase": "answered",
           "poll": null,
-          "requester": "Omar",
+          "requester": "Idris",
           "resumesAt": null,
           "route": null,
           "slack": "https://example.slack.com/archives/C0EXAMPLE/p1",
@@ -2783,7 +2783,7 @@
           "source": "scout",
           "task": null,
           "title": "Review result for app#12",
-          "to": "Omar"
+          "to": "Idris"
         },
         {
           "at": "NOW-2500",
@@ -2908,8 +2908,8 @@
               "result": "",
               "state": "waiting",
               "task": "",
-              "title": "Omar asks",
-              "who": "Omar",
+              "title": "Idris asks",
+              "who": "Idris",
               "yes": "Approve"
             }
           ],
@@ -4094,7 +4094,7 @@
               "at": "NOW-7200",
               "history": [["received", "NOW-7200"]],
               "kind": "in",
-              "label": "Omar",
+              "label": "Idris",
               "seq": 1,
               "state": "received",
               "text": "Can you book a room for the 10:00 sync?"
@@ -4106,7 +4106,7 @@
                 ["sent", "NOW-6995"]
               ],
               "kind": "message",
-              "label": "Omar",
+              "label": "Idris",
               "seq": 2,
               "state": "sent",
               "text": "Booked: Room 2 at 10:00.",
@@ -4118,7 +4118,7 @@
               "kind": "final",
               "seq": 3,
               "state": "sent",
-              "text": "Booked Room 2 and told Omar.",
+              "text": "Booked Room 2 and told Idris.",
               "to": "thread"
             },
             {
@@ -4154,7 +4154,7 @@
           "party": "errand",
           "phase": "answered",
           "poll": null,
-          "requester": "Omar",
+          "requester": "Idris",
           "resumesAt": null,
           "route": null,
           "slack": "https://example.slack.com/archives/C0EXAMPLE/p1",
@@ -4850,8 +4850,8 @@
           "result": "Send: done.",
           "state": "approved",
           "task": "t3",
-          "title": "Send to Omar?",
-          "who": "Omar",
+          "title": "Send to Idris?",
+          "who": "Idris",
           "yes": "Approve"
         },
         {
@@ -4878,8 +4878,8 @@
           "result": "",
           "state": "waiting",
           "task": "",
-          "title": "Omar asks",
-          "who": "Omar",
+          "title": "Idris asks",
+          "who": "Idris",
           "yes": "Approve"
         }
       ],
@@ -4909,7 +4909,7 @@
           "ok": false,
           "task": null,
           "title": "Review result for app#12",
-          "to": "Omar"
+          "to": "Idris"
         },
         {
           "at": "NOW-2500",
@@ -5011,7 +5011,7 @@
           "ok": false,
           "task": null,
           "title": "Review result for app#12",
-          "to": "Omar"
+          "to": "Idris"
         },
         {
           "at": "NOW-2500",
@@ -5045,7 +5045,7 @@
         "companion": "",
         "owner": "",
         "people": {
-          "Omar": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%230d9488'/%3E%3C/svg%3E"
+          "Idris": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%230d9488'/%3E%3C/svg%3E"
         }
       },
       "health": {
@@ -5318,7 +5318,7 @@
           "ok": false,
           "task": null,
           "title": "Review result for app#12",
-          "to": "Omar"
+          "to": "Idris"
         },
         {
           "at": "NOW-2500",
@@ -5380,8 +5380,8 @@
             },
             {
               "avatar": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%230d9488'/%3E%3C/svg%3E",
-              "label": "Omar",
-              "value": "U0OMAR"
+              "label": "Idris",
+              "value": "U0IDRIS"
             }
           ],
           "type": "people",
@@ -5770,7 +5770,7 @@
               "at": "NOW-7200",
               "history": [["received", "NOW-7200"]],
               "kind": "in",
-              "label": "Omar",
+              "label": "Idris",
               "seq": 1,
               "state": "received",
               "text": "Can you book a room for the 10:00 sync?"
@@ -5782,7 +5782,7 @@
                 ["sent", "NOW-6995"]
               ],
               "kind": "message",
-              "label": "Omar",
+              "label": "Idris",
               "seq": 2,
               "state": "sent",
               "text": "Booked: Room 2 at 10:00.",
@@ -5794,7 +5794,7 @@
               "kind": "final",
               "seq": 3,
               "state": "sent",
-              "text": "Booked Room 2 and told Omar.",
+              "text": "Booked Room 2 and told Idris.",
               "to": "thread"
             },
             {
@@ -5830,7 +5830,7 @@
           "party": "errand",
           "phase": "answered",
           "poll": null,
-          "requester": "Omar",
+          "requester": "Idris",
           "resumesAt": null,
           "route": null,
           "slack": "https://example.slack.com/archives/C0EXAMPLE/p1",
@@ -6045,7 +6045,7 @@
           "source": "scout",
           "task": null,
           "title": "Review result for app#12",
-          "to": "Omar"
+          "to": "Idris"
         },
         {
           "at": "NOW-2500",
@@ -6170,8 +6170,8 @@
               "result": "",
               "state": "waiting",
               "task": "",
-              "title": "Omar asks",
-              "who": "Omar",
+              "title": "Idris asks",
+              "who": "Idris",
               "yes": "Approve"
             }
           ],

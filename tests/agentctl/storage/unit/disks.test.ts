@@ -53,14 +53,14 @@ function sizes(cfg: Cluster, hostGib: number): Record<string, string> {
 describe('DiskSizes: sizes', () => {
   test('auto splits the host after its reserve', () => {
     let cfg = perPerson({ person_size: 'auto', host_reserve: '100G' });
-    expect(sizes(cfg, 500)).toEqual({ 'sara-example-com': '200g', 'omar-example-com': '200g' });
+    expect(sizes(cfg, 500)).toEqual({ 'sara-example-com': '200g', 'idris-example-com': '200g' });
     cfg = perPerson({ person_size: 'auto' }); // 15 % by default
     expect(sizes(cfg, 1000)['sara-example-com']).toBe('425g');
   });
 
   test('auto leaves fixed sizes alone', () => {
-    const cfg = perPerson({ person_size: 'auto', host_reserve: '100G', person_sizes: { 'omar@example.com': '100G' } });
-    expect(sizes(cfg, 500)).toEqual({ 'sara-example-com': '300g', 'omar-example-com': '100g' });
+    const cfg = perPerson({ person_size: 'auto', host_reserve: '100G', person_sizes: { 'idris@example.com': '100G' } });
+    expect(sizes(cfg, 500)).toEqual({ 'sara-example-com': '300g', 'idris-example-com': '100g' });
   });
 
   test('auto with nothing left fails', () => {

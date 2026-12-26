@@ -155,8 +155,8 @@ describe('the firewall', () => {
       );
     }
     const closed = saraSet('false', true);
-    const omar = config.agentIp(closed.agents[1] as config.AgentCfg);
-    expect(tunnelRule(closed)).toContain(`ip saddr != { ${omar} }`);
+    const idris = config.agentIp(closed.agents[1] as config.AgentCfg);
+    expect(tunnelRule(closed)).toContain(`ip saddr != { ${idris} }`);
     expect(tunnelRule(closed)).not.toContain(config.agentIp(closed.agents[0] as config.AgentCfg));
   });
 

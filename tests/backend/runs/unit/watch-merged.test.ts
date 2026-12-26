@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { setPipeline } from '#tests/backend/support/docket/legacy/boards.ts';
 import { boardView, createIssue } from '#tests/backend/support/docket/legacy/issues.ts';
 import {
-  OMAR,
+  IDRIS,
   SARA,
   linkHandlers,
   person,
@@ -16,19 +16,19 @@ import {
 
 const PR = { repo: 'acme/app', number: 7, url: 'https://github.com/acme/app/pull/7' };
 const SARAS = { kind: 'agent', agent: 'sara' } as const;
-const OMARS = { kind: 'agent', agent: 'omar' } as const;
+const IDRISS = { kind: 'agent', agent: 'idris' } as const;
 
 async function setup(pipeline: Parameters<typeof setPipeline>[3] = {}, github = 'Acme/App') {
   const w = world();
-  for (const agent of ['sara', 'omar']) w.ctx.companions.setCompanions(agent, [], [], [{ folder: 'app', github }]);
+  for (const agent of ['sara', 'idris']) w.ctx.companions.setCompanions(agent, [], [], [{ folder: 'app', github }]);
   const made = await teamBoard(w);
   const board = {
     ...made,
     pipeline: await setPipeline(w.ctx, person(SARA), made.id, { repo: 'acme/app', ...pipeline }),
   };
   const ready = w.ctx.boards.statuses(made.id).find((s) => s.role === 'ready')?.id ?? '';
-  const work = async (title: string, assignee: typeof SARAS | typeof OMARS = SARAS) => {
-    const who = assignee === OMARS ? OMAR : SARA; // only an agent's owner starts it
+  const work = async (title: string, assignee: typeof SARAS | typeof IDRISS = SARAS) => {
+    const who = assignee === IDRISS ? IDRIS : SARA; // only an agent's owner starts it
     const issue = await createIssue(w.ctx, person(who), board, { title, status: ready, assignee });
     return { issue, runId: w.ctx.runs.idsOf(issue.id, 1)[0] ?? '' };
   };
@@ -58,7 +58,7 @@ describe('the offer to watch merged work', () => {
     expect(await watcher(w, board.key, issue.id, SARA)).toBe('');
     await merged(w, runId);
     expect(await watcher(w, board.key, issue.id, SARA)).toBe('sara');
-    expect(await watcher(w, board.key, issue.id, OMAR)).toBe('');
+    expect(await watcher(w, board.key, issue.id, IDRIS)).toBe('');
   });
 
   test('is not made for a repository the agent does not have', async () => {
@@ -92,10 +92,10 @@ describe('a board that watches merged work', () => {
 
   test('leaves another agent’s runs to their owner’s tap', async () => {
     const { w, board, work } = await setup({ watch: true });
-    const { issue, runId } = await work('Omar’s', OMARS);
-    await merged(w, runId, 'omar');
+    const { issue, runId } = await work('Idris’s', IDRISS);
+    await merged(w, runId, 'idris');
     expect(asked(w)).toEqual([]);
-    expect(await watcher(w, board.key, issue.id, OMAR)).toBe('omar');
+    expect(await watcher(w, board.key, issue.id, IDRIS)).toBe('idris');
   });
 
   test('never asks for a followed run', async () => {
@@ -109,6 +109,6 @@ describe('a board that watches merged work', () => {
   test('takes the setter’s agent when none is picked, and needs one', async () => {
     const { w, board } = await setup();
     expect((await setPipeline(w.ctx, person(SARA), board.id, { watch: true })).agent).toBe('sara');
-    await refused(setPipeline(w.ctx, person(OMAR), board.id, { watch: false }), 'board');
+    await refused(setPipeline(w.ctx, person(IDRIS), board.id, { watch: false }), 'board');
   });
 });

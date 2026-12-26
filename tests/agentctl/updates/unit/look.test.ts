@@ -49,14 +49,14 @@ async function warnings(steps: StepsApi): Promise<void> {
         'pepper: template conflict: apps/companion/src/main.ts; its agent was asked to merge it (sara)',
       ]);
       yield* steps.run('agents', Effect.succeed(3), (n) => `${n}/4 healthy, 1 waits (busy)`);
-      yield* steps.note('omar is busy (a T3 turn runs): its update waits for the next run');
+      yield* steps.note('idris is busy (a T3 turn runs): its update waits for the next run');
       yield* steps.done('rolled out in 47s · rollback armed', [
         {
           what: 'sara was asked to merge its new template for pepper: check it went in',
           run: 'https://hub.example.com/companions/pepper',
         },
         {
-          what: 'omar still busy: the update waits for the next run, or restart now',
+          what: 'idris still busy: the update waits for the next run, or restart now',
           run: 'agentctl update --resume',
         },
       ]);

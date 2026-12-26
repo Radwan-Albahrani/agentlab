@@ -15,7 +15,7 @@ describe('keyMatches', () => {
     const file = join(dir, 'key');
     writeFileSync(file, 'k-sara\n');
     expect(keyMatches(file, 'k-sara')).toBe(true);
-    expect(keyMatches(file, 'k-omar')).toBe(false);
+    expect(keyMatches(file, 'k-idris')).toBe(false);
   });
 
   test('lets nobody in without a key file, or with an empty one', () => {

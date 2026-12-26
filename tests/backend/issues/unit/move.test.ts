@@ -19,7 +19,7 @@ import {
   moveIssues,
   saveLink,
 } from '#tests/backend/support/docket/legacy/issues.ts';
-import { OMAR, SARA, person, refused, teamBoard } from '#tests/backend/support/docket/helpers.ts';
+import { IDRIS, SARA, person, refused, teamBoard } from '#tests/backend/support/docket/helpers.ts';
 import { boardOf, push, setKey, setup } from '#tests/backend/support/docket/linear-fake.ts';
 
 async function boards() {
@@ -71,8 +71,8 @@ describe('moving issues to another board', () => {
     const s = await boards();
     const ops = await teamBoard(s.w, 'OPS');
     const issue = await createIssue(s.w.ctx, person(SARA), ops, { title: 'Passkeys' });
-    await comment(s.w.ctx, person(SARA), issue.id, '@omar a look?');
-    const mention = () => inbox(s.w.ctx, OMAR).items.filter((n) => n.kind === 'mention');
+    await comment(s.w.ctx, person(SARA), issue.id, '@idris a look?');
+    const mention = () => inbox(s.w.ctx, IDRIS).items.filter((n) => n.kind === 'mention');
     expect(mention()).toMatchObject([{ issue: 'OPS-1', board: 'OPS' }]);
     await moveIssues(s.w.ctx, person(SARA), [issue.id], 'ENG');
     expect(mention()).toMatchObject([{ issue: 'ENG-1', board: 'ENG', title: 'Passkeys' }]);
@@ -83,12 +83,12 @@ describe('moving issues to another board', () => {
   test('the caller edits both boards; an issue its agent is working on stays, saying why', async () => {
     const s = await boards();
     await setPipeline(s.w.ctx, person(SARA), s.team.id, { repo: 'acme/app' });
-    const omarsOwn = createBoard(s.w.ctx, person(OMAR), 'private', 'OMAR', 'Omar’s');
+    const idrissOwn = createBoard(s.w.ctx, person(IDRIS), 'private', 'IDRIS', 'Idris’s');
     const issue = await createIssue(s.w.ctx, person(SARA), s.team, {
       title: 'Running',
       assignee: { kind: 'agent', agent: 'sara' },
     });
-    await refused(moveIssues(s.w.ctx, person(SARA), [issue.id], omarsOwn.key), 'No such board');
+    await refused(moveIssues(s.w.ctx, person(SARA), [issue.id], idrissOwn.key), 'No such board');
     const ready = s.w.ctx.boards.statuses(s.team.id).find((x) => x.role === 'ready')?.id ?? '';
     await moveIssue(s.w.ctx, person(SARA), issue.id, ready);
     const still = await createIssue(s.w.ctx, person(SARA), s.team, { title: 'Idle' });
@@ -102,20 +102,20 @@ describe('moving issues to another board', () => {
 
   test('an agent assignee goes along only when its owner is on the target board', async () => {
     const s = await boards();
-    const omars = await createIssue(s.w.ctx, person(SARA), s.team, {
-      title: 'Omar’s agent',
-      assignee: { kind: 'agent', agent: 'omar' },
+    const idriss = await createIssue(s.w.ctx, person(SARA), s.team, {
+      title: 'Idris’s agent',
+      assignee: { kind: 'agent', agent: 'idris' },
     });
     const saras = await createIssue(s.w.ctx, person(SARA), s.team, {
       title: 'Sara’s agent',
       assignee: { kind: 'agent', agent: 'sara' },
     });
-    const results = await moveIssues(s.w.ctx, person(SARA), [omars.id, saras.id], 'SARA');
+    const results = await moveIssues(s.w.ctx, person(SARA), [idriss.id, saras.id], 'SARA');
     expect(results.map((r) => [r.moved, r.why])).toEqual([
       [true, 'its assignee is not on the board'],
       [true, ''],
     ]);
-    expect(s.w.ctx.issues.get(omars.id).assignee).toBeNull();
+    expect(s.w.ctx.issues.get(idriss.id).assignee).toBeNull();
     expect(s.w.ctx.issues.get(saras.id).assignee).toEqual({ kind: 'agent', agent: 'sara' });
   });
 

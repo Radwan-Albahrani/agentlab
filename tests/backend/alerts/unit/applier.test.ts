@@ -645,14 +645,14 @@ describe('the disk budget and agents disks', () => {
           { agent: 'sara', path: '', bytes: 60 * GB },
           { agent: 'sara', path: 'home', bytes: 55 * GB },
           { agent: 'sara', path: 'home/.cache', bytes: 40 * GB },
-          { agent: 'omar', path: '', bytes: 20 * GB },
+          { agent: 'idris', path: '', bytes: 20 * GB },
         ],
       },
     };
     const got = alerts.apply(file, alerts.storageReadings(usage, file, fake.cfg, false, t), t);
     expect(got.map((n) => [n.key, n.title])).toEqual([['storage:/srv/pool', 'The pool disk is 86% full']]);
     expect(got[0]?.body).toBe(
-      '14 GB left. Most of it: sara home/.cache 40 GB, omar folder 20 GB. Agents on it: sara, omar.',
+      '14 GB left. Most of it: sara home/.cache 40 GB, idris folder 20 GB. Agents on it: sara, idris.',
     );
   });
 
@@ -680,7 +680,7 @@ describe('the disk budget and agents disks', () => {
     fake.cfg = { ...fake.cfg, host_agent: { id: 'host', folder } };
     fake.answer = (cmd) =>
       cmd[1] === 'ps'
-        ? { code: 0, out: cmd.some((c) => c.endsWith('agentlab-agent-sara')) ? 'c-sara\n' : 'c-omar\n' }
+        ? { code: 0, out: cmd.some((c) => c.endsWith('agentlab-agent-sara')) ? 'c-sara\n' : 'c-idris\n' }
         : accountsAnswer({ chat: 'newest', own: false });
     saveUsage(host.store, { budget: budgetAt(97, t) }); // usage.json keeps epoch seconds
     const first = await check(host, NO_MEMORY, t);
@@ -688,7 +688,7 @@ describe('the disk budget and agents disks', () => {
     const told = fake.calls.filter((c) => c.cmd.at(-1)?.endsWith('/api/t3/notice'));
     expect(told.map((c) => [c.cmd.slice(0, 6).join(' '), c.cmd.at(-1)])).toEqual([
       ['docker exec -i -u agent c-sara', 'http://127.0.0.1:8790/api/t3/notice'],
-      ['docker exec -i -u agent c-omar', 'http://127.0.0.1:8790/api/t3/notice'],
+      ['docker exec -i -u agent c-idris', 'http://127.0.0.1:8790/api/t3/notice'],
       ['curl -sS --max-time 60 -H @-', `http://${HOST_AGENT_ADDRESS}:8790/api/t3/notice`],
     ]); // the host agent's on the host's side of the edge network
     const at = told[0]?.cmd.indexOf('--data-binary') ?? -2;
@@ -751,7 +751,7 @@ describe('the disk budget and agents disks', () => {
       cmd[1] === 'ps' ? { code: 0, out: 'c-1\n' } : accountsAnswer({ chat: 'owner', own: false });
     const t = Date.now();
     const file = load(fake.host);
-    file.chats = { 'sara:storage': 'closed', 'omar:storage': 'closed' };
+    file.chats = { 'sara:storage': 'closed', 'idris:storage': 'closed' };
     fake.host.store.dump('alerts.json', file);
     saveUsage(fake.host.store, { at: t, budget: budgetAt(40, t, diskOf(120 * GB, 0.17 * 120 * GB)) });
     await check(fake.host, NO_MEMORY, t);

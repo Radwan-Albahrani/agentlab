@@ -130,8 +130,8 @@ describe('reading the apps', () => {
   });
 
   test('twins never link: the name is counted as ambiguous', () => {
-    sync(SLACK, [entry('U1', 'Omar Haddad'), entry('U2', 'Omar Haddad')]);
-    sync(WHATSAPP, [wa('491700000003', 'Omar Haddad')]);
+    sync(SLACK, [entry('U1', 'Idris Haddad'), entry('U2', 'Idris Haddad')]);
+    sync(WHATSAPP, [wa('491700000003', 'Idris Haddad')]);
     expect(page().people).toHaveLength(3);
     expect(page().ambiguous).toBe(0); // no one of them matters yet
     list.heard(SLACK, 'U1', 5_000);
@@ -244,8 +244,8 @@ describe("the owner's choices are facts the matcher never overrides", () => {
 
 describe('suggestions', () => {
   beforeEach(() => {
-    sync(SLACK, [entry('U1', 'Omar Haddad')]);
-    sync(WHATSAPP, [wa('491700000007', 'Omar')]);
+    sync(SLACK, [entry('U1', 'Idris Haddad')]);
+    sync(WHATSAPP, [wa('491700000007', 'Idris')]);
     list.heard(SLACK, 'U1', 5_000); // a suggestion is for people who matter
   });
 
@@ -261,14 +261,14 @@ describe('suggestions', () => {
   test('turned down, it never comes back', () => {
     const [s] = page().suggestions;
     list.act({ do: 'dismiss', a: s?.a.id as string, b: s?.b.id as string }, at());
-    sync(WHATSAPP, [wa('491700000007', 'Omar', { handle: 'o' })]);
+    sync(WHATSAPP, [wa('491700000007', 'Idris', { handle: 'o' })]);
     expect(page().suggestions).toEqual([]);
     expect(page().people).toHaveLength(2);
   });
 
   test('what was seen in use is a suggestion, with its reason; seen twice is one', () => {
-    sync(SLACK, [entry('U1', 'Omar Haddad'), entry('U2', 'Sara Khan')]);
-    sync(WHATSAPP, [wa('491700000007', 'Omar'), wa('491700000008', 'Sally K')]);
+    sync(SLACK, [entry('U1', 'Idris Haddad'), entry('U2', 'Sara Khan')]);
+    sync(WHATSAPP, [wa('491700000007', 'Idris'), wa('491700000008', 'Sally K')]);
     list.seen({ channel: SLACK, id: 'U2' }, { channel: WHATSAPP, id: '491700000008@s.whatsapp.net' }, 'sent-on', at());
     list.seen({ channel: WHATSAPP, id: '491700000008@s.whatsapp.net' }, { channel: SLACK, id: 'U2' }, 'sent-on', at());
     expect(
@@ -277,7 +277,7 @@ describe('suggestions', () => {
         .sort(),
     ).toEqual(['partial', 'sent-on']);
     // it survives the book being read again
-    sync(SLACK, [entry('U1', 'Omar Haddad'), entry('U2', 'Sara Khan', { handle: 'sk' })]);
+    sync(SLACK, [entry('U1', 'Idris Haddad'), entry('U2', 'Sara Khan', { handle: 'sk' })]);
     expect(
       page()
         .suggestions.map((s) => s.reason)
@@ -286,7 +286,7 @@ describe('suggestions', () => {
   });
 
   test('seen of people who are one, apart or unknown is ignored', () => {
-    list.act({ do: 'dismiss', a: personOf('Omar Haddad').id, b: personOf('Omar').id }, at());
+    list.act({ do: 'dismiss', a: personOf('Idris Haddad').id, b: personOf('Idris').id }, at());
     list.seen(
       { channel: SLACK, id: 'U1' },
       { channel: WHATSAPP, id: '491700000007@s.whatsapp.net' },
@@ -299,29 +299,29 @@ describe('suggestions', () => {
 });
 
 describe('whom a name means', () => {
-  const OMAR_SLACK: [string, string] = [SLACK, 'U1'];
-  const OMAR_WA = '491700000007@s.whatsapp.net';
+  const IDRIS_SLACK: [string, string] = [SLACK, 'U1'];
+  const IDRIS_WA = '491700000007@s.whatsapp.net';
   beforeEach(() => {
-    sync(SLACK, [entry('U1', 'Omar Haddad', { phone: '+49 170 0000007' }), entry('U2', 'Sara Khan')]);
-    sync(WHATSAPP, [wa('491700000007', 'Omar H'), wa('491700000008', 'Sara Khan'), wa('491700000009', 'Alex Rivera')]);
+    sync(SLACK, [entry('U1', 'Idris Haddad', { phone: '+49 170 0000007' }), entry('U2', 'Sara Khan')]);
+    sync(WHATSAPP, [wa('491700000007', 'Idris H'), wa('491700000008', 'Sara Khan'), wa('491700000009', 'Alex Rivera')]);
   });
 
   test('the task’s own app first', () => {
-    const [m] = ask('Omar Haddad', { own: SLACK }).matches;
+    const [m] = ask('Idris Haddad', { own: SLACK }).matches;
     expect(m?.pick).toMatchObject({ app: 'slack', id: 'U1' });
     expect(m?.via).toBe('task');
     expect(m?.apps.map((a) => a.app)).toEqual(['slack', 'whatsapp']);
   });
 
   test('the person is found by any of their names, and goes where the task is', () => {
-    const [m] = ask('Omar H', { own: WHATSAPP }).matches;
-    expect(m?.name).toBe('Omar Haddad');
-    expect(m?.pick).toMatchObject({ app: 'whatsapp', id: OMAR_WA });
+    const [m] = ask('Idris H', { own: WHATSAPP }).matches;
+    expect(m?.name).toBe('Idris Haddad');
+    expect(m?.pick).toMatchObject({ app: 'whatsapp', id: IDRIS_WA });
   });
 
   test('"on" forces an app, and a person with none there is a match with nowhere to write', () => {
-    expect(ask('Omar Haddad', { own: SLACK, on: 'whatsapp' }).matches[0]).toMatchObject({
-      pick: { app: 'whatsapp', id: OMAR_WA },
+    expect(ask('Idris Haddad', { own: SLACK, on: 'whatsapp' }).matches[0]).toMatchObject({
+      pick: { app: 'whatsapp', id: IDRIS_WA },
       via: 'on',
     });
     sync(TELEGRAM, []);
@@ -347,7 +347,7 @@ describe('whom a name means', () => {
   });
 
   test('a name the own app has once wins even when another app has two of it', () => {
-    sync(WHATSAPP, [wa('491700000008', 'Sara Khan'), wa('491700000010', 'Sara Ahmed'), wa('491700000007', 'Omar H')]);
+    sync(WHATSAPP, [wa('491700000008', 'Sara Khan'), wa('491700000010', 'Sara Ahmed'), wa('491700000007', 'Idris H')]);
     const found = ask('Sara', { own: SLACK }).matches;
     expect(found).toHaveLength(1);
     expect(found[0]?.pick).toMatchObject({ app: 'slack', id: 'U2' });
@@ -355,7 +355,7 @@ describe('whom a name means', () => {
 
   test('several people of a name are several matches, each one person with the apps they are on', () => {
     sync(WHATSAPP, [
-      wa('491700000007', 'Omar H'),
+      wa('491700000007', 'Idris H'),
       wa('491700000008', 'Sara Khan'),
       wa('491700000010', 'Sara Ahmed'),
       wa('491700000011', 'Sara Mourad'),
@@ -376,47 +376,47 @@ describe('whom a name means', () => {
 
   test('a person is named by @handle, by id, or by the ref the agent was given', () => {
     sync(SLACK, [
-      entry('U1', 'Omar Haddad', { handle: 'omar.haddad', phone: '+49 170 0000007' }),
+      entry('U1', 'Idris Haddad', { handle: 'idris.haddad', phone: '+49 170 0000007' }),
       entry('U2', 'Sara Khan'),
     ]);
-    expect(ask('@omar.haddad', { own: SLACK }).matches[0]?.name).toBe('Omar Haddad');
-    const id = personOf('Omar Haddad').id;
+    expect(ask('@idris.haddad', { own: SLACK }).matches[0]?.name).toBe('Idris Haddad');
+    const id = personOf('Idris Haddad').id;
     expect(PERSON_REF.test(`person:${id}`)).toBe(true);
-    expect(ask(`person:${id}`, { own: WHATSAPP }).matches[0]?.pick).toMatchObject({ app: 'whatsapp', id: OMAR_WA });
+    expect(ask(`person:${id}`, { own: WHATSAPP }).matches[0]?.pick).toMatchObject({ app: 'whatsapp', id: IDRIS_WA });
     expect(ask('person:p000000000000').matches).toEqual([]);
   });
 
   test('a name the list does not know matches no one', () => {
     expect(ask('Nobody At All', { own: SLACK }).matches).toEqual([]);
-    expect(OMAR_SLACK).toHaveLength(2);
+    expect(IDRIS_SLACK).toHaveLength(2);
   });
 });
 
 describe('the counts', () => {
   test('a full name is never someone with only a part of it, and is found where its al- is written apart', () => {
-    sync(SLACK, [entry('U1', 'Omar Al-Khatib')]);
+    sync(SLACK, [entry('U1', 'Idris Al-Najjar')]);
     sync(WHATSAPP, [
-      wa('491700000021', 'Omar'),
+      wa('491700000021', 'Idris'),
       wa('491700000022', 'O'),
       wa('491700000023', '~O'),
-      wa('491700000024', 'عمر'),
+      wa('491700000024', 'ادريس'),
     ]);
-    const found = ask('Omar Alkhatib', { own: WHATSAPP }).matches;
-    expect(found.map((m) => [m.name, m.pick?.app])).toEqual([['Omar Al-Khatib', 'slack']]);
-    expect(ask('Omar Alkhatib', { own: SLACK, on: 'whatsapp' }).matches).toEqual([]);
+    const found = ask('Idris Alnajjar', { own: WHATSAPP }).matches;
+    expect(found.map((m) => [m.name, m.pick?.app])).toEqual([['Idris Al-Najjar', 'slack']]);
+    expect(ask('Idris Alnajjar', { own: SLACK, on: 'whatsapp' }).matches).toEqual([]);
   });
 
   test('are what the matcher finds, counts only', () => {
     sync(SLACK, [
       entry('U1', 'Rami Haddad', { phone: '+49 170 1234567' }),
       entry('U2', 'Lena Park'),
-      entry('U3', 'Omar Haddad'),
+      entry('U3', 'Idris Haddad'),
     ]);
     sync(WHATSAPP, [
       wa('491701234567', 'Rami'),
       wa('491700000002', 'Lena Park'),
-      wa('491700000003', 'Omar Haddad'),
-      wa('491700000004', 'Omar Haddad'),
+      wa('491700000003', 'Idris Haddad'),
+      wa('491700000004', 'Idris Haddad'),
     ]);
     expect(list.counts()).toEqual({ identities: 7, people: 5, certain: 1, auto: 1, suggested: 0, ambiguous: 1 });
   });
@@ -506,10 +506,10 @@ describe('who is listed', () => {
     sync(SLACK, [
       entry('U1', 'Sara Khan'),
       entry('U2', 'Dana Cole'),
-      entry('U3', 'Omar Haddad'),
-      entry('U4', 'Omar Haddad'),
+      entry('U3', 'Idris Haddad'),
+      entry('U4', 'Idris Haddad'),
     ]);
-    sync(WHATSAPP, [wa('491700000005', 'Omar Haddad')]);
+    sync(WHATSAPP, [wa('491700000005', 'Idris Haddad')]);
     expect(list.page().ambiguous).toBe(0);
     list.heard(SLACK, 'U3', 5_000);
     expect(list.page().ambiguous).toBe(1);

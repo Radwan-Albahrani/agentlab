@@ -337,7 +337,7 @@ test('Needs you also lists a conversation that stalled or failed lately and a me
     ended: stamp(Date.now() - 4 * DAY),
   });
   store.newTask('C1', '4.1', 'T4', 'Still working', 'f4', '4.1', null, ROUTE, { phase: 'working' });
-  COMP.sent({ source: 'review', to: 'Omar', title: 'Review result for app#12', ok: false, why: 'not_in_channel' });
+  COMP.sent({ source: 'review', to: 'Idris', title: 'Review result for app#12', ok: false, why: 'not_in_channel' });
   COMP.sent({ source: 'message', to: 'Sara', title: 'Message to Sara', task: keyOf(stalled), ok: false });
   COMP.sent({ source: 'message', to: 'Sara', title: 'Message to Sara', task: keyOf(stalled), text: 'again' }); // made up for
   await digest.write('daily');
@@ -345,7 +345,7 @@ test('Needs you also lists a conversation that stalled or failed lately and a me
   expect(facts?.needs).toEqual([
     'Stuck: The usage limit',
     'Failed: The failed run',
-    'Not sent to Omar: Review result for app#12 (not_in_channel)',
+    'Not sent to Idris: Review result for app#12 (not_in_channel)',
   ]);
 });
 

@@ -42,11 +42,11 @@ async function until<T>(read: () => Promise<T>, ok: (value: T) => boolean, ms = 
 
 const idOf = (d: DispatchData): string => ('runId' in d.input ? d.input.runId : d.input.mentionId);
 
-const stop = (runId: string, agent = 'omar'): DispatchData => ({
+const stop = (runId: string, agent = 'idris'): DispatchData => ({
   call: 'stopRun',
   agent,
   issue: `issue-${runId}`,
-  input: { runId, by: 'person:omar@example.com' },
+  input: { runId, by: 'person:idris@example.com' },
 });
 
 describe.skipIf(!socket)('on a real queue', () => {
@@ -168,10 +168,10 @@ describe.skipIf(!socket)('on a real queue', () => {
       async () => (await jobs.find('stop-r1'))?.view,
       (v) => v?.state === 'retrying',
     );
-    expect(retrying).toMatchObject({ state: 'retrying', attempt: 1, failedReason: 'omar isn’t reachable right now' });
+    expect(retrying).toMatchObject({ state: 'retrying', attempt: 1, failedReason: 'idris isn’t reachable right now' });
     expect((await jobs.ofIssue('issue-r1')).map((v) => v.id)).toEqual(['stop-r1']);
-    reachable.add('omar');
-    await Effect.runPromise(docket.promote('omar'));
+    reachable.add('idris');
+    await Effect.runPromise(docket.promote('idris'));
     await until(
       async () => (await jobs.find('stop-r1'))?.view.state,
       (s) => s === 'completed',
@@ -184,7 +184,7 @@ describe.skipIf(!socket)('on a real queue', () => {
   test('a start tried again after it went through is a new job', async () => {
     const start: DispatchData = {
       call: 'startRun',
-      agent: 'omar',
+      agent: 'idris',
       issue: 'issue-r2',
       input: {
         runId: 'r2',
@@ -203,7 +203,7 @@ describe.skipIf(!socket)('on a real queue', () => {
         earlier: [],
       },
     };
-    reachable.add('omar');
+    reachable.add('idris');
     await jobs.dispatch(start);
     await until(
       async () => (await jobs.find('start-r2'))?.view.state,
@@ -227,7 +227,7 @@ describe.skipIf(!socket)('on a real queue', () => {
     expect(failed).toMatchObject({ state: 'failed', attempt: 1, failedReason: 'sara turned it down: No run r2.' });
     expect(gaveUp).toEqual([['r2', 'sara turned it down: No run r2.']]); // its last try: the issue shows it
     expect((await jobs.failedFor(['sara'])).map((j) => [j.view.id, j.issue])).toEqual([['stop-r2', 'issue-r2']]);
-    expect(await jobs.failedFor(['omar'])).toEqual([]);
+    expect(await jobs.failedFor(['idris'])).toEqual([]);
     expect((await jobs.list('failed')).map((j) => [j.view.id, j.agent, j.issue])).toEqual([
       ['stop-r2', 'sara', 'issue-r2'],
     ]);
@@ -275,10 +275,10 @@ describe.skipIf(!socket)('on a real queue', () => {
   });
 
   test('a merge’s yes waits its Undo window; an undo inside it removes it, after it is too late', async () => {
-    await jobs.mergeOk('m1', 'person:omar@example.com', 60_000);
+    await jobs.mergeOk('m1', 'person:idris@example.com', 60_000);
     expect(await jobs.undoMerge('m1')).toBe(true);
     expect(await jobs.undoMerge('m1')).toBe(false);
-    await jobs.mergeOk('m2', 'person:omar@example.com', 100);
+    await jobs.mergeOk('m2', 'person:idris@example.com', 100);
     await until(
       () => Promise.resolve(merged),
       (m) => m.includes('m2'),

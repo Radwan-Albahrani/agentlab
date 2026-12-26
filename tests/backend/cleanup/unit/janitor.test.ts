@@ -246,7 +246,7 @@ test('each mounted disk is trimmed once', async () => {
   fake.answer = () => ({ code: 0, out: '/p/sara: 3 GiB trimmed' });
   const base = fake.cfg.agents[0];
   if (!base) throw new Error('no agent');
-  const agents = ['/p/sara', '/p/sara', '/p/omar', ''].map((u, i) => ({ ...base, id: `a${i}`, storage_unit: u }));
+  const agents = ['/p/sara', '/p/sara', '/p/idris', ''].map((u, i) => ({ ...base, id: `a${i}`, storage_unit: u }));
   const trimmed = await Effect.runPromise(
     parts(fake.host).tidy.trim({ agents }, false, (p) => Effect.succeed(p === '/p/sara')),
   );

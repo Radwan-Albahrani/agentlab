@@ -47,7 +47,7 @@ exports[`frames warnings and what to do next at 80 columns 1`] = `
   ! pepper: template conflict: apps/companion/src/main.ts; its agent was asked
     to merge it (sara)
 ✓ agents                                        3/4 healthy, 1 waits (busy) · 1s
-  ! omar is busy (a T3 turn runs): its update waits for the next run
+  ! idris is busy (a T3 turn runs): its update waits for the next run
 ╭──────────────────────────────────────────────────────────────────────────────╮
 │                      rolled out in 47s · rollback armed                      │
 ╰──────────────────────────────────────────────────────────────────────────────╯
@@ -55,7 +55,7 @@ exports[`frames warnings and what to do next at 80 columns 1`] = `
 Next
 → sara was asked to merge its new template for pepper: check it went in
   https://hub.example.com/companions/pepper
-→ omar still busy: the update waits for the next run, or restart now
+→ idris still busy: the update waits for the next run, or restart now
   agentctl update --resume
 "
 `;
@@ -68,7 +68,7 @@ exports[`frames warnings and what to do next at 80 columns 2`] = `
   ⎋[33m!⎋[0m ⎋[33mpepper: template conflict: apps/companion/src/main.ts; its agent was asked⎋[0m
     ⎋[33mto merge it (sara)⎋[0m
 ⎋[32m✓⎋[0m ⎋[39magents⎋[0m                                        ⎋[1;32m3/4 healthy, 1 waits (busy)⎋[0m⎋[2m · 1s⎋[0m
-  ⎋[33m!⎋[0m ⎋[33momar is busy (a T3 turn runs): its update waits for the next run⎋[0m
+  ⎋[33m!⎋[0m ⎋[33midris is busy (a T3 turn runs): its update waits for the next run⎋[0m
 ⎋[32m╭──────────────────────────────────────────────────────────────────────────────╮⎋[0m
 ⎋[32m│⎋[0m                      ⎋[1;32mrolled out in 47s · rollback armed⎋[0m                      ⎋[32m│⎋[0m
 ⎋[32m╰──────────────────────────────────────────────────────────────────────────────╯⎋[0m
@@ -76,7 +76,7 @@ exports[`frames warnings and what to do next at 80 columns 2`] = `
 ⎋[1mNext⎋[0m
 ⎋[32m→⎋[0m sara was asked to merge its new template for pepper: check it went in
   ⎋[1;32mhttps://hub.example.com/companions/pepper⎋[0m
-⎋[32m→⎋[0m omar still busy: the update waits for the next run, or restart now
+⎋[32m→⎋[0m idris still busy: the update waits for the next run, or restart now
   ⎋[1;32magentctl update --resume⎋[0m
 "
 `;
@@ -163,7 +163,7 @@ exports[`frames warnings and what to do next at 60 columns 1`] = `
   ! pepper: template conflict: apps/companion/src/main.ts;
     its agent was asked to merge it (sara)
 ✓ agents                    3/4 healthy, 1 waits (busy) · 1s
-  ! omar is busy (a T3 turn runs): its update waits for the
+  ! idris is busy (a T3 turn runs): its update waits for the
     next run
 ╭──────────────────────────────────────────────────────────╮
 │            rolled out in 47s · rollback armed            │
@@ -173,7 +173,7 @@ Next
 → sara was asked to merge its new template for pepper:
   check it went in
   https://hub.example.com/companions/pepper
-→ omar still busy: the update waits for the next run, or
+→ idris still busy: the update waits for the next run, or
   restart now
   agentctl update --resume
 "
@@ -188,7 +188,7 @@ exports[`frames warnings and what to do next at 60 columns 2`] = `
   ⎋[33m!⎋[0m ⎋[33mpepper: template conflict: apps/companion/src/main.ts;⎋[0m
     ⎋[33mits agent was asked to merge it (sara)⎋[0m
 ⎋[32m✓⎋[0m ⎋[39magents⎋[0m                    ⎋[1;32m3/4 healthy, 1 waits (busy)⎋[0m⎋[2m · 1s⎋[0m
-  ⎋[33m!⎋[0m ⎋[33momar is busy (a T3 turn runs): its update waits for the⎋[0m
+  ⎋[33m!⎋[0m ⎋[33midris is busy (a T3 turn runs): its update waits for the⎋[0m
     ⎋[33mnext run⎋[0m
 ⎋[32m╭──────────────────────────────────────────────────────────╮⎋[0m
 ⎋[32m│⎋[0m            ⎋[1;32mrolled out in 47s · rollback armed⎋[0m            ⎋[32m│⎋[0m
@@ -198,7 +198,7 @@ exports[`frames warnings and what to do next at 60 columns 2`] = `
 ⎋[32m→⎋[0m sara was asked to merge its new template for pepper:
   check it went in
   ⎋[1;32mhttps://hub.example.com/companions/pepper⎋[0m
-⎋[32m→⎋[0m omar still busy: the update waits for the next run, or
+⎋[32m→⎋[0m idris still busy: the update waits for the next run, or
   restart now
   ⎋[1;32magentctl update --resume⎋[0m
 "

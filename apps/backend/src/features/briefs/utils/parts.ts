@@ -257,7 +257,7 @@ function onAnotherApp(owner: string): string {
   if (apps.length < 2) return '';
   return (
     ` To reach someone on another chat app (${apps.map((a) => `"${a}"`).join(', ')}), add "on":` +
-    ` {"to": "Omar", "on": "whatsapp"}; on WhatsApp the message goes out as ${owner}'s own number and you only` +
+    ` {"to": "Idris", "on": "whatsapp"}; on WhatsApp the message goes out as ${owner}'s own number and you only` +
     ' see their answer if they use its Reply on it. Without "on", a person is found in the owner\'s people list and the' +
     ' message goes to the app this task is on if they are there, else where they last talked, else their only app (the' +
     ' receipt says which); when it can\'t tell, it asks you to write "on", or "person:<id>" as "to" for one of several' +
@@ -285,7 +285,7 @@ export function sending(
     `\n"owner" (where listed above) posts only to ${owner}, privately, and never reaches anyone else. "thread" posts` +
     " in this conversation's own thread: everyone who reads that thread reads it, so it is private only where the list" +
     ' above says it is. To message someone else, "to" is their name, id, @mention or email address. A mention in a message you read comes with' +
-    ' its id, "@Omar Haddad (U0000000003)": write that id (or the @mention) as "to" to reach exactly that person.' +
+    ' its id, "@Idris Haddad (U0000000003)": write that id (or the @mention) as "to" to reach exactly that person.' +
     ' When a name matches several people, the refusal lists each with its id: write the id.' +
     onAnotherApp(owner) +
     `\nFiles: any message can carry them, whoever it is to. Save each file in ${box}/ first, then list just` +

@@ -52,7 +52,7 @@ Ask the person first; these choices shape everything and aren't yours to guess:
   explains each.
 - **The address** (`--domain`, and `--hub-domain` for the dashboard). On Cloudflare keep both one level under the zone
   (`agents.example.com`, `agents-hub.example.com`). For `me`, `tailnet` and `netbird` the machine's own name is the default.
-- **Who gets agents** (`--people "sara@example.com=2, omar@example.com"`; for `me`, `--agents "work, personal"`). The
+- **Who gets agents** (`--people "sara@example.com=2, idris@example.com"`; for `me`, `--agents "work, personal"`). The
   admin is a person too: ask how many agents they want for themselves, since being admin only adds the right to see
   everyone else's status (opening their agents is off unless `[auth] admin_open_agents = true`).
 - Optionally: `--storage per-person` (a capped disk per person, the default when several people share it),

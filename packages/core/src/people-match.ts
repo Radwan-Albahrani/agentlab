@@ -1,7 +1,7 @@
 // Who is the same person across the chat apps. Pure and deterministic (no model, no I/O): the owner's address book is
 // read by this function alone. People are linked by what is certain (the same number or email), by what is likely (the
 // same full name, alone on both sides, with no number or email that disagrees) and suggested by what is partial (a
-// name's part, an initial) or seen (the owner wrote "Omar on WhatsApp" in a task about Slack's Omar). A name that two
+// name's part, an initial) or seen (the owner wrote "Idris on WhatsApp" in a task about Slack's Idris). A name that two
 // people in one app share never links anyone. The owner's own choices (together, apart) are facts it never overrides.
 import { compareNames, nameOf, parsePhone, type Name, type NameMatch, type Phone, type Word } from './people-names.ts';
 

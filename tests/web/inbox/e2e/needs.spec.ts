@@ -84,10 +84,10 @@ test('needs you: what is working, what to decide, what else waits and what is wo
   );
   await expect(working.getByRole('link', { name: /^admin\b/ })).toHaveAttribute('href', '/agents/admin');
   const asks = decisionsList(page).getByRole('listitem');
-  // what keeps someone waiting, oldest first: Sara's post, then Omar's request
+  // what keeps someone waiting, oldest first: Sara's post, then Idris's request
   await expect(asks.nth(0)).toContainText('Post this?');
   await expect(asks.nth(0)).toContainText('For Sara');
-  await expect(asks.nth(1)).toContainText('Omar asks');
+  await expect(asks.nth(1)).toContainText('Idris asks');
   const also = main.getByRole('group', { name: 'Also waiting' });
   await expect(also.getByRole('link', { name: /disk 83% full/ })).toHaveAttribute('href', '/storage');
   // agentlab's disk budget, the one number the Storage page leads with
@@ -257,9 +257,9 @@ test('decide on a desktop: Send holds with an Undo, and keys move, send and decl
   // J moves to the next decision, D declines it at once: a no needs no hold
   await page.locator('body').click({ position: { x: 5, y: 5 } });
   await page.keyboard.press('j');
-  const omar = decisionsList(page).getByRole('region', { name: /^Omar asks/ });
-  await expect(omar).toBeVisible();
-  await expect(omar).toContainText('rotate the staging database password');
+  const idris = decisionsList(page).getByRole('region', { name: /^Idris asks/ });
+  await expect(idris).toBeVisible();
+  await expect(idris).toContainText('rotate the staging database password');
   await page.keyboard.press('d');
   await expect.poll(() => asked.at(-1)).toEqual({ what: 'decide', body: { id: 'ask|C0REQ:7.1', approve: false } });
 });
@@ -278,7 +278,7 @@ test('decide: Change… sends one line back to the companion (intercepted) @phon
   await expect(
     page
       .getByRole('main')
-      .getByRole('region', { name: /^Omar asks/ })
+      .getByRole('region', { name: /^Idris asks/ })
       .getByRole('button', { name: 'Change…' }),
   ).toHaveCount(0);
 });
@@ -290,14 +290,14 @@ test('a link to a decision (a push) opens on it, even when it was put off @one-t
   });
   await page.goto('/?decision=scout%2Fask%7CC0REQ%3A7.1');
   await settled(page);
-  await expect(decisionsList(page).getByRole('region', { name: /^Omar asks/ })).toBeVisible();
+  await expect(decisionsList(page).getByRole('region', { name: /^Idris asks/ })).toBeVisible();
 });
 
 test('a link to a decision opens on it on a phone: its card comes first @phone @one-theme', async ({ page }) => {
   await guard(page);
   await page.goto('/?decision=scout%2Fask%7CC0REQ%3A7.1');
   await settled(page);
-  await expect(page.getByRole('main').getByRole('region').first()).toHaveAccessibleName(/^Omar asks/);
+  await expect(page.getByRole('main').getByRole('region').first()).toHaveAccessibleName(/^Idris asks/);
 });
 
 test('later: a desktop row is put off by its Later button, with an Undo; never answered (intercepted) @one-theme', async ({
@@ -308,7 +308,7 @@ test('later: a desktop row is put off by its Later button, with an Undo; never a
   const decided = await decisions(page);
   await page.goto('/');
   await settled(page);
-  const row = decisionsList(page).getByRole('listitem').filter({ hasText: 'Omar asks' });
+  const row = decisionsList(page).getByRole('listitem').filter({ hasText: 'Idris asks' });
   // under the row, shown on hover
   await row.hover();
   await row.getByRole('button', { name: 'Later', exact: true }).click();
@@ -330,7 +330,7 @@ test('later: on a phone a card is put off from its ••• menu, and a swipe l
   const decided = await decisions(page);
   await page.goto('/');
   await settled(page);
-  await page.getByRole('main').getByRole('button', { name: 'More for Omar asks' }).click();
+  await page.getByRole('main').getByRole('button', { name: 'More for Idris asks' }).click();
   await menuItem(page, /^Later:/)
     .first()
     .click();
@@ -372,7 +372,7 @@ test('later: a row put off sits under Later with when it comes back, and Back no
   const main = page.getByRole('main');
   await expect(decisionsList(page).getByRole('listitem')).toHaveCount(1);
   await main.getByText('Later · 1').click();
-  const back = main.getByRole('listitem').filter({ hasText: 'Omar asks' });
+  const back = main.getByRole('listitem').filter({ hasText: 'Idris asks' });
   await expect(back).toContainText('back ');
   await back.getByRole('button', { name: 'Back now' }).click();
   await expect.poll(() => asked).toEqual([{ key: 'scout/ask|C0REQ:7.1', until: 0 }]);
@@ -383,25 +383,25 @@ test('approve all from one person: a confirm lists what goes, then each is appro
 }) => {
   await guard(page);
   await overviewWith(page, (d) => {
-    const need = (d.needs as Need[]).find((n) => n.decisions?.some((x) => x.who === 'Omar'));
-    const omar = need?.decisions?.find((x) => x.who === 'Omar');
-    if (need?.decisions && omar) need.decisions.push({ ...omar, id: 'ask|C0REQ:7.2', title: 'Omar asks again' });
+    const need = (d.needs as Need[]).find((n) => n.decisions?.some((x) => x.who === 'Idris'));
+    const idris = need?.decisions?.find((x) => x.who === 'Idris');
+    if (need?.decisions && idris) need.decisions.push({ ...idris, id: 'ask|C0REQ:7.2', title: 'Idris asks again' });
   });
   const asked = await decisions(page);
   await page.goto('/?decision=scout%2Fask%7CC0REQ%3A7.1');
   await settled(page);
-  await page.getByRole('button', { name: 'Approve all 2 from Omar…' }).click();
-  const confirm = page.getByRole('alertdialog', { name: 'Approve all 2 from Omar?' });
-  await expect(confirm).toContainText('Omar asks again');
+  await page.getByRole('button', { name: 'Approve all 2 from Idris…' }).click();
+  const confirm = page.getByRole('alertdialog', { name: 'Approve all 2 from Idris?' });
+  await expect(confirm).toContainText('Idris asks again');
   expect(asked).toEqual([]); // nothing before the confirm
-  await confirm.getByRole('button', { name: 'Approve all 2 from Omar' }).click();
+  await confirm.getByRole('button', { name: 'Approve all 2 from Idris' }).click();
   await expect
     .poll(() => asked.map((a) => a.body))
     .toEqual([
       { id: 'ask|C0REQ:7.1', approve: true },
       { id: 'ask|C0REQ:7.2', approve: true },
     ]);
-  await toast(page, 'Approved 2 from Omar').getByRole('button', { name: 'Undo' }).click();
+  await toast(page, 'Approved 2 from Idris').getByRole('button', { name: 'Undo' }).click();
   await expect.poll(() => asked.filter((a) => a.what === 'undo').length).toBe(2);
 });
 

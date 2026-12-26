@@ -22,7 +22,7 @@ test('Sent lists every message, newest first, with what produced it and its exac
   expect(reminder).toMatchObject({ to: 'Ali', task: 't4', ok: true });
   expect(reminder?.text).toContain('The release PR waits for your review');
   const vacation = all.find((m) => m.source === 'vacation');
-  expect(vacation).toMatchObject({ to: 'Omar', task: 't2' });
+  expect(vacation).toMatchObject({ to: 'Idris', task: 't2' });
   expect(vacation?.link).toContain('slack.com');
   expect(all.find((m) => m.source === 'digest')?.to).toBe('you');
   expect(all.find((m) => m.source === 'notice')?.title).toBe('Test message on Slack');

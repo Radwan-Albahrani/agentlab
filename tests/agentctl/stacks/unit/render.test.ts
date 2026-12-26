@@ -334,8 +334,8 @@ describe('Rendering', () => {
       exists: (path) => Effect.succeed(host.has(path)),
     });
     const rendering = StacksRenderService.make(withGpu, StacksPinsService.make(withGpu));
-    const [sara, omar] = c.agents;
-    if (!sara || !omar) throw new Error('no agents');
+    const [sara, idris] = c.agents;
+    if (!sara || !idris) throw new Error('no agents');
     const svc = rec(at(Effect.runSync(rendering.agent(c, sara)), 'services', 'agent'));
     const devices = strings(svc['devices']);
     for (const d of ['/dev/nvidia0', '/dev/nvidiactl', '/dev/nvidia-uvm']) expect(devices).toContain(d);
@@ -349,7 +349,7 @@ describe('Rendering', () => {
     expect(volumes.filter((v) => v.includes('nvidia')).every((v) => v.endsWith(':ro'))).toBe(true);
     expect(at(svc, 'environment', 'LD_LIBRARY_PATH')).toBe('/usr/local/nvidia/lib');
     expect(at(svc, 'environment', 'AGENTLAB_GPU')).toBe('610.57.04');
-    const other = rec(at(Effect.runSync(rendering.agent(c, omar)), 'services', 'agent'));
+    const other = rec(at(Effect.runSync(rendering.agent(c, idris)), 'services', 'agent'));
     expect(strings(other['devices']).some((d) => d.includes('nvidia'))).toBe(false);
     expect(strings(other['volumes']).some((v) => v.includes('nvidia'))).toBe(false);
     expect(at(other, 'environment', 'LD_LIBRARY_PATH')).toBeUndefined();
@@ -390,7 +390,7 @@ describe('Rendering', () => {
       const c = resolve(BASE.replace('owner = "sara@example.com"', 'owner = "sara@example.com"\ngpu = true'), {
         gpu__enabled: chrome,
       });
-      const [sara, omar] = c.agents.map((a) => rec(at(Effect.runSync(rendering.agent(c, a)), 'services', 'agent')));
+      const [sara, idris] = c.agents.map((a) => rec(at(Effect.runSync(rendering.agent(c, a)), 'services', 'agent')));
       expect(strings(sara?.['devices']).filter((d) => d === '/dev/dxg')).toHaveLength(1);
       expect(strings(sara?.['volumes']).filter((v) => v.includes('wsl'))).toEqual([
         '/usr/lib/wsl:/usr/lib/wsl:ro',
@@ -402,7 +402,7 @@ describe('Rendering', () => {
         UV_TORCH_BACKEND: 'auto',
         PIP_EXTRA_INDEX_URL: '',
       });
-      expect(at(omar, 'environment', 'AGENTLAB_GPU')).toBeUndefined();
+      expect(at(idris, 'environment', 'AGENTLAB_GPU')).toBeUndefined();
     }
   });
 
@@ -464,7 +464,7 @@ google_client_secret_file = "/s/secret"
   });
 
   test('published ports render', () => {
-    const text = `${BASE.replace('owner = "omar@example.com"', 'owner = "sara@example.com"').replace(
+    const text = `${BASE.replace('owner = "idris@example.com"', 'owner = "sara@example.com"').replace(
       'mode = "cloudflare-access"',
       'mode = "none"',
     )}\n[agents.publish]\nt3 = 7101\nterminal = 7104\nfiles = 7105\n`;
@@ -675,7 +675,7 @@ google_client_secret_file = "/s/secret"
   test('every file renders', () => {
     const files = allFilesOf(cfg);
     expect(files.has('compose/agentlab-core/docker-compose.yml')).toBe(true);
-    expect(files.has('compose/agentlab-agent-omar/docker-compose.yml')).toBe(true);
+    expect(files.has('compose/agentlab-agent-idris/docker-compose.yml')).toBe(true);
     expect(files.has('compose/agentlab-docket/docker-compose.yml')).toBe(true);
     expect(files.get('edge/dynamic.yml')?.startsWith('# GENERATED')).toBe(true);
   });
@@ -790,7 +790,7 @@ describe('Rendering: queues and Docket', () => {
     });
     await Effect.runPromise(stacksOver(joined).deploy.connect(cfg, new Plan(true, joined)));
     expect(OUT.changes.map((c) => c.command)).toEqual([
-      ['docker', 'network', 'connect', '--alias', 'docket', 'agentlab-omar', 'd1'],
+      ['docker', 'network', 'connect', '--alias', 'docket', 'agentlab-idris', 'd1'],
     ]);
   });
 });
@@ -842,9 +842,9 @@ describe('Rendering: code from the release', () => {
 
   test('an agent on our image mounts the release for its Accounts app and commands; one on its own image does not', () => {
     expect(strings(at(agentDoc(cfg, 0), 'services', 'agent', 'volumes'))).toContain(mount);
-    const own = resolve(BASE.replace('id = "omar"', 'id = "omar"\nimage = "example/own:1"'));
-    const omar = own.agents.findIndex((a) => a.id === 'omar');
-    expect(strings(at(agentDoc(own, omar), 'services', 'agent', 'volumes'))).not.toContain(mount);
+    const own = resolve(BASE.replace('id = "idris"', 'id = "idris"\nimage = "example/own:1"'));
+    const idris = own.agents.findIndex((a) => a.id === 'idris');
+    expect(strings(at(agentDoc(own, idris), 'services', 'agent', 'volumes'))).not.toContain(mount);
   });
 
   test("a person's channels service starts from the release too, and keeps its umask", () => {
@@ -938,13 +938,13 @@ describe('Migration (rendering)', () => {
     const mounts = strings(at(hub, 'volumes')).filter((v) => v.includes('/srv/agentlab/agents'));
     expect(mounts).toEqual([
       '/srv/agentlab/agents/sara/workspace/.companion:/srv/agentlab/agents/sara/workspace/.companion:ro',
-      '/srv/agentlab/agents/omar/workspace/.companion:/srv/agentlab/agents/omar/workspace/.companion:ro',
+      '/srv/agentlab/agents/idris/workspace/.companion:/srv/agentlab/agents/idris/workspace/.companion:ro',
     ]); // its T3 is its Accounts app's: never its home, the host agent's home or the backups the pool holds
     expect(at(hub, 'tmpfs')).toBeUndefined();
     const pp = coreOf(resolve(ONE, { storage__mode: 'per-person' })).services['hub'];
     expect(strings(at(pp, 'volumes')).filter((v) => v.includes('/srv/agentlab/people'))).toEqual([
       '/srv/agentlab/people/sara-example-com/sara/workspace/.companion:/srv/agentlab/people/sara-example-com/sara/workspace/.companion:ro',
-      '/srv/agentlab/people/sara-example-com/omar/workspace/.companion:/srv/agentlab/people/sara-example-com/omar/workspace/.companion:ro',
+      '/srv/agentlab/people/sara-example-com/idris/workspace/.companion:/srv/agentlab/people/sara-example-com/idris/workspace/.companion:ro',
     ]);
   });
 
@@ -992,8 +992,8 @@ id = "sara"
 owner = "sara@example.com"
 
 [[agents]]
-id = "omar"   # the second
-owner = "omar@example.com"
+id = "idris"   # the second
+owner = "idris@example.com"
 
 # about android
 [android]
@@ -1003,12 +1003,12 @@ enabled = true
 
   test('add after the last agent', () => {
     const out = tomledit.addAgent(TEXT, 'lina', 'lina@example.com');
-    expect(agentsOf(out).map((a) => a['id'])).toEqual(['sara', 'omar', 'lina']);
+    expect(agentsOf(out).map((a) => a['id'])).toEqual(['sara', 'idris', 'lina']);
     expect(out.indexOf('id = "lina"')).toBeLessThan(out.indexOf('# about android'));
   });
 
   test('remove keeps the comments of the next section', () => {
-    const out = tomledit.removeAgent(TEXT, 'omar');
+    const out = tomledit.removeAgent(TEXT, 'idris');
     expect(agentsOf(out).map((a) => a['id'])).toEqual(['sara']);
     expect(out).toContain('# about android');
     expect(out).toContain('# keep me');
@@ -1022,18 +1022,18 @@ enabled = true
     );
     const out = tomledit.removeAgent(text, 'sara');
     expect(out).not.toContain('7101');
-    expect(agentsOf(out).map((a) => a['id'])).toEqual(['omar']);
-    expect(agentsOf(tomledit.removeAgent(text, 'omar'))[0]?.['publish']).toEqual({ t3: 7101 });
+    expect(agentsOf(out).map((a) => a['id'])).toEqual(['idris']);
+    expect(agentsOf(tomledit.removeAgent(text, 'idris'))[0]?.['publish']).toEqual({ t3: 7101 });
   });
 
   test('agent limits are set and dropped', () => {
     const added = tomledit.addAgent(TEXT, 'lina', 'lina@example.com', { memory: '8g', cpus: 2 });
     expect(agentsOf(added)[2]).toEqual({ id: 'lina', owner: 'lina@example.com', memory: '8g', cpus: 2 });
-    const out = tomledit.setAgentKey(TEXT, 'omar', 'memory', '16g');
+    const out = tomledit.setAgentKey(TEXT, 'idris', 'memory', '16g');
     expect(agentsOf(out)[1]?.['memory']).toBe('16g');
-    const again = tomledit.setAgentKey(out, 'omar', 'memory', '20g');
+    const again = tomledit.setAgentKey(out, 'idris', 'memory', '20g');
     expect(again.split('memory =').length - 1).toBe(1);
-    expect(agentsOf(tomledit.setAgentKey(again, 'omar', 'memory', null))[1]).not.toHaveProperty('memory');
+    expect(agentsOf(tomledit.setAgentKey(again, 'idris', 'memory', null))[1]).not.toHaveProperty('memory');
     expect(again).toContain('# the second');
     expect(() => tomledit.setAgentKey(TEXT, 'nobody', 'cpus', 2)).toThrow();
   });

@@ -24,7 +24,16 @@ import {
 import { boardView, createIssue, dropAgentsOf } from '#tests/backend/support/docket/legacy/issues.ts';
 import { statusProblem, tidyStatuses, type StatusInput } from '#backend/src/features/boards/index.ts';
 import { history } from '#backend/src/features/issues/index.ts';
-import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
+import {
+  ADA,
+  IDRIS,
+  SARA,
+  agentWho,
+  person,
+  refused,
+  teamBoard,
+  world,
+} from '#tests/backend/support/docket/helpers.ts';
 import { clusterOf } from '#tests/backend/support/docket/memory.ts';
 
 // The statuses as a person's change would have them: tidied, or refused with what is wrong.
@@ -40,11 +49,11 @@ describe('team boards and their members', () => {
     const w = world();
     const board = await teamBoard(w);
     expect(boardFor(w.ctx, person(SARA), 'eng', 'owner').id).toBe(board.id);
-    expect(boardFor(w.ctx, person(OMAR), board.id, 'member').id).toBe(board.id);
-    expect(() => boardFor(w.ctx, person(OMAR), board.id, 'owner')).toThrow('Only the board’s owners');
+    expect(boardFor(w.ctx, person(IDRIS), board.id, 'member').id).toBe(board.id);
+    expect(() => boardFor(w.ctx, person(IDRIS), board.id, 'owner')).toThrow('Only the board’s owners');
     expect(() => boardFor(w.ctx, person(ADA), board.id, 'viewer')).toThrow('No such board.');
-    await refused(setMember(w.ctx, person(OMAR), board.id, ADA, 'viewer'), 'Only the board’s owners');
-    expect(() => createBoard(w.ctx, person(OMAR), 'team', 'ENG', 'Again')).toThrow('ENG is taken');
+    await refused(setMember(w.ctx, person(IDRIS), board.id, ADA, 'viewer'), 'Only the board’s owners');
+    expect(() => createBoard(w.ctx, person(IDRIS), 'team', 'ENG', 'Again')).toThrow('ENG is taken');
     expect(() => createBoard(w.ctx, person('stranger@example.com'), 'team', 'X', 'X')).toThrow('not one of');
     await refused(
       setMember(w.ctx, person(SARA), board.id, 'stranger@example.com', 'member'),
@@ -55,12 +64,12 @@ describe('team boards and their members', () => {
   test('a new member hears of it once; the last owner can neither step down nor leave', async () => {
     const w = world();
     const board = await teamBoard(w);
-    expect(w.jobs.notified.map((n) => [n.person, n.kind])).toEqual([[OMAR, 'invite']]);
-    await setMember(w.ctx, person(SARA), board.id, OMAR, 'viewer');
+    expect(w.jobs.notified.map((n) => [n.person, n.kind])).toEqual([[IDRIS, 'invite']]);
+    await setMember(w.ctx, person(SARA), board.id, IDRIS, 'viewer');
     expect(w.jobs.notified).toHaveLength(1);
     await refused(setMember(w.ctx, person(SARA), board.id, SARA, 'member'), 'at least one owner');
     await refused(removeMember(w.ctx, person(SARA), board.id, SARA), 'The last owner can’t leave');
-    await setMember(w.ctx, person(SARA), board.id, OMAR, 'owner');
+    await setMember(w.ctx, person(SARA), board.id, IDRIS, 'owner');
     await removeMember(w.ctx, person(SARA), board.id, SARA);
     expect(() => boardFor(w.ctx, person(SARA), board.id, 'viewer')).toThrow('No such board.');
   });
@@ -69,7 +78,7 @@ describe('team boards and their members', () => {
     const w = world();
     const board = await teamBoard(w);
     await setMember(w.ctx, person(SARA), board.id, ADA, 'viewer');
-    await refused(removeMember(w.ctx, person(OMAR), board.id, ADA), 'Only the board’s owners');
+    await refused(removeMember(w.ctx, person(IDRIS), board.id, ADA), 'Only the board’s owners');
     await removeMember(w.ctx, person(ADA), board.id, ADA);
     expect(() => boardFor(w.ctx, person(ADA), board.id, 'viewer')).toThrow('No such board.');
   });
@@ -77,7 +86,7 @@ describe('team boards and their members', () => {
   test('an owner renames it, changes its key and estimates, and archives it; then nobody sees it', async () => {
     const w = world();
     const board = await teamBoard(w);
-    createBoard(w.ctx, person(OMAR), 'team', 'OPS', 'Ops');
+    createBoard(w.ctx, person(IDRIS), 'team', 'OPS', 'Ops');
     expect(() => editBoard(w.ctx, person(SARA), board.id, { key: 'OPS' })).toThrow('OPS is taken');
     const issue = await createIssue(w.ctx, person(SARA), board, { title: 'Old key' });
     const edited = editBoard(w.ctx, person(SARA), board.id, {
@@ -98,10 +107,10 @@ describe('private boards', () => {
     const w = world();
     const mine = createBoard(w.ctx, person(SARA), 'private', 'ME', 'Mine');
     expect(boardFor(w.ctx, person(SARA), 'ME', 'owner').id).toBe(mine.id);
-    expect(() => boardFor(w.ctx, person(OMAR), 'ME', 'viewer')).toThrow('No such board.');
+    expect(() => boardFor(w.ctx, person(IDRIS), 'ME', 'viewer')).toThrow('No such board.');
     expect(() => boardFor(w.ctx, person(ADA, true), 'ME', 'viewer')).toThrow('No such board.');
-    await refused(setMember(w.ctx, person(SARA), 'ME', OMAR, 'member'), 'A private board is yours');
-    expect(await invite(w.ctx, mine, OMAR, SARA)).toBe(false);
+    await refused(setMember(w.ctx, person(SARA), 'ME', IDRIS, 'member'), 'A private board is yours');
+    expect(await invite(w.ctx, mine, IDRIS, SARA)).toBe(false);
   });
 
   test('give their person’s own agents work on them, and nobody else’s', async () => {
@@ -109,13 +118,13 @@ describe('private boards', () => {
       clusterOf([
         ['sara', SARA],
         ['sara-2', SARA],
-        ['omar', OMAR],
+        ['idris', IDRIS],
       ]),
     );
     const mine = createBoard(w.ctx, person(SARA), 'private', 'ME', 'Mine');
     expect(w.ctx.boards.agentLevel(mine, 'sara')).toBe('work');
     expect(w.ctx.boards.agentLevel(mine, 'sara-2')).toBe('work');
-    expect(w.ctx.boards.agentLevel(mine, 'omar')).toBeUndefined();
+    expect(w.ctx.boards.agentLevel(mine, 'idris')).toBeUndefined();
     expect((await boardView(w.ctx, person(SARA), mine.id)).grants).toEqual([
       { agent: 'sara', owner: SARA, level: 'work' },
       { agent: 'sara-2', owner: SARA, level: 'work' },
@@ -130,11 +139,11 @@ describe('invitations', () => {
     const w = world();
     const board = await teamBoard(w);
     w.jobs.notified.length = 0;
-    expect(await invite(w.ctx, board, ADA, OMAR)).toBe(true);
-    expect(await invite(w.ctx, board, ADA, OMAR)).toBe(false);
-    expect(await invite(w.ctx, board, OMAR, SARA)).toBe(false); // already on it
+    expect(await invite(w.ctx, board, ADA, IDRIS)).toBe(true);
+    expect(await invite(w.ctx, board, ADA, IDRIS)).toBe(false);
+    expect(await invite(w.ctx, board, IDRIS, SARA)).toBe(false); // already on it
     expect(w.jobs.notified.map((n) => [n.person, n.kind])).toEqual([[SARA, 'invite']]);
-    await refused(answerInvite(w.ctx, person(OMAR), board.id, ADA, true, 'member'), 'Only the board');
+    await refused(answerInvite(w.ctx, person(IDRIS), board.id, ADA, true, 'member'), 'Only the board');
     expect(await answerInvite(w.ctx, person(SARA), board.id, ADA, true, 'viewer')).toBe('Added Ada.');
     expect(boardFor(w.ctx, person(ADA), board.id, 'viewer').id).toBe(board.id);
     await refused(answerInvite(w.ctx, person(SARA), board.id, ADA, false, 'viewer'), 'Nobody asked');
@@ -143,10 +152,10 @@ describe('invitations', () => {
   test('a declined invitation goes away', async () => {
     const w = world();
     const board = await teamBoard(w);
-    await invite(w.ctx, board, ADA, OMAR);
+    await invite(w.ctx, board, ADA, IDRIS);
     expect(await answerInvite(w.ctx, person(SARA), board.id, ADA, false, 'member')).toBe('Not added.');
     expect(() => boardFor(w.ctx, person(ADA), board.id, 'viewer')).toThrow('No such board.');
-    expect(await invite(w.ctx, board, ADA, OMAR)).toBe(true);
+    expect(await invite(w.ctx, board, ADA, IDRIS)).toBe(true);
   });
 });
 
@@ -154,22 +163,22 @@ describe('agent grants', () => {
   test('a person gives only their own agent a board, never above their own role', async () => {
     const w = world();
     const board = await teamBoard(w);
-    await refused(setGrant(w.ctx, person(SARA), board.id, 'omar', 'read'), 'only to your own agents');
-    expect(await setGrant(w.ctx, person(OMAR), board.id, 'omar', 'work')).toBe('omar works on ENG.');
-    expect(w.ctx.boards.agentLevel(board, 'omar')).toBe('work');
-    await setMember(w.ctx, person(SARA), board.id, OMAR, 'viewer');
-    expect(w.ctx.boards.agentLevel(board, 'omar')).toBe('read'); // capped by the owner's role now
-    await refused(setGrant(w.ctx, person(OMAR), board.id, 'omar', 'work'), 'at most read it');
-    expect(await setGrant(w.ctx, person(OMAR), board.id, 'omar', 'none')).toBe('omar no longer sees ENG.');
-    expect(w.ctx.boards.agentLevel(board, 'omar')).toBeUndefined();
+    await refused(setGrant(w.ctx, person(SARA), board.id, 'idris', 'read'), 'only to your own agents');
+    expect(await setGrant(w.ctx, person(IDRIS), board.id, 'idris', 'work')).toBe('idris works on ENG.');
+    expect(w.ctx.boards.agentLevel(board, 'idris')).toBe('work');
+    await setMember(w.ctx, person(SARA), board.id, IDRIS, 'viewer');
+    expect(w.ctx.boards.agentLevel(board, 'idris')).toBe('read'); // capped by the owner's role now
+    await refused(setGrant(w.ctx, person(IDRIS), board.id, 'idris', 'work'), 'at most read it');
+    expect(await setGrant(w.ctx, person(IDRIS), board.id, 'idris', 'none')).toBe('idris no longer sees ENG.');
+    expect(w.ctx.boards.agentLevel(board, 'idris')).toBeUndefined();
   });
 
   test('a member who leaves takes their agents’ grants with them', async () => {
     const w = world();
     const board = await teamBoard(w);
-    await setGrant(w.ctx, person(OMAR), board.id, 'omar', 'work');
-    await removeMember(w.ctx, person(OMAR), board.id, OMAR);
-    expect(w.ctx.boards.agentLevel(board, 'omar')).toBeUndefined();
+    await setGrant(w.ctx, person(IDRIS), board.id, 'idris', 'work');
+    await removeMember(w.ctx, person(IDRIS), board.id, IDRIS);
+    expect(w.ctx.boards.agentLevel(board, 'idris')).toBeUndefined();
   });
 
   test('an agent sees an issue assigned to it on a board it was not given, as far as its owner’s role goes', async () => {
@@ -177,15 +186,15 @@ describe('agent grants', () => {
     const board = await teamBoard(w);
     const issue = await createIssue(w.ctx, person(SARA), board, {
       title: 'Fix it',
-      assignee: { kind: 'agent', agent: 'omar' },
+      assignee: { kind: 'agent', agent: 'idris' },
     });
-    const other = await createIssue(w.ctx, person(SARA), board, { title: 'Not omar’s' });
-    expect(issueLevel(w.ctx, agentWho('omar', OMAR), issue, board)).toBe('work');
-    expect(issueLevel(w.ctx, agentWho('omar', OMAR), other, board)).toBeUndefined();
+    const other = await createIssue(w.ctx, person(SARA), board, { title: 'Not idris’s' });
+    expect(issueLevel(w.ctx, agentWho('idris', IDRIS), issue, board)).toBe('work');
+    expect(issueLevel(w.ctx, agentWho('idris', IDRIS), other, board)).toBeUndefined();
     expect(issueLevel(w.ctx, agentWho('sara', SARA), other, board)).toBeUndefined(); // sara gave her agent nothing
-    await setGrant(w.ctx, person(OMAR), board.id, 'omar', 'read');
-    expect(issueLevel(w.ctx, agentWho('omar', OMAR), issue, board)).toBe('work'); // a read grant takes nothing away
-    expect(issueLevel(w.ctx, agentWho('omar', OMAR), other, board)).toBe('read');
+    await setGrant(w.ctx, person(IDRIS), board.id, 'idris', 'read');
+    expect(issueLevel(w.ctx, agentWho('idris', IDRIS), issue, board)).toBe('work'); // a read grant takes nothing away
+    expect(issueLevel(w.ctx, agentWho('idris', IDRIS), other, board)).toBe('read');
   });
 
   test('a member who leaves takes their agents off its issues, and the agents lose them', async () => {
@@ -193,11 +202,11 @@ describe('agent grants', () => {
     const board = await teamBoard(w);
     const issue = await createIssue(w.ctx, person(SARA), board, {
       title: 'Fix it',
-      assignee: { kind: 'agent', agent: 'omar' },
+      assignee: { kind: 'agent', agent: 'idris' },
     });
-    await dropAgentsOf(w.ctx, person(OMAR), await removeMember(w.ctx, person(OMAR), board.id, OMAR), OMAR);
+    await dropAgentsOf(w.ctx, person(IDRIS), await removeMember(w.ctx, person(IDRIS), board.id, IDRIS), IDRIS);
     expect(w.ctx.issues.get(issue.id).assignee).toBeNull();
-    expect(issueLevel(w.ctx, agentWho('omar', OMAR), w.ctx.issues.get(issue.id), board)).toBeUndefined();
+    expect(issueLevel(w.ctx, agentWho('idris', IDRIS), w.ctx.issues.get(issue.id), board)).toBeUndefined();
   });
 });
 
@@ -242,7 +251,7 @@ describe('statuses', () => {
     const moves = w.ctx.db.select().from(history).where(eq(history.issue, issue.id)).all();
     expect(moves.filter((h) => h.kind === 'moved').map((h) => h.cause)).toEqual(['board']);
     expect(() => {
-      setStatuses(w.ctx, person(OMAR), board.id, kept);
+      setStatuses(w.ctx, person(IDRIS), board.id, kept);
     }).toThrow('Only the board’s owners');
   });
 });
@@ -251,7 +260,7 @@ describe('labels, projects, views and settings', () => {
   test('labels are unique by name; projects by name, and a removed one leaves its issues without one', async () => {
     const w = world();
     const board = await teamBoard(w);
-    setLabels(w.ctx, person(OMAR), board.id, [
+    setLabels(w.ctx, person(IDRIS), board.id, [
       { name: 'bug', color: '#ff0000' },
       { name: ' Bug ', color: '#00ff00' },
       { name: 'ux', color: '#0000ff' },
@@ -265,13 +274,13 @@ describe('labels, projects, views and settings', () => {
       { name: 'app', repo: 'a/b' },
     ];
     expect(() => {
-      setProjects(w.ctx, person(OMAR), board.id, twice);
+      setProjects(w.ctx, person(IDRIS), board.id, twice);
     }).toThrow('Two projects share a name.');
-    setProjects(w.ctx, person(OMAR), board.id, [{ name: 'App', repo: 'acme/app' }]);
+    setProjects(w.ctx, person(IDRIS), board.id, [{ name: 'App', repo: 'acme/app' }]);
     const app = w.ctx.boards.projects(board.id)[0];
     const issue = await createIssue(w.ctx, person(SARA), board, { title: 'In app', project: 'app' });
     expect(issue.project).toBe(app?.id ?? '');
-    setProjects(w.ctx, person(OMAR), board.id, []);
+    setProjects(w.ctx, person(IDRIS), board.id, []);
     expect(w.ctx.issues.get(issue.id).project).toBe('');
   });
 
@@ -286,18 +295,18 @@ describe('labels, projects, views and settings', () => {
       sort: 'priority',
       layout: 'list' as const,
     };
-    saveView(w.ctx, person(OMAR), board.id, view);
-    saveView(w.ctx, person(OMAR), board.id, { ...view, name: 'Team', shared: true });
+    saveView(w.ctx, person(IDRIS), board.id, view);
+    saveView(w.ctx, person(IDRIS), board.id, { ...view, name: 'Team', shared: true });
     expect(() => {
       saveView(w.ctx, person(ADA), board.id, { ...view, shared: true });
     }).toThrow('Viewers keep');
     expect(w.ctx.boards.views(board.id, SARA).map((v) => v.name)).toEqual(['Team']);
-    expect(w.ctx.boards.views(board.id, OMAR).map((v) => v.name)).toEqual(['Mine', 'Team']);
-    const mine = w.ctx.boards.views(board.id, OMAR).find((v) => v.name === 'Mine');
+    expect(w.ctx.boards.views(board.id, IDRIS).map((v) => v.name)).toEqual(['Mine', 'Team']);
+    const mine = w.ctx.boards.views(board.id, IDRIS).find((v) => v.name === 'Mine');
     expect(() => {
       deleteView(w.ctx, person(SARA), board.id, mine?.id ?? '');
     }).toThrow('No such view.');
-    const team = w.ctx.boards.views(board.id, OMAR).find((v) => v.name === 'Team');
+    const team = w.ctx.boards.views(board.id, IDRIS).find((v) => v.name === 'Team');
     // a viewer changes no shared view; a member changes it but only its maker or an owner stops sharing it
     expect(() => {
       saveView(w.ctx, person(ADA), board.id, { ...view, id: team?.id, name: 'Hidden' });
@@ -309,7 +318,7 @@ describe('labels, projects, views and settings', () => {
     saveView(w.ctx, person(ADA), board.id, { ...view, id: team?.id, name: 'Team', shared: true, sort: 'updated' });
     expect(w.ctx.boards.views(board.id, SARA).map((v) => [v.name, v.sort])).toEqual([['Team', 'updated']]);
     deleteView(w.ctx, person(SARA), board.id, team?.id ?? ''); // a board owner removes a shared one
-    expect(w.ctx.boards.views(board.id, OMAR).map((v) => v.name)).toEqual(['Mine']);
+    expect(w.ctx.boards.views(board.id, IDRIS).map((v) => v.name)).toEqual(['Mine']);
   });
 
   test('a new board runs three issues at once per agent', async () => {
@@ -322,7 +331,7 @@ describe('labels, projects, views and settings', () => {
     const board = await teamBoard(w);
     const set = await setPipeline(w.ctx, person(SARA), board.id, { merge: 'never', wip: 2, plans: undefined });
     expect(set).toMatchObject({ on: true, start: 'auto', plans: 'risky', merge: 'never', wip: 2, rounds: 3 });
-    await refused(setPipeline(w.ctx, person(OMAR), board.id, { on: false }), 'Only the board’s owners');
+    await refused(setPipeline(w.ctx, person(IDRIS), board.id, { on: false }), 'Only the board’s owners');
   });
 });
 
@@ -334,14 +343,14 @@ describe('a board as its viewer sees it', () => {
     expect(forSara.people.map((p) => p.email)).toEqual([ADA]); // the cluster's people not on it
     expect(forSara.me).toMatchObject({ email: SARA, agents: ['sara'] });
     expect(forSara.assignable.map((a) => [actorKey(a.assignee), a.owner])).toEqual([
-      [`person:${OMAR}`, OMAR],
-      ['agent:omar', OMAR],
+      [`person:${IDRIS}`, IDRIS],
+      ['agent:idris', IDRIS],
       [`person:${SARA}`, SARA],
       ['agent:sara', SARA],
     ]);
-    const forOmar = await boardView(w.ctx, person(OMAR), board.id);
-    expect(forOmar.people).toEqual([]); // a member adds no one
-    expect(forOmar.me.agents).toEqual(['omar']);
+    const forIdris = await boardView(w.ctx, person(IDRIS), board.id);
+    expect(forIdris.people).toEqual([]); // a member adds no one
+    expect(forIdris.me.agents).toEqual(['idris']);
   });
 
   test('its owner gets the repositories in their own agents’ workspaces, as each agent sent them', async () => {
@@ -356,7 +365,7 @@ describe('a board as its viewer sees it', () => {
         { folder: 'notes', github: '' },
       ],
     );
-    w.ctx.companions.setCompanions('omar', [], [], [{ folder: 'secret', github: 'omar/secret' }]);
+    w.ctx.companions.setCompanions('idris', [], [], [{ folder: 'secret', github: 'idris/secret' }]);
     const shown = await boardView(w.ctx, person(SARA), board.id);
     expect(shown.repos).toEqual([
       { agent: 'sara', folder: 'notes', github: '' },
@@ -365,7 +374,7 @@ describe('a board as its viewer sees it', () => {
     expect(shown.repoFolder).toBe('');
     await setPipeline(w.ctx, person(SARA), board.id, { repo: 'Acme/Web' });
     expect((await boardView(w.ctx, person(SARA), board.id)).repoFolder).toBe('web');
-    expect((await boardView(w.ctx, person(OMAR), board.id)).repos).toEqual([]); // a member sets no repository
+    expect((await boardView(w.ctx, person(IDRIS), board.id)).repos).toEqual([]); // a member sets no repository
   });
 
   test('the calls about its issues that failed or wait on another try, and none of another board’s', async () => {

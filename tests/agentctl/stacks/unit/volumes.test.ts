@@ -24,7 +24,7 @@ afterAll(cleanup);
 
 const { files } = applyWith(utilWith());
 
-// BASE (agents sara and omar, two people) with these [volumes] tables
+// BASE (agents sara and idris, two people) with these [volumes] tables
 function withVolumes(volumes: Record<string, unknown>, text = BASE): config.Cluster {
   return config.resolve({ ...raw(text), volumes });
 }
@@ -49,7 +49,7 @@ function mounts(cfg: config.Cluster, id: string): string[] {
 
 const rendering = stacksOver(utilWith()).render;
 
-const SARA_ALONE = BASE.replace('owner = "omar@example.com"', 'owner = "sara@example.com"');
+const SARA_ALONE = BASE.replace('owner = "idris@example.com"', 'owner = "sara@example.com"');
 
 describe('Volumes: cluster.toml', () => {
   test('none by default, and nothing changes in an agent stack', () => {
@@ -73,7 +73,7 @@ describe('Volumes: cluster.toml', () => {
       source: '/srv/agentlab/volumes/skills',
       target: '/home/agent/.agents',
       read_only: true,
-      agents: ['sara', 'omar'],
+      agents: ['sara', 'idris'],
       default_source: true,
     });
   });
@@ -83,15 +83,15 @@ describe('Volumes: cluster.toml', () => {
     const pick = (sel: Record<string, unknown>): string[] =>
       withVolumes({ notes: { target: '/data/notes', ...sel } }, three).volumes[0]?.agents ?? [];
     expect(pick({ owners: ['Sara@Example.com'] })).toEqual(['sara']);
-    expect(pick({ agents: ['omar'] })).toEqual(['omar']);
+    expect(pick({ agents: ['idris'] })).toEqual(['idris']);
     expect(pick({ owners: ['sara@example.com'], agents: ['lina'] })).toEqual(['sara', 'lina']);
   });
 
   test('a writable volume goes to one person only; read-only ones cross people', () => {
     expect(problemsOf({ notes: { target: '~/notes', read_only: false } })).toContain(
-      "goes to agents of 2 people (omar@example.com, sara@example.com): a writable volume may only go to one person's",
+      "goes to agents of 2 people (idris@example.com, sara@example.com): a writable volume may only go to one person's",
     );
-    expect(problemsOf({ notes: { target: '~/notes', read_only: false, agents: ['sara', 'omar'] } })).toContain(
+    expect(problemsOf({ notes: { target: '~/notes', read_only: false, agents: ['sara', 'idris'] } })).toContain(
       'goes to agents of 2 people',
     );
     expect(problemsOf({ notes: { target: '~/notes', read_only: false, owners: ['sara@example.com'] } })).toBe('');
@@ -125,7 +125,7 @@ describe('Volumes: cluster.toml', () => {
     expect(bad('/var/run/docker.sock')).toContain('is a system folder');
     expect(bad('/opt/agentlab/releases')).toContain('is a system folder');
     expect(bad('/srv/agentlab/secrets')).toContain('only /srv/agentlab/volumes and /srv/agentlab/shared');
-    expect(bad('/srv/agentlab/agents/omar/home')).toContain('only /srv/agentlab/volumes');
+    expect(bad('/srv/agentlab/agents/idris/home')).toContain('only /srv/agentlab/volumes');
     expect(bad('/srv/agentlab')).toContain('only /srv/agentlab/volumes');
     expect(bad('/srv/agentlab/shared/skills')).toBe('');
     expect(bad('/mnt/nas/skills/')).toBe('');
@@ -163,7 +163,7 @@ describe('Volumes: rendering and apply', () => {
       '/mnt/nas/skills:/home/agent/.agents:ro',
       '/srv/agentlab/volumes/notes:/home/agent/notes',
     ]);
-    expect(mounts(cfg, 'omar').slice(6)).toEqual(['/mnt/nas/skills:/home/agent/.agents:ro']);
+    expect(mounts(cfg, 'idris').slice(6)).toEqual(['/mnt/nas/skills:/home/agent/.agents:ro']);
   });
 
   test('a writable volume is container-writable, so the host agent leaves it out', () => {

@@ -56,10 +56,10 @@ describe('small rules', () => {
   });
 
   test('an email is told from a name, a handle and a mention, as the agent may write it', () => {
-    expect(emailOf('Omar@Acme.test')).toBe('omar@acme.test');
-    expect(emailOf('mailto:omar@acme.test')).toBe('omar@acme.test');
-    expect(emailOf('<mailto:omar@acme.test|omar@acme.test>')).toBe('omar@acme.test');
-    for (const not of ['Omar Haddad', '@omar.haddad', '<@U0000000003>', 'omar@', 'a@b', 'a b@c.d', '']) {
+    expect(emailOf('Idris@Acme.test')).toBe('idris@acme.test');
+    expect(emailOf('mailto:idris@acme.test')).toBe('idris@acme.test');
+    expect(emailOf('<mailto:idris@acme.test|idris@acme.test>')).toBe('idris@acme.test');
+    for (const not of ['Idris Haddad', '@idris.haddad', '<@U0000000003>', 'idris@', 'a@b', 'a b@c.d', '']) {
       expect(emailOf(not)).toBe('');
     }
   });

@@ -4,7 +4,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { Effect } from 'effect';
 import Fastify from 'fastify';
-import { ADA, OMAR, SARA, world, type World } from '#tests/backend/support/docket/helpers.ts';
+import { ADA, IDRIS, SARA, world, type World } from '#tests/backend/support/docket/helpers.ts';
 import { connected, ME } from '#tests/backend/support/docket/linear-fake.ts';
 
 const handle = (w: World, email: string, wanted: string, name?: string) =>
@@ -22,7 +22,7 @@ describe('people', () => {
     expect(w.ctx.people.person(SARA)?.handle).toBe('sara');
     expect(w.ctx.people.person('sara@other.org')?.handle).toBe('sara2');
     expect(w.ctx.people.person(ADA)?.name).toBe('Ada');
-    expect(refusal(w, ADA, 'omar')).toMatchObject({ _tag: 'HandleTaken', message: '@omar is taken.' });
+    expect(refusal(w, ADA, 'idris')).toMatchObject({ _tag: 'HandleTaken', message: '@idris is taken.' });
     expect(refusal(w, ADA, '1x')._tag).toBe('BadHandle');
     expect(refusal(w, 'nobody@example.com', 'nobody')._tag).toBe('NotInCluster');
     expect(handle(w, ADA, '@Lovelace', 'Ada L.').handle).toBe('lovelace');
@@ -48,7 +48,7 @@ describe('the names people go by', () => {
     expect(w.ctx.people.displayName(SARA)).toBe('Sara');
     const s = await connected();
     expect(s.w.ctx.people.displayName(SARA)).toBe(ME.name);
-    expect(s.w.ctx.people.displayName(OMAR)).toBe('Omar'); // not whose key it is
+    expect(s.w.ctx.people.displayName(IDRIS)).toBe('Idris'); // not whose key it is
     handle(s.w, SARA, 'sb');
     expect(s.w.ctx.people.displayName(SARA)).toBe(ME.name);
     handle(s.w, SARA, 'sb', 'Sara B.');
@@ -64,7 +64,7 @@ describe('the handle route', () => {
 
   test('sets the viewer’s handle, and a refusal answers with its status and message', async () => {
     const w = world();
-    let viewer = OMAR;
+    let viewer = IDRIS;
     useContracts(app);
     w.ctx.services.peopleController.routes(app, () => ({ email: viewer }));
     const set = (h: string) => app.inject({ method: 'POST', url: '/api/docket/set-handle', payload: { handle: h } });
