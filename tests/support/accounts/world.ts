@@ -631,6 +631,7 @@ export class World {
     const work = run(this.deps, action, {}, program as Effect.Effect<A, never, Services>).finally(() => {
       done = true;
     });
+    work.catch(() => undefined); // a refusal is the caller's, who hears it only once the loop below is through
     for (let spins = 0; spins < 600; spins += 1) {
       await Bun.sleep(this.ioMs);
       while (this.io > 0) await Bun.sleep(1); // the clock stands still while real IO is out, so no timeout fires early
