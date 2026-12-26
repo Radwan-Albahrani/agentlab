@@ -52,7 +52,9 @@ export const backupJob = defineJob({
   name: 'backup',
   schema: z.object({ run }),
   title: () => 'Back up chats, companions and the config',
+  // only a run that never started or was lost is tried again: agentctl's own failure fails at once
   options: { attempts: 3, backoff: { type: 'exponential', delay: 300_000 } },
+  whole: true,
 });
 
 const REQUEST_WORDS: Record<Request['action'], string> = {

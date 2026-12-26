@@ -8,7 +8,9 @@ import type { Cluster } from '@/core/config.ts';
 
 export const DB_SUFFIXES = ['.sqlite', '.sqlite3', '.db'];
 export const BUSY_S = 30; // how long a locked database may hold up its copy before it's reported as failed
-export const HANG_S = 30; // on top of busyS: a copy still running then is stuck (a FIFO swapped in) and is killed
+export const STALL_S = 300; // a copy whose file has not grown this long is hung (a FIFO swapped in) and is killed
+export const WATCH_S = 5; // how often a copy's file is looked at
+export const COPY_MAX_S = 3600; // the most one copy may take while it still grows
 export const AGENT_QUEUE_DIR = '.local/state/agent/queue'; // in the agent's home: its queue's files
 export const T3_DIR = 'home/.t3'; // in the agent's folder
 export const PRIVATE_FOLDERS = ['secrets', 'state', 'bark']; // under the data folder; copied into every set, owner only

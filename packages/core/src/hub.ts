@@ -15,8 +15,9 @@ export { NeedItem } from './inbox.ts'; // the web app's screens read Needs you's
 export const Toast = z.object({ message: z.string() });
 export type Toast = z.infer<typeof Toast>;
 
-// A failed job of an agent's, a companion's or the host's queue, tried again or dismissed.
-export const JobAgain = z.object({ queue: z.string(), id: z.string() });
+// A failed job of an agent's, a companion's or the host's queue, tried again or dismissed. `older`: the host jobs that
+// failed the same way, dismissed with it.
+export const JobAgain = z.object({ queue: z.string(), id: z.string(), older: z.array(z.string()).optional() });
 
 // A browser's push subscription (PushSubscription.toJSON()): https only.
 export const PushSubscription = z.object({
