@@ -51,6 +51,8 @@ async function fresh(page: Page, empty = false, mine = false) {
 }
 
 // the worker's other specs read this hub's Docket as seeded (Needs you, the menu): put back what a test changed
+// a handler passing a request through to the hub may still run as the test ends: let it finish before the page goes
+test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
 test.afterEach(({ request }) => reset(request));
 
 // A board opens on the person's own issues (Assigned to me); these tests start from All, until a view is picked.

@@ -3,6 +3,9 @@ import { group, guard, menuItem, settled, shotName, shots, withHostAgent } from 
 
 // System: the machine's pages (services, secrets, storage, notifications) and what shows while presenting.
 
+// a handler passing a request through to the hub may still run as the test ends: let it finish before the page goes
+test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
+
 test('system: how the machine is doing, and its pages a row each @one-theme', async ({ page }) => {
   await guard(page);
   await page.goto('/system');
