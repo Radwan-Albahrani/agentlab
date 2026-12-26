@@ -107,7 +107,7 @@ describe('t3 set', () => {
     expect(read().t3.connect).toBe(false);
     await Effect.runPromise(agents.setT3(path, 'remote', 'sara'));
     expect(config.agent(read(), 'sara').t3_connect).toBe(true);
-    expect(config.agent(read(), 'omar').t3_connect).toBeUndefined();
+    expect(config.agent(read(), 'idris').t3_connect).toBeUndefined();
     await Effect.runPromise(agents.setT3(path, 'default', 'sara'));
     expect(config.agent(read(), 'sara').t3_connect).toBeUndefined();
     expect(applied).toEqual([false, false, false]);
@@ -127,12 +127,12 @@ describe('t3 set', () => {
 
 describe('agent remove', () => {
   test('a dry run lists what would go; without --yes or --keep-data it refuses', async () => {
-    const out = await Effect.runPromise(agents.remove(path, 'omar', false, false, true));
-    expect(out.plan[0]).toContain('remove the [[agents]] block for omar');
+    const out = await Effect.runPromise(agents.remove(path, 'idris', false, false, true));
+    expect(out.plan[0]).toContain('remove the [[agents]] block for idris');
     expect(out.plan.some((line) => line.startsWith('DELETE '))).toBe(true);
-    const refused = await Effect.runPromise(Effect.flip(agents.remove(path, 'omar')));
+    const refused = await Effect.runPromise(Effect.flip(agents.remove(path, 'idris')));
     expect(refused.message).toContain('re-run with --yes');
-    expect(readFileSync(path, 'utf8')).toContain('id = "omar"');
+    expect(readFileSync(path, 'utf8')).toContain('id = "idris"');
     expect(applied).toEqual([]);
   });
 

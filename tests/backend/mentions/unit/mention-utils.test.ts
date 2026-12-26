@@ -26,7 +26,7 @@ const said = (id: string, over: Partial<Parameters<typeof replyTo>[1][number]> =
 describe('a run as Docket keeps it', () => {
   test('a new run is queued, with nothing said or ended yet', () => {
     const row = queuedRun(
-      { id: 'm1', issue: 'i1', comment: 'c1', root: 'r1', agent: 'sara', companion: '', by: 'omar@example.com' },
+      { id: 'm1', issue: 'i1', comment: 'c1', root: 'r1', agent: 'sara', companion: '', by: 'idris@example.com' },
       42,
     );
     expect(row).toMatchObject({ id: 'm1', state: 'queued', thread: '', reason: '', reply: '', asked: 42, ended: 0 });
@@ -59,7 +59,7 @@ describe('a run as Docket keeps it', () => {
     expect(replyTo(run, [said('a', { created: 99 })])).toBeUndefined();
     expect(replyTo(run, [said('a', { parent: 'r2' })])).toBeUndefined();
     expect(replyTo(run, [said('a', { authorKind: 'person' })])).toBeUndefined();
-    expect(replyTo(run, [said('a', { authorAgent: 'omar' })])).toBeUndefined();
+    expect(replyTo(run, [said('a', { authorAgent: 'idris' })])).toBeUndefined();
     expect(replyTo(run, [said('a', { authorCompanion: '' })])).toBeUndefined();
     expect(replyTo(run, [])).toBeUndefined();
   });

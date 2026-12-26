@@ -37,7 +37,7 @@ export interface EditOptions {
   isatty?: boolean;
 }
 
-// The group in getent's line ('agentlab:x:998:sara,omar'), null when getent found none.
+// The group in getent's line ('agentlab:x:998:sara,idris'), null when getent found none.
 export const parseGroup = (rc: number, out: string): Group | null => {
   if (rc) return null;
   const [, , gid = '', members = ''] = out.trim().split(':');

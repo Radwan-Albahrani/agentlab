@@ -100,7 +100,7 @@ describe.skipIf(!socket)('on Valkey', () => {
   test("the hub's manage call runs agentctl in its unit; agentctl's no is the failed job's reason, and Retry runs it again", async () => {
     const q = await queues();
     const fake: Fake = fakeHost();
-    let answer = { code: 1, text: 'error: omar is busy\n' };
+    let answer = { code: 1, text: 'error: idris is busy\n' };
     fake.answer = (cmd) => {
       if (cmd[0] === 'systemd-run') {
         const log = cmd.find((c) => c.startsWith('StandardOutput=append:'))?.slice('StandardOutput=append:'.length);
@@ -121,7 +121,7 @@ describe.skipIf(!socket)('on Valkey', () => {
     const res = await server.inject({
       method: 'POST',
       url: '/api/host/manage',
-      payload: { by: 'admin@example.com', job: { op: 'agent.set', id: 'omar', cpus: '2' } },
+      payload: { by: 'admin@example.com', job: { op: 'agent.set', id: 'idris', cpus: '2' } },
     });
     const ref = res.json<{ queue: string; id: string }>();
     expect(ref.queue).toBe(HOST);
@@ -133,19 +133,19 @@ describe.skipIf(!socket)('on Valkey', () => {
     expect(failed.jobs[0]).toMatchObject({
       id: ref.id,
       state: 'failed',
-      title: 'Resize omar',
-      failedReason: 'omar is busy',
+      title: 'Resize idris',
+      failedReason: 'idris is busy',
     });
     const log = (await server.inject({ method: 'GET', url: `/api/host/jobs/log?id=${ref.id}` })).json<{
       text: string;
     }>();
-    expect(log.text).toContain('$ agentctl agent set omar --cpus 2\nerror: omar is busy');
+    expect(log.text).toContain('$ agentctl agent set idris --cpus 2\nerror: idris is busy');
     answer = { code: 0, text: 'resized\n' };
     const retried = await server.inject({ method: 'POST', url: '/api/jobs/retry', payload: ref });
     expect(retried.statusCode).toBe(200);
     const done = await until(listed, (l) => l.jobs.some((j) => j.state === 'completed'));
     expect(done.jobs[0]?.state).toBe('completed');
-    expect(fake.host.events.list(['agents']).map((e) => e.title)).toEqual(['Resize omar done', 'Resize omar failed']);
+    expect(fake.host.events.list(['agents']).map((e) => e.title)).toEqual(['Resize idris done', 'Resize idris failed']);
     await server.close();
     await services.dispose();
   });

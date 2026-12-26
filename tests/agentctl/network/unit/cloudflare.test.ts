@@ -80,16 +80,16 @@ describe('Cloudflare', () => {
     expect(ingress.at(-1)).toEqual({ service: 'http_status:404' });
     const hosts = new Set(ingress.slice(0, -1).map((r) => r['hostname']));
     expect(hosts).toEqual(
-      new Set(['agents.example.com', 'agents-hub.example.com', 'sara-t3.example.com', 'omar-t3.example.com']),
+      new Set(['agents.example.com', 'agents-hub.example.com', 'sara-t3.example.com', 'idris-t3.example.com']),
     );
     expect(new Set(fake.dns.map((r) => r['name']))).toEqual(hosts);
     expect(fake.dns.every((r) => r['proxied'] && r['content'] === 't1.cfargotunnel.com')).toBe(true);
     const [people, appsPolicy] = fake.policies;
-    expect(emails(people)).toEqual(['boss@example.com', 'omar@example.com', 'sara@example.com']);
+    expect(emails(people)).toEqual(['boss@example.com', 'idris@example.com', 'sara@example.com']);
     expect(appsPolicy?.['decision']).toBe('bypass');
     const [peopleApp, appsApp] = fake.apps;
     expect(uris(peopleApp)).toEqual(['agents-hub.example.com', 'agents.example.com']);
-    expect(uris(appsApp)).toEqual(['omar-t3.example.com', 'sara-t3.example.com']);
+    expect(uris(appsApp)).toEqual(['idris-t3.example.com', 'sara-t3.example.com']);
     expect(readFileSync(`${tmp}/secrets/cloudflare-tunnel.token`, 'utf8')).toBe('tunnel-token');
   });
 
@@ -205,7 +205,7 @@ describe('Cloudflare', () => {
 
   test('the people policy follows the agents', async () => {
     await runSetup();
-    const cfg = config.loads(tomledit.removeAgent(readFileSync(configPath, 'utf8'), 'omar'));
+    const cfg = config.loads(tomledit.removeAgent(readFileSync(configPath, 'utf8'), 'idris'));
     await run(net.setup.syncPeople(cfg, new Plan(false)));
     expect(emails(fake.policies[0])).toEqual(['boss@example.com', 'sara@example.com']);
   });

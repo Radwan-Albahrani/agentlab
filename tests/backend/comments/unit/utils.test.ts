@@ -55,7 +55,7 @@ describe('handles', () => {
   const companions = [{ agent: 'sara', handle: 'reviewer', name: 'Rex' }];
 
   test('one of the writer’s companions first', () => {
-    const found = resolveHandle('reviewer', { mine: ['sara'], companions, person: 'omar@x.dev' });
+    const found = resolveHandle('reviewer', { mine: ['sara'], companions, person: 'idris@x.dev' });
     expect(found).toEqual({ asked: { agent: 'sara', companion: 'reviewer', name: 'Rex' } });
   });
 
@@ -67,8 +67,8 @@ describe('handles', () => {
   });
 
   test('a person, else the writer’s agent by its id, else nobody', () => {
-    expect(resolveHandle('omar', { mine: ['sara'], companions: [], person: 'omar@x.dev' })).toEqual({
-      person: 'omar@x.dev',
+    expect(resolveHandle('idris', { mine: ['sara'], companions: [], person: 'idris@x.dev' })).toEqual({
+      person: 'idris@x.dev',
     });
     expect(resolveHandle('sara', { mine: ['sara'], companions: [], person: undefined })).toEqual({
       asked: { agent: 'sara', companion: '', name: 'sara' },

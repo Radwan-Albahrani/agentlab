@@ -50,24 +50,24 @@ const decision = (id: string, at: number, who = ''): Decision => ({
 test('the inbox puts what keeps a colleague waiting first, then the oldest first', () => {
   const needs = [
     need('disk', { since: 50 }),
-    need('scout: 2 requests', { count: 2, decisions: [decision('draft', 40), decision('omar', 300, 'Omar')] }),
+    need('scout: 2 requests', { count: 2, decisions: [decision('draft', 40), decision('idris', 300, 'Idris')] }),
     need('chat asking', { since: 10 }),
     need('sara task', { since: 200, who: 'Sara' }),
     need('not set up', { count: 0 }),
   ];
   const titles = inbox(needs).map((r) => r.d?.id ?? r.need.title);
-  expect(titles).toEqual(['sara task', 'omar', 'chat asking', 'draft', 'disk']);
+  expect(titles).toEqual(['sara task', 'idris', 'chat asking', 'draft', 'disk']);
 });
 
 test('approve all takes what waits on the same person at the same companion, never a sign-in', () => {
-  const omar = (id: string, over: Partial<Decision> = {}) => ({ ...decision(id, 1, 'Omar'), ...over });
+  const idris = (id: string, over: Partial<Decision> = {}) => ({ ...decision(id, 1, 'Idris'), ...over });
   const scout = { name: 'scout', display: 'Scout', app: 'slack' as const };
   const rows = inbox([
     need('scout', {
       companion: scout,
-      decisions: [omar('a'), omar('b'), omar('login', { kind: 'login' }), decision('sara', 2, 'Sara')],
+      decisions: [idris('a'), idris('b'), idris('login', { kind: 'login' }), decision('sara', 2, 'Sara')],
     }),
-    need('helper', { companion: { ...scout, name: 'helper' }, decisions: [omar('elsewhere')] }),
+    need('helper', { companion: { ...scout, name: 'helper' }, decisions: [idris('elsewhere')] }),
   ]);
   const first = rows.find((r) => r.d?.id === 'a');
   if (!first) throw new Error('no row');

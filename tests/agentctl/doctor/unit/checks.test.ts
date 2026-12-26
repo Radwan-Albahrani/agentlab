@@ -213,7 +213,7 @@ describe('DoctorStacks', () => {
   });
 
   describe('T3 Connect', () => {
-    // each agent's T3 says what `t3 status --json` prints; sara's container is on, omar's off, and a third is not running
+    // each agent's T3 says what `t3 status --json` prints; sara's container is on, idris's off, and a third is not running
     const status = (enabled: boolean | null): string =>
       JSON.stringify({ connect: enabled === null ? null : { enabled } });
     async function checked(cfg: config.Cluster, answers: Record<string, string>): Promise<Check[]> {
@@ -227,7 +227,7 @@ describe('DoctorStacks', () => {
         deploy: {
           containers: (_c, stack) =>
             Effect.succeed(
-              stack === 'agentlab-agent-sara' ? ['sara-c'] : stack === 'agentlab-agent-omar' ? ['omar-c'] : [],
+              stack === 'agentlab-agent-sara' ? ['sara-c'] : stack === 'agentlab-agent-idris' ? ['idris-c'] : [],
             ),
         },
       });
@@ -238,19 +238,19 @@ describe('DoctorStacks', () => {
 
     test('warns for each agent whose T3 Connect is on while the cluster does not allow it', async () => {
       const off = resolve(BASE, { t3__connect: false });
-      const got = await checked(off, { 'sara-c': status(true), 'omar-c': status(false) });
+      const got = await checked(off, { 'sara-c': status(true), 'idris-c': status(false) });
       expect(got.map((i) => [i.id, i.ok, i.severity])).toEqual([
         ['t3-connect-sara', false, 'warning'],
-        ['t3-connect-omar', true, 'ok'],
+        ['t3-connect-idris', true, 'ok'],
       ]);
       expect(got[0]?.message).toContain('but it is on');
       expect(got[0]?.fix).toContain('agentctl update --resume');
-      expect(got[1]?.message).toBe('omar: T3 Connect "Off" (same as everyone)');
+      expect(got[1]?.message).toBe('idris: T3 Connect "Off" (same as everyone)');
     });
 
     test('a null answer is off, and an agent whose T3 does not answer or is not running says nothing', async () => {
       const off = resolve(BASE, { t3__connect: false });
-      const got = await checked(off, { 'sara-c': status(null), 'omar-c': 'not json' });
+      const got = await checked(off, { 'sara-c': status(null), 'idris-c': 'not json' });
       expect(got.map((i) => [i.id, i.ok])).toEqual([['t3-connect-sara', true]]);
     });
 
@@ -259,19 +259,19 @@ describe('DoctorStacks', () => {
       const got = await checked(cfg, { 'sara-c': status(true) });
       expect(got.map((i) => [i.id, i.ok])).toEqual([
         ['t3-connect-sara', false],
-        ['t3-connect-omar', true],
+        ['t3-connect-idris', true],
       ]);
       expect(got[0]?.message).toContain('(its own setting)');
-      expect(got[1]?.message).toBe('omar: T3 Connect "Notifications only" (same as everyone)');
+      expect(got[1]?.message).toBe('idris: T3 Connect "Notifications only" (same as everyone)');
     });
 
     test('with T3 Connect allowed, warns only for an agent T3 unlinked while it was off', async () => {
       const state = (relink: string) => JSON.stringify({ on: false, allowed: true, revoked: 0, relink });
       const allowed = resolve(BASE, { t3__connect: true });
-      const got = await checked(allowed, { 'sara-c': state('managed'), 'omar-c': state('') });
+      const got = await checked(allowed, { 'sara-c': state('managed'), 'idris-c': state('') });
       expect(got.map((i) => [i.id, i.ok, i.severity])).toEqual([
         ['t3-connect-sara', false, 'warning'],
-        ['t3-connect-omar', true, 'ok'],
+        ['t3-connect-idris', true, 'ok'],
       ]);
       expect(got[0]?.fix).toContain('on the hub');
       const unread = await checked(allowed, {}); // no state written: never linked

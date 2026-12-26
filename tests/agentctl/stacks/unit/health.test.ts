@@ -129,36 +129,36 @@ describe('WaitReady', () => {
   }
 
   test('returns once everyone answers', async () => {
-    const start = { sara: starting, omar: healthy };
-    const out = await wait([start, start, { sara: healthy, omar: healthy }]);
+    const start = { sara: starting, idris: healthy };
+    const out = await wait([start, start, { sara: healthy, idris: healthy }]);
     expect(out).toContain('waiting for sara');
   });
 
   test('a slow first start that looks unhealthy still gets its time', async () => {
-    const slow = { sara: unhealthy, omar: healthy };
-    await wait([slow, slow, { sara: healthy, omar: healthy }]);
+    const slow = { sara: unhealthy, idris: healthy };
+    await wait([slow, slow, { sara: healthy, idris: healthy }]);
   });
 
   test('names the agent that never comes up', async () => {
-    const [, message] = await fails([{ sara: starting, omar: healthy }], 60);
+    const [, message] = await fails([{ sara: starting, idris: healthy }], 60);
     expect(message).toContain('sara: starting (still installing)');
-    expect(message).not.toContain('omar');
+    expect(message).not.toContain('idris');
   });
 
   test('a container missing mid-rollout gets time to appear', async () => {
-    const gone = { sara: '', omar: healthy };
-    const back = { sara: stateJson('created', null), omar: healthy };
-    await wait([gone, gone, back, { sara: healthy, omar: healthy }]);
+    const gone = { sara: '', idris: healthy };
+    const back = { sara: stateJson('created', null), idris: healthy };
+    await wait([gone, gone, back, { sara: healthy, idris: healthy }]);
   });
 
   test('a container that never appears fails after the grace', async () => {
-    const [now, message] = await fails([{ sara: '', omar: healthy }]);
+    const [now, message] = await fails([{ sara: '', idris: healthy }]);
     expect(now).toBeGreaterThanOrEqual(MISSING_GRACE_S);
     expect(message).not.toContain('restart');
   });
 
   test('a gone container fails at once', async () => {
-    const [now, message] = await fails([{ sara: stateJson('exited', null, '', 1), omar: healthy }]);
+    const [now, message] = await fails([{ sara: stateJson('exited', null, '', 1), idris: healthy }]);
     expect(now).toBe(0);
     expect(message).toContain('sara: exited');
   });
@@ -175,13 +175,13 @@ describe('DoctorCheck', () => {
   test('ok, warning, error', () => {
     const items = checks({
       sara: stateJson('running', 'starting'),
-      omar: stateJson('running', 'unhealthy', 'T3 not answering'),
+      idris: stateJson('running', 'unhealthy', 'T3 not answering'),
     });
     expect(items['agent-health-sara']?.severity).toBe('warning');
     expect(items['agent-health-sara']?.message).toContain('still starting');
-    expect(items['agent-health-omar']?.severity).toBe('error');
-    expect(items['agent-health-omar']?.message).toContain('T3 not answering');
-    expect(checks({ sara: stateJson(), omar: stateJson() })['agent-health-sara']?.ok).toBe(true);
+    expect(items['agent-health-idris']?.severity).toBe('error');
+    expect(items['agent-health-idris']?.message).toContain('T3 not answering');
+    expect(checks({ sara: stateJson(), idris: stateJson() })['agent-health-sara']?.ok).toBe(true);
   });
 });
 

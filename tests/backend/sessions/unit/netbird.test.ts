@@ -18,13 +18,13 @@ import { FakeNetbird, TOKEN } from '#tests/support/netbird.ts';
 
 const DOMAIN = 'box.netbird.example';
 const SARA = { id: 'idp|sara', email: 'sara@example.com' };
-const OMAR = { id: 'idp|omar', email: 'omar@example.com' };
+const IDRIS = { id: 'idp|idris', email: 'idris@example.com' };
 const BOSS = { id: 'idp|boss', email: 'boss@example.com' };
 // addresses of the peers (devices) in the fake network
 const SARA_T3_DESKTOP = '100.64.0.11';
 const SARA_T3_PHONE = '100.64.0.12';
 const SARA_BROWSER = '100.64.0.13';
-const OMAR_LAPTOP = '100.64.0.21';
+const IDRIS_LAPTOP = '100.64.0.21';
 const BOSS_LAPTOP = '100.64.0.31';
 
 let g: Harness;
@@ -39,12 +39,12 @@ const logger: Logger = {
 };
 
 function network(): void {
-  nb.users = [SARA, OMAR, BOSS];
+  nb.users = [SARA, IDRIS, BOSS];
   nb.peers = [
     { ip: SARA_T3_DESKTOP, user: SARA.id },
     { ip: SARA_T3_PHONE, user: SARA.id },
     { ip: SARA_BROWSER, user: SARA.id },
-    { ip: OMAR_LAPTOP, user: OMAR.id },
+    { ip: IDRIS_LAPTOP, user: IDRIS.id },
     { ip: BOSS_LAPTOP, user: BOSS.id },
   ];
 }
@@ -96,21 +96,21 @@ describe('who a peer is', () => {
 
   test('two people on one cluster each get their own agent and never the other', async () => {
     expect(await g.agentOf(g.verify(from(SARA_BROWSER)))).toBe('sara');
-    expect(await g.agentOf(g.verify(from(OMAR_LAPTOP)))).toBe('omar');
-    // omar asking for sara's agent by a cookie, or as a page, is refused
-    const view = await g.page('/_agentlab/view/sara', { host: DOMAIN, user: 'omar@example.com', agent: 'omar' });
+    expect(await g.agentOf(g.verify(from(IDRIS_LAPTOP)))).toBe('idris');
+    // idris asking for sara's agent by a cookie, or as a page, is refused
+    const view = await g.page('/_agentlab/view/sara', { host: DOMAIN, user: 'idris@example.com', agent: 'idris' });
     expect(view.status).toBe(403);
     // the agent a view cookie names that is not his own is ignored
-    expect(await g.agentOf(g.verify({ ...from(OMAR_LAPTOP), view: 'sara' }))).toBe('omar');
+    expect(await g.agentOf(g.verify({ ...from(IDRIS_LAPTOP), view: 'sara' }))).toBe('idris');
   });
 
   test('a forged X-Forwarded-For entry before the real one, or any identity header, names no one', async () => {
-    // omar's laptop claims to be sara's browser: the edge's own (last) entry is who it is
-    const forged = await g.verify(from(`${SARA_BROWSER}, ${OMAR_LAPTOP}`));
-    expect(forged.header('x-agentlab-user')).toBe('omar@example.com');
-    expect(forged.header('x-agentlab-agent')).toBe('omar');
-    const headers = await g.verify({ ...from(OMAR_LAPTOP), login: 'sara@example.com', remote: 'sara@example.com' });
-    expect(headers.header('x-agentlab-user')).toBe('omar@example.com');
+    // idris's laptop claims to be sara's browser: the edge's own (last) entry is who it is
+    const forged = await g.verify(from(`${SARA_BROWSER}, ${IDRIS_LAPTOP}`));
+    expect(forged.header('x-agentlab-user')).toBe('idris@example.com');
+    expect(forged.header('x-agentlab-agent')).toBe('idris');
+    const headers = await g.verify({ ...from(IDRIS_LAPTOP), login: 'sara@example.com', remote: 'sara@example.com' });
+    expect(headers.header('x-agentlab-user')).toBe('idris@example.com');
   });
 
   test('an address that is no NetBird peer is refused', async () => {
@@ -170,7 +170,7 @@ describe('when NetBird cannot be read', () => {
     expect((await g.verify(from(SARA_BROWSER))).status).toBe(200);
     nb.now += 2000;
     expect((await g.verify(from(SARA_BROWSER))).status).toBe(503);
-    expect((await g.verify(from(OMAR_LAPTOP))).status).toBe(503);
+    expect((await g.verify(from(IDRIS_LAPTOP))).status).toBe(503);
   });
 
   test('a rejected token (401) refuses everyone', async () => {
@@ -209,14 +209,14 @@ describe('devices and users come and go', () => {
     nb.users = nb.users.filter((u) => u.id !== SARA.id);
     nb.now += TTL_MS + 1;
     for (const address of [SARA_T3_DESKTOP, SARA_BROWSER]) expect((await g.verify(from(address))).status).toBe(403);
-    expect((await g.verify(from(OMAR_LAPTOP))).status).toBe(200);
+    expect((await g.verify(from(IDRIS_LAPTOP))).status).toBe(200);
   });
 
   test('a blocked user is refused on the next read', async () => {
-    expect((await g.verify(from(OMAR_LAPTOP))).status).toBe(200);
-    nb.users = nb.users.map((u) => (u.id === OMAR.id ? { ...u, blocked: true } : u));
+    expect((await g.verify(from(IDRIS_LAPTOP))).status).toBe(200);
+    nb.users = nb.users.map((u) => (u.id === IDRIS.id ? { ...u, blocked: true } : u));
     nb.now += TTL_MS + 1;
-    expect((await g.verify(from(OMAR_LAPTOP))).status).toBe(403);
+    expect((await g.verify(from(IDRIS_LAPTOP))).status).toBe(403);
   });
 });
 
@@ -243,8 +243,8 @@ describe('the person is the user id, then the email', () => {
 
   test('an unpinned person is matched by email, whatever its case', async () => {
     await start();
-    nb.users = nb.users.map((u) => (u.id === OMAR.id ? { ...u, email: 'OMAR@Example.com' } : u));
-    expect((await g.verify(from(OMAR_LAPTOP))).header('x-agentlab-user')).toBe('omar@example.com');
+    nb.users = nb.users.map((u) => (u.id === IDRIS.id ? { ...u, email: 'IDRIS@Example.com' } : u));
+    expect((await g.verify(from(IDRIS_LAPTOP))).header('x-agentlab-user')).toBe('idris@example.com');
   });
 });
 
@@ -308,7 +308,7 @@ describe('plain http over the tunnel', () => {
 
   test('the hub is the same name on the hub port, and the onboarding link is plain http', async () => {
     expect(await g.agentOf(g.verify({ ...from(SARA_BROWSER), port: '8443' }))).toBe('sara');
-    expect((await g.verify({ ...from(OMAR_LAPTOP), host: `${DOMAIN}:8443`, site: 'hub' })).status).toBe(200);
+    expect((await g.verify({ ...from(IDRIS_LAPTOP), host: `${DOMAIN}:8443`, site: 'hub' })).status).toBe(200);
     g.done['sara'] = false;
     const r = await g.verify(from(SARA_BROWSER));
     expect(r.status).toBe(302);

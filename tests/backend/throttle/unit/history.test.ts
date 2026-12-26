@@ -159,18 +159,18 @@ test('the scheduler says what holds each job it leaves waiting', () => {
   });
   const agents = new Map([
     ['sara', [0, 4096] as [number, number]],
-    ['omar', [0, 64_000] as [number, number]],
+    ['idris', [0, 64_000] as [number, number]],
   ]);
   const held = (jobs: ThrottleJob[], pool: number, io = 0, gap = ADMIT_GAP_MS) => {
     toAdmit(jobs, [0, pool], agents, 0, io, 25, gap);
     return jobs.filter((j) => !j.admitted).map((j) => j.heldBy);
   };
-  const running = () => job('omar', 0, 100, true);
+  const running = () => job('idris', 0, 100, true);
   expect(held([running(), job('sara', 1, 100)], 64_000, 50)).toEqual(['disk pressure']);
   expect(held([running(), job('sara', 1, 2000)], 64_000, 0, 0)).toEqual(['the gap between starts']);
   expect(held([running(), job('sara', 1, 9000), job('sara', 2, 100)], 64_000)).toEqual([
     'agent memory',
     'agent memory',
   ]);
-  expect(held([running(), job('sara', 1, 9000), job('omar', 2, 100)], 4000)).toContain('pool memory');
+  expect(held([running(), job('sara', 1, 9000), job('idris', 2, 100)], 4000)).toContain('pool memory');
 });

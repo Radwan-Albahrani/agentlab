@@ -15,8 +15,8 @@ const TAILNET = ONE.replace('domain = "agents.example.com"', 'domain = "box.tail
   .replace('hub_domain = "agents-hub.example.com"\n', '')
   .replace('owner = "sara@example.com"', 'owner = "sara@example.com"\npublish = { t3 = 7101, browser = 7102 }')
   .replace(
-    'id = "omar"\nowner = "sara@example.com"',
-    'id = "omar"\nowner = "sara@example.com"\npublish = { t3 = 7111 }',
+    'id = "idris"\nowner = "sara@example.com"',
+    'id = "idris"\nowner = "sara@example.com"\npublish = { t3 = 7111 }',
   );
 const ON: Sections = { auth__tailscale: { https: true }, hub__publish: 7190 };
 const HOST: Sections = { host_agent__enabled: true, host_agent__port: 7181, host_agent__address: '100.64.0.7' };

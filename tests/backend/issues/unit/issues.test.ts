@@ -24,7 +24,16 @@ import {
   unrelate,
 } from '#tests/backend/support/docket/legacy/issues.ts';
 import { issues } from '#backend/src/features/issues/index.ts';
-import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
+import {
+  ADA,
+  IDRIS,
+  SARA,
+  agentWho,
+  person,
+  refused,
+  teamBoard,
+  world,
+} from '#tests/backend/support/docket/helpers.ts';
 
 async function setup() {
   const w = world();
@@ -69,16 +78,16 @@ describe('fields', () => {
     const issue = await createIssue(w.ctx, person(SARA), board, { title: '  Login   breaks ', priority: 2 });
     expect(issue.title).toBe('Login breaks');
     expect(issue.assignee).toEqual({ kind: 'person', email: SARA }); // a person's new issue is theirs
-    await refused(editIssue(w.ctx, person(OMAR), 'ENG-1', { priority: 7 }), 'Priority is 0');
-    await refused(editIssue(w.ctx, person(OMAR), 'ENG-1', { estimate: 4 }), 'An estimate is one of');
-    await refused(editIssue(w.ctx, person(OMAR), 'ENG-1', { due: '3 May' }), 'YYYY-MM-DD');
-    await refused(editIssue(w.ctx, person(OMAR), 'ENG-1', { title: ' ' }), 'needs a title');
-    await refused(editIssue(w.ctx, person(OMAR), 'ENG-1', { project: 'nope' }), 'projects');
+    await refused(editIssue(w.ctx, person(IDRIS), 'ENG-1', { priority: 7 }), 'Priority is 0');
+    await refused(editIssue(w.ctx, person(IDRIS), 'ENG-1', { estimate: 4 }), 'An estimate is one of');
+    await refused(editIssue(w.ctx, person(IDRIS), 'ENG-1', { due: '3 May' }), 'YYYY-MM-DD');
+    await refused(editIssue(w.ctx, person(IDRIS), 'ENG-1', { title: ' ' }), 'needs a title');
+    await refused(editIssue(w.ctx, person(IDRIS), 'ENG-1', { project: 'nope' }), 'projects');
     const ada = { kind: 'person', email: 'ada@example.com' } as const;
-    await refused(editIssue(w.ctx, person(OMAR), 'ENG-1', { assignee: ada }), 'is not on this board');
-    const rex = { kind: 'agent', agent: 'omar', companion: 'rex' } as const;
-    await refused(editIssue(w.ctx, person(OMAR), 'ENG-1', { assignee: rex }), 'has no companion @rex');
-    const edited = await editIssue(w.ctx, person(OMAR), 'ENG-1', {
+    await refused(editIssue(w.ctx, person(IDRIS), 'ENG-1', { assignee: ada }), 'is not on this board');
+    const rex = { kind: 'agent', agent: 'idris', companion: 'rex' } as const;
+    await refused(editIssue(w.ctx, person(IDRIS), 'ENG-1', { assignee: rex }), 'has no companion @rex');
+    const edited = await editIssue(w.ctx, person(IDRIS), 'ENG-1', {
       priority: 1,
       estimate: 5,
       due: '2027-01-02',
@@ -88,18 +97,18 @@ describe('fields', () => {
     expect([edited.priority, edited.estimate, edited.due, edited.labels]).toEqual([1, 5, '2027-01-02', ['bug', 'ux']]);
     const changes = historyOf(w.ctx, issue.id).filter((h) => h.kind === 'edited');
     expect(changes.map((h) => h.detail).sort()).toEqual(['body', 'due', 'estimate', 'labels', 'priority']);
-    expect(changes.find((h) => h.detail === 'priority')).toMatchObject({ by: 'Omar', from: '2', to: '1' });
-    await editIssue(w.ctx, person(OMAR), 'ENG-1', { priority: 1 }); // the same value is no change
+    expect(changes.find((h) => h.detail === 'priority')).toMatchObject({ by: 'Idris', from: '2', to: '1' });
+    await editIssue(w.ctx, person(IDRIS), 'ENG-1', { priority: 1 }); // the same value is no change
     expect(historyOf(w.ctx, issue.id).filter((h) => h.kind === 'edited')).toHaveLength(5);
   });
 
   test('a viewer reads and cannot change; someone not on the board is told it does not exist', async () => {
     const { w, board } = await setup();
     await createIssue(w.ctx, person(SARA), board, { title: 'A' });
-    await setMember(w.ctx, person(SARA), board.id, OMAR, 'viewer');
-    await refused(editIssue(w.ctx, person(OMAR), 'ENG-1', { title: 'B' }), 'not change it');
+    await setMember(w.ctx, person(SARA), board.id, IDRIS, 'viewer');
+    await refused(editIssue(w.ctx, person(IDRIS), 'ENG-1', { title: 'B' }), 'not change it');
     await refused(editIssue(w.ctx, person('ada@example.com'), 'ENG-1', { title: 'B' }), 'No such issue.');
-    await refused(createIssue(w.ctx, person(OMAR), board, { title: 'B' }), 'can’t add issues');
+    await refused(createIssue(w.ctx, person(IDRIS), board, { title: 'B' }), 'can’t add issues');
   });
 
   test('new issues never start done; an issue is found by its identifier in any case', async () => {
@@ -187,15 +196,15 @@ describe('bulk edits', () => {
     w.ctx.db.$client.run(
       "create trigger refuse_b before update of priority on issues when new.title = 'B' begin select raise(abort, 'B refused'); end",
     );
-    const values = { priority: 1, status: role('ready'), assignee: { kind: 'person' as const, email: OMAR } };
+    const values = { priority: 1, status: role('ready'), assignee: { kind: 'person' as const, email: IDRIS } };
     await refused(bulk(w.ctx, person(SARA), [a.id, b.id], values), 'Failed query: update "issues"');
     expect(w.ctx.issues.get(a.id)).toEqual(a);
     expect(historyOf(w.ctx, a.id)).toHaveLength(entries);
-    expect(w.jobs.notified).toHaveLength(notices); // OMAR is never told of an assignment that did not happen
+    expect(w.jobs.notified).toHaveLength(notices); // IDRIS is never told of an assignment that did not happen
     w.ctx.db.$client.run('drop trigger refuse_b');
     await bulk(w.ctx, person(SARA), [a.id, b.id], values);
     expect([w.ctx.issues.get(a.id).priority, w.ctx.issues.get(b.id).priority]).toEqual([1, 1]);
-    expect(w.jobs.notified.slice(notices).map((n) => n.person)).toEqual([OMAR, OMAR]);
+    expect(w.jobs.notified.slice(notices).map((n) => n.person)).toEqual([IDRIS, IDRIS]);
   });
 });
 
@@ -203,18 +212,18 @@ describe('archive and followers', () => {
   test('an archived issue is gone for everyone and its history says who archived it', async () => {
     const { w, board } = await setup();
     const issue = await createIssue(w.ctx, person(SARA), board, { title: 'Old' });
-    await archiveIssue(w.ctx, person(OMAR), issue.id);
+    await archiveIssue(w.ctx, person(IDRIS), issue.id);
     await refused(editIssue(w.ctx, person(SARA), issue.id, { title: 'New' }), 'No such issue.');
-    expect(historyOf(w.ctx, issue.id)[0]).toMatchObject({ kind: 'archived', by: 'Omar' });
+    expect(historyOf(w.ctx, issue.id)[0]).toMatchObject({ kind: 'archived', by: 'Idris' });
     expect((await boardView(w.ctx, person(SARA), board.id)).issues).toHaveLength(0);
   });
 
   test('an archived issue is listed with who archived it, and comes back as it was; one Linear archived stays', async () => {
     const { w, board, role } = await setup();
     const issue = await createIssue(w.ctx, person(SARA), board, { title: 'Old', status: role('working') });
-    await archiveIssue(w.ctx, person(OMAR), issue.id);
+    await archiveIssue(w.ctx, person(IDRIS), issue.id);
     expect(archivedOf(w.ctx, board)).toEqual([
-      { id: issue.id, identifier: 'ENG-1', title: 'Old', at: w.clock.now, by: 'Omar', linear: false },
+      { id: issue.id, identifier: 'ENG-1', title: 'Old', at: w.clock.now, by: 'Idris', linear: false },
     ]);
     await refused(unarchiveIssue(w.ctx, person(ADA), issue.id), 'No such issue.'); // not on the board
     const back = await unarchiveIssue(w.ctx, person(SARA), 'ENG-1');
@@ -235,7 +244,7 @@ describe('archive and followers', () => {
     const inComment = await createIssue(w.ctx, person(SARA), board, { title: 'Two' });
     const gone = await createIssue(w.ctx, person(SARA), board, { title: 'Three' });
     await createIssue(w.ctx, person(SARA), board, { title: 'Four', body: 'nothing here' });
-    await comment(w.ctx, person(OMAR), inComment.id, 'Saw an oauth error too');
+    await comment(w.ctx, person(IDRIS), inComment.id, 'Saw an oauth error too');
     const deleted = await comment(w.ctx, person(SARA), gone.id, 'oauth again');
     await deleteComment(w.ctx, person(SARA), deleted.comment.id);
     expect(w.ctx.issues.search(board.id, 'OAUTH').sort()).toEqual([inBody.id, inComment.id].sort());
@@ -249,12 +258,12 @@ describe('archive and followers', () => {
     const { w, board } = await setup();
     const issue = await createIssue(w.ctx, person(SARA), board, {
       title: 'Followed',
-      assignee: { kind: 'agent', agent: 'omar' },
+      assignee: { kind: 'agent', agent: 'idris' },
     });
-    expect(followers(w.ctx, issue.id).sort()).toEqual([OMAR, SARA]);
-    setSubscribed(w.ctx, person(OMAR), issue.id, false);
-    await editIssue(w.ctx, person(SARA), issue.id, { assignee: { kind: 'person', email: OMAR } });
+    expect(followers(w.ctx, issue.id).sort()).toEqual([IDRIS, SARA]);
+    setSubscribed(w.ctx, person(IDRIS), issue.id, false);
+    await editIssue(w.ctx, person(SARA), issue.id, { assignee: { kind: 'person', email: IDRIS } });
     expect(followers(w.ctx, issue.id)).toEqual([SARA]);
-    expect(() => setSubscribed(w.ctx, agentWho('omar', OMAR), issue.id, true)).toThrow('Only people');
+    expect(() => setSubscribed(w.ctx, agentWho('idris', IDRIS), issue.id, true)).toThrow('Only people');
   });
 });

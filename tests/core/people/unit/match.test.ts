@@ -78,13 +78,13 @@ describe('auto: equal full names, alone on both sides', () => {
   });
 
   test('a single name is never enough', () => {
-    const m = people([who('s1', 'Omar'), who('w1', 'Omar')]);
+    const m = people([who('s1', 'Idris'), who('w1', 'Idris')]);
     expect(sourceOf(m, 's1', 'w1')?.source).toBe('suggested');
     expect(m.groups).toEqual([['s1'], ['w1']]);
   });
 
   test('twins: two people of one name in one app never link, and the name is reported as ambiguous', () => {
-    const m = people([who('s1', 'Omar Haddad'), who('s2', 'Omar Haddad'), who('w1', 'Omar Haddad')]);
+    const m = people([who('s1', 'Idris Haddad'), who('s2', 'Idris Haddad'), who('w1', 'Idris Haddad')]);
     expect(m.links).toEqual([]);
     expect(m.groups).toEqual([['s1'], ['s2'], ['w1']]);
     expect(m.ambiguous).toEqual([{ reason: 'name', keys: ['s1', 's2', 'w1'] }]);
@@ -92,20 +92,20 @@ describe('auto: equal full names, alone on both sides', () => {
 
   test('twins in the other app too: two and two link none', () => {
     const m = people([
-      who('s1', 'Omar Haddad'),
-      who('s2', 'Omar Haddad'),
-      who('w1', 'Omar Haddad'),
-      who('w2', 'عمر حداد'),
+      who('s1', 'Idris Haddad'),
+      who('s2', 'Idris Haddad'),
+      who('w1', 'Idris Haddad'),
+      who('w2', 'ادريس حداد'),
     ]);
     expect(m.links).toEqual([]);
   });
 
   test('twins told apart by numbers are still twins by name: certain links hold, the name links none', () => {
     const m = people([
-      who('s1', 'Omar Haddad', { phone: '+971 50 111 2222' }),
-      who('s2', 'Omar Haddad', { phone: '+971 50 333 4444' }),
-      who('w1', 'Omar Haddad', { phone: '+971501112222' }),
-      who('w2', 'Omar Haddad', { phone: '+971503334444' }),
+      who('s1', 'Idris Haddad', { phone: '+971 50 111 2222' }),
+      who('s2', 'Idris Haddad', { phone: '+971 50 333 4444' }),
+      who('w1', 'Idris Haddad', { phone: '+971501112222' }),
+      who('w2', 'Idris Haddad', { phone: '+971503334444' }),
     ]);
     expect(m.groups).toEqual([
       ['s1', 'w1'],
@@ -240,7 +240,7 @@ describe('the whole address book', () => {
   });
 
   test('a thousand contacts match in a moment', () => {
-    const first = ['Omar', 'Rami', 'Lena', 'Kai', 'Dara', 'Sam', 'Zoe', 'Nader', 'Salma', 'Yusuf'];
+    const first = ['Idris', 'Rami', 'Lena', 'Kai', 'Dara', 'Sam', 'Zoe', 'Nader', 'Salma', 'Yusuf'];
     const last = ['Haddad', 'Park', 'Berg', 'Quinn', 'Rivers', 'Muller', 'Shukri', 'Khalil', 'Rahal', 'Nasser'];
     // a third word no spelling rule folds with another: consonants between vowels, no letter twice running
     const consonants = 'bdfglmnrstvz';

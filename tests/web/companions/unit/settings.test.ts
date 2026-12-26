@@ -35,7 +35,7 @@ const access: SettingField = {
   options: [
     { value: 'U_ALI', label: 'Ali' },
     { value: '3003', label: 'Alex (Telegram)' },
-    { value: 'discord:1093456789012345678', label: 'Omar (Discord)' },
+    { value: 'discord:1093456789012345678', label: 'Idris (Discord)' },
   ],
   app_of: {
     U_ALI: 'slack',
@@ -104,7 +104,7 @@ describe('who can use it, by chat app', () => {
     const field = groups[1]?.fields[0];
     expect([field?.value, field?.options?.map((o) => o.label)]).toEqual([
       ['discord:1093456789012345678'],
-      ['Omar (Discord)'],
+      ['Idris (Discord)'],
     ]);
   });
 

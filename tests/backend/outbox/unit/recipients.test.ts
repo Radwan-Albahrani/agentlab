@@ -13,17 +13,17 @@ import { briefs } from '#backend/src/features/briefs/index.ts';
 import { ledger, machine, newTask, type Json, type Task } from '#backend/src/features/tasks/index.ts';
 import { agentSends, receipts } from '#tests/backend/support/companion/helpers-tasks.ts';
 
-const OMAR_ADMIN = {
-  id: 'U0OMAR001',
-  name: 'omar.haddad',
-  real_name: 'Omar Haddad',
-  profile: { display_name: 'Omar Haddad', title: 'Head of Ops', email: 'omar.haddad@acme.test' },
+const IDRIS_ADMIN = {
+  id: 'U0IDRIS001',
+  name: 'idris.haddad',
+  real_name: 'Idris Haddad',
+  profile: { display_name: 'Idris Haddad', title: 'Head of Ops', email: 'idris.haddad@acme.test' },
 };
-const OMAR_INTERN = {
-  id: 'U0OMAR002',
-  name: 'omar',
-  real_name: 'Omar Haddad',
-  profile: { display_name: 'Omar Haddad', title: 'Intern', email: 'omar@acme.test' },
+const IDRIS_INTERN = {
+  id: 'U0IDRIS002',
+  name: 'idris',
+  real_name: 'Idris Haddad',
+  profile: { display_name: 'Idris Haddad', title: 'Intern', email: 'idris@acme.test' },
 };
 
 function s() {
@@ -33,7 +33,7 @@ function s() {
 beforeEach(async () => {
   await fresh();
   useSlack(slack);
-  spyOn(bot.users, 'list').mockResolvedValue({ ok: true, members: [OMAR_ADMIN, OMAR_INTERN] });
+  spyOn(bot.users, 'list').mockResolvedValue({ ok: true, members: [IDRIS_ADMIN, IDRIS_INTERN] });
   await s().refreshPeople();
 });
 afterEach(() => {
@@ -57,12 +57,12 @@ const toDms = (): string[] => bot.messages.map((m) => String(m['channel'])).filt
 
 test('a name two people have is refused with each one named by id, handle and title, and never an email', async () => {
   const t = dmTask();
-  await agentSends(t, [{ type: 'message', to: 'Omar Haddad', text: 'Your access is ready' }]);
+  await agentSends(t, [{ type: 'message', to: 'Idris Haddad', text: 'Your access is ready' }]);
   const note = last(t)?.note ?? '';
   expect(last(t)?.state).toBe('refused');
-  expect(note).toContain('"Omar Haddad" matches 2 people');
-  expect(note).toContain('Omar Haddad (U0OMAR001, @omar.haddad, Head of Ops)');
-  expect(note).toContain('Omar Haddad (U0OMAR002, @omar, Intern)');
+  expect(note).toContain('"Idris Haddad" matches 2 people');
+  expect(note).toContain('Idris Haddad (U0IDRIS001, @idris.haddad, Head of Ops)');
+  expect(note).toContain('Idris Haddad (U0IDRIS002, @idris, Intern)');
   expect(note).toContain('Write the id of the one you mean');
   expect(note).not.toContain('acme.test');
   expect(toDms()).toEqual([]);
@@ -70,38 +70,38 @@ test('a name two people have is refused with each one named by id, handle and ti
 
 test('of two people one name matches, the one this task is about gets the message', async () => {
   const t = dmTask();
-  bot.say('D_OWNER', '700.1', '700.2', 'U_OWNER', 'Omar asked for access: <@U0OMAR002> needs the staging login');
-  await agentSends(t, [{ type: 'message', to: 'Omar Haddad', text: 'Your access is ready' }]);
+  bot.say('D_OWNER', '700.1', '700.2', 'U_OWNER', 'Idris asked for access: <@U0IDRIS002> needs the staging login');
+  await agentSends(t, [{ type: 'message', to: 'Idris Haddad', text: 'Your access is ready' }]);
   expect(last(t)?.state).toBe('sent');
-  expect(toDms()).toEqual(['D_U0OMAR002']);
+  expect(toDms()).toEqual(['D_U0IDRIS002']);
 });
 
 test('the person who wrote in the thread is the one meant, though the owner never is', async () => {
   const t = dmTask();
-  bot.say('D_OWNER', '700.1', '700.2', 'U0OMAR001', 'Can I get access?');
-  await agentSends(t, [{ type: 'message', to: 'omar haddad', text: 'Done' }]);
-  expect(toDms()).toEqual(['D_U0OMAR001']);
+  bot.say('D_OWNER', '700.1', '700.2', 'U0IDRIS001', 'Can I get access?');
+  await agentSends(t, [{ type: 'message', to: 'idris haddad', text: 'Done' }]);
+  expect(toDms()).toEqual(['D_U0IDRIS001']);
 });
 
 test('two people the task is about are still told apart by id, not guessed', async () => {
   const t = dmTask();
-  bot.say('D_OWNER', '700.1', '700.2', 'U0OMAR001', 'hi');
-  bot.say('D_OWNER', '700.1', '700.3', 'U_OWNER', 'and <@U0OMAR002> too');
-  await agentSends(t, [{ type: 'message', to: 'Omar Haddad', text: 'Done' }]);
+  bot.say('D_OWNER', '700.1', '700.2', 'U0IDRIS001', 'hi');
+  bot.say('D_OWNER', '700.1', '700.3', 'U_OWNER', 'and <@U0IDRIS002> too');
+  await agentSends(t, [{ type: 'message', to: 'Idris Haddad', text: 'Done' }]);
   expect(last(t)?.state).toBe('refused');
-  expect(last(t)?.note).toContain('U0OMAR001');
-  expect(last(t)?.note).toContain('U0OMAR002');
-  await agentSends(t, [{ type: 'message', to: 'U0OMAR002', text: 'Done' }]);
-  expect(toDms()).toEqual(['D_U0OMAR002']);
+  expect(last(t)?.note).toContain('U0IDRIS001');
+  expect(last(t)?.note).toContain('U0IDRIS002');
+  await agentSends(t, [{ type: 'message', to: 'U0IDRIS002', text: 'Done' }]);
+  expect(toDms()).toEqual(['D_U0IDRIS002']);
 });
 
 test('an id or a mention as "to" reaches exactly that person', async () => {
   const t = dmTask();
   await agentSends(t, [
-    { type: 'message', to: 'U0OMAR001', text: 'one' },
-    { type: 'message', to: '<@U0OMAR002>', text: 'two' },
+    { type: 'message', to: 'U0IDRIS001', text: 'one' },
+    { type: 'message', to: '<@U0IDRIS002>', text: 'two' },
   ]);
-  expect(toDms()).toEqual(['D_U0OMAR001', 'D_U0OMAR002']);
+  expect(toDms()).toEqual(['D_U0IDRIS001', 'D_U0IDRIS002']);
 });
 
 test('an email address is looked up in Slack, once for the same address, and never echoed back', async () => {
@@ -149,7 +149,7 @@ test('only "owner" is said to be private, "thread" to be read by everyone who re
     expect(said).toContain('everyone who reads');
     expect(said).toContain('name, id');
   }
-  expect(briefs.sending('/box', 'Sam', [])).toContain('"@Omar Haddad (U0000000003)"');
+  expect(briefs.sending('/box', 'Sam', [])).toContain('"@Idris Haddad (U0000000003)"');
   expect(briefs.sending('/box', 'Sam', [])).toContain('"reached" says who can see');
 });
 
@@ -159,10 +159,10 @@ test('a receipt says who can see a sent message: the thread with the owner, or t
   const t = dmTask();
   const box = await agentSends(t, [{ type: 'message', to: 'thread', text: 'Told you here' }]);
   expect(reached(box)).toEqual(['Posted in your thread with the owner; nobody else got it']);
-  await agentSends(t, [{ type: 'message', to: 'U0OMAR001', text: 'Hi Omar' }]);
+  await agentSends(t, [{ type: 'message', to: 'U0IDRIS001', text: 'Hi Idris' }]);
   expect(reached(box)).toEqual([
     'Posted in your thread with the owner; nobody else got it',
-    'Sent to Omar Haddad by DM',
+    'Sent to Idris Haddad by DM',
   ]);
   await agentSends(t, [{ type: 'message', to: 'owner', text: 'FYI' }]);
   expect(reached(box).at(-1)).toBe('Sent to the owner in their own chat with you; nobody else got it');
@@ -170,31 +170,31 @@ test('a receipt says who can see a sent message: the thread with the owner, or t
 
 test('a refused message has no "reached": the agent cannot claim anyone got it', async () => {
   const t = dmTask();
-  const box = await agentSends(t, [{ type: 'message', to: 'Omar Haddad', text: 'Hi' }]);
+  const box = await agentSends(t, [{ type: 'message', to: 'Idris Haddad', text: 'Hi' }]);
   const row = (receipts(box) as Json[])[0] ?? {};
   expect(row['state']).toBe('refused');
   expect(row['reached']).toBeUndefined();
 });
 
 test('what the agent reads keeps the id of a mention, and what people read keeps only the name', async () => {
-  expect(s().ask('<@U0OMAR001> needs the staging login')).toBe('@Omar Haddad (U0OMAR001) needs the staging login');
-  expect(s().readable('<@U0OMAR001> needs the staging login')).toBe('@Omar Haddad needs the staging login');
+  expect(s().ask('<@U0IDRIS001> needs the staging login')).toBe('@Idris Haddad (U0IDRIS001) needs the staging login');
+  expect(s().readable('<@U0IDRIS001> needs the staging login')).toBe('@Idris Haddad needs the staging login');
   const [lines] = await s().transcript([
-    s().threadMessage({ ts: '1.0', user: 'U0OMAR002', text: 'ping <@U0OMAR001>' }),
+    s().threadMessage({ ts: '1.0', user: 'U0IDRIS002', text: 'ping <@U0IDRIS001>' }),
   ]);
-  expect(lines.join('\n')).toContain('Omar Haddad: ping @Omar Haddad (U0OMAR001)');
+  expect(lines.join('\n')).toContain('Idris Haddad: ping @Idris Haddad (U0IDRIS001)');
 });
 
 test('the service answers a name with the people to prefer that the companion sent along', () => {
   const log = logger('recipients-test', () => {});
-  const call: LookupCall = ['findUser', 'Omar Haddad', 'U0OMAR002'];
-  expect(answers(s(), [call], log)).toEqual([[lookupKey(call), ['U0OMAR002', '']]]);
-  const plain: LookupCall = ['findUser', 'Omar Haddad'];
+  const call: LookupCall = ['findUser', 'Idris Haddad', 'U0IDRIS002'];
+  expect(answers(s(), [call], log)).toEqual([[lookupKey(call), ['U0IDRIS002', '']]]);
+  const plain: LookupCall = ['findUser', 'Idris Haddad'];
   expect(answers(s(), [plain], log)[0]?.[1]).toEqual([null, expect.stringContaining('matches 2 people')]);
 });
 
 test('writing the mention as the agent read it tags that person, whatever the name', () => {
-  expect(s().tagNames('hi @Omar Haddad (U0OMAR002), and `@Omar Haddad (U0OMAR001)` stays')).toBe(
-    'hi <@U0OMAR002>, and `@Omar Haddad (U0OMAR001)` stays',
+  expect(s().tagNames('hi @Idris Haddad (U0IDRIS002), and `@Idris Haddad (U0IDRIS001)` stays')).toBe(
+    'hi <@U0IDRIS002>, and `@Idris Haddad (U0IDRIS001)` stays',
   );
 });

@@ -140,36 +140,36 @@ function linked(keys: Record<string, string>, agents: Record<string, FakeAgent>)
 describe('the link', () => {
   test('dials each agent with its key; once hello names it, both sides call each other', async () => {
     const sara = new FakeAgent('k-sara', 'sara');
-    const omar = new FakeAgent('k-omar', 'omar');
-    const { w, links, live } = linked({ sara: 'k-sara', omar: 'k-omar' }, { sara, omar });
-    await until(() => links.states()['sara'] === 'live' && links.states()['omar'] === 'live');
-    expect(live.sort()).toEqual(['omar', 'sara']);
+    const idris = new FakeAgent('k-idris', 'idris');
+    const { w, links, live } = linked({ sara: 'k-sara', idris: 'k-idris' }, { sara, idris });
+    await until(() => links.states()['sara'] === 'live' && links.states()['idris'] === 'live');
+    expect(live.sort()).toEqual(['idris', 'sara']);
     await (await clientOf(links, 'sara')).stopRun({ runId: 'r1', by: 'person:sara@example.com' });
     expect(sara.asked).toEqual([{ path: 'stop-run', input: { runId: 'r1', by: 'person:sara@example.com' } }]);
-    expect(omar.asked).toEqual([]);
-    await omar.service?.companions({
+    expect(idris.asked).toEqual([]);
+    await idris.service?.companions({
       own: ['search_issues', 'comment'],
       companions: [{ handle: 'rex', displayName: 'Rex', tools: ['get_issue'], bot: '' }],
     });
-    expect(w.ctx.companions.toolsOf('omar')).toEqual(['search_issues', 'comment']);
-    expect(w.ctx.companions.toolsOf('omar', 'rex')).toEqual(['get_issue']);
-    expect(w.ctx.companions.toolsOf('sara', 'rex')).toEqual([]); // what omar's agent sent is omar's only
-    const refused: unknown = await omar.service
+    expect(w.ctx.companions.toolsOf('idris')).toEqual(['search_issues', 'comment']);
+    expect(w.ctx.companions.toolsOf('idris', 'rex')).toEqual(['get_issue']);
+    expect(w.ctx.companions.toolsOf('sara', 'rex')).toEqual([]); // what idris's agent sent is idris's only
+    const refused: unknown = await idris.service
       ?.report({ runId: 'nope', stage: 'planning', atMs: 0, detail: '' })
       .catch((error: unknown) => error);
-    expect(refused).toMatchObject({ status: 404, message: 'No run nope of omar.' });
+    expect(refused).toMatchObject({ status: 404, message: 'No run nope of idris.' });
   });
 
   test('a run that stops with nothing left to do: its agent says why on the issue and cancels it, once', async () => {
-    const omar = new FakeAgent('k-omar', 'omar');
-    const { w, links } = linked({ omar: 'k-omar' }, { omar });
-    await until(() => links.states()['omar'] === 'live');
-    const filed = await omar.service?.file({ runId: 'run-closes', title: 'Page is slow', body: 'The page is slow.' });
+    const idris = new FakeAgent('k-idris', 'idris');
+    const { w, links } = linked({ idris: 'k-idris' }, { idris });
+    await until(() => links.states()['idris'] === 'live');
+    const filed = await idris.service?.file({ runId: 'run-closes', title: 'Page is slow', body: 'The page is slow.' });
     const id = filed?.issue.id ?? '';
     const said = { runId: 'run-closes', atMs: Date.now(), detail: '' };
     const why = 'Already fixed by #9.';
-    await omar.service?.report({ ...said, seq: 1, stage: 'planning' });
-    await omar.service?.report({ ...said, seq: 2, stage: 'stopping', halt: { state: 'requesting', why: '' } });
+    await idris.service?.report({ ...said, seq: 1, stage: 'planning' });
+    await idris.service?.report({ ...said, seq: 2, stage: 'stopping', halt: { state: 'requesting', why: '' } });
     const stopped = {
       ...said,
       seq: 3,
@@ -177,31 +177,31 @@ describe('the link', () => {
       halt: { state: 'halted' as const, why: '' },
       closes: why,
     };
-    await omar.service?.report(stopped);
-    await omar.service?.report(stopped); // sent again after a lost reply
+    await idris.service?.report(stopped);
+    await idris.service?.report(stopped); // sent again after a lost reply
     const issue = Context.get(w.services, IssuesService).byId(id);
     const board = Context.get(w.services, BoardsService);
     const found = await Effect.runPromise(issue);
     const status = found && (await Effect.runPromise(board.status(found.board, found.status)));
     expect(status?.role).toBe('canceled');
     const comments = await Effect.runPromise(Context.get(w.services, CommentsService).ofIssue(id));
-    expect(comments.map((c) => [c.body, c.author])).toEqual([[why, { kind: 'agent', agent: 'omar' }]]);
+    expect(comments.map((c) => [c.body, c.author])).toEqual([[why, { kind: 'agent', agent: 'idris' }]]);
   });
 
   test('a wrong key is refused and not dialled again; so is an agent answering as another', async () => {
     const sara = new FakeAgent('k-sara', 'sara');
-    const omar = new FakeAgent('k-omar', 'sara'); // answers as sara
-    const { links } = linked({ sara: 'wrong', omar: 'k-omar' }, { sara, omar });
-    await until(() => links.states()['sara'] === 'refused' && links.states()['omar'] === 'refused');
-    expect(await Effect.runPromise(Effect.flip(links.clientOf('omar')))).toMatchObject({
+    const idris = new FakeAgent('k-idris', 'sara'); // answers as sara
+    const { links } = linked({ sara: 'wrong', idris: 'k-idris' }, { sara, idris });
+    await until(() => links.states()['sara'] === 'refused' && links.states()['idris'] === 'refused');
+    expect(await Effect.runPromise(Effect.flip(links.clientOf('idris')))).toMatchObject({
       _tag: 'AgentUnreachable',
-      message: 'omar is not reachable',
+      message: 'idris is not reachable',
     });
   });
 
   test('an agent without a key yet is refused until agentctl writes one', async () => {
     const sara = new FakeAgent('k-sara', 'sara');
-    const { links } = linked({ omar: 'k-omar' }, { sara });
+    const { links } = linked({ idris: 'k-idris' }, { sara });
     await until(() => links.states()['sara'] === 'refused');
   });
 
@@ -223,9 +223,9 @@ describe('the link', () => {
 
   test('an agent removed from the cluster is dropped', async () => {
     const sara = new FakeAgent('k-sara', 'sara');
-    const omar = new FakeAgent('k-omar', 'omar');
-    const { w, links } = linked({ sara: 'k-sara', omar: 'k-omar' }, { sara, omar });
-    await until(() => links.states()['omar'] === 'live');
+    const idris = new FakeAgent('k-idris', 'idris');
+    const { w, links } = linked({ sara: 'k-sara', idris: 'k-idris' }, { sara, idris });
+    await until(() => links.states()['idris'] === 'live');
     links.sync({ ...w.ctx.cluster(), agents: w.ctx.cluster().agents.filter((a) => a.id === 'sara') });
     expect(Object.keys(links.states())).toEqual(['sara']);
   });
@@ -248,7 +248,7 @@ describe('the link machine', () => {
     expect([seen(), actor.getSnapshot().context.reason]).toEqual(['backoff', 'gone']);
     actor.send({ type: 'redial' });
     actor.send({ type: 'opened' });
-    actor.send({ type: 'hello_wrong', reason: 'it answered as omar' });
+    actor.send({ type: 'hello_wrong', reason: 'it answered as idris' });
     expect(seen()).toBe('refused');
     actor.send({ type: 'closed', reason: 'ignored while refused' });
     expect(seen()).toBe('refused');

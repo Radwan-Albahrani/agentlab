@@ -63,7 +63,7 @@ describe('cloudflare-access', () => {
   });
 
   test('each person gets their own', async () => {
-    expect(await g.agentOf(g.verify({ tok: token('omar@example.com') }))).toBe('omar');
+    expect(await g.agentOf(g.verify({ tok: token('idris@example.com') }))).toBe('idris');
   });
 
   test("a Cloudflare One client session's token works the same", async () => {
@@ -97,11 +97,11 @@ describe('cloudflare-access', () => {
   });
 
   test("a non-admin's view cookie for someone else is ignored", async () => {
-    expect(await g.agentOf(g.verify({ tok: token(), view: 'omar' }))).toBe('sara');
+    expect(await g.agentOf(g.verify({ tok: token(), view: 'idris' }))).toBe('sara');
   });
 
   test("Cloudflare's email header must match the token", async () => {
-    expect((await g.verify({ tok: token('omar@example.com'), said: 'sara@example.com' })).status).toBe(403);
+    expect((await g.verify({ tok: token('idris@example.com'), said: 'sara@example.com' })).status).toBe(403);
     expect(await g.agentOf(g.verify({ tok: token(), said: 'SARA@example.com' }))).toBe('sara');
     expect(await g.agentOf(g.verify({ tok: token('Sara@Example.com') }))).toBe('sara');
   });
@@ -268,7 +268,7 @@ describe('X-Agentlab-Site', () => {
   });
 
   test('the email header check follows the site', async () => {
-    const r = await g.verify({ host: HUB, site: 'agent', tok: token('omar@example.com'), said: 'sara@example.com' });
+    const r = await g.verify({ host: HUB, site: 'agent', tok: token('idris@example.com'), said: 'sara@example.com' });
     expect(r.status).toBe(403);
   });
 
@@ -350,11 +350,11 @@ describe('tinyauth', () => {
   });
 
   test('Remote-Email is the identity', async () => {
-    expect(await g.agentOf(g.verify({ remote: 'omar@example.com' }))).toBe('omar');
+    expect(await g.agentOf(g.verify({ remote: 'idris@example.com' }))).toBe('idris');
   });
 
   test('Remote-Email is required', async () => {
-    expect((await g.verify({ login: 'omar@example.com' })).status).toBe(403);
+    expect((await g.verify({ login: 'idris@example.com' })).status).toBe(403);
     expect((await g.verify({ remote: 'not-an-email' })).status).toBe(403);
   });
 });
@@ -407,12 +407,12 @@ describe('mode none', () => {
     process.env['GATE_ALLOW_NONE'] = '';
     expect((await g.verify()).status).toBe(403);
     process.env['GATE_ALLOW_NONE'] = '1';
-    const r = await g.verify({ view: 'omar' });
+    const r = await g.verify({ view: 'idris' });
     expect((await g.verify({ host: 'evil.example.com' })).status).toBe(403);
     expect(r.status).toBe(200);
     expect(r.header('x-agentlab-user')).toBe('local@localhost');
     expect(r.header('x-agentlab-admin')).toBe('1');
-    expect(r.header('x-agentlab-agent')).toBe('omar');
+    expect(r.header('x-agentlab-agent')).toBe('idris');
   });
 
   test('refuses to start without it', () => {
@@ -497,7 +497,7 @@ describe('several agents', () => {
   });
 
   test("a cookie for someone else's agent is ignored", async () => {
-    expect(await g.agentOf(g.verify({ tok: token(), view: 'omar' }))).toBe('gate');
+    expect(await g.agentOf(g.verify({ tok: token(), view: 'idris' }))).toBe('gate');
   });
 
   test('onboarding applies to each owned agent', async () => {
@@ -537,7 +537,7 @@ describe('several agents', () => {
     const r = await g.page('/_agentlab/view/sara-lab', { agent: 'gate' });
     expect(r.status).toBe(303);
     expect(r.cookies()[0]?.startsWith('agentlab_view=sara-lab;')).toBe(true);
-    expect((await g.page('/_agentlab/view/omar', { agent: 'gate' })).status).toBe(403);
+    expect((await g.page('/_agentlab/view/idris', { agent: 'gate' })).status).toBe(403);
   });
 
   test("the picker lists one's own agents with the current one marked", async () => {
@@ -545,7 +545,7 @@ describe('several agents', () => {
     expect(body).toContain('/_agentlab/view/sara"');
     expect(body).not.toContain('/_agentlab/view/sara-lab"');
     expect(body).toContain('Current');
-    expect(body).not.toContain('omar');
+    expect(body).not.toContain('idris');
   });
 
   test("an admin's picker is grouped by owner", async () => {
@@ -556,7 +556,7 @@ describe('several agents', () => {
     g.write(data);
     const { body } = await g.page('/_agentlab/', { user: 'boss@example.com', agent: 'gate', admin: '1' });
     expect(body).toContain('sara@example.com');
-    expect(body).toContain('omar@example.com');
+    expect(body).toContain('idris@example.com');
     expect(body).toContain('/_agentlab/view/sara-lab');
   });
 });
@@ -594,7 +594,7 @@ describe("admins and other people's agents", () => {
       expect(body).toContain('/_agentlab/terminal/');
       expect(body).toContain(`https://${HUB}/`);
       expect(body).not.toContain('/_agentlab/view/sara');
-      expect(body).not.toContain('omar@example.com');
+      expect(body).not.toContain('idris@example.com');
       expect(g.audited).toEqual([]);
     });
 
@@ -634,10 +634,10 @@ describe("admins and other people's agents", () => {
 
     test('using it is written down once per window, not per request', async () => {
       const once = (): Promise<unknown> =>
-        g.verify({ tok: token(ADMIN), view: 'omar', forwardedFor: ELSEWHERE, uri: '/_agentlab/terminal/' });
+        g.verify({ tok: token(ADMIN), view: 'idris', forwardedFor: ELSEWHERE, uri: '/_agentlab/terminal/' });
       for (let i = 0; i < 5; i += 1) await once();
       expect(g.audited.map((e) => [e.action, e.who, e.target, e.from])).toEqual([
-        ['agent.use', ADMIN, 'omar', ELSEWHERE],
+        ['agent.use', ADMIN, 'idris', ELSEWHERE],
       ]);
       g.clock += USE_WINDOW_MS + 1;
       await once();
@@ -646,7 +646,7 @@ describe("admins and other people's agents", () => {
 
     test("one's own agent and the hub are never written down", async () => {
       await g.verify({ tok: token(ADMIN), view: 'admin' });
-      await g.verify({ host: HUB, tok: token(ADMIN), view: 'omar' });
+      await g.verify({ host: HUB, tok: token(ADMIN), view: 'idris' });
       await g.page('/_agentlab/view/admin', { user: ADMIN, agent: 'gate', admin: '1' });
       await g.verify({ tok: token('sara@example.com') });
       expect(g.audited).toEqual([]);
@@ -654,12 +654,12 @@ describe("admins and other people's agents", () => {
 
     test('an audit log that cannot be written lets nobody in', async () => {
       g.auditDown = true;
-      const open = await g.page('/_agentlab/view/omar', { user: ADMIN, agent: 'gate', admin: '1' });
+      const open = await g.page('/_agentlab/view/idris', { user: ADMIN, agent: 'gate', admin: '1' });
       expect([open.status, open.cookies()]).toEqual([403, []]);
-      expect((await g.verify({ tok: token(ADMIN), view: 'omar' })).status).toBe(403);
+      expect((await g.verify({ tok: token(ADMIN), view: 'idris' })).status).toBe(403);
       expect((await g.verify({ tok: token(ADMIN), view: 'admin' })).status).toBe(200); // their own: nothing to write
       g.auditDown = false;
-      expect((await g.verify({ tok: token(ADMIN), view: 'omar' })).status).toBe(200);
+      expect((await g.verify({ tok: token(ADMIN), view: 'idris' })).status).toBe(200);
       expect(g.audited).toHaveLength(1);
     });
   });
@@ -682,19 +682,19 @@ describe('pages', () => {
     expect(r.body).toContain('/_agentlab/accounts/browser');
     expect(r.body).toContain('/_agentlab/terminal/');
     expect(r.body).toContain('/_agentlab/files/');
-    expect(r.body).not.toContain('omar');
+    expect(r.body).not.toContain('idris');
     expect(r.body).not.toContain('All agents');
   });
 
   test('an admin sees everyone and the hub', async () => {
     await adminOpens();
     const { body } = await g.page('/_agentlab/', { user: 'admin@example.com', agent: 'admin', admin: '1' });
-    expect(body).toContain('/_agentlab/view/omar');
+    expect(body).toContain('/_agentlab/view/idris');
     expect(body).toContain(`https://${HUB}/`);
   });
 
   test('the viewing banner', async () => {
-    const { body } = await g.page('/_agentlab/', { user: 'admin@example.com', agent: 'omar', admin: '1' });
+    const { body } = await g.page('/_agentlab/', { user: 'admin@example.com', agent: 'idris', admin: '1' });
     expect(body).toContain('Stop viewing');
   });
 
@@ -715,16 +715,16 @@ describe('pages', () => {
 
   test('view sets the cookie for an admin', async () => {
     await adminOpens();
-    const r = await g.page('/_agentlab/view/omar?next=/chat/1', { user: 'admin@example.com', admin: '1' });
+    const r = await g.page('/_agentlab/view/idris?next=/chat/1', { user: 'admin@example.com', admin: '1' });
     expect(r.status).toBe(303);
     expect(r.header('location')).toBe('/chat/1');
     const set = r.cookies()[0] ?? '';
-    expect(set.startsWith('agentlab_view=omar;')).toBe(true);
+    expect(set.startsWith('agentlab_view=idris;')).toBe(true);
     for (const flag of ['Path=/', 'HttpOnly', 'SameSite=Lax', 'Secure']) expect(set).toContain(flag);
   });
 
   test('view is refused for a non-admin and for a missing agent', async () => {
-    expect((await g.page('/_agentlab/view/omar')).status).toBe(403);
+    expect((await g.page('/_agentlab/view/idris')).status).toBe(403);
     expect((await g.page('/_agentlab/view/ghost', { user: 'admin@example.com', admin: '1' })).status).toBe(403);
   });
 
@@ -773,7 +773,7 @@ describe('pass 2 takes only the gate\u2019s proof', () => {
   test('headers with no proof name no one: no menu, no view cookie, no paired browser', async () => {
     // a container on an agent's network can reach the gate's port and send the edge's headers itself
     const admin = { user: 'admin@example.com', admin: '1', agent: 'admin', proof: null };
-    for (const path of ['/_agentlab/', '/_agentlab/view/omar', '/_agentlab/t3/sara', '/_agentlab/view/me']) {
+    for (const path of ['/_agentlab/', '/_agentlab/view/idris', '/_agentlab/t3/sara', '/_agentlab/view/me']) {
       const r = await g.page(path, { ...admin, user: path.includes('t3') ? 'sara@example.com' : admin.user });
       expect(r.status).toBe(403);
       expect(r.cookies()).toEqual([]);
@@ -788,8 +788,8 @@ describe('pass 2 takes only the gate\u2019s proof', () => {
     const cases = [
       { proof: other },
       { proof: asSara, admin: '1' }, // sara's proof, the admin flag flipped
-      { proof: asSara, agent: 'omar' },
-      { proof: asSara, user: 'omar@example.com' },
+      { proof: asSara, agent: 'idris' },
+      { proof: asSara, user: 'idris@example.com' },
       { proof: old },
       { proof: 'x'.repeat(12) },
     ];

@@ -73,10 +73,10 @@ describe('names', () => {
 
   test('Arabic and Latin spellings of a full name are one name', () => {
     expect(compare('محمد خليل', 'Mohammed Khalil')).toBe('equal');
-    expect(compare('عمر حداد', 'Omar Haddad')).toBe('equal');
-    expect(compare('أحمد الخطيب', 'Ahmed Al-Khatib')).toBe('equal');
-    expect(compare('أحمد الخطيب', 'Ahmed Alkhatib')).toBe('equal');
-    expect(compare('أحمد خطيب', 'Ahmed Alkhatib')).toBe('none'); // no al- beside it: a name of its own
+    expect(compare('ادريس حداد', 'Idris Haddad')).toBe('equal');
+    expect(compare('أحمد الرحال', 'Ahmed Al-Rahal')).toBe('equal');
+    expect(compare('أحمد الرحال', 'Ahmed Alrahal')).toBe('equal');
+    expect(compare('أحمد رحال', 'Ahmed Alrahal')).toBe('none'); // no al- beside it: a name of its own
     expect(compare('ليلى منصور', 'Laila Mansour')).toBe('equal');
     expect(compare('سارة عادل', 'Sarah Adel')).toBe('equal');
   });
@@ -89,12 +89,12 @@ describe('names', () => {
 
   test('al- and el- prefixes, joined or apart, do not count', () => {
     expect(compare('Ahmed El-Sayed', 'Ahmad Sayed')).toBe('equal');
-    expect(compare('Omar Al Haddad', 'Omar Haddad')).toBe('equal');
+    expect(compare('Idris Al Haddad', 'Idris Haddad')).toBe('equal');
     expect(compare('rami al-hijazi', 'رامي الحجازي')).toBe('equal');
     expect(compare('Nader Al-Shukri', 'نادر الشكري')).toBe('equal');
     expect(compare('Ahmed Alsayed', 'Ahmad Sayed')).toBe('equal');
-    expect(compare('Omar Alkhatib', 'Omar Al-Khatib')).toBe('equal');
-    expect(compare('Omar Elkhatib', 'Omar El Khatib')).toBe('equal');
+    expect(compare('Idris Alnajjar', 'Idris Al-Najjar')).toBe('equal');
+    expect(compare('Idris Elnajjar', 'Idris El Najjar')).toBe('equal');
     expect(compare('Albert Rahal', 'Bert Rahal')).toBe('none');
   });
 
@@ -107,8 +107,8 @@ describe('names', () => {
   });
 
   test('different people with similar names are not the same name', () => {
-    expect(compare('Omar Haddad', 'Amir Haddad')).toBe('none');
-    expect(compare('Omar Haddad', 'Omar Khalil')).toBe('none');
+    expect(compare('Idris Haddad', 'Amir Haddad')).toBe('none');
+    expect(compare('Idris Haddad', 'Idris Khalil')).toBe('none');
     expect(compare('Rami Hijazi', 'Rami Haddad')).toBe('none');
     expect(compare('رامي حجازي', 'Rami Haddad')).toBe('none');
     expect(compare('Ali Haddad', 'Ola Haddad')).toBe('none');
@@ -118,43 +118,43 @@ describe('names', () => {
   });
 
   test('a name that is only part of another is partial, never equal', () => {
-    expect(compare('Omar', 'Omar Haddad')).toBe('partial');
-    expect(compare('Omar Haddad', 'Omar Ali Haddad')).toBe('partial');
-    expect(compare('Haddad', 'Omar Haddad')).toBe('partial');
-    expect(compare('عمر', 'Omar Haddad')).toBe('partial');
-    expect(compare('Omar', 'Omar')).toBe('partial');
-    expect(compare('Omar', 'Omer')).toBe('partial');
-    expect(compare('Omar', 'Amir Haddad')).toBe('none');
+    expect(compare('Idris', 'Idris Haddad')).toBe('partial');
+    expect(compare('Idris Haddad', 'Idris Ali Haddad')).toBe('partial');
+    expect(compare('Haddad', 'Idris Haddad')).toBe('partial');
+    expect(compare('ادريس', 'Idris Haddad')).toBe('partial');
+    expect(compare('Idris', 'Idris')).toBe('partial');
+    expect(compare('Idris', 'Driss')).toBe('partial');
+    expect(compare('Idris', 'Amir Haddad')).toBe('none');
   });
 
   test('an initial stands for a word', () => {
     expect(compare('M. Khalil', 'Mohammed Khalil')).toBe('partial');
-    expect(compare('Omar H.', 'Omar Haddad')).toBe('partial');
+    expect(compare('Idris H.', 'Idris Haddad')).toBe('partial');
     expect(compare('J. Khalil', 'Mohammed Khalil')).toBe('none');
   });
 
   test('a person answers to a name when they have every word of it', () => {
     const answers = (asked: string, listed: string) => answersTo(nameOf(asked), nameOf(listed));
     for (const [asked, listed] of [
-      ['Omar', 'Omar Haddad'],
-      ['Omar Haddad', 'Omar Ali Haddad'],
-      ['Omar Haddad', 'Omar H.'],
+      ['Idris', 'Idris Haddad'],
+      ['Idris Haddad', 'Idris Ali Haddad'],
+      ['Idris Haddad', 'Idris H.'],
       ['M. Khalil', 'Mohammed Khalil'],
     ] as const)
       expect([asked, listed, answers(asked, listed)]).toEqual([asked, listed, true]);
     for (const [asked, listed] of [
-      ['Omar Haddad', 'Omar'],
-      ['Omar Haddad', 'O'],
-      ['Omar Haddad', 'Omar H Khalil'],
-      ['Omar', 'O'],
-      ['O', 'Omar'],
-      ['', 'Omar'],
+      ['Idris Haddad', 'Idris'],
+      ['Idris Haddad', 'O'],
+      ['Idris Haddad', 'Idris H Khalil'],
+      ['Idris', 'O'],
+      ['O', 'Idris'],
+      ['', 'Idris'],
     ] as const)
       expect([asked, listed, answers(asked, listed)]).toEqual([asked, listed, false]);
   });
 
   test('an empty name matches nothing', () => {
-    expect(compare('', 'Omar Haddad')).toBe('none');
+    expect(compare('', 'Idris Haddad')).toBe('none');
     expect(compare('   ', '😀')).toBe('none');
   });
 });

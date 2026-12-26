@@ -122,9 +122,9 @@ describe('web push', () => {
   test('one notification per new case, with who and where but never the message', async () => {
     const cases = waitingCases(viewAs(t), 'admin@example.com'); // scout works for the admin agent
     expect(new Set(Object.keys(cases))).toEqual(new Set(['scout/t2', 'scout/ask|C0REQ:7.1']));
-    const omar = cases['scout/ask|C0REQ:7.1'] ?? {};
-    expect([omar['title'], omar['body']]).toEqual(['Scout needs your OK', 'Omar is waiting']);
-    expect(omar['url']).toBe('/?decision=scout%2Fask%7CC0REQ%3A7.1');
+    const idris = cases['scout/ask|C0REQ:7.1'] ?? {};
+    expect([idris['title'], idris['body']]).toEqual(['Scout needs your OK', 'Idris is waiting']);
+    expect(idris['url']).toBe('/?decision=scout%2Fask%7CC0REQ%3A7.1');
     expect(waitingCases(viewAs(t), 'sara@example.com')).toEqual({}); // not hers
 
     const { sub } = browser();

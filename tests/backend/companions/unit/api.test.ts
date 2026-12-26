@@ -80,7 +80,7 @@ test('without a key nothing gets in, not even an empty one', () => {
 });
 
 test("a hub ask's job id is one BullMQ takes: the hub's own ids are whole numbers, which it refuses", () => {
-  for (const id of ['7', '1796893877192', 'a:b', 'hold:omar:decision']) {
+  for (const id of ['7', '1796893877192', 'a:b', 'hold:idris:decision']) {
     const job = asks.jobId(id);
     expect(job).not.toMatch(/^\d+$/);
     expect(job).not.toContain(':');

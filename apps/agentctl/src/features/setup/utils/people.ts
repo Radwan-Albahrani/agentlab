@@ -7,7 +7,7 @@ import { Failed } from '@/core/errors.ts';
 
 const repr = (s: string): string => `'${s}'`;
 
-// 'sara@example.com=2, omar@example.com' -> [['sara@example.com', 2], ['omar@example.com', 1]].
+// 'sara@example.com=2, idris@example.com' -> [['sara@example.com', 2], ['idris@example.com', 1]].
 export const parsePeople = (text: string): [string, number][] => {
   const out: [string, number][] = [];
   for (const part of text.trim().split(/[,\s]+/)) {

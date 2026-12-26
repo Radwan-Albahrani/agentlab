@@ -92,8 +92,8 @@ export interface Word {
   skeleton: string;
   canon: string;
   initial: boolean; // "M" of "M. Hassan"
-  article: boolean; // written with an "al-" of its own ("Al-Khatib", "الخطيب")
-  bare?: Word; // "Khatib" of "Alkhatib", which counts beside a name that shows the al- is one; "Albert" has it too
+  article: boolean; // written with an "al-" of its own ("Al-Najjar", "النجار")
+  bare?: Word; // "Najjar" of "Alnajjar", which counts beside a name that shows the al- is one; "Albert" has it too
 }
 
 export interface Name {
@@ -335,7 +335,7 @@ export function nameOf(name: string): Name {
 }
 
 // Are these two words one? Equal spellings; spellings of one common name; across the two scripts, the same consonants; or
-// one joined to the al- that the other has apart ("Alkhatib" and "Al-Khatib").
+// one joined to the al- that the other has apart ("Alnajjar" and "Al-Najjar").
 export function sameWord(a: Word, b: Word): boolean {
   if (a.bare && b.article && sameWord(a.bare, b)) return true;
   if (b.bare && a.article && sameWord(a, b.bare)) return true;
@@ -350,7 +350,7 @@ function sameStart(initial: Word, full: Word): boolean {
 
 // How two names compare:
 //   equal    every word equal, in order, with at least two words ("Muhammad Al-Sayed" and "محمد السيد")
-//   partial  one name's words are among the other's in order, or an initial stands for a word ("Omar" and "Omar Haddad",
+//   partial  one name's words are among the other's in order, or an initial stands for a word ("Idris" and "Idris Haddad",
 //            "M. Hassan" and "Mohammed Hassan"), or a single word is equal
 //   none     anything else
 export type NameMatch = 'equal' | 'partial' | 'none';
@@ -375,9 +375,9 @@ function within(short: readonly Word[], long: readonly Word[]): boolean {
   return true;
 }
 
-// Does a person listed as `listed` answer to the name that was asked for? Every word asked for has to be there ("Omar" finds
-// "Omar Haddad", "Omar Haddad" never finds an "Omar"); an initial stands for a word only beside a word that is the same, and one
-// in the listed name only when that name has no further word ("Omar H.", not "Omar H Khalil").
+// Does a person listed as `listed` answer to the name that was asked for? Every word asked for has to be there ("Idris" finds
+// "Idris Haddad", "Idris Haddad" never finds an "Idris"); an initial stands for a word only beside a word that is the same, and one
+// in the listed name only when that name has no further word ("Idris H.", not "Idris H Khalil").
 export function answersTo(asked: Name, listed: Name): boolean {
   if (!asked.words.length || asked.words.length > listed.words.length) return false;
   const short = asked.words.length === listed.words.length;
@@ -394,7 +394,7 @@ export function answersTo(asked: Name, listed: Name): boolean {
   return whole > 0;
 }
 
-// Is this the same name, however many words it has ("Omar" and "عمر"; the way a name typed to be looked up is exact)?
+// Is this the same name, however many words it has ("Idris" and "ادريس"; the way a name typed to be looked up is exact)?
 export function sameName(a: Name, b: Name): boolean {
   return (
     a.words.length > 0 && a.words.length === b.words.length && a.words.every((w, i) => sameWord(w, b.words[i] as Word))

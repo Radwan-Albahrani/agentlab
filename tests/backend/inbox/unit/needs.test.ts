@@ -9,7 +9,7 @@ import { agent } from '#backend/src/features/agents/utils/screens.ts';
 import { companionPage, health, outcome } from '#backend/src/features/companions/utils/screens.ts';
 import type { AppLink } from '#backend/src/features/companions/utils/view.ts';
 import { MINUTE_MS } from '@agentlab/platform/utils/time';
-import { OMAR } from '#tests/backend/support/hub/fixtures.ts';
+import { IDRIS } from '#tests/backend/support/hub/fixtures.ts';
 import { post, testHub, viewAs, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
 type Json = Record<string, unknown>;
@@ -278,7 +278,7 @@ describe('needs', () => {
       ((await overview(as(email))) as { needs: Json[] }).needs.filter(
         (n) => (n['companion'] as Json | null)?.['name'] === 'scout',
       );
-    // Omar's request counts in the loose item; Sara's post is under its task, which waits on the owner by its phase
+    // Idris's request counts in the loose item; Sara's post is under its task, which waits on the owner by its phase
     const mine = await scouts('admin@example.com');
     const rows: Record<string, unknown[]> = {};
     const faces: Record<string, unknown> = {};
@@ -290,9 +290,9 @@ describe('needs', () => {
     }
     expect(rows).toEqual({
       'item|t2|4': [1, '/agents/admin/scout#work', 'Sara'],
-      'ask|C0REQ:7.1': [1, '/agents/admin/scout#work', 'Omar'],
+      'ask|C0REQ:7.1': [1, '/agents/admin/scout#work', 'Idris'],
     });
-    expect(faces).toEqual({ Sara: '', Omar: OMAR });
+    expect(faces).toEqual({ Sara: '', Idris: IDRIS });
     const task = mine.find((n) => String(n['title']).endsWith('Draft the release notes'));
     expect([task?.['count'], task?.['to'], (task?.['companion'] as Json | undefined)?.['app']]).toEqual([
       1,

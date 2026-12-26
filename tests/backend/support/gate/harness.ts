@@ -124,7 +124,7 @@ export function cluster(o: ClusterOptions = {}): ClusterJson {
     },
     agents: [
       agent('sara', o.owner ?? 'sara@example.com', 1),
-      agent('omar', 'omar@example.com', 2),
+      agent('idris', 'idris@example.com', 2),
       agent('admin', 'admin@example.com', 3),
     ],
     companions: [],
@@ -154,7 +154,7 @@ export class Harness {
   readonly fetches: string[] = [];
   readonly asked: string[] = [];
   jwks: Record<string, unknown>[] = [KEY1.jwk];
-  done: Record<string, boolean | Error> = { sara: true, omar: true, admin: true };
+  done: Record<string, boolean | Error> = { sara: true, idris: true, admin: true };
   // each agent's T3 (at http://agent-<id>:3773): the session cookies it takes, credentials minted, what it redeemed
   readonly t3Sessions = new Set<string>();
   readonly minted: string[] = [];

@@ -102,7 +102,7 @@ test("the hub may restart our containers, not Coolify's (whose logs it may read)
 });
 
 test('agents are kept off the networks Coolify adds, each change on the feed', async () => {
-  expect(extraNetworks(['agentlab-sara', 'u1', 'agentlab-omar'], 'sara')).toEqual(['agentlab-omar', 'u1']);
+  expect(extraNetworks(['agentlab-sara', 'u1', 'agentlab-idris'], 'sara')).toEqual(['agentlab-idris', 'u1']);
   expect(extraNetworks(['agentlab-sara'], 'sara')).toEqual([]);
   const fake = fakeHost();
   fake.answer = (cmd) =>
@@ -154,11 +154,11 @@ test('the core services are joined to every agent network they miss; a failed jo
     },
   ];
   const [fix] = await networkFixes(fake.host, rows);
-  expect(fix).toEqual({ container: 'gate-1', service: 'gate', connect: ['agentlab-omar'], disconnect: [], agent: '' });
+  expect(fix).toEqual({ container: 'gate-1', service: 'gate', connect: ['agentlab-idris'], disconnect: [], agent: '' });
   if (!fix) throw new Error('no fix');
   expect((await rejection(applyFix(fake.host, fix))).message).toContain('no such network');
   // no alias: the edge finds `gate` on the edge network alone, the only address the gate answers
-  expect(fake.calls.at(-1)?.cmd).toEqual(['docker', 'network', 'connect', 'agentlab-omar', 'gate-1']);
+  expect(fake.calls.at(-1)?.cmd).toEqual(['docker', 'network', 'connect', 'agentlab-idris', 'gate-1']);
 });
 
 test('the inventory tags containers by Compose project (or Coolify uuid)', () => {
@@ -208,7 +208,7 @@ test('a network already as the fix wants it is done, so a retry after a deploy g
       ? { code: 1, out: 'Error response from daemon: container d4a7 is not connected to network u1' }
       : {
           code: 1,
-          out: 'Error response from daemon: endpoint with name gate-1 already exists in network agentlab-omar',
+          out: 'Error response from daemon: endpoint with name gate-1 already exists in network agentlab-idris',
         };
   await applyFix(fake.host, {
     container: 'agent-u1',
@@ -220,7 +220,7 @@ test('a network already as the fix wants it is done, so a retry after a deploy g
   await applyFix(fake.host, {
     container: 'gate-1',
     service: 'gate',
-    connect: ['agentlab-omar'],
+    connect: ['agentlab-idris'],
     disconnect: [],
     agent: '',
   });

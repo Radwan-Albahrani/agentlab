@@ -56,7 +56,7 @@ function json(cfg: config.Cluster): Record<string, unknown> {
 }
 
 // the hub and the agent's T3 on published ports (one person)
-const PORTS = ONE.replace(/\[\[agents\]\]\nid = "omar"\nowner = "sara@example.com"\n/, '').concat(
+const PORTS = ONE.replace(/\[\[agents\]\]\nid = "idris"\nowner = "sara@example.com"\n/, '').concat(
   '\n[agents.publish]\nt3 = 7111\n\n[hub]\npublish = 7190\n',
 );
 
@@ -100,7 +100,7 @@ describe('Config', () => {
       defaults__memory: 'auto',
     });
     expect(cfg.limits.total_memory).toBe('28672m');
-    expect(Object.fromEntries(cfg.agents.map((a) => [a.id, a.memory]))).toEqual({ sara: '8g', omar: '28672m' });
+    expect(Object.fromEntries(cfg.agents.map((a) => [a.id, a.memory]))).toEqual({ sara: '8g', idris: '28672m' });
     // the default keeps 15% of RAM, at least 8 GiB: 8 GiB of 32
     expect(on32.resolve(BASE, { limits__total_memory: 'auto' }).limits.total_memory).toBe('24576m');
     expect(on32.resolve(BASE, { limits__total_memory: 'auto' }).limits.host_reserve).toBe('auto');
@@ -206,16 +206,16 @@ describe('Config', () => {
   });
 
   test('every problem is listed at once', () => {
-    const text = BASE.replace('mode = "cloudflare-access"', 'mode = "magic"').replace('id = "omar"', 'id = "Omar"');
+    const text = BASE.replace('mode = "cloudflare-access"', 'mode = "magic"').replace('id = "idris"', 'id = "Idris"');
     const found = problems(text, { cluster__colour: 'blue' });
     expect(found).toContain('mode must be one of');
-    expect(found).toContain("id 'Omar'");
+    expect(found).toContain("id 'Idris'");
     expect(found).toContain("unknown key 'colour'");
   });
 
   test('required and reserved', () => {
     expect(problems(BASE.replace('domain = "agents.example.com"\n', ''))).toContain('domain is required');
-    expect(problems(BASE.replace('id = "omar"', 'id = "hub"'))).toContain("id 'hub'");
+    expect(problems(BASE.replace('id = "idris"', 'id = "hub"'))).toContain("id 'hub'");
     expect(problems(BASE.replace('team = "example"', 'team = ""'))).toBe('');
     expect(problems(BASE.replace('team = "example"', 'team = "Not A Team"'))).toContain('team must be');
   });
@@ -302,7 +302,7 @@ google_client_secret_file = "/s/secret"
     const cfg = resolve(NETBIRD, { auth__netbird: { address: '100.64.1.5', users: { 'Sara@Example.com': ' u-1 ' } } });
     expect(cfg.auth.netbird.users).toEqual({ 'sara@example.com': 'u-1' });
     expect(pin({ 'stranger@example.com': 'u-1' })).toContain('stranger@example.com is neither an owner nor an admin');
-    expect(pin({ 'sara@example.com': 'u-1', 'omar@example.com': 'u-1' })).toContain('pinned to two people');
+    expect(pin({ 'sara@example.com': 'u-1', 'idris@example.com': 'u-1' })).toContain('pinned to two people');
     expect(pin({ 'sara@example.com': 'two words' })).toContain('the NetBird user id must be a string with no spaces');
     expect(pin({ nobody: 'u-1' })).toContain('must be an email address');
   });
@@ -358,15 +358,15 @@ google_client_secret_file = "/s/secret"
   });
 
   test('owners may own several agents', () => {
-    const cfg = resolve(BASE.replace('owner = "omar@example.com"', 'owner = "sara@example.com"'));
+    const cfg = resolve(BASE.replace('owner = "idris@example.com"', 'owner = "sara@example.com"'));
     expect(new Set(cfg.agents.map((a) => a.owner))).toEqual(new Set(['sara@example.com']));
   });
 
   test('subnets stay put', () => {
-    const cfg = resolve(BASE, {}, { omar: 7 });
+    const cfg = resolve(BASE, {}, { idris: 7 });
     expect(Object.fromEntries(cfg.agents.map((a) => [a.id, a.subnet]))).toEqual({
       sara: '10.207.1.0/24',
-      omar: '10.207.7.0/24',
+      idris: '10.207.7.0/24',
     });
     const again = resolve(BASE, {}, previousSubnets(publicCluster(cfg)));
     expect(again.agents.map((a) => a.subnet)).toEqual(cfg.agents.map((a) => a.subnet));
@@ -406,9 +406,9 @@ google_client_secret_file = "/s/secret"
   });
 
   test('per-person storage', () => {
-    const text = BASE.replace('owner = "omar@example.com"', 'owner = "sara@example.com"');
+    const text = BASE.replace('owner = "idris@example.com"', 'owner = "sara@example.com"');
     const cfg = resolve(text, { storage__mode: 'per-person', storage__person_sizes: { 'sara@example.com': '120G' } });
-    expect(cfg.agents[1]?.path).toBe('/srv/agentlab/people/sara-example-com/omar');
+    expect(cfg.agents[1]?.path).toBe('/srv/agentlab/people/sara-example-com/idris');
     expect(units(cfg).map((u) => [u.image, u.mount, u.size])).toEqual([
       ['/srv/agentlab/disks/sara-example-com.img', '/srv/agentlab/people/sara-example-com', '120g'],
     ]);
@@ -441,7 +441,7 @@ google_client_secret_file = "/s/secret"
   });
 
   test('published ports only for one person without a gate', () => {
-    const one = BASE.replace('owner = "omar@example.com"', 'owner = "sara@example.com"');
+    const one = BASE.replace('owner = "idris@example.com"', 'owner = "sara@example.com"');
     const text = `${one}\n[agents.publish]\nt3 = 7101\n`;
     expect(problems(text)).toContain('bypass the gate');
     const local = text.replace('mode = "cloudflare-access"', 'mode = "none"');
@@ -452,19 +452,19 @@ google_client_secret_file = "/s/secret"
   });
 
   test('hostname and image overrides', () => {
-    const cfg = resolve(BASE.replace('id = "omar"', 'id = "omar"\nhostname = "box"\nimage = "mine/agent:1"'));
-    const omar = cfg.agents[1];
-    if (!omar) throw new Error('no omar');
-    const body = at(render.agent(cfg, omar), 'services', 'agent');
+    const cfg = resolve(BASE.replace('id = "idris"', 'id = "idris"\nhostname = "box"\nimage = "mine/agent:1"'));
+    const idris = cfg.agents[1];
+    if (!idris) throw new Error('no idris');
+    const body = at(render.agent(cfg, idris), 'services', 'agent');
     expect([at(body, 'hostname'), at(body, 'image')]).toEqual(['box', 'mine/agent:1']);
     expect(body).not.toHaveProperty('pull_policy');
   });
 
   test('color is optional and checked', () => {
-    const cfg = resolve(BASE.replace('id = "omar"', 'id = "omar"\ncolor = "green"'));
+    const cfg = resolve(BASE.replace('id = "idris"', 'id = "idris"\ncolor = "green"'));
     expect(cfg.agents.map((a) => a.color)).toEqual(['', 'green']);
     expect(at(json(cfg), 'agents', 1, 'color')).toBe('green');
-    expect(problems(BASE.replace('id = "omar"', 'id = "omar"\ncolor = "mauve"'))).toContain(
+    expect(problems(BASE.replace('id = "idris"', 'id = "idris"\ncolor = "mauve"'))).toContain(
       'must be one of green, pink',
     );
   });

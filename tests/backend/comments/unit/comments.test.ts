@@ -23,7 +23,16 @@ import {
 import { createIssue, moveIssue } from '#tests/backend/support/docket/legacy/issues.ts';
 import { mentionReport, mentionsOf } from '#tests/backend/support/docket/legacy/mentions.ts';
 import { retrying, unreached } from '#tests/backend/support/docket/calls.ts';
-import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
+import {
+  ADA,
+  IDRIS,
+  SARA,
+  agentWho,
+  person,
+  refused,
+  teamBoard,
+  world,
+} from '#tests/backend/support/docket/helpers.ts';
 
 async function setup() {
   const w = world();
@@ -34,7 +43,7 @@ async function setup() {
     [{ handle: 'reviewer', displayName: 'Reviewer', tools: ['get_issue', 'comment'], bot: '' }],
   );
   w.ctx.companions.setCompanions(
-    'omar',
+    'idris',
     [],
     [{ handle: 'reviewer', displayName: 'Rex', tools: ['comment'], bot: 'slack' }],
   );
@@ -47,7 +56,7 @@ describe('threads', () => {
   test('replies go one level deep, under the thread’s first comment', async () => {
     const { w, issue } = await setup();
     const first = await comment(w.ctx, person(SARA), issue.id, 'First');
-    const reply = await comment(w.ctx, person(OMAR), issue.id, 'Reply', first.comment.id);
+    const reply = await comment(w.ctx, person(IDRIS), issue.id, 'Reply', first.comment.id);
     const deeper = await comment(w.ctx, person(SARA), issue.id, 'Deeper', reply.comment.id);
     expect([reply.comment.parent, deeper.comment.parent]).toEqual([first.comment.id, first.comment.id]);
     await refused(comment(w.ctx, person(SARA), issue.id, '   '), 'Write something first.');
@@ -58,9 +67,9 @@ describe('threads', () => {
     const { w, issue } = await setup();
     const first = await comment(w.ctx, person(SARA), issue.id, 'First');
     const lone = await comment(w.ctx, person(SARA), issue.id, 'Alone');
-    await comment(w.ctx, person(OMAR), issue.id, 'Reply', first.comment.id);
-    await refused(editComment(w.ctx, person(OMAR), first.comment.id, 'Mine now'), 'only your own');
-    await refused(deleteComment(w.ctx, person(OMAR), first.comment.id), 'only your own');
+    await comment(w.ctx, person(IDRIS), issue.id, 'Reply', first.comment.id);
+    await refused(editComment(w.ctx, person(IDRIS), first.comment.id, 'Mine now'), 'only your own');
+    await refused(deleteComment(w.ctx, person(IDRIS), first.comment.id), 'only your own');
     await editComment(w.ctx, person(SARA), first.comment.id, 'First, edited');
     await deleteComment(w.ctx, person(SARA), first.comment.id);
     await deleteComment(w.ctx, person(SARA), lone.comment.id);
@@ -75,10 +84,10 @@ describe('threads', () => {
   test('a thread resolves from any of its comments, names who did, and a reply opens it again', async () => {
     const { w, issue } = await setup();
     const first = await comment(w.ctx, person(SARA), issue.id, 'First');
-    const reply = await comment(w.ctx, person(OMAR), issue.id, 'Reply', first.comment.id);
+    const reply = await comment(w.ctx, person(IDRIS), issue.id, 'Reply', first.comment.id);
     const thread = () => commentsOf(w.ctx, issue.id).find((c) => c.id === first.comment.id);
-    expect((await resolveThread(w.ctx, person(OMAR), reply.comment.id, true)).row.id).toBe(first.comment.id);
-    expect(thread()).toMatchObject({ resolved: w.ctx.now(), resolvedBy: 'Omar' });
+    expect((await resolveThread(w.ctx, person(IDRIS), reply.comment.id, true)).row.id).toBe(first.comment.id);
+    expect(thread()).toMatchObject({ resolved: w.ctx.now(), resolvedBy: 'Idris' });
     await resolveThread(w.ctx, person(SARA), first.comment.id, false);
     expect(thread()).toMatchObject({ resolved: 0, resolvedBy: '' });
     await resolveThread(w.ctx, person(SARA), first.comment.id, true);
@@ -94,7 +103,7 @@ describe('threads', () => {
     await setGrant(w.ctx, person(SARA), board.id, 'sara', 'read');
     await comment(w.ctx, agentWho('sara', SARA, 'reviewer'), issue.id, 'Looks fine');
     expect(commentsOf(w.ctx, issue.id).map((c) => c.authorName)).toEqual(['Ada', 'Reviewer']);
-    await refused(comment(w.ctx, agentWho('omar', OMAR), issue.id, 'Hi'), 'No such issue.');
+    await refused(comment(w.ctx, agentWho('idris', IDRIS), issue.id, 'Hi'), 'No such issue.');
   });
 });
 
@@ -102,43 +111,45 @@ describe('reactions', () => {
   test('toggle per person and show who reacted', async () => {
     const { w, issue } = await setup();
     const said = await comment(w.ctx, person(SARA), issue.id, 'Ship it?');
-    react(w.ctx, person(OMAR), said.comment.id, '👍');
+    react(w.ctx, person(IDRIS), said.comment.id, '👍');
     react(w.ctx, person(SARA), said.comment.id, '👍');
     react(w.ctx, person(SARA), said.comment.id, '🎉');
     react(w.ctx, person(SARA), said.comment.id, '🎉');
-    expect(commentsOf(w.ctx, issue.id)[0]?.reactions).toEqual([{ emoji: '👍', people: ['Omar', 'Sara'], mine: false }]);
-    expect(commentsOf(w.ctx, issue.id, `person:${OMAR}`)[0]?.reactions[0]?.mine).toBe(true);
+    expect(commentsOf(w.ctx, issue.id)[0]?.reactions).toEqual([
+      { emoji: '👍', people: ['Idris', 'Sara'], mine: false },
+    ]);
+    expect(commentsOf(w.ctx, issue.id, `person:${IDRIS}`)[0]?.reactions[0]?.mine).toBe(true);
     expect(() => react(w.ctx, agentWho('sara', SARA), said.comment.id, '🦄')).toThrow('An emoji is one of');
-    expect(() => react(w.ctx, person(OMAR), said.comment.id, '🦄')).toThrow('An emoji is one of');
+    expect(() => react(w.ctx, person(IDRIS), said.comment.id, '🦄')).toThrow('An emoji is one of');
   });
 });
 
 describe('a comment sent again', () => {
   test('with its client id is the same comment, and nobody hears of it twice', async () => {
     const { w, issue } = await setup();
-    const first = await comment(w.ctx, person(SARA), issue.id, 'Hey @omar', '', 'client-0001');
-    const again = await comment(w.ctx, person(SARA), issue.id, 'Hey @omar', '', 'client-0001');
+    const first = await comment(w.ctx, person(SARA), issue.id, 'Hey @idris', '', 'client-0001');
+    const again = await comment(w.ctx, person(SARA), issue.id, 'Hey @idris', '', 'client-0001');
     expect(again.comment.id).toBe(first.comment.id);
     expect(commentsOf(w.ctx, issue.id)).toHaveLength(1);
     expect(w.jobs.notified.filter((n) => n.kind === 'mention')).toHaveLength(1);
-    await refused(comment(w.ctx, person(OMAR), issue.id, 'Mine', '', 'client-0001'), 'That comment exists.');
+    await refused(comment(w.ctx, person(IDRIS), issue.id, 'Mine', '', 'client-0001'), 'That comment exists.');
   });
 });
 
 describe('mentions of people', () => {
   test('someone on the board is told (an inbox notice and a notify job, no text); their own mention is not', async () => {
     const { w, issue } = await setup();
-    await comment(w.ctx, person(SARA), issue.id, 'Hey @omar and @sara, look');
-    expect(w.jobs.notified).toMatchObject([{ person: OMAR, kind: 'mention', issue: 'ENG-1', board: 'ENG' }]);
+    await comment(w.ctx, person(SARA), issue.id, 'Hey @idris and @sara, look');
+    expect(w.jobs.notified).toMatchObject([{ person: IDRIS, kind: 'mention', issue: 'ENG-1', board: 'ENG' }]);
     expect(Object.keys(w.jobs.notified[0] ?? {}).sort()).toEqual(['board', 'issue', 'kind', 'notice', 'person']);
-    const box = inbox(w.ctx, OMAR);
+    const box = inbox(w.ctx, IDRIS);
     expect(box.items.map((n) => n.kind)).toEqual(['mention', 'invite']); // invite: he was added to ENG
     expect(box.items[0]).toMatchObject({ issue: 'ENG-1', kind: 'mention', by: 'Sara', read: false });
   });
 
   test('someone not on a team board becomes an invitation its owners answer', async () => {
     const { w, issue } = await setup();
-    await comment(w.ctx, person(OMAR), issue.id, '@ada can you look?');
+    await comment(w.ctx, person(IDRIS), issue.id, '@ada can you look?');
     expect(w.jobs.notified.map((n) => [n.person, n.kind])).toEqual([
       [SARA, 'invite'],
       [SARA, 'reply'], // she follows her issue
@@ -148,10 +159,10 @@ describe('mentions of people', () => {
 
   test('followers hear of replies; reading the issue clears its notices only', async () => {
     const { w, board, issue } = await setup();
-    const other = await createIssue(w.ctx, person(OMAR), board, { title: 'Other' });
-    await comment(w.ctx, person(OMAR), issue.id, 'A note'); // sara follows her own issue
-    await comment(w.ctx, person(SARA), other.id, 'A note too'); // omar follows his
-    await comment(w.ctx, person(OMAR), other.id, '@sara here');
+    const other = await createIssue(w.ctx, person(IDRIS), board, { title: 'Other' });
+    await comment(w.ctx, person(IDRIS), issue.id, 'A note'); // sara follows her own issue
+    await comment(w.ctx, person(SARA), other.id, 'A note too'); // idris follows his
+    await comment(w.ctx, person(IDRIS), other.id, '@sara here');
     expect(inbox(w.ctx, SARA).items.map((n) => [n.issue, n.kind])).toEqual([
       ['ENG-2', 'mention'],
       ['ENG-1', 'reply'],
@@ -166,13 +177,13 @@ describe('mentions of people', () => {
   test('Needs you gets each notice whole: the issue, who and what they wrote; one is read, unread or dismissed', async () => {
     const { w, issue } = await setup();
     const said = '## Look\n\n@sara can you check **Safari** on [iOS](https://example.com)?\n\n```\ncode\n```';
-    await comment(w.ctx, person(OMAR), issue.id, said);
+    await comment(w.ctx, person(IDRIS), issue.id, said);
     const [n] = (await needs(w.ctx, SARA)).notices;
     expect(n).toMatchObject({
       issue: 'ENG-1',
       title: issue.title,
       kind: 'mention',
-      actor: { kind: 'person', name: 'Omar', agent: '', companion: '' },
+      actor: { kind: 'person', name: 'Idris', agent: '', companion: '' },
       excerpt: 'Look @sara can you check Safari on iOS?',
       read: false,
     });
@@ -182,8 +193,8 @@ describe('mentions of people', () => {
     expect((await needs(w.ctx, SARA)).notices[0]?.read).toBe(true);
     expect(markNotice(w.ctx, SARA, id, false)).toBe(true);
     expect((await needs(w.ctx, SARA)).unread).toBe(1);
-    expect(markNotice(w.ctx, OMAR, id, true)).toBe(false); // not his
-    expect(dismissNotice(w.ctx, OMAR, id)).toBe(false);
+    expect(markNotice(w.ctx, IDRIS, id, true)).toBe(false); // not his
+    expect(dismissNotice(w.ctx, IDRIS, id)).toBe(false);
     expect(dismissNotice(w.ctx, SARA, id)).toBe(true);
     expect((await needs(w.ctx, SARA)).notices).toEqual([]);
   });
@@ -197,19 +208,19 @@ describe('mentions of people', () => {
     const { w, board, issue } = await setup();
     const statuses = w.ctx.boards.statuses(board.id);
     const type = (t: string) => statuses.find((s) => s.type === t)?.id ?? '';
-    await comment(w.ctx, person(OMAR), issue.id, 'On it'); // omar follows now, sara made it
+    await comment(w.ctx, person(IDRIS), issue.id, 'On it'); // idris follows now, sara made it
     w.jobs.notified.length = 0;
-    await moveIssue(w.ctx, person(OMAR), issue.id, type('started'));
+    await moveIssue(w.ctx, person(IDRIS), issue.id, type('started'));
     expect(w.jobs.notified).toEqual([]);
-    await moveIssue(w.ctx, person(OMAR), issue.id, type('completed'));
+    await moveIssue(w.ctx, person(IDRIS), issue.id, type('completed'));
     await moveIssue(w.ctx, person(SARA), issue.id, type('canceled'));
     await moveIssue(w.ctx, person(SARA), issue.id, type('canceled')); // already canceled: nothing new
     expect(w.jobs.notified.map((n) => [n.person, n.kind, n.issue])).toEqual([
       [SARA, 'status', 'ENG-1'],
-      [OMAR, 'status', 'ENG-1'],
+      [IDRIS, 'status', 'ENG-1'],
     ]);
-    expect(inbox(w.ctx, SARA).items[0]).toMatchObject({ kind: 'status', canceled: false, by: 'Omar' });
-    expect(inbox(w.ctx, OMAR).items[0]).toMatchObject({ kind: 'status', canceled: true, by: 'Sara' });
+    expect(inbox(w.ctx, SARA).items[0]).toMatchObject({ kind: 'status', canceled: false, by: 'Idris' });
+    expect(inbox(w.ctx, IDRIS).items[0]).toMatchObject({ kind: 'status', canceled: true, by: 'Sara' });
   });
 });
 
@@ -254,16 +265,16 @@ describe('mentions of companions', () => {
       name: 'Reviewer',
       level: 'work',
     });
-    await setMember(w.ctx, person(SARA), board.id, OMAR, 'viewer');
-    expect(await offerOf(OMAR, '@agent look')).toMatchObject({ agent: 'omar', name: 'omar', level: 'read' });
+    await setMember(w.ctx, person(SARA), board.id, IDRIS, 'viewer');
+    expect(await offerOf(IDRIS, '@agent look')).toMatchObject({ agent: 'idris', name: 'idris', level: 'read' });
     expect(commentsOf(w.ctx, issue.id)).toEqual([]); // refused: nothing saved
   });
 
-  test('a teammate’s @reviewer is never yours: omar’s mention runs omar’s', async () => {
+  test('a teammate’s @reviewer is never yours: idris’s mention runs idris’s', async () => {
     const { w, board, issue } = await setup();
-    await setGrant(w.ctx, person(OMAR), board.id, 'omar', 'read');
-    await comment(w.ctx, person(OMAR), issue.id, '@reviewer?');
-    expect(w.jobs.calls('runMention').map((d) => d.agent)).toEqual(['omar']);
+    await setGrant(w.ctx, person(IDRIS), board.id, 'idris', 'read');
+    await comment(w.ctx, person(IDRIS), issue.id, '@reviewer?');
+    expect(w.jobs.calls('runMention').map((d) => d.agent)).toEqual(['idris']);
   });
 
   test('@agent (or the agent’s id) asks the writer’s agent itself', async () => {
@@ -308,7 +319,7 @@ describe('mentions of companions', () => {
     await setGrant(w.ctx, person(SARA), board.id, 'sara', 'read');
     const asked = await comment(w.ctx, person(SARA), issue.id, '@reviewer check');
     const [m] = mentionsOf(w.ctx, issue.id);
-    await refused(mentionReport(w.ctx, 'omar', { mentionId: m?.id ?? '', state: 'started' }), 'No mention run');
+    await refused(mentionReport(w.ctx, 'idris', { mentionId: m?.id ?? '', state: 'started' }), 'No mention run');
     await mentionReport(w.ctx, 'sara', { mentionId: m?.id ?? '', state: 'started', thread: 't-1' });
     w.tick();
     const reply = await comment(w.ctx, agentWho('sara', SARA, 'reviewer'), issue.id, 'All good', asked.comment.id);

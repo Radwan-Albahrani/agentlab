@@ -89,19 +89,19 @@ describe('the parts kept in the pool', () => {
 
   test("on btrfs the agents' folders count what the scan found stored, and du only what it has not seen", () => {
     const agents = join(dir, 'agents');
-    for (const f of ['sara', 'omar', 'new']) mkdirSync(join(agents, f), { recursive: true });
+    for (const f of ['sara', 'idris', 'new']) mkdirSync(join(agents, f), { recursive: true });
     const places: Places = { budget: 100e9, pools: [], folders: [agents], btrfs: true, kept: [], root: '' };
     // du on a compressed btrfs: every copy, uncompressed
     const sizes = {
       [agents]: 505e9,
       [join(agents, 'sara')]: 400e9,
-      [join(agents, 'omar')]: 98e9,
+      [join(agents, 'idris')]: 98e9,
       [join(agents, 'new')]: 7e9,
     };
     const pool = (p: Places, scan?: [string, number][]) => measureParts(p, exec(sizes), undefined, new Map(scan)).pool;
     const scan: [string, number][] = [
       ['sara', 100e9],
-      ['omar', 42e9],
+      ['idris', 42e9],
       ['gone', 9e9],
     ];
     expect(pool(places, scan)).toBe(149e9);

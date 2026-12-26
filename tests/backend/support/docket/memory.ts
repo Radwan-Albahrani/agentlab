@@ -59,7 +59,7 @@ function agent(id: string, owner: string): ClusterJson['agents'][number] {
 export function clusterOf(
   agents: [string, string][] = [
     ['sara', 'sara@example.com'],
-    ['omar', 'omar@example.com'],
+    ['idris', 'idris@example.com'],
   ],
   admins: string[] = ['ada@example.com'],
   mode: ClusterJson['auth']['mode'] = 'tinyauth',

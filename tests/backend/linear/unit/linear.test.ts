@@ -23,7 +23,7 @@ import { issues } from '#backend/src/features/issues/index.ts';
 import { LinearUnreachable } from '#backend/src/features/linear/index.ts';
 import type { LinearCommentRow } from '#backend/src/features/linear/utils/types.ts';
 import { linearStateOf, statusFor } from '#backend/src/features/linear/utils/states.ts';
-import { OMAR, SARA, agentWho, person, refused } from '#tests/backend/support/docket/helpers.ts';
+import { IDRIS, SARA, agentWho, person, refused } from '#tests/backend/support/docket/helpers.ts';
 import {
   ME,
   STATES,
@@ -47,7 +47,7 @@ import {
 describe('connecting', () => {
   test('the owner’s key is checked, kept 0600 in the service’s secrets, and removed on request', async () => {
     const { w, deps, board, linear } = await setup();
-    await refused(setKey(w.ctx, deps, person(OMAR), board, 'lin_api_good'), 'Only the board’s owners');
+    await refused(setKey(w.ctx, deps, person(IDRIS), board, 'lin_api_good'), 'Only the board’s owners');
     await refused(setKey(w.ctx, deps, person(SARA), board, 'lin_api_bad'), 'Linear did not take');
     expect(await setKey(w.ctx, deps, person(SARA), board, 'lin_api_good')).toBe('Linear connected: pick a team.');
     const file = join(deps.secrets, 'linear', `${board}.key`);
@@ -109,7 +109,7 @@ describe('importing a board from Linear', () => {
     const mine = await importBoard(w.ctx, deps, person(SARA), { ...IMPORT, kind: 'private', name: 'Mine' });
     expect(mine.board).toMatchObject({ key: 'LIN2', kind: 'private' }); // LIN is taken
     expect(w.ctx.boards.agentLevel(mine.board, 'sara')).toBe('work'); // a private import is hers: her agent works on it
-    expect(w.ctx.boards.agentLevel(mine.board, 'omar')).toBeUndefined();
+    expect(w.ctx.boards.agentLevel(mine.board, 'idris')).toBeUndefined();
     expect(w.ctx.boards.agentLevel(board, 'sara')).toBeUndefined(); // a team import's grants stay her choice
     await refused(importBoard(w.ctx, deps, person(SARA), { ...IMPORT, team: 'nope' }), 'does not see this team');
     await refused(importBoard(w.ctx, deps, person(SARA), { ...IMPORT, key: 'lin_api_bad' }), 'did not accept');
@@ -244,11 +244,11 @@ describe('pushing', () => {
     expect(remote).toMatchObject({ title: 'Ours', labels: ['bug', 'agent'], stateId: 's-backlog' });
     expect(w.ctx.issues.get(made.id)).toMatchObject({ linearKey: remote?.identifier, linearSync: { state: 'ok' } });
     await editIssue(w.ctx, person(SARA), made.id, { title: 'Ours, renamed' });
-    await comment(w.ctx, person(OMAR), made.id, 'A person’s note');
+    await comment(w.ctx, person(IDRIS), made.id, 'A person’s note');
     await push(w.ctx, deps, board, made.id);
     expect(linear.issues.get(remote?.id ?? '')).toMatchObject({ title: 'Ours, renamed' });
-    expect(linear.issues.get(remote?.id ?? '')?.comments.map((c) => c.body)).toEqual(['**Omar:** A person’s note']);
-    const second = await createIssue(w.ctx, person(OMAR), boardOf(w, board), { title: 'A member’s' });
+    expect(linear.issues.get(remote?.id ?? '')?.comments.map((c) => c.body)).toEqual(['**Idris:** A person’s note']);
+    const second = await createIssue(w.ctx, person(IDRIS), boardOf(w, board), { title: 'A member’s' });
     await push(w.ctx, deps, board, second.id);
     expect([...linear.issues.values()].some((i) => i.title === 'A member’s')).toBe(true);
   });
@@ -285,51 +285,51 @@ describe('pushing', () => {
 
   test('an edited or deleted comment follows to Linear; an agent’s goes only when its owner shares it', async () => {
     const { w, deps, linear, board } = await connected();
-    await setGrant(w.ctx, person(OMAR), board, 'omar', 'read');
+    await setGrant(w.ctx, person(IDRIS), board, 'idris', 'read');
     const made = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Ours' });
     await push(w.ctx, deps, board, made.id);
     const remote = () => [...linear.issues.values()].at(-1)?.comments.map((c) => c.body);
-    const note = await comment(w.ctx, person(OMAR), made.id, 'First words');
-    const agents = await comment(w.ctx, agentWho('omar', OMAR), made.id, 'The agent’s view');
+    const note = await comment(w.ctx, person(IDRIS), made.id, 'First words');
+    const agents = await comment(w.ctx, agentWho('idris', IDRIS), made.id, 'The agent’s view');
     await push(w.ctx, deps, board, made.id);
-    expect(remote()).toEqual(['**Omar:** First words']);
-    await editComment(w.ctx, person(OMAR), note.comment.id, 'Better words');
+    expect(remote()).toEqual(['**Idris:** First words']);
+    await editComment(w.ctx, person(IDRIS), note.comment.id, 'Better words');
     await push(w.ctx, deps, board, made.id);
-    expect(remote()).toEqual(['**Omar:** Better words']);
+    expect(remote()).toEqual(['**Idris:** Better words']);
     await refused(shareComment(w.ctx, person(SARA), agents.comment.id), 'Only the agent’s owner');
-    await shareComment(w.ctx, person(OMAR), agents.comment.id);
-    await refused(shareComment(w.ctx, person(OMAR), agents.comment.id), 'already in Linear');
+    await shareComment(w.ctx, person(IDRIS), agents.comment.id);
+    await refused(shareComment(w.ctx, person(IDRIS), agents.comment.id), 'already in Linear');
     await push(w.ctx, deps, board, made.id);
-    expect(remote()).toEqual(['**Omar:** Better words', '**omar:** The agent’s view']);
-    await deleteComment(w.ctx, person(OMAR), note.comment.id);
+    expect(remote()).toEqual(['**Idris:** Better words', '**idris:** The agent’s view']);
+    await deleteComment(w.ctx, person(IDRIS), note.comment.id);
     await push(w.ctx, deps, board, made.id);
-    expect(remote()).toEqual(['**omar:** The agent’s view']);
+    expect(remote()).toEqual(['**idris:** The agent’s view']);
   });
 
   test('a thread resolved or opened again here follows to Linear, once', async () => {
     const { w, deps, linear, board } = await connected();
-    await setGrant(w.ctx, person(OMAR), board, 'omar', 'read');
+    await setGrant(w.ctx, person(IDRIS), board, 'idris', 'read');
     const made = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Ours' });
     await push(w.ctx, deps, board, made.id);
-    const note = await comment(w.ctx, person(OMAR), made.id, 'Settle this');
+    const note = await comment(w.ctx, person(IDRIS), made.id, 'Settle this');
     await push(w.ctx, deps, board, made.id);
     const remote = () => [...linear.issues.values()].at(-1)?.comments[0];
     const linearId = remote()?.id ?? '';
     w.jobs.pushed.length = 0;
-    await resolveThread(w.ctx, person(OMAR), note.comment.id, true);
+    await resolveThread(w.ctx, person(IDRIS), note.comment.id, true);
     expect(w.jobs.pushed).toEqual([{ board, issue: made.id }]);
     await push(w.ctx, deps, board, made.id);
     expect(remote()).toMatchObject({ resolvedByEmail: 'sara@work.example' }); // the key's user in Linear
     await push(w.ctx, deps, board, made.id);
     expect(linear.calls.filter((c) => c.includes('resolveComment'))).toEqual([`resolveComment ${linearId}`]);
-    await resolveThread(w.ctx, person(OMAR), note.comment.id, false);
+    await resolveThread(w.ctx, person(IDRIS), note.comment.id, false);
     await push(w.ctx, deps, board, made.id);
     expect(remote()?.resolvedAt).toBe('');
     expect(linear.calls.at(-1)).toBe(`unresolveComment ${linearId}`);
     // an agent's thread Linear lacks stays here
-    const agents = await comment(w.ctx, agentWho('omar', OMAR), made.id, 'The agent’s view');
+    const agents = await comment(w.ctx, agentWho('idris', IDRIS), made.id, 'The agent’s view');
     w.jobs.pushed.length = 0;
-    await resolveThread(w.ctx, person(OMAR), agents.comment.id, true);
+    await resolveThread(w.ctx, person(IDRIS), agents.comment.id, true);
     expect(w.jobs.pushed).toEqual([]);
   });
 

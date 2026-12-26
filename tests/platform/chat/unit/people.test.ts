@@ -5,21 +5,21 @@ import { describeHit, isAmbiguous, pickUser, type UserHit } from '#packages/plat
 const hit = (id: string, over: Partial<UserHit> = {}): UserHit => ({
   id,
   ref: id,
-  name: 'Omar Haddad',
+  name: 'Idris Haddad',
   handle: '',
   title: '',
   ...over,
 });
 
 test('one match is the person', () => {
-  expect(pickUser('omar', [hit('U1')])).toEqual(['U1', '']);
+  expect(pickUser('idris', [hit('U1')])).toEqual(['U1', '']);
 });
 
 test('of several the one the task is about is the person; two of them are not guessed', () => {
   const hits = [hit('U1'), hit('U2'), hit('U3')];
-  expect(pickUser('Omar Haddad', hits, ['U2'])).toEqual(['U2', '']);
-  expect(pickUser('Omar Haddad', hits, ['U9'])[0]).toBeNull();
-  const [id, why] = pickUser('Omar Haddad', hits, ['U1', 'U3']);
+  expect(pickUser('Idris Haddad', hits, ['U2'])).toEqual(['U2', '']);
+  expect(pickUser('Idris Haddad', hits, ['U9'])[0]).toBeNull();
+  const [id, why] = pickUser('Idris Haddad', hits, ['U1', 'U3']);
   expect(id).toBeNull();
   expect(why).toContain('matches 3 people');
   expect(why).toContain('U1');
@@ -29,13 +29,17 @@ test('of several the one the task is about is the person; two of them are not gu
 
 test('a refusal lists each match with its id, @handle and title, and at most five', () => {
   const [, why] = pickUser(
-    'Omar Haddad',
-    [hit('U1', { handle: 'omar.h', title: 'Head of Ops' }), hit('U2', { handle: 'omar', title: 'Intern' }), hit('U3')],
+    'Idris Haddad',
+    [
+      hit('U1', { handle: 'idris.h', title: 'Head of Ops' }),
+      hit('U2', { handle: 'idris', title: 'Intern' }),
+      hit('U3'),
+    ],
     [],
   );
   expect(why).toBe(
-    '"Omar Haddad" matches 3 people: Omar Haddad (U1, @omar.h, Head of Ops); Omar Haddad (U2, @omar, Intern);' +
-      ' Omar Haddad (U3). Write the id of the one you mean as "to".',
+    '"Idris Haddad" matches 3 people: Idris Haddad (U1, @idris.h, Head of Ops); Idris Haddad (U2, @idris, Intern);' +
+      ' Idris Haddad (U3). Write the id of the one you mean as "to".',
   );
   const many = pickUser(
     'x',
@@ -47,12 +51,12 @@ test('a refusal lists each match with its id, @handle and title, and at most fiv
 });
 
 test('a refusal for several matches is told apart from one for nobody', () => {
-  expect(isAmbiguous(pickUser('Omar', [hit('U1'), hit('U2')])[1])).toBe(true);
-  expect(isAmbiguous('Nobody in Slack is called "Omar".')).toBe(false);
+  expect(isAmbiguous(pickUser('Idris', [hit('U1'), hit('U2')])[1])).toBe(true);
+  expect(isAmbiguous('Nobody in Slack is called "Idris".')).toBe(false);
   expect(isAmbiguous('Nobody in your WhatsApp contacts is called "x matches 2 people: y".')).toBe(false);
 });
 
 test('a handle that is the name itself is not repeated, and no email is ever shown', () => {
   expect(describeHit(hit('U1', { name: 'Ali', handle: 'ali' }))).toBe('Ali (U1)');
-  expect(describeHit({ ...hit('U1'), email: 'omar@acme.test' } as UserHit)).not.toContain('acme.test');
+  expect(describeHit({ ...hit('U1'), email: 'idris@acme.test' } as UserHit)).not.toContain('acme.test');
 });

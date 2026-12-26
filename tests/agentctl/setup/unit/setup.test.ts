@@ -78,12 +78,12 @@ describe('Answers', () => {
   }
 
   test('people and their agent ids', async () => {
-    const people = parsePeople('sara@example.com=2, Omar@Example.com');
+    const people = parsePeople('sara@example.com=2, Idris@Example.com');
     expect(people).toEqual([
       ['sara@example.com', 2],
-      ['omar@example.com', 1],
+      ['idris@example.com', 1],
     ]);
-    expect(agentIds(people).map(([, i]) => i)).toEqual(['sara', 'sara-2', 'omar']);
+    expect(agentIds(people).map(([, i]) => i)).toEqual(['sara', 'sara-2', 'idris']);
     expect(agentIds([['9x@example.com', 1]])[0]?.[1]).toBe('a-9x');
     await failure(() => parsePeople('not-an-email'));
   });

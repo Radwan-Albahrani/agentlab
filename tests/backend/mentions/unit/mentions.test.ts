@@ -251,7 +251,7 @@ describe('mention runs', () => {
   test("only the owner's words start a companion here", () => {
     const ctx = testCtx(); // owned by sara@example.com
     expect(fromOwner(ctx.env.owner, { kind: 'person', email: 'Sara@Example.com' })).toBe(true);
-    expect(fromOwner(ctx.env.owner, { kind: 'person', email: 'omar@example.com' })).toBe(false);
+    expect(fromOwner(ctx.env.owner, { kind: 'person', email: 'idris@example.com' })).toBe(false);
     expect(fromOwner(ctx.env.owner, { kind: 'agent', agent: 'sara' })).toBe(false);
     expect(fromOwner(testCtx({ owner: '' }).env.owner, { kind: 'person', email: '' })).toBe(false);
   });

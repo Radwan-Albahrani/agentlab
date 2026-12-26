@@ -193,9 +193,9 @@ test("a busy group does not push a live case's root out of the log nor make its 
   await joinGroup(GROUP);
   const mid = await say(`${BOT} what is the build status?`, { chat: GROUP, frm: ALEX, mid: 700 });
   const task = onlyTask();
-  const omar = user(4004, 'Omar');
+  const idris = user(4004, 'Idris');
   for (let i = 0; i < LIMITS.logPerThread + 50; i++) {
-    await feed(message(`lunch ${i}?`, { chat: GROUP, frm: omar, mid: 1000 + i })); // chatter in the group's top level
+    await feed(message(`lunch ${i}?`, { chat: GROUP, frm: idris, mid: 1000 + i })); // chatter in the group's top level
   }
   expect(chat.knowsDeletions(String(GROUP['id']))).toBe(false);
   await mirror.sync(task);

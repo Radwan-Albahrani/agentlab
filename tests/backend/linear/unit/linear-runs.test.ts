@@ -8,9 +8,9 @@ import { setPipeline } from '#tests/backend/support/docket/legacy/boards.ts';
 import { createIssue, historyOf, moveIssue } from '#tests/backend/support/docket/legacy/issues.ts';
 import { history } from '#backend/src/features/issues/index.ts';
 import { decide, report, runOf } from '#tests/backend/support/docket/runs.ts';
-import { OMAR, SARA, person } from '#tests/backend/support/docket/helpers.ts';
+import { IDRIS, SARA, person } from '#tests/backend/support/docket/helpers.ts';
 import {
-  OMAR_L,
+  IDRIS_L,
   boardOf,
   changeInLinear,
   connected,
@@ -32,16 +32,16 @@ async function running(review?: { name: string; linear: string }) {
       .run();
   }
   const role = (r: string) => w.ctx.boards.statuses(board).find((st) => st.role === r)?.id ?? '';
-  const made = await createIssue(w.ctx, person(OMAR), boardOf(w, board), {
+  const made = await createIssue(w.ctx, person(IDRIS), boardOf(w, board), {
     title: 'Fix login',
-    assignee: { kind: 'agent', agent: 'omar' },
+    assignee: { kind: 'agent', agent: 'idris' },
   });
   await push(w.ctx, deps, board, made.id);
-  await moveIssue(w.ctx, person(OMAR), made.id, role('ready'));
+  await moveIssue(w.ctx, person(IDRIS), made.id, role('ready'));
   const say = async (stage: Stage, extra = {}) => {
     w.tick();
     const runId = runOf(w.ctx, w.ctx.issues.get(made.id))?.id ?? '';
-    await report(w.ctx, 'omar', { runId, stage, atMs: w.clock.now, detail: '', ...extra });
+    await report(w.ctx, 'idris', { runId, stage, atMs: w.clock.now, detail: '', ...extra });
   };
   await say('planning');
   await say('working');
@@ -119,7 +119,7 @@ describe('Linear moves and a running run', () => {
       stateId: 's-doing',
       stateType: 'started',
       stateName: 'In Progress',
-      stateChange: { at: new Date(s.w.clock.now + 5_000).toISOString(), person: { id: OMAR_L.id, email: OMAR } },
+      stateChange: { at: new Date(s.w.clock.now + 5_000).toISOString(), person: { id: IDRIS_L.id, email: IDRIS } },
     });
     await pull(s.w.ctx, s.deps, s.board);
     expect(s.w.ctx.issues.get(s.issue).status).toBe(s.role('working'));
@@ -132,7 +132,7 @@ describe('Linear moves and a running run', () => {
     const moved = rows.findLast((h) => h.kind === 'moved' && h.to === 'In Progress');
     expect(moved?.cause).toBe('linear');
     // Keep: the question goes and the run goes on
-    await decide(s.w.ctx, person(OMAR), issue, boardOf(s.w, s.board), false, '');
+    await decide(s.w.ctx, person(IDRIS), issue, boardOf(s.w, s.board), false, '');
     expect(runOf(s.w.ctx, s.w.ctx.issues.get(s.issue))?.ask).toBeNull();
     expect(stage(s)).toBe('pr_open');
   });
@@ -145,11 +145,11 @@ describe('Linear moves and a running run', () => {
       stateId: 's-doing',
       stateType: 'started',
       stateName: 'In Progress',
-      stateChange: { at: new Date(s.w.clock.now + 5_000).toISOString(), person: { id: OMAR_L.id, email: OMAR } },
+      stateChange: { at: new Date(s.w.clock.now + 5_000).toISOString(), person: { id: IDRIS_L.id, email: IDRIS } },
     });
     await pull(s.w.ctx, s.deps, s.board);
     const issue = s.w.ctx.issues.get(s.issue);
-    await decide(s.w.ctx, person(OMAR), issue, boardOf(s.w, s.board), true, '');
+    await decide(s.w.ctx, person(IDRIS), issue, boardOf(s.w, s.board), true, '');
     expect(stage(s)).toBe('stopping');
   });
 

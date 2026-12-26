@@ -87,11 +87,11 @@ describe('live updates', () => {
 
   test('what a feed tells names screens, and an inbox is its person’s alone', () => {
     expect(screensOf({ upstream: 'docket', topic: 'run', id: 'r1' }, 'sara@example.com')).toEqual(['docket:run']);
-    expect(screensOf({ upstream: 'docket', topic: 'inbox', id: 'omar@example.com' }, 'sara@example.com')).toEqual([]);
+    expect(screensOf({ upstream: 'docket', topic: 'inbox', id: 'idris@example.com' }, 'sara@example.com')).toEqual([]);
     expect(screensOf({ upstream: 'docket', topic: '', id: '' }, 'sara@example.com')).toEqual(['docket']);
     // an agent's own answers are told to its owner alone
     const accounts = { upstream: 'accounts', topic: '', id: '', to: 'Sara@example.com' };
     expect(screensOf(accounts, 'sara@example.com')).toEqual(['accounts']);
-    expect(screensOf(accounts, 'omar@example.com')).toEqual([]);
+    expect(screensOf(accounts, 'idris@example.com')).toEqual([]);
   });
 });

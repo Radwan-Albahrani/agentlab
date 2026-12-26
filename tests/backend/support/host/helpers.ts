@@ -50,7 +50,7 @@ export interface Fake {
   answer: (cmd: string[], opts: RunOptions) => Ran | Promise<Ran>;
 }
 
-// Two people's agents (sara, omar) with folders under the temp data, companions helper (sara's) and boss-bot (omar's).
+// Two people's agents (sara, idris) with folders under the temp data, companions helper (sara's) and boss-bot (idris's).
 export function clusterIn(data: string, extra: Partial<ClusterJson> = {}): ClusterJson {
   const base = exampleCluster();
   const [first, , third] = base.agents;
@@ -60,11 +60,11 @@ export function clusterIn(data: string, extra: Partial<ClusterJson> = {}): Clust
     data,
     agents: [
       { ...first, id: 'sara', owner: 'sara@example.com', path: join(data, 'agents', 'sara'), storage_unit: '' },
-      { ...third, id: 'omar', owner: 'omar@example.com', path: join(data, 'agents', 'omar'), storage_unit: '' },
+      { ...third, id: 'idris', owner: 'idris@example.com', path: join(data, 'agents', 'idris'), storage_unit: '' },
     ],
     companions: [
       { name: 'helper', display_name: 'Helper', agent: 'sara' },
-      { name: 'boss-bot', display_name: 'Boss', agent: 'omar' },
+      { name: 'boss-bot', display_name: 'Boss', agent: 'idris' },
     ],
     ...extra,
   };

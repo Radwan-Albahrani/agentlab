@@ -115,7 +115,7 @@ describe('Lines', () => {
     const { command } = updatesWith({
       health: { state: (_c, a) => Effect.succeed([a.id === 'sara' ? 'healthy' : 'starting', ''] as const) as never },
     });
-    const waited = { updated: [], deferred: ['omar'], resumed: {} };
+    const waited = { updated: [], deferred: ['idris'], resumed: {} };
     expect(await Effect.runPromise(command.agentsLine(cfg, waited))).toBe(
       `1/${cfg.agents.length} healthy, 1 waits (busy)`,
     );
@@ -142,7 +142,7 @@ describe('Next', () => {
     const next = await Effect.runPromise(
       command.nextSteps(cfg, {
         result: 'deferred',
-        agents_deferred: ['omar'],
+        agents_deferred: ['idris'],
         companion_templates: { pepper: { ...r, result: 'conflict', asked_agent: 'b' } },
       }),
     );

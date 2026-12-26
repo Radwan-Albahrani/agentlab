@@ -115,7 +115,7 @@ export const CLI: Command = {
         },
         { flag: '--hub-domain', kind: 'value', help: 'the address of the dashboard (cloudflare, tinyauth)' },
         { flag: '--tinyauth-domain', kind: 'value', help: 'the address of the sign-in page (tinyauth)' },
-        { flag: '--people', kind: 'value', help: 'who gets agents: "sara@example.com=2, omar@example.com"' },
+        { flag: '--people', kind: 'value', help: 'who gets agents: "sara@example.com=2, idris@example.com"' },
         { flag: '--agents', kind: 'value', help: 'just me: your agents\' names, e.g. "work, personal"' },
         { flag: '--allow-domains', kind: 'value', help: 'also let everyone at these email domains sign in' },
         {

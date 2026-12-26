@@ -129,7 +129,7 @@ describe('Config', () => {
     expect(problems(`${ONE}\n[hub]\npublish = 7181\n`, port)).toContain('already a published port');
     expect(problems(ONE, { ...port, host_agent__address: 'pc' })).toContain('must be an IP address');
     expect(problems(ONE, { host_agent__enabled: 'yes' })).toContain('enabled must be true or false');
-    expect(problems(ONE.replace('id = "omar"', 'id = "host"'), port)).toContain("named 'host'");
+    expect(problems(ONE.replace('id = "idris"', 'id = "host"'), port)).toContain("named 'host'");
     expect(problems(ONE, { host_agent__pool: 'sara' })).toContain("unknown key 'pool'");
   });
 

@@ -128,7 +128,7 @@ describe('PrivateNetwork', () => {
     ]);
     const allow = ours()['agentlab-test allow'] ?? {};
     expect(allow['traffic']).toBe('net.dst.ip == 10.207.0.2 and net.dst.port in {80 443}');
-    for (const email of ['boss@example.com', 'sara@example.com', 'omar@example.com'])
+    for (const email of ['boss@example.com', 'sara@example.com', 'idris@example.com'])
       expect(String(allow['identity'])).toContain(email);
     expect(fake.gateway.find((r) => r['id'] === 'theirs')).toEqual(theirs); // untouched
     const before = fake.writes.length;
@@ -139,11 +139,11 @@ describe('PrivateNetwork', () => {
   test("gateway rules follow the people and the account's order", async () => {
     customAccount();
     await runSetup();
-    writeFileSync(configPath, text.replace('owner = "omar@example.com"', 'owner = "dev@other.com"'));
+    writeFileSync(configPath, text.replace('owner = "idris@example.com"', 'owner = "dev@other.com"'));
     await runSetup();
     const allow = ours()['agentlab-test allow'] ?? {};
     expect(String(allow['identity'])).toContain('dev@other.com');
-    expect(String(allow['identity'])).not.toContain('omar@example.com');
+    expect(String(allow['identity'])).not.toContain('idris@example.com');
     if (fake.gateway[0]) fake.gateway[0]['precedence'] = 500; // the admin moved their rule up
     await runSetup();
     expect(Object.values(ours()).map((r) => r['precedence'])).toEqual([499]);
@@ -704,7 +704,7 @@ describe('PrivateHttps', () => {
       ['agents-hub.example.com', '80'],
       ['agents.example.com', '443'],
       ['agents.example.com', '80'],
-      ['omar-t3.example.com', '443'],
+      ['idris-t3.example.com', '443'],
       ['sara-t3.example.com', '443'],
     ]);
     expect(live()).toBe(true);

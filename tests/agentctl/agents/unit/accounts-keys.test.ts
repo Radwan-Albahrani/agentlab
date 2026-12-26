@@ -60,11 +60,11 @@ describe("an agent's Accounts key", () => {
   test('the same key in the secrets the hub and the gate read and in the agent; kept on the next apply', async () => {
     await Effect.runPromise(keys.accountsKeys(cfg, plan()));
     const dir = `${tmp}/${render.ACCOUNTS_KEYS_DIR}`;
-    expect(readdirSync(dir).sort()).toEqual(['omar.key', 'sara.key']);
+    expect(readdirSync(dir).sort()).toEqual(['idris.key', 'sara.key']);
     const key = read(`${dir}/sara.key`);
     expect(key).toMatch(/^[0-9a-f]{64}$/);
     expect(read(`${sara()}/${render.ACCOUNTS_KEY}`)).toBe(key);
-    expect(read(`${dir}/omar.key`)).not.toBe(key);
+    expect(read(`${dir}/idris.key`)).not.toBe(key);
     const st = statSync(`${dir}/sara.key`);
     expect([st.uid, st.gid, st.mode & 0o777]).toEqual([0, render.GATE_UID, 0o640]);
     expect(statSync(`${sara()}/${render.ACCOUNTS_KEY}`).mode & 0o777).toBe(0o600);
@@ -79,7 +79,7 @@ describe("an agent's Accounts key", () => {
     expect(readdirSync(`${tmp}/outside`)).toEqual([]);
     writeFileSync(`${tmp}/${render.ACCOUNTS_KEYS_DIR}/gone.key`, 'x');
     await Effect.runPromise(keys.accountsKeys({ ...cfg, agents: cfg.agents.slice(1) }, plan()));
-    expect(readdirSync(`${tmp}/${render.ACCOUNTS_KEYS_DIR}`)).toEqual(['omar.key']);
+    expect(readdirSync(`${tmp}/${render.ACCOUNTS_KEYS_DIR}`)).toEqual(['idris.key']);
   });
 });
 
@@ -134,7 +134,7 @@ describe("the owner's approval keys", () => {
     expect([st(chatKey).uid, st(chatKey).mode & 0o777]).toEqual([channels.CHANNELS_UID, 0o600]);
     const pubs = `${tmp}/${render.APPROVERS_DIR}`;
     expect(readdirSync(`${pubs}/sara`).sort()).toEqual(['chat.pub', 'hub.pub']);
-    expect(readdirSync(`${pubs}/omar`)).toEqual(['hub.pub']); // no channels service: only the hub approves
+    expect(readdirSync(`${pubs}/idris`)).toEqual(['hub.pub']); // no channels service: only the hub approves
     // each public key checks what its private key signs
     for (const [key, pub] of [
       [hubKey, `${pubs}/sara/hub.pub`],
@@ -164,8 +164,8 @@ describe("the owner's approval keys", () => {
     const pubs = `${tmp}/${render.APPROVERS_DIR}`;
     expect(readdirSync(`${pubs}/${HOST_AGENT_ID}`)).toContain('hub.pub');
     expect(environment(withHost, {})['AGENT_APPROVERS']).toBe(`${pubs}/${HOST_AGENT_ID}`);
-    await Effect.runPromise(keys.approvalKeys({ ...cfg, agents: cfg.agents.filter((a) => a.id !== 'omar') }, plan()));
-    expect(readdirSync(pubs).sort()).toEqual(['sara']); // omar's and the host agent's went
+    await Effect.runPromise(keys.approvalKeys({ ...cfg, agents: cfg.agents.filter((a) => a.id !== 'idris') }, plan()));
+    expect(readdirSync(pubs).sort()).toEqual(['sara']); // idris's and the host agent's went
   });
 });
 

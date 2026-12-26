@@ -47,7 +47,7 @@ import {
   FRIEND,
   GROUP,
   LINA,
-  OMAR,
+  IDRIS,
   OWNER,
   OWNER_LID,
   event,
@@ -118,7 +118,7 @@ test('in a group, a turn someone else started never posts a note for the owner t
   await say('/leafy what did we decide about the launch?', { chat: GROUP });
   const [, task] = onlyTask();
   gowa.calls = [];
-  machine.retakeTurn(task, 'colleague', 'thread', OMAR);
+  machine.retakeTurn(task, 'colleague', 'thread', IDRIS);
   await agentSends(task, [{ type: 'message', to: 'thread', text: 'It is your decision, tell me what to grant.' }]);
   const refused = ledger.items(task).findLast((i) => i.kind === 'message');
   expect(refused?.state).toBe('refused');
@@ -499,7 +499,7 @@ test('contacts are found by name, number or JID; an unsaved number and an email 
   expect(chat.findUser('alex rivera')).toEqual([FRIEND, '']);
   expect(chat.findUser('+49 170 0000002')).toEqual([FRIEND, '']);
   expect(chat.findUser(FRIEND)).toEqual([FRIEND, '']);
-  expect(chat.findUser('Omar Haddad')).toEqual([OMAR, '']); // listed by number and by LID: one person, the number
+  expect(chat.findUser('Idris Haddad')).toEqual([IDRIS, '']); // listed by number and by LID: one person, the number
   expect(chat.findUser('Lina')).toEqual([LINA, '']); // known by a LID only
   expect(chat.findUser('423456789012345@lid')[1]).toContain('is not one of your WhatsApp contacts'); // unnamed
   expect(await chat.openDm(LINA)).toBe(LINA);
@@ -617,7 +617,7 @@ test("a contact's other messages stay unread: a plain one, the trigger word, a q
     await hear(payload('plain words', { chat: FRIEND, fromMe: false, sender: FRIEND }));
     await hear(payload('/leafy do my homework', { chat: FRIEND, fromMe: false, sender: FRIEND }));
     await hear(payload('about another', { chat: FRIEND, fromMe: false, sender: FRIEND, replied_to_id: 'OTHER' }));
-    await hear(payload('someone else', { chat: OMAR, fromMe: false, sender: OMAR, replied_to_id: mine }));
+    await hear(payload('someone else', { chat: IDRIS, fromMe: false, sender: IDRIS, replied_to_id: mine }));
   });
   expect(got).toEqual([]);
   expect(wa.meta.guests).toEqual({});

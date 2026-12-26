@@ -121,7 +121,7 @@ test("the admin's queued jobs become manage jobs; a half-written file is left al
   // a job that doesn't fit the contract still shows: its worker fails it with why
   expect(hostQueue.added.get('manage-1764720020-0badc0de')?.data['job']).toEqual({
     op: 'agent.set',
-    id: 'omar',
+    id: 'idris',
     memory: '--force',
   });
   expect(fake.enqueued).toContainEqual({
