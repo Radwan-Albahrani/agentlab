@@ -547,7 +547,8 @@ export async function runChecks(
       }
       working.set(next.key, (working.get(next.key) ?? 0) + 1);
       const [first, left] = await attempt(next, tab, next.slow ?? false, limitOf(next));
-      if (whole) delete first.unfound; // the unchanged file again: what it does not find is a failure now
+      // The unchanged file again, or a locator that found its element on the first app: what is not there is a failure now.
+      if (whole || (next.after?.n === next.n && done.get(next.after)?.ok)) delete first.unfound;
       tab = left;
       working.set(next.key, (working.get(next.key) ?? 1) - 1);
       if (first.ok || !first.lost) cleared.set(next, first.ok ? first.ms : LIMIT_MS);

@@ -232,6 +232,13 @@ describe('a file of checks', () => {
       expect(said).not.toContain('Failed:');
     });
 
+    test('is a failure of the other app when the first one has the element', async () => {
+      const said = await run(`${gone()} check('save', async (page, { app }) => app === 'base' && gone());`);
+      expect(tries()).toBe(2);
+      expect(said).toContain('base: FAILED | locator.click: Timeout 10000ms exceeded.');
+      expect(said).not.toContain('NO MATCH');
+    });
+
     test('is tried twice and FAILED when the same file is run again', async () => {
       const checks = `${gone()} for (let i = 0; i < 5; i++) check('c' + i, gone, { apps: ['head'] });`;
       expect(await run(checks)).not.toContain('failed twice');
