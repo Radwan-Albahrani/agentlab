@@ -39,7 +39,7 @@ export class AlertsService extends Context.Service<AlertsService, Alerts>()('age
       round: (at = Date.now()) =>
         look(at).pipe(
           Effect.catchDefect((error) => Effect.fail(failing('alerts')(error))),
-          wide('hub.alerts.round'),
+          wide('hub.alerts.round', {}, (sent: number) => sent > 0),
         ),
       ping: (person, notice) => pingOf(from.url ?? '', person, notice),
     };
