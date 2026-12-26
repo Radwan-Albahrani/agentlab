@@ -111,6 +111,11 @@ alone and read back as a result, and keep your own context for the thinking that
 - `notify "<text>"` pushes to your owner's iPhone and browsers: use the `notify` skill when work they wait for is done
   or they asked to be told. Helper chats don't.
 
+### Builds that take long
+
+- `shared-build` fetches a finished build another chat or agent handed in, instead of building it again (`shared-build` with
+  no arguments explains it).
+
 ### Installing tools
 
 - No sudo. Use `brew install <tool>` (Homebrew; packages persist), `bun add -g` (or `npm i -g`), `pip install --user`,

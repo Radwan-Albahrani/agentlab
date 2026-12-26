@@ -32,6 +32,8 @@ agentctl config [edit]                  the resolved config; `edit` opens $EDITO
 agentctl t3 set <off|publish|remote|default> [--agent ID] [--dry-run]
                                         what T3 Connect is allowed for, for everyone or one agent; "default" (with
                                         --agent) drops the agent's own value
+agentctl builds share <person|everyone|off> [--dry-run]
+                                        who finds a build an agent handed in with `shared-build` ([builds])
 ```
 
 Built for agents as much as people: only `setup` at a terminal and `secret set` ever ask anything (every setup

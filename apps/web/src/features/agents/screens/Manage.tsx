@@ -37,6 +37,7 @@ import {
 } from '@agentlab/ui';
 import { copyText, useAct } from '@/shared/hooks/act';
 import { PlainHttp } from './plainHttp';
+import { SharedBuilds } from './sharedBuilds';
 
 const back = { label: 'System', to: '/system' };
 
@@ -216,6 +217,7 @@ export default function Manage() {
       </Group>
       <T3Connect d={d} />
       {d.http && <PlainHttp http={d.http} disabled={!d.watcher} />}
+      {d.builds && <SharedBuilds share={d.builds} disabled={!d.watcher} />}
       <Disks
         d={d}
         onEdit={() => {

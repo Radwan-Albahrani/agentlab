@@ -1,6 +1,7 @@
 // The Docket link: the Docket service opens one WebSocket into each agent's Accounts app (ws://agent-<id>:8790 +
 // LINK_PATH, its key in KEY_HEADER), and both then call each other over it (link.ts). The agent is whoever the
 // service dialled, so an agent can never speak for another; what it may see is decided by the service.
+import { buildCalls } from './builds.ts';
 import { Actor, Ask, HANDLE, Halt, RESUME_TO, Resumable, RunWait, STOP_CAUSES, Stage, Tool } from './docket-model.ts';
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
@@ -38,6 +39,7 @@ function legacyAt(input: unknown): unknown {
 
 // Served by the Docket service; the agent calls them.
 export const toDocket = {
+  ...buildCalls, // shared builds (builds.ts)
   // one message from a chat's MCP client; the tools it gets are the companion's (granted thread) or the agent's own
   mcp: call({
     method: 'POST',

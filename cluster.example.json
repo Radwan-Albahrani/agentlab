@@ -138,6 +138,11 @@
   "gpu": {
     "enabled": false
   },
+  "builds": {
+    "share": "person",
+    "max_size": "",
+    "max_file": "1g"
+  },
   "backups": {
     "enabled": true,
     "keep_days": 14,

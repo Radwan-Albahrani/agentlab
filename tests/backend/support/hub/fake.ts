@@ -189,6 +189,7 @@ export class Upstream {
         volumes: 0.4 * GB,
         releases: 0.9 * GB,
         queues: 0.05 * GB,
+        builds: 0.4 * GB,
         images: 13 * GB,
         logs: 0.6 * GB,
       },

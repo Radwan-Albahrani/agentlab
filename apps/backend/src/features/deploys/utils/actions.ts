@@ -1,6 +1,7 @@
 // What the Manage page's buttons and the stacks' Deploy ask of the host: add, resize or remove an agent, resize the
 // disks, set the short address, deploy a stack. Each is a job on the host's queue (agentctl in its own unit); each
 // answers the toast text, and a Refusal carries the reason for the person.
+import { BUILD_SHARES } from '@agentlab/core/build-rules';
 import { LABEL } from '@agentlab/core/name-rules';
 import { RESERVE } from '@agentlab/core/host';
 import { EMAIL, ID, RESERVED } from '@agentlab/core/names';
@@ -86,6 +87,15 @@ export async function t3Set(h: ViewServices, ctx: Ctx, b: Json): Promise<string>
     throw new Refusal('Unknown T3 Connect setting.');
   await h.host.manage(ctx.viewer.email, { op: 't3.set', ...(id ? { id } : {}), connect });
   return `Changing T3 Connect for ${id || 'everyone'}; an agent it changes restarts.`;
+}
+
+// Who may find whose shared builds.
+export async function buildsSet(h: ViewServices, ctx: Ctx, b: Json): Promise<string> {
+  await h.host.needWatcher();
+  const share = BUILD_SHARES.find((s) => s === str(b['share']));
+  if (!share) throw new Refusal('Unknown setting.');
+  await h.host.manage(ctx.viewer.email, { op: 'builds.set', share });
+  return 'Changing shared builds; no agent restarts.';
 }
 
 // Whether published ports take plain http beside HTTPS, for everyone or with an id one agent.

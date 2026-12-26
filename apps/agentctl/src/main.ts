@@ -1,4 +1,5 @@
 // agentctl CLI: exit 0 done, 1 failed, 2 needs --yes, sudo or a manual step.
+import { BUILD_SHARES } from '@agentlab/core/build-rules';
 import { CHAT_APPS } from '@agentlab/core/chat-apps';
 import { T3_CHOICES } from '@agentlab/core/t3-connect-rules';
 import { t3ConnectFor } from '@agentlab/platform/cluster';
@@ -267,6 +268,16 @@ export const CLI: Command = {
         },
       },
     },
+    builds: {
+      help: 'shared builds: who may find whose',
+      sub: {
+        share: {
+          help: 'person (one person’s agents), everyone (same repository and key) or off, then apply',
+          pos: [{ name: 'choice', choices: [...BUILD_SHARES] }],
+          opts: [dryRun],
+        },
+      },
+    },
     http: {
       help: 'whether published ports take plain http beside tailnet HTTPS',
       sub: {
@@ -470,6 +481,7 @@ export const CHANGES = new Set([
   'storage',
   'address',
   't3',
+  'builds',
   'http',
   'disk',
   'companion',
@@ -664,6 +676,10 @@ export const dispatch = (args: Args, argv: string[]) =>
       const agents = yield* AgentsCommand;
       const choice = yield* need(args, 'choice');
       return result(yield* agents.setT3(path, choice, args.value('agent'), dry));
+    }
+    if (cmd === 'builds' && action === 'share') {
+      const agents = yield* AgentsCommand;
+      return result(yield* agents.setBuildShare(path, yield* need(args, 'choice'), dry));
     }
     if (cmd === 'http' && action === 'set') {
       const agents = yield* AgentsCommand;

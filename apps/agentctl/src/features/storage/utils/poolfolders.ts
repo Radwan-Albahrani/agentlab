@@ -53,6 +53,8 @@ export function foldersOf(cfg: Cluster, roots: PoolRoots = ROOTS): PoolFolder[] 
     // only agentctl writes them, and the move holds its lock: the units reading them keep running
     releases: { units: RUN_FROM_RELEASE, stop: [], containers: false },
     bun: { units: RUN_FROM_RELEASE, stop: [], containers: false },
+    // Docket writes it: stopped for a move's last changes
+    builds: { units: [], stop: [], containers: true },
   };
   return poolFolders(cfg.data, ha.enabled ? hostagent.folder(cfg) : '', roots).map(([name, path, sub]) => ({
     name,
