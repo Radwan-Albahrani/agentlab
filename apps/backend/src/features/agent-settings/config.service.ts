@@ -7,6 +7,7 @@
 // The rules for what the files say are utils/agent-notes.ts.
 import { ModelsView } from '@agentlab/core/models';
 import { keepingChats } from '@agentlab/platform/files/claude';
+import { readInstructions } from '@agentlab/platform/files/instructions';
 import { writeErr } from '@agentlab/platform/io/stdio';
 import { errorText } from '@agentlab/core/text-rules';
 import { Context, Effect, Layer } from 'effect';
@@ -24,9 +25,11 @@ import {
   MANAGED,
   modelNotes,
   MODEL_TIERS,
+  quoted,
   refreshBlock,
   rtkConfig,
   sections,
+  SHARED_INSTRUCTIONS,
   skillRoots,
   SKILLS,
   USAGE,
@@ -143,8 +146,11 @@ export class AgentSettingsConfigService extends Context.Service<
             'code-mode': setting(home, 'code_mode') === true, // the Sign-ins page
             'code-index': setting(home, 'code_index') !== false, // on unless the owner turned it off
           });
+          // added after the fill-ins and sections above, so what people wrote is never substituted
+          const shared = readInstructions(opts.shared ?? SHARED_INSTRUCTIONS).trim(); // the admins', for every agent
+          if (shared) text += `\n\n## From your organization\n\n${quoted(shared)}`;
           const own = read(join(home, '.config', 'agent', 'notes.md')).trim(); // the owner's: their tools, their rules
-          if (own) text += `\n\n## From your owner\n\n${own}`;
+          if (own) text += `\n\n## From your owner\n\n${quoted(own)}`;
           const notes = join(home, '.config', 'agent', 'environment.md');
           mkdirSync(dirname(notes), { recursive: true });
           writeFileSync(notes, `${text}\n`);

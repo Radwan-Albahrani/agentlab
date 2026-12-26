@@ -156,6 +156,7 @@ export function testHub(more: Record<string, string> = {}): TestHub {
   const up = new Upstream();
   up.agentsRoot = join(root, 'agents');
   up.companionsRoot = join(root, 'companions');
+  up.renderedRoot = root;
   const background = new MemoryBackground();
   const logged: string[] = [];
   const silent: Logger = {

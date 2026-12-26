@@ -7,6 +7,8 @@ import { AgentSettingsController } from './controller.ts';
 // What the agent's settings need from the app: its AgentCtx.
 export const AgentSettingsLayer = Layer.mergeAll(AgentSettingsController.layer, AgentSettingsConfigService.layer);
 
+export { AgentSettingsJobs } from './jobs.ts';
+
 export { AgentSettingsConfigService } from './config.service.ts';
 export { AgentSettingsController } from './controller.ts';
 export { AgentConfigInvalid } from './errors.ts';

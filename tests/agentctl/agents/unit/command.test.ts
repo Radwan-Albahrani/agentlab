@@ -106,6 +106,22 @@ describe('CPUs', () => {
   });
 });
 
+describe('instructions for everyone', () => {
+  test('takes a file’s text, shows it, and clears it, without an apply', async () => {
+    const source = `${tmp}/rules.md`;
+    writeFileSync(source, '# Rules\r\n"quoted" \\ text\r\n');
+    expect(await Effect.runPromise(agents.setInstructions(path, source))).toEqual({ characters: 24 });
+    const shown = await Effect.runPromise(agents.showInstructions(path));
+    expect(shown.text).toBe('# Rules\n"quoted" \\ text\n');
+    expect(readFileSync(`${tmp}/state/instructions.md`, 'utf8')).toBe(shown.text);
+    expect(await Effect.runPromise(agents.setInstructions(path, null))).toEqual({ characters: 0 });
+    expect(await Effect.runPromise(agents.showInstructions(path))).toEqual({ text: '' });
+    writeFileSync(source, 'x'.repeat(8001));
+    await Effect.runPromise(Effect.flip(agents.setInstructions(path, source)));
+    expect(applied).toEqual([]);
+  });
+});
+
 describe('agent add', () => {
   test('a dry run says what it would add and applies nothing for real', async () => {
     const out = await Effect.runPromise(agents.add(path, 'kim', 'Kim@Example.com', true));

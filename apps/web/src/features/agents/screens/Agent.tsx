@@ -37,6 +37,7 @@ import { watchesLine } from '@/shared/utils/watch';
 import { useCanSee } from '@/shared/hooks/useCanSee';
 import { AppTile } from '@/shared/components/AppTile';
 import { Devices, devicesLine, FailedChats, nowLine, Restarts, useNudgeAll, useRestartsLine } from './agentParts';
+import { SharedInstructionsRow } from './instructions';
 import { ContainerRow, stackTitle } from '@/features/stacks';
 import { Conversion } from '@/features/storage';
 import { Watches } from '@/features/watches';
@@ -504,6 +505,7 @@ function Settings({ name, d, own }: { name: string; d: AgentPage; own: boolean }
         />
       )}
       {own && <OwnRows name={name} host={!!a.host} />}
+      {d.mine && !a.host && <SharedInstructionsRow />}
       {d.mine && (
         <Row
           icon={<GlyphTile icon="archive" />}

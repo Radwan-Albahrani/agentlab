@@ -41,8 +41,10 @@ import { hubCompanion } from '@agentlab/core/hub-companion';
 import { patchCompanionSettings } from './companion-settings.ts';
 import { watchOwner, type WatchView } from '@agentlab/core/watch';
 import type { T3Frontend } from '@agentlab/core/t3-frontend';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { tidyInstructions } from '@agentlab/core/instructions-rules';
+import { readInstructions, revisionOf, sharedFile } from '@agentlab/platform/files/instructions';
 import { HOUR_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { activityToWire, runtime } from '@agentlab/core/runtime';
 import { activity, NO_CHATS } from '@agentlab/t3/db/activity';
@@ -126,6 +128,7 @@ export class Upstream {
   t3: Record<string, { db: string; environment: string }> = {}; // agent -> the T3 its Accounts app reads
   agentsRoot = ''; // the example data's agents, each with its T3 under home/.t3/userdata
   companionsRoot = ''; // the example data's companions' folders (companion.db, settings-schema.json)
+  renderedRoot = ''; // the folder of the hub's cluster.json, where the host writes "Instructions for everyone"
   nudges: Record<string, Record<string, Nudge>> = {
     admin: {
       r1: nudge('r1', 'Contractors self-serve: stage 1 orgs migration', 'scheduled', 1800, 3400),
@@ -987,6 +990,17 @@ export class Upstream {
     serve(app, host.manage, (input) => {
       this.manageAsked.push(input);
       return Promise.resolve(ref());
+    });
+    serve(app, host.instructionsSet, (input) => {
+      asked(host.instructionsSet.path, input);
+      const file = sharedFile(this.renderedRoot);
+      const now = readInstructions(file);
+      if (revisionOf(now) !== input.revision)
+        return Promise.resolve({ saved: false, text: now, revision: revisionOf(now) });
+      const text = tidyInstructions(input.text);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, text);
+      return Promise.resolve({ saved: true, text, revision: revisionOf(text) });
     });
     serve(app, host.convert, (input) => {
       asked(host.convert.path, input);

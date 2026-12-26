@@ -1,5 +1,7 @@
 // Everything agentctl generates from the config, as {path under <data>/rendered: text}: the pure rendering is
 // utils/render.ts; this reads what it needs off the machine (the pinned images, the kvm group) and writes the files.
+import { INSTRUCTIONS_FILE } from '@agentlab/core/instructions-rules';
+import { RENDERED_DIR, sourceFile } from '@agentlab/platform/files/instructions';
 import { Context, Effect, Layer } from 'effect';
 import { join } from 'node:path';
 import type { AgentCfg, Cluster, CompanionCfg } from '@/core/config.ts';
@@ -83,7 +85,12 @@ export class StacksRenderService extends Context.Service<StacksRenderService, St
       });
 
     const allFiles = (cfg: Cluster): Effect.Effect<Map<string, string>> =>
-      Effect.map(reads(cfg), (r) => render.allFiles(cfg, r));
+      Effect.gen(function* rendering() {
+        const files = render.allFiles(cfg, yield* reads(cfg));
+        // "Instructions for everyone": the agents' copy of what state/ keeps, empty when there is none
+        files.set(`${RENDERED_DIR}/${INSTRUCTIONS_FILE}`, (yield* util.readText(sourceFile(cfg.data))) ?? '');
+        return files;
+      });
 
     return {
       reads,

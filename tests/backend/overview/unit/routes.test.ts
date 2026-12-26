@@ -384,6 +384,23 @@ describe('routes', () => {
     expect(t.up.manageAsked.at(-1)?.job).toEqual({ op: 'cpus.set', cpus: 'auto' });
   });
 
+  test('everyone reads the instructions for everyone, and only an admin saves them, never over a newer text', async () => {
+    const read = async (who: typeof ADMIN) =>
+      (await get(t, '/api/instructions', who)).json as { text: string; revision: string };
+    const save = async (text: string, revision: string, who = ADMIN) =>
+      post(t, '/api/manage/instructions', { text, revision }, who);
+    const empty = await read(SARA);
+    expect(empty.text).toBe('');
+    expect((await save('mine', empty.revision, SARA)).status).toBe(403);
+    expect(t.up.hostAsked.filter((a) => a.path === '/api/host/instructions')).toEqual([]);
+    expect((await save('x'.repeat(8001), empty.revision)).status).toBe(400);
+    expect((await save('Use example.com.', empty.revision)).json).toMatchObject({ message: { saved: true } });
+    expect((await read(SARA)).text).toBe('Use example.com.');
+    expect((await save('older', empty.revision)).json).toMatchObject({
+      message: { saved: false, text: 'Use example.com.' },
+    });
+  });
+
   test('plain http: admins only, refused until HTTPS serves what it closes, then a job for the host', async () => {
     const off = { http: 'off' };
     expect((await post(t, '/api/manage/http', off, ADMIN)).status).not.toBe(200); // no tailnet HTTPS here

@@ -59,6 +59,13 @@ const styles = stylex.create({
       ':is([aria-invalid="true"])': `inset 0 0 0 2px ${colors.bad}`,
     },
   },
+  // a whole document: tall from the start, scrolling inside itself, never sized by its longest line
+  tall: {
+    fieldSizing: 'fixed',
+    height: { default: '34dvh', [media.desktop]: '48dvh' },
+    minHeight: 0,
+    maxHeight: 'none',
+  },
   // a field in a form or a settings group
   field: {
     minHeight: size.touch,
@@ -82,10 +89,13 @@ export const BodyField = forwardRef<HTMLTextAreaElement, ComponentProps<'textare
   return <textarea ref={ref} rows={3} {...props} {...stylex.props(styles.base, styles.body)} />;
 });
 
-/** Several lines in a form, as a padded filled well that grows from two lines; `aria-invalid` rings it red. */
-export const AreaField = forwardRef<HTMLTextAreaElement, ComponentProps<'textarea'>>(function AreaField(props, ref) {
-  return <textarea ref={ref} rows={2} {...props} {...stylex.props(styles.base, styles.area)} />;
-});
+/** Several lines in a form, as a padded filled well that grows from two lines (`tall`: from a screenful of them);
+ * `aria-invalid` rings it red. */
+export const AreaField = forwardRef<HTMLTextAreaElement, ComponentProps<'textarea'> & { tall?: boolean }>(
+  function AreaField({ tall, ...props }, ref) {
+    return <textarea ref={ref} rows={2} {...props} {...stylex.props(styles.base, styles.area, tall && styles.tall)} />;
+  },
+);
 
 /** A form field's note under it, as a group's footnote: quiet, or red when it says what is wrong with the field. */
 export function FieldNote({ bad, children }: { bad?: boolean; children: ReactNode }) {

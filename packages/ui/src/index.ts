@@ -61,6 +61,7 @@ export {
   Kbd,
   LongValue,
   Mono,
+  Prose,
   SectionHeader,
   Split,
   Stack,

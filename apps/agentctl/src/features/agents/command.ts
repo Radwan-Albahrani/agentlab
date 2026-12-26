@@ -2,8 +2,10 @@
 import { BUILD_SHARE_WORDS } from '@agentlab/core/build-rules';
 import { T3_CHOICE_WORDS, t3Allowed, t3Choice, type T3Choice } from '@agentlab/core/t3-connect-rules';
 import { httpRefusal, publicCluster, t3ConnectFor, withHostAgent } from '@agentlab/platform/cluster';
+import { readInstructions, saveInstructions, sharedFile, tooLong } from '@agentlab/platform/files/instructions';
 import { Context, Effect, Layer } from 'effect';
 import { readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   agent as agentOf,
   Config,
@@ -63,6 +65,9 @@ export interface Agents {
   readonly setDefaultCpus: (configPath: string, cpus: string, dry?: boolean) => Effect.Effect<Applied, Fails>;
   // [builds] share: who may find whose shared builds; Docket reads it from cluster.json, so no agent restarts
   readonly setBuildShare: (configPath: string, choice: string, dry?: boolean) => Effect.Effect<Applied, Fails>;
+  // "Instructions for everyone": a file's text ('-' is stdin), or none; the agents read it as it changes, no apply
+  readonly setInstructions: (configPath: string, file: string | null) => Effect.Effect<{ characters: number }, Fails>;
+  readonly showInstructions: (configPath: string) => Effect.Effect<{ text: string }, Fails>;
   // whether published ports take plain http: [auth.tailscale] http, or with an agent (or "host") its own tailscale_http
   readonly setHttp: (
     configPath: string,
@@ -269,6 +274,32 @@ export class AgentsCommand extends Context.Service<AgentsCommand, Agents>()('age
         return yield* apply.apply(cfg, configPath);
       });
 
+    const setInstructions = (configPath: string, file: string | null): Effect.Effect<{ characters: number }, Fails> =>
+      Effect.gen(function* setting() {
+        const text = file === null ? '' : yield* worked(() => readFileSync(file === '-' ? 0 : file, 'utf8'));
+        const why = tooLong(text);
+        if (why) return yield* new Needs(why);
+        const cfg = yield* config.load(configPath);
+        yield* util.needRoot('agentctl instructions');
+        const kept = yield* saveInstructions(cfg.data, text).pipe(
+          Effect.mapError((error) => new Failed(`the instructions were not written: ${error.message}`)),
+        );
+        yield* util.say(
+          kept
+            ? `instructions for everyone: ${kept.length} characters; new chats get them within a minute`
+            : 'instructions for everyone: removed',
+        );
+        return { characters: kept.length };
+      });
+
+    const showInstructions = (configPath: string): Effect.Effect<{ text: string }, Fails> =>
+      Effect.gen(function* showing() {
+        const cfg = yield* config.load(configPath);
+        const text = yield* Effect.sync(() => readInstructions(sharedFile(join(cfg.data, 'rendered'))));
+        yield* util.say(text || 'no instructions for everyone');
+        return { text };
+      });
+
     const setHttp = (
       configPath: string,
       choice: string,
@@ -384,6 +415,8 @@ export class AgentsCommand extends Context.Service<AgentsCommand, Agents>()('age
       setDefaultCpus,
       setT3,
       setBuildShare,
+      setInstructions,
+      showInstructions,
       setHttp,
       personDisk,
       remove,

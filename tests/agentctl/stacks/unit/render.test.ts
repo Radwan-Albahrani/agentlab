@@ -841,6 +841,20 @@ describe('Rendering: inside the cluster’s range the gate answers the edge alon
   });
 });
 
+describe('Rendering: instructions for everyone', () => {
+  test('every agent mounts their folder read-only, the host agent has none, and a new cluster has an empty file', () => {
+    const cfg = resolve(PUBLIC);
+    const files = allFilesOf(cfg);
+    expect(files.get('instructions/instructions.md')).toBe('');
+    const mount = `${cfg.data}/rendered/instructions:/etc/agentlab-shared:ro`;
+    for (const a of cfg.agents) {
+      const text = files.get(`compose/agentlab-agent-${a.id}/docker-compose.yml`) ?? '';
+      expect(text).toContain(mount);
+    }
+    expect([...files.values()].filter((text) => text.includes(mount))).toHaveLength(cfg.agents.length);
+  });
+});
+
 describe('Rendering: code from the release', () => {
   const cfg = resolve(`${BASE}\n[[companions]]\nname = "leafy"\nagent = "sara"\n`);
   const mount = '/opt/agentlab/releases:/opt/agentlab/releases:ro';

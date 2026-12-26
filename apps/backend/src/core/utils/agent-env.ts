@@ -1,4 +1,5 @@
 // Who this agent is and where its files are, read once from the environment (tests build their own).
+import { INSTRUCTIONS_FILE, INSTRUCTIONS_IN_AGENT } from '@agentlab/core/instructions-rules';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -29,6 +30,7 @@ export interface AgentEnv {
   // The public keys whose signatures approve a watch's call, merge or undo (hub.pub, chat.pub), mounted read-only
   // from the host: nothing in the agent's container can write them or holds their private keys.
   approvers: string;
+  sharedInstructions: string; // an admin's "Instructions for everyone", mounted read-only (none on the host agent)
   t3Connect: string; // AGENTLAB_T3_CONNECT: what this agent may use T3 Connect for ('' off, 'publish', '1' remote too)
 }
 
@@ -56,6 +58,7 @@ export function agentEnv(env: NodeJS.ProcessEnv = process.env): AgentEnv {
     supervisorConf: env['AGENT_SUPERVISOR_CONF'] || '/etc/agent-supervisord.conf',
     bind: env['ACCOUNTS_BIND'] || '0.0.0.0',
     approvers: env['AGENT_APPROVERS'] || '/etc/agentlab-approvers',
+    sharedInstructions: env['AGENT_SHARED_INSTRUCTIONS'] || join(INSTRUCTIONS_IN_AGENT, INSTRUCTIONS_FILE),
     codebaseMemory: env['AGENT_CODEBASE_MEMORY'] || '/usr/local/bin/codebase-memory-mcp',
     codeIndexCache: env['CBM_CACHE_DIR'] || join(home, '.cache', 'codebase-memory-mcp'),
     t3Connect: env['AGENTLAB_T3_CONNECT'] ?? '',

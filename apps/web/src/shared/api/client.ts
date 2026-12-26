@@ -40,7 +40,7 @@ import type {
   TaskQuery,
   VacationPage,
 } from '@agentlab/core/hub-companions';
-import type { ActivityFilter } from '@agentlab/core/hub-parts';
+import type { ActivityFilter, SavedInstructions, SharedInstructions } from '@agentlab/core/hub-parts';
 import type {
   ChannelsPage,
   Cleanup,
@@ -217,6 +217,9 @@ export const api = {
   job: (source: string, queue: string, id: string) =>
     get<{ job: HubJob; log: string[] }>(`/api/jobs/one?${q({ source, queue, id })}`),
   manage: () => get<Manage>('/api/manage'),
+  instructions: () => get<SharedInstructions>('/api/instructions'),
+  saveInstructions: (text: string, revision: string) =>
+    postFor<SavedInstructions>('/api/manage/instructions', { text, revision }),
   jobLog: (id: string) => get<{ text: string }>(`/api/manage/jobs/${id}/log`),
   secrets: () => get<Secrets>('/api/secrets'),
   secretValue: (name: string) => get<{ value: string }>(`/api/secrets/value?${q({ name })}`),

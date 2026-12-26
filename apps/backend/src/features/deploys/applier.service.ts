@@ -4,6 +4,9 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Manage } from '@agentlab/core/host';
+import type { SavedInstructions } from '@agentlab/core/hub-parts';
+import { readInstructions, revisionOf, saveInstructions, sharedFile } from '@agentlab/platform/files/instructions';
+import type { FsError } from '@agentlab/platform/io/errors';
 import { CancelledError, idle, ReleasedError } from '@agentlab/platform/queue';
 import type { Job } from 'bullmq';
 import { Context, Effect, Layer } from 'effect';
@@ -36,6 +39,8 @@ export interface DeploysApplier {
   readonly appendLog: (jobId: string, text: string) => Effect.Effect<void>;
   // the state file agentctl keeps of a disk's conversion (undefined: none, or not readable)
   readonly conversionState: (disk: string) => Effect.Effect<Record<string, unknown> | undefined>;
+  // "Instructions for everyone" written at once, unless someone saved since `revision` was read
+  readonly saveInstructions: (by: string, text: string, revision: string) => Effect.Effect<SavedInstructions, FsError>;
 }
 
 export class DeploysApplierService extends Context.Service<DeploysApplierService, DeploysApplier>()(
@@ -110,8 +115,24 @@ export class DeploysApplierService extends Context.Service<DeploysApplierService
         return job.updateData(rest);
       });
 
+    // every step synchronous: two saves can't both find the text they read
+    const saveShared = (by: string, text: string, revision: string) =>
+      Effect.gen(function* savingShared() {
+        const now = yield* Effect.sync(() => readInstructions(sharedFile(host.paths.rendered)));
+        if (revisionOf(now) !== revision) return { saved: false, text: now, revision: revisionOf(now) };
+        const kept = yield* saveInstructions(host.paths.data, text);
+        if (kept !== now) {
+          const what = `Instructions for everyone ${kept ? 'changed' : 'removed'}`;
+          yield* Effect.sync(() => {
+            host.events.record('config', what, `by ${by}`);
+          });
+        }
+        return { saved: true, text: kept, revision: revisionOf(kept) };
+      });
+
     return {
       command,
+      saveInstructions: saveShared,
       run: (job, argv, pollMs = 2000, props = []) =>
         Effect.gen(function* running() {
           const kept = UnitRun.safeParse((job.data as { run?: unknown }).run);

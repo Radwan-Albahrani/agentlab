@@ -34,6 +34,8 @@ agentctl t3 set <off|publish|remote|default> [--agent ID] [--dry-run]
                                         --agent) drops the agent's own value
 agentctl builds share <person|everyone|off> [--dry-run]
                                         who finds a build an agent handed in with `shared-build` ([builds])
+agentctl instructions <show|set FILE|clear>
+                                        the text every agent gets in its instructions; `set -` reads it from stdin
 ```
 
 Built for agents as much as people: only `setup` at a terminal and `secret set` ever ask anything (every setup

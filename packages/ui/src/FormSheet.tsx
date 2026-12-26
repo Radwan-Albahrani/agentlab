@@ -54,6 +54,7 @@ export function FormSheet({
   onSubmit,
   onCancel,
   initialFocus = 'textarea, input',
+  roomy,
   children,
 }: {
   open: boolean;
@@ -69,6 +70,8 @@ export function FormSheet({
   onCancel?: () => void;
   /** What is focused as it opens: a phone's keyboard comes up for a field, so a sheet of choices names a choice. */
   initialFocus?: string;
+  /** A wide dialog on a desktop, for a long text. */
+  roomy?: boolean;
   children: ReactNode;
 }) {
   const wide = useWide();
@@ -85,7 +88,7 @@ export function FormSheet({
         onOpenChange={onOpenChange}
         onClose={cancel}
         title={title}
-        width="sm"
+        width={roomy ? 'lg' : 'sm'}
         initialFocus={initialFocus}
         onSubmit={(e) => {
           e.preventDefault();

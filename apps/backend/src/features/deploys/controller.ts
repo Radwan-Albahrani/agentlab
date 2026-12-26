@@ -4,6 +4,7 @@ import { Context, Effect, Layer } from 'effect';
 import { Answer } from '@/core/answer.ts';
 import { route, type Route } from '@/features/display/index.ts';
 import { DeploysService } from './service.ts';
+import { instructionsNow } from './utils/actions.ts';
 import { manage } from './utils/page.ts';
 
 export class DeploysController extends Context.Service<DeploysController, { readonly routes: readonly Route[] }>()(
@@ -35,6 +36,11 @@ export class DeploysController extends Context.Service<DeploysController, { read
           ),
           route('POST', '/api/manage/http', 'page.manage', (v, _m, b) =>
             answer.answered('hub.deploys.http', deploys.http(v.services, v.ctx, b)),
+          ),
+          // every signed-in person reads what their agent is told; only an admin changes it
+          route('GET', '/api/instructions', null, (v) => instructionsNow(v.services)),
+          route('POST', '/api/manage/instructions', 'page.manage', (v, _m, b) =>
+            answer.answered('hub.deploys.instructions', deploys.instructions(v.services, v.ctx, b)),
           ),
           route('POST', '/api/config/deploy', 'page.config', (v, _m, b) =>
             answer.answered('hub.deploys.stack', deploys.stack(v.services, v.ctx, b)),

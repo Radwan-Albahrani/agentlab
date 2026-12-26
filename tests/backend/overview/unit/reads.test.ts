@@ -283,13 +283,15 @@ describe('how screens read', () => {
   test("every route but the shell's needs a display key", () => {
     const open = t.hub.hub.routes.filter((r) => r.keys.length === 0).map((r) => r.pattern.source);
     // search is the shell's too: it reads only what each companion's own scope shows; chat-apps is the registry's facts;
-    // t3-apps lists only the viewer's own agents; t3/thread names a chat only of the viewer's own agents and companions
+    // t3-apps lists only the viewer's own agents; t3/thread names a chat only of the viewer's own agents and companions;
+    // instructions is the one text every agent gets, the same for everyone and about nobody
     const shell = [
       '^/api/nav$',
       '^/api/overview$',
       '^/api/now$',
       '^/api/search$',
       '^/api/chat-apps$',
+      '^/api/instructions$',
       '^/api/t3-apps$',
       '^/api/t3/thread$',
     ];
