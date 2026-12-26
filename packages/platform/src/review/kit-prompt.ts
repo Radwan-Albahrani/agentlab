@@ -22,6 +22,8 @@ not end your turn while something you wait for is still running.
 - The kit that exists, if any: ${a.kit}.
 - List what more than one review had to make or find out again (bringing the app up, copies of the base branch,
   signing in, stand-ins for outside services, test data, browser helpers, traps), and what cost the most time.
+- From the old reviews' scripts, work out which pages and controls more than one review came to (ways to sign in, a given
+  dialog, sheet or menu, filters, tables, a map's items), and which selectors failed there.
 - With no old reviews, work from the repository itself: its docs, compose files, CI and seed scripts.
 
 ## Safety
@@ -48,15 +50,23 @@ Build in ${next}, never in ${a.kit}: running reviews use that one. Start from a 
   taken back, such as an init script or a fake clock, is really closed),
   stand-ins, test data. When up.sh knows the addresses, sign-in and variants, it also writes run/<name>/shots.json for
   \`qa-browser shots\` (run without a plan to see the format).
+- ${KIT_FILES.flows}: small named functions for those pages and controls, each taking the page and leaving it in a known
+  state. Locate by role and name, so that they work in every language and width the app is tried in; one that does not
+  says which it needs.
+- ${KIT_FILES.flowsCheck}: a file for \`qa-browser check\` with a check of each flow. ${KIT_FILES.up} writes
+  run/<name>/${KIT_FILES.flowsCheck} for the copy, as it does shots.json: its addresses, with these checks. Each file
+  imports the others as \`await import(path + '?at=' + Date.now())\`, so that a repaired flow is read again.
 - What did not change is not made twice: keep the built app and the migrated, seeded database in cache/, under the hash
   of everything that goes into them.
 - Servers start with \`env -u T3CODE_THREAD_ID -u T3CODE_CLAUDE_CLI\`, so they outlive the chat that starts them.
 - ${KIT_FILES.manifest}: {"version": 1, "repo": "${a.repo}", "made": <now in epoch ms: date +%s%3N>, "reviews": <old reviews you read>,
-  "upSeconds": <measured>, "tools": [{"file": "<name>", "what": "<one line>"}]}. List every file a review should use.
+  "upSeconds": <measured>, "tools": [{"file": "<name>", "what": "<one line>"}]}. List every file a review should use,
+  ${KIT_FILES.flows} with a line saying what it covers.
 
 ## Prove it
 In ${next}: run up.sh twice from nothing (the second time with the cache), open a signed-in page with the browser
-helper, and check that down.sh leaves nothing running. Write the measured seconds of the second up.sh into upSeconds.
+helper, run \`qa-browser check run/<name>/${KIT_FILES.flowsCheck}\` until every flow is ok, and check that down.sh leaves
+nothing running. Write the measured seconds of the second up.sh into upSeconds.
 
 ## Switch
 Only when it is proven:

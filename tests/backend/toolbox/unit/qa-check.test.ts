@@ -20,11 +20,19 @@ beforeEach(() => {
   [opened, closed, loads, sheets, pool] = [[], 0, 0, [], { tabs: [], open: '' }];
 });
 const done = Promise.resolve();
+const sent: number[] = [];
+class Connection {
+  sendMessageToServer(_object: object, _method: string, _params: object, options: { timeout?: number }) {
+    sent.push(options.timeout ?? -1);
+  }
+}
 const browser = {
+  _connection: new Connection(),
   opened: (what: string) => opened.push(what),
   newContext: () => {
     const context = {
-      setDefaultTimeout: () => {},
+      limit: 45_000,
+      setDefaultTimeout: (ms: number) => (context.limit = ms),
       browser: () => browser,
       newPage: () => page,
       on: () => {},
@@ -202,6 +210,80 @@ describe('a file of checks', () => {
       expect(await once(['w'])).toEqual([1, 2, 3]);
       expect(await once(['w2', 'w3'])).toEqual([2]); // that run left nothing out, so this one starts anew
     });
+  });
+
+  describe('a locator that matched nothing', () => {
+    const gone = (more = '') =>
+      `const gone = () => { globalThis.tries++; throw new Error(["locator.click: Timeout 10000ms exceeded.", "Call log:", "  - waiting for getByRole('button', { name: 'Save' })"${more}].join(String.fromCharCode(10))); }; globalThis.tries = 0;`;
+    const tries = () => Reflect.get(globalThis, 'tries') as number;
+    afterAll(() => Reflect.deleteProperty(globalThis, 'tries'));
+
+    test('is tried once, gets its own word and what the page had, and holds back the ones behind it', async () => {
+      const said = await run(`${gone()} check('save', gone); check('other', async () => 1);`);
+      expect(tries()).toBe(1);
+      expect(said).toContain('NO MATCH save');
+      expect(said).toContain('head: NO MATCH | locator.click: Timeout 10000ms exceeded.');
+      expect(said).toContain('base: NOT RUN');
+      expect(said).toContain('the page had /list: button "Add"');
+      expect(said).toContain('still open');
+      expect(said).toContain('No match: save (head)');
+      expect(said).toContain('2 of 4 runs ok in 0 s. 1 no match. 1 not run.');
+      expect(said).not.toContain('FAILED save');
+      expect(said).not.toContain('Failed:');
+    });
+
+    test('is a failure of the other app when the first one has the element', async () => {
+      const said = await run(`${gone()} check('save', async (page, { app }) => app === 'base' && gone());`);
+      expect(tries()).toBe(2);
+      expect(said).toContain('base: FAILED | locator.click: Timeout 10000ms exceeded.');
+      expect(said).not.toContain('NO MATCH');
+    });
+
+    test('is tried twice and FAILED when the same file is run again', async () => {
+      const checks = `${gone()} for (let i = 0; i < 5; i++) check('c' + i, gone, { apps: ['head'] });`;
+      expect(await run(checks)).not.toContain('failed twice');
+      const again = await run(checks);
+      expect(tries()).toBeGreaterThan(5);
+      expect(again).toContain('failed twice');
+      expect(again).not.toContain('NO MATCH');
+      expect(again).toContain('Failed: c0 (head); c1 (head)');
+    });
+
+    test('keeps its second try when something matched, or the wait was shorter than the whole', async () => {
+      for (const more of [`, "  - locator resolved to <button hidden>"`, '']) {
+        const said = await run(
+          `${more ? gone(more) : gone().replace('10000ms', '500ms')} check('save', gone, { apps: ['head'] });`,
+        );
+        expect(tries()).toBe(2);
+        expect(said).toContain('FAILED save: FAILED');
+      }
+    });
+
+    test('passes on its first try when the element is only late', async () => {
+      // the element is there after 7 s: a wait that allows less than that finds nothing
+      const said = await run(
+        `check('late', async (page) => { if (page.context().limit < 7000) throw new Error('not yet'); return 'there'; }, { apps: ['head'] });`,
+      );
+      expect(said).toContain('ok     late: there\n');
+      expect(said).not.toContain('passed on a new page');
+    });
+  });
+
+  test('a wait for an element is cut to 10 s in a check, a load, waitForFunction and `open` are not', async () => {
+    const calls = [
+      ['Frame', 'click', 45_000],
+      ['Frame', 'waitForSelector', 0],
+      ['ElementHandle', 'fill', 2000],
+      ['Frame', 'goto', 45_000],
+      ['Frame', 'waitForFunction', 45_000],
+      ['Page', 'screenshot', 45_000],
+    ];
+    await run(
+      `check('calls', async (page) => { for (const [_type, method, timeout] of ${JSON.stringify(calls)}) page.context().browser()._connection.sendMessageToServer({ _type }, method, {}, { timeout }); }, { apps: ['head'] });`,
+    );
+    expect(sent.splice(0)).toEqual([10_000, 10_000, 2000, 45_000, 45_000, 45_000]);
+    browser._connection.sendMessageToServer({ _type: 'Frame' }, 'click', {}, { timeout: 45_000 });
+    expect(sent.splice(0)).toEqual([45_000]); // outside a check, as `open` is
   });
 
   describe('after five failures in a row', () => {

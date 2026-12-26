@@ -13,8 +13,7 @@ import { grids, SHEET_WIDTH, type Picture } from './qa-plan.ts';
 const AT = 3; // checks at once: more pages than that in one Chrome only wait for each other
 const KEPT = 6; // open pages, the ones kept for the next run included
 const LIMIT_MS = 30_000; // for one check
-const WAIT_MS = 10_000; // what a check waits for something on its page
-const FIRST_WAIT_MS = 5000; // the same on its first try: one that finds nothing gets the whole wait on its second
+const WAIT_MS = 10_000; // the most a script waits for something on its page
 const QUIET_MS = LIMIT_MS * 2; // a page a check opened itself that went nowhere for this long is left over: no check takes longer
 const FEW = 3; // failures that are always run again: more than that and than half of all is a mistake in the file
 const ROW = AT * 2 - 1; // failures in a row, none passing between them, that stop a run: the rest would only sit out its limits
@@ -37,12 +36,17 @@ The file has every check of your claims; they run ${AT} at a time, a line for ea
     });
     for (const width of [390, 1440]) check('2 fits at ' + width, async (page) => { ... }, { apps: ['head'], as: 'arabic' });
   };
-A check starts on the page as \`open\` left it, stands alone, and fails when it throws. Its second argument has: app, url, as,
+A check starts on the page as \`open\` left it, stands alone, and fails when it throws. In a check, a wait for something on
+the page is ${WAIT_MS / 1000} s at most, whatever \`timeout\` it passes; page loads, waitForFunction and \`open\` keep theirs.
+Its second argument has: app, url, as,
 go(page, address, locator), shot(label) for a picture on the way, same(actual, wanted), assert, pace(page, 1).
 Options: { apps: [...], as: 'anything open() knows', fresh: true (a newly opened page), slow: true (the real clock, for
 what measures time or drags) }. Each line comes as its check ends, so put no \`timeout\` around it: that is refused. A check that did
-not find something prints what the page had instead: take the names from there, for all of them at once. What fails is run
-again, on a new page at the real clock, and only then called FAILED; when most fail, the file is wrong: fix it and run them again by name.
+not find something prints what the page had instead: take the names from there, for all of them at once. NO MATCH: a locator
+found nothing in ${WAIT_MS / 1000} s. That says nothing about the claim yet and it is not run again: fix the locator and run it by name. When it
+is the app that lacks the element, run the same file again unchanged: then it is tried twice and FAILED. Anything else that
+fails is run again, on a new page at the real clock, and only then called FAILED; when most fail, the file is wrong: fix it
+and run them again by name.
 Checks with the same code (a loop over widths, languages, cases) and the other apps wait for the first of them: when that one does not find
 what it looks for, they are NOT RUN. So write a loop, not copies, and put the case that surely works first.
 After ${ROW} failures in a row the run stops and names the checks it did not run: those say nothing about their claims yet. Fix the
@@ -104,10 +108,7 @@ interface Outcome {
   offers?: string;
   late?: Promise<unknown>; // the check itself, when it ran out of time
   lost?: boolean; // it waited for something that did not come
-}
-interface Limits {
-  wait: number;
-  whole: number;
+  unfound?: boolean; // its locator matched nothing at all
 }
 /** The pages a session keeps between runs, and the text of the `open` that made them. */
 export interface Pool {
@@ -115,6 +116,45 @@ export interface Pool {
   open: string;
   stopped?: string; // the file of a run that left checks out: the same again runs all it is asked for
 }
+
+/** Set while a script's own steps run: their waits for an element are cut to WAIT_MS. */
+export const shortWaits = new AsyncLocalStorage<boolean>();
+
+// The calls of Playwright's frames and elements that wait for an element; loads and waitForFunction are not among them.
+const ELEMENT_CALLS = new Set(
+  `ariaSnapshot blur boundingBox check click dblclick dispatchEvent dragAndDrop drop fill focus getAttribute hover
+  innerHTML innerText inputValue isChecked isDisabled isEditable isEnabled press screenshot scrollIntoViewIfNeeded
+  selectOption selectText setInputFiles tap textContent type uncheck waitForElementState waitForSelector`.split(/\s+/),
+);
+
+type Send = (object: { _type: string }, method: string, params: unknown, options: { timeout?: number }) => unknown;
+const cut = new WeakSet();
+
+// Every call of the client goes through its connection, with the timeout it ends up with: a passed one or a default.
+export function capWaits(browser: Browser): boolean {
+  const connection = (browser as unknown as { _connection?: object })._connection;
+  const proto = connection && (Object.getPrototypeOf(connection) as { sendMessageToServer?: Send });
+  const send = proto?.sendMessageToServer;
+  if (!proto || !send) return false;
+  if (cut.has(proto)) return true;
+  cut.add(proto);
+  proto.sendMessageToServer = function (this: unknown, object, method, params, options) {
+    const waits =
+      shortWaits.getStore() &&
+      (object._type === 'Frame' || object._type === 'ElementHandle') &&
+      ELEMENT_CALLS.has(method);
+    // 0 is no limit at all
+    const timeout = Math.min(options.timeout || WAIT_MS, WAIT_MS);
+    return send.call(this, object, method, params, waits ? { ...options, timeout } : options);
+  };
+  return true;
+}
+
+// Whether a locator waited the whole time and matched no element: what the script asked for is not on the page.
+const unmatched = (message: string): boolean =>
+  message.includes(`Timeout ${WAIT_MS}ms exceeded`) &&
+  /waiting for (getBy|locator\(|frameLocator\()/.test(message) &&
+  !message.includes('resolved to');
 
 // The pages checks open themselves, beside the one they are given. One that a check does not close, because it failed or ran
 // out of time before it got there, would stay open for good: they took all the memory of the machine once.
@@ -260,6 +300,8 @@ export async function runChecks(
     throw new Error(CHECK_HELP);
   const all = await cases(file, only);
   follow(browser);
+  if (!capWaits(browser))
+    log(`This Playwright takes no limit: a longer \`timeout\` than ${WAIT_MS / 1000} s holds as written.`);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   const since = Date.now();
@@ -331,14 +373,14 @@ export async function runChecks(
     return within(openTab(c), LIMIT_MS * 2).finally(() => (spent.opening += Date.now() - opening));
   };
   type Tried = Promise<[Outcome, Tab | undefined]>;
-  const attempt = async (c: Case, before: Tab | undefined, slow: boolean, limits: Limits): Tried => {
+  const attempt = async (c: Case, before: Tab | undefined, slow: boolean, whole: number): Tried => {
     const mine: Attempt = { over: false, own: new Set() };
-    const got = await attempts.run(mine, () => tried(c, before, slow, limits));
+    const got = await attempts.run(mine, () => tried(c, before, slow, whole));
     await tidy(browser, mine, got[0].ok, tabs);
     if (got[0].late) got[0].said += await stuckAt(got[0].late, path);
     return got;
   };
-  const tried = async (c: Case, before: Tab | undefined, slow: boolean, limits: Limits): Tried => {
+  const tried = async (c: Case, before: Tab | undefined, slow: boolean, whole: number): Tried => {
     const pictures: Picture[] = [];
     let tab: Tab | undefined;
     let start = Date.now();
@@ -348,15 +390,17 @@ export async function runChecks(
     let running: Promise<unknown> | undefined;
     let late = false;
     let lost = false;
+    let unfound = false;
     try {
       tab = await ready(c, before);
+      const { page } = tab;
       tab.used = true;
       tab.problems.length = 0;
-      tab.page.context().setDefaultTimeout(limits.wait);
-      if (slow) await pace(tab.page, 1);
+      page.context().setDefaultTimeout(WAIT_MS);
+      if (slow) await pace(page, 1);
       start = Date.now();
-      running = Promise.resolve(c.run(tab.page, tools(c, tab.page, pictures)));
-      const answer = await within(running, limits.whole);
+      running = shortWaits.run(true, async () => c.run(page, tools(c, page, pictures)));
+      const answer = await within(running, whole);
       if (answer !== undefined) said = show(answer);
     } catch (e) {
       ok = false;
@@ -364,6 +408,7 @@ export async function runChecks(
       said = tab ? text(e) : `the page did not open: ${text(e)}`;
       const missed = late || /waiting for|strict mode/.test(said);
       lost = missed || !tab || e instanceof TypeError || e instanceof ReferenceError;
+      unfound = !!tab && e instanceof Error && unmatched(e.message);
       if (tab && missed) offers = await offered(tab.page);
     }
     const ms = Date.now() - start;
@@ -387,6 +432,7 @@ export async function runChecks(
       ...(offers ? { offers } : {}),
       ...(late && running ? { late: running } : {}),
       ...(lost ? { lost } : {}),
+      ...(unfound ? { unfound } : {}),
     };
     return [{ ok, said, ms, problems, pictures, ...more }, tab];
   };
@@ -404,15 +450,22 @@ export async function runChecks(
     if (said.length < group.length || said.every(({ o }) => o.skipped)) return;
     const words = said.map(({ c, o }) => ({
       app: c.app,
-      text: [o.skipped ? 'NOT RUN' : o.ok ? '' : 'FAILED', o.said, o.again, ...o.problems.slice(0, 3)]
+      text: [
+        o.skipped ? 'NOT RUN' : o.ok ? '' : o.unfound ? 'NO MATCH' : 'FAILED',
+        o.said,
+        o.again,
+        ...o.problems.slice(0, 3),
+      ]
         .filter(Boolean)
         .join(' | '),
     }));
     const verdict = said.every(({ o }) => o.ok)
       ? 'ok    '
-      : said.some(({ o }) => !o.ok && !o.skipped)
+      : said.some(({ o }) => !o.ok && !o.skipped && !o.unfound)
         ? 'FAILED'
-        : 'PARTLY';
+        : said.some(({ o }) => o.unfound)
+          ? 'NO MATCH'
+          : 'PARTLY';
     const title = `${verdict} ${group[0]?.name}`;
     if (new Set(words.map((w) => w.text)).size === 1) {
       log(
@@ -437,10 +490,10 @@ export async function runChecks(
   delete pool.stopped;
   let row = 0; // failures since a check last passed
   let stop = false; // for all workers: one that still passes a check must not go on alone
-  const FULL: Limits = { wait: WAIT_MS, whole: LIMIT_MS };
   const again = async (c: Case, first: Outcome): Promise<Outcome> => {
-    const [second, rest] = await attempt({ ...c, fresh: true }, undefined, true, FULL);
+    const [second, rest] = await attempt({ ...c, fresh: true }, undefined, true, LIMIT_MS);
     if (rest) await close(rest);
+    delete second.unfound; // after two tries it is a result
     finish(c, {
       ...second,
       again: second.ok ? `passed on a new page at the real clock; before: ${first.said}` : 'failed twice',
@@ -460,14 +513,10 @@ export async function runChecks(
     }
   };
   // The app it is compared with gets a few times what the first one needed: often it cannot do the same, and only waits.
-  const limitsOf = (c: Case): Limits => {
-    if (whole) return FULL;
+  const limitOf = (c: Case): number => {
     const took = c.after?.n === c.n ? cleared.get(c.after) : undefined;
-    if (took === undefined) return { wait: FIRST_WAIT_MS, whole: LIMIT_MS };
-    return {
-      wait: Math.min(FIRST_WAIT_MS, Math.max(2000, took * 2)),
-      whole: Math.min(LIMIT_MS, Math.max(10_000, took * 4)),
-    };
+    // never under one whole wait for an element, which is what tells that it is not there
+    return whole || took === undefined ? LIMIT_MS : Math.min(LIMIT_MS, Math.max(WAIT_MS * 1.5, took * 4));
   };
   let wake = Promise.withResolvers<void>();
   const settled = () => {
@@ -497,7 +546,9 @@ export async function runChecks(
         if (over) await close(over);
       }
       working.set(next.key, (working.get(next.key) ?? 0) + 1);
-      const [first, left] = await attempt(next, tab, next.slow ?? false, limitsOf(next));
+      const [first, left] = await attempt(next, tab, next.slow ?? false, limitOf(next));
+      // The unchanged file again, or a locator that found its element on the first app: what is not there is a failure now.
+      if (whole || (next.after?.n === next.n && done.get(next.after)?.ok)) delete first.unfound;
       tab = left;
       working.set(next.key, (working.get(next.key) ?? 1) - 1);
       if (first.ok || !first.lost) cleared.set(next, first.ok ? first.ms : LIMIT_MS);
@@ -508,11 +559,17 @@ export async function runChecks(
         row++;
         // with one round left there is nothing to save
         if (row >= ROW && waiting.length > AT && !whole) stop = true;
-        log(`       ${next.name} (${next.app}) failed once: ${first.said}`);
+        // a second try would only wait as long again; a run of the unchanged file gives it one
+        if (!first.unfound) log(`       ${next.name} (${next.app}) failed once: ${first.said}`);
+        // one that stays open has its own line beside what the page had
+        if (first.unfound) finish(next, first);
         if (first.offers && !told.has(first.offers)) log(`         the page had ${first.offers}`);
         told.add(first.offers ?? '');
         failed++;
-        if (stop || whole || cleared.has(next) || !waiting.some((c) => c.after === next)) failures.push([next, first]);
+        if (first.unfound) {
+          hold(next);
+        } else if (stop || whole || cleared.has(next) || !waiting.some((c) => c.after === next))
+          failures.push([next, first]);
         else {
           const second = await again(next, first);
           if (second.ok) cleared.set(next, second.ms);
@@ -527,8 +584,9 @@ export async function runChecks(
   await Promise.all(Array.from({ length: Math.min(AT, all.length) }, work));
   const left = waiting.length;
   for (const c of waiting) finish(c, { ok: false, said: '', ms: 0, problems: [], pictures: [], skipped: true });
-  if (left || held.size) pool.stopped = asked;
-  const mistaken = left > 0 || failed > Math.max(FEW, (all.length - held.size) / 2);
+  if (left || held.size || [...done.values()].some((o) => o.unfound)) pool.stopped = asked;
+  // the same file run again is meant to be tried in full
+  const mistaken = !whole && (left > 0 || failed > Math.max(FEW, (all.length - held.size) / 2));
   // Many that fail with the same words have one cause: the first one speaks for them, unless it passes now.
   const alike = [...Map.groupBy(failures, ([, first]) => first.said).values()];
   const queue = alike.flatMap((group) => (group.length > FEW ? [group] : group.map((one) => [one])));
@@ -559,7 +617,8 @@ export async function runChecks(
         return those.length ? [`${group[0]?.name} (${those.map((c) => c.app).join(', ')})`] : [];
       })
       .join('; ');
-  const wrong = named((o) => !o.ok && !o.skipped);
+  const wrong = named((o) => !o.ok && !o.skipped && !o.unfound);
+  const unfound = named((o) => o.unfound ?? false);
   const pictures = all.flatMap((c) => done.get(c)?.pictures ?? []);
   if (left)
     log(
@@ -573,9 +632,14 @@ export async function runChecks(
     log(
       `NOT RUN: ${those.length} that do the same as "${ahead.name}" (${ahead.app}), which did not get through: ${[...new Set(those.map((c) => `${c.name} (${c.app})`))].join('; ')}. Fix that one, then run them by name. If it is the app that fails, run them by name with the file unchanged: then all of them run.`,
     );
+  if (unfound)
+    log(
+      `NO MATCH says nothing about its claim yet, which is still open: fix the locator from what the page had and run it by name. If it is the app that lacks it, run the same file again unchanged: then it is tried twice and FAILED. No match: ${unfound}`,
+    );
   const made = await draw(browser, pictures, out);
+  const nomatch = [...done.values()].filter((o) => o.unfound).length;
   log(
-    `${all.length - [...done.values()].filter((o) => !o.ok).length} of ${all.length} runs ok in ${((Date.now() - since) / 1000).toFixed(0)} s.${left + held.size ? ` ${left + held.size} not run.` : ''}${wrong ? ` Failed: ${wrong}` : ''}`,
+    `${all.length - [...done.values()].filter((o) => !o.ok).length} of ${all.length} runs ok in ${((Date.now() - since) / 1000).toFixed(0)} s.${nomatch ? ` ${nomatch} no match.` : ''}${left + held.size ? ` ${left + held.size} not run.` : ''}${wrong ? ` Failed: ${wrong}` : ''}`,
   );
   const [opening, back, passed, lost, drawing] = [
     spent.opening,

@@ -10,7 +10,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
 import type { Browser, BrowserContextOptions, chromium, Locator, Page } from 'playwright';
-import { CHECK_HELP, runChecks, type Pool } from './qa-check.ts';
+import { capWaits, CHECK_HELP, runChecks, shortWaits, type Pool } from './qa-check.ts';
 import { clock, pace, RATE } from './qa-clock.ts';
 
 const DIR = process.env['QA_PAGE_DIR'] ?? '/tmp/qa-page';
@@ -25,6 +25,8 @@ ${STEPS} steps and no more.
 Runs a step of Playwright code against a page that stays open between steps. The first step opens it:
   state.page = await (await browser.newContext()).newPage(); await state.page.goto('http://localhost:5173')
 What a step puts on \`state\` is a variable of the next ones (here: page). console.log prints, and so does what it returns.
+Once a page is open, a wait for something on it is ${WAIT_MS / 1000} s at most, whatever \`timeout\` it passes; page loads and
+waitForFunction keep theirs.
 The clock of its pages runs ${RATE} times as fast, and waitForTimeout ends once the page has nothing left to do. Clicks, taps, keys
 and looking end up the same. Only for a claim that measures time or is about a drag, a fling or the wheel, and to confirm a
 failure: \`await pace(page, 1)\`, and \`pace(page, ${RATE})\` after it.
@@ -171,6 +173,7 @@ async function serve(name: string, port: number): Promise<void> {
   const state: State = { browser };
   const open = browser.newContext.bind(browser);
   browser.newContext = async (options) => clock(await open(options));
+  capWaits(browser);
   let ending = false;
   const end = async () => {
     if (ending) return;
@@ -204,13 +207,10 @@ async function serve(name: string, port: number): Promise<void> {
         ...names,
         `return (async () => {\n${code}\n})()`,
       ) as (...values: unknown[]) => Promise<unknown>;
-      const answer = await make(
-        state,
-        { log, error: log, warn: log, info: log },
-        sweep,
-        go,
-        pace,
-        ...names.map((k) => state[k]),
+      // the step that opens the page waits as long as it asks: a first load may be slow
+      const opened = browser.contexts().some((c) => c.pages().some((p) => p.url() !== 'about:blank'));
+      const answer = await shortWaits.run(opened, () =>
+        make(state, { log, error: log, warn: log, info: log }, sweep, go, pace, ...names.map((k) => state[k])),
       );
       if (answer !== undefined) log(answer);
       return true;
