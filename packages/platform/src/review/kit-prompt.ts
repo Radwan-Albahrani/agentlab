@@ -71,8 +71,9 @@ nothing running. Write the measured seconds of the second up.sh into upSeconds.
 ## Switch
 Only when it is proven:
 1. Carry over what was good in the old kit, its README notes included.
-2. If ${a.kit}/run is not empty, reviews are using the old kit: wait for them, at most an hour. Still not empty then: leave
-   it, and report that the new kit is ready but not switched.
+2. If ${a.kit}/run is not empty, reviews are using the old kit: wait for them, at most an hour. A run
+   whose servers and containers are all gone was left by a review that died: it does not count, and moves away with the
+   old kit. One still in use then: leave it, and report that the new kit is ready but not switched.
 3. Remove an older ${previous}, move ${a.kit} to ${previous} and ${next} to ${a.kit}. Check that paths inside the kit
    still hold after the move.
 If anything fails, leave the live kit untouched.
