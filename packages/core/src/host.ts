@@ -30,7 +30,10 @@ const Memory = lower(new RegExp(`^(default|auto|${SIZE_PATTERN})$`), 'memory is 
 const Cpus = z
   .union([z.string(), z.number()])
   .transform((v) => String(v).trim().toLowerCase())
-  .refine((v) => v === 'default' || (CPUS.test(v) && Number(v) > 0), 'cpus is a number such as 2, or default');
+  .refine(
+    (v) => v === 'default' || v === 'auto' || (CPUS.test(v) && Number(v) > 0),
+    'cpus is a number such as 2, auto or default',
+  );
 const AgentId = z.string().regex(ID, 'agent names are lowercase letters, digits and dashes');
 const Disk = z.string().regex(DISK, 'no such disk');
 const Companion = z.string().regex(COMPANION_NAME, 'no such companion');
@@ -60,6 +63,8 @@ export const Manage = z.discriminatedUnion('op', [
   z
     .object({ op: z.literal('t3.set'), id: AgentId.optional(), connect: z.enum([...T3_CHOICES, 'default']) })
     .refine((m) => m.connect !== 'default' || m.id !== undefined, 'only an agent has a default to go back to'),
+  // what agents without their own CPU setting get ([defaults] cpus)
+  z.object({ op: z.literal('cpus.set'), cpus: Cpus.refine((v) => v !== 'default', 'a number or auto') }),
   // who may find whose shared builds ([builds] share)
   z.object({ op: z.literal('builds.set'), share: z.enum(BUILD_SHARES) }),
   // whether published ports take plain http, for everyone or with an id that agent's own setting

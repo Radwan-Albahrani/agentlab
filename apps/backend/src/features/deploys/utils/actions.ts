@@ -26,12 +26,21 @@ function limitArgs(b: Json): { memory?: string; cpus?: string } {
     out.memory = memory;
   }
   if (cpus) {
-    const n = Number(cpus);
-    if (!(cpus === 'default' || (Number.isFinite(n) && n > 0 && n <= 512)))
-      throw new Refusal('CPUs is a number such as 2 or 4.');
+    if (cpus !== 'default' && !cpuCap(cpus)) throw new Refusal('CPUs is a number such as 2 or 4, or auto.');
     out.cpus = cpus;
   }
   return out;
+}
+
+const cpuCap = (v: string): boolean => v === 'auto' || (Number(v) > 0 && Number(v) <= 512);
+
+// What agents without their own CPU setting get.
+export async function cpusSet(h: ViewServices, ctx: Ctx, b: Json): Promise<string> {
+  await h.host.needWatcher();
+  const cpus = str(b['cpus']).trim().toLowerCase();
+  if (!cpuCap(cpus)) throw new Refusal('CPUs is a number such as 2 or 4, or auto.');
+  await h.host.manage(ctx.viewer.email, { op: 'cpus.set', cpus });
+  return 'Changing CPUs for everyone; agents it changes restart.';
 }
 
 export async function configDeploy(h: ViewServices, ctx: Ctx, b: Json): Promise<string> {

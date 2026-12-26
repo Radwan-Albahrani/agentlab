@@ -13,7 +13,7 @@ export const Agent = z.object({
   id: z.string(),
   owner: z.string(),
   memory: z.string(),
-  cpus: z.number(),
+  cpus: z.union([z.number(), z.literal('auto')]), // 'auto': no cap of its own
   upstream: z.string(),
   hostname: z.string(),
   image: z.string(), // '' = the cluster's agent image
@@ -147,7 +147,7 @@ export const ClusterJson = z.object({
   short_host: z.string().default(''),
   short_host_set: z.boolean().default(false), // set in cluster.toml rather than found
   agents: z.array(Agent),
-  defaults: z.object({ memory: z.string(), cpus: z.number() }),
+  defaults: z.object({ memory: z.string(), cpus: z.union([z.number(), z.literal('auto')]) }),
   storage: z.object({
     mode: z.enum(['shared', 'per-person']),
     budget: z.string().default('100G'), // everything agentlab writes, together (@agentlab/core/storage)

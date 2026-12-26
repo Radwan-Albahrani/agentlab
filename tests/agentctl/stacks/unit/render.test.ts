@@ -197,6 +197,14 @@ describe('Rendering', () => {
     expect(rec(at(agentDoc(off, 0), 'services', 'agent'))).not.toHaveProperty('pids_limit');
   });
 
+  test('an agent container has a CPU cap only when its cpus is a number', () => {
+    const agent = (cpus: unknown) =>
+      rec(at(agentDoc(resolve(PUBLIC, { defaults__cpus: cpus }), 0), 'services', 'agent'));
+    expect(agent(4)['cpus']).toBe(4);
+    expect(agent('auto')).not.toHaveProperty('cpus');
+    expect(agent('auto')['cgroup_parent']).toBe('agentlab.slice');
+  });
+
   test('the edge keeps no access log unless the cluster says, and then one without headers or paths', () => {
     expect(strings(at(edgeServiceOf(cfg), 'command')).filter((f) => f.startsWith('--accesslog'))).toEqual([]);
     expect(strings(at(edgeServiceOf(cfg), 'volumes')).some((v) => v.includes('/var/log/traefik'))).toBe(false);

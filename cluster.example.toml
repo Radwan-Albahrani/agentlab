@@ -74,7 +74,7 @@ google_client_secret_file = "" # "" = <data>/secrets/tinyauth-google-secret
 
 [defaults] # per-agent limits unless the agent overrides them
 memory = "12g" # or "auto": all of [limits] total_memory (limits cap, they don't reserve)
-cpus = 4
+cpus = "auto" # no cap: idle CPU goes to whoever needs it, busy agents split it evenly; a number caps each agent
 
 [storage]
 budget = "100G" # the one disk budget: the agents' pool is this size and holds everything agentlab writes but its images

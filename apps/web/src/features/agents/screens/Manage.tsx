@@ -38,6 +38,7 @@ import {
 import { copyText, useAct } from '@/shared/hooks/act';
 import { PlainHttp } from './plainHttp';
 import { SharedBuilds } from './sharedBuilds';
+import { CpuRows, CpusForEveryone, cpuWords, useCpus } from './cpus';
 
 const back = { label: 'System', to: '/system' };
 
@@ -151,7 +152,7 @@ export default function Manage() {
       )}
       <Group
         header="Agents"
-        footer={`New ones get ${d.defaults.memory ? dockerSize(d.defaults.memory) : '?'} memory and ${d.defaults.cpus ?? '?'} CPUs unless resized.`}
+        footer={`New ones get ${d.defaults.memory ? dockerSize(d.defaults.memory) : '?'} memory and ${d.defaults.cpus === undefined ? '? CPUs' : cpuWords(d.defaults.cpus).replace('Shared', 'shared')} unless resized.`}
       >
         {d.agents.map((a) => {
           const job = jobFor(a.id);
@@ -165,9 +166,10 @@ export default function Manage() {
                 job
                   ? job.title
                   : [
-                      a.owner,
+                      // the limits first: a phone cuts the line's end
                       `${dockerSize(a.memory)}${a.customMemory ? '*' : ''}`,
-                      `${a.cpus} CPU${a.cpus === 1 ? '' : 's'}${a.customCpus ? '*' : ''}`,
+                      `${cpuWords(a.cpus)}${a.customCpus ? '*' : ''}`,
+                      a.owner,
                       a.used ? `${gb(a.used)} stored` : '',
                     ]
                       .filter(Boolean)
@@ -215,6 +217,7 @@ export default function Manage() {
           })}
         />
       </Group>
+      {d.defaults.cpus !== undefined && <CpusForEveryone cpus={d.defaults.cpus} disabled={!d.watcher} />}
       <T3Connect d={d} />
       {d.http && <PlainHttp http={d.http} disabled={!d.watcher} />}
       {d.builds && <SharedBuilds share={d.builds} disabled={!d.watcher} />}
@@ -569,7 +572,7 @@ function AddSheet({ d, onClose }: { d: Data; onClose: () => void }) {
   const [id, setId] = useState('');
   const [email, setEmail] = useState(fixed);
   const [memory, setMemory] = useState('');
-  const [cpus, setCpus] = useState('');
+  const cpus = useCpus(undefined, d.defaults.cpus);
   const fromEmail = (v: string) => {
     setEmail(v);
     if (!id || id === agentIdFromEmail(email)) setId(agentIdFromEmail(v));
@@ -586,9 +589,9 @@ function AddSheet({ d, onClose }: { d: Data; onClose: () => void }) {
       title="Add an agent"
       submit="Add"
       busy={sheet.busy}
-      canSubmit={!!id && !taken && email.includes('@')}
+      canSubmit={!!id && !taken && email.includes('@') && cpus.valid}
       onSubmit={() => {
-        sheet.send({ id, email, memory, cpus });
+        sheet.send({ id, email, memory, cpus: cpus.picked === d.defaults.cpus ? '' : String(cpus.picked) });
       }}
     >
       <Group
@@ -634,10 +637,7 @@ function AddSheet({ d, onClose }: { d: Data; onClose: () => void }) {
       </datalist>
       <Group header="Limits" footer="Empty keeps the default.">
         <Row title="Memory" trailing={field('Memory', memory, setMemory, d.defaults.memory ?? '12g')} />
-        <Row
-          title="CPUs"
-          trailing={field('CPUs', cpus, setCpus, String(d.defaults.cpus ?? 4), { inputMode: 'numeric' })}
-        />
+        <CpuRows cpus={cpus} />
       </Group>
     </FormSheet>
   );
@@ -646,13 +646,12 @@ function AddSheet({ d, onClose }: { d: Data; onClose: () => void }) {
 function ResizeSheet({ agent, d, onClose }: { agent: ManagedAgent; d: Data; onClose: () => void }) {
   const sheet = useSheet('/api/manage/resize', onClose);
   const [memory, setMemory] = useState(agent.customMemory ? agent.memory : '');
-  const [cpus, setCpus] = useState(agent.customCpus ? String(agent.cpus) : '');
+  const cpus = useCpus(agent.customCpus ? agent.cpus : undefined, d.defaults.cpus);
   const body = () => {
     const out: Record<string, string> = { id: agent.id };
     const m = memory.trim() || 'default';
-    const c = cpus.trim() || 'default';
     if (m !== (agent.customMemory ? agent.memory : 'default')) out.memory = m;
-    if (c !== (agent.customCpus ? String(agent.cpus) : 'default')) out.cpus = c;
+    if (cpus.picked !== agent.cpus) out.cpus = cpus.picked === d.defaults.cpus ? 'default' : String(cpus.picked);
     return out;
   };
   return (
@@ -662,17 +661,14 @@ function ResizeSheet({ agent, d, onClose }: { agent: ManagedAgent; d: Data; onCl
       title={`Resize ${agent.id}`}
       submit="Resize"
       busy={sheet.busy}
-      canSubmit={Object.keys(body()).length > 1}
+      canSubmit={cpus.valid && Object.keys(body()).length > 1}
       onSubmit={() => {
         sheet.send(body());
       }}
     >
       <Group footer="It restarts with the new limits; its chats and files stay. Mid-task, the change waits for the task to end. Empty keeps the default.">
         <Row title="Memory" trailing={field('Memory', memory, setMemory, d.defaults.memory ?? '')} />
-        <Row
-          title="CPUs"
-          trailing={field('CPUs', cpus, setCpus, String(d.defaults.cpus ?? ''), { inputMode: 'numeric' })}
-        />
+        <CpuRows cpus={cpus} />
       </Group>
     </FormSheet>
   );

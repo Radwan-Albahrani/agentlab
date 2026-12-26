@@ -50,6 +50,10 @@ describe('commands', () => {
       '--cpus',
       '2',
     ]);
+    expect(argv({ op: 'agent.set', id: 'lina', cpus: 'Auto' })).toEqual(['agent', 'set', 'lina', '--cpus', 'auto']);
+    expect(argv({ op: 'cpus.set', cpus: 'auto' })).toEqual(['cpus', 'set', 'auto']);
+    expect(argv({ op: 'cpus.set', cpus: 6 })).toEqual(['cpus', 'set', '6']);
+    for (const cpus of ['default', '-1', 'all']) expect(Manage.safeParse({ op: 'cpus.set', cpus }).success).toBe(false);
     expect(argv({ op: 'agent.remove', id: 'lina', deleteData: true })).toEqual(['agent', 'remove', 'lina', '--yes']);
     expect(argv({ op: 'agent.remove', id: 'lina', deleteData: false })).toEqual([
       'agent',

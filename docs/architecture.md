@@ -1816,6 +1816,20 @@ an update) can take the host's other services down with it. Every safeguard belo
 
 - `agentlab.slice` caps the agents together (`limits.total_memory`; `"auto"` keeps `limits.host_reserve`, 15% and at
   least 8 GiB, for the host).
+  **CPU.**
+
+- `cpus` (`[defaults]` and each agent) is a number, a hard cap (Docker's quota), or `"auto"`, no cap of its own. A config
+  without `[defaults] cpus` keeps 4; `cluster.example.toml` says `"auto"`. `agentctl cpus set`, `agent set --cpus` and the
+  hub's Manage agents page set it; a changed cap recreates the agent's container, once it is idle.
+- There is no cap on the agents together. `agentlab.slice`, `system.slice` (Docker's service containers, SSH) and
+  `user.slice` are siblings of equal CPU weight, so idle CPU goes to whoever asks and the host's side gets its share the
+  moment it wants it; a quota would only leave CPUs idle. Inside the slice agent containers weigh 100 each (the host
+  agent `[host_agent] cpu_weight`), so busy agents split it evenly however many processes each runs.
+- Inside an agent, T3, the terminal and Docker run at nice 10 under the Accounts app, and admitted heavy commands at
+  nice 19, so builds give way to T3.
+
+**Services and containers.**
+
 - Every service container agentlab runs (hub, gate, edge, Docket, channels, t3-frontend, a companion and its queue, File
   Browser, the bridges) has `mem_limit: limits.service_memory` (2 GiB by default). It is a guard that stops a runaway
   service taking the host down, never a size for normal use, so it sits far above what a service uses: a service that
@@ -2051,7 +2065,7 @@ last firing, and that no retired task is left.
 
 See [`apps/agentctl/README.md`](../apps/agentctl/README.md) for the full list (`agentctl --help`). In short: `setup` (the guided way:
 questions or flags, cluster.toml, then everything below in order), `secret set|list`, `init`, `doctor`, `install`,
-`apply [--dry-run] [--stack S]`, `agent add|remove|list|adopt`, `companion create|connect|disconnect|remove`, `cloudflare setup`,
+`apply [--dry-run] [--stack S]`, `agent add|set|remove|list|adopt`, `cpus set`, `companion create|connect|disconnect|remove`, `cloudflare setup`,
 `backup run|list|restore`, `images build|pull`, `storage convert`, `disk list|peek|remove`, `builds share`, `wsl setup|remove`,
 `status`, `config [edit]`.
 

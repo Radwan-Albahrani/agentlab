@@ -59,6 +59,8 @@ export interface Agents {
     agentId?: string | null,
     dry?: boolean,
   ) => Effect.Effect<Applied, Fails>;
+  // [defaults] cpus: what agents without their own get, 'auto' or a number; apply redeploys the ones it changes
+  readonly setDefaultCpus: (configPath: string, cpus: string, dry?: boolean) => Effect.Effect<Applied, Fails>;
   // [builds] share: who may find whose shared builds; Docket reads it from cluster.json, so no agent restarts
   readonly setBuildShare: (configPath: string, choice: string, dry?: boolean) => Effect.Effect<Applied, Fails>;
   // whether published ports take plain http: [auth.tailscale] http, or with an agent (or "host") its own tailscale_http
@@ -180,7 +182,7 @@ export class AgentsCommand extends Context.Service<AgentsCommand, Agents>()('age
         }
         const cfg = yield* config.loads(next);
         const a = yield* worked(() => agentOf(cfg, agentId));
-        yield* util.say(`${agentId}: ${a.memory} memory, ${a.cpus} CPUs`);
+        yield* util.say(`${agentId}: ${a.memory} memory, ${a.cpus === 'auto' ? 'shared' : a.cpus} CPUs`);
         if (dry) return yield* apply.apply(cfg, configPath, true);
         yield* util.needRoot('agentctl agent set');
         yield* util.editKeeping(configPath, next);
@@ -237,6 +239,20 @@ export class AgentsCommand extends Context.Service<AgentsCommand, Agents>()('age
           yield* util.say(`${a.id}: T3 Connect "${T3_CHOICE_WORDS[t3Choice(t3ConnectFor(cfg, a))]}"`);
         if (dry) return yield* apply.apply(cfg, configPath, true);
         yield* util.needRoot('agentctl t3 set');
+        yield* util.editKeeping(configPath, next);
+        return yield* apply.apply(cfg, configPath);
+      });
+
+    const setDefaultCpus = (configPath: string, cpus: string, dry = false): Effect.Effect<Applied, Fails> =>
+      Effect.gen(function* setting() {
+        const value = (yield* worked(() => limits(null, cpus)))['cpus'];
+        if (value === null) return yield* new Needs('give a number, or "auto" to share the machine');
+        const text = yield* Effect.sync(() => readFileSync(configPath, 'utf8'));
+        const next = tomledit.setKey(text, 'defaults', 'cpus', value);
+        const cfg = yield* config.loads(next);
+        for (const a of cfg.agents) yield* util.say(rowLine(rowOf(a)));
+        if (dry) return yield* apply.apply(cfg, configPath, true);
+        yield* util.needRoot('agentctl cpus set');
         yield* util.editKeeping(configPath, next);
         return yield* apply.apply(cfg, configPath);
       });
@@ -359,7 +375,19 @@ export class AgentsCommand extends Context.Service<AgentsCommand, Agents>()('age
         return { plan: planText };
       });
 
-    return { listing, adopt, add, cloudflareNames, setLimits, setT3, setBuildShare, setHttp, personDisk, remove };
+    return {
+      listing,
+      adopt,
+      add,
+      cloudflareNames,
+      setLimits,
+      setDefaultCpus,
+      setT3,
+      setBuildShare,
+      setHttp,
+      personDisk,
+      remove,
+    };
   }
 
   static layer: Layer.Layer<

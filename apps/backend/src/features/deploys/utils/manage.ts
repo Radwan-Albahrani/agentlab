@@ -24,6 +24,11 @@ export function command(m: Manage): [argv: string[], title: string] {
         ['t3', 'set', m.connect, ...(m.id ? ['--agent', m.id] : [])],
         `T3 Connect for ${m.id ?? 'everyone'}: ${m.connect === 'default' ? 'same as everyone' : T3_CHOICE_WORDS[m.connect].toLowerCase()}`,
       ];
+    case 'cpus.set':
+      return [
+        ['cpus', 'set', m.cpus],
+        `CPUs for everyone: ${m.cpus === 'auto' ? 'share the machine' : `${m.cpus} each`}`,
+      ];
     case 'builds.set':
       return [['builds', 'share', m.share], `Shared builds: ${BUILD_SHARE_WORDS[m.share].title.toLowerCase()}`];
     case 'http.set':

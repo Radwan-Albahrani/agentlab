@@ -374,6 +374,16 @@ describe('routes', () => {
     expect(t.up.manageAsked.at(-1)?.job).toEqual({ op: 't3.set', id: 'sara', connect: 'remote' });
   });
 
+  test('only an admin sets the CPUs for everyone, a number or auto', async () => {
+    expect((await post(t, '/api/manage/cpus', { cpus: 'auto' }, SARA)).status).toBe(403);
+    for (const cpus of ['', 'default', 'all', '0', '600']) {
+      expect((await post(t, '/api/manage/cpus', { cpus }, ADMIN)).status).not.toBe(200);
+    }
+    expect(t.up.manageAsked).toEqual([]);
+    expect((await post(t, '/api/manage/cpus', { cpus: 'auto' }, ADMIN)).status).toBe(200);
+    expect(t.up.manageAsked.at(-1)?.job).toEqual({ op: 'cpus.set', cpus: 'auto' });
+  });
+
   test('plain http: admins only, refused until HTTPS serves what it closes, then a job for the host', async () => {
     const off = { http: 'off' };
     expect((await post(t, '/api/manage/http', off, ADMIN)).status).not.toBe(200); // no tailnet HTTPS here

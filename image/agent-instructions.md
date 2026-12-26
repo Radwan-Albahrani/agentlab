@@ -31,7 +31,7 @@ see theirs.
 
 <!-- no-gpu -->
 
-- No GPU for your own programs (Chrome draws on one when this server shares it). Memory and CPU are limited (`cat /sys/fs/cgroup/memory.max`) and shared with Chrome.
+- No GPU for your own programs (Chrome draws on one when this server shares it). Memory is limited (`cat /sys/fs/cgroup/memory.max`) and shared with Chrome.
 
 <!-- /no-gpu -->
 <!-- gpu -->
@@ -39,11 +39,13 @@ see theirs.
 - You have the host's NVIDIA GPU (`nvidia-smi`), shared with the host and maybe other agents: CUDA, NVENC and NVDEC work,
   the driver's libraries are on `LD_LIBRARY_PATH`. Use it for heavy work: `h264_nvenc`/`hevc_nvenc` instead of `libx264`
   (with an ffmpeg built with NVENC), PyTorch's CUDA build (what pip and uv install here). Its memory is limited: free it
-  when you are done. Memory and CPU are limited (`cat /sys/fs/cgroup/memory.max`) and shared with Chrome.
+  when you are done. Memory is limited (`cat /sys/fs/cgroup/memory.max`) and shared with Chrome.
 
 <!-- /gpu -->
 
 Big installs, builds and test runs may wait a little before they start; that's normal.
+
+CPU: `cat /sys/fs/cgroup/cpu.max` shows `max` when you share the whole machine, else your cap (quota and period: 4 cores is `400000 100000`); `nproc` shows the host's, so under a cap give build tools the real number.
 
 <!-- android -->
 
