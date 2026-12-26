@@ -126,6 +126,28 @@ describe('t3 set', () => {
   });
 });
 
+describe('builds share', () => {
+  test('writes the choice and applies; a dry run writes nothing', async () => {
+    expect(config.load(path).builds).toEqual({ share: 'person', max_size: '', max_file: '1g' });
+    const before = readFileSync(path, 'utf8');
+    await Effect.runPromise(agents.setBuildShare(path, 'everyone', true));
+    expect(readFileSync(path, 'utf8')).toBe(before);
+    for (const share of ['everyone', 'off', 'person'] as const) {
+      await Effect.runPromise(agents.setBuildShare(path, share));
+      expect(config.load(path).builds.share).toBe(share);
+    }
+    expect(applied).toEqual([true, false, false, false]);
+  });
+
+  test('a share or size that is none is refused when the file is read', () => {
+    const written = readFileSync(path, 'utf8');
+    for (const table of ['share = "all"', 'max_size = "lots"', 'max_file = ""']) {
+      writeFileSync(path, `${written}\n[builds]\n${table}\n`);
+      expect(() => config.load(path)).toThrow();
+    }
+  });
+});
+
 describe('http set', () => {
   // a one-person tailnet with published ports, served over HTTPS as the state file says
   const tailnet = (served: Record<string, number>) => {

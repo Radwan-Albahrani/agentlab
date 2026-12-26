@@ -6,6 +6,7 @@ import type { Handlers } from '@agentlab/platform/rpc/link';
 import { Context, Effect, Layer } from 'effect';
 import { Runner } from '@/core/runner.ts';
 import { BoardsAccessService, BoardsService } from '@/features/boards/index.ts';
+import { BuildsDocketController } from '@/features/builds/index.ts';
 import { CommentsEditService } from '@/features/comments/index.ts';
 import { CompanionsViewService } from '@/features/companions/index.ts';
 import { DocketMcpService } from '@/features/docket-mcp/index.ts';
@@ -21,6 +22,7 @@ export class AgentLinkController extends Context.Service<
   make: Effect.gen(function* make() {
     const access = yield* BoardsAccessService;
     const boards = yield* BoardsService;
+    const builds = yield* BuildsDocketController;
     const comments = yield* CommentsEditService;
     const current = yield* RunsCurrentService;
     const companions = yield* CompanionsViewService;
@@ -55,6 +57,7 @@ export class AgentLinkController extends Context.Service<
             : Effect.fail(new CallError(403, `${agent} is not an agent of this cluster`, '')),
         );
         return {
+          ...builds.handlers(agent),
           mcp: (input) =>
             refusing(
               Effect.gen(function* mcpCall() {

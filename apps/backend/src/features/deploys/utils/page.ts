@@ -82,6 +82,7 @@ export async function manage(v: View): Promise<Json> {
     jobs: snapshot.jobs.filter((j) => j.state !== 'delayed').map(manageJob),
     watcher: watcherAlive(snapshot),
     t3: t3Choice(c.t3.connect),
+    builds: c.builds.share,
     ...(host ? { host: { id: host.id, t3: host.t3_connect === 'publish' ? 'publish' : 'off' } } : {}),
     ...(c.auth.mode === 'tailscale' ? { http: plainHttp(c) } : {}),
     access: accessSetup(v.ctx),

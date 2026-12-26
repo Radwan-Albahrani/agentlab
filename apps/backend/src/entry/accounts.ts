@@ -45,6 +45,7 @@ import {
 } from '@/features/agent-link/index.ts';
 import { AgentsController, AgentsPagesController } from '@/features/agents/index.ts';
 import { ChannelsMcp, ChannelTools, fileAsk } from '@/features/channels/index.ts';
+import { BuildsAgentLayer, BuildsController, BuildsLink } from '@/features/builds/index.ts';
 import {
   ChatsBridgeController,
   ChatsBridgeService,
@@ -165,6 +166,12 @@ const processLayer = (ctx: Ctx, db: Db, queues: Queues) =>
     ),
   );
 
+// Shared builds' port to the Docket link, as the link fills it.
+const buildsLink = Layer.effect(
+  BuildsLink,
+  Effect.map(AgentLinkAgentClient, ({ link }) => ({ client: () => link.client })),
+);
+
 // The features' services, each on what it needs of the ones below it.
 export const accountsLayer = (ctx: Ctx, db: Db, queues: Queues) => {
   const leaves = Layer.mergeAll(
@@ -211,6 +218,7 @@ export const accountsLayer = (ctx: Ctx, db: Db, queues: Queues) => {
     CleanupRetentionController.layer,
     DocketMcpRegisterService.layer,
     AgentLinkEndpointController.layer,
+    BuildsAgentLayer.pipe(Layer.provide(buildsLink)),
   ).pipe(Layer.provideMerge(hosts));
   const mentions = Layer.mergeAll(
     MentionsService.layer,
@@ -399,7 +407,9 @@ export const accountsApp = (queues: Queues) =>
       yield* ReviewsChatController,
       yield* NotifyController,
       yield* CleanupRetentionController,
+      yield* BuildsController,
     ];
+    const builds = yield* BuildsController;
     const waitsController = yield* WaitsController;
     useCompanions(records);
     const app = Fastify({ bodyLimit: 1_048_576 });
@@ -454,6 +464,7 @@ export const accountsApp = (queues: Queues) =>
       watching: watches.chatIsOf,
     });
     yield* endpoint.routes(app, link.link);
+    builds.door(app);
     return app;
   });
 

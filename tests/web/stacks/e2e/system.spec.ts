@@ -5,6 +5,7 @@ import {
   guard,
   isPhone,
   menuItem,
+  opened,
   settled,
   sheetsSettled,
   shotName,
@@ -269,6 +270,51 @@ for (const on of ['', ' @phone']) {
         el.scrollIntoView({ block: 'center' });
       });
       if (shots) await page.screenshot({ path: shotName(info, `/nohttps-${width}`) });
+    }
+  });
+}
+
+for (const on of ['', ' @phone']) {
+  test(`shared builds: who shares is one row on Manage agents, and Storage counts what is held (intercepted)${on}`, async ({
+    page,
+  }, info) => {
+    await guard(page);
+    await asksAll(page);
+    const asked: unknown[] = [];
+    await page.route(/\/api\/manage\/builds$/, (route) => {
+      asked.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true, message: '(test) changing' } });
+    });
+    for (const width of isPhone(info) ? [390, 320] : [1440]) {
+      await page.setViewportSize({ width, height: isPhone(info) ? 844 : 1000 });
+      const shot = async (name: string) => {
+        if (!shots) return;
+        await page.waitForTimeout(700); // the sheet has finished opening
+        await page.screenshot({ path: shotName(info, `/${name}-${width}`) });
+      };
+      await page.goto('/manage');
+      await settled(page);
+      const rows = group(page, 'Shared builds');
+      await expect(rows).toContainText('Each person’s own agents');
+      await rows.evaluate((el) => {
+        el.scrollIntoView({ block: 'center' });
+      });
+      await shot('row');
+      await rows.getByRole('button', { name: /^Who shares/ }).click();
+      const sheet = await opened(page.getByRole('dialog', { name: 'Shared builds' }));
+      await expect(sheet.getByRole('radio')).toHaveCount(3);
+      await shot('choices');
+      await sheet.getByRole('radio', { name: /^Everyone who has the same code/ }).click();
+      await expect.poll(() => asked.at(-1)).toEqual({ share: 'everyone' });
+      await sheetsSettled(page);
+      await page.goto('/storage');
+      await settled(page);
+      const part = page.getByRole('main').getByText('Shared builds');
+      await expect(part.first()).toBeVisible();
+      await part.first().evaluate((el) => {
+        el.scrollIntoView({ block: 'center' });
+      });
+      await shot('storage');
     }
   });
 }

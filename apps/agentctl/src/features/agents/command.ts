@@ -1,4 +1,5 @@
 // `agentctl agent add | set | remove | list | adopt`.
+import { BUILD_SHARE_WORDS } from '@agentlab/core/build-rules';
 import { T3_CHOICE_WORDS, t3Allowed, t3Choice, type T3Choice } from '@agentlab/core/t3-connect-rules';
 import { httpRefusal, publicCluster, t3ConnectFor, withHostAgent } from '@agentlab/platform/cluster';
 import { Context, Effect, Layer } from 'effect';
@@ -58,6 +59,8 @@ export interface Agents {
     agentId?: string | null,
     dry?: boolean,
   ) => Effect.Effect<Applied, Fails>;
+  // [builds] share: who may find whose shared builds; Docket reads it from cluster.json, so no agent restarts
+  readonly setBuildShare: (configPath: string, choice: string, dry?: boolean) => Effect.Effect<Applied, Fails>;
   // whether published ports take plain http: [auth.tailscale] http, or with an agent (or "host") its own tailscale_http
   readonly setHttp: (
     configPath: string,
@@ -238,6 +241,18 @@ export class AgentsCommand extends Context.Service<AgentsCommand, Agents>()('age
         return yield* apply.apply(cfg, configPath);
       });
 
+    const setBuildShare = (configPath: string, choice: string, dry = false): Effect.Effect<Applied, Fails> =>
+      Effect.gen(function* setting() {
+        const text = yield* Effect.sync(() => readFileSync(configPath, 'utf8'));
+        const next = tomledit.setKey(text, 'builds', 'share', choice);
+        const cfg = yield* config.loads(next);
+        yield* util.say(`shared builds: ${BUILD_SHARE_WORDS[cfg.builds.share].title}`);
+        if (dry) return yield* apply.apply(cfg, configPath, true);
+        yield* util.needRoot('agentctl builds share');
+        yield* util.editKeeping(configPath, next);
+        return yield* apply.apply(cfg, configPath);
+      });
+
     const setHttp = (
       configPath: string,
       choice: string,
@@ -344,7 +359,7 @@ export class AgentsCommand extends Context.Service<AgentsCommand, Agents>()('age
         return { plan: planText };
       });
 
-    return { listing, adopt, add, cloudflareNames, setLimits, setT3, setHttp, personDisk, remove };
+    return { listing, adopt, add, cloudflareNames, setLimits, setT3, setBuildShare, setHttp, personDisk, remove };
   }
 
   static layer: Layer.Layer<

@@ -629,6 +629,7 @@ export function docket(cfg: Cluster, reads: Reads): Doc {
           AGENTLAB_QUEUE: QUEUE_SOCKET,
           DOCKET_DATA: '/data',
           DOCKET_SECRETS: '/secrets',
+          DOCKET_BUILDS: '/builds',
           DOCKET_GATE_KEY: `/secrets/${DOCKET_GATE_KEY}`,
           DOCKET_HUB: 'http://hub:8081', // the hub's notices port, on this network only
           ...(cfg.auth.mode === 'none' ? { DOCKET_ALLOW_NONE: '1' } : {}),
@@ -646,6 +647,7 @@ export function docket(cfg: Cluster, reads: Reads): Doc {
           RELEASES_MOUNT,
           `${data}/rendered:/etc/agentlab:ro`,
           `${data}/docket:/data`,
+          `${data}/builds:/builds`, // shared builds' files: Docket's alone
           `${data}/${DOCKET_SECRETS_DIR}:/secrets`,
           `${queueDir(cfg, 'docket')}:${QUEUE_MOUNT}`,
         ],

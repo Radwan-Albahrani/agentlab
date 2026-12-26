@@ -223,6 +223,7 @@ export class ApplyCommand extends Context.Service<ApplyCommand, Apply>()('agentl
         // a reload (this apply's own, or update's) restarts the host units by their code key; otherwise by file times
         if (inPlace && !reloads) yield* timed('host services', host.hostServices(plan));
         const intoPool = yield* timed('pool folders', poolfolders.ensure(cfg, plan, configPath));
+        yield* timed('builds folder', files.buildsFolder(cfg, plan));
         yield* timed('builder', builder.ensure(cfg, plan));
         yield* timed('host agent', hostagent.settle(cfg, plan, intoPool.has('host-agent')));
         yield* timed('hosts file', hostsfile.ensure([], plan));

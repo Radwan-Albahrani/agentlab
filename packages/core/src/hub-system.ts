@@ -2,6 +2,7 @@
 // jobs and channels. What the host, the job queues and the channels service answer is passed on in their own shapes
 // (host.ts, jobs.ts, channels.ts), with what the hub adds.
 import { z } from 'zod';
+import { BUILD_SHARES } from './build-rules.ts';
 import { Budget } from './storage.ts';
 import { ChannelState, FailReason, WhatsappLink } from './channels.ts';
 import { AlertKind, CleanupItem, CleanupRun, HeldUpdate, Image } from './host.ts';
@@ -286,6 +287,7 @@ export const Manage = z.object({
   jobs: z.array(ManageJob),
   watcher: z.boolean(),
   t3: z.enum(T3_CHOICES), // what everyone may use T3 Connect for
+  builds: z.enum(BUILD_SHARES).optional(), // who may find whose shared builds (none: a hub from before)
   host: z.object({ id: z.string(), t3: z.enum(['off', 'publish']) }).optional(), // the host agent's own, when it is on
   http: PlainHttp.optional(), // on a tailnet: whether published ports take plain http
   access: z.object({

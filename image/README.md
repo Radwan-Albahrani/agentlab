@@ -86,6 +86,11 @@ Commands for the agents: `android-emulator` (start/stop/status/wipe) and `compan
 stop/start the companions whose code lives in `/workspace/companions/<name>`; start/stop/restart are requests the
 host's watcher answers through `~/.agentlab/requests/` and `~/.agentlab/results/`).
 
+`shared-build get|put|release|drop|list` hands a finished build (one file) to agentlab and fetches it again by a hash of
+the source, through the Accounts app and Docket (`docs/architecture.md`, "Shared builds"). `--repo` defaults to the
+folder's GitHub remote. It exits 0 found or stored, 3 not there, 4 being built by somebody else, 5 turned off, 1 on an
+error, so a script falls back to building. A fetched file is not executable.
+
 Only the Accounts app opens this agent's T3 (its database, its CLI, its supervisord program, its web page). What the rest
 of agentlab asks of it goes through the Accounts app's `runtime` calls (`packages/core/src/runtime.ts`: activity, a ping
 poll, whether a turn is in progress, the runs not yet finished, per worktree when its last chat finished, the projects,

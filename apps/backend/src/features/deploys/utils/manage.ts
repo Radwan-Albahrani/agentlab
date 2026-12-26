@@ -1,4 +1,5 @@
 // The admin's Manage screens' jobs: each one agentctl command, its arguments only ever values the contract checked.
+import { BUILD_SHARE_WORDS } from '@agentlab/core/build-rules';
 import type { Manage } from '@agentlab/core/host';
 import { T3_CHOICE_WORDS } from '@agentlab/core/t3-connect-rules';
 import { capitalize } from '@agentlab/core/text-rules';
@@ -23,6 +24,8 @@ export function command(m: Manage): [argv: string[], title: string] {
         ['t3', 'set', m.connect, ...(m.id ? ['--agent', m.id] : [])],
         `T3 Connect for ${m.id ?? 'everyone'}: ${m.connect === 'default' ? 'same as everyone' : T3_CHOICE_WORDS[m.connect].toLowerCase()}`,
       ];
+    case 'builds.set':
+      return [['builds', 'share', m.share], `Shared builds: ${BUILD_SHARE_WORDS[m.share].title.toLowerCase()}`];
     case 'http.set':
       return [
         ['http', 'set', m.http, ...(m.id ? ['--agent', m.id] : [])],

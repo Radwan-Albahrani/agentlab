@@ -572,7 +572,9 @@ the file system has it. Secrets of another person's companion or channel are not
    runs in the others, so only a read-only volume crosses people. Targets stay
    out of the agent's own state (`~/.claude`, `~/.t3`, `~/.config`, ...), sources out of system folders and out of
    `<data>` except `<data>/volumes` and `<data>/shared`. A writable volume is container-writable, so the host agent
-   never loads from it.
+   never loads from it. A shared build (see "Shared builds") is not a shared folder: the file passes through agentlab,
+   which dials each agent for it. It crosses people only when an admin set `[builds] share = "everyone"`, only to an
+   agent that already holds the key (a hash of the source), and it is data the asker chooses to run.
 8. **An admin sees status, not insides.** Admins (listed in `auth.admins`) see every agent's status in the hub and can
    open the hub; they cannot open another person's agent (chats, terminal, files, browser) unless
    `[auth] admin_open_agents = true`, which is off by default (admins always open their own agents), and they never
@@ -1245,6 +1247,25 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   the report that says merged queues one `watchMerged` call over the link, its job named by agent and PR, and the
   agent starts a watch only when that PR never had one, so a repeated report or a retry starts nothing twice.
 
+## Shared builds
+
+A build that takes long (a mobile app's native part) is handed in once and fetched instead of built again:
+`shared-build get|put|release|drop|list` (`apps/backend/src/features/builds/`; `shared-build` prints its exit codes). One
+file per build, found by the repository (`owner/name`) and a key, 40 to 128 hex characters hashed from what went in.
+
+The command asks its own Accounts app, which asks Docket over the link; Docket knows the person by the agent it dialled.
+The bytes move on a separate connection Docket opens to the agent's `:8790` with the link key (`/api/docket/builds/<ticket>`,
+one ticket per transfer), two at a time, streamed, hashed at both ends and renamed into place only when complete. Docket
+keeps the files in `<data>/builds` (its own, mode 0700, not in the backups) and their facts in `docket.db`.
+
+`[builds] share` (hub: Manage agents, or `agentctl builds share`, live without restarting agents): `"person"` (default),
+one person's agents share; `"everyone"`, a lookup also finds another person's build of exactly the same repository and
+key, and names them; `"off"`. Nobody is shown another person's keys, repositories or builds, and a miss looks the same
+whether or not somebody else has it. The first hand-in of a key wins. `get --claim` marks a missing build as being built
+for 90 minutes, so a second asker waits (`--wait`) instead of building it too. `max_file` (`1G`) and `max_size` (the
+"Shared builds" part of the storage budget) bound it: past the size the least recently used go, unused for 30 days go,
+and on a disk at the block level none is taken. A file's executable bit is not kept.
+
 ## Your hub
 
 The hub at `hub_domain` serves everyone with an agent, scoped to them:
@@ -1433,6 +1454,7 @@ gate, hub, edge and host services read (mounted read-only). Shape of `cluster.js
   },
   "android": { "enabled": true, "system_image": "system-images;android-35;google_apis;x86_64" },
   "gpu": { "enabled": false },
+  "builds": { "share": "person", "max_size": "", "max_file": "1g" },
   "backups": { "enabled": true, "keep_days": 14, "time": "03:30", "recipient": "" },
   "companions": [{ "name": "helper", "display_name": "Helper", "agent": "sara", "app": "slack" }],
   "t3": { "connect": false },
@@ -1537,6 +1559,7 @@ tests/
 <data>/hub/                         hub state and the host API's socket (host.sock)
 <data>/docket/                      Docket's database (docket.db) and files/: uploads (images and PDFs) and, in
                                     files/linear/, the size-capped cache of Linear's uploads fetched with a board's key
+<data>/builds/                      shared builds' files (Docket's uid, 0700), mounted into Docket alone
 <data>/queues/<stack>/              each stack's queue (Valkey's socket and append-only files): host
                                     (agentlab-queue.service), hub, docket, companion-<name>
 /opt/agentlab/                      Bun (bun/), Valkey for the host (valkey/), and releases/<commit>: what every host
@@ -1559,13 +1582,14 @@ all. Each part in the pool has a share of it, and the shares add up to 100% (`@a
 
 | Part                      | Share | What                                                                                                 |
 | ------------------------- | ----- | ---------------------------------------------------------------------------------------------------- |
-| Agents                    | 72%   | the agents' folders, their worktrees and caches                                                      |
+| Agents                    | 70%   | the agents' folders, their worktrees and caches                                                      |
 | Host agent                | 12%   | its folder                                                                                           |
 | Build cache               | 8%    | agentlab's BuildKit (builder `agentlab`, its state volume bound into the pool), its GC at this share |
 | Backups                   | 3%    | `<data>/backups`, rotated to stay under the share                                                    |
 | agentlab's Docker volumes | 2%    | its check caches, bound into the pool (`agentlab.pool=1`), removed once unused                       |
 | Releases                  | 2%    | `/opt/agentlab/releases` (current and one other) and `/opt/agentlab/bun`                             |
 | Queues                    | 1%    | `<data>/queues` (Valkey's data)                                                                      |
+| Shared builds             | 2%    | `<data>/builds`, the least recently used dropped to stay under it                                    |
 
 Folders kept at a fixed path are subvolumes in `<data>/agents/.agentlab/<name>`, bind-mounted at their path. `apply`
 moves one in once (a transient `agentlab-pool-<name>` unit: copy live, stop its writers, copy again, check, keep the old
@@ -1615,7 +1639,7 @@ since the sparse pool image and the WSL disk only shrink after a trim.
 | `cloudflared`        | `cloudflare/cloudflared` (pinned in `versions.json`)                                                                         | `agentlab-edge` (+ `agentlab-edge-hub` with the private-network route)                                                                                | private names only: the tunnel, next to the edge; no host ports; `tunnel --protocol` from `[cloudflare] protocol` (default `http2`: QUIC needs outbound UDP 7844, which some networks drop, and cloudflared then retries QUIC without falling back; agentlab's traffic is all TCP to the edge, so nothing needs QUIC)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `gate`               | `agentlab/gate`                                                                                                              | `agentlab-edge` + every `agentlab-<id>`                                                                                                               | `:8080`, reads `cluster.json`; asks agents for onboarding state                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `tinyauth`           | `ghcr.io/tinyauthapp/tinyauth` (pinned in `versions.json`; `[auth.tinyauth] image` overrides, ≥ 5.1.3: fixes CVE-2026-77560) | `agentlab-edge`                                                                                                                                       | tinyauth mode only                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `docket`             | `agentlab/docket`                                                                                                            | `agentlab-docket` (with the hub) + every `agentlab-<id>`                                                                                              | `:8080`; with `[hub] publish`, also `:8082` on its fixed `10.207.255.3` on `agentlab-docket` only, the one listener (used by the hub's published listener) that takes a request without a sign-in as `DOCKET_PUBLISHED_OWNER`; uid 10002; its stack `agentlab-docket` with its own queue (service `queue`, no network); data `<data>/docket`, secrets `<data>/secrets/docket` (each agent's link key, the gate key's copy, boards' Linear keys)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `docket`             | `agentlab/docket`                                                                                                            | `agentlab-docket` (with the hub) + every `agentlab-<id>`                                                                                              | `:8080`; with `[hub] publish`, also `:8082` on its fixed `10.207.255.3` on `agentlab-docket` only, the one listener (used by the hub's published listener) that takes a request without a sign-in as `DOCKET_PUBLISHED_OWNER`; uid 10002; its stack `agentlab-docket` with its own queue (service `queue`, no network); data `<data>/docket` and `<data>/builds`, secrets `<data>/secrets/docket` (each agent's link key, the gate key's copy, boards' Linear keys)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `hub`                | `agentlab/hub`                                                                                                               | `agentlab-edge` + `agentlab-docket` + every `agentlab-<id>`                                                                                           | `:8080` (web and API), `:8081` (Docket's notices, its network only); mounts `rendered/` ro, the host API socket (`hub/host.sock`), `companions/`, `secrets/`, each agent's `path` at `/agents/<id>`, its state `<data>/hub/data` at `/data` (`hub.db`: push subscriptions and settings, what was sent, snoozes, display settings; the web push key); optional `[hub] bark_url` / `bark_public` turn phone pushes on; `[hub] publish` (one-person setups) maps a host port to `:8082` on network `agentlab-hub-published` (`10.207.254.0/24`, the hub's alone and its default gateway), the only listener that takes a request without a sign-in as `HUB_PUBLISHED_OWNER`; `[hub] extra_secrets` mounts another host folder of secrets (admins only, its own group, its own map)                                                                                                                                                                                                                |
 | `companion-<name>`   | `agentlab/companion` (base)                                                                                                  | `agentlab-<agent id>`                                                                                                                                 | runs the agent's checkout `/workspace/companions/<name>` mounted ro at `/app`; talks to its agent's Accounts bridge; its API on `:8792` takes the hub's key only; its stack's own queue (service `queue`, no network)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
@@ -2028,7 +2052,7 @@ last firing, and that no retired task is left.
 See [`apps/agentctl/README.md`](../apps/agentctl/README.md) for the full list (`agentctl --help`). In short: `setup` (the guided way:
 questions or flags, cluster.toml, then everything below in order), `secret set|list`, `init`, `doctor`, `install`,
 `apply [--dry-run] [--stack S]`, `agent add|remove|list|adopt`, `companion create|connect|disconnect|remove`, `cloudflare setup`,
-`backup run|list|restore`, `images build|pull`, `storage convert`, `disk list|peek|remove`, `wsl setup|remove`,
+`backup run|list|restore`, `images build|pull`, `storage convert`, `disk list|peek|remove`, `builds share`, `wsl setup|remove`,
 `status`, `config [edit]`.
 
 `cloudflare setup` prints one line for every change it makes in the account (the Cloudflare client only reads by type;

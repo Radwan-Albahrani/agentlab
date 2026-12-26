@@ -91,6 +91,7 @@ export function exampleCluster(): ClusterJson {
     },
     android: { enabled: true, system_image: 'system-images;android-35;google_apis;x86_64' },
     gpu: { enabled: false },
+    builds: { share: 'person', max_size: '', max_file: '1G' },
     t3: { connect: false },
     backups: { enabled: true, keep_days: 14, time: '03:30', recipient: '' },
     alerts: { watchdog_log: '' },

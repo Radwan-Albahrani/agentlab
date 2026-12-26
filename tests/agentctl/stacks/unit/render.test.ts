@@ -795,6 +795,18 @@ describe('Rendering: queues and Docket', () => {
   });
 });
 
+describe('Rendering: the shared builds', () => {
+  test('their folder is mounted into Docket and into nothing else', () => {
+    const cfg = resolve(BASE);
+    const docket = at(docketOf(cfg), 'services', 'docket');
+    expect(strings(rec(docket)['volumes'])).toContain(`${cfg.data}/builds:/builds`);
+    expect(rec(rec(docket)['environment'])['DOCKET_BUILDS']).toBe('/builds');
+    const others = [...allFilesOf(cfg)].filter(([path]) => !path.includes(render.DOCKET_STACK));
+    expect(others.length).toBeGreaterThan(0);
+    for (const [path, text] of others) expect([path, String(text).includes('/builds')]).toEqual([path, false]);
+  });
+});
+
 describe('Rendering: inside the cluster’s range the gate answers the edge alone', () => {
   const cfg = resolve(BASE);
 

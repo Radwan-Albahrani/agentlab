@@ -5,6 +5,7 @@ import type { QueueError } from '@agentlab/platform/io/errors';
 import type { JobView } from '@agentlab/core/jobs';
 import { Effect, Layer } from 'effect';
 import type { LinkOptions } from '#backend/src/features/agent-link/index.ts';
+import type { BuildsSettings } from '#backend/src/features/builds/index.ts';
 import type { Base } from '#backend/src/core/base.ts';
 import type { DocketJobsApi, JobInfo } from '#backend/src/core/docket-jobs.ts';
 import type { DispatchData, NotifyData } from '#backend/src/core/utils/docket-jobs.ts';
@@ -28,8 +29,18 @@ export const bareEdge = (files = FilesConfig.layer('/nonexistent/docket-files'))
   );
 
 // Everything the service's layer holds over `base`, built as main builds it; `link`: how its links dial.
-export function servicesFor(base: Base, jobs: DocketJobsApi, edge: Layer.Layer<Edge> = bareEdge(), link?: LinkOptions) {
-  const settings = { link: link ?? { secrets: '' }, hub: 'http://hub.example.com:8081' };
+export function servicesFor(
+  base: Base,
+  jobs: DocketJobsApi,
+  edge: Layer.Layer<Edge> = bareEdge(),
+  link?: LinkOptions,
+  builds?: BuildsSettings,
+) {
+  const settings = {
+    link: link ?? { secrets: '' },
+    hub: 'http://hub.example.com:8081',
+    builds: builds ?? { dir: '/nonexistent/docket-builds', secrets: '' },
+  };
   return Effect.runSync(Effect.scoped(Layer.build(docketOf(base, jobs, edge, settings))));
 }
 
@@ -131,6 +142,7 @@ export function clusterOf(
     },
     android: { enabled: false, system_image: '' },
     gpu: { enabled: false },
+    builds: { share: 'person', max_size: '', max_file: '1G' },
     t3: { connect: false },
     backups: { enabled: false, keep_days: 7, time: '03:00', recipient: '' },
     alerts: { watchdog_log: '' },

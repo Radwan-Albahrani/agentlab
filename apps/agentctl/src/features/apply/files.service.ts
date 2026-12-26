@@ -40,6 +40,8 @@ export interface ApplyFiles {
   readonly agentFiles: (cfg: Cluster, a: AgentCfg, plan: Plan) => Step;
   // Docket's folders and each agent's link key
   readonly docketFiles: (cfg: Cluster, plan: Plan) => Step;
+  // <data>/builds, Docket's alone (shared builds)
+  readonly buildsFolder: (cfg: Cluster, plan: Plan) => Step;
   // the tinyauth secret, the tunnel token's copy and the gate's session key
   readonly coreFiles: (cfg: Cluster, plan: Plan) => Step;
   // the root-only tunnel token, readable by cloudflared's uid
@@ -300,6 +302,34 @@ export class ApplyFilesService extends Context.Service<ApplyFilesService, ApplyF
           );
       });
 
+    // Shared builds' folder, Docket's alone. After the pool folders: a subvolume bound over it starts as root's.
+    const buildsFolder = (cfg: Cluster, plan: Plan): Step =>
+      Effect.gen(function* building() {
+        const path = `${cfg.data}/builds`;
+        const now = yield* Effect.sync(() => {
+          try {
+            const st = statSync(path);
+            return { uid: st.uid, mode: st.mode & 0o777 };
+          } catch {
+            return undefined;
+          }
+        });
+        if (now?.uid === render.DOCKET_UID && now.mode === 0o700) return;
+        yield* plan.change(
+          `make ${path} Docket's (shared builds)`,
+          null,
+          Effect.gen(function* creating() {
+            yield* Effect.sync(() => {
+              mkdirSync(path, { recursive: true, mode: 0o700 });
+            });
+            yield* util.chown(path, render.DOCKET_UID);
+            yield* Effect.sync(() => {
+              chmodSync(path, 0o700);
+            });
+          }),
+        );
+      });
+
     const tunnelTokenCopy = (cfg: Cluster, plan: Plan): Step =>
       Effect.gen(function* copying() {
         const src = `${cfg.data}/secrets/cloudflare-tunnel.token`;
@@ -531,6 +561,7 @@ export class ApplyFilesService extends Context.Service<ApplyFilesService, ApplyF
       volumeFolders,
       agentFiles,
       docketFiles,
+      buildsFolder,
       coreFiles,
       tunnelTokenCopy,
       netbirdTokenCopy,

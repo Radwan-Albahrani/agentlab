@@ -1,5 +1,7 @@
 // cluster.json: the resolved cluster.toml agentctl writes, the only config the gate, hub, edge, host and agents read.
 import { z } from 'zod';
+import { BUILD_MAX_FILE } from '@agentlab/core/build-rules';
+import { BuildShareSchema } from '@agentlab/core/builds';
 import { accountProblem, CHAT_APPS } from '@agentlab/core/chat-apps';
 import { CHANNEL_ID } from '@agentlab/core/names';
 import { isPrivateAddress } from '@agentlab/platform/utils/address';
@@ -170,6 +172,10 @@ export const ClusterJson = z.object({
   // [t3] connect: what agents may use T3 Connect (T3's cloud relay) for. 'publish' (the default): only to send agent
   // activity to its owner's phone, tunnel shut; true: remote access too, which skips the gate; false: neither
   t3: z.object({ connect: z.union([z.boolean(), z.literal('publish')]) }).default({ connect: 'publish' }),
+  // shared builds: who finds whose (@agentlab/core/build-rules); max_size '' is the storage budget's part for them
+  builds: z
+    .object({ share: BuildShareSchema, max_size: z.string(), max_file: z.string() })
+    .default({ share: 'person', max_size: '', max_file: BUILD_MAX_FILE }),
   // recipient: an age public key each night's set is encrypted to; '' (or absent in an older cluster.json) none
   backups: z.object({
     enabled: z.boolean(),

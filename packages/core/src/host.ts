@@ -1,6 +1,7 @@
 // The hub -> host API: a Fastify server of the host's on a unix socket only the hub's group may open
 // (<data>/hub/host.sock). Every input is checked here; no call takes a command line or a path. Long work comes back as a
 // job of the host queue (its state from `jobs` in jobs.ts, served on the same socket).
+import { BUILD_SHARES } from './build-rules.ts';
 import { CHAT_APPS } from './chat-apps.ts';
 import { LABEL } from './name-rules.ts';
 import { COMPANION_NAME, EMAIL, ID } from './names.ts';
@@ -59,6 +60,8 @@ export const Manage = z.discriminatedUnion('op', [
   z
     .object({ op: z.literal('t3.set'), id: AgentId.optional(), connect: z.enum([...T3_CHOICES, 'default']) })
     .refine((m) => m.connect !== 'default' || m.id !== undefined, 'only an agent has a default to go back to'),
+  // who may find whose shared builds ([builds] share)
+  z.object({ op: z.literal('builds.set'), share: z.enum(BUILD_SHARES) }),
   // whether published ports take plain http, for everyone or with an id that agent's own setting
   z
     .object({ op: z.literal('http.set'), id: AgentId.optional(), http: z.enum(['on', 'off', 'default']) })

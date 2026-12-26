@@ -1,6 +1,7 @@
 // cluster.toml -> the resolved cluster (cluster.json plus agentctl's own keys); validation is strict and names the
 // exact key. agentctl owns this file: it is the only writer of cluster.json.
 import { dirname } from 'node:path';
+import { BUILD_MAX_FILE, BUILD_SHARES } from '@agentlab/core/build-rules';
 import { isRecord } from '@agentlab/core/json';
 import { LABEL } from '@agentlab/core/name-rules';
 import { CLOUDFLARE_TEAM, COMPANION_NAME, EMAIL, ID, RESERVED } from '@agentlab/core/names';
@@ -309,6 +310,8 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
   },
   android: { enabled: false, system_image: 'system-images;android-35;google_apis;x86_64' },
   gpu: { enabled: false }, // true lets agents' Chrome draw on the PC's graphics card (WSL only)
+  // shared builds: "person" (one person's agents), "everyone" or "off"; max_size '' is the storage budget's part for them
+  builds: { share: 'person', max_size: '', max_file: BUILD_MAX_FILE },
   // "publish" lets agents send agent activity through T3 Connect (phone notifications, Live Activities), tunnel shut;
   // true allows remote access too, which skips every agentlab sign-in rule; false neither
   t3: { connect: 'publish' },
@@ -363,6 +366,7 @@ const SECTIONS = new Set([
   'limits',
   'android',
   'gpu',
+  'builds',
   't3',
   'backups',
   'alerts',
@@ -905,6 +909,12 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   const android = section(raw['android'] ?? {}, 'android', problems);
   const gpu = section(raw['gpu'] ?? {}, 'gpu', problems);
   if (typeof gpu['enabled'] !== 'boolean') problems.push('[gpu] enabled must be true or false');
+  const builds = section(raw['builds'] ?? {}, 'builds', problems);
+  const share = BUILD_SHARES.find((s) => s === builds['share']) ?? 'person';
+  if (share !== builds['share'])
+    problems.push(`[builds] share must be ${BUILD_SHARES.map((s) => `"${s}"`).join(', ')}`);
+  const maxSize = builds['max_size'] ? size(builds['max_size'], '[builds] max_size', problems) : '';
+  const maxFile = size(builds['max_file'], '[builds] max_file', problems);
   const t3 = section(raw['t3'] ?? {}, 't3', problems);
   const connect = isT3Allowed(t3['connect']) ? t3['connect'] : false;
   if (connect !== t3['connect']) problems.push(`[t3] connect must be ${T3_CONNECT_SAYS}`);
@@ -1388,6 +1398,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     },
     android: { enabled: Boolean(android['enabled']), system_image: str(android['system_image']) },
     gpu: { enabled: gpu['enabled'] === true },
+    builds: { share, max_size: maxSize, max_file: maxFile },
     t3: { connect },
     backups: {
       enabled: backups['enabled'] as boolean,

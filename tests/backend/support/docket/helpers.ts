@@ -8,6 +8,7 @@ import type { FastifyInstance } from 'fastify';
 import { ctxOf, type Ctx } from './ctx.ts';
 import { createBoard, setMember } from './legacy/boards.ts';
 import { AgentLinkController, type LinkOptions } from '#backend/src/features/agent-link/index.ts';
+import type { BuildsSettings } from '#backend/src/features/builds/index.ts';
 import {
   DEFAULT_PIPELINE,
   LINEAR_OFF,
@@ -39,7 +40,12 @@ export interface World {
 
 // `edge`: where it keeps files and Linear keys and the Linear it reaches (none: a world without them); `link`: how its
 // links to the agents dial.
-export function world(cluster: ClusterJson = clusterOf(), edge?: Layer.Layer<Edge>, link?: LinkOptions): World {
+export function world(
+  cluster: ClusterJson = clusterOf(),
+  edge?: Layer.Layer<Edge>,
+  link?: LinkOptions,
+  builds?: BuildsSettings,
+): World {
   const clock = { now: 1_780_000_000_000 };
   const jobs = new RecordedJobs();
   const holder = { value: cluster };
@@ -49,7 +55,7 @@ export function world(cluster: ClusterJson = clusterOf(), edge?: Layer.Layer<Edg
     cluster: () => holder.value,
     log: logger('docket-test'),
   };
-  const services = servicesFor(base, jobs, edge, link);
+  const services = servicesFor(base, jobs, edge, link, builds);
   return {
     ctx: ctxOf(base, services),
     services,
