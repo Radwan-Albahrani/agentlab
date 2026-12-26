@@ -77,6 +77,7 @@ describe('the prompt', () => {
     expect(prompt.indexOf('## Prove it')).toBeLessThan(prompt.indexOf('## Switch'));
     expect(prompt).toContain('acme-web-app.previous');
     expect(prompt).toContain('at most an hour');
+    expect(prompt).toContain('left by a review that died: it does not count');
     expect(prompt).toContain('leave the live kit untouched');
   });
 
