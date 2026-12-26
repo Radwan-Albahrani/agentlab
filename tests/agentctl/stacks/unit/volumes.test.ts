@@ -57,7 +57,7 @@ describe('Volumes: cluster.toml', () => {
     expect(cfg.volumes).toEqual([]);
     expect(mounts(cfg, 'sara')).toEqual([
       '/srv/agentlab/agents/sara/home:/home/agent',
-      '/srv/agentlab/rendered/t3-open:/etc/t3code:ro', // T3's policy (tests/agentctl/stacks/unit/t3-connect.test.ts)
+      '/srv/agentlab/rendered/t3-publish:/etc/t3code:ro', // T3's policy (tests/agentctl/stacks/unit/t3-connect.test.ts)
       '/srv/agentlab/agents/sara/workspace:/workspace',
       '/srv/agentlab/agents/sara/linuxbrew:/home/linuxbrew',
       '/srv/agentlab/approvers/sara:/etc/agentlab-approvers:ro',
