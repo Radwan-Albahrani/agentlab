@@ -27,6 +27,9 @@ export class DeploysController extends Context.Service<DeploysController, { read
           route('POST', '/api/manage/t3', 'page.manage', (v, _m, b) =>
             answer.answered('hub.deploys.t3', deploys.t3(v.services, v.ctx, b)),
           ),
+          route('POST', '/api/manage/cpus', 'page.manage', (v, _m, b) =>
+            answer.answered('hub.deploys.cpus', deploys.cpus(v.services, v.ctx, b)),
+          ),
           route('POST', '/api/manage/builds', 'page.manage', (v, _m, b) =>
             answer.answered('hub.deploys.builds', deploys.builds(v.services, v.ctx, b)),
           ),

@@ -506,9 +506,11 @@ function memory(value: unknown, total: string, where: string, problems: string[]
   return str(value).trim().toLowerCase() === 'auto' ? total : size(value, where, problems);
 }
 
-function cpus(value: unknown, where: string, problems: string[]): number {
+// An agent's CPU cap; "auto" is none of its own: agentlab.slice's equal weights share the CPUs
+function cpus(value: unknown, where: string, problems: string[]): number | 'auto' {
+  if (str(value).trim().toLowerCase() === 'auto') return 'auto';
   if (!isNumber(value) || value <= 0) {
-    problems.push(`${where}: cpus must be a positive number`);
+    problems.push(`${where}: cpus must be a positive number or "auto"`);
     return 1;
   }
   return value;

@@ -8,7 +8,7 @@ export interface AgentRow {
   id: string;
   owner: string;
   memory: string;
-  cpus: number;
+  cpus: number | 'auto';
   path: string;
 }
 
@@ -17,10 +17,11 @@ export function rowOf(a: AgentRow): AgentRow {
 }
 
 export function rowLine(r: AgentRow): string {
-  return `  ${r.id.padEnd(16)} ${r.owner.padEnd(32)} ${r.memory.padStart(5)} RAM  ${r.cpus} CPU  ${r.path}`;
+  const cpus = r.cpus === 'auto' ? 'shared' : r.cpus;
+  return `  ${r.id.padEnd(16)} ${r.owner.padEnd(32)} ${r.memory.padStart(5)} RAM  ${cpus} CPU  ${r.path}`;
 }
 
-// {key: value} for the agent block: memory as given ('12g'), cpus as a number; 'default' means null (drop it).
+// {key: value} for the agent block: memory as given ('12g'), cpus as a number or 'auto'; 'default' means null (drop it).
 export function limits(
   memory: string | null = null,
   cpus: string | null = null,
@@ -29,6 +30,7 @@ export function limits(
   if (memory !== null) out['memory'] = memory === 'default' ? null : memory.toLowerCase();
   if (cpus !== null) {
     if (cpus === 'default') out['cpus'] = null;
+    else if (cpus.toLowerCase() === 'auto') out['cpus'] = 'auto';
     else {
       const n = Number(cpus);
       if (!Number.isFinite(n) || (!cpus.includes('.') && !Number.isInteger(n)) || cpus.trim() === '') {

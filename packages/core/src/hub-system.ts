@@ -205,7 +205,7 @@ export const ManagedAgent = z.object({
   id: z.string(),
   owner: z.string(),
   memory: z.string(),
-  cpus: z.number(),
+  cpus: z.union([z.number(), z.literal('auto')]),
   customMemory: z.boolean(),
   customCpus: z.boolean(),
   state: z.enum(['up', 'starting', 'down']),
@@ -275,7 +275,10 @@ export type PlainHttp = z.infer<typeof PlainHttp>;
 export const Manage = z.object({
   agents: z.array(ManagedAgent),
   owners: z.array(z.string()),
-  defaults: z.object({ memory: z.string().optional(), cpus: z.number().optional() }),
+  defaults: z.object({
+    memory: z.string().optional(),
+    cpus: z.union([z.number(), z.literal('auto')]).optional(),
+  }),
   storage: z.object({
     mode: StorageMode,
     personSize: z.string(),

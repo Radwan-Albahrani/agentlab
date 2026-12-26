@@ -203,7 +203,7 @@ export const CLI: Command = {
           pos: [{ name: 'id' }, { name: 'email' }],
           opts: [
             { flag: '--memory', kind: 'value', help: 'memory cap, e.g. 12g (default: [defaults] memory)' },
-            { flag: '--cpus', kind: 'value', help: 'CPU cap, e.g. 4 (default: [defaults] cpus)' },
+            { flag: '--cpus', kind: 'value', help: 'CPU cap, e.g. 4, or "auto" to share (default: [defaults] cpus)' },
             dryRun,
           ],
         },
@@ -265,6 +265,16 @@ export const CLI: Command = {
           help: 'off, publish (phone notifications) or remote (remote access too; never for the host agent), for everyone or one agent, then apply',
           pos: [{ name: 'choice', choices: [...T3_CHOICES, 'default'] }],
           opts: [{ flag: '--agent', kind: 'value', help: 'this agent only ("default" drops its own setting)' }, dryRun],
+        },
+      },
+    },
+    cpus: {
+      help: 'the CPUs agents without their own setting get',
+      sub: {
+        set: {
+          help: '"auto" shares the machine, a number caps each, then apply',
+          pos: [{ name: 'cpus' }],
+          opts: [dryRun],
         },
       },
     },
@@ -481,6 +491,7 @@ export const CHANGES = new Set([
   'storage',
   'address',
   't3',
+  'cpus',
   'builds',
   'http',
   'disk',
@@ -676,6 +687,10 @@ export const dispatch = (args: Args, argv: string[]) =>
       const agents = yield* AgentsCommand;
       const choice = yield* need(args, 'choice');
       return result(yield* agents.setT3(path, choice, args.value('agent'), dry));
+    }
+    if (cmd === 'cpus' && action === 'set') {
+      const agents = yield* AgentsCommand;
+      return result(yield* agents.setDefaultCpus(path, yield* need(args, 'cpus'), dry));
     }
     if (cmd === 'builds' && action === 'share') {
       const agents = yield* AgentsCommand;

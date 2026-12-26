@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import * as config from '#tests/agentctl/support/config.ts';
 import { Util } from '#agentctl/src/core/util.ts';
+import * as tomledit from '#agentctl/src/core/utils/tomledit.ts';
 import { AgentsCommand } from '#agentctl/src/features/agents/command.ts';
 import { limits } from '#agentctl/src/features/agents/utils/agents.ts';
 import type { Apply } from '#agentctl/src/features/apply/command.ts';
@@ -62,6 +63,46 @@ describe('Limits', () => {
     expect(limits('default', 'default')).toEqual({ memory: null, cpus: null });
     expect(limits()).toEqual({});
     expect(() => limits(null, 'many')).toThrow(/invalid literal for cpus: 'many'/);
+    expect(limits(null, 'Auto')).toEqual({ cpus: 'auto' });
+  });
+});
+
+describe('CPUs', () => {
+  const read = () => config.load(path);
+  const cpusOf = () => read().agents.map((a) => a.cpus);
+
+  test('a file without the key keeps 4; "auto" and numbers are taken, anything else is refused', () => {
+    const written = readFileSync(path, 'utf8');
+    expect(written).not.toContain('cpus');
+    expect(read().defaults.cpus).toBe(4);
+    const withCpus = (value: string) => {
+      writeFileSync(path, tomledit.setKey(written, 'defaults', 'cpus', JSON.parse(value)));
+    };
+    withCpus('"Auto"');
+    expect(read().defaults.cpus).toBe('auto');
+    for (const bad of ['"all"', '0', '-1']) {
+      withCpus(bad);
+      expect(() => read()).toThrow(/cpus must be a positive number or "auto"/);
+    }
+  });
+
+  test('the default for everyone is written and applied; an agent with its own keeps it', async () => {
+    await Effect.runPromise(agents.setLimits(path, 'sara', null, '3'));
+    await Effect.runPromise(agents.setDefaultCpus(path, 'auto'));
+    expect(read().defaults.cpus).toBe('auto');
+    expect(cpusOf()).toEqual([3, 'auto']);
+    await Effect.runPromise(agents.setLimits(path, 'sara', null, 'auto'));
+    await Effect.runPromise(agents.setDefaultCpus(path, '2'));
+    expect(cpusOf()).toEqual(['auto', 2]);
+    expect(applied).toEqual([false, false, false, false]);
+  });
+
+  test('a dry run writes nothing, and "default" or a word is refused', async () => {
+    const before = readFileSync(path, 'utf8');
+    await Effect.runPromise(agents.setDefaultCpus(path, 'auto', true));
+    for (const bad of ['default', 'many']) await Effect.runPromise(Effect.flip(agents.setDefaultCpus(path, bad)));
+    expect(readFileSync(path, 'utf8')).toBe(before);
+    expect(applied).toEqual([true]);
   });
 });
 
