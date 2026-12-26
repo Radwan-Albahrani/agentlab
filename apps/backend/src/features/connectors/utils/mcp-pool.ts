@@ -2,8 +2,7 @@
 // gate), a release signal's deploy list, and their sign-ins. Each through the same mcp-remote and sign-in files Claude
 // Code and Codex use (code mode's spec), so mcp-remote renews an OAuth token before it expires under its own lease,
 // shared with every chat's copy. One process per connector while the watches or the sign-in keeper use it, closed when
-// idle. A sign-in mcp-remote can't renew shows as it asking for a browser sign-in on stderr: that is an AuthError, never
-// a hang.
+// idle. A sign-in the provider refused shows in mcp-remote's lines on stderr: that is an AuthError, never a hang.
 import { withTimeout } from '@agentlab/platform/utils/timeout';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -12,6 +11,7 @@ import type { Stream } from 'node:stream';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 import { load, signedIn } from './connectors.ts';
+import { redacted } from './redact.ts';
 
 // What a tool answered.
 export interface Answer {
@@ -91,7 +91,12 @@ export interface Mcp {
   close(): Promise<void>;
 }
 
-const AUTH_WORDS = /authoriz|please (?:sign|log) ?in|oauth|invalid_grant|unauthorized|401/i;
+// mcp-remote's lines for a refusal by the provider, for a renewal that only failed, and for wanting a browser sign-in
+const REFUSED =
+  /refused the token refresh|refused the tokens it wrote|invalid_grant|OAuth "(?:invalid|unauthorized)_client"/;
+const NOT_REFRESHED = /Could not refresh OAuth tokens(?![^\n]*HTTP 40[01]\b)/;
+const WANTS_SIGNIN =
+  /Please authorize this client|Waiting for authorization|running the sign-in for this server|HTTP 401\b|Unauthorized|invalid_token/;
 const AUTH_HEADER = 'WATCH_AUTH'; // a token connector's Authorization header, handed to its mcp-remote
 
 // How to reach a connector: an OAuth one only when signed in, a token one with its header; undefined when it isn't one.
@@ -244,12 +249,21 @@ function said(stderr: string[]): string {
   return stderr.join('').slice(-400).trim();
 }
 
+// The line that shows the provider refused the sign-in, or nothing: a slow or failed start is not one. A renewal that
+// only failed (the network, a 5xx) makes mcp-remote ask for a browser sign-in too, so that asking then proves nothing.
+function refusal(text: string): string | undefined {
+  const lines = text.split('\n');
+  const found = (words: RegExp) => lines.findLast((line) => words.test(line));
+  return found(REFUSED) ?? (NOT_REFRESHED.test(text) ? undefined : found(WANTS_SIGNIN));
+}
+
 function classify(server: string, error: unknown, stderr: string[]): McpError {
   if (error instanceof McpError) return error;
   const why = errorText(error);
   const log = said(stderr);
-  if (AUTH_WORDS.test(log) || AUTH_WORDS.test(why)) {
-    return new McpError('auth', `${server} needs a new sign-in${log ? `: ${log.split('\n').at(-1) ?? ''}` : ''}`);
-  }
-  return new McpError('down', `${server} did not answer: ${why}${log ? ` (${log.split('\n').at(-1) ?? ''})` : ''}`);
+  const last = log.split('\n').at(-1) ?? '';
+  const refused = refusal(`${why}\n${stderr.join('').trim()}`); // the last match wins: mcp-remote's own line
+  if (refused !== undefined)
+    return new McpError('auth', redacted(`${server} needs a new sign-in: ${refused.trim().slice(-300)}`));
+  return new McpError('down', redacted(`${server} did not answer: ${why}${last ? ` (${last})` : ''}`));
 }

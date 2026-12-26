@@ -20,6 +20,7 @@ const EVENTS: SigninEvent[] = [
   { type: 'refresh_failed', why: 'offline', pastExpiry: false },
   { type: 'auth_failed', why: 'invalid_grant' },
   { type: 'lapsed' },
+  { type: 'probed', at: 10 },
   { type: 'signed_in', expiresAt: 300 },
 ];
 
@@ -46,10 +47,11 @@ const MATRIX: [SigninState, Partial<Record<SigninEvent['type'], SigninState>>][]
     },
   ],
   ['expired', { due: 'refreshing', auth_failed: 'needs_signin', signed_in: 'ok', disconnected: 'not_connected' }],
-  ['needs_signin', { signed_in: 'ok', disconnected: 'not_connected' }],
+  ['needs_signin', { probed: 'needs_signin', signed_in: 'ok', disconnected: 'not_connected' }],
 ];
 
-const at = (state: SigninState) => restoreSignin(state, { expiresAt: 50, why: '', failures: 0, from: 'ok' });
+const at = (state: SigninState) =>
+  restoreSignin(state, { expiresAt: 50, why: '', failures: 0, from: 'ok', probes: 0, probedAt: 0 });
 const run = (events: SigninEvent[], from = freshSignin()) => events.reduce(moveSignin, from);
 const connected = () => moveSignin(freshSignin(), { type: 'connected', expiresAt: 100 });
 const NETWORK: SigninEvent = { type: 'refresh_failed', why: 'offline', pastExpiry: false };

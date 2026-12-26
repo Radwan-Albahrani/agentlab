@@ -1022,9 +1022,13 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   `connector-renewal-<server>` 30 s before the token expires (mcp-remote 0.18.3 renews only in a token's last minute).
   Inside that minute the keeper calls `tools/list` through the shared mcp-remote pool (`ConnectorsMcpService`, a token
   of under 10 min keeps its process open); mcp-remote does the refresh and writes `tokens.json`, agentlab never does,
-  and a call that leaves the old expiry in the file counts as a failed renewal. A refusal (mcp-remote asks for a browser sign-in, or the token file is gone after
-  one) moves the connector to `needs_signin`; a network error or timeout is tried again at the next check, slower each
-  time, and changes nothing until 3 in a row. The Connectors page shows a `needs_signin` connector as "Needs sign-in"
+  and a call that leaves the old expiry in the file counts as a failed renewal, retried a minute later. A refusal moves
+  the connector to `needs_signin`: the token file is gone (mcp-remote deletes it only then), or mcp-remote says the
+  provider refused (`invalid_grant`, `refused the token refresh`, a 401), or it asks for a browser sign-in after a
+  renewal that did not merely fail (`Could not refresh OAuth tokens` without a 400 or 401). A network error, a timeout
+  or a slow start is tried again, slower each time, and changes nothing until 3 in a row. While a `needs_signin` file
+  still holds a refresh token the keeper probes it (after 2 min, doubling to 6 h), and a probe that answers signs it in.
+  State changes and failed renewals go to the accounts log, without tokens, emails or URL queries. The Connectors page shows a `needs_signin` connector as "Needs sign-in"
   with its sign-in button, Needs-you lists "Sign in to X again" (no push: Needs-you pushes only companion decisions), and
   watches that read it hold on the same state.
 - **A chat calls a connector itself, with no process per connector.** Claude Code and Codex reach an OAuth connector over

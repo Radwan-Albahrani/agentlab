@@ -1,7 +1,8 @@
 // One connector's sign-in, a machine: not_connected (no such connector, or never signed in) -> ok -> refreshing (its token
 // is half spent: a call through mcp-remote renews it under mcp-remote's own lease) -> ok; expired (past expiry and not
 // renewed yet: tried again) and needs_signin (the server refused the refresh, or the sign-in file is gone: the owner
-// signs in again on the Connectors page). A passing failure (the network, the server down) changes no state until it
+// signs in again on the Connectors page; while a refresh token is left it is also probed, more and more rarely, and a
+// probe that answers is a sign-in). A passing failure (the network, the server down) changes no state until it
 // has happened FAILURES_TO_GIVE_UP times in a row. Pure; its row in runs.db keeps the snapshot.
 import type { SigninState } from '@agentlab/core/watch';
 import { assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
@@ -17,6 +18,8 @@ export const SigninContext = z.looseObject({
   why: z.string(),
   failures: z.number().default(0), // passing failures in a row
   from: z.enum(['ok', 'expired']).default('ok'), // the state a renewal started from
+  probes: z.number().default(0), // tries since the refusal
+  probedAt: z.number().default(0), // epoch ms of the last one
 });
 export type SigninContext = z.infer<typeof SigninContext>;
 
@@ -26,7 +29,8 @@ export type SigninEvent =
   | { type: 'due' } // half spent, or past expiry: renew now
   | { type: 'refreshed'; expiresAt: number }
   | { type: 'refresh_failed'; why: string; pastExpiry: boolean } // a passing failure (network, the server down)
-  | { type: 'auth_failed'; why: string } // the server refused the sign-in: only the owner fixes it
+  | { type: 'auth_failed'; why: string } // the server refused the sign-in
+  | { type: 'probed'; at: number } // a refused sign-in is tried once more
   | { type: 'lapsed' } // past expiry and not renewed
   | { type: 'signed_in'; expiresAt: number }; // a new sign-in is on disk
 
@@ -41,7 +45,10 @@ export const signinMachine = setup({
   },
   actions: {
     expiry: assign(({ event }) => ('expiresAt' in event ? { expiresAt: event.expiresAt, why: '', failures: 0 } : {})),
-    why: assign(({ event }) => ('why' in event ? { why: event.why.slice(0, 500) } : {})),
+    why: assign(({ event }) => ('why' in event ? { why: event.why.slice(0, 500), probes: 0, probedAt: 0 } : {})),
+    probed: assign(({ context, event }) =>
+      event.type === 'probed' ? { probes: context.probes + 1, probedAt: event.at } : {},
+    ),
     failed: assign(({ context, event }) =>
       event.type === 'refresh_failed' ? { why: event.why.slice(0, 500), failures: context.failures + 1 } : {},
     ),
@@ -51,7 +58,7 @@ export const signinMachine = setup({
 }).createMachine({
   id: 'signin',
   initial: 'not_connected',
-  context: { expiresAt: 0, why: '', failures: 0, from: 'ok' },
+  context: { expiresAt: 0, why: '', failures: 0, from: 'ok', probes: 0, probedAt: 0 },
   on: { disconnected: { target: '.not_connected' } },
   states: {
     not_connected: { on: { connected: { target: 'ok', actions: 'expiry' } } },
@@ -81,7 +88,9 @@ export const signinMachine = setup({
         signed_in: { target: 'ok', actions: 'expiry' },
       },
     },
-    needs_signin: { on: { signed_in: { target: 'ok', actions: 'expiry' } } },
+    needs_signin: {
+      on: { probed: { target: 'needs_signin', actions: 'probed' }, signed_in: { target: 'ok', actions: 'expiry' } },
+    },
   },
 });
 
