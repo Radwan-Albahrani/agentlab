@@ -15,7 +15,29 @@ export interface PairingAsk {
   ttl: string; // e.g. 5m
   label: string;
   baseUrl: string; // where the pairing device opens T3: the link is <baseUrl>/pair#token=<token>
+  connect: boolean; // the device may also change T3 Connect's settings (notifications, remote access)
 }
+
+// What T3 grants a paired device when no scope is named (`t3 auth pairing create --help`): naming one replaces them all.
+const DEVICE_SCOPES = [
+  'orchestration:read',
+  'orchestration:operate',
+  'settings:write',
+  'providers:manage',
+  'environment:maintain',
+  'preview:operate',
+  'diagnostics:read',
+  'terminal:read',
+  'terminal:operate',
+  'source-control:write',
+  'filesystem:read',
+  'filesystem:write',
+  'relay:read',
+  'access:read',
+  'access:write',
+  'relay:write',
+];
+const CONNECT_SCOPE = 'relay:configure';
 
 export interface PairingLink {
   url: string;
@@ -52,10 +74,11 @@ const PAIR_LABEL = 'T3 could not make a pairing link';
 
 export function pair(c: Cli, ask: PairingAsk): Effect.Effect<PairingLink, T3Unreachable | T3Refused> {
   const args = ['auth', 'pairing', 'create', '--json', '--ttl', ask.ttl, '--label', ask.label];
+  const scopes = ask.connect ? [...DEVICE_SCOPES, CONNECT_SCOPE].flatMap((s) => ['--scope', s]) : [];
   return op(
     'pair',
     { label: ask.label, ttl: ask.ttl },
-    Effect.flatMap(ran(c, PAIR_LABEL, [...args, '--base-url', ask.baseUrl], 30_000), (out) => {
+    Effect.flatMap(ran(c, PAIR_LABEL, [...args, ...scopes, '--base-url', ask.baseUrl], 30_000), (out) => {
       const made = printed(out);
       const token = str(made['token']) || str(made['credential']);
       if (!token) return Effect.fail(T3Refused.of(`${PAIR_LABEL}: ${out.slice(-200)}`));

@@ -13,6 +13,9 @@ const TTL = { browser: '5m', app: '10m' } as const;
 export type Kind = keyof typeof TTL;
 export const NO_DEVICE = 'No such device.';
 
+// A device may change T3 Connect's settings in the T3 app where the admin allows this agent T3 Connect at all.
+const mayConnect = (ctx: Ctx): boolean => ctx.env.t3Connect !== '';
+
 type Paired = z.infer<typeof accounts.pair.output>;
 
 // The T3 app calls a route Tailscale only by a *.ts.net name; a 100.64/10 address reads as VPN, a bare name as LAN.
@@ -58,7 +61,7 @@ export function pair(ctx: Ctx, kind: keyof typeof TTL, label: string, host = '')
       base = `${ctx.env.scheme}://${found.host}${port}`;
     }
     const name = label.replace(/[^\w .@-]/g, '').slice(0, 40) || kind;
-    const ask = { ttl: TTL[kind], label: name, baseUrl: base };
+    const ask = { ttl: TTL[kind], label: name, baseUrl: base, connect: mayConnect(ctx) };
     return ctx.t3.auth.pair(ctx.t3.cli(), ask).pipe(
       Effect.map((made): Paired => ({ available: true, kind, ...made })),
       Effect.catch((e) => Effect.succeed<Paired>({ available: false, reason: e.why })),
@@ -76,7 +79,7 @@ export function browserSession(
 ): Effect.Effect<string[]> {
   return Effect.suspend(() => {
     const base = ctx.env.t3Mcp.replace(/\/mcp$/, '');
-    const ask = { ttl: TTL.browser, label: 'Browser', baseUrl: base };
+    const ask = { ttl: TTL.browser, label: 'Browser', baseUrl: base, connect: mayConnect(ctx) };
     const mint = (): Promise<string> => run(ctx.t3.auth.pair(ctx.t3.cli(), ask).pipe(Effect.map((made) => made.token)));
     return ctx.t3.auth.signIn(base, browser, mint, io).pipe(Effect.catch(() => Effect.succeed([] as string[])));
   });

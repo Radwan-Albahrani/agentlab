@@ -87,6 +87,20 @@ describe('pairing', () => {
     expect(ctx.sh.execs[0]?.opts).toMatchObject({ cwd: ctx.env.workspace, timeoutMs: 30_000 });
   });
 
+  test('a device may change T3 Connect only where the admin allows the agent T3 Connect', async () => {
+    for (const [allowed, may] of [
+      ['', false],
+      ['publish', true],
+      ['1', true],
+    ] as const) {
+      const ctx = t3();
+      ctx.env.t3Connect = allowed;
+      answering(ctx, { 'pairing create': made() });
+      await pairing.pair(ctx, 'browser', 'my laptop');
+      expect([allowed, ran(ctx)[0]?.includes('relay:configure')]).toEqual([allowed, may]);
+    }
+  });
+
   test('the app needs a pair host, except on a tailnet', async () => {
     const ctx = t3();
     answering(ctx, { 'pairing create': made() });

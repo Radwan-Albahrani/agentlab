@@ -26,7 +26,7 @@ const outcome = <A, E extends { _tag: string; why: string }>(work: Effect.Effect
     ),
   );
 
-const ASK = { ttl: '5m', label: 'Browser', baseUrl: 'https://agents.example.com' };
+const ASK = { ttl: '5m', label: 'Browser', baseUrl: 'https://agents.example.com', connect: false };
 
 describe('pairing links', () => {
   test("one `t3 auth pairing create`, and T3's link, else one on the base URL", async () => {
@@ -59,6 +59,16 @@ describe('pairing links', () => {
       stdout: `warming up\n${JSON.stringify({ credential: 'c', pairUrl: 'https://x/p' })}`,
     }));
     expect((await Effect.runPromise(pair(own, ASK))).url).toBe('https://x/p');
+  });
+
+  test('a device that may change T3 Connect gets that scope beside every one T3 gives by default', async () => {
+    const cli = fakeCli(() => ({ stdout: JSON.stringify({ token: 'tok' }) }));
+    await Effect.runPromise(pair(cli, { ...ASK, connect: true }));
+    const argv = cli.ran[0]?.argv ?? [];
+    const scopes = argv.filter((_, i) => argv[i - 1] === '--scope');
+    expect(scopes).toHaveLength(17);
+    expect(scopes).toContain('orchestration:operate');
+    expect(scopes.at(-1)).toBe('relay:configure');
   });
 
   test('a refusal carries what T3 said; a timeout or a stopped server is unreachable', async () => {
