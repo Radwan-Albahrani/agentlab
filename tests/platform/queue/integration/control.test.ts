@@ -356,14 +356,17 @@ describe.skipIf(!socket)('job controls on a real queue', () => {
 
   test('a job that does all of its work each time clears its earlier failures once one goes fine, and no other job’s', async () => {
     const { name, queue, work } = fresh();
-    const build = defineJob({ ...work, name: 'build', whole: true });
+    const build = defineJob({ ...work, link: () => undefined, name: 'build', whole: true });
     const go = { fail: true };
-    const run = async () => {
+    const run = () => {
       if (go.fail) throw new Error('patch does not apply');
+      return Promise.resolve();
     };
     open.push(workerOf(name, [handle(build, run), handle(work, run)], connection(socket)));
     const failed = async () =>
-      (await listJobs(queue, (j) => String(j.data.n), 'failed')).map((j) => `${j.name} ${j.title}`).toSorted();
+      (await listJobs(queue, (j) => String((j.data as { n: number }).n), 'failed'))
+        .map((j) => `${j.name} ${j.title}`)
+        .toSorted();
     const once = { attempts: 1 };
     await add(queue, build, { n: 1 }, once);
     await add(queue, work, { n: 2 }, once);
