@@ -138,8 +138,9 @@ export const T3_POLICY_DIR = '/etc/t3code';
 // T3 Connect's tunnel (cloudflared) dials Cloudflare's edge on this port, TCP and UDP, whatever the address.
 export const T3_CONNECT_PORT = 7844;
 
-// The rendered folder of the policy: `t3` turns T3 Connect off, `t3-open` manages nothing.
-const t3PolicyFolder = (allowed: T3Allowed): string => (allowed ? 't3-open' : 't3');
+// The rendered folder of the policy: `t3-off` turns T3 Connect off, `t3-open` manages nothing. (The `t3` of a
+// release before these is left as it is: a container still on it keeps its link until it is recreated.)
+const t3PolicyFolder = (allowed: T3Allowed): string => (allowed ? 't3-open' : 't3-off');
 
 // T3's policy file: T3 Connect off, or (when it is allowed, or only its publishing: T3's limit is all or nothing, so
 // the firewall keeps the tunnel shut) a policy that manages nothing.
@@ -1265,7 +1266,7 @@ export function allFiles(cfg: Cluster, reads: Reads): Map<string, string> {
     ['cluster.json', toJson(cfg)],
     ['edge/dynamic.yml', dump(edge(cfg), GENERATED)],
     ['firewall/agentlab.nft', firewall(cfg)],
-    ['t3/policy.json', t3Policy(false)],
+    ['t3-off/policy.json', t3Policy(false)],
     ['t3-open/policy.json', t3Policy(true)],
   ]);
   for (const [stack, [kind, key]] of stacks(cfg)) {

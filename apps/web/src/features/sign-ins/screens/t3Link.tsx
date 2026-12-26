@@ -67,9 +67,11 @@ function AgentLink({ name }: { name: string }) {
   const { data: link, isError } = useT3Link(name);
   const act = useAct();
   const [open, setOpen] = useState(false);
+  const [asked, setAsked] = useState<How>('publish'); // what Try again asks for
   const send = (body: T3LinkAct, confirm?: Parameters<typeof act>[2]) =>
     act(`/api/agents/${name}/t3-connect`, body, { refusal: true, ...confirm });
   const connect = async (how: How) => {
+    setAsked(how);
     const confirm =
       how === 'remote'
         ? { confirm: { title: 'Allow remote access?', text: REMOTE_WARNING, confirm: 'Connect' } }
@@ -113,7 +115,7 @@ function AgentLink({ name }: { name: string }) {
             void send({ action: 'cancel' });
             setOpen(false);
           }}
-          onRetry={() => void connect('publish')}
+          onRetry={() => void connect(asked)}
         />
       )}
     </>

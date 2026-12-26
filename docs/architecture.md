@@ -505,7 +505,7 @@ the file system has it. Secrets of another person's companion or channel are not
    - **T3's managed policy.** The image ships `/etc/t3code/policy.json` (root-owned, 0644, the agent user can't write
      it): `{"schemaVersion": 1, "organization": "agentlab", "limits": {"connect": false}}`, and nothing else, so no other
      T3 behaviour changes. T3 reads it at its start and enforces it for every client. Every agent also mounts one of two
-     rendered folders read-only over `/etc/t3code` (`<data>/rendered/t3`, the same text, or `rendered/t3-open`, a policy
+     rendered folders read-only over `/etc/t3code` (`<data>/rendered/t3-off`, the same text, or `rendered/t3-open`, a policy
      that manages nothing) by its effective value, so an agent on its own image gets it too. The value reaches the
      container as `AGENTLAB_T3_CONNECT`, so a change recreates, at once, the containers of only the agents whose value
      changed: a running chat stops, T3 picks it up again, and the hub says so before an admin confirms. T3 refuses to
