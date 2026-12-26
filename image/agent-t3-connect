@@ -2,12 +2,15 @@
 # T3 Connect (T3's cloud relay, which skips the gate) is off in every agent unless the cluster allows it ([t3] connect,
 # AGENTLAB_T3_CONNECT). T3 enforces that from /etc/t3code/policy.json; this does what the policy can't: it revokes the
 # devices T3 Connect already trusted, and keeps what the hub shows in ~/.config/agent/t3-connect.json (T3 Connect on or
-# off, allowed by the cluster, devices revoked since this started). Its log never names a device.
+# off, allowed by the cluster, devices revoked since this started). Its log never names a device. "publish" allows only
+# sending agent activity (phone notifications): the firewall keeps the tunnel shut, and the devices are revoked here too.
 STATE=${T3_CONNECT_STATE:-${HOME}/.config/agent/t3-connect.json}
 EVERY=${T3_CONNECT_EVERY:-300}      # seconds between looks
 RETRY=${T3_CONNECT_RETRY:-10}       # seconds before asking again while T3's CLI does not answer
 allowed=false
 [ -n "${AGENTLAB_T3_CONNECT:-}" ] && allowed=true
+publish=false
+[ "${AGENTLAB_T3_CONNECT:-}" = publish ] && publish=true
 
 log() { echo "[t3-connect $(date +%T)] $*"; }
 
@@ -32,6 +35,8 @@ write_state() {
 
 revoked=0
 first=true
+off=off
+${publish} && off="for notifications only"
 
 # look: one pass; fails when T3's CLI does not answer yet.
 look() {
@@ -39,12 +44,12 @@ look() {
   status=$(t3 status --json 2>/dev/null) || return 1
   on=$(jq -r 'if .connect.enabled == true then "true" else "false" end' <<<"${status}" 2>/dev/null) || return 1
   [ -n "${on}" ] || return 1
-  if ${allowed}; then
+  if ${allowed} && ! ${publish}; then
     ${first} && log "T3 Connect is allowed by the cluster ([t3] connect = true)"
   else
     n=$(revoke_all) || return 1
     revoked=$((revoked + n))
-    if ${first} || [ "${n}" -gt 0 ]; then log "T3 Connect is off for this cluster: revoked ${n} device(s)"; fi
+    if ${first} || [ "${n}" -gt 0 ]; then log "T3 Connect is ${off} for this cluster: revoked ${n} device(s)"; fi
   fi
   first=false
   write_state "${on}"

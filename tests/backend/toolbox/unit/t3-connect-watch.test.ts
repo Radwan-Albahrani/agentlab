@@ -120,6 +120,14 @@ test('with T3 Connect allowed by the cluster, it revokes nothing and reports it 
   expect(got.state).toEqual({ on: true, allowed: true, revoked: 0 });
 });
 
+test('allowed for notifications only, it still revokes every device, and reports it as allowed', async () => {
+  fakeT3(ON, ['K7QM-2XFD']);
+  const got = await watch({ AGENTLAB_T3_CONNECT: 'publish' });
+  expect(got.revoked).toEqual(['K7QM-2XFD']);
+  expect(got.log).toContain('T3 Connect is for notifications only for this cluster: revoked 1 device(s)');
+  expect(got.state).toEqual({ on: true, allowed: true, revoked: 1 });
+});
+
 test('while T3’s CLI does not answer it writes no state and revokes nothing', async () => {
   writeFileSync(join(dir, 'bin', 't3'), '#!/bin/sh\nexit 1\n');
   chmodSync(join(dir, 'bin', 't3'), 0o755);

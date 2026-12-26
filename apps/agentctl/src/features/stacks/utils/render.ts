@@ -136,7 +136,8 @@ export const T3_POLICY_DIR = '/etc/t3code';
 // T3 Connect's tunnel (cloudflared) dials Cloudflare's edge on this port, TCP and UDP, whatever the address.
 export const T3_CONNECT_PORT = 7844;
 
-// T3's policy file: T3 Connect off, or (when the cluster allows it) a policy that manages nothing.
+// T3's policy file: T3 Connect off, or (when the cluster allows it, or only its publishing: T3's limit is all or nothing,
+// so the firewall keeps the tunnel shut) a policy that manages nothing.
 export function t3Policy(cfg: Cluster): string {
   const policy = {
     schemaVersion: 1,
@@ -726,7 +727,7 @@ export function agent(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
     AGENTLAB_UPDATE_WAIT_HOURS: g(cfg.updates.wait_hours),
     AGENTLAB_ON_BUSY: cfg.updates.on_busy,
     // whether the cluster allows T3 Connect: a change recreates the container, so T3 starts on the new policy
-    AGENTLAB_T3_CONNECT: cfg.t3.connect ? '1' : '',
+    AGENTLAB_T3_CONNECT: cfg.t3.connect === 'publish' ? 'publish' : cfg.t3.connect ? '1' : '',
     TZ: cfg.timezone,
   };
   const devices = ['/dev/fuse', '/dev/net/tun'];
@@ -1209,7 +1210,7 @@ export function firewall(cfg: Cluster): string {
   }
   // T3 Connect: its tunnel leaves an agent on one port (the relay's own name shares Cloudflare's addresses with
   // ordinary websites, so no address list could name it), which agents may not use unless the cluster allows T3 Connect.
-  if (!cfg.t3.connect) {
+  if (cfg.t3.connect !== true) {
     forward +=
       `        ip saddr @agents meta l4proto { tcp, udp } th dport ${T3_CONNECT_PORT} counter drop ` +
       'comment "T3 Connect: its tunnel is off unless [t3] connect = true"\n';

@@ -213,6 +213,8 @@ project = "agentlab"
 [t3]
 # true: agents may use T3 Connect (T3's cloud relay). Off by default: it reaches an agent through a personal T3 account,
 # skipping the gate (your sign-in, WARP posture, per-person rules, revocation and the audit log). Takes effect at the next apply.
+# "publish": only T3's phone notifications and Live Activities, with no way in: each person runs
+# `t3 connect link --publish-only` and then `t3 connect publish` in their agent's terminal. Chat and project titles go to T3's relay.
 connect = false
 
 [companion_policy] # each agent creates and controls its own companions

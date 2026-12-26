@@ -268,7 +268,9 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
   },
   android: { enabled: false, system_image: 'system-images;android-35;google_apis;x86_64' },
   gpu: { enabled: false }, // true lets agents' Chrome draw on the PC's graphics card (WSL only)
-  t3: { connect: false }, // true lets agents use T3 Connect (T3's cloud relay), which skips every agentlab sign-in rule
+  // true lets agents use T3 Connect (T3's cloud relay), which skips every agentlab sign-in rule; "publish" only lets them
+  // send agent activity through it (phone notifications, Live Activities), with its tunnel shut
+  t3: { connect: false },
   backups: { enabled: true, keep_days: 14, time: '03:30', recipient: '' }, // recipient '': sets are not encrypted
   alerts: { watchdog_log: '' }, // '' : no out-of-band watchdog log to report firings from
   cloudflare: { account_id: '', zone: '', api_token_file: '', acme_token_file: '', protocol: 'http2' },
@@ -846,7 +848,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   const gpu = section(raw['gpu'] ?? {}, 'gpu', problems);
   if (typeof gpu['enabled'] !== 'boolean') problems.push('[gpu] enabled must be true or false');
   const t3 = section(raw['t3'] ?? {}, 't3', problems);
-  if (typeof t3['connect'] !== 'boolean') problems.push('[t3] connect must be true or false');
+  const connect = t3['connect'] === 'publish' || t3['connect'] === true ? t3['connect'] : false;
+  if (connect !== t3['connect']) problems.push('[t3] connect must be true, false or "publish"');
   const backups = section(raw['backups'] ?? {}, 'backups', problems);
   const alerts = section(raw['alerts'] ?? {}, 'alerts', problems);
   const watchdogLog = str(alerts['watchdog_log']);
@@ -1287,7 +1290,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     },
     android: { enabled: Boolean(android['enabled']), system_image: str(android['system_image']) },
     gpu: { enabled: gpu['enabled'] === true },
-    t3: { connect: t3['connect'] === true },
+    t3: { connect },
     backups: {
       enabled: backups['enabled'] as boolean,
       keep_days: backups['keep_days'] as number,

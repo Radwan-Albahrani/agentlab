@@ -39,7 +39,9 @@ setting changes. Validate a change with `t3 policy check image/t3-policy.json` (
 policy it can't read, so keep it to what the oldest T3 we run knows: `limits.connect` is there since T3 0.1.7). T3 isn't
 in the build (the entrypoint installs it), so `tests/agentctl/stacks/unit/t3-connect.test.ts` pins the file's text.
 `[t3] connect = true` in cluster.toml lets a cluster allow it: agentctl then mounts a policy that manages nothing over
-the file (`AGENTLAB_T3_CONNECT=1`), and the watch only reports. Otherwise `agent-t3-connect` revokes every device T3
+the file (`AGENTLAB_T3_CONNECT=1`), and the watch only reports. `connect = "publish"` (`AGENTLAB_T3_CONNECT=publish`)
+mounts the same policy for T3's phone notifications and Live Activities alone: the tunnel's port stays shut and the watch
+still revokes. Otherwise `agent-t3-connect` revokes every device T3
 Connect had trusted (one log line with the count, no identities) and keeps `~/.config/agent/t3-connect.json`, which the
 hub's card and `agentctl doctor` warn from. The host's firewall also drops an agent's traffic to port 7844, T3 Connect's
 tunnel.
@@ -258,7 +260,7 @@ on stderr before the command's output.
 | `AGENTLAB_PAIR_HOST`                                                                          | compose            | this agent's host for the T3 app (empty: app pairing unavailable, except on a tailnet)                             |
 | `AGENTLAB_PUBLISHED`, `AGENTLAB_PUBLISHED_HUB`                                                | compose            | one-person setups: the host ports its tools (`t3=7101,...`) and the hub are published on, for links                |
 | `AGENTLAB_WAIT_NETWORK`                                                                       | compose            | Coolify only: the entrypoint waits until this is the container's only address                                      |
-| `AGENTLAB_T3_CONNECT`                                                                         | compose            | `1` when the cluster allows T3 Connect (`[t3] connect = true`); empty: it is off                                   |
+| `AGENTLAB_T3_CONNECT`                                                                         | compose            | `1` when the cluster allows T3 Connect (`[t3] connect = true`), `publish` for its notifications only; empty: it is off |
 | `ANDROID_ENABLED`                                                                             | compose            | `1` to offer the emulator (also needs `/dev/kvm` and the shared SDK)                                               |
 | `ANDROID_SYSTEM_IMAGE`                                                                        | compose            | SDK package of the phone image, default `system-images;android-35;google_apis;x86_64`                              |
 | `TZ`                                                                                          | compose            | time zone                                                                                                          |

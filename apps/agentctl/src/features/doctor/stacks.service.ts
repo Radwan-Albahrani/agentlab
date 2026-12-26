@@ -102,7 +102,7 @@ export class DoctorStacksService extends Context.Service<DoctorStacksService, Do
             on
               ? `${a.id}: T3 Connect is on, and [t3] connect is off: it reaches the agent without the gate`
               : `${a.id}: T3 Connect is off`,
-            'agentctl update --resume (the agent restarts on the cluster’s T3 policy), or [t3] connect = true to allow it',
+            'agentctl update --resume (the agent restarts on the cluster’s T3 policy), or [t3] connect = "publish" (notifications only) or true to allow it',
             'warning',
           );
         }

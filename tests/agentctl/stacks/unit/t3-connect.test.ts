@@ -21,6 +21,7 @@ const REPO = `${import.meta.dir}/../../../..`;
 const image = (name: string): string => readFileSync(`${REPO}/image/${name}`, 'utf8');
 const rendering: typeof StacksRenderService.Service = stacksOver(utilWith()).render;
 const allowed = (): config.Cluster => resolve(BASE, { t3__connect: true });
+const publishing = (): config.Cluster => resolve(BASE, { t3__connect: 'publish' });
 
 describe('[t3] connect', () => {
   test('is off unless the cluster says true, and says so in cluster.json', () => {
@@ -30,7 +31,14 @@ describe('[t3] connect', () => {
     expect(json.t3).toEqual({ connect: false });
   });
 
-  test('takes true or false only, and no other key', () => {
+  test('"publish" allows only the publishing: T3’s policy lets it link, and the tunnel stays shut', () => {
+    const cfg = publishing();
+    expect(cfg.t3.connect).toBe('publish');
+    expect(render.t3Policy(cfg)).toBe(render.t3Policy(allowed()));
+    expect(render.firewall(cfg)).toBe(render.firewall(resolve(BASE)));
+  });
+
+  test('takes true, false or "publish" only, and no other key', () => {
     for (const bad of ['yes', 1, 'true']) expect(problems(BASE, { t3__connect: bad })).toContain('[t3] connect');
     expect(problems(BASE, { t3__relay: true })).toContain("unknown key 'relay'");
   });
@@ -69,6 +77,7 @@ describe('the policy T3 reads at its start', () => {
     };
     expect(env(resolve(BASE))).toBe('');
     expect(env(allowed())).toBe('1');
+    expect(env(publishing())).toBe('publish');
   });
 });
 
