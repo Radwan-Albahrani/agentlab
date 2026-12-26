@@ -644,6 +644,9 @@ pairing create --ttl 5m`), redeems it with T3 (`POST /api/auth/browser-session`,
    `agentctl host-agent pair`, run as the host agent) go through `@agentlab/t3/auth` alone, with typed errors and one
    wide event per call; `scripts/boundaries.ts` refuses `t3 auth` calls, T3's session cookie and its auth endpoints
    anywhere else.
+   A device paired from the hub may also change T3 Connect's settings in the T3 app (`relay:configure`), where the admin
+   allows this agent T3 Connect; the policy and the firewall still decide what works. The host agent's devices never may.
+   T3 can't add a scope to a paired device, so one paired before has to pair again.
 
 ## Companions the agent can change
 
