@@ -19,22 +19,23 @@ export interface Turn extends Omit<TurnRead, 'requested' | 'limit' | 'ran'> {
 }
 
 // Who stopped a run that was cancelled or interrupted at `ended` (epoch ms), judged at `now`. restart: when the running
-// T3 server started (0: unknown); requested: when the run was asked for, when known (a cut run was live before the
-// start). A restart's cut ends within RESTART_CUT_MS of the start; a stop after the start and under RESTART_CUT_MS ago
-// is unsure, since a restart T3 has not written its new start for yet looks the same. Anything else is the owner's.
+// T3 server started (0: none runs, as T3 removes its start when it stops); requested: when the run was asked for, when
+// known (a cut run was live before the start). A restart's cut ends within RESTART_CUT_MS of the start; a stop after the
+// start and under RESTART_CUT_MS ago, or any while no T3 runs, is unsure: a restart whose new start is not written yet
+// looks the same. Anything else is the owner's.
 export function stopCause(
   stop: { ended: number; requested?: number },
   restart: number,
   now: number,
 ): 'restart' | 'owner' | 'unsure' {
-  if (restart <= 0 || stop.ended <= 0) return 'owner';
+  if (stop.ended <= 0) return 'owner';
   const live = stop.requested === undefined || stop.requested < restart;
   if (live && Math.abs(stop.ended - restart) <= RESTART_CUT_MS) return 'restart';
-  return tooFresh(stop.ended, restart, now) ? 'unsure' : 'owner';
+  return cantTell(stop.ended, restart, now) ? 'unsure' : 'owner';
 }
 
-function tooFresh(ended: number, restart: number, now: number): boolean {
-  return restart > 0 && ended > restart && now - ended < RESTART_CUT_MS;
+function cantTell(ended: number, restart: number, now: number): boolean {
+  return restart <= 0 || (ended > restart && now - ended < RESTART_CUT_MS);
 }
 
 export interface NewestRun {
@@ -58,10 +59,10 @@ export function endedHow(run: NewestRun, restart: number, limit = false): TurnEn
 export function endedBy(turn: Pick<Turn, 'state' | 'ended'>, restart: number, now: number): EndedBy {
   if (turn.state === 'restart_cut') return 'restart';
   if (turn.state !== 'owner_stopped') return 'finished';
-  return tooFresh(turn.ended, restart, now) ? 'unsure' : 'owner';
+  return cantTell(turn.ended, restart, now) ? 'unsure' : 'owner';
 }
 
-// The turn a read shows, with how its newest run ended. restart: when the running T3 server started (0: unknown).
+// The turn a read shows, with how its newest run ended. restart: when the running T3 server started (0: none runs).
 export function turnOf(read: TurnRead, restart: number): Turn {
   const { requested, limit, ran, ...base } = read;
   if (base.going.length) return { state: 'running', ...base };

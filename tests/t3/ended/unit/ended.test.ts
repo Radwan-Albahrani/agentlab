@@ -34,10 +34,10 @@ describe('how a run ended', () => {
 describe('who ended a turn', () => {
   const stop = (ended: number) => ({ state: 'owner_stopped' as const, ended });
 
-  test('a stop after T3’s start and under RESTART_CUT_MS ago is unsure; later, or with no start known, the owner', () => {
+  test('a stop after T3’s start and under RESTART_CUT_MS ago, or while no T3 runs, is unsure; later, the owner', () => {
     expect(endedBy(stop(START + s(10)), START, START + s(11))).toBe('unsure');
     expect(endedBy(stop(START + s(10)), START, START + s(10) + RESTART_CUT_MS)).toBe('owner');
-    expect(endedBy(stop(START + s(10)), 0, START + s(11))).toBe('owner');
+    expect(endedBy(stop(START + s(10)), 0, START + s(11))).toBe('unsure');
     expect(endedBy(stop(START - s(10)), START, START + s(1))).toBe('owner');
   });
 
@@ -61,9 +61,9 @@ describe('who stopped a run, when only its end is known (the companion’s inter
     );
   });
 
-  test('long before the start, or with no start known, is the owner', () => {
+  test('long before the start is the owner; while no T3 runs (it is restarting) is unsure', () => {
     expect(stopCause({ ended: START - RESTART_CUT_MS - 1 }, START, START + 1)).toBe('owner');
-    expect(stopCause({ ended: START + s(5) }, 0, START + s(6))).toBe('owner');
+    expect(stopCause({ ended: START + s(5) }, 0, START + s(6))).toBe('unsure');
   });
 
   test('a run asked after the start is never the restart’s, however close its stop', () => {

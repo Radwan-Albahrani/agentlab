@@ -1,6 +1,7 @@
 // One named regression per Docket bug the state machines were built to rule out (the design doc's §6), on the core's
 // fake services. The companion's and the hub's halves live with their code.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { RESTART_CUT_MS } from '@agentlab/t3';
 import { SEND_BACKS } from '#backend/src/features/runs/machine.ts';
 import { decide, startRun, stopRun } from '#backend/src/features/runs/utils/owner-events.ts';
 import { approved, toReview } from '#tests/support/accounts/flows.ts';
@@ -173,7 +174,7 @@ describe('Docket bugs', () => {
     const w = await world();
     await working(w);
     w.t3.ownerStops('t1');
-    await w.look();
+    await w.later(RESTART_CUT_MS); // surely not a restart's cut
     const sent = w.t3.messages.length;
     await w.later('3 hours');
     expect(w.t3.messages.length).toBe(sent);
@@ -188,7 +189,7 @@ describe('Docket bugs', () => {
     const w = await world();
     await toReview(w);
     w.t3.ownerStops('t2');
-    await w.look();
+    await w.later(RESTART_CUT_MS); // surely not a restart's cut
     const sent = w.t3.messages.length;
     await w.later('3 hours');
     expect(w.t3.messages.length).toBe(sent);

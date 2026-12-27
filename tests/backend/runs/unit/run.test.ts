@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test
 import { eq } from 'drizzle-orm';
 import { HALT_CHECK_MS, HALT_TRIES } from '@agentlab/core/docket-model';
 import { HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
+import { RESTART_CUT_MS } from '@agentlab/t3';
 import { effects } from '#tests/support/accounts/tables.ts';
 import {
   fixPrompt,
@@ -213,7 +214,7 @@ describe('a turn T3 cut or its owner stopped', () => {
     const w = await world();
     await planning(w);
     w.t3.ownerStops('t1');
-    await w.later('1 minute');
+    await w.later(RESTART_CUT_MS + MINUTE_MS);
     expect(w.link.lastAsk()?.kind).toBe('stalled');
     w.t3.ownerWrites('t1'); // the owner wrote in the chat in T3
     await w.later('1 minute');
@@ -230,7 +231,7 @@ describe('a turn T3 cut or its owner stopped', () => {
     const w = await world();
     await planning(w);
     w.t3.ownerStops('t1');
-    await w.later('1 minute');
+    await w.later(RESTART_CUT_MS + MINUTE_MS);
     expect(w.loaded()?.snapshot.context.hold).toBe('owner');
     return w;
   }
