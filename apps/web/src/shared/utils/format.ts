@@ -32,6 +32,9 @@ export function agoShort(t: number | null | undefined, now = Date.now()): string
   return MONTH_DAY.format(at(t));
 }
 
+/** "Dec 1, 2:05 PM": the day and time of something recent, short enough for a phone's row. */
+export const dayAndTime = (t: number) => `${MONTH_DAY.format(at(t))}, ${TIME.format(at(t))}`;
+
 /** "Dec 1, 2026, 2:05 PM": the whole time, for a tap on a relative one. */
 export const exact = (t: number) => DATE_TIME.format(at(t));
 
