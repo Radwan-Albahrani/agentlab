@@ -311,7 +311,9 @@ describe('shared builds through the link', () => {
       command('sam-two', ['get', KEY, '-o', join(root, 'c3'), '--repo', REPO, '--claim'], 'chat-1'),
     ]);
     expect(askers.map((a) => a.code).sort((a, b) => a - b)).toEqual([3, 4, 4]);
-    const waiting = get('sam-two', KEY, join(root, 'waited'), '--wait', '1');
+    // a chat that asked for no claim: any of the three may hold it
+    const wait = ['get', KEY, '-o', join(root, 'waited'), '--repo', REPO, '--wait', '1'];
+    const waiting = command('sam-two', wait, 'chat-3');
     await Bun.sleep(100);
     expect((await put('sam', KEY, file.path)).code).toBe(0);
     expect((await waiting).code).toBe(0);
