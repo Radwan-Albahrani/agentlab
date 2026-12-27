@@ -275,7 +275,7 @@ function ownPlanPrompt(d: PipelineDeps, runId: string, task: string, facts: Fact
   );
 }
 
-// A plan as the run asks its owner about it: the risk and its reasons apart from the numbered steps, then the parts.
+// A plan as the run asks its owner about it: the risk, what it does (the numbered steps, then the parts), then why.
 export function planText({ risk, reasons, plan, parts }: Pick<Facts, 'risk' | 'reasons' | 'plan' | 'parts'>): string {
   const indented = (s: string) => s.replaceAll('\n', '\n   ');
   const why = reasons.map((r) => `- ${indented(r)}`).join('\n');
@@ -284,7 +284,7 @@ export function planText({ risk, reasons, plan, parts }: Pick<Facts, 'risk' | 'r
     ? `In ${parts.length} pull requests (the later ones become sub-issues on your OK):\n\n` +
       parts.map((p, i) => `- Part ${i + 1}, ${p.title}: steps ${p.steps.join(', ')}`).join('\n')
     : '';
-  return clipWords([`Risk: ${risk}`, why, steps, split].filter(Boolean).join('\n\n'), ASK_MAX);
+  return clipWords([`Risk: ${risk}`, steps, split, why && `Why:\n\n${why}`].filter(Boolean).join('\n\n'), ASK_MAX);
 }
 
 // The plan steps this run must hand over, numbered as the plan numbers them.

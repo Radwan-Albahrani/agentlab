@@ -127,6 +127,8 @@ export interface DecisionCardProps {
   asks?: boolean;
   /** What `out` is, when it neither goes out nor asks: "Plan". */
   label?: string;
+  /** A change may take a few lines (2,000 characters); else it is one short line. */
+  longChange?: boolean;
   /** It goes out to Slack, written in Slack's markup: drawn as Slack draws it. Else it is Markdown. */
   slack?: boolean;
   yes: string;
@@ -247,19 +249,37 @@ export function DecisionCard(p: DecisionCardProps) {
           <label htmlFor={field} {...stylex.props(styles.outLabel)}>
             What to change
           </label>
-          <input
-            id={field}
-            // eslint-disable-next-line jsx-a11y/no-autofocus -- the field is what Change… opened
-            autoFocus
-            enterKeyHint="send"
-            maxLength={500}
-            placeholder="Shorter, and mention the release date"
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-            }}
-            {...stylex.props(styles.field)}
-          />
+          {p.longChange ? (
+            <textarea
+              id={field}
+              // eslint-disable-next-line jsx-a11y/no-autofocus -- the field is what Change… opened
+              autoFocus
+              maxLength={2000}
+              placeholder="What should be different, and why"
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit();
+              }}
+              {...stylex.props(styles.field, styles.answer)}
+            />
+          ) : (
+            <input
+              id={field}
+              // eslint-disable-next-line jsx-a11y/no-autofocus -- the field is what Change… opened
+              autoFocus
+              enterKeyHint="send"
+              maxLength={500}
+              placeholder="Shorter, and mention the release date"
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+              }}
+              {...stylex.props(styles.field)}
+            />
+          )}
           <div {...stylex.props(styles.actions)}>
             <Button type="submit" variant="filled" loading={p.state === 'submitting'} disabled={!text.trim()}>
               Send change

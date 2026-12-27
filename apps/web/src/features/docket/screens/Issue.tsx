@@ -765,6 +765,7 @@ export function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; a
       yes={words.yes}
       no={words.no}
       canChange={a.kind === 'plan'}
+      longChange
       label={a.kind === 'plan' ? 'Plan' : undefined}
       state={state}
       error={error}
