@@ -88,6 +88,8 @@ const styles = stylex.create({
   error: { margin: 0, fontSize: type.footnote, color: colors.bad },
   // Change…: one line back to the companion
   change: { display: 'grid', gap: space.sm },
+  // a line of its own among the actions
+  line: { display: 'flex', flexBasis: '100%' },
   // a choice that goes with the change, in a well like the field's
   option: { borderRadius: radius.sm, backgroundColor: colors.sunk, overflow: 'hidden' },
   field: {
@@ -133,6 +135,8 @@ export interface DecisionCardProps {
   longChange?: boolean;
   /** A change can ask for the strongest model: a switch under the field. */
   offersStrongest?: boolean;
+  /** A choice that goes with the yes, above the buttons. */
+  option?: ReactNode;
   /** It goes out to Slack, written in Slack's markup: drawn as Slack draws it. Else it is Markdown. */
   slack?: boolean;
   yes: string;
@@ -307,6 +311,7 @@ export function DecisionCard(p: DecisionCardProps) {
         </form>
       ) : (
         <div {...stylex.props(styles.actions)}>
+          {p.option && p.state === 'waiting' && <div {...stylex.props(styles.line)}>{p.option}</div>}
           {p.state === 'failed' ? (
             <Button variant="filled" onClick={p.onRetry}>
               Try again

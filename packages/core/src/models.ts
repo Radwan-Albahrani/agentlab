@@ -52,7 +52,7 @@ export const ModelSettings = z.object({
       helpers: z.enum(TIERS).default('standard'), // delegates, subagents, child threads, workflow steps
       triage: z.enum(TIERS).default('quick'), // classify, sort, short checks
       leafy: z.enum(TIERS).default('standard'), // the companions' tasks
-      docket: z.enum(TIERS).default('standard'), // Docket runs
+      docket: z.enum(['auto', ...TIERS]).default('auto'), // Docket runs; auto: by each plan's complexity
       // orchestrator: the deep tier leads and delegates down; ladder: sized on the cheap ladder, the standard tier leads
       reviews: z.enum(['orchestrator', 'ladder', ...TIERS]).default('orchestrator'),
     })
@@ -66,6 +66,16 @@ export const ModelSettings = z.object({
 });
 export type ModelSettings = z.infer<typeof ModelSettings>;
 export const DEFAULT_SETTINGS: ModelSettings = ModelSettings.parse({ version: 2 });
+
+// How hard a piece of work is, apart from its risk, and the tier that does it on 'auto'. mechanical: a simple change
+// that tests already cover.
+export const COMPLEXITY = ['simple', 'normal', 'hard'] as const;
+export type Complexity = (typeof COMPLEXITY)[number];
+
+export function tierFor(complexity: Complexity, mechanical = false): Tier {
+  if (complexity === 'hard') return 'deep';
+  return complexity === 'simple' && mechanical ? 'quick' : 'standard';
+}
 
 // The effort level a relative effort means for a model; the tier's own (its pinned level, else the model's default)
 // when none is asked for.

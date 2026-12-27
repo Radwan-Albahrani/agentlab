@@ -11,7 +11,7 @@ export const USE_WORDS: Record<Use, { title: string; detail: string }> = {
   helpers: { title: 'Helpers', detail: 'Subagents and child chats' },
   triage: { title: 'Triage', detail: 'Quick questions and sorting' },
   leafy: { title: 'Companion tasks', detail: 'What your companions start' },
-  docket: { title: 'Docket runs', detail: 'Issues the agent works on' },
+  docket: { title: 'Docket runs', detail: 'Hard work uses more of your limit' },
   reviews: { title: 'Reviews', detail: 'Pull request reviews' },
 };
 

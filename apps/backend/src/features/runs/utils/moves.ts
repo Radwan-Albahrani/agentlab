@@ -16,6 +16,7 @@ import {
   type PipelineSnapshot,
 } from '@/features/runs/machine.ts';
 import { restoreTurn, saveTurn, turnStep } from '@/features/runs/turn.machine.ts';
+import { TIERS } from '@agentlab/core/models';
 import { ASK_MAX } from '@agentlab/core/docket-link';
 import { CHAT_STAGES, RUN_TEXT, type Hold, type Stage } from '@agentlab/core/docket-model';
 import { clipWords } from '@agentlab/core/text-rules';
@@ -29,6 +30,7 @@ import {
   factsFrom,
   HALT_RETRY_MS,
   messageOf,
+  workTier,
   type Change,
   type Loaded,
   type PipelineDeps,
@@ -321,9 +323,13 @@ function owedRows(
     run.facts.turns[thread] = saveTurn(turn);
     const climb = run.facts.climbing;
     run.facts.climbing = null;
-    // the plan's chat was switched up: the work goes back to the run's own tier, unless it asks for more itself
-    const back = e.effect === 'goAhead' && run.facts.deep;
-    const tier = climb ? ('deep' as const) : back ? d.modelSettings().uses.docket : undefined;
+    // the go-ahead moves the chat to the work's tier; a resumed one never goes down from where it got to
+    let tier = climb?.to;
+    if (!tier && e.effect === 'goAhead' && d.modelSettings().enabled) {
+      const sized = workTier(d, run.facts);
+      const keep = run.facts.resumed && TIERS.indexOf(run.facts.tier || 'quick') > TIERS.indexOf(sized);
+      if (!keep && sized !== run.facts.tier) tier = sized;
+    }
     return [row({ ...e, to: thread, text, ...(tier ? { tier } : {}), ...(climb ? { climb } : {}) })];
   });
 }

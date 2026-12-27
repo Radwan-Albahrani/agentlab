@@ -1,5 +1,6 @@
 // What a Docket run keeps of its own besides its machine (runs.db's runs.facts): the shape of the facts, and the shape a row
 // of them can have (a run saved before a fact existed lacks it; pipeline.ts factsFrom puts it back).
+import { COMPLEXITY, TIERS } from '@agentlab/core/models';
 import { Plan } from '@agentlab/platform/review/triage';
 import { z } from 'zod';
 import { SavedTurn } from '@/features/runs/turn.machine.ts';
@@ -7,7 +8,11 @@ import { Finding, Part } from './handoff.ts';
 
 const Pr = z.object({ repo: z.string(), number: z.number(), url: z.string() });
 
-export const Climb = z.object({ by: z.enum(['chat', 'sent_back', 'owner']), why: z.string() });
+export const Climb = z.object({
+  by: z.enum(['chat', 'sent_back', 'owner']),
+  why: z.string(),
+  to: z.enum(TIERS).default('deep'),
+});
 export type Climb = z.infer<typeof Climb>;
 
 export const Facts = z.looseObject({
@@ -62,17 +67,17 @@ export const Facts = z.looseObject({
   autoTried: z.boolean(), // the low_risk rule was checked for this approval
   objections: z.array(z.string()), // why the owner sent each plan back, oldest first
   told: z.array(z.string()), // the owner's comments its work chat has been told (commentKey)
-  deep: z.boolean(), // its work chat was switched to the deep tier
-  // every climb to the deep tier: in which stage of which attempt, who asked (and why), and whether T3 switched
-  climbs: z.array(
-    z.object({
-      attempt: z.number(),
-      stage: z.string(),
-      by: z.enum(['chat', 'sent_back', 'owner']),
-      why: z.string(),
-      switched: z.boolean(),
-    }),
-  ),
+  // how hard the plan said the work is, and the steps of another size (by their 1-based number)
+  size: z.object({
+    level: z.enum(COMPLEXITY),
+    why: z.string(),
+    mechanical: z.boolean(),
+    steps: z.record(z.string(), z.enum(COMPLEXITY)),
+  }),
+  build: z.enum(['', ...TIERS]), // the tier the owner picked for the work when they OK'd the plan ('': by the plan)
+  tier: z.enum(['', ...TIERS]), // the tier its work chat is on ('': unknown, or Token efficiency mode is off)
+  // every climb to a stronger tier: in which stage of which attempt, who asked (and why), and whether T3 switched
+  climbs: z.array(Climb.extend({ attempt: z.number(), stage: z.string(), switched: z.boolean() })),
   climbing: Climb.nullable(), // a climb the message about to be owed carries out
   plainly: z.string(), // the stage a second request was already answered in ('' : none)
 });

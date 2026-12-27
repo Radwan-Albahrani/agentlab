@@ -5,6 +5,7 @@ import { openOutside } from '@/shared/api/embed';
 import { useOpenT3 } from '@/shared/api/t3';
 import { isT3Link } from '@/shared/utils/t3';
 import { clipWords, errorText, oneLine } from '@agentlab/core/text-rules';
+import type { Tier } from '@agentlab/core/models';
 import {
   useDocketAct,
   useDocketBoard,
@@ -54,6 +55,7 @@ import {
   useNow,
   AgentMark,
   BarButton,
+  ChipMenu,
   FieldRow,
   FormatBar,
   BoardGlyph,
@@ -696,6 +698,13 @@ function Description({
   );
 }
 
+const BUILD_OPTIONS = [
+  { value: 'plan' as const, label: 'Model as planned' },
+  { value: 'quick' as const, label: 'Quick model' },
+  { value: 'standard' as const, label: 'Standard model' },
+  { value: 'deep' as const, label: 'Strongest model' },
+];
+
 /** What the issue waits on its agent's owner for, decided right here by them (anyone else sees whom it waits on). A
  * merge's yes can be taken back for a few seconds. */
 export function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; act: DocketAct }) {
@@ -704,8 +713,11 @@ export function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; a
   const { undoable } = useFeedback();
   const [state, setState] = useState<'waiting' | 'sending' | 'changing' | 'submitting' | 'failed' | 'other'>('waiting');
   const [error, setError] = useState('');
+  const [build, setBuild] = useState<Tier | 'plan'>('plan');
   if (!a) return null;
   const words = ASK[a.kind];
+  // a plan says who builds it only when there is a model to pick
+  const sized = a.kind === 'plan' && a.text.includes(': built with ');
   const mine = a.to === d.me.email;
   const owner = d.members.find((m) => m.email === a.to)?.name ?? a.to;
   const agent = card.assignee?.kind === 'agent' ? card.assigneeName || card.assignee.agent : card.assigneeName;
@@ -736,7 +748,8 @@ export function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; a
     );
   const decide = (yes: boolean, text = '', strongest = false) => {
     setState(text ? 'submitting' : 'sending');
-    const input = { issue: card.id, yes, text, ...(strongest ? { strongest } : {}) };
+    const picked = yes && !text && build !== 'plan' ? { build } : {};
+    const input = { issue: card.id, yes, text, ...(strongest ? { strongest } : {}), ...picked };
     void act('decide', input, { quiet: a.kind === 'merge' && yes, rethrow: true }).then(
       () => {
         setState('other');
@@ -768,6 +781,9 @@ export function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; a
       canChange={a.kind === 'plan'}
       longChange
       offersStrongest={a.kind === 'plan'}
+      option={
+        sized && <ChipMenu label="Model for the work" value={build} options={BUILD_OPTIONS} onChange={setBuild} />
+      }
       label={a.kind === 'plan' ? 'Plan' : undefined}
       state={state}
       error={error}

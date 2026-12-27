@@ -5,6 +5,7 @@
 // Nothing here is cut without saying so.
 import { ASK_MAX } from '@agentlab/core/docket-link';
 import { PLAN_COUNT, RUN_TEXT } from '@agentlab/core/docket-model';
+import { COMPLEXITY } from '@agentlab/core/models';
 import { shortPr } from '@agentlab/core/pull-rules';
 import { clipWords } from '@agentlab/core/text-rules';
 import { escalationsOf, type Escalation } from '@agentlab/platform/review/triage';
@@ -26,12 +27,40 @@ export const PlanFile = z.object({
   touches: strings,
   // a plan that needs more than one PR: its steps (1-based) in parts, each a PR; part 1 is this run's
   parts: z
-    .array(z.object({ title: z.string().trim().min(1), steps: z.array(z.number().int().min(1)).min(1) }))
+    .array(
+      z.object({
+        title: z.string().trim().min(1),
+        steps: z.array(z.number().int().min(1)).min(1),
+        complexity: z.enum(COMPLEXITY).optional().catch(undefined),
+      }),
+    )
     .optional()
     .catch(undefined),
+  // how hard the work is, apart from its risk (missing or odd: normal), and the steps that are of another size
+  complexity: z.enum(COMPLEXITY).catch('normal'),
+  complexity_why: z
+    .string()
+    .catch('')
+    .transform((s) => clipWords(s.trim(), 120)),
+  mechanical: z.boolean().catch(false),
+  step_complexity: z
+    .record(z.string(), z.unknown())
+    .catch({})
+    .transform((all) =>
+      Object.fromEntries(
+        Object.entries(all).flatMap(([step, size]) => {
+          const read = z.enum(COMPLEXITY).safeParse(size);
+          return read.success ? [[step, read.data] as const] : [];
+        }),
+      ),
+    ),
 });
 export type PlanFile = z.infer<typeof PlanFile>;
-export const Part = z.object({ title: z.string(), steps: z.array(z.number()) });
+export const Part = z.object({
+  title: z.string(),
+  steps: z.array(z.number()),
+  complexity: z.enum(COMPLEXITY).optional(),
+});
 export type Part = z.infer<typeof Part>;
 
 // One plan step in a work hand-over: done, or moved to a new Docket issue (its identifier) with why.

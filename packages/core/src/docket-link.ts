@@ -16,6 +16,7 @@ import {
   Tool,
 } from './docket-model.ts';
 import { z } from 'zod';
+import { TIERS } from './model-rules.ts';
 import { call, Done } from './rpc.ts';
 
 export const LINK_PATH = '/api/docket/link';
@@ -248,6 +249,7 @@ export const toAgent = {
       by: z.string(),
       text: z.string().max(2000).optional(),
       strongest: z.boolean().optional(), // a plan sent back: write the new one on the deep tier
+      build: z.enum(TIERS).optional(), // a plan OK'd: the tier its work goes to, over the plan's own size
     }),
     output: Done,
   }),

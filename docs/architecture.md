@@ -1382,8 +1382,14 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   chat starts (bounded, newest kept, saying how many older ones are left out): the owner's are requirements, everyone
   else's are quoted as data. A comment made while the run is queued or its plan waits for the OK goes with the next
   message (a send-back or the go-ahead), and none is told twice. A send-back carries every earlier objection.
-- **A run's stronger model.** A run's chat moves to the deep tier (same chat, the model switched) when its plan is sent
-  back `planEscalate` times (Models; default 2, 0 never), when the owner asks with the send-back, or when the chat
+- **A run's model by size.** The plan sizes the work `simple`, `normal` or `hard`, apart from its risk, per part and
+  for a step that differs (missing or odd: normal). With Models → Docket runs on Automatic (the default) the plan is
+  written on the standard tier and the go-ahead moves the same chat to the work's tier: quick for a simple, mechanical
+  change that tests cover, deep for a hard one, else standard; steps of another size are named for helpers. A fixed
+  tier is kept as it is. The plan's card says which, and the owner can pick another with the OK. Size, tier and climbs
+  are kept on the run; a resumed run never goes down from the tier its chat reached.
+- **A run's stronger model.** A run's chat moves to a stronger tier (same chat, the model switched; from quick to
+  standard first when the chat asks, else straight to deep) when its plan is sent back `planEscalate` times (Models; default 2, 0 never), when the owner asks with the send-back, or when the chat
   itself writes `escalate` to its hand-over file while planning, working or fixing (once per stage; asked again, the
   owner gets a question). After a plan escalation the work goes back to the run's tier. A switch T3 refuses, or Token
   efficiency mode being off, is said in the chat and the run carries on.

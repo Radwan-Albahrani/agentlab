@@ -23,6 +23,8 @@ import { handoverOver, ReviewsService } from '@/features/reviews/index.ts';
 import {
   canClimb,
   chatOf,
+  climbTo,
+  sizeLine,
   folder,
   CI_WAITS,
   holdText,
@@ -130,13 +132,13 @@ function queued(d: PipelineDeps, runId: string, run: Loaded): Look {
         {
           detail: `Back in the chat that holds its plan, to ${words}`,
           picked: facts.picked,
-          ask: { kind: 'plan', text: planText(facts) },
+          ask: { kind: 'plan', text: planText(facts, sizeLine(d, facts)) },
         },
         (f, chats) => {
           const { project, picked, plan: steps, parts, risk, reasons, touches } = facts;
           Object.assign(f, { project, picked, plan: steps, parts, risk, reasons, touches, resumed: true });
-          const { objections, told, deep, climbs } = facts; // what its chat was told and runs on
-          Object.assign(f, { objections, told, deep, climbs });
+          const { objections, told, size, build, tier, climbs } = facts; // what its chat was told and runs on
+          Object.assign(f, { objections, told, size, build, tier, climbs });
           Object.assign(f, { approved: back.approved, turns: {}, holding: '' });
           Object.assign(chats, { work: back.thread, plan: '' }); // its plan is in the chat it went back to
           f.branch = facts.branch; // its chat's worktree stays on it, whatever the issue is called now
@@ -397,18 +399,16 @@ function handedOver(
     const stronger = stage === 'reviewing' ? '' : askedStronger(got);
     if (stronger) {
       const attempt = run.snapshot.context.attempt;
-      const tried = run.facts.climbs.some((c) => c.attempt === attempt && c.stage === stage);
+      // a step up from the quick tier may be followed by one more, to the top, in the same stage
+      const tried = run.facts.climbs.some(
+        (c) => c.attempt === attempt && c.stage === stage && (c.to === 'deep' || !c.switched),
+      );
       if (canClimb(d, run.facts) && !tried) {
-        yield* event(
-          { type: 'asked_stronger' },
-          {
-            detail: `The chat asked for the strongest model: ${stronger}`,
-            climbed: `The chat asked for the strongest model: ${stronger}`,
-          },
-          (f) => {
-            f.climbing = { by: 'chat', why: stronger };
-          },
-        );
+        const to = climbTo(run.facts, 'chat');
+        const said = `The chat asked for ${to === 'deep' ? 'the strongest' : 'a stronger'} model: ${stronger}`;
+        yield* event({ type: 'asked_stronger' }, { detail: said, climbed: said }, (f) => {
+          f.climbing = { by: 'chat', why: stronger, to };
+        });
         return yield* done;
       }
       // asked before, or it has it already: told once plainly, then the owner is asked, never round and round
@@ -460,8 +460,24 @@ function handedOver(
       }
       const p = plan.plan;
       const parts = run.dispatch.followed === undefined ? plan.parts : []; // a followed run does it all
-      const facts = { ...run.facts, plan: p.plan, risk: p.risk, reasons: p.reasons, touches: p.touches, parts };
-      const text = planText(facts);
+      // the size of this run's part, else of the whole plan
+      const size = {
+        level: parts[0]?.complexity ?? p.complexity,
+        why: p.complexity_why,
+        mechanical: p.mechanical,
+        steps: p.step_complexity,
+      };
+      const read = {
+        plan: p.plan,
+        risk: p.risk,
+        reasons: p.reasons,
+        touches: p.touches,
+        parts,
+        size,
+        build: '' as const,
+      };
+      const facts = { ...run.facts, ...read };
+      const text = planText(facts, sizeLine(d, facts));
       yield* event(
         { type: 'planned', risky: risky(facts), split: parts.length > 1 },
         {
@@ -469,7 +485,7 @@ function handedOver(
           ask: { kind: 'plan', text },
         },
         (f, chats) => {
-          Object.assign(f, { plan: p.plan, risk: p.risk, reasons: p.reasons, touches: p.touches, parts });
+          Object.assign(f, read);
           chats.plan = ''; // the plan is in the work chat it was read in
           f.approved = !needsOk(run.snapshot.context.settings, risky(facts));
         },

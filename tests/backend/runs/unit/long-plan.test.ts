@@ -40,7 +40,7 @@ describe('a long plan', () => {
     const ask = w.link.lastAsk()?.text ?? '';
     for (const words of [STEP, LATER, REASON]) expect(ask).toContain(words);
     expect(w.link.last()?.detail).toContain(LATER);
-    expect(ask).toStartWith(`Risk: low\n\n1. ${STEP}\n2. ${LATER}\n\n`);
+    expect(ask).toStartWith(`Risk: low\n\nNormal: built with the standard model.\n\n1. ${STEP}\n2. ${LATER}\n\n`);
     expect(ask).toEndWith(`Why:\n\n- ${REASON}`);
 
     await w.do('decide', decide({ runId: 'run1', ask: 'plan', yes: true, by: 'owner' }));
