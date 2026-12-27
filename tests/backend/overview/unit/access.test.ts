@@ -281,7 +281,9 @@ describe('NetBird on Manage', () => {
 
 describe('the HTTP server', () => {
   test('answers health, refuses strangers, gzips for a client that takes it', async () => {
-    expect((await get(t, '/health')).status).toBe(200);
+    const health = await t.app.inject({ url: '/health' });
+    expect(health.statusCode).toBe(200);
+    expect(Number(health.headers['x-hub-uptime'])).toBeGreaterThanOrEqual(0); // the offline page reads it
     for (const path of ['/api/nav', '/', '/agents']) expect([path, (await get(t, path)).status]).toEqual([path, 403]);
     for (const path of ['/api/agents/admin', '/api/companions/scout', '/api/services', '/api/secrets']) {
       expect([path, (await get(t, path, proved('sara@example.com'))).status]).toEqual([path, 403]);

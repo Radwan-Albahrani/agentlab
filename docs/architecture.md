@@ -1307,6 +1307,12 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   being answered and chat paused by a usage limit. Each is read from the feature that holds it (Docket's
   `/api/docket/working`, the agent's `/api/qa-kits/now`), and what a run or row already stands for isn't listed again.
   The Activity page adds how their runs (`/api/docket/ended`) and watches ended.
+- A page the hub can't be reached for is tried again (a failed preload by a plain fetch, then once more after a second; a
+  sign-in's callback or a form is never sent twice) before the worker answers its offline page. That page asks `/health`
+  by itself (after 1, 2 and 4 s, then every 10 s, not while hidden) and reloads only for the hub's own answer
+  (`X-Hub-Build`) or a sign-in in front of it, at most twice in five minutes. `/health` also says how long the hub has
+  run (`X-Hub-Uptime`), which tells a restart from a connection fault. The last 20 outages stay in the browser
+  (System: This device's connection), dropped when a sign-in ran out or is someone else's; nothing goes to the hub.
 - It is an installable app (an offline-only service worker) with web push per person: one notification per case,
   never the message itself. A T3 chat that finished, failed or asks reaches the owner's browsers (what happened and the
   chat's title) as well as their Bark iPhone, under the same gap and hourly cap. A companion's new decision wakes their

@@ -31,7 +31,9 @@ test.describe('installable', () => {
     expect(manifest.display).toBe('standalone');
     expect(manifest.icons.map((i) => i.src)).toEqual(['/favicon.svg', '/apple-touch-icon.png', '/favicon-32.png']);
     const worker = await (await request.get('/sw.js')).text();
-    expect(worker).not.toMatch(/caches\.open|\.put\(|\.addAll/); // it answers with what the app keeps, and never writes
+    // it answers with what the app keeps and writes none of it: only the offline page writes, its list of outages
+    expect(worker.match(/caches\.open\([^)]*\)/g)).toEqual(["caches.open('hub-outages')"]);
+    expect(worker).not.toContain('.addAll');
     await page.goto('/notifications');
     await settled(page);
     await expect.poll(() => page.evaluate(async () => !!(await navigator.serviceWorker.getRegistration()))).toBe(true);
@@ -79,6 +81,30 @@ test.describe('installable', () => {
     await page.goto('/agents');
     await expect(fromDevice).toHaveCount(0); // loaded again, from the hub and its sign-in
     expect(await page.evaluate(() => caches.keys())).toEqual([]);
+  });
+});
+
+test.describe('the hub out of reach', () => {
+  test.use({ serviceWorkers: 'allow' });
+  test('the offline page says so, opens the page asked for once the network is back, and System lists it @one-theme', async ({
+    page,
+    context,
+  }) => {
+    await page.goto('/notifications');
+    await settled(page);
+    await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+    await context.setOffline(true);
+    await page.goto('/agents');
+    await expect(page.getByRole('heading', { name: 'This device is offline' })).toBeVisible();
+    await page.getByText('Details', { exact: true }).click();
+    await expect(page.getByLabel('What happened')).toContainText(new URL(page.url()).host);
+    await context.setOffline(false);
+    await expect(page.getByRole('main').getByText('sara').first()).toBeVisible({ timeout: 20_000 });
+    expect(new URL(page.url()).pathname).toBe('/agents');
+    await page.goto('/system');
+    await settled(page);
+    const list = page.getByRole('main').getByRole('list', { name: "This device's connection" });
+    await expect(list).toContainText('The hub was up');
   });
 });
 

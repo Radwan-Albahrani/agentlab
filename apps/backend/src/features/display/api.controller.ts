@@ -73,7 +73,10 @@ export class DisplayApiController extends Context.Service<
           );
         };
 
-        app.get('/health', (req, reply) => http.send(shell, req, reply, 200, 'ok', 'text/plain'));
+        // how long the hub has run tells the offline page whether it restarted while it was out of reach
+        app.get('/health', (req, reply) =>
+          http.send(shell, req, reply.header('X-Hub-Uptime', Math.floor(process.uptime())), 200, 'ok', 'text/plain'),
+        );
 
         const api = (req: FastifyRequest, reply: FastifyReply): FastifyReply | Promise<FastifyReply> => {
           const method = req.method === 'POST' ? 'POST' : 'GET';

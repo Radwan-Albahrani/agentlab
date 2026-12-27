@@ -4,6 +4,7 @@
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import { beforeReload, openedOld } from '@/shared/utils/newVersion';
 import { holdReads, readFirst } from './first';
+import { dropOutages } from './outages';
 
 const PAGE_CACHE = 'hub-page'; // sw.js reads these names
 const ASSET_CACHE = 'hub-assets';
@@ -120,7 +121,7 @@ async function checked(asked: Promise<Response>): Promise<void> {
 }
 
 async function startOver(): Promise<void> {
-  await dropKept();
+  await Promise.all([dropKept(), dropOutages()]); // the sign-in ran out or is someone else's
   location.reload();
 }
 

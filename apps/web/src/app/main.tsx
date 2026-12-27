@@ -3,6 +3,7 @@ import { ApiError } from '@/shared/api/client';
 import { readFirst } from '@/shared/api/first';
 import { openedKept, openKept, startKeeping } from '@/shared/api/kept';
 import { every, startLive } from '@/shared/api/live';
+import { closeOutage } from '@/shared/api/outages';
 import { embedded } from '@/shared/api/embed';
 import { installed, registerWorker } from '@/features/push';
 import { boot } from './boot';
@@ -27,6 +28,7 @@ readFirst();
 if (openedKept()) await openKept(queryClient).catch(() => undefined); // unreadable: the hub is asked, as on any open
 startLive(queryClient);
 registerWorker();
+void closeOutage(); // not awaited: the app never waits for it
 if (installed() && !embedded()) startKeeping(queryClient);
 
 const root = document.querySelector<HTMLElement>('#root');
