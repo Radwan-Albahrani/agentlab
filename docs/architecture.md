@@ -1395,6 +1395,9 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   itself writes `escalate` to its hand-over file while planning, working or fixing (once per stage; asked again, the
   owner gets a question). After a plan escalation the work goes back to the run's tier. A switch T3 refuses, or Token
   efficiency mode being off, is said in the chat and the run carries on.
+- **A chat that waits on its own work.** A chat that ends its turn with a command in the background (T3's
+  `pendingBackgroundTasks`) or a helper still working counts as working: no reminder, no question, until `STALL_MS`
+  passes with nothing shown. A run that asked its owner goes on by itself once the chat hands its file over.
 - **Other rules of a run.** An owner's stop of a run's chat in T3 is final: the run holds until they Nudge, Resume or
   Stop it, and stopping a run withdraws its companion review: one not taken yet is never reviewed, one queued is
   dropped, one running is stopped. A PR whose head the companion already reviewed keeps that verdict: neither the run
