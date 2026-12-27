@@ -91,9 +91,11 @@ describe('the shared test browser', () => {
   });
 
   test('scripts get a slot in the order they came, and one stopped while it waits holds nobody up', () => {
-    const run = (n: number) => `${join(IMAGE, 'qa-browser')} run sh -c 'echo ${n}; sleep 0.5'`;
+    const go = join(home, 'go'); // the first two keep both slots until the fourth is stopped
+    const run = (n: number) =>
+      `${join(IMAGE, 'qa-browser')} run sh -c 'echo ${n}; until test -e ${go}; do sleep 0.05; done; sleep 0.2'`;
     const script = [1, 2, 3, 4, 5, 6].map((n) => `${run(n)} & p${n}=$!; sleep 0.15`).join('; ');
-    const p = Bun.spawnSync(['bash', '-c', `${script}; kill $p4; wait`], {
+    const p = Bun.spawnSync(['bash', '-c', `${script}; kill $p4; touch ${go}; wait`], {
       env: { ...browser(home), QA_BROWSER_SLOTS: '2' },
       timeout: 20_000,
     });

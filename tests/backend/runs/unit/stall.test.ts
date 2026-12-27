@@ -40,6 +40,56 @@ async function quiet(w: World, ms: number): Promise<void> {
 const nudge = { runId: 'run1', ask: 'stalled', yes: true, by: 'owner' } as const;
 const stalls = (w: World) => w.link.got.filter((r) => r.ask?.kind === 'stalled');
 
+describe('a chat that ends its turn to wait for its own checks', () => {
+  test('is not reminded and asks nobody; it hands over once they woke it', async () => {
+    const w = await world();
+    await working(w);
+    const sent = w.t3.messages.length;
+    w.t3.background.add('t1');
+    w.t3.finish('t1');
+    await w.later('5 minutes');
+    expect(w.stage()).toBe('working');
+    expect(w.t3.messages.length).toBe(sent);
+    w.t3.background.delete('t1');
+    w.hand('t1', 'card.json', PR);
+    await w.look();
+    expect(w.stage()).not.toBe('working');
+    expect(w.link.got.some((r) => r.ask?.kind === 'question')).toBe(false);
+  });
+
+  test('is reminded once they showed nothing for STALL_MS', async () => {
+    const w = await world();
+    await working(w);
+    w.t3.background.add('t1');
+    w.t3.finish('t1');
+    await quiet(w, STALL_MS);
+    expect(w.t3.sent('t1').at(-1)).toStartWith('Docket is waiting for');
+  });
+
+  test('a run that already asked its owner goes on by itself when the chat hands over', async () => {
+    const w = await world();
+    await working(w);
+    w.t3.finish('t1');
+    await w.look(); // reminded
+    w.t3.finish('t1');
+    await w.look();
+    expect(w.stage()).toBe('blocked');
+    await w.later('5 minutes');
+    expect(w.stage()).toBe('blocked');
+    const sent = w.t3.sent('t1').length;
+    w.t3.ownerWrites('t1');
+    w.hand('t1', 'card.json', PR);
+    await w.later('2 minutes');
+    expect(['pr_open', 'reviewing']).toContain(w.stage() ?? '');
+    expect(
+      w.t3
+        .sent('t1')
+        .slice(sent)
+        .filter((m) => m !== 'carry on'),
+    ).toEqual([]);
+  });
+});
+
 describe('a chat that goes quiet', () => {
   test('the watch counts from the last activity in the chat, and a usage limit’s reset counts as activity', async () => {
     const w = await world();

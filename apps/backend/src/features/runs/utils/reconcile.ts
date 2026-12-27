@@ -100,8 +100,9 @@ function ticked(d: PipelineDeps, runId: string, run: Loaded): Look {
     case 'merging':
       return Effect.succeed(MERGE_LOOK_MS);
     case 'plan_ok':
-    case 'blocked':
       return Effect.succeed(OWNER_LOOK_MS);
+    case 'blocked':
+      return blocked(d, runId, run);
     case 'stopping':
     case 'failed':
       return halting(d, runId, run);
@@ -109,6 +110,24 @@ function ticked(d: PipelineDeps, runId: string, run: Loaded): Look {
     case 'merged':
       return Effect.succeed(undefined);
   }
+}
+
+// --- blocked ---------------------------------------------------------------------------------------------------------
+
+// Its owner was asked, but the chat may go on without the answer (its background work woke it, its owner wrote in it):
+// once a turn since handed its file over, the run goes back to where it asked and reads it.
+function blocked(d: PipelineDeps, runId: string, run: Loaded): Look {
+  return Effect.gen(function* blocked() {
+    const thread = run.chats.work;
+    if (!thread || !Object.keys(handedFile(d, runId, 'card.json')).length) return HELD_LOOK_MS;
+    const saw = yield* (yield* T3).turn(thread);
+    if (saw.state !== 'finished' || saw.run === run.facts.read[thread]) return HELD_LOOK_MS;
+    const change: Change = (f) => {
+      f.note = '';
+    };
+    yield* apply(runId, { type: 'went_on' }, { detail: 'the chat went on by itself' }, change, 'blocked');
+    return d.pollMs;
+  });
 }
 
 // --- queued ----------------------------------------------------------------------------------------------------------
@@ -325,6 +344,8 @@ function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
       return HELD_LOOK_MS;
     }
     if (ranSince) {
+      // it ended its turn to wait for work it left in the background: that wakes it, and nothing is missing yet
+      if (saw.awaiting && !fileThere && now - saw.activity < d.stallMs) return d.pollMs;
       yield* handedOver(d, runId, run, thread, turn.context.run);
       return d.pollMs;
     }

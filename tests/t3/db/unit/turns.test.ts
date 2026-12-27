@@ -18,6 +18,8 @@ create table orchestration_v2_projection_messages (message_id text primary key, 
   role text, streaming integer, created_at text, payload_json text not null);
 create table orchestration_v2_projection_turn_items (turn_item_id text primary key, thread_id text not null,
   run_id text, ordinal integer, type text, status text, payload_json text not null);
+create table orchestration_v2_projection_provider_threads (provider_thread_id text primary key, thread_id text,
+  payload_json text not null);
 `;
 
 const START = 1_800_000_000; // the running T3 server's start
@@ -66,6 +68,18 @@ beforeAll(() => {
   child('native-thread:bbbbbbbbbbbb2222', 'told');
   said.run('r1', 'told', 'user', stamp(START + 195), JSON.stringify({ text: 'agent bbbbbbbbbbbb2222 reports' }));
   child('native-thread:cccccccccccc3333', 'stopped-lead');
+  // chats that ended their turn at START + 200 with something in the background, or just after it
+  const left = db.prepare('insert into orchestration_v2_projection_provider_threads values (?, ?, ?)');
+  for (const [id, pendingBackgroundTasks, updated] of [
+    ['checks', [{ taskId: 'b1', awaited: true }], 200],
+    ['server', [{ taskId: 'b2', awaited: false }], 200],
+    ['done', [], 30_000],
+    ['nothing', undefined, 200],
+  ] as const) {
+    chat.run(id, id, '{}');
+    run.run(`${id}-run`, id, 'completed', stamp(START + 100), stamp(START + 200), '{}');
+    left.run(`p-${id}`, id, JSON.stringify({ pendingBackgroundTasks, updatedAt: stamp(START + updated) }));
+  }
   db.close();
 });
 
@@ -86,6 +100,15 @@ describe('a chat’s turn', () => {
     expect(going('waking', 90_000)).toEqual([]);
     expect(going('told', 400)).toEqual([]);
     expect(going('stopped-lead', 400)).toEqual([]); // its owner's stop stands
+  });
+
+  test('a turn that ended with a command in the background awaits it, and the moment after it is done', () => {
+    const awaiting = (thread: string, at: number) => readSync(path, (db) => readTurn(db, thread, START + at)).awaiting;
+    expect(awaiting('checks', 30 * 60_000)).toBe(true);
+    expect(awaiting('server', 400)).toBe(false); // one it doesn't wait on
+    expect(awaiting('done', 31_000)).toBe(true); // T3 is waking the chat
+    expect(awaiting('done', 120_000)).toBe(false);
+    expect(awaiting('nothing', 400)).toBe(false);
   });
 
   test('its newest run, with when it was asked for and when it ended', () => {

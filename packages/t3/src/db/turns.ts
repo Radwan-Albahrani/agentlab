@@ -2,6 +2,7 @@
 // How the newest run ended (finished, a restart's cut, its owner's stop) is @agentlab/t3's reading of these facts.
 import { and, desc, eq, gte, inArray, notInArray, sql } from 'drizzle-orm';
 import { Effect } from 'effect';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import {
   dbError,
   epochMs,
@@ -16,7 +17,7 @@ import {
   type T3DbError,
 } from './index.ts';
 import { limitStops } from './stopped.ts';
-import { Message, Run, Thread } from './schema.ts';
+import { Message, ProviderThread, Run, Thread } from './schema.ts';
 import { NATIVE_AGENT, subagentBusy } from './subagents.ts';
 
 export interface TurnRead {
@@ -29,11 +30,32 @@ export interface TurnRead {
   continuation: boolean; // it is T3's own continuation of a run its restart cut
   byOwner: boolean; // it was asked by a message the owner typed in T3
   going: { thread: string; status: string }[]; // runs going in the chat and the chats it started
+  awaiting: boolean; // its turn finished, but a command it left in the background wakes it when done
   activity: number; // the newest change, run or message in the chat or its children (epoch ms, 0: none)
   gone: '' | 'archived' | 'deleted'; // the chat is out of the owner's T3
 }
 
 const WAKE_MS = 60_000; // a finished helper's lead is woken within this
+
+// Whether T3 lists background work the chat waits on, or just took the last of it off (it wakes the chat next).
+// A command the chat doesn't wait on (a server it left running) is marked so.
+function awaits(db: T3, thread: string, ended: number, now: number) {
+  return Effect.gen(function* awaits() {
+    const rows = yield* query(() =>
+      db
+        .select({ payload: ProviderThread.payload })
+        .from(ProviderThread)
+        .where(eq(ProviderThread.threadId, thread))
+        .all(),
+    );
+    return rows.some(({ payload }) => {
+      const left = Array.isArray(payload['pendingBackgroundTasks']) ? payload['pendingBackgroundTasks'] : [];
+      if (left.length) return left.some((task: { awaited?: unknown }) => task.awaited !== false);
+      const changed = epochMs(payload['updatedAt']);
+      return changed > ended + SECOND_MS && now - changed < WAKE_MS;
+    });
+  });
+}
 
 // The chat's turn now.
 export function readTurn(db: T3, thread: string, now = Date.now()): Effect.Effect<TurnRead, T3DbError> {
@@ -85,6 +107,8 @@ export function readTurn(db: T3, thread: string, now = Date.now()): Effect.Effec
     if (!going.length && newest?.status === 'completed') {
       going.push(...(yield* helping(db, thread, kids, epochMs(newest.ended), now)));
     }
+    const awaiting =
+      !going.length && newest?.status === 'completed' && (yield* awaits(db, thread, epochMs(newest.ended), now));
     const message = newest?.message;
     const byOwner = message
       ? (yield* query(() =>
@@ -111,6 +135,7 @@ export function readTurn(db: T3, thread: string, now = Date.now()): Effect.Effec
       continuation: Boolean(newest?.continuation),
       byOwner,
       going,
+      awaiting,
       activity: yield* activityOf(db, threads),
       gone,
     };
