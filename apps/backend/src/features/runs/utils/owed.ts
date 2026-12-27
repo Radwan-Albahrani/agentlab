@@ -2,6 +2,8 @@
 // Docket service. Its lane says who does it, each lane in order: T3 (chats), GitHub and the service (the link).
 import { z } from 'zod';
 import { Effect } from '@/features/runs/machine.ts';
+import { TIERS } from '@agentlab/core/models';
+import { Climb } from './facts.ts';
 import { toDocket } from '@agentlab/core/docket-link';
 
 export const EFFECT_LANES = ['t3', 'gh', 'link', 'file'] as const; // file: apart, so it never holds reports back
@@ -12,9 +14,18 @@ export const EFFECT_STATES = ['pending', 'done', 'held', 'dropped'] as const;
 export type EffectState = (typeof EFFECT_STATES)[number];
 
 export type ReportInput = z.output<typeof toDocket.report.input>;
-// a message effect carries its chat (to) and its text, built when it was owed so it is the same however often sent
+// a message effect carries its chat (to) and its text, built when it was owed so it is the same however often sent.
+// tier: the model its chat is switched to first; composed: the switch's outcome and the owner's comments are in the text
+export const Sent = z.object({
+  to: z.string().optional(),
+  text: z.string().optional(),
+  tier: z.enum(TIERS).optional(),
+  climb: Climb.optional(), // why it is switched up (none: back to the run's normal tier)
+  composed: z.boolean().optional(),
+});
+export type Sent = z.infer<typeof Sent>;
 export const Owed = z.union([
-  Effect.and(z.object({ to: z.string().optional(), text: z.string().optional() })),
+  Effect.and(Sent),
   z.object({ effect: z.literal('file') }), // a followed run's issue, filed on the owner's board
   z.object({
     effect: z.literal('report'),

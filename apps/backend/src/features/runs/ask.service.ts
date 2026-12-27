@@ -56,7 +56,14 @@ export class RunsAskService extends Context.Service<
     readonly resumesOf: (agents: string[]) => Effect.Effect<ResumeRow[]>;
     readonly stop: (who: Who, issue: IssueRow) => Told;
     // an answer to what the issue waits on: a start, or its run's ask (an agent: a question or a quiet chat only)
-    readonly decide: (who: Who, issue: IssueRow, board: BoardRow, yes: boolean, text: string) => Told;
+    readonly decide: (
+      who: Who,
+      issue: IssueRow,
+      board: BoardRow,
+      yes: boolean,
+      text: string,
+      strongest?: boolean,
+    ) => Told;
     readonly undo: (who: PersonWho, issue: IssueRow) => Effect.Effect<string, RunRefused | RunForbidden>;
     // the merge-ok job: the Undo window passed, so the yes goes to the agent
     readonly mergeOkRan: (runId: string, by: string) => Effect.Effect<void>;
@@ -126,7 +133,7 @@ export class RunsAskService extends Context.Service<
       });
 
     // the agent's owner's answer on its way to the agent: a request, shown over the ask until a report shows it taken
-    const sendDecide = (run: RunRow, ask: Ask, yes: boolean, by: string, text = '') =>
+    const sendDecide = (run: RunRow, ask: Ask, yes: boolean, by: string, text = '', strongest = false) =>
       Effect.gen(function* sendDecide() {
         const stored = views.reported(run.id);
         const request = views.ask({
@@ -142,7 +149,7 @@ export class RunsAskService extends Context.Service<
             request: request.id,
             agent: run.agent,
             issue: run.issue,
-            input: { runId: run.id, ask, yes, by, ...(text ? { text } : {}) },
+            input: { runId: run.id, ask, yes, by, ...(text ? { text } : {}), ...(strongest ? { strongest } : {}) },
           }),
         );
       });
@@ -231,7 +238,7 @@ export class RunsAskService extends Context.Service<
           yield* card.stopRun(issue, whoKey(who), why);
           return 'Stopping its T3 chat. Its worktree is kept.';
         }),
-      decide: (who, issue, board, yes, text) =>
+      decide: (who, issue, board, yes, text, strongest) =>
         Effect.gen(function* decide() {
           const words = oneLine(text);
           const by = whoKey(who);
@@ -298,7 +305,7 @@ export class RunsAskService extends Context.Service<
             yield* card.stopRun(issue, by, 'stopped: its chat went quiet');
             return 'Stopping its T3 chat. Its worktree is kept.';
           }
-          yield* sendDecide(run, kind, yes, by, words);
+          yield* sendDecide(run, kind, yes, by, words, kind === 'plan' && words !== '' && strongest === true);
           if (kind === 'plan') {
             return words ? 'Sent: it plans again.' : yes ? 'Approved: it starts the work.' : 'Declined: the run stops.';
           }

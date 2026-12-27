@@ -210,7 +210,7 @@ export class CommentsEditService extends Context.Service<
             agent: run.agent,
             issue: issue.id,
             comment: row.id,
-            input: { runId: run.id, text: row.body, by },
+            input: { runId: run.id, text: row.body, by, comment: row.id },
           }),
         );
       });

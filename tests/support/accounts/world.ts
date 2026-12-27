@@ -230,6 +230,9 @@ export class FakeT3 {
   }
 
   tiers: Resolved | undefined; // what T3 reports for the tiers (none: reviews are not sized)
+  configured: { thread: string; selection: Record<string, unknown> }[] = []; // each model switch, in order
+  configureRefused = ''; // T3 refuses a model switch, saying this
+  helpers = new Set<string>(); // chats whose turn ended while a helper they started still works
 
   readonly service: T3Client = stubClient({
     tiers: Effect.suspend(() => Effect.succeed(this.tiers)),
@@ -259,6 +262,12 @@ export class FakeT3 {
       }),
     message: (thread: string, text: string, key?: string) =>
       Effect.as(key ? this.dispatch(thread, key, text) : this.send(thread, text), { delivery: '' }),
+    configure: (thread: string, selection: Record<string, unknown>) =>
+      Effect.suspend((): Effect.Effect<void, T3Unreachable | T3Refused> => {
+        if (this.configureRefused) return Effect.fail(T3Refused.of(`change its model: ${this.configureRefused}`));
+        this.configured.push({ thread, selection });
+        return Effect.void;
+      }),
     landed: (keys: readonly string[]) =>
       Effect.suspend(() => {
         const failure = this.down('read its messages');
@@ -305,6 +314,7 @@ export class FakeT3 {
     const chat = this.chat(thread);
     const newest = this.newest(chat);
     const going = chat.runs.filter((r) => r.status === 'running').map(() => ({ thread, status: 'running' }));
+    if (this.helpers.has(thread)) going.push({ thread: `${thread}-helper`, status: 'running' });
     // its runs and its messages (one sent into a running turn is activity too)
     const said = this.messages.filter((m) => m.thread === thread).map((m) => m.at);
     const activity = Math.max(0, ...said, ...chat.runs.map((r) => Math.max(r.requested, r.ended)));
@@ -520,6 +530,7 @@ export class World {
   answer = ''; // what the quick model call answers
   bot = false; // the owner has a companion bot that reviews as its GitHub App
   reviews: ModelSettings['uses']['reviews'] = 'orchestrator'; // what the owner's settings say reviews run as
+  models: Partial<ModelSettings> = {}; // the rest of the owner's model settings
   rungs: Record<string, string | null> = {};
   asked: string[] = []; // what the quick model call was asked
   asks: string[] = []; // the review ladder's rungs asked, in order
@@ -587,7 +598,11 @@ export class World {
         this.asks.push(rung);
         return Promise.resolve(this.rungs[rung] ?? null);
       },
-      modelSettings: () => ({ ...DEFAULT_SETTINGS, uses: { ...DEFAULT_SETTINGS.uses, reviews: this.reviews } }),
+      modelSettings: () => ({
+        ...DEFAULT_SETTINGS,
+        uses: { ...DEFAULT_SETTINGS.uses, reviews: this.reviews },
+        ...this.models,
+      }),
       pollMs: 2000,
       pickupMs: 300 * SECOND_MS,
       companionWaitMs: 900 * SECOND_MS, // past twice the pickup window; short, as every simulated look costs real time

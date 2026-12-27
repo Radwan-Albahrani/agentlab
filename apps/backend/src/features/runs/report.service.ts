@@ -8,6 +8,8 @@ import { DocketBase } from '@/core/docket-base.ts';
 import { DocketJobs } from '@/core/docket-jobs.ts';
 import { watchablePr } from '@/core/utils/docket-runs.ts';
 import { BoardsAccessService, BoardsService } from '@/features/boards/index.ts';
+import { authorKey, CommentsRepository, linearName } from '@/features/comments/index.ts';
+import { boundComments } from './utils/comments.ts';
 import { IssuesCompanionsService, IssuesService, type IssueRow } from '@/features/issues/index.ts';
 import { RunsCardService } from './card.service.ts';
 import { RunsCurrentService } from './current.service.ts';
@@ -40,6 +42,7 @@ export class RunsReportService extends Context.Service<
     const notices = yield* RunsNoticesService;
     const jobs = yield* DocketJobs;
     const companions = yield* IssuesCompanionsService;
+    const comments = yield* CommentsRepository;
     // the board's "Watch merged work": only what the board's own agent did
     const watchMerged = (boardAgent: string, run: RunRow, issue: IssueRow) =>
       Effect.gen(function* watchMerged() {
@@ -55,7 +58,20 @@ export class RunsReportService extends Context.Service<
           if (!views.ofIssues([id]).some((r) => r.agent === agent)) return null;
           const issue = yield* issues.byId(id);
           const board = issue && (yield* boards.byId(issue.board));
-          return issue && board ? yield* issues.brief(issue, board) : null;
+          if (!issue || !board) return null;
+          const owner = yield* access.ownerOf(agent);
+          const said = [];
+          for (const c of yield* comments.ofIssue(issue.id)) {
+            if (c.deleted) continue;
+            said.push({
+              id: c.id,
+              by: linearName(c.author) ?? (yield* issues.nameOf(authorKey(c.author))),
+              at: c.created,
+              body: c.body,
+              owner: c.author.kind === 'person' && c.author.email === owner,
+            });
+          }
+          return { ...(yield* issues.brief(issue, board)), ...boundComments(said) };
         }),
       report: (agent, input) =>
         Effect.gen(function* report() {
@@ -115,6 +131,7 @@ export class RunsReportService extends Context.Service<
           yield* requests.settle(run, views.reported(run.id) ?? run);
           const by = `agent:${agent}`;
           if (input.stage !== run.stage) yield* issues.log(issue.id, 'stage', by, run.stage, input.stage, input.detail);
+          if (input.climbed) yield* issues.log(issue.id, 'climbed', by, '', '', input.climbed);
           // detail: what the agent saw in T3 (its refusal raw, which the hub words plainly)
           if (halt && halt.state !== run.halt?.state) {
             yield* issues.log(issue.id, 'halt', by, run.halt?.state ?? '', halt.state, halt.why);
@@ -140,6 +157,7 @@ export class RunsReportService extends Context.Service<
         RunsFollowService.layer,
         RunsRequestsService.layer,
         RunsCardService.layer,
+        CommentsRepository.layer,
       ),
     ),
   );

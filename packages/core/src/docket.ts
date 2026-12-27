@@ -706,7 +706,16 @@ export const docket = {
   // a failed or stopped run taken back to its chat and plan; dismiss: leave it, and Needs you stops listing it
   resume: act('resume', z.object({ issue: Ref })),
   dismissResume: act('dismiss-resume', z.object({ issue: Ref })),
-  decide: act('decide', z.object({ issue: Ref, yes: z.boolean(), text: z.string().max(2000).default('') })),
+  // strongest: a plan sent back is written again on the deep tier
+  decide: act(
+    'decide',
+    z.object({
+      issue: Ref,
+      yes: z.boolean(),
+      text: z.string().max(2000).default(''),
+      strongest: z.boolean().optional(),
+    }),
+  ),
   undo: act('undo', z.object({ issue: Ref })),
 
   readInbox: act('read-inbox', z.object({ issue: Ref.optional() })),

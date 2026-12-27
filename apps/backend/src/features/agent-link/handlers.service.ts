@@ -82,7 +82,7 @@ export class AgentLinkHandlersService extends Context.Service<
         ),
       decide: (input) => run(runs.decide(input).pipe(Effect.catch(refused), Effect.as({ ok: true as const }))),
       stopRun: (input) => run(Effect.as(runs.stop(input.runId, input.by), { ok: true as const })),
-      steer: (input) => run(Effect.map(runs.steer(input.runId, input.text), (taken) => ({ taken }))),
+      steer: (input) => run(Effect.map(runs.steer(input.runId, input.text, input.comment), (taken) => ({ taken }))),
     };
     link.connected = async (client) => {
       await tell(client);

@@ -4,12 +4,22 @@ import { Effect } from 'effect';
 import { askOf, begin, restore, save, stageOf, step, stuckOf, type PipelineEvent } from '@/features/runs/machine.ts';
 import { CHAT_STAGES, type Stage } from '@agentlab/core/docket-model';
 import { RunsRepository } from '@/features/runs/repository.ts';
-import { approvedIn, boardless, freshFacts, ownBranch, planChatOf, type Decision, type Dispatch } from './pipeline.ts';
+import {
+  approvedIn,
+  boardless,
+  canClimb,
+  freshFacts,
+  ownBranch,
+  planChatOf,
+  type Decision,
+  type Dispatch,
+} from './pipeline.ts';
 import { NotWaiting, type T3Unreachable } from '@/features/runs/errors.ts';
 import { set } from './log.ts';
-import { locked, nowMs, T3, type Services } from '@/features/runs/utils/services.ts';
+import { Deps, locked, nowMs, T3, type Services } from '@/features/runs/utils/services.ts';
+import { COMMENT_MAX, commentKey } from './comments.ts';
 import { resumableOf } from './resume.ts';
-import { applyUnlocked, bindingOf, columnsOf, load, note, noteUnlocked } from './moves.ts';
+import { applyUnlocked, bindingOf, columnsOf, load, note, noteUnlocked, patch } from './moves.ts';
 
 // A run to start (or start again after it was stopping, stopped or failed); the same run while it goes on is a no-op,
 // but one still queued here ticks now (its owner tried again). True: a followed run that goes on again, for its
@@ -55,9 +65,14 @@ export function startRun(start: Dispatch): Effect.Effect<boolean, never, Service
           pr,
           handed,
           unfollowed, // until its follower takes it back
+          objections, // the owner's, which a new plan still has to meet
+          told,
+          deep,
+          climbs,
         } = old.facts;
+        const words = { objections, told, deep, climbs };
         const same = { note: last, reports, owed, project, picked, plan, parts, risk, reasons, touches, pr, handed };
-        const kept = { ...same, unfollowed };
+        const kept = { ...same, ...words, unfollowed };
         // a followed run's branch is named after its run: the issue can't give it again, as a card's can
         const branch = old.facts.branch.startsWith('fix/') ? old.facts.branch : '';
         old.facts = { ...freshFacts(), ...kept, branch, approved: approvedIn(old.facts) };
@@ -128,8 +143,10 @@ export function decide(decision: Decision): Effect.Effect<void, NotWaiting, Serv
       });
       const text = (decision.text ?? '').split(/\s+/).filter(Boolean).join(' ').slice(0, 2000);
       const stop = () => overUnlocked(id, { type: 'stop' }, `stopped by ${decision.by}`);
-      const move = (e: PipelineEvent, detail: string, change?: Parameters<typeof applyUnlocked>[3]) =>
-        applyUnlocked(id, e, { detail: detail.slice(0, 2000) }, change).pipe(Effect.asVoid);
+      const move = (e: PipelineEvent, detail: string, change?: Parameters<typeof applyUnlocked>[3], climbed?: string) =>
+        applyUnlocked(id, e, { detail: detail.slice(0, 2000), ...(climbed ? { climbed } : {}) }, change).pipe(
+          Effect.asVoid,
+        );
       switch (decision.ask) {
         case 'stop':
           if (decision.yes) yield* stop();
@@ -157,12 +174,23 @@ export function decide(decision: Decision): Effect.Effect<void, NotWaiting, Serv
       }
       if (decision.ask === 'plan') {
         if (text) {
+          const d = yield* Deps;
+          const sentBack = run.facts.objections.length + 1;
+          const after = d.modelSettings().planEscalate;
+          const by = decision.strongest ? 'owner' : after > 0 && sentBack >= after ? 'sent_back' : undefined;
+          const why = by === 'owner' ? 'you asked for it' : `sent back ${sentBack} times`;
+          const climb = by && canClimb(d, run.facts) ? { by, why } : null;
+          const said = climb
+            ? `Planning again with the strongest model (${why}): ${text}`
+            : `plan change asked: ${text}`;
           return yield* move(
             { type: 'plan_answer', yes: false, change: true, text },
-            `plan change asked: ${text}`,
+            said,
             (f) => {
-              Object.assign(f, { plan: [], parts: [], approved: false });
+              Object.assign(f, { plan: [], parts: [], approved: false, climbing: climb });
+              f.objections = [...f.objections, text].slice(-20);
             },
+            climb ? `${by === 'owner' ? 'You asked' : 'Docket asked'} for the strongest model: ${why}.` : undefined,
           );
         }
         if (!decision.yes)
@@ -248,16 +276,33 @@ export function reportResumables(): Effect.Effect<void, T3Unreachable, Services>
 }
 
 // The owner's plain comment on the issue reaches the run's work chat, like a message in it, while a chat of the run
-// works; whether it took it.
-export function steer(runId: string, text: string): Effect.Effect<boolean, never, RunsRepository | T3> {
-  return Effect.gen(function* steer() {
-    const run = yield* load(runId);
-    if (!run?.chats.work || !CHAT_STAGES.includes(stageOf(run.snapshot))) return false;
-    const said = `The owner commented on ${run.dispatch.issue.identifier}: ${text.slice(0, 2000)}`;
-    const t3 = yield* T3;
-    return yield* t3.message(run.chats.work, said).pipe(
-      Effect.as(true),
-      Effect.orElseSucceed(() => false),
-    );
-  });
+// works; whether it took it. One it did not take, or that came while no chat worked, goes with the next message the run
+// sends there (effects.ts), which `told` keeps from telling twice. Held with the lane that sends those, so neither
+// overtakes the other.
+export function steer(
+  runId: string,
+  text: string,
+  comment?: string,
+): Effect.Effect<boolean, never, RunsRepository | T3> {
+  return locked(
+    `${runId}:t3`,
+    Effect.gen(function* steer() {
+      const run = yield* load(runId);
+      if (!run?.chats.work || !CHAT_STAGES.includes(stageOf(run.snapshot))) return false;
+      const key = comment ? commentKey(comment, text) : '';
+      if (key && run.facts.told.includes(key)) return true; // its chat has it already
+      const said = `The owner commented on ${run.dispatch.issue.identifier}, a requirement: ${text.slice(0, COMMENT_MAX)}`;
+      const t3 = yield* T3;
+      const taken = yield* t3.message(run.chats.work, said).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+      if (taken && key) {
+        yield* patch(runId, (f) => {
+          f.told = [...f.told, key];
+        }).pipe(Effect.ignore);
+      }
+      return taken;
+    }),
+  );
 }

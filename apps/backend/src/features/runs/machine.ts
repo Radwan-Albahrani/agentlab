@@ -61,6 +61,7 @@ export type PipelineEvent =
   | { type: 'planned'; risky: boolean; split?: boolean }
   | { type: 'plan_answer'; yes: boolean; change: boolean; text?: string } // change: the owner asked for another plan
   | { type: 'question' } // the chat asks the owner something only they can answer
+  | { type: 'asked_stronger'; again?: boolean } // the chat asks for a stronger model (again: it has asked before)
   | { type: 'answered'; text?: string }
   | { type: 'pr_opened' } // the work was handed over whole, with its PR
   | { type: 'handed'; outcome: 'partial' | 'missing'; missing?: string[] } // not whole: sent back, then the owner asked
@@ -93,6 +94,7 @@ export const Effect = z.discriminatedUnion('effect', [
   z.object({ effect: z.literal('startPlan') }), // the plan-and-work chat, in its worktree
   z.object({ effect: z.literal('goAhead') }), // the work prompt into the plan's chat
   z.object({ effect: z.literal('planChange'), text: z.string() }),
+  z.object({ effect: z.literal('stronger'), again: z.boolean() }), // the chat carries on, on the model it asked for
   z.object({ effect: z.literal('answer'), text: z.string() }), // the owner's answer into the chat that asked
   z.object({ effect: z.literal('split') }), // the later parts of a split plan become sub-issues on Docket
   z.object({ effect: z.literal('prReady') }), // the draft PR out of draft
@@ -130,6 +132,12 @@ function watched(stage: Stage) {
       active: {
         on: {
           stalled: { target: 'stuck', actions: 'rememberHold' },
+          asked_stronger: {
+            actions: owe(({ event }) => ({
+              effect: 'stronger',
+              again: event.type === 'asked_stronger' && event.again === true,
+            })),
+          },
           handed: [
             {
               guard: 'sendBackLeft',

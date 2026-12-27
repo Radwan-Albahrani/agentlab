@@ -47,6 +47,25 @@ beforeAll(() => {
   run.run('t1', 'typed', 'completed', stamp(START + 10), stamp(START + 20), JSON.stringify({ userMessageId: 'u1' }));
   said.run('u1', 'typed', 'user', stamp(START + 10), JSON.stringify({ text: 'go on', createdBy: 'user' }));
   said.run('docket-k1', 'typed', 'user', stamp(START + 30), JSON.stringify({ text: 'reminder', createdBy: 'agent' }));
+  // planners that ended their turn while a helper works: a T3 child, a Claude subagent, and one whose helper just ended
+  const kid = db.prepare(
+    'insert into orchestration_v2_projection_threads (thread_id, project_id, title, updated_at, payload_json) values (?, ?, ?, ?, ?)',
+  );
+  for (const lead of ['delegating', 'sub-lead', 'waking', 'told', 'stopped-lead']) {
+    chat.run(lead, lead, '{}');
+    const status = lead === 'stopped-lead' ? 'interrupted' : 'completed';
+    run.run(`${lead}-run`, lead, status, stamp(START + 100), stamp(START + 200), '{}');
+  }
+  const child = (id: string, lead: string) =>
+    kid.run(id, 'p', id, stamp(START + 190), JSON.stringify({ lineage: { parentThreadId: lead } }));
+  child('task-going', 'delegating');
+  run.run('k1', 'task-going', 'running', stamp(START + 150), null, '{}');
+  child('native-thread:aaaaaaaaaaaa1111', 'sub-lead');
+  child('task-ended', 'waking');
+  run.run('k2', 'task-ended', 'completed', stamp(START + 150), stamp(START + 300), '{}');
+  child('native-thread:bbbbbbbbbbbb2222', 'told');
+  said.run('r1', 'told', 'user', stamp(START + 195), JSON.stringify({ text: 'agent bbbbbbbbbbbb2222 reports' }));
+  child('native-thread:cccccccccccc3333', 'stopped-lead');
   db.close();
 });
 
@@ -56,6 +75,18 @@ afterAll(() => {
 
 describe('a chat’s turn', () => {
   const turn = (thread: string) => readSync(path, (db) => readTurn(db, thread));
+
+  test('a lead whose helper still works shows going, until its report reaches it or it is woken', () => {
+    const going = (thread: string, at: number) =>
+      readSync(path, (db) => readTurn(db, thread, START + at)).going.map((g) => g.thread);
+    expect(going('delegating', 400)).toEqual(['task-going']);
+    expect(going('sub-lead', 400)).toEqual(['native-thread:aaaaaaaaaaaa1111']);
+    expect(going('sub-lead', 30 * 60_000)).toEqual([]); // silent too long
+    expect(going('waking', 320)).toEqual(['task-ended']);
+    expect(going('waking', 90_000)).toEqual([]);
+    expect(going('told', 400)).toEqual([]);
+    expect(going('stopped-lead', 400)).toEqual([]); // its owner's stop stands
+  });
 
   test('its newest run, with when it was asked for and when it ended', () => {
     expect(turn('cut')).toMatchObject({

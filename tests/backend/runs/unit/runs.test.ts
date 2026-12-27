@@ -887,7 +887,7 @@ describe('the owner’s word to a working run', () => {
         issue: issue.id,
         comment: said.comment.id,
         request: expect.any(String) as string,
-        input: { runId: runId(w, issue.id), text: 'use the v2 API', by: `person:${IDRIS}` },
+        input: { runId: runId(w, issue.id), text: 'use the v2 API', by: `person:${IDRIS}`, comment: said.comment.id },
       },
     ]);
   });

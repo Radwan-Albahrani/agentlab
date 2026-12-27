@@ -26,6 +26,7 @@ import {
   type T3DbError,
 } from './index.ts';
 import { fromRun } from './limits.ts';
+import { NATIVE_AGENT, subagentBusy } from './subagents.ts';
 import { Message, Project, Request, Run, Thread, TurnItem } from './schema.ts';
 import { closedBy, settled } from './stopped.ts';
 
@@ -68,18 +69,6 @@ const lastRuns = (db: T3, tids: string[]): Effect.Effect<Map<string, [string | n
     },
     catch: dbError,
   });
-
-const NATIVE_AGENT = /native-thread.*?([0-9a-f]{12,})$/;
-const SUBAGENT_STALE_MS = 20 * MINUTE_MS;
-
-// A Claude subagent's chat has no T3 runs: it is working until the lead hears its report (by its agent id).
-function subagentBusy(wTid: string, updated: string | null, reported: readonly string[], now?: number): boolean {
-  const m = NATIVE_AGENT.exec(wTid);
-  const id = m?.[1];
-  if (!id) return false;
-  if (reported.some((text) => text.includes(id))) return false;
-  return (now ?? Date.now()) - epochMs(updated) < SUBAGENT_STALE_MS;
-}
 
 // The text of the chat's latest ask when the owner typed it in T3; null when the companion sent it.
 const lastAsk = (db: T3, tid: string): Effect.Effect<string | null, T3DbError> =>

@@ -34,6 +34,7 @@ type Failure = CardFailure | RunForbidden | IssueNotFound | BoardNotFound | Boar
 interface Input {
   yes?: boolean;
   text?: string;
+  strongest?: boolean | undefined;
 }
 
 export class RunsController extends Context.Service<
@@ -97,7 +98,9 @@ export class RunsController extends Context.Service<
           app,
           docket.decide,
           run('docket.runs.decide')((who, issue, i) =>
-            withBoard(issue, who, 'read', (board) => ask.decide(who, issue, board, i.yes === true, i.text ?? '')),
+            withBoard(issue, who, 'read', (board) =>
+              ask.decide(who, issue, board, i.yes === true, i.text ?? '', i.strongest),
+            ),
           ),
         );
         serve(

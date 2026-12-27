@@ -256,6 +256,7 @@ function reportOf(
       ? { ask: { kind: report.ask.kind, text: report.ask.text.slice(0, ASK_MAX) } }
       : {}),
     ...(report.picked !== undefined ? { picked: report.picked } : {}),
+    ...(report.climbed ? { climbed: report.climbed.slice(0, 600) } : {}),
     ...(state ? { halt: report.halt ?? { state, why: run.snapshot.context.haltWhy.slice(0, 1000) } } : {}),
     ...(report.wait !== undefined ? { wait: report.wait } : {}),
     ...(report.caughtUp ? { caughtUp: true } : {}),
@@ -317,7 +318,12 @@ function owedRows(
     const turn = turnStep(restoreTurn(run.facts.turns[thread]), { type: asked ? 'nudge' : 'owe', key });
     if (!turn) return []; // its owner stopped the chat: the run sends nothing there by itself
     run.facts.turns[thread] = saveTurn(turn);
-    return [row({ ...e, to: thread, text })];
+    const climb = run.facts.climbing;
+    run.facts.climbing = null;
+    // the plan's chat was switched up: the work goes back to the run's own tier, unless it asks for more itself
+    const back = e.effect === 'goAhead' && run.facts.deep;
+    const tier = climb ? ('deep' as const) : back ? d.modelSettings().uses.docket : undefined;
+    return [row({ ...e, to: thread, text, ...(tier ? { tier } : {}), ...(climb ? { climb } : {}) })];
   });
 }
 
