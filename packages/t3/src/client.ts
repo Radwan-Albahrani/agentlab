@@ -73,7 +73,7 @@ export interface Config extends Where, cli.Reach {
 }
 
 export interface ChatRuns extends RunsRead {
-  restarted: number; // when the running T3 server started (epoch ms, 0: unknown)
+  restarted: number; // when the running T3 server started (epoch ms, 0: none runs)
 }
 
 // A worktree T3 makes for a new chat: on `branch`, from `base` (the project's default branch when none).
@@ -102,7 +102,7 @@ export const SETTLE_WAIT_MS = 20 * SECOND_MS; // how long a stopped chat is read
 const ROUTING_CHATS = 1500; // the newest chats a companion's routing learns its projects' words from
 
 export interface T3Reads {
-  restarted: Effect.Effect<number>; // when the running T3 server started (epoch ms, 0: unknown)
+  restarted: Effect.Effect<number>; // when the running T3 server started (epoch ms, 0: none runs)
   turn(thread: string): Effect.Effect<Turn, T3Unreachable>;
   runs(thread: string): Effect.Effect<ChatRuns, T3Unreachable>;
   running(thread: string): Effect.Effect<boolean, T3Unreachable>; // a run of its own has no finished status

@@ -115,7 +115,7 @@ export interface FakeChat {
 export class FakeT3 {
   chats: FakeChat[] = [];
   messages: { thread: string; key: string; text: string; at: number }[] = []; // in the order T3 took them
-  started = 0; // when the running server started (epoch ms, 0: unknown)
+  started = 1; // when the running server started (epoch ms; 0: none runs): long ago
   downUntil = 0; // T3 is down (restarting) until then: every call fails as unreachable
   refusals: string[] = []; // the next sends and starts T3 refuses, each saying one of these
   landsAnyway = false; // a refused message was taken all the same (an answer lost to a timeout)
