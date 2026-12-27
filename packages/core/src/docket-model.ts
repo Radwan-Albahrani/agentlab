@@ -230,6 +230,18 @@ export const Ask = z.enum(ASKS);
 export type Ask = z.infer<typeof Ask>;
 export const UNDO_MS = 6000; // a merge's yes waits this long for an Undo
 
+// The most characters a run's words may have: a plan over its limits is sent back to be shortened, never cut.
+export const RUN_TEXT = {
+  step: 2000,
+  reason: 1000, // also a moved step's why
+  touch: 500,
+  title: 200, // a part's, which becomes an issue's title
+  plan: 35_000, // every step, reason and part title together: what is left of an ask holds their numbering
+  detail: 40_000, // a report's words on where the run stands
+  summary: 20_000, // a review's
+} as const;
+export const PLAN_COUNT = { steps: 30, reasons: 10, touches: 100 } as const;
+
 const Email = z.string().trim().toLowerCase().pipe(z.email());
 const AgentId = z.string().regex(ID);
 const Handle = z.string().regex(HANDLE);

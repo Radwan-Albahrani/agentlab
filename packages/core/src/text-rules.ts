@@ -35,6 +35,14 @@ export function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
 }
 
+/** As `clip`, but cut after a whole word. */
+export function clipWords(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = text.slice(0, max);
+  const space = head.search(/\s\S*$/);
+  return `${(space > 0 ? head.slice(0, space) : head.slice(0, max - 1)).trimEnd()}…`;
+}
+
 /** Text as one line: trimmed, with each run of white space made one space. */
 export function oneLine(text: string): string {
   return text.trim().replace(/\s+/g, ' ');

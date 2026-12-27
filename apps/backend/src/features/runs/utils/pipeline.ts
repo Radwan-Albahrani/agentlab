@@ -18,9 +18,11 @@ import { join } from 'node:path';
 import type { Layer } from 'effect';
 import { HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 import type { z } from 'zod';
-import type { IssueBrief, IssueRef, toAgent } from '@agentlab/core/docket-link';
+import { ASK_MAX, type IssueBrief, type IssueRef, type toAgent } from '@agentlab/core/docket-link';
 import {
   CHAT_STAGES,
+  PLAN_COUNT,
+  RUN_TEXT,
   type Ask,
   type Halt,
   type Hold,
@@ -31,7 +33,7 @@ import {
 import { stageOf, type Effect as Owes, type PipelineSnapshot } from '@/features/runs/machine.ts';
 import { Facts, type StoredFacts } from './facts.ts';
 import type { ModelSettings } from '@agentlab/core/models';
-import { capitalize, slugify } from '@agentlab/core/text-rules';
+import { capitalize, clipWords, slugify } from '@agentlab/core/text-rules';
 import { marked, type Models } from '@agentlab/platform/review/brief';
 import type { Ask as Rung } from '@agentlab/platform/review/triage';
 import type { Ctx } from '@/core/agent-ctx.ts';
@@ -227,6 +229,11 @@ function rolePrompt(role: { name: string; role: string; prompt: string } | undef
   return `You work this issue as ${role.name} (${role.role || 'a companion'}). The owner describes the role:\n${role.prompt}\n\n`;
 }
 
+const SHORT_STEPS =
+  'The owner reads the plan on a phone: each step is one action in at most two sentences, and background goes in ' +
+  `the reasons. At most ${PLAN_COUNT.steps} steps of ${RUN_TEXT.step} characters and ${PLAN_COUNT.reasons} reasons ` +
+  `of ${RUN_TEXT.reason}.\n`;
+
 // Whether a chat of the run can still be given a stronger model than it has.
 export function canClimb(d: PipelineDeps, facts: Facts): boolean {
   const models = d.modelSettings();
@@ -276,6 +283,7 @@ export function planPrompt(
     'Step 1, the plan, now: read the issue and the code it touches, then write ONLY this JSON to ' +
     `${folder(d, runId)}/card.json (create the folder) and end your turn:\n` +
     '{"plan": ["step", ...], "risk": "low|normal|high", "reasons": ["why"], "touches": ["paths or areas"]}\n' +
+    SHORT_STEPS +
     'One run makes one pull request. When the work needs more than one, split it: add "parts": [{"title": "...", ' +
     '"steps": [1, 2]}, ...] naming the plan steps (1-based) of each pull request, in order; this run does part 1 and ' +
     'the others become sub-issues once the owner OKs the plan.\n' +
@@ -294,10 +302,23 @@ function ownPlanPrompt(d: PipelineDeps, runId: string, task: string, facts: Fact
     'Step 1, the plan, now: read the code this touches, then write ONLY this JSON to ' +
     `${folder(d, runId)}/card.json (create the folder) and end your turn:\n` +
     '{"plan": ["step", ...], "risk": "low|normal|high", "reasons": ["why"], "touches": ["paths or areas"]}\n' +
+    SHORT_STEPS +
     'In reasons, say the cause you found and why this is the smallest change that ends it. One pull request does it all. ' +
     'If you cannot plan without an answer, write {"question": "..."} instead. Change no code in this step.' +
     climbLine(d, runId, facts)
   );
+}
+
+// A plan as the run asks its owner about it: the risk, what it does (the numbered steps, then the parts), then why.
+export function planText({ risk, reasons, plan, parts }: Pick<Facts, 'risk' | 'reasons' | 'plan' | 'parts'>): string {
+  const indented = (s: string) => s.replaceAll('\n', '\n   ');
+  const why = reasons.map((r) => `- ${indented(r)}`).join('\n');
+  const steps = plan.map((s, n) => `${n + 1}. ${indented(s)}`).join('\n');
+  const split = parts.length
+    ? `In ${parts.length} pull requests (the later ones become sub-issues on your OK):\n\n` +
+      parts.map((p, i) => `- Part ${i + 1}, ${p.title}: steps ${p.steps.join(', ')}`).join('\n')
+    : '';
+  return clipWords([`Risk: ${risk}`, steps, split, why && `Why:\n\n${why}`].filter(Boolean).join('\n\n'), ASK_MAX);
 }
 
 // The plan steps this run must hand over, numbered as the plan numbers them.
@@ -348,6 +369,7 @@ export function reviewPrompt(
       pr: facts.pr,
       issue,
       ...(followed !== undefined && { kind: 'the task' }),
+      ...(facts.plan.length ? { steps: quoted(stepsLine(facts)) } : {}),
       box: folder(d, runId),
       plan: facts.reviewPlan,
       models,
@@ -370,10 +392,7 @@ export function fixPrompt(
   const reviewed = verdict === 'changes' || facts.review.open > 0;
   const parts: string[] = [];
   if (reviewed) {
-    const lines = facts.review.findings
-      .slice(0, 30)
-      .map((f) => `- ${f.title} (${f.path}:${f.line}): ${f.body}`)
-      .join('\n');
+    const lines = facts.review.findings.map((f) => `- ${f.title} (${f.path}:${f.line}): ${f.body}`).join('\n');
     const where = facts.review.url
       ? `Its findings are in the review on GitHub: ${facts.review.url} (read them with gh).\n`
       : '';
@@ -437,6 +456,13 @@ export function messageOf(d: PipelineDeps, runId: string, run: Loaded, e: Owes):
     case 'findings':
       return fixPrompt(d, runId, run.facts, ctx.rounds, ctx.settings.rounds, ctx.verdict);
     case 'sendBack':
+      if (stage === 'planning') {
+        return (
+          `${taker} did not take the plan:\n${e.missing.map((m) => `- ${m}`).join('\n')}\n` +
+          `Shorten those (split a step in two, or move background into the reasons), keep everything else, write ${file} ` +
+          'again and end your turn.'
+        );
+      }
       return (
         `${taker} did not take the hand-over: it leaves out\n${e.missing.map((m) => `- ${m}`).join('\n')}\n` +
         `Finish those${own ? '' : ' (or move a step to a new Docket issue and say why)'}, then write ${file} again with every step, ` +

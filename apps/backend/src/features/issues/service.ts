@@ -1,7 +1,15 @@
 // The issues as the rest of the service reads them: one by its id or identifier, what it holds (links, relations,
 // followers, history), how it is named and numbered and where it sits in its status, and what Linear's sync keeps of
 // it. Who may do what with it is the board's (boards' access service); its changes are edit.service.ts.
-import { actorKey, identifierOf, isClosedType, type Actor, type MoveCause } from '@agentlab/core/docket-model';
+import {
+  actorKey,
+  identifierOf,
+  isClosedType,
+  RUN_TEXT,
+  type Actor,
+  type MoveCause,
+} from '@agentlab/core/docket-model';
+import { clipWords } from '@agentlab/core/text-rules';
 import { hubUrls } from '@agentlab/platform/cluster';
 import type { SQL } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
@@ -263,9 +271,9 @@ export class IssuesService extends Context.Service<
         at: now(),
         kind,
         by: keyOf(by),
-        from: from.slice(0, 200),
-        to: to.slice(0, 200),
-        detail: detail.slice(0, 2000),
+        from: clipWords(from, 200),
+        to: clipWords(to, 200),
+        detail: clipWords(detail, RUN_TEXT.detail),
         cause: opts.cause ?? '',
       });
 

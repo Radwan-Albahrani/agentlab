@@ -4,7 +4,7 @@ import { ApiError } from '@/shared/api/client';
 import { openOutside } from '@/shared/api/embed';
 import { useOpenT3 } from '@/shared/api/t3';
 import { isT3Link } from '@/shared/utils/t3';
-import { errorText } from '@agentlab/core/text-rules';
+import { clipWords, errorText, oneLine } from '@agentlab/core/text-rules';
 import {
   useDocketAct,
   useDocketBoard,
@@ -117,6 +117,7 @@ import { actorMark, IssuePick, MoveIssues, moveTargets, PropSheet, useStopFirst,
 // foot on a phone. A viewer reads it all and comments; the rest stays still.
 
 const ATTACH = { value: 'attach', label: 'Attach an image or a PDF', icon: 'photo' } as const;
+const NOTE_MAX = 200; // a longer note on the run is cut here, and whole behind Details
 
 const ASK: Record<DocketAsk['kind'], { title: string; yes: string; no: string }> = {
   plan: { title: 'The plan waits for your OK', yes: 'Approve the plan', no: 'Not this plan' },
@@ -764,6 +765,8 @@ export function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; a
       yes={words.yes}
       no={words.no}
       canChange={a.kind === 'plan'}
+      longChange
+      label={a.kind === 'plan' ? 'Plan' : undefined}
       state={state}
       error={error}
       onSend={() => {
@@ -856,8 +859,11 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
   const stuckInQueue = card.stage === 'queued' && card.waitsOn === 'stuck';
   // the run's line above already says what a queued run waits for, or that it hasn't started
   const said = card.stage === 'queued' ? card.wait !== null || stuckInQueue : isRunning(card) && card.wait !== null;
+  // a plan waiting for its OK is in the ask above, whole
+  const note = said || card.ask?.kind === 'plan' ? '' : runNote(card);
+  const long = note.length > NOTE_MAX;
   const notes = [
-    said ? '' : runNote(card),
+    long ? clipWords(oneLine(note), NOTE_MAX) : note,
     haltLine(card),
     card.linear.synced === 'error' ? 'Not synced with Linear.' : '',
   ].filter(Boolean);
@@ -945,6 +951,11 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
             {n}
           </Text>
         ))}
+        {long && (
+          <Disclosure summary="Details">
+            <Markdown text={note} board={d.board.id} compact />
+          </Disclosure>
+        )}
       </Stack>
     </AgentPanel>
   );
