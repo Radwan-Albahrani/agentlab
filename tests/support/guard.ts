@@ -3,10 +3,12 @@
 // that keep one global across their files, in random order). A watch thread kills the run once its memory passes
 // AGENTLAB_TEST_RSS_MB (default 1536; 0 is off). After each file: the environment is put back, spies and the clock are
 // restored, what an app's own preload registered with onFileDone is reset (tests/agentctl/support/preload.ts empties
-// agentctl's output), and a queue or worker left open fails that file, naming where it was made. The companion template
-// ships this file, so it reaches nothing of one app. The rules are in AGENTS.md.
+// agentctl's output), and a queue or worker left open fails that file, naming where it was made. Each process has a
+// temporary folder of its own that goes when it ends. The companion template ships this file, so it reaches nothing of
+// one app. The rules are in AGENTS.md.
 import { plugin } from 'bun';
 import { afterAll, mock, setSystemTime } from 'bun:test';
+import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 import { Worker } from 'node:worker_threads';
@@ -23,6 +25,43 @@ const limitMb = Number(process.env['AGENTLAB_TEST_RSS_MB'] ?? 1536);
 if (limitMb > 0) {
   new Worker(new URL('../../scripts/test-watch.ts', import.meta.url), { workerData: { limitMb } }).unref();
 }
+
+const running = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+};
+
+const remove = (dir: string): void => {
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch {
+    // another user's, or another run is removing it
+  }
+};
+
+// TMPDIR becomes a folder of this process's own, so what its tests leave behind (module setup too) goes with it
+const shared = tmpdir();
+for (const name of readdirSync(shared)) {
+  const pid = Number(/^al-test-(\d+)$/.exec(name)?.[1]);
+  if (pid && !running(pid)) remove(join(shared, name));
+}
+const own = join(shared, `al-test-${process.pid}`); // short: unix socket paths under it have a length limit
+remove(own);
+mkdirSync(own, { mode: 0o700 });
+process.env['TMPDIR'] = own;
+// bun test runs no exit handler: a shell removes the folder once our end of its stdin closes, also when we are killed
+const keeper = Bun.spawn(['sh', '-c', 'trap "" HUP INT TERM; cat >/dev/null; rm -rf "$0"', own], {
+  stdin: 'pipe',
+  stdout: 'ignore',
+  stderr: 'ignore',
+  detached: true,
+});
+keeper.unref();
+(globalThis as Record<string, unknown>)['__agentlabTmpKeeper'] = keeper; // collected, its stdin would close early
 
 // a Valkey of its own per worker: AGENTLAB_TEST_QUEUE=/queue/{worker}.sock (CI starts one per worker)
 const queue = process.env['AGENTLAB_TEST_QUEUE'];
