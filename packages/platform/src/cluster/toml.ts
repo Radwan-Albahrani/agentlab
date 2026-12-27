@@ -317,7 +317,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
   t3: { connect: 'publish' },
   backups: { enabled: true, keep_days: 14, time: '03:30', recipient: '' }, // recipient '': sets are not encrypted
   alerts: { watchdog_log: '' }, // '' : no out-of-band watchdog log to report firings from
-  cloudflare: { account_id: '', zone: '', api_token_file: '', acme_token_file: '', protocol: 'http2' },
+  cloudflare: { account_id: '', zone: '', api_token_file: '', acme_token_file: '', protocol: '' },
   coolify: { url: 'http://127.0.0.1:8000', token_file: '', project: 'agentlab' },
   images: { registry: '', tag: 'latest' },
   updates: {
@@ -925,8 +925,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   const watchdogLog = str(alerts['watchdog_log']);
   if (watchdogLog && !watchdogLog.startsWith('/')) problems.push('[alerts] watchdog_log must be an absolute path');
   const cloudflare = section(raw['cloudflare'] ?? {}, 'cloudflare', problems);
-  if (!['auto', 'http2', 'quic'].includes(str(cloudflare['protocol']))) {
-    problems.push('[cloudflare] protocol must be "http2", "quic" or "auto"');
+  if (!['', 'auto', 'http2', 'quic'].includes(str(cloudflare['protocol']))) {
+    problems.push('[cloudflare] protocol must be "http2", "quic", "auto" or "" (agentlab picks)');
   }
   const coolify = section(raw['coolify'] ?? {}, 'coolify', problems);
   const images = section(raw['images'] ?? {}, 'images', problems);
@@ -1437,7 +1437,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       login_method: str(authCf['login_method']),
       client_session: str(authCf['client_session']),
       tunnel_idp: authCf['tunnel_idp'] === true && mode === 'cloudflare-access',
-      protocol: cloudflare['protocol'] as TunnelProtocol,
+      // private names are looked up through the tunnel, which times out over http2; public ones gain nothing from QUIC
+      protocol: (str(cloudflare['protocol']) || (privateCloudflare ? 'auto' : 'http2')) as TunnelProtocol,
     },
     coolify: { url: str(coolify['url']), token_file: coolifyToken, project: str(coolify['project']) },
     images: { registry: str(images['registry']), tag: str(images['tag']) },

@@ -578,6 +578,7 @@ describe('HostTunnelCheck', () => {
     );
   });
 
+  const PUBLIC = BASE.replace('team = "example"', 'team = "example"\nnetwork = "public"');
   const QUIC = 'ERR Failed to dial a quic connection error="failed to dial to edge with quic: timeout"\n';
   const REGISTERED = 'INF Registered tunnel connection connIndex=0 protocol=http2\n';
 
@@ -602,18 +603,31 @@ describe('HostTunnelCheck', () => {
     expect(await quic(REGISTERED)).toBeUndefined();
   });
 
-  test('the tunnel runs the configured protocol, http2 by default', () => {
-    expect(resolve().cloudflare.protocol).toBe('http2');
+  test('private names over http2 are a warning, whose lookups time out; public ones and QUIC are fine', async () => {
+    const check = await quic(REGISTERED, 'http2');
+    expect(check?.id).toBe('tunnel-lookups');
+    expect(check?.ok).toBe(false);
+    expect(check?.severity).toBe('warning');
+    expect(await quic(REGISTERED, 'quic')).toBeUndefined();
+    const c = new Checks();
+    await Effect.runPromise(doctorWith().network.tunnelProtocol(resolve(PUBLIC), c, REGISTERED));
+    expect(c.items).toEqual([]);
+  });
+
+  test('left empty, the tunnel runs auto for private names and http2 for public ones', () => {
+    expect(resolve().cloudflare.protocol).toBe('auto');
+    expect(resolve(PUBLIC).cloudflare.protocol).toBe('http2');
+    expect(resolve(undefined, { cloudflare__protocol: 'http2' }).cloudflare.protocol).toBe('http2');
     expect((Effect.runSync(rendering.cloudflaredService(resolve()))['command'] as string[]).slice(0, 3)).toEqual([
       'tunnel',
       '--protocol',
-      'http2',
+      'auto',
     ]);
     const quic = Effect.runSync(rendering.cloudflaredService(resolve(undefined, { cloudflare__protocol: 'quic' })));
     const q = quic['command'] as string[];
     expect(q.slice(0, 3)).toEqual(['tunnel', '--protocol', 'quic']);
     expect(problems(undefined, { cloudflare__protocol: 'udp' })).toContain('[cloudflare] protocol must be');
-    expect(install.stepEnv(resolve(), '/etc/agentlab/cluster.toml')['AGENTLAB_TUNNEL_PROTOCOL']).toBe('http2');
+    expect(install.stepEnv(resolve(), '/etc/agentlab/cluster.toml')['AGENTLAB_TUNNEL_PROTOCOL']).toBe('auto');
   });
 });
 

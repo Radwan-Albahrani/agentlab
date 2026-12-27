@@ -30,6 +30,18 @@ export function oneLabelBelow(name: string, zone: string): boolean {
   return name.endsWith(`.${zone}`) && !name.slice(0, -zone.length - 1).includes('.');
 }
 
+// Private names over HTTP/2: Gateway looks them up through the tunnel, which carries no UDP then, so lookups time out.
+export function tunnelLookups(protocol: string, privateNames: boolean): Fact | null {
+  if (!privateNames || protocol !== 'http2') return null;
+  return [
+    'tunnel-lookups',
+    false,
+    'the tunnel runs over http2: looking up the private names often times out, so the hub "can\'t be reached"',
+    'set [cloudflare] protocol = "" in cluster.toml, then agentctl apply (keep "http2" only where outbound UDP 7844 is blocked)',
+    'warning',
+  ];
+}
+
 // A tunnel that keeps failing to dial QUIC and never registers since: outbound UDP 7844 is blocked. null: no such failure.
 export function tunnelQuic(protocol: string, log: string): Fact | null {
   const lines = log.split('\n');

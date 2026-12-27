@@ -24,7 +24,7 @@ import { DoctorProbeService, type DoctorProbe } from './probe.service.ts';
 import type { Fails } from '@/core/utils/calling.ts';
 import { WINDOWS_NETBIRD, WINDOWS_TAILSCALE } from './utils/constants.ts';
 import { personLinks, statusOf } from './utils/netbird.ts';
-import { hostnameOf, oneLabelBelow, parseObject, tinyauthFixed, tunnelQuic } from './utils/network.ts';
+import { hostnameOf, oneLabelBelow, parseObject, tinyauthFixed, tunnelLookups, tunnelQuic } from './utils/network.ts';
 
 type Deploy = typeof StacksDeployService.Service;
 type Pins = typeof StacksPinsService.Service;
@@ -36,7 +36,8 @@ export interface DoctorNetwork {
   readonly cloudflared: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
   // the last 10 minutes of cloudflared's log: the core stack's container, or the host unit for public names
   readonly tunnelLog: (cfg: Cluster) => Effect.Effect<string, Fails>;
-  // a tunnel that keeps failing to dial QUIC and never registers since: outbound UDP 7844 is blocked
+  // a tunnel that keeps failing to dial QUIC and never registers since: outbound UDP 7844 is blocked; and private names
+  // looked up over http2
   readonly tunnelProtocol: (cfg: Cluster, c: Checks, log: string) => Effect.Effect<void>;
   // phones on the client reach only routed private names: bark_public must be one
   readonly bark: (cfg: Cluster, c: Checks) => Effect.Effect<void>;
@@ -101,8 +102,9 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
 
     const tunnelProtocol = (cfg: Cluster, c: Checks, log: string): Effect.Effect<void> =>
       Effect.sync(() => {
-        const fact = tunnelQuic(cfg.cloudflare.protocol, log);
-        if (fact) c.add(...fact);
+        const { protocol } = cfg.cloudflare;
+        const facts = [tunnelQuic(protocol, log), tunnelLookups(protocol, config.privateNetwork(cfg))];
+        for (const fact of facts) if (fact) c.add(...fact);
       });
 
     const cloudflared = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
