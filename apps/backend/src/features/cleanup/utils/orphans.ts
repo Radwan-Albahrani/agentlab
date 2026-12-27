@@ -96,7 +96,7 @@ export class Janitor {
   }
 }
 
-// How long an orphan's tree may use no CPU:JANITOR_IDLE_MINUTES (10 by default).
+// How long an orphan's tree may use no CPU: JANITOR_IDLE_MINUTES (10 by default).
 export function idleMs(env: Record<string, string | undefined> = process.env): number {
   return Number(env['JANITOR_IDLE_MINUTES'] || 10) * MINUTE_MS;
 }
