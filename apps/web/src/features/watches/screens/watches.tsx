@@ -63,12 +63,11 @@ import {
   sayError,
   Stack,
   Text,
-  TwoLines,
   Wraps,
 } from '@agentlab/ui';
 import { StageTrack } from '@/features/watches/components/StageTrack';
 import { copyText, useAct } from '@/shared/hooks/act';
-import { openSteps } from '@agentlab/core/watch-rules';
+import { currentHit, leftSteps } from '@agentlab/core/watch-rules';
 
 // The agent's PR watches, its owner's: a card per running watch, titled by its PR (its way to production as a track,
 // one line on how it is going and what needs the owner, each claim and each new issue as a row with its status, then
@@ -401,8 +400,8 @@ function WatchCard({
           }
           accessory={<CardMenu w={w} together={together} run={run} />}
         />
-        {openSteps(w).map((s) => (
-          <StepRows key={s.id} step={s} run={run} />
+        {leftSteps(w).map((s) => (
+          <StepRows key={s.id} step={s} run={over ? undefined : run} />
         ))}
         <StageTrack stages={stagesOf(w)} label={`#${w.number} on its way to production`} />
         {w.releasedAt > 0 && (
@@ -571,7 +570,7 @@ function WatchCard({
 
 // What the look into a claim's failure found when it was noise.
 function falseAlarm(w: Watch, c: WatchClaim): string | undefined {
-  const fix = w.hits.find((h) => h.claim === c.id)?.fix;
+  const fix = currentHit(w.hits, c.id)?.fix;
   return c.state === 'failing' && fix?.verdict === 'noise' && fix.summary ? fix.summary : undefined;
 }
 
@@ -904,8 +903,8 @@ export function FixDetail({ hit }: { hit: WatchHit }) {
 
 type Step = Watch['steps'][number];
 
-// A step only a person can do: what, by when, its command to copy, and Done.
-function StepRows({ step, run }: { step: Step; run: Run }) {
+// A step only a person can do: what, by when, its command to copy, and Done while the watch runs.
+function StepRows({ step, run }: { step: Step; run?: Run }) {
   const about = capitalize([dueLine(step.by), step.why].filter(Boolean).join(' · '));
   return (
     <>
@@ -930,12 +929,14 @@ function StepRows({ step, run }: { step: Step; run: Run }) {
           render={press(() => void copyText(step.command, 'Command copied'))}
         />
       )}
-      <Row
-        icon={<GlyphTile icon="check" tone="accent" />}
-        title="Mark done"
-        variant="action"
-        render={press(() => void run({ action: 'done', step: step.id }))}
-      />
+      {run && (
+        <Row
+          icon={<GlyphTile icon="check" tone="accent" />}
+          title="Mark done"
+          variant="action"
+          render={press(() => void run({ action: 'done', step: step.id }))}
+        />
+      )}
     </>
   );
 }
@@ -1002,7 +1003,7 @@ function Matter({
   const [more, setMore] = useState(false);
   const over = watchOver(w);
   const mine = (s: Step) => Boolean(hit && s.hits.includes(hit.id));
-  const open = openSteps(w).filter(mine);
+  const open = leftSteps(w).filter(mine);
   const done = w.steps.filter((s) => s.doneAt && mine(s));
   const fix = hit?.fix;
   const merge = fix?.state === 'waiting_owner';
@@ -1025,7 +1026,7 @@ function Matter({
           }
         >
           {open.map((s) => (
-            <StepRows key={s.id} step={s} run={run} />
+            <StepRows key={s.id} step={s} run={over ? undefined : run} />
           ))}
           {hit && merge && <FixApprove agent={agent} w={w} hit={hit} run={run} />}
           {need && <NeedRows agent={agent} w={w} run={run} />}
@@ -1055,8 +1056,8 @@ function Matter({
       )}
       {hit && fixAsks && <FixDetail hit={hit} />}
       <Group header="What happened">
-        <Row title="Status" trailing={<Chip chip={chip} />} />
-        {happened && <Row title={<TwoLines>{happened}</TwoLines>} wrap />}
+        <Row title={<Chip chip={chip} />} />
+        {happened && <Row title={<Wraps>{happened}</Wraps>} wrap />}
       </Group>
       <Group>
         <Row
@@ -1066,7 +1067,6 @@ function Matter({
             setMore(!more);
           })}
         />
-        {more && happened.length > 60 && <Row title="In full" detail={<Wraps>{happened}</Wraps>} wrap />}
         {more && details}
       </Group>
       {more && <Evidence items={evidence} />}
@@ -1084,7 +1084,7 @@ const seenLine = (hit: WatchHit) =>
 
 // A claim: what to do about it, then what the last check said, how a check sees it and what the model found.
 function ClaimDetail({ agent, w, c, run }: { agent: string; w: Watch; c: WatchClaim; run: Run }) {
-  const hit = w.hits.find((h) => h.claim === c.id);
+  const hit = currentHit(w.hits, c.id);
   return (
     <Matter
       agent={agent}

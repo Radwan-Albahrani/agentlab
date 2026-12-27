@@ -12,6 +12,7 @@ import {
   claimChip,
   claimLine,
   claimPill,
+  claimSaid,
   happenedOf,
   headLine,
   isOpenIssue,
@@ -299,10 +300,22 @@ describe('a watch in words', () => {
     expect(of(watching({ hits: [theirs], steps: [{ ...step, doneAt: NOW }] }))[0]).toBe('Waiting for a check');
   });
 
-  it('gives an older issue the first sentence of what was said of it', () => {
+  it('reads a claim that failed twice by its newest issue', () => {
+    const failing = claim({ id: 'f', state: 'failing', verdict: 'not_working', checkedAt: NOW });
+    const old = hit({ id: 'a', claim: 'f', first: NOW - HOUR, fix: fixOf('dismissed', 'ours') });
+    const newer = hit({ id: 'b', claim: 'f', first: NOW, fix: fixOf('dismissed', 'not_ours') });
+    const w = watch('watching', { releasedAt: NOW, claims: [failing], hits: [old, newer] });
+    const only = watch('watching', { releasedAt: NOW, claims: [failing], hits: [newer] });
+    expect(claimPill(w, failing, NOW).label).toBe('Not this PR');
+    expect(claimSaid(w, failing)).toEqual(claimSaid(only, failing));
+  });
+
+  it('gives an older issue the first sentence of what was said of it, cut to 160 characters', () => {
     const fix = { ...fixOf('dismissed', 'not_ours'), summary: 'a job ran early. Its next run is fine.' };
     expect(happenedOf(hit({ fix }))).toBe('A job ran early.');
     expect(happenedOf(hit({ fix, happened: 'A job failed once.' }))).toBe('A job failed once.');
+    const long = { ...fix, summary: `the job ${'ran and '.repeat(40)}failed.` };
+    expect(happenedOf(hit({ fix: long })).length).toBeLessThanOrEqual(160);
   });
 
   it('sums a released watch up in one line, with how it is going', () => {

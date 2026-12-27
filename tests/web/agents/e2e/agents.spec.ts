@@ -1199,6 +1199,15 @@ async function failingWatch(page: Page) {
         },
       ];
     }
+    // a finished watch keeps the step nobody marked done
+    const over = body.watches.find((x) => x.id === 'w-failed') as Loose | undefined;
+    if (over) {
+      const step = { id: 's3', hits: [], command: COMMAND, why: '', by: 0, doneAt: 0, doneBy: '' };
+      Object.assign(over, {
+        releasedAt: at - 86_400_000,
+        steps: [{ ...step, text: 'Run the backfill for the last 30 days' }],
+      });
+    }
     await route.fulfill({ response, json: body });
   });
 }
@@ -1227,6 +1236,16 @@ async function stepShots(page: Page, info: TestInfo, tag: string) {
     page.viewportSize()?.width ?? 0,
   );
   if (shots) await watch.screenshot({ path: shotName(info, `/agents/admin#steps-card-${tag}`) });
+  const row = page.getByRole('main').getByRole('link', { name: /^#387 / });
+  await expect(row).toContainText('1 step not done');
+  await row.click();
+  await settled(page);
+  const over = card(page, 387);
+  await expect(over).toContainText(COMMAND);
+  await expect(over.getByRole('button', { name: 'Mark done' })).toHaveCount(0);
+  if (shots) await page.screenshot({ path: shotName(info, `/agents/admin#steps-finished-${tag}`), fullPage: true });
+  await page.goto('/agents/admin#watches');
+  await settled(page);
   const sheet = async (claim: RegExp, shot: string, check: (dialog: Locator) => Promise<void>) => {
     await watch.getByRole('button', { name: claim }).click();
     const dialog = await opened(detail(page));

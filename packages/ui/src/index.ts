@@ -55,7 +55,6 @@ export { FormSheet } from './FormSheet';
 export { TypedConfirm } from './TypedConfirm';
 export {
   CodeText,
-  TwoLines,
   Danger,
   Hidden,
   Inline,

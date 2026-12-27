@@ -55,7 +55,7 @@ export const WatchContext = z.looseObject({
   rollbackAt: z.number(), // epoch ms production runs a deploy without the PR since; 0 when it runs the PR
   resumedAt: z.number().default(0), // epoch ms the watch last left needs_you, 0 if never; missed checks before it are not counted
   why: z.string(), // why it stopped, expired or is done
-  steps: z.array(Step).default([]), // what only a person can do (utils/steps-asked.ts); no move reads it
+  steps: z.array(Step).default([]), // what only a person can do (utils/owner-steps.ts); no move reads it
 });
 export type WatchContext = z.infer<typeof WatchContext>;
 

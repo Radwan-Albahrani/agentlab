@@ -50,17 +50,29 @@ const FIXING = new Set([
   'released',
 ]);
 
-// The steps still asked for: after the release, while the watch runs, until done or what they answer is confirmed.
-export function openSteps<S extends StandingFacts['steps'][number]>(
+// The steps nobody did: after the release, until done or what they answer is confirmed.
+export function leftSteps<S extends StandingFacts['steps'][number]>(
   w: Omit<StandingFacts, 'steps'> & { steps: S[] },
 ): S[] {
-  if (watchOver(w.state) || !w.releasedAt) return [];
+  if (!w.releasedAt) return [];
   const settled = (id: string) => {
     const hit = w.hits.find((h) => h.id === id);
     if (!hit) return false;
     return hit.fix?.state === 'confirmed' || w.claims.some((c) => c.id === hit.claim && c.state === 'confirmed');
   };
   return w.steps.filter((s) => !s.doneAt && !(s.hits.length > 0 && s.hits.every(settled)));
+}
+
+// The steps still asked for: the ones left, while the watch runs (a finished one still shows them).
+export function openSteps<S extends StandingFacts['steps'][number]>(
+  w: Omit<StandingFacts, 'steps'> & { steps: S[] },
+): S[] {
+  return watchOver(w.state) ? [] : leftSteps(w);
+}
+
+// A claim's current issue: the newest one raised for it.
+export function currentHit<H extends { claim: string; first: number }>(hits: H[], claim: string): H | undefined {
+  return hits.filter((h) => h.claim === claim).toSorted((a, b) => b.first - a.first)[0];
 }
 
 // An issue's standing, null when its fix's own words say it (and nothing asks a person).
@@ -76,7 +88,7 @@ export function hitStanding(w: StandingFacts, hit: Hit, now: number, checkedAt =
 
 // A claim's standing, null for one that is neither failing nor waiting on a step: its own words say where it is.
 export function claimStanding(w: StandingFacts, claim: Claimed, now: number): Standing | null {
-  const hit = w.hits.filter((h) => h.claim === claim.id).toSorted((a, b) => b.first - a.first)[0];
+  const hit = currentHit(w.hits, claim.id);
   if (hit && openSteps(w).some((s) => s.hits.includes(hit.id))) return 'needs_you';
   if (claim.state !== 'failing') return null;
   return (hit && hitStanding(w, hit, now, claim.checkedAt)) ?? 'broken';

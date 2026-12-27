@@ -912,6 +912,7 @@ export const say = {
     `${pr(w)} caused it: ${together([h, ...also])}. Drafting a fix.${linked(h)}`,
   releasedAsks: (w: WatchRow, steps: Asked[], now: number) =>
     [...stepLines(steps, now, 'Do this now'), say.released(w)].join('\n'),
+  left: (text: string, steps: Asked[], now: number) => ['Still not done:', ...stepLines(steps, now), text].join('\n'),
   falseAlarm: (w: WatchRow, claim: string) =>
     `${pr(w)}: false alarm. "${chatText(claim)}" did not fail. Still checking it.`,
   notOurs: (w: WatchRow, h: ChatHit, also: ChatHit[] = []) =>

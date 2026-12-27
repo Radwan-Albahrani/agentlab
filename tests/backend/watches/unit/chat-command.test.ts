@@ -233,6 +233,18 @@ test('steps due at release go to the owner’s own chat; the thread only hears t
   expect(taken).toEqual(['n1']);
 });
 
+test('a finished watch’s steps not done go to the owner’s own chat; the thread hears how it ended', async () => {
+  const called = { companion: ID, app: 'slack', channel: 'C_TEAM', thread: '9.1' };
+  const owner = 'Still not done:\nDo this: Run the backfill.\n#7: done.';
+  waiting = [notice('n1', { kind: 'summary', tone: 'ask', text: '#7: done.', owner, called })];
+  const before = bot.messages.length;
+  await watches.tick();
+  expect(bot.messages.slice(before).map((m) => [m['channel'], cardOf(m)?.fallback])).toEqual([
+    ['D_OWNER', owner],
+    ['C_TEAM', '#7: done.'],
+  ]);
+});
+
 test('a notice is a card: its words whole beside its buttons, the evidence, the PR and the hub as links', async () => {
   const link = `https://logs.example.com/query?q=${'x'.repeat(400)}`;
   const text = `#7: something new broke. Fixed by https://github.com/acme/api/pull/9. [See the evidence](${link})`;

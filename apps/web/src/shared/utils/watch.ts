@@ -1,5 +1,6 @@
 import type { AgentWatch as Watch, WatchesPage } from '@agentlab/core/hub-agents';
 import { prRef } from '@agentlab/core/pull-rules';
+import { clip } from '@agentlab/core/text-rules';
 import type { Tone } from '@agentlab/core/hub-parts';
 import type {
   CheckVerdict,
@@ -12,7 +13,9 @@ import type {
 } from '@agentlab/core/watch';
 import {
   claimStanding,
+  currentHit,
   hitStanding,
+  leftSteps,
   openSteps,
   watchOver as stateOver,
   type Standing,
@@ -258,17 +261,17 @@ export function issuePill(w: Watch, h: WatchHit, now = Date.now()): Pill {
   return standing && (asks || standing === 'waiting' || standing === 'checking') ? STANDING[standing] : issueChip(h);
 }
 
-/** What happened, in one plain sentence; for an older issue, the first sentence of what was said of it. */
+/** What happened, in one sentence of at most 160 characters; for an older issue, the first one said of it. */
 export function happenedOf(h: WatchHit | undefined, or = ''): string {
   if (h?.happened) return h.happened;
   const text = h?.fix?.summary || h?.why || or;
-  const first = /^.*?[.!?](?=\s|$)/s.exec(text)?.[0] ?? text;
+  const first = clip(/^.*?[.!?](?=\s|$)/s.exec(text)?.[0] ?? text, 160);
   return /^[a-z]+\s/.test(first) ? capitalize(first) : first; // a name like p95 or eBPF stays as written
 }
 
 /** A claim's line beside its chip: while the chip says where it stands, what happened, not "Not working" again. */
 export function claimSaid(w: Watch, c: WatchClaim, now = Date.now()): string {
-  const hit = w.hits.find((h) => h.claim === c.id);
+  const hit = currentHit(w.hits, c.id);
   return hit && claimStanding(w, c, now) ? happenedOf(hit) : claimLine(c, now);
 }
 
@@ -379,6 +382,8 @@ const claimShort = (w: Watch, c: WatchClaim) => `${capitalize(c.text)}: ${claimP
 export function watchLine(w: Watch, now = Date.now()): string {
   const hit = w.hits[0];
   const fix = hit?.fix;
+  const left = watchOver(w) ? leftSteps(w).length : 0;
+  const notDone = left ? `${plural(left, 'step')} not done` : '';
   switch (w.state) {
     case 'mapping':
       return 'Reading what it says it does, and your connectors for how to check it';
@@ -399,12 +404,16 @@ export function watchLine(w: Watch, now = Date.now()): string {
     case 'needs_you':
       return w.need ? NEED[w.need.kind].line(w) : 'Needs you';
     case 'done':
-      return [...w.claims.filter((c) => OPEN_CLAIM.has(claimWord(c))).map((c) => claimShort(w, c)), issuesLine(w)].join(
-        ' · ',
-      );
+      return [
+        notDone,
+        ...w.claims.filter((c) => OPEN_CLAIM.has(claimWord(c))).map((c) => claimShort(w, c)),
+        issuesLine(w),
+      ]
+        .filter(Boolean)
+        .join(' · ');
     case 'stopped':
     case 'expired':
-      return w.why ? capitalize(w.why) : WATCH_STATE[w.state].label;
+      return [notDone, w.why ? capitalize(w.why) : WATCH_STATE[w.state].label].filter(Boolean).join(' · ');
   }
 }
 

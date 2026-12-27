@@ -1,7 +1,7 @@
 // What only a person can do for a watch: the PR's own after-merge steps and the steps triage found, in one list on the
 // watch. The same command (or words) is one step, whoever named it, and Done says it once for all of them.
 import type { NextStep, Step } from '@agentlab/core/watch';
-import { openSteps, type StandingFacts } from '@agentlab/core/watch-rules';
+import { leftSteps, openSteps, type StandingFacts } from '@agentlab/core/watch-rules';
 import { MAX_STEPS, type Manual } from './spec.ts';
 import * as store from './store.ts';
 
@@ -37,11 +37,11 @@ export function withManual(was: Step[], manual: Manual[]): Step[] {
 }
 
 // Triage's step for an issue. One the owner already did stays done: they are not asked twice ("Not done yet" asks again).
-export function withAsked(was: Step[], hit: string, next: NextStep): Step[] {
+export function withAsked(was: Step[], hit: string, next: NextStep, why = ''): Step[] {
   if (next.who !== 'you' || !next.text) return was;
   const id = idOf(next);
   if (!was.some((s) => s.id === id))
-    return capped([...was, fresh({ text: next.text, command: next.command, why: '', by: next.by, hits: [hit] })]);
+    return capped([...was, fresh({ text: next.text, command: next.command, why, by: next.by, hits: [hit] })]);
   return was.map((s) =>
     s.id === id ? { ...s, hits: s.hits.includes(hit) ? s.hits : [...s.hits, hit], by: next.by || s.by } : s,
   );
@@ -68,3 +68,6 @@ export function factsOf(d: store.Store, w: store.WatchRow): StandingFacts & { st
 }
 
 export const openStepsOf = (d: store.Store, w: store.WatchRow): Step[] => openSteps(factsOf(d, w));
+export const leftStepsOf = (d: store.Store, w: store.WatchRow): Step[] => leftSteps(factsOf(d, w));
+
+export const commandsOf = (steps: Step[]) => new Set(steps.flatMap((s) => (s.command ? [s.command] : [])));

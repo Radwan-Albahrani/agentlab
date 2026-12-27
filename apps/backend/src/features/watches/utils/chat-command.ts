@@ -172,10 +172,10 @@ async function posted(n: Notice): Promise<boolean | null> {
   if (!(await chat.botIn(channel))) return tellOwner(card, buttonsOf(n), n);
   const own = ownerChat(channel);
   if (!own && forOwner(n)) return tellOwner(card, buttonsOf(n), n);
-  // in production with steps only the owner can do: they get them in their own chat, the thread just hears it is there
-  if (!own && n.kind === 'released' && n.tone === 'ask') {
+  // in production or over with steps only the owner can do: they get them in their own chat, the thread the news alone
+  if (!own && (n.kind === 'released' || n.kind === 'summary') && n.tone === 'ask') {
     if (!(await tellOwner(card, buttonsOf(n), n))) return false;
-    await say(channel, thread, noticeCard({ ...n, tone: 'live' }, n.text, false));
+    await say(channel, thread, noticeCard({ ...n, tone: n.kind === 'released' ? 'live' : 'warn' }, n.text, false));
     return true;
   }
   const ts = await say(channel, thread, own ? card : noticeCard(n, n.text, false), buttonsOf(n));

@@ -12,8 +12,18 @@
 import { basename, join } from 'node:path';
 import { DAY_MS, HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 import { getDomain } from 'tldts';
-import type { ActInput, Called, Evidence, NoticeButton, NoticeKind, NoticeTone, Verdict } from '@agentlab/core/watch';
-import { openStepsOf, withAsked, withManual } from './owner-steps.ts';
+import type {
+  ActInput,
+  Called,
+  Evidence,
+  NextStep,
+  NoticeButton,
+  NoticeKind,
+  NoticeTone,
+  Verdict,
+} from '@agentlab/core/watch';
+import { commandCheck, UNWRITTEN, vetted } from './commands.ts';
+import { commandsOf, leftStepsOf, openStepsOf, withAsked, withManual } from './owner-steps.ts';
 import { repoFolder } from '@agentlab/core/docket-repo';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { refuse } from '@agentlab/platform/rpc/fastify';
@@ -673,7 +683,14 @@ async function handOver(
     config: config ? { ...config, learned: h.learned || config.learned, production } : null,
     plan: { reads: readsOf([...h.claims, ...h.watch_for]), watchFor: h.watch_for, production },
   });
-  store.patchSteps(d, id, (steps) => withManual(steps, h.manual_steps));
+  const check = commandCheck(d, w);
+  const written = commandsOf(w.context.steps);
+  const manual: typeof h.manual_steps = [];
+  for (const m of h.manual_steps) {
+    const { step, unwritten } = await vetted(m, written, check);
+    manual.push(unwritten ? { ...step, when: '', why: UNWRITTEN } : step);
+  }
+  store.patchSteps(d, id, (steps) => withManual(steps, manual));
   if (!h.claims.some((c) => !c.cannot_observe) && !h.watch_for.length) {
     const detail = h.cannot_see || 'no connected tool shows this service in production';
     store.move(d, id, { type: 'no_signal', detail });
@@ -905,7 +922,7 @@ export async function release(d: WatchDeps, data: { watchId: string }): Promise<
     ...(pr.author ? { author: pr.author } : {}),
   });
   if (pr.state === 'CLOSED' && store.moveIf(d, w.id, { type: 'closed' })) {
-    store.notify(d, w.id, 'summary', prompts.say.expired(must(d, w.id), 'it was closed without merging'));
+    tellEnd(d, must(d, w.id), prompts.say.expired(must(d, w.id), 'it was closed without merging'));
     await schedule(d, w.id);
     return;
   }
@@ -945,7 +962,7 @@ export async function release(d: WatchDeps, data: { watchId: string }): Promise<
   if (landed && !after.context.releasedAt)
     store.notify(d, w.id, 'released', prompts.say.landed(after), [], { tone: 'wait' });
   if (!after.context.releasedAt && d.ctx.now() - after.created > AGE_MS && store.moveIf(d, w.id, { type: 'aged' })) {
-    store.notify(d, w.id, 'summary', prompts.say.expired(must(d, w.id), 'it was not released within 7 days'));
+    tellEnd(d, must(d, w.id), prompts.say.expired(must(d, w.id), 'it was not released within 7 days'));
   }
   await afterMove(d, w.id);
 }
@@ -961,6 +978,17 @@ function tellReleased(d: WatchDeps, w: store.WatchRow): void {
       owner: prompts.say.releasedAsks(w, steps, d.ctx.now()),
       tone: 'ask',
     });
+}
+
+// A watch that ends: the owner's words lead with the steps nobody marked done, so none is lost with it.
+function tellEnd(d: WatchDeps, w: store.WatchRow, text: string, tone?: NoticeTone): void {
+  const left = leftStepsOf(d, w);
+  const more = left.length
+    ? { owner: prompts.say.left(text, left, d.ctx.now()), tone: 'ask' as const }
+    : tone
+      ? { tone }
+      : {};
+  store.notify(d, w.id, 'summary', text, [], more);
 }
 
 // The release signal once validation passed and nothing waits for the owner's approval; null before.
@@ -1896,6 +1924,18 @@ async function triageIssues(d: WatchDeps, data: { watchId: string } & StepData, 
     t.fixed_by && t.fixed_by !== prompts.afterFix(hit.id) ? t.fixed_by : 0;
   const ours = verdicts.filter((v) => v.t.verdict === 'ours');
   const lead = ours.find((v) => !fixOf(v))?.hit; // the most severe with no fix yet: its fix PR covers the others like it
+  // each next step as it may be kept: a command only when the PR or the repository writes it
+  const check = commandCheck(d, w);
+  const written = commandsOf(w.context.steps);
+  const asked = new Map<string, { next: NextStep; why: string }>();
+  for (const { hit, t } of verdicts) {
+    if (!t.next) continue;
+    if (t.next.who !== 'you') asked.set(hit.id, { next: { ...t.next, command: '' }, why: '' });
+    else {
+      const { step, unwritten } = await vetted(t.next, written, check);
+      asked.set(hit.id, { next: step, why: unwritten ? UNWRITTEN : '' });
+    }
+  }
   const state = store.move(d, w.id, {
     type: 'triaged',
     open: ours.length > 0 || store.fixesOpen(d, w.id),
@@ -1905,11 +1945,12 @@ async function triageIssues(d: WatchDeps, data: { watchId: string } & StepData, 
   const causes = new Map<string, Judged[]>();
   for (const one of judged) {
     const { hit, t, fixedBy } = one;
-    const { summary, body, happened, next } = t;
+    const { summary, body, happened } = t;
+    const { next = null, why: unwritten = '' } = asked.get(hit.id) ?? {};
     const card = t.verdict === 'not_ours' ? issueLink(d.ctx, t.issue) : '';
     const cause = t.verdict === 'ours' ? (fixedBy ? `fixed/${fixedBy}` : 'ours') : card || hit.id;
     causes.set(cause, [...(causes.get(cause) ?? []), one]);
-    if (t.verdict !== 'noise' && next) store.patchSteps(d, w.id, (steps) => withAsked(steps, hit.id, next));
+    if (t.verdict !== 'noise' && next) store.patchSteps(d, w.id, (steps) => withAsked(steps, hit.id, next, unwritten));
     if (t.verdict === 'ours' && !fixedBy && lead && hit.id !== lead.id) {
       store.moveFixRow(d, hit.id, { type: 'covered', by: lead.id, summary, body, happened, next });
       continue;
@@ -2794,7 +2835,7 @@ async function finish(d: WatchDeps, id: string): Promise<void> {
   const w = must(d, id);
   const facts = summaryFacts(d, w);
   store.patchWatch(d, id, { summary: prompts.summaryText(facts) });
-  store.notify(d, id, 'summary', prompts.chatSummary(facts), [], { tone: SUMMARY_TONE[facts.verdict] });
+  tellEnd(d, must(d, id), prompts.chatSummary(facts), SUMMARY_TONE[facts.verdict]);
   const looks = store
     .claimsOf(d, id)
     .filter(
@@ -2813,7 +2854,7 @@ function tellAgain(d: WatchDeps, w: store.WatchRow): void {
   const summary = prompts.summaryText(facts);
   if (summary === w.summary) return;
   store.patchWatch(d, w.id, { summary });
-  store.notify(d, w.id, 'summary', prompts.chatSummary(facts), [], { tone: SUMMARY_TONE[facts.verdict] });
+  tellEnd(d, must(d, w.id), prompts.chatSummary(facts), SUMMARY_TONE[facts.verdict]);
 }
 
 export function verdictFor(d: store.Store, w: store.WatchRow) {
@@ -3098,7 +3139,7 @@ async function stopped(d: WatchDeps, w: store.WatchRow, by: string): Promise<voi
   for (const n of store.waitingNotices(d)) if (n.watchId === w.id) store.noticeTaken(d, n.id);
   for (const chat of [setupOf(w), w.thread]) if (chat) await d.chats.stop(chat).catch(() => undefined);
   store.log(d, w.id, by, 'stopped it');
-  store.notify(d, w.id, 'summary', prompts.say.stopped(w));
+  tellEnd(d, must(d, w.id), prompts.say.stopped(w));
   await schedule(d, w.id);
 }
 
