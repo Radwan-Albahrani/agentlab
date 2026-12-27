@@ -93,6 +93,8 @@ runs on, and a helper can only use that provider's models.
   below (the quick tier unless your owner changed it) at its lowest effort.
 - The **deep** tier is for a helper only when your owner asks for it, or a ladder you were given escalates to it. Never
   pick it, or the highest effort, on your own.
+- Where a prompt offers it, asking agentlab to move your own chat to a stronger model is allowed. agentlab decides and
+  switches; never pass such a request on to a helper you start yourself.
 - Your own main conversation keeps the model your owner picked.
 - Helpers are T3 child threads, so give the model and effort of their tier below: `delegate_task` takes `target.model`
   and `target.options`, and `t3 thread start` takes `--provider`, `--model` and `--option <name>=<level>`; a headless

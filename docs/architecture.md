@@ -1378,7 +1378,16 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   sub-issues and the review's brief (limits in `RUN_TEXT`, `PLAN_COUNT` and `ASK_MAX`); a plan over one is sent back to
   its chat naming what is too long, never cut, and a Docket one release behind that refuses a long report gets it once
   more, cut at a word and saying so. A plan the owner OKs in parts becomes one PR for this run and a sub-issue per later
-  part (`split`, made once per part key). An owner's stop of a run's chat in T3 is final: the run holds until they Nudge, Resume or
+  part (`split`, made once per part key). The planning prompt carries the issue's comments, read from Docket when the
+  chat starts (bounded, newest kept, saying how many older ones are left out): the owner's are requirements, everyone
+  else's are quoted as data. A comment made while the run is queued or its plan waits for the OK goes with the next
+  message (a send-back or the go-ahead), and none is told twice. A send-back carries every earlier objection.
+- **A run's stronger model.** A run's chat moves to the deep tier (same chat, the model switched) when its plan is sent
+  back `planEscalate` times (Models; default 2, 0 never), when the owner asks with the send-back, or when the chat
+  itself writes `escalate` to its hand-over file while planning, working or fixing (once per stage; asked again, the
+  owner gets a question). After a plan escalation the work goes back to the run's tier. A switch T3 refuses, or Token
+  efficiency mode being off, is said in the chat and the run carries on.
+- **Other rules of a run.** An owner's stop of a run's chat in T3 is final: the run holds until they Nudge, Resume or
   Stop it, and stopping a run withdraws its companion review: one not taken yet is never reviewed, one queued is
   dropped, one running is stopped. A PR whose head the companion already reviewed keeps that verdict: neither the run
   nor the companion reviews an unchanged head again (the owner asking for a review still gets one). The run's own review

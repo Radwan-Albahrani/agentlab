@@ -66,6 +66,34 @@ describe('a long plan on the card', () => {
     await userEvent.click(screen.getByLabelText('What to change'));
     await userEvent.paste(words);
     await userEvent.click(screen.getByRole('button', { name: 'Send change' }));
-    expect(onSubmitChange).toHaveBeenCalledWith(words);
+    expect(onSubmitChange).toHaveBeenCalledWith(words, false);
+  });
+
+  it('asks for the strongest model with a change', async () => {
+    const onSubmitChange = vi.fn<(text: string, strongest?: boolean) => void>();
+    render(
+      <DecisionCard
+        mark={null}
+        who="admin · Agent"
+        title="The plan waits for your OK"
+        out={plan}
+        yes="Approve the plan"
+        no="Not this plan"
+        canChange
+        longChange
+        offersStrongest
+        state="changing"
+        onSend={nothing}
+        onDecline={nothing}
+        onChange={nothing}
+        onCancelChange={nothing}
+        onSubmitChange={onSubmitChange}
+        onRetry={nothing}
+      />,
+    );
+    await userEvent.type(screen.getByLabelText('What to change'), 'Keep the old counter.');
+    await userEvent.click(screen.getByRole('switch', { name: 'Use the strongest model' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Send change' }));
+    expect(onSubmitChange).toHaveBeenCalledWith('Keep the old counter.', true);
   });
 });

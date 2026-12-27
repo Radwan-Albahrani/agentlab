@@ -734,9 +734,10 @@ export function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; a
         />
       </Group>
     );
-  const decide = (yes: boolean, text = '') => {
+  const decide = (yes: boolean, text = '', strongest = false) => {
     setState(text ? 'submitting' : 'sending');
-    void act('decide', { issue: card.id, yes, text }, { quiet: a.kind === 'merge' && yes, rethrow: true }).then(
+    const input = { issue: card.id, yes, text, ...(strongest ? { strongest } : {}) };
+    void act('decide', input, { quiet: a.kind === 'merge' && yes, rethrow: true }).then(
       () => {
         setState('other');
         if (a.kind === 'merge' && yes)
@@ -766,6 +767,7 @@ export function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; a
       no={words.no}
       canChange={a.kind === 'plan'}
       longChange
+      offersStrongest={a.kind === 'plan'}
       label={a.kind === 'plan' ? 'Plan' : undefined}
       state={state}
       error={error}
@@ -781,8 +783,8 @@ export function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; a
       onCancelChange={() => {
         setState('waiting');
       }}
-      onSubmitChange={(text) => {
-        decide(a.kind === 'question', text);
+      onSubmitChange={(text, strongest) => {
+        decide(a.kind === 'question', text, strongest);
       }}
       onRetry={() => {
         setState('waiting');
