@@ -70,7 +70,9 @@ const still = (): void => {};
 test('an orphan waiting on a busy child is kept', () => {
   fake(10, 1, [1, 0], 5, ['sh', 'run.sh']);
   fake(11, 10, [1, 0], 6, ['emulator']);
-  const work = (n: number) => (): void => ticks(11, 10, n, 6);
+  const work = (n: number) => (): void => {
+    ticks(11, 10, n, 6);
+  };
   expect(looks(still, work(2), work(3), work(4)).flat()).toEqual([]);
 });
 
@@ -78,7 +80,9 @@ test('a busy grandchild keeps the orphan, also below a child that has no command
   fake(10, 1, [1, 0], 5, ['sh', 'run.sh']);
   fake(11, 10, [0, 0], 6, []);
   fake(12, 11, [1, 0], 7, ['emulator']);
-  const work = (n: number) => (): void => ticks(12, 11, n, 7);
+  const work = (n: number) => (): void => {
+    ticks(12, 11, n, 7);
+  };
   expect(looks(still, work(2), work(3), work(4)).flat()).toEqual([]);
 });
 
@@ -86,14 +90,18 @@ test('an orphan whose whole tree is idle is stopped, whatever else is busy', () 
   fake(10, 1, [1, 0], 5, ['sh', 'run.sh']);
   fake(11, 10, [8, 0], 6, ['sleep']);
   fake(20, 2, [1, 0], 7, ['node']);
-  const other = (n: number) => (): void => ticks(20, 2, n, 7);
+  const other = (n: number) => (): void => {
+    ticks(20, 2, n, 7);
+  };
   expect(looks(still, other(2), other(3))).toEqual([[], [], [10]]);
 });
 
 test('a child that exits starts the idle clock again', () => {
   fake(10, 1, [1, 0], 5, ['sh', 'run.sh']);
   fake(11, 10, [9, 0], 6, ['sleep']);
-  const exit = (): void => rmSync(join(proc, '11'), { recursive: true });
+  const exit = (): void => {
+    rmSync(join(proc, '11'), { recursive: true });
+  };
   expect(looks(still, still, exit, still, still)).toEqual([[], [], [], [], [10]]);
 });
 
