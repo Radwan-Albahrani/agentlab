@@ -3,7 +3,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { BUILD_NAME_MAX, BUILD_REPO, buildFileName, buildNote } from '@agentlab/core/build-rules';
 import type { buildCalls } from '@agentlab/core/builds';
@@ -112,7 +112,7 @@ describe('a transfer Docket says nothing about', () => {
   // a fetch whose file Docket is bringing over `from`
   async function fetching(quietMs: number) {
     const { service, state } = await accounts(quietMs);
-    const out = join(dir, 'fetched.apk');
+    const out = join(mkdtempSync(join(dir, 'fetched-')), 'app.apk');
     const input = { repo: 'acme/api', key: KEY, out, claim: false, holder: '' };
     const ended = Effect.runPromise(service.get(input)).then(
       () => 'ok',
@@ -134,13 +134,13 @@ describe('a transfer Docket says nothing about', () => {
   });
 
   test('a file arriving that stops with no close ends with the link, and leaves nothing', async () => {
-    const { state, from, ended, sunk } = await fetching(50);
+    const { state, from, out, ended, sunk } = await fetching(50);
     from.write('x'.repeat(10));
     state.linked = false;
     expect(await ended).toBe('Docket restarted during the transfer: run it again');
     expect(await sunk).toMatchObject({ ok: false });
     expect(from.destroyed).toBe(true);
-    expect(readdirSync(dir).filter((n) => n.startsWith('fetched'))).toEqual([]);
+    expect(readdirSync(dirname(out))).toEqual([]);
   });
 
   test('a file still arriving when the link goes is taken whole', async () => {
