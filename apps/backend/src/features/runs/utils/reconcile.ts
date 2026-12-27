@@ -267,6 +267,7 @@ function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
     const until = yield* Effect.promise(() => d.pausedUntil());
     const limit = until !== undefined && until > now ? until : undefined;
     yield* usageWait(runId, run, limit);
+    if (stage === 'reviewing' && (yield* ownerWrote(runId, run))) return d.pollMs;
     if (stage === 'reviewing' && run.facts.holding) return yield* holding(d, runId, run);
     if (stage === 'reviewing' && run.facts.reviewBy === 'companion')
       return yield* companionReview(d, runId, run, limit);
@@ -368,6 +369,35 @@ function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
       }
     }
     return d.pollMs;
+  });
+}
+
+// The owner wrote in the work chat after it handed its work over (its review goes on, or the merge waits): the run goes
+// back to work and follows that turn; whether they did. A run that came back to its chat first notes where it was.
+function ownerWrote(runId: string, run: Loaded): Effect.Effect<boolean, T3Unreachable, Services> {
+  return Effect.gen(function* ownerWrote() {
+    const thread = run.chats.work;
+    if (!thread) return false;
+    const saw = yield* (yield* T3).turn(thread);
+    const read = run.facts.read[thread];
+    if (read === undefined) {
+      yield* patch(runId, (f) => {
+        f.read[thread] = saw.run;
+      }).pipe(Effect.ignore);
+      return false;
+    }
+    if (saw.gone || !saw.byOwner || saw.run === read) return false;
+    const detail = 'You wrote in its chat: back to work, and reviewed again after';
+    const moved = yield* apply(
+      runId,
+      { type: 'steered', text: '' },
+      { detail },
+      (f) => {
+        Object.assign(f, { note: '', holding: '' });
+      },
+      stageOf(run.snapshot),
+    );
+    return moved !== undefined;
   });
 }
 
@@ -545,7 +575,12 @@ function handedOver(
       };
       const moved = work.moved.length ? ` Moved: ${work.moved.map((m) => `${m.step} to ${m.issue}`).join(', ')}.` : '';
       if (stage === 'fixing') {
-        yield* event({ type: 'fixed' }, { detail: `round ${run.snapshot.context.rounds} fixed` }, change);
+        const rounds = run.snapshot.context.rounds;
+        yield* event(
+          { type: 'fixed' },
+          { detail: rounds ? `round ${rounds} fixed` : 'What you asked for is in' },
+          change,
+        );
       } else {
         const pr = work.pr;
         yield* event({ type: 'pr_opened' }, { detail: `${pr.repo}#${pr.number}${moved}`, pr }, change);
@@ -767,6 +802,7 @@ function mergeOk(runId: string, run: Loaded): Look {
       );
       return MERGE_LOOK_MS;
     }
+    if (yield* ownerWrote(runId, run)) return MERGE_LOOK_MS;
     if (pr?.head && pr.head !== run.facts.review.head) {
       // a change asked in one of its chats goes on: reviewed once that is done, not at each commit
       if ((yield* chatsOf(run)).some((c) => c.runs.going.length)) return MERGE_LOOK_MS;

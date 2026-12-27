@@ -142,6 +142,7 @@ const WHAT: Record<Owed['effect'], string> = {
   planChange: 'plan change',
   stronger: 'model change',
   answer: 'answer',
+  steer: 'comment',
   split: 'split',
   prReady: 'ready PR',
   startReview: 'review',
@@ -152,6 +153,7 @@ const WHAT: Record<Owed['effect'], string> = {
   nudge: 'nudge',
   haltChats: 'stop',
   withdrawReview: 'withdrawal',
+  endReview: 'end of the review',
   merge: 'merge',
   report: 'report',
   file: 'card',
@@ -170,6 +172,7 @@ function wanted(run: Loaded, row: Row): boolean {
     case 'report':
     case 'split':
     case 'withdrawReview':
+    case 'endReview':
     case 'file': // also of a run that is over, so its card ends in its true state
       return true;
     case 'haltChats':
@@ -186,6 +189,7 @@ function wanted(run: Loaded, row: Row): boolean {
     case 'planChange':
     case 'stronger':
     case 'answer':
+    case 'steer':
     case 'findings':
     case 'sendBack':
     case 'remind':
@@ -210,6 +214,8 @@ function performOne(runId: string, row: Row): Effect.Effect<Outcome, never, Serv
           return split(runId, run);
         case 'withdrawReview':
           return withdrawReviews(runId).pipe(Effect.as(DONE));
+        case 'endReview':
+          return endReview(runId, run);
         case 'haltChats':
           return haltChats(runId, run);
         case 'startPlan':
@@ -224,6 +230,7 @@ function performOne(runId: string, row: Row): Effect.Effect<Outcome, never, Serv
         case 'planChange':
         case 'stronger':
         case 'answer':
+        case 'steer':
         case 'findings':
         case 'sendBack':
         case 'remind':
@@ -313,7 +320,7 @@ function carded(runId: string, card: Brief | undefined): Effect.Effect<void, nev
 type Message = Owes & Sent; // a machine effect that is a message into a chat
 
 // The messages that ask the chat for more than it has handed over.
-const NEW_WORK = new Set<string>(['goAhead', 'planChange', 'answer', 'findings']);
+const NEW_WORK = new Set<string>(['goAhead', 'planChange', 'answer', 'steer', 'findings']);
 
 // A message into the run's chat, once: done when T3 has it (sent before a crash, or now).
 function message(
@@ -575,6 +582,19 @@ export function chatsOf(run: Loaded): Effect.Effect<ReadChat[], T3Unreachable, T
 }
 
 // T3's stop for each of the run's chats a read shows running (none: they are settled), as one fact for its machine.
+// The review its owner's word made stale: the companion's hand-over is withdrawn, the agent's own review chat stopped.
+function endReview(runId: string, run: Loaded): Effect.Effect<Outcome, T3Unreachable, Services> {
+  return Effect.gen(function* endReview() {
+    yield* withdrawReviews(runId);
+    const review = run.chats.review;
+    if (!review) return DONE;
+    const t3 = yield* T3;
+    if ((yield* t3.runs(review)).going.length)
+      yield* t3.interrupt(review).pipe(Effect.catchTag('T3Refused', () => Effect.void));
+    return DONE;
+  });
+}
+
 function haltChats(runId: string, run: Loaded): Effect.Effect<Outcome, T3Unreachable, Services> {
   return Effect.gen(function* haltChats() {
     const t3 = yield* T3;

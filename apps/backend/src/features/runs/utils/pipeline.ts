@@ -440,6 +440,16 @@ export function reviewPrompt(
   );
 }
 
+// How a chat hands a change of its pull request back.
+function handBack(d: PipelineDeps, runId: string, facts: Facts): string {
+  const pr = facts.pr ? `${facts.pr.repo}#${facts.pr.number}` : '';
+  return (
+    ", in this chat's worktree on the same branch, run the tests, push, then write " +
+    `${folder(d, runId)}/card.json as {"pr": "${pr}", "pr_url": "${facts.pr?.url ?? ''}", "fixed": true} and end ` +
+    'your turn.'
+  );
+}
+
 // The fix round's message: the review's findings (a verdict of changes, or an approval that leaves some open) and the
 // checks CI fails on; each is the chat's to fix, or to answer on its review comment when it is wrong.
 export function fixPrompt(
@@ -477,12 +487,7 @@ export function fixPrompt(
         `(gh run view <run id> --log-failed ${repo}, the run id is in each link; gh pr checks ${pr}) and fix what they show.`,
     );
   }
-  return (
-    `${parts.join('\n\n')}\n\n` +
-    "Fix them here, in this chat's worktree on the same branch, run the tests, push, then write " +
-    `${folder(d, runId)}/card.json as {"pr": "${pr}", "pr_url": "${facts.pr?.url ?? ''}", "fixed": true} and end ` +
-    'your turn.'
-  );
+  return `${parts.join('\n\n')}\n\nFix them here${handBack(d, runId, facts)}`;
 }
 
 function fileOf(stage: Stage): string {
@@ -516,6 +521,12 @@ export function messageOf(d: PipelineDeps, runId: string, run: Loaded, e: Owes):
       return own
         ? `The answer: ${e.text}\nGo on, and hand over in ${file} as asked before.`
         : `The owner answers: ${e.text}`;
+    case 'steer': {
+      const said = `The owner says about ${run.dispatch.issue.identifier}, a requirement: ${e.text}\n\n`;
+      return stage === 'working'
+        ? `${said}Do it before anything else, then write ${file} again with every step and end your turn.`
+        : `${said}Your pull request waits for this: nothing is reviewed or merged until you are done. Do it here${handBack(d, runId, run.facts)}`;
+    }
     case 'findings':
       return fixPrompt(d, runId, run.facts, ctx.rounds, ctx.settings.rounds, ctx.verdict);
     case 'sendBack':
@@ -549,6 +560,7 @@ export function messageOf(d: PipelineDeps, runId: string, run: Loaded, e: Owes):
     case 'split':
     case 'haltChats':
     case 'withdrawReview':
+    case 'endReview':
     case 'merge':
       return undefined;
   }

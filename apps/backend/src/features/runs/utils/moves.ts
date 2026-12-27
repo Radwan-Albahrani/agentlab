@@ -274,6 +274,7 @@ const OWNERS: ReadonlySet<PipelineEvent['type']> = new Set([
   'nudged',
   'plan_answer',
   'answered',
+  'steered',
   'resumed',
   'merge_answer',
 ]);

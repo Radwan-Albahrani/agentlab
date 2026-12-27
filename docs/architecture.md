@@ -1395,6 +1395,10 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   itself writes `escalate` to its hand-over file while planning, working or fixing (once per stage; asked again, the
   owner gets a question). After a plan escalation the work goes back to the run's tier. A switch T3 refuses, or Token
   efficiency mode being off, is said in the chat and the run carries on.
+- **The owner can steer a run at any time.** Their plain comment joins the chat while it plans, works or fixes, answers a
+  run that asked something, and takes a run in review, or before or at its merge, back to work: the review is ended (the
+  companion's hand-over withdrawn, the agent's own review chat stopped), a merge still waiting is dropped, and the change
+  is reviewed again before anything merges. A message the owner types in the work chat does the same.
 - **A chat that waits on its own work.** A chat that ends its turn with a command in the background (T3's
   `pendingBackgroundTasks`) or a helper still working counts as working: no reminder, no question, until `STALL_MS`
   passes with nothing shown. A run that asked its owner goes on by itself once the chat hands its file over.

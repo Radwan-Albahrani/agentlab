@@ -64,6 +64,8 @@ export type PipelineEvent =
   | { type: 'question' } // the chat asks the owner something only they can answer
   | { type: 'asked_stronger'; again?: boolean } // the chat asks for a stronger model (again: it has asked before)
   | { type: 'answered'; text?: string }
+  // its owner said something new after the hand-over: the run goes back to work ('' : they wrote it in the chat itself)
+  | { type: 'steered'; text: string }
   | { type: 'went_on' } // the chat asked about handed its file over before its owner answered
   | { type: 'pr_opened' } // the work was handed over whole, with its PR
   | { type: 'handed'; outcome: 'partial' | 'missing'; missing?: string[] } // not whole: sent back, then the owner asked
@@ -98,6 +100,8 @@ export const Effect = z.discriminatedUnion('effect', [
   z.object({ effect: z.literal('planChange'), text: z.string() }),
   z.object({ effect: z.literal('stronger'), again: z.boolean() }), // the chat carries on, on the model it asked for
   z.object({ effect: z.literal('answer'), text: z.string() }), // the owner's answer into the chat that asked
+  z.object({ effect: z.literal('steer'), text: z.string() }), // what the owner said after the hand-over, to its chat
+  z.object({ effect: z.literal('endReview') }), // the review that goes on, the companion's or the agent's own chat
   z.object({ effect: z.literal('split') }), // the later parts of a split plan become sub-issues on Docket
   z.object({ effect: z.literal('prReady') }), // the draft PR out of draft
   z.object({ effect: z.literal('startReview') }), // to the companion, or the agent's own review chat (again after a fix)
@@ -118,6 +122,13 @@ const owe = (effect: Effect | Owed) => ({ type: 'owe' as const, params: effect }
 // the go-ahead, and the split of a plan that has parts
 const GO_AHEAD = [owe({ effect: 'goAhead' }), owe(({ context }) => (context.split ? { effect: 'split' } : null))];
 const ANSWER = owe(({ event }) => ({ effect: 'answer', text: event.type === 'answered' ? (event.text ?? '') : '' }));
+const STEER = owe(({ event }) =>
+  event.type === 'steered' && event.text ? { effect: 'steer', text: event.text } : null,
+);
+// back to a fix, its rounds counted anew; the change is reviewed like any other before it can merge
+const STEERED = {
+  steered: { target: 'fixing', actions: ['resetRounds', owe({ effect: 'endReview' }), STEER] },
+} as const;
 const STOPPABLE = { stop: { target: 'stopping' }, fail: { target: 'failed' } } as const;
 const REQUEUE = { requeue: { target: 'queued', actions: 'nextAttempt' } } as const;
 const QUESTION = (from: Stage) => ({ target: 'blocked', actions: { type: 'blockFrom', params: { from } } }) as const;
@@ -348,7 +359,13 @@ export const pipeline = setup({
         ...STOPPABLE,
       },
     },
-    pr_open: { on: { review_started: { target: 'reviewing', actions: owe({ effect: 'startReview' }) }, ...STOPPABLE } },
+    pr_open: {
+      on: {
+        review_started: { target: 'reviewing', actions: owe({ effect: 'startReview' }) },
+        steered: { target: 'working', actions: STEER }, // its PR is not out of draft yet: handed over again
+        ...STOPPABLE,
+      },
+    },
     reviewing: {
       ...watched('reviewing'),
       on: {
@@ -364,6 +381,7 @@ export const pipeline = setup({
         review_fallback: { actions: owe({ effect: 'startReview' }) },
         moved: { actions: ['countReview', owe({ effect: 'startReview' })] }, // a push during the agent's own review
         question: QUESTION('reviewing'),
+        ...STEERED,
         ...STOPPABLE,
       },
     },
@@ -372,6 +390,7 @@ export const pipeline = setup({
       on: {
         fixed: { target: 'reviewing', actions: ['countReview', owe({ effect: 'startReview' })] },
         question: QUESTION('fixing'),
+        merged: { target: 'merged' }, // a merge that was on its way as its owner said something new
         ...STOPPABLE,
       },
     },
@@ -381,10 +400,18 @@ export const pipeline = setup({
         auto_merge: { guard: 'mayAutoMerge', target: 'merging', actions: owe({ effect: 'merge' }) },
         merged: { target: 'merged' },
         moved: { target: 'reviewing', actions: ['countReview', owe({ effect: 'startReview' })] },
+        ...STEERED,
         ...STOPPABLE,
       },
     },
-    merging: { on: { merged: { target: 'merged' }, merge_failed: { target: 'merge_ok' }, fail: { target: 'failed' } } },
+    merging: {
+      on: {
+        merged: { target: 'merged' },
+        merge_failed: { target: 'merge_ok' },
+        ...STEERED,
+        fail: { target: 'failed' },
+      },
+    },
     merged: { type: 'final' },
     blocked: {
       on: {

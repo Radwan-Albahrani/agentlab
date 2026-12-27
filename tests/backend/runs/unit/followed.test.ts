@@ -372,7 +372,7 @@ describe('a pull request that moved after its review', () => {
   test('it is not reviewed again while a chat of the run is still changing it', async () => {
     const { w } = await world();
     await toMergeOk(w);
-    w.t3.ownerWrites('t1', 'also rename it');
+    w.t3.continues('t1'); // by itself: its owner's own message takes the run back to work (steer.test.ts)
     w.github.pr.headRefOid = 'beef002';
     await w.later('10 minutes');
     expect(look(w).stage).toBe('merge_ok');
