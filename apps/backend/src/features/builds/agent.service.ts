@@ -25,7 +25,7 @@ const UNAVAILABLE = 'shared builds aren’t available right now: build it yourse
 interface Ticket {
   path: string; // the file to send, or where to put the one arriving
   digest?: Digest; // of a file to send
-  moving: number; // streams open
+  readonly streams: Map<Readable, () => number>; // those open, each with the bytes it has moved
   stoppedMs: number; // when the last one closed (0: none has yet)
   readonly done: Deferred.Deferred<DoorResult>;
 }
@@ -84,17 +84,21 @@ export class BuildsAgentService extends Context.Service<
       Effect.gen(function* ticketing() {
         const id = randomBytes(16).toString('hex');
         const done = yield* Deferred.make<DoorResult>();
-        const ticket: Ticket = { path, moving: 0, stoppedMs: 0, done, ...(digest ? { digest } : {}) };
+        const ticket: Ticket = { path, streams: new Map(), stoppedMs: 0, done, ...(digest ? { digest } : {}) };
         tickets.set(id, ticket);
         return yield* Effect.ensuring(
           work(id, ticket),
-          Effect.sync(() => tickets.delete(id)),
+          Effect.sync(() => {
+            tickets.delete(id);
+            // Docket's end may have gone without a word: an open stream would hold the connection, and the app's close
+            for (const stream of ticket.streams.keys()) stream.destroy();
+          }),
         );
       });
 
     const quiet = link.quietMs ?? QUIET_MS;
-    const closed = (ticket: Ticket) => {
-      ticket.moving--;
+    const closed = (ticket: Ticket, stream: Readable) => {
+      ticket.streams.delete(stream);
       ticket.stoppedMs = Date.now();
     };
 
@@ -104,11 +108,18 @@ export class BuildsAgentService extends Context.Service<
       Effect.raceFirst(
         Deferred.await(ticket.done),
         Effect.gen(function* watching() {
+          let bytes = -1;
+          let movedMs = 0;
           for (;;) {
             yield* Effect.sleep(Math.min(200, quiet));
-            if (ticket.moving > 0) continue;
-            if (link.client() !== asked)
-              return yield* new BuildsFailed({ message: 'Docket restarted during the transfer: run it again' });
+            const gone = link.client() !== asked;
+            if (ticket.streams.size) {
+              const now = [...ticket.streams.values()].reduce((sum, moved) => sum + moved(), 0);
+              if (now !== bytes) [bytes, movedMs] = [now, Date.now()];
+              // a link that blipped leaves a moving transfer be; one whose close never arrives stops moving
+              if (!gone || Date.now() - movedMs < quiet) continue;
+            }
+            if (gone) return yield* new BuildsFailed({ message: 'Docket restarted during the transfer: run it again' });
             if (ticket.stoppedMs && Date.now() - ticket.stoppedMs >= quiet)
               return yield* new BuildsFailed({ message: 'the transfer was cut off: run it again' });
           }
@@ -172,9 +183,9 @@ export class BuildsAgentService extends Context.Service<
           if (!ticket?.digest) return undefined;
           const stream = yield* files.reader(ticket.path).pipe(Effect.orElseSucceed(() => undefined));
           if (!stream) return undefined;
-          ticket.moving++;
+          ticket.streams.set(stream, () => stream.bytesRead);
           stream.once('close', () => {
-            closed(ticket);
+            closed(ticket, stream);
           });
           return { ...ticket.digest, stream };
         }),
@@ -183,8 +194,10 @@ export class BuildsAgentService extends Context.Service<
           const ticket = tickets.get(id);
           if (!ticket || ticket.digest) return undefined;
           const part = `${ticket.path}.${id.slice(0, 8)}.part`;
-          ticket.moving++;
-          const result = yield* files.receive(from, part, digest).pipe(
+          let arrived = 0;
+          ticket.streams.set(from, () => arrived);
+          const moved = (bytes: number) => (arrived = bytes);
+          const result = yield* files.receive(from, part, { ...digest, moved }).pipe(
             Effect.andThen(files.move(part, ticket.path)),
             Effect.match({
               onSuccess: (): DoorResult => ({ ok: true, error: '', state: 'stored' }),
@@ -192,7 +205,7 @@ export class BuildsAgentService extends Context.Service<
             }),
             Effect.ensuring(
               Effect.gen(function* after() {
-                closed(ticket);
+                closed(ticket, from);
                 yield* files.remove(part);
               }),
             ),

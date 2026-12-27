@@ -1,8 +1,10 @@
 // What `shared-build` reads and prints, and how the Accounts app ends a transfer Docket never spoke about.
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { BUILD_NAME_MAX, BUILD_REPO, buildFileName, buildNote } from '@agentlab/core/build-rules';
 import type { buildCalls } from '@agentlab/core/builds';
 import type { Client } from '@agentlab/core';
@@ -79,24 +81,80 @@ describe('the command', () => {
 
 describe('a transfer Docket says nothing about', () => {
   // the Accounts app's side, with a Docket that takes the offer and then does what the test does
-  async function handingIn() {
-    const file = join(dir, 'app.apk');
-    writeFileSync(file, 'bytes');
+  async function accounts(quietMs: number) {
     const state = { ticket: '', linked: true };
-    const docket = {
-      buildPut: (input: { ticket: string }) => {
+    const taking =
+      <A>(answer: A) =>
+      (input: { ticket: string }) => {
         state.ticket = input.ticket;
-        return Promise.resolve({ state: 'wanted' });
-      },
+        return Promise.resolve(answer);
+      };
+    const docket = {
+      buildPut: taking({ state: 'wanted' }),
+      buildGet: taking({ state: 'found' }),
     } as unknown as Client<typeof buildCalls>;
-    const link = Layer.succeed(BuildsLink, { client: () => (state.linked ? docket : undefined), quietMs: 50 });
+    const link = Layer.succeed(BuildsLink, { client: () => (state.linked ? docket : undefined), quietMs });
     const service = await Effect.runPromise(
       BuildsAgentService.useSync((s) => s).pipe(Effect.provide(BuildsAgentService.layer.pipe(Layer.provide(link)))),
     );
+    return { service, state };
+  }
+
+  async function handingIn() {
+    const file = join(dir, 'app.apk');
+    writeFileSync(file, 'bytes');
+    const { service, state } = await accounts(50);
     const failed = Effect.runPromise(Effect.flip(service.put({ repo: 'acme/api', key: KEY, file, note: '' })));
     while (!state.ticket) await Bun.sleep(5);
     return { service, state, failed };
   }
+
+  // a fetch whose file Docket is bringing over `from`
+  async function fetching(quietMs: number) {
+    const { service, state } = await accounts(quietMs);
+    const out = join(mkdtempSync(join(dir, 'fetched-')), 'app.apk');
+    const input = { repo: 'acme/api', key: KEY, out, claim: false, holder: '' };
+    const ended = Effect.runPromise(service.get(input)).then(
+      () => 'ok',
+      (error: unknown) => (error as Error).message,
+    );
+    while (!state.ticket) await Bun.sleep(5);
+    const from = new PassThrough();
+    const sha256 = createHash('sha256').update('x'.repeat(60)).digest('hex');
+    const sunk = Effect.runPromise(service.sink(state.ticket, from, { size: 60, sha256 }));
+    return { state, from, out, ended, sunk };
+  }
+
+  test('a file being sent whose close never comes ends with the link, and its stream is destroyed', async () => {
+    const { service, state, failed } = await handingIn();
+    const source = await Effect.runPromise(service.source(state.ticket)); // never read, never closed
+    state.linked = false;
+    expect((await failed).message).toBe('Docket restarted during the transfer: run it again');
+    expect(source?.stream.destroyed).toBe(true);
+  });
+
+  test('a file arriving that stops with no close ends with the link, and leaves nothing', async () => {
+    const { state, from, out, ended, sunk } = await fetching(50);
+    from.write('x'.repeat(10));
+    state.linked = false;
+    expect(await ended).toBe('Docket restarted during the transfer: run it again');
+    expect(await sunk).toMatchObject({ ok: false });
+    expect(from.destroyed).toBe(true);
+    expect(readdirSync(dirname(out))).toEqual([]);
+  });
+
+  test('a file still arriving when the link goes is taken whole', async () => {
+    const { state, from, out, ended, sunk } = await fetching(500);
+    state.linked = false;
+    for (let i = 0; i < 60; i++) {
+      from.write('x');
+      await Bun.sleep(15); // longer than the quiet time in all
+    }
+    from.end();
+    expect(await sunk).toMatchObject({ ok: true });
+    expect(await ended).toBe('ok');
+    expect(readFileSync(out, 'utf8')).toBe('x'.repeat(60));
+  });
 
   test('bytes that stop with no word after end it as cut off', async () => {
     const { service, state, failed } = await handingIn();
