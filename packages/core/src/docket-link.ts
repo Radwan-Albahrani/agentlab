@@ -35,7 +35,20 @@ export const IssueRef = z.object({
   board: z.object({ id: Id }),
 });
 
+// One comment of an issue as a run's chats read it; owner: the agent's own owner wrote it.
+export const BriefComment = z.object({
+  by: z.string(),
+  at: z.number(), // epoch ms
+  body: z.string(),
+  owner: z.boolean(),
+  id: Id,
+});
+export type BriefComment = z.infer<typeof BriefComment>;
+
 export const IssueBrief = IssueRef.extend({
+  // oldest first, the newest kept (none: a Docket from before them, or a brief that carries none)
+  comments: z.array(BriefComment).max(100).optional(),
+  olderComments: z.number().int().min(0).optional(), // how many older ones are left out
   title: z.string(),
   body: z.string(),
   board: z.object({ id: Id, key: z.string(), name: z.string() }),
@@ -98,6 +111,7 @@ export const toDocket = {
         stage: Stage,
         atMs: z.number().int(), // epoch ms, the agent's clock
         detail: z.string().max(RUN_TEXT.detail).default(''),
+        climbed: z.string().max(600).optional(), // who asked for the strongest model and why, for the issue's activity
         pr: z.object({ repo: z.string(), number: z.number().int(), url: z.string() }).optional(),
         ask: z.object({ kind: Ask, text: z.string().max(ASK_MAX) }).optional(),
         picked: z.string().max(300).optional(), // why the agent picked the repository the run works in
@@ -227,7 +241,14 @@ export const toAgent = {
     method: 'POST',
     path: 'decide',
     // text: the owner's words (a changed plan, the answer to a question)
-    input: z.object({ runId: Id, ask: Ask, yes: z.boolean(), by: z.string(), text: z.string().max(2000).optional() }),
+    input: z.object({
+      runId: Id,
+      ask: Ask,
+      yes: z.boolean(),
+      by: z.string(),
+      text: z.string().max(2000).optional(),
+      strongest: z.boolean().optional(), // a plan sent back: write the new one on the deep tier
+    }),
     output: Done,
   }),
   stopRun: call({ method: 'POST', path: 'stop-run', input: z.object({ runId: Id, by: z.string() }), output: Done }),

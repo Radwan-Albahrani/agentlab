@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { CONTINUES, haltOf, needsOk, stageOf, stuckOf, type PipelineEvent } from '@/features/runs/machine.ts';
-import { coveredBy, readPlan, readReview, readWork } from './handoff.ts';
+import { askedStronger, coveredBy, readPlan, readReview, readWork } from './handoff.ts';
 import { follow, observed, restoreTurn, saveTurn } from '@/features/runs/turn.machine.ts';
 import { ASK_MAX } from '@agentlab/core/docket-link';
 import { repoFolder } from '@agentlab/core/docket-repo';
@@ -21,6 +21,7 @@ import { isRecord } from '@agentlab/platform/utils/json';
 import { seen } from '@/core/utils/chat-runs.ts';
 import { handoverOver, ReviewsService } from '@/features/reviews/index.ts';
 import {
+  canClimb,
   chatOf,
   folder,
   CI_WAITS,
@@ -134,6 +135,8 @@ function queued(d: PipelineDeps, runId: string, run: Loaded): Look {
         (f, chats) => {
           const { project, picked, plan: steps, parts, risk, reasons, touches } = facts;
           Object.assign(f, { project, picked, plan: steps, parts, risk, reasons, touches, resumed: true });
+          const { objections, told, deep, climbs } = facts; // what its chat was told and runs on
+          Object.assign(f, { objections, told, deep, climbs });
           Object.assign(f, { approved: back.approved, turns: {}, holding: '' });
           Object.assign(chats, { work: back.thread, plan: '' }); // its plan is in the chat it went back to
           f.branch = facts.branch; // its chat's worktree stays on it, whatever the issue is called now
@@ -390,6 +393,42 @@ function handedOver(
     // taken: it is on the issue now
     const folders = yield* RunsFolderService;
     const done = folders.remove(join(folder(d, runId), name));
+
+    const stronger = stage === 'reviewing' ? '' : askedStronger(got);
+    if (stronger) {
+      const attempt = run.snapshot.context.attempt;
+      const tried = run.facts.climbs.some((c) => c.attempt === attempt && c.stage === stage);
+      if (canClimb(d, run.facts) && !tried) {
+        yield* event(
+          { type: 'asked_stronger' },
+          {
+            detail: `The chat asked for the strongest model: ${stronger}`,
+            climbed: `The chat asked for the strongest model: ${stronger}`,
+          },
+          (f) => {
+            f.climbing = { by: 'chat', why: stronger };
+          },
+        );
+        return yield* done;
+      }
+      // asked before, or it has it already: told once plainly, then the owner is asked, never round and round
+      const key = `${attempt} ${stage}`;
+      if (run.facts.plainly !== key) {
+        yield* event(
+          { type: 'asked_stronger', again: true },
+          { detail: `The chat asked again for a stronger model (${stronger}): there is none to give` },
+          (f) => {
+            f.plainly = key;
+          },
+        );
+        return yield* done;
+      }
+      const text = `It asks again for a stronger model (${stronger}) and there is none to give. Answer to go on.`;
+      yield* event({ type: 'question' }, { detail: text, ask: { kind: 'question', text } }, (f) => {
+        f.note = clipWords(text, 300);
+      });
+      return yield* done;
+    }
 
     const asked = typeof got['question'] === 'string' ? got['question'].trim() : '';
     if (asked) {

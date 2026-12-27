@@ -34,7 +34,7 @@ export class RunsService extends Context.Service<
     // `closes`: nothing is left to do, and why: its card says so and is canceled
     readonly stop: (runId: string, by: string, closes?: string) => Effect.Effect<void>;
     // the owner's comment reaches the run's work chat; whether it took it
-    readonly steer: (runId: string, text: string) => Effect.Effect<boolean>;
+    readonly steer: (runId: string, text: string, comment?: string) => Effect.Effect<boolean>;
     readonly fail: (runId: string, why: string) => Effect.Effect<void>;
     // one look at the run; when to look again (ms from now)
     readonly tick: (runId: string) => Effect.Effect<number | undefined>;
@@ -78,7 +78,7 @@ export class RunsService extends Context.Service<
       start: (dispatch) => given('start', of(dispatch.runId), startRun(dispatch)),
       decide: (decision) => given('decide', of(decision.runId), decide(decision)),
       stop: (runId, by, closes) => given('stop', of(runId), stopRun(runId, by, closes)),
-      steer: (runId, text) => given('steer', of(runId), steer(runId, text)),
+      steer: (runId, text, comment) => given('steer', of(runId), steer(runId, text, comment)),
       fail: (runId, why) => given('fail', of(runId), fail(runId, why)),
       tick: (runId) => given('tick', of(runId), tick(runId)),
       drain: (runId, lane) => given('effects', { ...of(runId), effect: { lane } }, drain(runId, lane)),

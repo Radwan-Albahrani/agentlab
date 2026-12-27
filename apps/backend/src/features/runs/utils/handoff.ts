@@ -72,6 +72,12 @@ export type Handed<T> =
   | { outcome: 'partial'; missing: string[] }
   | ({ outcome: 'complete' } & T);
 
+// Why the chat asks for a stronger model ('' : it does not).
+export function askedStronger(got: Record<string, unknown>): string {
+  const why = got['escalate'];
+  return why === true ? 'it needs more' : typeof why === 'string' ? clipWords(why.trim(), 300) : '';
+}
+
 function question(got: Record<string, unknown>): string {
   const asked = got['question'];
   return typeof asked === 'string' ? clipWords(asked.trim(), ASK_MAX) : '';

@@ -10,12 +10,14 @@ import {
   SETTLED,
   stamp,
   startedBy,
+  textOf,
   typedInT3,
   type T3,
   type T3DbError,
 } from './index.ts';
 import { limitStops } from './stopped.ts';
 import { Message, Run, Thread } from './schema.ts';
+import { NATIVE_AGENT, subagentBusy } from './subagents.ts';
 
 export interface TurnRead {
   ran: boolean; // the chat has a run at all
@@ -31,8 +33,10 @@ export interface TurnRead {
   gone: '' | 'archived' | 'deleted'; // the chat is out of the owner's T3
 }
 
+const WAKE_MS = 60_000; // a finished helper's lead is woken within this
+
 // The chat's turn now.
-export function readTurn(db: T3, thread: string): Effect.Effect<TurnRead, T3DbError> {
+export function readTurn(db: T3, thread: string, now = Date.now()): Effect.Effect<TurnRead, T3DbError> {
   return Effect.gen(function* readTurn() {
     const chat = yield* query(() =>
       db
@@ -77,6 +81,10 @@ export function readTurn(db: T3, thread: string): Effect.Effect<TurnRead, T3DbEr
         .limit(1)
         .get(),
     );
+    // A lead that finished its turn while a helper it handed work to still works is woken by it: its turn goes on
+    if (!going.length && newest?.status === 'completed') {
+      going.push(...(yield* helping(db, thread, kids, epochMs(newest.ended), now)));
+    }
     const message = newest?.message;
     const byOwner = message
       ? (yield* query(() =>
@@ -106,6 +114,38 @@ export function readTurn(db: T3, thread: string): Effect.Effect<TurnRead, T3DbEr
       activity: yield* activityOf(db, threads),
       gone,
     };
+  });
+}
+
+// The helpers the lead still waits on with no run of theirs going: a Claude subagent not heard from, and one whose run
+// ended after the lead's own and has not woken it yet.
+function helping(db: T3, thread: string, kids: string[], ended: number, now: number) {
+  return Effect.gen(function* helping() {
+    if (!kids.length) return [];
+    const rows = yield* query(() =>
+      db
+        .select({ id: Thread.threadId, updated: Thread.updatedAt })
+        .from(Thread)
+        .where(inArray(Thread.threadId, kids))
+        .all(),
+    );
+    const reported = rows.some((r) => NATIVE_AGENT.test(r.id))
+      ? (yield* query(() =>
+          db
+            .select({ text: textOf(Message.payload) })
+            .from(Message)
+            .where(and(eq(Message.threadId, thread), eq(Message.role, 'user')))
+            .all(),
+        )).map((r) => r.text ?? '')
+      : [];
+    const done = yield* query(() =>
+      db.select({ thread: Run.threadId, done: Run.completedAt }).from(Run).where(inArray(Run.threadId, kids)).all(),
+    );
+    const waking = (id: string) =>
+      done.some((r) => r.thread === id && epochMs(r.done) > ended && now - epochMs(r.done) < WAKE_MS);
+    return rows
+      .filter((r) => subagentBusy(r.id, r.updated, reported, now) || waking(r.id))
+      .map((r) => ({ thread: r.id, status: 'running' }));
   });
 }
 

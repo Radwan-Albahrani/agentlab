@@ -307,5 +307,6 @@ test('the settings default to Token efficiency mode on, helpers standard, triage
     enabled: true,
     uses: { helpers: 'standard', triage: 'quick', leafy: 'standard', docket: 'standard', reviews: 'orchestrator' },
     pins: {},
+    planEscalate: 2,
   });
 });

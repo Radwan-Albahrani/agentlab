@@ -144,6 +144,7 @@ export function liveT3(c: T3Client, unreachable: (why: string) => T3Unreachable)
     ...c,
     start: (s) => t3Call('start a chat', c.start(s)),
     message: (thread, text, key) => t3Call('send a message', c.message(thread, text, key)),
+    configure: (thread, selection) => t3Call('change its model', c.configure(thread, selection)),
     landed: (keys) => t3Call('read its messages', c.landed(keys)),
     turn: (thread) => t3Call('read its turn', c.turn(thread)),
     runs: (thread) => t3Call('read its runs', c.runs(thread)),

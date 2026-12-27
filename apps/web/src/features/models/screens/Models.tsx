@@ -51,6 +51,13 @@ const reviewOptions = [
   ...tierOptions,
 ];
 
+const ESCALATE = [
+  { value: '1', label: 'After once' },
+  { value: '2', label: 'After twice' },
+  { value: '3', label: 'After 3 times' },
+  { value: '0', label: 'Never' },
+];
+
 /** Which model each kind of work runs on: one switch (Token efficiency mode), the three tiers as T3 reports them, and
  * which tier each kind of work uses. */
 export default function Models() {
@@ -237,6 +244,23 @@ function Tiers({ tiers, settings, save }: { tiers: Resolved; settings: ModelSett
           />
         ))}
       </Group>
+      {settings.uses.docket !== 'deep' && (
+        <Group header="Plans sent back" footer="The deep tier uses your limit much faster.">
+          <Row
+            icon={<GlyphTile icon="restart" />}
+            title="Use the strongest model"
+            wrap
+            trailing={
+              <ChipMenu
+                label="Use the strongest model"
+                value={String(settings.planEscalate)}
+                options={ESCALATE}
+                onChange={(v) => void save({ ...settings, planEscalate: Number(v) })}
+              />
+            }
+          />
+        </Group>
+      )}
       {editing && (
         <TierSheet
           key={editing}

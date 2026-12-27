@@ -7,7 +7,12 @@ export const toAgentSteer = {
   steer: call({
     method: 'POST',
     path: 'steer',
-    input: z.object({ runId: z.string().min(1).max(100), text: z.string().max(20_000), by: z.string() }),
+    input: z.object({
+      runId: z.string().min(1).max(100),
+      text: z.string().max(20_000),
+      by: z.string(),
+      comment: z.string().max(100).optional(), // its id, so the chat is told it once
+    }),
     output: z.object({ taken: z.boolean() }), // false: no chat of the run works right now
   }),
 } as const;

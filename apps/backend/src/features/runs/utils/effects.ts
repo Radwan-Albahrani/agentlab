@@ -6,8 +6,9 @@
 // its run (stuck, its owner's Nudge sends it again under the same key), never fails it or opens another chat.
 import { Effect } from 'effect';
 import { CHAT_STAGES, HALT_CHECK_MS } from '@agentlab/core/docket-model';
-import { askOf, haltOf, stageOf, stuckOf } from '@/features/runs/machine.ts';
+import { askOf, haltOf, stageOf, stuckOf, type Effect as Owes } from '@/features/runs/machine.ts';
 import { restoreTurn, saveTurn, turnStep } from '@/features/runs/turn.machine.ts';
+import { clipWords } from '@agentlab/core/text-rules';
 import { modelsLine } from '@agentlab/platform/review/triage';
 import { sized } from './review.ts';
 import { RunsFolderService } from '@/features/runs/folder.service.ts';
@@ -15,7 +16,7 @@ import { RunsRepository, type EffectRow } from '@/features/runs/repository.ts';
 import { seen } from '@/core/utils/chat-runs.ts';
 import { briefs } from '@/features/briefs/index.ts';
 import type { ChatRuns } from '@/features/chats/index.ts';
-import type { Lane, Owed } from './owed.ts';
+import type { Lane, Owed, Sent } from './owed.ts';
 import {
   boardless,
   branchOf,
@@ -44,6 +45,9 @@ import { handled, set } from './log.ts';
 import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { fail } from './owner-events.ts';
 import { issueOf } from './issue.ts';
+import { commentKey, keysOf, ownerComments, requirements } from './comments.ts';
+import { selectionOf, type Tier } from '@agentlab/core/models';
+import type { Climb } from './facts.ts';
 import { Deps, GitHub, Jobs, Link, locked, nowMs, prState, T3, type Services } from '@/features/runs/utils/services.ts';
 import { apply, bindingOf, load, note, noteUnlocked, patch, resumableReport, withdrawReviews } from './moves.ts';
 
@@ -125,7 +129,7 @@ function failed(row: Row, error: DocketError): Effect.Effect<void, never, Servic
       { type: 'stalled', why: 'refused' },
       { detail: text, ask: { kind: 'stalled', text } },
       (f) => {
-        f.note = text.slice(0, 300);
+        f.note = clipWords(text, 300);
       },
     );
   });
@@ -135,6 +139,7 @@ const WHAT: Record<Owed['effect'], string> = {
   startPlan: 'new chat',
   goAhead: 'go-ahead',
   planChange: 'plan change',
+  stronger: 'model change',
   answer: 'answer',
   split: 'split',
   prReady: 'ready PR',
@@ -178,6 +183,7 @@ function wanted(run: Loaded, row: Row): boolean {
       return attempt && stage === 'merging';
     case 'goAhead':
     case 'planChange':
+    case 'stronger':
     case 'answer':
     case 'findings':
     case 'sendBack':
@@ -215,13 +221,14 @@ function performOne(runId: string, row: Row): Effect.Effect<Outcome, never, Serv
           return merge(runId, run);
         case 'goAhead':
         case 'planChange':
+        case 'stronger':
         case 'answer':
         case 'findings':
         case 'sendBack':
         case 'remind':
         case 'carryOn':
         case 'nudge':
-          return message(row);
+          return message(runId, run, row);
       }
     })();
     return yield* work.pipe(
@@ -302,15 +309,88 @@ function carded(runId: string, card: Brief | undefined): Effect.Effect<void, nev
   });
 }
 
+type Message = Owes & Sent; // a machine effect that is a message into a chat
+
 // A message into the run's chat, once: done when T3 has it (sent before a crash, or now).
-function message(row: Row): Effect.Effect<Outcome, T3Unreachable | T3Refused, T3> {
+function message(
+  runId: string,
+  run: Loaded,
+  row: Row,
+): Effect.Effect<Outcome, T3Unreachable | T3Refused | LinkDown | IssueGone, Services> {
   return Effect.gen(function* message() {
-    const owed = row.effect as Owed & { to?: string; text?: string };
+    const owed = row.effect as Message;
     if (!owed.to || !owed.text) return { dropped: true } as const;
     const t3 = yield* T3;
     if ((yield* t3.landed([row.key])).has(row.key)) return DONE;
-    yield* t3.message(owed.to, owed.text, row.key);
+    const text = owed.composed ? owed.text : yield* composed(runId, run, row, owed);
+    yield* t3.message(owed.to, text, row.key);
     return DONE;
+  });
+}
+
+// What is only known as it goes out, saved with the row so every try sends the same words: its chat switched to the
+// model it is to run on, and the owner's comments it has not been told.
+function composed(
+  runId: string,
+  run: Loaded,
+  row: Row,
+  owed: Message,
+): Effect.Effect<string, T3Unreachable | LinkDown | IssueGone, Services> {
+  return Effect.gen(function* composed() {
+    const switched = owed.tier ? yield* switchModel(owed.to ?? '', owed.tier) : undefined;
+    // the go-ahead and a plan sent back wait for Docket: the comments that shaped them must be in; others go without
+    const must = row.effect.effect === 'goAhead' || row.effect.effect === 'planChange';
+    const read = issueOf(runId, run.dispatch).pipe(Effect.map(ownerComments));
+    const comments = yield* must ? read : read.pipe(Effect.orElseSucceed((): ReturnType<typeof ownerComments> => []));
+    const untold = comments.filter((c) => !run.facts.told.includes(commentKey(c.id, c.body)));
+    const parts = [
+      owed.climb ? modelLine(switched, owed.climb) : '',
+      owed.text ?? '',
+      requirements(untold, 'The owner commented on the issue since you were last told: meet these too.'),
+    ];
+    const text = parts.filter(Boolean).join('\n\n');
+    const after = yield* patch(runId, (f) => {
+      f.told = [...f.told, ...keysOf(untold)];
+      if (owed.tier && switched?.done) f.deep = owed.tier === 'deep';
+      if (owed.climb) {
+        const stage = stageOf(run.snapshot);
+        const attempt = run.snapshot.context.attempt;
+        f.climbs = [...f.climbs, { ...owed.climb, attempt, stage, switched: switched?.done === true }].slice(-20);
+      }
+    }).pipe(Effect.orElseSucceed(() => undefined));
+    if (owed.climb && !switched?.done) {
+      yield* note(runId, { detail: `The model could not be changed (${switched?.why ?? ''}): carrying on with it.` });
+    }
+    if (after) yield* (yield* RunsRepository).putOwed(row.id, { effect: { ...owed, text, composed: true } });
+    return text;
+  });
+}
+
+function modelLine(switched: Switched | undefined, climb: Climb): string {
+  if (!switched?.done) {
+    return `You asked for a stronger model, but it could not be changed (${switched?.why ?? 'unknown'}): carry on with this one.`;
+  }
+  const asked = climb.by === 'chat' ? 'as you asked' : climb.why;
+  return `You are on the strongest model now (${asked}).`;
+}
+
+interface Switched {
+  done: boolean;
+  why: string;
+}
+
+// The chat's next turns run on `tier` (the same chat, with all it knows). T3 refusing it is not a failure of the run.
+function switchModel(thread: string, tier: Tier): Effect.Effect<Switched, T3Unreachable, Services> {
+  return Effect.gen(function* switchModel() {
+    const d = yield* Deps;
+    const t3 = yield* T3;
+    if (!d.modelSettings().enabled) return { done: false, why: 'Token efficiency mode is off' };
+    const selection = selectionOf(yield* t3.tiers, tier);
+    if (!selection) return { done: false, why: 'T3 reports no model' };
+    return yield* t3.configure(thread, selection).pipe(
+      Effect.as({ done: true, why: '' }),
+      Effect.catchTag('T3Refused', (e: T3Refused) => Effect.succeed({ done: false, why: e.why })),
+    );
   });
 }
 
@@ -352,6 +432,8 @@ function startPlan(
     yield* patch(runId, (f, chats) => {
       chats.work = thread;
       f.branch = branch; // kept: a later rename or retitle of the issue must not move its work to another branch
+      f.told = keysOf(ownerComments(issue)); // the prompt holds them
+      f.deep = false; // a new chat, on the run's own tier
     }).pipe(Effect.ignore);
     return DONE;
   });

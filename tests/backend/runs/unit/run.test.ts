@@ -601,7 +601,10 @@ describe('the usage limit and the owner’s comments', () => {
     expect(await w.do('steer', steer('run1', 'use the new API'))).toBe(false);
     await planning(w);
     expect(await w.do('steer', steer('run1', 'use the new API'))).toBe(true);
-    expect(w.t3.messages.at(-1)).toMatchObject({ thread: 't1', text: 'The owner commented on AGE-1: use the new API' });
+    expect(w.t3.messages.at(-1)).toMatchObject({
+      thread: 't1',
+      text: 'The owner commented on AGE-1, a requirement: use the new API',
+    });
     await w.do('stop', stopRun('run1', 'owner'));
     expect(await w.do('steer', steer('run1', 'and this'))).toBe(false);
   });

@@ -57,6 +57,8 @@ export const ModelSettings = z.object({
       reviews: z.enum(['orchestrator', 'ladder', ...TIERS]).default('orchestrator'),
     })
     .prefault({}),
+  // a Docket run writes its new plan on the deep tier once its owner sent this many back (0: never)
+  planEscalate: z.number().int().min(0).max(3).default(2),
   // 2 once saved with orchestrator as the reviews default; a file without it was written when 'ladder' was the default
   version: z.literal(2).optional(),
   // a model (and effort level) pinned to a tier, by provider instance
@@ -73,6 +75,19 @@ export function levelOf(chosen: Chosen, effort: Effort | undefined): string | un
   if (effort === 'lowest') return scale.levels[0];
   if (effort === 'highest') return scale.levels.at(-1);
   return chosen.level ?? (effort === 'default' ? scale.default : undefined);
+}
+
+// What switches a chat to a tier, as T3 takes a model selection (its next turn runs on it); undefined when T3 reports
+// no model. A chat keeps its provider: the tiers are those of the default's.
+export function selectionOf(resolved: Resolved | undefined, tier: Tier): Record<string, unknown> | undefined {
+  if (!resolved) return undefined;
+  const picked = resolved.tiers[tier];
+  const level = levelOf(picked, undefined);
+  return {
+    instanceId: resolved.instance,
+    model: picked.model,
+    ...(level && picked.effort ? { options: [{ id: picked.effort.option, value: level }] } : {}),
+  };
 }
 
 // Settings stored before tiers named a Claude model or an absolute effort: each maps to its tier and relative effort.

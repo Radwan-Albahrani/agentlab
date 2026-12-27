@@ -7,6 +7,9 @@ import { Finding, Part } from './handoff.ts';
 
 const Pr = z.object({ repo: z.string(), number: z.number(), url: z.string() });
 
+export const Climb = z.object({ by: z.enum(['chat', 'sent_back', 'owner']), why: z.string() });
+export type Climb = z.infer<typeof Climb>;
+
 export const Facts = z.looseObject({
   project: z.string(), // the workspace folder of the board's repository, or the one the agent picked
   picked: z.string(), // why the agent picked it ('' : the settings named it, or it is the only one)
@@ -57,6 +60,21 @@ export const Facts = z.looseObject({
   haltReadMs: z.number(), // a halting run's next read of T3 (epoch ms)
   mergeLooks: z.number(), // looks at a merge's running CI
   autoTried: z.boolean(), // the low_risk rule was checked for this approval
+  objections: z.array(z.string()), // why the owner sent each plan back, oldest first
+  told: z.array(z.string()), // the owner's comments its work chat has been told (commentKey)
+  deep: z.boolean(), // its work chat was switched to the deep tier
+  // every climb to the deep tier: in which stage of which attempt, who asked (and why), and whether T3 switched
+  climbs: z.array(
+    z.object({
+      attempt: z.number(),
+      stage: z.string(),
+      by: z.enum(['chat', 'sent_back', 'owner']),
+      why: z.string(),
+      switched: z.boolean(),
+    }),
+  ),
+  climbing: Climb.nullable(), // a climb the message about to be owed carries out
+  plainly: z.string(), // the stage a second request was already answered in ('' : none)
 });
 export type Facts = z.infer<typeof Facts>;
 
