@@ -16,6 +16,7 @@ import {
   type PipelineSnapshot,
 } from '@/features/runs/machine.ts';
 import { restoreTurn, saveTurn, turnStep } from '@/features/runs/turn.machine.ts';
+import { ASK_MAX } from '@agentlab/core/docket-link';
 import { CHAT_STAGES, type Hold, type Stage } from '@agentlab/core/docket-model';
 import { resumeToOf, stopOf } from './over.ts';
 import { ReviewsService } from '@/features/reviews/index.ts';
@@ -206,7 +207,7 @@ function commit(
     run.facts.reports += 1;
     const asks = askOf(run.snapshot);
     if (!asks) Object.assign(run.facts, { asked: '', passed: false });
-    else if (asks === report.ask?.kind) run.facts.asked = report.ask.text.slice(0, 4000);
+    else if (asks === report.ask?.kind) run.facts.asked = report.ask.text.slice(0, ASK_MAX);
     const reported: NewEffect = {
       runId,
       key: `${runId}-report-${run.facts.reports}`,
@@ -252,7 +253,7 @@ function reportOf(
     detail: (report.detail ?? '').slice(0, 2000),
     ...(pr ? { pr } : {}),
     ...(!answered && asks === report.ask?.kind
-      ? { ask: { kind: report.ask.kind, text: report.ask.text.slice(0, 4000) } }
+      ? { ask: { kind: report.ask.kind, text: report.ask.text.slice(0, ASK_MAX) } }
       : {}),
     ...(report.picked !== undefined ? { picked: report.picked } : {}),
     ...(state ? { halt: report.halt ?? { state, why: run.snapshot.context.haltWhy.slice(0, 1000) } } : {}),
