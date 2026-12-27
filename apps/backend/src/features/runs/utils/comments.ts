@@ -2,6 +2,7 @@
 // included, are quoted as data. A chat is told each of the owner's once: `commentKey` names one, so an edited comment
 // is told again.
 import type { BriefComment, IssueBrief } from '@agentlab/core/docket-link';
+import { clipWords } from '@agentlab/core/text-rules';
 import type { z } from 'zod';
 
 export const COMMENT_MAX = 8000; // characters of one comment
@@ -13,7 +14,7 @@ type Brief = z.output<typeof IssueBrief>;
 // What a brief carries of an issue's comments (oldest first): the owner's newest first into the budget, then everybody
 // else's newest, and how many are left out.
 export function boundComments(all: BriefComment[]): { comments: BriefComment[]; olderComments: number } {
-  const cut = all.map((c) => ({ ...c, body: c.body.slice(0, COMMENT_MAX) }));
+  const cut = all.map((c) => ({ ...c, body: clipWords(c.body, COMMENT_MAX) }));
   const wanted = [...cut.filter((c) => c.owner).toReversed(), ...cut.filter((c) => !c.owner).toReversed()];
   const kept = new Set<BriefComment>();
   let size = 0;
@@ -26,7 +27,7 @@ export function boundComments(all: BriefComment[]): { comments: BriefComment[]; 
 }
 
 export function commentKey(id: string, body: string): string {
-  return `${id}.${Bun.hash(body.slice(0, COMMENT_MAX)).toString(36)}`;
+  return `${id}.${Bun.hash(clipWords(body, COMMENT_MAX)).toString(36)}`;
 }
 
 export function ownerComments(issue: Pick<Brief, 'comments'>): BriefComment[] {

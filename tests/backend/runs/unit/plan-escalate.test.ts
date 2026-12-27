@@ -150,6 +150,7 @@ describe('comments', () => {
     expect(comments.map((c) => c.id)).toContain('bot7');
     expect(olderComments).toBe(all.length - comments.length);
     expect(comments[1]?.body.length).toBe(COMMENT_MAX);
+    expect(comments[1]?.body.endsWith('…')).toBe(true); // a cut says so
   });
 });
 

@@ -425,7 +425,7 @@ function handedOver(
       }
       const text = `It asks again for a stronger model (${stronger}) and there is none to give. Answer to go on.`;
       yield* event({ type: 'question' }, { detail: text, ask: { kind: 'question', text } }, (f) => {
-        f.note = text.slice(0, 300);
+        f.note = clipWords(text, 300);
       });
       return yield* done;
     }
