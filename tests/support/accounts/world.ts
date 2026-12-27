@@ -232,6 +232,7 @@ export class FakeT3 {
   tiers: Resolved | undefined; // what T3 reports for the tiers (none: reviews are not sized)
   configured: { thread: string; selection: Record<string, unknown> }[] = []; // each model switch, in order
   configureRefused = ''; // T3 refuses a model switch, saying this
+  background = new Set<string>(); // chats waiting on a command they left in the background
   helpers = new Set<string>(); // chats whose turn ended while a helper they started still works
 
   readonly service: T3Client = stubClient({
@@ -325,6 +326,7 @@ export class FakeT3 {
       continuation: newest?.continuation ?? false,
       byOwner: newest?.byOwner ?? false,
       going,
+      awaiting: !going.length && newest?.status === 'completed' && this.background.has(thread),
       activity,
       gone: chat.gone,
     };

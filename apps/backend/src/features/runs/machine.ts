@@ -64,6 +64,7 @@ export type PipelineEvent =
   | { type: 'question' } // the chat asks the owner something only they can answer
   | { type: 'asked_stronger'; again?: boolean } // the chat asks for a stronger model (again: it has asked before)
   | { type: 'answered'; text?: string }
+  | { type: 'went_on' } // the chat asked about handed its file over before its owner answered
   | { type: 'pr_opened' } // the work was handed over whole, with its PR
   | { type: 'handed'; outcome: 'partial' | 'missing'; missing?: string[] } // not whole: sent back, then the owner asked
   | { type: 'review_started' }
@@ -393,6 +394,13 @@ export const pipeline = setup({
           { guard: 'fromPlanning', target: 'planning', actions: ANSWER },
           { guard: 'fromFixing', target: 'fixing', actions: ANSWER },
           { target: 'working', actions: ANSWER },
+        ],
+        // the same way, with nothing to tell the chat
+        went_on: [
+          { guard: 'fromReview', target: 'fixing', actions: 'resetRounds' },
+          { guard: 'fromPlanning', target: 'planning' },
+          { guard: 'fromFixing', target: 'fixing' },
+          { target: 'working' },
         ],
         ...STOPPABLE,
       },
