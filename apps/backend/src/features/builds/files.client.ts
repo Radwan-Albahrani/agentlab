@@ -1,7 +1,7 @@
 // The builds' bytes on disk, streamed both ways: hashed while read, and written to a part file that gets its name only
 // once every byte is there and matches. A cut transfer leaves nothing.
 import { createHash } from 'node:crypto';
-import { constants, createWriteStream, existsSync, statfsSync } from 'node:fs';
+import { constants, createWriteStream, existsSync, statfsSync, type ReadStream } from 'node:fs';
 import { chmod, mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Transform, type Readable } from 'node:stream';
@@ -18,6 +18,7 @@ export interface Digest {
 
 export interface Expected extends Digest {
   signal?: AbortSignal | undefined;
+  moved?: (bytes: number) => void; // the bytes taken so far
 }
 
 export class BuildsFilesClient extends Context.Service<
@@ -25,7 +26,7 @@ export class BuildsFilesClient extends Context.Service<
   {
     // a regular, non-empty file, not a symlink: its size and hash
     readonly digest: (path: string) => Effect.Effect<Digest, BuildsFailed>;
-    readonly reader: (path: string) => Effect.Effect<Readable, BuildsFailed>;
+    readonly reader: (path: string) => Effect.Effect<ReadStream, BuildsFailed>;
     // `from` into the new file `part`: removed again unless it is exactly the size and hash expected
     readonly receive: (from: Readable, part: string, expected: Expected) => Effect.Effect<void, BuildsFailed>;
     readonly move: (from: string, to: string) => Effect.Effect<void, BuildsFailed>;
@@ -82,6 +83,7 @@ export class BuildsFilesClient extends Context.Service<
           const counted = new Transform({
             transform(chunk: Buffer, _encoding, done) {
               size += chunk.length;
+              expected.moved?.(size);
               if (size > expected.size) done(new Error('more bytes than the file has'));
               else {
                 hash.update(chunk);

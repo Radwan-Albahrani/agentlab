@@ -1273,6 +1273,8 @@ The command asks its own Accounts app, which asks Docket over the link; Docket k
 The bytes move on a separate connection Docket opens to the agent's `:8790` with the link key (`/api/docket/builds/<ticket>`,
 one ticket per transfer), two at a time, streamed, hashed at both ends and renamed into place only when complete. Docket
 keeps the files in `<data>/builds` (its own, mode 0700, not in the backups) and their facts in `docket.db`.
+When the link that asked is gone and no byte moves for 10 s, the agent ends the transfer and closes its side: Docket's
+close may never arrive.
 
 `[builds] share` (hub: Manage agents, or `agentctl builds share`, live without restarting agents): `"person"` (default),
 one person's agents share; `"everyone"`, a lookup also finds another person's build of exactly the same repository and
