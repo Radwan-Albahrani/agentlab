@@ -9,6 +9,7 @@ import { call, Done } from './rpc.ts';
 export const LINK_PATH = '/api/docket/link';
 export const KEY_HEADER = 'x-docket-key'; // ~/.config/agent/docket-link-key, compared in constant time
 export const REFUSED = 4401; // the close code an agent answers a wrong key with: the service stops dialling it
+export const ASK_MAX = 40_000; // an ask's text (a whole plan, or a question), characters
 
 const Handle = z.string().regex(HANDLE);
 const Id = z.string().min(1).max(100);
@@ -86,7 +87,7 @@ export const toDocket = {
         atMs: z.number().int(), // epoch ms, the agent's clock
         detail: z.string().max(2000).default(''),
         pr: z.object({ repo: z.string(), number: z.number().int(), url: z.string() }).optional(),
-        ask: z.object({ kind: Ask, text: z.string().max(4000) }).optional(),
+        ask: z.object({ kind: Ask, text: z.string().max(ASK_MAX) }).optional(),
         picked: z.string().max(300).optional(), // why the agent picked the repository the run works in
         // a stopped or failed run's chats: halting, halted, or stuck (why: the last try's error)
         halt: z.object({ state: Halt, why: z.string().max(1000) }).optional(),

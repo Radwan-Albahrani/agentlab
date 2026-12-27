@@ -236,8 +236,7 @@ export const RUN_TEXT = {
   reason: 1000, // also a moved step's why
   touch: 500,
   title: 200, // a part's, which becomes an issue's title
-  plan: 35_000, // every step, reason and part title together: what is left of `ask` holds their numbering
-  ask: 40_000, // what a run asks its owner, and a question
+  plan: 35_000, // every step, reason and part title together: what is left of an ask holds their numbering
   detail: 40_000, // a report's words on where the run stands
   summary: 20_000, // a review's
 } as const;

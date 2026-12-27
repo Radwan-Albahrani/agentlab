@@ -16,7 +16,9 @@ import {
   type PipelineSnapshot,
 } from '@/features/runs/machine.ts';
 import { restoreTurn, saveTurn, turnStep } from '@/features/runs/turn.machine.ts';
-import { CHAT_STAGES, type Hold, type Stage } from '@agentlab/core/docket-model';
+import { ASK_MAX } from '@agentlab/core/docket-link';
+import { CHAT_STAGES, RUN_TEXT, type Hold, type Stage } from '@agentlab/core/docket-model';
+import { clipWords } from '@agentlab/core/text-rules';
 import { resumeToOf, stopOf } from './over.ts';
 import { ReviewsService } from '@/features/reviews/index.ts';
 import { RunsRepository, type NewEffect, type StoredRun } from '@/features/runs/repository.ts';
@@ -206,7 +208,7 @@ function commit(
     run.facts.reports += 1;
     const asks = askOf(run.snapshot);
     if (!asks) Object.assign(run.facts, { asked: '', passed: false });
-    else if (asks === report.ask?.kind) run.facts.asked = report.ask.text.slice(0, 4000);
+    else if (asks === report.ask?.kind) run.facts.asked = clipWords(report.ask.text, ASK_MAX);
     const reported: NewEffect = {
       runId,
       key: `${runId}-report-${run.facts.reports}`,
@@ -249,13 +251,13 @@ function reportOf(
     seq: run.facts.reports,
     stage,
     atMs: now,
-    detail: (report.detail ?? '').slice(0, 2000),
+    detail: clipWords(report.detail ?? '', RUN_TEXT.detail),
     ...(pr ? { pr } : {}),
     ...(!answered && asks === report.ask?.kind
-      ? { ask: { kind: report.ask.kind, text: report.ask.text.slice(0, 4000) } }
+      ? { ask: { kind: report.ask.kind, text: clipWords(report.ask.text, ASK_MAX) } }
       : {}),
     ...(report.picked !== undefined ? { picked: report.picked } : {}),
-    ...(state ? { halt: report.halt ?? { state, why: run.snapshot.context.haltWhy.slice(0, 1000) } } : {}),
+    ...(state ? { halt: report.halt ?? { state, why: clipWords(run.snapshot.context.haltWhy, 1000) } } : {}),
     ...(report.wait !== undefined ? { wait: report.wait } : {}),
     ...(report.caughtUp ? { caughtUp: true } : {}),
     ...(report.resumable !== undefined ? { resumable: report.resumable, resumeTo: resumeToOf(report.resumable) } : {}),

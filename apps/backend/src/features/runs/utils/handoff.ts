@@ -3,6 +3,7 @@
 // hand-over that leaves plan steps neither done nor moved to a new issue with a why). The completion guard: a run's
 // work is taken only when it covers its plan, so a half-done PR is sent back with what it left, never sent to review.
 // Nothing here is cut without saying so.
+import { ASK_MAX } from '@agentlab/core/docket-link';
 import { PLAN_COUNT, RUN_TEXT } from '@agentlab/core/docket-model';
 import { shortPr } from '@agentlab/core/pull-rules';
 import { clipWords } from '@agentlab/core/text-rules';
@@ -73,7 +74,7 @@ export type Handed<T> =
 
 function question(got: Record<string, unknown>): string {
   const asked = got['question'];
-  return typeof asked === 'string' ? clipWords(asked.trim(), RUN_TEXT.ask) : '';
+  return typeof asked === 'string' ? clipWords(asked.trim(), ASK_MAX) : '';
 }
 
 // A plan's parts, when they split every step into two or more parts exactly once; [] when it is one PR.

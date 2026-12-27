@@ -16,6 +16,7 @@ import {
   type Halt,
   type Hold,
 } from '@agentlab/core/docket-model';
+import { clipWords } from '@agentlab/core/text-rules';
 
 // Loose: a saved run keeps the keys the dispatch it came with has (its repository).
 export const PipelineSettings = z.looseObject({
@@ -254,7 +255,7 @@ export const pipeline = setup({
     holdRestart: assign({ hold: 'restart' }),
     countHalt: assign({ halts: ({ context }) => context.halts + 1, checks: 0 }),
     countCheck: assign({ checks: ({ context }) => context.checks + 1 }),
-    rememberHaltWhy: assign({ haltWhy: ({ event }) => ('why' in event ? event.why.slice(0, 300) : '') }),
+    rememberHaltWhy: assign({ haltWhy: ({ event }) => ('why' in event ? clipWords(event.why, 300) : '') }),
     nextAttempt: assign({
       attempt: ({ context }) => context.attempt + 1,
       rounds: 0,

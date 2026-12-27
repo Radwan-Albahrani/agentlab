@@ -9,6 +9,7 @@ import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { CONTINUES, haltOf, needsOk, stageOf, stuckOf, type PipelineEvent } from '@/features/runs/machine.ts';
 import { coveredBy, readPlan, readReview, readWork } from './handoff.ts';
 import { follow, observed, restoreTurn, saveTurn } from '@/features/runs/turn.machine.ts';
+import { ASK_MAX } from '@agentlab/core/docket-link';
 import { repoFolder } from '@agentlab/core/docket-repo';
 import { HALT_CHECK_MS, type RunWait, type Stage } from '@agentlab/core/docket-model';
 import { ladderLine } from '@agentlab/platform/review/triage';
@@ -391,7 +392,7 @@ function handedOver(
 
     const asked = typeof got['question'] === 'string' ? got['question'].trim() : '';
     if (asked) {
-      yield* event({ type: 'question' }, { ask: { kind: 'question', text: clipWords(asked, RUN_TEXT.ask) } }, (f) => {
+      yield* event({ type: 'question' }, { ask: { kind: 'question', text: clipWords(asked, ASK_MAX) } }, (f) => {
         f.note = clipWords(asked, 300);
       });
       return yield* done;
@@ -407,7 +408,7 @@ function handedOver(
             detail: clipWords(`The plan is too long: ${long}. Sent it back.`, RUN_TEXT.detail),
             ask: {
               kind: 'question',
-              text: clipWords(`The plan is still too long: ${long}. Answer to go on.`, RUN_TEXT.ask),
+              text: clipWords(`The plan is still too long: ${long}. Answer to go on.`, ASK_MAX),
             },
           },
         );
@@ -452,7 +453,7 @@ function handedOver(
             detail: clipWords(`The hand-over leaves out: ${left}. Sent it back.`, RUN_TEXT.detail),
             ask: {
               kind: 'question',
-              text: clipWords(`The hand-over still leaves out: ${left}. Answer to go on.`, RUN_TEXT.ask),
+              text: clipWords(`The hand-over still leaves out: ${left}. Answer to go on.`, ASK_MAX),
             },
           },
         );

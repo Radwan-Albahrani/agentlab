@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import type { Layer } from 'effect';
 import { HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 import type { z } from 'zod';
-import type { IssueBrief, IssueRef, toAgent } from '@agentlab/core/docket-link';
+import { ASK_MAX, type IssueBrief, type IssueRef, type toAgent } from '@agentlab/core/docket-link';
 import {
   CHAT_STAGES,
   PLAN_COUNT,
@@ -284,7 +284,7 @@ export function planText({ risk, reasons, plan, parts }: Pick<Facts, 'risk' | 'r
     ? `In ${parts.length} pull requests (the later ones become sub-issues on your OK):\n\n` +
       parts.map((p, i) => `- Part ${i + 1}, ${p.title}: steps ${p.steps.join(', ')}`).join('\n')
     : '';
-  return clipWords([`Risk: ${risk}`, why, steps, split].filter(Boolean).join('\n\n'), RUN_TEXT.ask);
+  return clipWords([`Risk: ${risk}`, why, steps, split].filter(Boolean).join('\n\n'), ASK_MAX);
 }
 
 // The plan steps this run must hand over, numbered as the plan numbers them.
