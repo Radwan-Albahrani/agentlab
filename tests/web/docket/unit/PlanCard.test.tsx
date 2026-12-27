@@ -11,7 +11,7 @@ const nothing = () => undefined;
 
 describe('a long plan on the card', () => {
   it('keeps every step whole and numbered, opened by Show all, with approve and decline there', async () => {
-    const onSend = vi.fn();
+    const onSend = vi.fn<() => void>();
     render(
       <DecisionCard
         mark={null}
@@ -38,6 +38,6 @@ describe('a long plan on the card', () => {
     expect(screen.getByRole('button', { name: 'Show less' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Not this plan' })).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: 'Approve the plan' }));
-    expect(onSend).toHaveBeenCalledOnce();
+    expect(onSend).toHaveBeenCalledTimes(1);
   });
 });
