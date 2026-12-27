@@ -103,15 +103,21 @@ describe('the shared test browser', () => {
   });
 
   test('scripts get a slot in the order they came, and one stopped while it waits holds nobody up', () => {
-    const go = join(home, 'go'); // the first two keep both slots until the fourth is stopped
-    const run = (n: number) =>
-      `${join(IMAGE, 'qa-browser')} run sh -c 'echo ${n}; until test -e ${go}; do sleep 0.05; done; sleep 0.2'`;
-    const script = [1, 2, 3, 4, 5, 6].map((n) => `${run(n)} & p${n}=$!; sleep 0.15`).join('; ');
-    const p = Bun.spawnSync(['bash', '-c', `${script}; kill $p4; touch ${go}; wait`], {
-      env: { ...browser(home), QA_BROWSER_SLOTS: '2' },
-      timeout: 20_000,
-    });
-    expect(lines(p)).toEqual(['1', '2', '3', '5', '6']);
+    // each one says its number once it has a slot, and keeps it until it is told to go
+    const run = (n: number, to = '') =>
+      `${join(IMAGE, 'qa-browser')} run sh -c 'echo ${n}; ${until(`test -e ${home}/go-${n}`)}' >>${home}/said ${to} & p${n}=$!`;
+    const said = (n: number) => until(`[ "$(cat ${home}/said 2>/dev/null | wc -l)" -ge ${n} ]`);
+    // its flock sleeps in the kernel: it is in line for the queue's lock, which the kernel hands on in that order
+    const inLine = (n: number) => until(`grep -qs lock "/proc/$(pgrep -P $p${n} -x flock)/wchan"`);
+    const all = `trap 'kill $(jobs -p); exit 1' TERM
+      ${run(1)}; ${said(1)}; ${run(2)}; ${said(2)}
+      ${run(3, `2>${home}/third`)}; ${until(`grep -qs "waiting for one" ${home}/third`)}
+      ${run(4)}; ${inLine(4)}; ${run(5)}; ${inLine(5)}; ${run(6)}; ${inLine(6)}
+      kill $p4; wait $p4
+      touch ${home}/go-1; ${said(3)}; touch ${home}/go-2; ${said(4)}; touch ${home}/go-3; ${said(5)}
+      touch ${home}/go-5 ${home}/go-6; wait`;
+    Bun.spawnSync(['bash', '-c', all], { env: { ...browser(home), QA_BROWSER_SLOTS: '2' }, timeout: 20_000 });
+    expect(readFileSync(join(home, 'said'), 'utf8')).toBe('1\n2\n3\n5\n6\n');
   });
 
   test('more scripts run while processors sit idle, and none more while they are busy', async () => {
