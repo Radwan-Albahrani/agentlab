@@ -8,6 +8,7 @@ import {
   sheetsSettled,
   shots,
   toast,
+  pageErrors,
 } from '#tests/web/support/e2e.ts';
 
 // Docket over each hub's own real Docket service (tests/docket/support/instance.ts), seeded with: Engineering (ENG), the
@@ -43,8 +44,7 @@ async function reset(request: APIRequestContext, empty = false) {
 }
 
 async function fresh(page: Page, empty = false, mine = false) {
-  const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(e.message));
+  const errors = pageErrors(page);
   await reset(page.request, empty);
   if (!mine) await allIssues(page);
   return errors;
