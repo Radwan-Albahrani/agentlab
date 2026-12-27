@@ -51,7 +51,7 @@ for (const name of readdirSync(shared)) {
 }
 const own = join(shared, `al-test-${process.pid}`); // short: unix socket paths under it have a length limit
 remove(own);
-mkdirSync(own, { mode: 0o700 });
+mkdirSync(own, { mode: 0o711 }); // passable: some tests run a program as another user
 process.env['TMPDIR'] = own;
 // bun test runs no exit handler: a shell removes the folder once our end of its stdin closes, also when we are killed
 const keeper = Bun.spawn(['sh', '-c', 'trap "" HUP INT TERM; cat >/dev/null; rm -rf "$0"', own], {
