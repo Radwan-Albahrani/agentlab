@@ -273,13 +273,14 @@ function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
     const thread = chatOf(run);
     if (!thread) return d.pollMs; // its chat's start is owed
     const t3 = yield* T3;
+    const before = restoreTurn(run.facts.turns[thread]);
+    const key = before.context.key;
+    // before the turn: a message that is in has its own turn in what is read next
+    const landed = before.value === 'owed' && key !== '' && (yield* t3.landed([key])).has(key);
     const saw = yield* t3.turn(thread);
     // a cut that may be a restart whose new start T3 has not written yet: wait for T3 to come back
     const restarted = yield* t3.restarted;
     if (d.ctx.t3.endedBy(saw, restarted, now) === 'unsure') return d.pollMs;
-    const before = restoreTurn(run.facts.turns[thread]);
-    const key = before.context.key;
-    const landed = before.value === 'owed' && key !== '' && (yield* t3.landed([key])).has(key);
     const turn = follow(before, observed(before, { state: saw.state, run: saw.run, landed, gone: saw.gone !== '' }));
     yield* set({ chat: { thread }, turn: { state: String(turn.value), run: turn.context.run } });
     if (turn !== before) {

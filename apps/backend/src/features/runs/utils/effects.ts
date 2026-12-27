@@ -312,6 +312,9 @@ function carded(runId: string, card: Brief | undefined): Effect.Effect<void, nev
 
 type Message = Owes & Sent; // a machine effect that is a message into a chat
 
+// The messages that ask the chat for more than it has handed over.
+const NEW_WORK = new Set<string>(['goAhead', 'planChange', 'answer', 'findings']);
+
 // A message into the run's chat, once: done when T3 has it (sent before a crash, or now).
 function message(
   runId: string,
@@ -323,6 +326,10 @@ function message(
     if (!owed.to || !owed.text) return { dropped: true } as const;
     const t3 = yield* T3;
     if ((yield* t3.landed([row.key])).has(row.key)) return DONE;
+    // what the chat handed over before this message is not its answer to it
+    if (NEW_WORK.has(row.effect.effect)) {
+      yield* (yield* RunsFolderService).remove(`${folder(yield* Deps, runId)}/card.json`);
+    }
     const text = owed.composed ? owed.text : yield* composed(runId, run, row, owed);
     yield* t3.message(owed.to, text, row.key);
     return DONE;

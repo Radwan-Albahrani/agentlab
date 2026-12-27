@@ -5,6 +5,7 @@ import { STALL_MS } from '@agentlab/core/docket-model';
 import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { folder } from '#backend/src/features/runs/utils/pipeline.ts';
 import type { NotWaiting } from '#backend/src/features/runs/errors.ts';
+import { tick } from '#backend/src/features/runs/utils/reconcile.ts';
 import { decide, startRun, steer } from '#backend/src/features/runs/utils/owner-events.ts';
 import { companion, toReview } from '#tests/support/accounts/flows.ts';
 import { dispatch, loudLog, PLAN, PR, quietLog, World } from '#tests/support/accounts/world.ts';
@@ -87,6 +88,32 @@ describe('a chat that ends its turn to wait for its own checks', () => {
         .slice(sent)
         .filter((m) => m !== 'carry on'),
     ).toEqual([]);
+  });
+});
+
+describe('an answer to a chat that handed its file over just before', () => {
+  async function answered(w: World): Promise<void> {
+    await working(w);
+    w.t3.finish('t1');
+    await w.look(); // reminded
+    w.t3.finish('t1');
+    await w.look();
+    expect(w.stage()).toBe('blocked');
+    w.t3.ownerWrites('t1');
+    w.hand('t1', 'card.json', PR);
+    await w.do('answer', decide({ runId: 'run1', ask: 'question', yes: true, text: 'Make it smaller.', by: 'owner' }));
+  }
+
+  test.each(['the answer', 'a look'])('the old file is not taken for its new work, %s first', async (first) => {
+    const w = await world();
+    await answered(w);
+    if (first === 'a look') await w.do('tick', tick('run1'));
+    await w.later('1 minute');
+    expect(w.t3.sent('t1').at(-1)).toContain('Make it smaller.');
+    expect(w.stage()).toBe('working');
+    w.hand('t1', 'card.json', PR);
+    await w.look();
+    expect(['pr_open', 'reviewing']).toContain(w.stage() ?? '');
   });
 });
 
