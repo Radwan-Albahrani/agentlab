@@ -59,13 +59,13 @@ export const ModelSettings = z.object({
     .prefault({}),
   // a Docket run writes its new plan on the deep tier once its owner sent this many back (0: never)
   planEscalate: z.number().int().min(0).max(3).default(2),
-  // 2 once saved with orchestrator as the reviews default; a file without it was written when 'ladder' was the default
-  version: z.literal(2).optional(),
+  // 2: saved with orchestrator as the reviews default ('ladder' before); 3: with auto as Docket runs' ('standard' before)
+  version: z.union([z.literal(2), z.literal(3)]).optional(),
   // a model (and effort level) pinned to a tier, by provider instance
   pins: z.record(z.string(), z.partialRecord(z.enum(TIERS), Pin)).default({}),
 });
 export type ModelSettings = z.infer<typeof ModelSettings>;
-export const DEFAULT_SETTINGS: ModelSettings = ModelSettings.parse({ version: 2 });
+export const DEFAULT_SETTINGS: ModelSettings = ModelSettings.parse({ version: 3 });
 
 // How hard a piece of work is, apart from its risk, and the tier that does it on 'auto'. mechanical: a simple change
 // that tests already cover.

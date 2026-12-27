@@ -91,11 +91,25 @@ describe("an agent's model tiers and the owner's settings", () => {
     );
     expect(saved.settings.uses.reviews).toBe('ladder');
     expect(readSettings(files).uses.reviews).toBe('ladder');
-    expect(ModelSettings.parse(JSON.parse(readFileSync(files.models, 'utf8'))).version).toBe(2);
+    expect(ModelSettings.parse(JSON.parse(readFileSync(files.models, 'utf8'))).version).toBe(3);
     // a save from a client that never heard of the version is versioned too
     const { version: _, ...unversioned } = DEFAULT_SETTINGS;
     await run(ModelsService.use((s) => s.save({ ...unversioned, uses: { ...unversioned.uses, reviews: 'ladder' } })));
     expect(readSettings(files).uses.reviews).toBe('ladder');
+  });
+
+  test('Docket runs saved on the old default move to auto once; a tier picked since stays', async () => {
+    const { run, files } = setup();
+    const old = { ...DEFAULT_SETTINGS, version: 2 };
+    const docket = (tier: string) => {
+      writeFileSync(files.models, JSON.stringify({ ...old, uses: { ...old.uses, docket: tier } }));
+      return readSettings(files).uses.docket;
+    };
+    expect(docket('deep')).toBe('deep');
+    expect(docket('standard')).toBe('auto');
+    const picked = readSettings(files);
+    await run(ModelsService.use((s) => s.save({ ...picked, uses: { ...picked.uses, docket: 'standard' } })));
+    expect(readSettings(files).uses.docket).toBe('standard');
   });
 
   test('following refreshes the instructions when T3 reports other models, and only then', async () => {
