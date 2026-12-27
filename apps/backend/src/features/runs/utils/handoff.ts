@@ -3,6 +3,7 @@
 // done nor moved to a new issue with a why). The completion guard: a run's work is taken only when it covers its
 // plan, so a half-done PR is sent back with what it left, never sent to review.
 import { escalationsOf, type Escalation } from '@agentlab/platform/review/triage';
+import { ASK_MAX } from '@agentlab/core/docket-link';
 import { shortPr } from '@agentlab/core/pull-rules';
 import { z } from 'zod';
 
@@ -22,9 +23,9 @@ export const PlanFile = z.object({
   plan: z
     .array(z.unknown())
     .min(1)
-    .transform((xs) => xs.slice(0, 30).map((x) => String(x).slice(0, 300))),
+    .transform((xs) => xs.slice(0, 30).map((x) => String(x).slice(0, 2000))),
   risk: z.enum(['low', 'normal', 'high']).catch('normal'),
-  reasons: list(10, 200),
+  reasons: list(10, 1000),
   touches: list(30, 200),
   // a plan that needs more than one PR: its steps (1-based) in parts, each a PR; part 1 is this run's
   parts: z
@@ -73,7 +74,7 @@ export type Handed<T> =
 
 function question(got: Record<string, unknown>): string {
   const asked = got['question'];
-  return typeof asked === 'string' ? asked.trim().slice(0, 4000) : '';
+  return typeof asked === 'string' ? asked.trim().slice(0, ASK_MAX) : '';
 }
 
 // A plan's parts, when they split every step into two or more parts exactly once; [] when it is one PR.

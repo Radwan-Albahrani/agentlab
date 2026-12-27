@@ -9,6 +9,7 @@ import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { CONTINUES, haltOf, needsOk, stageOf, stuckOf, type PipelineEvent } from '@/features/runs/machine.ts';
 import { coveredBy, readPlan, readReview, readWork } from './handoff.ts';
 import { follow, observed, restoreTurn, saveTurn } from '@/features/runs/turn.machine.ts';
+import { ASK_MAX } from '@agentlab/core/docket-link';
 import { repoFolder } from '@agentlab/core/docket-repo';
 import { HALT_CHECK_MS, type RunWait, type Stage } from '@agentlab/core/docket-model';
 import { ladderLine } from '@agentlab/platform/review/triage';
@@ -127,7 +128,7 @@ function queued(d: PipelineDeps, runId: string, run: Loaded): Look {
         {
           detail: `Back in the chat that holds its plan, to ${words}`,
           picked: facts.picked,
-          ask: { kind: 'plan', text: `Risk: ${facts.risk}. ${facts.reasons.join('; ')}\n\n${plan}`.slice(0, 4000) },
+          ask: { kind: 'plan', text: `Risk: ${facts.risk}. ${facts.reasons.join('; ')}\n\n${plan}`.slice(0, ASK_MAX) },
         },
         (f, chats) => {
           const { project, picked, plan: steps, parts, risk, reasons, touches } = facts;
@@ -391,7 +392,7 @@ function handedOver(
 
     const asked = typeof got['question'] === 'string' ? got['question'].trim() : '';
     if (asked) {
-      yield* event({ type: 'question' }, { ask: { kind: 'question', text: asked.slice(0, 4000) } }, (f) => {
+      yield* event({ type: 'question' }, { ask: { kind: 'question', text: asked.slice(0, ASK_MAX) } }, (f) => {
         f.note = asked.slice(0, 300);
       });
       return yield* done;
@@ -415,7 +416,10 @@ function handedOver(
         { type: 'planned', risky: risky(facts), split: parts.length > 1 },
         {
           detail: `Plan (risk ${p.risk}${why})\n${numbered}${split}`.slice(0, 2000),
-          ask: { kind: 'plan', text: `Risk: ${p.risk}. ${p.reasons.join('; ')}\n\n${numbered}${split}`.slice(0, 4000) },
+          ask: {
+            kind: 'plan',
+            text: `Risk: ${p.risk}. ${p.reasons.join('; ')}\n\n${numbered}${split}`.slice(0, ASK_MAX),
+          },
         },
         (f, chats) => {
           Object.assign(f, { plan: p.plan, risk: p.risk, reasons: p.reasons, touches: p.touches, parts });
@@ -440,7 +444,10 @@ function handedOver(
           { type: 'handed', outcome: 'partial', missing: work.missing },
           {
             detail: `The hand-over leaves out: ${left}. Sent it back.`.slice(0, 2000),
-            ask: { kind: 'question', text: `The hand-over still leaves out: ${left}. Answer to go on.`.slice(0, 4000) },
+            ask: {
+              kind: 'question',
+              text: `The hand-over still leaves out: ${left}. Answer to go on.`.slice(0, ASK_MAX),
+            },
           },
         );
         return yield* done;

@@ -19,6 +19,12 @@ describe('a plan', () => {
     expect(readPlan({ plan: PLAN, risk: 'odd' })).toMatchObject({ plan: { risk: 'normal' } }); // an unknown risk is normal
   });
 
+  test('keeps a long step and a long reason whole', () => {
+    const step = `${'Move the check before the save. '.repeat(30)}End.`;
+    const reason = `${'The old release keeps serving. '.repeat(20)}End.`;
+    expect(readPlan({ plan: [step], reasons: [reason] })).toMatchObject({ plan: { plan: [step], reasons: [reason] } });
+  });
+
   test('splits into parts only when they cover every step exactly once', () => {
     const two = [
       { title: 'Schema', steps: [1] },
