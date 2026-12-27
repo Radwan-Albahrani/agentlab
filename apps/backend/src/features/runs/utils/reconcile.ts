@@ -24,6 +24,7 @@ import {
   CI_WAITS,
   holdText,
   lowRisk,
+  planText,
   resumeTo,
   reviewId,
   RESTART_GRACE_MS,
@@ -120,14 +121,13 @@ function queued(d: PipelineDeps, runId: string, run: Loaded): Look {
       const to = resumeTo(back);
       const facts = back.facts;
       const words = { plan: 'its plan, for your OK', work: 'the work', review: 'its review' }[to];
-      const plan = facts.plan.map((s, n) => `${n + 1}. ${s}`).join('\n');
       yield* apply(
         runId,
         { type: 'resumed', to },
         {
           detail: `Back in the chat that holds its plan, to ${words}`,
           picked: facts.picked,
-          ask: { kind: 'plan', text: `Risk: ${facts.risk}. ${facts.reasons.join('; ')}\n\n${plan}`.slice(0, 4000) },
+          ask: { kind: 'plan', text: planText(facts) },
         },
         (f, chats) => {
           const { project, picked, plan: steps, parts, risk, reasons, touches } = facts;
@@ -391,13 +391,28 @@ function handedOver(
 
     const asked = typeof got['question'] === 'string' ? got['question'].trim() : '';
     if (asked) {
-      yield* event({ type: 'question' }, { ask: { kind: 'question', text: asked.slice(0, 4000) } }, (f) => {
-        f.note = asked.slice(0, 300);
+      yield* event({ type: 'question' }, { ask: { kind: 'question', text: clipWords(asked, RUN_TEXT.ask) } }, (f) => {
+        f.note = clipWords(asked, 300);
       });
       return yield* done;
     }
     if (stage === 'planning') {
       const plan = readPlan(got);
+      if (plan.outcome === 'partial') {
+        const long = plan.missing.join('; ');
+        yield* set({ decision: { why: `plan too long: ${long}` } });
+        yield* event(
+          { type: 'handed', outcome: 'partial', missing: plan.missing },
+          {
+            detail: clipWords(`The plan is too long: ${long}. Sent it back.`, RUN_TEXT.detail),
+            ask: {
+              kind: 'question',
+              text: clipWords(`The plan is still too long: ${long}. Answer to go on.`, RUN_TEXT.ask),
+            },
+          },
+        );
+        return yield* done;
+      }
       if (plan.outcome !== 'complete') {
         yield* event({ type: 'handed', outcome: 'missing' }, missing);
         return;
@@ -405,17 +420,12 @@ function handedOver(
       const p = plan.plan;
       const parts = run.dispatch.followed === undefined ? plan.parts : []; // a followed run does it all
       const facts = { ...run.facts, plan: p.plan, risk: p.risk, reasons: p.reasons, touches: p.touches, parts };
-      const numbered = p.plan.map((s, n) => `${n + 1}. ${s}`).join('\n');
-      const split = parts.length
-        ? `\n\nIn ${parts.length} pull requests (the later ones become sub-issues on your OK):\n` +
-          parts.map((x, i) => `${i + 1}. ${x.title}: steps ${x.steps.join(', ')}`).join('\n')
-        : '';
-      const why = p.reasons.length ? `: ${p.reasons.join('; ')}` : '';
+      const text = planText(facts);
       yield* event(
         { type: 'planned', risky: risky(facts), split: parts.length > 1 },
         {
-          detail: `Plan (risk ${p.risk}${why})\n${numbered}${split}`.slice(0, 2000),
-          ask: { kind: 'plan', text: `Risk: ${p.risk}. ${p.reasons.join('; ')}\n\n${numbered}${split}`.slice(0, 4000) },
+          detail: clipWords(`Plan\n\n${text}`, RUN_TEXT.detail),
+          ask: { kind: 'plan', text },
         },
         (f, chats) => {
           Object.assign(f, { plan: p.plan, risk: p.risk, reasons: p.reasons, touches: p.touches, parts });
@@ -439,8 +449,11 @@ function handedOver(
         yield* event(
           { type: 'handed', outcome: 'partial', missing: work.missing },
           {
-            detail: `The hand-over leaves out: ${left}. Sent it back.`.slice(0, 2000),
-            ask: { kind: 'question', text: `The hand-over still leaves out: ${left}. Answer to go on.`.slice(0, 4000) },
+            detail: clipWords(`The hand-over leaves out: ${left}. Sent it back.`, RUN_TEXT.detail),
+            ask: {
+              kind: 'question',
+              text: clipWords(`The hand-over still leaves out: ${left}. Answer to go on.`, RUN_TEXT.ask),
+            },
           },
         );
         return yield* done;
