@@ -12,7 +12,18 @@
 import { basename, join } from 'node:path';
 import { DAY_MS, HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 import { getDomain } from 'tldts';
-import type { ActInput, Called, Evidence, NoticeButton, NoticeKind, NoticeTone, Verdict } from '@agentlab/core/watch';
+import type {
+  ActInput,
+  Called,
+  Evidence,
+  NextStep,
+  NoticeButton,
+  NoticeKind,
+  NoticeTone,
+  Verdict,
+} from '@agentlab/core/watch';
+import { commandCheck, UNWRITTEN, vetted } from './commands.ts';
+import { commandsOf, leftStepsOf, openStepsOf, withAsked, withManual } from './owner-steps.ts';
 import { repoFolder } from '@agentlab/core/docket-repo';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { refuse } from '@agentlab/platform/rpc/fastify';
@@ -334,6 +345,7 @@ interface StepData {
   reminded?: boolean;
   retried?: boolean;
   sinceMs?: number | undefined;
+  told?: boolean; // the owner was told the plain failure while its triage waits
 }
 
 // How the chat's newest turn ended, when it ended after `since`: undefined while none did. retry: a provider error or
@@ -671,6 +683,14 @@ async function handOver(
     config: config ? { ...config, learned: h.learned || config.learned, production } : null,
     plan: { reads: readsOf([...h.claims, ...h.watch_for]), watchFor: h.watch_for, production },
   });
+  const check = commandCheck(d, w);
+  const written = commandsOf(w.context.steps);
+  const manual: typeof h.manual_steps = [];
+  for (const m of h.manual_steps) {
+    const { step, unwritten } = await vetted(m, written, check);
+    manual.push(unwritten ? { ...step, when: '', why: UNWRITTEN } : step);
+  }
+  store.patchSteps(d, id, (steps) => withManual(steps, manual));
   if (!h.claims.some((c) => !c.cannot_observe) && !h.watch_for.length) {
     const detail = h.cannot_see || 'no connected tool shows this service in production';
     store.move(d, id, { type: 'no_signal', detail });
@@ -902,7 +922,7 @@ export async function release(d: WatchDeps, data: { watchId: string }): Promise<
     ...(pr.author ? { author: pr.author } : {}),
   });
   if (pr.state === 'CLOSED' && store.moveIf(d, w.id, { type: 'closed' })) {
-    store.notify(d, w.id, 'summary', prompts.say.expired(must(d, w.id), 'it was closed without merging'));
+    tellEnd(d, must(d, w.id), prompts.say.expired(must(d, w.id), 'it was closed without merging'));
     await schedule(d, w.id);
     return;
   }
@@ -932,7 +952,7 @@ export async function release(d: WatchDeps, data: { watchId: string }): Promise<
     });
     if (seen.kind === 'released' && store.moveIf(d, w.id, { type: 'released', at: seen.at })) {
       store.log(d, w.id, 'agentlab', `in production: ${seen.label}`);
-      store.notify(d, w.id, 'released', prompts.say.released(must(d, w.id)));
+      tellReleased(d, must(d, w.id));
     } else if (seen.kind === 'rolled_back' && store.moveIf(d, w.id, { type: 'rolled_back', at: seen.at })) {
       store.notify(d, w.id, 'severe', prompts.say.rolledBack(must(d, w.id), seen.label));
     } else if (seen.kind === 'redeployed') store.moveIf(d, w.id, { type: 'redeployed' });
@@ -942,9 +962,33 @@ export async function release(d: WatchDeps, data: { watchId: string }): Promise<
   if (landed && !after.context.releasedAt)
     store.notify(d, w.id, 'released', prompts.say.landed(after), [], { tone: 'wait' });
   if (!after.context.releasedAt && d.ctx.now() - after.created > AGE_MS && store.moveIf(d, w.id, { type: 'aged' })) {
-    store.notify(d, w.id, 'summary', prompts.say.expired(must(d, w.id), 'it was not released within 7 days'));
+    tellEnd(d, must(d, w.id), prompts.say.expired(must(d, w.id), 'it was not released within 7 days'));
   }
   await afterMove(d, w.id);
+}
+
+// "In production"; the owner's words lead with the PR's own steps for them (`ask`: the companion brings those to the
+// owner's own chat), which no other chat is told.
+function tellReleased(d: WatchDeps, w: store.WatchRow): void {
+  const steps = openStepsOf(d, w);
+  const text = prompts.say.released(w);
+  if (!steps.length) store.notify(d, w.id, 'released', text);
+  else
+    store.notify(d, w.id, 'released', text, [], {
+      owner: prompts.say.releasedAsks(w, steps, d.ctx.now()),
+      tone: 'ask',
+    });
+}
+
+// A watch that ends: the owner's words lead with the steps nobody marked done, so none is lost with it.
+function tellEnd(d: WatchDeps, w: store.WatchRow, text: string, tone?: NoticeTone): void {
+  const left = leftStepsOf(d, w);
+  const more = left.length
+    ? { owner: prompts.say.left(text, left, d.ctx.now()), tone: 'ask' as const }
+    : tone
+      ? { tone }
+      : {};
+  store.notify(d, w.id, 'summary', text, [], more);
 }
 
 // The release signal once validation passed and nothing waits for the owner's approval; null before.
@@ -1693,22 +1737,51 @@ function chatHit(d: store.Store, hit: store.HitRow): prompts.ChatHit {
   return { claim: claim?.text ?? '', title: '', card: '', link, after: prompts.afterFix(hit.id) };
 }
 
-// A notice about a hit, whose words name what broke when it lands in the owner's own chat.
+// The hit as the owner's own chat may name it: its title and its Docket issue too.
+const ownerHit = (d: store.Store, hit: store.HitRow): prompts.ChatHit => ({
+  ...chatHit(d, hit),
+  title: hit.title,
+  card: store.hitRow(d, hit.id)?.fixContext?.card ?? '',
+});
+
+// A notice about a hit, whose words name what broke when it lands in the owner's own chat (`owner`: other words there).
 function tellHit(
   d: store.Store,
   hit: store.HitRow,
   kind: NoticeKind,
   say: (h: prompts.ChatHit) => string,
-  { buttons, tone }: { buttons?: NoticeButton[]; tone?: NoticeTone } = {},
+  { buttons, tone, owner }: { buttons?: NoticeButton[]; tone?: NoticeTone; owner?: string | null } = {},
 ): void {
-  const h = chatHit(d, hit);
-  const card = store.hitRow(d, hit.id)?.fixContext?.card ?? '';
-  store.notify(d, hit.watchId, kind, say(h), buttons, {
-    owner: say({ ...h, title: hit.title, card }),
+  store.notify(d, hit.watchId, kind, say(chatHit(d, hit)), buttons, {
+    owner: owner ?? say(ownerHit(d, hit)),
     about: prompts.aboutHit(store.hitRow(d, hit.id) ?? hit),
     hit: hit.id,
     ...(tone && { tone }),
   });
+}
+
+interface Judged {
+  hit: store.HitRow;
+  t: Triage['issues'][number];
+  fixedBy: number;
+}
+
+// One message for the issues a triage found of one cause: the owner's leads with what they must do, else that nothing
+// is needed, then what happened. One already fixed by a PR is told as that PR is taken, unless it asks something.
+function tellCause(d: WatchDeps, id: string, group: Judged[]): void {
+  const [lead, ...rest] = group;
+  if (!lead || lead.t.verdict === 'noise') return;
+  const w = must(d, id);
+  const steps = openStepsOf(d, w).filter((s) => group.some((g) => s.hits.includes(g.hit.id)));
+  if (lead.fixedBy && !steps.length) return;
+  const { verdict } = lead.t;
+  const say = verdict === 'ours' ? prompts.say.ours : prompts.say.notOurs;
+  const idle = group.flatMap((g) => (g.t.next?.who === 'nobody' && g.t.next.text ? [g.t.next.text] : []))[0] ?? '';
+  const also = rest.map((g) => ownerHit(d, g.hit));
+  const about = { steps, idle, happened: lead.t.happened, also, verdict, fixedBy: lead.fixedBy };
+  const owner = prompts.ownerWords(w, ownerHit(d, lead.hit), about, d.ctx.now());
+  const others = rest.map((g) => chatHit(d, g.hit));
+  tellHit(d, lead.hit, 'hit', (h) => say(w, h, h.title ? also : others), { owner });
 }
 
 // A host's registrable domain on the public suffix list ("logs.example.co.uk" -> "example.co.uk"), '' when it has none
@@ -1735,14 +1808,21 @@ export function safeLink(ctx: Ctx, server: string, link: string): string {
   return own !== '' && domainOf(url.hostname) === own ? url.toString() : '';
 }
 
-// A new signature, or a claim that failed: a severe one is told at once, a claim failing always. It then waits for a
-// wake (wakeForQueued), whatever the watch is doing.
+const TRIAGES = new Set<WatchState>(['watching', 'hit', 'fixing']);
+
+// A new signature, or a claim that failed: a severe one is told at once. A claim's failure is told after its triage,
+// unless nothing triages it now (held, rolled back). It waits for a wake (wakeForQueued), whatever the watch does.
 function told(d: WatchDeps, watchId: string, id: string): void {
   const hit = store.hitRow(d, id);
   if (!hit) return;
   const w = must(d, watchId);
   if (hit.severe) tellHit(d, hit, 'severe', (h) => prompts.say.severe(w, h));
-  else if (hit.claim) tellHit(d, hit, 'claim', (h) => prompts.say.reported(w, h));
+  else if (!TRIAGES.has(w.state) || w.context.rollbackAt) tellUnheard(d, w, [hit]);
+}
+
+// The claims' failures among these that nobody was told yet, said plainly (a severe one was).
+function tellUnheard(d: store.Store, w: store.WatchRow, hits: store.HitRow[]): void {
+  for (const hit of hits) if (hit.claim && !hit.severe) tellHit(d, hit, 'claim', (h) => prompts.say.reported(w, h));
 }
 
 // The issues that came while the watch could not look (a triage ran, it was held or rolled back): once it is watching
@@ -1767,13 +1847,23 @@ export function wake(d: WatchDeps, data: { watchId: string } & StepData, checkpo
 async function triageIssues(d: WatchDeps, data: { watchId: string } & StepData, checkpoint: Checkpoint): Promise<void> {
   const w = must(d, data.watchId);
   const hits = store.triageHits(d, w.id);
+  // told plainly once while its triage can't run, so a failure never goes unheard
+  const unheard = async () => {
+    if (data.told) return;
+    tellUnheard(d, w, hits);
+    await checkpoint({ told: true });
+  };
+  if (w.state === 'needs_you' && hits.length) await unheard();
   if (w.state !== 'hit' || !hits.length) return;
   const file = join(folder(d, w.id), `triage-${w.context.wakes}.json`);
   let thread = w.thread;
   let sinceMs = data.sinceMs ?? d.ctx.now();
   if (!data.sent) {
     const held = await d.pausedUntil();
-    if (held && held > d.ctx.now()) await limitLater(d, w.id, held);
+    if (held && held > d.ctx.now()) {
+      await unheard();
+      await limitLater(d, w.id, held);
+    }
     const claims = store.claimsOf(d, w.id);
     const issues = hits.map((hit) => ({
       hit,
@@ -1834,20 +1924,47 @@ async function triageIssues(d: WatchDeps, data: { watchId: string } & StepData, 
     t.fixed_by && t.fixed_by !== prompts.afterFix(hit.id) ? t.fixed_by : 0;
   const ours = verdicts.filter((v) => v.t.verdict === 'ours');
   const lead = ours.find((v) => !fixOf(v))?.hit; // the most severe with no fix yet: its fix PR covers the others like it
+  // each next step as it may be kept: a command only when the PR or the repository writes it
+  const check = commandCheck(d, w);
+  const written = commandsOf(w.context.steps);
+  const asked = new Map<string, { next: NextStep; why: string }>();
+  for (const { hit, t } of verdicts) {
+    if (!t.next) continue;
+    if (t.next.who !== 'you') asked.set(hit.id, { next: { ...t.next, command: '' }, why: '' });
+    else {
+      const { step, unwritten } = await vetted(t.next, written, check);
+      asked.set(hit.id, { next: step, why: unwritten ? UNWRITTEN : '' });
+    }
+  }
   const state = store.move(d, w.id, {
     type: 'triaged',
     open: ours.length > 0 || store.fixesOpen(d, w.id),
   });
-  for (const { hit, t } of verdicts) {
-    const { summary, body } = t;
-    if (t.verdict === 'ours' && !fixOf({ hit, t }) && lead && hit.id !== lead.id) {
-      store.moveFixRow(d, hit.id, { type: 'covered', by: lead.id, summary, body });
-      tellHit(d, hit, 'hit', (h) => prompts.say.ours(w, h));
+  // the issues of one cause are one message: what the one fix covers, and what one Docket issue was filed for
+  const judged = verdicts.map((v): Judged => ({ ...v, fixedBy: fixOf(v) }));
+  const causes = new Map<string, Judged[]>();
+  for (const one of judged) {
+    const { hit, t, fixedBy } = one;
+    const { summary, body, happened } = t;
+    const { next = null, why: unwritten = '' } = asked.get(hit.id) ?? {};
+    const card = t.verdict === 'not_ours' ? issueLink(d.ctx, t.issue) : '';
+    const cause = t.verdict === 'ours' ? (fixedBy ? `fixed/${fixedBy}` : 'ours') : card || hit.id;
+    causes.set(cause, [...(causes.get(cause) ?? []), one]);
+    if (t.verdict !== 'noise' && next) store.patchSteps(d, w.id, (steps) => withAsked(steps, hit.id, next, unwritten));
+    if (t.verdict === 'ours' && !fixedBy && lead && hit.id !== lead.id) {
+      store.moveFixRow(d, hit.id, { type: 'covered', by: lead.id, summary, body, happened, next });
       continue;
     }
-    const card = t.verdict === 'not_ours' ? issueLink(d.ctx, t.issue) : '';
-    const fixedBy = fixOf({ hit, t });
-    store.moveFixRow(d, hit.id, { type: 'verdict', verdict: t.verdict, summary, card, body, fixedBy });
+    store.moveFixRow(d, hit.id, {
+      type: 'verdict',
+      verdict: t.verdict,
+      summary,
+      card,
+      body,
+      fixedBy,
+      happened,
+      next,
+    });
     if (t.verdict === 'noise') {
       store.log(d, w.id, 'triage', `${hit.title}: noise. ${t.summary}`.slice(0, 300));
       const claim = store.claimsOf(d, w.id).find((c) => hit.claim && c.spec.id === hit.claim);
@@ -1857,14 +1974,14 @@ async function triageIssues(d: WatchDeps, data: { watchId: string } & StepData, 
       }
     } else if (t.verdict === 'not_ours') {
       store.log(d, w.id, 'triage', `${hit.title}: not this PR${card && `, filed as ${t.issue}`}`.slice(0, 300));
-      tellHit(d, hit, 'hit', (h) => prompts.say.notOurs(w, h));
-    } else {
-      // held on the owner meanwhile: its fix job is added once they answer; one fixed already is told as that PR is taken
-      if (!fixedBy) tellHit(d, hit, 'hit', (h) => prompts.say.ours(w, h));
-      if (state === 'fixing')
-        await d.jobs.add('watch-fix', { watchId: w.id, hitId: hit.id }, { id: `fix-${safeId(hit.id)}` });
     }
   }
+  for (const group of causes.values()) tellCause(d, w.id, group);
+  // held on the owner meanwhile: its fix job is added once they answer
+  if (state === 'fixing')
+    for (const { hit, t, fixedBy } of judged)
+      if (t.verdict === 'ours' && (fixedBy || !lead || hit.id === lead.id))
+        await d.jobs.add('watch-fix', { watchId: w.id, hitId: hit.id }, { id: `fix-${safeId(hit.id)}` });
   await schedule(d, w.id);
 }
 
@@ -2718,7 +2835,7 @@ async function finish(d: WatchDeps, id: string): Promise<void> {
   const w = must(d, id);
   const facts = summaryFacts(d, w);
   store.patchWatch(d, id, { summary: prompts.summaryText(facts) });
-  store.notify(d, id, 'summary', prompts.chatSummary(facts), [], { tone: SUMMARY_TONE[facts.verdict] });
+  tellEnd(d, must(d, id), prompts.chatSummary(facts), SUMMARY_TONE[facts.verdict]);
   const looks = store
     .claimsOf(d, id)
     .filter(
@@ -2737,7 +2854,7 @@ function tellAgain(d: WatchDeps, w: store.WatchRow): void {
   const summary = prompts.summaryText(facts);
   if (summary === w.summary) return;
   store.patchWatch(d, w.id, { summary });
-  store.notify(d, w.id, 'summary', prompts.chatSummary(facts), [], { tone: SUMMARY_TONE[facts.verdict] });
+  tellEnd(d, must(d, w.id), prompts.chatSummary(facts), SUMMARY_TONE[facts.verdict]);
 }
 
 export function verdictFor(d: store.Store, w: store.WatchRow) {
@@ -2985,7 +3102,11 @@ export function asksOf(d: store.Store): number {
     const stand = sheet.standing(d, w);
     return stand.ready && stand.pending[0]?.id === w.id;
   }).length;
-  return held + store.hitsWithFix(d, 'waiting_owner').length;
+  const steps = store
+    .allWatches(d, 200)
+    .filter((w) => !watchOver(w.state))
+    .reduce((n, w) => n + openStepsOf(d, w).length, 0);
+  return held + steps + store.hitsWithFix(d, 'waiting_owner').length;
 }
 
 // The step a watch goes on with after its need is resolved.
@@ -3018,7 +3139,7 @@ async function stopped(d: WatchDeps, w: store.WatchRow, by: string): Promise<voi
   for (const n of store.waitingNotices(d)) if (n.watchId === w.id) store.noticeTaken(d, n.id);
   for (const chat of [setupOf(w), w.thread]) if (chat) await d.chats.stop(chat).catch(() => undefined);
   store.log(d, w.id, by, 'stopped it');
-  store.notify(d, w.id, 'summary', prompts.say.stopped(w));
+  tellEnd(d, must(d, w.id), prompts.say.stopped(w));
   await schedule(d, w.id);
 }
 
@@ -3080,6 +3201,21 @@ export async function act(d: WatchDeps, input: ActInput): Promise<string> {
       await d.jobs.add('watch-check', { watchId: w.id, now: true }, { id: `check-${w.id}-${Date.now()}` });
       store.log(d, w.id, by, 'asked for a check now');
       return 'Checking now.';
+    }
+    case 'done': {
+      const step = w.context.steps.find((s) => s.id === input.step);
+      if (!step) throw refuse(404, 'No such step.');
+      if (watchOver(w.state)) refused('The watch is over.');
+      if (input.undo ? !step.doneAt : step.doneAt)
+        refused(input.undo ? 'That step is not done.' : 'That step is already done.');
+      const done = input.undo ? { doneAt: 0, doneBy: '' } : { doneAt: d.ctx.now(), doneBy: by };
+      store.patchSteps(d, w.id, (steps) => steps.map((s) => (s.id === step.id ? { ...s, ...done } : s)));
+      store.log(d, w.id, by, `${input.undo ? 'took back that they did' : 'marked done'}: ${step.text}`);
+      if (input.undo) return 'Not done yet.';
+      if (!checking(w)) return 'Marked done.';
+      // behind a check running now it waits its turn (beginTurn)
+      await d.jobs.add('watch-check', { watchId: w.id, now: true }, { id: `check-${w.id}-${Date.now()}` });
+      return 'Marked done: checking for it now.';
     }
     case 'confirm': {
       if (w.context.need?.kind !== 'confirm') refused('Nothing to approve.');

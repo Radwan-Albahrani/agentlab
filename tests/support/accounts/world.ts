@@ -577,6 +577,7 @@ export class World {
         repos: () => Promise.resolve(this.repos),
         files: (dir) => Promise.resolve(this.files[dir] ?? []),
         about: (dir) => `  Top level: ${(this.files[dir] ?? []).join(', ')}`,
+        holding: () => Promise.resolve([]),
       },
       ask: (prompt) => {
         this.asked.push(prompt);

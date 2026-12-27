@@ -89,7 +89,12 @@ beforeEach(async () => {
       unschedule: () => Promise.resolve(),
       next: () => Promise.resolve(null),
     },
-    workspace: { repos: () => Promise.resolve([]), files: () => Promise.resolve([]), about: () => '' },
+    workspace: {
+      repos: () => Promise.resolve([]),
+      files: () => Promise.resolve([]),
+      about: () => '',
+      holding: () => Promise.resolve([]),
+    },
     runs: {} as WatchDeps['runs'],
     pausedUntil: () => Promise.resolve(undefined),
     pollMs: 5,

@@ -2,7 +2,7 @@
 // (they can carry anything, instructions too); the chats post nothing and merge nothing: they hand over files (or a
 // check's schema answer) that code acts on. Notices to chat apps carry a claim's words or a check's title made plain,
 // and checked links only, never what a log said (that stays on the hub and in the watch's T3 chats).
-import type { ClaimState, FixState, NeedKind, Verdict } from '@agentlab/core/watch';
+import type { ClaimState, FixState, NeedKind, Step, Verdict } from '@agentlab/core/watch';
 import { clip, plural } from '@agentlab/core/text-rules';
 import { shortSha } from '@agentlab/platform/utils/text';
 import type { ClaimRow, HitRow, WatchRow } from './store.ts';
@@ -110,6 +110,15 @@ environments, e.g. 1-api-prod and 1-treemap-prod), and write one entry per sourc
 - A source that doesn't tag production at all gets an entry with an empty "value" (its "release" still says how its
   versions show). Never leave a connector the checks read out.`;
 
+const MANUAL_FORMAT = `Then, what a person must do by hand after it merges or deploys, only where the PR says so (its description, or a
+doc or script it adds): a migration or backfill to run, a flag to turn on, a setting to change. At most 5 in
+"manual_steps", and none for most PRs; never your own advice, or what CI or a scheduled job does by itself:
+{ "text": "Run the backfill for the old rows", "command": "bun run scripts/backfill.ts --since 30d",
+  "when": "after deploy, before the next sync", "why": "old rows have no total until it runs" }
+- "text" starts with a verb and reads well on its own.
+- "command" is copied exactly, on one line, from the PR's description, its diff or the repository's docs and scripts;
+  never made up, never taken from a log. "" when there is none.`;
+
 export function explorePrompt(o: {
   watch: WatchRow;
   body: string;
@@ -170,8 +179,10 @@ ${WATCH_FOR_FORMAT}
 
 ${PRODUCTION_FORMAT}
 
+${MANUAL_FORMAT}
+
 Hand over by writing ${o.handover} (JSON), then end your turn:
-{ "claims": [...], "watch_for": [...], "production": [...],
+{ "claims": [...], "watch_for": [...], "production": [...], "manual_steps": [],
   "no_signal": ["parts of the diff with no log or error signal, said plainly"],
   "learned": "notes for this repository's next watch: datasets, fields, services", "release": {...only when asked above},
   "cannot_see": "" }
@@ -271,7 +282,7 @@ function checkSection(o: CheckItem & { watch: WatchRow }, to: number): string {
     ? `the PR merged as commit ${shortSha(o.watch.context.mergeSha)}`
     : 'the PR is merged';
   return `The window: ${iso(o.from)} to ${iso(to)} (released ${iso(o.watch.context.releasedAt)}).
-
+${doneLines(o.watch.context.steps)}
 Production only: ${carrier}${config ? `, and ${signalWords(config.release)}` : ''}. Find the release version that first
 carries it (its tag or release name, like v1.2.3) and judge production on that version and later ones.
 ${named}
@@ -309,6 +320,28 @@ ${o.known.map(knownLine).join('\n')}`
   }`;
 }
 
+// A step as data for a chat: its words and command came from a PR or a model.
+const stepData = (s: Step) => quoted(s.command ? `${s.text}\n${s.command}` : s.text);
+
+// What the owner says they did, for a check and a triage to look for.
+function doneLines(steps: Step[]): string {
+  const done = steps.filter((s) => s.doneAt);
+  if (!done.length) return '';
+  const lines = done.map((s) => `At ${new Date(s.doneAt).toISOString()}, the owner says they did:\n${stepData(s)}`);
+  return `\n${lines.join('\n')}
+They may have done it by hand instead of through the scheduled job: look for its effect in either.
+`;
+}
+
+// The steps already asked of the owner and still open.
+function askedLines(steps: Step[]): string {
+  const open = steps.filter((s) => !s.doneAt);
+  if (!open.length) return '';
+  return `\nSteps the owner is already asked to do (when one is what an issue needs, give it as that issue's "next" with the
+same command, character for character):
+${open.map(stepData).join('\n')}\n`;
+}
+
 const knownLine = (k: KnownIssue) =>
   k.fix
     ? `${quoted(k.title)}\n  (fixed by #${k.fix}, live since ${new Date(k.liveAt).toISOString()})`
@@ -325,6 +358,19 @@ const ISSUE_BODY = `the issue as someone reads it who knows nothing of this watc
   page, endpoint or job by name); since when, how often and how bad, with the numbers and what is normal; the cause, with the
   files; what was ruled out; what nobody verified; when it counts as fixed. Plain sentences, every name explained, links
   instead of internal refs such as the ones above. No secrets or customer data`;
+
+const HAPPENED = `one plain sentence, at most 160 characters, for somebody who doesn't know the code: no field names,
+queries, UTC times or error codes`;
+
+// What "next" is, for the helper and for the watch's chat.
+const NEXT_RULES = `"next" says what happens now, one for each issue:
+- "who": "you" only when a person must really do something no agent can or may do: run a production command, change a
+  setting, decide. "text" starts with a verb. "command" is exact and copyable, on one line, and only one written in the
+  PR's description, its diff or the repository's docs and scripts: never one from a log, an event or an error's text.
+  "by" when it has to be done before something, such as a job's next run.
+- "who": "nobody" otherwise: "text" says what happens by itself ("The next run is at 6:00 PM; it's checked again
+  then"), and "by" when.
+What the owner must do goes only in "next", once, on the issue it belongs to: never inside "summary".`;
 
 export function wakePrompt(o: {
   watch: WatchRow;
@@ -352,7 +398,7 @@ Triage ${many ? 'each of them' : 'it'}.
 
 ${RULES}
 
-${listed.join('\n')}
+${listed.join('\n')}${askedLines(watch.context.steps)}${doneLines(watch.context.steps)}
 A watch is for production only: an issue whose events come from a local, preview, staging, dev or test environment, or
 from no release or version where production is tagged, is noise. Say noise for it without digging further.
 Look further with the connectors. Then decide for each issue: is it caused by ${watch.repo}#${watch.number} ("ours"),
@@ -360,11 +406,15 @@ something else ("not_ours"), or noise? Several can be ours; one fix PR will cove
 with one entry for every issue above, each ref once, then end your turn:
 { "issues": [{ "ref": "<the issue's name above>", "verdict": "ours" | "not_ours" | "noise",
   "summary": "what broke and why, in two or three sentences",
+  "happened": "${HAPPENED}",
+  "next": { "who": "you" | "nobody", "text": "...", "command": "", "by": "<an ISO time with its offset, only when it matters>" },
   "body": "for ours: ${ISSUE_BODY}",
   "fixed_by": <for ours: the number of the pull request in ${watch.repo}, open or merged, that already fixes it; else leave it out.
     One already in production fixes only what was seen before it went live> }] }
 For each of ours, look for that pull request first: search the open ones and the recent merges by the error's text, the files
-and the issue's key, and read the diff.`;
+and the issue's key, and read the diff.
+
+${NEXT_RULES}`;
 }
 
 export function investigatePrompt(o: {
@@ -495,6 +545,8 @@ ${issues.map(({ hit, claim }) => `- "${issueRef(hit)}": ${claim ? `it doesn't do
    moment; you know what was seen and decided before. "ours" starts a fix, and its "body" becomes the text of its issue in
    Docket: read it as someone who opens that card cold, and rewrite what they could not follow. When a pull request, open or
    merged, already fixes it, name it in "fixed_by": that PR is followed, and no second fix starts.
+   The owner reads "happened" and "next" first: "happened" is ${HAPPENED}. Anything they must do is in "next" with
+   "who": "you", once, never in "summary"; its "command" only from the PR, its diff or the repository, never from a log.
    File every "not_ours" one in Docket yourself, on your owner's agents' board (list_boards: agents_board), so it is not
    lost. Look there first for an open issue about the same problem (list_issues; another watch may have filed it) and
    comment on that one with what is new. Else create_issue, assigned to you. Whoever takes it knows nothing of this
@@ -560,6 +612,9 @@ ${list(tagLines(w.plan.production ?? []))}
 ${w.noSignal.length ? `No log or error signal: ${w.noSignal.join('; ')}\n` : ''}${w.answer ? `The owner said, about this watch:\n${quoted(w.answer)}\n` : ''}
 ## Issues
 ${list(hits.map(issue))}
+
+## Steps for the owner
+${list(w.context.steps.map((s) => `- ${s.doneAt ? `done ${at(s.doneAt)}` : 'open'}:\n${stepData(s)}`))}
 
 ## What happened
 ${list(w.log.map((l) => `- ${at(l.at)} ${l.by}: ${l.what}`))}
@@ -764,6 +819,66 @@ export function extendTold(
   return { why: why.filter(Boolean).join('; '), list: `\n${lines.join('\n')}` };
 }
 
+// --- the owner's words: what to do first, then what happened ----------------------------------------------------------
+
+const sentence = (text: string) => (/[.!?…]$/.test(text) ? text : `${text}.`);
+
+// A time as a step is due: "6:00 PM", with its day when that is not today.
+function dueWords(at: number, now: number): string {
+  const day = (ms: number) => new Date(ms).toDateString();
+  return day(at) === day(now)
+    ? clock(at)
+    : `${new Date(at).toLocaleDateString('en-US', { weekday: 'short' })} ${clock(at)}`;
+}
+
+// A command for a chat app, exact or not at all: one that could mention, link or close the code span stays on the hub.
+const commandLine = (command: string) =>
+  !command ? '' : /[`<>@]/.test(command) ? 'Its command is on the watch’s card.' : `\`${command}\``;
+
+export type Asked = Pick<Step, 'text' | 'command' | 'by'>;
+
+export function stepLines(steps: Asked[], now: number, undated = 'Do this'): string[] {
+  return steps.map((s) => {
+    const lead = s.by ? `Do this before ${dueWords(s.by, now)}` : undated;
+    return [`${lead}: ${sentence(chatText(s.text, 200))}`, commandLine(s.command)].filter(Boolean).join('\n');
+  });
+}
+
+export interface Told {
+  steps: Asked[]; // what the owner must do, on any of the issues
+  idle: string; // else what happens by itself
+  happened: string;
+  also: ChatHit[]; // the other issues of the same cause
+  verdict: 'ours' | 'not_ours';
+  fixedBy: number;
+}
+
+// The owner's version of a triage's message, never the thread's or the author's: null when triage said none of it.
+export function ownerWords(w: WatchRow, h: ChatHit, o: Told, now: number): string | null {
+  if (!o.steps.length && !o.idle && !o.happened) return null;
+  const lead = o.steps.length
+    ? stepLines(o.steps, now)
+    : o.idle
+      ? [`Nothing to do: ${sentence(chatText(o.idle, 200))}`]
+      : [];
+  const what = o.happened ? sentence(chatText(o.happened, 160)) : sentence(hitWords(h));
+  const also = o.also.length ? `Also: ${o.also.map(hitWords).join('; ')}.` : '';
+  const verdict =
+    o.verdict === 'not_ours'
+      ? `Not because of this PR.${filed(h)}`
+      : o.fixedBy
+        ? `This PR caused it; #${o.fixedBy} fixes it.`
+        : 'This PR caused it. Drafting a fix.';
+  return [...lead, `${pr(w)}: ${what}`, also, `${verdict}${linked(h)}`].filter(Boolean).join('\n');
+}
+
+// Several issues of one cause in one message, in the words any chat may carry.
+const together = (hs: ChatHit[]) => {
+  const names = [...new Set(hs.map(hitWords))];
+  const more = names.length > 3 ? ` and ${names.length - 3} more` : '';
+  return `${names.slice(0, 3).join('; ')}${more}`;
+};
+
 // The notices, each short, with links where there are some.
 export const say = {
   started: (w: WatchRow, hours: number) =>
@@ -793,10 +908,15 @@ export const say = {
   looked: (w: WatchRow, claim: string) => `${pr(w)} "${chatText(claim)}": looked into it.`,
   severe: (w: WatchRow, h: ChatHit) => `${pr(w)} in production: ${hitWords(h)}. Looking into it.${linked(h)}`,
   reported: (w: WatchRow, h: ChatHit) => `${pr(w)}: ${hitWords(h)}.${linked(h)}`,
-  ours: (w: WatchRow, h: ChatHit) => `${pr(w)} caused it: ${hitWords(h)}. Drafting a fix.${linked(h)}`,
+  ours: (w: WatchRow, h: ChatHit, also: ChatHit[] = []) =>
+    `${pr(w)} caused it: ${together([h, ...also])}. Drafting a fix.${linked(h)}`,
+  releasedAsks: (w: WatchRow, steps: Asked[], now: number) =>
+    [...stepLines(steps, now, 'Do this now'), say.released(w)].join('\n'),
+  left: (text: string, steps: Asked[], now: number) => ['Still not done:', ...stepLines(steps, now), text].join('\n'),
   falseAlarm: (w: WatchRow, claim: string) =>
     `${pr(w)}: false alarm. "${chatText(claim)}" did not fail. Still checking it.`,
-  notOurs: (w: WatchRow, h: ChatHit) => `${pr(w)}: ${hitWords(h)}, but not because of this PR.${filed(h)}${linked(h)}`,
+  notOurs: (w: WatchRow, h: ChatHit, also: ChatHit[] = []) =>
+    `${pr(w)}: ${together([h, ...also])}, but not because of this PR.${filed(h)}${linked(h)}`,
   fixReady: (w: WatchRow, h: ChatHit, fixUrl: string, review: string, by = '') =>
     `${by ? `${chatText(by, 40)}'s fix` : 'Fix'} for ${pr(w)} is ready: ${fixUrl} (${review}). It fixes: ${h.claim ? `"${chatText(h.claim)}"` : titleWords(h) || 'what broke'}. Merge it?`,
   drafted: (w: WatchRow, h: ChatHit, fixUrl: string) =>

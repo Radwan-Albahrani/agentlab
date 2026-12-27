@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { usePost } from '@/shared/api/actions';
 import { openOutside } from '@/shared/api/embed';
 import { useNav, useWatches } from '@/shared/api/queries';
@@ -6,14 +6,18 @@ import { useOpenT3 } from '@/shared/api/t3';
 import type { AgentWatch as Watch, WatchesPage } from '@agentlab/core/hub-agents';
 import type { ClaimView as WatchClaim, HitView as WatchHit } from '@agentlab/core/watch';
 import { useFeedback } from '@/shared/hooks/feedback';
-import { capitalize, exact, ago, plural, timeOfDay } from '@/shared/utils/format';
+import { capitalize, exact, ago, plural, timeOfDay, upcoming } from '@/shared/utils/format';
 import {
   activityOf,
   badLinesLine,
   canExtend,
   checksLine,
-  claimChip,
   claimLine,
+  claimPill,
+  claimSaid,
+  dueLine,
+  happenedOf,
+  issuePill,
   defaultHours,
   FIX_STATE,
   groupLine,
@@ -21,7 +25,6 @@ import {
   limitLine,
   hourChoices,
   isOpenIssue,
-  issueChip,
   modelName,
   NBSP,
   NEED,
@@ -63,7 +66,8 @@ import {
   Wraps,
 } from '@agentlab/ui';
 import { StageTrack } from '@/features/watches/components/StageTrack';
-import { useAct } from '@/shared/hooks/act';
+import { copyText, useAct } from '@/shared/hooks/act';
+import { currentHit, leftSteps } from '@agentlab/core/watch-rules';
 
 // The agent's PR watches, its owner's: a card per running watch, titled by its PR (its way to production as a track,
 // one line on how it is going and what needs the owner, each claim and each new issue as a row with its status, then
@@ -220,7 +224,7 @@ function GroupCard({ agent, live, group }: { agent: string; live: Watch[]; group
             wrap
             detail={
               <Wraps>
-                <Status tone={pill.tone} live={pill.live} toned={w.state === 'needs_you'}>
+                <Status tone={pill.tone} live={pill.live} toned={pill.label === 'Needs you'}>
                   {pill.label}
                 </Status>
                 {head && ` · ${head}`}
@@ -360,6 +364,7 @@ function WatchCard({
     setShown(true);
   };
   const issues = w.hits.filter((h) => !h.claim);
+  const doneSteps = w.steps.filter((s) => s.doneAt);
   const kept = w.claims.filter((c) => c.state !== 'set_aside');
   const asideKinds = [
     {
@@ -387,7 +392,7 @@ function WatchCard({
           wrap
           detail={
             <Wraps>
-              <Status tone={pill.tone} live={pill.live} toned={w.state === 'needs_you'}>
+              <Status tone={pill.tone} live={pill.live} toned={pill.label === 'Needs you'}>
                 {pill.label}
               </Status>
               {head && ` · ${head}`}
@@ -395,6 +400,9 @@ function WatchCard({
           }
           accessory={<CardMenu w={w} together={together} run={run} />}
         />
+        {leftSteps(w).map((s) => (
+          <StepRows key={s.id} step={s} run={over ? undefined : run} />
+        ))}
         <StageTrack stages={stagesOf(w)} label={`#${w.number} on its way to production`} />
         {w.releasedAt > 0 && (
           <Row
@@ -438,7 +446,8 @@ function WatchCard({
         <Group header="Claims">
           {kept.map((c) => {
             const alarm = falseAlarm(w, c);
-            const chip = alarm ? FALSE_ALARM : claimChip(c);
+            const chip = claimPill(w, c);
+            const said = alarm ?? claimSaid(w, c);
             return (
               <Row
                 key={c.id}
@@ -449,7 +458,7 @@ function WatchCard({
                   over ? (
                     <Wraps>
                       <Chip chip={chip} />
-                      {` · ${alarm ?? claimLine(c)}`}
+                      {` · ${said}`}
                     </Wraps>
                   ) : (
                     <Chip chip={chip} />
@@ -486,10 +495,24 @@ function WatchCard({
             ))}
         </Group>
       ))}
+      {doneSteps.length > 0 && (
+        <Group>
+          <Row
+            icon={<GlyphTile icon="check" />}
+            title="Done by you"
+            detail={plural(doneSteps.length, 'step')}
+            chevron
+            render={press(() => {
+              setAsideShown((was) => (was.includes('done') ? was.filter((k) => k !== 'done') : [...was, 'done']));
+            })}
+          />
+          {asideShown.includes('done') && doneSteps.map((s) => <DoneRows key={s.id} w={w} step={s} run={run} />)}
+        </Group>
+      )}
       {issues.length > 0 && (
         <Group header="New issues">
           {issues.map((h) => {
-            const chip = issueChip(h);
+            const chip = issuePill(w, h);
             return (
               <Row
                 key={h.id}
@@ -532,16 +555,22 @@ function WatchCard({
           )}
         </Group>
       )}
-      <DetailSheet w={w} detail={detail} activity={activity} open={shown} onOpenChange={setShown} run={run} />
+      <DetailSheet
+        agent={agent}
+        w={w}
+        detail={detail}
+        activity={activity}
+        open={shown}
+        onOpenChange={setShown}
+        run={run}
+      />
     </Stack>
   );
 }
 
-const FALSE_ALARM = { label: 'False alarm', tone: 'idle', icon: 'info' } as const;
-
 // What the look into a claim's failure found when it was noise.
 function falseAlarm(w: Watch, c: WatchClaim): string | undefined {
-  const fix = w.hits.find((h) => h.claim === c.id)?.fix;
+  const fix = currentHit(w.hits, c.id)?.fix;
   return c.state === 'failing' && fix?.verdict === 'noise' && fix.summary ? fix.summary : undefined;
 }
 
@@ -640,7 +669,7 @@ function NeedRows({
 }: {
   agent: string;
   w: Watch;
-  onAnswer: (why: 'how' | 'change') => void;
+  onAnswer?: (why: 'how' | 'change') => void; // the two needs a sheet never shows
   run: Run;
 }) {
   const need = w.need;
@@ -693,7 +722,7 @@ function NeedRows({
           detail="Say what to check instead"
           variant="action"
           render={press(() => {
-            onAnswer('change');
+            onAnswer?.('change');
           })}
         />
       </>
@@ -713,7 +742,7 @@ function NeedRows({
           detail="In your words: a dashboard, a command"
           variant="action"
           render={press(() => {
-            onAnswer('how');
+            onAnswer?.('how');
           })}
         />
       </>
@@ -773,6 +802,7 @@ function FixApprove({ agent, w, hit, run }: { agent: string; w: Watch; hit: Watc
 
 // What a tap opens, in a sheet on a phone and a dialog on a desktop: the full words behind one row.
 function DetailSheet({
+  agent,
   w,
   detail,
   activity,
@@ -780,6 +810,7 @@ function DetailSheet({
   onOpenChange,
   run,
 }: {
+  agent: string;
   w: Watch;
   detail: Detail;
   activity: Entry[];
@@ -804,8 +835,8 @@ function DetailSheet({
           : '';
   return (
     <PageSheet open={open} onOpenChange={onOpenChange} title={title}>
-      {claim && <ClaimDetail w={w} c={claim} run={run} />}
-      {hit && <IssueDetail hit={hit} />}
+      {claim && <ClaimDetail key={claim.id} agent={agent} w={w} c={claim} run={run} />}
+      {hit && <IssueDetail key={hit.id} agent={agent} w={w} hit={hit} run={run} />}
       {entry && <EntryDetail w={w} e={entry} />}
       {detail.kind === 'checks' && <ChecksDetail w={w} />}
     </PageSheet>
@@ -870,66 +901,236 @@ export function FixDetail({ hit }: { hit: WatchHit }) {
   );
 }
 
-// A claim: its status, what the last check said and why, how a check sees it, then what the model found.
-function ClaimDetail({ w, c, run }: { w: Watch; c: WatchClaim; run: Run }) {
-  const chip = falseAlarm(w, c) ? FALSE_ALARM : claimChip(c);
-  const hit = w.hits.find((h) => h.claim === c.id);
+type Step = Watch['steps'][number];
+
+// A step only a person can do: what, by when, its command to copy, and Done while the watch runs.
+function StepRows({ step, run }: { step: Step; run?: Run }) {
+  const about = capitalize([dueLine(step.by), step.why].filter(Boolean).join(' · '));
   return (
     <>
-      <Group>
-        <Row title="Status" trailing={<Chip chip={chip} />} />
-        <Row title="Last check" detail={<Wraps>{claimLine(c)}</Wraps>} wrap />
-        {c.how && <Row title="Checked in" detail={<Wraps>{c.how}</Wraps>} wrap />}
-        {c.report && <Row title="What I found" detail={<Wraps>{`${c.report}${on(w.models.look)}`}</Wraps>} wrap />}
-      </Group>
-      {c.waiting && !watchOver(w) && (
-        <Group footer="For a claim production can never show, such as tables that were dropped. The watch stops waiting for it; you can put it back.">
-          <Row
-            icon={<GlyphTile icon="close" />}
-            title="Set aside"
-            variant="action"
-            render={press(() => void run({ action: 'aside', claim: c.id }))}
-          />
-        </Group>
+      <Row
+        icon={<GlyphTile icon="alert" tone="warn" />}
+        title={<Wraps>{step.text}</Wraps>}
+        detail={
+          about || step.command ? (
+            <Wraps>
+              {about}
+              {step.command && <CodeText text={step.command} />}
+            </Wraps>
+          ) : undefined
+        }
+        wrap
+      />
+      {step.command && (
+        <Row
+          icon={<GlyphTile icon="copy" />}
+          title="Copy command"
+          variant="action"
+          render={press(() => void copyText(step.command, 'Command copied'))}
+        />
       )}
-      {c.state === 'set_aside' && !watchOver(w) && (
-        <Group>
-          <Row
-            icon={<GlyphTile icon="restart" />}
-            title="Put it back"
-            variant="action"
-            render={press(() => void run({ action: 'aside', claim: c.id, undo: true }))}
-          />
-        </Group>
+      {run && (
+        <Row
+          icon={<GlyphTile icon="check" tone="accent" />}
+          title="Mark done"
+          variant="action"
+          render={press(() => void run({ action: 'done', step: step.id }))}
+        />
       )}
-      <Evidence items={c.evidence} />
-      {hit && <FixDetail hit={hit} />}
     </>
   );
 }
 
-// Something new that broke since the release: what a check saw, when, the model that looked into it, and its fix.
-function IssueDetail({ hit }: { hit: WatchHit }) {
-  const chip = issueChip(hit);
-  const seen = [
+function DoneRows({ w, step, run }: { w: Watch; step: Step; run: Run }) {
+  return (
+    <>
+      <Row
+        icon={<GlyphTile icon="check" tone="ok" />}
+        title={<Wraps>{step.text}</Wraps>}
+        detail={`Done ${ago(step.doneAt)}`}
+        wrap
+      />
+      {!watchOver(w) && (
+        <Row
+          icon={<GlyphTile icon="restart" />}
+          title="Not done yet"
+          variant="action"
+          render={press(() => void run({ action: 'done', step: step.id, undo: true }))}
+        />
+      )}
+    </>
+  );
+}
+
+// What happens by itself, when the owner has nothing to do.
+function nextLine(w: Watch, hit: WatchHit | undefined, failing: boolean, now = Date.now()): string {
+  if (watchOver(w)) return 'The watch has ended';
+  const next = hit?.next;
+  const said = next?.who === 'nobody' && (!next.by || next.by > now) ? next.text : '';
+  if (said) return said;
+  const state = hit?.fix?.state;
+  const doing =
+    state === 'triage' || (failing && !state)
+      ? 'It is being looked into'
+      : state && !['dismissed', 'declined', 'failed', 'confirmed'].includes(state)
+        ? 'A fix is on its way'
+        : '';
+  return [doing, w.next.check ? `Checked again at ${upcoming(w.next.check, now)}` : ''].filter(Boolean).join(' · ');
+}
+
+// A claim's or an issue's sheet: what to do, what happened, and everything else behind Details.
+function Matter({
+  agent,
+  w,
+  claim,
+  hit,
+  chip,
+  happened,
+  run,
+  details,
+  evidence,
+}: {
+  agent: string;
+  w: Watch;
+  claim?: WatchClaim;
+  hit?: WatchHit;
+  chip: Parameters<typeof Chip>[0]['chip'];
+  happened: string;
+  run: Run;
+  details: ReactNode;
+  evidence: WatchClaim['evidence'];
+}) {
+  const [more, setMore] = useState(false);
+  const over = watchOver(w);
+  const mine = (s: Step) => Boolean(hit && s.hits.includes(hit.id));
+  const open = leftSteps(w).filter(mine);
+  const done = w.steps.filter((s) => s.doneAt && mine(s));
+  const fix = hit?.fix;
+  const merge = fix?.state === 'waiting_owner';
+  const asked = Boolean(fix?.question) && (fix?.state === 'drafting' || fix?.state === 'pr_open');
+  // the fix's own row is the thing to act on: it waits for a merge or an answer, or it failed
+  const fixAsks = merge || asked || fix?.state === 'failed';
+  const need = !over && ['signin', 'connect', 'error'].includes(w.need?.kind ?? '');
+  const putBack = !over && claim?.state === 'set_aside';
+  const setAside = !over && (claim?.waiting ?? false);
+  const nothing = !open.length && !fixAsks && !need && !putBack;
+  return (
+    <>
+      {(open.length > 0 || merge || need || putBack || nothing || done.length > 0) && (
+        <Group
+          header="What to do"
+          footer={
+            setAside
+              ? 'Set aside a claim production can never show, such as tables that were dropped. The watch stops waiting for it; you can put it back.'
+              : undefined
+          }
+        >
+          {open.map((s) => (
+            <StepRows key={s.id} step={s} run={over ? undefined : run} />
+          ))}
+          {hit && merge && <FixApprove agent={agent} w={w} hit={hit} run={run} />}
+          {need && <NeedRows agent={agent} w={w} run={run} />}
+          {claim && putBack && (
+            <Row
+              icon={<GlyphTile icon="restart" />}
+              title="Put it back"
+              variant="action"
+              render={press(() => void run({ action: 'aside', claim: claim.id, undo: true }))}
+            />
+          )}
+          {done.map((s) => (
+            <DoneRows key={s.id} w={w} step={s} run={run} />
+          ))}
+          {nothing && (
+            <Row title="Nothing to do" detail={<Wraps>{nextLine(w, hit, claim?.state === 'failing')}</Wraps>} wrap />
+          )}
+          {claim && setAside && (
+            <Row
+              icon={<GlyphTile icon="close" />}
+              title="Set aside"
+              variant="action"
+              render={press(() => void run({ action: 'aside', claim: claim.id }))}
+            />
+          )}
+        </Group>
+      )}
+      {hit && fixAsks && <FixDetail hit={hit} />}
+      <Group header="What happened">
+        <Row title={<Chip chip={chip} />} />
+        {happened && <Row title={<Wraps>{happened}</Wraps>} wrap />}
+      </Group>
+      <Group>
+        <Row
+          title="Details"
+          chevron
+          render={press(() => {
+            setMore(!more);
+          })}
+        />
+        {more && details}
+      </Group>
+      {more && <Evidence items={evidence} />}
+      {more && hit && !fixAsks && <FixDetail hit={hit} />}
+    </>
+  );
+}
+
+const seenLine = (hit: WatchHit) =>
+  [
     hit.isNew ? 'New since release' : 'Worse since release',
     `first seen ${timeOfDay(hit.first)}`,
     `last ${ago(hit.last)}`,
   ].join(' · ');
+
+// A claim: what to do about it, then what the last check said, how a check sees it and what the model found.
+function ClaimDetail({ agent, w, c, run }: { agent: string; w: Watch; c: WatchClaim; run: Run }) {
+  const hit = currentHit(w.hits, c.id);
   return (
-    <>
-      <Group>
-        <Row title="Status" trailing={<Chip chip={chip} />} />
-        {hit.why && <Row title="What the check saw" detail={<Wraps>{hit.why}</Wraps>} wrap />}
-        <Row title="Seen" detail={<Wraps>{seen}</Wraps>} wrap />
-        {hit.fix?.verdict && hit.fix.summary && (
-          <Row title="What it is" detail={<Wraps>{hit.fix.summary}</Wraps>} wrap />
-        )}
-        {hit.models.triage && <Row title="Looked into by" detail={modelName(hit.models.triage)} />}
-      </Group>
-      <Evidence items={hit.evidence} />
-      <FixDetail hit={hit} />
-    </>
+    <Matter
+      agent={agent}
+      w={w}
+      claim={c}
+      hit={hit}
+      chip={claimPill(w, c)}
+      happened={happenedOf(hit, c.detail || claimLine(c))}
+      run={run}
+      evidence={c.evidence}
+      details={
+        <>
+          <Row title="Last check" detail={<Wraps>{claimLine(c)}</Wraps>} wrap />
+          {c.how && <Row title="Checked in" detail={<Wraps>{c.how}</Wraps>} wrap />}
+          {c.report && <Row title="What I found" detail={<Wraps>{`${c.report}${on(w.models.look)}`}</Wraps>} wrap />}
+          {hit && <Row title="Seen" detail={<Wraps>{seenLine(hit)}</Wraps>} wrap />}
+          {hit?.fix?.summary && <Row title="Summary" detail={<Wraps>{hit.fix.summary}</Wraps>} wrap />}
+          {hit?.models.triage && <Row title="Looked into by" detail={modelName(hit.models.triage)} />}
+        </>
+      }
+    />
+  );
+}
+
+// Something new that broke since the release: what to do, then what a check saw, when and who looked into it.
+function IssueDetail({ agent, w, hit, run }: { agent: string; w: Watch; hit: WatchHit; run: Run }) {
+  return (
+    <Matter
+      agent={agent}
+      w={w}
+      hit={hit}
+      chip={issuePill(w, hit)}
+      happened={happenedOf(hit)}
+      run={run}
+      evidence={hit.evidence}
+      details={
+        <>
+          {hit.why && <Row title="What the check saw" detail={<Wraps>{hit.why}</Wraps>} wrap />}
+          <Row title="Seen" detail={<Wraps>{seenLine(hit)}</Wraps>} wrap />
+          {hit.fix?.verdict && hit.fix.summary && (
+            <Row title="What it is" detail={<Wraps>{hit.fix.summary}</Wraps>} wrap />
+          )}
+          {hit.models.triage && <Row title="Looked into by" detail={modelName(hit.models.triage)} />}
+        </>
+      }
+    />
   );
 }
 

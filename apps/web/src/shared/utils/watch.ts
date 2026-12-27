@@ -1,5 +1,6 @@
 import type { AgentWatch as Watch, WatchesPage } from '@agentlab/core/hub-agents';
 import { prRef } from '@agentlab/core/pull-rules';
+import { clip } from '@agentlab/core/text-rules';
 import type { Tone } from '@agentlab/core/hub-parts';
 import type {
   CheckVerdict,
@@ -10,7 +11,16 @@ import type {
   SigninState,
   Verdict,
 } from '@agentlab/core/watch';
-import { watchOver as stateOver, type WatchState } from '@agentlab/core/watch-rules';
+import {
+  claimStanding,
+  currentHit,
+  hitStanding,
+  leftSteps,
+  openSteps,
+  watchOver as stateOver,
+  type Standing,
+  type WatchState,
+} from '@agentlab/core/watch-rules';
 import { ago, agoShort, capitalize, named, plural, timeOfDay, upcoming } from './format';
 
 // A PR watch's words: every card state, need, stage, claim, check verdict, fix and sign-in state has its copy here,
@@ -47,9 +57,11 @@ export const VERDICT: Record<Verdict, Pill> = {
   failed: { label: 'Didn’t work', tone: 'bad', icon: 'alert' },
 };
 
-/** The card's pill: the verdict once it is done, else its state. */
-export const watchPill = (w: Pick<Watch, 'state' | 'verdict'>): Pill =>
-  w.state === 'done' && w.verdict ? VERDICT[w.verdict] : WATCH_STATE[w.state];
+/** The card's pill: "Needs you" while a step is open, the verdict once it is done, else its state. */
+export const watchPill = (w: Watch): Pill => {
+  if (openSteps(w).length) return WATCH_STATE.needs_you;
+  return w.state === 'done' && w.verdict ? VERDICT[w.verdict] : WATCH_STATE[w.state];
+};
 
 /** Where a claim stands, in one word: the last check's verdict while it watches, else where it ended. */
 type ClaimWord = CheckVerdict | 'confirmed' | 'not_confirmed' | 'not_observable' | 'waiting' | 'set_aside' | 'to_check';
@@ -84,6 +96,23 @@ export function claimWord(c: WatchClaim): ClaimWord {
 }
 
 export const claimChip = (c: WatchClaim): Pill => CLAIM_CHIP[claimWord(c)];
+
+// Where a failing claim or a new issue stands, in the words every place shows (core works out which one).
+export const STANDING: Record<Standing, Pill> = {
+  needs_you: { label: 'Needs you', tone: 'warn', icon: 'alert' },
+  fixing: { label: 'Being fixed', tone: 'info', icon: 'branch' },
+  waiting: { label: 'Waiting for the next run', tone: 'info', icon: 'clock' },
+  checking: { label: 'Waiting for a check', tone: 'info', icon: 'clock' },
+  not_ours: { label: 'Not this PR', tone: 'idle', icon: 'info' },
+  noise: { label: 'False alarm', tone: 'idle', icon: 'info' },
+  broken: CLAIM_CHIP.not_working,
+};
+
+/** A claim's chip on its watch: where it stands while it fails or waits on a step, else its own word. */
+export function claimPill(w: Watch, c: WatchClaim, now = Date.now()): Pill {
+  const standing = claimStanding(w, c, now);
+  return standing ? STANDING[standing] : claimChip(c);
+}
 
 /** What a check said of a claim the last time it looked. */
 const CHECK_VERDICT: Record<CheckVerdict, string> = {
@@ -224,6 +253,34 @@ export function issueChip(h: WatchHit): Pill {
   return ISSUE_CHIP[h.fix.state];
 }
 
+/** An issue's chip on its watch: what it asks or waits for, else where its fix is. */
+export function issuePill(w: Watch, h: WatchHit, now = Date.now()): Pill {
+  const standing = hitStanding(w, h, now);
+  // a fix's own words say more than "Being fixed", or "Needs you" when the fix is the ask
+  const asks = openSteps(w).some((s) => s.hits.includes(h.id));
+  return standing && (asks || standing === 'waiting' || standing === 'checking') ? STANDING[standing] : issueChip(h);
+}
+
+/** What happened, in one sentence of at most 160 characters; for an older issue, the first one said of it. */
+export function happenedOf(h: WatchHit | undefined, or = ''): string {
+  if (h?.happened) return h.happened;
+  const text = h?.fix?.summary || h?.why || or;
+  const first = clip(/^.*?[.!?](?=\s|$)/s.exec(text)?.[0] ?? text, 160);
+  return /^[a-z]+\s/.test(first) ? capitalize(first) : first; // a name like p95 or eBPF stays as written
+}
+
+/** A claim's line beside its chip: while the chip says where it stands, what happened, not "Not working" again. */
+export function claimSaid(w: Watch, c: WatchClaim, now = Date.now()): string {
+  const hit = currentHit(w.hits, c.id);
+  return hit && claimStanding(w, c, now) ? happenedOf(hit) : claimLine(c, now);
+}
+
+/** By when a step is due: "before 6:00 PM", or that it has passed; '' with no time. */
+export function dueLine(by: number, now = Date.now()): string {
+  if (!by) return '';
+  return by > now ? `before ${upcoming(by, now)}` : `was due ${ago(by, now)}`;
+}
+
 /** Something new that broke and isn't written off (noise or not ours), nor confirmed stopped by its fix in production. */
 export const isOpenIssue = (h: WatchHit) => !h.claim && h.fix?.state !== 'dismissed' && h.fix?.state !== 'confirmed';
 
@@ -319,12 +376,14 @@ export function stagesOf(w: Watch, now = Date.now()): Stage[] {
 
 // The claims a finished watch names, as the verdict didn't come out clean: "Speeds up the board query: not confirmed".
 const OPEN_CLAIM = new Set<ClaimWord>(['not_confirmed', 'not_working', 'not_observable']);
-const claimShort = (c: WatchClaim) => `${capitalize(c.text)}: ${claimChip(c).label.toLowerCase()}`;
+const claimShort = (w: Watch, c: WatchClaim) => `${capitalize(c.text)}: ${claimPill(w, c).label.toLowerCase()}`;
 
 /** The card's one line under its state: what is happening now and what comes next. */
 export function watchLine(w: Watch, now = Date.now()): string {
   const hit = w.hits[0];
   const fix = hit?.fix;
+  const left = watchOver(w) ? leftSteps(w).length : 0;
+  const notDone = left ? `${plural(left, 'step')} not done` : '';
   switch (w.state) {
     case 'mapping':
       return 'Reading what it says it does, and your connectors for how to check it';
@@ -345,26 +404,44 @@ export function watchLine(w: Watch, now = Date.now()): string {
     case 'needs_you':
       return w.need ? NEED[w.need.kind].line(w) : 'Needs you';
     case 'done':
-      return [...w.claims.filter((c) => OPEN_CLAIM.has(claimWord(c))).map(claimShort), issuesLine(w)].join(' · ');
+      return [
+        notDone,
+        ...w.claims.filter((c) => OPEN_CLAIM.has(claimWord(c))).map((c) => claimShort(w, c)),
+        issuesLine(w),
+      ]
+        .filter(Boolean)
+        .join(' · ');
     case 'stopped':
     case 'expired':
-      return w.why ? capitalize(w.why) : WATCH_STATE[w.state].label;
+      return [notDone, w.why ? capitalize(w.why) : WATCH_STATE[w.state].label].filter(Boolean).join(' · ');
   }
 }
 
 /** A released watch in one line, and how it is going: "3 of 3 claims working · 4 new issues · 1 fix to approve". */
-export function summaryOf(w: Watch): { line: string; tone: 'ok' | 'info' | 'warn' | 'bad' } {
-  const words = w.claims.map(claimWord).filter((x) => x !== 'set_aside');
+export function summaryOf(w: Watch, now = Date.now()): { line: string; tone: 'ok' | 'info' | 'warn' | 'bad' } {
+  const kept = w.claims.filter((c) => c.state !== 'set_aside');
+  const words = kept.map(claimWord);
+  const standings = kept.map((c) => claimStanding(w, c, now));
   const count = (...of: ClaimWord[]) => words.filter((x) => of.includes(x)).length;
+  const stand = (...of: Standing[]) => standings.filter((x) => x && of.includes(x)).length;
+  // failing with nothing more known of it, or ours and unfixed
+  const broken = words.filter((x, i) => x === 'not_working' && (standings[i] ?? 'broken') === 'broken').length;
+  const steps = openSteps(w).length;
   const checked = words.some((x) => x !== 'to_check');
   const broke = w.hits.filter(isOpenIssue).length;
   const approve = w.hits.filter((h) => h.fix?.state === 'waiting_owner').length;
   const line = [
+    steps && `${plural(steps, 'step')} for you`,
     words.length &&
       (checked
         ? [
             `${count('working', 'confirmed')} of ${plural(words.length, 'claim')} working`,
-            count('not_working') && `${count('not_working')} not working`,
+            broken && `${broken} not working`,
+            stand('fixing') && `${stand('fixing')} being fixed`,
+            stand('waiting') && `${stand('waiting')} waiting for the next run`,
+            stand('checking') && `${stand('checking')} waiting for a check`,
+            stand('not_ours') && `${stand('not_ours')} not this PR`,
+            stand('noise') && plural(stand('noise'), 'false alarm'),
             count('unclear') && `${count('unclear')} unclear`,
             count('waiting') && `${count('waiting')} waiting for traffic`,
           ]
@@ -377,11 +454,11 @@ export function summaryOf(w: Watch): { line: string; tone: 'ok' | 'info' | 'warn
   ]
     .filter(Boolean)
     .join(' · ');
-  const tone = count('not_working')
+  const tone = broken
     ? 'bad'
-    : broke || count('unclear') || approve
+    : steps || broke || count('unclear') || approve || stand('needs_you')
       ? 'warn'
-      : checked && !count('waiting')
+      : checked && !count('waiting') && !standings.some(Boolean)
         ? 'ok'
         : 'info';
   return { line: capitalize(line), tone };
@@ -457,7 +534,7 @@ function logLine(by: string, what: string): string {
 const LOG_ICON: [RegExp, string, Pill['tone']][] = [
   [/^in production/, 'globe', 'ok'],
   [/^extended/, 'clock', 'info'],
-  [/^(approved|started|said)/, 'check', 'info'],
+  [/^(approved|started|said|marked done)/, 'check', 'info'],
   [/^(stopped|declined|closed|took back)/, 'close', 'idle'],
   [/^(opened|merged)/, 'branch', 'ok'],
   [/^(retried|asked for a check)/, 'restart', 'idle'],
@@ -516,7 +593,7 @@ export function activityOf(w: Watch, now = Date.now()): Entry[] {
         }),
       ),
     ...w.hits.map((h) => {
-      const chip = issueChip(h);
+      const chip = issuePill(w, h, now);
       return line({
         key: `hit-${h.id}`,
         at: h.first,

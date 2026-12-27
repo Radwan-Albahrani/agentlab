@@ -2,6 +2,7 @@
 // shows it and the connectors a check reads for it, what else could break, and how the repository's production deploys
 // show; a check's structured answer; and the agent's memory of what the owner approved before (the connectors a
 // repository's checks read, a release tool's exact call), so a later watch asks only about something new.
+import { clip, oneLine } from '@agentlab/core/text-rules';
 import { CHECK_VERDICTS, CLAIM_KINDS, Evidence, MAX_HOURS } from '@agentlab/core/watch';
 import { z } from 'zod';
 
@@ -80,6 +81,42 @@ export const RepoConfig = z.object({
 });
 export type RepoConfig = z.output<typeof RepoConfig>;
 
+export const MAX_COMMAND = 500;
+export const MAX_MANUAL = 5;
+export const MAX_STEPS = 20;
+
+// A command a person copies: one line of at most MAX_COMMAND characters with nothing hidden in it, else none. It is
+// shown and copied, never run by agentlab; one cut short or joined would not be the same command, so it is dropped.
+export function cleanCommand(said: string): string {
+  const command = said.trim();
+  return command.length > MAX_COMMAND || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(command) ? '' : command;
+}
+
+const words = (max: number) =>
+  z
+    .string()
+    .catch('')
+    .default('')
+    .transform((text) => clip(oneLine(text), max));
+const Command = z.string().catch('').default('').transform(cleanCommand);
+
+// A step the PR itself says a person does after merge or deploy.
+const Manual = z.object({ text: words(200), command: Command, why: words(200), when: words(100) });
+export type Manual = z.output<typeof Manual>;
+// Each read alone: one that doesn't parse is left out, never the rest.
+const ManualSteps = z
+  .array(z.unknown())
+  .catch([])
+  .default([])
+  .transform((items) =>
+    items
+      .flatMap((item) => {
+        const parsed = Manual.safeParse(item);
+        return parsed.success && parsed.data.text ? [parsed.data] : [];
+      })
+      .slice(0, MAX_MANUAL),
+  );
+
 // watch.json, the exploration chat's hand-over.
 export const Handover = z.object({
   claims: z.array(Claim).max(MAX_CLAIMS).default([]),
@@ -89,6 +126,7 @@ export const Handover = z.object({
   production: z.array(ProductionTag).max(MAX_TAGS).default([]), // how each source the checks read names production
   release: ReleaseSignal.optional(), // how this PR's production deploys show, where the repository's known signal is not it
   cannot_see: z.string().max(500).default(''), // nothing connected can see production: what it looked at
+  manual_steps: ManualSteps, // what the PR says a person does after merge or deploy
 });
 export type Handover = z.output<typeof Handover>;
 
@@ -181,6 +219,15 @@ export const Investigation = z.object({
   follow_up: z.string().max(500).default(''),
 });
 
+// epoch ms, or an ISO time with its offset; 0 when there is none
+const When = z
+  .union([z.number().int().positive(), z.iso.datetime({ offset: true }).transform((t) => Date.parse(t))])
+  .catch(0)
+  .default(0);
+
+// What happens next with an issue, as triage hands it over.
+const Next = z.object({ who: z.enum(['you', 'nobody']), text: words(200), command: Command, by: When });
+
 // triage.json, a wake's hand-over: one verdict for each issue it was given, by the ref the prompt names it with.
 export const Triage = z.object({
   issues: z
@@ -189,6 +236,8 @@ export const Triage = z.object({
         ref: z.string().min(1).max(200),
         verdict: z.enum(['ours', 'not_ours', 'noise']),
         summary: z.string().min(1).max(2000), // what broke and why, in two or three sentences
+        happened: words(160), // one plain sentence for somebody who doesn't know the code
+        next: Next.nullable().catch(null).default(null),
         // one that is the PR's: its issue's text, for people and agents who know nothing of the watch
         body: z
           .string()

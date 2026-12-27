@@ -143,6 +143,8 @@ export async function viewOf(
           models: h.models,
           first: h.first,
           last: h.last,
+          happened: h.fixContext?.happened ?? '',
+          next: h.fixContext?.next ?? null,
           fix:
             fix.fixState && fix.fixContext && h.fixContext
               ? {
@@ -163,6 +165,7 @@ export async function viewOf(
               : null,
         };
       }),
+    steps: w.context.steps,
     checks: {
       thread: chat?.thread ?? '',
       model: chat?.model ?? '',

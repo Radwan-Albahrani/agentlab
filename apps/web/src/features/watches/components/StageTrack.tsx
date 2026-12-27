@@ -24,13 +24,14 @@ const SAY: Record<StageState, string> = {
 };
 
 const DOT = 12;
+const NARROW = '@media (max-width: 360px)'; // five names fit a 320 wide phone
 
 const styles = stylex.create({
   item: {
     position: 'relative',
     listStyle: 'none',
     paddingBlock: space.lg,
-    paddingInline: space.sm,
+    paddingInline: { default: space.sm, [NARROW]: space.xxs },
     '::after': {
       content: '""',
       position: 'absolute',
@@ -57,7 +58,7 @@ const styles = stylex.create({
     flexDirection: 'column',
     alignItems: 'center',
     gap: space.xxs,
-    paddingInline: space.xs,
+    paddingInline: { default: space.xs, [NARROW]: space.xxs },
     listStyle: 'none',
     textAlign: 'center',
   },
@@ -97,12 +98,17 @@ const styles = stylex.create({
   bad: { borderColor: colors.bad, backgroundColor: colors.bad },
   label: {
     color: colors.fg,
-    fontSize: text.caption,
+    fontSize: { default: text.caption, [NARROW]: '0.6875rem' },
     fontWeight: 600,
     lineHeight: 1.25,
   },
   later: { color: colors.muted, fontWeight: 500 },
-  small: { color: colors.muted, fontSize: text.caption, lineHeight: 1.25, fontVariantNumeric: 'tabular-nums' },
+  small: {
+    color: colors.muted,
+    fontSize: { default: text.caption, [NARROW]: '0.6875rem' },
+    lineHeight: 1.25,
+    fontVariantNumeric: 'tabular-nums',
+  },
   noteBad: { color: colors.bad },
   noteWarn: { color: colors.warn },
   hidden: {

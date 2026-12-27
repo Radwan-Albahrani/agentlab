@@ -1,7 +1,7 @@
 // The watches' rows in runs.db and the machines they keep: every change of state goes through a machine's move (a move
 // it does not allow throws), is saved with its context, and what a person did is logged on the watch with who.
 import { partsOf } from '@agentlab/platform/auth/approval';
-import { TONE_OF, type NoticeButton, type NoticeKind, type NoticeTone } from '@agentlab/core/watch';
+import { TONE_OF, type NoticeButton, type NoticeKind, type NoticeTone, type Step } from '@agentlab/core/watch';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import type { WatchFiles } from '@/features/watches/folder.service.ts';
 import type { CheckRow, ClaimRow, HitRow, WatchRow, WatchStore } from '@/features/watches/repository.ts';
@@ -106,6 +106,12 @@ export function moveIf(s: Store, id: string, event: WatchEvent): WatchState | un
 
 export function patchWatch(s: Store, id: string, change: Partial<WatchRow>): void {
   s.repo.setWatch(id, { ...change, updated: s.ctx.now() });
+}
+
+// The watch's steps for a person changed (no move: its state does not read them).
+export function patchSteps(s: Store, id: string, change: (steps: Step[]) => Step[]): void {
+  const row = watchRow(s, id);
+  if (row) patchWatch(s, id, { context: { ...row.context, steps: change(row.context.steps) } });
 }
 
 // The watch's checks, oldest first.

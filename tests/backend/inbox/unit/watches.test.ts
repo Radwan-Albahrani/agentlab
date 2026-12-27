@@ -81,6 +81,21 @@ describe('what a watch asks', () => {
     expect(t.background.pings).toHaveLength(2);
   });
 
+  test('a step only a person can do is asked until it is done, without its command in the push', async () => {
+    const step = { id: 's1', hits: [], text: 'Run the backfill', command: 'bin/backfill --all', why: '', by: 0 };
+    const open = { ...step, doneAt: 0, doneBy: '' };
+    const w: WatchView = { ...needsSignin(), state: 'watching', need: null, releasedAt: Date.now(), steps: [open] };
+    t.up.watches['lab'] = [w];
+    await carry('lab');
+    await carry('lab');
+    expect(t.background.pings.map((p) => p.kind)).toEqual(['ask']);
+    expect(JSON.stringify([t.background.pings, t.background.pushes])).toContain('Run the backfill');
+    expect(JSON.stringify([t.background.pings, t.background.pushes])).not.toContain('bin/backfill');
+    await watchesBecome([{ ...w, steps: [{ ...open, doneAt: Date.now(), doneBy: 'sara' }] }]);
+    await carry('lab');
+    expect(t.hub.sent.watchAsked('lab')).toEqual([]);
+  });
+
   test("an agent that doesn't answer keeps what was told", async () => {
     t.up.watches['lab'] = [needsSignin()];
     await carry('lab');
