@@ -14,7 +14,7 @@ type Brief = z.output<typeof IssueBrief>;
 // else's newest, and how many are left out.
 export function boundComments(all: BriefComment[]): { comments: BriefComment[]; olderComments: number } {
   const cut = all.map((c) => ({ ...c, body: c.body.slice(0, COMMENT_MAX) }));
-  const wanted = [...cut.filter((c) => c.owner).reverse(), ...cut.filter((c) => !c.owner).reverse()];
+  const wanted = [...cut.filter((c) => c.owner).toReversed(), ...cut.filter((c) => !c.owner).toReversed()];
   const kept = new Set<BriefComment>();
   let size = 0;
   for (const c of wanted) {
