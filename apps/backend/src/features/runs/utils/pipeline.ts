@@ -356,10 +356,7 @@ export function fixPrompt(
   const reviewed = verdict === 'changes' || facts.review.open > 0;
   const parts: string[] = [];
   if (reviewed) {
-    const lines = facts.review.findings
-      .slice(0, 30)
-      .map((f) => `- ${f.title} (${f.path}:${f.line}): ${f.body}`)
-      .join('\n');
+    const lines = facts.review.findings.map((f) => `- ${f.title} (${f.path}:${f.line}): ${f.body}`).join('\n');
     const where = facts.review.url
       ? `Its findings are in the review on GitHub: ${facts.review.url} (read them with gh).\n`
       : '';

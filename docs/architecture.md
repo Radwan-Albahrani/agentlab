@@ -1374,8 +1374,11 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   before, or a Docket from before the call, which answers 404) is used as it is. A run lets go of the content it
   holds once Docket has given its issue back. Its reports to Docket carry `seq` (a report Docket has seen,
   sent again or late, changes nothing) and `atMs` (epoch ms; an older agent's `at` in seconds is read once, in the
-  link contract). A plan the owner OKs in parts becomes one PR for this run and a sub-issue per later part (`split`,
-  made once per part key). An owner's stop of a run's chat in T3 is final: the run holds until they Nudge, Resume or
+  link contract). A plan's steps, reasons and part titles are kept whole from the hand-over file to the ask, the
+  sub-issues and the review's brief (limits in `RUN_TEXT`, `PLAN_COUNT` and `ASK_MAX`); a plan over one is sent back to
+  its chat naming what is too long, never cut, and a Docket one release behind that refuses a long report gets it once
+  more, cut at a word and saying so. A plan the owner OKs in parts becomes one PR for this run and a sub-issue per later
+  part (`split`, made once per part key). An owner's stop of a run's chat in T3 is final: the run holds until they Nudge, Resume or
   Stop it, and stopping a run withdraws its companion review: one not taken yet is never reviewed, one queued is
   dropped, one running is stopped. A PR whose head the companion already reviewed keeps that verdict: neither the run
   nor the companion reviews an unchanged head again (the owner asking for a review still gets one). The run's own review

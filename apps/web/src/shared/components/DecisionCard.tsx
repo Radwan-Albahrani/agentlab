@@ -125,6 +125,8 @@ export interface DecisionCardProps {
   out: string;
   /** `out` is a question put to you: it is labelled "Asks" and the answer is typed right in the card (onSubmitChange). */
   asks?: boolean;
+  /** What `out` is, when it neither goes out nor asks: "Plan". */
+  label?: string;
   /** It goes out to Slack, written in Slack's markup: drawn as Slack draws it. Else it is Markdown. */
   slack?: boolean;
   yes: string;
@@ -168,7 +170,7 @@ export function DecisionCard(p: DecisionCardProps) {
       <h3 {...stylex.props(styles.title)}>{p.title}</h3>
       {p.out && (
         <>
-          <span {...stylex.props(styles.outLabel)}>{p.asks ? 'Asks' : 'Goes out'}</span>
+          <span {...stylex.props(styles.outLabel)}>{p.label ?? (p.asks ? 'Asks' : 'Goes out')}</span>
           <blockquote {...stylex.props(styles.out, open && styles.outOpen)}>
             {p.slack ? <SlackText text={p.out} /> : <Markdown text={p.out} />}
             {long && !open && <span aria-hidden {...stylex.props(styles.fade)} />}

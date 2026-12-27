@@ -1,5 +1,6 @@
 import type { Board as DocketBoard, IssueCard as DocketCard, Status as DocketStatus } from '@agentlab/core/docket';
 import type { JobView } from '@agentlab/core/jobs';
+import { clipWords } from '@agentlab/core/text-rules';
 import {
   addDays,
   byPosition,
@@ -63,7 +64,7 @@ const ASK_LINE: Record<NonNullable<DocketCard['ask']>['kind'], string> = {
 const join = (...parts: string[]) => parts.filter(Boolean).join(' · ');
 const firstLine = (s: string, max = 80) => {
   const line = reasonLine(s);
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+  return clipWords(line, max);
 };
 
 /** When it is due, as a hint: "Due today", "By tomorrow", "By Thu" within the week, "By Dec 12" later, "Overdue · Mon"

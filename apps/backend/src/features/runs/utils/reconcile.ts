@@ -11,7 +11,8 @@ import { coveredBy, readPlan, readReview, readWork } from './handoff.ts';
 import { follow, observed, restoreTurn, saveTurn } from '@/features/runs/turn.machine.ts';
 import { ASK_MAX } from '@agentlab/core/docket-link';
 import { repoFolder } from '@agentlab/core/docket-repo';
-import { HALT_CHECK_MS, type RunWait, type Stage } from '@agentlab/core/docket-model';
+import { HALT_CHECK_MS, RUN_TEXT, type RunWait, type Stage } from '@agentlab/core/docket-model';
+import { clipWords } from '@agentlab/core/text-rules';
 import { ladderLine } from '@agentlab/platform/review/triage';
 import { RunsFolderService } from '@/features/runs/folder.service.ts';
 import { RunsRepository } from '@/features/runs/repository.ts';
@@ -425,7 +426,7 @@ function handedOver(
       yield* event(
         { type: 'planned', risky: risky(facts), split: parts.length > 1 },
         {
-          detail: clipWords(`Plan\n\n${text}`, RUN_TEXT.detail),
+          detail: clipWords(`Plan. ${text}`, RUN_TEXT.detail),
           ask: { kind: 'plan', text },
         },
         (f, chats) => {
@@ -524,7 +525,7 @@ function reviewed(
       yield* apply(
         runId,
         { type: 'moved' },
-        { detail: `New commits during its review: reviewing it again. ${summary}`.slice(0, 2000) },
+        { detail: clipWords(`New commits during its review: reviewing it again. ${summary}`, RUN_TEXT.detail) },
         (f) => {
           change(f);
           Object.assign(f, { holding: '' });
@@ -536,7 +537,7 @@ function reviewed(
     }
     if (clean && ci === 'running') {
       const detail = `Review: approved. ${summary}${ladder}\nCI is still running: the merge waits for it`;
-      yield* note(runId, { detail: detail.slice(0, 2000) }, (f) => {
+      yield* note(runId, { detail: clipWords(detail, RUN_TEXT.detail) }, (f) => {
         change(f);
         Object.assign(f, { holding: 'ci', ciLooks: 0, ci, autoTried: false });
         if (!f.review.head) f.review.head = f.reviewStart.head;
@@ -566,7 +567,7 @@ function reviewed(
     yield* apply(
       runId,
       { type: 'reviewed', verdict, open, ciFailing: failing },
-      { detail: said.slice(0, 2000), ask },
+      { detail: clipWords(said, RUN_TEXT.detail), ask },
       (f) => {
         change(f);
         if (verdict === 'approve' && !f.review.head) f.review.head = f.reviewStart.head;
@@ -660,7 +661,7 @@ function companionReview(d: PipelineDeps, runId: string, run: Loaded, limit: num
     yield* apply(
       runId,
       { type: 'review_fallback' },
-      { detail: `The companion did not review it: ${row.problem || row.state}`.slice(0, 2000) },
+      { detail: clipWords(`The companion did not review it: ${row.problem || row.state}`, RUN_TEXT.detail) },
       (f) => {
         f.reviewBy = 'agent';
       },

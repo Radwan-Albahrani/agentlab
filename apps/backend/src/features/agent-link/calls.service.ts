@@ -1,6 +1,7 @@
 // The calls to an agent: one over its live link, what a call that gave up shows, and what trying it again does: a
 // mention's is the mentions feature's, every other call is a run's.
 import { CallError } from '@agentlab/core';
+import { clipWords } from '@agentlab/core/text-rules';
 import { Context, Effect, Layer } from 'effect';
 import type { DispatchData } from '@/core/utils/docket-jobs.ts';
 import type { BoardNotFound } from '@/features/boards/index.ts';
@@ -32,7 +33,7 @@ export class AgentLinkCallsService extends Context.Service<
           switch (d.call) {
             case 'steer': {
               const { taken } = yield* Effect.tryPromise({ try: () => agent.steer(d.input), catch: (e) => e });
-              if (taken) yield* issues.log(d.issue, 'steered', d.input.by, '', '', d.input.text.slice(0, 200));
+              if (taken) yield* issues.log(d.issue, 'steered', d.input.by, '', '', clipWords(d.input.text, 200));
               return;
             }
             case 'runMention':
