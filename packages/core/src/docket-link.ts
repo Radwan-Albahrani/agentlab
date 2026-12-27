@@ -2,7 +2,19 @@
 // LINK_PATH, its key in KEY_HEADER), and both then call each other over it (link.ts). The agent is whoever the
 // service dialled, so an agent can never speak for another; what it may see is decided by the service.
 import { buildCalls } from './builds.ts';
-import { Actor, Ask, HANDLE, Halt, RESUME_TO, Resumable, RunWait, STOP_CAUSES, Stage, Tool } from './docket-model.ts';
+import {
+  Actor,
+  Ask,
+  HANDLE,
+  Halt,
+  RESUME_TO,
+  Resumable,
+  RunWait,
+  RUN_TEXT,
+  STOP_CAUSES,
+  Stage,
+  Tool,
+} from './docket-model.ts';
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
 
@@ -85,7 +97,7 @@ export const toDocket = {
         seq: z.number().int().min(1).optional(), // none: an agent from before the outbox, its reports checked by stage
         stage: Stage,
         atMs: z.number().int(), // epoch ms, the agent's clock
-        detail: z.string().max(2000).default(''),
+        detail: z.string().max(RUN_TEXT.detail).default(''),
         pr: z.object({ repo: z.string(), number: z.number().int(), url: z.string() }).optional(),
         ask: z.object({ kind: Ask, text: z.string().max(ASK_MAX) }).optional(),
         picked: z.string().max(300).optional(), // why the agent picked the repository the run works in
@@ -131,7 +143,8 @@ export const toDocket = {
     path: 'split',
     input: z.object({
       runId: Id,
-      parts: z.array(z.object({ key: Id, title: z.string().min(1).max(200), body: z.string().max(20_000) })).max(20),
+      // a body holds a part's steps, whole
+      parts: z.array(z.object({ key: Id, title: z.string().min(1).max(200), body: z.string().max(ASK_MAX) })).max(20),
     }),
     output: z.object({ issues: z.array(z.string()) }), // their identifiers, in the parts' order
   }),

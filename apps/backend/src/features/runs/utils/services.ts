@@ -10,7 +10,7 @@ import type { z } from 'zod';
 import type { T3Client } from '@agentlab/t3';
 import type { Facts, PipelineDeps } from './pipeline.ts';
 import type { ToDocket } from '@/features/agent-link/index.ts';
-import type { Lane } from './owed.ts';
+import type { Lane, ReportInput } from './owed.ts';
 import { Database, type Db } from '@/core/database.ts';
 import { pullState, type PullState } from '@/features/github/index.ts';
 import { ReviewsService } from '@/features/reviews/index.ts';
@@ -19,6 +19,7 @@ import { RunsRepository } from '@/features/runs/repository.ts';
 import { DocketRefused, GitHubFailed, LinkDown, type DocketError, type T3Unreachable } from '@/features/runs/errors.ts';
 import { failed, type Fields } from './log.ts';
 import { errorText } from '@agentlab/platform/utils/text';
+import { clipWords } from '@agentlab/core/text-rules';
 
 const CALL_TIMEOUT = Duration.seconds(30);
 // a blip, tried again at once inside the same try: 1 s, 2 s, 4 s
@@ -34,7 +35,7 @@ export class T3 extends Context.Service<T3, T3Client>()('docket/T3') {}
 export type Filed = z.output<typeof IssueBrief> | 'old' | 'gone';
 
 export interface DocketLink {
-  report(input: Parameters<ToDocket['report']>[0]): Effect.Effect<void, LinkDown | DocketRefused>;
+  report(input: ReportInput): Effect.Effect<void, LinkDown | DocketRefused>;
   split(input: Parameters<ToDocket['split']>[0]): Effect.Effect<{ issues: string[] }, LinkDown | DocketRefused>;
   // an issue of its own for a run this agent starts, the same one for the same run id
   file(input: Parameters<ToDocket['file']>[0]): Effect.Effect<Filed, LinkDown>;
@@ -84,6 +85,36 @@ function call<A, E extends DocketError>(
   );
 }
 
+// A Docket one release behind takes shorter words and answers 400 to longer ones: sent again cut, saying so, so a
+// report never waits in the outbox behind a Docket that will not take it.
+const BEFORE = { detail: 2000, ask: 4000, body: 20_000 };
+const BEHIND = '\n\n… (cut: Docket is behind this agent. Update it, or read the rest in the run’s chat.)';
+
+const fit = (text: string, max: number) =>
+  text.length > max ? `${clipWords(text, max - BEHIND.length)}${BEHIND}` : text;
+
+async function olderDocket<T>(send: () => Promise<T>, shorter: () => Promise<T>): Promise<T> {
+  try {
+    return await send();
+  } catch (error) {
+    if (error instanceof CallError && error.status === 400) return shorter();
+    throw error;
+  }
+}
+
+type SplitCall = Parameters<ToDocket['split']>[0];
+
+const shortReport = (input: ReportInput): ReportInput => ({
+  ...input,
+  detail: fit(input.detail, BEFORE.detail),
+  ...(input.ask ? { ask: { ...input.ask, text: fit(input.ask.text, BEFORE.ask) } } : {}),
+});
+
+const shortSplit = (input: SplitCall): SplitCall => ({
+  ...input,
+  parts: input.parts.map((p) => ({ ...p, body: fit(p.body, BEFORE.body) })),
+});
+
 // A Docket from before a call answers it 404: undefined.
 function unknownCall(error: unknown): undefined {
   if (error instanceof CallError && error.status === 404) return undefined;
@@ -126,8 +157,20 @@ export function liveLayer(d: PipelineDeps): Layer.Layer<Services> {
     Layer.succeed(Deps, d),
     Layer.succeed(T3, liveT3(d.ctx.t3.client(), d.ctx.t3.unreachable)),
     Layer.succeed(Link, {
-      report: (input) => linkCall(d, 'report', (client) => client.report(input)).pipe(Effect.asVoid),
-      split: (input) => linkCall(d, 'split', (client) => client.split(input)),
+      report: (input) =>
+        linkCall(d, 'report', (client) =>
+          olderDocket(
+            () => client.report(input),
+            () => client.report(shortReport(input)),
+          ),
+        ).pipe(Effect.asVoid),
+      split: (input) =>
+        linkCall(d, 'split', (client) =>
+          olderDocket(
+            () => client.split(input),
+            () => client.split(shortSplit(input)),
+          ),
+        ),
       file: (input) =>
         linkCall(d, 'file', (client) =>
           client.file(input).then(

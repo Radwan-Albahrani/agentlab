@@ -2,7 +2,8 @@
 // asked, a comment for its chat. Each holds the run's lock; an answer nothing waits on is refused (NotWaiting).
 import { Effect } from 'effect';
 import { askOf, begin, restore, save, stageOf, step, stuckOf, type PipelineEvent } from '@/features/runs/machine.ts';
-import { CHAT_STAGES, type Stage } from '@agentlab/core/docket-model';
+import { CHAT_STAGES, RUN_TEXT, type Stage } from '@agentlab/core/docket-model';
+import { clipWords } from '@agentlab/core/text-rules';
 import { RunsRepository } from '@/features/runs/repository.ts';
 import { approvedIn, boardless, freshFacts, ownBranch, planChatOf, type Decision, type Dispatch } from './pipeline.ts';
 import { NotWaiting, type T3Unreachable } from '@/features/runs/errors.ts';
@@ -89,9 +90,9 @@ export function overUnlocked(
   note?: string,
   closes = '',
 ): Effect.Effect<void, never, Services> {
-  return applyUnlocked(runId, event, { detail: ended.slice(0, 2000) }, (f) => {
-    f.ended = ended.slice(0, 2000);
-    f.closes = closes.slice(0, 4000);
+  return applyUnlocked(runId, event, { detail: clipWords(ended, RUN_TEXT.detail) }, (f) => {
+    f.ended = clipWords(ended, RUN_TEXT.detail);
+    f.closes = clipWords(closes, 4000);
     if (note !== undefined) f.note = note;
   }).pipe(Effect.asVoid);
 }
@@ -107,7 +108,7 @@ export function fail(runId: string, why: string): Effect.Effect<void, never, Ser
 }
 
 export function failUnlocked(runId: string, why: string): Effect.Effect<void, never, Services> {
-  return overUnlocked(runId, { type: 'fail' }, why, why.slice(0, 300));
+  return overUnlocked(runId, { type: 'fail' }, why, clipWords(why, 300));
 }
 
 const WAITS: Record<string, Stage> = { plan: 'plan_ok', merge: 'merge_ok', question: 'blocked' };
@@ -129,7 +130,7 @@ export function decide(decision: Decision): Effect.Effect<void, NotWaiting, Serv
       const text = (decision.text ?? '').split(/\s+/).filter(Boolean).join(' ').slice(0, 2000);
       const stop = () => overUnlocked(id, { type: 'stop' }, `stopped by ${decision.by}`);
       const move = (e: PipelineEvent, detail: string, change?: Parameters<typeof applyUnlocked>[3]) =>
-        applyUnlocked(id, e, { detail: detail.slice(0, 2000) }, change).pipe(Effect.asVoid);
+        applyUnlocked(id, e, { detail: clipWords(detail, RUN_TEXT.detail) }, change).pipe(Effect.asVoid);
       switch (decision.ask) {
         case 'stop':
           if (decision.yes) yield* stop();
@@ -195,7 +196,7 @@ export function passOn(runId: string, text: string): Effect.Effect<void, never, 
       const run = yield* load(runId);
       const kind = run && askOf(run.snapshot);
       if (!kind || run.facts.passed) return;
-      yield* noteUnlocked(runId, { detail: text.slice(0, 2000), ask: { kind, text } }, (f) => {
+      yield* noteUnlocked(runId, { detail: clipWords(text, RUN_TEXT.detail), ask: { kind, text } }, (f) => {
         f.passed = true;
       });
     }),
@@ -212,7 +213,7 @@ export function letGo(runId: string, text: string): Effect.Effect<void, never, S
       if (run?.dispatch.followed === undefined || run.facts.unfollowed) return;
       const kind = askOf(run.snapshot);
       const said = text || run.facts.asked;
-      const report = kind && said ? { detail: said.slice(0, 2000), ask: { kind, text: said } } : {};
+      const report = kind && said ? { detail: clipWords(said, RUN_TEXT.detail), ask: { kind, text: said } } : {};
       yield* noteUnlocked(runId, report, (f) => {
         f.unfollowed = true;
       });
@@ -253,7 +254,7 @@ export function steer(runId: string, text: string): Effect.Effect<boolean, never
   return Effect.gen(function* steer() {
     const run = yield* load(runId);
     if (!run?.chats.work || !CHAT_STAGES.includes(stageOf(run.snapshot))) return false;
-    const said = `The owner commented on ${run.dispatch.issue.identifier}: ${text.slice(0, 2000)}`;
+    const said = `The owner commented on ${run.dispatch.issue.identifier}: ${clipWords(text, 20_000)}`;
     const t3 = yield* T3;
     return yield* t3.message(run.chats.work, said).pipe(
       Effect.as(true),

@@ -2,6 +2,7 @@
 // the stages, the issue follows, and what Docket asked of the run is done once the report shows it taken.
 import type { IssueBrief } from '@agentlab/core/docket-link';
 import { canMove, RUNNING } from '@agentlab/core/docket-model';
+import { clipWords } from '@agentlab/core/text-rules';
 import { Context, Effect, Layer } from 'effect';
 import type { z } from 'zod';
 import { DocketBase } from '@/core/docket-base.ts';
@@ -123,7 +124,7 @@ export class RunsReportService extends Context.Service<
           if (input.stage === 'merged') yield* card.released(issue.id);
           const owner = yield* access.ownerOf(agent);
           if (ask && owner && (run.ask?.kind !== ask.kind || run.ask.text !== ask.text)) {
-            yield* issues.log(issue.id, 'asked', by, '', '', `${ask.kind}: ${ask.text.slice(0, 300)}`);
+            yield* issues.log(issue.id, 'asked', by, '', '', `${ask.kind}: ${clipWords(ask.text, 300)}`);
             yield* notices.addNotice({ person: owner, board, issue, kind: 'ask', by: { kind: 'agent', agent } });
           }
           if (over) yield* card.nextWaiting(agent, board);

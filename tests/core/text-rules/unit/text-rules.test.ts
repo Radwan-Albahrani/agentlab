@@ -4,12 +4,20 @@ import { SIZE, sizeOf } from '#packages/core/src/size-rules.ts';
 import {
   capitalize,
   clip,
+  clipWords,
   errorText,
   escapeRegExp,
   plural,
   shortName,
   shortVersion,
 } from '#packages/core/src/text-rules.ts';
+
+test('a cut at a word says so with an ellipsis, and a short text stays as it is', () => {
+  expect(clipWords('drop the old column', 19)).toBe('drop the old column');
+  expect(clipWords('drop the old column', 15)).toBe('drop the old…');
+  expect(clipWords('drop the old column', 13)).toBe('drop the old…');
+  expect(clipWords('antidisestablishment', 8)).toBe('antidis…');
+});
 
 test('a size reads the same everywhere: bytes from one parser, one pattern', () => {
   expect(sizeOf('96g')).toBe(96 * 2 ** 30);
