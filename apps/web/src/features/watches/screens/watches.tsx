@@ -1009,7 +1009,7 @@ function Matter({
   const asked = Boolean(fix?.question) && (fix?.state === 'drafting' || fix?.state === 'pr_open');
   // the fix's own row is the thing to act on: it waits for a merge or an answer, or it failed
   const fixAsks = merge || asked || fix?.state === 'failed';
-  const need = !over && w.need && ['signin', 'connect', 'error'].includes(w.need.kind);
+  const need = !over && ['signin', 'connect', 'error'].includes(w.need?.kind ?? '');
   const putBack = !over && claim?.state === 'set_aside';
   const setAside = !over && (claim?.waiting ?? false);
   const nothing = !open.length && !fixAsks && !need && !putBack;
