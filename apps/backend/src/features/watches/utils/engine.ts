@@ -961,7 +961,7 @@ const approvedFor = (d: store.Store, repo: string, signal: RepoConfig['release']
 async function followFixes(d: WatchDeps, id: string): Promise<void> {
   const config = settledConfig(must(d, id));
   for (const hit of store.hitsOf(d, id)) {
-    if (hit.fixContext?.adopted && hit.fixState === 'merged' && config) await followRelease(d, id, hit, config);
+    if (hit.fixState === 'merged' && hit.fixContext?.pr && config) await followRelease(d, id, hit, config);
     else await followFix(d, id, hit);
     await takeCard(d, hit.id);
   }
@@ -1016,12 +1016,30 @@ async function followFix(d: WatchDeps, id: string, hit: store.HitRow): Promise<b
   return true;
 }
 
-// A colleague's merged PR followed to production like the watched PR: once the release signal shows a deploy with its
-// merge commit, the issue is checked for stopping.
+// The hit, other than `not`, whose fix is that PR: the one that saw it furthest, so a fact about it is told once.
+function holderOf(d: store.Store, watchId: string, number: number, not = ''): store.HitRow | undefined {
+  return store
+    .hitsOf(d, watchId)
+    .filter((h) => h.id !== not && h.fixContext?.pr?.number === number)
+    .filter((h) => h.fixState !== 'dismissed' && h.fixState !== 'failed')
+    .sort((a, b) => (b.fixContext?.releasedAt ?? 0) - (a.fixContext?.releasedAt ?? 0))[0];
+}
+
+// When that PR was seen in production as a fix of this watch, 0 before.
+const fixLiveAt = (d: store.Store, watchId: string, number: number) =>
+  holderOf(d, watchId, number)?.fixContext?.releasedAt ?? 0;
+
+// A merged fix followed to production like the watched PR: once the release signal shows a deploy with its merge
+// commit, the issue is checked for stopping.
 async function followRelease(d: WatchDeps, id: string, hit: store.HitRow, config: RepoConfig): Promise<void> {
   const w = must(d, id);
   const pr = hit.fixContext?.pr;
   if (!pr) return;
+  const known = fixLiveAt(d, id, pr.number);
+  if (known) {
+    store.moveFixRow(d, hit.id, { type: 'released', at: known });
+    return;
+  }
   const merged = await prInfo(d.gh, pr.repo, pr.number).catch(() => undefined);
   if (!merged?.mergeSha) return;
   const seen = await releaseSeen(
@@ -1411,10 +1429,7 @@ async function beginTurn(
     watch: w,
     claims: store.claimsOf(d, w.id),
     from: asked[i]?.from ?? w.context.releasedAt,
-    known: store
-      .hitsOf(d, w.id)
-      .filter((h) => !h.claim && store.adoptedOpen(h))
-      .map((h) => h.title),
+    known: knownIssues(d, w.id),
   }));
   const sent = await d.t3.ask(chat.thread, prompts.checkPrompt({ items, to: now }), checkSchema());
   if ('error' in sent) {
@@ -1428,6 +1443,22 @@ async function beginTurn(
   if (!first) return undefined;
   await checkpoint({ checkId: first.id });
   return store.turnOf(d, { ...first, thread: chat.thread });
+}
+
+const KNOWN_MAX = 30;
+
+// What a check is told the watch has already, newest first, with the fix of each that is live.
+function knownIssues(d: store.Store, watchId: string): prompts.KnownIssue[] {
+  const hits = store.hitsOf(d, watchId);
+  return hits
+    .filter((h) => !h.claim)
+    .sort((a, b) => b.last - a.last)
+    .slice(0, KNOWN_MAX)
+    .map((h) => {
+      const c = store.fixHolder(hits, h).fixContext;
+      const liveAt = c?.pr ? fixLiveAt(d, watchId, c.pr.number) : 0;
+      return { title: h.title, fix: liveAt ? (c?.pr?.number ?? 0) : 0, liveAt };
+    });
 }
 
 // T3 has no running server while a deploy restarts it: that is no check that failed, so none is missed.
@@ -1547,8 +1578,11 @@ async function judged(
   for (const b of out.broke) {
     const evidence = links(d, w, b.evidence);
     const key = issueKey(b.title, evidence);
-    const known = store.hitsOf(d, id).find((h) => sameIssue(h, key, b.title));
-    const hit = known?.id ?? brokeId(id, key || b.title);
+    // still there after its fix went live: a new fact, once for each fix, whatever its title
+    const liveAt = b.after_fix ? fixLiveAt(d, id, b.after_fix) : 0;
+    const still = liveAt && check.at > liveAt ? `${id}/broke/after/${b.after_fix}` : '';
+    const known = store.hitsOf(d, id).find((h) => (still ? h.id === still : sameIssue(h, key, b.title)));
+    const hit = known?.id ?? (still || brokeId(id, key || b.title));
     if (known) {
       d.repo.setHit(hit, {
         title: b.title,
@@ -1584,7 +1618,7 @@ async function judged(
     }
   }
   for (const hit of fresh) told(d, id, hit);
-  confirmAdopted(d, id, out, check);
+  confirmFixes(d, id, out, check);
   if (closeIfSettled(d, id)) await afterMove(d, id);
   else await schedule(d, id);
 }
@@ -1623,13 +1657,13 @@ function issueKey(title: string, evidence: Evidence[]): string {
 function sameIssue(h: store.HitRow, key: string, title: string): boolean {
   if (h.claim) return false;
   if (key) return issueKey(h.title, h.evidence) === key || h.id === brokeId(h.watchId, key);
-  return h.id === brokeId(h.watchId, title);
+  return h.id === brokeId(h.watchId, title) || h.title.trim().toLowerCase() === title.trim().toLowerCase();
 }
 
-// A colleague's fix in production is confirmed once a check that began after its release no longer sees the issue (a
-// claim's verdict working, an issue it no longer reports), and every issue the fix PR covers with it; a check that
-// couldn't read everything confirms nothing.
-function confirmAdopted(d: store.Store, id: string, out: CheckOut, check: { at: number; whole: boolean }): void {
+// A fix in production is confirmed once a check that began after its release no longer sees the issue (a claim's
+// verdict working, an issue it no longer reports), and every issue the fix PR covers with it; a check that couldn't read
+// everything confirms nothing.
+function confirmFixes(d: store.Store, id: string, out: CheckOut, check: { at: number; whole: boolean }): void {
   if (!check.whole || out.blocked.length) return;
   const hits = store.hitsOf(d, id);
   const w = must(d, id);
@@ -1640,10 +1674,14 @@ function confirmAdopted(d: store.Store, id: string, out: CheckOut, check: { at: 
   for (const hit of hits) {
     const c = hit.fixContext;
     if (hit.fixState !== 'released' || !c?.pr || check.at <= c.releasedAt) continue;
+    const { number, url } = c.pr;
+    if (out.broke.some((b) => b.after_fix === number)) continue;
     if (!hits.filter((h) => h.id === hit.id || h.fixContext?.coveredBy === hit.id).every(gone)) continue;
+    const told = store.hitsOf(d, id).some((h) => h.fixState === 'confirmed' && h.fixContext?.pr?.number === number);
     store.moveFixRow(d, hit.id, { type: 'confirmed' });
-    store.log(d, id, 'agentlab', `the issue stopped after ${c.pr.url} reached production`);
-    store.notify(d, id, 'fix', prompts.say.adoptedConfirmed(must(d, id), c.pr.url), [], { tone: 'good' });
+    if (told) continue;
+    store.log(d, id, 'agentlab', `the issue stopped after ${url} reached production`);
+    store.notify(d, id, 'fix', prompts.say.adoptedConfirmed(must(d, id), url), [], { tone: 'good' });
   }
 }
 
@@ -1651,7 +1689,8 @@ function confirmAdopted(d: store.Store, id: string, out: CheckOut, check: { at: 
 // something new (its words come from logs), and its first evidence link (one on GitHub or a read connector's site).
 function chatHit(d: store.Store, hit: store.HitRow): prompts.ChatHit {
   const claim = hit.claim ? store.claimsOf(d, hit.watchId).find((c) => c.spec.id === hit.claim)?.spec : undefined;
-  return { claim: claim?.text ?? '', title: '', card: '', link: hit.evidence[0]?.url ?? '' };
+  const link = hit.evidence[0]?.url ?? '';
+  return { claim: claim?.text ?? '', title: '', card: '', link, after: prompts.afterFix(hit.id) };
 }
 
 // A notice about a hit, whose words name what broke when it lands in the owner's own chat.
@@ -1790,21 +1829,24 @@ async function triageIssues(d: WatchDeps, data: { watchId: string } & StepData, 
     store.moveFixRow(d, hit.id, { type: 'failed', why: 'the triage gave no verdict for it' });
     tellHit(d, hit, 'hit', (h) => prompts.say.reported(w, h));
   }
+  // the fix a problem outlived is never named as its fix
+  const fixOf = ({ hit, t }: (typeof verdicts)[number]) =>
+    t.fixed_by && t.fixed_by !== prompts.afterFix(hit.id) ? t.fixed_by : 0;
   const ours = verdicts.filter((v) => v.t.verdict === 'ours');
-  const lead = ours.find((v) => !v.t.fixed_by)?.hit; // the most severe with no fix yet: its fix PR covers the others like it
+  const lead = ours.find((v) => !fixOf(v))?.hit; // the most severe with no fix yet: its fix PR covers the others like it
   const state = store.move(d, w.id, {
     type: 'triaged',
     open: ours.length > 0 || store.fixesOpen(d, w.id),
   });
   for (const { hit, t } of verdicts) {
     const { summary, body } = t;
-    if (t.verdict === 'ours' && !t.fixed_by && lead && hit.id !== lead.id) {
+    if (t.verdict === 'ours' && !fixOf({ hit, t }) && lead && hit.id !== lead.id) {
       store.moveFixRow(d, hit.id, { type: 'covered', by: lead.id, summary, body });
       tellHit(d, hit, 'hit', (h) => prompts.say.ours(w, h));
       continue;
     }
     const card = t.verdict === 'not_ours' ? issueLink(d.ctx, t.issue) : '';
-    const fixedBy = t.fixed_by ?? 0;
+    const fixedBy = fixOf({ hit, t });
     store.moveFixRow(d, hit.id, { type: 'verdict', verdict: t.verdict, summary, card, body, fixedBy });
     if (t.verdict === 'noise') {
       store.log(d, w.id, 'triage', `${hit.title}: noise. ${t.summary}`.slice(0, 300));
@@ -1861,8 +1903,11 @@ export async function fixRefused(
   d: WatchDeps,
   w: store.WatchRow,
   pr: { repo: string; number: number },
+  hit?: store.HitRow,
 ): Promise<{ why: string } | { head: string; adopted: Adopted; mergedBy?: string }> {
   if (pr.repo !== w.repo) return { why: `the fix is in ${pr.repo}, not ${w.repo}` };
+  if (hit && pr.number === prompts.afterFix(hit.id))
+    return { why: `#${pr.number} is live and this still happens after it` };
   if (pr.number === w.number) return { why: `#${pr.number} is the PR being watched` };
   const info = await prInfo(d.gh, pr.repo, pr.number).catch(() => undefined);
   if (!info) return { why: `GitHub did not show ${pr.repo}#${pr.number}` };
@@ -1889,6 +1934,14 @@ async function takeFix(
   { head, adopted, mergedBy }: Exclude<FixCheck, { why: string }>,
 ): Promise<void> {
   const pr = { ...named, url: prLink(named) };
+  const held = holderOf(d, w.id, named.number, hit.id);
+  if (held) {
+    const { summary = '', body = '' } = hit.fixContext ?? {};
+    store.moveFixRow(d, hit.id, { type: 'covered', by: held.id, summary, body });
+    store.fixOver(d, w.id);
+    store.log(d, w.id, 'agentlab', `"${hit.title}" is covered by #${pr.number}, followed already`.slice(0, 300));
+    return;
+  }
   if (mergedBy) {
     store.moveFixRow(d, hit.id, { type: 'adopted_merged', pr, sha: head, mergedBy, ...adopted });
     store.fixOver(d, w.id);
@@ -1909,7 +1962,7 @@ async function takeFixed(d: WatchDeps, w: store.WatchRow, hit: store.HitRow): Pr
   const number = hit.fixContext?.fixedBy;
   if (!number) return false;
   const named = { repo: w.repo, number };
-  const checked = await fixRefused(d, w, named);
+  const checked = await fixRefused(d, w, named, hit);
   if ('why' in checked) {
     store.log(d, w.id, 'agentlab', `#${number} can't be the fix of "${hit.title}": ${checked.why}`.slice(0, 300));
     tellHit(d, hit, 'hit', (h) => prompts.say.ours(w, h));
@@ -1975,7 +2028,7 @@ async function takeOld(d: WatchDeps, w: store.WatchRow, hit: store.HitRow, data:
   };
   if ('adopt' in parsed.data) {
     const named = { repo: w.repo, number: parsed.data.adopt };
-    const checked = await fixRefused(d, w, named);
+    const checked = await fixRefused(d, w, named, hit);
     if ('why' in checked) return refuse(checked.why);
     await takeFix(d, w, hit, named, checked);
     return true;
@@ -2336,7 +2389,7 @@ async function carryOut(
   if ('adopt' in said) {
     if (hit.fixState !== 'drafting') return reply(false, 'Your own pull request is open already: go on with it.');
     const named = { repo: w.repo, number: said.adopt };
-    const checked = await fixRefused(d, w, named);
+    const checked = await fixRefused(d, w, named, hit);
     if ('why' in checked) return reply(false, `${checked.why}: make the fix yourself.`);
     store.patchFix(d, hit.id, { run: '', leftRun: run, asked: '', question: '' }); // from here it is that PR's fix
     await takeFix(d, w, hit, named, checked);

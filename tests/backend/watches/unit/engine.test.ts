@@ -3787,6 +3787,99 @@ describe('a colleague’s fix the watch adopts', () => {
   });
 });
 
+describe('one fix is told once, whatever the check calls its problem', () => {
+  const problem = (title: string, more: Record<string, unknown> = {}) => ({
+    ...verdict('working'),
+    broke: [{ title, why: 'p50 rose from 500 ms to 900 ms', evidence: [], ...more }],
+  });
+  const about = (words: string) => notices().filter(([, text]) => text.includes(words)).length;
+  const hitTitled = (id: string, title: string) =>
+    store.hitsOf(rig.d, id).find((h) => h.title === title) as store.HitRow;
+  const FIX = 'pull/131';
+
+  // The owner's own fix #131 is drafted for a slow page, then merged on GitHub and deployed.
+  async function ownFixLive(): Promise<{ id: string; hit: string }> {
+    const id = await released();
+    await checked(id, problem('Orders page slower'));
+    const hit = hitTitled(id, 'Orders page slower').id;
+    triage(id, [hit, 'ours', 'A new lookup on every load.']);
+    await engine.wake(rig.d, { watchId: id }, noop);
+    await fixOpened(id, hit);
+    rig.gh['pr view 131'] = pr131({ state: 'MERGED', mergeCommit: { oid: 'm131' }, mergedBy: { login: 'sara-gh' } });
+    rig.gh['compare/m131...d1'] = 'behind';
+    await engine.release(rig.d, { watchId: id });
+    rig.ctx.clock += 10 * MINUTE_MS;
+    rig.gh['deployments?environment=production'] = JSON.stringify([
+      { id: 10, sha: 'd2' },
+      { id: 9, sha: 'd1' },
+    ]);
+    rig.gh['deployments/10/statuses'] = JSON.stringify([{ state: 'success', created_at: iso(rig.ctx.clock) }]);
+    rig.gh['compare/m131...d2'] = 'ahead';
+    rig.gh['compare/m1...d2'] = 'ahead';
+    await engine.release(rig.d, { watchId: id });
+    return { id, hit };
+  }
+
+  // A check reports the problem under `title`, and triage names #131 as its fix.
+  async function seenAgain(id: string, title: string): Promise<store.HitRow> {
+    await checked(id, problem(title));
+    const hit = hitTitled(id, title).id;
+    triage(id, [hit, 'ours', 'The same lookup.', { fixed_by: 131 }]);
+    await engine.wake(rig.d, { watchId: id }, noop);
+    await engine.fix(rig.d, { watchId: id, hitId: hit }, noop);
+    return store.hitRow(rig.d, hit) as store.HitRow;
+  }
+
+  test('the owner’s own merged fix is seen reaching production, and said once', async () => {
+    const { id, hit } = await ownFixLive();
+    expect([store.hitRow(rig.d, hit)?.fixState, about('is in production. The checks')]).toEqual(['released', 1]);
+    await engine.release(rig.d, { watchId: id });
+    expect(about('is in production. The checks')).toBe(1);
+  });
+
+  test('new titles for a fixed problem are covered by its fix: nothing is told or followed again', async () => {
+    const { id, hit } = await ownFixLive();
+    const before = notices().filter(([, text]) => text.includes(FIX)).length;
+    for (const title of ['Order list slower after release', 'Orders page median slower']) {
+      const again = await seenAgain(id, title);
+      expect([again.fixState, again.fixContext?.coveredBy]).toEqual(['dismissed', hit]);
+      await engine.release(rig.d, { watchId: id });
+    }
+    expect(rig.t3.asked.at(-1)?.message).toContain('> Orders page slower\n  (fixed by #131, live since ');
+    // once it is gone, the fix is confirmed once; that is the only word about it since
+    await checked(id, verdict('working'));
+    await checked(id, verdict('working'));
+    expect([about(FIX), about('the fix works'), about('already merged')]).toEqual([before + 1, 1, 0]);
+  });
+
+  test('a fix already merged that two reports name is announced once', async () => {
+    const id = await released();
+    rig.gh['pr view 131'] = pr131({ state: 'MERGED', mergeCommit: { oid: 'm131' }, mergedBy: { login: 'sara-gh' } });
+    await seenAgain(id, 'Orders page slower');
+    await seenAgain(id, 'Order list slower after release');
+    expect(about('is already merged')).toBe(1);
+  });
+
+  test('still there after the fix went live is new, said once under any title, and drafted afresh', async () => {
+    const { id } = await ownFixLive();
+    await checked(id, problem('Orders page still slow', { after_fix: 131 }));
+    const still = `${id}/broke/after/131`;
+    triage(id, [still, 'ours', 'The lookup is not the whole cost.', { fixed_by: 131 }]);
+    await engine.wake(rig.d, { watchId: id }, noop);
+    expect(notices().at(-1)?.[1]).toBe(
+      '#123 caused it: the problem is still there after #131 went live. Drafting a fix.',
+    );
+    expect(store.waitingNotices(rig.d).at(-1)?.owner).toContain('Orders page still slow still there after #131');
+    const before = notices().length;
+    await engine.fix(rig.d, { watchId: id, hitId: still }, noop);
+    expect([store.hitRow(rig.d, still)?.fixState, rig.runs.starts.length]).toEqual(['drafting', 2]);
+    await checked(id, problem('Median of the orders page high', { after_fix: 131 }));
+    expect(store.hitsOf(rig.d, id).filter((h) => !h.claim).length).toBe(2);
+    expect([about('after #131 went live'), about('already merged'), about('the fix works')]).toEqual([1, 0, 0]);
+    expect(notices().length).toBeLessThanOrEqual(before + 1);
+  });
+});
+
 describe('notices and the owner’s controls', () => {
   test('links a chat app may carry: https on GitHub or on the connector’s own registrable domain', () => {
     expect(engine.safeLink(rig.ctx, 'logs', 'https://logs.example.com/issues/1')).toBe(

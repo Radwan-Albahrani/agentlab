@@ -38,18 +38,28 @@ const EVENTS: FixEvent[] = [
 // a stopped watch dismisses every fix GitHub isn't merging yet
 const STOP = { stopped: 'dismissed' } as const;
 
-// the watch's own fix: what a colleague's adopted PR may also take (moved, merged or closed while it is reviewed,
-// released, confirmed) is refused here
+// the watch's own fix: what a colleague's adopted PR may also take (moved, merged or closed while it is reviewed) is
+// refused here
 const MATRIX: [FixState, Partial<Record<FixEvent['type'], FixState>>][] = [
   ['triage', { verdict: 'drafting', covered: 'dismissed', failed: 'failed', ...STOP }],
-  ['drafting', { pr_opened: 'pr_open', adopted: 'pr_open', adopted_merged: 'merged', failed: 'failed', ...STOP }],
+  [
+    'drafting',
+    {
+      pr_opened: 'pr_open',
+      adopted: 'pr_open',
+      adopted_merged: 'merged',
+      covered: 'dismissed',
+      failed: 'failed',
+      ...STOP,
+    },
+  ],
   ['pr_open', { reviewed: 'reviewed', review_skipped: 'reviewed', merged: 'merged', failed: 'failed', ...STOP }],
   ['reviewed', { offered: 'waiting_owner', ...STOP }],
   ['waiting_owner', { merge: 'merging', decline: 'declined', merged: 'merged', moved: 'pr_open', ...STOP }],
   ['changes_asked', { decline: 'declined', merged: 'merged', moved: 'pr_open', ...STOP }],
   ['merging', { run: 'merge_running', merge_failed: 'waiting_owner', undo: 'waiting_owner', ...STOP }],
   ['merge_running', { merged: 'merged', merge_failed: 'waiting_owner' }], // no undo, no stop: GitHub is merging it
-  ['merged', {}],
+  ['merged', { released: 'released' }],
   ['released', { confirmed: 'confirmed' }],
   ['confirmed', {}],
   ['dismissed', {}],
@@ -64,7 +74,6 @@ const ADOPTED: [FixState, Partial<Record<FixEvent['type'], FixState>>][] = [
     { reviewed: 'reviewed', review_skipped: 'reviewed', moved: 'pr_open', merged: 'merged', decline: 'declined' },
   ],
   ['waiting_owner', { merge: 'merging', decline: 'declined', merged: 'merged', moved: 'pr_open' }],
-  ['merged', { released: 'released' }],
 ];
 
 // an own fix is a run's; an adopted PR has none

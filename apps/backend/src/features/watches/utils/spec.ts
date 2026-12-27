@@ -136,6 +136,8 @@ export const CheckOut = z.object({
         evidence: z.array(Evidence).max(5).default([]),
         ...Where,
         severe: z.boolean().default(false), // many users hit it now: told at once
+        // the fix already live that did not end it: seen in events from after that PR went live
+        after_fix: z.number().int().positive().nullable().catch(null).default(null),
       }),
     )
     .max(5)

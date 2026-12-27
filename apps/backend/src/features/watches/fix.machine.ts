@@ -11,7 +11,9 @@
 // findings (changes_asked; they may merge it on GitHub), a head that moves is reviewed again (moved), and once it is
 // merged, by the owner's Merge or on GitHub, it goes on to released (in production) and confirmed (a check after its
 // release no longer saw the issue). A PR that fixes it and is already merged, a colleague's or the owner's own, is
-// adopted straight into merged (adopted_merged) and followed the same way. Pure; the hit's row keeps the snapshot.
+// adopted straight into merged (adopted_merged) and followed the same way; so is the owner's own fix once merged. A PR
+// another hit already holds covers the new one (coveredBy), so it is followed and told once. Pure; the hit's row keeps
+// the snapshot.
 import type { FixState } from '@agentlab/core/watch';
 import { assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
 import { z } from 'zod';
@@ -228,6 +230,7 @@ export const fixMachine = setup({
         pr_opened: { target: 'pr_open', actions: 'pr' },
         adopted: { target: 'pr_open', actions: 'adopt' },
         adopted_merged: { target: 'merged', actions: ['adopt', 'by'] }, // in already: no review, no Merge offer
+        covered: { target: 'dismissed', actions: 'covered' }, // its fix PR is another hit's already
         failed: { target: 'failed', actions: 'why' },
         ...STOPPED,
       },
@@ -283,7 +286,7 @@ export const fixMachine = setup({
         merge_failed: { target: 'waiting_owner', actions: 'why' },
       },
     },
-    merged: { on: { released: { guard: 'adopted', target: 'released', actions: 'released' } } },
+    merged: { on: { released: { target: 'released', actions: 'released' } } },
     released: { on: { confirmed: { target: 'confirmed' } } },
     confirmed: { type: 'final' },
     dismissed: { on: RESUMED }, // one with a run was ended by the owner's Stop on the watch

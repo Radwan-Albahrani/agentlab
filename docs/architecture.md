@@ -1191,7 +1191,12 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   its hit's row, the watch stays in `fixing` while any of them is open and takes a new hit like `watching` does, so a
   new issue is triaged (and fixed when it is ours) while an earlier fix waits on the owner. Held, rolled back, needs
   you and ended still block it. A check names an issue once: the same error tracker issue
-  (a Sentry id in the title, or an issue link in the evidence) under a new title updates its hit. "Ours" issues of one
+  (a Sentry id in the title, or an issue link in the evidence) under a new title updates its hit. Each check is told the
+  titles the watch has, and when each one's fix went live, so it reuses a title and reports a fixed problem only from
+  events after that. **One fix is told once** (ready, merged, in production, worked): an issue whose fix is a PR another
+  hit already holds is covered by that hit, silently. A problem still there after its fix went live is new, one hit per
+  outlived PR (the check names it in `after_fix`), told as "still there after #n went live" and given a fix of its own.
+  A merged fix, the owner's own too, is followed to production. "Ours" issues of one
   wake share one draft fix PR, and a later wake's "ours" issue gets its own. Nothing merges, deploys or rolls back
   without the owner: a merge is their button, run as them, of the reviewed commit only (`--match-head-commit`), with 6 s
   to undo. A fix closed unmerged on GitHub counts as declined; one nobody answers ends its watch a day after the window,
