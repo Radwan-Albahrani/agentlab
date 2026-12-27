@@ -279,7 +279,7 @@ export function planPrompt(
     commentsBlock(issue) +
     (facts.objections.length ? `${objectionsBlock(facts)}\n\n` : '') +
     (ownerComments(issue).length ? 'In "reasons", say how each of the owner\'s comments is met.\n\n' : '') +
-    `Project:${d.ctx.env.workspace}/${facts.project}. The issue on the hub: ${issue.url}\n\n` +
+    `Project: ${d.ctx.env.workspace}/${facts.project}. The issue on the hub: ${issue.url}\n\n` +
     'Step 1, the plan, now: read the issue and the code it touches, then write ONLY this JSON to ' +
     `${folder(d, runId)}/card.json (create the folder) and end your turn:\n` +
     '{"plan": ["step", ...], "risk": "low|normal|high", "reasons": ["why"], "touches": ["paths or areas"]}\n' +

@@ -8,6 +8,7 @@ import { Effect } from 'effect';
 import { CHAT_STAGES, HALT_CHECK_MS } from '@agentlab/core/docket-model';
 import { askOf, haltOf, stageOf, stuckOf, type Effect as Owes } from '@/features/runs/machine.ts';
 import { restoreTurn, saveTurn, turnStep } from '@/features/runs/turn.machine.ts';
+import { clipWords } from '@agentlab/core/text-rules';
 import { modelsLine } from '@agentlab/platform/review/triage';
 import { sized } from './review.ts';
 import { RunsFolderService } from '@/features/runs/folder.service.ts';
@@ -128,7 +129,7 @@ function failed(row: Row, error: DocketError): Effect.Effect<void, never, Servic
       { type: 'stalled', why: 'refused' },
       { detail: text, ask: { kind: 'stalled', text } },
       (f) => {
-        f.note = text.slice(0, 300);
+        f.note = clipWords(text, 300);
       },
     );
   });

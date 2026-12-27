@@ -75,7 +75,7 @@ export type Handed<T> =
 // Why the chat asks for a stronger model ('' : it does not).
 export function askedStronger(got: Record<string, unknown>): string {
   const why = got['escalate'];
-  return why === true ? 'it needs more' : typeof why === 'string' ? why.trim().slice(0, 300) : '';
+  return why === true ? 'it needs more' : typeof why === 'string' ? clipWords(why.trim(), 300) : '';
 }
 
 function question(got: Record<string, unknown>): string {
