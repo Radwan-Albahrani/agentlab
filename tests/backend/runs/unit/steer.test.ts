@@ -22,8 +22,9 @@ async function world(bot = false): Promise<World> {
 
 const FIXED = { pr: 'acme/app#12', fixed: true };
 const say = (w: World, text = 'Make it smaller.') => w.do('steer', steer('run1', text, 'c1'));
-const review = (w: World, n: number) =>
+function review(w: World, n: number): void {
   companion(w, `run1-a1-r${n}-review`, { type: 'answer' }, { verdict: 'approve', summary: 'good' });
+}
 
 describe('a comment after the hand-over', () => {
   test('ends the companion’s review, reaches the work chat once, and the change is reviewed anew', async () => {
@@ -63,7 +64,7 @@ describe('a comment after the hand-over', () => {
     expect(w.stage()).toBe('fixing');
     expect(w.link.last()?.ask).toBeUndefined();
     const merge = decide({ runId: 'run1', ask: 'merge', yes: true, by: 'owner' });
-    expect(await w.do('decide', merge).then(String, (e: unknown) => String(e))).toContain('NotWaiting');
+    expect(await w.do('decide', merge).catch(String)).toContain('NotWaiting');
     w.hand('t1', 'card.json', FIXED);
     await w.look();
     review(w, 1);
@@ -76,7 +77,7 @@ describe('a comment after the hand-over', () => {
     await toReview(w);
     review(w, 0);
     await w.look();
-    w.github.pr.statusCheckRollup = [{ status: 'IN_PROGRESS' }];
+    w.github.pr.statusCheckRollup = [{ status: 'IN_PROGRESS', conclusion: '' }];
     await w.do('decide', decide({ runId: 'run1', ask: 'merge', yes: true, by: 'owner' }));
     await w.look();
     expect(w.stage()).toBe('merging');
