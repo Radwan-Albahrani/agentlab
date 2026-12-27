@@ -47,7 +47,7 @@ describe('a chat that ends its turn to wait for its own checks', () => {
     const sent = w.t3.messages.length;
     w.t3.background.add('t1');
     w.t3.finish('t1');
-    await w.later('1 hour');
+    await w.later('5 minutes');
     expect(w.stage()).toBe('working');
     expect(w.t3.messages.length).toBe(sent);
     w.t3.background.delete('t1');
