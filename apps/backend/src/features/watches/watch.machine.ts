@@ -16,7 +16,7 @@
 //   7 days). Every state that isn't over takes stop, and the window's end and the 7 days reach every state they apply to.
 //   A done or stopped one whose fix the owner resumed on its card reopens for that fix alone, its window over, and
 //   closes again as it had ended.
-import { NEEDS, type NeedKind, type WatchState } from '@agentlab/core/watch';
+import { NEEDS, Step, type NeedKind, type WatchState } from '@agentlab/core/watch';
 import { DAY_MS, HOUR_MS } from '@agentlab/platform/utils/time';
 import { and, assign, initialTransition, not, or, setup, transition, type SnapshotFrom } from 'xstate';
 import { z } from 'zod';
@@ -55,6 +55,7 @@ export const WatchContext = z.looseObject({
   rollbackAt: z.number(), // epoch ms production runs a deploy without the PR since; 0 when it runs the PR
   resumedAt: z.number().default(0), // epoch ms the watch last left needs_you, 0 if never; missed checks before it are not counted
   why: z.string(), // why it stopped, expired or is done
+  steps: z.array(Step).default([]), // what only a person can do (utils/steps-asked.ts); no move reads it
 });
 export type WatchContext = z.infer<typeof WatchContext>;
 
@@ -222,6 +223,7 @@ export const watchMachine = setup({
     rollbackAt: 0,
     resumedAt: 0,
     why: '',
+    steps: [],
   }),
   states: {
     mapping: {
@@ -422,6 +424,7 @@ export function restoreWatch(state: WatchState, context: WatchContext): WatchSna
     resumedAt: context.resumedAt || 0,
     reopened: context.reopened || ('' as const),
     reopenedAt: context.reopenedAt || 0,
+    steps: context.steps ?? [],
   };
   return watchMachine.resolveState({ value: state, context: { ...context, ...added } });
 }

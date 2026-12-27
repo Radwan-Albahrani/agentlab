@@ -39,6 +39,7 @@ export function watch(state: WatchState, extra: Partial<Watch> = {}): Watch {
     claims: [],
     verdict: '',
     hits: [],
+    steps: [],
     checks: { thread: '', link: '', model: '', last: 0, count: 0, missed: 0, note: '', every: 0, runs: [] },
     signins: [],
     next: { check: null, release: null },

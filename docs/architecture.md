@@ -1226,6 +1226,16 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   new commit. A notice has the PR's number, a claim's own words
   or fixed words and links on the connected tool's or GitHub's site, never a check's or a log's raw text. A watch
   started in T3 or the hub goes to the owner's own chat.
+- **What the owner does is structured, never prose** (`utils/owner-steps.ts`): triage gives each issue one plain sentence
+  of what happened and a next step (`you` or `nobody`, a text, a command, a time), and the first read of the PR lists the
+  steps it says a person must do after the merge (at most 5). A command comes from the PR or the repository only (the
+  prompts say so, nothing checks it against them), is dropped unless it is one clean line of up to 500 characters, and is
+  only shown and copied, never run. Steps live in the watch's context and are open from the release until marked done
+  (undoable), until what they answer is confirmed, or until the watch ends. A done one is told to the next check and
+  triage, and a check is queued at once. The owner's notice leads with the step or "Nothing to do"; the thread's and the
+  PR author's words never carry step, command or what happened. Issues of one triage with one cause are one notice, and a
+  failed claim is told after its triage (at once when nothing can triage). `watch-rules.ts` derives where each failing
+  claim stands (needs you, being fixed, waiting, not this PR, not working) for the card, the sheet and Needs you.
 - **With no companion the hub tells it**: every 2 s it reads the agent's watches and pushes each new ask (web push and
   Bark) to its owner, once per ask: an ask that changed is told again, an answered one is not. It also carries the
   notice rows: it pushes what broke, what didn't hold, a failed fix and how the watch ended (not progress), then marks

@@ -11,6 +11,8 @@ import {
   checksLine,
   claimChip,
   claimLine,
+  claimPill,
+  happenedOf,
   headLine,
   isOpenIssue,
   issueChip,
@@ -81,6 +83,8 @@ const hit = (extra: Partial<WatchHit>): WatchHit => ({
   first: NOW,
   last: NOW,
   fix: null,
+  happened: '',
+  next: null,
   ...extra,
 });
 
@@ -269,6 +273,36 @@ describe('a watch in words', () => {
     expect(isOpenIssue(hit({ fix: fixOf('dismissed', 'noise') }))).toBe(false);
     expect(isOpenIssue(hit({ claim: 'c' }))).toBe(false);
     expect(isOpenIssue(hit({}))).toBe(true);
+  });
+
+  it('says where a failing claim stands in the same words on its chip, the summary and the card', () => {
+    const failing = claim({ id: 'f', state: 'failing', verdict: 'not_working', checkedAt: NOW - HOUR });
+    const theirs = hit({ claim: 'f', fix: fixOf('dismissed', 'not_ours') });
+    const of = (w: Watch) => [claimPill(w, failing, NOW).label, summaryOf(w, NOW).line, summaryOf(w, NOW).tone];
+    const watching = (extra: Partial<Watch>) => watch('watching', { releasedAt: NOW, claims: [failing], ...extra });
+    expect(of(watching({}))).toEqual(['Not working', '0 of 1 claim working · 1 not working · no new issues', 'bad']);
+    expect(of(watching({ hits: [theirs] }))).toEqual([
+      'Not this PR',
+      '0 of 1 claim working · 1 not this PR · no new issues',
+      'info',
+    ]);
+    const next = { who: 'nobody' as const, text: 'The next run is at 6 PM', command: '', by: NOW + HOUR };
+    expect(of(watching({ hits: [{ ...theirs, next }] }))[0]).toBe('Waiting for the next run');
+    const step = { id: 's', hits: ['h'], text: 'Run it', command: '', why: '', by: 0, doneAt: 0, doneBy: '' };
+    const asked = watching({ hits: [theirs], steps: [step] });
+    expect([...of(asked), watchPill(asked).label]).toEqual([
+      'Needs you',
+      '1 step for you · 0 of 1 claim working · no new issues',
+      'warn',
+      'Needs you',
+    ]);
+    expect(of(watching({ hits: [theirs], steps: [{ ...step, doneAt: NOW }] }))[0]).toBe('Waiting for a check');
+  });
+
+  it('gives an older issue the first sentence of what was said of it', () => {
+    const fix = { ...fixOf('dismissed', 'not_ours'), summary: 'a job ran early. Its next run is fine.' };
+    expect(happenedOf(hit({ fix }))).toBe('A job ran early.');
+    expect(happenedOf(hit({ fix, happened: 'A job failed once.' }))).toBe('A job failed once.');
   });
 
   it('sums a released watch up in one line, with how it is going', () => {

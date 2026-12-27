@@ -37,6 +37,7 @@ import {
   type SigninJobs,
   type Tool,
 } from '#backend/src/features/connectors/index.ts';
+import { openStepsOf } from '#backend/src/features/watches/utils/owner-steps.ts';
 import * as prompts from '#backend/src/features/watches/utils/prompts.ts';
 import { askKey, checkSchema, planSeen } from '#backend/src/features/watches/utils/spec.ts';
 import * as sheet from '#backend/src/features/watches/utils/batch.ts';
@@ -1712,9 +1713,8 @@ describe('the checks', () => {
       'hit',
     ]);
     expect(job('watch-wake')?.data).toEqual({ watchId: id });
-    expect(notices().at(-1)?.[1]).toBe(
-      `#123: "stops the payment timeouts" isn’t working. [See the evidence](${LOGS_LINK})`,
-    );
+    // told after its triage, not now
+    expect(notices().at(-1)?.[1]).toBe('#123 "stops the payment timeouts": confirmed.');
     await checked(id, verdict('not_working', 'still 40'));
     expect(rig.jobs.added.filter((j) => j.name === 'watch-wake')).toHaveLength(1);
   });
@@ -4969,3 +4969,121 @@ describe('a usage limit never stops a watch', () => {
     expect([state(id), row(id).context.endsAt, row(id).context.limitUntil, limitLogs(id)]).toEqual(['armed', 0, 0, []]);
   });
 });
+
+describe('the owner’s next step', () => {
+  const COMMAND = 'bun run scripts/backfill.ts --since 30d';
+  const MANUAL = { text: 'Run the backfill', command: COMMAND, when: 'after deploy', why: 'old rows have no total' };
+  const WITH_STEP = { ...PLAN, manual_steps: [MANUAL] };
+  const NEXT = {
+    happened: 'The nightly job ran before the data was ready and failed once.',
+    next: { who: 'you', text: 'Run the backfill', command: COMMAND, by: '2027-01-15T18:00:00Z' },
+  };
+  const notice = () => store.waitingNotices(rig.d);
+  const openIds = (id: string) => openStepsOf(rig.d, row(id)).map((s) => s.command);
+  // two claims failing together
+  const TWO = { ...PLAN, claims: [CLAIM, { ...CLAIM, id: 'receipts', text: 'sends receipts' }] };
+  const both = {
+    claims: ['retry', 'receipts'].map((c) => ({ id: c, verdict: 'not_working', why: 'no rows', evidence: [] })),
+  };
+  const judge = (...issues: [claim: string, more: Record<string, unknown>][]) => {
+    rig.handOver((file) => [
+      file,
+      { issues: issues.map(([c, more]) => ({ ref: `claim/${c}`, verdict: 'not_ours', summary: 'A job.', ...more })) },
+    ]);
+  };
+
+  test('the PR’s steps are open from the release, told to the owner first and to nobody else', async () => {
+    const id = await armed(WITH_STEP);
+    expect([row(id).context.steps.map((s) => s.command), openIds(id)]).toEqual([[COMMAND], []]);
+    deployed();
+    await engine.release(rig.d, { watchId: id });
+    const told = notice().find((n) => n.kind === 'released');
+    expect(told?.tone).toBe('ask');
+    expect(told?.owner.startsWith(`Do this now: Run the backfill.\n\`${COMMAND}\`\n#123 is in production.`)).toBe(true);
+    expect([told?.text, told?.author?.text].join()).not.toContain('backfill');
+    expect([openIds(id), engine.asksOf(rig.d)]).toEqual([[COMMAND], 1]);
+  });
+
+  test('a claim that failed is one message after its triage, and issues filed on one card are one', async () => {
+    const id = await released(TWO);
+    await checked(id, both);
+    const told = () => notice().filter((n) => n.kind === 'claim' || n.kind === 'hit');
+    expect(told()).toEqual([]);
+    judge(['retry', { ...NEXT, issue: 'AG-12' }], ['receipts', { issue: 'AG-12' }]);
+    await engine.wake(rig.d, { watchId: id }, noop);
+    expect(told()).toHaveLength(1);
+    const [one] = told();
+    expect(one?.owner).toMatch(/^Do this before .+: Run the backfill\.\n`bun run scripts\/backfill\.ts --since 30d`\n/);
+    expect(one?.owner).toContain('#123: The nightly job ran before the data was ready and failed once.');
+    expect(one?.owner).toContain('Also: "sends receipts" isn’t working.');
+    expect(one?.text).toBe(
+      '#123: "stops the payment timeouts" isn’t working; "sends receipts" isn’t working, but not because of this PR.',
+    );
+    for (const words of [one?.text, one?.author?.text]) expect(words).not.toMatch(/backfill|nightly/);
+    expect([openIds(id), engine.asksOf(rig.d)]).toEqual([[COMMAND], 1]);
+    const view = await viewOf(rig.d, row(id));
+    expect([view.steps.length, view.hits.map((h) => h.happened).includes(NEXT.happened)]).toEqual([1, true]);
+  });
+
+  test('with nothing to do, the owner reads that and what happens by itself', async () => {
+    const id = await released();
+    await checked(id, verdict('not_working'));
+    judge(['retry', { next: { who: 'nobody', text: 'The next run is at 6 PM; it’s checked again then' } }]);
+    await engine.wake(rig.d, { watchId: id }, noop);
+    expect(notice().at(-1)?.owner).toMatch(/^Nothing to do: The next run is at 6 PM; it’s checked again then\./);
+    expect(engine.asksOf(rig.d)).toBe(0);
+  });
+
+  test('a triage that does not come back tells the plain failure, once', async () => {
+    const id = await released();
+    await checked(id, verdict('not_working'));
+    rig.handOver((file) => [file, { issues: [] }]);
+    await engine.wake(rig.d, { watchId: id }, noop);
+    expect(notice().filter((n) => n.text.includes('isn’t working'))).toHaveLength(1);
+  });
+
+  test('a failure found as the watch is held is told at once', async () => {
+    const id = await released();
+    rig.tools({ auth: true });
+    await checked(id, { ...verdict('not_working'), blocked: [{ server: 'logs', reason: 'signin' }] });
+    expect([state(id), notice().filter((n) => n.text.includes('isn’t working')).length]).toEqual(['needs_you', 1]);
+  });
+
+  test('Done stops asking, is told to the next check and triage, and asks for a check now; undone, it is asked again', async () => {
+    const id = await released(WITH_STEP);
+    const step = row(id).context.steps[0]?.id ?? '';
+    const before = rig.jobs.added.filter((j) => j.name === 'watch-check').length;
+    await engine.act(rig.d, { id, action: 'done', step, by: 'the owner' });
+    expect([openIds(id), engine.asksOf(rig.d)]).toEqual([[], 0]);
+    expect(rig.jobs.added.filter((j) => j.name === 'watch-check')).toHaveLength(before + 1);
+    expect(await refused(engine.act(rig.d, { id, action: 'done', step, by: 'the owner' }))).toContain('already');
+    await checked(id, verdict('not_working'));
+    const check = rig.t3.asked.at(-1)?.message ?? '';
+    expect(check).toContain('the owner says they did:\n> Run the backfill\n> ' + COMMAND);
+    expect(check).toContain('by hand instead of through the scheduled job');
+    judge(['retry', NEXT]);
+    await engine.wake(rig.d, { watchId: id }, noop);
+    expect(rig.briefs.at(-1)).toContain('the owner says they did');
+    await engine.act(rig.d, { id, action: 'done', step, undo: true, by: 'the owner' });
+    expect(openIds(id)).toEqual([COMMAND]);
+  });
+
+  test('a step leaves once its claim is confirmed', async () => {
+    const id = await released();
+    await checked(id, verdict('not_working'));
+    judge(['retry', NEXT]);
+    await engine.wake(rig.d, { watchId: id }, noop);
+    expect(openIds(id)).toEqual([COMMAND]);
+    const claimRow = claim(id);
+    if (claimRow) d_setClaim(claimRow.id, 'confirmed');
+    expect(openIds(id)).toEqual([]);
+  });
+
+  test('a step leaves when the watch ends', async () => {
+    const id = await released(WITH_STEP);
+    await engine.act(rig.d, { id, action: 'stop', by: 'the owner' });
+    expect([openIds(id), engine.asksOf(rig.d)]).toEqual([[], 0]);
+  });
+});
+
+const d_setClaim = (claimId: string, state: 'confirmed') => rig.d.repo.setClaim(claimId, { state });

@@ -208,6 +208,14 @@ export const ActInput = z.discriminatedUnion('action', [
     by: z.string().default(''),
   }),
   z.object({ id: z.string(), action: z.literal('check'), by: z.string().default('') }),
+  // a step the owner did (`undo`: not done yet); the next check looks for its effect
+  z.object({
+    id: z.string(),
+    action: z.literal('done'),
+    step: z.string(),
+    undo: z.boolean().optional(),
+    by: z.string().default(''),
+  }),
   z.object({ id: z.string(), action: z.literal('confirm'), by: z.string().default(''), approval: Signed }),
   z.object({
     id: z.string(),
@@ -253,6 +261,28 @@ export type ClaimView = z.infer<typeof ClaimView>;
 
 export const FixPr = z.object({ repo: Repo, number: z.number().int(), url: z.string() });
 
+// What happens next with an issue: a person must do something (`you`) or nobody does, it goes on by itself.
+export const NextStep = z.object({
+  who: z.enum(['you', 'nobody']),
+  text: z.string(), // starts with a verb for `you`; what happens by itself for `nobody`
+  command: z.string(), // exact and copyable, '' for none
+  by: EpochMs, // when it has to be done (or happens), 0 when it doesn't matter
+});
+export type NextStep = z.infer<typeof NextStep>;
+
+// Something only a person can do, from the PR's own after-merge steps or a triage: shown until it is done.
+export const Step = z.object({
+  id: z.string(),
+  hits: z.array(z.string()), // the issues it answers, [] for one of the PR's own
+  text: z.string(),
+  command: z.string(),
+  why: z.string(),
+  by: EpochMs,
+  doneAt: EpochMs, // when the owner said it is done, 0 while open
+  doneBy: z.string(),
+});
+export type Step = z.infer<typeof Step>;
+
 export const HitView = z.object({
   id: z.string(),
   claim: z.string(), // the claim whose failure it is, '' for something new that broke
@@ -264,6 +294,8 @@ export const HitView = z.object({
   models: z.object({ triage: z.string(), fix: z.string() }), // the model its triage and its fix ran on, '' not yet
   first: EpochMs,
   last: EpochMs,
+  happened: z.string().default(''), // one plain sentence of what went wrong, '' before triage and on an old row
+  next: NextStep.nullable().default(null), // what triage says happens next
   fix: z
     .object({
       state: z.enum(FIX_STATES),
@@ -349,6 +381,7 @@ export const WatchView = z.object({
   claims: z.array(ClaimView),
   verdict: z.enum(VERDICTS).or(z.literal('')), // once it is done
   hits: z.array(HitView),
+  steps: z.array(Step).default([]), // every step for a person, the done ones too
   // its scheduled checks: the read-only T3 chat they run in now, its model, and how they went
   checks: z.object({
     thread: z.string(),

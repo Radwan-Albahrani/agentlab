@@ -762,11 +762,10 @@ test('PR watches: a card per PR on its way to production: a summary, claims and 
   }
   await expect(card(page, 400)).not.toContainText('p95 is 315 ms');
   await expect(card(page, 400)).not.toContainText('Checked in');
-  await expect(card(page, 409)).toContainText(
-    '0 of 1 claim working · 1 not working · no new issues · 1 fix to approve',
-  );
+  // a claim whose fix waits on a merge asks for the owner, it isn't just "Not working"
+  await expect(card(page, 409)).toContainText('0 of 1 claim working · no new issues · 1 fix to approve');
   await expect(
-    card(page, 409).getByRole('button', { name: /^Adds the gift card balance check\s*Not working$/ }),
+    card(page, 409).getByRole('button', { name: /^Adds the gift card balance check\s*Needs you$/ }),
   ).toBeVisible();
   await expect(
     card(page, 412).getByRole('button', { name: /^PaymentDeclined: card_token missing\s*Looking into it$/ }),
@@ -805,7 +804,7 @@ test('PR watches: a card per PR on its way to production: a summary, claims and 
   await expect(finished).toContainText('Verified · acme/shop · No new issues in 4 h after release');
   await expect(finished).toContainText('Partly verified');
   await expect(finished).toContainText(
-    'Didn’t work · acme/shop · Loads only the prices on screen: not working · 1 new issue since release',
+    'Didn’t work · acme/shop · Loads only the prices on screen: false alarm · 1 new issue since release',
   );
   if (shots) {
     await page.screenshot({ path: shotName(info, '/agents/admin#watches'), fullPage: true });
@@ -862,6 +861,7 @@ test('PR watches: a finished one opens as its whole card: what each claim came t
     .getByRole('button', { name: /^Loads only the prices on screen/ })
     .first()
     .click();
+  await detail(page).getByRole('button', { name: 'Details' }).click();
   await expect(detail(page)).toContainText('One user made 116 price list requests in the hour');
   await expect(detail(page)).toContainText('Not this PR · That user’s app was still');
   if (shots) {
@@ -949,6 +949,7 @@ test('PR watches: a claim waiting for traffic is set aside from its sheet, and o
     .getByRole('button', { name: /^Sends a receipt to the gift recipient/ })
     .click();
   const sheet = detail(page);
+  await sheet.getByRole('button', { name: 'Details' }).click();
   await expect(sheet).toContainText(
     'No order with a gift flag has been placed yet · checks go on until traffic shows it',
   );
@@ -967,6 +968,7 @@ test('PR watches: a claim waiting for traffic is set aside from its sheet, and o
   await card(page, 410)
     .getByRole('button', { name: /^Attaches the receipt as a PDF/ })
     .click();
+  await sheet.getByRole('button', { name: 'Details' }).click();
   await expect(sheet).toContainText('Set aside by you: the watch no longer waits for it');
   if (shots) {
     await still(sheet);
@@ -1104,6 +1106,8 @@ test('PR watches: a tap opens the full words behind a claim, an issue, a line of
   // a claim: the check's why, its method and its evidence links
   await busy.getByRole('button', { name: /^Speeds up the treemap query/ }).click();
   const claim = await opened(detail(page));
+  await expect(claim).toContainText('Nothing to do');
+  await claim.getByRole('button', { name: 'Details' }).click();
   await expect(claim).toContainText('p95 is 210 ms since release, against 640 ms the day before');
   await expect(claim).toContainText('Axiom: p95 of treemap_query_ms where path == "/api/treemap" per hour');
   await expect(claim.getByRole('link', { name: 'treemap_query_ms | p95 by hour' })).toHaveAttribute(
@@ -1120,6 +1124,7 @@ test('PR watches: a tap opens the full words behind a claim, an issue, a line of
   // an issue: what the check saw, the model that looked into it, its fix and evidence
   await busy.getByRole('button', { name: /^RangeError.*Ours: fixing$/ }).click();
   const issue = await opened(detail(page));
+  await issue.getByRole('button', { name: 'Details' }).click();
   await expect(issue).toContainText('raised 6 times since the cache warmed up');
   await expect(issue).toContainText('Opus 4.5');
   await expect(issue).toContainText('Fix opened');
@@ -1139,6 +1144,133 @@ test('PR watches: a tap opens the full words behind a claim, an issue, a line of
   await expect(checks.getByRole('button', { name: 'Open the check chat' })).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+const COMMAND = 'bun run scripts/backfill.ts --since 30d --table board_snapshots --confirm-production';
+const NEXT_RUN = 'The next run is at 6:00 PM; it’s checked again then';
+
+// #400 as a release that left three claims failing: one with a step for the owner, one with nothing to do, one from
+// before issues said what happened
+async function failingWatch(page: Page) {
+  await page.route(/\/api\/agents\/admin\/watches$/, async (route) => {
+    const response = await route.fetch();
+    type Loose = Record<string, unknown>;
+    const body = (await response.json()) as { watches: (Loose & { id: string; claims: Loose[]; hits: Loose[] })[] };
+    const at = Date.now();
+    const w = body.watches.find((x) => x.id === 'w-watching');
+    const template = body.watches.flatMap((x) => x.hits).find((h) => h['id'] === 't4') ?? {};
+    if (w) {
+      const [first, second, third] = w.claims;
+      w.claims = [first, second, third].map((c) => ({ ...c, state: 'failing', verdict: 'not_working' }));
+      const hit = (id: string, claim: Loose | undefined, extra: Loose) => ({
+        ...template,
+        id,
+        claim: claim?.['id'],
+        first: at - 1_200_000,
+        last: at - 600_000,
+        ...extra,
+      });
+      w.hits = [
+        hit('s-step', first, {
+          happened: 'The nightly job ran before the new data was ready, so the board still shows old numbers.',
+          next: { who: 'you', text: 'Run the backfill for the last 30 days', command: COMMAND, by: at + 7_200_000 },
+        }),
+        hit('s-wait', second, {
+          happened: 'A job that runs every 3 hours started during the release and failed once.',
+          next: { who: 'nobody', text: NEXT_RUN, command: '', by: at + 7_200_000 },
+        }),
+        hit('s-old', third, { happened: '', next: null }),
+      ];
+      const step = { command: '', why: '', by: 0, doneAt: 0, doneBy: '' };
+      w['steps'] = [
+        {
+          ...step,
+          id: 's1',
+          hits: ['s-step'],
+          text: 'Run the backfill for the last 30 days',
+          command: COMMAND,
+          by: at + 7_200_000,
+        },
+        {
+          ...step,
+          id: 's2',
+          hits: [],
+          text: 'Turn on the board_cache_v2_for_every_workspace flag in the flags dashboard',
+          why: 'after the deploy',
+        },
+      ];
+    }
+    await route.fulfill({ response, json: body });
+  });
+}
+
+async function stepShots(page: Page, info: TestInfo, tag: string) {
+  const errors = await guard(page);
+  await asksAll(page);
+  await failingWatch(page);
+  const acted: unknown[] = [];
+  await page.route(/\/api\/agents\/admin\/watches\/act$/, async (route) => {
+    acted.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ok: true, message: '(test) not sent' } });
+  });
+  await page.goto('/agents/admin#watches');
+  await settled(page);
+  const watch = card(page, 400);
+  await expect(watch).toContainText('Needs you');
+  await expect(watch).toContainText(COMMAND);
+  await expect(watch).toContainText('2 steps for you');
+  await expect(watch.getByRole('button', { name: /^Speeds up the board query\s*Needs you$/ })).toBeVisible();
+  await expect(
+    watch.getByRole('button', { name: /^Keeps the board loading for everyone\s*Waiting for the next run$/ }),
+  ).toBeVisible();
+  await expect(watch).not.toContainText('Not working');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+    page.viewportSize()?.width ?? 0,
+  );
+  if (shots) await watch.screenshot({ path: shotName(info, `/agents/admin#steps-card-${tag}`) });
+  const sheet = async (claim: RegExp, shot: string, check: (dialog: Locator) => Promise<void>) => {
+    await watch.getByRole('button', { name: claim }).click();
+    const dialog = await opened(detail(page));
+    await check(dialog);
+    if (shots) await page.screenshot({ path: shotName(info, `/agents/admin#steps-${shot}-${tag}`) });
+    await page.keyboard.press('Escape');
+    await expect(detail(page)).toBeHidden();
+  };
+  await sheet(/^Speeds up the board query/, 'step', async (dialog) => {
+    await expect(dialog).toContainText('What to do');
+    await expect(dialog.locator('code')).toHaveText(COMMAND);
+    await expect(dialog).toContainText(/Before|Was due/);
+    await expect(dialog).not.toContainText('Last check');
+  });
+  await sheet(/^Keeps the board loading/, 'nothing', async (dialog) => {
+    await expect(dialog).toContainText('Nothing to do');
+    await expect(dialog).toContainText(NEXT_RUN);
+  });
+  await sheet(/^Keeps the board loading/, 'details', async (dialog) => {
+    await dialog.getByRole('button', { name: 'Details' }).click();
+    await expect(dialog).toContainText('Last check');
+    await expect(dialog).toContainText('Checked in');
+  });
+  await sheet(/^Serves repeat board loads/, 'old', async (dialog) => {
+    await expect(dialog).toContainText('Nothing to do');
+    await expect(dialog).toContainText('The thumbnail service restarts on its own deploys.');
+  });
+  await watch.getByRole('button', { name: 'Mark done' }).first().click();
+  await expect.poll(() => acted.length).toBe(1);
+  expect(acted).toEqual([expect.objectContaining({ action: 'done', step: 's1' })]);
+  expect(errors).toEqual([]);
+}
+
+test('PR watches: a step for the owner leads the card and the sheet; the rest is behind Details', async ({
+  page,
+}, info) => {
+  await stepShots(page, info, 'desktop');
+});
+
+for (const width of [390, 320])
+  test(`PR watches on a phone at ${width}: a step and its command fit @phone`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 700 });
+    await stepShots(page, info, String(width));
+  });
 
 test('PR watches: none yet says what a watch is and how to start one @one-theme', async ({ page }, info) => {
   const errors = await guard(page);

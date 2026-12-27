@@ -14,7 +14,7 @@
 // adopted straight into merged (adopted_merged) and followed the same way; so is the owner's own fix once merged. A PR
 // another hit already holds covers the new one (coveredBy), so it is followed and told once. Pure; the hit's row keeps
 // the snapshot.
-import type { FixState } from '@agentlab/core/watch';
+import { NextStep, type FixState } from '@agentlab/core/watch';
 import { assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
 import { z } from 'zod';
 
@@ -37,6 +37,8 @@ export type Adopted = z.infer<typeof Adopted>;
 export const FixContext = z.looseObject({
   verdict: z.enum(['', 'ours', 'not_ours', 'noise']),
   summary: z.string(), // triage's words: what broke and why
+  happened: z.string().default(''), // the same in one plain sentence, for the owner
+  next: NextStep.nullable().default(null), // what triage says happens next
   body: z.string().default(''), // the issue's text, written for someone who knows nothing of the watch
   fixedBy: z.number().default(0), // the PR triage says already fixes it, taken instead of starting a run (0: none)
   pr: FixPr.nullable(),
@@ -70,8 +72,11 @@ export type FixEvent =
       card?: string;
       body?: string;
       fixedBy?: number;
+      happened?: string;
+      next?: NextStep | null;
     } // card: the issue filed for one that isn't ours
-  | { type: 'covered'; by: string; summary: string; body?: string } // ours too, but the fix PR of the hit `by` fixes it together
+  // ours too, but the fix PR of the hit `by` fixes it together
+  | { type: 'covered'; by: string; summary: string; body?: string; happened?: string; next?: NextStep | null }
   | { type: 'pr_opened'; pr: FixPr; sha: string }
   | { type: 'adopted'; pr: FixPr; sha: string; by: string; title: string } // an open PR of someone else fixes it
   | { type: 'adopted_merged'; pr: FixPr; sha: string; by: string; title: string; mergedBy: string } // a PR that fixes it is already merged
@@ -133,6 +138,8 @@ export const fixMachine = setup({
         ? {
             verdict: event.verdict,
             summary: event.summary.slice(0, 2000),
+            happened: event.happened ?? '',
+            next: event.next ?? null,
             card: event.card ?? '',
             body: event.body ?? '',
             fixedBy: event.fixedBy ?? 0,
@@ -144,6 +151,8 @@ export const fixMachine = setup({
         ? {
             verdict: 'ours' as const,
             summary: event.summary.slice(0, 2000),
+            happened: event.happened ?? '',
+            next: event.next ?? null,
             body: event.body ?? '',
             coveredBy: event.by,
           }
@@ -190,6 +199,8 @@ export const fixMachine = setup({
   context: {
     verdict: '',
     summary: '',
+    happened: '',
+    next: null,
     body: '',
     fixedBy: 0,
     pr: null,
@@ -311,6 +322,8 @@ export function freshFix(): FixSnapshot {
 export function completeFix(context: FixContext): FixContext {
   return {
     ...context,
+    happened: context.happened || '',
+    next: context.next ?? null,
     coveredBy: context.coveredBy || '',
     adopted: context.adopted ?? null,
     findings: context.findings || '',

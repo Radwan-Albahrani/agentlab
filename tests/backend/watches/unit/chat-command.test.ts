@@ -218,6 +218,21 @@ test('what broke goes to the owner’s own chat by name, wherever the watch was 
   ]);
 });
 
+test('steps due at release go to the owner’s own chat; the thread only hears the PR is in production', async () => {
+  const called = { companion: ID, app: 'slack', channel: 'C_TEAM', thread: '9.1' };
+  const owner = 'Do this now: Run the backfill.\n`bin/backfill --all`';
+  waiting = [notice('n1', { kind: 'released', tone: 'ask', text: '#7 is in production.', owner, called })];
+  const before = bot.messages.length;
+  await watches.tick();
+  const sent = bot.messages.slice(before);
+  expect(sent.map((m) => [m['channel'], cardOf(m)?.fallback])).toEqual([
+    ['D_OWNER', owner],
+    ['C_TEAM', '#7 is in production.'],
+  ]);
+  expect(JSON.stringify(sent[1])).not.toContain('backfill');
+  expect(taken).toEqual(['n1']);
+});
+
 test('a notice is a card: its words whole beside its buttons, the evidence, the PR and the hub as links', async () => {
   const link = `https://logs.example.com/query?q=${'x'.repeat(400)}`;
   const text = `#7: something new broke. Fixed by https://github.com/acme/api/pull/9. [See the evidence](${link})`;

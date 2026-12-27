@@ -40,6 +40,8 @@ function hit(id: string, extra: Partial<HitView> = {}): HitView {
     models: { triage: '', fix: '' },
     first: 0,
     last: 0,
+    happened: '',
+    next: null,
     fix: null,
     ...extra,
   };
@@ -150,6 +152,7 @@ function watch(id: string, number: number, title: string, state: WatchView['stat
     claims: [],
     verdict: '',
     hits: [],
+    steps: [],
     checks: checks(now, 0),
     signins: [],
     next: { check: null, release: now + 120 * S },

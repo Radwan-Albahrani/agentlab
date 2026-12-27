@@ -1,5 +1,6 @@
 // What needs the owner's decision or a fix, most urgent first.
 import { plural } from '@agentlab/core/text-rules';
+import { openSteps } from '@agentlab/core/watch-rules';
 import { agentKey, companionKey, mineCompanion, shown, type Ctx } from '@/features/display/index.ts';
 import { budgetDisk, peopleDisks, type Disk } from '@/core/utils/disks.ts';
 import { gigabytes } from '@agentlab/core/size-rules';
@@ -831,14 +832,14 @@ const fixesToMerge = (w: WatchView) => w.hits.filter((h) => h.fix?.state === 'wa
 
 // How many asks the watches put to their owner, as Needs you lists them.
 export function watchAsks(watches: readonly WatchView[]): number {
-  return watches.reduce((n, w) => n + (heldOnNeed(w) ? 1 : 0) + fixesToMerge(w).length, 0);
+  return watches.reduce((n, w) => n + (heldOnNeed(w) ? 1 : 0) + openSteps(w).length + fixesToMerge(w).length, 0);
 }
 
 // One thing a watch asks of its owner, as Needs you lists it and a push tells it. `told` names the ask itself: it
 // changes when what is asked changes.
 export interface WatchAsk {
   watch: string;
-  slot: string; // which of the watch's asks: '' its need, else the problem whose fix waits
+  slot: string; // which of the watch's asks: '' its need, an open step, else the problem whose fix waits
   told: string;
   title: string;
   detail: string;
@@ -855,6 +856,16 @@ export function askedBy(agent: string, w: WatchView): WatchAsk[] {
     const shown = kind === 'confirm' ? [w.seen, ...(w.batch?.pending.map((p) => p.id) ?? [])] : [];
     const told = JSON.stringify([w.id, kind, server, why, ...shown]);
     out.push({ watch: w.id, slot: '', told, title, detail, since: w.created });
+  }
+  for (const s of openSteps(w)) {
+    out.push({
+      watch: w.id,
+      slot: `step/${s.id}`,
+      told: JSON.stringify([w.id, s.id, s.command, s.text]),
+      title: s.text,
+      detail: `#${w.number} in ${w.repo} has a step only you can do.`,
+      since: w.releasedAt,
+    });
   }
   for (const h of fixesToMerge(w)) {
     if (!h.fix) continue;
