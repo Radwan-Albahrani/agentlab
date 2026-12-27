@@ -51,6 +51,8 @@ describe('what T3 shows becomes the turn', () => {
       run: 'r2',
     });
     expect(observed(owed, seen('finished', 'r1'))).toEqual([]); // its message made no run yet
+    // a turn of the chat's own, over before the message landed, is not its answer
+    expect(saveTurn(follow(owed, observed(owed, seen('finished', 'r2'))))).toMatchObject({ state: 'owed', run: 'r2' });
   });
 
   test('a chat archived or deleted is gone, whatever else it shows', () => {

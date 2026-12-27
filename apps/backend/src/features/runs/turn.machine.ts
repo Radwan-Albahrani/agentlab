@@ -42,7 +42,10 @@ export const turnMachine = setup({
   context: { key: '', run: '' },
   states: {
     idle: { on: { owe: OWED, nudge: OWED, ran: RAN, ...GONE } },
-    owed: { on: { landed: { target: 'running' }, ran: RAN, nudge: OWED, ...GONE } },
+    // a turn that finished before the message landed is not its answer: noted, so it is never read as one
+    owed: {
+      on: { landed: { target: 'running' }, ran: RAN, ended: { actions: 'rememberRun' }, nudge: OWED, ...GONE },
+    },
     running: {
       on: {
         nudge: OWED, // its owner's Nudge of a chat that runs but went quiet
@@ -104,7 +107,9 @@ export function observed(
   const out: TurnEvent[] = [];
   if (snapshot.value === 'owed' && seen.landed) out.push({ type: 'landed' });
   if (seen.state === 'running') out.push({ type: 'ran', run: seen.run });
-  else if (seen.state !== 'none' && (snapshot.value === 'running' || seen.run !== snapshot.context.run)) {
+  else if (snapshot.value === 'owed' && !seen.landed && (seen.state === 'finished' || seen.state === 'failed')) {
+    if (seen.run !== snapshot.context.run) out.push({ type: 'ended', run: seen.run, how: seen.state });
+  } else if (seen.state !== 'none' && (snapshot.value === 'running' || seen.run !== snapshot.context.run)) {
     // the run it followed ended, or one it never saw ran and ended between two looks
     if (snapshot.value !== 'running') out.push({ type: 'ran', run: seen.run });
     out.push({ type: 'ended', run: seen.run, how: seen.state });
