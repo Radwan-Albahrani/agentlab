@@ -14,6 +14,7 @@ import {
   checksLine,
   claimLine,
   claimPill,
+  claimSaid,
   dueLine,
   happenedOf,
   issuePill,
@@ -67,7 +68,7 @@ import {
 } from '@agentlab/ui';
 import { StageTrack } from '@/features/watches/components/StageTrack';
 import { copyText, useAct } from '@/shared/hooks/act';
-import { claimStanding, openSteps } from '@agentlab/core/watch-rules';
+import { openSteps } from '@agentlab/core/watch-rules';
 
 // The agent's PR watches, its owner's: a card per running watch, titled by its PR (its way to production as a track,
 // one line on how it is going and what needs the owner, each claim and each new issue as a row with its status, then
@@ -447,9 +448,7 @@ function WatchCard({
           {kept.map((c) => {
             const alarm = falseAlarm(w, c);
             const chip = claimPill(w, c);
-            const hit = w.hits.find((h) => h.claim === c.id);
-            // where it stands is in its chip: the line says what happened, not the check's "Not working" again
-            const said = alarm ?? (hit && claimStanding(w, c, Date.now()) ? happenedOf(hit) : claimLine(c));
+            const said = alarm ?? claimSaid(w, c);
             return (
               <Row
                 key={c.id}
@@ -671,7 +670,7 @@ function NeedRows({
 }: {
   agent: string;
   w: Watch;
-  onAnswer: (why: 'how' | 'change') => void;
+  onAnswer?: (why: 'how' | 'change') => void; // the two needs a sheet never shows
   run: Run;
 }) {
   const need = w.need;
@@ -724,7 +723,7 @@ function NeedRows({
           detail="Say what to check instead"
           variant="action"
           render={press(() => {
-            onAnswer('change');
+            onAnswer?.('change');
           })}
         />
       </>
@@ -744,7 +743,7 @@ function NeedRows({
           detail="In your words: a dashboard, a command"
           variant="action"
           render={press(() => {
-            onAnswer('how');
+            onAnswer?.('how');
           })}
         />
       </>
@@ -1012,7 +1011,7 @@ function Matter({
   const fixAsks = merge || asked || fix?.state === 'failed';
   const need = !over && w.need && ['signin', 'connect', 'error'].includes(w.need.kind);
   const putBack = !over && claim?.state === 'set_aside';
-  const setAside = !over && claim?.waiting;
+  const setAside = !over && (claim?.waiting ?? false);
   const nothing = !open.length && !fixAsks && !need && !putBack;
   return (
     <>
@@ -1029,7 +1028,7 @@ function Matter({
             <StepRows key={s.id} step={s} run={run} />
           ))}
           {hit && merge && <FixApprove agent={agent} w={w} hit={hit} run={run} />}
-          {need && <NeedRows agent={agent} w={w} onAnswer={() => {}} run={run} />}
+          {need && <NeedRows agent={agent} w={w} run={run} />}
           {claim && putBack && (
             <Row
               icon={<GlyphTile icon="restart" />}

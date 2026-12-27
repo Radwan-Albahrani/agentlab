@@ -5000,7 +5000,7 @@ describe('the owner’s next step', () => {
     const told = notice().find((n) => n.kind === 'released');
     expect(told?.tone).toBe('ask');
     expect(told?.owner.startsWith(`Do this now: Run the backfill.\n\`${COMMAND}\`\n#123 is in production.`)).toBe(true);
-    expect([told?.text, told?.author?.text].join()).not.toContain('backfill');
+    expect([told?.text, told?.author?.text].join(' ')).not.toContain('backfill');
     expect([openIds(id), engine.asksOf(rig.d)]).toEqual([[COMMAND], 1]);
   });
 
@@ -5086,4 +5086,6 @@ describe('the owner’s next step', () => {
   });
 });
 
-const d_setClaim = (claimId: string, state: 'confirmed') => rig.d.repo.setClaim(claimId, { state });
+const d_setClaim = (claimId: string, state: 'confirmed') => {
+  rig.d.repo.setClaim(claimId, { state });
+};

@@ -1153,18 +1153,18 @@ const NEXT_RUN = 'The next run is at 6:00 PM; it’s checked again then';
 async function failingWatch(page: Page) {
   await page.route(/\/api\/agents\/admin\/watches$/, async (route) => {
     const response = await route.fetch();
-    type Loose = Record<string, unknown>;
-    const body = (await response.json()) as { watches: (Loose & { id: string; claims: Loose[]; hits: Loose[] })[] };
+    type Loose = { id?: string } & Record<string, unknown>;
+    const body = (await response.json()) as { watches: (Loose & { claims: Loose[]; hits: Loose[]; steps: Loose[] })[] };
     const at = Date.now();
     const w = body.watches.find((x) => x.id === 'w-watching');
-    const template = body.watches.flatMap((x) => x.hits).find((h) => h['id'] === 't4') ?? {};
+    const template = body.watches.flatMap((x) => x.hits).find((h) => h.id === 't4') ?? {};
     if (w) {
       const [first, second, third] = w.claims;
       w.claims = [first, second, third].map((c) => ({ ...c, state: 'failing', verdict: 'not_working' }));
       const hit = (id: string, claim: Loose | undefined, extra: Loose) => ({
         ...template,
         id,
-        claim: claim?.['id'],
+        claim: claim?.id,
         first: at - 1_200_000,
         last: at - 600_000,
         ...extra,
@@ -1181,7 +1181,7 @@ async function failingWatch(page: Page) {
         hit('s-old', third, { happened: '', next: null }),
       ];
       const step = { command: '', why: '', by: 0, doneAt: 0, doneBy: '' };
-      w['steps'] = [
+      w.steps = [
         {
           ...step,
           id: 's1',

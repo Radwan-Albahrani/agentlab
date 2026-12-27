@@ -266,6 +266,12 @@ export function happenedOf(h: WatchHit | undefined, or = ''): string {
   return /^[a-z]+\s/.test(first) ? capitalize(first) : first; // a name like p95 or eBPF stays as written
 }
 
+/** A claim's line beside its chip: while the chip says where it stands, what happened, not "Not working" again. */
+export function claimSaid(w: Watch, c: WatchClaim, now = Date.now()): string {
+  const hit = w.hits.find((h) => h.claim === c.id);
+  return hit && claimStanding(w, c, now) ? happenedOf(hit) : claimLine(c, now);
+}
+
 /** By when a step is due: "before 6:00 PM", or that it has passed; '' with no time. */
 export function dueLine(by: number, now = Date.now()): string {
   if (!by) return '';

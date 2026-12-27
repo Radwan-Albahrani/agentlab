@@ -424,7 +424,7 @@ export function restoreWatch(state: WatchState, context: WatchContext): WatchSna
     resumedAt: context.resumedAt || 0,
     reopened: context.reopened || ('' as const),
     reopenedAt: context.reopenedAt || 0,
-    steps: context.steps ?? [],
+    steps: Array.isArray(context.steps) ? context.steps : [],
   };
   return watchMachine.resolveState({ value: state, context: { ...context, ...added } });
 }
