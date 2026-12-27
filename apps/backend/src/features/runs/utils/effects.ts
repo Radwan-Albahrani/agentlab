@@ -359,7 +359,7 @@ function composed(
       }
     }).pipe(Effect.orElseSucceed(() => undefined));
     if (switched && !switched.done) {
-      yield* note(runId, { detail: `The model could not be changed (${switched?.why ?? ''}): carrying on with it.` });
+      yield* note(runId, { detail: `The model could not be changed (${switched.why}): carrying on with it.` });
     }
     if (after) yield* (yield* RunsRepository).putOwed(row.id, { effect: { ...owed, text, composed: true } });
     return text;
