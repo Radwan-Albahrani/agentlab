@@ -48,9 +48,19 @@ const MUTATIONS =
 
 export const shots = process.env.SHOTS;
 
-export async function guard(page: Page) {
+/** What the page throws. WebKit also reports the app's own requests that the test's next page cut off, as "access control
+ * checks", which a request to the page's own origin never fails. */
+export function pageErrors(page: Page) {
   const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('pageerror', (e) => {
+    const cut = e.message.endsWith('due to access control checks.') && e.message.includes(new URL(page.url()).host);
+    if (!cut) errors.push(e.message);
+  });
+  return errors;
+}
+
+export async function guard(page: Page) {
+  const errors = pageErrors(page);
   page.on('console', (m) => m.type() === 'error' && !m.text().includes('fonts.g') && errors.push(m.text()));
   // a read on the same path (GET .../instructions, GET /api/channels) goes through
   await page.route(MUTATIONS, (route) =>

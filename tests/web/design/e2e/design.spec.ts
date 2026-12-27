@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { pageErrors } from '#tests/web/support/e2e.ts';
 
 // The design system's gallery (/design, DESIGN.md) as pictures: a change to any token or part shows up here.
 // The clock stands still and motion is off, so a picture changes only when the design does.
@@ -10,8 +11,7 @@ const SHOT = {
 } as const;
 
 async function gallery(page: Page) {
-  const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(e.message));
+  const errors = pageErrors(page);
   await page.clock.install({ time: new Date('2026-06-01T09:00:00Z') });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/design');
