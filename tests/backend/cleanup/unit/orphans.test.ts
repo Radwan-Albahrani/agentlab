@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { Effect } from 'effect';
 import { CleanupOrphansService } from '#backend/src/features/cleanup/orphans.service.ts';
-import { idleMs, Janitor, type Proc } from '#backend/src/features/cleanup/utils/orphans.ts';
+import { idleMs, Janitor, type Orphan } from '#backend/src/features/cleanup/utils/orphans.ts';
 
 const { readProc, orphans } = CleanupOrphansService.make(() => Effect.die('no program runs here'));
 
@@ -42,7 +42,60 @@ test('orphans are the children of init, never init itself', () => {
   expect([...orphans(proc).keys()]).toEqual([10]);
 });
 
-const orphan = (start: number, cpu: number, cmd = 'vite dev'): Proc => ({ parent: 1, start, cpu, cmd });
+const orphan = (start: number, cpu: number, cmd = 'vite dev'): Orphan => ({
+  parent: 1,
+  start,
+  cpu,
+  cmd,
+  members: `10:${start}`,
+});
+
+// looks at the fake /proc every five minutes, after `change` -> the pids stopped by each look
+function looks(...changes: (() => void)[]): number[][] {
+  const janitor = new Janitor(10 * MINUTE_MS, () => {});
+  return changes.map((change, i) => {
+    change();
+    return janitor.look(orphans(proc), new Set(), i * 5 * MINUTE_MS);
+  });
+}
+
+// the same process again, with other CPU ticks
+function ticks(pid: number, parent: number, cpu: number, start: number): void {
+  rmSync(join(proc, String(pid)), { recursive: true });
+  fake(pid, parent, [cpu, 0], start, ['node']);
+}
+
+const still = (): void => {};
+
+test('an orphan waiting on a busy child is kept', () => {
+  fake(10, 1, [1, 0], 5, ['sh', 'run.sh']);
+  fake(11, 10, [1, 0], 6, ['emulator']);
+  const work = (n: number) => (): void => ticks(11, 10, n, 6);
+  expect(looks(still, work(2), work(3), work(4)).flat()).toEqual([]);
+});
+
+test('a busy grandchild keeps the orphan, also below a child that has no command line', () => {
+  fake(10, 1, [1, 0], 5, ['sh', 'run.sh']);
+  fake(11, 10, [0, 0], 6, []);
+  fake(12, 11, [1, 0], 7, ['emulator']);
+  const work = (n: number) => (): void => ticks(12, 11, n, 7);
+  expect(looks(still, work(2), work(3), work(4)).flat()).toEqual([]);
+});
+
+test('an orphan whose whole tree is idle is stopped, whatever else is busy', () => {
+  fake(10, 1, [1, 0], 5, ['sh', 'run.sh']);
+  fake(11, 10, [8, 0], 6, ['sleep']);
+  fake(20, 2, [1, 0], 7, ['node']);
+  const other = (n: number) => (): void => ticks(20, 2, n, 7);
+  expect(looks(still, other(2), other(3))).toEqual([[], [], [10]]);
+});
+
+test('a child that exits starts the idle clock again', () => {
+  fake(10, 1, [1, 0], 5, ['sh', 'run.sh']);
+  fake(11, 10, [9, 0], 6, ['sleep']);
+  const exit = (): void => rmSync(join(proc, '11'), { recursive: true });
+  expect(looks(still, still, exit, still, still)).toEqual([[], [], [], [], [10]]);
+});
 
 test('an orphan that used no CPU for the idle time is stopped, once', () => {
   const killed: number[] = [];
