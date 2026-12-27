@@ -283,21 +283,46 @@ export function reportResumables(): Effect.Effect<void, T3Unreachable, Services>
   });
 }
 
+// A comment after the chat handed over: one while it is asked something is its answer; one in review, before or at the
+// merge ends that and takes the run back to work. Undefined: the chat works, so the comment only joins it (steer).
+const STEERS: ReadonlySet<Stage> = new Set(['pr_open', 'reviewing', 'merge_ok', 'merging']);
+
+function steerBack(runId: string, text: string, key: string): Effect.Effect<boolean | undefined, never, Services> {
+  return locked(
+    runId,
+    Effect.gen(function* steerBack() {
+      const run = yield* load(runId);
+      if (!run?.chats.work) return false;
+      const stage = stageOf(run.snapshot);
+      if (stage !== 'blocked' && !STEERS.has(stage)) return undefined;
+      if (key && run.facts.told.includes(key)) return true;
+      const said = clipWords(text, COMMENT_MAX);
+      const detail = stage === 'blocked' ? `answered: ${text}` : `Back to work on your comment: ${text}`;
+      const moved = yield* applyUnlocked(
+        runId,
+        { type: stage === 'blocked' ? 'answered' : 'steered', text: said },
+        { detail: clipWords(detail, RUN_TEXT.detail) },
+        (f) => {
+          Object.assign(f, { note: '', holding: '' });
+          if (key) f.told = [...f.told, key];
+        },
+      );
+      return moved !== undefined;
+    }),
+  );
+}
+
 // The owner's plain comment on the issue reaches the run's work chat, like a message in it, while a chat of the run
-// works; whether it took it. One it did not take, or that came while no chat worked, goes with the next message the run
+// works, and takes a run past that back to work; whether it took it. One it did not take, or that came while no chat worked, goes with the next message the run
 // sends there (effects.ts), which `told` keeps from telling twice. Held with the lane that sends those, so neither
 // overtakes the other.
-export function steer(
-  runId: string,
-  text: string,
-  comment?: string,
-): Effect.Effect<boolean, never, RunsRepository | T3> {
-  return locked(
+export function steer(runId: string, text: string, comment?: string): Effect.Effect<boolean, never, Services> {
+  const key = comment ? commentKey(comment, text) : '';
+  const joins = locked(
     `${runId}:t3`,
     Effect.gen(function* steer() {
       const run = yield* load(runId);
       if (!run?.chats.work || !CHAT_STAGES.includes(stageOf(run.snapshot))) return false;
-      const key = comment ? commentKey(comment, text) : '';
       if (key && run.facts.told.includes(key)) return true; // its chat has it already
       const said = `The owner commented on ${run.dispatch.issue.identifier}, a requirement: ${clipWords(text, COMMENT_MAX)}`;
       const t3 = yield* T3;
@@ -313,4 +338,5 @@ export function steer(
       return taken;
     }),
   );
+  return Effect.flatMap(steerBack(runId, text, key), (took) => (took === undefined ? joins : Effect.succeed(took)));
 }

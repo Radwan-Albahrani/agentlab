@@ -5,7 +5,17 @@ import type { BoardRow } from '@/features/boards/index.ts';
 import type { Asked } from './types.ts';
 
 export const MAX_ASKED = 3; // companions one comment may start
-export const STEERABLE: ReadonlySet<Stage> = new Set(['planning', 'working', 'reviewing', 'fixing']); // a chat of the run is at work
+// the stages a comment reaches the run in: its chat takes it, back from the review or the merge if need be
+export const STEERABLE: ReadonlySet<Stage> = new Set([
+  'planning',
+  'working',
+  'pr_open',
+  'reviewing',
+  'fixing',
+  'merge_ok',
+  'merging',
+  'blocked',
+]);
 
 interface Candidates {
   mine: string[]; // the writer's agents
