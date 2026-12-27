@@ -171,7 +171,7 @@ describe('a plan sent back', () => {
     expect(again).toContain('may come back in another form');
     expect(w.link.got.some((r) => r.detail.startsWith('Planning again with the strongest model'))).toBe(true);
     expect(w.facts()?.climbs).toEqual([
-      { attempt: 1, stage: 'planning', by: 'sent_back', why: 'sent back 2 times', switched: true },
+      { attempt: 1, stage: 'planning', by: 'sent_back', why: 'sent back 2 times', to: 'deep', switched: true },
     ]);
   });
 
@@ -185,7 +185,7 @@ describe('a plan sent back', () => {
     await w.do('decide', approve());
     await w.look();
     expect(models(w)).toEqual(['big-claude', 'mid-claude']);
-    expect(w.facts()?.deep).toBe(false);
+    expect(w.facts()?.tier).toBe('standard');
   });
 
   test('the owner’s switch asks at once, on Codex too; never, and nothing switches by itself', async () => {
@@ -263,7 +263,7 @@ describe('a chat that asks for a stronger model', () => {
     expect(w.stage()).toBe('planning');
     expect(w.t3.sent('t1').at(-1)).toContain('could not be changed (change its model: no such model)');
     expect(w.facts()?.climbs.at(-1)?.switched).toBe(false);
-    expect(w.facts()?.deep).toBe(false);
+    expect(w.facts()?.tier).toBe('standard');
     expect(w.link.got.some((r) => r.detail.startsWith('The model could not be changed'))).toBe(true);
   });
 });

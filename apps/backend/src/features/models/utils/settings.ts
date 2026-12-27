@@ -12,12 +12,13 @@ export interface SettingsFiles {
 // The settings as saved; the defaults (Token efficiency mode on) for an agent that has none yet.
 export function readSettings(files: SettingsFiles): ModelSettings {
   const own = (files.models && readJson(files.models, ModelSettings)) || DEFAULT_SETTINGS;
-  // every save wrote the whole record, so a 'ladder' in an unversioned file is the old default, not a choice
+  // every save wrote the whole record, so an old default in an older file is not a choice
   const reviews = own.version === undefined && own.uses.reviews === 'ladder' ? 'orchestrator' : own.uses.reviews;
+  const docket = own.version !== 3 && own.uses.docket === 'standard' ? 'auto' : own.uses.docket;
   return {
     ...own,
-    uses: { ...own.uses, reviews },
-    version: 2,
+    uses: { ...own.uses, reviews, docket },
+    version: 3,
     enabled: readAgentSettings(files.agent)['token_efficiency'] !== false,
   };
 }

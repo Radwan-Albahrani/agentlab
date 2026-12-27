@@ -51,6 +51,7 @@ const reviewOptions = [
   ...tierOptions,
 ];
 
+const docketOptions = [{ value: 'auto' as const, label: 'Automatic' }, ...tierOptions];
 const ESCALATE = [
   { value: '1', label: 'After once' },
   { value: '2', label: 'After twice' },
@@ -235,7 +236,7 @@ function Tiers({ tiers, settings, save }: { tiers: Resolved; settings: ModelSett
               <ChipMenu
                 label={USE_WORDS[u].title}
                 value={settings.uses[u]}
-                options={u === 'reviews' ? reviewOptions : tierOptions}
+                options={u === 'reviews' ? reviewOptions : u === 'docket' ? docketOptions : tierOptions}
                 onChange={(v) => {
                   use(u, v);
                 }}

@@ -29,6 +29,7 @@ import { unapprovedBy } from './utils/approval.ts';
 import { ownersHold } from './utils/holds.ts';
 import { causeOf } from './utils/requests.ts';
 import type { RunRow } from './utils/rows.ts';
+import type { Tier } from '@agentlab/core/models';
 import { RunsViewService } from './view.service.ts';
 
 export interface ResumeRow {
@@ -63,6 +64,7 @@ export class RunsAskService extends Context.Service<
       yes: boolean,
       text: string,
       strongest?: boolean,
+      build?: Tier,
     ) => Told;
     readonly undo: (who: PersonWho, issue: IssueRow) => Effect.Effect<string, RunRefused | RunForbidden>;
     // the merge-ok job: the Undo window passed, so the yes goes to the agent
@@ -133,7 +135,7 @@ export class RunsAskService extends Context.Service<
       });
 
     // the agent's owner's answer on its way to the agent: a request, shown over the ask until a report shows it taken
-    const sendDecide = (run: RunRow, ask: Ask, yes: boolean, by: string, text = '', strongest = false) =>
+    const sendDecide = (run: RunRow, ask: Ask, yes: boolean, by: string, text = '', strongest = false, build?: Tier) =>
       Effect.gen(function* sendDecide() {
         const stored = views.reported(run.id);
         const request = views.ask({
@@ -149,7 +151,15 @@ export class RunsAskService extends Context.Service<
             request: request.id,
             agent: run.agent,
             issue: run.issue,
-            input: { runId: run.id, ask, yes, by, ...(text ? { text } : {}), ...(strongest ? { strongest } : {}) },
+            input: {
+              runId: run.id,
+              ask,
+              yes,
+              by,
+              ...(text ? { text } : {}),
+              ...(strongest ? { strongest } : {}),
+              ...(build ? { build } : {}),
+            },
           }),
         );
       });
@@ -238,7 +248,7 @@ export class RunsAskService extends Context.Service<
           yield* card.stopRun(issue, whoKey(who), why);
           return 'Stopping its T3 chat. Its worktree is kept.';
         }),
-      decide: (who, issue, board, yes, text, strongest) =>
+      decide: (who, issue, board, yes, text, strongest, build) =>
         Effect.gen(function* decide() {
           const words = oneLine(text);
           const by = whoKey(who);
@@ -305,7 +315,9 @@ export class RunsAskService extends Context.Service<
             yield* card.stopRun(issue, by, 'stopped: its chat went quiet');
             return 'Stopping its T3 chat. Its worktree is kept.';
           }
-          yield* sendDecide(run, kind, yes, by, words, kind === 'plan' && words !== '' && strongest === true);
+          const strong = kind === 'plan' && words !== '' && strongest === true;
+          const approved = kind === 'plan' && yes && words === '';
+          yield* sendDecide(run, kind, yes, by, words, strong, approved ? build : undefined);
           if (kind === 'plan') {
             return words ? 'Sent: it plans again.' : yes ? 'Approved: it starts the work.' : 'Declined: the run stops.';
           }

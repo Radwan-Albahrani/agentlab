@@ -9,6 +9,7 @@ import {
   approvedIn,
   boardless,
   canClimb,
+  climbTo,
   freshFacts,
   ownBranch,
   planChatOf,
@@ -68,10 +69,12 @@ export function startRun(start: Dispatch): Effect.Effect<boolean, never, Service
           unfollowed, // until its follower takes it back
           objections, // the owner's, which a new plan still has to meet
           told,
-          deep,
+          size,
+          build,
+          tier,
           climbs,
         } = old.facts;
-        const words = { objections, told, deep, climbs };
+        const words = { objections, told, size, build, tier, climbs };
         const same = { note: last, reports, owed, project, picked, plan, parts, risk, reasons, touches, pr, handed };
         const kept = { ...same, ...words, unfollowed };
         // a followed run's branch is named after its run: the issue can't give it again, as a card's can
@@ -183,7 +186,7 @@ export function decide(decision: Decision): Effect.Effect<void, NotWaiting, Serv
           const after = d.modelSettings().planEscalate;
           const by = decision.strongest ? 'owner' : after > 0 && sentBack >= after ? 'sent_back' : undefined;
           const why = by === 'owner' ? 'you asked for it' : `sent back ${sentBack} times`;
-          const climb = by && canClimb(d, run.facts) ? { by, why } : null;
+          const climb = by && canClimb(d, run.facts) ? { by, why, to: climbTo(run.facts, by) } : null;
           const said = climb
             ? `Planning again with the strongest model (${why}): ${text}`
             : `plan change asked: ${text}`;
@@ -201,6 +204,7 @@ export function decide(decision: Decision): Effect.Effect<void, NotWaiting, Serv
           return yield* overUnlocked(id, { type: 'plan_answer', yes: false, change: false }, 'plan declined');
         return yield* move({ type: 'plan_answer', yes: true, change: false }, 'plan approved', (f) => {
           f.approved = true;
+          if (decision.build) f.build = decision.build;
         });
       }
       if (decision.ask === 'merge') {

@@ -25,6 +25,7 @@ import {
   holdText,
   isOver,
   planPrompt,
+  planTier,
   reviewId,
   reviewPrompt,
   type Brief,
@@ -351,15 +352,15 @@ function composed(
     const text = parts.filter(Boolean).join('\n\n');
     const after = yield* patch(runId, (f) => {
       f.told = [...f.told, ...keysOf(untold)];
-      if (owed.tier && switched?.done) f.deep = owed.tier === 'deep';
+      if (owed.tier && switched?.done) f.tier = owed.tier;
       if (owed.climb) {
         const stage = stageOf(run.snapshot);
         const attempt = run.snapshot.context.attempt;
         f.climbs = [...f.climbs, { ...owed.climb, attempt, stage, switched: switched?.done === true }].slice(-20);
       }
     }).pipe(Effect.orElseSucceed(() => undefined));
-    if (owed.climb && !switched?.done) {
-      yield* note(runId, { detail: `The model could not be changed (${switched?.why ?? ''}): carrying on with it.` });
+    if (switched && !switched.done) {
+      yield* note(runId, { detail: `The model could not be changed (${switched.why}): carrying on with it.` });
     }
     if (after) yield* (yield* RunsRepository).putOwed(row.id, { effect: { ...owed, text, composed: true } });
     return text;
@@ -371,7 +372,7 @@ function modelLine(switched: Switched | undefined, climb: Climb): string {
     return `You asked for a stronger model, but it could not be changed (${switched?.why ?? 'unknown'}): carry on with this one.`;
   }
   const asked = climb.by === 'chat' ? 'as you asked' : climb.why;
-  return `You are on the strongest model now (${asked}).`;
+  return `You are on ${climb.to === 'deep' ? 'the strongest' : 'a stronger'} model now (${asked}).`;
 }
 
 interface Switched {
@@ -424,7 +425,7 @@ function startPlan(
       project,
       title,
       prompt,
-      model: { kind: 'tier', tier: d.modelSettings().uses.docket },
+      model: { kind: 'tier', tier: planTier(d) },
       tree: { branch },
       key: { key: row.key, since: row.atMs },
     });
@@ -433,7 +434,7 @@ function startPlan(
       chats.work = thread;
       f.branch = branch; // kept: a later rename or retitle of the issue must not move its work to another branch
       f.told = keysOf(ownerComments(issue)); // the prompt holds them
-      f.deep = false; // a new chat, on the run's own tier
+      f.tier = d.modelSettings().enabled ? planTier(d) : ''; // a new chat, on the planning tier
     }).pipe(Effect.ignore);
     return DONE;
   });

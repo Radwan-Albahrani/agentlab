@@ -32,7 +32,7 @@ import {
 } from '@agentlab/core/docket-model';
 import { stageOf, type Effect as Owes, type PipelineSnapshot } from '@/features/runs/machine.ts';
 import { Facts, type StoredFacts } from './facts.ts';
-import type { ModelSettings } from '@agentlab/core/models';
+import { tierFor, type ModelSettings, type Tier } from '@agentlab/core/models';
 import { capitalize, clipWords, slugify } from '@agentlab/core/text-rules';
 import { marked, type Models } from '@agentlab/platform/review/brief';
 import type { Ask as Rung } from '@agentlab/platform/review/triage';
@@ -120,7 +120,9 @@ export function freshFacts(): Facts {
     autoTried: false,
     objections: [],
     told: [],
-    deep: false,
+    size: { level: 'normal', why: '', mechanical: false, steps: {} },
+    build: '',
+    tier: '',
     climbs: [],
     climbing: null,
     plainly: '',
@@ -134,6 +136,7 @@ export function factsFrom(saved: StoredFacts): Facts {
   if (saved.reports === undefined) facts.reports = saved.seq ?? 0;
   // a run from before hand-overs were kept had its PR only once its work was taken: it was handed over whole
   if (saved.handed === undefined && saved.pr) facts.handed = 'complete';
+  if (saved['deep'] === true && !saved.tier) facts.tier = 'deep'; // kept as a flag before the tier was
   return facts;
 }
 
@@ -234,11 +237,64 @@ const SHORT_STEPS =
   `the reasons. At most ${PLAN_COUNT.steps} steps of ${RUN_TEXT.step} characters and ${PLAN_COUNT.reasons} reasons ` +
   `of ${RUN_TEXT.reason}.\n`;
 
+// The tier a run's plan is written on.
+export function planTier(d: PipelineDeps): Tier {
+  const set = d.modelSettings().uses.docket;
+  return set === 'auto' ? 'standard' : set;
+}
+
+// The tier its work goes to: the owner's pick with the OK, else the fixed one, else by the plan's complexity.
+export function workTier(d: PipelineDeps, facts: Facts): Tier {
+  const set = d.modelSettings().uses.docket;
+  return facts.build || (set === 'auto' ? tierFor(facts.size.level, facts.size.mechanical) : set);
+}
+
 // Whether a chat of the run can still be given a stronger model than it has.
 export function canClimb(d: PipelineDeps, facts: Facts): boolean {
-  const models = d.modelSettings();
-  return models.enabled && models.uses.docket !== 'deep' && !facts.deep;
+  return d.modelSettings().enabled && (facts.tier || planTier(d)) !== 'deep';
 }
+
+// Where a climb goes: a chat on the quick tier that asks goes one step up; everything else goes to the top.
+export function climbTo(facts: Facts, by: 'chat' | 'sent_back' | 'owner'): Tier {
+  return by === 'chat' && facts.tier === 'quick' ? 'standard' : 'deep';
+}
+
+const MODEL_WORDS: Record<Tier, string> = {
+  quick: 'a quick model',
+  standard: 'the standard model',
+  deep: 'the strongest model',
+};
+
+// What the plan's card says of who does the work ('' : everything runs on one model).
+export function sizeLine(d: PipelineDeps, facts: Facts): string {
+  if (!d.modelSettings().enabled) return '';
+  const why = facts.size.why ? ` (${facts.size.why})` : '';
+  return `${capitalize(facts.size.level)}: built with ${MODEL_WORDS[workTier(d, facts)]}${why}.`;
+}
+
+// The steps the work hands to helpers, when they are of another size than the chat that leads ('' : none are).
+function helpersLine(d: PipelineDeps, facts: Facts): string {
+  const models = d.modelSettings();
+  if (!models.enabled || models.uses.docket !== 'auto') return '';
+  const lead = workTier(d, facts);
+  const covers = facts.parts[0]?.steps ?? facts.plan.map((_, i) => i + 1);
+  const others = covers.flatMap((n) => {
+    const size = facts.size.steps[String(n)];
+    const tier = size && tierFor(size, true); // a simple step is a mechanical one
+    return tier && tier !== lead ? [`step ${n}: the ${tier} tier`] : [];
+  });
+  if (!others.length) return '';
+  return (
+    '\n\nSome steps are of another size. You lead: where one of these can be done on its own, hand it to a helper on ' +
+    `the tier it names (${others.join('; ')}).`
+  );
+}
+
+const SIZE_ASK =
+  'Also size the work, apart from its risk, and add "complexity": "simple|normal|hard", "complexity_why": "a few ' +
+  'words", and "mechanical": true only for a simple, mechanical change that tests already cover. Where a step is ' +
+  'clearly of another size add "step_complexity": {"2": "hard"} ("simple" there means mechanical and covered by ' +
+  'tests). With parts, give each part its own "complexity".\n';
 
 // How a chat asks for the strongest model, in the prompts where it can ('' : it has it already).
 function climbLine(d: PipelineDeps, runId: string, facts: Facts): string {
@@ -246,7 +302,7 @@ function climbLine(d: PipelineDeps, runId: string, facts: Facts): string {
   return (
     '\n\nWhen you are stuck, face a hard design with trade-offs, had a second plan refused, or the owner asks for a ' +
     `stronger model or names one: write {"escalate": "<why, a few words>"} to ${folder(d, runId)}/card.json and end ` +
-    'your turn. Docket then carries this chat on with the strongest model; do not hand it to a helper of your own.'
+    'your turn. Docket then carries this chat on with a stronger model; do not hand it to a helper of your own.'
   );
 }
 
@@ -284,6 +340,7 @@ export function planPrompt(
     `${folder(d, runId)}/card.json (create the folder) and end your turn:\n` +
     '{"plan": ["step", ...], "risk": "low|normal|high", "reasons": ["why"], "touches": ["paths or areas"]}\n' +
     SHORT_STEPS +
+    SIZE_ASK +
     'One run makes one pull request. When the work needs more than one, split it: add "parts": [{"title": "...", ' +
     '"steps": [1, 2]}, ...] naming the plan steps (1-based) of each pull request, in order; this run does part 1 and ' +
     'the others become sub-issues once the owner OKs the plan.\n' +
@@ -303,6 +360,7 @@ function ownPlanPrompt(d: PipelineDeps, runId: string, task: string, facts: Fact
     `${folder(d, runId)}/card.json (create the folder) and end your turn:\n` +
     '{"plan": ["step", ...], "risk": "low|normal|high", "reasons": ["why"], "touches": ["paths or areas"]}\n' +
     SHORT_STEPS +
+    SIZE_ASK +
     'In reasons, say the cause you found and why this is the smallest change that ends it. One pull request does it all. ' +
     'If you cannot plan without an answer, write {"question": "..."} instead. Change no code in this step.' +
     climbLine(d, runId, facts)
@@ -310,7 +368,10 @@ function ownPlanPrompt(d: PipelineDeps, runId: string, task: string, facts: Fact
 }
 
 // A plan as the run asks its owner about it: the risk, what it does (the numbered steps, then the parts), then why.
-export function planText({ risk, reasons, plan, parts }: Pick<Facts, 'risk' | 'reasons' | 'plan' | 'parts'>): string {
+export function planText(
+  { risk, reasons, plan, parts }: Pick<Facts, 'risk' | 'reasons' | 'plan' | 'parts'>,
+  size = '',
+): string {
   const indented = (s: string) => s.replaceAll('\n', '\n   ');
   const why = reasons.map((r) => `- ${indented(r)}`).join('\n');
   const steps = plan.map((s, n) => `${n + 1}. ${indented(s)}`).join('\n');
@@ -318,7 +379,8 @@ export function planText({ risk, reasons, plan, parts }: Pick<Facts, 'risk' | 'r
     ? `In ${parts.length} pull requests (the later ones become sub-issues on your OK):\n\n` +
       parts.map((p, i) => `- Part ${i + 1}, ${p.title}: steps ${p.steps.join(', ')}`).join('\n')
     : '';
-  return clipWords([`Risk: ${risk}`, steps, split, why && `Why:\n\n${why}`].filter(Boolean).join('\n\n'), ASK_MAX);
+  const all = [`Risk: ${risk}`, size, steps, split, why && `Why:\n\n${why}`];
+  return clipWords(all.filter(Boolean).join('\n\n'), ASK_MAX);
 }
 
 // The plan steps this run must hand over, numbered as the plan numbers them.
@@ -351,6 +413,7 @@ export function workPrompt(d: PipelineDeps, runId: string, dispatch: Dispatch, f
     `{"pr": "owner/repo#number", "pr_url": "https://...", ${own ? OWN_STEPS_SHAPE : STEPS_SHAPE}} ` +
     `and end your turn. If you are stuck on something ${own ? 'you' : 'only the owner'} can${own ? 'not' : ''} answer, write {"question": "..."} instead. ` +
     'Never merge.' +
+    helpersLine(d, facts) +
     climbLine(d, runId, facts)
   );
 }

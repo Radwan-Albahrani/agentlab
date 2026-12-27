@@ -24,6 +24,7 @@ import { JobView } from './jobs.ts';
 import { Failure, call, type Output } from './rpc.ts';
 
 import { LINEAR_FILE_PATH } from './docket-rules.ts';
+import { TIERS } from './model-rules.ts';
 
 export { RESUME_WORDS } from './docket-model.ts';
 export { LINEAR_FILE_PATH, LINEAR_UPLOADS, linearUpload, shownFileUrl, UPLOAD_MAX } from './docket-rules.ts';
@@ -714,6 +715,7 @@ export const docket = {
       yes: z.boolean(),
       text: z.string().max(2000).default(''),
       strongest: z.boolean().optional(),
+      build: z.enum(TIERS).optional(), // with a plan's OK: the tier the work goes to
     }),
   ),
   undo: act('undo', z.object({ issue: Ref })),
