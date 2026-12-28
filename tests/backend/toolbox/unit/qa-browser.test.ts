@@ -222,7 +222,7 @@ exec /usr/bin/awk "$@"
         env,
         timeout: 20_000,
       });
-      return p.stderr.toString().match(/all (\d+) slots are busy/)?.[1];
+      return /all (\d+) slots are busy/.exec(p.stderr.toString())?.[1];
     };
     expect(slots('600000 100000', 3)).toBe('3');
     expect(slots('max 100000', 8)).toBe('8');
