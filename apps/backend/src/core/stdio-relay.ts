@@ -63,9 +63,9 @@ export const relay = async (line: string, thread: string, to = DOCKET): Promise<
   }
   const name = to.name ?? 'Docket';
   const starts = (message as { method?: unknown } | null)?.method === 'initialize';
-  const until = Date.now() + (to.startMs ?? START_MS);
+  const until = starts ? Date.now() + (to.startMs ?? START_MS) : 0;
   let sent = await deliver(line, thread, to, name);
-  while (starts && (sent.later || notYet(sent.raw)) && Date.now() < until) {
+  while (Date.now() < until && (sent.later || notYet(sent.raw))) {
     await Bun.sleep(START_RETRY_MS);
     sent = await deliver(line, thread, to, name);
   }
