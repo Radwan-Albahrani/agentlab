@@ -88,6 +88,7 @@ beforeEach(async () => {
     return Promise.resolve([`T_REV${told.length}`, '']);
   });
   q = holdReviews();
+  spyOn(t3, 'snapshot').mockResolvedValue(aSnapshot('completed'));
 });
 
 const poll = (): Promise<void> => q.poll();
@@ -1272,6 +1273,47 @@ describe('reminders', () => {
     expect(e?.state).toBe('failed');
     expect(machine.running(task)).toBe(false);
     expect(e?.detail).toBe('It ended without posting a review, even after a reminder.');
+  });
+
+  test('a review that waits for something is not reminded or failed, and its card says for what', async () => {
+    const sent = t3QuietSends();
+    const task = await started();
+    const e = batchPrs().at(0);
+    leadChat(false);
+    const idle = await t3.snapshot('', '');
+    spyOn(t3, 'snapshot').mockResolvedValue({
+      ...idle,
+      waiting: { kind: 'helper', label: 'the phone tests', since: Date.now() },
+    });
+    for (let i = 0; i < 3; i++) {
+      await idleTick(task);
+      await poll();
+    }
+    expect(sent).toEqual([]);
+    expect(e?.state).toBe('reviewing');
+    expect(cardNow(cardTs())).toContain('waiting for the phone tests');
+    leadChat(false); // the wait is over and nothing was handed over: the one reminder
+    await idleTick(task);
+    await poll();
+    expect(reminded(sent)).toHaveLength(1);
+  });
+
+  test('a review marked failed whose chat hands it over later comes back and is posted', async () => {
+    t3QuietSends();
+    const task = await started();
+    const e = batchPrs().at(0);
+    leadChat(false);
+    for (let i = 0; i < 2; i++) {
+      await idleTick(task);
+      await poll();
+    }
+    await poll();
+    expect(e?.state).toBe('failed');
+    await finish(task, CLEAN);
+    await idleTick(task);
+    await poll();
+    expect(gh.calls.filter((c) => c[0] === 'POST').map((c) => c[1])).toEqual([`/repos/${REPO}/issues/5922/reactions`]);
+    expect(reviews.entryOfTask(keyOf(task))?.state).toBe('approved');
   });
 
   // A review that ended on a question, its batch over, answered from its thread: a re-run.

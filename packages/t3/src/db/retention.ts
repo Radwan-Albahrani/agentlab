@@ -6,6 +6,7 @@ import { PR_OPEN } from '@agentlab/core/runtime';
 import { isRecord } from '@agentlab/platform/utils/json';
 import { dbError, epochMs, field, outsideChecks, parentOf, query, SETTLED, type T3, type T3DbError } from './index.ts';
 import { Message, Request, Run, ScheduledTask, Thread } from './schema.ts';
+import { PULL_MS, waitingOn } from './waiting.ts';
 
 export interface T3Chat {
   id: string;
@@ -167,7 +168,7 @@ export function retentionChats(
           .all(),
       )).map((r) => r.links),
     );
-    return yield* query(() =>
+    const chats = yield* query(() =>
       rows.map((r): T3Chat => {
         const run = runs.get(r.id);
         const hold =
@@ -195,5 +196,11 @@ export function retentionChats(
         };
       }),
     );
+    // past PULL_MS every wait has run out, so only newer chats are asked
+    for (const chat of chats) {
+      if (chat.hold || now - chat.quietSince >= PULL_MS) continue;
+      if (yield* waitingOn(db, chat.id, { now })) chat.hold = 'waiting for something';
+    }
+    return chats;
   });
 }

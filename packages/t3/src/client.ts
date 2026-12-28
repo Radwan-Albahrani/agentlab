@@ -245,7 +245,7 @@ export function reads(where: Where): T3Reads {
         'turn',
         { chat: thread },
         Effect.map(
-          read('its turn', (db) => readTurn(db, thread)),
+          read('its turn', (db) => readTurn(db, thread, Date.now(), serverStarted(where.userdata))),
           (r) => turnOf(r, serverStarted(where.userdata)),
         ),
         'onError',

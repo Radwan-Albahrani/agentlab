@@ -26,7 +26,15 @@ beforeAll(() => {
     role text, streaming integer, created_at text, payload_json text not null);
   create table orchestration_v2_projection_runtime_requests (runtime_request_id text primary key,
     thread_id text not null, kind text, status text, created_at text, payload_json text not null);
-  create table scheduled_tasks (task_id text primary key, thread_id text, enabled integer);`);
+  create table scheduled_tasks (task_id text primary key, thread_id text, enabled integer, title text, next_run_at text);
+  create table orchestration_v2_projection_turn_items (turn_item_id text primary key, thread_id text not null,
+    run_id text, ordinal integer, type text, status text, payload_json text not null);
+  create table orchestration_v2_projection_subagents (subagent_id text primary key, thread_id text not null,
+    child_thread_id text, origin text not null, status text not null, started_at text, completed_at text,
+    payload_json text);
+  create table orchestration_v2_projection_provider_threads (provider_thread_id text primary key, thread_id text,
+    payload_json text not null);
+  create table peer_environment_links (environment_id text primary key, last_reached_at text, last_error text);`);
   const thread = (id: string, payload: object = {}, deleted: string | null = null): void => {
     db.run(
       `insert into orchestration_v2_projection_threads (thread_id, created_at, updated_at, deleted_at, payload_json)
@@ -74,7 +82,7 @@ beforeAll(() => {
   run('running', 'running', null);
   db.run(`insert into orchestration_v2_projection_messages values ('m', 'helper', null, 'user', 0, '${at(20)}', '{}')`);
   db.run(`insert into orchestration_v2_projection_runtime_requests values ('q', 'asking', 'x', 'pending', '', '{}')`);
-  db.run(`insert into scheduled_tasks values ('t', 'scheduled', 1)`);
+  db.run(`insert into scheduled_tasks (task_id, thread_id, enabled) values ('t', 'scheduled', 1)`);
   db.close();
 });
 afterAll(() => {
@@ -99,6 +107,33 @@ test('every chat T3 has, with why T3 still needs it', () => {
   expect(got.get('side')).toMatchObject({ sideChat: true, helper: false });
   expect(got.get('fork')?.parents).toEqual(['helper']);
   expect(got.get('snoozed')?.archived).toBe(true);
+});
+
+test('a quiet chat that waits for something is held, and let go once it no longer does', () => {
+  const db = new Database(path);
+  const before = new Date(NOW - 60_000).toISOString();
+  db.run(
+    `insert into orchestration_v2_projection_threads (thread_id, created_at, updated_at, payload_json)
+     values ('waits', '${before}', '${before}', '{}')`,
+  );
+  db.run(`insert into orchestration_v2_projection_runs values ('run-waits', 'waits', 'completed', ?, ?, '{}')`, [
+    before,
+    before,
+  ]);
+  db.run(`insert into orchestration_v2_projection_provider_threads values ('p', 'waits', ?)`, [
+    JSON.stringify({ pendingBackgroundTasks: [{ description: 'the tests' }], updatedAt: before }),
+  ]);
+  const hold = () => read().find((c) => c.id === 'waits')?.hold;
+  try {
+    expect(hold()).toBe('waiting for something');
+    db.run('delete from orchestration_v2_projection_provider_threads');
+    expect(hold()).toBeFalsy();
+  } finally {
+    db.run('delete from orchestration_v2_projection_provider_threads');
+    db.run("delete from orchestration_v2_projection_runs where thread_id = 'waits'");
+    db.run("delete from orchestration_v2_projection_threads where thread_id = 'waits'");
+    db.close();
+  }
 });
 
 test('asked about one chat: its family alone, the messages read too', () => {

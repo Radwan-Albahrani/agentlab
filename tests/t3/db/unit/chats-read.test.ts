@@ -33,6 +33,10 @@ create table orchestration_v2_projection_turn_items (turn_item_id text primary k
   run_id text, ordinal integer, type text, status text, payload_json text not null);
 create table orchestration_v2_projection_subagents (subagent_id text primary key, thread_id text not null,
   child_thread_id text, origin text not null, status text not null, started_at text, completed_at text, payload_json text);
+create table orchestration_v2_projection_provider_threads (provider_thread_id text primary key, thread_id text,
+  payload_json text not null);
+create table scheduled_tasks (task_id text primary key, thread_id text, enabled integer, title text, next_run_at text);
+create table peer_environment_links (environment_id text primary key, last_reached_at text, last_error text);
 `;
 
 let dir = '';

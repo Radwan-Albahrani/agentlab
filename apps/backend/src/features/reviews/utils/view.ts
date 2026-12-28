@@ -101,7 +101,7 @@ export function reads(e: ReviewEntry): string {
   if (st === 'limited') return waitWords('limit', e.wait?.until);
   if (st === 'signedout') return waitWords('sign_in');
   const base = LOOK[st][1];
-  if (st === 'reviewing') return codeDone(e) || base;
+  if (st === 'reviewing') return [codeDone(e) || base, e.on].filter(Boolean).join(' · ');
   return [base, tally(e)].filter(Boolean).join(' · ');
 }
 
@@ -147,6 +147,7 @@ export function standing(e: ReviewEntry, job: JobState | null = null): Standing 
     const done = codeDone(e);
     if (done) bits.push(done);
     else if (n) bits.push(`${plural(n, 'reviewer')} on it`);
+    if (e.on) bits.push(e.on);
     return { phase: 'drafting', status: { detail: bits.join(' · ') } };
   }
   if (st === 'waiting') {
@@ -183,7 +184,7 @@ export function line(e: ReviewEntry): string {
     .map((a) => askerName(a))
     .join(', ');
   const title = clip((e.title ?? '').replace(KIND, ''), 40);
-  const told = look(e) === 'reviewing' ? codeDone(e) : tally(e);
+  const told = look(e) === 'reviewing' ? [codeDone(e), e.on].filter(Boolean).join(' · ') : tally(e);
   return `- ${[`${pr} ${title}`.trim(), told, names ? `for ${names}` : ''].filter(Boolean).join(' · ')}`;
 }
 

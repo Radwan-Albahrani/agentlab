@@ -311,6 +311,8 @@ export class RemoteTransport implements Transport {
     try {
       return (await this.read({ op: 'checkSetup' })) as Problem[];
     } catch (error) {
+      // still connecting after a restart: it couldn't be checked, which is no problem of its own
+      if (error instanceof Error && error.name === 'ChannelAway') return [];
       return [[`${this.APP} (${this.id}) is not connected`, `See Channels on the hub: ${String(error)}`]];
     }
   }

@@ -11,6 +11,7 @@ import { pyStr as str } from '@agentlab/platform/utils/json';
 import { longText } from '#tests/backend/support/companion/long-text.ts';
 import '#tests/backend/support/companion/helpers-decisions.ts'; // the Slack transport for the Slack-only features
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
+import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 
 const KEY = '2026-11-01';
 const POSTED_TS = (Date.now() / 1000 + 50).toFixed(6); // after the uploads below, before any ready.json is stamped
@@ -25,6 +26,7 @@ beforeEach(async () => {
   spyOn(time, 'pause').mockResolvedValue(undefined);
   spyOn(Bun, 'sleep').mockResolvedValue(undefined);
   spyOn(t3, 'startThread').mockResolvedValue(['T_REV', '']);
+  spyOn(t3, 'snapshot').mockResolvedValue(aSnapshot('completed'));
   drafts.refused.clear();
   bot.conversations = {
     ...originals.conversations,

@@ -12,7 +12,7 @@ import { and, eq } from 'drizzle-orm';
 import { VACATION_DIGEST_VIA, VACATION_TEAM_VIA, VACATION_VIA } from '@agentlab/core/vacation-rules';
 import { events, meta } from '@agentlab/platform/companion/tables';
 import { COMP } from '#tests/backend/support/companion/env.ts';
-import { aTask } from '#tests/backend/support/companion/helpers-tasks.ts';
+import { aSnapshot, aTask } from '#tests/backend/support/companion/helpers-tasks.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { chatState, ChatStateService } from '#backend/src/features/chat-state/index.ts';
 import { useService } from '#backend/src/core/companion-runtime.ts';
@@ -28,6 +28,22 @@ beforeEach(async () => {
   COMP.db.delete(schema.tasks).run(); // the first run reads all there are, also what another file left
   COMP.db.delete(meta).where(eq(meta.key, CATCH_UP)).run();
   COMP.markDone(CATCH_UP); // the first run's catch-up has its own tests
+  waiting = null;
+  spyOn(t3, 'snapshot').mockImplementation(() => Promise.resolve({ ...aSnapshot('completed'), waiting }));
+});
+
+let waiting: t3.Snapshot['waiting'] = null;
+
+test('a chat that waits for something stays active, and is settled once the wait is over', async () => {
+  const task = chatting('T_W');
+  waiting = { kind: 'helper', label: 'the phone tests', since: Date.now() };
+  machine.endTurn(task, 'answered');
+  await settled();
+  await chatState.reconcile();
+  expect(chatsSettled).toEqual([]);
+  waiting = null;
+  await chatState.reconcile();
+  expect(chatsSettled).toEqual(['T_W']);
 });
 
 // A task with a T3 chat that the manager follows, in the middle of a turn.

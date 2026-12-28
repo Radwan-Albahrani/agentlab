@@ -2,25 +2,22 @@
 // How the newest run ended (finished, a restart's cut, its owner's stop) is @agentlab/t3's reading of these facts.
 import { and, desc, eq, gte, inArray, not, notInArray, sql } from 'drizzle-orm';
 import { Effect } from 'effect';
-import { SECOND_MS } from '@agentlab/platform/utils/time';
 import {
   dbError,
   epochMs,
   field,
   isHeld,
   query,
-  remoteHelpers,
   SETTLED,
   stamp,
   startedBy,
-  textOf,
   typedInT3,
   type T3,
   type T3DbError,
 } from './index.ts';
 import { limitStops } from './stopped.ts';
-import { Message, ProviderThread, Run, Subagent, Thread } from './schema.ts';
-import { NATIVE_AGENT, subagentBusy } from './subagents.ts';
+import { Message, Run, Thread } from './schema.ts';
+import { waitsOf, type Waiting } from './waiting.ts';
 
 export interface TurnRead {
   ran: boolean; // the chat has a run at all
@@ -32,35 +29,13 @@ export interface TurnRead {
   continuation: boolean; // it is T3's own continuation of a run its restart cut
   byOwner: boolean; // it was asked by a message the owner typed in T3
   going: { thread: string; status: string }[]; // runs going in the chat and the chats it started
-  awaiting: boolean; // its turn finished, but a command it left in the background wakes it when done
+  waiting: Waiting | null; // nothing runs, yet it still waits for something (waiting.ts)
   activity: number; // the newest change, run or message in the chat or its children (epoch ms, 0: none)
   gone: '' | 'archived' | 'deleted'; // the chat is out of the owner's T3
 }
 
-const WAKE_MS = 60_000; // a finished helper's lead is woken within this
-
-// Whether T3 lists background work the chat waits on, or just took the last of it off (it wakes the chat next).
-// A command the chat doesn't wait on (a server it left running) is marked so.
-function awaits(db: T3, thread: string, ended: number, now: number) {
-  return Effect.gen(function* awaits() {
-    const rows = yield* query(() =>
-      db
-        .select({ payload: ProviderThread.payload })
-        .from(ProviderThread)
-        .where(eq(ProviderThread.threadId, thread))
-        .all(),
-    );
-    return rows.some(({ payload }) => {
-      const left = Array.isArray(payload['pendingBackgroundTasks']) ? payload['pendingBackgroundTasks'] : [];
-      if (left.length) return left.some((task: { awaited?: unknown }) => task.awaited !== false);
-      const changed = epochMs(payload['updatedAt']);
-      return changed > ended + SECOND_MS && now - changed < WAKE_MS;
-    });
-  });
-}
-
-// The chat's turn now.
-export function readTurn(db: T3, thread: string, now = Date.now()): Effect.Effect<TurnRead, T3DbError> {
+// The chat's turn now. restart: when the running T3 server started (0: unknown).
+export function readTurn(db: T3, thread: string, now = Date.now(), restart = 0): Effect.Effect<TurnRead, T3DbError> {
   return Effect.gen(function* readTurn() {
     const chat = yield* query(() =>
       db
@@ -105,12 +80,9 @@ export function readTurn(db: T3, thread: string, now = Date.now()): Effect.Effec
         .limit(1)
         .get(),
     );
+    const waits = going.length ? undefined : yield* waitsOf(db, thread, { now, restart });
     // A lead that finished its turn while a helper it handed work to still works is woken by it: its turn goes on
-    if (!going.length && newest?.status === 'completed') {
-      going.push(...(yield* helping(db, thread, kids, epochMs(newest.ended), now)));
-    }
-    const awaiting =
-      !going.length && newest?.status === 'completed' && (yield* awaits(db, thread, epochMs(newest.ended), now));
+    going.push(...(waits?.helpers.map((h) => ({ thread: h.thread, status: 'running' })) ?? []));
     const message = newest?.message;
     const byOwner = message
       ? (yield* query(() =>
@@ -137,56 +109,10 @@ export function readTurn(db: T3, thread: string, now = Date.now()): Effect.Effec
       continuation: Boolean(newest?.continuation),
       byOwner,
       going,
-      awaiting,
+      waiting: going.length ? null : (waits?.waiting ?? null),
       activity: yield* activityOf(db, threads),
       gone,
     };
-  });
-}
-
-// The helpers the lead still waits on with no run of theirs going: one T3 has no result of yet (it ended its turn to wait
-// on work of its own), a Claude subagent not heard from, and one whose run ended after the lead's own and has not woken
-// it yet.
-function helping(db: T3, thread: string, kids: string[], ended: number, now: number) {
-  return Effect.gen(function* helping() {
-    const remote = (yield* remoteHelpers(db, [thread], now))
-      .filter((r) => r.running || (epochMs(r.completedAt) > ended && now - epochMs(r.completedAt) < WAKE_MS))
-      .map((r) => ({ thread: r.thread, status: 'running' }));
-    if (!kids.length) return remote;
-    const rows = yield* query(() =>
-      db
-        .select({ id: Thread.threadId, updated: Thread.updatedAt })
-        .from(Thread)
-        .where(inArray(Thread.threadId, kids))
-        .all(),
-    );
-    const reported = rows.some((r) => NATIVE_AGENT.test(r.id))
-      ? (yield* query(() =>
-          db
-            .select({ text: textOf(Message.payload) })
-            .from(Message)
-            .where(and(eq(Message.threadId, thread), eq(Message.role, 'user')))
-            .all(),
-        )).map((r) => r.text ?? '')
-      : [];
-    const done = yield* query(() =>
-      db.select({ thread: Run.threadId, done: Run.completedAt }).from(Run).where(inArray(Run.threadId, kids)).all(),
-    );
-    const working = new Set(
-      (yield* query(() =>
-        db
-          .select({ id: Subagent.childThreadId })
-          .from(Subagent)
-          .where(and(eq(Subagent.threadId, thread), eq(Subagent.origin, 'app_owned'), eq(Subagent.status, 'running')))
-          .all(),
-      )).map((s) => s.id),
-    );
-    const waking = (id: string) =>
-      done.some((r) => r.thread === id && epochMs(r.done) > ended && now - epochMs(r.done) < WAKE_MS);
-    const local = rows
-      .filter((r) => working.has(r.id) || subagentBusy(r.id, r.updated, reported, now) || waking(r.id))
-      .map((r) => ({ thread: r.id, status: 'running' }));
-    return [...local, ...remote];
   });
 }
 

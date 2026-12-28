@@ -145,6 +145,14 @@ class World implements Chats {
     return Promise.resolve(this.live.has(thread));
   }
 
+  waits = 0; // looks that still find the chat waiting for something
+
+  waiting() {
+    const waiting = this.waits > 0;
+    if (waiting) this.waits -= 1;
+    return Promise.resolve(waiting ? { kind: 'helper' as const, label: 'a helper', since: 0 } : null);
+  }
+
   // what Docket runs use of T3, not mentions
   startKeyed(): Promise<{ thread: string }> {
     return Promise.reject(new Error('mentions never start a keyed chat'));
@@ -423,6 +431,42 @@ describe('mention runs', () => {
       extra: { reason: 'the chat ended without an answer' },
     });
     expect(w.settled).toEqual(['t1']);
+  });
+
+  test('a chat that waits for something is neither reminded nor failed until it has ended', async () => {
+    const w = new World();
+    const run = w.run(mention('m1', { companion: undefined }));
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    w.waits = 4;
+    w.end('t1', 'm1');
+    await until(
+      () => w.waits,
+      (n) => n === 0,
+    );
+    expect(w.reports.at(-1)?.state).not.toBe('failed');
+    await until(
+      () => w.sent.length,
+      (n) => n === 1,
+    );
+    w.end('t1', 'm1', 'Here it is.');
+    await run;
+    expect(w.reports.at(-1)?.state).not.toBe('failed');
+  });
+
+  test('a reply handed over is posted though its chat still waits for something', async () => {
+    const w = new World();
+    const run = w.run(mention('m1', { companion: undefined }));
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    w.waits = Number.POSITIVE_INFINITY; // it watches a pull request, say
+    w.end('t1', 'm1', 'Here it is.');
+    await run;
+    expect([w.reports.at(-1)?.state, w.sent.length]).toEqual(['answered', 0]);
   });
 
   test('a run waits for a usage limit to lift', async () => {

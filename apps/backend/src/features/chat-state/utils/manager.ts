@@ -160,6 +160,7 @@ async function decide(thread: string, st: t3.ChatState | undefined, by: By, wait
     return;
   }
   if (!(await idle(thread, wait))) return;
+  if (want.state === 'settled' && (await t3.snapshot(thread, '9999')).waiting) return; // looked at again later
   // the wait for an idle chat may have been long: a record that moved on meanwhile is the next phase change's to follow
   const now = resolvers.get(row.ownerType)?.(row.ownerKey);
   if (now?.sig !== want.sig || now.state !== want.state) return;

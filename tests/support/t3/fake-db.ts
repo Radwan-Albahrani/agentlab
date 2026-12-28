@@ -19,6 +19,8 @@ create table orchestration_v2_projection_runtime_requests (runtime_request_id te
   kind text, status text, created_at text, payload_json text not null);
 create table orchestration_v2_projection_turn_items (turn_item_id text primary key, thread_id text not null,
   run_id text, ordinal integer, type text, status text, payload_json text not null);
+create table scheduled_tasks (task_id text primary key, thread_id text, enabled integer, title text, next_run_at text);
+create table peer_environment_links (environment_id text primary key, last_reached_at text, last_error text);
 `;
 
 export interface FakeMessage {
