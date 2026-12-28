@@ -263,6 +263,21 @@ describe('stalls', () => {
     expect(records()).toMatchObject([{ why: 'stall', limit: 0 }]);
   });
 
+  test('a small cgroup that waits for memory another filled does not pay for it', () => {
+    group(AGENT, { current: GIB, full: 60 });
+    addProcess({ pid: 10, sid: 10, gb: 0.1 });
+    group('docker-def456def456.scope', { current: 15 * GIB });
+    addProcess({ pid: 20, sid: 20, gb: 3 }, 'docker-def456def456.scope');
+    addProcess({ pid: 30, sid: 30, gb: 2 }, 'docker-def456def456.scope');
+    expect(signalled(run('tick; tick; tick'))).toEqual(['kill -TERM 20']);
+  });
+
+  test('a job too small to help is never ended for a stall', () => {
+    group(AGENT, { current: 3 * GIB, full: 60 });
+    addProcess({ pid: 10, sid: 10, gb: 0.01 });
+    expect(signalled(run('tick; tick; tick'))).toEqual([]);
+  });
+
   test('one bad check is no stall', () => {
     group(AGENT, { current: 3 * GIB, full: 60 });
     addProcess({ pid: 10, sid: 10, gb: 1 });

@@ -27,6 +27,7 @@ COOLDOWN=30    # after a kill the pressure averages still show the old stall
 TERM_WAIT=5
 GIB=1073741824
 LIFT=$((3 * GIB))
+WORTH=$((GIB / 2)) # ending a smaller job for a stall gives nothing back
 PAGE=${PAGE:-4096}
 
 shopt -s nullglob extglob
@@ -333,6 +334,21 @@ end_over() {
   done
 }
 
+# $1 why (stall or host), $2 bytes: ends the biggest job of the cgroups holding at least that much. A small one must not
+# pay for a stall that is someone else's.
+end_biggest() {
+  local cg most=$((WORTH - 1)) pick='' picked=''
+  for cg in "${targets[@]}"; do
+    anon_of "$cg"
+    ((anon >= $2)) || continue
+    scan "$cg"
+    if biggest && ((bytes > most)); then most=$bytes pick=$cg picked=$job; fi
+  done
+  [[ -n $pick ]] || return 0
+  scan "$pick"
+  [[ -n ${job_members[$picked]} ]] && end_job "$pick" "$picked" "$1" 0
+}
+
 tick() {
   local cg targets
   restore_limit
@@ -344,24 +360,17 @@ tick() {
   for cg in "${targets[@]}"; do
     [[ -r $cg/memory.pressure ]] || continue
     stalled "$cg" "$cg/memory.pressure" "$CG_FULL" || continue
-    scan "$cg"
-    biggest && end_job "$cg" "$job" stall 0
+    memory_of "$cg"
+    anon_of "$cg"
+    # one that holds little waits for memory the others filled
+    ((anon < memory / 8)) || targets=("$cg")
+    end_biggest stall $((memory / 8))
     return 0
   done
 
   stalled host "$PROC/pressure/memory" "$HOST_FULL" || return 0
-  # only from a cgroup that is using a lot: a small job must not pay for a stall that is someone else's
-  local most=0 pick='' picked=''
   host_memory
-  for cg in "${targets[@]}"; do
-    anon_of "$cg"
-    ((anon >= ram / 4)) || continue
-    scan "$cg"
-    if biggest && ((bytes > most)); then most=$bytes pick=$cg picked=$job; fi
-  done
-  [[ -n $pick ]] || return 0
-  scan "$pick"
-  [[ -n ${job_members[$picked]} ]] && end_job "$pick" "$picked" host 0
+  end_biggest host $((ram / 4))
 }
 
 main() {

@@ -1950,7 +1950,9 @@ unit in `agentlab.slice`. It runs when memory is short: bash builtins only, `OOM
   the host has under 10% available. That is looked at every second, and one job is ended at a time. A size is a hard
   limit.
 - A cgroup whose `memory.pressure` `full avg10` is above 40 at 3 checks in a row loses its biggest job. When the whole
-  host's is above 50, the biggest job of a cgroup holding at least a quarter of the host's RAM is ended. After any kill
+  host's is above 50, the biggest job of a cgroup holding at least a quarter of the host's RAM is ended. A stalled
+  cgroup holding under an eighth of its limit is waiting for memory others filled, so the biggest job among those holding
+  more is ended instead. A job under 512 MiB is never ended for a stall: it gives nothing back. After any kill
   neither check acts for 30 s. Jobs are chosen by memory, never by `oom_score_adj`.
 - A process that cannot finish dying gets 3 GiB more for up to 10 s on every limit in its way: its container's
   `memory.max` and `memory.high`, and the slice's above them (one big agent's limit is the slice's own). All old values
