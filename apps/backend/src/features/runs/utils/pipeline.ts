@@ -531,7 +531,7 @@ export function messageOf(d: PipelineDeps, runId: string, run: Loaded, e: Owes):
       const change =
         stage === 'pr_open'
           ? `, then write ${folder(d, runId)}/card.json again with every step and end your turn.`
-          : `${handBack(d, runId, run.facts)}`;
+          : handBack(d, runId, run.facts);
       return (
         `The owner commented on ${key}: ${e.text}\n\n` +
         `If it asks for a change: make it here${change}\n` +

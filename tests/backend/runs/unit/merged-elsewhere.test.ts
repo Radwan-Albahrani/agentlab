@@ -35,8 +35,9 @@ async function ends(w: World, within = '1 minute' as '1 minute' | '2 minutes'): 
   expect(w.t3.sent('t1')).toHaveLength(sent);
 }
 
-const stopped = (w: World) =>
+function stopped(w: World): void {
   companion(w, 'run1-a1-r0-review', { type: 'withdraw' }, { problem: 'the owner stopped the review' });
+}
 
 describe('a PR merged on GitHub', () => {
   test('ends a run in the companion’s review, and withdraws it', async () => {
