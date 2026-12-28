@@ -33,8 +33,9 @@ It sees only your message and its own machine, so the message has all of this:
 - "Work only in your own worktree, never the main checkout: fetch the PR's head and check it out there. Follow this
   machine's own instructions and QA kit for testing the app. Look for a finished build with `shared-build` before
   building."
-- "One phone run at a time: `mkdir /tmp/phone-qa` takes the phone. While that fails, wait; a folder older than an hour
-  was left behind, so remove it. At the end run `android-emulator stop` and `rmdir /tmp/phone-qa`."
+- "One phone run at a time: `mkdir /tmp/phone-qa` takes the phone. While that fails, or an emulator someone else
+  started is busy, wait; a folder older than an hour was left behind, so remove it. At the end stop only the emulator
+  you started and `rmdir /tmp/phone-qa`."
 - "Post nothing to GitHub or any chat. Change no product code. Use only local stubs and test accounts, never a real
   service. Remove what you made."
 - "A claim passes only when you used the app and LOOKED at the screen: pass, fail (steps and what happened), blocked
@@ -51,9 +52,32 @@ three at most. The child is told:
 > For each picture: `convert shot.png -resize 320x -quality 30 <name>.webp` (6 KB at most; lower the quality until it
 > fits), then end your report with one line per picture: `PICTURE <name>.webp <sha256sum> <base64 -w0>`.
 
-You write each line's base64 into a file with your Write tool, run `base64 -d` on it into your box folder and compare
-`sha256sum`. A mismatch: ask the child once to send it again, smaller; else write that the picture did not arrive and
-keep the claim's result. A child on this machine saves the screenshot into the box folder itself.
+Never retype the base64 yourself: a copy by hand comes out wrong. Once the child has reported, T3's own database here
+holds its exact words. This writes each picture whose sha256 matches into your box folder:
+
+```sh
+python3 -I - <your box folder> <<'EOF'
+import base64, hashlib, json, os, re, sqlite3, sys
+db = os.path.expanduser(os.environ.get('T3CODE_HOME', '~/.t3')) + '/userdata/statev2.sqlite'
+rows = sqlite3.connect(f'file:{db}?mode=ro', uri=True).execute(
+    'select payload_json from orchestration_v2_projection_subagents where thread_id = ?',
+    [os.environ['T3CODE_THREAD_ID']])
+for (row,) in rows:
+    report = json.loads(row).get('result') or ''
+    for name, sha, data in re.findall(r'PICTURE ([\w-]+\.webp) ([0-9a-f]{64}) ([A-Za-z0-9+/=]+)', report):
+        try:
+            picture = base64.b64decode(data, validate=True)
+        except ValueError:
+            picture = b''
+        ok = hashlib.sha256(picture).hexdigest() == sha
+        if ok:
+            open(os.path.join(sys.argv[1], name), 'wb').write(picture)
+        print(name, len(picture), 'saved' if ok else 'BROKEN')
+EOF
+```
+
+`BROKEN` (the child copied it wrong): ask it once to send that one again, smaller; else write that the picture did not
+arrive and keep the claim's result. A child on this machine saves the screenshot into the box folder itself.
 
 ## What a phone run cannot show
 

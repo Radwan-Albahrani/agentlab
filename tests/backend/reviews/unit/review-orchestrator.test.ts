@@ -380,7 +380,8 @@ describe('phone claims', () => {
       'no emulator',
       'mkdir /tmp/phone-qa',
       '(agentlab:review)',
-      'base64 -d',
+      'orchestration_v2_projection_subagents',
+      "os.environ['T3CODE_THREAD_ID']",
       'real push',
     ])
       expect(text).toContain(part);
