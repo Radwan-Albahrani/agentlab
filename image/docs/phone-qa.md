@@ -20,7 +20,8 @@ phone claims "not run", with why. When a machine worked, write its `Phone QA:` l
 ## When
 
 Start it as soon as nothing blocks, together with the setup child; it needs no web copy. The 10-minute limit of the
-other groups is not its limit: it has 45 minutes, after which its open claims are "not run", with why. Wait for its
+other groups is not its limit: it has 45 minutes from when the app is on its phone, after which its open claims are "not
+run", with why. Waiting for room and a native build come on top (a build can take 30 minutes and more). Wait for its
 report before review.json.
 
 ## What a child on a linked machine gets
@@ -32,10 +33,18 @@ It sees only your message and its own machine, so the message has all of this:
 - "Check `android-emulator available` first; when it fails, end at once with `no emulator` and why."
 - "Work only in your own worktree, never the main checkout: fetch the PR's head and check it out there. Follow this
   machine's own instructions and QA kit for testing the app. Look for a finished build with `shared-build` before
-  building."
-- "One phone run at a time: `mkdir /tmp/phone-qa` takes the phone. While that fails, or an emulator someone else
-  started is busy, wait; a folder older than an hour was left behind, so remove it. At the end stop only the emulator
-  you started and `rmdir /tmp/phone-qa`."
+  building. No build fits the PR's native code: start one at once, in the background with no time limit on the command,
+  prepare the rest meanwhile, and hand the finished build to `shared-build`. A slow build is not a reason to stop."
+- "Take a phone of your own: `android-emulator take --wait` prints its serial. Use `adb -s <serial>` on every call,
+  a Metro port of your own, and run a Gradle build as `android-emulator build-lock <command>`. At the end run
+  `android-emulator give <serial>`, with the serial written out. A repository's own QA kit may start its phones itself
+  instead, on ports and names of its own."
+- "Only if `take` is not a command there (an older agentlab): up to three phone runs at a time, each with an emulator,
+  AVD name and ports of its own. Take the first place that `mkdir /tmp/phone-qa-1`, `-2` or `-3` gives you, once 10 GB
+  is free inside the container's limit (`memory.max` less `memory.current` plus `inactive_file` of `memory.stat`, in
+  `/sys/fs/cgroup`). Someone else's running emulator is no reason to wait. Only while all three are taken or memory is
+  short, try again every few seconds, preparing the rest meanwhile (a folder older than two hours was left behind, so
+  remove it). At the end stop only your emulator and `rmdir` your place."
 - "Test on a phone made for this run (an emulator of its own), never one that was there before: its apps, data,
   sign-ins and snapshots are someone's. Never uninstall, clear or replace an app you did not install. Undo what you
   changed on the machine, such as a blocked network, before you stop the emulator."
@@ -43,7 +52,8 @@ It sees only your message and its own machine, so the message has all of this:
   service. Remove what you made."
 - "A claim passes only when you used the app and LOOKED at the screen: pass, fail (steps and what happened), blocked
   or not run (why). A test or reading the code is not a pass."
-- "Finish within 45 minutes with what you have, and report the minutes each step took."
+- "Finish within 45 minutes of the app being on your phone, with what you have, and report the minutes each step took.
+  Do the claims most likely to fail first."
 - The pictures part below, word for word.
 - The last line `(agentlab:review)`.
 

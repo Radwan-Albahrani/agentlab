@@ -1,4 +1,22 @@
 #!/bin/sh
-# adb from the shared SDK; each call counts as use, so the idle emulator reaper leaves a phone that's being driven.
-mkdir -p "${HOME}/.local/state" && touch "${HOME}/.local/state/android-used"
+# adb from the shared SDK; each call counts as use, so the idle reaper leaves a phone that's being driven.
+# the phone a call names (adb's own -s, else ANDROID_SERIAL), so one busy phone doesn't keep the others up
+named() {
+  while [ $# -gt 1 ]; do
+    case $1 in
+      -s) echo "$2"; return ;;
+      -t | -H | -P | -L) shift 2 ;;
+      -*) shift ;;
+      *) break ;;
+    esac
+  done
+  echo "${ANDROID_SERIAL:-}"
+}
+serial=$(named "$@")
+case ${serial} in
+  */*) used=android-used ;;
+  emulator-*) used=android-used-${serial} ;;
+  *) used=android-used ;;
+esac
+mkdir -p "${HOME}/.local/state" && touch "${HOME}/.local/state/${used}"
 exec "${ANDROID_SDK_ROOT:-/opt/android-sdk}/platform-tools/adb" "$@"

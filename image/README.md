@@ -82,9 +82,10 @@ doesn't save those signed in through `connector-headers`, nor local servers: the
 `notify "<text>"` (`skills/notify`, `notify --help`) pushes a short note to the agent's own owner, on their iPhone and
 browsers, through the Accounts app and the hub.
 
-Commands for the agents: `android-emulator` (start/stop/status/wipe) and `companion` (list/status/logs/test/restart/
-stop/start the companions whose code lives in `/workspace/companions/<name>`; start/stop/restart are requests the
-host's watcher answers through `~/.agentlab/requests/` and `~/.agentlab/results/`).
+Commands for the agents: `android-emulator` (start/stop/status/wipe for the shared phone; take/give for a phone of a
+chat's own, as many as free memory and CPUs allow; build-lock for one native build at a time) and `companion`
+(list/status/logs/test/restart/stop/start the companions whose code lives in `/workspace/companions/<name>`;
+start/stop/restart are requests the host's watcher answers through `~/.agentlab/requests/` and `~/.agentlab/results/`).
 
 `shared-build get|put|release|drop|list` hands a finished build (one file) to agentlab and fetches it again by a hash of
 the source, through the Accounts app and Docket (`docs/architecture.md`, "Shared builds"). `--repo` defaults to the
