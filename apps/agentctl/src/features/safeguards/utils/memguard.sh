@@ -43,6 +43,7 @@ read_stat() {
   { IFS= read -r -d '' line <"$PROC/$1/stat"; } 2>/dev/null
   [[ -n $line ]] || return 1
   comm=${line#*\(} comm=${comm%\)*}
+  # shellcheck disable=SC2206 # split on purpose: only numbers and a letter
   local fields=(${line##*\) })
   state=${fields[0]} sid=${fields[3]} start=${fields[19]}
 }
@@ -127,7 +128,7 @@ scan() {
 # the biggest job of the last scan, into `job` and `bytes`
 biggest() {
   local s
-  job= bytes=0
+  job='' bytes=0
   for s in "${!job_bytes[@]}"; do
     ((job_bytes[$s] > bytes)) && job=$s bytes=${job_bytes[$s]}
   done
@@ -156,7 +157,7 @@ cap_of() {
 
 # $1 pid: its program and the script or task it runs, never other arguments (they may hold secrets)
 command_of() {
-  local argv=() arg last= words=0
+  local argv=() arg last='' words=0
   { mapfile -d '' -t argv <"$PROC/$1/cmdline"; } 2>/dev/null
   command=${argv[0]%% *} command=${command##*/} command=${command//[^A-Za-z0-9._+-]/}
   for arg in "${argv[@]:1}"; do
@@ -196,7 +197,7 @@ restore_limit() {
   [[ -s $STATE/lift ]] || return 0
   mapfile -t lines <"$STATE/lift"
   for ((i = ${#lines[@]} - 1; i >= 0; i--)); do
-    entry=(${lines[i]}) # file, old value, raised value
+    read -ra entry <<<"${lines[i]}" # file, old value, raised value
     read_value "${entry[0]}"
     [[ -n $value && $value == "${entry[2]}" ]] || continue
     if echo "${entry[1]}" >"${entry[0]}"; then
@@ -212,7 +213,7 @@ restore_limit() {
 # $1 a cgroup: a process too deep in reclaim to die gets room to exit. Every limit in its way is raised, the slice's
 # above it first (a `max` one is left as it is), after all the old values are written down.
 lift_limit() {
-  local file raised record= _
+  local file raised record='' _
   [[ ! -s $STATE/lift ]] || return 0 # one not yet put back: its old values must not be written over
   for file in "$SLICE/memory.max" "$SLICE/memory.high" "$1/memory.max" "$1/memory.high"; do
     read_value "$file"
@@ -237,7 +238,7 @@ survivors() {
 # $1 a cgroup, $2 a job of its last scan, $3 why (cap, stall or host), $4 its cap or 0
 end_job() {
   local cg=$1 job=$2 why=$3 cap=$4
-  local members=${job_members[$job]} total=${job_bytes[$job]} top=${job_top[$job]} member left=() waited
+  local members=${job_members[$job]} total=${job_bytes[$job]} top=${job_top[$job]} member left=()
   command_of "$top"
   thread_of "$top"
   [[ -n $thread ]] || thread_of "$job" # the session's leader, the tool's shell, when the process cleared its own
@@ -256,7 +257,7 @@ end_job() {
     survivors
     if ((${#left[@]})); then
       lift_limit "$cg"
-      for waited in {1..10}; do
+      for _ in {1..10}; do
         survivors
         ((${#left[@]})) || break
         nap 1
@@ -314,7 +315,7 @@ tick() {
 
   stalled host "$PROC/pressure/memory" "$HOST_FULL" || return 0
   # only from a cgroup that is using a lot: a small job must not pay for a stall that is someone else's
-  local most=0 pick= picked=
+  local most=0 pick='' picked=''
   host_memory
   for cg in "${targets[@]}"; do
     anon_of "$cg"
