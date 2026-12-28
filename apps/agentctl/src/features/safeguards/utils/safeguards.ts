@@ -29,7 +29,11 @@ export const files = {
   fstrimService: '/etc/systemd/system/agentlab-fstrim.service',
   fstrimTimer: '/etc/systemd/system/agentlab-fstrim.timer',
   fstrimLog: '/var/log/agentlab-fstrim.log',
+  memguardScript: '/usr/local/sbin/agentlab-memguard',
+  memguardService: '/etc/systemd/system/agentlab-memguard.service',
   // what an admin made by hand before agentlab owned these; apply replaces them
+  handMemguardService: '/etc/systemd/system/homelab-memguard.service',
+  handMemguardScript: '/usr/local/sbin/homelab-memguard',
   handTimer: '/etc/systemd/system/homelab-autoheal.timer',
   handService: '/etc/systemd/system/homelab-autoheal.service',
   handScript: '/usr/local/sbin/homelab-autoheal',

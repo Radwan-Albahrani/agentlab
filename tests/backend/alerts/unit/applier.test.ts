@@ -765,6 +765,54 @@ describe('the disk budget and agents disks', () => {
   });
 });
 
+describe('jobs the memory guard ended', () => {
+  const CID = 'ab12cd34ef56';
+  const dirs: string[] = [];
+  afterAll(() => {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  });
+
+  test('the agent is told in the job’s chat each time, told off on a repeat; admins get one quiet alert', async () => {
+    const fake = fakeHost();
+    dirs.push(fake.host.paths.data);
+    fake.answer = (cmd) =>
+      cmd[1] === 'ps'
+        ? { code: 0, out: cmd.some((c) => c.endsWith('agentlab-agent-sara')) ? `${CID}\n` : 'other\n' }
+        : accountsAnswer({ chat: 'job-chat', own: false });
+    mkdirSync(fake.host.paths.watch, { recursive: true });
+    const t = T0;
+    const kill = (at: number): void => {
+      appendFileSync(
+        join(fake.host.paths.watch, 'memguard.jsonl'),
+        `${JSON.stringify({ at: at / 1000, cgroup: `docker-${CID}ff.scope`, command: 'bun sync.ts', bytes: 7 * 2 ** 30, limit: 6 * 2 ** 30, why: 'cap', thread: 'job-chat' })}\n`,
+      );
+    };
+    const told = (): { chat: string; text: string }[] =>
+      fake.calls
+        .filter((c) => c.cmd.at(-1)?.endsWith('/api/t3/notice'))
+        .map((c) => JSON.parse(c.cmd[c.cmd.indexOf('--data-binary') + 1] ?? '{}') as { chat: string; text: string });
+
+    kill(t);
+    const first = await check(fake.host, NO_MEMORY, t);
+    expect(first.map((n) => [n.key, n.title, n.quiet])).toEqual([
+      ['memory:job:sara', 'sara (agent): a job was ended for its memory', true],
+    ]);
+    expect(told().map((ask) => ask.chat)).toEqual(['job-chat']);
+    expect(told()[0]?.text).toContain('ended `bun sync.ts`: it used 7.0 GB of memory, and one job may use 6.0 GB.');
+    expect(told()[0]?.text).toContain('`docker run --memory` does not limit anything');
+
+    kill(t + MINUTE_MS);
+    expect(await check(fake.host, NO_MEMORY, t + MINUTE_MS)).toEqual([]); // the same incident
+    expect(told()).toHaveLength(2);
+    expect(told()[1]?.text).toContain('ended `bun sync.ts` again');
+    expect(told()[1]?.text).toContain('Do not run it again as it is');
+
+    for (let m = 2; m < 10; m++) expect(await check(fake.host, NO_MEMORY, t + m * MINUTE_MS)).toEqual([]);
+    expect(load(fake.host).machines['memory:job:sara']).toBeUndefined();
+    expect(told()).toHaveLength(2);
+  });
+});
+
 describe('the server stalling under its VM', () => {
   // A /proc under the fake host's data: a balloon counter, the pressure files and, while `frozen`, one process of
   // agentlab's in D. The same folder is rewritten between looks.

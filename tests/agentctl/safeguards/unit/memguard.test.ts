@@ -1,0 +1,278 @@
+// The memory guard (memguard.sh) over a fake /proc and cgroup tree: the script is sourced, with `kill` and `nap`
+// replaced, so nothing is ever signalled and nothing waits.
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const SCRIPT = join(import.meta.dirname, '../../../../apps/agentctl/src/features/safeguards/utils/memguard.sh');
+const GIB = 1024 ** 3;
+const PAGE = 4096;
+
+let root: string;
+const proc = (): string => join(root, 'proc');
+const slice = (): string => join(root, 'slice');
+const AGENT = 'docker-abc123abc123.scope';
+const cg = (name = AGENT): string => join(slice(), name);
+
+interface Process {
+  pid: number;
+  sid: number;
+  comm?: string;
+  gb?: number; // anonymous memory
+  argv?: string[];
+  env?: string[];
+  start?: number;
+  state?: string;
+}
+
+function stat({ pid, sid, comm = 'bun', start = 1000 + pid, state = 'S' }: Process): string {
+  // state ppid pgrp session ... starttime (field 22)
+  return `${pid} (${comm}) ${state} 1 ${sid} ${sid} ${'0 '.repeat(15)}${start} 0 0\n`;
+}
+
+function addProcess(p: Process, group = AGENT): void {
+  const dir = join(proc(), String(p.pid));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'stat'), stat(p));
+  const pages = Math.round(((p.gb ?? 0.01) * GIB) / PAGE);
+  writeFileSync(join(dir, 'statm'), `999999 ${pages + 100} 100 1 0 1 0\n`);
+  writeFileSync(join(dir, 'cmdline'), (p.argv ?? ['bun']).map((a) => `${a}\0`).join(''));
+  writeFileSync(join(dir, 'environ'), (p.env ?? []).map((a) => `${a}\0`).join(''));
+  mkdirSync(cg(group), { recursive: true });
+  writeFileSync(join(cg(group), 'cgroup.procs'), `${p.pid}\n`, { flag: 'a' });
+}
+
+function group(name: string, { current = 10 * GIB, max = 18 * GIB, full = 0 } = {}): void {
+  mkdirSync(cg(name), { recursive: true });
+  writeFileSync(join(cg(name), 'memory.stat'), `anon ${current}\nfile ${max - current}\n`);
+  writeFileSync(join(cg(name), 'memory.max'), `${max}\n`);
+  writeFileSync(join(cg(name), 'memory.pressure'), `some avg10=90 x\nfull avg10=${full.toFixed(2)} avg60=0\n`);
+  writeFileSync(join(cg(name), 'cgroup.procs'), '', { flag: 'a' });
+}
+
+function hostPressure(full: number): void {
+  writeFileSync(join(proc(), 'pressure', 'memory'), `some avg10=90 x\nfull avg10=${full.toFixed(2)} avg60=0\n`);
+}
+
+// Runs `code` after sourcing the script. A signalled process is gone unless `SURVIVES` lists it.
+function run(code: string, env: Record<string, string> = {}): string {
+  const shell = `
+    source "${SCRIPT}"
+    kill() {
+      echo "kill $*"
+      [[ " $SURVIVES " == *" $2 "* ]] || { [[ $1 == -KILL || " $STUBBORN " != *" $2 "* ]] && rm -r "$PROC/$2"; }
+    }
+    nap() { echo "nap $1"; }
+    PAGE=${PAGE}
+    ${code}
+  `;
+  const got = Bun.spawnSync(['bash', '-c', shell], {
+    env: {
+      PATH: process.env['PATH'] ?? '',
+      PROC: proc(),
+      SLICE: slice(),
+      RUNTIME_DIRECTORY: join(root, 'state'),
+      KILL_LOG: join(root, 'kills.jsonl'),
+      ...env,
+    },
+  });
+  expect(got.stderr.toString()).toBe('');
+  return got.stdout.toString();
+}
+
+const records = (): Record<string, unknown>[] => {
+  try {
+    return readFileSync(join(root, 'kills.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+  } catch {
+    return [];
+  }
+};
+const signalled = (out: string): string[] => out.split('\n').filter((l) => l.startsWith('kill '));
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'memguard-'));
+  mkdirSync(join(proc(), 'pressure'), { recursive: true });
+  mkdirSync(join(root, 'state'));
+  writeFileSync(join(proc(), 'meminfo'), `MemTotal: ${32 * 1024 * 1024} kB\n`);
+  hostPressure(0);
+});
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe('the per-job cap', () => {
+  test('auto is a third of the agent’s memory, at least 4 GiB, never above it', () => {
+    group('a', { max: 18 * GIB });
+    group('b', { max: 9 * GIB });
+    group('c', { max: 3 * GIB });
+    const out = run(`for g in a b c; do cap_of "$SLICE/$g"; echo "$cap"; done`);
+    expect(out.trim().split('\n').map(Number)).toEqual([6 * GIB, 4 * GIB, 3 * GIB]);
+    expect(run(`cap_of "$SLICE/a"; echo "$cap"`, { JOB_MEMORY: '1024' }).trim()).toBe('1024');
+  });
+
+  test('a session over it is ended as one, its processes summed; others and protected ones are left', () => {
+    group(AGENT, { current: 9 * GIB });
+    // the tool call: a shell and two processes, together over 6 GiB
+    addProcess({ pid: 10, sid: 10, comm: 'bash', argv: ['/bin/bash', '-c', 'bun run check'] });
+    addProcess({
+      pid: 11,
+      sid: 10,
+      gb: 4,
+      argv: ['bun', 'scripts/sync.ts', '--token=hunter2'],
+      env: ['A=1', 'T3CODE_THREAD_ID=thread-1'],
+    });
+    addProcess({ pid: 12, sid: 10, gb: 3 });
+    // Claude with its own large memory, and another command
+    addProcess({ pid: 20, sid: 20, comm: 'claude', gb: 8 });
+    addProcess({ pid: 30, sid: 30, gb: 5 });
+
+    const out = run('tick');
+    expect(signalled(out).sort()).toEqual(['kill -TERM 10', 'kill -TERM 11', 'kill -TERM 12']);
+    expect(records()).toMatchObject([
+      {
+        cgroup: AGENT,
+        command: 'bun sync.ts',
+        why: 'cap',
+        limit: 6 * GIB,
+        thread: 'thread-1',
+      },
+    ]);
+    expect(Number(records()[0]?.['bytes'])).toBeGreaterThan(7 * GIB);
+  });
+
+  test('nothing is walked or ended while the whole cgroup is under it, or with no cap', () => {
+    group(AGENT, { current: 5 * GIB });
+    addProcess({ pid: 10, sid: 10, gb: 17 });
+    expect(signalled(run('tick'))).toEqual([]);
+    group(AGENT, { current: 17 * GIB });
+    expect(signalled(run('tick', { JOB_MEMORY: '0' }))).toEqual([]);
+  });
+
+  test('what ignores SIGTERM gets SIGKILL after the wait', () => {
+    group(AGENT);
+    addProcess({ pid: 10, sid: 10, gb: 7 });
+    const out = run('tick', { STUBBORN: '10' });
+    expect(out.split('\n').filter((l) => /^(kill|nap)/.test(l))).toEqual([
+      'kill -TERM 10',
+      'nap 5',
+      'kill -KILL 10',
+      'nap 2',
+    ]);
+  });
+
+  test('never ended: what runs the agent, agentlab’s programs and data stores', () => {
+    group(AGENT, { current: 17 * GIB });
+    const comms = [
+      'supervisord',
+      'dockerd',
+      'containerd-shim',
+      'sshd',
+      't3',
+      'claude',
+      'codex',
+      'postgres',
+      'redis-server',
+    ];
+    for (const [i, comm] of comms.entries()) addProcess({ pid: 100 + i, sid: 100 + i, comm, gb: 7 });
+    addProcess({ pid: 200, sid: 200, gb: 7, argv: ['/opt/agentlab/bun/bun', 'accounts.ts'] });
+    addProcess({ pid: 201, sid: 201, comm: 'node', gb: 7, argv: ['node', '/home/agent/.bun/bin/teamclaude'] });
+    expect(signalled(run('tick'))).toEqual([]);
+  });
+
+  test('a pid taken by another process between choosing and killing is not signalled', () => {
+    group(AGENT);
+    addProcess({ pid: 10, sid: 10, gb: 7 });
+    // the process is replaced while its command is read: same pid, another start time
+    const out = run(
+      `
+      eval "$(declare -f thread_of | sed '1s/thread_of/real_thread_of/')"
+      thread_of() { real_thread_of "$1"; printf '%s' "$REUSED" >"$PROC/10/stat"; }
+      tick`,
+      { REUSED: stat({ pid: 10, sid: 10, start: 5 }) },
+    );
+    expect(signalled(out)).toEqual([]);
+  });
+});
+
+describe('stalls', () => {
+  test('a stalling cgroup loses its biggest job by memory, after three checks, then a cool-down covers both checks', () => {
+    group(AGENT, { current: 3 * GIB, full: 60 });
+    addProcess({ pid: 10, sid: 10, gb: 1 });
+    addProcess({ pid: 20, sid: 20, gb: 2 });
+    addProcess({ pid: 30, sid: 30, gb: 0.5 });
+    hostPressure(80);
+    const out = run('tick; tick; echo two; tick; echo three; tick; tick; tick; tick');
+    expect(out.indexOf('kill')).toBeGreaterThan(out.indexOf('two'));
+    expect(signalled(out)).toEqual(['kill -TERM 20']);
+    expect(records()).toMatchObject([{ why: 'stall', limit: 0 }]);
+  });
+
+  test('one bad check is no stall', () => {
+    group(AGENT, { current: 3 * GIB, full: 60 });
+    addProcess({ pid: 10, sid: 10, gb: 1 });
+    const calm = `printf 'full avg10=1.00 x\\n' >"$SLICE/${AGENT}/memory.pressure"`;
+    const bad = `printf 'full avg10=60.00 x\\n' >"$SLICE/${AGENT}/memory.pressure"`;
+    expect(signalled(run(`tick; tick; ${calm}; tick; ${bad}; tick; tick`))).toEqual([]);
+  });
+
+  test('a stalling host only takes from a cgroup that holds a lot of it', () => {
+    // 32 GiB host: the small one holds a bigger job but under a quarter of the RAM
+    group(AGENT, { current: 3 * GIB });
+    addProcess({ pid: 10, sid: 10, gb: 3 });
+    hostPressure(60);
+    expect(signalled(run('tick; tick; tick'))).toEqual([]);
+    group('agentlab-host-agent.service', { current: 9 * GIB });
+    addProcess({ pid: 20, sid: 20, gb: 2 }, 'agentlab-host-agent.service');
+    expect(signalled(run('tick; tick; tick'))).toEqual(['kill -TERM 20']);
+    expect(records()).toMatchObject([{ why: 'host', cgroup: 'agentlab-host-agent.service' }]);
+  });
+});
+
+describe('a raised memory.max', () => {
+  const max = (): string => readFileSync(join(cg(), 'memory.max'), 'utf8').trim();
+
+  test('is raised for a kill that can’t finish and put back after it', () => {
+    group(AGENT);
+    addProcess({ pid: 10, sid: 10, gb: 7 });
+    const out = run('tick', { SURVIVES: '10' });
+    expect(out).toContain('raised');
+    expect(out).toContain('put ');
+    expect(max()).toBe(String(18 * GIB));
+  });
+
+  test('is put back by the next start, or by ExecStopPost, when the guard died in between', () => {
+    group(AGENT);
+    run(`lift_limit "$SLICE/${AGENT}"`);
+    expect(max()).toBe(String(21 * GIB));
+    run('main --restore');
+    expect(max()).toBe(String(18 * GIB));
+    run('main --restore'); // nothing left to do
+    expect(max()).toBe(String(18 * GIB));
+  });
+
+  test('a limit set anew meanwhile is left as it is', () => {
+    group(AGENT);
+    run(`lift_limit "$SLICE/${AGENT}"`);
+    writeFileSync(join(cg(), 'memory.max'), `${12 * GIB}\n`);
+    run('main --restore');
+    expect(max()).toBe(String(12 * GIB));
+  });
+});
+
+test('the recorded command names the program and script or task, never other arguments', () => {
+  const cases: [string[], string][] = [
+    [['/usr/bin/python3', '-I', '/tmp/before.py', 'sk-secret'], 'python3 before.py'],
+    [['bun', 'run', 'check', '--', 'hunter2'], 'bun run check'],
+    [['bun', 'run', 'lint:i18n'], 'bun run lint:i18n'],
+    [['bash', '-c', 'curl -H "Authorization: x" example.com'], 'bash'],
+    [['mysql', '-psecret', 'login', 'hunter2'], 'mysql'],
+    [['node /x/"quoted"\\', 'a'], 'node'],
+  ];
+  for (const [i, [argv]] of cases.entries()) addProcess({ pid: 10 + i, sid: 10 + i, argv });
+  const out = run(`for p in ${cases.map((_, i) => 10 + i).join(' ')}; do command_of $p; echo "$command"; done`);
+  expect(out.trim().split('\n')).toEqual(cases.map(([, want]) => want));
+});

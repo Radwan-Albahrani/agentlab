@@ -28,6 +28,8 @@ see theirs.
   `localhost:5432`.
 - Run the repo's own setup (databases, Redis and similar) as its docs describe.
 - Clean up afterwards: `docker compose down -v`.
+- One job (a command and what it starts, or a container) that takes too much memory is ended, and you are told what and
+  why. `docker run --memory` has no effect in here: keep memory use down yourself (stream, work in batches).
 
 <!-- no-gpu -->
 

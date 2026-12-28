@@ -6,7 +6,7 @@ import type { Cluster } from '@/core/config.ts';
 import { Lock, type LockApi } from '@/core/lock.ts';
 import { LOCK, sizeBytes, Util, type UtilApi } from '@/core/util.ts';
 import { deps, DepsService, type Deps } from '@/features/deps/index.ts';
-import { earlyoom, safeguards as guards, storagegc } from '@/features/safeguards/index.ts';
+import { earlyoom, memguard, safeguards as guards, storagegc } from '@/features/safeguards/index.ts';
 import type { Checks } from '@/features/stacks/index.ts';
 import { DoctorProbeService, type DoctorProbe } from './probe.service.ts';
 import type { Fails } from '@/core/utils/calling.ts';
@@ -115,6 +115,14 @@ export class DoctorSafeguardsService extends Context.Service<DoctorSafeguardsSer
           (yield* probe.active(`${guards.AUTOHEAL}.timer`)) &&
             (yield* probe.read(guards.files.script)) === guards.script(cfg),
           `${guards.AUTOHEAL}.timer restarts containers unhealthy for ${guards.FAILED_CHECKS} checks`,
+          'agentctl apply',
+        );
+        c.add(
+          'memguard',
+          (yield* probe.active(`${memguard.MEMGUARD}.service`)) &&
+            (yield* probe.read(guards.files.memguardScript)) === memguard.memguardScript() &&
+            (yield* probe.read(guards.files.memguardService)) === memguard.memguardService(cfg),
+          `${memguard.MEMGUARD}.service runs with agentlab's settings (ends a runaway job in an agent)`,
           'agentctl apply',
         );
         const reserve = yield* probe.show('system.slice', 'MemoryLow');

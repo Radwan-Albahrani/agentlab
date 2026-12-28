@@ -90,6 +90,7 @@ total_memory = "96g" # all agents together (agentlab.slice); "auto" = RAM minus 
 # host_reserve = "auto"            # with total_memory "auto": RAM kept for the host (a size, a share; "auto": 15%, 8g+)
 service_memory = "2g" # each agentlab service container's own ceiling (hub, gate, edge, Docket, companions, queues...): a guard against a runaway, never a reservation
 agent_pids = 16384 # each agent container's cap on processes and threads together, so a fork bomb stops there (0: no cap of ours)
+job_memory = "auto" # what one job (a command and what it starts) in an agent may use before it is ended; "auto": a third of the agent's memory, at least 4g; "0": no cap
 throttle_io_psi_max = 25 # heavy jobs wait while disk pressure is above this (%)
 
 [[agents]]
@@ -170,8 +171,8 @@ enabled = false # true: agents' Chrome draws on this PC's graphics card (WSL 2 o
 
 [builds] # finished builds (an APK, a binary) agents hand in with `shared-build` instead of building them again
 share = "person" # "person": one person's agents share; "everyone": also with anyone who has the same code; "off"
-max_size = ""    # all of them together (e.g. "20g"); "": the part's share of the storage budget, 2%
-max_file = "1g"  # one file
+max_size = "" # all of them together (e.g. "20g"); "": the part's share of the storage budget, 2%
+max_file = "1g" # one file
 
 [backups]
 enabled = true # nightly backups of chats and companion data; `agentctl backup run` works either way

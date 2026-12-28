@@ -1518,6 +1518,7 @@ gate, hub, edge and host services read (mounted read-only). Shape of `cluster.js
     "total_memory": "96g",
     "service_memory": "2g",
     "agent_pids": 16384,
+    "job_memory": "auto",
     "throttle": { "agent_gb": 12.0, "pool_gb": 96.0, "io_psi_max": 25 }
   },
   "android": { "enabled": true, "system_image": "system-images;android-35;google_apis;x86_64" },
@@ -1935,6 +1936,30 @@ an update) can take the host's other services down with it. Every safeguard belo
 free memory (SIGTERM; SIGKILL at 5%), however much swap is left, preferring agentlab's tools (bun, node, vitest, browsers, claude, tsc) and never touching systemd,
 Docker, containerd, the data stores, Coolify, sshd, tailscaled or a media server.
 
+**One runaway job never stalls the server** (`agentlab-memguard.service`, the bash script
+`apps/agentctl/src/features/safeguards/utils/memguard.sh`). Docker inside an agent cannot limit memory (rootless, no
+cgroup delegation: `docker run --memory` does nothing), and a cgroup at its `memory.max` can reclaim for minutes
+without the kernel killing anything. So the guard looks every 5 s at the `docker-*.scope` cgroups and the host agent's
+unit in `agentlab.slice`. It runs when memory is short: bash builtins only, `OOMScoreAdjust=-1000`, `MemoryMin`.
+
+- A **job** is the processes of one of those cgroups that share a session id: Claude's and Codex's tool commands each
+  start a session, and so does each nested container. Its size is the sum of their anonymous memory.
+- A job over `[limits] job_memory` (`auto`: a third of the agent's `memory.max`, at least 4 GiB, never above it; `0`:
+  no cap) gets SIGTERM, and SIGKILL 5 s later.
+- A cgroup whose `memory.pressure` `full avg10` is above 40 at 3 checks in a row loses its biggest job. When the whole
+  host's is above 50, the biggest job of a cgroup holding at least a quarter of the host's RAM is ended. After any kill
+  neither check acts for 30 s. Jobs are chosen by memory, never by `oom_score_adj`.
+- A process that cannot finish dying gets 3 GiB above `memory.max` for up to 10 s. The old limit is written to
+  `/run/agentlab-memguard` first, and put back after it, when the unit stops, and at its next start.
+- Never ended: init, supervisord, Docker, containerd and its shims, sshd, T3, Claude, Codex, agentlab's programs and
+  data stores. These are recognised by the process's name (and its path for agentlab's), which a process can set itself:
+  the guard is against accidents, not a security boundary.
+- Each kill is a line in `<data>/hub/watch/memguard.jsonl` (the program and script, never other arguments). The watcher
+  tells the agent in the job's T3 chat (`T3CODE_THREAD_ID`), else as any notice, and says so when the same command is
+  ended again within 30 minutes. Admins get one quiet `memory:job:<agent>` alert per incident.
+
+`apply` replaces a hand-made `homelab-memguard` service; `doctor` checks the unit and its settings.
+
 **Everything restarts itself.**
 
 - Every rendered stack's services are `restart: unless-stopped` (`render.test.ts` checks every service of every
@@ -1964,7 +1989,7 @@ Docker, containerd, the data stores, Coolify, sshd, tailscaled or a media server
 pressure (`/proc/pressure/memory` some avg10 ≥ 20% or full ≥ 5%, or under 10% available, for 2 minutes), new autoheal
 restarts, containers of known stacks down for 5 minutes (one stopped on purpose is not), and, with
 `[alerts] watchdog_log` (on WSL agentlab's own watchdog's `watchdog.jsonl` unless set), the freeze watchdog's restarts. Each incident (`memory`, `memory:<container>`, `autoheal:<container>`,
-`services:<container>`, `watchdog`) is an XState machine (ok → pressure → alerted → clearing → recovered → ok) kept in
+`services:<container>`, `watchdog`, `memory:job:<agent>`) is an XState machine (ok → pressure → alerted → clearing → recovered → ok) kept in
 `<data>/hub/watch/alerts.json`: entering alerted writes one notice, entering recovered one recovery note, repeats stay
 quiet.
 
