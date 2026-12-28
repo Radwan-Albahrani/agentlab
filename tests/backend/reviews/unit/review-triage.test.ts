@@ -775,7 +775,7 @@ describe('the brief', () => {
       expect(flat(extra)).toContain('Never wait for them');
       expect(flat(extra)).toContain('each runs BUILT and served as files, a phone app');
       expect(flat(extra)).toContain('without file watching (many bundlers: CI=1)');
-      expect(flat(extra)).toContain("stopped the moment the claims that use it are done, the base's too");
+      expect(flat(extra)).toContain("is stopped the moment the claims that use it are done, the base's too");
       expect(flat(extra)).toContain("Use the kit's flows (flows.mjs) before writing a selector of your own");
       expect(flat(extra)).toContain('NO MATCH is not a result');
       expect(flat(extra)).toContain('may stop and delete everything this review itself started or made for its QA');

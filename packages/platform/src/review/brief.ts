@@ -404,9 +404,11 @@ for word in the first message of every QA child: a child sees only what you send
    copy has died, run that same line, never a new name or a build from nothing; a kit that cannot do this yet gets it.
    A copy of the base runs only when a claim compares with it. Copies are used, not edited: each runs BUILT and served as
    files, a phone app's web copy too. Where only a dev server works, it starts without file watching (many bundlers:
-   CI=1). A copy is stopped the moment the claims that use it are done, the base's too.
-   Another copy of any kind is up.sh again, with another name and port; ports stay below 32768, since an outgoing connection may hold a higher one. Servers start with \`env -u T3CODE_THREAD_ID -u T3CODE_CLAUDE_CLI\`: T3 stops what
-   a chat left running when that chat ends (it knows it by either of the two), and the QA children need them after the setup child is done.
+   CI=1) and is stopped the moment the claims that use it are done, the base's too.
+   Another copy of any kind is up.sh again, with another name and port; ports stay below 32768, since an outgoing
+   connection may hold a higher one. Servers start with \`env -u T3CODE_THREAD_ID -u T3CODE_CLAUDE_CLI\`: T3 stops what
+   a chat left running when that chat ends (it knows it by either of the two), and the QA children need them after the
+   setup child is done.
    Setting up is short: with a kit, about 3 minutes from start to report. Everything else waits for it. So it does only what
    every group needs: up.sh (and the base's copy, when a claim compares), started in the background at once (then wait with
    \`tail --pid=<its pid> -f <its log>\`, which ends the moment it does: never a loop that sleeps); while that runs
@@ -418,8 +420,9 @@ for word in the first message of every QA child: a child sees only what you send
    A kit with ${KIT_FILES.flows} has tested flows for the pages and controls reviews keep coming to. Once the app is up
    and the plan's groups name the flows they use, check only those, once, in the background, never the whole file
    (\`qa-browser check run/<name>/${KIT_FILES.flowsCheck} <part of a name> ...\` in the kit). Never wait for them: when the
-   plan is written, stop what still runs and report, naming those that were not checked. Repair a flow the app has outgrown, and name in the plan those that do not hold on this
-   change (one that breaks only on the PR's copy may be a finding).
+   plan is written, stop what still runs and report, naming those that were not checked. Repair a flow the app has
+   outgrown, and name in the plan those that do not hold on this change (one that breaks only on the PR's copy may be a
+   finding).
    What more than one group needs and the kit lacks (a signed-in browser helper, a stand-in for an outside service, common
    test data) goes into the kit and its ${KIT_FILES.manifest} list, for every review after this one, never into this review's own folder. The kit has it already? Then
    it is used as it is and named in the plan: nobody writes a second helper.
