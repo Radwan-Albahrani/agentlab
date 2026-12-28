@@ -48,6 +48,7 @@ import { chatsOf } from './effects.ts';
 import type { GitHubFailed, IssueGone, LinkDown, T3Unreachable } from '@/features/runs/errors.ts';
 import { issueOf } from './issue.ts';
 import { handled, set } from './log.ts';
+import type { PullState } from '@/features/github/index.ts';
 import { fail } from './owner-events.ts';
 import { handedNow, ownerTalk } from './talk.ts';
 import { earlier } from './resume.ts';
@@ -58,6 +59,7 @@ export const HELD_LOOK_MS = 60_000; // a held run looks for its chat running aga
 const OWNER_LOOK_MS = 5 * 60_000; // a run waiting on its owner's answer looks again this often (their call kicks it)
 const MERGE_LOOK_MS = 60_000; // a PR waiting to merge is looked at this often
 const MERGE_WAITS = 'The merge waits until your chat is done with what you said.';
+const PR_LOOK_MS = 60_000; // a run's PR is looked at this often for a merge on GitHub
 const REVIEW_STOPPED_TEXT =
   'You stopped the review, so Docket left it alone. Nudge it to have it reviewed again, or stop the run.';
 
@@ -87,32 +89,59 @@ export function tick(runId: string): Effect.Effect<number | undefined, never, Se
   );
 }
 
+// Every look of an open run with a pull request: merged on GitHub, by anyone, it ends as merged whatever it was at,
+// asking or held. Read at most every PR_LOOK_MS unless `now`; a GitHub that does not answer changes nothing.
+function lookAtPr(runId: string, run: Loaded, now = false): Effect.Effect<PullState | undefined, never, Services> {
+  return Effect.gen(function* lookAtPr() {
+    const at = yield* nowMs;
+    if (!run.facts.pr || !run.snapshot.can({ type: 'merged' })) return undefined;
+    if (!now && at - run.facts.prLookedMs < PR_LOOK_MS) return undefined;
+    const pr = yield* prState(run.facts).pipe(Effect.orElseSucceed(() => undefined));
+    yield* patch(runId, (f) => {
+      f.prLookedMs = at;
+    }).pipe(Effect.ignore);
+    if (pr?.state === 'MERGED') {
+      const over: Change = (f) => {
+        Object.assign(f, { note: '', holding: '', talk: false, wait: '', waitOn: '' });
+      };
+      yield* apply(runId, { type: 'merged' }, { detail: 'merged on GitHub' }, over, stageOf(run.snapshot));
+    }
+    return pr;
+  });
+}
+
 function ticked(d: PipelineDeps, runId: string, run: Loaded): Look {
-  switch (stageOf(run.snapshot)) {
-    case 'queued':
-      return queued(d, runId, run);
-    case 'planning':
-    case 'working':
-    case 'fixing':
-    case 'reviewing':
-      return chatStage(d, runId, run);
-    case 'pr_open': // its prReady effect moves it on
-      return Effect.as(ownerTalk(runId, run), d.pollMs);
-    case 'merge_ok':
-      return mergeOk(d, runId, run);
-    case 'merging':
-      return merging(d, runId, run);
-    case 'plan_ok':
-      return Effect.succeed(OWNER_LOOK_MS);
-    case 'blocked':
-      return blocked(d, runId, run);
-    case 'stopping':
-    case 'failed':
-      return halting(d, runId, run);
-    case 'stopped':
-    case 'merged':
-      return Effect.succeed(undefined);
-  }
+  return Effect.gen(function* ticked() {
+    const stage = stageOf(run.snapshot);
+    const pr = yield* lookAtPr(runId, run, stage === 'merge_ok');
+    if (pr?.state === 'MERGED') return d.pollMs;
+    switch (stage) {
+      case 'queued':
+        return yield* queued(d, runId, run);
+      case 'planning':
+      case 'working':
+      case 'fixing':
+      case 'reviewing':
+        return yield* chatStage(d, runId, run);
+      case 'pr_open': // its prReady effect moves it on
+        yield* ownerTalk(runId, run);
+        return d.pollMs;
+      case 'merge_ok':
+        return yield* mergeOk(d, runId, run, pr);
+      case 'merging':
+        return yield* merging(d, runId, run);
+      case 'plan_ok':
+        return OWNER_LOOK_MS;
+      case 'blocked':
+        return yield* blocked(d, runId, run);
+      case 'stopping':
+      case 'failed':
+        return yield* halting(d, runId, run);
+      case 'stopped':
+      case 'merged':
+        return undefined;
+    }
+  });
 }
 
 // --- blocked ---------------------------------------------------------------------------------------------------------
@@ -189,7 +218,7 @@ function queued(d: PipelineDeps, runId: string, run: Loaded): Look {
       { picked: found.why },
       (f) => {
         Object.assign(f, { project: found.folder, picked: found.why, note: '', plan: [], parts: [], approved: false });
-        f.holding = '';
+        Object.assign(f, { holding: '', pr: null }); // a new plan has no PR yet
       },
       'queued',
     );
@@ -321,16 +350,19 @@ function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
     const ctx = run.snapshot.context;
     const stuck = stuckOf(run.snapshot);
     const event = (e: PipelineEvent, report: Report = {}, change?: Change) => apply(runId, e, report, change, stage);
-    const hold = (why: 'owner' | 'gone', said: string) => {
-      const text = holdText(why, stage, d.stallMs);
-      return event({ type: 'stalled', why }, { detail: text, ask: { kind: 'stalled', text } }, (f) => {
-        f.note = said;
+    const hold = (why: 'owner' | 'gone', said: string) =>
+      Effect.gen(function* hold() {
+        // a chat stopped because its PR was merged asks nothing
+        if ((yield* lookAtPr(runId, run, true))?.state === 'MERGED') return;
+        const text = holdText(why, stage, d.stallMs);
+        yield* event({ type: 'stalled', why }, { detail: text, ask: { kind: 'stalled', text } }, (f) => {
+          f.note = said;
+        });
       });
-    };
 
     if (turn.value === 'gone') {
       if (!stuck) yield* hold('gone', 'the chat was archived or deleted in T3');
-      return undefined;
+      return run.facts.pr ? HELD_LOOK_MS : undefined; // its PR may still be merged
     }
     const unread = run.facts.read[thread] !== turn.context.run;
     const ranSince = (turn.value === 'finished' || turn.value === 'failed') && unread;
@@ -752,6 +784,9 @@ function companionReview(d: PipelineDeps, runId: string, run: Loaded, limit: num
       if (!late) return d.pollMs;
       row = yield* reviews.refuse(row, late, now);
     }
+    // a review that ended with no verdict: of a merged PR it is neither asked about nor done again
+    const verdict = row.state === 'done' && Boolean(row.verdict);
+    if (!verdict && (yield* lookAtPr(runId, run, true))?.state === 'MERGED') return d.pollMs;
     if (row.state === 'withdrawn') {
       // the owner stopped the review: final, so the run holds; their Nudge hands the PR over again
       if (stuckOf(run.snapshot)) return HELD_LOOK_MS;
@@ -807,21 +842,10 @@ function merging(d: PipelineDeps, runId: string, run: Loaded): Look {
 
 // An approved PR: merged on GitHub meanwhile, or alone under the low_risk rule; else it waits for the owner's answer
 // (or, under `never`, for them to merge it on GitHub).
-function mergeOk(d: PipelineDeps, runId: string, run: Loaded): Look {
+function mergeOk(d: PipelineDeps, runId: string, run: Loaded, looked: PullState | undefined): Look {
   return Effect.gen(function* mergeOk() {
-    const pr = yield* prState(run.facts);
-    if (pr?.state === 'MERGED') {
-      yield* apply(
-        runId,
-        { type: 'merged' },
-        { detail: 'merged on GitHub' },
-        (f) => {
-          f.note = '';
-        },
-        'merge_ok',
-      );
-      return MERGE_LOOK_MS;
-    }
+    // the tick's own look, asked again when it got no answer: then this look fails and comes back
+    const pr = looked ?? (yield* prState(run.facts));
     // no merge, by itself or for new commits, while the chat is at something the owner said
     if ((yield* ownerTalk(runId, run)) !== 'quiet') return d.pollMs;
     if (pr?.head && pr.head !== run.facts.review.head) {

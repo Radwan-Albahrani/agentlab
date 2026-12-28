@@ -98,6 +98,7 @@ export function freshFacts(): Facts {
     reviewStart: { key: '', head: '' },
     handedOver: null,
     talk: false,
+    prLookedMs: 0,
     unfollowed: false,
     ci: '',
     failing: [],

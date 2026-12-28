@@ -83,7 +83,6 @@ describe('a question the owner types in the work chat', () => {
   test.each<[string, (w: World) => void]>([
     ['uncommitted changes', edit],
     ['a commit in its worktree', (w) => (w.trees['/wt/t1'] = { head: 'more', dirty: [] })],
-    ['a commit pushed to the PR', (w) => (w.github.pr.headRefOid = 'beef002')],
   ])('takes it back to work at the first sign of a change: %s', async (_, change) => {
     const w = await at('reviewing');
     const sent = w.t3.sent('t1').length;
@@ -99,6 +98,16 @@ describe('a question the owner types in the work chat', () => {
     w.hand('t1', 'card.json', FIXED);
     await w.look();
     expect(w.stage()).toBe('reviewing');
+  });
+
+  test('a commit only the PR shows is read once the turn is over', async () => {
+    const w = await at('reviewing');
+    w.t3.ownerWrites('t1', 'use less memory');
+    await w.later('1 minute');
+    w.github.pr.headRefOid = 'beef002';
+    await answers(w);
+    expect(w.stage()).toBe('fixing');
+    expect(handed(w)).toMatchObject([{ state: 'withdrawn' }]);
   });
 
   test.each<[string, object, string]>([

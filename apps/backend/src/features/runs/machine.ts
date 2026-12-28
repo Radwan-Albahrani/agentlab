@@ -136,6 +136,8 @@ const STEERED = {
   steered: { target: 'fixing', actions: ['resetRounds', owe({ effect: 'endReview' })] },
 } as const;
 const STOPPABLE = { stop: { target: 'stopping' }, fail: { target: 'failed' } } as const;
+// its PR was merged on GitHub before the run got there: over, and a review still going is ended
+const MERGED = { merged: { target: 'merged', actions: owe({ effect: 'endReview' }) } } as const;
 const REQUEUE = { requeue: { target: 'queued', actions: 'nextAttempt' } } as const;
 const QUESTION = (from: Stage) => ({ target: 'blocked', actions: { type: 'blockFrom', params: { from } } }) as const;
 
@@ -362,6 +364,7 @@ export const pipeline = setup({
       on: {
         pr_opened: { target: 'pr_open', actions: owe({ effect: 'prReady' }) },
         question: QUESTION('working'),
+        ...MERGED,
         ...STOPPABLE,
       },
     },
@@ -370,6 +373,7 @@ export const pipeline = setup({
         review_started: { target: 'reviewing', actions: owe({ effect: 'startReview' }) },
         ...TOLD,
         steered: { target: 'working' }, // its PR is not out of draft yet: handed over again
+        ...MERGED,
         ...STOPPABLE,
       },
     },
@@ -388,6 +392,7 @@ export const pipeline = setup({
         review_fallback: { actions: owe({ effect: 'startReview' }) },
         moved: { actions: ['countReview', owe({ effect: 'startReview' })] }, // a push during the agent's own review
         question: QUESTION('reviewing'),
+        ...MERGED,
         ...STEERED,
         ...STOPPABLE,
       },
@@ -397,7 +402,7 @@ export const pipeline = setup({
       on: {
         fixed: { target: 'reviewing', actions: ['countReview', owe({ effect: 'startReview' })] },
         question: QUESTION('fixing'),
-        merged: { target: 'merged' }, // a merge that was on its way as its owner said something new
+        ...MERGED, // also a merge that was on its way as its owner asked for a change
         ...STOPPABLE,
       },
     },
@@ -436,6 +441,7 @@ export const pipeline = setup({
           { guard: 'fromFixing', target: 'fixing' },
           { target: 'working' },
         ],
+        ...MERGED,
         ...STOPPABLE,
       },
     },

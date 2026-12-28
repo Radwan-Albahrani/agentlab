@@ -28,19 +28,26 @@ export function handedNow(
   });
 }
 
-// Uncommitted changes, new commits (here or on the PR) or a new card.json since the work was handed over.
-function changed(runId: string, run: Loaded, saw: Turn): Effect.Effect<boolean, GitHubFailed, Services> {
+// Uncommitted changes, new commits (here or, with `pushed`, on the PR) or a new card.json since the hand-over.
+function changed(
+  runId: string,
+  run: Loaded,
+  saw: Turn,
+  pushed: boolean,
+): Effect.Effect<boolean, GitHubFailed, Services> {
   return Effect.gen(function* changed() {
     const d = yield* Deps;
     const card = readJsonLoose(join(folder(d, runId), 'card.json'));
     if (isRecord(card) && Object.keys(card).length) return true;
     const before = run.facts.handedOver;
     if (!before) return false;
+    if (saw.worktree && before.head) {
+      const tree = yield* Effect.promise(() => d.workspace.checkout(saw.worktree, before.head));
+      if (tree && (tree.ahead || tree.dirty.some((one) => !before.dirty.includes(one)))) return true;
+    }
+    if (!pushed || !before.pr) return false;
     const pr = yield* prState(run.facts);
-    if (before.pr && pr?.head && pr.head !== before.pr) return true;
-    if (!saw.worktree || !before.head) return false;
-    const tree = yield* Effect.promise(() => d.workspace.checkout(saw.worktree, before.head));
-    return tree !== undefined && (tree.ahead || tree.dirty.some((one) => !before.dirty.includes(one)));
+    return Boolean(pr?.head) && pr?.head !== before.pr;
   });
 }
 
@@ -85,7 +92,19 @@ export function ownerTalk(
       f.handedOver ??= handed;
       if (same(f) && turn !== before) f.turns[thread] = saveTurn(turn);
     }).pipe(Effect.ignore);
-    if (yield* changed(runId, { ...run, facts: { ...run.facts, handedOver: handed } }, saw)) {
+    let busy = false;
+    if (saw.gone === '') {
+      const now = yield* nowMs;
+      const restarted = yield* t3.restarted;
+      busy =
+        (turn.value === 'owed' && !landed) ||
+        saw.state === 'running' ||
+        d.ctx.t3.endedBy(saw, restarted, now) === 'unsure' ||
+        (turn.value === 'cut' && now < restarted + RESTART_GRACE_MS) ||
+        AT_IT.has(saw.waiting?.kind ?? '');
+    }
+    // the PR's head is read once the turn is over: while it goes, its worktree shows the change and GitHub is let be
+    if (yield* changed(runId, { ...run, facts: { ...run.facts, handedOver: handed } }, saw, !busy)) {
       const detail = 'You asked for a change in its chat: back to work, and reviewed again after';
       const moved = yield* apply(
         runId,
@@ -98,17 +117,7 @@ export function ownerTalk(
       );
       return moved ? 'changed' : 'busy';
     }
-    if (saw.gone === '') {
-      const now = yield* nowMs;
-      const restarted = yield* t3.restarted;
-      const busy =
-        (turn.value === 'owed' && !landed) ||
-        saw.state === 'running' ||
-        d.ctx.t3.endedBy(saw, restarted, now) === 'unsure' ||
-        (turn.value === 'cut' && now < restarted + RESTART_GRACE_MS) ||
-        AT_IT.has(saw.waiting?.kind ?? '');
-      if (busy) return 'busy';
-    }
+    if (busy) return 'busy';
     yield* patch(runId, (f) => {
       if (!same(f)) return;
       f.talk = false;
