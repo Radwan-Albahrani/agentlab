@@ -599,14 +599,14 @@ test("BuildKit's GC is set in daemon.json at the build cache's cap, every other 
   expect(OUT.warnings.join('\n')).toContain('is not valid JSON');
 });
 
-test("the daily trim covers / and agentlab's disks, and logs each run", async () => {
+test("the regular trim covers / and agentlab's disks, and logs each run", async () => {
   const { service } = hostWith({ timer: true });
   const c = resolve(BASE, { storage__pool_size: '50G' });
   const paths = await Effect.runPromise(service.trimPaths(c));
   expect(paths).toEqual(['/', '/srv/agentlab/agents']);
   expect(guards.fstrimService()).toContain('Slice=agentlab.slice');
   expect(guards.fstrimService()).toContain('MemorySwapMax=0');
-  expect(guards.fstrimTimer()).toContain('OnUnitActiveSec=1d');
+  expect(guards.fstrimTimer()).toContain('OnUnitActiveSec=4h');
   const bin = join(dir, 'bin');
   mkdirSync(bin);
   writeFileSync(join(bin, 'mountpoint'), `#!/bin/bash\n[ "$2" = / ]\n`);

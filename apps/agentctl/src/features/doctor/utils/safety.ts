@@ -50,7 +50,7 @@ export function uptimeOf(text: string | undefined): number {
   return Number((text ?? '0').split(' ')[0]);
 }
 
-// When the daily trim last ran (its log's first field) and how it went; under 2 days and ok is fine.
+// When the regular trim last ran (its log's first field) and how it went; under 2 days and ok is fine.
 export function fstrimFact(
   name: string,
   timer: boolean,

@@ -1744,8 +1744,8 @@ clean first and refuse only if that was not enough, and a WSL disk reaching it s
 each image's current tag and `agentlab/agent:previous`; agentlab's volumes no container uses go. Check scripts label
 every image, container and volume they make `agentlab.check=1` and remove their per-run ones at exit. Release folders
 keep current plus one. The janitor removes T3 worktrees that are idle and safe (no uncommitted or unpushed work) and
-idle package caches. Backups are rotated to their cap. A daily `agentlab-fstrim.timer` trims the pool and `/`,
-since the sparse pool image and the WSL disk only shrink after a trim.
+idle package caches. Backups are rotated to their cap. `agentlab-fstrim.timer` trims the pool and `/` every
+4 hours, since the sparse pool image and the WSL disk only shrink after a trim.
 
 ## Containers and networks
 
