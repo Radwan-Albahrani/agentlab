@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { CHANNELS_RELAY_URL, KEY_FILE, RELAY_URL, THREAD_HEADER, UNREACHABLE } from '@agentlab/core/mcp';
 import { writeOut } from '@agentlab/platform/io/stdio';
 import { errorText } from '@agentlab/core/text-rules';
@@ -66,7 +67,7 @@ export const relay = async (line: string, thread: string, to = DOCKET): Promise<
   const until = starts ? Date.now() + (to.startMs ?? START_MS) : 0;
   let sent = await deliver(line, thread, to, name);
   while (Date.now() < until && (sent.later || notYet(sent.raw))) {
-    await Bun.sleep(START_RETRY_MS);
+    await sleep(START_RETRY_MS);
     sent = await deliver(line, thread, to, name);
   }
   const id = idOf(message);
