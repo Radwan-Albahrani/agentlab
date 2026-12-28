@@ -254,13 +254,72 @@ describe('a raised memory.max', () => {
     expect(max()).toBe(String(18 * GIB));
   });
 
-  test('a limit set anew meanwhile is left as it is', () => {
+  // one big agent: the slice allows no more than its container, and throttles below that
+  const HIGH = 18 * GIB - 100 * PAGE;
+  const sliceLimits = (): void => {
     group(AGENT);
-    run(`lift_limit "$SLICE/${AGENT}"`);
-    writeFileSync(join(cg(), 'memory.max'), `${12 * GIB}\n`);
-    run('main --restore');
-    expect(max()).toBe(String(12 * GIB));
+    writeFileSync(join(slice(), 'memory.max'), `${18 * GIB}\n`);
+    writeFileSync(join(slice(), 'memory.high'), `${HIGH}\n`);
+    writeFileSync(join(cg(), 'memory.high'), 'max\n');
+  };
+  const read = (file: string): string => readFileSync(file, 'utf8').trim();
+  const limits = (): string[] => [
+    read(join(slice(), 'memory.max')),
+    read(join(slice(), 'memory.high')),
+    max(),
+    read(join(cg(), 'memory.high')),
+  ];
+  const was = [String(18 * GIB), String(HIGH), String(18 * GIB), 'max'];
+  const raised = [String(21 * GIB), String(HIGH + 3 * GIB), String(21 * GIB), 'max'];
+
+  test('raises every limit in the way, the slice’s first, and puts them back the child’s first', () => {
+    sliceLimits();
+    const up = run(`lift_limit "$SLICE/${AGENT}"`);
+    expect(limits()).toEqual(raised);
+    const order = (out: string): string[] => [...out.matchAll(/slice\/(\S+)/g)].map((m) => m[1] ?? '');
+    expect(order(up)).toEqual(['memory.max', 'memory.high', `${AGENT}/memory.max`]);
+    expect(order(run('restore_limit'))).toEqual([`${AGENT}/memory.max`, 'memory.high', 'memory.max']);
+    expect(limits()).toEqual(was);
   });
+
+  test('interrupted after the first raise, the next start puts that one back and leaves the rest', () => {
+    sliceLimits();
+    run(`lift_limit "$SLICE/${AGENT}"`);
+    // as if the guard had died before the later raises
+    writeFileSync(join(slice(), 'memory.high'), `${HIGH}\n`);
+    writeFileSync(join(cg(), 'memory.max'), `${18 * GIB}\n`);
+    run('main --restore');
+    expect(limits()).toEqual(was);
+  });
+
+  test('a record not yet restored is never written over', () => {
+    sliceLimits();
+    run(`lift_limit "$SLICE/${AGENT}"; lift_limit "$SLICE/${AGENT}"`);
+    expect(limits()).toEqual(raised);
+    run('main --restore');
+    expect(limits()).toEqual(was);
+  });
+
+  test('a limit set anew meanwhile is left as it is, the others put back', () => {
+    sliceLimits();
+    run(`lift_limit "$SLICE/${AGENT}"`);
+    writeFileSync(join(slice(), 'memory.high'), `${12 * GIB}\n`);
+    run('main --restore');
+    expect(limits()).toEqual(was.with(1, String(12 * GIB)));
+  });
+});
+
+test('the chat id is taken in any of T3’s shapes, and nothing that could break the record', () => {
+  const ids = [
+    `thread:delegated-task:command%3Amcp%3A${'0'.repeat(32)}%3Adelegate-task%3Afix.the_thing`,
+    `mcp:launch:${'a1'.repeat(32)}`,
+    `thread:provider:${'x'.repeat(350)}`,
+  ];
+  const bad = ['a"b', 'a b', 'a\\b', '-flag', 'x'.repeat(601)];
+  const all = [...ids, ...bad];
+  for (const [i, id] of all.entries()) addProcess({ pid: 10 + i, sid: 10 + i, env: [`T3CODE_THREAD_ID=${id}`] });
+  const out = run(`for p in ${all.map((_, i) => 10 + i).join(' ')}; do thread_of $p; echo "[$thread]"; done`);
+  expect(out.trim().split('\n')).toEqual([...ids.map((id) => `[${id}]`), ...bad.map(() => '[]')]);
 });
 
 test('the recorded command names the program and script or task, never other arguments', () => {

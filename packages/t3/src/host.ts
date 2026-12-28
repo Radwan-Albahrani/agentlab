@@ -74,6 +74,7 @@ export interface NoticeAsk {
   text: string;
   title: string; // of the chat it starts when no chat is open
   chat: string; // the chat an earlier notice started ('' none)
+  about?: string | undefined; // the chat the notice is about: it goes there while that is open
 }
 
 export interface NoticeSent {
@@ -87,8 +88,8 @@ export interface NoticeChats {
   open(chat: string): Effect.Effect<boolean, T3Unreachable>;
 }
 
-// A short notice that asks the agent to act: into the chat an earlier notice of its kind started while that is open,
-// else the owner's newest open chat, else a chat of its own in `project` (never a settled or archived chat).
+// A short notice that asks the agent to act: into the chat it is about while that is open (never a helper's), else
+// into the chat an earlier notice of its kind started while that is open, else the owner's newest open chat, else a chat of its own in `project` (never a settled or archived chat).
 export function notice(
   c: cli.Cli,
   where: { userdata: string; project: string; chats: NoticeChats },
@@ -108,6 +109,10 @@ export function notice(
       ),
     );
   return Effect.gen(function* telling() {
+    if (ask.about && (yield* where.chats.open(ask.about))) {
+      yield* send(ask.about);
+      return { chat: ask.about, own: false };
+    }
     const kept = ask.chat && (yield* where.chats.open(ask.chat)) ? ask.chat : '';
     const chat = kept || (yield* where.chats.newest);
     if (chat) {

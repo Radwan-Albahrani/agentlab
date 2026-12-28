@@ -171,6 +171,33 @@ describe('a notice that asks the agent to act', () => {
     expect(ran.map((r) => r.argv[4])).toEqual(['newest']);
   });
 
+  test('one about a chat goes there while it is open, and is never kept', async () => {
+    for (const about of [
+      `mcp:launch:${'a1'.repeat(32)}`,
+      'thread:delegated-task:command%3Amcp%3A1b2c%3Adelegate-task%3Afix',
+    ]) {
+      const { cli, ran } = agent(() => ({ stdout: JSON.stringify({ delivery: 'queued' }) }));
+      const held = chats('newest', ['fresh', about]);
+      const ask = { text: TEXT, title: TITLE, chat: 'fresh', about };
+      expect(await Effect.runPromise(notice(cli, { userdata, project: WORKSPACE, chats: held }, ask))).toEqual({
+        chat: about,
+        own: false,
+      });
+      expect(ran.map((r) => r.argv[4])).toEqual([about]);
+    }
+  });
+
+  test("one about a helper's, archived or gone chat goes where any other notice would", async () => {
+    const { cli, ran } = agent(() => ({ stdout: JSON.stringify({ delivery: 'queued' }) }));
+    const ask = { text: TEXT, title: TITLE, chat: 'fresh', about: 'thread:delegated-task:closed' };
+    const held = chats('newest', ['fresh']);
+    expect(await Effect.runPromise(notice(cli, { userdata, project: WORKSPACE, chats: held }, ask))).toEqual({
+      chat: 'fresh',
+      own: true,
+    });
+    expect(ran.map((r) => r.argv[4])).toEqual(['fresh']);
+  });
+
   test("T3's refusal is the failure", async () => {
     const { cli } = agent(() => ({ code: 1, stdout: JSON.stringify({ error: 'thread not found' }) }));
     expect(

@@ -772,6 +772,29 @@ describe('jobs the memory guard ended', () => {
     for (const d of dirs) rmSync(d, { recursive: true, force: true });
   });
 
+  test('a job’s chat is asked for by either shape of id, and never becomes the kept notice chat', async () => {
+    for (const thread of [`mcp:launch:${'a1'.repeat(32)}`, `thread:delegated-task:command%3A${'x'.repeat(150)}`]) {
+      const fake = fakeHost();
+      dirs.push(fake.host.paths.data);
+      fake.answer = (cmd) =>
+        cmd[1] === 'ps' ? { code: 0, out: `${CID}\n` } : accountsAnswer({ chat: thread, own: false });
+      const file = load(fake.host);
+      file.chats = { 'sara:memory': 'kept' };
+      fake.host.store.dump('alerts.json', file);
+      mkdirSync(fake.host.paths.watch, { recursive: true });
+      appendFileSync(
+        join(fake.host.paths.watch, 'memguard.jsonl'),
+        `${JSON.stringify({ at: T0 / 1000, cgroup: `docker-${CID}ff.scope`, command: 'bun', bytes: 1, limit: 0, why: 'stall', thread })}\n`,
+      );
+      await check(fake.host, NO_MEMORY, T0);
+      const asked = fake.calls
+        .filter((c) => c.cmd.at(-1)?.endsWith('/api/t3/notice'))
+        .map((c) => JSON.parse(c.cmd[c.cmd.indexOf('--data-binary') + 1] ?? '{}') as { chat: string; about: string });
+      expect(asked.map((a) => [a.chat, a.about])).toContainEqual(['kept', thread]);
+      expect(load(fake.host).chats['sara:memory']).toBe('kept');
+    }
+  });
+
   test('the agent is told in the job’s chat each time, told off on a repeat; admins get one quiet alert', async () => {
     const fake = fakeHost();
     dirs.push(fake.host.paths.data);
@@ -787,17 +810,17 @@ describe('jobs the memory guard ended', () => {
         `${JSON.stringify({ at: at / 1000, cgroup: `docker-${CID}ff.scope`, command: 'bun sync.ts', bytes: 7 * 2 ** 30, limit: 6 * 2 ** 30, why: 'cap', thread: 'job-chat' })}\n`,
       );
     };
-    const told = (): { chat: string; text: string }[] =>
+    const told = (): { about: string; text: string }[] =>
       fake.calls
         .filter((c) => c.cmd.at(-1)?.endsWith('/api/t3/notice'))
-        .map((c) => JSON.parse(c.cmd[c.cmd.indexOf('--data-binary') + 1] ?? '{}') as { chat: string; text: string });
+        .map((c) => JSON.parse(c.cmd[c.cmd.indexOf('--data-binary') + 1] ?? '{}') as { about: string; text: string });
 
     kill(t);
     const first = await check(fake.host, NO_MEMORY, t);
     expect(first.map((n) => [n.key, n.title, n.quiet])).toEqual([
       ['memory:job:sara', 'sara (agent): a job was ended for its memory', true],
     ]);
-    expect(told().map((ask) => ask.chat)).toEqual(['job-chat']);
+    expect(told().map((ask) => ask.about)).toEqual(['job-chat']);
     expect(told()[0]?.text).toContain('ended `bun sync.ts`: it used 7.0 GB of memory, and one job may use 6.0 GB.');
     expect(told()[0]?.text).toContain('`docker run --memory` does not limit anything');
 

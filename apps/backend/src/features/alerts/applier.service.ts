@@ -229,7 +229,7 @@ export class AlertsApplierService extends Context.Service<AlertsApplierService, 
           const reach = yield* reachOf(id);
           if (!reach) continue;
           const kept = `${id}:${kind}`;
-          const ask = { text: tell.text, title: tell.title, chat: tell.chat || (file.chats[kept] ?? '') };
+          const ask = { text: tell.text, title: tell.title, chat: file.chats[kept] ?? '', about: tell.chat ?? '' };
           const sent = yield* Effect.promise(() =>
             askAccounts(host, reach.agentId, reach.cid, runtime.notice, ask).then(
               (answer) => answer,
@@ -241,7 +241,7 @@ export class AlertsApplierService extends Context.Service<AlertsApplierService, 
             continue;
           }
           if (sent.own) file.chats[kept] = sent.chat;
-          else if (!tell.chat) delete file.chats[kept];
+          else if (sent.chat !== tell.chat) delete file.chats[kept];
         }
       });
 

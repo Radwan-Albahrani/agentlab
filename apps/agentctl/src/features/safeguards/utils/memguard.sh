@@ -181,31 +181,48 @@ thread_of() {
   local pair
   thread=
   while IFS= read -r -d '' pair; do
-    [[ $pair =~ ^T3CODE_THREAD_ID=([A-Za-z0-9_-]{1,80})$ ]] && thread=${BASH_REMATCH[1]}
+    # T3's ids, a helper's among them, run to a few hundred characters; none of these can break the record's line
+    [[ $pair =~ ^T3CODE_THREAD_ID=([A-Za-z0-9][A-Za-z0-9:_%.-]*)$ && ${#BASH_REMATCH[1]} -le 600 ]] &&
+      thread=${BASH_REMATCH[1]}
   done 2>/dev/null <"$PROC/$1/environ"
 }
 
 # ---- ending a job
 
-# puts back a memory.max raised for a kill, also one a stopped or killed guard left raised
+# puts back the limits raised for a kill, also those a stopped or killed guard left raised: the child's first, and only
+# where the value is still the raised one
 restore_limit() {
-  local cg orig raised
+  local lines=() i entry failed=0
   [[ -s $STATE/lift ]] || return 0
-  read -r cg orig raised <"$STATE/lift"
-  read_value "$cg/memory.max"
-  if [[ $value == "$raised" ]]; then
-    echo "$orig" >"$cg/memory.max" || return 1
-    echo "put $cg/memory.max back to $orig"
-  fi
+  mapfile -t lines <"$STATE/lift"
+  for ((i = ${#lines[@]} - 1; i >= 0; i--)); do
+    entry=(${lines[i]}) # file, old value, raised value
+    read_value "${entry[0]}"
+    [[ -n $value && $value == "${entry[2]}" ]] || continue
+    if echo "${entry[1]}" >"${entry[0]}"; then
+      echo "put ${entry[0]} back to ${entry[1]}"
+    else
+      failed=1
+    fi
+  done
+  ((!failed)) || return 1 # the record stays whole, for the next try
   : >"$STATE/lift"
 }
 
-# $1 a cgroup: a process too deep in reclaim to die gets room to exit. The old limit is written down first.
+# $1 a cgroup: a process too deep in reclaim to die gets room to exit. Every limit in its way is raised, the slice's
+# above it first (a `max` one is left as it is), after all the old values are written down.
 lift_limit() {
-  read_value "$1/memory.max"
-  [[ -n $value ]] || return 0
-  echo "$1 $value $((value + LIFT))" >"$STATE/lift" || return 0
-  echo "$((value + LIFT))" >"$1/memory.max" && echo "raised $1/memory.max for the kill to finish"
+  local file raised record= _
+  [[ ! -s $STATE/lift ]] || return 0 # one not yet put back: its old values must not be written over
+  for file in "$SLICE/memory.max" "$SLICE/memory.high" "$1/memory.max" "$1/memory.high"; do
+    read_value "$file"
+    [[ -z $value ]] || record+="$file $value $((value + LIFT))"$'\n'
+  done
+  [[ -n $record ]] || return 0
+  printf %s "$record" >"$STATE/lift" || return 0
+  while read -r file _ raised; do
+    echo "$raised" >"$file" && echo "raised $file for the kill to finish"
+  done <"$STATE/lift"
 }
 
 # the processes of `members` that are still themselves, into `left`

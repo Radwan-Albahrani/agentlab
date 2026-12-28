@@ -1949,13 +1949,16 @@ unit in `agentlab.slice`. It runs when memory is short: bash builtins only, `OOM
 - A cgroup whose `memory.pressure` `full avg10` is above 40 at 3 checks in a row loses its biggest job. When the whole
   host's is above 50, the biggest job of a cgroup holding at least a quarter of the host's RAM is ended. After any kill
   neither check acts for 30 s. Jobs are chosen by memory, never by `oom_score_adj`.
-- A process that cannot finish dying gets 3 GiB above `memory.max` for up to 10 s. The old limit is written to
-  `/run/agentlab-memguard` first, and put back after it, when the unit stops, and at its next start.
+- A process that cannot finish dying gets 3 GiB more for up to 10 s on every limit in its way: its container's
+  `memory.max` and `memory.high`, and the slice's above them (one big agent's limit is the slice's own). All old values
+  are written to `/run/agentlab-memguard` first, and put back after it, when the unit stops, and at its next start;
+  a value changed meanwhile is left.
 - Never ended: init, supervisord, Docker, containerd and its shims, sshd, T3, Claude, Codex, agentlab's programs and
   data stores. These are recognised by the process's name (and its path for agentlab's), which a process can set itself:
   the guard is against accidents, not a security boundary.
 - Each kill is a line in `<data>/hub/watch/memguard.jsonl` (the program and script, never other arguments). The watcher
-  tells the agent in the job's T3 chat (`T3CODE_THREAD_ID`), else as any notice, and says so when the same command is
+  tells the agent in the job's T3 chat (`T3CODE_THREAD_ID`) while that is open, else (a helper's, archived or gone) as
+  any notice, and says so when the same command is
   ended again within 30 minutes. Admins get one quiet `memory:job:<agent>` alert per incident.
 
 `apply` replaces a hand-made `homelab-memguard` service; `doctor` checks the unit and its settings.
