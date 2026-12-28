@@ -10,8 +10,8 @@ import { availableParallelism, homedir } from 'node:os';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
 import type { Browser, BrowserContextOptions, chromium, Locator, Page } from 'playwright';
-import { capWaits, CHECK_HELP, runChecks, shortWaits, type Pool } from './qa-check.ts';
-import { clock, pace, RATE } from './qa-clock.ts';
+import { capWaits, CHECK_HELP, offered, runChecks, shortWaits, type Pool } from './qa-check.ts';
+import { clock, entering, pace, RATE } from './qa-clock.ts';
 
 const DIR = process.env['QA_PAGE_DIR'] ?? '/tmp/qa-page';
 const IDLE_MS = Number(process.env['QA_PAGE_IDLE'] ?? 6 * 60) * 1000; // its memory is for others then
@@ -26,7 +26,8 @@ Runs a step of Playwright code against a page that stays open between steps. The
   state.page = await (await browser.newContext()).newPage(); await state.page.goto('http://localhost:5173')
 What a step puts on \`state\` is a variable of the next ones (here: page). console.log prints, and so does what it returns.
 Once a page is open, a wait for something on it is ${WAIT_MS / 1000} s at most, whatever \`timeout\` it passes; page loads and
-waitForFunction keep theirs.
+waitForFunction keep theirs. A locator that matches nothing on a page where nothing is left to happen fails sooner; when
+something outside the page is still to bring it, \`await page.waitForTimeout(ms)\` first.
 The clock of its pages runs ${RATE} times as fast, and waitForTimeout ends once the page has nothing left to do. Clicks, taps, keys
 and looking end up the same. Only for a claim that measures time or is about a drag, a fling or the wheel, and to confirm a
 failure: \`await pace(page, 1)\`, and \`pace(page, ${RATE})\` after it.
@@ -209,8 +210,10 @@ async function serve(name: string, port: number): Promise<void> {
       ) as (...values: unknown[]) => Promise<unknown>;
       // the step that opens the page waits as long as it asks: a first load may be slow
       const opened = browser.contexts().some((c) => c.pages().some((p) => p.url() !== 'about:blank'));
-      const answer = await shortWaits.run(opened, () =>
-        make(state, { log, error: log, warn: log, info: log }, sweep, go, pace, ...names.map((k) => state[k])),
+      const answer = await entering.run(!opened, () =>
+        shortWaits.run(opened, () =>
+          make(state, { log, error: log, warn: log, info: log }, sweep, go, pace, ...names.map((k) => state[k])),
+        ),
       );
       if (answer !== undefined) log(answer);
       return true;
@@ -225,6 +228,8 @@ async function serve(name: string, port: number): Promise<void> {
           () => false,
         );
         print(`The page is still open at ${page.url()}${took ? `, as in ${picture}` : ''}`);
+        const offers = /waiting for|strict mode/.test(said(e)) ? await offered(page) : '';
+        if (offers) print(`The page has ${offers}`);
       }
       return false;
     } finally {

@@ -1,9 +1,10 @@
 // image/qa-check.ts (`qa-browser check <file>`): a file of checks over a stand-in for the browser.
-import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runChecks, stuckAt, type Pool } from '#image/qa-check.ts';
+import { capWaits, runChecks, shortWaits, stuckAt, type Pool } from '#image/qa-check.ts';
+import { clock } from '#image/qa-clock.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'qa-check-'));
 afterAll(() => {
@@ -379,6 +380,81 @@ describe('its pages', () => {
     await run(`check('a', async () => 1, { apps: ['head'] });`);
     expect(closed).toBe(was + 2); // the page and the one the sheets are drawn on
     expect(opened).toHaveLength(2);
+  });
+});
+
+describe('a wait for an element that is not there', () => {
+  // a call that stays pending until it is cancelled, as Playwright's does, or answers on its own after a while
+  class Pending {
+    sendMessageToServer(_object: object, _method: string, _params: object, options: { signal?: AbortSignal }) {
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, 700, 'as long as it would');
+        options.signal?.addEventListener('abort', () => {
+          clearTimeout(timer);
+          reject(
+            new Error(
+              "locator.click: aborted\nCall log:\n  - waiting for getByRole('button')\n  - operation was aborted: x\n",
+            ),
+          );
+        });
+      });
+    }
+  }
+  const connection = new Pending();
+
+  // a main frame of a page with the fast clock, at rest or not, on which the locator matches `count` elements
+  async function frame(rest: boolean, count: number) {
+    const asked: string[] = [];
+    const raw = {
+      on: () => {},
+      mouse: { down: () => done, up: () => done },
+      context: () => ({ newCDPSession: () => Promise.resolve({ on: () => {}, send: () => done }) }),
+      addInitScript: () => done,
+      evaluate: (_fn: unknown, args: unknown) => Promise.resolve(Array.isArray(args) ? rest : undefined),
+      waitForTimeout: () => done,
+      goto: () => Promise.resolve(null),
+      mainFrame: () => main,
+    };
+    const main = {
+      page: () => page,
+      locator: (selector: string) => ({
+        count: () => {
+          asked.push(selector);
+          return Promise.resolve(count);
+        },
+      }),
+    };
+    const page = await clock({ newPage: () => Promise.resolve(raw) } as never).newPage();
+    return { main: Object.assign(main, { _type: 'Frame' }), asked };
+  }
+  const button = { selector: 'internal:role=button[name="New"i]' };
+  const click = (object: object, params: object = button) =>
+    shortWaits.run<Promise<unknown>>(true, () => connection.sendMessageToServer(object, 'click', params, {}));
+  beforeAll(() => {
+    capWaits({ _connection: connection } as never);
+  });
+
+  test('ends early on a page at rest, as a time limit, with the call log', async () => {
+    const { main, asked } = await frame(true, 0);
+    const failed = await click(main).catch((e: unknown) => e as Error);
+    expect(failed).toMatchObject({ name: 'TimeoutError' });
+    expect((failed as Error).message).toStartWith('Timeout cut short: nothing matches');
+    expect((failed as Error).message).toContain("waiting for getByRole('button')");
+    expect((failed as Error).message).not.toContain('operation was aborted');
+    expect(asked[0]).toBe('internal:role=button[include-hidden=true][name="New"i]'); // a hidden one counts
+  });
+
+  test('goes on while something matches, the page is busy, or it waits for something to go', async () => {
+    const here = await frame(true, 1);
+    const busy = await frame(false, 0);
+    const gone = await frame(true, 0);
+    const answers: unknown[] = await Promise.all([
+      click(here.main),
+      click(busy.main),
+      click(gone.main, { selector: 'text=Old', state: 'hidden' }),
+      click(gone.main, { selector: 'iframe >> internal:control=enter-frame >> text=Old' }),
+    ]);
+    expect(answers).toEqual(Array.from({ length: 4 }, () => 'as long as it would'));
   });
 });
 
