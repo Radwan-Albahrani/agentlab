@@ -36,9 +36,9 @@ function hostWith(state: { installed: boolean; running: boolean }) {
   return { calls, files, plan: (dry: boolean) => new Plan(dry, util), service };
 }
 
-test('its settings: act at 6% free, our tools first, never the host’s services or data stores', () => {
+test('its settings: act at 8% free whatever the swap, our tools first, never the host’s services or data stores', () => {
   const text = earlyoom.render();
-  expect(text).toContain('EARLYOOM_ARGS="-m 6 -s 50 -r 3600 ');
+  expect(text).toContain('EARLYOOM_ARGS="-m 8,5 -s 100,100 -r 3600 ');
   const prefer = /--prefer '([^']+)'/.exec(text)?.[1] ?? '';
   const avoid = /--avoid '([^']+)'/.exec(text)?.[1] ?? '';
   for (const name of ['bun', 'node', 'vitest', 'chromium', 'playwright', 'claude']) {

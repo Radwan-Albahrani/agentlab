@@ -779,6 +779,7 @@ export function agent(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
     cgroup_parent: 'agentlab.slice',
     stop_grace_period: '40s', // supervisord's programs stop in turn; the Accounts app puts its jobs back in line
     mem_limit: a.memory,
+    memswap_limit: a.memory, // no swap: at its limit an agent loses a process, it never stalls the host
     ...(a.cpus === 'auto' ? {} : { cpus: a.cpus }),
     ...(cfg.limits.agent_pids ? { pids_limit: cfg.limits.agent_pids } : {}),
     // A fixed address: the firewall's rules for this agent are written against it. The veth- name keeps T3 from

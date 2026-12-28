@@ -286,7 +286,7 @@ export function memoryReading(s: MemorySample, stalling: Stalling = UNKNOWN): Re
       title: 'Memory pressure high',
       body:
         `${pct}% available (${gb(s.available)} of ${gb(s.total)}), stalled ${Math.round(s.some)}% of the last 10 s ` +
-        `for two minutes.${most} earlyoom stops the largest runaway if free memory falls to 6%.`,
+        `for two minutes.${most} earlyoom stops the largest runaway if free memory falls to 8%.`,
     },
     recovered: { title: 'Memory back to normal', body: `${pct}% available (${gb(s.available)}).` },
   };
