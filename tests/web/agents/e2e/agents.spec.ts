@@ -1376,6 +1376,16 @@ async function decisionShots(page: Page, info: TestInfo, tag: string) {
   await watch.getByRole('button', { name: 'Something else' }).click();
   await watch.getByRole('textbox', { name: 'Your answer' }).fill('Wait a week, then ask their support to remove them.');
   await shot('decision-else');
+  const size = page.viewportSize();
+  if (size && size.width < 500) {
+    // the keyboard up: the layout is as short as a phone with it, the box and Send still in reach
+    await page.setViewportSize({ width: size.width, height: 400 });
+    const send = watch.getByRole('button', { name: 'Send' });
+    await send.scrollIntoViewIfNeeded();
+    await expect(send).toBeInViewport();
+    if (shots) await page.screenshot({ path: shotName(info, `/agents/admin#decision-keyboard-${tag}`) });
+    await page.setViewportSize(size);
+  }
   await watch.getByRole('button', { name: 'Send' }).click();
   await watch.getByRole('button', { name: /^Ask support/ }).click();
   await expect.poll(() => acted.length).toBe(2);
