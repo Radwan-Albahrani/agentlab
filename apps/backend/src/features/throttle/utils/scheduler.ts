@@ -1,6 +1,13 @@
 // Which queued heavy jobs may start now; with nothing running, the next job always starts.
 import type { HoldReason } from '@agentlab/platform/requests/spool';
-import { ADMIT_GAP_MS, AGENT_HEADROOM_MB, LIGHT_MB, MEMORY_PRESSURE_MAX, POOL_HEADROOM_MB } from './settings.ts';
+import {
+  ADMIT_GAP_MS,
+  AGENT_HEADROOM_MB,
+  LIGHT_MB,
+  MEMORY_PRESSURE_MAX,
+  OTHERS_TURN_MS,
+  POOL_HEADROOM_MB,
+} from './settings.ts';
 
 export interface ThrottleJob {
   agent: string;
@@ -14,6 +21,7 @@ export interface ThrottleJob {
   rssMb: number;
   estimateMb: number;
   known: boolean; // a measured peak exists for this signature, or its tool never reports one
+  review?: boolean; // asked for by a review's chat
   heldBy?: HoldReason; // set by toAdmit on a job it leaves waiting
 }
 
@@ -60,6 +68,14 @@ function fairOrder(queued: ThrottleJob[], running: ThrottleJob[]): ThrottleJob[]
   return order;
 }
 
+// Reviews' jobs first, with those of other chats that have waited OTHERS_TURN_MS, then the rest.
+function reviewsFirst(queued: ThrottleJob[], running: ThrottleJob[], now: number): ThrottleJob[] {
+  const due = (job: ThrottleJob): boolean => job.review === true || now - job.created >= OTHERS_TURN_MS;
+  const first = fairOrder(queued.filter(due), running);
+  const rest = queued.filter((job) => !due(job));
+  return [...first, ...fairOrder(rest, [...running, ...first])];
+}
+
 // A job known to need little memory: it starts without waiting out ADMIT_GAP_MS.
 export const isLight = (job: ThrottleJob): boolean => job.known && job.estimateMb <= LIGHT_MB;
 
@@ -77,22 +93,24 @@ export function toAdmit(
   pressure: Pressure,
   max: { io: number; cpu: number },
   sinceLastStartMs: number,
+  now = Date.now(),
 ): ThrottleJob[] {
   const running = jobs.filter((j) => j.admitted);
   const queued = jobs.filter((j) => !j.admitted);
-  if (running.length && pressure.io > max.io) {
-    for (const job of queued) job.heldBy = 'disk pressure';
-    return [];
-  }
-  // only while a heavy job runs, so work always moves; light jobs pass
-  const cpuBusy = pressure.cpu > max.cpu && running.some((j) => !isLight(j));
+  // Pressure holds a job only while one it gives way to runs: any job, or for a review's only another review's, so a
+  // review never waits for pressure other chats cause.
+  const waitsFor = (job: ThrottleJob): ThrottleJob[] => (job.review ? running.filter((j) => j.review) : running);
   const tooSoon = running.length > 0 && sinceLastStartMs < ADMIT_GAP_MS;
   const free = freeRoom(running, pool, agents);
   const measuring = new Set(running.filter((j) => !j.known).map((j) => j.signature));
   const heldAgents = new Set<string>();
   const admitted: ThrottleJob[] = [];
   let blocked: HoldReason | undefined; // holds the whole queue from here on
-  for (const job of fairOrder(queued, running)) {
+  for (const job of reviewsFirst(queued, running, now)) {
+    if (pressure.io > max.io && waitsFor(job).length) {
+      job.heldBy = 'disk pressure';
+      continue;
+    }
     if (blocked) {
       job.heldBy = blocked;
       continue;
@@ -101,7 +119,8 @@ export function toAdmit(
       job.heldBy = 'agent memory';
       continue;
     }
-    if (cpuBusy && !isLight(job)) {
+    // only while a heavy job runs, so work always moves; light jobs pass
+    if (pressure.cpu > max.cpu && !isLight(job) && waitsFor(job).some((j) => !isLight(j))) {
       job.heldBy = 'processor pressure';
       continue;
     }

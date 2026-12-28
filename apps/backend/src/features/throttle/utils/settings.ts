@@ -11,6 +11,7 @@ export const ADMIT_GAP_MS = 10 * SECOND_MS; // PSI avg10 needs this long to show
 export const LIGHT_MB = 750; // a job that never needed more starts right away, whatever started just before it
 
 export const MAX_WAIT_MS = 8 * MINUTE_MS; // then the job runs anyway, so agents' tool calls never time out
+export const OTHERS_TURN_MS = 2 * MINUTE_MS; // after this long a job takes its turn among reviews' jobs
 export const STALE_MS = 45 * SECOND_MS; // a job whose shim stopped reporting this long ago is gone
 export const POLL_MS = 500;
 export const ALIVE_EVERY_MS = 2 * SECOND_MS; // broker.alive is refreshed this often; the shim trusts it for BROKER_FRESH_MS (10 s)

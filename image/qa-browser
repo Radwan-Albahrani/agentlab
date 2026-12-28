@@ -11,7 +11,11 @@
 # step that opens it takes a slot; the ones after it only take turns when there are more of them than processors.
 # `qa-browser check <file>` runs all the checks of a file at once on pages it keeps open for the next run (qa-check.ts).
 # `qa-browser shots <plan.json>` takes pictures of pages at every width, language and theme in one go (qa-shots.ts).
-PORT=${QA_BROWSER_PORT:-9333}
+# A review's scripts have Chromes of their own, started at its niceness (load-env.sh): one that another chat started
+# keeps that chat's, and draws the pages of whoever connects to it.
+first=9333
+[[ "${AGENT_REVIEW:-}" != 1 ]] || first=9353
+PORT=${QA_BROWSER_PORT:-${first}}
 up() { curl -fs -m 2 -o /dev/null "http://127.0.0.1:$1/json/version"; }
 
 # Chrome on this port, started when it is off. It holds none of the locks: it outlives the script.

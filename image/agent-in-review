@@ -1,0 +1,23 @@
+#!/bin/sh
+# agent-in-review <thread>: succeeds when the chat is a review's, or was started by one (load-env.sh gives its tool
+# commands more CPU). The Accounts app says which; its answer is kept, as a chat never stops or starts being one.
+# Plain sh: bash would source load-env.sh again.
+[ -n "${1:-}" ] || exit 1
+dir=${AGENT_REVIEW_CACHE:-/tmp/agent-review}
+file=${dir}/$(printf %s "$1" | cksum | tr ' ' '-')
+if [ -r "${file}" ]; then
+  read -r review <"${file}"
+  [ "${review}" = 1 ]
+  exit
+fi
+# not the RTK wrapper of curl, which a tool shell has first on PATH and which rewrites JSON; the key stays out of argv
+answer=$(printf 'x-accounts-key: %s\n' "$(cat "${HOME}/.config/agent/accounts-key" 2>/dev/null)" \
+  | /usr/bin/curl -fsS -m 3 -G -H @- --data-urlencode "thread=$1" \
+    "${AGENT_ACCOUNTS_URL:-http://127.0.0.1:8790}/api/t3/review" 2>/dev/null) || exit 1
+case ${answer} in
+  *'"review":true'*) review=1 ;;
+  *'"review":false'*) review=0 ;;
+  *) exit 1 ;;
+esac
+mkdir -p "${dir}" && printf '%s\n' "${review}" >"${file}"
+[ "${review}" = 1 ]

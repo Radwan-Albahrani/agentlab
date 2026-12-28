@@ -40,6 +40,11 @@ Build in ${next}, never in ${a.kit}: running reviews use that one. Start from a 
 - ${KIT_FILES.up} <checkout> <name> <first port>: brings the app up (services, migrations, seed, servers) and prints the URLs, logins and
   process ids. It keeps each running copy's state in run/<name>/. It refuses a port of 32768 or above, or one any
   connection holds (outgoing connections take those), and stops at once with the log when a server can't start.
+  Run again with a name it has made, it brings that copy back in seconds: same ports, and the data it had (the seeded
+  one from cache/ where that did not last). What still runs is
+  left; stopped containers are started, not made anew, and dead servers start from what was built. That is how a copy
+  survives the agent's container being recreated, so nothing it needs to come back lives outside run/<name>/, cache/,
+  the checkout and the containers' own volumes.
 - ${KIT_FILES.down} <name>: takes that copy down and removes run/<name>/.
 - ${KIT_FILES.readme}: what is odd about running this repository.
 - Small general tools for what you listed, none about one pull request: a browser helper that opens a signed-in page
@@ -65,7 +70,8 @@ Build in ${next}, never in ${a.kit}: running reviews use that one. Start from a 
 
 ## Prove it
 In ${next}: run up.sh twice from nothing (the second time with the cache), open a signed-in page with the browser
-helper, run \`qa-browser check run/<name>/${KIT_FILES.flowsCheck}\` until every flow is ok, and check that down.sh leaves
+helper, run \`qa-browser check run/<name>/${KIT_FILES.flowsCheck}\` until every flow is ok, kill its servers and stop its
+containers and see the same up.sh line bring them back with the data still there, and check that down.sh leaves
 nothing running. Write the measured seconds of the second up.sh into upSeconds.
 
 ## Switch

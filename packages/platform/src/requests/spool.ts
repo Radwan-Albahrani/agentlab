@@ -13,6 +13,7 @@ export const SpoolJob = z.object({
   tool: z.string(),
   label: z.string(), // what the owner sees
   created: z.number(), // epoch seconds, as the shim writes it
+  review: z.boolean().optional(), // a review's job: it goes ahead of other chats' waiting ones
 });
 export type SpoolJob = z.infer<typeof SpoolJob>;
 

@@ -48,6 +48,14 @@ describe('the shared test browser', () => {
     for (const name of readdirSync('/tmp')) if (name.startsWith(`qa-browser-${port / 100}`)) rmSync(join('/tmp', name));
   });
 
+  test("a review's scripts get Chromes of their own", () => {
+    const env = { ...browser(home), QA_BROWSER_PORT: undefined, PATH: `${home}:${process.env['PATH'] ?? ''}` };
+    const address = (review: string) =>
+      lines(Bun.spawnSync([join(IMAGE, 'qa-browser')], { env: { ...env, AGENT_REVIEW: review } }))[0];
+    expect(address('1')).toBe('http://127.0.0.1:9353');
+    expect(address('')).toBe('http://127.0.0.1:9333');
+  });
+
   test('a run of checks inside a timeout is refused at once', () => {
     const file = join(home, 'checks.mjs');
     writeFileSync(file, '');

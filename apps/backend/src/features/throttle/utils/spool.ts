@@ -120,6 +120,7 @@ export function jobs(dir: SpoolDir, agent: string): ThrottleJob[] {
       rssMb: run.success ? Math.trunc(run.data.rss_mb ?? 0) : 0,
       estimateMb: 0,
       known: false,
+      review: meta.data.review === true,
     });
   }
   return out;
