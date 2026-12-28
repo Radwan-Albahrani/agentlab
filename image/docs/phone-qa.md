@@ -35,10 +35,15 @@ It sees only your message and its own machine, so the message has all of this:
   machine's own instructions and QA kit for testing the app. Look for a finished build with `shared-build` before
   building. No build fits the PR's native code: start one at once, in the background with no time limit on the command,
   prepare the rest meanwhile, and hand the finished build to `shared-build`. A slow build is not a reason to stop."
-- "Take a phone of your own: `android-emulator take --wait` prints its serial. Use `adb -s <serial>` on every call,
+- "If this machine has a QA kit for this app, use it as written, from its start command to its clean-up command, with a
+  run name of your own where it takes one: it brings the phone, the API stub and the app's JavaScript. Set none of them
+  up by hand. Go on by hand only when the kit fails twice, has none of this, or takes no run name and another run is
+  using it, and say why in the report. By hand, warm
+  the JavaScript bundle with the exact address the app asks for (the dev server's manifest names it); any other address
+  builds a second bundle while the app shows a white screen."
+- "Without a kit, take a phone of your own: `android-emulator take --wait` prints its serial. Use `adb -s <serial>` on every call,
   a Metro port of your own, and run a Gradle build as `android-emulator build-lock <command>`. At the end run
-  `android-emulator give <serial>`, with the serial written out. A repository's own QA kit may start its phones itself
-  instead, on ports and names of its own."
+  `android-emulator give <serial>`, with the serial written out."
 - "Only if `take` is not a command there (an older agentlab): up to three phone runs at a time, each with an emulator,
   AVD name and ports of its own. Take the first place that `mkdir /tmp/phone-qa-1`, `-2` or `-3` gives you, once 10 GB
   is free inside the container's limit (`memory.max` less `memory.current` plus `inactive_file` of `memory.stat`, in
