@@ -2,12 +2,25 @@
 // deploys), the runs without a finished status (a restart's list of cut-off turns), and each worktree's chats (the
 // janitors: an agent's idle worktrees, the host agent's T3 worktrees, a finished review's).
 import type { WorktreeUse } from '@agentlab/core/runtime';
-import { inArray, notInArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, not, sql } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { DAY_MS } from '@agentlab/platform/utils/time';
-import { dbError, epochMs, inProgress, isOpen, parentOf, query, SETTLED, type T3, type T3DbError } from './index.ts';
-import { Run, Thread } from './schema.ts';
+import {
+  dbError,
+  epochMs,
+  field,
+  inProgress,
+  isHeld,
+  isSubagent,
+  notFinished,
+  query,
+  startedBy,
+  type T3,
+  type T3DbError,
+} from './index.ts';
+import { ProviderThread, Run, Thread } from './schema.ts';
 import { limited } from './stopped.ts';
+import { PULL_MS, waitingOn } from './waiting.ts';
 
 export const PAUSED_MS = 7 * DAY_MS; // a chat a usage limit stopped this recently goes on after the reset
 
@@ -25,9 +38,43 @@ export const inflight = (db: T3): Effect.Effect<[string, string][], T3DbError> =
       db
         .select({ run: Run.runId, thread: Run.threadId })
         .from(Run)
-        .where(notInArray(Run.status, SETTLED))
+        .where(and(notFinished(), not(isHeld())))
         .all()
         .map((r): [string, string] => [r.run, r.thread]),
+    catch: dbError,
+  });
+
+// The provider's own ids of the sessions chats run in: every chat's, whatever its state; those of the chats a person
+// started or that are archived, and not deleted; and those only helpers' chats (delegated tasks, subagents) or deleted
+// ones use.
+export interface Sessions {
+  all: string[];
+  own: string[];
+  helpers: string[];
+}
+
+export const sessions = (db: T3): Effect.Effect<Sessions, T3DbError> =>
+  Effect.try({
+    try: () => {
+      const rows = db
+        .select({
+          id: field(ProviderThread.payload, 'nativeThreadRef.nativeId'),
+          helper: sql<number>`${isSubagent()}`,
+          gone: sql<number>`${Thread.deletedAt} is not null`,
+          own: sql<number>`(${field(Thread.payload, 'createdBy')} is 'user' or ${Thread.archivedAt} is not null) and ${Thread.deletedAt} is null and ${Thread.threadId} is not null`,
+        })
+        .from(ProviderThread)
+        .leftJoin(Thread, eq(Thread.threadId, ProviderThread.threadId))
+        .all()
+        .flatMap((r) => (typeof r.id === 'string' && r.id ? [{ ...r, id: r.id }] : []));
+      const ids = (of: typeof rows): Set<string> => new Set(of.map((r) => r.id));
+      const others = ids(rows.filter((r) => !r.helper && !r.gone));
+      return {
+        all: [...ids(rows)],
+        own: [...ids(rows.filter((r) => r.own && !r.helper))],
+        helpers: [...ids(rows.filter((r) => (r.helper || r.gone) && !others.has(r.id)))],
+      };
+    },
     catch: dbError,
   });
 
@@ -47,7 +94,8 @@ export function worktrees(db: T3, now: number = Date.now()): Effect.Effect<Map<s
             thread: Run.threadId,
             ended: sql<string | null>`max(${Run.completedAt})`,
             last: sql<string | null>`max(max(coalesce(${Run.requestedAt}, '')), max(coalesce(${Run.completedAt}, '')))`,
-            unfinished: sql<number>`count(*) filter (where ${isOpen()})`,
+            // a held run counts: what waits in a chat's queue keeps its worktree
+            unfinished: sql<number>`count(*) filter (where ${isNull(Run.completedAt)})`,
           })
           .from(Run)
           .groupBy(Run.threadId)
@@ -75,11 +123,13 @@ export function worktrees(db: T3, now: number = Date.now()): Effect.Effect<Map<s
       const live = (run?.unfinished ?? 0) > 0 || paused.has(thread);
       const settled = epochMs(payload['settledAt']);
       const unsettled = epochMs(payload['unsettledAt']);
-      const ended =
-        epochMs(deleted ?? payload['deletedAt']) ||
-        epochMs(payload['archivedAt']) ||
+      const closed = epochMs(deleted ?? payload['deletedAt']) || epochMs(payload['archivedAt']);
+      let ended =
+        closed ||
         (settled > unsettled ? settled : 0) ||
         (!settled && !unsettled ? epochMs(run?.ended ?? payload['updatedAt']) : 0);
+      // a chat that waits for something keeps its worktree, however long ago its turn ended
+      if (!closed && ended && now - ended < PULL_MS && (yield* waitingOn(db, thread, { now }))) ended = 0;
       if (live || !ended) use.done = null;
       else if (use.done !== null) use.done = Math.max(use.done, ended);
       if (live) use.running = true;
@@ -104,11 +154,7 @@ export function chatWorktrees(
     let fresh = [thread];
     while (fresh.length) {
       const found = yield* query(() =>
-        db
-          .select({ thread: Thread.threadId })
-          .from(Thread)
-          .where(inArray(parentOf(Thread.payload), fresh))
-          .all(),
+        db.select({ thread: Thread.threadId }).from(Thread).where(startedBy(Thread.payload, fresh)).all(),
       );
       fresh = found.map((r) => r.thread).filter((t) => !chats.has(t));
       for (const t of fresh) chats.add(t);

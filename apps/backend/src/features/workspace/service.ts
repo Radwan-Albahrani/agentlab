@@ -59,6 +59,15 @@ export class WorkspaceService extends Context.Service<
         if (head) listed.set(folder, { head, files: names });
         return names;
       });
+    // a commit the checkout lacks is fetched first; the word is a fixed string git reads, never a shell
+    const holding = (folder: string, sha: string, word: string) =>
+      Effect.gen(function* holding() {
+        const has = git(folder, ['rev-parse', '--verify', '-q', `${sha}^{commit}`]);
+        if (!(yield* has)) yield* git(folder, ['fetch', '--quiet', 'origin', sha]);
+        const found = yield* git(folder, ['grep', '-I', '-l', '-z', '-F', '-e', word, sha]);
+        const names = found.split('\0').filter(Boolean).slice(0, 40);
+        return yield* Effect.forEach(names, (name) => git(folder, ['show', name]));
+      });
     const aboutNow = (folder: string): string => {
       const dir = join(root, folder);
       let top: string[];
@@ -84,6 +93,7 @@ export class WorkspaceService extends Context.Service<
     const plain: Workspace = {
       repos: () => run(repos),
       files: (folder) => run(files(folder)),
+      holding: (folder, sha, word) => run(holding(folder, sha, word)),
       about: aboutNow,
     };
     return {

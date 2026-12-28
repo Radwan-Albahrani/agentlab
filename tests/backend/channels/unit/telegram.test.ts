@@ -318,7 +318,7 @@ test('openDm only after the person started the bot', async () => {
   await feed(message('hello', { frm: user(5, 'Ali'), chat: priv(5), mid: 110 }));
   expect(await tg.openDm('5')).toBe('5');
   api.fail['getChat'] = [apiError(400, 'Bad Request: chat not found')];
-  expect(tg.openDm('6')).rejects.toThrow("hasn't started the bot");
+  await expect(tg.openDm('6')).rejects.toThrow("hasn't started the bot");
 });
 
 test('links', async () => {
@@ -1063,7 +1063,7 @@ test('updateCaption shortens a long caption and says so', async () => {
 test('updateCaption throws when Telegram refuses', async () => {
   const ts = String(await tg.upload(OWNER, null, [file('a.png', '1')], 'short'));
   api.fail['editMessageCaption'] = [apiError(400, 'Bad Request: message to edit not found')];
-  expect(tg.updateCaption(OWNER, ts, 'new')).rejects.toThrow('not found');
+  await expect(tg.updateCaption(OWNER, ts, 'new')).rejects.toThrow('not found');
   await settled();
   api.fail['editMessageCaption'] = [apiError(400, 'Bad Request: message is not modified')];
   await tg.updateCaption(OWNER, ts, 'same'); // nothing to change is not a failure
@@ -1071,7 +1071,7 @@ test('updateCaption throws when Telegram refuses', async () => {
   await tg.post(OWNER, null, 't', { md: 'x' });
   const textTs = String(await tg.upload(OWNER, null, [], 'z'.repeat(5000)));
   api.fail['editMessageText'] = [apiError(400, 'Bad Request: message to edit not found')];
-  expect(tg.updateCaption(OWNER, textTs, 'new')).rejects.toBeInstanceOf(TelegramError);
+  await expect(tg.updateCaption(OWNER, textTs, 'new')).rejects.toBeInstanceOf(TelegramError);
 });
 
 test('download gives files with the same name a numeric suffix', async () => {
@@ -1292,7 +1292,7 @@ test('upload returns the ts of the first file and find changes nothing', async (
   expect(await tg.findUpload(OWNER, String(ts))).toBeNull(); // nothing newer
   api.fail['sendPhoto'] = [apiError(400, 'Bad Request: PHOTO_INVALID_DIMENSIONS')];
   api.fail['sendDocument'] = [apiError(400, 'Bad Request: wrong file')];
-  expect(tg.upload(OWNER, null, [p])).rejects.toThrow("didn't accept");
+  await expect(tg.upload(OWNER, null, [p])).rejects.toThrow("didn't accept");
   await settled();
 });
 

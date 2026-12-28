@@ -162,7 +162,7 @@ export class SetupAskService extends Context.Service<SetupAskService, SetupAsk>(
           }
           const people = yield* ask.get(
             'people',
-            'Who gets agents? emails, "=N" for more than one (e.g. sara@example.com=2, omar@example.com)',
+            'Who gets agents? emails, "=N" for more than one (e.g. sara@example.com=2, idris@example.com)',
             admin || null,
             null,
             parsePeople,

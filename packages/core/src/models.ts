@@ -52,18 +52,30 @@ export const ModelSettings = z.object({
       helpers: z.enum(TIERS).default('standard'), // delegates, subagents, child threads, workflow steps
       triage: z.enum(TIERS).default('quick'), // classify, sort, short checks
       leafy: z.enum(TIERS).default('standard'), // the companions' tasks
-      docket: z.enum(TIERS).default('standard'), // Docket runs
+      docket: z.enum(['auto', ...TIERS]).default('auto'), // Docket runs; auto: by each plan's complexity
       // orchestrator: the deep tier leads and delegates down; ladder: sized on the cheap ladder, the standard tier leads
       reviews: z.enum(['orchestrator', 'ladder', ...TIERS]).default('orchestrator'),
     })
     .prefault({}),
-  // 2 once saved with orchestrator as the reviews default; a file without it was written when 'ladder' was the default
-  version: z.literal(2).optional(),
+  // a Docket run writes its new plan on the deep tier once its owner sent this many back (0: never)
+  planEscalate: z.number().int().min(0).max(3).default(2),
+  // 2: saved with orchestrator as the reviews default ('ladder' before); 3: with auto as Docket runs' ('standard' before)
+  version: z.union([z.literal(2), z.literal(3)]).optional(),
   // a model (and effort level) pinned to a tier, by provider instance
   pins: z.record(z.string(), z.partialRecord(z.enum(TIERS), Pin)).default({}),
 });
 export type ModelSettings = z.infer<typeof ModelSettings>;
-export const DEFAULT_SETTINGS: ModelSettings = ModelSettings.parse({ version: 2 });
+export const DEFAULT_SETTINGS: ModelSettings = ModelSettings.parse({ version: 3 });
+
+// How hard a piece of work is, apart from its risk, and the tier that does it on 'auto'. mechanical: a simple change
+// that tests already cover.
+export const COMPLEXITY = ['simple', 'normal', 'hard'] as const;
+export type Complexity = (typeof COMPLEXITY)[number];
+
+export function tierFor(complexity: Complexity, mechanical = false): Tier {
+  if (complexity === 'hard') return 'deep';
+  return complexity === 'simple' && mechanical ? 'quick' : 'standard';
+}
 
 // The effort level a relative effort means for a model; the tier's own (its pinned level, else the model's default)
 // when none is asked for.
@@ -73,6 +85,19 @@ export function levelOf(chosen: Chosen, effort: Effort | undefined): string | un
   if (effort === 'lowest') return scale.levels[0];
   if (effort === 'highest') return scale.levels.at(-1);
   return chosen.level ?? (effort === 'default' ? scale.default : undefined);
+}
+
+// What switches a chat to a tier, as T3 takes a model selection (its next turn runs on it); undefined when T3 reports
+// no model. A chat keeps its provider: the tiers are those of the default's.
+export function selectionOf(resolved: Resolved | undefined, tier: Tier): Record<string, unknown> | undefined {
+  if (!resolved) return undefined;
+  const picked = resolved.tiers[tier];
+  const level = levelOf(picked, undefined);
+  return {
+    instanceId: resolved.instance,
+    model: picked.model,
+    ...(level && picked.effort ? { options: [{ id: picked.effort.option, value: level }] } : {}),
+  };
 }
 
 // Settings stored before tiers named a Claude model or an absolute effort: each maps to its tier and relative effort.

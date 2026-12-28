@@ -83,7 +83,7 @@ export class NetworkGatewayService extends Context.Service<NetworkGatewayService
               : !stamped || !have['enabled']
                 ? api.write(
                     cloud,
-                    `update the Gateway rule "${body.name}": ${what}`,
+                    `update the Gateway rule "${body.name}": ${gateway.differences(have, body)}`,
                     'PUT',
                     `${path}/${s(have['id'])}`,
                     body,

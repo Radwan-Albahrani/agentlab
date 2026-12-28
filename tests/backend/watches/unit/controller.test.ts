@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
+import { Effect } from 'effect';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { buttonOf, signApproval, type Signer } from '@agentlab/platform/auth/approval';
 import { watchOwner } from '@agentlab/core/watch';
@@ -88,8 +89,13 @@ beforeEach(async () => {
       unschedule: () => Promise.resolve(),
       next: () => Promise.resolve(null),
     },
-    workspace: { repos: () => Promise.resolve([]), files: () => Promise.resolve([]), about: () => '' },
-    hasBot: () => true,
+    workspace: {
+      repos: () => Promise.resolve([]),
+      files: () => Promise.resolve([]),
+      about: () => '',
+      holding: () => Promise.resolve([]),
+    },
+    runs: {} as WatchDeps['runs'],
     pausedUntil: () => Promise.resolve(undefined),
     pollMs: 5,
     stopped: new AbortController().signal,
@@ -197,6 +203,36 @@ describe('the watch bridge', () => {
       payload: { id: other?.id },
     });
     expect(taken.statusCode).toBe(403);
+  });
+
+  test('one companion at a time carries the notices of a watch asked from T3 or the hub, with its buttons', async () => {
+    d.db.update(watches).set({ called: null }).where(eq(watches.id, 'w-other')).run();
+    store.notify(d, 'w-other', 'started', 'from the hub');
+    const seen = async (who: string) => {
+      const r = await app.inject({ method: 'GET', url: '/api/watch/notices', headers: as(who) });
+      return r.json<{ items: { text: string }[] }>().items.some((n) => n.text === 'from the hub');
+    };
+    expect([await seen('sprout'), await seen('leafy'), await seen('sprout')]).toEqual([true, false, true]);
+    const now = d.ctx.now();
+    const clock = spyOn(d.ctx, 'now').mockReturnValue(now + 6 * 60_000);
+    expect([await seen('leafy'), await seen('sprout')]).toEqual([true, false]);
+    clock.mockRestore();
+    const stop = async (who: string) =>
+      (await act('/api/watch/act', { id: 'w-other', action: 'stop' }, as(who))).statusCode;
+    expect([await stop('sprout'), await stop('leafy')]).toEqual([403, 200]);
+  });
+
+  test('it is told the chat of its own watches only, and may write in that chat', async () => {
+    const w = 'w-mine';
+    d.db.update(watches).set({ thread: 'watch-chat' }).where(eq(watches.id, w)).run();
+    const ask = (who: string) =>
+      app.inject({ method: 'POST', url: '/api/watch/chat', headers: as(who), payload: { id: w } });
+    expect((await ask('sprout')).json<{ thread: string }>()).toMatchObject({ thread: 'watch-chat' });
+    expect((await ask('fern')).statusCode).toBe(403);
+    const { controller } = watchesOf(d.db, d);
+    const may = (thread: string, who: string) => Effect.runPromise(controller.chatIsOf(thread, who));
+    expect([await may('watch-chat', 'sprout'), await may('watch-chat', 'fern')]).toEqual([true, false]);
+    expect([await may('owner-chat', 'sprout'), await may('', 'sprout')]).toEqual([false, false]);
   });
 
   test("it relays the owner's buttons on its own watches, nothing else", async () => {

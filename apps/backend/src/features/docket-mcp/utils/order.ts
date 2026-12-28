@@ -24,4 +24,8 @@ export const TOOL_ORDER = [
   'resolve_thread',
   'react',
   'start_work',
+  'stop_work',
+  'resume_work',
+  'answer_run',
+  'archive_issue',
 ];

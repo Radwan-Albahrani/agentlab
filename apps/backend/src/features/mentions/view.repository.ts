@@ -12,6 +12,8 @@ export class MentionsViewRepository extends Context.Service<
     readonly save: (id: string, patch: Partial<MentionViewRow>) => Effect.Effect<void>;
     // the last run a person asked in a thread
     readonly lastAsked: (issue: string, root: string, by: string) => Effect.Effect<MentionViewRow | undefined>;
+    // a person's asks not answered yet
+    readonly openOf: (by: string) => Effect.Effect<MentionViewRow[]>;
     // an issue's runs, the oldest first
     readonly ofIssue: (issue: string) => Effect.Effect<MentionViewRow[]>;
     // every run on these issues
@@ -33,6 +35,14 @@ export class MentionsViewRepository extends Context.Service<
             .where(and(eq(mentionRuns.issue, issue), eq(mentionRuns.root, root), eq(mentionRuns.by, by)))
             .orderBy(desc(mentionRuns.asked))
             .get(),
+        ),
+      openOf: (by) =>
+        Effect.sync(() =>
+          db
+            .select()
+            .from(mentionRuns)
+            .where(and(eq(mentionRuns.by, by), inArray(mentionRuns.state, ['queued', 'started'])))
+            .all(),
         ),
       ofIssue: (issue) =>
         Effect.sync(() =>

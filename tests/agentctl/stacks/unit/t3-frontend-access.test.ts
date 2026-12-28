@@ -32,7 +32,7 @@ google_client_secret_file = "/s/secret"
 const NONE = ONE.replace('mode = "tailscale"', 'mode = "none"');
 // one person, the hub and the agent's T3 on published ports
 const ports = (text: string): string =>
-  text.replace(/\[\[agents\]\]\nid = "omar"\nowner = "sara@example.com"\n/, '') +
+  text.replace(/\[\[agents\]\]\nid = "idris"\nowner = "sara@example.com"\n/, '') +
   '\n[agents.publish]\nt3 = 7111\n\n[hub]\npublish = 7190\n';
 
 // Cloudflare's private network opts in with t3_frontend_warp, and serves it with private HTTPS on (the old way set the port)
@@ -215,7 +215,7 @@ describe('NetBird', () => {
   });
 
   test('published ports: the published port is the route, never `tailscale serve`', () => {
-    const cfg = resolve(ports(NETBIRD.replace('owner = "omar@example.com"', 'owner = "sara@example.com"')));
+    const cfg = resolve(ports(NETBIRD.replace('owner = "idris@example.com"', 'owner = "sara@example.com"')));
     expect(t3FrontendAccess(cfg).route).toBe('published');
     expect(render.tailnetServes(cfg)).toEqual([]);
   });

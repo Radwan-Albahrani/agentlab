@@ -27,6 +27,10 @@ export function channelsFile(data: string): string {
   return join(data, 'state', 'channels.json');
 }
 
+export function tailnetFile(data: string): string {
+  return join(data, 'state', 'tailnet-https.json');
+}
+
 export function parseToml(text: string, where = 'cluster.toml'): Record<string, unknown> {
   try {
     const raw: unknown = Bun.TOML.parse(text);

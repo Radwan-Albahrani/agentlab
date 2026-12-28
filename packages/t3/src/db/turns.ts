@@ -1,21 +1,23 @@
 // A chat's turn as T3's database shows it: its runs going, its newest run and what it said, the chats it started.
 // How the newest run ended (finished, a restart's cut, its owner's stop) is @agentlab/t3's reading of these facts.
-import { and, desc, eq, gte, inArray, notInArray, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, not, notInArray, sql } from 'drizzle-orm';
 import { Effect } from 'effect';
 import {
   dbError,
   epochMs,
   field,
-  parentOf,
+  isHeld,
   query,
   SETTLED,
   stamp,
+  startedBy,
   typedInT3,
   type T3,
   type T3DbError,
 } from './index.ts';
 import { limitStops } from './stopped.ts';
 import { Message, Run, Thread } from './schema.ts';
+import { waitsOf, type Waiting } from './waiting.ts';
 
 export interface TurnRead {
   ran: boolean; // the chat has a run at all
@@ -27,12 +29,13 @@ export interface TurnRead {
   continuation: boolean; // it is T3's own continuation of a run its restart cut
   byOwner: boolean; // it was asked by a message the owner typed in T3
   going: { thread: string; status: string }[]; // runs going in the chat and the chats it started
+  waiting: Waiting | null; // nothing runs, yet it still waits for something (waiting.ts)
   activity: number; // the newest change, run or message in the chat or its children (epoch ms, 0: none)
   gone: '' | 'archived' | 'deleted'; // the chat is out of the owner's T3
 }
 
-// The chat's turn now.
-export function readTurn(db: T3, thread: string): Effect.Effect<TurnRead, T3DbError> {
+// The chat's turn now. restart: when the running T3 server started (0: unknown).
+export function readTurn(db: T3, thread: string, now = Date.now(), restart = 0): Effect.Effect<TurnRead, T3DbError> {
   return Effect.gen(function* readTurn() {
     const chat = yield* query(() =>
       db
@@ -49,7 +52,7 @@ export function readTurn(db: T3, thread: string): Effect.Effect<TurnRead, T3DbEr
       db
         .select({ id: Thread.threadId })
         .from(Thread)
-        .where(eq(parentOf(Thread.payload), thread))
+        .where(startedBy(Thread.payload, [thread]))
         .all(),
     )).map((t) => t.id);
     const threads = [thread, ...kids];
@@ -57,7 +60,7 @@ export function readTurn(db: T3, thread: string): Effect.Effect<TurnRead, T3DbEr
       db
         .select({ thread: Run.threadId, status: Run.status })
         .from(Run)
-        .where(and(inArray(Run.threadId, threads), notInArray(Run.status, SETTLED)))
+        .where(and(inArray(Run.threadId, threads), notInArray(Run.status, SETTLED), not(isHeld())))
         .all(),
     )).map((r) => ({ thread: r.thread, status: r.status ?? '' }));
     const newest = yield* query(() =>
@@ -71,12 +74,15 @@ export function readTurn(db: T3, thread: string): Effect.Effect<TurnRead, T3DbEr
           message: field(Run.payload, 'userMessageId'),
         })
         .from(Run)
-        .where(eq(Run.threadId, thread))
+        .where(and(eq(Run.threadId, thread), not(isHeld())))
         // the run that ended last (or started last while it goes): a queued message cancelled early never hides a cut
         .orderBy(desc(sql`coalesce(${Run.completedAt}, ${Run.requestedAt})`), desc(Run.requestedAt))
         .limit(1)
         .get(),
     );
+    const waits = going.length ? undefined : yield* waitsOf(db, thread, { now, restart });
+    // A lead that finished its turn while a helper it handed work to still works is woken by it: its turn goes on
+    going.push(...(waits?.helpers.map((h) => ({ thread: h.thread, status: 'running' })) ?? []));
     const message = newest?.message;
     const byOwner = message
       ? (yield* query(() =>
@@ -103,6 +109,7 @@ export function readTurn(db: T3, thread: string): Effect.Effect<TurnRead, T3DbEr
       continuation: Boolean(newest?.continuation),
       byOwner,
       going,
+      waiting: going.length ? null : (waits?.waiting ?? null),
       activity: yield* activityOf(db, threads),
       gone,
     };

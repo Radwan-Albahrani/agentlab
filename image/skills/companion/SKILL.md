@@ -1,6 +1,6 @@
 ---
 name: companion
-description: Run with /companion to set up a companion end to end in the chat (on Docket only, or in Slack, Telegram, WhatsApp or Discord through the person's channels), or to put an existing one on another app. Create, set up, change, test, restart, debug and remove your companions (roles the person writes, asked by @mention on Docket, each with the Docket tools they enable; on chat apps, also bots that run next to you, their code in /workspace/companions). Use whenever the person mentions a companion, a persona, their Slack, Telegram or Discord bot or "the bot", their channels, asks to set up a companion or a bot, to change what a companion may do on Docket, to add, change or remove a feature or behaviour of the bot, change its persona, fix it, read its logs or restart it.
+description: Run with /companion to set up a companion end to end in the chat (on Docket only, or in Slack, Telegram, WhatsApp or Discord), or to put an existing one on another app. Use whenever the person mentions a companion, a persona, their channels or their Slack, Telegram or Discord bot ("the bot"), or asks to set up, change, test, restart, debug or remove one, read its logs, change what it may do on Docket, or add or remove a feature or behaviour.
 ---
 
 # Your companions
@@ -23,8 +23,8 @@ own trigger word (`/<name>`).
 
 **Its Docket tools** are what its chats may do on the board, enforced by Docket's MCP server (`docket`). `companion
 tools` lists them: reads (`search_issues`, `get_issue`, `board_info`) and changes (`create_issue`, `update_issue`,
-`move_issue`, `comment`, `react`, `link_issues`, `create_sub_issue`, `start_work`). Merging, archiving and stopping work
-are never tools. **Its connectors** (GitHub, Linear, ...) are said in its prompt only: T3 can't hide one of yours from
+`move_issue`, `comment`, `react`, `link_issues`, `create_sub_issue`, `start_work`). Merging and deleting are never
+tools; on your person's agents' board you also stop, resume, answer and archive work yourself. **Its connectors** (GitHub, Linear, ...) are said in its prompt only: T3 can't hide one of yours from
 one chat.
 
 ## What you work with

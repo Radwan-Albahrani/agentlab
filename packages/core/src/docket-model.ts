@@ -62,8 +62,8 @@ export const Relation = z.enum(RELATIONS);
 export const REACTIONS = ['👍', '👎', '❤️', '🎉', '😄', '😕', '👀', '🚀'] as const;
 
 // The Docket MCP server's grants; a person turns them on per companion and for their agent's own chats, and each turns
-// on the MCP tools named after Linear's (apps/backend/src/features/docket-mcp). Merging, archiving, deleting and stopping are
-// never tools.
+// on the MCP tools named after Linear's (apps/backend/src/features/docket-mcp). Merging and deleting are never tools;
+// stopping and archiving work only on the board where the owner's agents file (start_work, update_issue).
 export const READ_TOOLS = ['search_issues', 'get_issue', 'board_info'] as const;
 export const TOOLS = [
   ...READ_TOOLS,
@@ -88,11 +88,11 @@ export const STAGES = {
   planning: ['plan_ok', 'working', ...SIDE],
   plan_ok: ['working', 'planning', 'stopping', 'failed'],
   working: ['pr_open', ...SIDE],
-  pr_open: ['reviewing', 'stopping', 'failed'],
+  pr_open: ['reviewing', 'working', 'stopping', 'failed'],
   reviewing: ['fixing', 'merge_ok', ...SIDE],
-  fixing: ['reviewing', ...SIDE],
-  merge_ok: ['merging', 'merged', 'fixing', 'stopping', 'failed'],
-  merging: ['merged', 'merge_ok', 'failed'],
+  fixing: ['reviewing', 'merged', ...SIDE],
+  merge_ok: ['merging', 'merged', 'reviewing', 'fixing', 'stopping', 'failed'],
+  merging: ['merged', 'merge_ok', 'fixing', 'failed'],
   merged: [],
   blocked: ['planning', 'working', 'reviewing', 'fixing', 'stopping', 'failed'],
   stopping: ['stopped', 'queued'],
@@ -229,6 +229,18 @@ export const ASKS = ['plan', 'merge', 'start', 'stop', 'question', 'stalled'] as
 export const Ask = z.enum(ASKS);
 export type Ask = z.infer<typeof Ask>;
 export const UNDO_MS = 6000; // a merge's yes waits this long for an Undo
+
+// The most characters a run's words may have: a plan over its limits is sent back to be shortened, never cut.
+export const RUN_TEXT = {
+  step: 2000,
+  reason: 1000, // also a moved step's why
+  touch: 500,
+  title: 200, // a part's, which becomes an issue's title
+  plan: 35_000, // every step, reason and part title together: what is left of an ask holds their numbering
+  detail: 40_000, // a report's words on where the run stands
+  summary: 20_000, // a review's
+} as const;
+export const PLAN_COUNT = { steps: 30, reasons: 10, touches: 100 } as const;
 
 const Email = z.string().trim().toLowerCase().pipe(z.email());
 const AgentId = z.string().regex(ID);

@@ -35,7 +35,7 @@ export type { BarkApi, Mark, PushApi, SentApi, WebPushApi } from './utils/api.ts
 export { ALERTS_ON, DEFAULTS, randomText, type BarkSettings, type Reregister } from './utils/settings.ts';
 export type { Message, Ping, Sent, Subscription } from './utils/types.ts';
 export { KINDS, POLL_MS as PING_POLL_MS, type Kind } from './utils/watch.ts';
-export { PushWatcherService, type WatcherApi } from './watcher.service.ts';
+export { PushWatcherService, type WatcherApi, type WatcherOptions } from './watcher.service.ts';
 export { PushWebpushClient, type WebPushClient } from './webpush.client.ts';
 export { b64, unb64 } from './utils/base64.ts';
 export { encrypt } from './utils/encrypt.ts';

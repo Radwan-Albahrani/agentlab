@@ -14,6 +14,7 @@ import { oneLine } from '@agentlab/core/text-rules';
 import { BoardsAccessService } from './access.service.ts';
 import { BoardForbidden, BoardNotFound, BoardRefused } from './errors.ts';
 import { BoardsGoneService } from './gone.service.ts';
+import { BoardsHomeService } from './home.service.ts';
 import { BoardsMentionsService } from './mentions.service.ts';
 import { BoardsIssuesService } from './issues.service.ts';
 import { BoardsNoticesService } from './notices.service.ts';
@@ -22,8 +23,8 @@ import { BoardsRepository, type NewStatus } from './repository.ts';
 import { BoardsRunsService } from './runs.service.ts';
 import { BoardsService } from './service.ts';
 import type { PipelineSettings } from './schema.ts';
-import { boardEdits, newBoard } from './utils/board.ts';
-import { DEFAULT_STATUSES, statusProblem, tidyStatuses, type StatusInput } from './utils/statuses.ts';
+import { boardEdits } from './utils/board.ts';
+import { statusProblem, tidyStatuses, type StatusInput } from './utils/statuses.ts';
 import type { BoardRow, PersonWho } from './utils/types.ts';
 
 type Refusal = BoardNotFound | BoardForbidden | BoardRefused;
@@ -116,6 +117,7 @@ export class BoardsEditService extends Context.Service<
     const repo = yield* BoardsRepository;
     const boards = yield* BoardsService;
     const access = yield* BoardsAccessService;
+    const home = yield* BoardsHomeService;
 
     const refuse = (message: string) => new BoardRefused({ message });
     const teamBoard = (board: BoardRow) =>
@@ -149,18 +151,7 @@ export class BoardsEditService extends Context.Service<
             return yield* new BoardForbidden({ message: 'You are not one of this cluster’s people.' });
           }
           if (yield* boards.find(key)) return yield* refuse(`${key} is taken: pick another key.`);
-          const id = newId();
-          const row = newBoard(id, kind, key, oneLine(name), who.email, now());
-          const agents = kind === 'team' ? [] : yield* access.agentsOf(who.email);
-          const statuses: NewStatus[] = DEFAULT_STATUSES.map((s, n) => ({
-            id: newId(),
-            board: id,
-            ...s,
-            position: n,
-            linear: '',
-          }));
-          yield* repo.create(row, kind === 'team' ? who.email : null, agents, statuses);
-          return row;
+          return yield* home.make(who.email, kind, key, name);
         }),
       editBoard: (who, ref, values) =>
         Effect.gen(function* editBoard() {
@@ -387,8 +378,9 @@ export class BoardsEditService extends Context.Service<
           if (values.agent && (yield* access.ownerOf(values.agent)) !== who.email) {
             return yield* refuse('Pick one of your own agents.');
           }
-          if (pipeline.autoPickup && !pipeline.agent) pipeline.agent = (yield* access.agentsOf(who.email))[0] ?? '';
-          if (pipeline.autoPickup && !pipeline.agent) return yield* refuse('You have no agent to pick issues up.');
+          const needsAgent = pipeline.autoPickup === true || pipeline.watch === true;
+          if (needsAgent && !pipeline.agent) pipeline.agent = (yield* access.agentsOf(who.email))[0] ?? '';
+          if (needsAgent && !pipeline.agent) return yield* refuse('You have no agent for this.');
           yield* repo.savePipeline(board.id, pipeline);
           // the pipeline looks at the board's ready issues
           yield* runsAbove.pickUp(board.id);
@@ -398,6 +390,7 @@ export class BoardsEditService extends Context.Service<
   });
 
   static readonly layer = Layer.effect(this, this.make).pipe(
+    Layer.provide(BoardsHomeService.layer),
     Layer.provide(BoardsAccessService.layer),
     Layer.provide(BoardsService.layer),
     Layer.provide(BoardsRepository.layer),

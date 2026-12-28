@@ -46,6 +46,9 @@ import {
   UNIT_PATH,
   unit,
   WRAPPERS,
+  NOTIFY_SKILL,
+  SKILL_DIRS,
+  notifyShim,
   type Applied,
   type HostPaths,
   type SetupOptions,
@@ -132,6 +135,7 @@ export class HostAgentEnsureService extends Context.Service<HostAgentEnsureServi
           supervisorConf(cfg),
           paths.unit,
           dockerShimPath(cfg),
+          `${folder(cfg)}/bin/notify`,
           `${home}/.claude/settings.json`,
           paths.codexRequirements,
           `${home}/${CLAUDE_MD}`,
@@ -149,6 +153,7 @@ export class HostAgentEnsureService extends Context.Service<HostAgentEnsureServi
         }
         const wrappers: string[] = [];
         for (const name of WRAPPERS) wrappers.push(yield* probe.realpath(`${folder(cfg)}/bin/${name}`));
+        for (const dir of SKILL_DIRS) wrappers.push(yield* probe.realpath(`${home}/${dir}/notify`));
         const olds: boolean[] = [];
         for (const p of oldCodeIndex(cfg)) olds.push(yield* probe.lexists(p));
         return yield* verified.keyOf(
@@ -387,6 +392,20 @@ export class HostAgentEnsureService extends Context.Service<HostAgentEnsureServi
               }),
             );
           }
+        }
+        const notify = `${folder(cfg)}/bin/notify`;
+        yield* files.write(plan, 'give the host agent the notify command', notify, notifyShim(), 0o755);
+        for (const dir of SKILL_DIRS) {
+          const link = `${ha.home}/${dir}/notify`;
+          if (yield* probe.lexists(link)) continue; // one of its own stays
+          yield* plan.change(
+            `link the notify skill into the host agent's ${dir}`,
+            null,
+            Effect.sync(() => {
+              mkdirSync(dirname(link), { recursive: true });
+              symlinkSync(NOTIFY_SKILL, link);
+            }),
+          );
         }
         const missing = yield* state.missingTools(ha.home);
         if (missing.length) {

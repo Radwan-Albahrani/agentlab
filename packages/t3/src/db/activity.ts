@@ -8,7 +8,9 @@ import { and, countDistinct, desc, eq, gt, inArray, isNull, not, sql } from 'dri
 import { Effect } from 'effect';
 import {
   dbError,
+  endedSince,
   epochMs,
+  hasStatus,
   isActive,
   isSubagent,
   isWorker,
@@ -71,7 +73,7 @@ export function activity(db: T3, checks: string, at = Date.now()): Effect.Effect
         .where(waitsOnOwner(checks))
         .get(),
     );
-    const recent = and(gt(Run.completedAt, cutoff), isNull(Thread.deletedAt), not(isSubagent()));
+    const recent = and(endedSince(cutoff), isNull(Thread.deletedAt), not(isSubagent()));
     const done = yield* query(() =>
       db
         .select({ n: countDistinct(Thread.threadId) })
@@ -196,7 +198,8 @@ function failedRuns(db: T3, cutoff: string): Effect.Effect<FailedRun[], T3DbErro
         })
         .from(Run)
         .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
-        .where(and(gt(Run.completedAt, cutoff), isNull(Thread.deletedAt), not(isSubagent()), eq(Run.status, 'failed')))
+        // failed runs are found on a status index, so the runs are not all read
+        .where(and(gt(Run.completedAt, cutoff), isNull(Thread.deletedAt), not(isSubagent()), hasStatus('failed')))
         .orderBy(desc(Run.completedAt))
         .all(),
     );

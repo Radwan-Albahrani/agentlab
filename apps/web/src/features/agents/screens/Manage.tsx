@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { useJobLog, useManage } from '@/shared/api/queries';
 import { agentIdFromEmail, LABEL } from '@agentlab/core/name-rules';
 import { emailKey } from '@agentlab/core/person-rules';
+import { T3_CHOICES, T3_CHOICE_WORDS } from '@agentlab/core/t3-connect-rules';
 import type {
   Addresses,
   Manage as Data,
@@ -20,6 +21,9 @@ import {
   OutputSheet,
   page,
   press,
+  choose,
+  PageSheet,
+  Wraps,
   RowMenu,
   Screen,
   TextField,
@@ -32,6 +36,10 @@ import {
   SwitchRow,
 } from '@agentlab/ui';
 import { copyText, useAct } from '@/shared/hooks/act';
+import { PlainHttp } from './plainHttp';
+import { SharedBuilds } from './sharedBuilds';
+import { CpuRows, CpusForEveryone, cpuWords, useCpus } from './cpus';
+import { InstructionsForEveryone } from './instructions';
 
 const back = { label: 'System', to: '/system' };
 
@@ -44,8 +52,9 @@ type Opened =
   | null;
 
 const live = (j: Job) => j.state === 'queued' || j.state === 'running';
-/** The agent a change is about, read from its title ("Resize sara", "Add sara for …"). */
-const jobAgent = (j: Job) => /^(?:Add|Resize|Remove) ([a-z0-9-]+)/.exec(j.title || '')?.[1];
+/** The agent a change is about, read from its title ("Resize sara", "T3 Connect for sara: off"). */
+const jobAgent = (j: Job) =>
+  /^(?:Add |Resize |Remove |(?:T3 Connect|Plain http) for (?!everyone:))([a-z0-9-]+)/.exec(j.title || '')?.[1];
 
 const STATE: Record<ManagedAgent['state'], [string, 'ok' | 'warn' | 'bad']> = {
   up: ['Running', 'ok'],
@@ -144,7 +153,7 @@ export default function Manage() {
       )}
       <Group
         header="Agents"
-        footer={`New ones get ${d.defaults.memory ? dockerSize(d.defaults.memory) : '?'} memory and ${d.defaults.cpus ?? '?'} CPUs unless resized.`}
+        footer={`New ones get ${d.defaults.memory ? dockerSize(d.defaults.memory) : '?'} memory and ${d.defaults.cpus === undefined ? '? CPUs' : cpuWords(d.defaults.cpus).replace('Shared', 'shared')} unless resized.`}
       >
         {d.agents.map((a) => {
           const job = jobFor(a.id);
@@ -158,9 +167,10 @@ export default function Manage() {
                 job
                   ? job.title
                   : [
-                      a.owner,
+                      // the limits first: a phone cuts the line's end
                       `${dockerSize(a.memory)}${a.customMemory ? '*' : ''}`,
-                      `${a.cpus} CPU${a.cpus === 1 ? '' : 's'}${a.customCpus ? '*' : ''}`,
+                      `${cpuWords(a.cpus)}${a.customCpus ? '*' : ''}`,
+                      a.owner,
                       a.used ? `${gb(a.used)} stored` : '',
                     ]
                       .filter(Boolean)
@@ -208,6 +218,11 @@ export default function Manage() {
           })}
         />
       </Group>
+      {d.defaults.cpus !== undefined && <CpusForEveryone cpus={d.defaults.cpus} disabled={!d.watcher} />}
+      <InstructionsForEveryone disabled={!d.watcher} />
+      <T3Connect d={d} />
+      {d.http && <PlainHttp http={d.http} disabled={!d.watcher} />}
+      {d.builds && <SharedBuilds share={d.builds} disabled={!d.watcher} />}
       <Disks
         d={d}
         onEdit={() => {
@@ -275,6 +290,111 @@ export default function Manage() {
       {opened?.kind === 'address' && d.address && <AddressSheet a={d.address} onClose={close} />}
       {opened?.kind === 'log' && <JobLog job={opened.job} onClose={close} />}
     </Screen>
+  );
+}
+
+const T3_SAME = 'Same as everyone';
+
+/** Whose T3 Connect a row sets; the host agent has no "same as everyone" and no remote access. */
+type T3Who = Pick<ManagedAgent, 'id' | 't3'> & { host?: true };
+
+/** Who may connect T3: one setting for everyone, and an agent's own over it. */
+function T3Connect({ d }: { d: Data }) {
+  // '' is everyone
+  const [who, setWho] = useState<string | null>(null);
+  const words = (a: T3Who) => (a.t3 === 'default' ? T3_SAME : T3_CHOICE_WORDS[a.t3]);
+  const all: T3Who[] = [...d.agents, ...(d.host ? [{ ...d.host, host: true as const }] : [])];
+  const picked = all.find((a) => a.id === who);
+  return (
+    <>
+      <Group
+        header="T3 Connect"
+        footer="T3’s cloud service. Allowing it connects nobody: each person signs in on their Notifications page."
+      >
+        <Row
+          icon={<GlyphTile icon="globe" />}
+          title="Everyone"
+          detail={T3_CHOICE_WORDS[d.t3]}
+          chevron
+          disabled={!d.watcher}
+          render={press(() => {
+            setWho('');
+          })}
+        />
+        {all.map((a) => (
+          <Row
+            key={a.id}
+            icon={<AgentMark name={a.id} size="small" />}
+            title={a.id}
+            detail={words(a)}
+            chevron
+            disabled={!d.watcher}
+            render={press(() => {
+              setWho(a.id);
+            })}
+          />
+        ))}
+      </Group>
+      {who !== null && (
+        <T3Sheet
+          d={d}
+          agent={picked}
+          onClose={() => {
+            setWho(null);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** The choices for one agent, or for everyone without one; a change is confirmed first. */
+function T3Sheet({ d, agent, onClose }: { d: Data; agent?: T3Who; onClose: () => void }) {
+  const act = useAct();
+  const [open, setOpen] = useState(true);
+  const now = agent ? agent.t3 : d.t3;
+  const shut = (o: boolean) => {
+    setOpen(o);
+    if (!o) onClose();
+  };
+  const pick = async (connect: ManagedAgent['t3']) => {
+    if (connect === now) {
+      shut(false);
+      return;
+    }
+    const remote = (connect === 'default' ? d.t3 : connect) === 'remote';
+    const warning = remote
+      ? 'Remote access lets people reach their agent through T3’s cloud, past this server’s own sign-in. '
+      : '';
+    const restarts = agent
+      ? `If this changes what ${agent.host ? 'the host agent' : agent.id} may do, it restarts now; a running chat stops and T3 picks it up again.`
+      : 'Each agent this changes restarts now; its running chats stop and T3 picks them up again.';
+    const done = await act(
+      '/api/manage/t3',
+      { ...(agent && { id: agent.id }), connect },
+      { confirm: { title: `T3 Connect for ${agent?.id ?? 'everyone'}?`, text: warning + restarts, confirm: 'Change' } },
+    );
+    if (done) shut(false);
+  };
+  const own: ManagedAgent['t3'][] = agent?.host ? ['off', 'publish'] : ['default', ...T3_CHOICES];
+  const choices: ManagedAgent['t3'][] = agent ? own : [...T3_CHOICES];
+  const footer = agent?.host
+    ? 'Notifications only sends pushes and Live Activities. It runs as root here, so it never gets remote access.'
+    : 'Notifications only sends pushes and Live Activities. Remote access also opens the agent in the T3 app from anywhere.';
+  return (
+    <PageSheet open={open} onOpenChange={shut} title={agent ? `T3 Connect: ${agent.id}` : 'T3 Connect: everyone'}>
+      <Group footer={footer}>
+        {choices.map((c) => (
+          <Row
+            key={c}
+            title={<Wraps>{c === 'default' ? T3_SAME : T3_CHOICE_WORDS[c]}</Wraps>}
+            detail={c === 'default' ? T3_CHOICE_WORDS[d.t3] : undefined}
+            trailing={c === now ? <Icon name="check" /> : undefined}
+            render={choose(c === now, () => void pick(c))}
+          />
+        ))}
+      </Group>
+    </PageSheet>
   );
 }
 
@@ -363,23 +483,29 @@ function Disks({ d, onEdit }: { d: Data; onEdit: () => void }) {
   );
 }
 
-/** The short tailnet name links use, with the full name for a device that can't reach it. */
+/** The short tailnet name links use, with the full name for a device that can't reach it; over HTTPS, the full one. */
 function Address({ a, disabled, onEdit }: { a: Addresses; disabled: boolean; onEdit: () => void }) {
+  // a certificate names the full name alone
+  const secure = a.hub === a.hubFull && a.hubFull.startsWith('https:');
   return (
     <Group
       header="Address"
       footer={
-        a.short
-          ? 'Links in the hub use this machine’s short tailnet name. Tap one to copy it.'
-          : 'Links use the full tailnet name until the machine has a short one.'
+        secure
+          ? 'Links in the hub use HTTPS on this machine’s full tailnet name. Tap it to copy it.'
+          : a.short
+            ? 'Links in the hub use this machine’s short tailnet name. Tap one to copy it.'
+            : 'Links use the full tailnet name until the machine has a short one.'
       }
     >
-      <Row
-        icon={<GlyphTile icon="link" tone={a.short ? undefined : 'warn'} />}
-        title={a.short ? a.hub : 'No short name'}
-        detail={a.short ? (a.set ? 'Set by you' : 'Found on this machine') : 'None found; set one'}
-        render={a.short ? press(() => void copyText(a.hub)) : undefined}
-      />
+      {!secure && (
+        <Row
+          icon={<GlyphTile icon="link" tone={a.short ? undefined : 'warn'} />}
+          title={a.short ? a.hub : 'No short name'}
+          detail={a.short ? (a.set ? 'Set by you' : 'Found on this machine') : 'None found; set one'}
+          render={a.short ? press(() => void copyText(a.hub)) : undefined}
+        />
+      )}
       <Row
         icon={<GlyphTile icon="globe" />}
         title={a.hubFull}
@@ -448,7 +574,7 @@ function AddSheet({ d, onClose }: { d: Data; onClose: () => void }) {
   const [id, setId] = useState('');
   const [email, setEmail] = useState(fixed);
   const [memory, setMemory] = useState('');
-  const [cpus, setCpus] = useState('');
+  const cpus = useCpus(undefined, d.defaults.cpus);
   const fromEmail = (v: string) => {
     setEmail(v);
     if (!id || id === agentIdFromEmail(email)) setId(agentIdFromEmail(v));
@@ -465,9 +591,9 @@ function AddSheet({ d, onClose }: { d: Data; onClose: () => void }) {
       title="Add an agent"
       submit="Add"
       busy={sheet.busy}
-      canSubmit={!!id && !taken && email.includes('@')}
+      canSubmit={!!id && !taken && email.includes('@') && cpus.valid}
       onSubmit={() => {
-        sheet.send({ id, email, memory, cpus });
+        sheet.send({ id, email, memory, cpus: cpus.picked === d.defaults.cpus ? '' : String(cpus.picked) });
       }}
     >
       <Group
@@ -513,10 +639,7 @@ function AddSheet({ d, onClose }: { d: Data; onClose: () => void }) {
       </datalist>
       <Group header="Limits" footer="Empty keeps the default.">
         <Row title="Memory" trailing={field('Memory', memory, setMemory, d.defaults.memory ?? '12g')} />
-        <Row
-          title="CPUs"
-          trailing={field('CPUs', cpus, setCpus, String(d.defaults.cpus ?? 4), { inputMode: 'numeric' })}
-        />
+        <CpuRows cpus={cpus} />
       </Group>
     </FormSheet>
   );
@@ -525,13 +648,12 @@ function AddSheet({ d, onClose }: { d: Data; onClose: () => void }) {
 function ResizeSheet({ agent, d, onClose }: { agent: ManagedAgent; d: Data; onClose: () => void }) {
   const sheet = useSheet('/api/manage/resize', onClose);
   const [memory, setMemory] = useState(agent.customMemory ? agent.memory : '');
-  const [cpus, setCpus] = useState(agent.customCpus ? String(agent.cpus) : '');
+  const cpus = useCpus(agent.customCpus ? agent.cpus : undefined, d.defaults.cpus);
   const body = () => {
     const out: Record<string, string> = { id: agent.id };
     const m = memory.trim() || 'default';
-    const c = cpus.trim() || 'default';
     if (m !== (agent.customMemory ? agent.memory : 'default')) out.memory = m;
-    if (c !== (agent.customCpus ? String(agent.cpus) : 'default')) out.cpus = c;
+    if (cpus.picked !== agent.cpus) out.cpus = cpus.picked === d.defaults.cpus ? 'default' : String(cpus.picked);
     return out;
   };
   return (
@@ -541,17 +663,14 @@ function ResizeSheet({ agent, d, onClose }: { agent: ManagedAgent; d: Data; onCl
       title={`Resize ${agent.id}`}
       submit="Resize"
       busy={sheet.busy}
-      canSubmit={Object.keys(body()).length > 1}
+      canSubmit={cpus.valid && Object.keys(body()).length > 1}
       onSubmit={() => {
         sheet.send(body());
       }}
     >
       <Group footer="It restarts with the new limits; its chats and files stay. Mid-task, the change waits for the task to end. Empty keeps the default.">
         <Row title="Memory" trailing={field('Memory', memory, setMemory, d.defaults.memory ?? '')} />
-        <Row
-          title="CPUs"
-          trailing={field('CPUs', cpus, setCpus, String(d.defaults.cpus ?? ''), { inputMode: 'numeric' })}
-        />
+        <CpuRows cpus={cpus} />
       </Group>
     </FormSheet>
   );

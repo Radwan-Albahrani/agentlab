@@ -143,7 +143,8 @@ export class Queues implements Background {
   }
 
   async bark(p: Ping): Promise<void> {
-    await add(this.push, barkJob, p);
+    // an urgent one goes ahead of whatever waits in line
+    await add(this.push, barkJob, p, { lifo: p.level === 'timeSensitive' });
   }
 
   async ask(companion: string, ask: HubAsk): Promise<void> {

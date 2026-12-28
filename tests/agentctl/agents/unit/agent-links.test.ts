@@ -44,7 +44,7 @@ function over(answer: (cmd: string[]) => Answer = () => [0, 'ext2/ext3'], calls:
   };
 }
 
-const [sara, omar] = ['sara', 'omar'];
+const [sara, idris] = ['sara', 'idris'];
 function agent(id: string): AgentCfg {
   const found = cfg.agents.find((a) => a.id === id);
   if (!found) throw new Error(`no agent ${id}`);
@@ -73,7 +73,7 @@ describe("an agent's files", () => {
     untouched();
     expect(OUT.warnings.join('\n')).toContain(`${path(sara)}/home/.t3 is a symlink`);
     expect(OUT.warnings.join('\n')).toContain('remove or rename');
-    const userdata = statSync(`${path(omar)}/home/.t3/userdata`);
+    const userdata = statSync(`${path(idris)}/home/.t3/userdata`);
     expect(userdata.isDirectory()).toBe(true);
     if (ME === 0) expect(userdata.uid).toBe(AGENT_UID);
   });
@@ -96,8 +96,8 @@ describe("an agent's files", () => {
     await apply.agentFiles(agent(sara));
     untouched();
     expect(OUT.warnings.join('\n')).toContain('is a symlink');
-    await apply.agentFiles(agent(omar));
-    const config = `${render.filesData(cfg, agent(omar))}/config.yaml`;
+    await apply.agentFiles(agent(idris));
+    const config = `${render.filesData(cfg, agent(idris))}/config.yaml`;
     expect(readFileSync(config, 'utf8')).toBe(render.filesConfig());
     expect(statSync(config).mode & 0o777).toBe(0o600);
     expect(statSync(`${tmp}/files`).uid).toBe(ME); // the folder of every agent's is root's, not the agent's

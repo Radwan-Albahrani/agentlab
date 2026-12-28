@@ -178,8 +178,8 @@ describe('HTTPS sign-in', () => {
     const mac = GOLDEN_PROOF.split('.')[1] ?? '';
     const cases: [string, string, string, number][] = [
       [GOLDEN_PROOF, 'sara@example.com', 'sara', at + 121 * SECOND_MS], // expired
-      [GOLDEN_PROOF, 'omar@example.com', 'sara', at], // someone else
-      [GOLDEN_PROOF, 'sara@example.com', 'omar', at], // another agent
+      [GOLDEN_PROOF, 'idris@example.com', 'sara', at], // someone else
+      [GOLDEN_PROOF, 'sara@example.com', 'idris', at], // another agent
       [`x.${mac}`, 'sara@example.com', 'sara', at],
       ['', 'sara@example.com', 'sara', at],
     ];

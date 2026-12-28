@@ -19,6 +19,7 @@ export { BoardsController } from './controller.ts';
 export { BoardsEditService, type ViewInput } from './edit.service.ts';
 export { BoardForbidden, BoardNotFound, BoardRefused, StatusMissing } from './errors.ts';
 export { BoardsGoneService } from './gone.service.ts';
+export { BoardsHomeService } from './home.service.ts';
 export { BoardsIssuesService } from './issues.service.ts';
 export { BoardsMentionsService } from './mentions.service.ts';
 export { BoardsNoticesService } from './notices.service.ts';
@@ -55,7 +56,7 @@ export {
   type PipelineSettings,
 } from './schema.ts';
 export { BoardsService } from './service.ts';
-export { actorOf, assignedTo, ownerIn, whoKey } from './utils/access.ts';
+export { actorOf, assignedTo, ownAgentsBoard, ownerIn, whoKey } from './utils/access.ts';
 export { newBoard } from './utils/board.ts';
 export { cap, lower } from './utils/levels.ts';
 export { LINEAR_OFF } from './utils/linear.ts';

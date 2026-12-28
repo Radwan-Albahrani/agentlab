@@ -1,10 +1,13 @@
 // Per-start configuration the entrypoint delegates (the agent-config command), written to the agent's files:
 //   agent-config codex <config.toml> <command>   register the browser tool in Codex's config, replacing older forms
 //   agent-config notes <agent id>                environment notes for the agents (CLAUDE.md / AGENTS.md are theirs)
+//   agent-config chats                           Claude Code leaves its old chats' files to agentlab's cleanup
 //   agent-config rtk                             rtk's config (Pro hint and telemetry off); drops the old Codex hook
 //   agent-config skills                          install our skills for Claude Code and Codex (only our own folders)
 // The rules for what the files say are utils/agent-notes.ts.
 import { ModelsView } from '@agentlab/core/models';
+import { keepingChats } from '@agentlab/platform/files/claude';
+import { readInstructions } from '@agentlab/platform/files/instructions';
 import { writeErr } from '@agentlab/platform/io/stdio';
 import { errorText } from '@agentlab/core/text-rules';
 import { Context, Effect, Layer } from 'effect';
@@ -22,9 +25,11 @@ import {
   MANAGED,
   modelNotes,
   MODEL_TIERS,
+  quoted,
   refreshBlock,
   rtkConfig,
   sections,
+  SHARED_INSTRUCTIONS,
   skillRoots,
   SKILLS,
   USAGE,
@@ -43,6 +48,8 @@ export class AgentSettingsConfigService extends Context.Service<
     readonly writeCodex: (path: string, command: string) => Effect.Effect<void, AgentConfigInvalid>;
     // rtk's config, and the old Codex hook gone; a hooks file that is not JSON is left as it is
     readonly writeRtk: (home: string) => Effect.Effect<void, AgentConfigInvalid>;
+    // Claude Code told to keep its chats, unless the owner set their own days; a file that is not JSON is left as it is
+    readonly keepChats: (home: string) => Effect.Effect<void, AgentConfigInvalid>;
     // environment.md, and our block in CLAUDE.md (an @import) and AGENTS.md (the text), refreshed or appended once
     readonly writeNotes: (agent: string, home: string, opts?: NotesOptions) => Effect.Effect<void, AgentConfigInvalid>;
     // each skill copied into every root, replacing only our own folders -> the paths it skipped
@@ -108,6 +115,17 @@ export class AgentSettingsConfigService extends Context.Service<
         },
         catch: invalid,
       });
+    const keepChats = (home: string) =>
+      Effect.try({
+        try: () => {
+          const path = join(home, '.claude', 'settings.json');
+          const next = keepingChats(JSON.parse(read(path) || '{}'));
+          if (!next) return;
+          mkdirSync(dirname(path), { recursive: true });
+          writeFileSync(path, `${JSON.stringify(next, null, 2)}\n`);
+        },
+        catch: invalid,
+      });
     const tokenEfficiency = (home: string) => Effect.sync(() => setting(home, 'token_efficiency') !== false);
     const writeNotes = (agent: string, home: string, opts: NotesOptions = {}) =>
       Effect.try({
@@ -122,12 +140,17 @@ export class AgentSettingsConfigService extends Context.Service<
             'token-efficiency': efficient,
             'no-token-efficiency': !efficient,
             android: opts.android ?? false,
+            gpu: opts.gpu ?? false,
+            'no-gpu': !(opts.gpu ?? false),
             companions: companions.length > 0,
             'code-mode': setting(home, 'code_mode') === true, // the Sign-ins page
             'code-index': setting(home, 'code_index') !== false, // on unless the owner turned it off
           });
+          // added after the fill-ins and sections above, so what people wrote is never substituted
+          const shared = readInstructions(opts.shared ?? SHARED_INSTRUCTIONS).trim(); // the admins', for every agent
+          if (shared) text += `\n\n## From your organization\n\n${quoted(shared)}`;
           const own = read(join(home, '.config', 'agent', 'notes.md')).trim(); // the owner's: their tools, their rules
-          if (own) text += `\n\n## From your owner\n\n${own}`;
+          if (own) text += `\n\n## From your owner\n\n${quoted(own)}`;
           const notes = join(home, '.config', 'agent', 'environment.md');
           mkdirSync(dirname(notes), { recursive: true });
           writeFileSync(notes, `${text}\n`);
@@ -184,8 +207,17 @@ export class AgentSettingsConfigService extends Context.Service<
         if (command === 'notes' && rest.length === 1) {
           yield* writeNotes(rest[0] ?? '', homedir(), {
             android: androidAvailable(),
+            gpu: Boolean(process.env['AGENTLAB_GPU']), // agentctl sets it for an agent with gpu = true
             companions: companions(),
           }).pipe(Effect.orDie);
+          return 0;
+        }
+        if (command === 'chats' && rest.length === 0) {
+          yield* keepChats(homedir()).pipe(
+            Effect.catchTag('AgentConfigInvalid', (error) =>
+              stderr(`Claude Code's settings left as they were: ${error.why}\n`),
+            ),
+          );
           return 0;
         }
         if (command === 'rtk' && rest.length === 0) {
@@ -202,7 +234,7 @@ export class AgentSettingsConfigService extends Context.Service<
         yield* stderr(USAGE);
         return 2;
       });
-    return { writeCodex, writeRtk, writeNotes, installSkills, tokenEfficiency, run };
+    return { writeCodex, writeRtk, keepChats, writeNotes, installSkills, tokenEfficiency, run };
   }),
 }) {
   static readonly layer = Layer.effect(this, this.make);

@@ -35,7 +35,7 @@ export class PushBarkClient extends Context.Service<PushBarkClient, BarkClient>(
           ['body', p.body || ' '],
           ['group', p.group],
           ['level', p.level],
-          ['sound', s.sound],
+          ['sound', p.level === 'passive' ? '' : s.sound],
           ['url', p.url],
         ];
         for (const [k, v] of fields) if (v) msg[k] = v;

@@ -28,7 +28,7 @@ import {
   REARM_BELOW,
 } from '@/core/utils/host-settings.ts';
 import { now } from '@/core/utils/clock.ts';
-import { sharesOf, type Share } from '@/features/storage/index.ts';
+import { sharesOf, type Share } from '@/core/utils/disk-budget.ts';
 
 export interface Text {
   title: string;
@@ -50,6 +50,7 @@ export interface AlertsFile {
   machines: Record<string, Persisted & { kind: AlertKind }>;
   notices: AlertNotice[];
   autoheal: { offset: number };
+  memguard: { offset: number; seen: Record<string, number> }; // the commands it ended lately, for repeats
   watchdog: { seen: number | null }; // the newest firing already reported (epoch ms)
   names: Record<string, Who>; // by container, worked out when its incident started, kept while it is open
   chats: Record<string, string>; // the T3 chat a notice started, by `<agent>:<alert kind>`: later notices of its kind go there while it is open
@@ -62,6 +63,7 @@ export function loadFile(raw: unknown): AlertsFile {
     machines: file?.machines ?? {},
     notices: file?.notices ?? [],
     autoheal: file?.autoheal ?? { offset: 0 },
+    memguard: file?.memguard ?? { offset: 0, seen: {} },
     watchdog: file?.watchdog ?? { seen: null },
     names: file?.names ?? {},
     chats: file?.chats ?? {},
@@ -286,7 +288,7 @@ export function memoryReading(s: MemorySample, stalling: Stalling = UNKNOWN): Re
       title: 'Memory pressure high',
       body:
         `${pct}% available (${gb(s.available)} of ${gb(s.total)}), stalled ${Math.round(s.some)}% of the last 10 s ` +
-        `for two minutes.${most} earlyoom stops the largest runaway if free memory falls to 6%.`,
+        `for two minutes.${most} earlyoom stops the largest runaway if free memory falls to 8%.`,
     },
     recovered: { title: 'Memory back to normal', body: `${pct}% available (${gb(s.available)}).` },
   };

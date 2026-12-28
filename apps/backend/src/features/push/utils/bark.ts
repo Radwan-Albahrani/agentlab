@@ -1,5 +1,6 @@
 // What a Bark push is: its result, whether Bark refused it, a ping's fields, and Bark's AES-CBC.
 import { createCipheriv } from 'node:crypto';
+import { HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import type { Ping } from './types.ts';
 
 // status: Bark's HTTP status, 0 when it didn't answer
@@ -25,6 +26,22 @@ export type KeyState = 'ok' | 'no-token' | 'unknown';
 export function ping(fields: Partial<Ping> & Pick<Ping, 'person' | 'title' | 'body'>): Ping {
   return { subtitle: '', level: 'active', group: 'agents', kind: 'test', profile: '', url: '', ...fields };
 }
+
+export const LATE_MS = MINUTE_MS; // past this a push says when it happened
+
+const span = (ms: number): string => {
+  if (ms < MINUTE_MS) return `${(ms / SECOND_MS).toFixed(1)} s`;
+  return ms < HOUR_MS ? `${Math.round(ms / MINUTE_MS)} min` : `${Math.round(ms / HOUR_MS)} h`;
+};
+
+// The push as it goes now: a late one opens with how long ago it happened.
+export function dated(p: Ping, now: number): Ping {
+  const late = p.at ? now - p.at : 0;
+  return late > LATE_MS ? { ...p, body: `${span(late)} ago · ${p.body}` } : p;
+}
+
+// What the history keeps of how long a push took ('' when it was not about an event).
+export const delayOf = (p: Ping, now: number): string => (p.at ? `after ${span(Math.max(0, now - p.at))}` : '');
 
 // AES-CBC with PKCS7 padding, the key's length picking AES-128, -192 or -256 (Bark's own scheme).
 export function aesCbc(key: Buffer, iv: Buffer, data: Buffer): Buffer {

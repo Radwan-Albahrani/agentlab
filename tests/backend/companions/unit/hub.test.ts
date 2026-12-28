@@ -44,11 +44,10 @@ import {
   companionSecrets,
   companionTask,
   faces,
-  LEDGER_SHOWN,
   OUTCOMES,
 } from '#backend/src/features/companions/utils/screens.ts';
 import { checked, type Companion } from '#backend/src/features/companions/utils/view.ts';
-import { channelsOf, COMPANION, iso, NOW, OMAR, PYTHON } from '#tests/backend/support/hub/fixtures.ts';
+import { channelsOf, COMPANION, iso, NOW, IDRIS, PYTHON } from '#tests/backend/support/hub/fixtures.ts';
 import { HOUR_MS } from '@agentlab/platform/utils/time';
 import {
   editCluster,
@@ -78,10 +77,8 @@ const TASK = [
   'capabilities',
   'capabilities.copyAgain',
   'capabilities.copyAgain.ok',
-  'capabilities.copyAgain.reason',
   'capabilities.stop',
   'capabilities.stop.ok',
-  'capabilities.stop.reason',
   'caseLink',
   'clearing',
   'conversation',
@@ -747,7 +744,8 @@ describe('chat apps', () => {
 });
 
 describe('cases and tasks', () => {
-  const tasksOf = (): Map<unknown, Json> => new Map((page('scout')['tasks'] as Json[]).map((x) => [x['id'], x]));
+  const tasksOf = (): Map<unknown, Json> =>
+    new Map(['t1', 't2', 't3', 't4'].map((id) => [id, companionTask(local(), 'scout', id) as Json]));
 
   test('each case carries its party, phase and ledger', () => {
     const all = tasksOf();
@@ -783,7 +781,7 @@ describe('cases and tasks', () => {
   test("an errand keeps where each message went, and the page has the chat apps' pictures", () => {
     const c = page('scout');
     const errand = (companionTask(local(), 'scout', 't3')?.['items'] ?? []) as Json[];
-    // the thread with Omar, the errand's own thread in the owner's DM, and T3 stay apart (lib/companion.ts lineOf)
+    // the thread with Idris, the errand's own thread in the owner's DM, and T3 stay apart (lib/companion.ts lineOf)
     expect(errand.slice(2).map((i) => [i['kind'], i['to'] ?? ''])).toEqual([
       ['final', 'thread'],
       ['in', ''],
@@ -791,7 +789,7 @@ describe('cases and tasks', () => {
       ['final', 't3'],
     ]);
     const pictures = c['faces'] as Json;
-    expect(pictures['people']).toEqual({ Omar: OMAR }); // the heartbeat's people with a picture
+    expect(pictures['people']).toEqual({ Idris: IDRIS }); // the heartbeat's people with a picture
     expect([pictures['companion'], pictures['owner']]).toEqual(['', '']); // no saved line has one
     const lines = [
       { who: 'Scout', kind: 'companion', avatar: 'https://a/new.png' },
@@ -865,47 +863,18 @@ describe('cases and tasks', () => {
     }
   });
 
-  test('a busy page carries older closed tasks brief', () => {
-    const size = (x: unknown): number => JSON.stringify(x).length;
-    expect(size(page(COMPANION))).toBeLessThan(150_000); // polled every 5 s
-    const db = join(folder(COMPANION), 'companion.db');
-    const busy = addBusyTasks(db, TASKS_SHOWN - 4, NOW, iso); // the page's whole window, the fixture's 4 at its end
-    const busyPage = page(COMPANION);
-    const listed = busyPage['tasks'] as Json[];
-    const whole = listed.map((x) => companionTask(local(), COMPANION, String(x['id'])));
-    expect(size(busyPage)).toBeLessThan(size({ ...busyPage, tasks: whole }) / 3); // 0.65 MB of 3 MB
-    const all = new Map(listed.map((x) => [x['id'], x]));
-    expect(all.size).toBe(TASKS_SHOWN);
-    const newest = all.get(busy[LEDGER_SHOWN - 1]) ?? {};
-    const old = all.get(busy[LEDGER_SHOWN]) ?? {};
-    expect([
-      (newest['items'] as unknown[]).length,
-      (newest['conversation'] as unknown[]).length,
-      'brief' in newest,
-    ]).toEqual([10, 10, false]);
-    expect([old['conversation'], (old['items'] as Json[]).map((i) => i['seq']), old['brief']]).toEqual([
-      [],
-      [10],
-      true,
-    ]);
-    // open ones stay whole however old: t1 waits on you, t2 is working; t3 and t4 are done
-    expect(['t1', 't2', 't3', 't4'].map((x) => all.get(x)?.['brief'] ?? false)).toEqual([false, false, true, true]);
-    expect((all.get('t2')?.['items'] as unknown[] | undefined)?.length).toBe(9);
-  });
-
-  test("the task route has a brief task's whole ledger", async () => {
+  test('a busy page carries its open tasks only, each whole, and stays small', async () => {
     const busy = addBusyTasks(join(folder(COMPANION), 'companion.db'), TASKS_SHOWN - 4, NOW, iso);
-    const listed = new Map((page(COMPANION, 'admin@example.com')['tasks'] as Json[]).map((x) => [x['id'], x]));
-    const last = busy.at(-1) ?? '';
-    // its id URL-encoded, as the web app sends it ('C0BUSY:295.5')
-    const whole = (await get(t, `/api/companions/${COMPANION}/tasks/${encodeURIComponent(last)}`, ADMIN)).json as Json;
-    expect([
-      (whole['items'] as unknown[]).length,
-      (whole['conversation'] as unknown[]).length,
-      'brief' in whole,
-    ]).toEqual([10, 10, false]);
-    const brief: Json = { ...whole, conversation: [], items: (whole['items'] as unknown[]).slice(-1), brief: true };
-    expect(brief).toEqual(listed.get(last) ?? {});
+    const shown = page(COMPANION);
+    expect(JSON.stringify(shown).length).toBeLessThan(150_000); // read again at every change
+    // t1 waits on you, t2 is working; t3, t4 and the busy ones are done
+    const listed = new Map((shown['tasks'] as Json[]).map((x) => [String(x['id']), x]));
+    expect([...listed.keys()].toSorted()).toEqual(['t1', 't2']);
+    expect((listed.get('t2')?.['items'] as unknown[] | undefined)?.length).toBe(9);
+    // a closed one is on its own route, its id URL-encoded, as the web app sends it ('C0BUSY:295.5')
+    const last = `/api/companions/${COMPANION}/tasks/${encodeURIComponent(busy.at(-1) ?? '')}`;
+    const whole = (await get(t, last, ADMIN)).json as Json;
+    expect([(whole['items'] as unknown[]).length, (whole['conversation'] as unknown[]).length]).toEqual([10, 10]);
     expect((await get(t, `/api/companions/${COMPANION}/tasks/t1`, ADMIN)).json).toEqual(listed.get('t1')); // its poll
     expect((await get(t, `/api/companions/${COMPANION}/tasks/no-such-task`, ADMIN)).status).toBe(404);
   });
@@ -1076,7 +1045,7 @@ describe('cases and tasks', () => {
       outcome: { any: everyone, done: everyone - 2, failed: 0, working: 2 }, // t1 waits, t2 works
       who: [
         { name: '', count: everyone - 3 },
-        { name: 'Omar', count: 1 },
+        { name: 'Idris', count: 1 },
         { name: 'Sara', count: 2 },
       ],
     });

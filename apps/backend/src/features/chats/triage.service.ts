@@ -8,6 +8,7 @@ import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import type { T3Client } from '@agentlab/t3';
 import { Context, Effect, Layer } from 'effect';
 import { AgentCtx } from '@/core/agent-ctx.ts';
+import type { Aim } from '@/core/utils/aim.ts';
 import {
   claudeArgv,
   claudeInput,
@@ -29,13 +30,14 @@ export class ChatsTriageService extends Context.Service<
       effort?: Effort,
       images?: readonly string[],
     ) => Effect.Effect<TriageAnswer>;
-    // One such call on a provider's driver, with a model and effort level already chosen.
+    // One such call on a provider's driver, with a model and effort level already chosen; `aim`: on that account of the pool.
     readonly call: (
       driver: string,
       model: string,
       level: string | undefined,
       prompt: string,
       images?: readonly string[],
+      aim?: Aim,
     ) => Effect.Effect<TriageAnswer>;
     // The release job: the worktrees of a finished review's chat and its workers, dropped keeping nothing.
     readonly release: (thread: string) => ReturnType<T3Client['release']>;
@@ -57,6 +59,7 @@ export class ChatsTriageService extends Context.Service<
       level: string | undefined,
       prompt: string,
       paths: readonly string[] = [],
+      aim?: Aim,
     ) =>
       Effect.gen(function* call() {
         const read = loadImages(join(ctx.env.workspace, '.companion'), paths, {
@@ -66,7 +69,7 @@ export class ChatsTriageService extends Context.Service<
         if ('error' in read) return { ok: false, text: read.error };
         const { images } = read;
         if (driver === 'claudeAgent') {
-          const env = yield* claudeEnv;
+          const env = { ...(yield* claudeEnv), ...(aim && { ANTHROPIC_BASE_URL: aim.url }) };
           const r = yield* Effect.promise(() =>
             ctx.sh.exec(claudeArgv(model, level, images.length > 0), {
               input: images.length ? claudeInput(prompt, images) : prompt,
@@ -85,7 +88,11 @@ export class ChatsTriageService extends Context.Service<
         if (driver !== 'codex') return { ok: false, text: `no headless model call for the ${driver} provider` };
         const out = join('/tmp', `triage-${process.pid}-${crypto.randomUUID()}.txt`);
         return yield* Effect.promise(() =>
-          ctx.sh.exec(codexArgv(model, level, out, images), { input: prompt, cwd: '/tmp', timeoutMs: 120_000 }),
+          ctx.sh.exec(codexArgv(model, level, out, images, aim?.codex), {
+            input: prompt,
+            cwd: '/tmp',
+            timeoutMs: 120_000,
+          }),
         ).pipe(
           Effect.map((r) => {
             const text = existsSync(out) ? readFileSync(out, 'utf8') : '';

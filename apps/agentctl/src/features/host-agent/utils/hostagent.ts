@@ -4,7 +4,8 @@
 // same way. Its sign-ins live only in its own root-only HOME and nothing it loads comes from a path a container can
 // write. `apply` installs its tools and runs it as a systemd unit; turned off, the unit goes and its files stay. What
 // it is made of (paths, rendered files, the rules for merging T3's settings) is here; the services do the work.
-import { agentsPort, edgeScheme, hubAddress } from '@agentlab/platform/cluster';
+import { agentsPort, edgeScheme, hubUrls, publishedOrigin } from '@agentlab/platform/cluster';
+import { keepingChats } from '@agentlab/platform/files/claude';
 import { serverArgs } from '@agentlab/platform/queue';
 import type { Project } from '@agentlab/core/runtime';
 import { dirname, join } from 'node:path';
@@ -24,6 +25,13 @@ export const DOCKER = '/usr/bin/docker';
 export const TOOLS_SCRIPT = join(REPO, 'host', 'hostagent', 'tools.sh');
 export const CODE_INDEX_SCRIPT = join(REPO, 'host', 'hostagent', 'codebase-memory.sh');
 export const WRAPPERS = ['agent-teamclaude', 'use-t3-threads']; // the image's scripts it runs by name
+export const SKILL_DIRS = ['.claude/skills', '.codex/skills']; // in its HOME: where its chats find a skill
+export const NOTIFY_SKILL = join(REPO, 'image', 'skills', 'notify');
+
+// Its `notify` (the other agent commands are a container's): the release's bundle, run by the host's Bun.
+export function notifyShim(): string {
+  return `#!/bin/sh\nexec ${BUN} ${RELEASE}/bin/notify "$@"\n`;
+}
 export const TOOLS: Record<string, string> = {
   claude: '.local/bin/claude',
   codex: '.bun/bin/codex',
@@ -149,17 +157,19 @@ export function environment(
     AGENT_T3_URL: `http://${ha.address}:${ha.port}`,
     ACCOUNTS_BIND: HOST_AGENT_ADDRESS, // the edge network's side on the host: the hub reaches it there
     AGENTLAB_DOMAIN: cfg.domain,
-    AGENTLAB_HUB_DOMAIN: hubAddress(cfg),
+    AGENTLAB_HUB_URL: hubUrls(cfg).full,
     AGENTLAB_SCHEME: edgeScheme(cfg),
     AGENTLAB_AGENTS_PORT: agentsPort(cfg),
     AGENTLAB_PUBLISHED: `t3=${ha.port}`,
     AGENTLAB_PUBLISHED_HUB: cfg.hub.publish ? String(cfg.hub.publish) : '',
+    ...render.publishedHttps(cfg, { t3: ha.port }),
     AGENTLAB_AUTH_MODE: cfg.auth.mode,
     AGENTLAB_QUEUE: queueSocket(cfg),
     AGENT_CODEBASE_MEMORY: codeIndexLink(cfg),
     CBM_CACHE_DIR: codeIndexCache,
     AGENT_APPROVERS: approversDir(cfg),
     TEAMCLAUDE_DISABLE_AUTOUPDATE: '1',
+    ...(ha.t3_connect ? { AGENTLAB_T3_CONNECT: ha.t3_connect } : {}), // never '1': no remote access for root
     // agent_tools_hours = 0: its Claude Code does not update itself either (the agents' image always sets this)
     ...(cfg.updates.agent_tools_hours === 0 ? { DISABLE_AUTOUPDATER: '1' } : {}),
     TZ: cfg.timezone,
@@ -285,12 +295,12 @@ export function unit(cfg: Cluster): string {
 
 // On the full name: a paired app keeps this address, so it must not depend on the device's search domains.
 export function url(cfg: Cluster): string {
-  return `http://${cfg.domain}:${cfg.host_agent.port}`;
+  return publishedOrigin(cfg, cfg.domain, cfg.host_agent.port);
 }
 
-// What people are shown: on the short tailnet name when there is one.
+// What people are shown: on the short tailnet name when there is one (HTTPS always names the full one).
 export function shortUrl(cfg: Cluster): string {
-  return `http://${cfg.short_host || cfg.domain}:${cfg.host_agent.port}`;
+  return publishedOrigin(cfg, cfg.short_host || cfg.domain, cfg.host_agent.port);
 }
 
 // Each sign-in, its own (`present`: whether its file is there) or through its pool (an account in TeamClaude counts for
@@ -305,6 +315,18 @@ export function signIns(present: Record<string, boolean>, pool: unknown): Record
   return out;
 }
 
+// The files its T3 keeps while linked to T3 Connect, or asked to link when it next starts.
+export function t3LinkFiles(cfg: Cluster): string[] {
+  const secrets = `${cfg.host_agent.home}/.t3/userdata/secrets`;
+  return [`${secrets}/cloud-linked-user-id.bin`, `${secrets}/cloud-cli-desired-link.bin`];
+}
+
+// Unlinks its T3 from T3 Connect; a running server takes it without a restart, and the CLI's sign-in stays.
+export function t3Unlink(cfg: Cluster): string[] {
+  const home = cfg.host_agent.home;
+  return ['env', `HOME=${home}`, `${home}/${TOOLS['t3']}`, 'connect', 'unlink'];
+}
+
 // T3's defaults for new chats as [host_agent] sets them (settings.json keys).
 export function t3Defaults(cfg: Cluster): Json {
   const ha = cfg.host_agent;
@@ -312,6 +334,7 @@ export function t3Defaults(cfg: Cluster): Json {
   if (ha.model) out['defaultModelSelection'] = { instanceId: instanceOf(ha.model), model: ha.model };
   out['defaultRuntimeMode'] = ha.runtime_mode;
   out['defaultThreadEnvMode'] = ha.thread_mode;
+  out['keepAwakeWhileAgentsWork'] = false; // the host is a server, and on WSL T3 can't reach Windows to do it
   return out;
 }
 
@@ -387,8 +410,8 @@ export const SUBAGENT_TOOLS = ['Agent', 'Task', 'TeamCreate'];
 const SUBAGENT_MATCHER = `^(${SUBAGENT_TOOLS.join('|')})$`;
 
 // Its Claude Code settings with the image's block on built-in subagents (the image sets it in managed-settings.json):
-// deny rules take the tools away, the hook sends a model that still reaches them to T3. undefined when it is all there
-// already or the file isn't JSON (left as it is).
+// deny rules take the tools away, the hook sends a model that still reaches them to T3. Its chats are kept too
+// (platform/files/claude). undefined when it is all there already or the file isn't JSON (left as it is).
 export function claudeSettings(current: string | undefined, hook: string): string | undefined {
   let doc: Record<string, unknown>;
   try {
@@ -404,7 +427,9 @@ export function claudeSettings(current: string | undefined, hook: string): strin
   const hooked =
     JSON.stringify(pre).includes(JSON.stringify(SUBAGENT_MATCHER)) &&
     JSON.stringify(pre).includes(JSON.stringify(hook));
-  if (!missingDeny.length && hooked) return undefined;
+  const keeping = keepingChats(doc);
+  if (!missingDeny.length && hooked && !keeping) return undefined;
+  doc = keeping ?? doc;
   const entry = { matcher: SUBAGENT_MATCHER, hooks: [{ type: 'command', command: hook, timeout: 5 }] };
   doc['permissions'] = { ...permissions, deny: [...deny, ...missingDeny] };
   doc['hooks'] = { ...hooks, PreToolUse: hooked ? pre : [...pre, entry] };

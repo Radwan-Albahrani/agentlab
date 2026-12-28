@@ -2,6 +2,9 @@
   "name": "@agentlab/ui",
   "private": true,
   "type": "module",
+  "sideEffects": [
+    "*.css"
+  ],
   "exports": {
     ".": "./src/index.ts",
     "./hub.css": "./src/hub.css",

@@ -32,3 +32,4 @@ export {
   type PullState,
 } from './utils/gh.ts';
 export { GithubSecrets } from './utils/secrets.ts';
+export { OWN_MARK, ownGitHub, type GhRun } from './utils/own.ts';

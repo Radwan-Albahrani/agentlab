@@ -1,10 +1,18 @@
 // The hub: the web app and its API on :8080 (behind the edge), the Docket service's notices on :8081 (its network
-// only), a one-person cluster's published port on :8082, the phone-ping, homelab-alert and web-push loops, and the
+// only), a one-person cluster's published port on :8082, the chat-ping, watch, homelab-alert and web-push loops, and the
 // workers of its own queue. This file makes every feature's layer once, adds their routes to one table and starts it.
 import { HUB_KEY_FILE } from '@agentlab/core/hub-companion';
 import { auditLog } from '@agentlab/platform/audit';
 import { LOCAL } from '@agentlab/platform/auth';
-import { agentIds, ClusterFile, ownerOf, SECRETS, withHostAgent, type ClusterJson } from '@agentlab/platform/cluster';
+import {
+  agentIds,
+  ClusterFile,
+  hubUrls,
+  ownerOf,
+  SECRETS,
+  withHostAgent,
+  type ClusterJson,
+} from '@agentlab/platform/cluster';
 import { runMain } from '@agentlab/platform/io/main';
 import { after } from '@agentlab/platform/io/time';
 import { Failing, logger, type Logger } from '@agentlab/platform/log';
@@ -55,6 +63,7 @@ import {
 import {
   InboxController,
   InboxDocketClient,
+  carryWatches,
   InboxDocketController,
   InboxInternalController,
   InboxService,
@@ -129,6 +138,10 @@ export interface Hub {
 
 const run = Effect.runSync;
 
+const CHANGE_WAIT_S = 10; // how long an agent holds a `changed` with nothing written
+const CHANGE_GAP_MS = 500; // the least between two looks a busy chat's writes prompt
+const CHANGE_RETRY_MS = 5_000; // an agent with no changes feed to wait on is asked again this often
+
 // How what takes a Promise or answers at once (the companions' database reads, the push worker's start) runs an Effect.
 const runnerLayer = Runner.layer(Effect);
 
@@ -187,6 +200,14 @@ const sentApiOf = (s: PushSentService['Service']): SentApi => ({
   pingedAt: (thread) => run(s.pingedAt(thread)),
   setPingedAt: (thread, atMs) => {
     run(s.setPingedAt(thread, atMs));
+  },
+  watchAsked: (agent) => run(s.watchAsked(agent)),
+  setWatchAsked: (agent, asks) => {
+    run(s.setWatchAsked(agent, asks));
+  },
+  watchSince: (agent) => run(s.watchSince(agent)),
+  setWatchSince: (agent, atMs) => {
+    run(s.setWatchSince(agent, atMs));
   },
   alertsSent: () => run(s.alertsSent),
   addAlerts: (sent) => {
@@ -314,10 +335,14 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
     }).pipe(Effect.provide(own));
     const secrets = secretStoreOf(s.secrets);
 
+    const changes = yield* OverviewChangesService.make;
     const agents = AgentsClient.make(
       (id) => accountsUrl(cluster(), env.agentUrl, id),
       (id) => accountsKey(env.secrets, id),
       parts.fetch,
+      (id, screens) => {
+        for (const upstream of screens) changes.tell({ upstream, topic: '', id: '', to: ownerOf(cluster(), id) });
+      },
     );
     const companionApi = CompanionsAsksClient.make(
       (name) => env.companionUrl.replaceAll('{name}', name),
@@ -330,7 +355,7 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
     const shell: Shell = { build: buildId(env.static), static: env.static };
 
     const features = Layer.mergeAll(
-      OverviewChangesService.layer,
+      Layer.succeed(OverviewChangesService, changes),
       OverviewController.layer,
       AgentsHubLayer({ keyFile: env.approvalKey, log }),
       InboxController.layer,
@@ -469,6 +494,13 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
       server: (options = {}) => {
         const published = options.published ?? false;
         const app = Fastify({ logger: false, bodyLimit: 4 * 1024 * 1024 });
+        // HSTS covers a whole host name: sent over `tailscale serve`, it would take the http published ports with it
+        if (published) {
+          app.addHook('onSend', (_req, reply, payload, done) => {
+            reply.removeHeader('strict-transport-security');
+            done(null, payload);
+          });
+        }
         app.removeAllContentTypeParsers();
         app.addContentTypeParser('*', { parseAs: 'buffer' }, (_req, body, done) => {
           done(null, body);
@@ -551,18 +583,46 @@ const program = Effect.gen(function* hubProgram() {
   // what the push services read: the settings and the record of what was sent, made with the hub
   const pushed = hub.pushed;
 
+  const watcher = yield* Effect.service(PushWatcherService).pipe(
+    Effect.provide(
+      PushWatcherService.layer({
+        t3: services.t3,
+        owner: (p) => ownerOf(services.cluster(), p),
+        ...(env.barkUrl ? { deliver: (p) => queues.bark(p) } : {}),
+        webPush: (data) => queues.webPush(data),
+        notes: {
+          pending: (p) => services.agents.notes(p),
+          taken: (p, id, outcome) => services.agents.noteTaken(p, id, outcome),
+        },
+        page: (p) => `${hubUrls(services.cluster()).url}/agents/${p}`,
+        changed: (p, seen) => services.agents.t3Changed(p, seen, CHANGE_WAIT_S),
+      }).pipe(Layer.provide(pushed)),
+    ),
+  );
+  services.watcher = watcher satisfies WatcherApi;
+  yield* loop('chat pings', PING_POLL_MS, () => Effect.runPromise(watcher.round(agentIds(services.cluster()))));
+  // each agent's writes are looked at as they come; the loop above covers what time alone decides
+  for (const agent of agentIds(services.cluster())) {
+    yield* loop(`chat changes of ${agent}`, CHANGE_GAP_MS, async () => {
+      if (!(await Effect.runPromise(watcher.follow(agent)))) await Bun.sleep(CHANGE_RETRY_MS);
+    });
+  }
+  // each agent's watches: one that doesn't answer never stops the others'
+  yield* loop('watch pushes', SWEEP_MS, async () => {
+    for (const agent of agentIds(services.cluster())) {
+      const what = `watch pushes of ${agent}`;
+      await carryWatches(services, agent).then(
+        () => {
+          failing.worked(what);
+        },
+        (error: unknown) => {
+          failing.failed(what, error);
+        },
+      );
+    }
+  });
+
   if (env.barkUrl) {
-    const watcher = yield* Effect.service(PushWatcherService).pipe(
-      Effect.provide(
-        PushWatcherService.layer({
-          t3: services.t3,
-          owner: (p) => ownerOf(services.cluster(), p),
-          deliver: (p) => queues.bark(p),
-        }).pipe(Layer.provide(pushed)),
-      ),
-    );
-    services.watcher = watcher satisfies WatcherApi;
-    yield* loop('phone pings', PING_POLL_MS, () => Effect.runPromise(watcher.round(agentIds(services.cluster()))));
     const alerts = yield* Effect.service(AlertsService).pipe(
       Effect.provide(
         AlertsHubLayer({
@@ -583,6 +643,7 @@ const program = Effect.gen(function* hubProgram() {
     Effect.provide(
       PushPusherService.layer({
         background: queues,
+        ...(env.barkUrl ? { link: (path) => `${hubUrls(services.cluster()).url}${path}` } : {}),
         cases: (person) => {
           const ctx = as(
             { cluster: services.cluster(), viewer: LOCAL, host: '', display: services.display.load() },

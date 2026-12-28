@@ -4,7 +4,7 @@ import { beforeEach, expect, spyOn, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { events } from '@agentlab/platform/companion/tables';
 import { COMP } from '#tests/backend/support/companion/env.ts';
-import { aTask } from '#tests/backend/support/companion/helpers-tasks.ts';
+import { aSnapshot, aTask } from '#tests/backend/support/companion/helpers-tasks.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { chatState, ChatStateService } from '#backend/src/features/chat-state/index.ts';
 import { chatStates } from '#backend/src/features/chat-state/schema.ts';
@@ -23,6 +23,7 @@ beforeEach(async () => {
   COMP.markDone(CATCH_UP);
   delete state.drafts['d1'];
   delete state.drafts['p'];
+  spyOn(t3, 'snapshot').mockResolvedValue(aSnapshot('completed'));
 });
 
 const row = (thread: string) => useService(ChatStateService, (s) => s.get(thread));

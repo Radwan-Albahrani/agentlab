@@ -1,5 +1,7 @@
 // Everything agentctl generates from the config, as {path under <data>/rendered: text}: the pure rendering is
 // utils/render.ts; this reads what it needs off the machine (the pinned images, the kvm group) and writes the files.
+import { INSTRUCTIONS_FILE } from '@agentlab/core/instructions-rules';
+import { RENDERED_DIR, sourceFile } from '@agentlab/platform/files/instructions';
 import { Context, Effect, Layer } from 'effect';
 import { join } from 'node:path';
 import type { AgentCfg, Cluster, CompanionCfg } from '@/core/config.ts';
@@ -7,7 +9,7 @@ import { Util, type Failed, type Plan, type TimeoutExpired, type UtilApi } from 
 import type { Doc } from '@/core/utils/yaml.ts';
 import { StacksPinsService, type StacksPins } from './pins.service.ts';
 import * as render from './utils/render.ts';
-import type { Reads } from './utils/compose.ts';
+import { GPU_DEVICE, GPU_DRIVERS, type Nvidia, type Reads } from './utils/compose.ts';
 
 export interface StacksRender {
   // what rendering reads off the machine: the images the stacks run and the kvm group's id
@@ -34,16 +36,61 @@ export interface StacksRender {
 export class StacksRenderService extends Context.Service<StacksRenderService, StacksRender>()(
   'agentlab/stacks/StacksRenderService',
 ) {
+  // the NVIDIA driver this machine runs: its version, 'wsl' for the one WSL shares from Windows, null for none
+  static nvidiaDriver(util: Pick<UtilApi, 'exists' | 'readText'>): Effect.Effect<string | null> {
+    return Effect.gen(function* reading() {
+      if ((yield* util.exists(GPU_DEVICE)) && (yield* util.exists(render.WSL_SMI))) return 'wsl';
+      return render.nvidiaVersionOf(yield* util.readText('/proc/driver/nvidia/version'));
+    });
+  }
+
   static make(util: UtilApi, pins: StacksPins): StacksRender {
     const kvmGid = (): Effect.Effect<number | null> => Effect.map(util.readText('/etc/group'), render.kvmGidOf);
 
+    // The host's NVIDIA driver, read only when an agent asks for the GPU.
+    const nvidia: Effect.Effect<Nvidia | null> = Effect.gen(function* readingNvidia() {
+      const version = yield* StacksRenderService.nvidiaDriver(util);
+      if (version === 'wsl') {
+        return {
+          version,
+          devices: [GPU_DEVICE],
+          volumes: [`${GPU_DRIVERS}:${GPU_DRIVERS}:ro`, `${render.WSL_SMI}:${render.NVIDIA_SMI}:ro`],
+          libraries: `${GPU_DRIVERS}/lib`,
+        };
+      }
+      if (!version) return null;
+      const devices: string[] = [];
+      for (const d of render.NVIDIA_DEVICES) if (yield* util.exists(d)) devices.push(d);
+      const volumes: string[] = [];
+      for (const [name, so] of render.NVIDIA_LIBS) {
+        for (const dir of render.NVIDIA_LIB_DIRS) {
+          const host = `${dir}/lib${name}.so.${version}`;
+          if (!(yield* util.exists(host))) continue;
+          volumes.push(`${host}:${render.NVIDIA_LIB_MOUNT}/lib${name}.so.${so ?? version}:ro`);
+          break;
+        }
+      }
+      if (yield* util.exists('/usr/bin/nvidia-smi')) volumes.push(`/usr/bin/nvidia-smi:${render.NVIDIA_SMI}:ro`);
+      return { version, devices, volumes, libraries: render.NVIDIA_LIB_MOUNT };
+    });
+
     const reads = (cfg: Cluster): Effect.Effect<Reads> =>
       Effect.gen(function* reading() {
-        return { images: yield* pins.images(cfg), kvm: yield* kvmGid() };
+        return {
+          images: yield* pins.images(cfg),
+          kvm: yield* kvmGid(),
+          gpu: yield* util.exists(GPU_DEVICE),
+          nvidia: cfg.agents.some((a) => a.gpu) ? yield* nvidia : null,
+        };
       });
 
     const allFiles = (cfg: Cluster): Effect.Effect<Map<string, string>> =>
-      Effect.map(reads(cfg), (r) => render.allFiles(cfg, r));
+      Effect.gen(function* rendering() {
+        const files = render.allFiles(cfg, yield* reads(cfg));
+        // "Instructions for everyone": the agents' copy of what state/ keeps, empty when there is none
+        files.set(`${RENDERED_DIR}/${INSTRUCTIONS_FILE}`, (yield* util.readText(sourceFile(cfg.data))) ?? '');
+        return files;
+      });
 
     return {
       reads,

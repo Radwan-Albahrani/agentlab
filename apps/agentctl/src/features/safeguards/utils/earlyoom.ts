@@ -26,8 +26,9 @@ const names = (list: readonly string[]): string => `(^|/)(${list.join('|')})$`;
 
 export function render(): string {
   return [
-    '# Kill the largest runaway before WSL freezes: act at 6% free RAM (and 50% free swap). Written by agentctl.',
-    `EARLYOOM_ARGS="-m 6 -s 50 -r 3600 --prefer '${names(PREFER)}' --avoid '${names(AVOID)}'"`,
+    '# End a runaway before the host freezes: SIGTERM at 8% free RAM, SIGKILL at 5%, however much swap is free.',
+    '# Written by agentctl.',
+    `EARLYOOM_ARGS="-m 8,5 -s 100,100 -r 3600 --prefer '${names(PREFER)}' --avoid '${names(AVOID)}'"`,
     '',
   ].join('\n');
 }

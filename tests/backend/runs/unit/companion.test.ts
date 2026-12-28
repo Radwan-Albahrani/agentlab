@@ -71,6 +71,21 @@ describe('with a companion', () => {
     expect(w.stage()).toBe('merge_ok');
   });
 
+  test("after a review the agent did itself, the next round is the companion's again", async () => {
+    const w = await world();
+    await toReview(w);
+    companion(w, 'run1-a1-r0-review', { type: 'refuse' }, { problem: 'it was restarting' });
+    await w.look();
+    w.hand('t2', 'review.json', { verdict: 'changes', summary: 'one bug', findings: [{ title: 'a bug' }] });
+    await w.look();
+    expect(w.stage()).toBe('fixing');
+    w.hand('t1', 'card.json', { pr: 'acme/app#12', fixed: true });
+    await w.look();
+    expect(w.facts()?.reviewBy).toBe('companion');
+    expect(handed(w).at(-1)).toMatchObject({ id: 'run1-a1-r1-review', state: 'open' });
+    expect(w.t3.chats).toHaveLength(2); // its own review chat is not asked again
+  });
+
   test('one that never picks it up (down or stuck) leaves it to the agent after the pickup window', async () => {
     const w = await windowed();
     await toReview(w);
@@ -205,9 +220,27 @@ describe('with a companion', () => {
     w.github.pr.headRefOid = 'beef002';
     await w.do('decide', decide({ runId: 'run1', ask: 'merge', yes: true, by: 'owner' }));
     await w.look();
-    expect(w.stage()).toBe('merge_ok');
-    expect(w.facts()?.note).toContain('commits pushed after its review (c0ffee1)');
+    await w.look();
     expect(w.github.merges).toHaveLength(0);
+    expect(w.facts()?.note).toContain('commits pushed after its review (c0ffee1)');
+    // the moved commit gets a review of its own, and the old one's answer no longer counts
+    expect(w.stage()).toBe('reviewing');
+    expect(
+      handed(w)
+        .filter((h) => h.state === 'open')
+        .map((h) => h.id),
+    ).toEqual(['run1-a1-r1-review']);
+    companion(w, 'run1-a1-r1-review', { type: 'answer' }, { verdict: 'approve', head: 'beef002' });
+    await w.look();
+    await w.look();
+    expect(w.stage()).toBe('merge_ok'); // the earlier yes does not merge it: a fresh one is asked
+    expect(w.github.merges).toHaveLength(0);
+    await w.do('decide', decide({ runId: 'run1', ask: 'merge', yes: true, by: 'owner' }));
+    await w.look();
+    expect(w.stage()).toBe('merged');
+    expect(w.github.merges).toEqual([
+      ['pr', 'merge', '12', '-R', 'acme/app', '--squash', '--match-head-commit', 'beef002'],
+    ]);
   });
 
   test('the owner’s yes merges only a green PR: a running CI is waited for, a failing one goes back to them', async () => {

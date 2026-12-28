@@ -1,5 +1,6 @@
 // What needs the owner's decision or a fix, most urgent first.
 import { plural } from '@agentlab/core/text-rules';
+import { openSteps } from '@agentlab/core/watch-rules';
 import { agentKey, companionKey, mineCompanion, shown, type Ctx } from '@/features/display/index.ts';
 import { budgetDisk, peopleDisks, type Disk } from '@/core/utils/disks.ts';
 import { gigabytes } from '@agentlab/core/size-rules';
@@ -9,6 +10,7 @@ import { isDownish } from '@agentlab/core/channel-rules';
 import { adapter } from '@agentlab/core/chat-apps';
 import { isHostAgent, owners, type ClusterJson } from '@agentlab/platform/cluster';
 import { RESUME_WORDS, type NoticeActor } from '@agentlab/core/docket';
+import type { WaitingKind } from '@agentlab/core/companion-model';
 import { flakeWords, type Usage } from '@agentlab/core/host';
 import { gb } from '@agentlab/core/storage';
 import type { JobView } from '@agentlab/core/jobs';
@@ -29,20 +31,27 @@ import type { Summary } from '@/features/agents/index.ts';
 export const T3_WAIT_WARN_H = 6; // past the updater's own wait, after which it restarts T3 anyway
 export type Tone = 'bad' | 'warn' | 'info';
 const TONE_ORDER: Record<Tone, number> = { bad: 0, warn: 1, info: 2 };
-const WAITING_LABEL: Record<string, string> = {
-  approval: 'Approve a change',
-  send: 'Send the reply',
-  login: 'Send a login',
-  answer: 'Answer a question',
+// How each thing a task waits on reads, and where it is decided (decide: the companion page's Approvals; signin: the
+// agent's Sign-ins; chat: only where it was asked)
+interface Wait {
+  label: string;
+  icon: string;
+  where: 'decide' | 'signin' | 'chat';
+}
+export const WAITS: Readonly<Record<WaitingKind, Wait>> = {
+  approval: { label: 'Approve a change', icon: 'alert', where: 'decide' },
+  send: { label: 'Send the reply', icon: 'send', where: 'decide' },
+  post: { label: 'Approve a post', icon: 'send', where: 'decide' },
+  login: { label: 'Send a login', icon: 'key', where: 'decide' },
+  answer: { label: 'Answer a question', icon: 'chat', where: 'chat' },
+  signin: { label: 'Sign in again', icon: 'key', where: 'signin' },
 };
-const WAITING_ICON: Record<string, string> = { approval: 'alert', send: 'send', login: 'key', answer: 'chat' };
-// a resumable run's Needs-you row: when it ended ("netzero's run stopped after its plan was approved")
+// a resumable run's Needs-you row: when it ended ("atlas's run stopped after its plan was approved")
 const RESUMED: Record<keyof typeof RESUME_WORDS, string> = {
   plan: 'with its plan made',
   approved: 'after its plan was approved',
   review: 'with its PR in review',
 };
-const DECIDED_HERE = new Set(['approval', 'send', 'login']); // the companion page's Approvals take these
 
 export interface ShownDecision extends DecisionRow {
   avatar: string;
@@ -222,22 +231,28 @@ function* companionNeeds(ctx: Ctx, comps: Companion[]): Generator<Need> {
       const who = t.requester ? ` · ${by} ${t.requester}` : '';
       const trouble = troubleWord(t.view.phase);
       const asks = t.status === 'waiting' || t.view.phase === 'held';
-      const title = `${trouble ?? (asks ? (WAITING_LABEL[t.waiting] ?? 'Needs you') : 'Not sent')}: ${t.title}`;
-      const badge: NeedBadge = trouble ? 'failed' : t.waiting === 'answer' ? 'question' : '';
+      const wait = (WAITS as Partial<Record<string, Wait>>)[t.waiting];
+      // what it waits for names it first: a pause for the sign-in is a stall, but the owner knows what to do
+      const title = `${wait?.label ?? trouble ?? (asks ? 'Needs you' : 'Not sent')}: ${t.title}`;
+      const badge: NeedBadge = trouble && !wait ? 'failed' : t.waiting === 'answer' ? 'question' : '';
       const openSlack = t.slack ? [link(`Open in ${app}`, t.slack, c.app, true)] : [];
-      // approvals, replies and logins are decided on the companion's page; a question still needs the chat
-      const here = DECIDED_HERE.has(t.waiting) ? [link('Decide here', `${c.url}#work`, 'check')] : [];
+      const here =
+        wait?.where === 'decide'
+          ? [link('Decide here', `${c.url}#work`, 'check')]
+          : wait?.where === 'signin'
+            ? [link('Sign in', `/agents/${c.profile}/accounts`, 'key')]
+            : [];
       yield withDecisions(
         item(
           about,
           t.view.phase === 'failed' ? 'bad' : 'warn',
-          WAITING_ICON[t.waiting] ?? 'alert',
+          wait?.icon ?? 'alert',
           title,
           `${nice}${who}`,
           [...here, ...openSlack],
           {
             badge,
-            since: epochMs(t.started),
+            since: epochMs((!asks && t.ended) || t.started), // a failure is as old as its end
             count: 1,
             to: `${c.url}#work`,
             who: t.requester,
@@ -451,10 +466,20 @@ function* t3Updates(summaries: Map<string, Summary | null>): Generator<Need> {
 }
 
 // T3 Connect reaches an agent through a personal T3 account, past the gate. It is off unless the cluster allows it, so on
-// is an agent that runs T3 without the cluster's policy (an older container, or a T3 too old to read it).
+// is an agent that runs T3 without the cluster's policy (an older container, or a T3 too old to read it). Allowed again,
+// an agent T3 unlinked meanwhile waits for its owner to relink it.
 function* t3Connect(summaries: Map<string, Summary | null>): Generator<Need> {
   for (const [name, s] of summaries) {
     const c = s?.t3Connect;
+    if (c?.relink) {
+      const to = '/notifications';
+      const why =
+        c.relink === 'publish_only'
+          ? 'Phone notifications through T3 stopped when T3 Connect was turned off.'
+          : 'T3 unlinked it when T3 Connect was turned off, so your T3 app can’t reach it.';
+      const title = `${name}: reconnect T3 Connect`;
+      yield item(`own.${name}`, 'warn', 'key', title, why, [link('Connect', to, 'arrow')], { to });
+    }
     if (!c?.on || c.allowed) continue;
     yield item(
       agentKey(name),
@@ -478,7 +503,7 @@ const sentence = (text: string | undefined): string => (text ? ` ${text.replace(
 function* heldUpdates(snapshot: Snapshot): Generator<Need> {
   const label = (name: string, version: string): string => `${shortName(name)} ${shortVersion(version)}`;
   for (const h of snapshot.held.filter((x) => x.rolledBack)) {
-    const why = `It broke on ${h.check} after the update, so the version before it runs again.${sentence(h.error)}`;
+    const why = `It broke on ${h.check} after the update, so the version before it runs again.${sentence(h.error)}${sentence(h.waits)}`;
     yield item('page.manage', 'warn', 'refresh', `Update held back: ${label(h.name, h.version)}`, why, [], {
       since: h.at,
       to: `/jobs?held=${encodeURIComponent(h.name)}`,
@@ -496,7 +521,7 @@ function* heldUpdates(snapshot: Snapshot): Generator<Need> {
       'info',
       'refresh',
       `Update held back: ${label(lone.name, lone.version)}`,
-      `Not taken.${sentence(lone.error)} ${retry}`,
+      `Not taken.${sentence(lone.error)} ${lone.waits ?? retry}`,
       [],
       {
         since: lone.at,
@@ -509,11 +534,13 @@ function* heldUpdates(snapshot: Snapshot): Generator<Need> {
     held.length && `${plural(held.length, 'update')} held back`,
     flakes.length && `${plural(flakes.length, 'flaky check')} to fix`,
   ].filter(Boolean);
-  const holds = held.map((h) => `${label(h.name, h.version)}:${sentence(h.error) || ' not taken.'}`);
+  const holds = held.map(
+    (h) => `${label(h.name, h.version)}:${sentence(h.error) || ' not taken.'}${sentence(h.waits)}`,
+  );
   const bugs = flakeWords(flakes);
   const why = [
     ...holds,
-    held.length ? retry : '',
+    held.some((h) => !h.waits) ? retry : '',
     bugs.length
       ? `Tested on this machine. Not the upgrades' fault, so they were taken; fix these: ${bugs.join('; ')}.`
       : '',
@@ -692,8 +719,31 @@ function jobLink(source: string, j: JobView): string {
   return `/jobs?state=failed&job=${encodeURIComponent(`${source}|${j.queue}|${j.id}`)}`;
 }
 
+// The host's failed jobs, one row for those that failed the same way: how often, since when; Retry takes the latest,
+// Dismiss all of them.
+function* hostFailures(jobs: JobView[]): Generator<Need> {
+  const at = (j: JobView): number => j.finishedAt ?? j.createdAt;
+  const alike = Map.groupBy(jobs, (j) => JSON.stringify([j.queue, j.title, j.failedReason]));
+  for (const group of alike.values()) {
+    const [latest, ...older] = group.toSorted((a, b) => at(b) - at(a)) as [JobView, ...JobView[]];
+    const first = at(older.at(-1) ?? latest);
+    const buttons = again('/api/host/jobs', { queue: latest.queue, id: latest.id });
+    const dismiss = buttons[1] as PostButton;
+    if (older.length) dismiss.body = { ...dismiss.body, older: older.map((j) => j.id) };
+    const why = latest.failedReason ?? 'It ran out of tries.';
+    const since = new Date(first).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    const title = `${latest.title} failed${older.length ? ` ${group.length} times` : ''}`;
+    const detail = older.length ? `Since ${since}. ${why}` : why;
+    yield item('page.manage', 'bad', 'alert', title, detail, buttons, {
+      key: `${latest.title} failed`,
+      since: first,
+      to: jobLink('host', latest),
+    });
+  }
+}
+
 // Retry and Dismiss of one failed job: both are posted to `base` + /retry or /dismiss with the same body.
-function again(base: string, body: Record<string, string>): Button[] {
+function again(base: string, body: Record<string, string>): PostButton[] {
   const retry = post('Retry', `${base}/retry`, 'refresh');
   retry.body = body;
   const dismiss = post('Dismiss', `${base}/dismiss`, 'close');
@@ -725,13 +775,7 @@ function* failedJobs(f: FailedJobs, comps: Companion[]): Generator<Need> {
       );
     }
   }
-  for (const j of f.host) {
-    const buttons = again('/api/host/jobs', { queue: j.queue, id: j.id });
-    yield item('page.manage', 'bad', 'alert', `${j.title} failed`, j.failedReason ?? 'It ran out of tries.', buttons, {
-      since: j.finishedAt ?? j.createdAt,
-      to: jobLink('host', j),
-    });
-  }
+  yield* hostFailures(f.host);
   for (const [name, j] of f.asks) {
     const c = comps.find((x) => x.name === name);
     const buttons = again(`/api/companions/${name}/asks`, { id: j.id });
@@ -788,36 +832,81 @@ const fixesToMerge = (w: WatchView) => w.hits.filter((h) => h.fix?.state === 'wa
 
 // How many asks the watches put to their owner, as Needs you lists them.
 export function watchAsks(watches: readonly WatchView[]): number {
-  return watches.reduce((n, w) => n + (heldOnNeed(w) ? 1 : 0) + fixesToMerge(w).length, 0);
+  return watches.reduce((n, w) => n + (heldOnNeed(w) ? 1 : 0) + openSteps(w).length + fixesToMerge(w).length, 0);
+}
+
+// One thing a watch asks of its owner, as Needs you lists it and a push tells it. `told` names the ask itself: it
+// changes when what is asked changes.
+export interface WatchAsk {
+  watch: string;
+  slot: string; // which of the watch's asks: '' its need, an open step, else the problem whose fix waits
+  told: string;
+  title: string;
+  detail: string;
+  fix?: { key: string; ref: string }; // a fix to merge
+  decision?: { step: string; options: string[] }; // answered right on its row, the recommended option first
+  since: number;
+}
+
+export function askedBy(agent: string, w: WatchView): WatchAsk[] {
+  const out: WatchAsk[] = [];
+  if (heldOnNeed(w) && w.need) {
+    const [title, detail] = WATCH_NEED[w.need.kind](w);
+    const { kind, server, detail: why } = w.need;
+    // an Allow is another ask once what it shows changed
+    const shown = kind === 'confirm' ? [w.seen, ...(w.batch?.pending.map((p) => p.id) ?? [])] : [];
+    const told = JSON.stringify([w.id, kind, server, why, ...shown]);
+    out.push({ watch: w.id, slot: '', told, title, detail, since: w.created });
+  }
+  for (const s of openSteps(w)) {
+    out.push({
+      watch: w.id,
+      slot: `step/${s.id}`,
+      told: JSON.stringify([w.id, s.id, s.command, s.text]),
+      title: s.text,
+      ...(s.decision
+        ? {
+            detail:
+              `#${w.number} in ${w.repo}: ${s.decision.options[0]?.label} is recommended. ${s.decision.why}`.trim(),
+            decision: { step: s.id, options: s.decision.options.map((o) => o.label) },
+          }
+        : { detail: `#${w.number} in ${w.repo} has a step only you can do.` }),
+      since: w.releasedAt,
+    });
+  }
+  for (const h of fixesToMerge(w)) {
+    if (!h.fix) continue;
+    const pr = h.fix.pr ? `${w.repo}#${h.fix.pr.number}` : 'its fix';
+    out.push({
+      watch: w.id,
+      slot: h.id,
+      told: JSON.stringify([w.id, h.id, h.fix.sha]),
+      title: w.title,
+      detail: `${agent} asks: merge ${pr}?`,
+      fix: { key: `watch:fix:${w.repo}#${w.number}:${h.fix.pr?.number ?? ''}`, ref: `${w.repo}#${w.number}` },
+      since: h.last,
+    });
+  }
+  return out;
 }
 
 function* watchNeeds(watches: Map<string, WatchView[]>): Generator<Need> {
   for (const [agent, list] of watches) {
     const open = link('Open', `/agents/${agent}#watches`, 'arrow');
-    for (const w of list) {
-      if (heldOnNeed(w) && w.need) {
-        const [title, detail] = WATCH_NEED[w.need.kind](w);
-        yield item(`own.${agent}`, 'warn', 'eye', title, detail, [open], {
-          badge: 'question',
-          actor: agentActor(agent),
-          count: 1,
-          to: open.href,
-          since: w.created,
-        });
-      }
-      for (const h of fixesToMerge(w)) {
-        if (!h.fix) continue;
-        const fix = h.fix.pr ? `${w.repo}#${h.fix.pr.number}` : 'its fix';
-        yield item(`own.${agent}`, 'warn', 'branch', w.title, `${agent} asks: merge ${fix}?`, [open], {
-          key: `watch:fix:${w.repo}#${w.number}:${h.fix.pr?.number ?? ''}`,
-          badge: 'merge',
-          actor: agentActor(agent),
-          ref: `${w.repo}#${w.number}`,
-          count: 1,
-          to: open.href,
-          since: h.last,
-        });
-      }
+    for (const a of list.flatMap((w) => askedBy(agent, w))) {
+      const picks = (a.decision?.options ?? []).map((option, i) => ({
+        ...post(option, `/api/agents/${agent}/watches/act`),
+        body: { id: a.watch, action: 'decide', step: a.decision?.step, option },
+        primary: i === 0,
+      }));
+      yield item(`own.${agent}`, 'warn', a.fix ? 'branch' : 'eye', a.title, a.detail, picks.length ? picks : [open], {
+        ...(a.fix ? { key: a.fix.key, ref: a.fix.ref } : {}),
+        badge: a.fix ? 'merge' : 'question',
+        actor: agentActor(agent),
+        count: 1,
+        to: open.href,
+        since: a.since,
+      });
     }
   }
 }

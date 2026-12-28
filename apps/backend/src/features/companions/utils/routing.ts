@@ -97,8 +97,7 @@ async function mayWatch(channel: string, user: string | null): Promise<boolean> 
 }
 
 // Where a private chat's threads are topics (Telegram), each is a task's thread, so a message in one that has no task
-// (finished or pruned, or a topic the person made) starts one there. (On Slack a DM thread without a task is left
-// alone.)
+// (finished or pruned, or a topic the person made) starts one there.
 function topicDm(ch: string, inDm: boolean, thr: string | null): boolean {
   return inDm && Boolean(thr) && chat.topics(ch);
 }
@@ -211,7 +210,9 @@ export async function route(msg: Message): Promise<void> {
   const watch = watches.parse(words);
   if (watch && (mentioned || (inDm && (await ownDm(ch)))) && (await mayWatch(ch, user))) {
     const by = isOwner(user) ? 'the owner' : chat.name(String(user)) || 'someone with access';
-    called(msg, 'watch', () => watches.start(ch, tts, watch, `${by} in ${chat.appName(ch)}`));
+    // called in a DM with someone else, where the companion can't post: answered in the owner's own chat
+    const away = ['im', 'mpim'].includes(String(ev['channel_type'])) && chat.actsAsOwner(ch) && !(await ownDm(ch));
+    called(msg, 'watch', () => watches.start(away ? null : [ch, tts], watch, `${by} in ${chat.appName(ch)}`));
     return;
   }
   const ownerTag = mentioned && isOwner(user) && chat.actsAsOwner(ch);
@@ -326,8 +327,10 @@ export async function route(msg: Message): Promise<void> {
     called(msg, 'follow-up', () => tasks.followUp(task, text, files, ts, placeIn(task, ch)));
   } else if (mentioned && !inDm && !(await chat.botIn(ch))) {
     requests.awaitInvite({ channel: ch, ts, thread_ts: thr, text });
-  } else if ((mentioned || (inDm && !thr) || topicDm(ch, inDm, thr)) && !(await reviews.fromSlack(ch, tts, ts, text))) {
-    called(msg, 'task', () => tasks.start(ch, tts, ts, text));
+  } else if (!(await reviews.fromSlack(ch, tts, ts, text))) {
+    // what they write under a message of the companion's in their own chat (a watch's notice) is an ask too
+    const under = inDm && thr ? watches.aboutThread(ch, thr) : null;
+    called(msg, 'task', () => tasks.start(ch, tts, ts, text, null, null, false, null, '', under));
   }
 }
 

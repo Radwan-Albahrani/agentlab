@@ -10,8 +10,8 @@ import type { Ping } from './utils/types.ts';
 
 export const PUSH = 'push';
 
-// a notification an hour late is noise: a few tries, then failed with its reason
-const NOTIFY_TRIES = { attempts: 5, backoff: { type: 'exponential', delay: 10_000 } };
+// a notification an hour late is noise: tries for about two minutes (1 s, 2 s, 4 s...), then failed with its reason
+const NOTIFY_TRIES = { attempts: 8, backoff: { type: 'exponential', delay: 1_000 } };
 
 export const webPushJob = defineJob({
   queue: PUSH,
@@ -36,6 +36,7 @@ export const PingSchema = z.object({
   kind: z.string(),
   profile: z.string(),
   url: z.string(),
+  at: z.number().optional(),
 });
 
 export const barkJob = defineJob({

@@ -6,14 +6,15 @@ Agents, Companions, System; People is reached from Companions), the same pages a
 (its Docket issue or companion task). The pages themselves are the hub's, in a frame (`?embed=t3`), so every hub feature
 works at once and stays in step with the hub.
 
-It is an overlay, never a fork: files copied into T3's tree plus a few tiny patches, built for the tag the installed
+It is an overlay, never a fork: files copied into T3's tree plus a few one-line edits, built for the tag the installed
 desktop app runs.
 
 ```
 apps/t3-frontend/
   overlay/apps/web/src/   new files, copied into T3's web app (agentlab/ and routes/_chat.agentlab.$.tsx)
-  patches/*.patch         the edits to T3's own files (git apply), in name order
-  build.ts                fetches T3 at a tag, applies overlay and patches, builds in a pinned node image
+  overlay/apps/web/vite/  what the build adds to T3's Vite config (the startup chunk)
+  edits.ts                the edits to T3's own files, each put beside one piece of T3's code
+  build.ts                fetches T3 at a tag, copies the overlay, makes the edits, builds in a pinned node image
 ```
 
 The overlay follows T3's conventions (`~/` imports, its UI kit and its lint rules), not agentlab's, so oxlint skips
@@ -43,8 +44,8 @@ bun apps/t3-frontend/build.ts --tag v0.1.17 --out /path/to/frontend
 ```
 
 It shallow-fetches `https://github.com/pingdotgg/t3code` at the tag into the cache (`~/.cache/agentlab/t3-frontend`,
-`--cache` moves it), copies the overlay in, applies the patches (a patch that does not apply is named with git's words
-on the hunk), then installs and builds `apps/web` with T3's own toolchain (pnpm and Vite+) in a `node` image of the
+`--cache` moves it), copies the overlay in, makes the edits (one whose
+piece of T3's code isn't there exactly once is named), then installs and builds `apps/web` with T3's own toolchain (pnpm and Vite+) in a `node` image of the
 version T3 pins, so the host needs only git and docker. The output has `index.html` at its root and origin-relative
 asset URLs; the path and a content hash are printed. A build is cached by the tag and the overlay's hash, and only one
 runs at a time (it uses up to 8 GB of memory in its container).
@@ -52,23 +53,38 @@ runs at a time (it uses up to 8 GB of memory in its container).
 The server that serves the folder adds `/agentlab.json` (`{ "hub": "<hub origin>", "version": "…" }`); the build holds no
 address. Without it, or with the hub down, the Agentlab group says "Agentlab hub not reachable" (its tooltip says why: a timeout, an HTTP status, a network error) and nothing else changes. The page never fetches the hub across origins: the Needs-you count and a thread's chip are read from the frontend server's own `/agentlab/nav` and `/agentlab/thread`, which ask the hub (Chromium blocks a fetch from `t3code://app` to a private address); the frames are navigations and are not affected. One missed poll does not say it: three in a row over 20 s do, polls then retry every 5 s (15 s once down), and window focus, coming back online or any answer clears it.
 
+## Fast to start
+
+The desktop reads every file from this server over the network, each signed for its own request, never cached and a few at
+a time, at every start. So the build differs from T3's own, whose server is on the same machine:
+
+- What the first screen runs is one chunk (`startup`, and `startup-base` for what the book preview shares), asked for
+  with index.html's first script, instead of about 140 files in several rounds (`vite/agentlabStartup.ts`).
+- No source maps, and each text file has a `.br` and a `.gz` beside it. The server sends the one the desktop accepts and
+  signs the file's own hash, which is what the desktop checks.
+- The hub's page is one frame beside the chats (`AgentlabHost`), loaded a few seconds after T3 starts and kept: opening
+  Agentlab shows it at once, and leaving hides it.
+
 ## Update to a new T3 tag
 
 The tag is `v` and the installed desktop app's version (About T3 Code).
 
-1. `bun apps/t3-frontend/build.ts --tag <tag> --check` applies only the patches. If one fails, it names the patch and hunk.
-2. Fix it: check out the tag, make the same edit by hand in T3's file, `git diff -- <file> > patches/<n>-<name>.patch`
-   (keep each patch to the few lines it needs; the logic belongs in `overlay/`).
+1. `bun apps/t3-frontend/build.ts --tag <tag> --check` makes the edits alone. Changes around an edit don't matter; if T3
+   changed the piece an edit hangs on, it is named.
+2. Fix it: find where that code went in the tag and change the edit's `at` in `edits.ts`. Pick a short piece that is there
+   once in the tag before too: agents update their T3 at different times. The logic belongs in `overlay/`.
 3. Build, open the output in T3 desktop, and look at the sidebar group, a page, the palette and a thread's chip.
 
-## What the patches touch
+## What the edits touch
 
-| Patch                        | T3 file                                  | Edit                                             |
-| ---------------------------- | ---------------------------------------- | ------------------------------------------------ |
-| `0001-sidebar-group.patch`   | `components/sidebar/SidebarChrome.tsx`   | renders `<AgentlabSidebarGroup />` in the footer |
-|                              | `components/sidebar/mainAppLocation.ts`  | `/agentlab…` is a utility page (shows Back)      |
-| `0002-command-palette.patch` | `components/CommandPalette.tsx`          | adds the five "Agentlab: …" actions              |
-| `0003-thread-chip.patch`     | `components/chat/ThreadDetailsPanel.tsx` | renders `<AgentlabThreadChip />` under issues    |
+| T3 file                                  | Edit                                             |
+| ---------------------------------------- | ------------------------------------------------ |
+| `components/sidebar/SidebarChrome.tsx`   | renders `<AgentlabSidebarGroup />` in the footer |
+| `components/sidebar/mainAppLocation.ts`  | `/agentlab…` is a utility page (shows Back)      |
+| `components/CommandPalette.tsx`          | adds the five "Agentlab: …" actions              |
+| `components/chat/ThreadDetailsPanel.tsx` | renders `<AgentlabThreadChip />` under issues    |
+| `vite.config.ts`                         | adds the startup chunk's group and plugin        |
+| `routes/_chat.tsx`                       | renders `<AgentlabHost />` beside the page       |
 
 The route `/_chat/agentlab/$` is a new file; the route tree is generated at build. Desktop keeps hash routing, so an
 Agentlab page is `#/agentlab/docket/NZ-7` and reloads and Back/Forward return to it.

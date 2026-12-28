@@ -20,19 +20,25 @@ export function notProduction(environment: string, source: string, tags: Product
 export interface Skipped {
   broke: number;
   claims: number;
+  nothing: number; // "broke" entries that say the look found nothing
 }
 
-// A check's answer without what came from another environment than production.
-export function onlyProduction(out: CheckOut, tags: ProductionTag[]): { out: CheckOut; skipped: Skipped } {
+// What a check's "broke" holds that is a problem it saw, not a look that found nothing.
+export const problems = (broke: CheckOut['broke']): CheckOut['broke'] => broke.filter((b) => b.finding === 'problem');
+
+// A check's answer without its looks that found nothing and without what came from another environment than production.
+export function onlyProduction(answer: CheckOut, tags: ProductionTag[]): { out: CheckOut; skipped: Skipped } {
   const kept = <T extends { environment: string; source: string }>(items: T[]) =>
     items.filter((i) => !notProduction(i.environment, i.source, tags));
-  const claims = kept(out.claims);
-  const broke = kept(out.broke);
+  const seen = problems(answer.broke);
+  const claims = kept(answer.claims);
+  const broke = kept(seen);
   return {
-    out: { ...out, claims, broke },
+    out: { ...answer, claims, broke },
     skipped: {
-      broke: out.broke.length - broke.length,
-      claims: out.claims.length - claims.length,
+      broke: seen.length - broke.length,
+      claims: answer.claims.length - claims.length,
+      nothing: answer.broke.length - seen.length,
     },
   };
 }
@@ -43,7 +49,11 @@ export function skippedWords(s: Skipped): string {
     s.broke && `${s.broke} ${s.broke === 1 ? 'issue' : 'issues'}`,
     s.claims && `${s.claims} claim ${s.claims === 1 ? 'verdict' : 'verdicts'}`,
   ].filter(Boolean);
-  return parts.length ? `skipped ${parts.join(' and ')} from non-production environments` : '';
+  const lines = [
+    parts.length ? `skipped ${parts.join(' and ')} from non-production environments` : '',
+    s.nothing ? `skipped ${s.nothing} ${s.nothing === 1 ? 'look' : 'looks'} that found nothing` : '',
+  ];
+  return lines.filter(Boolean).join('; ');
 }
 
 // How a prompt says where production is: each source's field and value, and where its release shows.

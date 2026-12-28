@@ -197,6 +197,20 @@ describe('Rendering', () => {
     expect(rec(at(agentDoc(off, 0), 'services', 'agent'))).not.toHaveProperty('pids_limit');
   });
 
+  test('an agent container never swaps: its swap limit is its memory', () => {
+    const agent = rec(at(agentDoc(cfg, 0), 'services', 'agent'));
+    expect(agent['mem_limit']).toBeTruthy();
+    expect(agent['memswap_limit']).toBe(agent['mem_limit']);
+  });
+
+  test('an agent container has a CPU cap only when its cpus is a number', () => {
+    const agent = (cpus: unknown) =>
+      rec(at(agentDoc(resolve(PUBLIC, { defaults__cpus: cpus }), 0), 'services', 'agent'));
+    expect(agent(4)['cpus']).toBe(4);
+    expect(agent('auto')).not.toHaveProperty('cpus');
+    expect(agent('auto')['cgroup_parent']).toBe('agentlab.slice');
+  });
+
   test('the edge keeps no access log unless the cluster says, and then one without headers or paths', () => {
     expect(strings(at(edgeServiceOf(cfg), 'command')).filter((f) => f.startsWith('--accesslog'))).toEqual([]);
     expect(strings(at(edgeServiceOf(cfg), 'volumes')).some((v) => v.includes('/var/log/traefik'))).toBe(false);
@@ -239,7 +253,7 @@ describe('Rendering', () => {
       'AGENT_ID',
       'AGENT_OWNER',
       'AGENTLAB_DOMAIN',
-      'AGENTLAB_HUB_DOMAIN',
+      'AGENTLAB_HUB_URL',
       'AGENTLAB_PAIR_HOST',
       'AGENTLAB_AUTH_MODE',
       'ANDROID_ENABLED',
@@ -321,6 +335,109 @@ describe('Rendering', () => {
     expect(strings(svc['volumes']).some((v) => v.endsWith(':/opt/android-sdk:ro'))).toBe(true);
   });
 
+  test('gpu = true gives that agent the NVIDIA driver, the others nothing', () => {
+    const c = resolve(BASE.replace('owner = "sara@example.com"', 'owner = "sara@example.com"\ngpu = true'));
+    const host = new Set(['/dev/nvidia0', '/dev/nvidiactl', '/dev/nvidia-uvm', '/usr/bin/nvidia-smi']);
+    for (const [name] of render.NVIDIA_LIBS) host.add(`/usr/lib/x86_64-linux-gnu/lib${name}.so.610.57.04`);
+    const live = utilWith();
+    const withGpu = utilWith({
+      readText: (path) =>
+        path === '/proc/driver/nvidia/version'
+          ? Effect.succeed('NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  610.57.04  Release Build\n')
+          : live.readText(path),
+      exists: (path) => Effect.succeed(host.has(path)),
+    });
+    const rendering = StacksRenderService.make(withGpu, StacksPinsService.make(withGpu));
+    const [sara, idris] = c.agents;
+    if (!sara || !idris) throw new Error('no agents');
+    const svc = rec(at(Effect.runSync(rendering.agent(c, sara)), 'services', 'agent'));
+    const devices = strings(svc['devices']);
+    for (const d of ['/dev/nvidia0', '/dev/nvidiactl', '/dev/nvidia-uvm']) expect(devices).toContain(d);
+    expect(devices).not.toContain('/dev/nvidia1'); // only the nodes the host has
+    const volumes = strings(svc['volumes']);
+    expect(volumes).toContain('/usr/lib/x86_64-linux-gnu/libcuda.so.610.57.04:/usr/local/nvidia/lib/libcuda.so.1:ro');
+    expect(volumes).toContain(
+      '/usr/lib/x86_64-linux-gnu/libnvidia-nvvm.so.610.57.04:/usr/local/nvidia/lib/libnvidia-nvvm.so.4:ro',
+    );
+    expect(volumes).toContain('/usr/bin/nvidia-smi:/usr/local/bin/nvidia-smi:ro');
+    expect(volumes.filter((v) => v.includes('nvidia')).every((v) => v.endsWith(':ro'))).toBe(true);
+    expect(at(svc, 'environment', 'LD_LIBRARY_PATH')).toBe('/usr/local/nvidia/lib');
+    expect(at(svc, 'environment', 'AGENTLAB_GPU')).toBe('610.57.04');
+    const other = rec(at(Effect.runSync(rendering.agent(c, idris)), 'services', 'agent'));
+    expect(strings(other['devices']).some((d) => d.includes('nvidia'))).toBe(false);
+    expect(strings(other['volumes']).some((v) => v.includes('nvidia'))).toBe(false);
+    expect(at(other, 'environment', 'LD_LIBRARY_PATH')).toBeUndefined();
+  });
+
+  test('gpu = true on a host without an NVIDIA driver renders no GPU', () => {
+    const c = resolve(BASE.replace('owner = "sara@example.com"', 'owner = "sara@example.com"\ngpu = true'));
+    const live = utilWith();
+    const none = utilWith({
+      readText: (path) => (path === '/proc/driver/nvidia/version' ? Effect.succeed(undefined) : live.readText(path)),
+      exists: (path) => (path === '/dev/dxg' ? Effect.succeed(false) : live.exists(path)),
+    });
+    const rendering = StacksRenderService.make(none, StacksPinsService.make(none));
+    const sara = c.agents[0];
+    if (!sara) throw new Error('no agent');
+    const svc = rec(at(Effect.runSync(rendering.agent(c, sara)), 'services', 'agent'));
+    expect(strings(svc['devices']).some((d) => d.includes('nvidia'))).toBe(false);
+    expect(at(svc, 'environment', 'AGENTLAB_GPU')).toBeUndefined();
+  });
+
+  test('gpu must be a boolean', () => {
+    const text = BASE.replace('owner = "sara@example.com"', 'owner = "sara@example.com"\ngpu = "yes"');
+    expect(problems(text)).toContain('gpu must be true or false');
+    expect(render.nvidiaVersionOf(undefined)).toBeNull();
+    expect(render.nvidiaVersionOf('NVRM version: NVIDIA UNIX x86_64 Kernel Module  550.54.14  Thu Feb 22\n')).toBe(
+      '550.54.14',
+    );
+  });
+
+  test("on WSL gpu = true gives that agent Windows' driver, once, even when Chrome has the card already", () => {
+    const live = utilWith();
+    const wsl = utilWith({
+      exists: (path) =>
+        ['/dev/dxg', '/usr/lib/wsl/lib/nvidia-smi'].includes(path) ? Effect.succeed(true) : live.exists(path),
+    });
+    const rendering = StacksRenderService.make(wsl, StacksPinsService.make(wsl));
+    for (const chrome of [true, false]) {
+      const c = resolve(BASE.replace('owner = "sara@example.com"', 'owner = "sara@example.com"\ngpu = true'), {
+        gpu__enabled: chrome,
+      });
+      const [sara, idris] = c.agents.map((a) => rec(at(Effect.runSync(rendering.agent(c, a)), 'services', 'agent')));
+      expect(strings(sara?.['devices']).filter((d) => d === '/dev/dxg')).toHaveLength(1);
+      expect(strings(sara?.['volumes']).filter((v) => v.includes('wsl'))).toEqual([
+        '/usr/lib/wsl:/usr/lib/wsl:ro',
+        '/usr/lib/wsl/lib/nvidia-smi:/usr/local/bin/nvidia-smi:ro',
+      ]);
+      expect(at(sara, 'environment')).toMatchObject({
+        LD_LIBRARY_PATH: '/usr/lib/wsl/lib',
+        AGENTLAB_GPU: 'wsl',
+        UV_TORCH_BACKEND: 'auto',
+        PIP_EXTRA_INDEX_URL: '',
+      });
+      expect(at(idris, 'environment', 'AGENTLAB_GPU')).toBeUndefined();
+    }
+  });
+
+  test('the graphics card reaches the agents only when it is allowed and there', () => {
+    const agentOn = (card: boolean, enabled: boolean) => {
+      const live = utilWith();
+      const util = utilWith({ exists: (path) => (path === '/dev/dxg' ? Effect.succeed(card) : live.exists(path)) });
+      const c = resolve(BASE, { gpu__enabled: enabled });
+      const first = c.agents[0];
+      if (!first) throw new Error('no agent');
+      const rendering = StacksRenderService.make(util, StacksPinsService.make(util));
+      const svc = rec(at(Effect.runSync(rendering.agent(c, first)), 'services', 'agent'));
+      return [...strings(svc['devices']), ...strings(svc['volumes'])];
+    };
+    const card = (mounts: string[]) => mounts.filter((m) => /dxg|wsl/.test(m));
+    expect(card(agentOn(true, true))).toEqual(['/dev/dxg', '/usr/lib/wsl:/usr/lib/wsl:ro']);
+    expect(card(agentOn(true, false))).toEqual([]);
+    expect(card(agentOn(false, true))).toEqual([]);
+    expect(problems(BASE, { gpu__enabled: 'yes' })).toContain('[gpu] enabled');
+  });
+
   test('tinyauth runs before the gate', () => {
     const c = resolve(
       `${BASE.replace('mode = "cloudflare-access"', 'mode = "tinyauth"')}
@@ -361,7 +478,7 @@ google_client_secret_file = "/s/secret"
   });
 
   test('published ports render', () => {
-    const text = `${BASE.replace('owner = "omar@example.com"', 'owner = "sara@example.com"').replace(
+    const text = `${BASE.replace('owner = "idris@example.com"', 'owner = "sara@example.com"').replace(
       'mode = "cloudflare-access"',
       'mode = "none"',
     )}\n[agents.publish]\nt3 = 7101\nterminal = 7104\nfiles = 7105\n`;
@@ -391,7 +508,7 @@ google_client_secret_file = "/s/secret"
       '        ip saddr @agents counter drop comment "agent to host"',
       '        ip saddr @agents ip daddr 10.207.0.0/16 ct state new counter drop comment "agent to cluster"',
       // T3 Connect's tunnel port (tests/agentctl/stacks/unit/t3-connect.test.ts)
-      '        ip saddr @agents meta l4proto { tcp, udp } th dport 7844 counter drop comment "T3 Connect: its tunnel is off unless [t3] connect = true"',
+      '        ip saddr @agents meta l4proto { tcp, udp } th dport 7844 counter drop comment "T3 Connect: its tunnel is off unless the agent may use it for remote access"',
     ]);
     // no rule reads the destination as an agent or sidecar address, so edge -> files-<id> is untouched
     expect(rules).not.toContain('daddr @agents');
@@ -493,7 +610,7 @@ google_client_secret_file = "/s/secret"
       'AGENTLAB_AGENTS_PORT',
       'AGENTLAB_AUTH_MODE',
       'AGENTLAB_DOMAIN',
-      'AGENTLAB_HUB_DOMAIN',
+      'AGENTLAB_HUB_URL',
       'AGENTLAB_ISOLATION',
       'AGENTLAB_ON_BUSY',
       'AGENTLAB_PAIR_HOST',
@@ -572,7 +689,7 @@ google_client_secret_file = "/s/secret"
   test('every file renders', () => {
     const files = allFilesOf(cfg);
     expect(files.has('compose/agentlab-core/docker-compose.yml')).toBe(true);
-    expect(files.has('compose/agentlab-agent-omar/docker-compose.yml')).toBe(true);
+    expect(files.has('compose/agentlab-agent-idris/docker-compose.yml')).toBe(true);
     expect(files.has('compose/agentlab-docket/docker-compose.yml')).toBe(true);
     expect(files.get('edge/dynamic.yml')?.startsWith('# GENERATED')).toBe(true);
   });
@@ -627,7 +744,7 @@ describe('Rendering: NetBird ingress', () => {
       '',
       'netbird',
     ]);
-    expect(env['AGENTLAB_HUB_DOMAIN']).toBe('agents.example.com:8443');
+    expect(env['AGENTLAB_HUB_URL']).toBe('http://agents.example.com:8443');
     expect(render.tailnetServes(nb)).toEqual([]);
     const other = resolve(NETBIRD, { auth__netbird: { address: '100.64.1.5', port: 8080 } });
     expect(rec(at(agentDoc(other, 0), 'services', 'agent', 'environment'))['AGENTLAB_AGENTS_PORT']).toBe('8080');
@@ -687,8 +804,20 @@ describe('Rendering: queues and Docket', () => {
     });
     await Effect.runPromise(stacksOver(joined).deploy.connect(cfg, new Plan(true, joined)));
     expect(OUT.changes.map((c) => c.command)).toEqual([
-      ['docker', 'network', 'connect', '--alias', 'docket', 'agentlab-omar', 'd1'],
+      ['docker', 'network', 'connect', '--alias', 'docket', 'agentlab-idris', 'd1'],
     ]);
+  });
+});
+
+describe('Rendering: the shared builds', () => {
+  test('their folder is mounted into Docket and into nothing else', () => {
+    const cfg = resolve(BASE);
+    const docket = at(docketOf(cfg), 'services', 'docket');
+    expect(strings(rec(docket)['volumes'])).toContain(`${cfg.data}/builds:/builds`);
+    expect(rec(rec(docket)['environment'])['DOCKET_BUILDS']).toBe('/builds');
+    const others = [...allFilesOf(cfg)].filter(([path]) => !path.includes(render.DOCKET_STACK));
+    expect(others.length).toBeGreaterThan(0);
+    for (const [path, text] of others) expect([path, String(text).includes('/builds')]).toEqual([path, false]);
   });
 });
 
@@ -718,6 +847,20 @@ describe('Rendering: inside the cluster’s range the gate answers the edge alon
   });
 });
 
+describe('Rendering: instructions for everyone', () => {
+  test('every agent mounts their folder read-only, the host agent has none, and a new cluster has an empty file', () => {
+    const cfg = resolve(PUBLIC);
+    const files = allFilesOf(cfg);
+    expect(files.get('instructions/instructions.md')).toBe('');
+    const mount = `${cfg.data}/rendered/instructions:/etc/agentlab-shared:ro`;
+    for (const a of cfg.agents) {
+      const text = files.get(`compose/agentlab-agent-${a.id}/docker-compose.yml`) ?? '';
+      expect(text).toContain(mount);
+    }
+    expect([...files.values()].filter((text) => text.includes(mount))).toHaveLength(cfg.agents.length);
+  });
+});
+
 describe('Rendering: code from the release', () => {
   const cfg = resolve(`${BASE}\n[[companions]]\nname = "leafy"\nagent = "sara"\n`);
   const mount = '/opt/agentlab/releases:/opt/agentlab/releases:ro';
@@ -739,9 +882,9 @@ describe('Rendering: code from the release', () => {
 
   test('an agent on our image mounts the release for its Accounts app and commands; one on its own image does not', () => {
     expect(strings(at(agentDoc(cfg, 0), 'services', 'agent', 'volumes'))).toContain(mount);
-    const own = resolve(BASE.replace('id = "omar"', 'id = "omar"\nimage = "example/own:1"'));
-    const omar = own.agents.findIndex((a) => a.id === 'omar');
-    expect(strings(at(agentDoc(own, omar), 'services', 'agent', 'volumes'))).not.toContain(mount);
+    const own = resolve(BASE.replace('id = "idris"', 'id = "idris"\nimage = "example/own:1"'));
+    const idris = own.agents.findIndex((a) => a.id === 'idris');
+    expect(strings(at(agentDoc(own, idris), 'services', 'agent', 'volumes'))).not.toContain(mount);
   });
 
   test("a person's channels service starts from the release too, and keeps its umask", () => {
@@ -835,25 +978,29 @@ describe('Migration (rendering)', () => {
     const mounts = strings(at(hub, 'volumes')).filter((v) => v.includes('/srv/agentlab/agents'));
     expect(mounts).toEqual([
       '/srv/agentlab/agents/sara/workspace/.companion:/srv/agentlab/agents/sara/workspace/.companion:ro',
-      '/srv/agentlab/agents/omar/workspace/.companion:/srv/agentlab/agents/omar/workspace/.companion:ro',
+      '/srv/agentlab/agents/idris/workspace/.companion:/srv/agentlab/agents/idris/workspace/.companion:ro',
     ]); // its T3 is its Accounts app's: never its home, the host agent's home or the backups the pool holds
     expect(at(hub, 'tmpfs')).toBeUndefined();
     const pp = coreOf(resolve(ONE, { storage__mode: 'per-person' })).services['hub'];
     expect(strings(at(pp, 'volumes')).filter((v) => v.includes('/srv/agentlab/people'))).toEqual([
       '/srv/agentlab/people/sara-example-com/sara/workspace/.companion:/srv/agentlab/people/sara-example-com/sara/workspace/.companion:ro',
-      '/srv/agentlab/people/sara-example-com/omar/workspace/.companion:/srv/agentlab/people/sara-example-com/omar/workspace/.companion:ro',
+      '/srv/agentlab/people/sara-example-com/idris/workspace/.companion:/srv/agentlab/people/sara-example-com/idris/workspace/.companion:ro',
     ]);
   });
 
   test("tailscale's hub address carries its port", () => {
     const one = ONE.replace('hub_domain = "agents-hub.example.com"\n', '');
     const c = resolve(one);
-    expect(at(agentDoc(c, 0), 'services', 'agent', 'environment', 'AGENTLAB_HUB_DOMAIN')).toBe(
-      'agents.example.com:8443',
+    expect(at(agentDoc(c, 0), 'services', 'agent', 'environment', 'AGENTLAB_HUB_URL')).toBe(
+      'https://agents.example.com:8443',
+    );
+    const published = agentDoc(resolve(one, { hub__publish: 7190 }), 0);
+    expect(at(published, 'services', 'agent', 'environment', 'AGENTLAB_HUB_URL')).toBe(
+      'http://agents.example.com:7190',
     );
     const cf = resolve();
-    expect(at(agentDoc(cf, 0), 'services', 'agent', 'environment', 'AGENTLAB_HUB_DOMAIN')).toBe(
-      'agents-hub.example.com',
+    expect(at(agentDoc(cf, 0), 'services', 'agent', 'environment', 'AGENTLAB_HUB_URL')).toBe(
+      'https://agents-hub.example.com',
     );
   });
 });
@@ -885,8 +1032,8 @@ id = "sara"
 owner = "sara@example.com"
 
 [[agents]]
-id = "omar"   # the second
-owner = "omar@example.com"
+id = "idris"   # the second
+owner = "idris@example.com"
 
 # about android
 [android]
@@ -896,12 +1043,12 @@ enabled = true
 
   test('add after the last agent', () => {
     const out = tomledit.addAgent(TEXT, 'lina', 'lina@example.com');
-    expect(agentsOf(out).map((a) => a['id'])).toEqual(['sara', 'omar', 'lina']);
+    expect(agentsOf(out).map((a) => a['id'])).toEqual(['sara', 'idris', 'lina']);
     expect(out.indexOf('id = "lina"')).toBeLessThan(out.indexOf('# about android'));
   });
 
   test('remove keeps the comments of the next section', () => {
-    const out = tomledit.removeAgent(TEXT, 'omar');
+    const out = tomledit.removeAgent(TEXT, 'idris');
     expect(agentsOf(out).map((a) => a['id'])).toEqual(['sara']);
     expect(out).toContain('# about android');
     expect(out).toContain('# keep me');
@@ -915,18 +1062,18 @@ enabled = true
     );
     const out = tomledit.removeAgent(text, 'sara');
     expect(out).not.toContain('7101');
-    expect(agentsOf(out).map((a) => a['id'])).toEqual(['omar']);
-    expect(agentsOf(tomledit.removeAgent(text, 'omar'))[0]?.['publish']).toEqual({ t3: 7101 });
+    expect(agentsOf(out).map((a) => a['id'])).toEqual(['idris']);
+    expect(agentsOf(tomledit.removeAgent(text, 'idris'))[0]?.['publish']).toEqual({ t3: 7101 });
   });
 
   test('agent limits are set and dropped', () => {
     const added = tomledit.addAgent(TEXT, 'lina', 'lina@example.com', { memory: '8g', cpus: 2 });
     expect(agentsOf(added)[2]).toEqual({ id: 'lina', owner: 'lina@example.com', memory: '8g', cpus: 2 });
-    const out = tomledit.setAgentKey(TEXT, 'omar', 'memory', '16g');
+    const out = tomledit.setAgentKey(TEXT, 'idris', 'memory', '16g');
     expect(agentsOf(out)[1]?.['memory']).toBe('16g');
-    const again = tomledit.setAgentKey(out, 'omar', 'memory', '20g');
+    const again = tomledit.setAgentKey(out, 'idris', 'memory', '20g');
     expect(again.split('memory =').length - 1).toBe(1);
-    expect(agentsOf(tomledit.setAgentKey(again, 'omar', 'memory', null))[1]).not.toHaveProperty('memory');
+    expect(agentsOf(tomledit.setAgentKey(again, 'idris', 'memory', null))[1]).not.toHaveProperty('memory');
     expect(again).toContain('# the second');
     expect(() => tomledit.setAgentKey(TEXT, 'nobody', 'cpus', 2)).toThrow();
   });

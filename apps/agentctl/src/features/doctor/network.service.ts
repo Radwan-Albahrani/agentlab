@@ -1,5 +1,6 @@
 // The checks of how people reach the agents: Cloudflare (the tunnel, the token, Access), Tailscale, tinyauth, the edge.
 import { Effect, Layer, Context } from 'effect';
+import { httpsOnly } from '@agentlab/platform/cluster';
 import { constants } from 'node:fs';
 import * as config from '@/core/config.ts';
 import type { Cluster } from '@/core/config.ts';
@@ -10,10 +11,12 @@ import {
   NetworkChecksService,
   NetworkPermissionsService,
   NetworkSetupService,
+  NetworkTailnetService,
   type NetworkApi,
   type NetworkChecks,
   type NetworkPermissions,
   type NetworkSetup,
+  type TailnetHttps,
 } from '@/features/network/index.ts';
 import { render, StacksDeployService, StacksPinsService } from '@/features/stacks/index.ts';
 import type { Checks } from '@/features/stacks/index.ts';
@@ -21,7 +24,7 @@ import { DoctorProbeService, type DoctorProbe } from './probe.service.ts';
 import type { Fails } from '@/core/utils/calling.ts';
 import { WINDOWS_NETBIRD, WINDOWS_TAILSCALE } from './utils/constants.ts';
 import { personLinks, statusOf } from './utils/netbird.ts';
-import { hostnameOf, oneLabelBelow, parseObject, tinyauthFixed, tunnelQuic } from './utils/network.ts';
+import { hostnameOf, oneLabelBelow, parseObject, tinyauthFixed, tunnelLookups, tunnelQuic } from './utils/network.ts';
 
 type Deploy = typeof StacksDeployService.Service;
 type Pins = typeof StacksPinsService.Service;
@@ -33,7 +36,8 @@ export interface DoctorNetwork {
   readonly cloudflared: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
   // the last 10 minutes of cloudflared's log: the core stack's container, or the host unit for public names
   readonly tunnelLog: (cfg: Cluster) => Effect.Effect<string, Fails>;
-  // a tunnel that keeps failing to dial QUIC and never registers since: outbound UDP 7844 is blocked
+  // a tunnel that keeps failing to dial QUIC and never registers since: outbound UDP 7844 is blocked; and private names
+  // looked up over http2
   readonly tunnelProtocol: (cfg: Cluster, c: Checks, log: string) => Effect.Effect<void>;
   // phones on the client reach only routed private names: bark_public must be one
   readonly bark: (cfg: Cluster, c: Checks) => Effect.Effect<void>;
@@ -55,6 +59,7 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
     permissions: NetworkPermissions,
     setup: NetworkSetup,
     checks: NetworkChecks,
+    tailnet: TailnetHttps,
   ): DoctorNetwork {
     // What a call to Cloudflare answers; when it fails, the check `id` records why and the answer is undefined.
     const asked = <A, E>(c: Checks, id: string, call: Effect.Effect<A, E>): Effect.Effect<A | undefined> =>
@@ -97,8 +102,9 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
 
     const tunnelProtocol = (cfg: Cluster, c: Checks, log: string): Effect.Effect<void> =>
       Effect.sync(() => {
-        const fact = tunnelQuic(cfg.cloudflare.protocol, log);
-        if (fact) c.add(...fact);
+        const { protocol } = cfg.cloudflare;
+        const facts = [tunnelQuic(protocol, log), tunnelLookups(protocol, config.privateNetwork(cfg))];
+        for (const fact of facts) if (fact) c.add(...fact);
       });
 
     const cloudflared = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
@@ -234,6 +240,29 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
           `Tailscale ${state || 'not running'}${cli === WINDOWS_TAILSCALE ? ' (Windows)' : ''}`,
           'install Tailscale and run: sudo tailscale up (on WSL: Tailscale for Windows, signed in)',
         );
+        if (cfg.auth.tailscale?.https) {
+          if (state === 'Running') {
+            const certs = status['CertDomains'];
+            c.add(
+              'tailscale-https',
+              Array.isArray(certs) && certs.length > 0,
+              'tailnet HTTPS certificates (tailscale serve needs them)',
+              'manual: Tailscale admin console → DNS → enable MagicDNS and HTTPS Certificates, then agentctl apply',
+            );
+          }
+          const root = yield* util.isRoot;
+          for (const found of yield* tailnet.findings(cfg, cli, root)) c.add(...found);
+          if (!root && cfg.host_agent.enabled)
+            c.sudo('tailnet-https-host-agent', "the firewall around the host agent's HTTPS port (nft needs root)");
+          c.add(
+            'tailscale-acl',
+            false,
+            "who may reach the published ports is decided by your tailnet ACL and this host's firewall",
+            'manual: allow only your own devices to reach this node on the published ports and their HTTPS ports',
+            'warning',
+          );
+          return;
+        }
         const extra = render.tailnetServes(cfg);
         const portsOnly = config.portsOnly(cfg);
         if (portsOnly && extra.length === 0) {
@@ -490,7 +519,9 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
             );
           }
         }
-        const published = [...cfg.agents.flatMap((a) => Object.values(a.publish)), cfg.hub.publish].filter(Boolean);
+        const published = [...cfg.agents.flatMap((a) => Object.values(a.publish)), cfg.hub.publish].filter(
+          (port) => port && !httpsOnly(cfg, port),
+        );
         if (published.length) {
           c.add(
             'published',
@@ -516,6 +547,7 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
     | NetworkPermissionsService
     | NetworkSetupService
     | NetworkChecksService
+    | NetworkTailnetService
   > = Layer.effect(
     DoctorNetworkService,
     Effect.gen(function* made() {
@@ -529,6 +561,7 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
           yield* NetworkPermissionsService,
           yield* NetworkSetupService,
           yield* NetworkChecksService,
+          yield* NetworkTailnetService,
         ),
       );
     }),

@@ -12,11 +12,15 @@ import {
   type Nudge,
   type Page,
   type Summary,
+  type T3LinkMode,
+  type T3Link,
 } from '@agentlab/core/accounts';
 import type { Output } from '@agentlab/core';
 import { docket } from '@agentlab/core/docket';
 import { DEFAULT_SETTINGS, type ModelSettings } from '@agentlab/core/models';
+import { NO_CHAT_CLEANUP, type ChatCleanup } from '@agentlab/core/chat-cleanup';
 import type { KeepaliveView } from '@agentlab/core/keepalive';
+import type { QaKitNow, QaKits } from '@agentlab/core/qa-kits';
 import { modelsView } from './models.ts';
 import { diskOf, summarize } from '@agentlab/core/storage';
 import {
@@ -37,8 +41,10 @@ import { hubCompanion } from '@agentlab/core/hub-companion';
 import { patchCompanionSettings } from './companion-settings.ts';
 import { watchOwner, type WatchView } from '@agentlab/core/watch';
 import type { T3Frontend } from '@agentlab/core/t3-frontend';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { tidyInstructions } from '@agentlab/core/instructions-rules';
+import { readInstructions, revisionOf, sharedFile } from '@agentlab/platform/files/instructions';
 import { HOUR_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { activityToWire, runtime } from '@agentlab/core/runtime';
 import { activity, NO_CHATS } from '@agentlab/t3/db/activity';
@@ -122,6 +128,7 @@ export class Upstream {
   t3: Record<string, { db: string; environment: string }> = {}; // agent -> the T3 its Accounts app reads
   agentsRoot = ''; // the example data's agents, each with its T3 under home/.t3/userdata
   companionsRoot = ''; // the example data's companions' folders (companion.db, settings-schema.json)
+  renderedRoot = ''; // the folder of the hub's cluster.json, where the host writes "Instructions for everyone"
   nudges: Record<string, Record<string, Nudge>> = {
     admin: {
       r1: nudge('r1', 'Contractors self-serve: stage 1 orgs migration', 'scheduled', 1800, 3400),
@@ -140,6 +147,7 @@ export class Upstream {
   down = new Set<string>(); // agents (or 'host-api', 'docket') that don't answer
   agentJobs: Record<string, JobView[]> = {};
   watches: Record<string, WatchView[]> = { admin: fakeWatches(NOW_MS) }; // each agent's PR watches
+  notices: Record<string, Output<typeof watchOwner.notices>['items']> = {}; // and the notices nobody posted yet
   companionJobs: Record<string, JobView[]> = {}; // each companion's own (reviews, turns, sends)
   forced: Record<string, { status: number; body: unknown }> = {}; // an agent answering this to everything
   // the Bark server: the device keys it gave out, those it holds no push token for (the phone registered with
@@ -184,6 +192,7 @@ export class Upstream {
         volumes: 0.4 * GB,
         releases: 0.9 * GB,
         queues: 0.05 * GB,
+        builds: 0.4 * GB,
         images: 13 * GB,
         logs: 0.6 * GB,
       },
@@ -333,9 +342,13 @@ export class Upstream {
   docketNeeds: Record<string, Partial<Output<typeof docket.needs>>> = {};
   docketAsked: { method: string; url: string; headers: Record<string, string>; body: string }[] = [];
   docketNeedsAsked = 0; // Home's counts, asked
+  docketWorking: Record<string, Partial<Output<typeof docket.working>>> = {};
+  docketEnded: Record<string, Output<typeof docket.ended>> = {};
+  kits: Record<string, QaKitNow['making']> = {}; // the QA kit each agent's chat is making
   accountsKeys: [string, string][] = []; // each call on an agent's Accounts app: the agent and the key it carried
   modelSettings: Record<string, ModelSettings> = {}; // each agent's saved model settings (Token efficiency mode on by default)
   keepalive: Record<string, boolean> = {}; // whether each agent keeps its usage windows running (off by default)
+  chatCleanup: Record<string, ChatCleanup> = {}; // each agent's saved chat cleanup (all kept by default)
   docketListeners: string[] = []; // which of Docket's listeners each call reached
 
   onboarding(agent: string): Page['onboarding'] {
@@ -374,7 +387,7 @@ export class Upstream {
       resources: { usedMB: 3100, limitMB: 12288, running: ['bun test'], waiting: [], paused: 0 },
       browserUp: agent === 'admin',
       t3Update: agent === 'lab' ? { installed: '0.1.10', running: '0.1.9', since: NOW - 7 * 3600 } : null,
-      t3Connect: this.t3Connect[agent] ?? null,
+      t3Connect: this.t3Connect[agent] ? { relink: null, ...this.t3Connect[agent] } : null,
       toolsHeld: [],
       codeIndex: this.codeIndex[agent] ?? null,
     };
@@ -384,7 +397,14 @@ export class Upstream {
   signinLost = new Set<string>();
 
   // What an agent reports of T3 Connect in its summary: nothing unless a test sets it.
-  t3Connect: Record<string, { on: boolean; allowed: boolean; revoked: number }> = {};
+  t3Connect: Record<string, { on: boolean; allowed: boolean; revoked: number; relink?: T3LinkMode }> = {};
+
+  // An agent's T3 Connect link: notifications allowed and not linked unless a test sets it.
+  t3Link: Record<string, Partial<T3Link>> = {};
+
+  t3LinkView(agent: string): T3Link {
+    return { allowed: 'publish', state: 'none', mode: null, url: '', code: '', screen: '', ...this.t3Link[agent] };
+  }
 
   // The code index an agent reports in its summary: none unless a test sets one (codeIndexTrouble).
   codeIndex: Record<string, CodeIndexHealth> = {};
@@ -510,30 +530,51 @@ export class Upstream {
     return { db: join(userdata, 'statev2.sqlite'), environment };
   }
 
+  // The QA kits as an agent reports them: one made, one repository without.
+  private qaKits(): QaKits {
+    const tools = [{ file: 'up.sh', what: 'Starts the app and its database' }];
+    return {
+      repos: [
+        {
+          repo: 'example/shop',
+          reviews: 12,
+          kit: { made: Date.now() - 48 * HOUR_MS, reviews: 12, upSeconds: 61, tools },
+          run: null,
+        },
+        { repo: 'example/a-repository-with-a-long-name', reviews: 0, kit: null, run: null },
+      ],
+    };
+  }
+
   // The usage window pings as an agent reports them: Claude not pinged yet, Codex pinged a while ago.
   private keepaliveView(agent: string): KeepaliveView {
     const enabled = this.keepalive[agent] ?? false;
     const now = Date.now();
+    const at = (hours: number) => (enabled ? now + hours * 3600_000 : null);
+    const claude = {
+      instance: 'claudeAgent',
+      account: '',
+      driver: 'claudeAgent',
+      model: 'claude-haiku-5-5',
+      last: null,
+      signedIn: true,
+      tries: 0,
+      runsUntil: null,
+      fullUntil: null,
+    };
     return {
       enabled,
       providers: [
+        { ...claude, account: 'sara@example.com', runsUntil: now + 3 * 3600_000, next: at(3) },
+        { ...claude, account: 'team@example.com', next: enabled ? now : null },
+        { ...claude, account: 'lab@example.com', fullUntil: now + 50 * 3600_000, next: at(5) },
         {
-          instance: 'claudeAgent',
-          driver: 'claudeAgent',
-          model: 'claude-haiku-5-5',
-          last: null,
-          next: enabled ? now : null,
-          signedIn: true,
-          tries: 0,
-        },
-        {
+          ...claude,
           instance: 'codex',
           driver: 'codex',
           model: 'gpt-daybreak-red-latest',
           last: enabled ? { at: now - 12 * 60_000, ok: true, reason: null } : null,
-          next: enabled ? now + 4.8 * 3600_000 : null,
-          signedIn: true,
-          tries: 0,
+          next: at(4.8),
         },
       ],
     };
@@ -560,7 +601,25 @@ export class Upstream {
       this.modelSettings[agent] = input;
       return Promise.resolve(modelsView(this.modelSettings[agent] ?? DEFAULT_SETTINGS));
     });
+    const cleanup = () => Promise.resolve(this.chatCleanup[agent] ?? NO_CHAT_CLEANUP);
+    serve(app, accounts.chatCleanup, cleanup);
+    serve(app, accounts.saveChatCleanup, (input) => {
+      did('/api/chat-cleanup', input);
+      this.chatCleanup[agent] = input;
+      return cleanup();
+    });
+    serve(app, accounts.t3Link, () => Promise.resolve(this.t3LinkView(agent)));
+    serve(app, accounts.t3LinkAct, (input) => {
+      did('/api/t3-connect', input);
+      return Promise.resolve({ message: '' });
+    });
     serve(app, accounts.keepalive, () => Promise.resolve(this.keepaliveView(agent)));
+    serve(app, accounts.qaKits, () => Promise.resolve(this.qaKits()));
+    serve(app, accounts.qaKitNow, () => Promise.resolve({ making: this.kits[agent] ?? null }));
+    serve(app, accounts.qaKitAct, (input) => {
+      did('/api/qa-kits', input);
+      return Promise.resolve({ message: 'Started.' });
+    });
     serve(app, accounts.saveKeepalive, (input) => {
       did('/api/keepalive', input);
       this.keepalive[agent] = input.enabled;
@@ -711,11 +770,18 @@ export class Upstream {
     serve(app, watchOwner.list, () =>
       Promise.resolve({
         watches: this.watches[agent] ?? [],
+        refs: (this.watches[agent] ?? []).map(({ id, repo, number, state }) => ({ id, repo, number, state })),
         connectors: ['errors', 'logs'],
         group: fakeGroup(this.watches[agent] ?? [], NOW_MS),
         repoHours: { 'acme/api': 12 },
       }),
     );
+    serve(app, watchOwner.notices, () => Promise.resolve({ items: this.notices[agent] ?? [] }));
+    serve(app, watchOwner.taken, (input) => {
+      did(watchOwner.taken.path, input);
+      this.notices[agent] = (this.notices[agent] ?? []).filter((n) => !input.ids.includes(n.id));
+      return Promise.resolve({ ok: true as const });
+    });
     serve(app, watchOwner.needs, () => {
       const list = this.watches[agent] ?? [];
       // a batch's one Allow is asked once, by the member that leads it
@@ -925,6 +991,17 @@ export class Upstream {
       this.manageAsked.push(input);
       return Promise.resolve(ref());
     });
+    serve(app, host.instructionsSet, (input) => {
+      asked(host.instructionsSet.path, input);
+      const file = sharedFile(this.renderedRoot);
+      const now = readInstructions(file);
+      if (revisionOf(now) !== input.revision)
+        return Promise.resolve({ saved: false, text: now, revision: revisionOf(now) });
+      const text = tidyInstructions(input.text);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, text);
+      return Promise.resolve({ saved: true, text, revision: revisionOf(text) });
+    });
     serve(app, host.convert, (input) => {
       asked(host.convert.path, input);
       return Promise.resolve(ref());
@@ -994,8 +1071,14 @@ export class Upstream {
     if (this.docketApp) return this.docketApp;
     const app = Fastify();
     useContracts(app);
+    const user = (req: { headers: Record<string, string | string[] | undefined> }) =>
+      String(req.headers['x-agentlab-user'] ?? '').toLowerCase();
+    serve(app, docket.working, (_input, req) =>
+      Promise.resolve({ runs: [], mentions: [], ...this.docketWorking[user(req)] }),
+    );
+    serve(app, docket.ended, (_input, req) => Promise.resolve(this.docketEnded[user(req)] ?? { runs: [] }));
     serve(app, docket.needs, (_input, req) => {
-      const who = String(req.headers['x-agentlab-user'] ?? '').toLowerCase();
+      const who = user(req);
       this.docketNeedsAsked++;
       return Promise.resolve({
         asks: [],

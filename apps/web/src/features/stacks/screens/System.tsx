@@ -18,6 +18,7 @@ import {
 } from '@agentlab/ui';
 import { useScheme, useSolidSurfaces } from '@agentlab/ui/mode';
 import { useAct } from '@/shared/hooks/act';
+import { Connection } from './Connection';
 import { HostAgentCard } from '@/features/host-agent';
 import { T3Desktop } from '@/features/t3-frontend';
 
@@ -217,6 +218,7 @@ export default function System() {
           />
         </Group>
         <T3Desktop />
+        <Connection />
         <Group header="Advanced">
           {advanced}
           <Row icon={<GlyphTile icon="sparkle" />} title="Design system" chevron render={page('/design')} />

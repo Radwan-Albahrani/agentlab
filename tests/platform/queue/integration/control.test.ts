@@ -145,7 +145,7 @@ describe.skipIf(!socket)('job controls on a real queue', () => {
       (gone) => gone,
     );
     expect(await add(queue, work, { n: 3 }, { jobId: 'a-1' })).toBeNull();
-    expect(retryJob(queue, 'a-1', 'owner@x.io')).rejects.toBeInstanceOf(Refused);
+    await expect(retryJob(queue, 'a-1', 'owner@x.io')).rejects.toBeInstanceOf(Refused);
   }, 30_000);
 
   test("a cancel made in another process reaches the running job through the worker's look", async () => {
@@ -220,7 +220,7 @@ describe.skipIf(!socket)('job controls on a real queue', () => {
     expect(await stateIn(queue, waiting.id ?? '')).toBe('paused');
     await resumeJob(queue, delayed.id ?? '', 'owner@x.io'); // back to its minute
     expect(await stateIn(queue, delayed.id ?? '')).toBe('delayed');
-    expect(resumeJob(queue, delayed.id ?? '', 'owner@x.io')).rejects.toThrow('It is not paused.');
+    await expect(resumeJob(queue, delayed.id ?? '', 'owner@x.io')).rejects.toThrow('It is not paused.');
     await resumeJob(queue, waiting.id ?? '', 'owner@x.io');
     await until(
       () => waiting.getState(),
@@ -243,7 +243,7 @@ describe.skipIf(!socket)('job controls on a real queue', () => {
       () => job.getState(),
       (s) => s === 'active',
     );
-    expect(pauseJob(queue, job.id ?? '', 'owner@x.io')).rejects.toThrow('cancel it instead');
+    await expect(pauseJob(queue, job.id ?? '', 'owner@x.io')).rejects.toThrow('cancel it instead');
     await cancelJob(queue, job.id ?? '', 'owner@x.io', view(queue));
   }, 30_000);
 
@@ -354,6 +354,29 @@ describe.skipIf(!socket)('job controls on a real queue', () => {
     await queue.removeJobScheduler('often');
   });
 
+  test('a job that does all of its work each time clears its earlier failures once one goes fine, and no other job’s', async () => {
+    const { name, queue, work } = fresh();
+    const build = defineJob({ ...work, link: () => undefined, name: 'build', whole: true });
+    const go = { fail: true };
+    const run = () => {
+      if (go.fail) throw new Error('patch does not apply');
+      return Promise.resolve();
+    };
+    open.push(workerOf(name, [handle(build, run), handle(work, run)], connection(socket)));
+    const failed = async () =>
+      (await listJobs(queue, (j) => String((j.data as { n: number }).n), 'failed'))
+        .map((j) => `${j.name} ${j.title}`)
+        .toSorted();
+    const once = { attempts: 1 };
+    await add(queue, build, { n: 1 }, once);
+    await add(queue, work, { n: 2 }, once);
+    expect(await until(failed, (f) => f.length === 2)).toEqual(['build 1', 'work 2']);
+    go.fail = false;
+    await add(queue, work, { n: 3 }, once);
+    await add(queue, build, { n: 4 }, once);
+    expect(await until(failed, (f) => f.length === 1)).toEqual(['work 2']);
+  });
+
   test('a job out of usage waits delayed until the reset, saying why, recorded once however often it comes round', async () => {
     const { name, queue, work } = fresh();
     let runs = 0;
@@ -414,7 +437,7 @@ describe.skipIf(!socket)('job controls on a real queue', () => {
       expect(bulk.results.map((r) => r.ok)).toEqual([true, true, false]);
       expect(bulk.results[2]?.error).toBe('That job is gone.');
       expect((await api.list({ state: 'cancelled' })).jobs.length).toBe(2);
-      expect(api.act({ queue: queue.name, id: a.id ?? '', action: 'retry', by: 'x' })).rejects.toThrow();
+      await expect(api.act({ queue: queue.name, id: a.id ?? '', action: 'retry', by: 'x' })).rejects.toThrow();
       await api.queue({ queue: queue.name, action: 'pause', by: 'admin@x.io' });
       const { queues, schedules } = await api.queues({});
       expect(queues[0]).toMatchObject({ name: queue.name, paused: true });

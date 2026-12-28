@@ -151,6 +151,20 @@ describe('build when stale', () => {
     expect(Effect.runSync(again.service.stale(cfg))).toEqual([]);
   });
 
+  test("a build's layers are compressed with zstd in containerd's image store, and left to Docker in the older one", async () => {
+    const cfg = resolve(BASE);
+    const cmds = async (store: string): Promise<string[]> => {
+      const calls: string[][] = [];
+      const fake = (cmd: string[]): [number, string] => (cmd[1] === 'info' ? [0, store] : [0, '']);
+      const { service } = imagesOver(utilWith({ run: fakeRun(fake), runAsync: fakeRun(fake, calls) }));
+      await Effect.runPromise(service.build(cfg, new Plan(false), ['hub'], true));
+      return calls.find((c) => c[1] === 'build') ?? [];
+    };
+    const containerd = await cmds('[["driver-type","io.containerd.snapshotter.v1"]]\n');
+    expect(containerd[containerd.indexOf('--output') + 1]).toBe('type=image,compression=zstd');
+    expect(await cmds('[["Backing Filesystem","extfs"]]\n')).not.toContain('--output');
+  });
+
   test('which images are stale or missing is asked of Docker in one call each, however many there are', () => {
     const cfg = resolve(`${BASE}\n[[companions]]\nname = "leafy"\nagent = "sara"\n`);
     const calls: string[][] = [];

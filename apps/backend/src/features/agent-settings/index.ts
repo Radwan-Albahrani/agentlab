@@ -7,10 +7,13 @@ import { AgentSettingsController } from './controller.ts';
 // What the agent's settings need from the app: its AgentCtx.
 export const AgentSettingsLayer = Layer.mergeAll(AgentSettingsController.layer, AgentSettingsConfigService.layer);
 
+export { AgentSettingsJobs } from './jobs.ts';
+
 export { AgentSettingsConfigService } from './config.service.ts';
 export { AgentSettingsController } from './controller.ts';
 export { AgentConfigInvalid } from './errors.ts';
 export { AgentSettingsService } from './service.ts';
+export { CHAT_CLEANUP, readChatCleanup, writeChatCleanup } from './utils/chat-cleanup.ts';
 export * as envfile from './utils/envfile.ts';
-export { publicUrl, published } from './utils/public-url.ts';
+export { httpsOnly, httpsOrigin, publicUrl, published } from './utils/public-url.ts';
 export { readSettings, SETTINGS, writeSetting } from './utils/settings.ts';

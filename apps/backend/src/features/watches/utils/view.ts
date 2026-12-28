@@ -6,7 +6,8 @@ import { claimWaiting } from '@/features/watches/claim.machine.ts';
 import type { SigninKeeper } from '@/features/connectors/index.ts';
 import { issuesText } from '@agentlab/platform/rpc/fastify';
 import * as sheet from './batch.ts';
-import { verdictFor, watchEveryMs, type WatchDeps, type WatchJobs } from './engine.ts';
+import { hubOf, verdictFor, watchEveryMs, type WatchDeps, type WatchJobs } from './engine.ts';
+import { problems } from './production.ts';
 import { signalWords } from './release.ts';
 import * as store from './store.ts';
 
@@ -88,6 +89,7 @@ export async function viewOf(
     number: w.number,
     title: w.title,
     url: w.url,
+    hub: hubOf(d.ctx, w.id),
     by: w.by,
     batch: batchView(d, w),
     app: w.called?.app ?? '',
@@ -101,7 +103,7 @@ export async function viewOf(
     limitUntil: w.context.limitUntil,
     rollbackAt: w.context.rollbackAt,
     why: w.context.why,
-    thread: w.thread,
+    thread: w.thread || w.setup,
     models: w.models,
     release: config ? signalWords(config.release) : '',
     plan: {
@@ -142,6 +144,8 @@ export async function viewOf(
           models: h.models,
           first: h.first,
           last: h.last,
+          happened: h.fixContext?.happened ?? '',
+          next: h.fixContext?.next ?? null,
           fix:
             fix.fixState && fix.fixContext && h.fixContext
               ? {
@@ -155,10 +159,14 @@ export async function viewOf(
                   sha: fix.fixContext.sha,
                   adopted: fix.fixContext.adopted,
                   findings: fix.fixContext.findings,
+                  run: fix.fixContext.run,
+                  card: fix.fixContext.card,
+                  question: fix.fixContext.question,
                 }
               : null,
         };
       }),
+    steps: w.context.steps,
     checks: {
       thread: chat?.thread ?? '',
       model: chat?.model ?? '',
@@ -177,7 +185,7 @@ export async function viewOf(
           working: count('working'),
           notWorking: count('not_working'),
           unclear: count('unclear'),
-          broke: c.output?.broke.length ?? 0,
+          broke: problems(c.output?.broke ?? []).length,
         };
       }),
     },

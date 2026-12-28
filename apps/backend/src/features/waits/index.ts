@@ -17,6 +17,7 @@ export { WaitsPauseService };
 export { WaitsRuntimeHostService } from './runtime-host.service.ts';
 
 export { waits, type Wait } from './schema.ts';
+export { AGED_MS, SIGNIN_LIMIT_MS } from './utils/delay.ts';
 export { isOpen, waitMachine, WAIT_STATES, type WaitEvent, type WaitState } from './machine.ts';
 export { NudgeRefused } from './errors.ts';
 export { WaitsRepository } from './repository.ts';

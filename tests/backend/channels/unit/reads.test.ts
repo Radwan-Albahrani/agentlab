@@ -1,4 +1,4 @@
-// Channels are each person's alone: two people (sara, omar), each agent asking through its own request folder, each
+// Channels are each person's alone: two people (sara, idris), each agent asking through its own request folder, each
 // person's channels service a fake on port 0. Each sees and changes only its owner's channels; another person's
 // channel is refused in the words a missing one gets, and none of its state leaks.
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
@@ -11,9 +11,9 @@ import { intake } from '#backend/src/features/companions/utils/requests.ts';
 import type { Reach } from '#backend/src/features/channels/utils/reads.ts';
 import { fakeHost, type Fake } from '#tests/backend/support/host/helpers.ts';
 
-const PEOPLE = ['sara-example-com', 'omar-example-com'] as const;
+const PEOPLE = ['sara-example-com', 'idris-example-com'] as const;
 type Who = (typeof PEOPLE)[number];
-const OWNER_OF: Record<string, Who> = { sara: 'sara-example-com', omar: 'omar-example-com' };
+const OWNER_OF: Record<string, Who> = { sara: 'sara-example-com', idris: 'idris-example-com' };
 
 const attach = (companion: string) => ({
   companion,
@@ -27,8 +27,8 @@ const attach = (companion: string) => ({
 const CHANNELS: ClusterChannel[] = [
   { id: 'sara-slack', app: 'slack', owner: 'sara-example-com', label: 'Sara work', attach: [attach('helper')] },
   { id: 'sara-wa', app: 'whatsapp', owner: 'sara-example-com', label: 'Sara phone', attach: [] },
-  { id: 'omar-slack', app: 'slack', owner: 'omar-example-com', label: 'Omar secret', attach: [attach('boss-bot')] },
-  { id: 'omar-wa', app: 'whatsapp', owner: 'omar-example-com', label: 'Omar phone', attach: [] },
+  { id: 'idris-slack', app: 'slack', owner: 'idris-example-com', label: 'Idris secret', attach: [attach('boss-bot')] },
+  { id: 'idris-wa', app: 'whatsapp', owner: 'idris-example-com', label: 'Idris phone', attach: [] },
 ];
 
 const status = (id: string, app: ChannelStatus['app']): ChannelStatus => ({
@@ -146,7 +146,7 @@ async function ask(agent: string, request: Record<string, unknown>): Promise<Ans
 }
 
 test("each agent lists only its owner's channels, with their state and which companions are its own", async () => {
-  for (const agent of ['sara', 'omar']) {
+  for (const agent of ['sara', 'idris']) {
     const out = await ask(agent, { action: 'channel-list', channel: '' });
     expect(out.ok).toBe(true);
     const rows = out.data as { id: string; state: string; detail: string; attached: { yours: boolean }[] }[];
@@ -154,7 +154,7 @@ test("each agent lists only its owner's channels, with their state and which com
     expect(rows.map((r) => r.id)).toEqual(own);
     expect(rows.every((r) => r.state === 'live' && r.detail === `${r.id} detail`)).toBe(true);
     expect(rows.flatMap((r) => r.attached).every((a) => a.yours)).toBe(true);
-    const other = agent === 'sara' ? 'omar' : 'sara';
+    const other = agent === 'sara' ? 'idris' : 'sara';
     expect(JSON.stringify(out)).not.toContain(other); // no id, label, state or companion of the other person
   }
 });
@@ -163,9 +163,9 @@ test("people comes through the asker's owner's channel only, read with that chan
   const mine = await ask('sara', { action: 'channel-people', channel: 'sara-slack' });
   expect(mine).toMatchObject({ ok: true });
   expect(JSON.stringify(mine.data)).toContain('colleague of sara-example-com');
-  const theirs = await ask('sara', { action: 'channel-people', channel: 'omar-slack' });
+  const theirs = await ask('sara', { action: 'channel-people', channel: 'idris-slack' });
   const missing = await ask('sara', { action: 'channel-people', channel: 'nobody-slack' });
-  expect(theirs).toMatchObject({ ok: false, message: "omar-slack is not one of your owner's channels" });
+  expect(theirs).toMatchObject({ ok: false, message: "idris-slack is not one of your owner's channels" });
   expect(missing.message).toBe("nobody-slack is not one of your owner's channels"); // the same words: nothing leaks
   expect(JSON.stringify(theirs)).not.toContain('colleague');
 });
@@ -175,9 +175,9 @@ test("linking reaches the asker's owner's service only", async () => {
     ok: true,
   });
   expect(linked).toEqual([{ who: 'sara-example-com', body: { channel: 'sara-wa', phone: '+15550100' } }]);
-  expect(await ask('sara', { action: 'channel-link', channel: 'omar-wa', phone: '' })).toMatchObject({
+  expect(await ask('sara', { action: 'channel-link', channel: 'idris-wa', phone: '' })).toMatchObject({
     ok: false,
-    message: "omar-wa is not one of your owner's channels",
+    message: "idris-wa is not one of your owner's channels",
   });
   expect((await ask('sara', { action: 'channel-link', channel: 'sara-slack', phone: '' })).message).toContain(
     'only a WhatsApp one',
@@ -189,13 +189,13 @@ test("attach, detach, move and rename refuse the other person's channel and the 
   const refusals: [string, Record<string, unknown>, string][] = [
     [
       'sara',
-      { action: 'channel-rename', channel: 'omar-slack', label: 'Mine' },
-      "omar-slack is not one of your owner's channels",
+      { action: 'channel-rename', channel: 'idris-slack', label: 'Mine' },
+      "idris-slack is not one of your owner's channels",
     ],
     [
       'sara',
-      { action: 'channel-move', channel: 'omar-slack', companion: 'helper' },
-      "omar-slack is not one of your owner's channels",
+      { action: 'channel-move', channel: 'idris-slack', companion: 'helper' },
+      "idris-slack is not one of your owner's channels",
     ],
     [
       'sara',
@@ -206,20 +206,20 @@ test("attach, detach, move and rename refuse the other person's channel and the 
       'sara',
       {
         action: 'channel-attach',
-        channel: 'omar-wa',
+        channel: 'idris-wa',
         companion: 'helper',
         name: '',
         default: false,
         triggers: [],
         access: [],
       },
-      "omar-wa is not one of your owner's channels",
+      "idris-wa is not one of your owner's channels",
     ],
     [
-      'omar',
+      'idris',
       {
         action: 'channel-attach',
-        channel: 'omar-wa',
+        channel: 'idris-wa',
         companion: 'helper',
         name: '',
         default: false,
@@ -229,13 +229,13 @@ test("attach, detach, move and rename refuse the other person's channel and the 
       'helper is not one of your companions',
     ],
     [
-      'omar',
+      'idris',
       { action: 'channel-detach', channel: 'sara-slack', companion: 'helper' },
       "sara-slack is not one of your owner's channels",
     ],
-    ['omar', { action: 'channel-pause', channel: 'sara-slack' }, "sara-slack is not one of your owner's channels"],
+    ['idris', { action: 'channel-pause', channel: 'sara-slack' }, "sara-slack is not one of your owner's channels"],
     [
-      'omar',
+      'idris',
       { action: 'channel-create', channel: 'sara-slack', app: 'slack', label: 'x' },
       'the channel id sara-slack is not available; pick another',
     ],
@@ -243,7 +243,7 @@ test("attach, detach, move and rename refuse the other person's channel and the 
   for (const [agent, request, message] of refusals) {
     const out = await ask(agent, request);
     expect(out).toMatchObject({ ok: false, message });
-    expect(JSON.stringify(out)).not.toMatch(/Sara work|Omar secret|detail/);
+    expect(JSON.stringify(out)).not.toMatch(/Sara work|Idris secret|detail/);
   }
   expect(jobs).toEqual([]);
   expect(linked).toEqual([]);

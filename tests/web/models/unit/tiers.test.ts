@@ -106,6 +106,7 @@ describe('pinning a tier', () => {
 describe('where the Models page sits', () => {
   it('belongs to Agents with the agent it is opened from, not to Companions', () => {
     expect(placeOf('/agents/admin/models')).toBe('agents');
+    expect(placeOf('/agents/admin/cleanup')).toBe('agents');
     expect(placeOf('/agents/admin/accounts')).toBe('agents');
     expect(placeOf('/agents/admin/scout')).toBe('companions');
   });

@@ -4,13 +4,20 @@ import {
   EDGE_IP,
   edgeScheme,
   HUB_WARP_IP,
-  hubAddress,
+  httpsOnly,
+  hubUrls,
+  listenAddress,
   sharedName,
+  t3ConnectFor,
   t3FrontendAccess,
+  tailnetHttpsPorts,
   type T3FrontendRoute,
 } from '@agentlab/platform/cluster';
+import { T3_PUBLISH_ORGANIZATION, type T3Allowed } from '@agentlab/core/t3-connect-rules';
 import { KEYS_DIR as ACCOUNTS_KEYS } from '@agentlab/core/accounts';
 import { RELAY_PATH_PATTERN } from '@agentlab/core/local-rules';
+import { INSTRUCTIONS_IN_AGENT } from '@agentlab/core/instructions-rules';
+import { RENDERED_DIR } from '@agentlab/platform/files/instructions';
 import { createHash } from 'node:crypto';
 import { sha256Hex } from '@agentlab/platform/utils/hash';
 import {
@@ -31,6 +38,8 @@ import {
   external,
   fromRelease,
   GOWA_EVENTS,
+  GPU_DEVICE,
+  GPU_DRIVERS,
   GOWA_UID,
   queue,
   QUEUE_MOUNT,
@@ -128,17 +137,23 @@ const T3_FRONTEND_PORT = 8080;
 export const AGENT_QUEUE_SOCKET = '/run/agent/queue.sock'; // inside the agent container (supervisord's `queue`)
 
 // T3 reads its managed policy at start: the image ships the one that turns T3 Connect off (image/t3-policy.json), and
-// every agent mounts this folder (rendered/t3, read-only) over /etc/t3code with the policy the cluster's [t3] connect asks.
+// every agent mounts one of three rendered folders (read-only) over /etc/t3code, by what it may use T3 Connect for.
 export const T3_POLICY_DIR = '/etc/t3code';
 // T3 Connect's tunnel (cloudflared) dials Cloudflare's edge on this port, TCP and UDP, whatever the address.
 export const T3_CONNECT_PORT = 7844;
 
-// T3's policy file: T3 Connect off, or (when the cluster allows it) a policy that manages nothing.
-export function t3Policy(cfg: Cluster): string {
+// The rendered folder of the policy: `t3-off` turns T3 Connect off, `t3-open` and `t3-publish` manage nothing. (The `t3`
+// of a release before these is left as it is: a container still on it keeps its link until it is recreated.)
+const t3PolicyFolder = (allowed: T3Allowed): string =>
+  allowed === 'publish' ? 't3-publish' : allowed ? 't3-open' : 't3-off';
+
+// T3's policy file: T3 Connect off, or (when it is allowed, or only its publishing: T3's limit is all or nothing, so
+// the firewall keeps the tunnel shut and the organization's name says so) a policy that manages nothing.
+export function t3Policy(allowed: T3Allowed): string {
   const policy = {
     schemaVersion: 1,
-    organization: 'agentlab',
-    ...(cfg.t3.connect ? {} : { limits: { connect: false } }),
+    organization: allowed === 'publish' ? T3_PUBLISH_ORGANIZATION : 'agentlab',
+    ...(allowed ? {} : { limits: { connect: false } }),
   };
   return `${JSON.stringify(policy, null, 2)}\n`;
 }
@@ -161,6 +176,7 @@ export interface TailnetServe {
 // and with published ports (no edge) the hub as well, whose HTTPS the desktop's page needs. Tailnet only, never Funnel.
 export function tailnetServes(cfg: Cluster): TailnetServe[] {
   if (cfg.auth.mode === 'netbird') return []; // `tailscale serve` is Tailscale's: NetBird's edge ports are the routes
+  if (cfg.auth.tailscale?.https) return []; // every published port is then network's to serve (tailnet.service.ts)
   const access = t3FrontendAccess(cfg);
   const host = cfg.publish_address === '0.0.0.0' || cfg.publish_address === '::' ? '127.0.0.1' : cfg.publish_address;
   if (access.route === 'edge')
@@ -534,7 +550,7 @@ export function core(cfg: Cluster, reads: Reads): Doc & { services: Record<strin
   if (cfg.hub.publish) {
     // Requests on the published port skip the edge and the gate, so the hub treats them as this one person: only
     // there, never on :8080, which the edge, Docket, companions and the channels services reach.
-    hub['ports'] = [`${cfg.publish_address}:${cfg.hub.publish}:${HUB_PUBLISHED_PORT}`];
+    hub['ports'] = [`${listenAddress(cfg, cfg.hub.publish)}:${cfg.hub.publish}:${HUB_PUBLISHED_PORT}`];
     hub['networks'] = {
       ...(hub['networks'] as Doc),
       [HUB_PUBLISHED_NETWORK]: { ipv4_address: HUB_PUBLISHED_IP, gw_priority: 1 },
@@ -583,7 +599,11 @@ function t3FrontendService(cfg: Cluster): Doc {
       `${cfg.data}/t3-frontend:${T3_FRONTEND_BUILDS}:ro`,
       `${cfg.data}/secrets/t3-frontend:${T3_FRONTEND_SECRETS}`,
     ],
-    ...(published ? { ports: [`${cfg.publish_address}:${cfg.hub.t3_frontend_port}:${T3_FRONTEND_PORT}`] } : {}),
+    ...(published
+      ? {
+          ports: [`${listenAddress(cfg, cfg.hub.t3_frontend_port)}:${cfg.hub.t3_frontend_port}:${T3_FRONTEND_PORT}`],
+        }
+      : {}),
     networks: {
       // the edge stays the way out, so the published host port keeps answering on it
       [EDGE_NETWORK]: { aliases: ['t3-frontend'], ...(published ? { gw_priority: 1 } : {}) },
@@ -611,6 +631,7 @@ export function docket(cfg: Cluster, reads: Reads): Doc {
           AGENTLAB_QUEUE: QUEUE_SOCKET,
           DOCKET_DATA: '/data',
           DOCKET_SECRETS: '/secrets',
+          DOCKET_BUILDS: '/builds',
           DOCKET_GATE_KEY: `/secrets/${DOCKET_GATE_KEY}`,
           DOCKET_HUB: 'http://hub:8081', // the hub's notices port, on this network only
           ...(cfg.auth.mode === 'none' ? { DOCKET_ALLOW_NONE: '1' } : {}),
@@ -628,6 +649,7 @@ export function docket(cfg: Cluster, reads: Reads): Doc {
           RELEASES_MOUNT,
           `${data}/rendered:/etc/agentlab:ro`,
           `${data}/docket:/data`,
+          `${data}/builds:/builds`, // shared builds' files: Docket's alone
           `${data}/${DOCKET_SECRETS_DIR}:/secrets`,
           `${queueDir(cfg, 'docket')}:${QUEUE_MOUNT}`,
         ],
@@ -643,6 +665,36 @@ export function docket(cfg: Cluster, reads: Reads): Doc {
   };
 }
 
+// The NVIDIA libraries an agent with gpu = true gets (CUDA, NVML, NVENC/NVDEC and what libcuda loads), by their
+// name and soname suffix (null: the driver's version). They sit in /usr/lib (Arch) or /usr/lib/x86_64-linux-gnu.
+export const NVIDIA_LIBS: [string, string | null][] = [
+  ['cuda', '1'],
+  ['nvidia-ml', '1'],
+  ['nvidia-encode', '1'],
+  ['nvcuvid', '1'],
+  ['nvidia-opticalflow', '1'],
+  ['nvidia-ptxjitcompiler', '1'],
+  ['nvidia-nvvm', '4'],
+  ['nvidia-gpucomp', null],
+  ['nvidia-tileiras', null],
+];
+export const NVIDIA_LIB_DIRS = ['/usr/lib/x86_64-linux-gnu', '/usr/lib64', '/usr/lib'];
+export const NVIDIA_DEVICES = [
+  ...Array.from({ length: 8 }, (_, i) => `/dev/nvidia${i}`),
+  '/dev/nvidiactl',
+  '/dev/nvidia-uvm',
+  '/dev/nvidia-uvm-tools',
+  '/dev/nvidia-modeset',
+];
+export const NVIDIA_LIB_MOUNT = '/usr/local/nvidia/lib';
+export const WSL_SMI = `${GPU_DRIVERS}/lib/nvidia-smi`;
+export const NVIDIA_SMI = '/usr/local/bin/nvidia-smi';
+
+// The driver version out of /proc/driver/nvidia/version (undefined: no driver loaded).
+export function nvidiaVersionOf(text: string | undefined): string | null {
+  return text?.match(/\s(\d+\.\d+(?:\.\d+)?)\s/)?.[1] ?? null;
+}
+
 // The group id of kvm out of /etc/group's text (undefined: not readable), or null without that group.
 export function kvmGidOf(groups: string | undefined): number | null {
   const line = groups?.split('\n').find((l) => l.startsWith('kvm:'));
@@ -653,15 +705,33 @@ function g(n: number): string {
   return Number.isInteger(n) ? String(n) : String(Number(n.toPrecision(6)));
 }
 
+// The tailnet HTTPS ports of what is published ("t3=8101,hub=8443"), as served now; absent when none is.
+export function publishedHttps(cfg: Cluster, publish: Record<string, number>): Record<string, string> {
+  const served = [...Object.entries(publish), ['hub', cfg.hub.publish] as const]
+    .map(([tool, port]) => [tool, cfg.https_served?.[String(port)]] as const)
+    .filter(([, https]) => https)
+    .sort(([x], [y]) => (x < y ? -1 : 1));
+  if (!served.length) return {};
+  const only = [...Object.entries(publish), ['hub', cfg.hub.publish] as const]
+    .filter(([, port]) => httpsOnly(cfg, port))
+    .map(([tool]) => tool)
+    .sort();
+  return {
+    AGENTLAB_PUBLISHED_HTTPS: served.map(([tool, port]) => `${tool}=${port}`).join(','),
+    ...(only.length ? { AGENTLAB_HTTPS_ONLY: only.join(',') } : {}),
+  };
+}
+
 export function agent(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
   const { data } = cfg;
   const aid = a.id;
   const home = a.path;
+  const t3 = t3ConnectFor(cfg, a);
   const env: Record<string, string> = {
     AGENT_ID: aid,
     AGENT_OWNER: a.owner,
     AGENTLAB_DOMAIN: cfg.domain,
-    AGENTLAB_HUB_DOMAIN: hubAddress(cfg),
+    AGENTLAB_HUB_URL: hubUrls(cfg).full,
     AGENTLAB_SCHEME: edgeScheme(cfg),
     AGENTLAB_AGENTS_PORT: agentsPort(cfg),
     AGENTLAB_PAIR_HOST: a.pair_host,
@@ -670,6 +740,7 @@ export function agent(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
       .map(([t, p]) => `${t}=${p}`)
       .join(','),
     AGENTLAB_PUBLISHED_HUB: cfg.hub.publish ? String(cfg.hub.publish) : '',
+    ...publishedHttps(cfg, a.publish),
     AGENTLAB_AUTH_MODE: cfg.auth.mode,
     AGENTLAB_ISOLATION: cfg.isolation,
     AGENTLAB_QUEUE: AGENT_QUEUE_SOCKET,
@@ -680,17 +751,19 @@ export function agent(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
     AGENTLAB_UPDATE_HOURS: g(cfg.updates.agent_tools_hours),
     AGENTLAB_UPDATE_WAIT_HOURS: g(cfg.updates.wait_hours),
     AGENTLAB_ON_BUSY: cfg.updates.on_busy,
-    // whether the cluster allows T3 Connect: a change recreates the container, so T3 starts on the new policy
-    AGENTLAB_T3_CONNECT: cfg.t3.connect ? '1' : '',
+    // what this agent may use T3 Connect for: a change recreates the container, so T3 starts on the new policy
+    AGENTLAB_T3_CONNECT: t3 === 'publish' ? 'publish' : t3 ? '1' : '',
     TZ: cfg.timezone,
   };
   const devices = ['/dev/fuse', '/dev/net/tun'];
   const volumes = [
     `${home}/home:/home/agent`,
-    `${data}/rendered/t3:${T3_POLICY_DIR}:ro`,
+    `${data}/rendered/${t3PolicyFolder(t3)}:${T3_POLICY_DIR}:ro`,
     `${home}/workspace:/workspace`,
     `${home}/linuxbrew:/home/linuxbrew`,
     `${data}/${APPROVERS_DIR}/${aid}:${APPROVERS_MOUNT}:ro`,
+    // the folder, not the file: a save renames a new file over the old one
+    `${data}/rendered/${RENDERED_DIR}:${INSTRUCTIONS_IN_AGENT}:ro`,
     // the Accounts app and the commands of our image are the current release (an image of the agent's own has none)
     ...(a.image ? [] : [RELEASES_MOUNT]),
   ];
@@ -706,7 +779,8 @@ export function agent(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
     cgroup_parent: 'agentlab.slice',
     stop_grace_period: '40s', // supervisord's programs stop in turn; the Accounts app puts its jobs back in line
     mem_limit: a.memory,
-    cpus: a.cpus,
+    memswap_limit: a.memory, // no swap: at its limit an agent loses a process, it never stalls the host
+    ...(a.cpus === 'auto' ? {} : { cpus: a.cpus }),
     ...(cfg.limits.agent_pids ? { pids_limit: cfg.limits.agent_pids } : {}),
     // A fixed address: the firewall's rules for this agent are written against it. The veth- name keeps T3 from
     // advertising this internal address to its apps as a direct route (they can't reach it and stop retrying).
@@ -717,7 +791,7 @@ export function agent(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
   const published = Object.entries(a.publish).filter(([t]) => t !== 'files');
   if (published.length) {
     // One-person setups only: these ports skip the edge and the gate.
-    svc['ports'] = published.map(([tool, p]) => `${cfg.publish_address}:${p}:${PORTS[tool as keyof typeof PORTS]}`);
+    svc['ports'] = published.map(([tool, p]) => `${listenAddress(cfg, p)}:${p}:${PORTS[tool as keyof typeof PORTS]}`);
   }
   if (cfg.isolation === 'sysbox') {
     svc['runtime'] = 'sysbox-runc';
@@ -731,6 +805,21 @@ export function agent(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
     env['ANDROID_SDK_ROOT'] = SDK_IN_AGENT;
     const gid = reads.kvm;
     if (cfg.isolation === 'unconfined' && gid !== null) svc['group_add'] = [String(gid)]; // Sysbox: a udev rule instead
+  }
+  // A card that is gone must not keep the agent from starting: without it Chrome draws in software.
+  if (cfg.gpu.enabled && reads.gpu) {
+    devices.push(GPU_DEVICE);
+    volumes.push(`${GPU_DRIVERS}:${GPU_DRIVERS}:ro`);
+  }
+  // The NVIDIA driver for the agent's own programs; on WSL the card may be there for Chrome already.
+  if (a.gpu && reads.nvidia) {
+    devices.push(...reads.nvidia.devices.filter((d) => !devices.includes(d)));
+    volumes.push(...reads.nvidia.volumes.filter((v) => !volumes.includes(v)));
+    env['LD_LIBRARY_PATH'] = reads.nvidia.libraries;
+    env['AGENTLAB_GPU'] = reads.nvidia.version;
+    // the image asks for PyTorch's CPU build
+    env['PIP_EXTRA_INDEX_URL'] = '';
+    env['UV_TORCH_BACKEND'] = 'auto';
   }
   // Bind mounts, not Compose volumes: one name in every agent's stack, and writableMounts (the host agent's trust
   // rule) sees the writable ones.
@@ -768,7 +857,8 @@ export function files(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
     networks: { [network(a.id)]: { aliases: [`files-${a.id}`], ipv4_address: filesIp(a) } },
     mem_limit: cfg.limits.service_memory,
   };
-  if (a.publish['files'] !== undefined) svc['ports'] = [`${cfg.publish_address}:${a.publish['files']}:80`];
+  const port = a.publish['files'];
+  if (port !== undefined) svc['ports'] = [`${listenAddress(cfg, port)}:${port}:80`];
   return svc;
 }
 
@@ -1107,6 +1197,8 @@ export function edge(cfg: Cluster): Doc {
   return { http: { routers, services, middlewares } };
 }
 
+const TAILNET = ['ip daddr 100.64.0.0/10', 'ip6 daddr fd7a:115c:a1e0::/48']; // Tailscale's addresses
+
 // nftables rules: agents and their File Browser sidecars may answer but never open connections to the core, other
 // agents, Docket or the host.
 export function firewall(cfg: Cluster): string {
@@ -1125,15 +1217,36 @@ export function firewall(cfg: Cluster): string {
     }
     // routed out and back in (WSL's mirrored network sends a container's packet for a Windows-side address
     // through Windows), it arrives from the host's own address: stop it on the way out
-    const target = ha.address === '0.0.0.0' || ha.address === '::' ? 'fib daddr type local' : `ip daddr ${ha.address}`;
+    // the address it has with plain http on, so the rule stands before T3 is moved back there
+    const open = ha.open_address;
+    const target = open === '0.0.0.0' || open === '::' ? 'fib daddr type local' : `ip daddr ${open}`;
     forward = `        ${target} tcp dport ${ha.port} counter drop comment "host agent T3: no containers"\n`;
   }
-  // T3 Connect: its tunnel leaves an agent on one port (the relay's own name shares Cloudflare's addresses with
-  // ordinary websites, so no address list could name it), which agents may not use unless the cluster allows T3 Connect.
-  if (!cfg.t3.connect) {
+  // [auth.tailscale] https: `tailscale serve` leads to the same ports on the tailnet's addresses. Containers get none of
+  // them for the host agent's, and agents none at all (on WSL a container's packet goes out through Windows to get there).
+  const https = tailnetHttpsPorts(cfg, ha.enabled ? ha.port : 0);
+  const hostHttps = ha.enabled ? https.get(ha.port) : undefined;
+  if (hostHttps) {
+    for (const bridges of ['docker0', 'br-*', 'al-*']) {
+      hostAgent += `        iifname "${bridges}" tcp dport ${hostHttps} counter drop comment "host agent T3 https: no containers"\n`;
+    }
+    for (const target of TAILNET) {
+      forward += `        ${target} tcp dport ${hostHttps} counter drop comment "host agent T3 https: no containers"\n`;
+    }
+  }
+  if (https.size) {
     forward +=
-      `        ip saddr @agents meta l4proto { tcp, udp } th dport ${T3_CONNECT_PORT} counter drop ` +
-      'comment "T3 Connect: its tunnel is off unless [t3] connect = true"\n';
+      `        ip saddr @agents ${TAILNET[0]} tcp dport { ${[...https.values()].join(', ')} } counter drop ` +
+      'comment "agents: no tailnet HTTPS of this machine"\n';
+  }
+  // T3 Connect: its tunnel leaves an agent on one port (the relay's own name shares Cloudflare's addresses with
+  // ordinary websites, so no address list could name it), which only an agent allowed remote access may use.
+  const remote = cfg.agents.filter((a) => t3ConnectFor(cfg, a) === true);
+  if (remote.length < cfg.agents.length || cfg.t3.connect !== true) {
+    const except = remote.length ? ` ip saddr != { ${remote.map(agentIp).join(', ')} }` : '';
+    forward +=
+      `        ip saddr @agents${except} meta l4proto { tcp, udp } th dport ${T3_CONNECT_PORT} counter drop ` +
+      'comment "T3 Connect: its tunnel is off unless the agent may use it for remote access"\n';
   }
   // NetBird ingress: the edge's ports take new connections from the NetBird interface (and the cluster's own
   // networks) alone, since the gate trusts the source address to be a peer's
@@ -1177,7 +1290,9 @@ export function allFiles(cfg: Cluster, reads: Reads): Map<string, string> {
     ['cluster.json', toJson(cfg)],
     ['edge/dynamic.yml', dump(edge(cfg), GENERATED)],
     ['firewall/agentlab.nft', firewall(cfg)],
-    ['t3/policy.json', t3Policy(cfg)],
+    ['t3-off/policy.json', t3Policy(false)],
+    ['t3-open/policy.json', t3Policy(true)],
+    ['t3-publish/policy.json', t3Policy('publish')],
   ]);
   for (const [stack, [kind, key]] of stacks(cfg)) {
     out.set(

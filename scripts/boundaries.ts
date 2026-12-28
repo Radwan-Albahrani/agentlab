@@ -145,9 +145,9 @@ function cycles(list: Member[]): string[] {
 // Zod), so the rules the backends check are the ones the web shows and nothing else of the workspace is bundled.
 const WEB = 'apps/web/src';
 const HUB_CONTRACTS = /^packages\/core\/src\/hub(?:-[a-z]+)?\.ts$/;
-const WEB_VALUES = /^@agentlab\/(?:core\/(?:[a-z]+-rules|chat-apps|emoji)|ui(?:\/[\w.]+)?)$/;
+const WEB_VALUES = /^@agentlab\/(?:core\/(?:[a-z0-9-]+-rules|chat-apps|emoji)|ui(?:\/[\w.]+)?)$/;
 const WEB_PACKAGES = /^@agentlab\/(?:core|ui)(?:\/|$)/;
-const RULES = /^packages\/core\/src\/(?:[a-z]+-rules|chat-apps|emoji)\.ts$/;
+const RULES = /^packages\/core\/src\/(?:[a-z0-9-]+-rules|chat-apps|emoji)\.ts$/;
 
 function webProblems(root: string, contracts: string[]): string[] {
   if (!existsSync(join(root, WEB))) return [];
@@ -162,7 +162,7 @@ function webProblems(root: string, contracts: string[]): string[] {
     const rel = relative(root, file).split(sep).join('/');
     if (!RULES.test(rel)) continue;
     for (const m of readFileSync(file, 'utf8').matchAll(/^import\s+(?!type\b)[^;]*?from\s+'([^']+)'/gm)) {
-      if (!/^\.\/[a-z]+-rules\.ts$/.test(m[1] ?? ''))
+      if (!/^\.\/[a-z0-9-]+-rules\.ts$/.test(m[1] ?? ''))
         problems.push(`${rel}: imports ${m[1]} as a value; a rule module the web app bundles imports only types`);
     }
   }

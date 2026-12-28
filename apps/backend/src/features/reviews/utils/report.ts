@@ -199,6 +199,7 @@ export const QA_WORDS: Readonly<Record<string, string>> = {
   fail: 'found problems',
   partial: 'partly verified',
   skipped: 'not needed',
+  waiting: 'waits for the fixes',
 };
 
 function qaWord(verdict: unknown): string | undefined {
@@ -218,10 +219,16 @@ export function closing(
     lines.push('**No problems found in what was checked, but part of this PR was not checked.**');
   }
   if (limitation) lines.push(`**Not checked:** ${limitation}`);
+  if (verdict === 'waiting')
+    lines.push('**QA:** not run yet. Fix what blocks, ask for another review, and it runs then.');
   if (qaUrl) lines.push(`**QA:** ${qaWord(verdict) ?? 'report'} · [full report](${qaUrl})`);
   if (models) lines.push(`**Models:** ${models}`);
   return lines.join('\n\n');
 }
+
+// How QA ended, for the review that was posted while it still ran.
+export const qaEnd = (verdict: unknown, qaUrl: string): string =>
+  closing([], '', verdict, qaUrl) || `**QA:** ${qaWord(verdict) ?? 'no result'}`;
 
 // A finding comment's severity, from its header(); a comment without one counts as blocking.
 export function severityOf(comment: string): Severity {

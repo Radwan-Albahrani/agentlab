@@ -4,6 +4,7 @@ import type { IssueCard } from '@agentlab/core/docket';
 import { RUNNING, actorKey } from '@agentlab/core/docket-model';
 import type { BoardRow, StatusOf } from '@/features/boards/index.ts';
 import type { RunRow } from '@/core/utils/docket-runs.ts';
+import { chatOn } from './chat.ts';
 import { identifier } from './identifier.ts';
 import type { IssueRow, LinkRow } from './types.ts';
 
@@ -27,14 +28,18 @@ export interface CardParts {
   slotsAhead: number; // the issues ahead of it for a pipeline slot
   resume: IssueCard['resume'];
   waitsOn: IssueCard['waitsOn'];
+  watcher: string; // the viewer's agent that can watch its merged pull request to production ('' : not offered)
 }
 
 export function cardOf(issue: IssueRow, board: BoardRow, viewer: string, got: Lookups, parts: CardParts): IssueCard {
   const kids = got.kids.get(issue.id) ?? [];
   const blockers = got.blockers.get(issue.id) ?? [];
-  const run = got.runs.get(issue.id);
+  const latest = got.runs.get(issue.id);
   const links = got.links.get(issue.id) ?? [];
   const prLink = links.find((l) => l.pr);
+  const chat = chatOn(issue, got.statusOf(issue.board, issue.status)?.type, links, latest);
+  // a chat that is on the card takes over from an ended run: nothing of it says where the card stands
+  const run = chat ? undefined : latest;
   const ask =
     issue.start?.state === 'ask'
       ? { kind: 'start' as const, text: parts.startText, at: issue.start.at, to: parts.ownerEmail, mergeAt: 0 }
@@ -86,14 +91,16 @@ export function cardOf(issue: IssueRow, board: BoardRow, viewer: string, got: Lo
     creator: issue.creator,
     stage: run?.stage ?? null,
     halt: run?.halt ? { state: run.halt.state, why: run.halt.why } : null,
-    resume: parts.resume,
+    resume: chat ? '' : parts.resume,
+    chat: chat?.url ?? '',
     ask,
-    pr: run?.pr ?? (prLink?.pr ? { repo: prLink.pr.repo, number: prLink.pr.number, url: prLink.url } : null),
+    pr: latest?.pr ?? (prLink?.pr ? { repo: prLink.pr.repo, number: prLink.pr.number, url: prLink.url } : null),
     note,
     wait,
     picked: run?.picked ?? '',
     ran: run?.updated ?? null,
-    waitsOn: parts.waitsOn,
+    waitsOn: chat && latest?.stage === 'failed' && issue.linearSync.state !== 'error' ? '' : parts.waitsOn,
+    watcher: parts.watcher,
     linear: { key: issue.linearKey, url: issue.linearUrl, synced: issue.linearSync.state },
     archived: issue.archived,
     created: issue.created,

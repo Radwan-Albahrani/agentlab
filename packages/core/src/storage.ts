@@ -23,6 +23,7 @@ export const PART_KEYS = [
   'volumes',
   'releases',
   'queues',
+  'builds',
   'images',
   'logs',
 ] as const;
@@ -40,19 +41,21 @@ export const LABELS: Record<PartKey, string> = {
   volumes: "agentlab's Docker volumes",
   releases: 'Releases',
   queues: 'Queues',
+  builds: 'Shared builds',
   images: 'Docker images (outside the pool)',
   logs: 'Logs (outside the pool)',
 };
 
 // Each part's share of the pool in %, adding up to 100: a soft cap (a warning past it, and what the GC prunes to).
 export const SHARES: Record<PartKey, number> = {
-  pool: 72,
+  pool: 70,
   'host-agent': 12,
   backups: 3,
   'build-cache': 8,
   volumes: 2,
   releases: 2,
   queues: 1,
+  builds: 2,
   images: 0,
   logs: 0,
 };
@@ -185,7 +188,16 @@ export const ROOTS = { releases: RELEASES, bun: BUN_ROOT };
 // POOL_DIR, bound where it belongs at boot (agentlab-disks); the build cache and the Docker volumes have no place
 // outside and are used where they are. No agent id starts with a dot, so none is an agent's folder.
 export const POOL_DIR = '.agentlab';
-export const POOL_FOLDERS = ['host-agent', 'backups', 'queues', 'releases', 'bun', 'build-cache', 'volumes'] as const;
+export const POOL_FOLDERS = [
+  'host-agent',
+  'backups',
+  'queues',
+  'releases',
+  'bun',
+  'build-cache',
+  'volumes',
+  'builds',
+] as const;
 export type PoolFolderName = (typeof POOL_FOLDERS)[number];
 
 // The budget's part each folder counts in.
@@ -197,6 +209,7 @@ export const PART_OF: Record<PoolFolderName, PartKey> = {
   bun: 'releases',
   'build-cache': 'build-cache',
   volumes: 'volumes',
+  builds: 'builds',
 };
 
 // [name, where it belongs ('' for none), its subvolume in the pool]; the host agent's only while it is on.
@@ -213,6 +226,7 @@ export function poolFolders(
     bun: roots.bun,
     'build-cache': '',
     volumes: '',
+    builds: `${data}/builds`,
   };
   return POOL_FOLDERS.filter((name) => name !== 'host-agent' || hostAgentFolder).map((name) => [
     name,

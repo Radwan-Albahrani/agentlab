@@ -19,8 +19,9 @@ export interface JobResult {
 
 export interface Hold {
   candidate: Candidate;
-  check: string; // download, install, typecheck, test
+  check: string; // download, install, typecheck, test, run
   log: string;
+  jobs?: string[]; // the test runs it was held for
 }
 
 // A test that failed without the upgrade being its cause: green when run again (flaky), or red on the base too (it
@@ -64,7 +65,7 @@ export interface RunContext {
 }
 
 export type RunEvent =
-  | { type: 'found'; release: string; candidates: Candidate[] }
+  | { type: 'found'; release: string; candidates: Candidate[]; refused?: Hold[] } // refused: held before any check
   | { type: 'unreachable'; reason: string }
   | { type: 'checked'; verdict: Verdict }
   | { type: 'check_failed'; check: string; log: string }
@@ -92,6 +93,14 @@ const undecided = (c: RunContext): Candidate[] => {
   return [...c.trying, ...c.queue].filter((t) => !passed.has(setKey([t])));
 };
 
+// A test found red without the upgrade never holds one back: what was held for only such tests is tried again.
+const unhold = (c: RunContext, baseRed: readonly string[]): Partial<RunContext> => {
+  const freed = c.held.filter((h) => h.jobs?.length && h.jobs.every((j) => baseRed.includes(j)));
+  return freed.length
+    ? { held: c.held.filter((h) => !freed.includes(h)), queue: [...c.queue, ...freed.map((h) => h.candidate)] }
+    : {};
+};
+
 const addFlakes = (known: readonly Flake[], more: readonly Flake[]): Flake[] => [
   ...known,
   ...more.filter((f) => !known.some((k) => k.job === f.job)),
@@ -117,7 +126,7 @@ export const runMachine = setup({
       context.trying.length > 1,
   },
   actions: {
-    based: assign(({ event }) => (event.type === 'found' ? { release: event.release } : {})),
+    based: assign(({ event }) => (event.type === 'found' ? { release: event.release, held: event.refused ?? [] } : {})),
     tryAll: assign(({ event }) => {
       const found = event.type === 'found' ? event.candidates : [];
       return { found, trying: found, phase: 'together' as const };
@@ -134,19 +143,16 @@ export const runMachine = setup({
         ? { held: [...context.held, { candidate: tried(context), check: event.check, log: event.log }] }
         : {},
     ),
-    holdJudged: assign(({ context, event }) =>
-      event.type === 'checked'
-        ? { held: [...context.held, { candidate: tried(context), check: 'test', log: event.verdict.log }] }
-        : {},
-    ),
-    judgedFlakes: assign(({ context, event }) =>
-      event.type === 'checked'
-        ? {
-            flakes: addFlakes(context.flakes, event.verdict.flakes),
-            baseRed: [...new Set([...context.baseRed, ...event.verdict.baseRed])],
-          }
-        : {},
-    ),
+    holdJudged: assign(({ context, event }) => {
+      if (event.type !== 'checked') return {};
+      const { log, upgrade: jobs } = event.verdict;
+      return { held: [...context.held, { candidate: tried(context), check: 'test', log, jobs }] };
+    }),
+    judgedFlakes: assign(({ context, event }) => {
+      if (event.type !== 'checked') return {};
+      const baseRed = [...new Set([...context.baseRed, ...event.verdict.baseRed])];
+      return { flakes: addFlakes(context.flakes, event.verdict.flakes), baseRed, ...unhold(context, baseRed) };
+    }),
     nextAlone: assign(({ context }) => {
       const [next, ...rest] = context.queue;
       if (!next) throw new Error('nothing left to try');

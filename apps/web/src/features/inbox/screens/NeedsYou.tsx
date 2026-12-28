@@ -196,11 +196,16 @@ function NeedRow({
   const openT3 = useOpenT3();
   const post = usePost();
   const mark = useNotice();
+  // a finger needs 44 px; a pointer is fine with the small one
+  const size = useWide() ? 'sm' : 'md';
   const { need, d } = row;
   const n = need.notice;
   const [hour, , morning] = laterChoices(now);
-  // a Docket item's own buttons (Resume, Retry) sit on its row, with Dismiss where it can be dismissed
-  const buttons = need.actions.filter((a): a is NeedPost => a.type === 'post' && !!a.url?.startsWith('/api/docket/'));
+  // a Docket item's own buttons (Resume, Retry) and a watch's decision (its options) sit on its row, with Dismiss where
+  // it can be dismissed
+  const buttons = need.actions.filter(
+    (a): a is NeedPost => a.type === 'post' && /^\/api\/(docket|agents\/[^/]+\/watches)\//.test(a.url ?? ''),
+  );
   const read = (yes: boolean) => {
     if (n) mark(n.id, { read: yes }).catch((e: unknown) => sayError(e));
   };
@@ -229,7 +234,7 @@ function NeedRow({
             <Button
               key={a.label}
               variant={a.primary ? 'gray' : 'plain'}
-              size="sm"
+              size={size}
               onClick={() => {
                 post(a.url, a.body).then(
                   (said) => say(said || `${a.label}: done`),
@@ -241,12 +246,12 @@ function NeedRow({
             </Button>
           ))}
           {need.dismiss && (
-            <Button variant="plain" size="sm" onClick={dismiss}>
+            <Button variant="plain" size={size} onClick={dismiss}>
               {need.dismiss.label}
             </Button>
           )}
           {need.to && (
-            <Button variant="plain" size="sm" render={opens(need.to, openT3)}>
+            <Button variant="plain" size={size} render={opens(need.to, openT3)}>
               Open
             </Button>
           )}
@@ -330,6 +335,8 @@ export default function NeedsYou() {
   const { live } = useLive();
   const wide = useWide();
   const now = useNow();
+  const [allLive, setAllLive] = useState(false);
+  const short = wide ? 4 : 3; // how many the Working now strip shows before "Show all"
   const needs = overview.data?.needs ?? [];
   const snoozed = overview.data?.snoozed ?? {};
   const until = (r: InboxRow) => snoozed[rowKey(r)] ?? 0;
@@ -339,12 +346,12 @@ export default function NeedsYou() {
   const showRead = readShown === 'show';
   const post = usePost();
   // a link (a push notification) opens on its decision even when it was put off
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const linked = params.get('decision') ?? '';
   const here = awake(all, snoozed, now, linked);
   const later = all.filter((r) => !here.includes(r));
-  // a link to a decision opens on Priority, where it is
-  const tab = params.get('decision') ? 'priority' : kept;
+  // a link to a decision opens on Priority, where it is; ?tab=other opens on what happened
+  const tab = linked ? 'priority' : params.get('tab') === 'other' ? 'other' : kept;
   const rows = inboxView(here, tab, showRead);
   const counts = unreadCounts(here);
   const unreadNotices = here.some((r) => r.need.notice && !r.need.notice.read);
@@ -393,6 +400,12 @@ export default function NeedsYou() {
   ) : (
     <Status tone="ok">All caught up</Status>
   );
+  const readAll = () => {
+    post('/api/docket/read-inbox', {}).then(
+      () => say('Marked all as read'),
+      (e: unknown) => sayError(e),
+    );
+  };
   const menu = [
     {
       label: 'Show read',
@@ -404,12 +417,7 @@ export default function NeedsYou() {
     {
       label: 'Mark all as read',
       disabled: !unreadNotices,
-      onSelect: () => {
-        post('/api/docket/read-inbox', {}).then(
-          () => say('Marked all as read'),
-          (e: unknown) => sayError(e),
-        );
-      },
+      onSelect: readAll,
     },
   ];
 
@@ -423,6 +431,7 @@ export default function NeedsYou() {
           value={tab}
           onValueChange={(v) => {
             setTab(v === 'other' ? 'other' : 'priority');
+            if (params.size) setParams({}, { replace: true });
           }}
         >
           {INBOX_TABS.map((t) => (
@@ -436,7 +445,7 @@ export default function NeedsYou() {
         <Stack gap="section" label="Working now">
           <SectionHeader title="Working now" count={live.length} />
           <Tiles>
-            {live.slice(0, wide ? 4 : 2).map((l) => (
+            {(allLive ? live : live.slice(0, short)).map((l) => (
               <LiveCard
                 key={l.key}
                 mark={<AgentMark name={l.agent} host={l.host} hues={nav?.colors} />}
@@ -452,6 +461,17 @@ export default function NeedsYou() {
               />
             ))}
           </Tiles>
+          {live.length > short && (
+            <Group>
+              <Row
+                variant="action"
+                title={allLive ? 'Show less' : `Show all (${live.length})`}
+                render={press(() => {
+                  setAllLive(!allLive);
+                })}
+              />
+            </Group>
+          )}
         </Stack>
       )}
       {overview.isPending ? (
@@ -521,6 +541,9 @@ export default function NeedsYou() {
                 <SectionHeader title={asks.length ? 'Also waiting' : 'Waiting on you'} count={others.length} />
               )}
               <Group>
+                {tab === 'other' && unreadNotices && (
+                  <Row variant="action" icon={<Icon name="check" />} title="Mark all as read" render={press(readAll)} />
+                )}
                 {others.map((r) => (
                   <NeedRow key={rowKey(r)} row={r} now={now} later={tab === 'priority'} />
                 ))}

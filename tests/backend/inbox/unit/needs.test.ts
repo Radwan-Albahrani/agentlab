@@ -2,12 +2,14 @@
 // disk filling, and the rows each person sees of their own agents alone.
 import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { reviewOfClosedPr, secretNeeds } from '#backend/src/features/inbox/index.ts';
+import { backupJob } from '#backend/src/features/jobs/utils/defs.ts';
 import type { JobView } from '@agentlab/core/jobs';
 import { nav, overview } from '#backend/src/features/overview/index.ts';
+import { agent } from '#backend/src/features/agents/utils/screens.ts';
 import { companionPage, health, outcome } from '#backend/src/features/companions/utils/screens.ts';
 import type { AppLink } from '#backend/src/features/companions/utils/view.ts';
 import { MINUTE_MS } from '@agentlab/platform/utils/time';
-import { OMAR } from '#tests/backend/support/hub/fixtures.ts';
+import { IDRIS } from '#tests/backend/support/hub/fixtures.ts';
 import { post, testHub, viewAs, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
 type Json = Record<string, unknown>;
@@ -43,6 +45,24 @@ describe('needs', () => {
     expect(held?.['to']).toBe('/jobs?held=npm%3Aoxlint-tsgolint');
   });
 
+  test('a held program this machine cannot run says it waits for a newer release, not the next run', async () => {
+    t.up.hostHeld = [
+      {
+        name: 'build:codebase-memory-mcp',
+        version: `0.13.0@sha256:${'a'.repeat(64)}`,
+        check: 'run',
+        at: Date.now(),
+        rolledBack: false,
+        error: 'It does not run on this machine',
+        retryAt: Date.now() + 3_600_000,
+        waits: 'Waits for a release newer than 0.13.0.',
+      },
+    ];
+    const needs = ((await overview(local())) as { needs: Json[] }).needs;
+    const held = needs.find((n) => n['title'] === 'Update held back: codebase-memory-mcp 0.13.0');
+    expect(held?.['detail']).toBe('Not taken. It does not run on this machine. Waits for a release newer than 0.13.0.');
+  });
+
   test('a failed ask offers Retry and Dismiss, and Dismiss clears the alert', async () => {
     const view = {
       queue: 'asks',
@@ -73,12 +93,48 @@ describe('needs', () => {
     expect(await alert()).toBeUndefined();
   });
 
+  test('host jobs that failed the same way are one row, and Dismiss takes them all', async () => {
+    const night = (id: string, day: number, failedReason: string): JobView => ({
+      queue: 'host',
+      id,
+      name: 'backup',
+      title: 'Back up',
+      state: 'failed',
+      attempt: 1,
+      attempts: 3,
+      nextTryAt: null,
+      failedReason,
+      progress: null,
+      createdAt: Date.UTC(2026, 0, day, 12),
+      finishedAt: Date.UTC(2026, 0, day, 12),
+    });
+    const base = await t.hub.host.snapshot();
+    const jobs = [night('b', 3, 'hung'), night('a', 2, 'hung'), night('c', 4, 'hung'), night('d', 5, 'disk full')];
+    spyOn(t.hub.host, 'snapshot').mockImplementation(() => Promise.resolve({ ...base, jobs }));
+    const rows = ((await overview(local())) as { needs: Json[] }).needs.filter((n) =>
+      String(n['title']).startsWith('Back up'),
+    );
+    expect(rows.map((n) => [n['title'], n['detail'], n['since']])).toEqual([
+      ['Back up failed 3 times', 'Since 2 Jan. hung', Date.UTC(2026, 0, 2, 12)],
+      ['Back up failed', 'disk full', Date.UTC(2026, 0, 5, 12)],
+    ]);
+    const actions = rows[0]?.['actions'] as { body: Json }[];
+    expect(actions.map((a) => a.body)).toEqual([
+      { queue: 'host', id: 'c' },
+      { queue: 'host', id: 'c', older: ['b', 'a'] },
+    ]);
+    const dismiss = spyOn(t.hub.host.api, 'dismiss').mockImplementation(() => Promise.resolve({ ok: true } as never));
+    expect((await post(t, '/api/host/jobs/dismiss', actions[1]?.body ?? {})).status).toBe(200);
+    expect(dismiss.mock.calls.map(([ref]) => ref.id)).toEqual(['b', 'a', 'c']);
+    expect(backupJob.whole).toBe(true); // a good backup clears the failed ones before it (queue control.test)
+  });
+
   test('a review that failed because its PR was closed first is no alert, any other failed review is', async () => {
     const review = (id: string, failedReason: string): JobView => ({
       queue: 'reviews',
       id,
       name: 'review',
-      title: `Review netzerosa/platform#${id}`,
+      title: `Review acme/platform#${id}`,
       state: 'failed',
       attempt: 1,
       attempts: 1,
@@ -94,9 +150,9 @@ describe('needs', () => {
       review('6907', 'GitHub 404: Not Found'),
     ]);
     const titles = ((await overview(local())) as { needs: Json[] }).needs.map((n) => String(n['title']));
-    expect(titles.filter((n) => n.includes('Review netzerosa/platform#'))).toEqual([
-      'Scout: Review netzerosa/platform#6907 failed',
-      'Helper: Review netzerosa/platform#6907 failed',
+    expect(titles.filter((n) => n.includes('Review acme/platform#'))).toEqual([
+      'Scout: Review acme/platform#6907 failed',
+      'Helper: Review acme/platform#6907 failed',
     ]);
     expect(reviewOfClosedPr(review('1', 'GitHub 0: the PR is closed'))).toBe(true);
     expect(reviewOfClosedPr({ ...review('1', 'the PR is closed'), name: 'turn' })).toBe(false);
@@ -190,6 +246,23 @@ describe('needs', () => {
     expect(await titles()).toEqual(['admin: T3 Connect is on']);
   });
 
+  test('an agent T3 unlinked asks its owner to relink, and nobody else, admins included', async () => {
+    const rows = async (email: string): Promise<Json[]> =>
+      ((await overview(as(email))) as { needs: Json[] }).needs.filter((n) =>
+        String(n['title']).includes('reconnect T3'),
+      );
+    t.up.t3Connect = {
+      admin: { on: true, allowed: true, revoked: 0 },
+      sara: { on: false, allowed: true, revoked: 0, relink: 'publish_only' },
+    };
+    expect(await rows('admin@example.com')).toEqual([]);
+    const [mine, ...rest] = await rows('sara@example.com');
+    expect([mine?.['title'], mine?.['to'], rest]).toEqual(['sara: reconnect T3 Connect', '/notifications', []]);
+    expect(String(mine?.['detail'])).toStartWith('Phone notifications through T3 stopped');
+    expect((await agent(as('sara@example.com'), 'sara'))['t3Relink']).toBe('publish_only');
+    expect((await agent(as('admin@example.com'), 'sara'))['t3Relink']).toBeUndefined();
+  });
+
   test('one needs-you number is the sum of the counted items', async () => {
     const needs = ((await overview(local())) as { needs: Json[] }).needs;
     const asking = needs.find((n) => n['title'] === 'admin: 1 chat asking you');
@@ -205,7 +278,7 @@ describe('needs', () => {
       ((await overview(as(email))) as { needs: Json[] }).needs.filter(
         (n) => (n['companion'] as Json | null)?.['name'] === 'scout',
       );
-    // Omar's request counts in the loose item; Sara's post is under its task, which waits on the owner by its phase
+    // Idris's request counts in the loose item; Sara's post is under its task, which waits on the owner by its phase
     const mine = await scouts('admin@example.com');
     const rows: Record<string, unknown[]> = {};
     const faces: Record<string, unknown> = {};
@@ -217,9 +290,9 @@ describe('needs', () => {
     }
     expect(rows).toEqual({
       'item|t2|4': [1, '/agents/admin/scout#work', 'Sara'],
-      'ask|C0REQ:7.1': [1, '/agents/admin/scout#work', 'Omar'],
+      'ask|C0REQ:7.1': [1, '/agents/admin/scout#work', 'Idris'],
     });
-    expect(faces).toEqual({ Sara: '', Omar: OMAR });
+    expect(faces).toEqual({ Sara: '', Idris: IDRIS });
     const task = mine.find((n) => String(n['title']).endsWith('Draft the release notes'));
     expect([task?.['count'], task?.['to'], (task?.['companion'] as Json | undefined)?.['app']]).toEqual([
       1,

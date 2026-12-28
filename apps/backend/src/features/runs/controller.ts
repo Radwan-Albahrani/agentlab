@@ -15,6 +15,7 @@ import {
 import { IssuesReadService, IssuesService, type IssueNotFound, type IssueRow } from '@/features/issues/index.ts';
 import { RunsAskService } from './ask.service.ts';
 import type { CardFailure, RunForbidden } from './errors.ts';
+import type { Tier } from '@agentlab/core/models';
 
 const REFUSED = {
   RunRefused: 400,
@@ -34,6 +35,8 @@ type Failure = CardFailure | RunForbidden | IssueNotFound | BoardNotFound | Boar
 interface Input {
   yes?: boolean;
   text?: string;
+  strongest?: boolean | undefined;
+  build?: Tier | undefined;
 }
 
 export class RunsController extends Context.Service<
@@ -97,7 +100,9 @@ export class RunsController extends Context.Service<
           app,
           docket.decide,
           run('docket.runs.decide')((who, issue, i) =>
-            withBoard(issue, who, 'read', (board) => ask.decide(who, issue, board, i.yes === true, i.text ?? '')),
+            withBoard(issue, who, 'read', (board) =>
+              ask.decide(who, issue, board, i.yes === true, i.text ?? '', i.strongest, i.build),
+            ),
           ),
         );
         serve(

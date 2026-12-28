@@ -108,6 +108,7 @@ export async function agent(v: View, prof: string): Promise<Json> {
   out['convert'] = host ? null : (converts(v, snapshot.usage, prof)[0] ?? null);
   out['owner'] = agentsOf(v.ctx.cluster).get(prof)?.owner ?? '';
   out['mine'] = mine(v.ctx, prof); // as the routes' own.{0} gate decides it
+  if (out['mine'] && s?.t3Connect?.relink) out['t3Relink'] = s.t3Connect.relink; // the owner's to do, so theirs to see
   return out;
 }
 

@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { Icon, isIconName, Tile, type IconName } from 'liquid-glass-ui-sdk';
 import { colors, font, radius, size, text } from 'liquid-glass-ui-sdk/tokens.stylex';
-import { createContext, useContext } from 'react';
+import { type ReactNode, createContext, useContext } from 'react';
 import { AGENT_HUES, APP_COLORS, BRAND_COLORS } from './theme';
 
 // Who and where, drawn small: an agent's rounded square in its hue, a person's circle, a chat app's own tile.
@@ -173,6 +173,55 @@ const brand = stylex.create({
   glyph: { width: '1.25em', height: '1.25em', fontSize: text.subhead },
   ink: (color: string) => ({ color }),
 });
+
+const board = stylex.create({
+  named: { display: 'inline-grid', placeItems: 'center', verticalAlign: 'middle', flexShrink: 0 },
+});
+
+interface BoardKindOf {
+  /** It syncs with Linear. */
+  linear: boolean;
+  /** Its person's agents file here. */
+  agents: boolean;
+  /** The glyph of any other board. */
+  icon: IconName;
+}
+
+const boardName = ({ linear, agents }: BoardKindOf) =>
+  linear ? 'Synced with Linear' : agents ? 'Agents’ board' : undefined;
+
+// Linear's mark, else a bot, else the given glyph
+const boardPicture = ({ linear, agents, icon }: BoardKindOf) =>
+  linear ? (
+    <svg viewBox="0 0 24 24" width="1.25em" height="1.25em" fill="currentColor" aria-hidden focusable="false">
+      <path d={BRANDS.linear?.d} />
+    </svg>
+  ) : (
+    <Icon name={agents ? 'bot' : icon} />
+  );
+
+function Named({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- an <img> holds no inline SVG
+    <span role="img" aria-label={name} title={name} {...stylex.props(board.named)}>
+      {children}
+    </span>
+  );
+}
+
+/** A board's glyph, named for assistive tech when it says something: synced with Linear, or the agents' board. */
+export function BoardGlyph(props: BoardKindOf) {
+  const name = boardName(props);
+  if (!name) return <Icon name={props.icon} />;
+  return <Named name={name}>{boardPicture(props)}</Named>;
+}
+
+/** The same on a row's neutral tile. */
+export function BoardTile(props: BoardKindOf) {
+  const name = boardName(props);
+  const tile = <Tile>{boardPicture(props)}</Tile>;
+  return name ? <Named name={name}>{tile}</Named> : tile;
+}
 
 /** A sign-in provider or connector: its mark on a neutral tile, in its brand colour; one without a mark shows its
  * initial. */

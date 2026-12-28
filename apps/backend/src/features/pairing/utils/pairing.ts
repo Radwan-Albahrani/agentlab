@@ -7,11 +7,14 @@ import type { Device, accounts } from '@agentlab/core/accounts';
 import { isHostName } from '@agentlab/core/names';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import type { RunApi } from '@/core/runner.ts';
-import { published } from '@/features/agent-settings/index.ts';
+import { httpsOnly, httpsOrigin, published } from '@/features/agent-settings/index.ts';
 
 const TTL = { browser: '5m', app: '10m' } as const;
 export type Kind = keyof typeof TTL;
 export const NO_DEVICE = 'No such device.';
+
+// A device may change what links T3 Connect in the T3 app only where the admin allows this agent remote access.
+const mayConnect = (ctx: Ctx): boolean => ctx.env.t3Connect === '1';
 
 type Paired = z.infer<typeof accounts.pair.output>;
 
@@ -24,12 +27,14 @@ function tailnetName(ctx: Ctx, name: string): string {
   return cgnat || name === domain.split('.')[0] ? domain : name;
 }
 
-// http://host:port when T3 is published on a port and `host` is a plain host name, else ''.
+// http://host:port when T3 is published on a port and `host` is a plain host name, else ''; its tailnet HTTPS address
+// when it has one and `host` is this machine's tailnet name.
 function publishedBase(ctx: Ctx, host: string): string {
   const port = published(ctx.env, 't3');
+  if (port && httpsOnly(ctx.env, 't3')) return httpsOrigin(ctx.env, 't3', ''); // whatever the page was opened on
   const name = tailnetName(ctx, host.trim().toLowerCase());
   const ok = Boolean(port) && isHostName(name);
-  return ok ? `http://${name}:${port}` : '';
+  return ok ? httpsOrigin(ctx.env, 't3', name) || `http://${name}:${port}` : '';
 }
 
 function hostFor(ctx: Ctx, kind: keyof typeof TTL): { host: string; reason: string } {
@@ -57,7 +62,7 @@ export function pair(ctx: Ctx, kind: keyof typeof TTL, label: string, host = '')
       base = `${ctx.env.scheme}://${found.host}${port}`;
     }
     const name = label.replace(/[^\w .@-]/g, '').slice(0, 40) || kind;
-    const ask = { ttl: TTL[kind], label: name, baseUrl: base };
+    const ask = { ttl: TTL[kind], label: name, baseUrl: base, connect: mayConnect(ctx) };
     return ctx.t3.auth.pair(ctx.t3.cli(), ask).pipe(
       Effect.map((made): Paired => ({ available: true, kind, ...made })),
       Effect.catch((e) => Effect.succeed<Paired>({ available: false, reason: e.why })),
@@ -75,7 +80,7 @@ export function browserSession(
 ): Effect.Effect<string[]> {
   return Effect.suspend(() => {
     const base = ctx.env.t3Mcp.replace(/\/mcp$/, '');
-    const ask = { ttl: TTL.browser, label: 'Browser', baseUrl: base };
+    const ask = { ttl: TTL.browser, label: 'Browser', baseUrl: base, connect: mayConnect(ctx) };
     const mint = (): Promise<string> => run(ctx.t3.auth.pair(ctx.t3.cli(), ask).pipe(Effect.map((made) => made.token)));
     return ctx.t3.auth.signIn(base, browser, mint, io).pipe(Effect.catch(() => Effect.succeed([] as string[])));
   });

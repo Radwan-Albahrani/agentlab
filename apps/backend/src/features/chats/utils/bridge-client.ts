@@ -2,6 +2,7 @@
 // its chats are doing (the agent's Accounts is the one process that opens T3, so the companion reads no database).
 import { CallError, client, type Calls, type Client, type ClientOptions } from '@agentlab/core';
 import type { Effort, ModelsView, Tier } from '@agentlab/core/models';
+import { watchBridge, type WatchChat } from '@agentlab/core/watch';
 import {
   bridge,
   health,
@@ -243,6 +244,16 @@ export async function startThread(
   }
 }
 
+// The T3 chat the owner's reply under a PR watch's notice goes on in; '' when it needs a chat of its own.
+export async function watchChat(watch: string): Promise<WatchChat> {
+  try {
+    return await agentClient(watchBridge).chat({ id: watch });
+  } catch (error) {
+    if (error instanceof CallError && error.status === 403) return { thread: '', record: '' };
+    throw error;
+  }
+}
+
 // -> delivery 'queued' when T3 holds it until the chat's current step ends (it can't steer that run).
 export async function send(thread: string, message: string): Promise<Reply> {
   try {
@@ -260,6 +271,10 @@ export async function answer(thread: string, message: string): Promise<Reply> {
 
 export async function stop(thread: string): Promise<Reply> {
   return done(() => api().stop({ thread }));
+}
+
+export async function noRetry(thread: string): Promise<Reply> {
+  return done(() => api().noRetry({ thread }));
 }
 
 // A finished PR review: the agent drops the worktrees of its chat and its workers.

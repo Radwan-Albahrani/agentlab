@@ -38,6 +38,8 @@ export interface Sweep {
 export interface CleanupProcs {
   // every process in the pid namespace of the container whose init is `init` (a host pid)
   readonly readProcs: (init: number, proc?: string) => Effect.Effect<Proc[]>;
+  // the container's processes; [] when it has stopped or its init can't be found
+  readonly inContainer: (cid: string) => Effect.Effect<Proc[]>;
   readonly sweep: (agent: string, cid: string, dry: boolean, opts: Sweep) => Effect.Effect<CleanupItem[]>;
 }
 
@@ -230,7 +232,11 @@ export class CleanupProcsService extends Context.Service<CleanupProcsService, Cl
         return items;
       });
 
-    return { readProcs: (init, proc = '/proc') => Effect.sync(() => readProcs(init, proc)), sweep };
+    return {
+      readProcs: (init, proc = '/proc') => Effect.sync(() => readProcs(init, proc)),
+      inContainer: (cid) => Effect.map(processesOf(cid, '/proc'), ([, all]) => all),
+      sweep,
+    };
   }
 
   static readonly layer: Layer.Layer<CleanupProcsService, never, HostContext> = Layer.effect(

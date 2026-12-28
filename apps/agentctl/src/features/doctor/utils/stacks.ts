@@ -11,6 +11,16 @@ export function missingSecrets(status: Record<string, unknown> | null): string {
   return rest.split(' (')[0] || 'its secrets';
 }
 
+// Whether the agent's watch (agent-t3-connect) waits for a relink; null when it wrote no state.
+export function t3RelinkOwed(out: string): boolean | null {
+  try {
+    const state: unknown = JSON.parse(out);
+    return Boolean((state as { relink?: unknown }).relink);
+  } catch {
+    return null;
+  }
+}
+
 // Whether `t3 status --json` says T3 Connect is on; null when it printed no such answer.
 export function t3ConnectOn(out: string): boolean | null {
   try {

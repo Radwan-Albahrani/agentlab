@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { gunzipSync } from 'node:zlib';
+import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import type { Program } from '#agentctl/src/features/updates/utils/agentreload.ts';
 import { Treehash } from '#agentctl/src/core/treehash.ts';
 import { Effect } from 'effect';
@@ -118,7 +118,7 @@ describe('the key of the web app', () => {
 });
 
 describe('precompress', () => {
-  test('a script, style or icon over 1 KB is gzipped beside itself, the rest is left alone', () => {
+  test('a script, style or icon over 1 KB is compressed beside itself, the rest is left alone', () => {
     const dist = join(dir, 'dist');
     mkdirSync(join(dist, 'assets'), { recursive: true });
     writeFileSync(join(dist, 'assets', 'big.js'), 'a'.repeat(3000));
@@ -126,11 +126,12 @@ describe('precompress', () => {
     writeFileSync(join(dist, 'big.png'), 'a'.repeat(3000));
     release.precompress(dist);
     expect(gunzipSync(readFileSync(join(dist, 'assets', 'big.js.gz'))).toString()).toBe('a'.repeat(3000));
+    expect(brotliDecompressSync(readFileSync(join(dist, 'assets', 'big.js.br'))).toString()).toBe('a'.repeat(3000));
     expect(
       readdirSync(dist, { recursive: true })
         .map(String)
         .sort((a, b) => a.localeCompare(b)),
-    ).toEqual(['assets', 'assets/big.js', 'assets/big.js.gz', 'assets/small.js', 'big.png']);
+    ).toEqual(['assets', 'assets/big.js', 'assets/big.js.br', 'assets/big.js.gz', 'assets/small.js', 'big.png']);
   });
 });
 

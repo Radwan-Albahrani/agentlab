@@ -10,13 +10,17 @@ import { HostContext, type Host } from '@/core/host-context.ts';
 import { StacksInventoryService } from '@/features/stacks/index.ts';
 import { scannedRows, StorageDisksService } from '@/features/storage/index.ts';
 import { CleanupCachesService, type CleanupCaches } from './caches.service.ts';
+import { CleanupChatsService, type CleanupChats } from './chats.service.ts';
+import { CleanupCopiesService, type CleanupCopies } from './copies.service.ts';
 import { CleanupDedupeService, type CleanupDedupe } from './dedupe.service.ts';
 import { CleanupLogService, type CleanupLogApi } from './log.service.ts';
 import { CleanupProcsService, type CleanupProcs } from './procs.service.ts';
 import { CleanupScanService, type CleanupScan } from './scan.service.ts';
 import { CleanupScratchService, type CleanupScratch } from './scratch.service.ts';
+import { CleanupSessionsService, type CleanupSessions } from './sessions.service.ts';
 import {
   CACHES_AT,
+  chatLine,
   CLEAR_CACHES,
   CLEAR_MORE,
   DOCKER_PRUNE,
@@ -28,8 +32,6 @@ import {
   SCRATCH_DAYS,
   SCRATCH_FULL_DAYS,
   SETTLED_HOURS,
-  TRANSCRIPT_DAYS,
-  TRANSCRIPT_FULL_DAYS,
   TURBO_DAYS,
   worktreeItems,
   type Step,
@@ -62,6 +64,9 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
     inventory: StacksInventoryService['Service'],
     disks: StorageDisksService['Service'],
     scratch: CleanupScratch,
+    copies: CleanupCopies,
+    sessions: CleanupSessions,
+    oldChats: CleanupChats,
   ): CleanupTidy {
     const used = (path: string): [number, number] => {
       const s = statfsSync(path);
@@ -144,7 +149,7 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
           });
         const verb = dry ? 'would remove' : 'removed';
         const known = dry ? scannedSizes(id, root) : undefined;
-        let days = full ? SCRATCH_FULL_DAYS : SCRATCH_DAYS;
+        const days = full ? SCRATCH_FULL_DAYS : SCRATCH_DAYS;
         step(`Looking for old builds and caches in ${id}…`);
         const [gone, freedBuilds] = yield* scan
           .staleBuilds(root, Date.now(), days)
@@ -166,18 +171,16 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
           lines.push(`${id}: ${verb} ${turbo.length} Turborepo cache entries (${gb(freedTurbo)} GB, ${kept})`);
           items.push(files(`${turbo.length} Turborepo cache entries`, 'cleaned', kept, freedTurbo));
         }
-        days = full ? TRANSCRIPT_FULL_DAYS : TRANSCRIPT_DAYS;
-        const [talk, freedTalk] = yield* scan
-          .oldTranscripts(root, Date.now(), days)
-          .pipe(Effect.flatMap((found) => scan.clear(root, found, dry, known)));
-        if (talk.length) {
-          lines.push(
-            `${id}: ${verb} ${talk.length} Claude/Codex session files untouched ${days} days (${gb(freedTalk)} GB)`,
-          );
-          items.push(
-            files(`${talk.length} Claude and Codex session files`, 'cleaned', `untouched ${days} days`, freedTalk),
-          );
-        }
+        step(`Looking for old chats in ${id}…`);
+        const old = yield* oldChats.tidy(id, cid, dry); // before their files: an archived chat keeps its files
+        const oldLine = chatLine(id, old);
+        if (oldLine) lines.push(oldLine);
+        items.push(...old);
+        step(`Looking for old chats' files in ${id}…`);
+        const talk = yield* sessions.agent(id, cid, root, dry, full, known);
+        const talkLine = reportLine(id, talk, dry);
+        if (talkLine) lines.push(talkLine);
+        items.push(...talk);
         for (const c of yield* caches.trim(root, 'home', id, dry, full)) {
           lines.push(`${id}: ${verb} ${c.name} (${gb(c.bytes)} GB)`);
           items.push(c);
@@ -187,6 +190,11 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
         const scratchLine = reportLine(id, scratched, dry);
         if (scratchLine) lines.push(scratchLine);
         items.push(...scratched);
+        step(`Looking for leftover copies of chats in ${id}…`);
+        const copied = yield* copies.agent(id, cid, root, dry);
+        const copyLine = reportLine(id, copied, dry);
+        if (copyLine) lines.push(copyLine);
+        items.push(...copied);
         if (dry) {
           // reading every package file takes minutes: only a real run does it
           items.push(files('identical package files', 'skipped', `shared by the real run; ${yield* lastShared(id)}`));
@@ -247,6 +255,9 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
     | StacksInventoryService
     | StorageDisksService
     | CleanupScratchService
+    | CleanupCopiesService
+    | CleanupSessionsService
+    | CleanupChatsService
   > = Layer.effect(
     CleanupTidyService,
     Effect.gen(function* make() {
@@ -262,6 +273,9 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
           yield* StacksInventoryService,
           yield* StorageDisksService,
           yield* CleanupScratchService,
+          yield* CleanupCopiesService,
+          yield* CleanupSessionsService,
+          yield* CleanupChatsService,
         ),
       );
     }),

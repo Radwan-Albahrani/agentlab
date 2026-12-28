@@ -55,7 +55,7 @@ export const JORDAN: LinearPerson = {
   email: 'jordan@work.example',
   avatar: 'https://a/b.png',
 };
-export const OMAR_L: LinearPerson = { id: 'u-omar', name: 'Omar', email: 'omar@example.com', avatar: '' };
+export const IDRIS_L: LinearPerson = { id: 'u-idris', name: 'Idris', email: 'idris@example.com', avatar: '' };
 
 // What the client makes of an error from the sdk: Linear not answering or turning the request down.
 export const unreachable = (error: Error): LinearUnreachable =>
@@ -72,7 +72,7 @@ export class FakeLinear implements LinearApi {
     { id: 'l-agent', name: 'agent' },
   ];
   readonly keys: string[] = [];
-  readonly people = [ME, JORDAN, OMAR_L];
+  readonly people = [ME, JORDAN, IDRIS_L];
   readonly calls: string[] = []; // the writes Docket asked of it
   clock = Date.parse('2026-12-01T00:00:00Z');
   private n = 0;

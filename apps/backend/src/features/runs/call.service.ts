@@ -64,6 +64,9 @@ export class RunsCallService extends Context.Service<
                 yield* issues.log(d.issue, 'halt', 'pipeline', 'requesting', 'stuck', stuck);
               return;
             }
+            case 'watchMerged':
+              yield* issues.log(d.issue, 'unreached', 'pipeline', '', '', `Couldn’t start the watch (${why}).`);
+              return;
             case 'steer':
               yield* requests.refused(d, why);
               yield* issues.log(d.issue, 'unreached', 'pipeline', '', '', `Your comment didn’t get through (${why}).`);

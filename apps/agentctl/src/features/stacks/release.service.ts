@@ -4,17 +4,17 @@ import { workspaceMembers } from '@agentlab/platform/workspace';
 import { Context, Effect, Layer } from 'effect';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { gzipSync } from 'node:zlib';
+import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { Treehash, type TreehashApi } from '@/core/treehash.ts';
 import { Failed, Util, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
 import { StacksCommandsService, type StacksCommands } from './commands.service.ts';
 import { LAYOUT, LAYOUT_FILE, STATIC, WEB_KEY } from './utils/layout.ts';
-import { finished, GZIP_OVER, gzippable, ROOT_FILES, WEB_FOLDERS } from './utils/release.ts';
+import { COMPRESS_OVER, compressible, finished, ROOT_FILES, WEB_FOLDERS } from './utils/release.ts';
 
 export interface StacksRelease {
   // a hash of everything the web app is built from: the lock, each member's manifest and the three folders
   webKey(dir: string): Effect.Effect<string>;
-  // each script, style and icon over 1 KB gzipped once beside itself: the hub sends the .gz as it is
+  // each script, style and icon over 1 KB compressed once beside itself (.br and .gz): the hub sends the copy as it is
   precompress(dist: string): Effect.Effect<void>;
   // the web app's bundle into `<release>/apps/hub/static`: the previous release's when nothing it is built from changed,
   // else built in a scratch folder beside the release (its dev dependencies stay out of the release's install)
@@ -41,10 +41,12 @@ export class StacksReleaseService extends Context.Service<StacksReleaseService, 
     const precompress = (dist: string): Effect.Effect<void> =>
       Effect.sync(() => {
         for (const entry of readdirSync(dist, { recursive: true, withFileTypes: true })) {
-          if (!entry.isFile() || !gzippable(entry.name)) continue;
+          if (!entry.isFile() || !compressible(entry.name)) continue;
           const path = join(entry.parentPath, entry.name);
-          if (statSync(path).size <= GZIP_OVER) continue;
-          writeFileSync(`${path}.gz`, gzipSync(readFileSync(path), { level: 9 }));
+          if (statSync(path).size <= COMPRESS_OVER) continue;
+          const file = readFileSync(path);
+          writeFileSync(`${path}.gz`, gzipSync(file, { level: 9 }));
+          writeFileSync(`${path}.br`, brotliCompressSync(file)); // at its best quality, the default
         }
       });
 

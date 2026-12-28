@@ -5,6 +5,8 @@
 // agent's updater). Every call carries the agent's Accounts key, like contracts' `accounts`. Times on this wire are
 // epoch seconds (wire-time.ts: the agent and its readers hold ms); a watch mark is T3's own time text, compared as text.
 import { z } from 'zod';
+import { ChatCleanup } from './chat-cleanup.ts';
+import { CHAT_KINDS } from './cleanup-rules.ts';
 import { call, Done } from './rpc.ts';
 import { fromWireSeconds, fromWireSecondsOrNull, wireSeconds, wireSecondsOrNull } from './wire-time.ts';
 
@@ -106,6 +108,8 @@ export const FinishedRun = z.object({
   projId: z.string().nullable(),
   proj: z.string().nullable(),
   limited: z.boolean(), // failed on a usage limit: paused, not failed (the agent's resumer continues it)
+  visitedAt: z.string().nullable().optional(), // when the owner last opened the chat
+  asked: z.boolean().optional(), // a person's message started it, not a helper's report or a background task
 });
 export type FinishedRun = z.infer<typeof FinishedRun>;
 
@@ -124,6 +128,8 @@ export const WorkerRun = z.object({
   projectId: z.string(),
   requestedAt: z.string(),
   going: z.boolean(), // no end time, and not cancelled
+  root: z.string().nullable().optional(), // the chat at the top of its family; null: nobody's (started through the API)
+  completedAt: z.string().nullable().optional(),
 });
 export type WorkerRun = z.infer<typeof WorkerRun>;
 
@@ -168,6 +174,9 @@ export type Project = z.infer<typeof Project>;
 export const ThreadIssue = z.object({ identifier: z.string(), title: z.string() });
 export type ThreadIssue = z.infer<typeof ThreadIssue>;
 
+// Why T3 still needs a chat whose pull request is open; T3 names it only when nothing else holds the chat.
+export const PR_OPEN = 'pull request open';
+
 export const runtime = {
   activity: call({ method: 'GET', path: '/api/t3/activity', input: z.object({}), output: Activity }),
   // which Docket issue a chat belongs to; none for a chat no run works in
@@ -192,6 +201,13 @@ export const runtime = {
     output: Done,
   }),
   watch: call({ method: 'POST', path: '/api/t3/watch', input: WatchAsk, output: Watched }),
+  // held until T3 or the Accounts app wrote something since `seen` (at most waitS): the hub's cue to look
+  changed: call({
+    method: 'POST',
+    path: '/api/t3/changed',
+    input: z.object({ seen: z.string().max(400), waitS: z.number().min(0).max(30) }),
+    output: z.object({ state: z.string() }),
+  }),
   // whether a run is in progress (no T3 database yet: none)
   busy: call({ method: 'GET', path: '/api/t3/busy', input: z.object({}), output: z.object({ busy: z.boolean() }) }),
   // [run id, thread id] of every run without a finished status
@@ -208,6 +224,43 @@ export const runtime = {
     input: z.object({}),
     output: z.object({ known: z.boolean(), trees: z.record(z.string(), WorktreeUse) }),
   }),
+  // the sessions (Claude's or Codex's own ids) its chats use, in any state; `own`: of chats a person started and kept;
+  // `helpers`: used by helpers' or deleted chats alone (an older agent leaves both out); known false before T3 has a database
+  sessions: call({
+    method: 'GET',
+    path: '/api/t3/sessions',
+    input: z.object({}),
+    output: z.object({
+      known: z.boolean(),
+      sessions: z.array(z.string()),
+      own: z.array(z.string()).optional(),
+      helpers: z.array(z.string()).optional(),
+    }),
+  }),
+  // what the owner lets the cleanup do: the host asks before it cleans (an older agent has no such call, or answers in
+  // another shape: nothing)
+  chatCleanup: call({ method: 'GET', path: '/api/t3/chat-cleanup', input: z.object({}), output: ChatCleanup }),
+  // old chats deleted or archived, a batch at a time (Accounts' cleanup has the rule). `apply` false only counts what
+  // would go; `max` caps what one batch acts on; `open`: the chats of companions' open tasks; `reviews`: those of their
+  // reviews; `unread`: the companions that couldn't say. `done` counts what was (or would be) done, by kind of chat;
+  // `kept` counts the other chats by why. `more`: another batch has work; `stopped`: why T3 ended it early ('' none).
+  retention: call({
+    method: 'POST',
+    path: '/api/t3/retention',
+    input: z.object({
+      apply: z.boolean(),
+      max: z.number().int().min(0),
+      open: z.array(z.string()),
+      reviews: z.array(z.string()),
+      unread: z.array(z.string()),
+    }),
+    output: z.object({
+      done: z.partialRecord(z.enum(CHAT_KINDS), z.object({ archive: z.number(), delete: z.number() })),
+      kept: z.record(z.string(), z.number()),
+      more: z.boolean(),
+      stopped: z.string(),
+    }),
+  }),
   // a short notice that asks the agent to act, never into a chat the owner settled or archived: into `chat` (the one an
   // earlier notice started) while that is open, else the owner's newest open chat, else a chat of its own titled `title`
   // in the agent's workspace. `own` is true when the chat is one the notice started: the caller keeps it for the next
@@ -219,6 +272,8 @@ export const runtime = {
       text: z.string().min(1).max(4000),
       title: z.string().min(1).max(120),
       chat: z.string(),
+      // the chat the notice is about: it goes there instead while that is open
+      about: z.string().optional(),
     }),
     output: z.object({ chat: z.string(), own: z.boolean() }),
   }),

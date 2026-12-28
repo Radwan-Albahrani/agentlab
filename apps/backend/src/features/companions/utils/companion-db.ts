@@ -198,17 +198,22 @@ const CASES =
   or(inArray(tasks.party, ['colleague', 'errand']), inArray(tasks.via, [VACATION_TEAM_VIA, VACATION_DIGEST_VIA])) ??
   inArray(tasks.party, ['colleague', 'errand']);
 const OPEN: Phase[] = ['working', 'waiting_owner', 'waiting_answer', 'paused'];
+const FINISHED: Phase[] = ['answered', 'nothing_to_do', 'stopped'];
 
 // What needs the owner, as SQL over the tasks table: conversations' needsYou says it for a task record and reads the same
 // phases (NEEDS_TASK_PHASES) and window (FAILED_FOR_MS). A task whose phase asks them or stalled; a failed one for
-// FAILED_FOR_MS after it ended (an old failure is history); an item waiting on them; a failed item or message that no
-// later message to the same person made up for.
+// FAILED_FOR_MS after it ended (an old failure is history); an item waiting on them; a failed item of a task that has not
+// finished since; a failed message that no later one to the same person made up for.
 export function needsWhere(): SQL {
   const cutoff = Date.now() - FAILED_FOR_MS;
   const items = (state: string, ...more: SQL[]): SQL =>
     sql`${tasks.id} in (select ${ledgerItems.taskId} from ${ledgerItems} where ${ledgerItems.state} = ${state} ${sql.join(more, sql` `)})`;
   const waiting = items('awaiting_owner');
-  const failedItem = items('failed', sql`and ${ledgerItems.updatedMs} >= ${cutoff}`);
+  const finishedSince = sql`${inArray(tasks.phase, FINISHED)} and ${tasks.endedMs} >= ${ledgerItems.updatedMs}`;
+  const failedItem = items(
+    'failed',
+    sql`and ${ledgerItems.updatedMs} >= ${cutoff} and not coalesce(${finishedSince}, 0)`,
+  );
   const unsent = sql`${tasks.id} in (select m.task from messages m where m.ok = 0 and m.at_ms >= ${cutoff}
     and not exists (select 1 from messages n where n.task = m.task and n."to" = m."to" and n.ok = 1 and n.id > m.id))`;
   const failed = and(eq(tasks.phase, 'failed'), gte(tasks.endedMs, cutoff));
@@ -324,7 +329,14 @@ export function eventRow(e: {
   };
 }
 
-// A message as a line of the activity feed: its title, who it went to and what it said; a failed one says why.
+const REFUSED: [RegExp, string][] = [
+  [/channel_not_found|not_in_channel/, 'the companion isn’t in that chat'],
+  [/is_archived/, 'that chat is archived'],
+  [/rate_?limited/, 'the chat app asked it to slow down'],
+];
+const refusedWords = (why: string): string => REFUSED.find(([code]) => code.test(why))?.[1] ?? why;
+
+// A message as a line of the activity feed: its title, who it went to and what it said beyond that; a failed one says why.
 export function sentEvent(m: typeof messages.$inferSelect): EventRow {
   return {
     at: m.at,
@@ -332,7 +344,7 @@ export function sentEvent(m: typeof messages.$inferSelect): EventRow {
     title: m.title,
     task: m.task,
     to: m.to,
-    detail: (m.ok || !m.why ? m.text : `${m.why}\n${m.text}`).slice(0, 4000),
+    detail: (m.ok || !m.why ? (m.text === m.title ? '' : m.text) : refusedWords(m.why)).slice(0, 4000),
     ok: m.ok,
   };
 }

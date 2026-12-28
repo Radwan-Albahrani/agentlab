@@ -25,7 +25,8 @@ describe('the budget', () => {
   test('the shares fill the pool exactly, and the parts outside it have none', () => {
     const c = caps(100 * G);
     expect(Object.values(SHARES).reduce((n, s) => n + s, 0)).toBe(100);
-    expect(c.pool).toBe(72 * G);
+    expect(c.pool).toBe(70 * G);
+    expect(c.builds).toBe(2 * G);
     expect(c['build-cache']).toBe(8 * G);
     expect(c.images).toBe(0);
     expect(c.logs).toBe(0);
@@ -85,6 +86,7 @@ describe('the folders kept in the pool', () => {
       'bun',
       'build-cache',
       'volumes',
+      'builds',
     ]);
     expect(got.find(([n]) => n === 'queues')).toEqual(['queues', '/srv/al/queues', '/srv/al/agents/.agentlab/queues']);
     expect(got.find(([n]) => n === 'build-cache')?.[1]).toBe('');

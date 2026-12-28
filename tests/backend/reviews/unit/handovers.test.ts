@@ -201,6 +201,26 @@ test('a hand-over the run withdrew before the companion took it is never reviewe
   expect(back).toEqual([]);
 });
 
+test('a hand-over made again under its id is reviewed: the ended job of the first one gives way, a waiting one stays', async () => {
+  const removed: string[] = [];
+  const queued: (string | undefined)[] = [];
+  const ended: Record<string, number | undefined> = { 'handover-card-9': 5, 'handover-card-10': undefined };
+  const queue = {
+    getJob: (id: string) =>
+      Promise.resolve({ finishedOn: ended[id], remove: () => Promise.resolve(removed.push(id)).then(() => undefined) }),
+  };
+  spyOn(jobs, 'queues').mockReturnValue([queue] as unknown as ReturnType<typeof jobs.queues>);
+  spyOn(jobs, 'queue').mockReturnValue(queue as unknown as ReturnType<typeof jobs.queue>);
+  spyOn(jobs, 'enqueue').mockImplementation(((_def: unknown, _data: unknown, o?: { jobId?: string }) => {
+    queued.push(o?.jobId);
+    return Promise.resolve(undefined);
+  }) as unknown as typeof jobs.enqueue);
+  waiting = [item('card-9'), item('card-10')];
+  await handovers.tick();
+  expect(removed).toEqual(['handover-card-9']);
+  expect(queued).toEqual(['handover-card-9', 'handover-card-10']);
+});
+
 test('a withdrawn hand-over whose review still waits to start has it dropped, never started', async () => {
   latestIs(reviewTask('2020-01-01T00:00:00.000Z'));
   const dropped: string[] = [];

@@ -1,5 +1,5 @@
 // runs.db's waits rows: reads and writes only.
-import { and, eq, gt, inArray, min } from 'drizzle-orm';
+import { and, count, eq, gt, inArray, min, sql } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import { Database } from '@/core/database.ts';
 import { waits, type Wait } from './schema.ts';
@@ -24,8 +24,15 @@ export class WaitsRepository extends Context.Service<
       next: (state: State) => State,
     ) => Effect.Effect<State | undefined>;
     readonly dueAt: (t3RunId: string, dueMs: number, atMs: number) => Effect.Effect<void>;
-    // the soonest due of the waits still waiting after `nowMs`
+    // the soonest due of the usage-limit waits still waiting after `nowMs`
     readonly nextDue: (nowMs: number) => Effect.Effect<number | undefined>;
+    // how many of the chat's busy-model waits were continued since `sinceMs`
+    readonly retried: (threadId: string, sinceMs: number) => Effect.Effect<number>;
+    // those of these chats another part of agentlab drives and ends itself: a Docket run's, a mention's, a watch
+    // check's, a QA kit's
+    readonly driven: (threads: readonly string[]) => Effect.Effect<ReadonlySet<string>>;
+    // whether a companion started the chat (it tells of its own failures)
+    readonly ofCompanion: (thread: string) => Effect.Effect<boolean>;
   }
 >()('agentlab/waits/WaitsRepository', {
   make: Effect.gen(function* make() {
@@ -71,8 +78,45 @@ export class WaitsRepository extends Context.Service<
             db
               .select({ due: min(waits.dueMs) })
               .from(waits)
-              .where(and(eq(waits.state, 'waiting'), gt(waits.dueMs, nowMs)))
+              .where(and(eq(waits.state, 'waiting'), eq(waits.why, 'limit'), gt(waits.dueMs, nowMs)))
               .get()?.due ?? undefined,
+        ),
+      retried: (threadId, sinceMs) =>
+        Effect.sync(
+          () =>
+            db
+              .select({ n: count() })
+              .from(waits)
+              .where(
+                and(
+                  eq(waits.threadId, threadId),
+                  eq(waits.why, 'retry'),
+                  eq(waits.state, 'resumed'),
+                  gt(waits.updatedMs, sinceMs),
+                ),
+              )
+              .get()?.n ?? 0,
+        ),
+      ofCompanion: (thread) =>
+        Effect.sync(
+          () => db.all(sql`select 1 from chats where thread_id = ${thread} and companion_id is not null`).length > 0,
+        ),
+      driven: (threads) =>
+        Effect.sync(
+          () =>
+            new Set(
+              threads.length
+                ? db
+                    .all<{ thread: string }>(
+                      // a companion's chat is its companion's, whatever run it looks at
+                      sql`select thread_id as thread from chats where run_id is not null and companion_id is null
+                          union select thread from mentions union select thread from watch_checks
+                          union select thread from watch_check_chats
+                          union select thread from qa_kit_runs where state = 'making'`,
+                    )
+                    .flatMap((r) => (threads.includes(r.thread) ? [r.thread] : []))
+                : [],
+            ),
         ),
     };
   }),

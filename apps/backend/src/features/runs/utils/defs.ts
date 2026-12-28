@@ -2,6 +2,7 @@
 import { defineJob } from '@agentlab/platform/queue';
 import { z } from 'zod';
 import { DOCKET } from '@/core/queue.ts';
+import { EFFECT_LANES } from './owed.ts';
 
 const RunId = z.string().min(1);
 const Card = { card: z.string().default(''), cardUrl: z.string().default('') }; // its Docket card (ENG-12) and page
@@ -18,13 +19,13 @@ export const docketTick = defineJob({
   options: { attempts: 1000, backoff: { type: 'exponential', delay: 5000 }, removeOnComplete: true, removeOnFail: 50 },
 });
 
-export const LANE_WORDS = { t3: 'its chats', gh: 'GitHub', link: 'Docket' } as const;
+export const LANE_WORDS = { t3: 'its chats', gh: 'GitHub', link: 'Docket', file: 'Docket for its card' } as const;
 // A Docket run's effects in one lane (docket/effects.ts), in order, one job per run and lane under its id; each effect
 // is idempotent, so a job picked up again after a crash does what is left.
 export const docketEffects = defineJob({
   queue: DOCKET,
   name: 'docket-effects',
-  schema: z.object({ runId: RunId, lane: z.enum(['t3', 'gh', 'link']), ...Card }),
+  schema: z.object({ runId: RunId, lane: z.enum(EFFECT_LANES), ...Card }),
   title: (d) => `Do what ${d.card || `the Docket run ${d.runId}`} owes ${LANE_WORDS[d.lane]}`,
   link: (d) => (d.cardUrl ? { label: d.card || 'Docket card', href: d.cardUrl } : undefined),
   options: { attempts: 1000, backoff: { type: 'exponential', delay: 5000 }, removeOnComplete: true, removeOnFail: 50 },

@@ -3,6 +3,11 @@
 Description=agentlab: memory pool for all agents
 
 [Slice]
+# The host's services and SSH come first: a low weight ([limits] agents_cpu_weight) and CPUs kept off (host_cpu_reserve).
+CPUWeight=@CPU_WEIGHT@
+CPUQuota=@CPU_QUOTA@
 MemoryAccounting=yes
 MemoryHigh=@MEMORY_HIGH@
 MemoryMax=@MEMORY_MAX@
+# Without it a runaway fills all swap and stalls the host instead of being killed at the cap.
+MemorySwapMax=@MEMORY_SWAP@

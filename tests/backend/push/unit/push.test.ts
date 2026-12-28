@@ -43,13 +43,15 @@ beforeEach(() => {
 });
 
 // The pusher over the hub's own settings and record of what was sent, looking at these cases
-const pusherOf = (waiting: () => Cases) =>
+const pusherOf = (waiting: () => Cases, link?: (path: string) => string) =>
   Effect.runSync(
     Effect.service(PushPusherService).pipe(
       Effect.provide(
-        PushPusherService.layer({ background: t.background, cases: () => Promise.resolve(waiting()) }).pipe(
-          Layer.provide(t.hub.pushLayer),
-        ),
+        PushPusherService.layer({
+          background: t.background,
+          cases: () => Promise.resolve(waiting()),
+          ...(link ? { link } : {}),
+        }).pipe(Layer.provide(t.hub.pushLayer)),
       ),
     ),
   );
@@ -122,9 +124,9 @@ describe('web push', () => {
   test('one notification per new case, with who and where but never the message', async () => {
     const cases = waitingCases(viewAs(t), 'admin@example.com'); // scout works for the admin agent
     expect(new Set(Object.keys(cases))).toEqual(new Set(['scout/t2', 'scout/ask|C0REQ:7.1']));
-    const omar = cases['scout/ask|C0REQ:7.1'] ?? {};
-    expect([omar['title'], omar['body']]).toEqual(['Scout needs your OK', 'Omar is waiting']);
-    expect(omar['url']).toBe('/?decision=scout%2Fask%7CC0REQ%3A7.1');
+    const idris = cases['scout/ask|C0REQ:7.1'] ?? {};
+    expect([idris['title'], idris['body']]).toEqual(['Scout needs your OK', 'Idris is waiting']);
+    expect(idris['url']).toBe('/?decision=scout%2Fask%7CC0REQ%3A7.1');
     expect(waitingCases(viewAs(t), 'sara@example.com')).toEqual({}); // not hers
 
     const { sub } = browser();
@@ -152,6 +154,21 @@ describe('web push', () => {
     await Effect.runPromise(restarted.check('admin@example.com'));
     await Effect.runPromise(restarted.check('admin@example.com'));
     expect(t.background.pushes.map((p) => p.case)).toEqual(['b']);
+  });
+
+  test('a new case wakes the iPhone once, also for someone with no browser and after a restart', async () => {
+    t.hub.push.update('sara@example.com', { device_key: 'SaraKey' });
+    const link = (path: string) => `https://hub.example.com${path}`;
+    const waiting: Record<string, Record<string, unknown>> = {};
+    const round = async (pusher: ReturnType<typeof pusherOf>) => Effect.runPromise(pusher.round(() => undefined));
+    await round(pusherOf(() => ({ ...waiting }), link)); // looked at: nothing waits
+    waiting['scout/t1'] = { title: 'Scout needs your OK', body: 'Omar is waiting', url: '/?decision=t1' };
+    const restarted = pusherOf(() => ({ ...waiting }), link);
+    await round(restarted);
+    await round(restarted);
+    expect(t.background.pings.map((p) => [p.person, p.level, p.group, p.url])).toEqual([
+      ['sara@example.com', 'timeSensitive', 'scout', 'https://hub.example.com/?decision=t1'],
+    ]);
   });
 
   test('a subscription the push service calls gone is dropped', async () => {
@@ -195,6 +212,14 @@ describe('Bark', () => {
     expect(t.hub.push.history('sara@example.com')).toHaveLength(1); // a try that will be retried is not logged
     await refusal(sendBark(senders(t.up.fetch), p, { attemptsMade: 2, opts: { attempts: 3 } }));
     expect(t.hub.push.history('sara@example.com').map((s) => s.ok)).toEqual([false, true]);
+  });
+
+  test('a late push says how long ago it happened, and the history keeps the delay', async () => {
+    t.hub.push.update('sara@example.com', { device_key: 'SaraKey' });
+    const p = ping({ person: 'sara@example.com', title: 't', body: 'Done.', at: Date.now() - 5 * 60_000 });
+    await sendBark(senders(t.up.fetch), p, { attemptsMade: 0, opts: { attempts: 3 } });
+    expect(t.up.barkPushes.at(-1)?.['body']).toBe('5 min ago · Done.');
+    expect(t.hub.push.history('sara@example.com')[0]?.detail).toBe('after 5 min');
   });
 
   test('nothing goes to a person without a linked phone', async () => {
@@ -267,6 +292,16 @@ describe('an iPhone Bark has no push token for', () => {
   const ROW = 'iPhone pushes on hold';
   const needs = async (email: string): Promise<{ title: string; to: string | null; count: number }[]> =>
     ((await overview(viewAs(t, email))) as { needs: { title: string; to: string | null; count: number }[] }).needs;
+
+  test('which finished chats push is each person’s own setting, “every” at first', async () => {
+    const page = async () =>
+      ((await get(t, '/api/notifications', SARA)).json as { settings: { finished: string } }).settings.finished;
+    expect(await page()).toBe('every');
+    expect(said(await post(t, '/api/notify/finished', { finished: 'agent' }, SARA))).toBe('Saved.');
+    expect(await page()).toBe('agent');
+    expect(said(await post(t, '/api/notify/finished', { finished: 'never' }, SARA))).toBe('Which finished chats?');
+    expect(t.hub.push.settings('admin@example.com').finished).toBe('every');
+  });
 
   test('the key check tells a key without a token from an unknown one', async () => {
     t.up.barkKeys.add('SaraKey');

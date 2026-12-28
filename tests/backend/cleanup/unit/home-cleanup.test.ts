@@ -19,7 +19,16 @@ import { T3_TREES, type PrLook } from '#backend/src/features/cleanup/utils/hosta
 import { CleanupWalkService } from '#backend/src/features/cleanup/walk.service.ts';
 import { run } from '#backend/src/core/run.ts';
 import type { Host } from '#backend/src/core/host-context.ts';
-import { accountsAnswer, fakeHost, NO_SCRATCH, worktreesAnswer, write } from '#tests/backend/support/host/helpers.ts';
+import {
+  accountsAnswer,
+  fakeHost,
+  NO_CHATS,
+  NO_COPIES,
+  NO_SESSIONS,
+  NO_SCRATCH,
+  worktreesAnswer,
+  write,
+} from '#tests/backend/support/host/helpers.ts';
 
 const DAY = DAY_MS;
 const caches = CleanupCachesService.make(CleanupWalkService.make());
@@ -122,6 +131,38 @@ describe('caches', () => {
     expect(existsSync(join(base, 'outside/keep'))).toBe(true);
     expect(existsSync(join(h, '.cache/ms-playwright/chromium-1255'))).toBe(true);
     expect(existsSync(join(h, '.local/share/claude/versions/2.1.339'))).toBe(true);
+  });
+
+  test("a browser profile loses only its caches' old entries, past the cap too: never sign-ins or the index", async () => {
+    const base = temp('caches-');
+    const profiles = ['.chrome-profile/Default', '.t3/userdata/server-browser/profiles/default/Default'];
+    const at = (profile: string, file: string): string => join(base, 'home', profile, file);
+    const old = ['Cache/Cache_Data/00007d58ffad9892_0', 'Code Cache/js/0001a94a1c1c2ffa_s', 'Code Cache/wasm/0a_0'];
+    const kept = [
+      'Cookies',
+      'Login Data',
+      'Local Storage/leveldb/000003.log',
+      'IndexedDB/https_example.com_0.indexeddb.leveldb/1.ldb',
+      'Service Worker/CacheStorage/a/00007d58ffad9892_0',
+      'Cache/Cache_Data/index',
+      'Cache/Cache_Data/index-dir/the-real-index',
+      'Code Cache/js/index',
+    ];
+    for (const p of profiles) {
+      for (const f of [...old, ...kept]) put(at(p, f), 30);
+      put(at(p, 'Cache/Cache_Data/0001400a8ab810d3_0'), 1);
+    }
+    const names = (items: CleanupItem[]): string[] => items.map((i) => i.name);
+    expect(names(await trimCaches(base, 'home', 'sara', false, false))).toEqual(
+      profiles.flatMap((p) => [`1 entries of ~/${p}/Cache/Cache_Data`, `1 entries of ~/${p}/Code Cache/js`]),
+    );
+    for (const p of profiles) expect(existsSync(at(p, 'Cache/Cache_Data/0001400a8ab810d3_0'))).toBe(true);
+    await trimCaches(base, 'home', 'sara', false, true);
+    for (const p of profiles) {
+      expect(existsSync(at(p, 'Cache/Cache_Data/0001400a8ab810d3_0'))).toBe(false);
+      expect(existsSync(at(p, 'Code Cache/wasm/0a_0'))).toBe(true); // no name the browser gives an entry
+      for (const f of kept) expect(existsSync(at(p, f))).toBe(true);
+    }
   });
 
   test('a cache that is a link is never walked', async () => {
@@ -266,6 +307,9 @@ describe.skipIf(!hasGit)("the host agent's T3 worktrees", () => {
       { ...CleanupLeftoversService.make(fake.host), all: () => Effect.succeed([]) },
       CleanupLogService.make(fake.host),
       NO_SCRATCH,
+      NO_COPIES,
+      NO_SESSIONS,
+      NO_CHATS,
     );
     const real = await Effect.runPromise(cleanup.run(false));
     expect(real.report).toContain('host agent: removed 3 worktrees, trimmed 0 caches (0.0 GB)');

@@ -40,6 +40,21 @@ describe('a cut T3 has not yet called a restart', () => {
     expect(w.t3.sent('t1').at(-1)).toStartWith('Your last turn was cut off because T3 restarted');
   });
 
+  test('a cut while T3 is down waits for its start: T3 removes the old one as it stops', async () => {
+    const w = await world();
+    await working(w);
+    w.t3.ownerStops('t1');
+    w.t3.started = 0;
+    await w.look();
+    await w.later(RESTART_CUT_MS / 2);
+    expect(w.loaded()?.snapshot.context.hold).toBe('');
+    expect(w.link.lastAsk()?.kind).toBe('plan');
+    w.t3.started = w.nowMs();
+    await w.later('3 minutes');
+    expect(w.loaded()?.snapshot.context.hold).toBe('');
+    expect(w.t3.sent('t1').at(-1)).toStartWith('Your last turn was cut off because T3 restarted');
+  });
+
   test('a cut with no restart within RESTART_CUT_MS is its owner stopping it: the run holds', async () => {
     const w = await world();
     await working(w);

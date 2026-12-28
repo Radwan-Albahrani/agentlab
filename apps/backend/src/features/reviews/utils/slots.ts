@@ -112,11 +112,16 @@ async function holdOver(t: Task, at: number): Promise<void> {
 export async function keepSlots(): Promise<void> {
   const cap = config.reviewSlots();
   const at = Date.now();
-  for (const t of working(at).slice(cap)) if (!machine.paused(t)) await holdOver(t, at); // a limit's wait works nothing
+  const over = working(at)
+    .slice(cap)
+    .filter((t) => !machine.paused(t)); // a limit's wait works nothing
+  for (const t of over) await holdOver(t, at);
+  let changed = over.length > 0;
   for (const t of held(at)) {
     if (working(at).length >= cap) break;
     const p = machine.paused(t);
     if (!p) continue;
+    changed = true;
     machine.pauseTold(t, at);
     const res = await t3.send(t.thread, SLOT_NUDGE);
     if (!res.ok) {
@@ -124,5 +129,5 @@ export async function keepSlots(): Promise<void> {
       log.warn('telling a held review to go on:', t.thread, t3.replyText(res).slice(0, 200));
     }
   }
-  save();
+  if (changed) save(); // a save compares every task with what was written
 }

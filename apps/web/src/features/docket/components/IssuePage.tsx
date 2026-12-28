@@ -89,7 +89,7 @@ const styles = stylex.create({
     fontWeight: 600,
     color: colors.muted,
   },
-  actions: { display: 'flex', flexWrap: 'wrap', gap: space.md, minWidth: 0 },
+  actions: { display: { default: 'flex', ':empty': 'none' }, flexWrap: 'wrap', gap: space.md, minWidth: 0 },
   // the rail: a faint name beside each value, as Linear's desktop has it
   railGroup: { display: 'grid', gap: space.xxs, minWidth: 0 },
   railRow: {

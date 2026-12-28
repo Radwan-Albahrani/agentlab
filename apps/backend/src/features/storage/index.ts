@@ -1,6 +1,7 @@
 // The storage feature: disk usage and the one disk budget. The host's side measures them (usage.json: stored, on-disk
 // sizes, and one "used" figure), alerts as they fill and refuses heavy work past the budget; the hub's side is the
-// Storage page and its buttons (the disks as the other screens read them are src/core/utils/disks.ts).
+// Storage page and its buttons (the disks as the other screens read them are src/core/utils/disks.ts, the budget as last
+// measured is src/core/utils/disk-budget.ts).
 import { Layer } from 'effect';
 import { StorageController } from './controller.ts';
 import { StorageService } from './service.ts';
@@ -14,18 +15,4 @@ export { StorageController } from './controller.ts';
 export { StorageDisksService } from './disks.service.ts';
 export { StorageService } from './service.ts';
 export { StorageStoredService } from './stored.service.ts';
-export {
-  budgetRefusal,
-  heavyRefusals,
-  hostAgentFolder,
-  lastBudget,
-  MOUNTS,
-  measuredBudget,
-  saveUsage,
-  scannedRows,
-  sharesOf,
-  startScan,
-  usageOf,
-  type Share,
-  type StorageState,
-} from './utils/storage.ts';
+export { hostAgentFolder, MOUNTS, saveUsage, scannedRows, startScan, type StorageState } from './utils/storage.ts';

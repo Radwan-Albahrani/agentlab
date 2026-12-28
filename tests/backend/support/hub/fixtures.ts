@@ -39,8 +39,8 @@ export const OTHER = 'helper';
 export const GB = 2 ** 30;
 export const NOW = Date.now() / 1000; // epoch seconds: the golden's offsets count in it; what a file or table holds is epoch ms
 const inMs = (seconds: number): number => Math.round(seconds * SECOND_MS);
-// Omar's picture in the chat app (a heartbeat person's avatar URL), drawn offline
-export const OMAR =
+// Idris's picture in the chat app (a heartbeat person's avatar URL), drawn offline
+export const IDRIS =
   "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%230d9488'/%3E%3C/svg%3E";
 
 type Json = Record<string, unknown>;
@@ -193,10 +193,10 @@ export function ledgerItems(): Item[] {
   ];
   // an errand: the requester's ask, the reply the owner sent on with Send
   const t3: LedgerRow[] = [
-    ['in', 'received', 7200, { label: 'Omar', text: 'Can you book a room for the 10:00 sync?' }],
-    ['message', 'sent', 7000, { to: 'requester', label: 'Omar', text: 'Booked: Room 2 at 10:00.' }],
-    ['final', 'sent', 6990, { to: 'thread', text: 'Booked Room 2 and told Omar.' }],
-    // what Omar never saw: the owner's word in the errand's own thread (their DM), its answer there, one in T3
+    ['in', 'received', 7200, { label: 'Idris', text: 'Can you book a room for the 10:00 sync?' }],
+    ['message', 'sent', 7000, { to: 'requester', label: 'Idris', text: 'Booked: Room 2 at 10:00.' }],
+    ['final', 'sent', 6990, { to: 'thread', text: 'Booked Room 2 and told Idris.' }],
+    // what Idris never saw: the owner's word in the errand's own thread (their DM), its answer there, one in T3
     ['in', 'received', 6900, { label: 'Admin', text: 'Put it on my calendar too.' }],
     ['final', 'sent', 6880, { to: 'thread', text: 'Added the 10:00 sync to your calendar.' }],
     ['final', 'sent', 6850, { to: 't3', text: 'Room 2 seats 8 and has a screen.' }],
@@ -316,7 +316,7 @@ export function taskCards(slack: string): (typeof tasks.$inferInsert)[] {
     },
     {
       ...common,
-      requester: 'Omar',
+      requester: 'Idris',
       id: 't3',
       title: 'Book the meeting room',
       kind: 'errand',
@@ -372,13 +372,13 @@ export function decisions(): (typeof decisionsTable.$inferInsert)[] {
       change: true,
     }),
     one('ask|C0REQ:7.1', 'request', 'waiting', NOW - 60, {
-      title: 'Omar asks',
+      title: 'Idris asks',
       body: 'Can someone rotate the staging database password before Friday?',
-      who: 'Omar',
+      who: 'Idris',
     }),
     one('item|t3|2', 'reply', 'approved', NOW - 900, {
-      title: 'Send to Omar?',
-      who: 'Omar',
+      title: 'Send to Idris?',
+      who: 'Idris',
       taskId: 't3',
       result: 'Send: done.',
     }),
@@ -391,7 +391,7 @@ function companionDb(path: string): void {
     [NOW - 7000, 'sent', 'Booked the meeting room', 't3', '#general', 'Room 2, 10:00', true],
     [NOW - 3000, 'files', 'Shared the report', 't2', 'Sara', 'report.pdf', true],
     [NOW - 2500, 'sent', 'Review of example/app#12: 2 findings · QA verified', 't4', 'example/app#12', '', true],
-    [NOW - 2400, 'sent', 'Review result for app#12', null, 'Omar', 'Slack refused the DM: not_in_channel', false],
+    [NOW - 2400, 'sent', 'Review result for app#12', null, 'Idris', 'Slack refused the DM: not_in_channel', false],
     [NOW - 120, 'task', 'New task from Sara', 't2', '', '', true],
     // t2 is a case: Sara's conversation, the owner's private exchange about it, a message sent on their word
     [
@@ -626,8 +626,8 @@ function companionDb(path: string): void {
         at: inMs(NOW - 3600),
         source: 'vacation',
         task: 't2',
-        to: 'Omar',
-        title: 'Message to Omar',
+        to: 'Idris',
+        title: 'Message to Idris',
         text: "🌴 On Sara's behalf while they're away:\nBack on Monday, I will answer then.",
         files: [],
         link: `${slack}77`,
@@ -730,7 +730,7 @@ function companion(root: string): void {
     ],
     people: [
       { id: 'U0ALI', name: 'Ali', avatar: '' },
-      { id: 'U0OMAR', name: 'Omar', avatar: OMAR },
+      { id: 'U0IDRIS', name: 'Idris', avatar: IDRIS },
     ],
     github: {
       ready: true,

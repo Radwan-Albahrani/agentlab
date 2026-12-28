@@ -1,12 +1,12 @@
 // Publishing: a review's review.json becomes a GitHub review as the App, then is recorded: its threads settled, its QA report and
 // screenshots posted, the card and the thread told, the PR's author told once per commit.
-import { basename, extname, join } from 'node:path';
+import { join } from 'node:path';
 import type { Counts, Detail } from '@agentlab/platform/companion';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { isRecord, pyStr as str } from '@agentlab/platform/utils/json';
-import { errorText, shortSha } from '@agentlab/platform/utils/text';
+import { errorText } from '@agentlab/platform/utils/text';
 import * as triage from '@agentlab/platform/review/triage';
-import { GitHubError, type GitHub } from '@/features/github/index.ts';
+import { GitHubError } from '@/features/github/index.ts';
 import type { Json, Task } from '@/features/tasks/index.ts';
 import { askers, batch, endedBatches, entryOfTask, verdictOf } from './batch.ts';
 import { finish, posting, rerunOf } from './finish.ts';
@@ -16,15 +16,18 @@ import { resume, transition } from './lifecycle.ts';
 import { app, now } from './lookup.ts';
 import { tellAuthor, verdictFrom } from './posted.ts';
 import { NOT_POSTED, postedNote } from './view.ts';
+import { tell } from './tell.ts';
+import { show, statusLine } from './card.ts';
 import { record } from './record.ts';
-import type { Publish, ReviewEntry } from './shapes.ts';
+import type { Early, Publish, ReviewEntry } from './shapes.ts';
 import * as report from './report.ts';
-import type { Finding, Severity } from './report.ts';
+import type { Finding } from './report.ts';
 import * as pulls from './pulls.ts';
-import type { Target, Thread } from './pulls.ts';
+import type { Target } from './pulls.ts';
+import { commentedFiles, openThreads, postQa, settleThreads } from './github-post.ts';
 
 const HANDED_SLACK_MS = 60 * SECOND_MS; // GitHub's clock against ours, when looking for a review posted since the hand-over
-const IMAGES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp']);
+const QA_RUNS = '**QA is still running**: its report follows.';
 
 // --- publishing: review.json -> GitHub as the App -----------------------------------------------------------------
 
@@ -48,6 +51,75 @@ export function handOver(task: Task, box: string, data: Json): void {
     save();
   }
   publish(task, box, data, again ? null : e);
+}
+
+const early = new Map<string, Promise<void>>(); // code findings being posted: the full hand-over waits for them
+
+// A review's code.json: its code findings, posted while QA still runs, so nobody waits for QA to read them. The review goes
+// on; its review.json has them again, whole, and posts only what this did not.
+export function handCode(task: Task, box: string, data: Json): void {
+  const k = keyOf(task);
+  const work = Promise.resolve(early.get(k))
+    .then(() => publishCode(task, box, data))
+    .catch((error: unknown) => {
+      // they are in review.json too: said there
+      log.warn('posting the code findings early failed:', reviewOf(task).id, errorText(error));
+    });
+  early.set(k, work);
+  later(`posting the code findings of ${reviewOf(task).id}`, () => work);
+}
+
+async function publishCode(task: Task, box: string, data: Json): Promise<void> {
+  const r = reviewOf(task);
+  const a = app();
+  const head = r.head ?? '';
+  if (!a || !head || earlyOf(task)) return;
+  const f: Target = { repo: r.repo ?? '', number: r.number ?? 0, installation: r.installation ?? 0, url: r.url ?? '' };
+  const findings = report.clean(data['findings']);
+  const problems: string[] = [];
+  const mine = openThreads(boxes, box);
+  const verdicts = Array.isArray(data['threads']) ? (data['threads'] as unknown[]) : [];
+  const standing = await settleThreads(a, f, head, verdicts, mine, problems);
+  const said = new Set(verdicts.filter(isRecord).map((v) => str(v['id'])));
+  const threads = Object.fromEntries(
+    [...mine.keys()].filter((id) => said.has(id)).map((id) => [id, standing.get(id) ?? null]),
+  );
+  const done: Early = { head, url: '', summary: '', comments: 0, findings: [], threads };
+  r.early = done; // the threads are settled whatever becomes of the rest
+  save();
+  if (findings.length) {
+    const commented = new Set(findings.filter((x) => x.path).map((x) => x.path));
+    const files = Object.entries(await pulls.patches(a, f, commented)).map(([path, patch]) => ({ path, patch }));
+    const [body, inline] = report.build(findings, files, r.repo ?? '', head, QA_RUNS);
+    const made = await pulls.postReview(a, f, head, body, inline);
+    done.url = made.url;
+    done.comments = inline.length - made.moved;
+    done.findings = findings.map(({ path, title }) => ({ path, title }));
+  }
+  done.summary = report.summary(findings, null, [...standing.values()]);
+  save();
+  const k = keyOf(task);
+  record(k, 'posted', 'Code review posted, QA still runs', {
+    actor: 'github',
+    outcome: done.summary,
+    link: done.url || (r.url ?? ''),
+    data: { comments: done.comments },
+  });
+  await show();
+  const e = entryFor(k);
+  for (const x of askers(e ?? {})) {
+    if (e) await statusLine(e, x);
+    if (done.url) {
+      const md = `**Code review of [${r.id}](${done.url})**: ${done.summary}. QA is still running; its result follows.`;
+      await tell(x.channel, x.thread, x.user, `Code review of ${r.id}`, md, null, k);
+    }
+  }
+}
+
+// What the review posted ahead of QA on the commit it is about; a re-run on another commit starts over.
+function earlyOf(task: Task): Early | null {
+  const r = reviewOf(task);
+  return r.early && r.early.head === r.head ? r.early : null;
 }
 
 // Publish in the background; a failure that is not GitHub's ends the review failed, recorded.
@@ -121,7 +193,7 @@ async function postedBefore(task: Task): Promise<string> {
   if (!a || !r.head) return '';
   const f: Target = { repo: r.repo ?? '', number: r.number ?? 0, installation: r.installation ?? 0, url: r.url ?? '' };
   try {
-    return (await pulls.postedSince(a, f, r.head, (r.handed ?? 0) - HANDED_SLACK_MS)) ?? '';
+    return (await pulls.postedSince(a, f, r.head, (r.handed ?? 0) - HANDED_SLACK_MS, r.early?.url)) ?? '';
   } catch (error) {
     if (error instanceof GitHubError) return '';
     throw error;
@@ -168,23 +240,22 @@ export async function publishReview(task: Task, box: string, data: Json, already
   const f: Target = { repo: r.repo ?? '', number: r.number ?? 0, installation: r.installation ?? 0, url: r.url ?? '' };
   const findings = report.clean(data['findings']);
   const qa: Json = isRecord(data['qa']) ? data['qa'] : {};
-  const mine = new Map(
-    boxes
-      .threads(box)
-      .filter((th) => th.mine && !th.resolved)
-      .map((th) => [th.id, th]),
-  );
+  await early.get(keyOf(task));
+  early.delete(keyOf(task));
+  const before = earlyOf(task);
+  const mine = new Map([...openThreads(boxes, box)].filter(([id]) => !(before && id in before.threads)));
+  const posts = findings.filter((x) => !before?.findings.some((y) => y.path === x.path && y.title === x.title));
   const problems: string[] = [];
   let qaText = '';
   let qaUrl = '';
   const verdicts = Array.isArray(data['threads']) ? (data['threads'] as unknown[]) : [];
-  const standing = already ? [] : [...(await settleThreads(a, f, head, verdicts, mine, problems)).values()];
+  const kept = Object.values(before?.threads ?? {}).filter((s) => s !== null);
+  const standing = already ? [] : [...(await settleThreads(a, f, head, verdicts, mine, problems)).values(), ...kept];
   const held = standing.filter((s) => s === 'blocking').length;
-  if (!already && ['pass', 'fail', 'partial'].includes(str(qa['verdict'])) && qa['report']) {
-    const found = qaReport(box, qa['report']);
-    if (found === null) problems.push('the QA report file is missing');
-    else [qaUrl, qaText] = await postQa(a, f, box, found, problems);
-  }
+  if (!already)
+    [qaUrl, qaText] = await postQa(a, f, qa, { box: boxes, folder: box, evidence: config.evidenceRepo() }, problems);
+  if (qa['verdict'] === 'waiting' && !held && !findings.some((x) => x.severity === 'blocking'))
+    problems.push('QA: it did not run, though nothing blocks');
   const limitation = str(data['limitation'] ?? '')
     .trim()
     .slice(0, 500);
@@ -209,32 +280,38 @@ export async function publishReview(task: Task, box: string, data: Json, already
   }
   const extra = report.closing(findings, limitation, qa['verdict'], qaUrl, r.plan ? triage.modelsLine(r.plan) : '');
   let url = '';
+  let posted = true; // the review itself; trouble around it (screenshots, a thread) is said, not a failed send
   let inlineCount = 0;
   let movedCount = 0;
-  let files: report.FilePatch[] = []; // the commented files' diffs only: where comments can sit, and the excerpts
-  const commented = new Set(findings.filter((x) => x.path).map((x) => x.path));
-  try {
-    if (commented.size)
-      files = Object.entries(await pulls.patches(a, f, commented)).map(([path, patch]) => ({ path, patch }));
-  } catch (error) {
-    if (!(error instanceof GitHubError)) throw error;
-    problems.push(`reading the commented files: ${error.message}`); // the findings still post, in the review's body
-  }
+  let print = ''; // of what is posted
+  let same = false; // handed over again with nothing new in it: only its QA report was brought up to date
+  const files = await commentedFiles(a, f, findings, problems); // where comments can sit, and the excerpts
   try {
     if (already) {
       url = already;
-    } else if (findings.length || limitation) {
-      const [body, inline] = report.build(findings, files, r.repo ?? '', head, extra);
-      const posted = await pulls.postReview(a, f, head, body, inline);
-      url = posted.url;
-      movedCount = posted.moved;
-      inlineCount = inline.length - posted.moved;
+    } else if (posts.length || limitation) {
+      const [body, inline] = report.build(posts, files, r.repo ?? '', head, extra);
+      print = Bun.hash(JSON.stringify([head, body, inline])).toString(36);
+      same = r.publish?.body === print;
+      const made = same ? { url: r.publish?.url ?? '', moved: 0 } : await pulls.postReview(a, f, head, body, inline);
+      url = made.url;
+      movedCount = made.moved;
+      inlineCount = same ? 0 : inline.length - made.moved;
+    } else if (before?.url) {
+      url = before.url; // all of it is there already
     } else if (!held) {
       await pulls.thumbsUp(a, f); // a non-blocking finding left open doesn't hold the PR back
     }
   } catch (error) {
     if (!(error instanceof GitHubError)) throw error;
+    posted = false;
     problems.push(`the review itself: ${error.message}`);
+  }
+  try {
+    if (before?.url) await pulls.amendReview(a, f, before.url, QA_RUNS, report.qaEnd(qa['verdict'], qaUrl));
+  } catch (error) {
+    if (!(error instanceof GitHubError)) throw error;
+    problems.push(`the QA result on the code review: ${error.message}`);
   }
   const summary = report.summary(findings, qa, standing);
   const link = url || qaUrl || (r.url ?? '');
@@ -253,15 +330,16 @@ export async function publishReview(task: Task, box: string, data: Json, already
   const result: Publish = {
     ok: !problems.length,
     url: link,
-    comments: inlineCount,
+    comments: inlineCount + (before?.comments ?? 0),
     moved: movedCount,
     problems: problems.map((p) => p.slice(0, 200)),
+    ...(posted && print ? { body: print } : {}),
   };
   Object.assign(r, { published: head, summary, url: link, counts, detail, publish: result });
   record(
     k,
     result.ok ? 'posted' : 'publish_failed',
-    result.ok ? 'Review posted on GitHub' : 'Review posted with trouble',
+    !result.ok ? 'Review posted with trouble' : same ? 'QA report updated on GitHub' : 'Review posted on GitHub',
     {
       actor: 'github',
       outcome: result.ok ? summary : problems.join('; ').slice(0, 300),
@@ -272,6 +350,11 @@ export async function publishReview(task: Task, box: string, data: Json, already
   );
   task.closed = note;
   const e = entryOfTask(k);
+  // everyone was told of it the first time
+  if (same && (!e || verdictOf(e))) {
+    save();
+    return;
+  }
   const rerun = rerunOf(k); // a re-run from the thread after its batch ended: closed here either way
   const asked = new Set(askers(e ?? {}).map((x) => x.user));
   // the review is on GitHub and kept: a step after that going wrong is recorded as that step, never as the post failing
@@ -292,7 +375,7 @@ export async function publishReview(task: Task, box: string, data: Json, already
       title: `Review of ${r.id}: ${summary}`,
       text: said,
       link,
-      ok: !problems.length,
+      ok: posted,
     });
     step = 'telling the author';
     await tellAuthor(r, verdict, link, asked);
@@ -350,88 +433,4 @@ export function trim(text: string | null | undefined, limit: number): string {
   if (end > Math.floor(limit / 2)) return `${cut.slice(0, end + 1)} …`;
   const space = cut.search(/\s\S*$/);
   return `${space > -1 ? cut.slice(0, space) : cut} …`;
-}
-
-// Resolve or rewrite the companion's own earlier threads per the verdicts; returns the ones still open, with the
-// severity each now has.
-async function settleThreads(
-  a: GitHub,
-  f: Target,
-  head: string,
-  verdicts: unknown[],
-  mine: Map<string, Thread>,
-  problems: string[],
-): Promise<Map<string, Severity>> {
-  const standing = new Map(
-    [...mine].map(([k, th]) => [k, report.severityOf(th.comments[0]?.body ?? '')] as [string, Severity]),
-  );
-  for (const th of verdicts) {
-    if (!isRecord(th) || !mine.has(str(th['id']))) continue;
-    const id = str(th['id']);
-    const note = str(th['note'] ?? '')
-      .trim()
-      .slice(0, 1000);
-    try {
-      const first = mine.get(id)?.first_comment;
-      if (th['action'] === 'fixed' || th['action'] === 'retract') {
-        const lead = th['action'] === 'fixed' ? `Fixed in \`${shortSha(head)}\`: ` : 'Retracting this: ';
-        await pulls.closeThread(a, f, id, lead + note);
-        standing.delete(id);
-      } else if (th['action'] === 'update' && first) {
-        const [found] = report.clean([th['finding'] ?? {}]);
-        if (found) {
-          await pulls.updateComment(a, f, first, `${report.header(found)}\n\n${found.body}`);
-          standing.set(id, found.severity);
-        }
-      }
-    } catch (error) {
-      if (!(error instanceof GitHubError)) throw error;
-      problems.push(`an earlier thread: ${error.message}`);
-    }
-  }
-  return standing;
-}
-
-// The QA report's text, or null when the file is missing.
-function qaReport(box: string, name: unknown): string | null {
-  return boxes.report(join(box, basename(str(name))));
-}
-
-// Post the QA report comment with its screenshots uploaded to the evidence repository; returns [url, body].
-async function postQa(a: GitHub, f: Target, box: string, text: string, problems: string[]): Promise<[string, string]> {
-  const local = boxes
-    .names(box)
-    .sort()
-    .filter((n) => IMAGES.has(extname(n).toLowerCase()) && report.mentions(text, n));
-  let urls: Record<string, string> = {};
-  const evidence = config.evidenceRepo();
-  if (local.length && !evidence) {
-    problems.push(`${local.length} screenshots (no QA screenshots repository is set on the hub)`);
-  } else if (local.length) {
-    try {
-      const folder = `${f.repo}/pr-${f.number}/run-${basename(box).split('-').at(-1)}`;
-      urls = await pulls.uploadImages(
-        a,
-        evidence,
-        f,
-        local.map((n) => join(box, n)),
-        folder,
-      );
-    } catch (error) {
-      if (!(error instanceof GitHubError)) throw error;
-      problems.push(`${local.length} screenshots (could not store them in ${evidence}: ${error.message})`);
-    }
-  }
-  const body = report.qaBody(
-    text,
-    urls,
-    local.filter((n) => !(n in urls)),
-  );
-  try {
-    return [await pulls.qaComment(a, f, body), body];
-  } catch (error) {
-    if (!(error instanceof GitHubError)) throw error;
-    problems.push(`the QA report: ${error.message}`);
-    return ['', body];
-  }
 }

@@ -1,7 +1,7 @@
 // Text helpers several apps share; the ones the web app uses too live in core.
 import { escapeRegExp } from '@agentlab/core/text-rules';
 
-export { errorText, escapeRegExp, plural, shortName, shortVersion } from '@agentlab/core/text-rules';
+export { errorText, escapeRegExp, plural, saysUnreachable, shortName, shortVersion } from '@agentlab/core/text-rules';
 
 // The first 7 characters of a commit SHA, as people read them.
 export const shortSha = (sha: string): string => sha.slice(0, 7);

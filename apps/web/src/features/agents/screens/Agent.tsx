@@ -37,10 +37,12 @@ import { watchesLine } from '@/shared/utils/watch';
 import { useCanSee } from '@/shared/hooks/useCanSee';
 import { AppTile } from '@/shared/components/AppTile';
 import { Devices, devicesLine, FailedChats, nowLine, Restarts, useNudgeAll, useRestartsLine } from './agentParts';
+import { SharedInstructionsRow } from './instructions';
 import { ContainerRow, stackTitle } from '@/features/stacks';
 import { Conversion } from '@/features/storage';
 import { Watches } from '@/features/watches';
 import { useModels } from '@/features/models';
+import { chatCleanupLine, useChatCleanup } from '@/features/cleanup';
 
 /** "Ready · Claude + Codex · no GitHub", or why it isn't. */
 function readiness(a: AgentCard): string {
@@ -71,7 +73,7 @@ export default function Agent() {
   const part = partOf(hash);
   useEffect(() => {
     if (part) window.scrollTo({ top: 0 });
-  }, [part]);
+  }, [part, search]);
 
   if (read.isError)
     return (
@@ -81,16 +83,18 @@ export default function Agent() {
         </EmptyState>
       </Screen>
     );
+  const query = new URLSearchParams(search);
+  const watch = part === 'watches' ? (query.get('watch') ?? '') : '';
   if (part)
     return (
       <Screen
         title={part === 'resources' && d?.agent.host ? 'Memory' : PARTS[part]}
-        back={{ label: title, to: `/agents/${name}` }}
+        back={watch ? { label: PARTS.watches, to: `/agents/${name}#watches` } : { label: title, to: `/agents/${name}` }}
       >
         {!d ? (
           <SkeletonRows count={5} />
         ) : (
-          <PartView part={part} name={name} d={d} pairing={new URLSearchParams(search).has('pair')} />
+          <PartView part={part} name={name} d={d} pairing={query.has('pair')} watch={watch} />
         )}
       </Screen>
     );
@@ -115,13 +119,25 @@ function RunningPart({ own, name }: { own: boolean; name: string }) {
   );
 }
 
-function PartView({ part, name, d, pairing }: { part: Part; name: string; d: AgentPage; pairing: boolean }) {
+function PartView({
+  part,
+  name,
+  d,
+  pairing,
+  watch,
+}: {
+  part: Part;
+  name: string;
+  d: AgentPage;
+  pairing: boolean;
+  watch: string;
+}) {
   if (part === 'running') return <RunningPart own={d.mine && d.agent.online} name={name} />;
   if (part === 'devices')
     return <Devices agent={name} named={d.agent.host ? 'the host agent' : name} pairing={pairing} />;
   if (part === 'restarts') return <Restarts agent={name} />;
   if (part === 'failed') return <FailedChats agent={name} />;
-  if (part === 'watches') return <Watches agent={name} />;
+  if (part === 'watches') return <Watches key={watch} agent={name} one={watch} />;
   if (part === 'containers')
     return d.containers?.length ? (
       <>
@@ -245,6 +261,7 @@ function AgentView({ name, title, d }: { name: string; title: string; d?: AgentP
               />
             </Group>
           )}
+          {d.t3Relink && <T3Relink mode={d.t3Relink} />}
           {work && work.state !== 'done' && (
             <LiveCard
               mark={<AgentMark name={name} host={a.host} />}
@@ -288,6 +305,25 @@ function AgentView({ name, title, d }: { name: string; title: string; d?: AgentP
         </>
       )}
     </Screen>
+  );
+}
+
+const RELINK = {
+  managed: 'T3 unlinked this agent while T3 Connect was off, so your T3 app can’t reach it.',
+  publish_only: 'T3 unlinked this agent while T3 Connect was off, so your phone gets no notifications from it.',
+} as const;
+
+/** The agent T3 unlinked, sent to where its owner connects it again. */
+function T3Relink({ mode }: { mode: keyof typeof RELINK }) {
+  return (
+    <Group footer={RELINK[mode]}>
+      <Row
+        icon={<GlyphTile icon="key" tone="warn" />}
+        title="Reconnect T3 Connect"
+        chevron
+        render={page('/notifications')}
+      />
+    </Group>
   );
 }
 
@@ -439,6 +475,7 @@ function Settings({ name, d, own }: { name: string; d: AgentPage; own: boolean }
   const r = a.resources;
   const connectors = a.connectors?.filter((c) => c.signedIn).length ?? 0;
   const models = useModels(name, d.mine && !a.host).data;
+  const cleanup = useChatCleanup(name, d.mine).data;
   // the jobs running for this agent, by name (its owner's jobs only: `owned`)
   const jobs = useJobs(d.mine && canSee('/jobs')).data?.jobs;
   const going = (jobs ?? []).filter((j) => j.agent === name && j.owned && groupOf(j) === 'running');
@@ -468,6 +505,16 @@ function Settings({ name, d, own }: { name: string; d: AgentPage; own: boolean }
         />
       )}
       {own && <OwnRows name={name} host={!!a.host} />}
+      {d.mine && !a.host && <SharedInstructionsRow />}
+      {d.mine && (
+        <Row
+          icon={<GlyphTile icon="archive" />}
+          title="Chat cleanup"
+          detail={cleanup ? chatCleanupLine(cleanup) : undefined}
+          chevron
+          render={page(`/agents/${name}/cleanup`)}
+        />
+      )}
       {d.containers && !a.host && (
         <Row
           icon={<GlyphTile icon="server" tone={down ? 'bad' : undefined} />}

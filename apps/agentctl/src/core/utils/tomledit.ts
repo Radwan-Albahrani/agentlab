@@ -85,7 +85,7 @@ export function removeAgent(text: string, agentId: string): string {
 }
 
 // Set `key = value` in that agent's [[agents]] block, or drop the key when value is null.
-export function setAgentKey(text: string, agentId: string, key: string, val: string | number | null): string {
+export function setAgentKey(text: string, agentId: string, key: string, val: string | number | boolean | null): string {
   const lines = splitLines(text);
   for (const [start, last] of blocks(lines, 'agents')) {
     if (value(lines, start, last, 'id') !== agentId) continue;
@@ -129,6 +129,19 @@ function comment(rest: string): string {
   if (hash < 0) return '';
   const before = tail.slice(0, hash);
   return ' '.repeat(Math.max(before.length - before.trimEnd().length, 1)) + tail.slice(hash);
+}
+
+// The text without `key` in [section]; unchanged when either is missing.
+export function removeKey(text: string, section: string, key: string): string {
+  const lines = splitLines(text);
+  const heads = headers(lines);
+  const head = heads.find(([, n, array]) => n === section && !array)?.[0];
+  if (head === undefined) return text;
+  const end = heads.find(([i]) => i > head)?.[0] ?? lines.length;
+  const at = lines.findIndex((line, i) => i > head && i < end && KEY.exec(line)?.[1] === key);
+  if (at < 0) return text;
+  lines.splice(at, 1);
+  return join(lines);
 }
 
 // Set `key = value` in [section], adding the key or section when missing; keeps a trailing comment.

@@ -83,6 +83,7 @@ beforeEach(async () => {
     prompts.push(prompt);
     return Promise.resolve(['T_TEAM', '']);
   });
+  spyOn(t3, 'snapshot').mockResolvedValue(aSnapshot('completed'));
 });
 
 const events = (kind: string) =>

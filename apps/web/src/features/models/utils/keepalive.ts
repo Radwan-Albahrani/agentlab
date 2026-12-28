@@ -1,5 +1,6 @@
 import type { KeepaliveProvider } from '@agentlab/core/keepalive';
 import { ago, capitalize, reasonLine, span } from '@/shared/utils/format';
+import { when } from '@/shared/utils/jobs';
 import { SECOND_MS } from '@/shared/utils/time-units';
 
 // How the hub names a provider by T3's driver; one it doesn't know shows the driver's own name, capitalized.
@@ -28,4 +29,13 @@ export function nextPing(p: KeepaliveProvider, now = Date.now()): string {
   if (p.next === null) return '';
   const left = p.next - now;
   return together(left < 45 * SECOND_MS ? 'Next ping now' : `Next ping in ${span(left)}`);
+}
+
+/** Where an account's window stands, in a line: "Window runs until 5:40 PM", "Out of usage until Mon 5:00 PM", else its
+ * last and next ping. */
+export function windowLine(p: KeepaliveProvider, now = Date.now()): string {
+  if (!p.signedIn) return 'Signed out, so no ping';
+  if (p.fullUntil) return `Out of usage until ${together(when(p.fullUntil, now))}`;
+  if (p.runsUntil && !p.tries) return `Window runs until ${together(when(p.runsUntil, now))}`;
+  return [lastPing(p, now), nextPing(p, now)].filter(Boolean).join(' · ');
 }

@@ -1,6 +1,7 @@
 // `agentctl apply`: idempotent; every step reads current state and changes only what differs.
 import { Context, Effect, Layer } from 'effect';
 import { join } from 'node:path';
+import { withServed } from '@agentlab/platform/cluster';
 import { Config, type AgentCfg, type Cluster, type ConfigApi } from '@/core/config.ts';
 import { Steps, type StepsApi } from '@/core/steps.ts';
 import { Plan, Util, type UtilApi } from '@/core/util.ts';
@@ -8,6 +9,7 @@ import { CompanionsTemplateService, type CompanionsTemplate, type Result } from 
 import {
   NetworkHostsService,
   NetworkSetupService,
+  serves,
   type NetworkHosts,
   type NetworkSetup,
 } from '@/features/network/index.ts';
@@ -102,6 +104,7 @@ export interface Apply {
   readonly releaseSwitchedAt: ApplyHost['releaseSwitchedAt'];
   readonly hostServices: ApplyHost['hostServices'];
   readonly finishHttps: ApplyHost['finishHttps'];
+  readonly tailnetHttps: ApplyHost['tailnetHttps'];
 }
 
 export class ApplyCommand extends Context.Service<ApplyCommand, Apply>()('agentlab/apply/ApplyCommand') {
@@ -135,7 +138,7 @@ export class ApplyCommand extends Context.Service<ApplyCommand, Apply>()('agentl
     hostagent: HostAgentEnsure,
   ): Apply {
     const apply = (
-      cfg: Cluster,
+      given: Cluster,
       configPath: string,
       dry = false,
       stack: string | null = null,
@@ -145,6 +148,7 @@ export class ApplyCommand extends Context.Service<ApplyCommand, Apply>()('agentl
       inPlace = true,
     ): Effect.Effect<Applied, ApplyFailure> =>
       Effect.gen(function* applying() {
+        let cfg = given;
         const plan = new Plan(dry, util);
         // a host with no release (a checkout run in development) has nothing to restart in place
         const reloads = only === null && inPlace && (yield* reload.currentRelease()) !== null;
@@ -206,12 +210,20 @@ export class ApplyCommand extends Context.Service<ApplyCommand, Apply>()('agentl
         const rendered = yield* renderSvc.allFiles(cfg);
         const changed = yield* timed('rendered files', renderSvc.writeRendered(cfg, plan));
         yield* timed('firewall', host.firewall(changed, plan));
+        // after the firewall, which keeps containers off the host agent's new port; what is served names the addresses
+        // the rest of the files and the units are made with
+        const served = yield* timed('tailnet https', host.tailnetHttps(cfg, plan));
+        if (cfg.https_served && !Bun.deepEquals(served, cfg.https_served)) {
+          cfg = withServed(cfg, served);
+          changed.push(...(yield* renderSvc.writeRendered(cfg, plan)));
+        }
         // before the units: agentlab-disks reads it
         yield* timed('pool mounts', poolfolders.writeMounts(cfg, plan));
         yield* timed('units', install.units(cfg, configPath, plan));
         // a reload (this apply's own, or update's) restarts the host units by their code key; otherwise by file times
         if (inPlace && !reloads) yield* timed('host services', host.hostServices(plan));
         const intoPool = yield* timed('pool folders', poolfolders.ensure(cfg, plan, configPath));
+        yield* timed('builds folder', files.buildsFolder(cfg, plan));
         yield* timed('builder', builder.ensure(cfg, plan));
         yield* timed('host agent', hostagent.settle(cfg, plan, intoPool.has('host-agent')));
         yield* timed('hosts file', hostsfile.ensure([], plan));
@@ -247,6 +259,8 @@ export class ApplyCommand extends Context.Service<ApplyCommand, Apply>()('agentl
             }),
           ),
         );
+        // a port that left loopback only now is free for its relay (plain http switched back on)
+        if (!dry && serves(cfg).some((s) => s.relay)) yield* timed('tailnet relays', host.tailnetHttps(cfg, plan));
         yield* timed('companion lists', files.companionLists(cfg, plan));
         for (const a of existing) yield* files.adopt(a, plan);
         yield* timed('revive', deploy.revive(cfg, plan, only ?? undefined));
@@ -297,6 +311,7 @@ export class ApplyCommand extends Context.Service<ApplyCommand, Apply>()('agentl
       releaseSwitchedAt: host.releaseSwitchedAt,
       hostServices: host.hostServices,
       finishHttps: host.finishHttps,
+      tailnetHttps: host.tailnetHttps,
     };
   }
 

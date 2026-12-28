@@ -52,7 +52,7 @@ describe('approvals', () => {
     await change({ id: 'item|t2|4', text: ' Say 09:40 UTC ' });
     expect(asked).toEqual([[COMPANION, { type: 'change', decision: 'item|t2|4', text: 'Say 09:40 UTC' }]]);
     asked.length = 0;
-    expect(String(said(await change({ id: 'ask|C0REQ:7.1', text: 'Ask Omar which database' })))).toContain(
+    expect(String(said(await change({ id: 'ask|C0REQ:7.1', text: 'Ask Idris which database' })))).toContain(
       'cannot take a change',
     );
     expect(String(said(await change({ id: 'item|t2|4', text: '  ' })))).toContain('what to change');
@@ -198,6 +198,7 @@ describe('screens and routes', () => {
       ['GET', `/api/companions/${OTHER}/cases`],
       ['GET', `/api/companions/${OTHER}/tasks/t1`],
       ['GET', `/api/companions/${OTHER}/tasks`],
+      ['GET', `/api/companions/${OTHER}/sent`],
       ['GET', `/api/companions/${OTHER}/secrets`],
       ['GET', `/api/companions/${OTHER}/secrets/value`],
       ['GET', `/api/companions/${OTHER}/logs`],
@@ -219,8 +220,8 @@ describe('screens and routes', () => {
     }
     const page = (await get(t, `/api/companions/${OTHER}`, ADMIN)).json as Record<string, unknown>; // health, counts
     expect(page['mine']).toBe(false);
-    expect([page['tasks'], page['events'], page['sentThisWeek']]).toEqual([[], [], []]);
-    for (const inside of ['delivered', 'polls', 'pulls', 'settings', 'channels', 'decisions', 'faces']) {
+    expect([page['tasks'], page['events']]).toEqual([[], []]);
+    for (const inside of ['sentCount', 'polls', 'pulls', 'settings', 'channels', 'decisions', 'faces']) {
       expect([inside, inside in page]).toEqual([inside, false]);
     }
     expect(((await get(t, `/api/companions/${COMPANION}`, ADMIN)).json as { mine: boolean }).mine).toBe(true);
@@ -338,6 +339,12 @@ describe('screens and routes', () => {
       { ...SARA, host: 'homebox:7190' },
     );
     expect(t.up.pairBodies.at(-1)).toEqual({ kind: 'browser', label: 'x', host: 'homebox' });
+  });
+
+  test('an accounts action that is done says no word: the page reads a word as a refusal', async () => {
+    const a = await post(t, '/api/agents/admin/accounts/act', { action: 'mcp-remove', p: 'sentry' }, ADMIN);
+    expect(a.status).toBe(200);
+    expect(said(a)).toBe('');
   });
 
   test('the agent proxy says the same for no answer, an error and a refusal', async () => {

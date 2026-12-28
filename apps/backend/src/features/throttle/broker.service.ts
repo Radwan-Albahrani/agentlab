@@ -8,9 +8,10 @@ import { ThrottleFactsService } from './facts.service.ts';
 import { ThrottlePeaksService } from './peaks.service.ts';
 import { ThrottleSpoolService } from './spool.service.ts';
 import { homes } from './utils/homes.ts';
-import { toAdmit, type MemoryUse, type ThrottleJob } from './utils/scheduler.ts';
-import { IO_PRESSURE_DEFAULT, STALE_MS } from './utils/settings.ts';
+import { isLight, toAdmit, type MemoryUse, type ThrottleJob } from './utils/scheduler.ts';
+import { CPU_PRESSURE_DEFAULT, IO_PRESSURE_DEFAULT, STALE_MS } from './utils/settings.ts';
 import * as spool from './utils/spool.ts';
+import { DAEMON_TOOLS } from './utils/throttle-run.ts';
 
 type Config = Pick<ClusterJson, 'agents' | 'limits' | 'storage'>;
 
@@ -44,7 +45,7 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
         for (const [signature, peak] of ended) if (peak) yield* peaks.record(signature, peak);
         for (const job of live) {
           job.estimateMb = yield* peaks.estimateMb(job.signature, job.tool);
-          job.known = yield* peaks.known(job.signature);
+          job.known = DAEMON_TOOLS.has(job.tool) || (yield* peaks.known(job.signature));
         }
         return live;
       });
@@ -53,14 +54,15 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
       Effect.gen(function* admitting() {
         const agents = new Map<string, MemoryUse | undefined>();
         for (const agent of folders.keys()) agents.set(agent, yield* facts.agent(agent, homes(cfg)));
-        const ioMax = cfg.limits.throttle.io_psi_max || IO_PRESSURE_DEFAULT;
         const admitted = toAdmit(
           jobs,
           yield* facts.pool,
           agents,
-          yield* facts.memoryPressure,
-          yield* facts.ioPressure,
-          ioMax,
+          { memory: yield* facts.memoryPressure, io: yield* facts.ioPressure, cpu: yield* facts.cpuPressure },
+          {
+            io: cfg.limits.throttle.io_psi_max || IO_PRESSURE_DEFAULT,
+            cpu: cfg.limits.throttle.cpu_psi_max || CPU_PRESSURE_DEFAULT,
+          },
           Date.now() - lastStart,
         );
         for (const job of admitted) {
@@ -70,7 +72,7 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
             spool.admit(dir, job);
           });
           job.admitted = true;
-          lastStart = Date.now();
+          if (!isLight(job)) lastStart = Date.now(); // light jobs never hold back a heavy one
         }
       });
 
@@ -107,10 +109,9 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
       );
       for (const [agent, home] of folders) {
         yield* spools.inSpool(home, (dir) => {
-          spool.publishStatus(
-            dir,
-            jobs.filter((j) => j.agent === agent),
-          );
+          const own = jobs.filter((j) => j.agent === agent);
+          for (const job of own) spool.hold(dir, job);
+          spool.publishStatus(dir, own);
         });
       }
     });

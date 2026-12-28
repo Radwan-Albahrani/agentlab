@@ -1,20 +1,25 @@
 // PR watches from chat: the owner's `watch <PR link> [4h]` (read by code, where they called the companion) asks their
-// agent to watch the PR to production and check it there; the agent's notices about it come back here, posted only
-// where it was asked, with the owner's buttons only. The agent owns every watch (the rest of this feature); the
+// agent to watch the PR to production and check it there; the agent's notices about it come back here, posted
+// where it was asked with the owner's buttons only (in the owner's own chat when that was T3, the hub or a chat the
+// companion can't post in), and told to the PR's author in theirs. The agent owns every watch (the rest of this feature); the
 // companion only starts them and carries their notices.
 import { CallError, type Client } from '@agentlab/core';
 import { buttonOf, partsOf } from '@agentlab/platform/auth/approval';
 import { watchBridge, type Notice, type NoticeButton } from '@agentlab/core/watch';
 import { prRef } from '@agentlab/core/pull-rules';
-import type { Action as ChatAction, Button } from '@agentlab/platform/chat';
-import { chat, send } from '@/features/channels/index.ts';
+import type { Action as ChatAction, Button, PostOptions } from '@agentlab/platform/chat';
+import { chat, ownerChat, send } from '@/features/channels/index.ts';
 import { config, log } from '@/core/companion-config.ts';
+import { conversations } from '@/features/conversations/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
-import { buttons } from '@/features/tasks/index.ts';
+import { buttons, key, save, state } from '@/features/tasks/index.ts';
+import { briefs } from '@/features/briefs/index.ts';
 import { errorText } from '@agentlab/platform/utils/text';
+import { noticeCard, plain, type NoticeCard } from './notice-card.ts';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 
 export const NOTICES_EVERY_MS = 20 * SECOND_MS; // between looks for the agent's watch notices
+const THREADS_KEPT = 100; // notices the owner may write back under, with what they were about
 
 type Calls = Client<typeof watchBridge>;
 let calls: Calls | null = null;
@@ -58,70 +63,157 @@ function why(error: unknown): string {
   return errorText(error);
 }
 
+// What goes: a notice as its card, any other line as it is. Buttons go with the words, never in their place.
+type Words = NoticeCard | string;
+function dressed(words: Words, buttons: readonly Button[] = []): { title: string; post: PostOptions } {
+  if (typeof words === 'string') return { title: plain(words), post: { md: words, buttons } };
+  const { title, ...card } = words;
+  return { title, post: { ...card, buttons } };
+}
+
 // A line of the watch's, posted and recorded: it answers in the thread the watch was asked in, read by everyone in it.
 function say(
   channel: string,
   thread: string | null,
-  text: string,
+  words: Words,
   buttons?: readonly Button[],
 ): Promise<string | null> {
   return send({
     source: 'notice',
     to: chat.channelName(channel) || 'a thread',
-    title: text.slice(0, 200),
-    text,
+    ...dressed(words, buttons),
     channel,
     thread,
     audience: 'thread',
-    ...(buttons ? { post: { buttons } } : {}),
   });
 }
 
-// Start the watch (several PRs: one batch, one Allow for them all), answered in the thread it was asked in; its first
-// notice follows right away.
-export async function start(channel: string, thread: string, cmd: Command, by: string): Promise<void> {
+// Start the watch (several PRs: one batch, one Allow for them all), answered in the thread it was asked in (null: in the
+// owner's own chat); its first notice follows right away.
+export async function start(at: [string, string] | null, cmd: Command, by: string): Promise<void> {
+  const answer = (text: string) => (at ? say(...at, text) : tellOwner(text));
   try {
-    const called = { companion: config.ID, app: chat.keyOf(channel), channel, thread };
+    const called = at ? { companion: config.ID, app: chat.keyOf(at[0]), channel: at[0], thread: at[1] } : undefined;
     const hours = cmd.hours === undefined ? {} : { hours: cmd.hours };
     const [pr, ...more] = cmd.prs;
     if (pr && !more.length) {
       const r = await api().start({ pr, called, by, ...hours });
       if (r.again) {
-        await say(channel, thread, `Already watching ${r.repo}#${r.number}.`);
+        await answer(`Already watching ${r.repo}#${r.number}.`);
         return;
       }
     } else {
       const r = await api().startMany({ prs: cmd.prs, called, by, ...hours });
       const again = r.started.filter((s) => s.again).map((s) => `${s.repo}#${s.number}`);
-      if (again.length) await say(channel, thread, `Already watching ${again.join(', ')}.`);
-      if (r.left.length) await say(channel, thread, `Left out: ${r.left.map((l) => `${l.pr} (${l.why})`).join('; ')}`);
+      if (again.length) await answer(`Already watching ${again.join(', ')}.`);
+      if (r.left.length) await answer(`Left out: ${r.left.map((l) => `${l.pr} (${l.why})`).join('; ')}`);
     }
   } catch (error) {
     const text =
       error instanceof CallError && error.status < 500 ? why(error) : `the agent didn't answer (${why(error)})`;
-    await say(channel, thread, `Couldn't watch that PR: ${text.slice(0, 200)}`);
+    await answer(`Couldn't watch that PR: ${text.slice(0, 200)}`);
     return;
   }
   await tick();
 }
 
 function buttonsOf(n: Notice): Button[] {
-  return n.buttons.map((b: NoticeButton) => [
-    `watch_${b.action}`,
+  return n.buttons.map((b: NoticeButton, i) => [
+    // each option of a decision is a button of its own: an app wants their actions apart, and the first is recommended
+    b.action === 'decide' ? `watch_decide_${i}` : `watch_${b.action}`,
     b.label,
     buttonOf({ id: n.watch, action: b.action, hit: b.hit, seen: b.seen }).value, // what it shows, for its approval
-    b.action === 'merge' || b.action === 'confirm' ? 'primary' : b.action === 'stop' ? 'danger' : null,
+    b.action === 'merge' || b.action === 'confirm' || (b.action === 'decide' && i === 0)
+      ? 'primary'
+      : b.action === 'stop'
+        ? 'danger'
+        : null,
   ]);
 }
 
-// Where a notice goes: where its watch was asked, when that was this companion on one of its apps; else it's left for
-// the companion it was asked of. A watch asked from T3 or the hub has no notices here: it reports on the hub.
-function placeOf(n: Notice): [string, string | null] | null {
-  if (!n.called || n.called.companion !== config.ID || !chat.KEYS.includes(n.called.app)) return null;
-  return [n.called.channel, n.called.thread];
+// A line for the owner alone, in their own chat; false when it did not go.
+async function tellOwner(words: Words, buttons: readonly Button[] = [], n?: Notice): Promise<boolean> {
+  const to = await conversations.aim(null, 'owner');
+  if (!to.channel) return false;
+  const ts = await send({ source: 'notice', to: 'you', ...dressed(words, buttons), ...to });
+  if (ts && n) hangs(n, to.channel, to.thread ?? ts);
+  return Boolean(ts);
 }
 
-// The scheduler's run: post each waiting notice, then mark it taken. One that can't be posted stays for the next run.
+// The owner may write back under a notice in their own chat: what it was about is kept for the task that starts.
+function hangs(n: Notice, channel: string, thread: string): void {
+  const at = key(channel, thread);
+  const { [at]: _, ...others } = state.watch_threads ?? {};
+  const title = `${n.pr.repo}#${n.pr.number}`;
+  const all = Object.entries({ ...others, [at]: { watch: n.watch, pr: n.pr.url, title, about: n.about } });
+  state.watch_threads = Object.fromEntries(all.slice(-THREADS_KEPT));
+  save();
+}
+
+// The notice the owner's words in this thread of their own chat answer: what it said, for the brief of their task, and
+// its watch, whose chat they go on in; null when no notice is there.
+export function aboutThread(channel: string, thread: string): { watch: string; about: string } | null {
+  const n = state.watch_threads?.[key(channel, thread)];
+  return n ? { watch: n.watch, about: briefs.noticeAbout(n) } : null;
+}
+
+const CANT_POST = /channel_not_found|not_in_channel|is_archived/;
+
+// What the owner has to know or decide goes to their own chat, on whichever app that is; how the watch goes along is
+// for the thread it was asked in.
+const OWNERS = new Set<Notice['kind']>(['severe', 'hit', 'claim', 'fix', 'needs']);
+const forOwner = (n: Notice): boolean => OWNERS.has(n.kind) || n.buttons.length > 0;
+
+// A notice for the owner: what matters in their own chat, the rest where its watch was asked (their own chat too when it was
+// asked from T3 or the hub, or in a chat the companion can't post in). Null: it is another companion's, or on an app this
+// one doesn't run.
+async function posted(n: Notice): Promise<boolean | null> {
+  if (!n.text) return true;
+  const card = noticeCard(n, n.owner || n.text, true);
+  if (!n.called) return tellOwner(card, buttonsOf(n), n);
+  const { companion, app, channel, thread } = n.called;
+  if (companion !== config.ID || !chat.KEYS.includes(app)) return null;
+  // asked first, so a chat it isn't in (the owner's with a colleague) is no failed message each time
+  if (!(await chat.botIn(channel))) return tellOwner(card, buttonsOf(n), n);
+  const own = ownerChat(channel);
+  if (!own && forOwner(n)) return tellOwner(card, buttonsOf(n), n);
+  // in production or over with steps only the owner can do: they get them in their own chat, the thread the news alone
+  if (!own && (n.kind === 'released' || n.kind === 'summary') && n.tone === 'ask') {
+    if (!(await tellOwner(card, buttonsOf(n), n))) return false;
+    await say(channel, thread, noticeCard({ ...n, tone: n.kind === 'released' ? 'live' : 'warn' }, n.text, false));
+    return true;
+  }
+  const ts = await say(channel, thread, own ? card : noticeCard(n, n.text, false), buttonsOf(n));
+  if (ts && own) hangs(n, channel, thread ?? ts);
+  if (ts) return true;
+  return CANT_POST.test(chat.lastError()) && tellOwner(card, buttonsOf(n), n);
+}
+
+// The PR's author hears how it goes in their own chat, when the hub links their GitHub login to a person there: not the
+// owner, nor someone who reads it in the thread the watch was asked in.
+async function tellAuthor(n: Notice): Promise<void> {
+  const who = config.slackForGithub(n.author?.login);
+  if (!n.author || !who || config.isOwner(who) || config.dryRun()) return;
+  if (n.author.login.toLowerCase() === config.githubUser().trim().toLowerCase()) return;
+  if (n.text && !forOwner(n) && n.called?.thread && (await chat.wroteIn(n.called.channel, n.called.thread, who)))
+    return;
+  const card = noticeCard(n, n.author.text, false);
+  try {
+    const to = await conversations.aim(null, 'asker', { person: who, dm: true });
+    await send({ source: 'notice', to: chat.name(who), ...dressed(card), ...to });
+  } catch (error) {
+    log.warn("the PR's author was not told:", n.id, why(error));
+  }
+}
+
+function remember(said: ReadonlySet<string>): void {
+  if (said.size) state.watch_posted = [...said];
+  else delete state.watch_posted;
+  save();
+}
+
+// The scheduler's run: post each waiting notice, then mark it taken. One that can't be posted stays for the next run; one
+// posted while the agent couldn't be told (it restarts) is only marked by the next, never posted again.
 export async function tick(): Promise<void> {
   let items: Notice[];
   try {
@@ -130,21 +222,34 @@ export async function tick(): Promise<void> {
     if (!(await t3.restarting(error))) log.warn('watch notices not read:', why(error));
     return;
   }
+  const waiting = new Set(items.map((n) => n.id));
+  const before = state.watch_posted ?? [];
+  const said = new Set(before.filter((id) => waiting.has(id)));
+  if (said.size !== before.length) remember(said);
   for (const n of items) {
-    const at = placeOf(n);
-    if (at === null) continue;
-    const sent = await say(at[0], at[1], n.text, buttonsOf(n));
+    const sent = said.has(n.id) || (await posted(n));
+    if (sent === null) continue;
     if (!sent) {
       log.warn('watch notice not posted:', n.id, chat.lastError());
       continue;
     }
-    await api().taken({ id: n.id });
+    if (!said.has(n.id)) remember(said.add(n.id));
+    try {
+      await api().taken({ id: n.id }); // before the author's: that one is never sent twice
+    } catch (error) {
+      if (!(await t3.restarting(error))) log.warn('watch notice not marked:', n.id, why(error));
+      return;
+    }
+    said.delete(n.id);
+    remember(said);
+    await tellAuthor(n);
   }
 }
 
 type Action = NoticeButton['action'] | 'undo';
 
 const DONE: Record<Action, string> = {
+  decide: 'Answered',
   merge: 'Merging the fix',
   decline: 'Left the fix unmerged',
   confirm: 'Allowed: watching it to production',
@@ -159,8 +264,8 @@ const DONE: Record<Action, string> = {
 export async function pressed(
   a: Pick<ChatAction, 'action' | 'value' | 'channel' | 'thread' | 'approval' | 'unsigned'>,
 ) {
-  const action = a.action.replace(/^watch_/, '') as Action;
-  const { id, hit } = partsOf(a.value);
+  const action = a.action.replace(/^watch_|_\d+$/g, '') as Action;
+  const { id, hit, seen } = partsOf(a.value);
   const by = `the owner in ${chat.appName(a.channel)}`;
   const approval = a.approval ?? '';
   if (a.unsigned && (action === 'merge' || action === 'undo' || action === 'confirm')) {
@@ -170,13 +275,15 @@ export async function pressed(
   const input =
     action === 'merge' || action === 'undo'
       ? { id, action, hit, by, approval }
-      : action === 'decline'
-        ? { id, action, hit, by }
-        : action === 'confirm'
-          ? { id, action, by, approval }
-          : hit === 'all'
-            ? { id, action, all: true, by }
-            : { id, action, by };
+      : action === 'decide'
+        ? { id, action, step: hit, option: seen, by }
+        : action === 'decline'
+          ? { id, action, hit, by }
+          : action === 'confirm'
+            ? { id, action, by, approval }
+            : hit === 'all'
+              ? { id, action, all: true, by }
+              : { id, action, by };
   let line: string;
   let undo: Button[] = [];
   try {
@@ -189,5 +296,5 @@ export async function pressed(
 }
 
 export function register(): void {
-  chat.onAction(/watch_(merge|decline|confirm|stop|undo)/, buttons.ownerOnly(pressed));
+  chat.onAction(/watch_(merge|decline|confirm|stop|undo|decide_\d+)/, buttons.ownerOnly(pressed));
 }

@@ -11,6 +11,7 @@ import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { pathExists, writeText } from '@/core/files.ts';
 import { shQuote } from '@/core/shell.ts';
+import type { Aim } from '@/core/utils/aim.ts';
 import { supervise } from '@/core/supervisor.ts';
 import { sessionName } from '@/core/utils/logins.ts';
 
@@ -195,6 +196,15 @@ async function syncNow(ctx: Ctx): Promise<void> {
     const next = t3Settings(readJsonLoose(p.t3Settings), accts.length > 0, key, t3StoredKey(p.t3Secrets));
     if (next) saveJson(p.t3Settings, next);
   }
+}
+
+// Where a call goes to be served by one account of the pool, whichever is current: Claude's address, and Codex's arguments
+// for its own. By TeamClaude's ids when it has them, as a Claude and a Codex account may share a name.
+export function aimedAt(ctx: Ctx, flow: string | undefined, name: string): Aim {
+  const a = rows(readJsonLoose(ctx.paths.teamclaude)).find((r) => provider(r) === flow && str(r['name']) === name);
+  const [user, org] = [str(a?.['accountUuid']), str(a?.['orgUuid'])];
+  const url = `${URL}/tc-acct/${encodeURIComponent(user && org ? `${user}/${org}` : user || name)}`;
+  return { url, codex: ['-c', `model_providers.${PROVIDER}.base_url="${url}/backend-api/codex"`] };
 }
 
 // A window's reset is epoch ms here; the Accounts page's wire says seconds (page.ts).

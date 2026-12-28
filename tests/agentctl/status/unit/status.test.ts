@@ -192,7 +192,7 @@ describe('OldDocket', () => {
     mkdirSync(`${sara}/.config/agent`, { recursive: true });
     writeFileSync(`${sara}/.config/agent/linear-key`, 'lin_api_x');
     writeFileSync(`${sara}/.config/agent/bridge-key`, 'kept'); // not Docket's
-    mkdirSync(`${tmp}/agents/omar/home`, { recursive: true });
+    mkdirSync(`${tmp}/agents/idris/home`, { recursive: true });
     expect(await Effect.runPromise(statusWith().collect.oldDocket(cfg))).toEqual([
       { agent: 'sara', paths: [`${sara}/.local/state/agent/docket`, `${sara}/.config/agent/linear-key`] },
     ]);

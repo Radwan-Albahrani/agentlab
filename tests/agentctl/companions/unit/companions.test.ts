@@ -47,7 +47,7 @@ describe('AgentCompanions', () => {
       path,
       BASE.replace('data = "/srv/agentlab"', `data = "${tmp}"`) +
         '\n[companion_policy]\nmax_per_agent = 2\n' +
-        '\n[[companions]]\nname = "seeded-bot"\nagent = "omar"\n',
+        '\n[[companions]]\nname = "seeded-bot"\nagent = "idris"\n',
     );
     applied = [];
     const fake = utilWith({ needRoot: () => Effect.void });
@@ -97,19 +97,19 @@ describe('AgentCompanions', () => {
     await create('sara', 'one');
     await create('sara', 'two');
     expect((await failing(companions.create(path, 'sara', 'three'))).message).toMatch(/limit is 2/);
-    await create('omar', 'three-b');
-    expect((await failing(companions.create(path, 'omar', 'three-c'))).message).toMatch(/limit is 2/);
+    await create('idris', 'three-b');
+    expect((await failing(companions.create(path, 'idris', 'three-c'))).message).toMatch(/limit is 2/);
     const text = readFileSync(path, 'utf8').replace('max_per_agent = 2', 'max_per_agent = 0');
     writeFileSync(path, text);
     await create('sara', 'three');
     writeFileSync(path, text.replace('max_per_agent = 0', 'max_per_agent = 0\nself_service = false'));
-    expect(await failing(companions.create(path, 'omar', 'four'))).toBeInstanceOf(Needs);
+    expect(await failing(companions.create(path, 'idris', 'four'))).toBeInstanceOf(Needs);
   });
 
   test("only the companion's own agent removes it, and it stays removed", async () => {
     expect((await failing(companions.remove(path, 'sara', 'seeded-bot'))).message).toMatch(/has no companion/);
     mkdirSync(`${tmp}/companions/seeded-bot`, { recursive: true });
-    await Effect.runPromise(companions.remove(path, 'omar', 'seeded-bot'));
+    await Effect.runPromise(companions.remove(path, 'idris', 'seeded-bot'));
     expect(names()).toEqual([]);
     const archived = readdirSync(`${tmp}/companions/.removed`);
     expect(archived[0]).toStartWith('seeded-bot-');
@@ -170,20 +170,20 @@ describe('AgentNative', () => {
     expect(code).toBe(0);
     const data = JSON.parse(out) as Report;
     expect(data.ok).toBe(true);
-    expect(data.result.agents.map((a) => a.id)).toEqual(['sara', 'omar']);
+    expect(data.result.agents.map((a) => a.id)).toEqual(['sara', 'idris']);
   });
 
   test('global options may come last', async () => {
     const [code, out] = await runCli(machine(), 'agent', 'list', '--json', '--config', path);
     expect(code).toBe(0);
-    expect((JSON.parse(out) as Report).result.agents.map((a) => a.id)).toEqual(['sara', 'omar']);
+    expect((JSON.parse(out) as Report).result.agents.map((a) => a.id)).toEqual(['sara', 'idris']);
   });
 
   test('a destructive change needs --yes and says so', async () => {
-    const [code, out] = await runCli(machine(), '--config', path, '--json', 'agent', 'remove', 'omar');
+    const [code, out] = await runCli(machine(), '--config', path, '--json', 'agent', 'remove', 'idris');
     expect(code).toBe(NEEDS);
     expect((JSON.parse(out) as Report).error).toContain('--yes');
-    expect(readFileSync(path, 'utf8')).toContain('id = "omar"');
+    expect(readFileSync(path, 'utf8')).toContain('id = "idris"');
   });
 
   test('a bad config fails with exit 1', async () => {

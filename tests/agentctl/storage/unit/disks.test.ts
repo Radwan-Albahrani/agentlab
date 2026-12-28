@@ -53,14 +53,14 @@ function sizes(cfg: Cluster, hostGib: number): Record<string, string> {
 describe('DiskSizes: sizes', () => {
   test('auto splits the host after its reserve', () => {
     let cfg = perPerson({ person_size: 'auto', host_reserve: '100G' });
-    expect(sizes(cfg, 500)).toEqual({ 'sara-example-com': '200g', 'omar-example-com': '200g' });
+    expect(sizes(cfg, 500)).toEqual({ 'sara-example-com': '200g', 'idris-example-com': '200g' });
     cfg = perPerson({ person_size: 'auto' }); // 15 % by default
     expect(sizes(cfg, 1000)['sara-example-com']).toBe('425g');
   });
 
   test('auto leaves fixed sizes alone', () => {
-    const cfg = perPerson({ person_size: 'auto', host_reserve: '100G', person_sizes: { 'omar@example.com': '100G' } });
-    expect(sizes(cfg, 500)).toEqual({ 'sara-example-com': '300g', 'omar-example-com': '100g' });
+    const cfg = perPerson({ person_size: 'auto', host_reserve: '100G', person_sizes: { 'idris@example.com': '100G' } });
+    expect(sizes(cfg, 500)).toEqual({ 'sara-example-com': '300g', 'idris-example-com': '100g' });
   });
 
   test('auto with nothing left fails', () => {
@@ -347,7 +347,7 @@ describe('DiskSizes: an offline shrink', () => {
 
   test('a live shrink cuts the image only after btrfs moved the data', async () => {
     expect(await live()).toEqual([['btrfs filesystem resize', 'losetup -c /dev/loop9'], 4 * MIB]);
-    expect(live(1)).rejects.toThrow(/not shrunk .*no space left/);
+    await expect(live(1)).rejects.toThrow(/not shrunk .*no space left/);
   });
 });
 
@@ -460,7 +460,7 @@ describe('DiskSizes: unmounting and the filesystem', () => {
   test('the disk is unmounted in every namespace before anything works on it', async () => {
     expect(await unmount(false)).toEqual(['umount <mnt>', 'nsenter -t 30 -m umount <mnt>']);
     // a copy that would not go: nothing works on the disk
-    expect(unmount(true)).rejects.toThrow(/still in use after unmounting it: .*\/mnt \(pid 30\)/);
+    await expect(unmount(true)).rejects.toThrow(/still in use after unmounting it: .*\/mnt \(pid 30\)/);
   });
 
   // an agent's folder over a fake host whose filesystem is `fs()`

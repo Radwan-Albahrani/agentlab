@@ -1,7 +1,7 @@
 import { useDeferredValue, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useRestart, useSearch, type Decisions } from '@/shared/api/actions';
-import { useNav, useOverview } from '@/shared/api/queries';
+import { useNav, useOverview, useTogglePresenting } from '@/shared/api/queries';
 import { useScheme } from '@agentlab/ui/mode';
 import {
   ConfirmDialog,
@@ -35,6 +35,7 @@ export function Palette({
   const nav = useNav().data;
   const overview = useOverview().data;
   const restart = useRestart();
+  const togglePresenting = useTogglePresenting();
   const [scheme, toggleScheme] = useScheme();
   const [query, setQuery] = useState('');
   const words = useDeferredValue(query.trim());
@@ -90,6 +91,20 @@ export function Palette({
             />
           ))}
         </PaletteGroup>
+        {/* the way out while presenting hides its own page; there only once asked for, so it leaves no trace */}
+        {nav && !nav.display && /^(stop )?present/i.test(words) && (
+          <PaletteGroup label="Display">
+            <PaletteItem
+              value="stop presenting"
+              title="Stop presenting"
+              icon={<Icon name="eye" />}
+              onSelect={() => {
+                close();
+                togglePresenting().catch((e: unknown) => sayError(e));
+              }}
+            />
+          </PaletteGroup>
+        )}
         {asked.length > 0 && (
           <PaletteGroup label="Waiting on you">
             {asked.flatMap((a) => [

@@ -166,7 +166,7 @@ export default function Design() {
           <AppTile app="slack" />
           <AppTile app="whatsapp" />
           <AgentMark name="sara" />
-          <PersonMark name="Omar" />
+          <PersonMark name="Idris" />
         </Specimen>
         <Specimen label="Chips and segmented">
           <ChipGroup

@@ -6,17 +6,19 @@
 // as its agent would; POST /test/old-closed adds issues closed a month ago.
 // Usage: DOCKET_PORT=<port> bun tests/docket/support/instance.ts
 import type { JobView } from '@agentlab/core/jobs';
-import type { RunWait } from '@agentlab/core/docket-model';
+import { TOOLS, type RunWait } from '@agentlab/core/docket-model';
 import { logger } from '@agentlab/platform/log';
 import { AuthenticationLinearError, NetworkLinearError } from '@linear/sdk';
 import { eq } from 'drizzle-orm';
-import { Effect, Layer } from 'effect';
+import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { createServer } from 'node:http';
 import { buildApp } from '#backend/src/entry/docket.ts';
 import type { JobInfo } from '#backend/src/core/docket-jobs.ts';
+import { BoardsHomeService } from '#backend/src/features/boards/index.ts';
+import { DocketMcpService } from '#backend/src/features/docket-mcp/index.ts';
 import { FilesConfig } from '#backend/src/features/files/index.ts';
-import { issues } from '#backend/src/features/issues/index.ts';
+import { chatUrl, issues } from '#backend/src/features/issues/index.ts';
 import {
   LinearClient,
   LinearKeysService,
@@ -176,6 +178,7 @@ const serviceOf = (jobs: Jobs) => {
   const services = servicesFor(base, jobs, edge);
   return {
     jobs,
+    services,
     ctx: ctxOf(base, services),
     app: Effect.runSync(
       Effect.provideContext(
@@ -185,7 +188,7 @@ const serviceOf = (jobs: Jobs) => {
     ),
   };
 };
-let { jobs: current, ctx, app } = serviceOf(new Jobs());
+let { jobs: current, services, ctx, app } = serviceOf(new Jobs());
 
 interface Made {
   message: string;
@@ -383,7 +386,7 @@ async function seed(jobs: Jobs): Promise<void> {
 // a fresh service: its database and queue new, then seeded unless asked for none (the old app, a throwaway's, is left)
 async function reset(empty: boolean): Promise<void> {
   const jobs = new Jobs();
-  ({ jobs: current, ctx, app } = serviceOf(jobs));
+  ({ jobs: current, services, ctx, app } = serviceOf(jobs));
   mount(app);
   await app.ready();
   if (!empty) await seed(jobs);
@@ -497,6 +500,39 @@ function mount(app: FastifyInstance): void {
         .where(eq(issues.id, id))
         .run();
     return { ok: true };
+  });
+
+  // A card a chat of agent admin's is doing, made on admin's agents' board as the chat would: { title }.
+  app.post('/test/chat', async (req) => {
+    const b = req.body as { title: string };
+    // the seed's admin may only read and comment
+    ctx.companions.setCompanions('admin', [...TOOLS], [], []);
+    const home = await Effect.runPromise(
+      Effect.provideContext(
+        Effect.flatMap(BoardsHomeService, (h) => h.homeOf(ADMIN)),
+        services,
+      ),
+    );
+    const who = { kind: 'agent', agent: 'admin', owner: ADMIN, chat: chatUrl('env-1', 'thread-1') } as const;
+    const args = { board: home.key, title: b.title, here: true };
+    const mcp = Context.get(services, DocketMcpService);
+    await Effect.runPromise(
+      mcp.handle(who, 'thread-1', {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test' } },
+      }),
+    );
+    const made = await Effect.runPromise(
+      mcp.handle(who, 'thread-1', {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'create_issue', arguments: args },
+      }),
+    );
+    return { ok: true, board: home.key, made: made?.['result'] };
   });
 
   // What agent admin reports of an issue's run, as its pipeline would: { issue (its key), stage, halt, detail }.

@@ -2,7 +2,8 @@
 // shows it and the connectors a check reads for it, what else could break, and how the repository's production deploys
 // show; a check's structured answer; and the agent's memory of what the owner approved before (the connectors a
 // repository's checks read, a release tool's exact call), so a later watch asks only about something new.
-import { CHECK_VERDICTS, CLAIM_KINDS, Evidence, MAX_HOURS } from '@agentlab/core/watch';
+import { clip, oneLine } from '@agentlab/core/text-rules';
+import { CHECK_VERDICTS, CLAIM_KINDS, Evidence, MAX_HOURS, MAX_OPTIONS } from '@agentlab/core/watch';
 import { z } from 'zod';
 
 export const MAX_CLAIMS = 6;
@@ -44,7 +45,8 @@ export type WatchFor = z.output<typeof WatchFor>;
 export const ReleaseSignal = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('github-deployment'), environment: z.string().min(1).default('production') }),
   z.object({ kind: z.literal('workflow'), workflow: z.string().min(1), branch: z.string().min(1).default('main') }),
-  z.object({ kind: z.literal('github-release') }),
+  // prefix: the tags of one app's releases, in a repository that ships several
+  z.object({ kind: z.literal('github-release'), prefix: z.string().default('') }),
   z.object({ kind: z.literal('tag'), prefix: z.string().default('') }),
   z.object({
     kind: z.literal('mcp'),
@@ -59,7 +61,7 @@ export const ReleaseSignal = z.discriminatedUnion('kind', [
 export type ReleaseSignal = z.output<typeof ReleaseSignal>;
 
 // How one source names production: the field its events carry and the value that means production. A source can have
-// several (netzero's GitHub environments 1-api-prod and 1-treemap-prod); an empty value says the source doesn't tag it.
+// several (atlas's GitHub environments 1-api-prod and 1-treemap-prod); an empty value says the source doesn't tag it.
 export const ProductionTag = z.object({
   source: z.string().min(1).max(40), // a connector's name, or "github" for deploy environments
   field: z.string().max(80).default(''), // "environment" (Sentry), "deployment.environment" (an Axiom field)
@@ -79,6 +81,64 @@ export const RepoConfig = z.object({
 });
 export type RepoConfig = z.output<typeof RepoConfig>;
 
+export const MAX_COMMAND = 500;
+export const MAX_MANUAL = 5;
+export const MAX_STEPS = 20;
+
+// A command a person copies: one line of at most MAX_COMMAND characters with nothing hidden in it, else none. It is
+// shown and copied, never run by agentlab; one cut short or joined would not be the same command, so it is dropped.
+export function cleanCommand(said: string): string {
+  const command = said.trim();
+  return command.length > MAX_COMMAND || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(command) ? '' : command;
+}
+
+const words = (max: number) =>
+  z
+    .string()
+    .catch('')
+    .default('')
+    .transform((text) => clip(oneLine(text), max));
+const Command = z.string().catch('').default('').transform(cleanCommand);
+
+// A decision as a chat hands it over, the recommended option named by its label; kept with that one first. Anything that
+// isn't a real choice between options is none, so its step stays a plain one.
+// no "|" in a label: a chat button carries it in its value
+const Label = words(40).transform((l) => l.replaceAll('|', '/'));
+const Option = z.object({ label: Label, effect: words(160), work: z.boolean().catch(true).default(true) });
+const Choice = z
+  .object({ options: z.array(Option), recommended: Label, why: words(200) })
+  .transform(({ options, recommended, why }) => {
+    const real = options.filter((o, i) => o.label && options.findIndex((x) => x.label === o.label) === i);
+    const first = real.find((o) => o.label === recommended) ?? real[0];
+    if (!first || real.length < 2) return undefined;
+    return { options: [first, ...real.filter((o) => o !== first)].slice(0, MAX_OPTIONS), why };
+  })
+  .optional()
+  .catch(undefined);
+
+// A decision has no command: the owner picks, nothing is copied.
+const decided = <T extends { command: string; decision?: unknown }>(step: T): T =>
+  step.decision ? { ...step, command: '' } : step;
+
+// A step the PR itself says a person does after merge or deploy.
+const Manual = z
+  .object({ text: words(200), command: Command, why: words(200), when: words(100), decision: Choice })
+  .transform(decided);
+export type Manual = z.output<typeof Manual>;
+// Each read alone: one that doesn't parse is left out, never the rest.
+const ManualSteps = z
+  .array(z.unknown())
+  .catch([])
+  .default([])
+  .transform((items) =>
+    items
+      .flatMap((item) => {
+        const parsed = Manual.safeParse(item);
+        return parsed.success && parsed.data.text ? [parsed.data] : [];
+      })
+      .slice(0, MAX_MANUAL),
+  );
+
 // watch.json, the exploration chat's hand-over.
 export const Handover = z.object({
   claims: z.array(Claim).max(MAX_CLAIMS).default([]),
@@ -86,8 +146,9 @@ export const Handover = z.object({
   no_signal: z.array(z.string().max(300)).max(20).default([]), // parts of the diff with no log or error signal
   learned: z.string().max(4000).default(''),
   production: z.array(ProductionTag).max(MAX_TAGS).default([]), // how each source the checks read names production
-  release: ReleaseSignal.optional(), // how production deploys show, for a repository with no approved signal yet
+  release: ReleaseSignal.optional(), // how this PR's production deploys show, where the repository's known signal is not it
   cannot_see: z.string().max(500).default(''), // nothing connected can see production: what it looked at
+  manual_steps: ManualSteps, // what the PR says a person does after merge or deploy
 });
 export type Handover = z.output<typeof Handover>;
 
@@ -120,8 +181,8 @@ export const CheckOut = z.object({
         id: z.string().max(40),
         verdict: z.enum(CHECK_VERDICTS),
         why: z.string().max(500),
-        // with unclear only: one line why no data source can ever show it (the claim is then set aside)
-        unconfirmable: z.string().max(300).default(''),
+        // with unclear only: why it can't tell. The last two mean never, and set the claim aside
+        unseen: z.enum(['', 'no_traffic', 'evidence_gone', 'not_recorded']).default(''),
         evidence: z.array(Evidence).max(5).default([]),
         ...Where,
       }),
@@ -131,10 +192,14 @@ export const CheckOut = z.object({
     .array(
       z.object({
         title: z.string().min(1).max(120),
+        // whether this is a problem that was seen, or a look that found nothing (dropped, production.ts)
+        finding: z.enum(['problem', 'nothing_found']).default('problem').catch('problem'),
         why: z.string().max(500),
         evidence: z.array(Evidence).max(5).default([]),
         ...Where,
         severe: z.boolean().default(false), // many users hit it now: told at once
+        // the fix already live that did not end it: seen in events from after that PR went live
+        after_fix: z.number().int().positive().nullable().catch(null).default(null),
       }),
     )
     .max(5)
@@ -178,6 +243,20 @@ export const Investigation = z.object({
   follow_up: z.string().max(500).default(''),
 });
 
+// epoch ms, or an ISO time with its offset; 0 when there is none
+const When = z
+  .union([z.number().int().positive(), z.iso.datetime({ offset: true }).transform((t) => Date.parse(t))])
+  .catch(0)
+  .default(0);
+
+// What happens next with an issue, as triage hands it over.
+const Next = z
+  .object({ who: z.enum(['you', 'nobody']), text: words(200), command: Command, by: When, decision: Choice })
+  .transform(decided);
+
+// decision.json, what the watch's chat hands over once it acted on the owner's answer.
+export const Acted = z.object({ done: z.boolean(), result: words(400) });
+
 // triage.json, a wake's hand-over: one verdict for each issue it was given, by the ref the prompt names it with.
 export const Triage = z.object({
   issues: z
@@ -186,6 +265,21 @@ export const Triage = z.object({
         ref: z.string().min(1).max(200),
         verdict: z.enum(['ours', 'not_ours', 'noise']),
         summary: z.string().min(1).max(2000), // what broke and why, in two or three sentences
+        happened: words(160), // one plain sentence for somebody who doesn't know the code
+        next: Next.nullable().catch(null).default(null),
+        // one that is the PR's: its issue's text, for people and agents who know nothing of the watch
+        body: z
+          .string()
+          .default('')
+          .transform((text) => text.slice(0, 10_000)),
+        // the number of the pull request that already fixes it, open or merged (0: none known)
+        fixed_by: z.number().int().positive().nullable().catch(null).default(null),
+        // the Docket issue the watch's chat filed for one that isn't the PR's; anything that isn't an identifier is none
+        issue: z
+          .string()
+          .regex(/^[A-Za-z][A-Za-z0-9]*-\d+$/)
+          .catch('')
+          .default(''),
       }),
     )
     .min(1)
@@ -193,24 +287,35 @@ export const Triage = z.object({
 });
 export type Triage = z.output<typeof Triage>;
 
-// fix.json, the fix's hand-over: the draft PR it opened, or the number of an open PR in the watched repository that
-// already fixes the issue (`adopt`).
-export const FixHandover = z.union([
-  z.object({
-    pr: z.object({
-      repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
-      number: z.number().int().positive(),
-      url: z.string(),
-    }),
-  }),
-  z.object({ adopt: z.number().int().positive() }),
-]);
+export const ROUNDS = 3; // a fix's review rounds before its watch is asked how to go on
 
-// adopt-review.json: the chat's read-only review of a colleague's PR it adopted, with nothing posted on the PR.
-export const AdoptReview = z.object({
-  verdict: z.enum(['approve', 'changes']),
-  findings: z.string().min(1).max(4000), // what it checked, and for `changes` what must change
-});
+// What the watch's chat decides when the fix waits on it (a plan to OK, a question): go on, go on differently, take a PR
+// that already fixes it (`adopt`, its number in the watched repository), drop the fix, or ask the owner.
+const Said = z.string().trim().min(1).max(4000);
+export const FixDecision = z.union([
+  z.object({ ok: z.literal(true) }),
+  z.object({ answer: Said }),
+  z.object({ adopt: z.number().int().positive() }),
+  z.object({ stop: Said }),
+  z.object({ owner: Said }),
+]);
+export type FixDecision = z.output<typeof FixDecision>;
+
+// The review of a PR no run of the watch made, with nothing posted on the PR: the review's own hand-over, or the
+// watch's chat's words for it.
+const ReviewFinding = z.object({ title: z.string(), path: z.string().default(''), body: z.string().default('') });
+export const AdoptReview = z
+  .object({
+    verdict: z.enum(['approve', 'changes']),
+    summary: z.string().default(''),
+    findings: z.union([z.string(), z.array(ReviewFinding)]).default(''),
+  })
+  .transform(({ verdict, summary, findings }) => {
+    const list = Array.isArray(findings)
+      ? findings.map((f) => `- ${f.title}${f.path && ` (${f.path})`}: ${f.body}`).join('\n')
+      : findings;
+    return { verdict, findings: [summary, list].filter(Boolean).join('\n').slice(0, 4000) };
+  });
 
 // A call the release signal makes that the owner approves: a tool not marked read-only, with its exact arguments.
 export const Ask = z.object({

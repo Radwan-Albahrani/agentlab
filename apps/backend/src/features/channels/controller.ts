@@ -120,7 +120,13 @@ export class ChannelsController extends Context.Service<
         // the person's people list: the control key reads and changes it (the owner's hub page), a companion's key asks
         // whom a name means and tells what it saw in use
         serve(app, peopleApi.list, (input, req) =>
-          handled(Effect.flatMap(controlFor(req), () => Effect.sync(() => people.page(input.find)))),
+          handled(
+            Effect.gen(function* list() {
+              yield* controlFor(req);
+              yield* service.freshenPeople();
+              return people.page(input.find);
+            }),
+          ),
         );
         serve(app, peopleApi.act, (input, req) =>
           handled(

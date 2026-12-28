@@ -1,4 +1,4 @@
-// No board yet: the ways to start one; and, for an admin, the boards they are not on.
+// No board (all archived): the ways to start one; and, for an admin, the boards they are not on.
 
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
@@ -8,7 +8,7 @@ import { Button, EmptyState, Group, Icon, Row, GlyphTile, Inline, Screen } from 
 import { ArchivedBoards } from './BoardEnds';
 import { NewBoard, type Kind } from './sheets';
 
-/** No board yet: what a board is, and the ways to start one: a team's, a private one, or one from Linear. */
+/** No board: what a board is, and the ways to start one: a team's, a private one, or one from Linear. */
 export function NoBoards({ all, making, onMade }: { all: DocketBoards; making: boolean; onMade: () => void }) {
   const navigate = useNavigate();
   const [kind, setKind] = useState<Kind | null>(making ? 'team' : null);
@@ -16,7 +16,7 @@ export function NoBoards({ all, making, onMade }: { all: DocketBoards; making: b
     <Screen title="Docket">
       <EmptyState
         icon={<Icon name="board" />}
-        title="No boards yet"
+        title="No boards"
         action={
           <Inline gap="sm" wrap justify="center">
             <Button

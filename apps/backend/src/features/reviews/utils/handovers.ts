@@ -10,7 +10,7 @@ import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { HANDOVERS_QUEUE, handoverJob, type HandoverData } from '@/features/reviews/jobs.ts';
 import type { HandBack } from '@agentlab/core/bridge';
 import type { z } from 'zod';
-import { queued } from './batch.ts';
+import { entryOfTask, queued } from './batch.ts';
 import { jobs, log, machine, reviewOf, tasks } from './host.ts';
 import { unqueue } from './join.ts';
 import { latest } from './lookup.ts';
@@ -29,8 +29,19 @@ export function jobIdOf(id: string): string {
 export async function tick(): Promise<void> {
   for (const { state, ...item } of await t3.handovers()) {
     if (state === 'withdrawn') await withdrawn(item);
-    else await jobs.enqueue(handoverJob, item, { jobId: jobIdOf(item.id) });
+    else {
+      if (state === 'open') await forgetEnded(item.id);
+      await jobs.enqueue(handoverJob, item, { jobId: jobIdOf(item.id) });
+    }
   }
+}
+
+// A hand-over made again keeps its id (its owner stopped the review, then had the run go on): the job that ended with the
+// first one is removed, else the queue takes the new one for it and nobody reviews.
+async function forgetEnded(id: string): Promise<void> {
+  if (!jobs.queues().length) return;
+  const job = await jobs.queue(HANDOVERS_QUEUE).getJob(jobIdOf(id));
+  if (job?.finishedOn) await job.remove();
 }
 
 // The review of a hand-over the run withdrew: dropped while it waits to start (with the job that follows it), stopped
@@ -107,6 +118,11 @@ export async function follow(item: HandoverData, asked: string): Promise<boolean
   const [k, task] = latest(pr);
   if (!task || queued(pr) || machine.running(task) || task.start < asked) return false;
   const r = reviewOf(task);
+  // the newer review is no longer queued and left no task: it never ran, and nobody stopped this one by hand
+  if (!r.published && entryOfTask(k)?.replaced_by) {
+    await answer(k, { id: item.id, state: 'refused', problem: 'the newer review that replaced it did not run' });
+    return true;
+  }
   if (!r.published && machine.outcome(task) === 'stopped') {
     await answer(k, { id: item.id, state: 'withdrawn', problem: 'the owner stopped the review' });
     return true;

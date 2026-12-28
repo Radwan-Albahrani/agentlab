@@ -229,7 +229,7 @@ describe('sensors', () => {
     expect(alerts.memoryReading(s, { explained: true, top: [] }).event).toBe('good');
     expect(alerts.memoryReading(s).alert.body).toBe(
       '25% available (3.8 GB of 15.3 GB), stalled 32% of the last 10 s for two minutes. ' +
-        'earlyoom stops the largest runaway if free memory falls to 6%.',
+        'earlyoom stops the largest runaway if free memory falls to 8%.',
     );
   });
 
@@ -304,7 +304,7 @@ describe('sensors', () => {
     expect(host?.title).toBe('Memory pressure high');
     expect(host?.body).toBe(
       '4% available (1.2 GB of 30.5 GB), stalled 25% of the last 10 s for two minutes. ' +
-        "Most stalled: sara's File Browser (3%). earlyoom stops the largest runaway if free memory falls to 6%.",
+        "Most stalled: sara's File Browser (3%). earlyoom stops the largest runaway if free memory falls to 8%.",
     );
   });
 
@@ -645,14 +645,14 @@ describe('the disk budget and agents disks', () => {
           { agent: 'sara', path: '', bytes: 60 * GB },
           { agent: 'sara', path: 'home', bytes: 55 * GB },
           { agent: 'sara', path: 'home/.cache', bytes: 40 * GB },
-          { agent: 'omar', path: '', bytes: 20 * GB },
+          { agent: 'idris', path: '', bytes: 20 * GB },
         ],
       },
     };
     const got = alerts.apply(file, alerts.storageReadings(usage, file, fake.cfg, false, t), t);
     expect(got.map((n) => [n.key, n.title])).toEqual([['storage:/srv/pool', 'The pool disk is 86% full']]);
     expect(got[0]?.body).toBe(
-      '14 GB left. Most of it: sara home/.cache 40 GB, omar folder 20 GB. Agents on it: sara, omar.',
+      '14 GB left. Most of it: sara home/.cache 40 GB, idris folder 20 GB. Agents on it: sara, idris.',
     );
   });
 
@@ -680,7 +680,7 @@ describe('the disk budget and agents disks', () => {
     fake.cfg = { ...fake.cfg, host_agent: { id: 'host', folder } };
     fake.answer = (cmd) =>
       cmd[1] === 'ps'
-        ? { code: 0, out: cmd.some((c) => c.endsWith('agentlab-agent-sara')) ? 'c-sara\n' : 'c-omar\n' }
+        ? { code: 0, out: cmd.some((c) => c.endsWith('agentlab-agent-sara')) ? 'c-sara\n' : 'c-idris\n' }
         : accountsAnswer({ chat: 'newest', own: false });
     saveUsage(host.store, { budget: budgetAt(97, t) }); // usage.json keeps epoch seconds
     const first = await check(host, NO_MEMORY, t);
@@ -688,7 +688,7 @@ describe('the disk budget and agents disks', () => {
     const told = fake.calls.filter((c) => c.cmd.at(-1)?.endsWith('/api/t3/notice'));
     expect(told.map((c) => [c.cmd.slice(0, 6).join(' '), c.cmd.at(-1)])).toEqual([
       ['docker exec -i -u agent c-sara', 'http://127.0.0.1:8790/api/t3/notice'],
-      ['docker exec -i -u agent c-omar', 'http://127.0.0.1:8790/api/t3/notice'],
+      ['docker exec -i -u agent c-idris', 'http://127.0.0.1:8790/api/t3/notice'],
       ['curl -sS --max-time 60 -H @-', `http://${HOST_AGENT_ADDRESS}:8790/api/t3/notice`],
     ]); // the host agent's on the host's side of the edge network
     const at = told[0]?.cmd.indexOf('--data-binary') ?? -2;
@@ -751,7 +751,7 @@ describe('the disk budget and agents disks', () => {
       cmd[1] === 'ps' ? { code: 0, out: 'c-1\n' } : accountsAnswer({ chat: 'owner', own: false });
     const t = Date.now();
     const file = load(fake.host);
-    file.chats = { 'sara:storage': 'closed', 'omar:storage': 'closed' };
+    file.chats = { 'sara:storage': 'closed', 'idris:storage': 'closed' };
     fake.host.store.dump('alerts.json', file);
     saveUsage(fake.host.store, { at: t, budget: budgetAt(40, t, diskOf(120 * GB, 0.17 * 120 * GB)) });
     await check(fake.host, NO_MEMORY, t);
@@ -762,6 +762,77 @@ describe('the disk budget and agents disks', () => {
     const file = alerts.loadFile({ machines: {}, held: { 'storage:wsl': { at: 1, tell: { agents: [], text: '' } } } });
     expect(file.machines).toEqual({});
     expect('held' in file).toBe(false);
+  });
+});
+
+describe('jobs the memory guard ended', () => {
+  const CID = 'ab12cd34ef56';
+  const dirs: string[] = [];
+  afterAll(() => {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  });
+
+  test('a job’s chat is asked for by either shape of id, and never becomes the kept notice chat', async () => {
+    for (const thread of [`mcp:launch:${'a1'.repeat(32)}`, `thread:delegated-task:command%3A${'x'.repeat(150)}`]) {
+      const fake = fakeHost();
+      dirs.push(fake.host.paths.data);
+      fake.answer = (cmd) =>
+        cmd[1] === 'ps' ? { code: 0, out: `${CID}\n` } : accountsAnswer({ chat: thread, own: false });
+      const file = load(fake.host);
+      file.chats = { 'sara:memory': 'kept' };
+      fake.host.store.dump('alerts.json', file);
+      mkdirSync(fake.host.paths.watch, { recursive: true });
+      appendFileSync(
+        join(fake.host.paths.watch, 'memguard.jsonl'),
+        `${JSON.stringify({ at: T0 / 1000, cgroup: `docker-${CID}ff.scope`, command: 'bun', bytes: 1, limit: 0, why: 'stall', thread })}\n`,
+      );
+      await check(fake.host, NO_MEMORY, T0);
+      const asked = fake.calls
+        .filter((c) => c.cmd.at(-1)?.endsWith('/api/t3/notice'))
+        .map((c) => JSON.parse(c.cmd[c.cmd.indexOf('--data-binary') + 1] ?? '{}') as { chat: string; about: string });
+      expect(asked.map((a) => [a.chat, a.about])).toContainEqual(['kept', thread]);
+      expect(load(fake.host).chats['sara:memory']).toBe('kept');
+    }
+  });
+
+  test('the agent is told in the job’s chat each time, told off on a repeat; admins get one quiet alert', async () => {
+    const fake = fakeHost();
+    dirs.push(fake.host.paths.data);
+    fake.answer = (cmd) =>
+      cmd[1] === 'ps'
+        ? { code: 0, out: cmd.some((c) => c.endsWith('agentlab-agent-sara')) ? `${CID}\n` : 'other\n' }
+        : accountsAnswer({ chat: 'job-chat', own: false });
+    mkdirSync(fake.host.paths.watch, { recursive: true });
+    const t = T0;
+    const kill = (at: number): void => {
+      appendFileSync(
+        join(fake.host.paths.watch, 'memguard.jsonl'),
+        `${JSON.stringify({ at: at / 1000, cgroup: `docker-${CID}ff.scope`, command: 'bun sync.ts', bytes: 7 * 2 ** 30, limit: 6 * 2 ** 30, why: 'cap', thread: 'job-chat' })}\n`,
+      );
+    };
+    const told = (): { about: string; text: string }[] =>
+      fake.calls
+        .filter((c) => c.cmd.at(-1)?.endsWith('/api/t3/notice'))
+        .map((c) => JSON.parse(c.cmd[c.cmd.indexOf('--data-binary') + 1] ?? '{}') as { about: string; text: string });
+
+    kill(t);
+    const first = await check(fake.host, NO_MEMORY, t);
+    expect(first.map((n) => [n.key, n.title, n.quiet])).toEqual([
+      ['memory:job:sara', 'sara (agent): a job was ended for its memory', true],
+    ]);
+    expect(told().map((ask) => ask.about)).toEqual(['job-chat']);
+    expect(told()[0]?.text).toContain('ended `bun sync.ts`: it used 7.0 GB of memory, and one job may use 6.0 GB.');
+    expect(told()[0]?.text).toContain('`docker run --memory` does not limit anything');
+
+    kill(t + MINUTE_MS);
+    expect(await check(fake.host, NO_MEMORY, t + MINUTE_MS)).toEqual([]); // the same incident
+    expect(told()).toHaveLength(2);
+    expect(told()[1]?.text).toContain('ended `bun sync.ts` again');
+    expect(told()[1]?.text).toContain('Do not run it again while other heavy jobs run');
+
+    for (let m = 2; m < 10; m++) expect(await check(fake.host, NO_MEMORY, t + m * MINUTE_MS)).toEqual([]);
+    expect(load(fake.host).machines['memory:job:sara']).toBeUndefined();
+    expect(told()).toHaveLength(2);
   });
 });
 

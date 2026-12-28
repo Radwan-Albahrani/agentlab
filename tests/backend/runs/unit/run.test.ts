@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test
 import { eq } from 'drizzle-orm';
 import { HALT_CHECK_MS, HALT_TRIES } from '@agentlab/core/docket-model';
 import { HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
+import { RESTART_CUT_MS } from '@agentlab/t3';
 import { effects } from '#tests/support/accounts/tables.ts';
 import {
   fixPrompt,
@@ -110,7 +111,7 @@ describe('a run', () => {
     await w.look();
     expect(w.stage()).toBe('reviewing');
     expect(w.t3.chats).toHaveLength(2); // the same review chat looks again
-    expect(w.t3.sent('t2').at(-1)).toContain('The author pushed fixes');
+    expect(w.t3.sent('t2').at(-1)).toContain('The author pushed new commits');
 
     w.hand('t2', 'review.json', { verdict: 'approve', summary: 'good' });
     await w.look();
@@ -136,7 +137,7 @@ describe('a run', () => {
     await w.do('start', startRun(dispatch()));
     const cancel = new AbortController();
     cancel.abort();
-    expect(run(w.deps, 'tick', {}, tick('run1'), cancel.signal)).rejects.toBeDefined();
+    await expect(run(w.deps, 'tick', {}, tick('run1'), cancel.signal)).rejects.toBeDefined();
     expect(w.stage()).toBe('queued');
     expect(w.t3.chats).toEqual([]);
     await w.look();
@@ -213,7 +214,7 @@ describe('a turn T3 cut or its owner stopped', () => {
     const w = await world();
     await planning(w);
     w.t3.ownerStops('t1');
-    await w.later('1 minute');
+    await w.later(RESTART_CUT_MS + MINUTE_MS);
     expect(w.link.lastAsk()?.kind).toBe('stalled');
     w.t3.ownerWrites('t1'); // the owner wrote in the chat in T3
     await w.later('1 minute');
@@ -230,7 +231,7 @@ describe('a turn T3 cut or its owner stopped', () => {
     const w = await world();
     await planning(w);
     w.t3.ownerStops('t1');
-    await w.later('1 minute');
+    await w.later(RESTART_CUT_MS + MINUTE_MS);
     expect(w.loaded()?.snapshot.context.hold).toBe('owner');
     return w;
   }
@@ -601,7 +602,10 @@ describe('the usage limit and the owner’s comments', () => {
     expect(await w.do('steer', steer('run1', 'use the new API'))).toBe(false);
     await planning(w);
     expect(await w.do('steer', steer('run1', 'use the new API'))).toBe(true);
-    expect(w.t3.messages.at(-1)).toMatchObject({ thread: 't1', text: 'The owner commented on AGE-1: use the new API' });
+    expect(w.t3.messages.at(-1)).toMatchObject({
+      thread: 't1',
+      text: 'The owner commented on AGE-1, a requirement: use the new API',
+    });
     await w.do('stop', stopRun('run1', 'owner'));
     expect(await w.do('steer', steer('run1', 'and this'))).toBe(false);
   });

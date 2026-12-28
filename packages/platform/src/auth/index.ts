@@ -4,3 +4,4 @@ export * from './viewer.ts';
 export * from './identify.ts';
 export * from './fernet.ts';
 export * from './host.ts';
+export * from './pass.ts';

@@ -59,6 +59,13 @@ const styles = stylex.create({
       ':is([aria-invalid="true"])': `inset 0 0 0 2px ${colors.bad}`,
     },
   },
+  // a whole document: tall from the start, scrolling inside itself, never sized by its longest line
+  tall: {
+    fieldSizing: 'fixed',
+    height: { default: '34dvh', [media.desktop]: '48dvh' },
+    minHeight: 0,
+    maxHeight: 'none',
+  },
   // a field in a form or a settings group
   field: {
     minHeight: size.touch,
@@ -71,6 +78,7 @@ const styles = stylex.create({
     // inset: a row's clipping never cuts it
     boxShadow: { default: 'none', ':focus-visible': `inset 0 0 0 2px ${colors.focus}` },
   },
+  well: { backgroundColor: colors.bg, width: '88px', minWidth: 0 },
 });
 
 export const TitleField = forwardRef<HTMLTextAreaElement, ComponentProps<'textarea'>>(function TitleField(props, ref) {
@@ -81,10 +89,13 @@ export const BodyField = forwardRef<HTMLTextAreaElement, ComponentProps<'textare
   return <textarea ref={ref} rows={3} {...props} {...stylex.props(styles.base, styles.body)} />;
 });
 
-/** Several lines in a form, as a padded filled well that grows from two lines; `aria-invalid` rings it red. */
-export const AreaField = forwardRef<HTMLTextAreaElement, ComponentProps<'textarea'>>(function AreaField(props, ref) {
-  return <textarea ref={ref} rows={2} {...props} {...stylex.props(styles.base, styles.area)} />;
-});
+/** Several lines in a form, as a padded filled well that grows from two lines (`tall`: from a screenful of them);
+ * `aria-invalid` rings it red. */
+export const AreaField = forwardRef<HTMLTextAreaElement, ComponentProps<'textarea'> & { tall?: boolean }>(
+  function AreaField({ tall, ...props }, ref) {
+    return <textarea ref={ref} rows={2} {...props} {...stylex.props(styles.base, styles.area, tall && styles.tall)} />;
+  },
+);
 
 /** A form field's note under it, as a group's footnote: quiet, or red when it says what is wrong with the field. */
 export function FieldNote({ bad, children }: { bad?: boolean; children: ReactNode }) {
@@ -95,8 +106,12 @@ export function FieldNote({ bad, children }: { bad?: boolean; children: ReactNod
   );
 }
 
-export const TextField = forwardRef<HTMLInputElement, ComponentProps<'input'>>(function TextField(props, ref) {
-  return <input ref={ref} size={10} {...props} {...stylex.props(styles.base, styles.field)} />;
+/** `well`: a short field at a sheet row's end, filled with the page's grey, since the row is white in light. */
+export const TextField = forwardRef<HTMLInputElement, ComponentProps<'input'> & { well?: boolean }>(function TextField(
+  { well, ...props },
+  ref,
+) {
+  return <input ref={ref} size={10} {...props} {...stylex.props(styles.base, styles.field, well && styles.well)} />;
 });
 
 const note = stylex.create({
@@ -129,7 +144,59 @@ const row = stylex.create({
     backgroundColor: 'transparent',
     fontSize: { default: '17px', [media.desktop]: type.body },
   },
+  // several lines, the button under them at the end
+  column: { flexDirection: 'column', alignItems: 'stretch', paddingBlock: space.lg },
+  end: { display: 'flex', justifyContent: 'flex-end' },
 });
+
+/** A few lines of one's own words and their button, as a group's row: an answer in place. */
+export function TextRow({
+  label,
+  placeholder,
+  button,
+  onSubmit,
+}: {
+  label: string;
+  placeholder?: string;
+  button: string;
+  onSubmit: (text: string) => unknown;
+}) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      {...stylex.props(row.form, row.column)}
+      onSubmit={(e) => {
+        e.preventDefault();
+        const given = text.trim();
+        if (!given) return;
+        setBusy(true);
+        void Promise.resolve(onSubmit(given))
+          .then((ok) => {
+            if (ok !== false) setText('');
+          })
+          .finally(() => {
+            setBusy(false);
+          });
+      }}
+    >
+      <AreaField
+        aria-label={label}
+        placeholder={placeholder}
+        value={text}
+        maxLength={2000}
+        onChange={(e) => {
+          setText(e.target.value);
+        }}
+      />
+      <div {...stylex.props(row.end)}>
+        <Button type="submit" variant="tinted" loading={busy} disabled={!text.trim()}>
+          {button}
+        </Button>
+      </div>
+    </form>
+  );
+}
 
 /** One line to type or paste into and its button, as a group's single row: a code, an address, a token. */
 export function FieldRow({

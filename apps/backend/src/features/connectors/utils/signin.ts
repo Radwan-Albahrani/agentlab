@@ -2,15 +2,17 @@
 // last minute, and an idle one never does, so a sign-in nobody used lapses unseen. Every shared connector that is signed in
 // is looked at on its own schedule (a third of its token's lifetime, 1 to 30 minutes), and once more RENEW_LEAD_MS before
 // its token expires, when a call through the shared pool makes mcp-remote renew under its own lease: the keeper never
-// writes a token file. A renewal that leaves the old token in the file failed. A refusal (mcp-remote asks
-// for a browser sign-in, or its sign-in file is gone) is `needs_signin`, shown on the hub; a passing failure is tried
-// again later with a growing wait and changes nothing until it has happened FAILURES_TO_GIVE_UP times in a row.
+// writes a token file. A renewal that leaves the old token in the file failed. A refusal (mcp-remote says so, or its
+// sign-in file is gone) is `needs_signin`, shown on the hub; a passing failure is tried again later with a growing wait
+// and changes nothing until it has happened FAILURES_TO_GIVE_UP times in a row. A refused sign-in that still has a
+// refresh token is probed again (PROBE_MIN_MS, doubling to PROBE_MAX_MS), in case the refusal was not one.
 import { readJsonLoose } from '@agentlab/platform/files';
-import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
+import { HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { errorText } from '@agentlab/platform/utils/text';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import type { SigninRow, SigninStore } from '@/features/connectors/signin.repository.ts';
 import {
+  FAILURES_TO_GIVE_UP,
   freshSignin,
   moveSignin,
   restoreSignin,
@@ -20,6 +22,7 @@ import {
 } from '@/features/connectors/signin.machine.ts';
 import { load, signedIn, tokenFiles } from './connectors.ts';
 import { McpError, specOf, type Mcp } from './mcp-pool.ts';
+import { redacted } from './redact.ts';
 
 export const CHECK_MIN_MS = MINUTE_MS;
 export const CHECK_MAX_MS = 30 * MINUTE_MS;
@@ -49,6 +52,13 @@ export interface SigninJobs {
 
 // Told when a connector's state changed (the watches held on it go on or wait).
 export type SigninListener = (server: string, state: SigninState, detail: string) => Promise<void> | void;
+
+export const PROBE_MIN_MS = 2 * MINUTE_MS; // the wait after a refused sign-in's first probe
+export const PROBE_MAX_MS = 6 * HOUR_MS;
+
+// The wait before a refused sign-in is probed again, after `probes` tries.
+export const probeWaitOf = (probes: number): number =>
+  probes === 0 ? 0 : Math.min(PROBE_MIN_MS * 2 ** (probes - 1), PROBE_MAX_MS);
 
 // An OAuth token as mcp-remote keeps it: when it expires (epoch ms; 0: no expiry), how long it lived when issued
 // (0: unknown) and when its file was written.
@@ -107,12 +117,9 @@ export class SigninKeeper {
   // The access token's expiry and lifetime from mcp-remote's sign-in file. `expires_at` is epoch seconds or ms and
   // `expires_in` seconds, converted here once; without `expires_at` the file's own time is when it was issued.
   tokens(server: string): Tokens {
-    const { ctx, mtimeMs } = this.deps;
-    const none = { expiresAt: 0, lifetimeMs: 0, writtenAt: 0 };
-    const s = load(ctx)[server];
-    if (!s?.shared) return none;
-    const file = tokenFiles(ctx, s.url).find((f) => f.endsWith('_tokens.json'));
-    if (!file) return none;
+    const { mtimeMs } = this.deps;
+    const file = this.tokenFile(server);
+    if (!file) return { expiresAt: 0, lifetimeMs: 0, writtenAt: 0 };
     const got = readJsonLoose(file) as { expires_at?: unknown; expires_in?: unknown } | undefined;
     const writtenAt = mtimeMs(file);
     const expiresIn = typeof got?.expires_in === 'number' && got.expires_in > 0 ? got.expires_in * SECOND_MS : 0;
@@ -132,6 +139,12 @@ export class SigninKeeper {
     const next = moveSignin(snap, event);
     this.deps.store.save({ server, state: next.value, context: next.context, updated: this.deps.ctx.now() });
     return next.value;
+  }
+
+  // A state change in the accounts log, with its redacted reason.
+  private log(server: string, before: SigninState, state: SigninState): void {
+    const why = redacted(this.snapshot(server).context.why);
+    this.deps.ctx.log.info(`${server} sign-in: ${before} -> ${state}${why ? ` (${why})` : ''}`);
   }
 
   private async told(server: string, state: SigninState, detail: string): Promise<void> {
@@ -173,12 +186,18 @@ export class SigninKeeper {
         // signed in again: a token written since the refusal, or (a token connector, no expiry) an answer
         const back = t.expiresAt === 0 ? await this.answers(server) : t.expiresAt > now && t.writtenAt >= updated;
         if (back) go({ type: 'signed_in', expiresAt: t.expiresAt });
+        else await this.probe(server, t, now, go);
       } else if (before === 'refreshing' && now - updated > REFRESH_STUCK_MS) go({ type: 'lapsed' });
-      if ((state === 'ok' || state === 'expired') && t.expiresAt > 0 && dueAt(t, now) && go({ type: 'due' })) {
+      // not after a probe, which has just renewed: `t` is from before it
+      const renews = before !== 'needs_signin' && (state === 'ok' || state === 'expired');
+      if (renews && t.expiresAt > 0 && dueAt(t, now) && go({ type: 'due' })) {
         await this.renew(server, t, now, go);
       }
     }
-    if (state !== before) await this.told(server, state, `${server}: ${state.replace('_', ' ')}`);
+    if (state !== before) {
+      this.log(server, before, state);
+      await this.told(server, state, `${server}: ${state.replace('_', ' ')}`);
+    }
     await this.align(server);
     return state;
   }
@@ -192,14 +211,46 @@ export class SigninKeeper {
       if (after > t.expiresAt) go({ type: 'refreshed', expiresAt: after });
       else go({ type: 'refresh_failed', why: 'mcp-remote kept the old token', pastExpiry: t.expiresAt <= now });
     } catch (error) {
-      if (error instanceof McpError && error.kind === 'auth') go({ type: 'auth_failed', why: error.message });
-      else go({ type: 'refresh_failed', why: errorText(error).slice(0, 500), pastExpiry: t.expiresAt <= now });
+      // mcp-remote deletes its sign-in file only on a refusal, whatever it said
+      const refused = !signedIn(this.deps.ctx, server) || (error instanceof McpError && error.kind === 'auth');
+      const why = redacted(errorText(error)).slice(0, 500);
+      if (refused) go({ type: 'auth_failed', why });
+      else {
+        this.deps.ctx.log.warn(`${server} sign-in: renewal failed, tried again later (${why})`);
+        go({ type: 'refresh_failed', why, pastExpiry: t.expiresAt <= now });
+      }
     }
+  }
+
+  // A refused sign-in tried again while its file holds a refresh token: mcp-remote redeems it under its own lease, and
+  // deletes the file if the provider refuses, which ends the probing.
+  private async probe(server: string, t: Tokens, now: number, go: (event: SigninEvent) => boolean): Promise<void> {
+    const { probes, probedAt } = this.snapshot(server).context;
+    if (t.expiresAt === 0 || !this.renewable(server) || now - probedAt < probeWaitOf(probes)) return;
+    if (!go({ type: 'probed', at: now })) return; // saved first, so a check running beside this one waits
+    const answered = await this.answers(server);
+    const after = this.tokens(server);
+    // it answered with a token that lives, or a new one was written: the refresh token works
+    if (after.expiresAt > now && (answered || after.expiresAt > t.expiresAt))
+      go({ type: 'signed_in', expiresAt: after.expiresAt });
+  }
+
+  private renewable(server: string): boolean {
+    const file = this.tokenFile(server);
+    const got = file ? (readJsonLoose(file) as { refresh_token?: unknown } | undefined) : undefined;
+    return typeof got?.refresh_token === 'string' && got.refresh_token !== '';
+  }
+
+  private tokenFile(server: string): string | undefined {
+    const s = load(this.deps.ctx)[server];
+    return s?.shared ? tokenFiles(this.deps.ctx, s.url).find((f) => f.endsWith('_tokens.json')) : undefined;
   }
 
   // Something outside a check found the server refusing this sign-in (a watch's check called it).
   async refused(server: string, detail: string): Promise<void> {
-    if (!this.move(server, { type: 'auth_failed', why: detail })) return;
+    const before = this.state(server);
+    if (!this.move(server, { type: 'auth_failed', why: redacted(detail) })) return;
+    this.log(server, before, 'needs_signin');
     await this.told(server, 'needs_signin', detail);
     await this.align(server);
   }
@@ -215,9 +266,12 @@ export class SigninKeeper {
       return;
     }
     const snap = this.snapshot(server);
+    const { failures } = snap.context;
     const t = this.tokens(server);
-    await jobs.every(server, backoffOf(intervalOf(t.lifetimeMs), snap.context.failures));
-    if (t.expiresAt > 0) await jobs.at(server, Math.max(ctx.now(), t.expiresAt - RENEW_LEAD_MS));
+    await jobs.every(server, backoffOf(intervalOf(t.lifetimeMs), failures));
+    // no renewal to time for a refused sign-in, or one that keeps failing; a failed one is retried a little later
+    if (t.expiresAt === 0 || snap.value === 'needs_signin' || failures >= FAILURES_TO_GIVE_UP) return;
+    await jobs.at(server, Math.max(ctx.now() + failures * CHECK_MIN_MS, t.expiresAt - RENEW_LEAD_MS));
   }
 
   // Every shared connector that is signed in is on its schedule, and every one that is not is off it.

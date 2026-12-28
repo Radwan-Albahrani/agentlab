@@ -1,11 +1,11 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
+import { importedFiles } from '@agentlab/platform/imports';
+import { refusal, refuseCommand } from '@agentlab/platform/review/guard-rules';
 import {
-  refusal,
-  refuseCommand,
   ReviewGuardOwnerClient,
   ReviewGuardService,
   ReviewLookupFailed,
@@ -47,6 +47,7 @@ describe('what a review chat may not do', () => {
     'curl -X POST -d @r.json https://api.github.com/repos/x/y/pulls/1/reviews',
     'curl --data \'{"text":"hi"}\' https://hooks.slack.com/services/x',
     'wget --post-data=text=hi https://api.telegram.org/bot1/sendMessage',
+    `review-pr post acme/api#7 ${'a'.repeat(40)}`,
   ])('refuses %s', (command) => {
     expect(refuseCommand(command)).not.toBe('');
   });
@@ -196,6 +197,16 @@ describe('the hook in a review chat and outside it', () => {
   });
 });
 
+test('the command loads the feature only when it needs it, and a release still rebuilds it when the feature changes', () => {
+  const root = join(import.meta.dir, '../../../..');
+  const entry = 'apps/backend/src/entry/agent-tools/review-guard.ts';
+  const imports = new Bun.Transpiler({ loader: 'ts' }).scanImports(readFileSync(join(root, entry), 'utf8'));
+  expect(imports.filter((i) => i.kind === 'import-statement').map((i) => i.path)).toEqual([
+    '@agentlab/platform/review/guard-rules',
+  ]);
+  expect(importedFiles(root, [entry])).toContain('apps/backend/src/features/review-guard/service.ts');
+});
+
 describe('the review-guard command', () => {
   const home = mkdtempSync(join(tmpdir(), 'review-guard-'));
   afterAll(() => {
@@ -210,7 +221,7 @@ describe('the review-guard command', () => {
         env: { PATH: process.env['PATH'] ?? '', HOME: home, ...(thread ? { T3CODE_THREAD_ID: thread } : {}) },
       },
     );
-    return { code: ran.exitCode, stderr: ran.stderr.toString() };
+    return { code: ran.success ? 0 : ran.exitCode || 1, stderr: ran.stderr.toString() };
   };
 
   test('lets a read, and any call outside T3, through without asking the Accounts app', () => {

@@ -1,5 +1,6 @@
 // The agent's T3 chats as Docket's mention runs, pipeline steps and PR watches use them (tests replace them), on
 // @agentlab/t3 through the app's T3 access.
+import type { Waiting } from '@agentlab/core/bridge';
 import type { Tier } from '@agentlab/core/models';
 import type { ChatRuns, Model, Tree, Turn } from '@agentlab/t3';
 import { Effect } from 'effect';
@@ -15,7 +16,9 @@ export interface Chats {
   send(thread: string, message: string): Promise<Sent>; // not ok: why T3 did not take it
   running(thread: string): Promise<boolean>; // a run of it has no finished status yet
   runs(thread: string): Promise<ChatRuns>; // what T3's database shows of its runs and its workers'
+  waiting(thread: string): Promise<Waiting | null>; // what it waits on while nothing of it runs
   stop(thread: string): Promise<void>; // asks T3 to stop it: whether it did, only runs() shows
+  unqueue(thread: string): Promise<void>; // cancels what agentlab sent that T3 holds in its queue
   // out of the owner's active list, still there to read, once no run of it is going (T3 unsettles it for a next message);
   // the agent's own records (mentions, runs, watches) settle the chats they opened this way when they are done
   settle(thread: string): Promise<void>;
@@ -48,11 +51,14 @@ export function realChats(ctx: Ctx, run: RunApi['promise']): Chats {
       ),
     running: (thread) => run(t3().running(thread)),
     runs: (thread) => run(t3().runs(thread)),
+    waiting: (thread) => run(Effect.map(t3().turn(thread), (turn) => turn.waiting)),
     stop: (thread) => run(t3().interrupt(thread)),
+    unqueue: (thread) => run(t3().unqueue(thread)),
     settle: (thread) =>
       run(
         Effect.gen(function* settle() {
           if (yield* t3().running(thread)) return; // never while a turn is running
+          if ((yield* t3().turn(thread)).waiting) return; // nor while it waits for something
           yield* t3().settle(thread);
         }).pipe(Effect.ignore),
       ),

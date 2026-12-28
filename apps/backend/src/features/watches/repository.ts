@@ -1,7 +1,7 @@
 // runs.db's watches with what hangs on them (claims, checks, hits, notices, what the owner approved) and the
 // handovers a fix's review asks for: queries only, as rows. The rules (the machines that move a watch, a claim, a fix)
 // are utils/store.ts's, which reads and writes through the plain `store` here; the routes read through the Effects.
-import { and, desc, eq, isNull, lt, ne } from 'drizzle-orm';
+import { and, desc, eq, isNull, lt, ne, sql } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import { Database } from '@/core/database.ts';
 import { handovers, type Handover, type NewHandover } from '@/features/reviews/index.ts';
@@ -51,6 +51,8 @@ export interface WatchStore {
   // the newest first
   watches: (limit: number) => WatchRow[];
   watchesIn: (state: WatchRow['state']) => WatchRow[];
+  // every watch of one pull request, the newest first (GitHub's names ignore case)
+  watchesOfPr: (repo: string, number: number) => WatchRow[];
   addWatch: (values: NewWatch) => void;
   setWatch: (id: string, set: Partial<WatchRow>) => void;
   watchesOfBatch: (batch: string) => WatchRow[];
@@ -75,6 +77,8 @@ export interface WatchStore {
   hits: (watchId: string) => HitRow[];
   hit: (id: string) => HitRow | undefined;
   hitsWithFix: (state: NonNullable<HitRow['fixState']>) => HitRow[];
+  // the hit whose fix that run makes
+  hitOfRun: (runId: string) => HitRow | undefined;
   // false when the hit was there already
   addHit: (values: NewHit) => boolean;
   setHit: (id: string, set: Partial<HitRow>) => void;
@@ -104,6 +108,10 @@ export class WatchesRepository extends Context.Service<
     readonly get: (id: string) => Effect.Effect<WatchRow | undefined>;
     // the newest watches first
     readonly all: (limit?: number) => Effect.Effect<WatchRow[]>;
+    // every watch ever, the newest first: only what names it and its pull request
+    readonly refs: () => Effect.Effect<Pick<WatchRow, 'id' | 'repo' | 'number' | 'state'>[]>;
+    // the watch whose own chat this T3 chat is
+    readonly ofChat: (thread: string) => Effect.Effect<WatchRow | undefined>;
     // each repository's own watch window in hours (what a watch of it starts with when none is asked for)
     readonly repoHours: () => Effect.Effect<Record<string, number>>;
     // the notices no companion posted yet, oldest first
@@ -117,6 +125,13 @@ export class WatchesRepository extends Context.Service<
       watch: (id) => db.select().from(watches).where(eq(watches.id, id)).get(),
       watches: (limit) => db.select().from(watches).orderBy(desc(watches.created)).limit(limit).all(),
       watchesIn: (state) => db.select().from(watches).where(eq(watches.state, state)).all(),
+      watchesOfPr: (repo, number) =>
+        db
+          .select()
+          .from(watches)
+          .where(and(sql`lower(${watches.repo}) = ${repo.toLowerCase()}`, eq(watches.number, number)))
+          .orderBy(desc(watches.created))
+          .all(),
       addWatch: (values) => {
         db.insert(watches).values(values).run();
       },
@@ -166,6 +181,15 @@ export class WatchesRepository extends Context.Service<
       hits: (watchId) => db.select().from(watchHits).where(eq(watchHits.watchId, watchId)).all(),
       hit: (id) => db.select().from(watchHits).where(eq(watchHits.id, id)).get(),
       hitsWithFix: (state) => db.select().from(watchHits).where(eq(watchHits.fixState, state)).all(),
+      hitOfRun: (runId) =>
+        db
+          .select()
+          .from(watchHits)
+          // also the run a hit left for a colleague's PR
+          .where(
+            sql`${runId} in (json_extract(${watchHits.fixContext}, '$.run'), json_extract(${watchHits.fixContext}, '$.leftRun'))`,
+          )
+          .get(),
       addHit: (values) => db.insert(watchHits).values(values).onConflictDoNothing().run().changes > 0,
       setHit: (id, set) => {
         db.update(watchHits).set(set).where(eq(watchHits.id, id)).run();
@@ -212,6 +236,16 @@ export class WatchesRepository extends Context.Service<
       store,
       get: (id) => Effect.sync(() => store.watch(id)),
       all: (limit = 30) => Effect.sync(() => store.watches(limit)),
+      refs: () =>
+        Effect.sync(() =>
+          db
+            .select({ id: watches.id, repo: watches.repo, number: watches.number, state: watches.state })
+            .from(watches)
+            .orderBy(desc(watches.created))
+            .all(),
+        ),
+      ofChat: (thread) =>
+        Effect.sync(() => (thread ? db.select().from(watches).where(eq(watches.thread, thread)).get() : undefined)),
       repoHours: () =>
         Effect.sync(() =>
           Object.fromEntries(

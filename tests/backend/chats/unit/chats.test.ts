@@ -37,6 +37,10 @@ describe('chats', () => {
     expect([await run(owners.bridged('t-bot')), await run(owners.bridged('t-granted'))]).toEqual([true, false]);
     expect(await run(owners.speaksFor('t-bot'))).toBe('p-leafy');
     expect(await run(owners.speaksFor('t-own'))).toBe('');
+    db.run('pragma foreign_keys = off'); // the run's own row is not this test's
+    db.insert(chats).values({ threadId: 't-work', purpose: 'work', runId: 'run-1', createdMs: 1 }).run();
+    expect(await run(owners.runOf('t-work'))).toBe('run-1');
+    expect(await run(owners.runOf('t-own'))).toBeUndefined();
   });
 
   test('a retried start gets its chat back for a day, then the request id opens a new one', async () => {

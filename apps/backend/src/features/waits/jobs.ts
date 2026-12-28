@@ -11,7 +11,7 @@ import { WaitsRepository } from './repository.ts';
 import { DROPPED, WaitsService, type Outcome, type ResumeData } from './service.ts';
 import { moveWait } from './utils/moves.ts';
 import { SETTLED } from './utils/nudge.ts';
-import { SCAN_MS } from './utils/delay.ts';
+import { AGED_MS, SCAN_MS } from './utils/delay.ts';
 import { postpone } from './utils/postpone.ts';
 import { resume } from './utils/resume.ts';
 
@@ -28,7 +28,7 @@ export class WaitsJobs extends Context.Service<
     readonly resume: Resume;
     // the resume job's handler for the agent queue's worker
     readonly handlers: readonly Handler[];
-    // each minute: a wait and its delayed resume job per chat a usage limit stopped
+    // each minute: a wait and its delayed resume job per stopped chat
     readonly scanning: Effect.Effect<never>;
     // after a start: nudges cancelled before every job had a cancel stay cancelled, and the jobs from before runs.db kept
     // waits keep theirs (how many chats)
@@ -56,12 +56,18 @@ export class WaitsJobs extends Context.Service<
           return { outcome: 'dropped' as const, note: `${SETTLED}${reason}` };
         }
         if ((!stopped || !why) && data.by === 'schedule') return yield* Effect.promise(later);
-        if (stopped && !stopped.some((s) => s.run === data.run)) {
+        if (data.why === 'signin' && data.by === 'schedule' && wait && !(yield* waits.signedInSince(wait.stoppedMs))) {
+          yield* moveWait(repo, data.run, { type: 'dropped' }, nowMs);
+          yield* waits.tell(data.thread, data.title, 'nobody signed the agent in again for a day');
+          return { outcome: 'dropped' as const, note: 'nobody signed in again' };
+        }
+        const aged = wait && nowMs - wait.stoppedMs >= AGED_MS; // T3's read leaves it out by now
+        if (!aged && stopped && !stopped.some((s) => s.run === data.run)) {
           yield* moveWait(repo, data.run, { type: 'dropped' }, nowMs);
           return { outcome: 'dropped' as const, note: DROPPED };
         }
         if (wait?.state === 'waiting') yield* moveWait(repo, data.run, { type: 'due' }, nowMs);
-        const said = yield* waits.sayContinue(data.thread);
+        const said = yield* waits.sayContinue(data.thread, data.why);
         if (!said.ok)
           return yield* Effect.fail(new NudgeRefused({ message: said.detail.slice(0, 200) || "T3 didn't take it" }));
         yield* moveWait(repo, data.run, { type: 'continued' }, nowMs);

@@ -16,6 +16,7 @@ import {
   type Halt,
   type Hold,
 } from '@agentlab/core/docket-model';
+import { clipWords } from '@agentlab/core/text-rules';
 
 // Loose: a saved run keeps the keys the dispatch it came with has (its repository).
 export const PipelineSettings = z.looseObject({
@@ -32,7 +33,8 @@ export const CONTINUES = 5; // a turn T3's restarts cut (and T3 did not continue
 export const PipelineContext = z.looseObject({
   settings: PipelineSettings,
   attempt: z.number(),
-  rounds: z.number(), // fix rounds used in this attempt
+  rounds: z.number(), // fix rounds used in this attempt (an answer after they ran out starts them again)
+  reviews: z.number(), // reviews asked again in this attempt: each one's hand-over has an id of its own
   blockedFrom: Stage.nullable(),
   verdict: z.enum(['', 'approve', 'changes']),
   risky: z.boolean(), // the plan touches something risky (or says high risk)
@@ -60,7 +62,11 @@ export type PipelineEvent =
   | { type: 'planned'; risky: boolean; split?: boolean }
   | { type: 'plan_answer'; yes: boolean; change: boolean; text?: string } // change: the owner asked for another plan
   | { type: 'question' } // the chat asks the owner something only they can answer
+  | { type: 'asked_stronger'; again?: boolean } // the chat asks for a stronger model (again: it has asked before)
   | { type: 'answered'; text?: string }
+  // its owner said something new after the hand-over: the run goes back to work ('' : they wrote it in the chat itself)
+  | { type: 'steered'; text: string }
+  | { type: 'went_on' } // the chat asked about handed its file over before its owner answered
   | { type: 'pr_opened' } // the work was handed over whole, with its PR
   | { type: 'handed'; outcome: 'partial' | 'missing'; missing?: string[] } // not whole: sent back, then the owner asked
   | { type: 'review_started' }
@@ -69,6 +75,7 @@ export type PipelineEvent =
   // goes to the merge; the others go to a fix round (or to the owner once the rounds ran out)
   | { type: 'reviewed'; verdict: 'approve' | 'changes'; open?: number; ciFailing?: boolean }
   | { type: 'fixed' }
+  | { type: 'moved' } // an approved PR has commits its review did not see: it is reviewed again
   | { type: 'merge_answer'; yes: boolean }
   | { type: 'auto_merge'; lowRisk: boolean } // merge setting low_risk: the agent checked CI, risk and files
   | { type: 'merged' } // by the run, or by someone on GitHub
@@ -91,7 +98,10 @@ export const Effect = z.discriminatedUnion('effect', [
   z.object({ effect: z.literal('startPlan') }), // the plan-and-work chat, in its worktree
   z.object({ effect: z.literal('goAhead') }), // the work prompt into the plan's chat
   z.object({ effect: z.literal('planChange'), text: z.string() }),
+  z.object({ effect: z.literal('stronger'), again: z.boolean() }), // the chat carries on, on the model it asked for
   z.object({ effect: z.literal('answer'), text: z.string() }), // the owner's answer into the chat that asked
+  z.object({ effect: z.literal('steer'), text: z.string() }), // what the owner said after the hand-over, to its chat
+  z.object({ effect: z.literal('endReview') }), // the review that goes on, the companion's or the agent's own chat
   z.object({ effect: z.literal('split') }), // the later parts of a split plan become sub-issues on Docket
   z.object({ effect: z.literal('prReady') }), // the draft PR out of draft
   z.object({ effect: z.literal('startReview') }), // to the companion, or the agent's own review chat (again after a fix)
@@ -112,6 +122,13 @@ const owe = (effect: Effect | Owed) => ({ type: 'owe' as const, params: effect }
 // the go-ahead, and the split of a plan that has parts
 const GO_AHEAD = [owe({ effect: 'goAhead' }), owe(({ context }) => (context.split ? { effect: 'split' } : null))];
 const ANSWER = owe(({ event }) => ({ effect: 'answer', text: event.type === 'answered' ? (event.text ?? '') : '' }));
+const STEER = owe(({ event }) =>
+  event.type === 'steered' && event.text ? { effect: 'steer', text: event.text } : null,
+);
+// back to a fix, its rounds counted anew; the change is reviewed like any other before it can merge
+const STEERED = {
+  steered: { target: 'fixing', actions: ['resetRounds', owe({ effect: 'endReview' }), STEER] },
+} as const;
 const STOPPABLE = { stop: { target: 'stopping' }, fail: { target: 'failed' } } as const;
 const REQUEUE = { requeue: { target: 'queued', actions: 'nextAttempt' } } as const;
 const QUESTION = (from: Stage) => ({ target: 'blocked', actions: { type: 'blockFrom', params: { from } } }) as const;
@@ -128,6 +145,12 @@ function watched(stage: Stage) {
       active: {
         on: {
           stalled: { target: 'stuck', actions: 'rememberHold' },
+          asked_stronger: {
+            actions: owe(({ event }) => ({
+              effect: 'stronger',
+              again: event.type === 'asked_stronger' && event.again === true,
+            })),
+          },
           handed: [
             {
               guard: 'sendBackLeft',
@@ -242,6 +265,7 @@ export const pipeline = setup({
     rememberVerdict: assign({ verdict: ({ event }) => (event.type === 'reviewed' ? event.verdict : '') }),
     rememberHold: assign({ hold: ({ event }) => (event.type === 'stalled' ? event.why : '') }),
     clearHold: assign({ hold: '' as const }),
+    countReview: assign({ reviews: ({ context }) => context.reviews + 1 }),
     countRound: assign({ rounds: ({ context }) => context.rounds + 1 }),
     resetRounds: assign({ rounds: 0 }),
     freshTries: assign({ sendBacks: 0, reminders: 0, continues: 0, hold: '' as const }),
@@ -251,10 +275,11 @@ export const pipeline = setup({
     holdRestart: assign({ hold: 'restart' }),
     countHalt: assign({ halts: ({ context }) => context.halts + 1, checks: 0 }),
     countCheck: assign({ checks: ({ context }) => context.checks + 1 }),
-    rememberHaltWhy: assign({ haltWhy: ({ event }) => ('why' in event ? event.why.slice(0, 300) : '') }),
+    rememberHaltWhy: assign({ haltWhy: ({ event }) => ('why' in event ? clipWords(event.why, 300) : '') }),
     nextAttempt: assign({
       attempt: ({ context }) => context.attempt + 1,
       rounds: 0,
+      reviews: 0,
       verdict: '',
       blockedFrom: null,
       halts: 0,
@@ -273,6 +298,7 @@ export const pipeline = setup({
     settings: input.settings,
     attempt: input.attempt ?? 1,
     rounds: 0,
+    reviews: 0,
     blockedFrom: null,
     verdict: '',
     risky: false,
@@ -333,7 +359,13 @@ export const pipeline = setup({
         ...STOPPABLE,
       },
     },
-    pr_open: { on: { review_started: { target: 'reviewing', actions: owe({ effect: 'startReview' }) }, ...STOPPABLE } },
+    pr_open: {
+      on: {
+        review_started: { target: 'reviewing', actions: owe({ effect: 'startReview' }) },
+        steered: { target: 'working', actions: STEER }, // its PR is not out of draft yet: handed over again
+        ...STOPPABLE,
+      },
+    },
     reviewing: {
       ...watched('reviewing'),
       on: {
@@ -347,15 +379,18 @@ export const pipeline = setup({
           { target: 'blocked', actions: ['rememberVerdict', { type: 'blockFrom', params: { from: 'reviewing' } }] },
         ],
         review_fallback: { actions: owe({ effect: 'startReview' }) },
+        moved: { actions: ['countReview', owe({ effect: 'startReview' })] }, // a push during the agent's own review
         question: QUESTION('reviewing'),
+        ...STEERED,
         ...STOPPABLE,
       },
     },
     fixing: {
       ...watched('fixing'),
       on: {
-        fixed: { target: 'reviewing', actions: owe({ effect: 'startReview' }) },
+        fixed: { target: 'reviewing', actions: ['countReview', owe({ effect: 'startReview' })] },
         question: QUESTION('fixing'),
+        merged: { target: 'merged' }, // a merge that was on its way as its owner said something new
         ...STOPPABLE,
       },
     },
@@ -364,10 +399,19 @@ export const pipeline = setup({
         merge_answer: [{ guard: 'mergeYes', target: 'merging', actions: owe({ effect: 'merge' }) }, {}], // a no leaves it open
         auto_merge: { guard: 'mayAutoMerge', target: 'merging', actions: owe({ effect: 'merge' }) },
         merged: { target: 'merged' },
+        moved: { target: 'reviewing', actions: ['countReview', owe({ effect: 'startReview' })] },
+        ...STEERED,
         ...STOPPABLE,
       },
     },
-    merging: { on: { merged: { target: 'merged' }, merge_failed: { target: 'merge_ok' }, fail: { target: 'failed' } } },
+    merging: {
+      on: {
+        merged: { target: 'merged' },
+        merge_failed: { target: 'merge_ok' },
+        ...STEERED,
+        fail: { target: 'failed' },
+      },
+    },
     merged: { type: 'final' },
     blocked: {
       on: {
@@ -377,6 +421,13 @@ export const pipeline = setup({
           { guard: 'fromPlanning', target: 'planning', actions: ANSWER },
           { guard: 'fromFixing', target: 'fixing', actions: ANSWER },
           { target: 'working', actions: ANSWER },
+        ],
+        // the same way, with nothing to tell the chat
+        went_on: [
+          { guard: 'fromReview', target: 'fixing', actions: 'resetRounds' },
+          { guard: 'fromPlanning', target: 'planning' },
+          { guard: 'fromFixing', target: 'fixing' },
+          { target: 'working' },
         ],
         ...STOPPABLE,
       },
@@ -400,6 +451,7 @@ export const SavedRun = z.looseObject({
   halt: z.enum([...HaltShown.options, 'halting']).optional(),
   stuck: z.literal(true).optional(),
   context: PipelineContext.partial({
+    reviews: true,
     halts: true,
     checks: true,
     haltWhy: true,
@@ -437,6 +489,7 @@ export function save(snapshot: PipelineSnapshot): SavedRun {
 
 export function restore(saved: SavedRun): PipelineSnapshot {
   const context = PipelineContext.parse({
+    reviews: saved.context.rounds, // saved before it was counted: its hand-overs were named after the rounds
     halts: 0,
     checks: 0,
     haltWhy: '',

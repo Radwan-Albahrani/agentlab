@@ -1,5 +1,15 @@
 import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
-import { fakeKeyboard, isPhone, keyboard, menuItem, sheetsSettled, shots, toast } from '#tests/web/support/e2e.ts';
+import {
+  asksAll,
+  fakeKeyboard,
+  isPhone,
+  keyboard,
+  menuItem,
+  sheetsSettled,
+  shots,
+  toast,
+  pageErrors,
+} from '#tests/web/support/e2e.ts';
 
 // Docket over each hub's own real Docket service (tests/docket/support/instance.ts), seeded with: Engineering (ENG), the
 // admin's team board with sara a member and agent admin working two issues (a plan and a merge wait on the admin, a
@@ -34,14 +44,15 @@ async function reset(request: APIRequestContext, empty = false) {
 }
 
 async function fresh(page: Page, empty = false, mine = false) {
-  const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(e.message));
+  const errors = pageErrors(page);
   await reset(page.request, empty);
   if (!mine) await allIssues(page);
   return errors;
 }
 
 // the worker's other specs read this hub's Docket as seeded (Needs you, the menu): put back what a test changed
+// a handler passing a request through to the hub may still run as the test ends: let it finish before the page goes
+test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
 test.afterEach(({ request }) => reset(request));
 
 // A board opens on the person's own issues (Assigned to me); these tests start from All, until a view is picked.
@@ -380,11 +391,15 @@ test('a private board is its owner’s alone: an admin sees how much is on it, n
   await sara.context.close();
 });
 
-test('no board yet: what a board is, and the ways to start one @one-theme', async ({ page }) => {
+test('a new person has an Agents board; with it archived, the ways to start one @one-theme', async ({ page }) => {
   const errors = await fresh(page, true);
   await page.goto('/docket');
   const main = page.getByRole('main');
-  await expect(main.getByText('No boards yet')).toBeVisible();
+  await expect(main.getByRole('heading', { level: 1 })).toHaveText('Agents');
+  await expect(main.getByRole('img', { name: 'Agents’ board' })).toBeVisible();
+  await more(page, 'Archive board…');
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Archive' }).click();
+  await expect(main.getByText('No boards', { exact: true })).toBeVisible();
   await expect(main.getByRole('button', { name: 'Import from Linear' })).toBeVisible();
   await main.getByRole('button', { name: 'New private board' }).click();
   const made = page.getByRole('dialog', { name: 'New board' });
@@ -728,6 +743,7 @@ for (const phone of [false, true]) {
       await expect(page.getByRole('main').getByRole('button', { name: 'Resume' })).toBeVisible();
       if (shots) await page.screenshot({ path: `${shots}/issue-resume-${width}-${theme}.png`, fullPage: true });
     }
+    await asksAll(page);
     await page.route(/\/api\/overview$/, async (route) => {
       const res = await route.fetch();
       await route.fulfill({ response: res, json: { ...((await res.json()) as object), needs: [] } });
@@ -832,6 +848,57 @@ for (const width of [390, 320])
     await expect(page).toHaveURL(/\/docket\/ENG$/);
     await expect(page.getByRole('navigation', { name: 'Places' })).toBeVisible();
     expect(errors).toEqual([]);
+  });
+
+const bottom = (box: { y: number; height: number } | null) => (box ? box.y + box.height : 0);
+
+for (const width of [390, 320])
+  test(`a phone at ${width}: the Status sheet shows no shortcut keys, and reaches the screen's foot though iOS still reports a keyboard that is gone @phone @keyboard`, async ({
+    page,
+  }, info) => {
+    test.skip(!isPhone(info));
+    await fresh(page);
+    await fakeKeyboard(page);
+    await page.setViewportSize({ width, height: 812 });
+    await open(page, undefined, '/docket/ENG-1');
+    const composer = page.getByRole('region', { name: 'Comment on the issue' });
+    await expect(composer).toBeVisible();
+    const sheet = page.getByRole('dialog', { name: 'Status' });
+    const openSheet = async () => {
+      await page
+        .getByRole('main')
+        .getByRole('button', { name: /^Status/ })
+        .first()
+        .tap();
+      await expect(sheet.getByRole('button', { name: 'Backlog', exact: true })).toBeVisible();
+    };
+    // its box once it rests
+    const rested = async () => {
+      let was = '';
+      await expect
+        .poll(async () => {
+          const now = JSON.stringify(await sheet.boundingBox());
+          const still = now === was;
+          was = now;
+          return still;
+        })
+        .toBe(true);
+      return was;
+    };
+    await openSheet();
+    const usual = await rested();
+    if (shots) await page.screenshot({ path: `${shots}/status-sheet-usual-${width}-${info.project.name}.png` });
+    await sheet.getByRole('button', { name: 'Cancel', exact: true }).tap();
+    await expect(sheet).toBeHidden();
+    await page.evaluate(() => {
+      // the smaller viewport stays reported, with no keyboard drawn and no field in focus
+      (window as unknown as { testKeyboard: (px: number) => void }).testKeyboard(200);
+      document.querySelector('[data-test-keyboard]')?.remove();
+    });
+    await expect.poll(async () => Math.round(bottom(await composer.boundingBox()))).toBe(812);
+    await openSheet();
+    expect(await rested()).toBe(usual);
+    if (shots) await page.screenshot({ path: `${shots}/status-sheet-${width}-${info.project.name}.png` });
   });
 
 test('a desktop row hovered keeps its swipe actions out of sight: its own Agent chip and status mark stay in reach @one-theme', async ({
@@ -948,3 +1015,37 @@ for (const phone of [false, true]) {
     expect(errors).toEqual([]);
   });
 }
+
+test('a card a chat is on says so on the board and opens the chat, with no run controls', async ({ page }, info) => {
+  const errors = await fresh(page);
+  const theme = info.project.name.endsWith('dark') ? 'dark' : 'light';
+  await page.addInitScript(() => {
+    localStorage.setItem('docket.saved-view.ADM', 'all');
+  });
+  const said = await page.request.post(`${docketOf(info.project.use.baseURL ?? '')}/test/chat`, {
+    data: { title: 'Renew the example.com domain before Friday' },
+  });
+  expect(said.ok()).toBe(true);
+  for (const width of [390, 320, 1440]) {
+    await page.setViewportSize({ width, height: width < 700 ? 844 : 900 });
+    // a phone's board has one layout; a desktop picks between three
+    for (const layout of width < 700 ? [undefined] : (['To do', 'Board', 'List'] as const)) {
+      await open(page, layout, '/docket/ADM');
+      await expect(
+        page
+          .getByRole('main')
+          .getByText(/chat is on it/i)
+          .first(),
+      ).toBeVisible();
+      const name = layout?.replace(' ', '-').toLowerCase() ?? 'phone';
+      if (shots) await page.screenshot({ path: `${shots}/chat-${name}-${width}-${theme}.png` });
+    }
+    await open(page, undefined, '/docket/ADM-1');
+    const panel = page.getByRole('main').getByRole('region', { name: 'A chat is on it' });
+    await expect(panel.getByRole('button', { name: 'Open chat' })).toBeVisible();
+    await expect(page.getByRole('main').getByRole('button', { name: /^(Start now|Stop)$/ })).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if (shots) await page.screenshot({ path: `${shots}/chat-issue-${width}-${theme}.png`, fullPage: true });
+  }
+  expect(errors).toEqual([]);
+});

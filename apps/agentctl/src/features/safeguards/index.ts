@@ -22,6 +22,7 @@ export type { SafeguardsUnits } from './units.service.ts';
 export type { SafeguardsWslhost } from './wslhost.service.ts';
 
 export * as earlyoom from './utils/earlyoom.ts';
+export * as memguard from './utils/memguard.ts';
 export * as safeguards from './utils/safeguards.ts';
 export * as storagegc from './utils/storagegc.ts';
 export * as wslhost from './utils/wslhost.ts';

@@ -257,7 +257,7 @@ function onAnotherApp(owner: string): string {
   if (apps.length < 2) return '';
   return (
     ` To reach someone on another chat app (${apps.map((a) => `"${a}"`).join(', ')}), add "on":` +
-    ` {"to": "Omar", "on": "whatsapp"}; on WhatsApp the message goes out as ${owner}'s own number and you only` +
+    ` {"to": "Idris", "on": "whatsapp"}; on WhatsApp the message goes out as ${owner}'s own number and you only` +
     ' see their answer if they use its Reply on it. Without "on", a person is found in the owner\'s people list and the' +
     ' message goes to the app this task is on if they are there, else where they last talked, else their only app (the' +
     ' receipt says which); when it can\'t tell, it asks you to write "on", or "person:<id>" as "to" for one of several' +
@@ -285,7 +285,7 @@ export function sending(
     `\n"owner" (where listed above) posts only to ${owner}, privately, and never reaches anyone else. "thread" posts` +
     " in this conversation's own thread: everyone who reads that thread reads it, so it is private only where the list" +
     ' above says it is. To message someone else, "to" is their name, id, @mention or email address. A mention in a message you read comes with' +
-    ' its id, "@Omar Hejazi (U087YF7QHKR)": write that id (or the @mention) as "to" to reach exactly that person.' +
+    ' its id, "@Idris Haddad (U0000000003)": write that id (or the @mention) as "to" to reach exactly that person.' +
     ' When a name matches several people, the refusal lists each with its id: write the id.' +
     onAnotherApp(owner) +
     `\nFiles: any message can carry them, whoever it is to. Save each file in ${box}/ first, then list just` +
@@ -297,10 +297,17 @@ export function sending(
     ' failed (the upload) or withheld (the message never went).' +
     ` When ${owner} asks to approve a reply to someone first, send it with "approve": true: it waits for ${owner}'s` +
     " Send as is, Change it or Don't reply, in the thread and in Needs you, and nothing goes until they choose." +
+    `\nWhen ${owner} writes to you in T3 itself, not through ${config.NAME}, answer them there in your last words: a` +
+    ' question ("find out why", "check this") is for them, never a reason to post, whatever the turns before it' +
+    ' did. Send, post, edit or delete something others read only when that message tells you to, and add "asked":' +
+    ' "<their exact words that say so>" to the item: it goes at once. Without them it waits for their yes in their' +
+    ' private chat, and the receipt says so.' +
     '\nWrite messages the way people talk there:' +
     ` short, clear, friendly. ${RULE} It is ${today}` +
     ' now.' +
     more +
+    `\n- {"type": "delete", "id": "<the message's id in receipts.json>"}: takes back a message you sent, wherever it` +
+    ` went, with its files, when ${owner} asks. Never say you can't delete one.` +
     '\n- {"type": "review", "prs": ["<pull request or stack links>"]}: when someone asks for pull requests to be' +
     ` reviewed (only links, or "review these"), hand them to ${config.NAME}'s PR review instead of reviewing them here:` +
     ' each gets its own full review (a stack: its PRs one at a time, from the bottom), and whoever asked follows' +

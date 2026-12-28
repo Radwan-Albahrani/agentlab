@@ -78,7 +78,7 @@ describe('mentions', () => {
   });
 
   test('as the Python board read them: any script’s letters are word characters, a trailing dash stays', () => {
-    expect(handlesIn('é@omar')).toEqual([]);
+    expect(handlesIn('é@idris')).toEqual([]);
     expect(handlesIn('@sára hello')).toEqual(['sára']);
     expect(handlesIn('end with @dash- and @dots...')).toEqual(['dash-', 'dots']);
   });

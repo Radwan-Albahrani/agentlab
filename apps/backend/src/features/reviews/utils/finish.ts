@@ -1,6 +1,7 @@
 // How a review ends and how the batch follows its reviews there: each entry closed on the card and in the thread, the
 // colleague who asked told, the one reminder to a chat that ended without handing the review over, reviews that run again
 // after their batch ended, and the batch's wrap-up. What each message says is the review view's (view.ts).
+import { longWaitNote, waitedLong, waitingWords } from '@agentlab/core/bridge';
 import { prUrl } from '@agentlab/core/pull-rules';
 import { stamp } from '@agentlab/platform/utils/time';
 import { aimAt, chat } from '@/features/channels/index.ts';
@@ -16,11 +17,14 @@ import {
   endedBatches,
   entryOfTask,
   keepEnded,
+  PAUSED_WHY,
+  superseded,
   threadOf,
   verdictOf,
 } from './batch.ts';
+import { handOn, REPLACED, REPLACED_BY } from './replace.ts';
 import { show, statusLine } from './card.ts';
-import { COMP, keyOf, log, machine, prompts, reviewOf, save, send, state, taskOf, tasksIn } from './host.ts';
+import { COMP, keyOf, log, machine, prompts, reviewOf, save, send, state, taskOf, tasks, tasksIn } from './host.ts';
 import { transition } from './lifecycle.ts';
 import { tell, tellOwner } from './tell.ts';
 import { now } from './lookup.ts';
@@ -56,13 +60,28 @@ export async function finish(
   by = 'system',
 ): Promise<void> {
   if (!e.state) transition(e, 'reviewing', { note: 'run again from its thread' }); // a re-run from the thread after its batch ended: its own entry
-  transition(e, verdict, { actor: by, note: detail, link: link || e.url });
+  const replaced = verdict === 'stopped' && Boolean(e.replaced_by);
+  if (replaced) [detail, by] = [REPLACED, REPLACED_BY];
+  else delete e.replaced_by; // it ended on its own
+  transition(e, verdict, { actor: by, note: detail, link: link || e.url, replaced });
   Object.assign(e, { detail, link: link || e.url, ended: now() });
   const t = taskOf(e.task ?? '');
   if (verdict !== 'asked' && t?.thread) {
     // its checkouts go now (a question keeps them)
     const res = await t3.release(t.thread);
     if (!res.ok) log.warn('worktree release failed:', e.id, t3.replyText(res));
+  }
+  if (replaced && t) t.closed = `Replaced: ${REPLACED}`;
+  delete e.on;
+  delete e.on_long;
+  const next = replaced ? await handOn(e) : null;
+  // the newer review may have ended already: those moved to it hear that end
+  if (next && verdictOf(next.to)) {
+    for (const a of next.moved) {
+      a.told = next.to.state;
+      await chat.react(a.channel, a.ts, 'eyes', true);
+      await tellAsker(next.to, a);
+    }
   }
   const asked = e.asked;
   delete e.asked;
@@ -81,15 +100,18 @@ export async function finish(
   if (where === null && b) {
     await show(b);
     // a live batch of one says it in its done message; an ended batch's wrap-up is already out
-    if ((b.prs ?? []).length > 1 || b !== batch()) where = [b.channel ?? '', threadOf(b)];
+    if (standingOf(b).length > 1 || b !== batch()) where = [b.channel ?? '', threadOf(b)];
   }
-  if (where && verdict !== 'asked') {
-    // a question is its own message
-    const [title, md, note] = endedLine(e, b?.prs ?? []);
+  if (where && verdict !== 'asked' && !replaced) {
+    // a question is its own message, and a replaced review's end is the newer one's to tell
+    const [title, md, note] = endedLine(e, b ? standingOf(b) : []);
     await tell(where[0], where[1], null, title, md, note, keyOfEntry(e));
   }
   save();
 }
+
+// The batch's reviews that were not replaced by a newer one.
+const standingOf = (b: ReviewBatch): ReviewEntry[] => (b.prs ?? []).filter((e) => !superseded(e));
 
 // The colleague who asked hears how it ended, in their thread; what went wrong stays with the owner.
 async function tellAsker(e: ReviewEntry, asker: Asker): Promise<void> {
@@ -182,6 +204,27 @@ export function rerunOf(k: string): ReviewEntry | null {
   return e;
 }
 
+// What a running review's quiet chat waits for, on its card; after a long wait its owner hears of it once. An agent
+// that can't be read now leaves the card as it was: that says nothing of the review. True when the card changed.
+async function sayWait(b: ReviewBatch, e: ReviewEntry, t: Task): Promise<boolean> {
+  let waiting: ReturnType<typeof tasks.holdingFor>;
+  try {
+    waiting = tasks.holdingFor(t, await t3.snapshot(t.thread, t.seen));
+  } catch {
+    return false;
+  }
+  const on = waiting ? waitingWords(waiting) : undefined;
+  if (waiting && !e.on_long && waitedLong(waiting, Date.now())) {
+    e.on_long = true;
+    await tellOwner(b.channel ?? '', threadOf(b), `Still reviewing ${short(e.id ?? '')}`, longWaitNote(waiting));
+  }
+  if (!waiting) delete e.on_long;
+  if (on === e.on) return false;
+  if (on) e.on = on;
+  else delete e.on;
+  return true;
+}
+
 // A review its batch had as stopped that went on and published its verdict anyway (publish set its counts, then
 // refused the verdict): the verdict stands, and the card, the thread, who asked and the author hear it now.
 async function finishPublished(e: ReviewEntry, t: Task): Promise<void> {
@@ -240,6 +283,7 @@ export async function reopen(b: ReviewBatch, e: ReviewEntry): Promise<void> {
   delete e.detail;
   delete e.link;
   delete e.ended;
+  delete e.replaced_by;
   if (was === 'asked') return; // the owner answered its question: the run goes on as before
   const [repo = '', number = ''] = (e.id ?? '').split('#');
   const [title, md] = backOnIt(e, e.url || prUrl({ repo, number: Number(number) }));
@@ -251,8 +295,6 @@ export async function reopen(b: ReviewBatch, e: ReviewEntry): Promise<void> {
   save();
 }
 
-const PAUSED_WHY: Readonly<Record<string, WaitWhy>> = { limit: 'limit', signin: 'sign_in', slot: 'slot' };
-
 // Follow batch b's reviews: reopen the ones that run again, keep the running ones' states current, and end the ones
 // whose chat stopped; true when the card changed.
 async function followBatch(b: ReviewBatch): Promise<boolean> {
@@ -263,8 +305,9 @@ async function followBatch(b: ReviewBatch): Promise<boolean> {
       await reopen(b, e);
       changed = true;
     }
-    const stopped = e.state === 'stopped';
-    if (stopped && e.counts && t && !machine.running(t) && machine.outcome(t) !== 'stopped') {
+    // ended without its review, then handed one over: it comes back by itself
+    const over = e.state === 'stopped' || e.state === 'failed';
+    if (over && e.counts && t && !machine.running(t) && machine.outcome(t) !== 'stopped') {
       await finishPublished(e, t); // its verdict reached GitHub, but the state machine used to refuse it here
       continue;
     }
@@ -276,7 +319,10 @@ async function followBatch(b: ReviewBatch): Promise<boolean> {
         const until = paused.resumes_at ?? 0; // when it resumes, for the card
         changed =
           transition(e, 'waiting', { why: PAUSED_WHY[paused.why] ?? 'other', ...(until ? { until } : {}) }) || changed;
-      } else changed = transition(e, 'reviewing') || changed;
+      } else {
+        changed = transition(e, 'reviewing') || changed;
+        changed = (await sayWait(b, e, t)) || changed;
+      }
       continue;
     }
     if (t && (await remind(e, t))) continue;
@@ -328,6 +374,6 @@ export async function followEnded(): Promise<void> {
 
 // The batch's one notifying end: top level in the DM for the hub, in the asking thread for a chat.
 export async function wrapUp(b: ReviewBatch): Promise<void> {
-  const [title, md] = wrapUpOf(b.prs ?? []);
+  const [title, md] = wrapUpOf(standingOf(b));
   await tell(b.channel ?? '', b.thread ?? null, null, title, md);
 }

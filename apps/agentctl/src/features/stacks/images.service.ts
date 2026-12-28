@@ -28,6 +28,7 @@ import {
   memberDirsOf,
   needed,
   needsLogin,
+  outputOf,
   parseBuiltFrom,
   parseOnHost,
   PREVIOUS_AGENT,
@@ -37,6 +38,7 @@ import {
   refreshWeek,
   SOURCE_LABEL,
   splitRef,
+  STORE,
   TEMPLATE,
   valkeyImageOf,
   valkeyVersionOf,
@@ -302,7 +304,20 @@ export class StacksImagesService extends Context.Service<StacksImagesService, St
             const args = yield* buildArgs(cfg, name);
             args.push('--label', `${SOURCE_LABEL}=${yield* sourceKey(name, args)}`);
             const before = name === 'agent' ? yield* imageId(image) : '';
-            const cmd = ['docker', 'build', '--progress=plain', '-t', image, '-f', dockerfile, ...KEEP, ...args, REPO];
+            const output = outputOf((yield* util.run(STORE, { check: false }))[1]);
+            const cmd = [
+              'docker',
+              'build',
+              '--progress=plain',
+              '-t',
+              image,
+              '-f',
+              dockerfile,
+              ...output,
+              ...KEEP,
+              ...args,
+              REPO,
+            ];
             const what = `build ${image} from ${DOCKERFILES[name]}`;
             if (plan.dry) yield* plan.change(what, cmd);
             else {

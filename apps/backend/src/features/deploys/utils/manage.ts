@@ -1,5 +1,7 @@
 // The admin's Manage screens' jobs: each one agentctl command, its arguments only ever values the contract checked.
+import { BUILD_SHARE_WORDS } from '@agentlab/core/build-rules';
 import type { Manage } from '@agentlab/core/host';
+import { T3_CHOICE_WORDS } from '@agentlab/core/t3-connect-rules';
 import { capitalize } from '@agentlab/core/text-rules';
 
 function limits(m: { memory?: string | undefined; cpus?: string | undefined }): string[] {
@@ -17,6 +19,23 @@ export function command(m: Manage): [argv: string[], title: string] {
       return m.deleteData
         ? [['agent', 'remove', m.id, '--yes'], `Remove ${m.id} and delete its files`]
         : [['agent', 'remove', m.id, '--keep-data'], `Remove ${m.id} (files kept)`];
+    case 't3.set':
+      return [
+        ['t3', 'set', m.connect, ...(m.id ? ['--agent', m.id] : [])],
+        `T3 Connect for ${m.id ?? 'everyone'}: ${m.connect === 'default' ? 'same as everyone' : T3_CHOICE_WORDS[m.connect].toLowerCase()}`,
+      ];
+    case 'cpus.set':
+      return [
+        ['cpus', 'set', m.cpus],
+        `CPUs for everyone: ${m.cpus === 'auto' ? 'share the machine' : `${m.cpus} each`}`,
+      ];
+    case 'builds.set':
+      return [['builds', 'share', m.share], `Shared builds: ${BUILD_SHARE_WORDS[m.share].title.toLowerCase()}`];
+    case 'http.set':
+      return [
+        ['http', 'set', m.http, ...(m.id ? ['--agent', m.id] : [])],
+        `Plain http for ${m.id ?? 'everyone'}: ${m.http === 'default' ? 'same as everyone' : m.http}`,
+      ];
     case 'storage.set':
       return [
         [

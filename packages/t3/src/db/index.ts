@@ -5,9 +5,11 @@ import { and, desc, eq, inArray, isNull, not, notInArray, or, sql, type SQL } fr
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { Data, Effect } from 'effect';
+import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { errorText } from '@agentlab/platform/utils/text';
-import { Message, Project, Request, Run, Thread } from './schema.ts';
+import { epochMs, HOUR_MS } from '@agentlab/platform/utils/time';
+import { Message, Project, Request, Run, Subagent, Thread } from './schema.ts';
 
 export * from './schema.ts';
 
@@ -49,19 +51,116 @@ export function parentOf(payload: AnySQLiteColumn): SQL<string | null> {
   return sql<string | null>`coalesce(${field(payload, 'lineage.parentThreadId')}, ${field(payload, 'parentThreadId')})`;
 }
 
-// A run with no end time yet, whatever its status says.
+// T3's root-thread index expression, written as the index has it.
+export function rootOf(payload: SQL | AnySQLiteColumn): SQL {
+  return sql`case when json_valid(${payload}) then json_extract(${payload}, '$.lineage.rootThreadId') end`;
+}
+
+// The chats `leads` started, on T3's root-thread index: a worker has its lead's root (one from before lineage has none).
+export function startedBy(payload: AnySQLiteColumn, leads: readonly string[]): SQL {
+  const root = rootOf(payload);
+  const ids = [...leads];
+  const theirs = sql`select ${rootOf(sql`l.payload_json`)} from ${Thread} as l where l.thread_id in ${ids}`;
+  const family = sql`(${root} in ${ids} or ${root} in (${theirs}) or ${root} is null)`;
+  return and(family, inArray(parentOf(payload), ids)) ?? sql`0`;
+}
+
+const REMOTE_MS = 3 * HOUR_MS; // one that goes on longer went away with its machine
+
+export interface RemoteHelper {
+  lead: string;
+  thread: string; // its chat on the other machine, not in this database
+  title: string | null;
+  running: boolean;
+  completedAt: string | null;
+  updatedAt: string | null;
+}
+
+// The helpers `leads` started on linked machines: they have no chat or run here, only T3's task.
+export function remoteHelpers(
+  db: T3,
+  leads: readonly string[],
+  now = Date.now(),
+): Effect.Effect<RemoteHelper[], T3DbError> {
+  const thread = field(Subagent.payload, 'remoteChild.threadId');
+  return Effect.try({
+    try: () =>
+      db
+        .select({
+          lead: Subagent.threadId,
+          thread,
+          title: field(Subagent.payload, 'title'),
+          status: Subagent.status,
+          started: Subagent.startedAt,
+          completedAt: Subagent.completedAt,
+          updatedAt: field(Subagent.payload, 'updatedAt'),
+        })
+        .from(Subagent)
+        .where(
+          and(
+            inArray(Subagent.threadId, [...leads]),
+            eq(Subagent.origin, 'app_owned'),
+            isNull(Subagent.childThreadId),
+            sql`${thread} is not null`,
+          ),
+        )
+        .all()
+        .map(({ status, started, thread: id, ...r }) => ({
+          ...r,
+          thread: id ?? '',
+          running: ['pending', 'running', 'waiting'].includes(status) && now - epochMs(started) < REMOTE_MS,
+        })),
+    catch: dbError,
+  });
+}
+
+// A queued run T3 holds (after a stop, a restart or a failure): it starts only once someone releases it.
+export function isHeld(): SQL {
+  return sql`(${Run.status} = 'queued' and coalesce(${field(Run.payload, 'queueHeld')}, 0) = 1)`;
+}
+
+// A run with no end time yet; a held one is no work under way.
 export function isOpen(): SQL {
-  return isNull(Run.completedAt);
+  return and(isNull(Run.completedAt), sql`${isHeld()} is not true`) ?? sql`0`;
+}
+
+// The condition of T3's partial index of the runs that were executed, as T3 wrote it: SQLite uses the index only for it.
+const EXECUTED = sql.raw(
+  `status <> 'queued' and not (status = 'cancelled' and json_extract(payload_json, '$.startedAt') is null)`,
+);
+
+// isOpen() over every run, on three of T3's indexes: unfinished statuses, then finished ones with no end time (as written).
+export function openAnywhere(): SQL {
+  const unfinished = sql`select rowid from ${Run} where ${or(isNull(Run.status), notInArray(Run.status, SETTLED))}`;
+  const executed = sql`select rowid from ${Run} where ${EXECUTED} and completed_at is null`;
+  const hidden = sql`select rowid from ${Run} where status in ('rolled_back', 'queued', 'cancelled') and status = 'cancelled' and completed_at is null`;
+  return and(sql`${Run}.rowid in (${unfinished} union all ${executed} union all ${hidden})`, isOpen()) ?? sql`0`;
+}
+
+// A run with this status, found on a status index without reading the runs.
+export function hasStatus(status: string): SQL {
+  return sql`${Run}.rowid in (select rowid from ${Run} where ${eq(Run.status, status)})`;
+}
+
+// A run without a finished status, found on a status index without reading the runs.
+export function notFinished(): SQL {
+  return sql`${Run}.rowid in (select rowid from ${Run} where ${notInArray(Run.status, SETTLED)})`;
+}
+
+// A run that ended at `since` or later, but for one cancelled before it began: found on T3's index of the executed
+// runs, so the runs are not all read.
+export function endedSince(since: string): SQL {
+  return sql`${Run}.rowid in (select rowid from ${Run} where ${EXECUTED} and completed_at >= ${since})`;
 }
 
 // A run that has neither an end time nor a finished status.
 export function inProgress(): SQL {
-  return and(isOpen(), notInArray(Run.status, SETTLED)) ?? sql`0`;
+  return and(notFinished(), isOpen()) ?? sql`0`;
 }
 
-// A run with no end time and one of the ACTIVE statuses.
+// A run with no end time and one of the ACTIVE statuses (written out: T3's partial index of them takes no parameters).
 export function isActive(): SQL {
-  return and(isOpen(), inArray(Run.status, ACTIVE)) ?? sql`0`;
+  return and(isOpen(), sql`${Run.status} in (${sql.raw(ACTIVE.map((s) => `'${s}'`).join(', '))})`) ?? sql`0`;
 }
 
 // A chat started through T3's API (subagents, orchestrator workers, companion tasks), not by the owner.
@@ -133,6 +232,23 @@ const openT3 = (path: string, timeoutMs: number) =>
     catch: dbError,
   });
 
+// SQLite's own mark of the database: another value on the same connection once anyone else wrote to it.
+export const dataVersion = (db: T3): Effect.Effect<number, T3DbError> =>
+  Effect.try({
+    try: () => db.get<{ data_version: number }>(sql`pragma data_version`)?.data_version ?? 0,
+    catch: dbError,
+  });
+
+// T3's database as its files last changed: `state` differs after any write, `atMs` is when the last one was made. For an
+// answer kept between two openings of it, which share no data_version.
+export function lastWrite(path: string): { state: string; atMs: number } {
+  const files = [path, `${path}-wal`].map((f) => statSync(f, { throwIfNoEntry: false }));
+  return {
+    state: files.map((f) => (f ? `${f.ino}:${f.size}:${f.mtimeMs}` : '')).join(' '),
+    atMs: Math.max(0, ...files.map((f) => f?.mtimeMs ?? 0)),
+  };
+}
+
 // The owner's most recently active chat that is still open (one they started: never settled, archived, deleted, a
 // worker's, a subagent's or a check's), or ''. Whatever agentlab does on its own may go here, nowhere else.
 export const newestOwnerChat = (db: T3, checks: string): Effect.Effect<string, T3DbError> =>
@@ -141,7 +257,14 @@ export const newestOwnerChat = (db: T3, checks: string): Effect.Effect<string, T
       const row = db
         .select({ id: Thread.threadId })
         .from(Thread)
-        .where(and(isLive(checks), eq(field(Thread.payload, 'createdBy'), 'user'), sql`coalesce(${isWorker()}, 0) = 0`))
+        .where(
+          and(
+            isNull(Thread.archivedAt), // the column: T3's index of the open chats, newest first, is by it
+            isLive(checks),
+            eq(field(Thread.payload, 'createdBy'), 'user'),
+            sql`coalesce(${isWorker()}, 0) = 0`,
+          ),
+        )
         .orderBy(desc(Thread.updatedAt))
         .limit(1)
         .get();

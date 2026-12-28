@@ -1,7 +1,8 @@
 // The agent's runtime routes as the hub, the host and the companions call them: each decodes, asks T3 and answers in
 // agentlab's shape; a T3 that was never run answers its empty values.
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync } from 'node:fs';
+import { Database } from 'bun:sqlite';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { mkdirSync, utimesSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { runtime } from '@agentlab/core/runtime';
 import { marked } from '@agentlab/platform/review/brief';
@@ -9,17 +10,23 @@ import { useContracts } from '@agentlab/platform/rpc/fastify';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { chatsRoutesOf } from '#tests/support/accounts/layers.ts';
 import { testCtx, type TestCtx } from '#tests/support/accounts/agent.ts';
-import { writeMessages, writeRuns, writeThreads } from '#tests/support/accounts/t3-fixture.ts';
+import {
+  writeMessages,
+  writeProjects,
+  writeRuns,
+  writeThreads,
+  writeTurns,
+} from '#tests/support/accounts/t3-fixture.ts';
 
 const stops: (() => unknown)[] = [];
 afterEach(async () => {
   for (const stop of stops.splice(0)) await stop();
 });
 
-async function served(ctx: TestCtx) {
+async function served(ctx: TestCtx, db?: Parameters<typeof chatsRoutesOf>[2]) {
   const app: FastifyInstance = Fastify();
   useContracts(app);
-  const { runtime } = chatsRoutesOf(ctx, () => Promise.resolve([]));
+  const { runtime } = chatsRoutesOf(ctx, () => Promise.resolve([]), db);
   runtime.owner(app);
   runtime.companion(app);
   await app.ready();
@@ -38,9 +45,59 @@ describe('a T3 that never ran', () => {
     expect(await call('GET', runtime.inflight.path)).toEqual({ status: 200, body: { runs: [] } });
     expect(await call('GET', runtime.projects.path)).toEqual({ status: 200, body: { projects: [] } });
     expect(await call('GET', runtime.worktrees.path)).toEqual({ status: 200, body: { known: false, trees: {} } });
+    expect(await call('GET', runtime.sessions.path)).toEqual({
+      status: 200,
+      body: { known: false, sessions: [], own: [], helpers: [] },
+    });
     const live = await call('GET', runtime.activity.path);
     expect(live.status).toBe(200);
     expect(live.body).toMatchObject({ environment: '', newest: '', running: 0 });
+  });
+});
+
+describe('what the agent is doing', () => {
+  test('is read again only once T3 wrote to its database, at once then', async () => {
+    const ctx = testCtx();
+    const db = ctx.paths.t3Db;
+    mkdirSync(dirname(db), { recursive: true });
+    const at = '2026-12-01T10:00:00.000Z';
+    writeThreads(db, [{ id: 'lead', updated: at, deleted: null, createdBy: 'user' }]);
+    writeProjects(db, []);
+    writeTurns(db, [], []);
+    writeMessages(db, []);
+    const asked = { id: 'r1', thread: 'lead', requested: at };
+    writeRuns(db, [{ ...asked, status: 'running', completed: null }]);
+    const { call } = await served(ctx);
+    const running = async () => (await call('GET', runtime.activity.path)).body['running'];
+    const queries = spyOn(Database.prototype, 'query');
+    expect(await running()).toBe(1);
+    queries.mockClear();
+    expect(await running()).toBe(1);
+    expect(queries.mock.calls.length).toBeGreaterThan(0); // just written: its answer is not kept yet
+    utimesSync(db, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000)); // T3 quiet for a minute
+    expect(await running()).toBe(1);
+    queries.mockClear();
+    expect(await running()).toBe(1);
+    expect(queries.mock.calls.length).toBe(0);
+    writeRuns(db, [{ ...asked, status: 'interrupted', completed: at }]);
+    expect(await running()).toBe(0);
+  });
+});
+
+describe('the changes feed', () => {
+  test('answers once something was written since what the caller saw, and holds otherwise', async () => {
+    const ctx = testCtx();
+    mkdirSync(dirname(ctx.paths.t3Db), { recursive: true });
+    writeProjects(ctx.paths.t3Db, []);
+    // of the Accounts app's database only its path is read here
+    const { call } = await served(ctx, { $client: { filename: '' } } as Parameters<typeof chatsRoutesOf>[2]);
+    const changed = async (seen: string, waitS: number) =>
+      (await call('POST', runtime.changed.path, { seen, waitS })).body['state'] as string;
+    const first = await changed('', 0);
+    expect(await changed(first, 0)).toBe(first);
+    const held = changed(first, 5);
+    utimesSync(ctx.paths.t3Db, new Date(), new Date(Date.now() + 1000)); // T3 wrote
+    expect(await held).not.toBe(first);
   });
 });
 

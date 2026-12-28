@@ -1,5 +1,13 @@
 // Which queued heavy jobs may start now; with nothing running, the next job always starts.
-import { ADMIT_GAP_MS, AGENT_HEADROOM_MB, MEMORY_PRESSURE_MAX, POOL_HEADROOM_MB } from './settings.ts';
+import type { HoldReason } from '@agentlab/platform/requests/spool';
+import {
+  ADMIT_GAP_MS,
+  AGENT_HEADROOM_MB,
+  LIGHT_MB,
+  MEMORY_PRESSURE_MAX,
+  OTHERS_TURN_MS,
+  POOL_HEADROOM_MB,
+} from './settings.ts';
 
 export interface ThrottleJob {
   agent: string;
@@ -12,7 +20,9 @@ export interface ThrottleJob {
   admitted: boolean;
   rssMb: number;
   estimateMb: number;
-  known: boolean; // a measured peak exists for this signature
+  known: boolean; // a measured peak exists for this signature, or its tool never reports one
+  review?: boolean; // asked for by a review's chat
+  heldBy?: HoldReason; // set by toAdmit on a job it leaves waiting
 }
 
 export type MemoryUse = [used: number, limit: number]; // MB
@@ -58,33 +68,82 @@ function fairOrder(queued: ThrottleJob[], running: ThrottleJob[]): ThrottleJob[]
   return order;
 }
 
+// Reviews' jobs first, with those of other chats that have waited OTHERS_TURN_MS, then the rest.
+function reviewsFirst(queued: ThrottleJob[], running: ThrottleJob[], now: number): ThrottleJob[] {
+  const due = (job: ThrottleJob): boolean => job.review === true || now - job.created >= OTHERS_TURN_MS;
+  const first = fairOrder(queued.filter(due), running);
+  const rest = queued.filter((job) => !due(job));
+  return [...first, ...fairOrder(rest, [...running, ...first])];
+}
+
+// A job known to need little memory: it starts without waiting out ADMIT_GAP_MS.
+export const isLight = (job: ThrottleJob): boolean => job.known && job.estimateMb <= LIGHT_MB;
+
+export interface Pressure {
+  memory: number;
+  io: number;
+  cpu: number;
+}
+
 // pool: [used, limit] MB; agents: {agent: [used, limit], or undefined while it isn't running}; the jobs to start now.
 export function toAdmit(
   jobs: ThrottleJob[],
   pool: MemoryUse,
   agents: ReadonlyMap<string, MemoryUse | undefined>,
-  memoryPressure: number,
-  ioPressure: number,
-  ioPressureMax: number,
+  pressure: Pressure,
+  max: { io: number; cpu: number },
   sinceLastStartMs: number,
+  now = Date.now(),
 ): ThrottleJob[] {
   const running = jobs.filter((j) => j.admitted);
-  if (running.length && (ioPressure > ioPressureMax || sinceLastStartMs < ADMIT_GAP_MS)) return [];
+  const queued = jobs.filter((j) => !j.admitted);
+  // Pressure holds a job only while one it gives way to runs: any job, or for a review's only another review's, so a
+  // review never waits for pressure other chats cause.
+  const waitsFor = (job: ThrottleJob): ThrottleJob[] => (job.review ? running.filter((j) => j.review) : running);
+  const tooSoon = running.length > 0 && sinceLastStartMs < ADMIT_GAP_MS;
   const free = freeRoom(running, pool, agents);
   const measuring = new Set(running.filter((j) => !j.known).map((j) => j.signature));
   const heldAgents = new Set<string>();
   const admitted: ThrottleJob[] = [];
-  for (const job of fairOrder(
-    jobs.filter((j) => !j.admitted),
-    running,
-  )) {
-    if (heldAgents.has(job.agent) || (!job.known && measuring.has(job.signature))) continue;
+  let blocked: HoldReason | undefined; // holds the whole queue from here on
+  for (const job of reviewsFirst(queued, running, now)) {
+    if (pressure.io > max.io && waitsFor(job).length) {
+      job.heldBy = 'disk pressure';
+      continue;
+    }
+    if (blocked) {
+      job.heldBy = blocked;
+      continue;
+    }
+    if (heldAgents.has(job.agent)) {
+      job.heldBy = 'agent memory';
+      continue;
+    }
+    // only while a heavy job runs, so work always moves; light jobs pass
+    if (pressure.cpu > max.cpu && !isLight(job) && waitsFor(job).some((j) => !isLight(j))) {
+      job.heldBy = 'processor pressure';
+      continue;
+    }
+    if (tooSoon && !isLight(job)) {
+      job.heldBy = 'the gap between starts';
+      continue;
+    }
+    if (!job.known && measuring.has(job.signature)) {
+      job.heldBy = 'a first run of the same command';
+      continue;
+    }
     const idle = !running.length && !admitted.length;
-    if (admitted.length) break; // one start at a time; the next waits out ADMIT_GAP_MS
-    if (!idle && memoryPressure > MEMORY_PRESSURE_MAX) break;
-    if (!idle && job.estimateMb > (free.get('pool') ?? 0)) break;
+    if (admitted.length)
+      blocked = 'its turn'; // one start at a time; the next waits out ADMIT_GAP_MS
+    else if (!idle && pressure.memory > MEMORY_PRESSURE_MAX) blocked = 'memory pressure';
+    else if (!idle && job.estimateMb > (free.get('pool') ?? 0)) blocked = 'pool memory';
+    if (blocked) {
+      job.heldBy = blocked;
+      continue;
+    }
     if (!idle && job.estimateMb > (free.get(job.agent) ?? 0)) {
       heldAgents.add(job.agent);
+      job.heldBy = 'agent memory';
       continue;
     }
     admitted.push(job);

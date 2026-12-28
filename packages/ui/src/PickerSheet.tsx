@@ -12,8 +12,11 @@ import { check, press } from './targets';
 
 const styles = stylex.create({
   sheet: { display: 'grid', gap: space.lg, alignContent: 'start', minWidth: 0 },
-  head: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'center', gap: space.md },
+  // the title in the sheet's middle, its button at the end
+  head: { display: 'grid', gridTemplateColumns: '1fr minmax(0, auto) 1fr', alignItems: 'center', gap: space.md },
+  close: { gridColumn: 3, justifySelf: 'end' },
   title: {
+    gridColumn: 2,
     fontFamily: font.sans,
     fontSize: type.headline,
     fontWeight: 600,
@@ -34,8 +37,10 @@ export interface PickItem {
   person?: boolean;
   /** Its mark: a status's circle, a label's dot. */
   icon?: ReactNode;
-  /** A quiet word at the end: a handle, an identifier, a key. */
+  /** A quiet word at the end: a handle, an identifier. */
   hint?: string;
+  /** The key that picks it, shown where there is a keyboard to press it on. */
+  shortcut?: string;
   /** More words it is found by. */
   keywords?: string[];
   /** The header of the group it is listed under. */
@@ -88,6 +93,7 @@ export function PickerSheet({
           i.label.toLowerCase().includes(words) ||
           i.value.toLowerCase() === words ||
           (i.hint?.toLowerCase().includes(words) ?? false) ||
+          i.shortcut === words ||
           i.keywords?.some((k) => k.toLowerCase().includes(words)),
       )
     : items;
@@ -108,33 +114,36 @@ export function PickerSheet({
     setQuery('');
   };
   const ticked = (v: string) => (multi ? values.includes(v) : v === value);
-  const row = (i: PickItem) => (
-    <Row
-      key={i.value}
-      icon={
-        i.icon ??
-        (i.person || i.avatar !== undefined ? <PersonMark name={i.label} src={i.avatar || undefined} /> : undefined)
-      }
-      title={i.label}
-      trailing={
-        i.hint || ticked(i.value) ? (
-          <span {...stylex.props(styles.end)}>
-            {i.hint && <span {...stylex.props(styles.hint)}>{i.hint}</span>}
-            {ticked(i.value) && <Icon name="check" {...stylex.props(styles.tick)} />}
-          </span>
-        ) : undefined
-      }
-      render={
-        multi
-          ? check(ticked(i.value), () => {
-              pick(i.value);
-            })
-          : press(() => {
-              pick(i.value);
-            })
-      }
-    />
-  );
+  const row = (i: PickItem) => {
+    const hint = i.hint ?? (wide ? i.shortcut : undefined);
+    return (
+      <Row
+        key={i.value}
+        icon={
+          i.icon ??
+          (i.person || i.avatar !== undefined ? <PersonMark name={i.label} src={i.avatar || undefined} /> : undefined)
+        }
+        title={i.label}
+        trailing={
+          hint || ticked(i.value) ? (
+            <span {...stylex.props(styles.end)}>
+              {hint && <span {...stylex.props(styles.hint)}>{hint}</span>}
+              {ticked(i.value) && <Icon name="check" {...stylex.props(styles.tick)} />}
+            </span>
+          ) : undefined
+        }
+        render={
+          multi
+            ? check(ticked(i.value), () => {
+                pick(i.value);
+              })
+            : press(() => {
+                pick(i.value);
+              })
+        }
+      />
+    );
+  };
   const shown = found.slice(0, SHOWN);
   const groups = [...new Set(shown.map((i) => i.group ?? ''))];
   const making = !!onCreate && !!words && !exact;
@@ -234,10 +243,14 @@ export function PickerSheet({
       <SheetContent material="solid" data-perf="sheet">
         <div {...stylex.props(styles.sheet)}>
           <div {...stylex.props(styles.head)}>
-            <SheetTitle {...stylex.props(styles.title)}>{title}</SheetTitle>
-            <Button variant="plain" onClick={close}>
-              {multi ? 'Done' : 'Cancel'}
-            </Button>
+            <SheetTitle {...stylex.props(styles.title)} style={{ paddingTop: 0 }}>
+              {title}
+            </SheetTitle>
+            <span {...stylex.props(styles.close)}>
+              <Button variant="plain" onClick={close}>
+                {multi ? 'Done' : 'Cancel'}
+              </Button>
+            </span>
           </div>
           {list}
         </div>

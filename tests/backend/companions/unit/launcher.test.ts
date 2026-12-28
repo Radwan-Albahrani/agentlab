@@ -163,6 +163,19 @@ test("the template's lock runs on the image's node_modules, from a copy without 
   expect(existsSync(join(dir, 'main.ts'))).toBe(true);
 });
 
+test("the downloads of an install go once the bot runs on the image's node_modules, and stay while it installs", () => {
+  const cached = join(root, 'data', 'bun-cache', 'zod@1.0.0', 'index.js');
+  mkdirSync(join(cached, '..'), { recursive: true });
+  writeFileSync(cached, '');
+  writeFileSync(join(root, 'app', 'bun.lock'), 'a lock of its own');
+  writeFileSync(paths.baseLock, 'something else');
+  new Launcher({ ...paths, bun: '/bin/true' }).prepare();
+  expect(existsSync(cached)).toBe(true);
+  templateLock();
+  new Launcher(paths).prepare();
+  expect(existsSync(join(root, 'data', 'bun-cache'))).toBe(false);
+});
+
 test('a failed install is an error, not a hot loop', async () => {
   writeFileSync(join(root, 'app', 'package.json'), '{"dependencies": {"surely-not-a-real-package-xyz": "0.0.1"}}');
   writeFileSync(join(root, 'app', 'bun.lock'), 'not a lock');

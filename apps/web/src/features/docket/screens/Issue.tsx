@@ -2,7 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useLocation, useParams } from 'react-router';
 import { ApiError } from '@/shared/api/client';
 import { openOutside } from '@/shared/api/embed';
-import { errorText } from '@agentlab/core/text-rules';
+import { useOpenT3 } from '@/shared/api/t3';
+import { isT3Link } from '@/shared/utils/t3';
+import { clipWords, errorText, oneLine } from '@agentlab/core/text-rules';
+import type { Tier } from '@agentlab/core/models';
 import {
   useDocketAct,
   useDocketBoard,
@@ -52,8 +55,10 @@ import {
   useNow,
   AgentMark,
   BarButton,
+  ChipMenu,
   FieldRow,
   FormatBar,
+  BoardGlyph,
   GlyphTile,
   Inline,
   link,
@@ -61,6 +66,7 @@ import {
   PersonMark,
   PickerSheet,
   PinnedComposer,
+  press,
   SendButton,
   RowMenu,
   say,
@@ -102,6 +108,7 @@ import { Editor, FORMAT_KEYS, Prose, type EditorHandle, type Upload } from '@/fe
 import { LabelDot, LabelPill, PriorityIcon, StatusMark } from '@/features/docket/components/IssueMarks';
 import { Markdown } from '@/shared/components/Markdown';
 import { RunLine, RunSteps, Waits } from '@/features/docket/components/IssueCard';
+import { MergedWork } from './MergedWork';
 import { useShell, type IssuePreset } from '@/shared/hooks/shell';
 import { useBack } from '@/shared/hooks/history';
 import { actorMark, IssuePick, MoveIssues, moveTargets, PropSheet, useStopFirst, type PickKind } from './picks';
@@ -112,6 +119,7 @@ import { actorMark, IssuePick, MoveIssues, moveTargets, PropSheet, useStopFirst,
 // foot on a phone. A viewer reads it all and comments; the rest stays still.
 
 const ATTACH = { value: 'attach', label: 'Attach an image or a PDF', icon: 'photo' } as const;
+const NOTE_MAX = 200; // a longer note on the run is cut here, and whole behind Details
 
 const ASK: Record<DocketAsk['kind'], { title: string; yes: string; no: string }> = {
   plan: { title: 'The plan waits for your OK', yes: 'Approve the plan', no: 'Not this plan' },
@@ -566,7 +574,7 @@ function Body({
         {/* what waits on the viewer, then the run it is part of */}
         {card.ask && <Decision card={card} d={d} act={act} />}
         <Jobs card={card} d={d} whole={whole} act={act} />
-        {agentBox && <Agent card={card} d={d} canEdit={canEdit} act={act} />}
+        {card.chat ? <ChatPanel card={card} /> : agentBox && <Agent card={card} d={d} canEdit={canEdit} act={act} />}
         <SubIssues card={card} d={d} whole={whole} canEdit={canEdit} act={act} onCreate={create} />
         <Relations card={card} d={d} whole={whole} canEdit={canEdit} act={act} />
         <Links
@@ -630,7 +638,7 @@ function Body({
             items={elsewhere.map((b) => ({
               value: b.key,
               label: b.name,
-              icon: <Icon name={b.kind === 'private' ? 'lock' : 'people'} />,
+              icon: <BoardGlyph linear={b.linear} agents={b.agents} icon={b.kind === 'private' ? 'lock' : 'people'} />,
               group: b.kind === 'private' ? 'Private' : 'Team',
             }))}
             onPick={(key) => {
@@ -690,6 +698,13 @@ function Description({
   );
 }
 
+const BUILD_OPTIONS = [
+  { value: 'plan' as const, label: 'Model as planned' },
+  { value: 'quick' as const, label: 'Quick model' },
+  { value: 'standard' as const, label: 'Standard model' },
+  { value: 'deep' as const, label: 'Strongest model' },
+];
+
 /** What the issue waits on its agent's owner for, decided right here by them (anyone else sees whom it waits on). A
  * merge's yes can be taken back for a few seconds. */
 export function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; act: DocketAct }) {
@@ -698,8 +713,11 @@ export function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; a
   const { undoable } = useFeedback();
   const [state, setState] = useState<'waiting' | 'sending' | 'changing' | 'submitting' | 'failed' | 'other'>('waiting');
   const [error, setError] = useState('');
+  const [build, setBuild] = useState<Tier | 'plan'>('plan');
   if (!a) return null;
   const words = ASK[a.kind];
+  // a plan says who builds it only when there is a model to pick
+  const sized = a.kind === 'plan' && a.text.includes(': built with ');
   const mine = a.to === d.me.email;
   const owner = d.members.find((m) => m.email === a.to)?.name ?? a.to;
   const agent = card.assignee?.kind === 'agent' ? card.assigneeName || card.assignee.agent : card.assigneeName;
@@ -728,9 +746,11 @@ export function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; a
         />
       </Group>
     );
-  const decide = (yes: boolean, text = '') => {
+  const decide = (yes: boolean, text = '', strongest = false) => {
     setState(text ? 'submitting' : 'sending');
-    void act('decide', { issue: card.id, yes, text }, { quiet: a.kind === 'merge' && yes, rethrow: true }).then(
+    const picked = yes && !text && build !== 'plan' ? { build } : {};
+    const input = { issue: card.id, yes, text, ...(strongest ? { strongest } : {}), ...picked };
+    void act('decide', input, { quiet: a.kind === 'merge' && yes, rethrow: true }).then(
       () => {
         setState('other');
         if (a.kind === 'merge' && yes)
@@ -759,6 +779,12 @@ export function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; a
       yes={words.yes}
       no={words.no}
       canChange={a.kind === 'plan'}
+      longChange
+      offersStrongest={a.kind === 'plan'}
+      option={
+        sized && <ChipMenu label="Model for the work" value={build} options={BUILD_OPTIONS} onChange={setBuild} />
+      }
+      label={a.kind === 'plan' ? 'Plan' : undefined}
       state={state}
       error={error}
       onSend={() => {
@@ -773,8 +799,8 @@ export function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; a
       onCancelChange={() => {
         setState('waiting');
       }}
-      onSubmitChange={(text) => {
-        decide(a.kind === 'question', text);
+      onSubmitChange={(text, strongest) => {
+        decide(a.kind === 'question', text, strongest);
       }}
       onRetry={() => {
         setState('waiting');
@@ -851,8 +877,11 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
   const stuckInQueue = card.stage === 'queued' && card.waitsOn === 'stuck';
   // the run's line above already says what a queued run waits for, or that it hasn't started
   const said = card.stage === 'queued' ? card.wait !== null || stuckInQueue : isRunning(card) && card.wait !== null;
+  // a plan waiting for its OK is in the ask above, whole
+  const note = said || card.ask?.kind === 'plan' ? '' : runNote(card);
+  const long = note.length > NOTE_MAX;
   const notes = [
-    said ? '' : runNote(card),
+    long ? clipWords(oneLine(note), NOTE_MAX) : note,
     haltLine(card),
     card.linear.synced === 'error' ? 'Not synced with Linear.' : '',
   ].filter(Boolean);
@@ -910,6 +939,7 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
         {`Open #${pr.number}`}
       </Button>
     ),
+    card.watcher && <MergedWork key="watch" card={card} />,
   ].filter(Boolean);
   return (
     <AgentPanel label="The agent's run" actions={actions.length ? actions : undefined}>
@@ -939,7 +969,33 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
             {n}
           </Text>
         ))}
+        {long && (
+          <Disclosure summary="Details">
+            <Markdown text={note} board={d.board.id} compact />
+          </Disclosure>
+        )}
       </Stack>
+    </AgentPanel>
+  );
+}
+
+/** A card a chat is doing itself: no run, so no steps and nothing to start or stop, only the way into the chat. */
+function ChatPanel({ card }: { card: DocketCard }) {
+  const openT3 = useOpenT3();
+  return (
+    <AgentPanel
+      label="A chat is on it"
+      actions={
+        <Button variant="gray" size="sm" onClick={openT3(card.chat)}>
+          <Icon name="chat" />
+          Open chat
+        </Button>
+      }
+    >
+      <Text variant="subhead">A chat is on it.</Text>
+      <Text variant="footnote" tone="muted">
+        It keeps this card up to date as it goes.
+      </Text>
     </AgentPanel>
   );
 }
@@ -1126,7 +1182,9 @@ function Links({
   onAdded: () => void;
   act: DocketAct;
 }) {
-  const links = whole?.links ?? [];
+  const openT3 = useOpenT3();
+  // the chat on it has its own panel above
+  const links = (whole?.links ?? []).filter((l) => l.url !== card.chat);
   if (!links.length && !(canEdit && adding)) return null;
   return (
     <IssueSection title="Links" count={links.length}>
@@ -1138,7 +1196,7 @@ function Links({
               icon={<GlyphTile icon={l.pr ? 'branch' : 'link'} />}
               title={l.title || (l.pr ? `${l.pr.repo}#${l.pr.number}` : l.url)}
               detail={l.pr?.state}
-              render={link(l.url)}
+              render={isT3Link(l.url) ? press(openT3(l.url)) : link(l.url)}
               accessory={
                 canEdit ? (
                   <RowMenu

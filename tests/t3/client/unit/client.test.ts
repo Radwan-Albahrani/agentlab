@@ -136,6 +136,32 @@ describe('start', () => {
     expect(start?.input).toBe('Do it');
   });
 
+  test('a folder T3 has no project for is made one, and the chat starts there on T3’s default model', async () => {
+    writeFileSync(
+      join(dir, 'userdata', 'settings.json'),
+      JSON.stringify({ defaultModelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-5-5' } }),
+    );
+    let known = false;
+    answer = (argv) => {
+      if (argv[1] === 'project') known = true;
+      if (argv[1] !== 'thread' || known) return ok({ threadId: 't1' });
+      return { code: 1, stdout: '', stderr: "No T3 Code project matches '/work/app'. Pass a project id." };
+    };
+    expect(await run(t3.start({ project: '/work/app', title: 'Fix', prompt: 'Do it' }))).toBe('t1');
+    const calls = ran.map((r) => r.argv.slice(1));
+    expect(calls[1]).toEqual(['project', 'add', '--title', 'app', '/work/app']);
+    expect(calls[2]?.join(' ')).toContain('--provider claudeAgent --model claude-opus-5-5');
+    expect(calls).toHaveLength(3);
+  });
+
+  test('any other refusal adds no project', async () => {
+    answer = () => ({ code: 1, stdout: '', stderr: 'The provider is disabled.' });
+    expect((await fails(t3.start({ project: '/work/app', title: 'Fix', prompt: 'Do it' }))).message).toContain(
+      'disabled',
+    );
+    expect(ran).toHaveLength(1);
+  });
+
   test('a tier starts on the model T3 reports for it, resolved once and again only when T3 or the settings change', async () => {
     const settings = join(dir, 'userdata', 'settings.json');
     writeFileSync(
@@ -269,6 +295,68 @@ describe('message and nudge', () => {
     expect(ran.at(-1)).toEqual({ argv: ['t3', 'thread', 'send', '--json', 't1', '-'], input: 'Continue' });
     answer = () => ({ code: 1, stdout: '', stderr: 'no such thread' });
     expect(await fails(t3.nudge('t1', 'Continue'))).toMatchObject({ _tag: 'T3Refused', why: 'nudge: no such thread' });
+  });
+});
+
+describe('a queue T3 holds', () => {
+  const sent = () =>
+    mcp.calls.filter((c) => c.tool.startsWith('queued-run') || c.tool === 'queue.resume').map((c) => c.arguments);
+  // a queued run of `thread` T3 holds, asked by a message typed `by` agentlab or the owner
+  const held = (run: string, thread: string, by = 'agent', message = `m-${run}`) => {
+    db.say(thread, 'user', 'go on', message, stamp(ago(20)), by);
+    db.addRun(run, thread, 'queued', stamp(ago(20)), null, message);
+    db.hold(run);
+  };
+
+  beforeEach(() => {
+    db.startThread('t1', 'p', 'Chat', stamp(ago(600)));
+    db.addRun('old', 't1', 'interrupted', stamp(ago(100)), stamp(ago(90)));
+    answer = () => ok({ delivery: 'queued', runId: 'r1' });
+  });
+
+  test('a message of ours T3 holds is started, that run alone', async () => {
+    held('r1', 't1');
+    await run(t3.message('t1', 'hello'));
+    expect(sent()).toMatchObject([{ type: 'queued-run.start', threadId: 't1', runId: 'r1' }]);
+  });
+
+  test('so is a keyed one, found by its message id', async () => {
+    db.addRun('r7', 't1', 'queued', stamp(ago(20)), null, 'message:agentlab:k1'); // its message lands with the send
+    db.hold('r7');
+    await run(t3.message('t1', 'hello', 'k1'));
+    expect(sent()).toMatchObject([{ type: 'queued-run.start', runId: 'r7' }]);
+  });
+
+  test('nothing is released while the owner has a message held: T3 would release it too', async () => {
+    held('mine', 't1', 'user');
+    held('r1', 't1');
+    await run(t3.message('t1', 'hello'));
+    expect(sent()).toEqual([]);
+  });
+
+  test('nor while a run of the chat is under way, nor for a message that is not held', async () => {
+    held('r1', 't1');
+    db.addRun('live', 't1', 'running', stamp(ago(5)), null);
+    await run(t3.nudge('t1', 'go on'));
+    answer = () => ok({ delivery: 'started', runId: 'live' });
+    await run(t3.nudge('t1', 'go on'));
+    expect(sent()).toEqual([]);
+  });
+
+  test('a chat with only held runs is not running, and its turn is read from the run before them', async () => {
+    held('r1', 't1');
+    expect(await run(t3.running('t1'))).toBe(false);
+    expect(await run(t3.busy)).toBe(false);
+    expect(await run(t3.runs('t1'))).toMatchObject({ going: [], last: 'interrupted' });
+    expect(await run(t3.turn('t1'))).toMatchObject({ run: 'old', going: [] });
+    await run(t3.settled('t1', 0));
+  });
+
+  test('Stop and unqueue cancel what was queued for the chat, never what the owner typed', async () => {
+    held('r1', 't1');
+    held('mine', 't1', 'user');
+    await run(t3.unqueue('t1'));
+    expect(sent()).toMatchObject([{ type: 'queued-run.cancel', threadId: 't1', runId: 'r1' }]);
   });
 });
 

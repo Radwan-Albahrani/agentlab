@@ -33,5 +33,6 @@ register_browser_tool
 agent-config notes "${AGENT_ID:?set by the compose file}"
 agent-config skills
 agent-config rtk
+agent-config chats
 clear_stale_state
 exec supervisord -n -c /etc/agent-supervisord.conf

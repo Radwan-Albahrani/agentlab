@@ -1,8 +1,10 @@
 // The Manage page: every agent with its limits and disk, disk sizing, the short address, and the host's jobs, the
 // deploys among them.
-import { hubUrls, isHostAgent, owners, type ClusterJson } from '@agentlab/platform/cluster';
+import { httpPorts, httpRefusal, hubUrls, isHostAgent, owners, type ClusterJson } from '@agentlab/platform/cluster';
+import type { PlainHttp } from '@agentlab/core/hub-system';
 import type { JobView } from '@agentlab/core/jobs';
 import { emailKey } from '@agentlab/core/person-rules';
+import { t3Choice } from '@agentlab/core/t3-connect-rules';
 import { anyPublished, fixedOwner } from '@/features/agents/index.ts';
 import type { Ctx, View } from '@/features/display/index.ts';
 import { peopleDisks } from '@/core/utils/disks.ts';
@@ -39,6 +41,7 @@ export async function manage(v: View): Promise<Json> {
     (u?.scan?.stored ? u.scan.items : []).filter((i) => i.path === '').map((i) => [i.agent, i.bytes]),
   );
   const people = peopleDisks(u);
+  const host = c.agents.find((a) => isHostAgent(c, a.id));
   // the host agent is no container to resize or remove: [host_agent] in cluster.toml is its settings
   const agentRows = c.agents
     .filter((a) => !isHostAgent(c, a.id))
@@ -55,6 +58,7 @@ export async function manage(v: View): Promise<Json> {
         state,
         used: scan.get(a.id) ?? null,
         disk: perPerson ? (people.get(emailKey(a.owner)) ?? null) : null,
+        t3: a.t3_connect === undefined ? 'default' : t3Choice(a.t3_connect),
       };
     });
   return {
@@ -77,9 +81,40 @@ export async function manage(v: View): Promise<Json> {
     },
     jobs: snapshot.jobs.filter((j) => j.state !== 'delayed').map(manageJob),
     watcher: watcherAlive(snapshot),
+    t3: t3Choice(c.t3.connect),
+    builds: c.builds.share,
+    ...(host ? { host: { id: host.id, t3: host.t3_connect === 'publish' ? 'publish' : 'off' } } : {}),
+    ...(c.auth.mode === 'tailscale' ? { http: plainHttp(c) } : {}),
     access: accessSetup(v.ctx),
     ...(c.auth.mode === 'tailscale' ? { address: address(c) } : {}),
     ...(c.auth.mode === 'netbird' ? { netbird: netbirdLinks(c) } : {}),
+  };
+}
+
+// Whether published ports take plain http beside HTTPS: everyone's switch, and each agent's own.
+function plainHttp(c: ClusterJson): PlainHttp {
+  const https = Boolean(c.auth.tailscale?.https && c.hub.publish);
+  if (!https) return { https, url: '', everyone: true, blocked: '', held: false, agents: [] };
+  const everyone = c.auth.tailscale?.http !== false;
+  const unserved = (id: string): boolean =>
+    httpPorts(c, id).some(([, port]) => c.https_served?.[String(port)] === undefined);
+  return {
+    https,
+    url: hubUrls(c).full,
+    everyone,
+    blocked: httpRefusal(c, '', 'off'),
+    held: !everyone && unserved(''),
+    agents: c.agents.map((a) => {
+      const fixed = Boolean(a.address_set);
+      return {
+        id: a.id,
+        value: a.tailscale_http === undefined ? 'default' : a.tailscale_http ? 'on' : 'off',
+        fixed,
+        host: isHostAgent(c, a.id),
+        blocked: httpRefusal(c, a.id, 'off'),
+        held: !fixed && !(a.tailscale_http ?? everyone) && unserved(a.id),
+      };
+    }),
   };
 }
 

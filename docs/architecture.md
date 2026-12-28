@@ -63,7 +63,12 @@ words read by code (`jobs`, `cancel 2`, `cancel all reviews` then `yes`), which 
 
 Usage windows (opt-in, per agent, the Models page): a subscription's rolling window starts on its first request, so with
 `usage_keepalive` on each provider T3 lists and that is signed in gets one `usage-ping` job on the agent's queue
-(`features/keepalive`), one per instance under its id so a redeploy adds none. The job asks the provider's quick tier
+(`features/keepalive`), one per instance under its id so a redeploy adds none. A provider served by the account pool gets
+one per account the owner hasn't paused: each ping goes to the pool's address for that account (`/tc-acct/<its id>`), as
+one through the pool's own address only reaches the account in use. An account whose window already runs isn't pinged,
+nor one whose week is used up; it is looked at again when that ends, at the latest a window later. TeamClaude's own
+warmer stays off: it knows no used-up week, skips Codex, and its `claude` reads the pool's address from the owner's
+settings, so every ping would land on the account in use. The job asks the provider's quick tier
 (`T3Client.providers`, Token efficiency mode counted as on) for one word through the headless call, no tools and no
 saved session, so nothing reaches a T3 chat list, then delays itself to just after the reset the account pool's usage
 data names, else a window later (a provider's window and sign-in are a row of data in `plan.ts`, 5 h when unlisted). A
@@ -213,8 +218,45 @@ themselves go Bark → Apple → phone and arrive without it. `doctor` warns whe
 **Published ports (one person).** With `auth.mode` `tailscale`, `netbird` or `none` and a single owner, `[agents.publish]` and
 `[hub] publish` put the tools on host ports, reached over the person's own network (tailnet, NetBird network or LAN).
 When the hub and every agent's T3 are published, agentlab doesn't use `tailscale serve` or tailnet HTTPS at all and
-never touches Tailscale's settings (unless `[hub] t3_frontend_https_port` is set, below); links (pairing, Open T3, Files, the browser view) are built as
+never touches Tailscale's settings (unless `[hub] t3_frontend_https_port` or `[auth.tailscale] https` is set, below); links (pairing, Open T3, Files, the browser view) are built as
 `http://<the host the page was opened on>:<port>`.
+
+**Tailnet HTTPS for published ports.** `[auth.tailscale] https = true` (off by default; needs `auth.mode = "tailscale"`,
+the hub and every agent's T3 published, and `domain` the machine's full `*.ts.net` name) gives every published port an
+HTTPS address as well, through `tailscale serve`, tailnet only, never Funnel. The http ports stay as they are, unless
+plain http is turned off (below).
+
+- **Ports.** The hub gets `[auth] hub_port`, the T3 desktop's frontend `[hub] t3_frontend_https_port` (default 8444),
+  every other published port (agents' tools, the host agent's T3) itself plus `https_offset` (default 1000). Clashes
+  are refused when the config is read.
+- **Who sets it up.** `apply` (`apps/agentctl/src/features/network/tailnet.service.ts`), after it has loaded the
+  firewall: relays, then `tailscale serve --bg --https=<port> http://127.0.0.1:<published port>` (on WSL the Windows
+  `tailscale.exe`). The install step only sees to Tailscale and its certificates. A port that already answers something
+  else (another app, a Funnel, a path or TCP forward) is never touched: apply names it and that port stays http only.
+  What agentlab added is recorded in `<data>/state/tailnet-https.json`; turning the switch off removes those mappings
+  and relays and nothing else.
+- **Relays.** `tailscale serve` proxies to loopback (Windows' Tailscale can't reach the machine's own tailnet address
+  from WSL). A port that listens on one non-loopback address (the host agent's T3 on the tailnet address) gets a
+  `systemd-socket-proxyd` socket on `127.0.0.1:<the same port>` (`agentlab-https-<port>.socket`/`.service`).
+- **Links.** `cluster.json`'s `https_served` lists what is served now, and only that is linked: a page opened on the
+  full or short tailnet name gets `https://<domain>:…` links (pairing and QR, Open T3, Files, the browser view, the
+  terminal, the hub's and the host agent's addresses), a page opened on another address keeps http ones. Notices carry
+  the hub's HTTPS address. "Open T3" from the short name passes through the HTTPS hub first, with a 30 second pass only
+  the hub can make, because T3's cookie belongs to the name it is set on. The published listener sends no
+  `Strict-Transport-Security`: it would cover the whole name and take the http ports with it.
+- **Containers.** The host agent's HTTPS port is closed to every container bridge, on the way in and toward the
+  tailnet's addresses; it is served only once the loaded firewall says so. Agents' containers are refused every one of
+  these HTTPS ports on the tailnet's addresses.
+- **Plain http off.** `[auth.tailscale] http` (default `true`; `false` needs `https = true`) turns the http addresses
+  off, and `tailscale_http` on an `[[agents]]` entry or `[host_agent]` overrides it for one. The hub's Manage agents page
+  (admins only) queues `agentctl http set`, a job like any other. Off means the port listens on loopback, where
+  `tailscale serve` leads with no relay. The hub and the T3 desktop's frontend follow the everyone value, an agent's
+  ports its own, the host agent's T3 its own; an explicit `[host_agent] address` wins over the switch. Links to such a
+  port are HTTPS whichever address the page was opened on. The firewall's rules don't change with the switch.
+- **Never locked out.** Turning http off is refused unless every affected port is in `https_served`. A port HTTPS later
+  stops serving (another app took it, certificates are off) keeps plain http until an `apply` serves it again: a way in
+  on the person's own network is better than none. `doctor` says which, and names a port reachable on neither until
+  that `apply`. A Tailscale that is stopped or not answering changes nothing.
 
 **The T3 desktop frontend.** `[hub] t3_frontend_port` (default 7193; `0` turns it off) runs a small Bun server,
 `t3-frontend` (`apps/backend/src/entry/t3-frontend.ts`, the hub image running from the release), reached the way the
@@ -279,7 +321,8 @@ without a login):
 
 `cluster.json` carries it as `host_agent` (id `host`, owned by the first admin), and the hub lists it next to the
 agents, so only admins see it, with the same Sign-ins page (Claude, Codex, the pool, GitHub, connectors) and pairing
-as an agent. Its sign-ins live only in its own HOME: never in a container, never through a container's pool. Nothing
+as an agent. `t3_connect` (`false` or `"publish"`) is its T3 Connect value (above, "The host agent"). Its sign-ins live
+only in its own HOME: never in a container, never through a container's pool. Nothing
 it runs or loads comes from a path a container can write (its tools, settings and workspace are under
 `<data>/hostagent`; the Accounts app runs from agentlab's release folder, root's alone). The firewall keeps containers off its ports:
 the Accounts port takes only the edge network, T3's port no container bridge at all (agents are refused any
@@ -453,40 +496,85 @@ the file system has it. Secrets of another person's companion or channel are not
    watcher runs each as `agentctl` in its own systemd unit, one at a time, with the log streamed back to the page.
 6. **T3 has its own sign-in too.** T3 only answers paired devices (bearer sessions from one-time pairing links), so
    even a routing mistake doesn't open someone's chats.
-   **T3 Connect is off** (`[t3] connect = false`, the default). T3 Connect is T3's cloud relay: a tunnel from the agent
-   to Cloudflare that any device signed in to the same personal T3 account reaches the agent through, without the gate,
+   **T3 Connect gives no way in unless an admin says so.** T3 Connect is T3's cloud relay: a tunnel from the agent to
+   Cloudflare that any device signed in to the same personal T3 account reaches the agent through, without the gate,
    Cloudflare Access, WARP posture, the per-person rules, admin revocation or the audit log: access would follow a T3
-   account, not the company's identity. Three layers keep it off, none of which changes agentlab's own routes (pairing,
-   Open T3, the companion bridge and the T3 desktop frontend never use T3 Connect, and linked environments are a
-   separate T3 setting that the policy leaves as it is):
+   account, not the company's identity. Its relay also carries T3's phone notifications, which need no way in.
+
+   | `connect`             | in the hub                      | the agent's policy | port 7844 | trusted devices |
+   | --------------------- | ------------------------------- | ------------------ | --------- | --------------- |
+   | `false`               | Off                             | denies T3 Connect  | dropped   | revoked         |
+   | `"publish"` (default) | Notifications only              | manages nothing    | dropped   | revoked         |
+   | `true`                | Notifications and remote access | manages nothing    | open      | kept            |
+
+   One source of truth, cluster.toml: an agent's own `[[agents]] t3_connect` when set, else `[t3] connect`, which also
+   covers agents added later. It goes either way (one person off while everyone else has notifications, or more than
+   everyone else). The hub's Manage agents page (admins only) queues `agentctl t3 set`, a job like any other;
+   `agentctl config` and `agentctl doctor` show the value in effect per agent. Allowing links nobody: each person signs
+   in to their own T3 account. The enforcement layers, none of which changes agentlab's own routes (pairing, Open T3,
+   the companion bridge and the T3 desktop frontend never use T3 Connect, and linked environments are a separate T3
+   setting that the policy leaves as it is):
    - **T3's managed policy.** The image ships `/etc/t3code/policy.json` (root-owned, 0644, the agent user can't write
      it): `{"schemaVersion": 1, "organization": "agentlab", "limits": {"connect": false}}`, and nothing else, so no other
-     T3 behaviour changes. T3 reads it at its start and enforces it for every client. Every agent also mounts
-     `<data>/rendered/t3` read-only over `/etc/t3code`, which `apply` fills with the policy the cluster asks (the same
-     text, or with `connect = true` a policy that manages nothing), so an agent on its own image gets it too. The setting
-     reaches the container as `AGENTLAB_T3_CONNECT`, so changing it recreates the agent's container at the next
-     `apply` or `update`, and T3 starts on the new policy. T3 refuses to start on a policy it can't read, so T3 must be a
-     release that has managed policies and `limits.connect` (0.1.7 or newer; before it T3 ignores the file, and the
-     firewall rule still stands), which every agent's tools updater keeps it at.
+     T3 behaviour changes. T3 reads it at its start and enforces it for every client. Every agent also mounts one of three
+     rendered folders read-only over `/etc/t3code` (`<data>/rendered/t3-off`, the same text, `rendered/t3-open`, a policy
+     that manages nothing, or `rendered/t3-publish`, the same with `"organization": "agentlab (remote access off)"`, which
+     T3 shows and our T3 frontend words its locked switches by) by its effective value, so an agent on its own image gets
+     it too. The value reaches the
+     container as `AGENTLAB_T3_CONNECT`, so a change recreates, at once, the containers of only the agents whose value
+     changed: a running chat stops, T3 picks it up again, and the hub says so before an admin confirms. T3 refuses to
+     start on a policy it can't read, so T3 must be a release that has managed policies and `limits.connect` (0.1.7 or
+     newer; before it T3 ignores the file, and the firewall rule still stands), which every agent's tools updater keeps
+     it at.
+   - **What the policy can say** (T3 0.1.18): `limits.connect` is a yes or no, and `limits.clients` without `remote`
+     also denies Connect (and every other remote client). Publishing agent activity and remote access are not managed
+     settings (`t3 policy settings` lists none for either), so no policy expresses "notifications only": the pairing
+     scope (above), the firewall and the watch do.
+   - **Notifications only** (`"publish"`): T3's phone notifications and Live Activities go through the relay but need no
+     tunnel (`t3 connect link --publish-only`). Activity goes out (chat and project titles, the model and what the chat
+     is doing), and nothing comes in.
+   - **The person's own sign-in.** The Notifications page lists the viewer's agents with their link: Connect runs T3's
+     headless link in the agent (a sign-in link and a code, shown to the owner alone, admins included out; neither is
+     logged or stored; none is asked while the CLI's stored sign-in is still valid), Disconnect stops publishing and signs
+     out. T3 picks a new link up when it starts, so a job on the agent's queue (no data) restarts T3 once no chat is
+     running; a restart that fails shows on the row. Remote access is offered only where allowed. Whether a link has a
+     tunnel is T3's stored tunnel config (`~/.t3/userdata/secrets/cloud-endpoint-runtime-config.bin`), not `linkMode`,
+     which reads `managed` for a link made in an app. An app that turns activity off unlinks (T3's doing), and the row
+     then reads Off.
    - **The agent's own watch** (`agent-t3-connect`, supervisord's `t3-connect`): when T3 Connect isn't allowed it revokes
      every device T3 Connect had trusted (`t3 auth connect-device revoke`), logging one line with the count and never a
      device, and writes `~/.config/agent/t3-connect.json` (on/off from `t3 status --json`, allowed, devices revoked), which
      the Accounts app puts in the agent's card. The hub shows a warning ("T3 Connect is on") for an agent where it is on
-     although the cluster doesn't allow it; `agentctl doctor` says the same per agent.
+     although its value doesn't allow it; `agentctl doctor` says the same per agent.
+   - **Off and on again.** Turning an agent off unlinks it: T3 drops the link and its sign-in when it starts on the
+     policy (a `"publish"` link too), and allowing it again doesn't bring them back. So while it is allowed the watch
+     remembers the agent's link in the same state file, and marks it lost once it is turned off. Allowed again, an
+     agent that was linked and isn't asks its owner alone to reconnect: a row in Waiting on you and a card on the
+     agent's page, both leading to the Notifications page; `agentctl doctor` warns too. An agent never linked, or
+     unlinked by its person, is asked nothing, and one that is off is asked nothing.
    - **The firewall.** The tunnel (`cloudflared`) leaves an agent on TCP and UDP port 7844, so the rules drop an agent's
-     packets to that port in the forward chain unless `[t3] connect = true`. The relay's own name (`relay.t3.codes`)
+     packets to that port in the forward chain unless that agent's value is `true`. The relay's own name (`relay.t3.codes`)
      shares Cloudflare's addresses with ordinary websites, so no address list could name it and none is kept.
      The agent user can reach root inside its container (it is in the `docker` group), so the policy file is a guardrail
      against a person turning T3 Connect on, not a wall against someone set on it; the firewall rule and the host's own
-     gate are what stand outside the container. The host agent (`[host_agent]`, T3 on the host) is not an agent
-     container and is not covered.
+     gate are what stand outside the container.
+   - **The host agent** (`[host_agent] t3_connect`: `false`, the default, or `"publish"`; `true` is refused, since it is
+     root on the host; `[t3] connect` is not for it). Its devices never get `relay:configure`, so T3 itself keeps remote
+     access locked for them; no firewall rule, policy file or watch is added on the host (T3 reads its policy only from
+     the machine-wide `/etc/t3code`). `"publish"` gives its owner a row on the Notifications page with the same Connect,
+     Disconnect and idle restart as an agent's (its Accounts app, its supervisord's `t3`). Set it with
+     `agentctl t3 set off|publish --agent host` or on Manage agents; either restarts the host agent. `off` through them
+     also unlinks its T3 (`t3 connect unlink`); edited by hand, `agentctl doctor` warns that it is still linked.
+
 7. **Volumes are the only folders agents share** (`[volumes.<name>]`, none by default): a host folder bind-mounted
    into the agents it names (every agent unless `owners` or `agents` narrow it), read-only unless `read_only = false`.
    A writable one may only go to one person's agents: what an agent writes there (a skill in `~/.agents`, a script)
    runs in the others, so only a read-only volume crosses people. Targets stay
    out of the agent's own state (`~/.claude`, `~/.t3`, `~/.config`, ...), sources out of system folders and out of
    `<data>` except `<data>/volumes` and `<data>/shared`. A writable volume is container-writable, so the host agent
-   never loads from it.
+   never loads from it. A shared build (see "Shared builds") is not a shared folder: the file passes through agentlab,
+   which dials each agent for it. It crosses people only when an admin set `[builds] share = "everyone"`, only to an
+   agent that already holds the key (a hash of the source), and it is data the asker chooses to run.
 8. **An admin sees status, not insides.** Admins (listed in `auth.admins`) see every agent's status in the hub and can
    open the hub; they cannot open another person's agent (chats, terminal, files, browser) unless
    `[auth] admin_open_agents = true`, which is off by default (admins always open their own agents), and they never
@@ -575,13 +663,17 @@ People use their own Claude / Codex accounts, so a new agent starts at onboardin
    to the agent's Accounts app (`POST /api/browser-session`, which alone talks to T3); when T3 doesn't take them, it mints a one-time browser credential (`t3 auth
 pairing create --ttl 5m`), redeems it with T3 (`POST /api/auth/browser-session`, as the browser's user agent and
    address) and hands the browser T3's Set-Cookie with the redirect, so the credential never reaches the browser, a
-   URL or a log. Only the agent's owner is paired; an admin opening someone else's agent and the host agent (whose T3
-   takes no container's calls) are sent there plainly, and so is anyone when T3 doesn't answer. The hub route refuses a
+   URL or a log. Only the agent's owner is paired; an admin opening someone else's agent is sent there plainly, and so
+   is anyone when T3 doesn't answer. The host agent's owner is paired the same way, by the Accounts app on the host. The hub route refuses a
    `Sec-Fetch-Site: cross-site` request.
 6. **One place for all of it.** Pairing links, the device list, revoking a device and the browser sign-in above (and
    `agentctl host-agent pair`, run as the host agent) go through `@agentlab/t3/auth` alone, with typed errors and one
    wide event per call; `scripts/boundaries.ts` refuses `t3 auth` calls, T3's session cookie and its auth endpoints
    anywhere else.
+   A device paired from the hub may change what links T3 Connect in the T3 app (`relay:configure`) only where the agent's
+   value is `true`. Under `"publish"` T3 itself locks its T3 Connect switch for the device, and Publish agent activity goes
+   on and off while the agent is linked. The host agent's devices never have the scope. T3 can't take a scope from a
+   paired device or add one, so one paired before has to pair again.
 
 ## Companions the agent can change
 
@@ -599,11 +691,13 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   secrets. `companion bot <name>` later gives the same record a bot (everything below), `channel attach <id> <name>`
   puts it on a channel, and `companion remove` drops the record (and the bot).
 - **Docket's MCP server decides each chat's tools.** The Docket service serves the board's operations as tools
-  (search, read, create, update, move, comment, react, link, sub-issue, start work; never merge, archive, delete or
-  stop; `apps/backend/src/features/docket-mcp`). Claude Code and Codex start the stdio relay `/usr/local/bin/docket-mcp`, which posts
+  (search, read, create, update, move, comment, react, link, sub-issue, start work; never merge or delete, and
+  stop, resume, answer and archive only on the owner's agents' board, below; `apps/backend/src/features/docket-mcp`).
+  Claude Code and Codex start the stdio relay `/usr/local/bin/docket-mcp`, which posts
   each message to the Accounts app on `127.0.0.1:8793` with the agent's key (`~/.config/agent/docket-mcp-key`, 0600;
   another agent's key is refused) and the chat's T3 thread (`T3CODE_THREAD_ID`, which T3 sets in every chat's
-  environment); the Accounts app sends it on over its Docket link, saying which companion the chat speaks for. Docket grants a thread to a companion as it starts
+  environment); the Accounts app sends it on over its Docket link, saying which companion the chat speaks for and,
+  for a run's own chat, which run. Docket grants a thread to a companion as it starts
   that companion's chat (an @mention, or the companion bot's `/api/t3/start` with `companion: <name>`); while such a
   start runs, an ungranted thread's request waits for it, and past 20 s gets no tools. A granted thread is offered
   only the companion's tools and any other call is refused; every other chat gets the owner's set for the agent's own
@@ -908,6 +1002,62 @@ connect | disconnect | manifest | remove | secret | settings | restart | stop | 
 - **Settings and secrets** can also be edited by the owner in their hub.
 - The agentlab-managed `companion` skill (installed for Claude Code and Codex on every start) teaches the agent all of
   this; the instructions file only points at it.
+- The `helper-tool` skill, installed the same way, has any agent make a tool of its own for its person (a command in
+  `~/.local/bin`, secrets in `~/.config/agent/<tool>/`, lines in `~/.config/agent/notes.md`), with no service of ours.
+
+## Reviews asked for in a chat
+
+A T3 chat of the agent reviews a pull request with the agentlab-managed `review` skill and the `review-pr` command, with
+no companion needed. The command asks the Accounts app (`features/reviews`, `utils/asked.ts`), which refuses a closed PR
+or one from a fork before any of its code runs, sizes it on the review ladder and writes the brief to
+`/workspace/.reviews/<review>/brief.md`: the same brief a companion's review chat and a Docket run's get
+(`utils/prompts.ts` `reviewBrief`; who takes the result is its one option). The chat starts it as a child thread whose
+first message carries the review mark, so the review guard holds it to reading. `review-pr post <owner/repo#N> <head>`
+(refused inside a review chat) then posts `review.json` through the agent's own `gh` sign-in as the person: a comment
+review with inline findings and the QA report, on that head only. It uses the companion publisher's GitHub steps over a
+`gh`-backed client; its comments carry a hidden mark, which with the person's login is how a re-review knows its own
+threads. A companion's reviews are unchanged.
+
+## Notes to the owner
+
+`notify "<text>"` (skill `notify`; `--title`, `--urgent`, `--quiet`, `--link`) lets any T3 chat of the agent push to the
+agent's own owner: their iPhone (Bark, with their mute and encryption) and their browsers, never anyone else and never
+through a companion. The command calls the Accounts app (`features/notify`, `notifyOwner`, the agent's Accounts key),
+which caps the text and the rate (per chat and per agent each hour) and keeps the note in the agent's database until the
+hub takes it: it survives a restart of either, and is dropped after a day. The hub reads pending notes on each phone-ping
+poll (`notifyHub`), queues the pushes and reports what happened (sent, muted, no device), which the waiting command
+prints with the person's setting. No new port, service or token. A note opens its T3 chat in the app, else the agent's
+page. The host agent gets the command and the skill from `agentctl`.
+
+**Finished chats** is each person's setting on the Notifications page. "Every chat" (the default) pushes a finished or
+stopped chat that ran long enough, unless a note of that chat already covered the run. "When the agent says so" pushes
+none of those; questions, approvals, replies needed and failures push in both.
+
+**How soon a push leaves.** The hub holds a `runtime.changed` call on each agent's Accounts app, which answers as soon as
+T3 or the app wrote something, and looks then; a 2 s poll covers what time alone decides and agents without that call.
+A finished chat waits 2 s for a follow-up. It also waits for its own workers (and the API-started chats of its project,
+which T3 names no lead for), and then 2 min unless it has started a run since they all ended. A question waits on its
+own workers only. Questions, approvals and replies needed are never held by the hourly cap and go ahead of the queue.
+A push more than a minute late opens with how long ago it happened, and a finished chat its owner opened since is not
+pushed. A failed Bark push is retried after 1 s, 2 s, 4 s and so on for about two minutes. Chats still settling are
+remembered across a hub restart. The Notifications page shows each push's delay, event to accepted by Bark.
+
+## Stopped chats
+
+A chat stopped by something that clears by itself is told to continue once it has (`features/waits`, the one place
+this is done). Every minute it reads T3's chats whose last run ended within a day on:
+
+| What stopped it                                    | Said when                                                                               | Which chats                                                   |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| a usage limit                                      | a minute after the reset                                                                | every chat                                                    |
+| a busy model or another passing error (429, 529 …) | after 30 s, 90 s and 3 min, then left; one first noticed over an hour later is left too | not a helper's, nor one a Docket run, mention or watch drives |
+| an expired sign-in                                 | once the agent's login is written                                                       | the same; given up after a day                                |
+
+Each stopped run is one row of the agent's `waits` table and one delayed job. Nothing is said to a chat that was
+archived, deleted, marked settled, written in or run since, and a chat the person stopped is never taken up. Giving up
+on a busy model or a sign-in is told once, as a note to the owner; a companion tells of its own chats. A companion's
+turn waits for the same "continue" and, with its retry setting off, asks the agent to leave the chat alone
+(`/api/t3/no-retry`). The hub's nudges list usage limits; the other waits show on its Jobs page.
 
 ## Watching a PR after release
 
@@ -938,11 +1088,20 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   `connector-renewal-<server>` 30 s before the token expires (mcp-remote 0.18.3 renews only in a token's last minute).
   Inside that minute the keeper calls `tools/list` through the shared mcp-remote pool (`ConnectorsMcpService`, a token
   of under 10 min keeps its process open); mcp-remote does the refresh and writes `tokens.json`, agentlab never does,
-  and a call that leaves the old expiry in the file counts as a failed renewal. A refusal (mcp-remote asks for a browser sign-in, or the token file is gone after
-  one) moves the connector to `needs_signin`; a network error or timeout is tried again at the next check, slower each
-  time, and changes nothing until 3 in a row. The Connectors page shows a `needs_signin` connector as "Needs sign-in"
+  and a call that leaves the old expiry in the file counts as a failed renewal, retried a minute later. A refusal moves
+  the connector to `needs_signin`: the token file is gone (mcp-remote deletes it only then), or mcp-remote says the
+  provider refused (`invalid_grant`, `refused the token refresh`, a 401), or it asks for a browser sign-in after a
+  renewal that did not merely fail (`Could not refresh OAuth tokens` without a 400 or 401). A network error, a timeout
+  or a slow start is tried again, slower each time, and changes nothing until 3 in a row. While a `needs_signin` file
+  still holds a refresh token the keeper probes it (after 2 min, doubling to 6 h), and a probe that answers signs it in.
+  State changes and failed renewals go to the accounts log, without tokens, emails or URL queries. The Connectors page shows a `needs_signin` connector as "Needs sign-in"
   with its sign-in button, Needs-you lists "Sign in to X again" (no push: Needs-you pushes only companion decisions), and
   watches that read it hold on the same state.
+- **A chat calls a connector itself, with no process per connector.** Claude Code and Codex reach an OAuth connector over
+  HTTP and run `image/connector-headers <url>` (`headersHelper`, `http_headers_helper`) for its Authorization header: when
+  they connect, and once more when the server answers 401. The script reads mcp-remote's `tokens.json`, which the keeper
+  keeps fresh, and renews one that ran out through mcp-remote. mcp-remote stays for signing in, the keeper and the
+  watches' pool, code mode, and a server whose address ends in `/sse` (one per chat, as Codex can't call SSE).
 - **A watch's jobs are the agent's queue `watch`**, run by Accounts: explore, validate, release (a scheduler: every 10 min
   before the merge, 2 after it, 5 once released), check (a scheduler: every 15 min for the first 2 h after release,
   hourly to 24 h, then every 6 h), wake, fix, merge, end. There is no
@@ -972,7 +1131,14 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   becomes a hit, so it never costs a wake: where the source tags production the environment must be that tag (none at
   all is not production); where nothing tags it, only a plainly other name (local, preview, staging, dev, test, PR...)
   is dropped and an unknown one stays. The watch's log says once per check what was skipped ("skipped 3 issues from
-  non-production environments"), and triage calls any issue from another environment noise without digging.
+  non-production environments"), and triage calls any issue from another environment noise without digging. Each thing
+  that broke also says whether it is a problem that was seen or a look that found nothing (`finding`); the second kind
+  is dropped in the same place, so it is never a hit, a triage or a notice. A check asked without the field counts as
+  seen.
+- **An alarm needs something that was looked at.** A triage that could not run or never answered is tried once more for
+  what is not severe, and its cap counts from when its turn started, not while it waited. If it still can't, the owner
+  alone is told that a possible problem nobody could look into is there to check, without a warning sign; the PR's
+  author hears nothing. A severe issue is told at once, and so is a claim that failed.
   Two working in a row confirm a claim, one not working fails it (and wakes triage), three unclear in a row make it
   can't be checked; three checks in a row that don't come back hold the watch on the owner. A check chat is settled for
   a fresh one after 12 checks, a day, or a compaction, so one is visible at a time. Evidence links are kept only on
@@ -987,9 +1153,19 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   a file change and a Codex elicitation are declined and the turn is stopped, so a log line telling the check to
   "resolve this issue" changes nothing. Read-only is not no-exfiltration: a read tool's arguments can still carry
   what the chat read.
-- **Triage, the looks into claims and the fix run on the standard tier's model**: each of those turns in the watch's own chat
-  sets the standard tier's model first (the middle model of the default provider's tiers, T3's default with Token efficiency mode off),
-  and the watch keeps which model ran each step for its card.
+- **The watch's own chat decides, helpers dig** (`steps.ts`): agentlab runs what is fixed: the setup in a chat of its own
+  that ends with it, and the scheduled checks. The watch's chat opens with the first thing to decide, from the record.
+  Each step that has to read much (a triage, a look into a claim, the review of a colleague's PR) is written as a brief
+  file only a helper opens, a child thread the watch's chat starts. The chat gets a short message, the helper's report of a few lines and a draft of the hand-over, and writes
+  the hand-over itself, so its context holds what was promised, found and decided, never a diff or a query's result. A problem
+  that isn't the PR's is filed by that chat on the owner's agents' board, in Backlog, with what was found and the links (an
+  open issue about it gets a comment instead), and the notice links it. The owner's reply under any notice goes on in that
+  chat: a question is answered, work they ask for is that issue (or a new one), started, so it runs as every card does.
+  Before each step, and when the owner's reply goes on in it, the watch's record (`record.md` beside the briefs: claims, issues,
+  fixes, what happened) is written again from the database, for what a compaction took from the chat.
+- **Triage and the looks into claims run on the standard tier's model**: each of those turns in the watch's own chat
+  sets the standard tier's model first (the middle model of the default provider's tiers, T3's default with Token
+  efficiency mode off), and the watch keeps which model ran each step for its card (a fix's: its run's first chat).
 - **The plan is the approval**: a watch the owner (or an authorized member through a companion) starts arms with no
   confirm when its release signal is read-only: its checks' read tools are allowed by the watch itself ("automatically,
   read-only" in its log and plan), also when a plan is looked over again. Otherwise one signed Allow shows the exact
@@ -1022,16 +1198,70 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   its hit's row, the watch stays in `fixing` while any of them is open and takes a new hit like `watching` does, so a
   new issue is triaged (and fixed when it is ours) while an earlier fix waits on the owner. Held, rolled back, needs
   you and ended still block it. A check names an issue once: the same error tracker issue
-  (a Sentry id in the title, or an issue link in the evidence) under a new title updates its hit. "Ours" issues of one
-  wake share one draft fix PR, and a later wake's "ours" issue gets its own, started through the normal flow, reviewed
-  by a companion's GitHub App when there is one (the `handovers` review flow). It must be in the watched repository, authored by the owner's login, opened after the fix
-  started, and a draft. Nothing merges, deploys or rolls back without the owner: a merge is their button, run as them,
-  of the reviewed commit only (`--match-head-commit`), with 6 s to undo. A fix closed unmerged on GitHub counts as
-  declined; one nobody answers ends its watch a day after the window, freeing its slot.
-- **Notices**: a watch started from a chat posts there (its companion only), with the PR's number, a claim's own words
+  (a Sentry id in the title, or an issue link in the evidence) under a new title updates its hit. Each check is told the
+  titles the watch has, and when each one's fix went live, so it reuses a title and reports a fixed problem only from
+  events after that. **One fix is told once** (ready, merged, in production, worked): an issue whose fix is a PR another
+  hit already holds is covered by that hit, silently. A problem still there after its fix went live is new, one hit per
+  outlived PR (the check names it in `after_fix`), told as "still there after #n went live" and given a fix of its own.
+  A merged fix, the owner's own too, is followed to production. "Ours" issues of one
+  wake share one draft fix PR, and a later wake's "ours" issue gets its own. Nothing merges, deploys or rolls back
+  without the owner: a merge is their button, run as them, of the reviewed commit only (`--match-head-commit`), with 6 s
+  to undo. A fix closed unmerged on GitHub counts as declined; one nobody answers ends its watch a day after the window,
+  freeing its slot.
+- **A fix runs as a Docket card does** (`utils/fix-runs.ts`, the runs feature): the watch files an issue on its owner's
+  agents' board, assigned to the agent, and starts its run: a chat of its own plans it, does it in a worktree and opens
+  a draft PR. A companion with a GitHub App reviews it when there is one (the `handovers` review flow), else a review
+  chat of the agent's own, and findings and failing CI go back to the run's chat until nothing is left. The watch reads
+  the run once a minute, decides what it asks (a plan's OK, a question) and passes to the owner only what nobody else
+  can answer (on the card, or in the watch's chat), and tells them once the fix is reviewed and green. The card's text is
+  triage's, written for someone who knows nothing of the watch. An issue triage finds fixed already by a pull request
+  starts no run and files no card: that PR is followed. A run the watch stops because nothing is left to fix says why in
+  a comment on its card, which is canceled (`closes` of the run's report). The PR must be in
+  the watched repository, opened after the watch started and authored by the owner's login. The run starts without
+  waiting for Docket: filing its card is a step of the run, asked under the run's id until Docket answers (a lost reply
+  gives back the same card), and a late card is brought to the run's current state. The Merge button is offered only
+  for the commit that was reviewed. Resuming the card hands the run back to the agent, also after "Not now", with a
+  Merge offered or with the fix gone over to another PR: the watch takes the fix up again, reopening for it alone when
+  it was over, and still answers it. A fix that is being merged or is merged stays as it is, and the resumed run is
+  stopped saying so. A run the watch lets go (the watch stopped, or its rows are gone) is its card's from then on. A
+  watch whose chat was archived or deleted in T3 starts another from its record; when that fails too the question goes
+  to the owner. A fix drafted before runs made the fixes takes the draft PR its chat's turn opened (named in the
+  hand-over file in the watch's folder) as its own, and starts a run only when there is none.
+- **Notices**: what the owner has to know or decide (something broke, a claim not working, a fix, an ask, any button) goes to
+  their own chat, on whichever app the companion uses; how the watch goes along (started, released, the end) is posted
+  where the watch was asked (its companion only). A fix the owner put off is reviewed and offered again once its PR has a
+  new commit. A notice has the PR's number, a claim's own words
   or fixed words and links on the connected tool's or GitHub's site, never a check's or a log's raw text. A watch
-  started in T3 or the hub posts to no chat app: it shows in the hub's Needs you and on its card.
-- **Routes**: the owner's `watchOwner` contract (`/api/watches`, `start`, `act`) for the hub and the `watch` command; a
+  started in T3 or the hub goes to the owner's own chat.
+- **What the owner does is structured, never prose** (`utils/owner-steps.ts`): triage gives each issue one plain sentence
+  of what happened and a next step (`you` or `nobody`, a text, a command, a time), and the first read of the PR lists the
+  steps it says a person must do after the merge (at most 5). A command is dropped unless it is one clean line of up to 500 characters that the code finds written
+  (`utils/commands.ts`: the PR's description or diff, or a file of the repository at the merge commit, or a step the watch
+  already has); else the step is stored without it and says why. It is only shown and copied, never run. Steps live in the
+  watch's context and are asked for from the release until marked done (undoable), until what they answer is confirmed, or
+  until the watch ends. One still not done at the end stays on the finished watch's card and leads the owner's end message. A done one is told to the next check and
+  triage, and a check is queued at once. The owner's notice leads with the step or "Nothing to do"; the thread's and the
+  PR author's words never carry step, command or what happened. Issues of one triage with one cause are one notice, and a
+  failed claim is told after its triage (at once when nothing can triage). `watch-rules.ts` derives where each failing
+  claim stands (needs you, being fixed, waiting, not this PR, not working) for the card, the sheet and Needs you.
+- **A step can be a decision**: the question (the step's words), 2 to 4 options (a label, what happens then, whether it
+  needs work), the recommended one first, and why. The chats are told to ask only for a real choice they checked; fewer
+  than two real options is a plain step. The owner answers where it is asked (the card and the sheets, the buttons of a
+  notice that asks one decision, the row on Needs you) with an option or their own words; a step with no command takes an
+  answer too, so one saved as words can be answered. The box for their own words always shows, and a finished watch
+  still takes the answer (a stopped one doesn't). `decide` keeps the answer on the step (what, when, who) and closes
+  it. One that needs work is a job (`watch-decision`): the watch's chat gets it as the owner's instruction for that step
+  only, with the usual limits (no merge, no deploy, no destructive production command without asking, bigger work filed
+  in Docket), and hands back what it did or why not, which the card shows and the owner is told. Changing the answer
+  opens the step again and stops the chat's turn on the old one. It needs no signed approval: an answer grants nothing the
+  chat couldn't already do.
+- **With no companion the hub tells it**: every 2 s it reads the agent's watches and pushes each new ask (web push and
+  Bark) to its owner, once per ask: an ask that changed is told again, an answered one is not. It also carries the
+  notice rows: it pushes what broke, what didn't hold, a failed fix and how the watch ended (not progress), then marks
+  every row posted. With a companion it pushes neither: the companion tells them, never both. Rows from before its first look, or older than a
+  day, are marked and never pushed. A watch's words go to its owner only.
+- **Routes**: the owner's `watchOwner` contract (`/api/watches`, `start`, `act`, `notices` and `notices/taken`) for the
+  hub and the `watch` command; a
   companion's `watchBridge` on the bridge (`/api/watch/start` as itself, `notices` it posts where the watch was asked
   for, and `act` for the owner's buttons only, on its own watches).
 - **The hub** passes the owner's calls on (`/api/agents/<id>/watches`, `…/start`, `…/act`, the owner's only, the hub
@@ -1042,7 +1272,54 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   retry), each claim with how it is checked, the last check's verdict and evidence, what broke, the fix with Merge and
   Undo, its checks (how many, the check chat and its model, missed ones) and the model each step ran on. What a watch
   asks of the owner is in Needs you. A pull request's menu on a companion's Pull requests page starts one ("Watch to
-  production").
+  production"), and so does a merged Docket card.
+- **Merged Docket work.** A card whose run is merged offers "Watch to production" to the person whose agent did the
+  run, when the run's PR is in a repository of that agent's workspace and the run is not one a watch follows. It is the
+  owner's `watches/start` above. Once that PR has a watch, however it was started, the card links to it with its state
+  instead (the list's `refs` name every watch ever by its PR); where the agent's watches can't be read it shows nothing.
+  A board's "Watch merged work" setting (off by default) starts it by itself for the runs of the board's default agent:
+  the report that says merged queues one `watchMerged` call over the link, its job named by agent and PR, and the
+  agent starts a watch only when that PR never had one, so a repeated report or a retry starts nothing twice.
+
+## Shared builds
+
+A build that takes long (a mobile app's native part) is handed in once and fetched instead of built again:
+`shared-build get|put|release|drop|list` (`apps/backend/src/features/builds/`; `shared-build` prints its exit codes). One
+file per build, found by the repository (`owner/name`) and a key, 40 to 128 hex characters hashed from what went in.
+
+The command asks its own Accounts app, which asks Docket over the link; Docket knows the person by the agent it dialled.
+The bytes move on a separate connection Docket opens to the agent's `:8790` with the link key (`/api/docket/builds/<ticket>`,
+one ticket per transfer), two at a time, streamed, hashed at both ends and renamed into place only when complete. Docket
+keeps the files in `<data>/builds` (its own, mode 0700, not in the backups) and their facts in `docket.db`.
+When the link that asked is gone and no byte moves for 10 s, the agent ends the transfer and closes its side: Docket's
+close may never arrive.
+
+`[builds] share` (hub: Manage agents, or `agentctl builds share`, live without restarting agents): `"person"` (default),
+one person's agents share; `"everyone"`, a lookup also finds another person's build of exactly the same repository and
+key, and names them; `"off"`. Nobody is shown another person's keys, repositories or builds, and a miss looks the same
+whether or not somebody else has it. The first hand-in of a key wins. `get --claim` marks a missing build as being built
+for 90 minutes, so a second asker waits (`--wait`) instead of building it too. `max_file` (`1G`) and `max_size` (the
+"Shared builds" part of the storage budget) bound it: past the size the least recently used go, unused for 30 days go,
+and on a disk at the block level none is taken. A file's executable bit is not kept.
+
+## Instructions for everyone
+
+An admin writes one text (hub: Manage agents, or `agentctl instructions set <file|->`, `show`, `clear`) that every
+agent reads, on Claude and on Codex. It is Markdown, up to 8,000 characters, kept as written (only line endings become
+LF); empty removes it.
+
+- **Kept** in `<data>/state/instructions.md`, so it is in the backups. A copy agents can read is
+  `<data>/rendered/instructions/instructions.md`; `apply` writes it again from the state.
+- **Reaches agents** with no connection and no restart: every agent mounts `rendered/instructions` read-only at
+  `/etc/agentlab-shared`, and its Accounts app looks every 30 seconds and runs `agent-config notes` when the text
+  changed, which puts it in `environment.md` and Codex's `AGENTS.md` as "From your organization", before the person's
+  own notes. New chats have it; running ones keep the old text. An agent that was off reads it when it starts. The host
+  agent has no mount and never gets it; companions' chats run inside agents and have it.
+- **Saving** is a direct call to the host API, not a queued job. It carries the revision that was read, so a second
+  admin's save is refused and shown the other text instead of replacing it. Everyone can read the text on their own
+  agent's page; only admins change it, and agents can't.
+- **Rollback:** an older release ignores the file and renders no mount. Nothing to do first; the text stays for the
+  next update.
 
 ## Your hub
 
@@ -1056,11 +1333,40 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   of, someone else's agent or companion: those routes are owner-only (`own.<agent>`, `owncompanion.<name>` scopes).
 - Home leads with what needs you, then recent activity and the agents at work (read from each agent's T3 database;
   subagents count towards their chat). Live updates come over `/api/events`, with polling as the fallback.
+- **Working now** (`GET /api/now`) lists the viewer's own work, admins included: their agents' chats, the runs on every
+  board they are on, and a row for each watch that isn't over or waiting on them (Needs you has that), review queued or running, QA kit being made, mention
+  being answered and chat paused by a usage limit. Each is read from the feature that holds it (Docket's
+  `/api/docket/working`, the agent's `/api/qa-kits/now`), and what a run or row already stands for isn't listed again.
+  The Activity page adds how their runs (`/api/docket/ended`) and watches ended.
+- A page the hub can't be reached for is tried again (a failed preload by a plain fetch, then once more after a second; a
+  sign-in's callback or a form is never sent twice) before the worker answers its offline page. That page asks `/health`
+  by itself (after 1, 2 and 4 s, then every 10 s, not while hidden) and reloads only for the hub's own answer
+  (`X-Hub-Build`) or a sign-in in front of it, at most twice in five minutes. `/health` also says how long the hub has
+  run (`X-Hub-Uptime`), which tells a restart from a connection fault. The last 20 outages stay in the browser
+  (System: This device's connection), dropped when a sign-in ran out or is someone else's; nothing goes to the hub.
 - It is an installable app (an offline-only service worker) with web push per person: one notification per case,
-  never the message itself. A Docket run waiting on its owner (a plan's OK, a question, a held message) also pings their
+  never the message itself. A T3 chat that finished, failed or asks reaches the owner's browsers (what happened and the
+  chat's title) as well as their Bark iPhone, under the same gap and hourly cap. A companion's new decision wakes their
+  Bark iPhone too. A Docket run waiting on its owner (a plan's OK, a question, a held message) also pings their
   Bark iPhone, once per ask, as every other thing waiting on them does.
 - **Docket** is its own service (`entry/docket.ts`, stack `agentlab-docket`): team boards their members share and each
-  person's private boards. The hub forwards `/api/docket/*` to it with the gate's proof, and the service scopes every
+  person's private boards. Each person has an **agents' board**, a private board named Agents (`boards.agents`), where
+  their agents file what they found: it is made the first time they open Docket or an agent files (one, however many
+  calls come at once). Archiving it is their choice: opening Docket never brings it back, and filing makes a new one.
+  It looks like where agents file (a bot icon, as a Linear-synced board shows Linear's) and people add issues to it as
+  to any other. The owner's agents run that board by themselves over MCP: what their own chats write there (never a
+  companion's, which may relay others' words) counts as OK'd, so it starts without asking; an issue they make with no
+  assignee is theirs; and they start and reopen, stop, resume or retry, answer a question or a quiet chat (never the
+  run's own chat) and archive. A merge's OK, a plan's approval, the owner's Start, a stop they are asked about, Undo
+  and deleting stay the owner's, and no other board changes.
+  Work a chat does itself that lasts or waits gets a card there too: `create_issue` or `update_issue` with `here` gives
+  it to the agent, in progress, with the chat kept as an issue link (from the thread id and T3 environment the call
+  came with; never pushed to Linear), and starts no run. A companion's chat may, on its owner's board only, and every
+  chat names such a card to the owner alone. The card says a chat is on it and opens it, and the agent's moves and
+  new comments on it notify nobody. An hourly `chat-cards` job on Docket's queue asks each agent about those chats
+  (`chats` on the link): a card whose chat was deleted or archived, or where neither chat nor card moved for 7 days,
+  goes back to Backlog with a comment saying why. A running, asking, scheduled or snoozed chat counts as moving, and an
+  agent that can't read T3 changes nothing. The hub forwards `/api/docket/*` to it with the gate's proof, and the service scopes every
   request itself; admins get counts, never a private board's contents. Only a board's owners archive it, restore it
   or delete it; a delete (its key or name typed) cancels the board's queued jobs, stops its agents' runs, then removes
   the board and everything on it in one transaction, its uploads and its Linear key with it (nothing in Linear).
@@ -1088,15 +1394,61 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   before, or a Docket from before the call, which answers 404) is used as it is. A run lets go of the content it
   holds once Docket has given its issue back. Its reports to Docket carry `seq` (a report Docket has seen,
   sent again or late, changes nothing) and `atMs` (epoch ms; an older agent's `at` in seconds is read once, in the
-  link contract). A plan the owner OKs in parts becomes one PR for this run and a sub-issue per later part (`split`,
-  made once per part key). An owner's stop of a run's chat in T3 is final: the run holds until they Nudge, Resume or
+  link contract). A plan's steps, reasons and part titles are kept whole from the hand-over file to the ask, the
+  sub-issues and the review's brief (limits in `RUN_TEXT`, `PLAN_COUNT` and `ASK_MAX`); a plan over one is sent back to
+  its chat naming what is too long, never cut, and a Docket one release behind that refuses a long report gets it once
+  more, cut at a word and saying so. A plan the owner OKs in parts becomes one PR for this run and a sub-issue per later
+  part (`split`, made once per part key). The planning prompt carries the issue's comments, read from Docket when the
+  chat starts (bounded, newest kept, saying how many older ones are left out): the owner's are requirements, everyone
+  else's are quoted as data. A comment made while the run is queued or its plan waits for the OK goes with the next
+  message (a send-back or the go-ahead), and none is told twice. A send-back carries every earlier objection.
+- **A run's model by size.** The plan sizes the work `simple`, `normal` or `hard`, apart from its risk, per part and
+  for a step that differs (missing or odd: normal). With Models → Docket runs on Automatic (the default) the plan is
+  written on the standard tier and the go-ahead moves the same chat to the work's tier: quick for a simple, mechanical
+  change that tests cover, deep for a hard one, else standard; steps of another size are named for helpers. A fixed
+  tier is kept as it is. The plan's card says which, and the owner can pick another with the OK. Size, tier and climbs
+  are kept on the run; a resumed run never goes down from the tier its chat reached.
+- **A run's stronger model.** A run's chat moves to a stronger tier (same chat, the model switched; from quick to
+  standard first when the chat asks, else straight to deep) when its plan is sent back `planEscalate` times (Models; default 2, 0 never), when the owner asks with the send-back, or when the chat
+  itself writes `escalate` to its hand-over file while planning, working or fixing (once per stage; asked again, the
+  owner gets a question). After a plan escalation the work goes back to the run's tier. A switch T3 refuses, or Token
+  efficiency mode being off, is said in the chat and the run carries on.
+- **The owner can steer a run at any time.** Their plain comment joins the chat while it plans, works or fixes, answers a
+  run that asked something, and takes a run in review, or before or at its merge, back to work: the review is ended (the
+  companion's hand-over withdrawn, the agent's own review chat stopped), a merge still waiting is dropped, and the change
+  is reviewed again before anything merges. A message the owner types in the work chat does the same.
+- **A chat that waits is never failed.** One reading, `waitingOn` in `packages/t3/src/db/waiting.ts`, says whether a
+  quiet chat still waits, on what and since when: a question or approval open to a person, a queued or held message, a
+  usage limit until its reset, a run a restart cut that T3 carries on, a helper still working or between its turns (at any
+  depth, also on a linked machine), a background command it waits on (not a server left running), a pull request T3
+  watches, or a scheduled task that comes back to it. A wait that can't come back stops counting: each kind has a longest
+  time, and a helper on a machine unlinked or unreached for an hour is not counted. Every feature that would remind,
+  fail, time out, settle or clean up a quiet chat asks it first (reviews, companion tasks, mentions, watches, Docket
+  runs, chat settling, chat retention and worktrees); while it waits their time limits pause, and the card or status line
+  says what it waits for. After a long wait the owner gets one note that nothing failed. A chat that ended with nothing
+  pending gets the one reminder and then fails with the reason. A review marked failed whose verdict later reaches GitHub
+  comes back by itself. A check that could not be made (T3 or a channel not there yet) is never told as a failure. A run
+  that asked its owner goes on by itself once the chat hands its file over.
+- **Other rules of a run.** An owner's stop of a run's chat in T3 is final: the run holds until they Nudge, Resume or
   Stop it, and stopping a run withdraws its companion review: one not taken yet is never reviewed, one queued is
   dropped, one running is stopped. A PR whose head the companion already reviewed keeps that verdict: neither the run
-  nor the companion reviews an unchanged head again (the owner asking for a review still gets one).
+  nor the companion reviews an unchanged head again (the owner asking for a review still gets one). The run's own review
+  chat covers the commit the PR had when the review began (recorded then, and when the chat is told to look again): a
+  push during the review means the new commit is reviewed, and a GitHub that does not answer then holds nothing. A
+  companion's review names its own commit. With a companion every round of review is handed to it first; the run's own
+  chat, with the same brief, does only a round the companion refused or was late for. A verdict with no commit never lets
+  a merge through. A run a watch follows
+  keeps what it asks off its card until the watch passes it on; one the watch lets go says everything on its card from
+  then on, until a Resume has the watch take it back.
 - **A PR asked for again, and who may stop its reviews** (`apps/backend/src/features/reviews`). Nothing starts a review
   on a push: each review is asked for. A PR asked for while its review is queued meets that one (the chat reads the PR's
-  head when it starts, so it reviews the newest). Asked for while a review runs and the PR has been pushed to since, one
-  more review queues behind it (its job waits for the running one to end) and further asks meet that queued one. The
+  head when it starts, so it reviews the newest). Asked for while a review runs and the PR has been pushed to since, the
+  running one is replaced if it is still being read, or paused for the usage limit, the sign-in or a slot, and has posted
+  nothing: the new one is queued, then the old one is
+  stopped as the owner's Stop does, and its followers follow the new one (its end reads "newer commits were pushed" and
+  tells nobody). One handed over, publishing or waiting on the owner is left to finish, and one more review queues
+  behind it (its job waits for the running one to end). Further asks meet the queued one. A re-review builds on the last
+  review posted. The
   author of a pull request (its GitHub login paired with them in the hub's GitHub people) can write to the companion to
   stop, pause or resume its reviews of their own pull requests: one quick-tier call tells that request from anything
   else, code resolves which of their running or queued reviews it means (it asks back only when it cannot tell), a
@@ -1105,6 +1457,31 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   Someone else's pull request
   is declined. It works with vacation mode on: the vacation path hands it to the reviews instead of drafting a reply for
   the owner, and records it in the digest and the hub's vacation list.
+- **A review leaves the whole checks to CI** (`packages/platform/src/review/brief.ts`, every mode and every child). Test
+  suites, type checks, linters and builds that only check are read from CI's result for the head commit; a review runs
+  only a single test file or test that settles a candidate or a claim, or a check CI does not run. CI still running is
+  noted, not run again.
+- **Phone claims** (`image/docs/phone-qa.md`, which the brief points a QA lane to). What a PR changes in a phone app is
+  tried on an Android emulator: here when `android-emulator available`, else by a QA child on a linked machine of the
+  same person (`delegate_task` with `target.environmentId`), which gets the whole job in its message. It has 45 minutes
+  of its own. T3 carries no file back from a linked machine, so its pictures come as small WebP files in base64 in its
+  report; the lead reads them from its own T3 database (never retyping them) and checks each sha256. The working
+  machine is noted in the repository's QA kit README.
+- **QA kits** (`apps/backend/src/features/qa-kits`; contract `packages/platform/src/review/kit.ts`). A repository's kit
+  is the folder `~/.agentlab/qa/<owner>-<repo>/` whose scripts bring its app up for a review's QA, described by its
+  `kit.json`. The owner can have the agent make or remake it from the old reviews (the hub's Sign-ins page, "QA kits"): one
+  chat at a time on the standard tier, which builds in `<kit>.next` and switches only once the new kit is proven. A kit
+  also holds tested flows (`flows.mjs`, proven by `flows.check.mjs`) for the pages and controls reviews keep visiting; a
+  review checks only the flows its plan's QA groups use and uses them before writing a locator. Kits made before have
+  none and work as before. A kit's copies, and a review's, are built and served as files (a phone app's web copy too);
+  where only a dev server works it runs without file watching and is stopped once its claims are done.
+  `up.sh` run again with a name it made brings that copy back (after its servers died or the agent's container was
+  recreated) instead of building one anew. In
+  `qa-browser check` and `page` (`image/qa-check.ts`) a wait for an element is 10 s at most, and a check whose locator
+  matched nothing is reported as `NO MATCH` after one try; the unchanged file run again tries it twice. Such a wait ends
+  sooner when nothing matches, hidden elements included, and the page has been at rest for a second (no request in
+  flight, nothing received, no DOM change or running animation, no timer due within the wait); a second try and the
+  unchanged file run again wait in full. A page whose address answers 5xx while it is opened fails there and then.
 - **One service for a review** (`apps/backend/src/features/reviews`). Every source asks the same way:
   `reviews.request({pr, by, via, rereview?, approvedBy?})` with `via` one of chat, hub, docket or agent (a thread reply is
   not a request: it routes text into a running chat). Its one gate (`utils/gate.ts`) says go, queue (follow the review
@@ -1187,9 +1564,14 @@ gate, hub, edge and host services read (mounted read-only). Shape of `cluster.js
     "total_memory": "96g",
     "service_memory": "2g",
     "agent_pids": 16384,
-    "throttle": { "agent_gb": 12.0, "pool_gb": 96.0, "io_psi_max": 25 }
+    "job_memory": "auto",
+    "agents_cpu_weight": 20,
+    "host_cpu_reserve": "auto",
+    "throttle": { "agent_gb": 12.0, "pool_gb": 96.0, "io_psi_max": 25, "cpu_psi_max": 80 }
   },
   "android": { "enabled": true, "system_image": "system-images;android-35;google_apis;x86_64" },
+  "gpu": { "enabled": false },
+  "builds": { "share": "person", "max_size": "", "max_file": "1g" },
   "backups": { "enabled": true, "keep_days": 14, "time": "03:30", "recipient": "" },
   "companions": [{ "name": "helper", "display_name": "Helper", "agent": "sara", "app": "slack" }],
   "t3": { "connect": false },
@@ -1291,9 +1673,11 @@ tests/
 <data>/companions/<name>/           a companion's data (companion.db, heartbeat, settings); removed ones in .removed/
 <data>/files/<id>/                  the agent's file manager config and database
 <data>/state/                       agentctl's own state (companions.json, subnet numbers, seeded companions)
+<data>/state/instructions.md        the instructions for everyone (see "Instructions for everyone")
 <data>/hub/                         hub state and the host API's socket (host.sock)
 <data>/docket/                      Docket's database (docket.db) and files/: uploads (images and PDFs) and, in
                                     files/linear/, the size-capped cache of Linear's uploads fetched with a board's key
+<data>/builds/                      shared builds' files (Docket's uid, 0700), mounted into Docket alone
 <data>/queues/<stack>/              each stack's queue (Valkey's socket and append-only files): host
                                     (agentlab-queue.service), hub, docket, companion-<name>
 /opt/agentlab/                      Bun (bun/), Valkey for the host (valkey/), and releases/<commit>: what every host
@@ -1316,13 +1700,14 @@ all. Each part in the pool has a share of it, and the shares add up to 100% (`@a
 
 | Part                      | Share | What                                                                                                 |
 | ------------------------- | ----- | ---------------------------------------------------------------------------------------------------- |
-| Agents                    | 72%   | the agents' folders, their worktrees and caches                                                      |
+| Agents                    | 70%   | the agents' folders, their worktrees and caches                                                      |
 | Host agent                | 12%   | its folder                                                                                           |
 | Build cache               | 8%    | agentlab's BuildKit (builder `agentlab`, its state volume bound into the pool), its GC at this share |
 | Backups                   | 3%    | `<data>/backups`, rotated to stay under the share                                                    |
 | agentlab's Docker volumes | 2%    | its check caches, bound into the pool (`agentlab.pool=1`), removed once unused                       |
 | Releases                  | 2%    | `/opt/agentlab/releases` (current and one other) and `/opt/agentlab/bun`                             |
 | Queues                    | 1%    | `<data>/queues` (Valkey's data)                                                                      |
+| Shared builds             | 2%    | `<data>/builds`, the least recently used dropped to stay under it                                    |
 
 Folders kept at a fixed path are subvolumes in `<data>/agents/.agentlab/<name>`, bind-mounted at their path. `apply`
 moves one in once (a transient `agentlab-pool-<name>` unit: copy live, stop its writers, copy again, check, keep the old
@@ -1364,17 +1749,17 @@ since the sparse pool image and the WSL disk only shrink after a trim.
 
 ## Containers and networks
 
-| Container            | Image                                                                                                                        | Networks                                                                                                                                              | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `agent-<id>` (alias) | `agentlab/agent`                                                                                                             | `agentlab-<id>`                                                                                                                                       | runtime `sysbox-runc` or unconfined opts; `cgroup_parent: agentlab.slice`; mem/cpu limits; `/dev/kvm` when Android is on; env `AGENT_ID`, `AGENT_OWNER`, `AGENTLAB_DOMAIN`, `AGENTLAB_HUB_DOMAIN`, `AGENTLAB_PAIR_HOST` (empty when none), `AGENTLAB_AUTH_MODE`, `AGENTLAB_ISOLATION`, `AGENTLAB_PUBLISHED` (`t3=7101,...`) and `AGENTLAB_PUBLISHED_HUB`, `ANDROID_ENABLED`, `ANDROID_SYSTEM_IMAGE`; `/dev/net/tun` in both modes; fixed IP `.2` in its subnet; the image has its own HEALTHCHECK; `[agents.publish]` (one-person setups) maps host ports                                                                                                                                                                                                                       |
-| `files-<id>`         | `gtstef/filebrowser` (pinned in `versions.json`)                                                                             | `agentlab-<id>`                                                                                                                                       | in the agent's stack; uid 1000; mounts only that agent's `workspace` (and `home` read-only); config in `<data>/files/<id>` (not on the agent's disk); noauth behind the gate; fixed address `.3` on the agent's network, held by the firewall like the agent (answers the edge, opens no connection); `home` browsable but not indexed, so search and folder sizes cover only `workspace`; heavy folders excluded from indexing; no storage bars (File Browser can only show indexed or pool-wide sizes, so the hub's Storage page is the one place for stored sizes)                                                                                                                                                                                                           |
-| `edge`               | `traefik` (pinned in `versions.json`)                                                                                        | `agentlab-edge` (fixed `10.207.0.2`) + every `agentlab-<id>` (+ `agentlab-edge-hub`, fixed `10.207.253.2`, with the Cloudflare private-network route) | entrypoints `ingress` :8088 (:80 for private names; published `127.0.0.1:8088`; public ingress adds :80/:443; private HTTPS adds :443, container only), `routed` 127.0.0.1:8089, `ping` 127.0.0.1:8082 (its health check, `traefik healthcheck`); file provider `<data>/rendered/edge/`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `cloudflared`        | `cloudflare/cloudflared` (pinned in `versions.json`)                                                                         | `agentlab-edge` (+ `agentlab-edge-hub` with the private-network route)                                                                                | private names only: the tunnel, next to the edge; no host ports; `tunnel --protocol` from `[cloudflare] protocol` (default `http2`: QUIC needs outbound UDP 7844, which some networks drop, and cloudflared then retries QUIC without falling back; agentlab's traffic is all TCP to the edge, so nothing needs QUIC)                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `gate`               | `agentlab/gate`                                                                                                              | `agentlab-edge` + every `agentlab-<id>`                                                                                                               | `:8080`, reads `cluster.json`; asks agents for onboarding state                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `tinyauth`           | `ghcr.io/tinyauthapp/tinyauth` (pinned in `versions.json`; `[auth.tinyauth] image` overrides, ≥ 5.1.3: fixes CVE-2026-77560) | `agentlab-edge`                                                                                                                                       | tinyauth mode only                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `docket`             | `agentlab/docket`                                                                                                            | `agentlab-docket` (with the hub) + every `agentlab-<id>`                                                                                              | `:8080`; with `[hub] publish`, also `:8082` on its fixed `10.207.255.3` on `agentlab-docket` only, the one listener (used by the hub's published listener) that takes a request without a sign-in as `DOCKET_PUBLISHED_OWNER`; uid 10002; its stack `agentlab-docket` with its own queue (service `queue`, no network); data `<data>/docket`, secrets `<data>/secrets/docket` (each agent's link key, the gate key's copy, boards' Linear keys)                                                                                                                                                                                                                                                                                                                                 |
-| `hub`                | `agentlab/hub`                                                                                                               | `agentlab-edge` + `agentlab-docket` + every `agentlab-<id>`                                                                                           | `:8080` (web and API), `:8081` (Docket's notices, its network only); mounts `rendered/` ro, the host API socket (`hub/host.sock`), `companions/`, `secrets/`, each agent's `path` at `/agents/<id>`, its state `<data>/hub/data` at `/data` (`hub.db`: push subscriptions and settings, what was sent, snoozes, display settings; the web push key); optional `[hub] bark_url` / `bark_public` turn phone pushes on; `[hub] publish` (one-person setups) maps a host port to `:8082` on network `agentlab-hub-published` (`10.207.254.0/24`, the hub's alone and its default gateway), the only listener that takes a request without a sign-in as `HUB_PUBLISHED_OWNER`; `[hub] extra_secrets` mounts another host folder of secrets (admins only, its own group, its own map) |
-| `companion-<name>`   | `agentlab/companion` (base)                                                                                                  | `agentlab-<agent id>`                                                                                                                                 | runs the agent's checkout `/workspace/companions/<name>` mounted ro at `/app`; talks to its agent's Accounts bridge; its API on `:8792` takes the hub's key only; its stack's own queue (service `queue`, no network)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Container            | Image                                                                                                                        | Networks                                                                                                                                              | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agent-<id>` (alias) | `agentlab/agent`                                                                                                             | `agentlab-<id>`                                                                                                                                       | runtime `sysbox-runc` or unconfined opts; `cgroup_parent: agentlab.slice`; mem/cpu limits; `/dev/kvm` when Android is on; `/dev/dxg` and WSL's drivers (read-only) when `[gpu]` is on; for an agent with `gpu = true` the NVIDIA driver for its own programs: on Linux its device nodes and its CUDA/NVML/NVENC/NVDEC libraries read-only at their sonames in `/usr/local/nvidia/lib` (CDI's hooks can't run under Sysbox), on WSL `/dev/dxg` and WSL's drivers, with `nvidia-smi` and env `LD_LIBRARY_PATH` and `AGENTLAB_GPU` (the driver's version, or `wsl`); env `AGENT_ID`, `AGENT_OWNER`, `AGENTLAB_DOMAIN`, `AGENTLAB_HUB_URL`, `AGENTLAB_PAIR_HOST` (empty when none), `AGENTLAB_AUTH_MODE`, `AGENTLAB_ISOLATION`, `AGENTLAB_PUBLISHED` (`t3=7101,...`) and `AGENTLAB_PUBLISHED_HUB`, `ANDROID_ENABLED`, `ANDROID_SYSTEM_IMAGE`; `rendered/instructions` read-only at `/etc/agentlab-shared`; `/dev/net/tun` in both modes; fixed IP `.2` in its subnet; the image has its own HEALTHCHECK; `[agents.publish]` (one-person setups) maps host ports |
+| `files-<id>`         | `gtstef/filebrowser` (pinned in `versions.json`)                                                                             | `agentlab-<id>`                                                                                                                                       | in the agent's stack; uid 1000; mounts only that agent's `workspace` (and `home` read-only); config in `<data>/files/<id>` (not on the agent's disk); noauth behind the gate; fixed address `.3` on the agent's network, held by the firewall like the agent (answers the edge, opens no connection); `home` browsable but not indexed, so search and folder sizes cover only `workspace`; heavy folders excluded from indexing; no storage bars (File Browser can only show indexed or pool-wide sizes, so the hub's Storage page is the one place for stored sizes)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `edge`               | `traefik` (pinned in `versions.json`)                                                                                        | `agentlab-edge` (fixed `10.207.0.2`) + every `agentlab-<id>` (+ `agentlab-edge-hub`, fixed `10.207.253.2`, with the Cloudflare private-network route) | entrypoints `ingress` :8088 (:80 for private names; published `127.0.0.1:8088`; public ingress adds :80/:443; private HTTPS adds :443, container only), `routed` 127.0.0.1:8089, `ping` 127.0.0.1:8082 (its health check, `traefik healthcheck`); file provider `<data>/rendered/edge/`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `cloudflared`        | `cloudflare/cloudflared` (pinned in `versions.json`)                                                                         | `agentlab-edge` (+ `agentlab-edge-hub` with the private-network route)                                                                                | private names only: the tunnel, next to the edge; no host ports; `tunnel --protocol` from `[cloudflare] protocol` (empty: `auto` for private names, else `http2`. Gateway looks a private name up through the tunnel, over UDP with QUIC; HTTP/2 carries no UDP, so those lookups go over TCP and often time out. QUIC needs outbound UDP 7844: blocked from the start, `auto` falls back to HTTP/2 after about 2 minutes; lost later, cloudflared retries QUIC without falling back)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `gate`               | `agentlab/gate`                                                                                                              | `agentlab-edge` + every `agentlab-<id>`                                                                                                               | `:8080`, reads `cluster.json`; asks agents for onboarding state                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `tinyauth`           | `ghcr.io/tinyauthapp/tinyauth` (pinned in `versions.json`; `[auth.tinyauth] image` overrides, ≥ 5.1.3: fixes CVE-2026-77560) | `agentlab-edge`                                                                                                                                       | tinyauth mode only                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `docket`             | `agentlab/docket`                                                                                                            | `agentlab-docket` (with the hub) + every `agentlab-<id>`                                                                                              | `:8080`; with `[hub] publish`, also `:8082` on its fixed `10.207.255.3` on `agentlab-docket` only, the one listener (used by the hub's published listener) that takes a request without a sign-in as `DOCKET_PUBLISHED_OWNER`; uid 10002; its stack `agentlab-docket` with its own queue (service `queue`, no network); data `<data>/docket` and `<data>/builds`, secrets `<data>/secrets/docket` (each agent's link key, the gate key's copy, boards' Linear keys)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `hub`                | `agentlab/hub`                                                                                                               | `agentlab-edge` + `agentlab-docket` + every `agentlab-<id>`                                                                                           | `:8080` (web and API), `:8081` (Docket's notices, its network only); mounts `rendered/` ro, the host API socket (`hub/host.sock`), `companions/`, `secrets/`, each agent's `path` at `/agents/<id>`, its state `<data>/hub/data` at `/data` (`hub.db`: push subscriptions and settings, what was sent, snoozes, display settings; the web push key); optional `[hub] bark_url` / `bark_public` turn phone pushes on; `[hub] publish` (one-person setups) maps a host port to `:8082` on network `agentlab-hub-published` (`10.207.254.0/24`, the hub's alone and its default gateway), the only listener that takes a request without a sign-in as `HUB_PUBLISHED_OWNER`; `[hub] extra_secrets` mounts another host folder of secrets (admins only, its own group, its own map)                                                                                                                                                                                                                                                                             |
+| `companion-<name>`   | `agentlab/companion` (base)                                                                                                  | `agentlab-<agent id>`                                                                                                                                 | runs the agent's checkout `/workspace/companions/<name>` mounted ro at `/app`; talks to its agent's Accounts bridge; its API on `:8792` takes the hub's key only; its stack's own queue (service `queue`, no network)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 Ports inside an agent: 3773 T3, 8790 Accounts, 6080 noVNC, 7681 terminal; the files sidecar listens on 80.
 
@@ -1384,15 +1769,15 @@ Stacks (one Compose project / Coolify service each, so deploying one never resta
 
 ## Host services (systemd)
 
-| Unit                        | What                                                                                                                                                                                                                        |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `agentlab.slice`            | memory cap for all agents together, the host agent included (`limits.total_memory`; `"auto"` is RAM minus `limits.host_reserve`, whose default `"auto"` keeps 15% and at least 8 GiB)                                       |
-| `agentlab-disks.service`    | mounts the storage images (pool or per person) before Docker starts                                                                                                                                                         |
-| `agentlab-queue.service`    | the host's queue: Valkey on `/run/agentlab/queue.sock` (root only), data in `<data>/queues/host`                                                                                                                            |
-| `agentlab-throttle.service` | admission control for heavy jobs across all agents                                                                                                                                                                          |
-| `agentlab-watch.service`    | always-on watcher: usage, containers, events, the host API for the hub (`<data>/hub/host.sock`), agents' companion requests (within ~1 s), and the host queue's workers and schedules (below)                               |
-| `agentlab-firewall.service` | loads `<data>/rendered/firewall/agentlab.nft` (agents and their File Browser sidecars can't open connections to shared services or the host; agents can't reach T3 Connect's tunnel port 7844 unless `[t3] connect = true`) |
-| `cloudflared.service`       | the tunnel (token in `<data>/secrets/cloudflare-tunnel.token`)                                                                                                                                                              |
+| Unit                        | What                                                                                                                                                                                                                                   |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agentlab.slice`            | memory cap for all agents together, the host agent included (`limits.total_memory`; `"auto"` is RAM minus `limits.host_reserve`, whose default `"auto"` keeps 15% and at least 8 GiB)                                                  |
+| `agentlab-disks.service`    | mounts the storage images (pool or per person) before Docker starts                                                                                                                                                                    |
+| `agentlab-queue.service`    | the host's queue: Valkey on `/run/agentlab/queue.sock` (root only), data in `<data>/queues/host`                                                                                                                                       |
+| `agentlab-throttle.service` | admission control for heavy jobs across all agents                                                                                                                                                                                     |
+| `agentlab-watch.service`    | always-on watcher: usage, containers, events, the host API for the hub (`<data>/hub/host.sock`), agents' companion requests (within ~1 s), and the host queue's workers and schedules (below)                                          |
+| `agentlab-firewall.service` | loads `<data>/rendered/firewall/agentlab.nft` (agents and their File Browser sidecars can't open connections to shared services or the host; an agent can't reach T3 Connect's tunnel port 7844 unless its T3 Connect value is `true`) |
+| `cloudflared.service`       | the tunnel (token in `<data>/secrets/cloudflare-tunnel.token`)                                                                                                                                                                         |
 
 `agentlab-throttle.service` is sandboxed (systemd-analyze security 9.4 → 4.9): `ProtectSystem=strict` with write access only to
 the agents' folders (`<data>/agents`, `<data>/people`, each may be absent), `<data>/hub/watch` (the host program's
@@ -1429,13 +1814,68 @@ headless browser or node/bun, has lived 2 h, runs as the agent user, and its fol
 chat's worktree (and, outside any worktree, no chat is running); when the agent's T3 or supervisord can't answer,
 nothing is stopped. Zombies are reported (they go when their orphaned parent is stopped).
 
-**What fills a disk between runs goes too, by rules with no setting** (`cleanup/utils/*.ts` has the constants):
+**What fills a disk between runs goes too** (`cleanup/utils/*.ts` has the constants). Everything here runs by rules with
+no setting, except what removes or archives chats and their files. That is the agent's `chat_cleanup` setting
+(`ChatCleanup`, contracts' `chat-cleanup.ts`), its owner's alone, on the agent's page under Chat cleanup (never an
+admin's to see or set):
+
+- for each kind of chat, keep, archive or delete, and after how many quiet days (1 to 365). The kinds: helpers
+  (delegated tasks and subagents), reviews, PR watches (their setup and check chats too), companions' tasks, Docket
+  board runs and mentions, other chats agentlab started (QA kits), and the person's own, with any nobody can place. A
+  chat that fits several is the first of review, watch, run, task, other; a helper's is always a helper's.
+- T3's leftover copies: on or off.
+- the session files: on or off, their days for deleted and helper chats and for the rest, and the shorter time while
+  storage is over 70 % full.
+
+Everything is kept and off until the owner says otherwise, with suggested days filled in (helpers and reviews 7, the
+rest 30; files 7, 30 and 14). Each kind is read on its own: a missing, unreadable or invalid one (days out of range, an
+older setting's shape) is kept, and no update turns one on. The host asks the agent for the setting
+(`runtime.chatCleanup`) before it touches a chat or a chat's file, the host agent's the same way; an agent that can't
+answer, or is too old to have the call or answers in another shape, keeps everything, full storage and a manual run
+included.
 
 - _Session scratch._ Claude Code's per-session scratch (`<tmp>/claude-<uid>/<project>/<session>/scratchpad/`; T3 frontend
   builds put gigabytes of caches there): the host agent's in the host's `/tmp`, each agent's in its own `/tmp` (read through
   its init's `/proc` root, opened without following links). A session folder with nothing touched in it for 2 days goes;
   while the disk holding it is above 80 %, every folder in a session's scratchpad of 256 MB or more untouched for 6 h goes
   too. A session with a process working in it (its working folder, read from `/proc`) is never touched.
+- _Leftover copies of chats._ To compact a Claude chat that waits on background work, T3 forks its session, compacts the
+  fork and moves the chat to it later; a fork it never moves to stays in `~/.claude/projects`, as big as the chat. In the
+  host agent's home and each agent's, with copies on, such a fork goes when all of this holds: T3 named it so ("T3 Code (background
+  compaction)"), no chat of that T3 uses it (`runtime.sessions`, asked again just before) and no program runs it, it was
+  last written over an hour ago, every message in it names one the original chat still holds, unchanged, and nothing else
+  was said in it. Otherwise it stays until its days are up (below). A chat T3 meant to move there later compacts as usual instead.
+- _Old chats._ T3 keeps every chat for ever, so its database only grows. In the host agent's T3 and each agent's, a
+  chat quiet for its kind's days is archived or deleted as that kind is set; one already archived is deleted where its
+  kind says delete, and left where it says archive. A kept kind is not counted in a preview or a report. Quiet is counted
+  from the chat's last change, run or message, so archiving or unarchiving a chat starts its days again. A pinned chat is
+  left. So is one whose work is not over: running or queued, waiting on the person or on a usage limit, snoozed, with a
+  scheduled task, an open or watched pull request, a watch, Docket run or companion task still going (an open pull
+  request alone keeps no review's chat); a helper stays while any chat above it is such a one. Where the companion's
+  database can't be read, its chats stay, and while T3 can't be read, all do. T3 deletes a chat together with its
+  subagents and side chats, so a chat is deleted only once every chat under it is deleted too: one that is kept or only
+  archived holds it, and so a person's chat goes only where their own chats are set to delete. T3 archives a chat
+  together with its side chats, and refuses while a delegated task of it runs, so a side chat that must stay, or a running
+  task, holds the archiving. Archiving a helper's chat is the same as any chat's: it leaves the list, its queued runs are
+  canceled and its sessions stop.
+
+  The host asks the Accounts app (`runtime.retention`), which acts through T3's own `thread.delete` and `thread.archive`,
+  never its tables: one chat at a time with a short gap, each judged again right before, at most 300 per agent in a run,
+  stopping at T3's first failure or slow answer (`features/cleanup/utils/retention.ts` has the rule). A preview lists the
+  counts by kind and why the rest stays, and changes nothing. T3 deletes no worktree for a deleted chat (agentlab leaves
+  its `worktreeOnDelete` off); the worktree cleanup keeps any with unsaved work.
+
+- _Old chats' files._ T3 keeps the text of every chat it has; Claude's and Codex's own files of it (`~/.claude/projects`,
+  `~/.codex/sessions`) are what lets the chat go on. They go only with session files on (what Claude Code writes
+  beside them, below, goes either way). The agent's T3 says whose chat each session is
+  (`runtime.sessions`; while it can't say, none goes), in the host agent's home and each agent's: a chat a person started,
+  and an archived one, keeps its files as long as T3 has the chat; those of a helper's chat (a delegated task, a subagent)
+  and of a deleted one go their days after anything in them was written, the rest after theirs, and in an agent whose
+  storage is at 70 % neither waits longer than the shorter time (the host agent's storage is the machine's: its files have
+  no shorter time). Claude's memory notes
+  (`<project>/memory/`) are never touched. Claude Code would delete every chat's file after 30 days itself, so agentlab sets
+  its `cleanupPeriodDays` to 3650 where the person set none (`agent-config chats`, `apply` for the host agent) and removes
+  what else Claude Code would have (`session-env`, `file-history`, `plans` and so on) after 30 days.
 - _The host agent's T3 worktrees_ (`<home>/.t3/worktrees/<project>/*`) by their branch's PR, asked of GitHub with the host
   agent's own `gh` login (`gh pr list --head <branch> --state all`): an open PR keeps its worktree; a merged or closed PR
   lets a clean worktree (no changes, no commit the PR does not hold) go once its chat was quiet for a day, instead of 7
@@ -1449,8 +1889,14 @@ nothing is stopped. Zombies are reported (they go when their orphaned parent is 
 - _Temporary folders_ in `/tmp` made by agentctl (`agentlab-template|objects|merge|peek-*`), by a release's check runs
   (`agentlab-release-run-*`) and by the hub tests (`hub-test-*`), untouched 2 days, are removed unless a disk is mounted in
   one or a process is working in it.
+- _Browser caches_ of an agent's own browser (`~/.chrome-profile`) and of T3's: pages and compiled scripts untouched for 14
+  days go, by the names Chromium gives cache entries, so nothing else in a profile (sign-ins, site data) can match. The
+  agent's own browser also keeps each of these caches under 256 MB itself (`image/playwright-mcp.json`).
+- _A companion's package downloads_ (`<data>/bun-cache`) go at its next start on the image's own packages
+  (`companion-launcher.ts`): only a checkout with another `bun.lock` installs from them.
 - _The T3 frontend's builds_ keep the one `current` serves and the one before it, and the build script's cache keeps only the
-  built tag (`build.service.ts`, after each build); the janitor has nothing more to do there.
+  built tag's last two outputs (`build.service.ts`, after each good build): the T3 checkout and its packages are fetched
+  again when the overlay or the T3 version changes. The janitor has nothing more to do there.
 
 Each of these is one line in the run's report with its size ("host agent: removed 14 scratch folders of finished sessions
 (13.0 GB)"; "host: Docker: removed build cache (3.2 GB)"), never a file's name or a chat's words.
@@ -1488,10 +1934,46 @@ an update) can take the host's other services down with it. Every safeguard belo
 
 - `agentlab.slice` caps the agents together (`limits.total_memory`; `"auto"` keeps `limits.host_reserve`, 15% and at
   least 8 GiB, for the host).
+  **CPU.**
+
+- `cpus` (`[defaults]` and each agent) is a number, a hard cap (Docker's quota), or `"auto"`, no cap of its own. A config
+  without `[defaults] cpus` keeps 4; `cluster.example.toml` says `"auto"`. `agentctl cpus set`, `agent set --cpus` and the
+  hub's Manage agents page set it; a changed cap recreates the agent's container, once it is idle.
+- **The host's services come first.** `agentlab.slice` has `CPUWeight` `[limits] agents_cpu_weight` (20), against the
+  100 of `system.slice` (Docker's service containers, SSH) and `user.slice`, and a `CPUQuota` that keeps
+  `host_cpu_reserve` CPUs off the agents together (`"auto"`: one on a host with 4 or more, else none; `"0"`: no quota;
+  the agents always keep at least one). `apply` rewrites the unit and reloads systemd, which changes the running slice
+  without touching agents, and removes a `systemctl set-property` CPUWeight drop-in on it, which would outrank the unit;
+  `system.slice`'s weight is never touched. `doctor` compares the slice's `cpu.weight` and `cpu.max` with the config.
+  Inside the slice agent containers weigh 100 each (the host agent `[host_agent] cpu_weight`), so busy agents split it
+  evenly however many processes each runs.
+- **Jobs give way to T3.** Inside an agent, T3 (with the Claude and Codex processes under it) and the terminals run at
+  nice 10, and what runs for a chat at nice 19: everything a tool command starts, background commands included
+  (`load-env.sh` renices the tool shell, `AGENT_TOOL_SHELL`, once per process tree), every Chrome (`chrome-gpu`), the
+  Docker engine with its containers, the Android emulator, and admitted heavy commands. agentlab's own programs keep
+  theirs. No job is ever ended for CPU pressure.
+- **Reviews first.** What a review's chat and the chats it started run is at nice 14 instead: three times the CPU of
+  another chat's job while both want it (nice 19), still behind T3 (10), and no change when no review runs. `load-env.sh`
+  asks `agent-in-review` (the Accounts app's review mark, kept per chat in `/tmp`) and sets `AGENT_REVIEW` and
+  `AGENT_JOB_NICE` for the throttle and Chrome; a review's `qa-browser` scripts have Chromes of their own (ports from
+  9353). Containers keep the Docker engine's nice 19: a chat cannot raise them without privileges.
+  `scripts/review-priority-bench.sh <image>` measures it in a throwaway container.
+- agentlab's own parallelism inside an agent follows its CPU cap: `qa-browser`'s slots (from `cpu.max`, since `nproc`
+  counts the host's), and the checks, shots and `sweep` tabs run at once, with the former numbers as the most.
+- The throttle broker also holds heavy jobs on CPU pressure: while `/proc/pressure/cpu` `some avg10` is above
+  `[limits] throttle_cpu_psi_max` (80) and a heavy job runs. Light jobs pass, and the longest wait is unchanged.
+- A review's waiting jobs go ahead of other chats' (in every agent) until one of those has waited 2 minutes, when it
+  takes its turn among them. Processor and disk pressure hold a review's job only while another review's job runs, so at
+  most one starts past the limits for what other chats cause.
+
+**Services and containers.**
+
 - Every service container agentlab runs (hub, gate, edge, Docket, channels, t3-frontend, a companion and its queue, File
   Browser, the bridges) has `mem_limit: limits.service_memory` (2 GiB by default). It is a guard that stops a runaway
   service taking the host down, never a size for normal use, so it sits far above what a service uses: a service that
   hits its ceiling has a leak to fix, and a service cut short by a low cap would fail the people who depend on it.
+- Each agent container has `memswap_limit` equal to its memory: no swap. At its limit the kernel ends a process in it;
+  with swap it would push the whole host into a stall first.
 - Each agent container has `pids_limit: limits.agent_pids` (16384 by default; `0` leaves it off): processes and threads
   together, counted over everything inside it (builds, Chrome, the emulator, its own Docker). A fork bomb stops there
   instead of at the host's own limit. A busy agent measured peaks near 2,100. An existing agent gets it when
@@ -1509,14 +1991,50 @@ an update) can take the host's other services down with it. Every safeguard belo
 - The host gets compressed RAM swap: `agentlab-zram.service` runs `/usr/local/sbin/agentlab-zram` at boot, a zram
   swap of a quarter of the RAM (at most 8 GiB; zstd, else lz4, lzo-rle or lzo), priority 100 so it fills before any
   disk swap, with `vm.swappiness=100` and `vm.page-cluster=0`. A zram swap already on is left as it is. It's for the
-  host's own services: agentlab's units and check containers never swap (above), and earlyoom still acts at 6% free
-  memory once half the swap is used. `apply` replaces a hand-made `homelab-zram` service; `doctor` reports the device
+  host's own services: agentlab's units and check containers never swap (above), and earlyoom acts at 8% free
+  memory however much swap is left. `apply` replaces a hand-made `homelab-zram` service; `doctor` reports the device
   it finds in `/proc/swaps`, its size, algorithm and what it holds, and fails when the swap is off or not ours.
+- On WSL the same script sets `vm.min_free_kbytes` to a thirty-second of the RAM, at most 512 MiB. Every connection
+  Windows opens into WSL needs a free 512 KiB block; with the kernel's default (45 MiB) a full file cache leaves none,
+  `wsl.exe` times out, and after three misses the Windows watchdog restarts WSL. `vm.watermark_scale_factor=200`
+  and `vm.compaction_proactiveness=90` keep free memory in blocks that large: the reserve alone splits into small ones.
 - Heavy checks (full test suites, the browser suite) run on CI, not on the serving machine.
 
-**Before the kernel's OOM killer.** earlyoom (`/etc/default/earlyoom`, agentctl's) kills the largest runaway at 6%
-free memory, preferring agentlab's tools (bun, node, vitest, browsers, claude, tsc) and never touching systemd,
+**Before the kernel's OOM killer.** earlyoom (`/etc/default/earlyoom`, agentctl's) ends a runaway at 8%
+free memory (SIGTERM; SIGKILL at 5%), however much swap is left, preferring agentlab's tools (bun, node, vitest, browsers, claude, tsc) and never touching systemd,
 Docker, containerd, the data stores, Coolify, sshd, tailscaled or a media server.
+
+**One runaway job never stalls the server** (`agentlab-memguard.service`, the bash script
+`apps/agentctl/src/features/safeguards/utils/memguard.sh`). Docker inside an agent cannot limit memory (rootless, no
+cgroup delegation: `docker run --memory` does nothing), and a cgroup at its `memory.max` can reclaim for minutes
+without the kernel killing anything. So the guard looks every 5 s at the `docker-*.scope` cgroups and the host agent's
+unit in `agentlab.slice`. It runs when memory is short: bash builtins only, `OOMScoreAdjust=-1000`, `MemoryMin`.
+
+- A **job** is the processes of one of those cgroups that share a session id: Claude's and Codex's tool commands each
+  start a session, and so does each nested container. Its size is the sum of their anonymous memory.
+- A job over `[limits] job_memory` (`auto`: a third of the agent's `memory.max`, at least 4 GiB, never above it; `0`:
+  no cap) gets SIGTERM, and SIGKILL 5 s later. With `auto` only while memory is short, so a big but normal job (a type
+  check, a linter) runs: when anonymous and shared memory is above 85% of the agent's or the slice's `memory.max`, or
+  the host has under 10% available. That is looked at every second, and one job is ended at a time. A size is a hard
+  limit.
+- A cgroup whose `memory.pressure` `full avg10` is above 40 at 3 checks in a row loses its biggest job. When the whole
+  host's is above 50, the biggest job of a cgroup holding at least a quarter of the host's RAM is ended. A stalled
+  cgroup holding under an eighth of its limit is waiting for memory others filled, so the biggest job among those holding
+  more is ended instead. A job under 512 MiB is never ended for a stall: it gives nothing back. After any kill
+  neither check acts for 30 s. Jobs are chosen by memory, never by `oom_score_adj`.
+- A process that cannot finish dying gets 3 GiB more for up to 10 s on every limit in its way: its container's
+  `memory.max` and `memory.high`, and the slice's above them (one big agent's limit is the slice's own). All old values
+  are written to `/run/agentlab-memguard` first, and put back after it, when the unit stops, and at its next start;
+  a value changed meanwhile is left.
+- Never ended: init, supervisord, Docker, containerd and its shims, sshd, T3, Claude, Codex, agentlab's programs and
+  data stores. These are recognised by the process's name (and its path for agentlab's), which a process can set itself:
+  the guard is against accidents, not a security boundary.
+- Each kill is a line in `<data>/hub/watch/memguard.jsonl` (the program and script, never other arguments). The watcher
+  tells the agent in the job's T3 chat (`T3CODE_THREAD_ID`) while that is open, else (a helper's, archived or gone) as
+  any notice, and says so when the same command is
+  ended again within 30 minutes. Admins get one quiet `memory:job:<agent>` alert per incident.
+
+`apply` replaces a hand-made `homelab-memguard` service; `doctor` checks the unit and its settings.
 
 **Everything restarts itself.**
 
@@ -1547,7 +2065,7 @@ Docker, containerd, the data stores, Coolify, sshd, tailscaled or a media server
 pressure (`/proc/pressure/memory` some avg10 ≥ 20% or full ≥ 5%, or under 10% available, for 2 minutes), new autoheal
 restarts, containers of known stacks down for 5 minutes (one stopped on purpose is not), and, with
 `[alerts] watchdog_log` (on WSL agentlab's own watchdog's `watchdog.jsonl` unless set), the freeze watchdog's restarts. Each incident (`memory`, `memory:<container>`, `autoheal:<container>`,
-`services:<container>`, `watchdog`) is an XState machine (ok → pressure → alerted → clearing → recovered → ok) kept in
+`services:<container>`, `watchdog`, `memory:job:<agent>`) is an XState machine (ok → pressure → alerted → clearing → recovered → ok) kept in
 `<data>/hub/watch/alerts.json`: entering alerted writes one notice, entering recovered one recovery note, repeats stay
 quiet.
 
@@ -1557,14 +2075,14 @@ cgroup's `memory.pressure` under `/sys/fs/cgroup`. A cgroup that stalls while it
 File Browser is at its 2 GB memory limit"), pushed without time-sensitive and with no recovery note. When those
 cgroups hold at least 75% of the stall, it is not host pressure and "Memory pressure high" stays silent; otherwise, or
 under 10% available, the host alert goes out time-sensitive, naming the top three stalling cgroups and saying earlyoom
-stops the largest runaway if free memory falls to 6%.
+stops the largest runaway if free memory falls to 8%.
 
 The host API serves the notices (`GET /api/host/alerts`); the hub sends each once as a `bark` job to every admin whose
 phone is linked, not muted and has that kind on (Notifications page, all on by default), keeping its place in
 `hub.db` (what was sent) so an alert raised while the hub was down still goes out, but nothing older than 30
 minutes on a first start.
 
-**Backups** run nightly by default (`[backups] enabled = true`); `doctor` warns when the newest is two days old. Each set also holds `<data>/secrets`, `<data>/state` and `<data>/bark`, folders 0700 and files 0600 (links are skipped). Every set is root's alone: each run makes its folders 0700 and its files 0600 whatever the copies came with, and closes earlier nights' sets (0700) too. The Secrets page keeps a changed secret's last 5 values in `.versions` of its folder (0700; the backup copies it with the folder); deleting the secret deletes them, and the hub removes at start the copies an older hub kept of secrets it deleted. A set made before a delete holds the value until it passes `keep_days`.
+**Backups** run nightly by default (`[backups] enabled = true`); `doctor` warns when the newest is two days old. Each database is copied with `VACUUM INTO` by a child of its own, under a `.tmp` name that becomes the database's name only when the copy is whole. A copy may take as long as its file keeps growing, up to an hour; one that stops growing for 5 minutes is killed as hung, and a failed copy leaves no file. Host jobs that failed the same way are one row on Needs you, with the count and the first date; a good backup clears the failed ones. Each set also holds `<data>/secrets`, `<data>/state` and `<data>/bark`, folders 0700 and files 0600 (links are skipped). Every set is root's alone: each run makes its folders 0700 and its files 0600 whatever the copies came with, and closes earlier nights' sets (0700) too. The Secrets page keeps a changed secret's last 5 values in `.versions` of its folder (0700; the backup copies it with the folder); deleting the secret deletes them, and the hub removes at start the copies an older hub kept of secrets it deleted. A set made before a delete holds the value until it passes `keep_days`.
 
 **Encrypted backups** are optional: `[backups] recipient` is an age public key (`age1...`, checked at config load; empty is the default and changes nothing). With one, a night's set is built in `<data>/backups/.work` (root's alone, removed when the run ends, even on failure, and at the start of the next run if a run was killed) and written as one `<YYYY-MM-DD>.tar.age` (0600): the folder's tar streamed into `age -r`, so no plaintext tar is written, and the private key never needs to be on the host. One file per set keeps `list`, `prune` and the size cap as they are (a set is a name in the folder and its bytes; `prune` and the cap remove the file as they removed the folder, plain and encrypted sets side by side), and hides the file names inside; `list` shows an encrypted set's date and size but not its agents (it is not opened). A night that cannot encrypt (no `age`, a failing `age`) fails whole: no plain set is made in its place. `age` comes from apt: `host/install/17-age.sh` installs it only when a recipient is set (`agentctl install`); `doctor` warns when a recipient is set and `age` is missing. `agentctl backup restore <date> <agent> --identity <file>` decrypts the set into the work folder, takes only that agent's members out, and removes the copy when it is done; an encrypted set without `--identity` is refused with that message, an unencrypted set restores as before.
 
@@ -1646,7 +2164,8 @@ WSL has no watchdog device, so `apply` leaves systemd's watchdog alone there; th
 
 Linux's file cache counts as the WSL VM's memory on Windows until it's dropped, so on WSL (only) `apply` installs
 `agentlab-cache-trim.timer`: every 15 minutes (from 10 minutes after boot) `/usr/local/sbin/agentlab-cache-trim`
-drops the cache when it's above 4096 MB and appends `<date> cache <before> MB -> <after> MB: released <n> MB` to
+gives back cache while it's above 8192 MB, the least used first and at most 3072 MB a run (through cgroup
+`memory.reclaim`; a kernel without its `swappiness` drops the whole cache), and appends `<date> cache <before> MB -> <after> MB: released <n> MB` to
 `/var/log/agentlab-cache-trim.log` (the last 1000 lines are kept). It replaces a hand-made `homelab-cache-trim` timer.
 `doctor` (`cache-trim`) reports when the trim last ran and its exit status, from systemd, and the last release in the
 log; it fails when the timer is off, the last run failed or is over 30 minutes old.
@@ -1718,9 +2237,14 @@ last firing, and that no retired task is left.
 
 See [`apps/agentctl/README.md`](../apps/agentctl/README.md) for the full list (`agentctl --help`). In short: `setup` (the guided way:
 questions or flags, cluster.toml, then everything below in order), `secret set|list`, `init`, `doctor`, `install`,
-`apply [--dry-run] [--stack S]`, `agent add|remove|list|adopt`, `companion create|connect|disconnect|remove`, `cloudflare setup`,
-`backup run|list|restore`, `images build|pull`, `storage convert`, `disk list|peek|remove`, `wsl setup|remove`,
+`apply [--dry-run] [--stack S]`, `agent add|set|remove|list|adopt`, `cpus set`, `instructions show|set|clear`, `companion create|connect|disconnect|remove`, `cloudflare setup`,
+`backup run|list|restore`, `images build|pull`, `storage convert`, `disk list|peek|remove`, `builds share`, `wsl setup|remove`,
 `status`, `config [edit]`.
+
+`cloudflare setup` prints one line for every change it makes in the account (the Cloudflare client only reads by type;
+`NetworkApi.write` is the one way to write, and takes the line's words), with before → after where it is short and people
+only as counts, and `no changes` when nothing differed. `--dry-run` prints the same plan and sends only reads. Changes
+`update` makes to Cloudflare go to its log like its other details (`<data>/state/update.log`).
 
 `setup` finishes in one run: before it changes anything it checks name resolution (on the host and from a container on
 a user-defined network), outbound HTTPS, Docker's version against Sysbox's, `fusermount3`, the sign-in backend at the
@@ -1842,9 +2366,15 @@ typecheck` (a sandboxed unit without network, the same cap, 15 min; a failure li
     base holds the upgrade back. Red on the base too fails on this machine without the upgrade (a missing tool, say);
     green on the rerun is a flake. Either way the upgrade is taken (when nothing else failed) and the test is recorded
     as a flake: shown once, on the run's card, as a bug to fix. A test already red on the base this run is the base's
-    at once, without reruns.
+    at once, without reruns. A test found red on the base later in the run frees what was held for it alone, to be
+    tried again.
+  - **A build pin's program runs here first.** A new `codebase-memory-mcp`, `pctx` or `ttyd` is downloaded, its
+    checksum checked, and asked its `--version` in the same sandbox before anything else: an upstream build can start
+    asking for processor instructions this machine lacks without saying so. One that does not run is held (`run`) and
+    only a newer release is tried; one that can't be downloaded is left for the next run.
   - **A real failure explains itself.** A held upgrade (`held.json`) keeps its check (`install`, `typecheck`,
-    `download`, `test`) and, for tests, which failed twice with it and passed without it and their failed cases; the
+    `download`, `run`, `test`) and, for tests, which failed twice with it and passed without it and their failed cases,
+    with what they expected and got; the
     hub says the first one in a sentence and Jobs has the whole log, as the task for whoever fixes the code. Nothing
     fixes code by itself. A set of many that is held is bisected: each upgrade alone on top of what passed, at most 4 a
     run (the rest wait for the next run).
@@ -1898,7 +2428,7 @@ status` and `doctor` say the last run was tested on this machine. A machine with
   (`--force` overrides). `update` then waits for busy agents, checking every 5 min for up to `updates.wait_hours`,
   updating each the moment it is idle; the core and companions never wait.
 - **Whether an agent is busy** comes from the agent itself: the host asks its Accounts app (`runtime.busy`,
-  `runtime.inflight`, `runtime.worktrees`; agentctl through `curl` over `docker exec -u agent` with the agent's
+  `runtime.inflight`, `runtime.worktrees`, `runtime.sessions`; agentctl through `curl` over `docker exec -u agent` with the agent's
   Accounts key) and never opens T3's database. A stopped agent counts as idle; one that can't answer counts as busy,
   and the janitor leaves its worktrees alone that night.
 - **Each deploy finishes before the next step.** A stack is deployed at most once per run, and agentctl waits until
@@ -1911,5 +2441,11 @@ When an agent is still busy at the end of the wait, `updates.on_busy` decides, f
 `AGENTLAB_ON_BUSY` and `AGENTLAB_UPDATE_WAIT_HOURS`): `defer` leaves it for the next run; `resume` notes the runs in
 progress, restarts it, and once T3 answers again sends each chat whose run became `interrupted` the message "The
 server restarted for an update; continue where you left off." (`t3 thread send`, as the companion bridge does).
+
+T3 holds a chat's queued messages after a stop, a restart or a failed run, and a new message can land in that queue,
+where it would never start. So agentlab starts its own message right after sending it (`queued-run.start`), only while
+no run is going and no message the owner typed is waiting, since T3 releases the whole queue with it. A held run is no
+work under way (busy checks, waits, turn readings), though its chat and worktree are still kept. Stopping a chat, or
+giving up on a step, cancels the messages still held that the owner did not type.
 The last run (time, commits, result, agents updated / deferred / chats resumed) is in `<data>/state/update.json`,
 shown by `agentctl status` and `doctor` (a failed nightly run is a warning).

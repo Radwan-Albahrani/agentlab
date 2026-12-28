@@ -4,10 +4,12 @@
 // and the service offers and allows only that companion's tools (or the agent's own chats' set). The channels tools
 // come the same way, to their own route, and are the agent's own chats' only.
 import { THREAD_HEADER } from '@agentlab/core/mcp';
+import { readText } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
 import { errorText } from '@agentlab/platform/utils/text';
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { dirname, join } from 'node:path';
 import { AgentCtx } from '@/core/agent-ctx.ts';
 import { keyMatches } from '@/core/key.ts';
 import type { Message } from '@/core/mcp-transport.ts';
@@ -18,7 +20,7 @@ import { records as companions } from '@/features/companions/index.ts';
 import { rpcError } from './utils/rpc-error.ts';
 
 // What the relay asks of the chats: whom a thread speaks for.
-export type Owners = Pick<Context.Service.Shape<typeof ChatsService>, 'speaksFor' | 'bridged'>;
+export type Owners = Pick<Context.Service.Shape<typeof ChatsService>, 'speaksFor' | 'bridged' | 'runOf'>;
 
 // The channels tools' side: one message of a chat, the answer (null or undefined: none).
 export interface ChannelsRelay {
@@ -107,15 +109,24 @@ export class DocketMcpController extends Context.Service<
         const who = yield* speaker(owners, thread);
         const client = link.client;
         if (who === null)
-          return rpcError(msg, "This chat's companion is gone or still starting: it has no Docket tools.");
-        if (!client) return rpcError(msg, 'Docket is unreachable right now: try again in a minute.');
+          return rpcError(msg, "This chat's companion is gone or still starting: it has no Docket tools.", true);
+        if (!client) return rpcError(msg, 'Docket is unreachable right now: try again in a minute.', true);
+        const work = yield* owners.runOf(thread);
+        const environment = (readText(join(dirname(ctx.paths.t3Db), 'environment-id')) ?? '').trim();
         const sent = yield* Effect.tryPromise({
-          try: () => client.mcp({ thread, ...(who ? { companion: who } : {}), message: msg }),
+          try: () =>
+            client.mcp({
+              thread,
+              ...(environment ? { environment } : {}),
+              ...(who ? { companion: who } : {}),
+              ...(work ? { run: work } : {}),
+              message: msg,
+            }),
           catch: (error) => error,
         }).pipe(Effect.result);
         return sent._tag === 'Success'
           ? sent.success.message
-          : rpcError(msg, `Docket is unreachable: ${errorText(sent.failure)}`);
+          : rpcError(msg, `Docket is unreachable: ${errorText(sent.failure)}`, true);
       });
 
     const serve = (

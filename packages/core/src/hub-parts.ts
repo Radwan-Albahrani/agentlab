@@ -2,6 +2,13 @@
 import { z } from 'zod';
 
 export const EpochMs = z.number(); // epoch ms
+
+// "Instructions for everyone": the text, and which text it is, so a save over a newer one is refused.
+export const SharedInstructions = z.object({ text: z.string(), revision: z.string() });
+export type SharedInstructions = z.infer<typeof SharedInstructions>;
+// what a save answers: kept, or not because someone saved since (then the text is theirs)
+export const SavedInstructions = SharedInstructions.extend({ saved: z.boolean() });
+export type SavedInstructions = z.infer<typeof SavedInstructions>;
 // one of /api/chat-apps' ids
 export const ChatAppId = z.string();
 export type ChatAppId = z.infer<typeof ChatAppId>;
@@ -34,6 +41,7 @@ export const Event = z.object({
   ok: z.boolean().optional(),
   source: z.string().optional(),
   group: ActivityFilter.optional(), // what it is about, on the feed
+  href: z.string().optional(), // the page it opens
 });
 export type Event = z.infer<typeof Event>;
 

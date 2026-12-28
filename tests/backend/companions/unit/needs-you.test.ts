@@ -151,6 +151,38 @@ function both(): { sql: string[]; cases: string[]; record: string[] } {
   }
 }
 
+test('a failed item stops counting once its task finished after it', () => {
+  const { client } = openCompanionDb(freshDb());
+  try {
+    const db = drizzle({ client });
+    const failedAt = NOW - DAY_MS;
+    const add = (id: string, phase: Phase, endedMs: number | null) => {
+      db.insert(tasks)
+        .values({ id, title: id, kind: 'task', status: 'working', phase, createdMs: failedAt, updatedMs: NOW, endedMs })
+        .run();
+      db.insert(ledgerItems)
+        .values({
+          id: `${id}#1`,
+          taskId: id,
+          seq: 1,
+          kind: 'message',
+          state: 'failed',
+          atMs: failedAt,
+          updatedMs: failedAt,
+        })
+        .run();
+    };
+    add('still_working', 'working', null);
+    add('finished_after', 'answered', failedAt + 1);
+    add('stopped_after', 'stopped', failedAt + 1);
+    add('failed_after_an_earlier_end', 'answered', failedAt - 1);
+    const found = db.select({ id: tasks.id }).from(tasks).where(needsWhere()).all();
+    expect(found.map((r) => r.id).toSorted()).toEqual(['failed_after_an_earlier_end', 'still_working']);
+  } finally {
+    client.close();
+  }
+});
+
 test('the SQL and the record say the same rows need the owner', () => {
   const { sql, record } = both();
   expect(sql).toEqual(record);

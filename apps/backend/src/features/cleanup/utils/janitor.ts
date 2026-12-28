@@ -1,9 +1,11 @@
 // The cleanup, the host queue's `janitor` job (twice a day, at 80 % full, or from the hub; `janitor-preview` is the
 // same with `dry`, which only lists, in seconds: it sizes no folder by walking it and leaves sharing package files to the
 // real run). Per agent: orphaned processes (procs.service.ts), Docker leftovers (old unused volumes
-// too), idle worktrees, rebuildable folders in scratch projects left alone for a week, old Turborepo cache entries, old
-// agent transcripts, shared package files, and caches (caches.service.ts). The host agent's idle T3 worktrees and its
-// caches (hostagent.service.ts), and Claude Code's session scratch, the host agent's and each agent's (scratch.service.ts).
+// too), idle worktrees, rebuildable folders in scratch projects left alone for a week, old Turborepo cache entries,
+// Claude's and Codex's files of old chats (sessions.service.ts; the host agent's too), shared package files, and caches
+// (caches.service.ts). The host agent's idle T3 worktrees and its
+// caches (hostagent.service.ts), and Claude Code's session scratch, the host agent's and each agent's (scratch.service.ts),
+// and T3's leftover copies of their Claude chats (copies.service.ts).
 // On the host: agentlab's own leftover containers, networks, volumes, temporary folders and, on a filling disk, Docker's
 // old build cache (leftovers.service.ts). Each run is kept in cleanup.json for the hub. The rules and constants are here.
 import { gigabytes } from '@agentlab/core/size-rules';
@@ -16,9 +18,6 @@ export const NOTICE_DAYS = 3; // untouched this long, a worktree with unsaved wo
 export const SCRATCH_DAYS = 7; // untouched this long, a scratch project in the agent's home loses its rebuildable folders
 export const SCRATCH_FULL_DAYS = 2; // the same while its storage fills up (CACHES_AT): a weekly project reinstalls them
 export const TURBO_DAYS = 3; // a Turborepo cache entry (.turbo/cache) this old goes; every entry while storage fills
-export const TRANSCRIPT_DAYS = 30; // Claude's and Codex's own session files this old go (T3 keeps each chat's record)
-export const TRANSCRIPT_FULL_DAYS = 14; // the same while storage fills
-export const TRANSCRIPTS = ['home/.claude/projects', 'home/.codex/sessions']; // under the agent's folder
 export const AGENTS_AT_ONCE = 2;
 export const LONG = { timeoutMs: 1_800_000 }; // a Docker prune, a worktree removal, a disk trim
 
@@ -77,6 +76,12 @@ export interface Tidied {
 }
 
 export type Step = (text: string) => void; // what the cleanup is doing now, for the hub's page
+
+// The report's line for old chats: "demo: 412 old helper chats deleted, 12 of your chats archived".
+export function chatLine(who: string, items: readonly CleanupItem[]): string {
+  const done = items.filter((i) => i.outcome === 'cleaned').map((i) => i.name);
+  return done.length ? `${who}: ${done.join(', ')}` : '';
+}
 
 // One report line for what a part of the cleanup removed: "host: removed 3 folders (1.2 GB), 2 caches (0.4 GB)".
 export function reportLine(who: string, items: readonly CleanupItem[], dry: boolean): string {

@@ -39,7 +39,7 @@ function run(cmd: string[], env: Record<string, string>, input?: string): Ran {
   const stdin = input === undefined ? 'ignore' : Buffer.from(input);
   const p = Bun.spawnSync(cmd, { env, cwd: dir, stdin, timeout: 30_000 }); // a core would land in the test folder
   return {
-    code: p.exitCode,
+    code: p.success ? 0 : p.exitCode || 1,
     signal: p.signalCode ? String(p.signalCode) : null,
     stdout: p.stdout.toString(),
     stderr: p.stderr.toString(),
@@ -234,11 +234,88 @@ test('sudo allows exactly one command', () => {
   expect(dockerfile).toContain('COPY --chmod=755 image/agent-dockerd-root /usr/local/sbin/');
 });
 
+test("Chrome's program is installed as chrome-bin with the wrapper in its place, never moved in a later layer", () => {
+  const dockerfile = readFileSync(join(IMAGE, 'Dockerfile'), 'utf8');
+  const divert = dockerfile.indexOf('--divert /opt/google/chrome/chrome-bin --add /opt/google/chrome/chrome');
+  expect(divert).toBeGreaterThan(0);
+  expect(divert).toBeLessThan(dockerfile.indexOf('google-chrome-stable'));
+  expect(dockerfile).toContain('COPY --chmod=755 image/chrome-gpu /opt/google/chrome/chrome\n');
+  expect(dockerfile).not.toMatch(/mv \/opt\/google/);
+});
+
 test('supervisord starts the engine through the wrapper', () => {
   const conf = readFileSync(join(IMAGE, 'supervisord.conf'), 'utf8');
   const section = conf.split('[program:dockerd]')[1]?.split('[program:')[0] ?? '';
-  expect(section).toContain('command=nice -n 10 /usr/local/bin/agent-dockerd');
+  expect(section).toContain('command=nice -n 19 /usr/local/bin/agent-dockerd');
   expect(section).toContain('autostart=false');
+});
+
+test('jobs supervisord runs give way to T3, which keeps its niceness', () => {
+  const conf = readFileSync(join(IMAGE, 'supervisord.conf'), 'utf8');
+  const niced = (program: string): string | undefined =>
+    conf.split(`[program:${program}]`)[1]?.match(/^command=nice -n (\d+) /m)?.[1];
+  expect(['t3', 'terminal', 'herdr', 'dockerd', 'android'].map(niced)).toEqual(['10', '10', '10', '19', '19']);
+});
+
+test("everything a chat's tool commands start runs at nice 19, and no other shell is touched", () => {
+  const env = { PATH: '/usr/bin:/bin', HOME: dir, BASH_ENV: join(IMAGE, 'load-env.sh') };
+  const tool = { ...env, AGENT_TOOL_SHELL: '1' };
+  const own = run(['nice'], env).stdout; // whatever the tests run at
+  expect(run(['bash', '-c', 'nice'], env).stdout).toBe(own);
+  expect(run(['bash', '-c', 'nice; sh -c nice & wait; bash -c nice'], tool).stdout).toBe('19\n19\n19\n');
+  // as Claude Code does it: the variable and the file come inside the shell that runs the command
+  expect(
+    run(['bash', '-c', `export AGENT_TOOL_SHELL=1; . "${join(IMAGE, 'load-env.sh')}"; sh -c nice`], env).stdout,
+  ).toBe('19\n');
+  // once per process tree: a shell below one that did it forks nothing for this
+  executable(join(dir, 'bin', 'renice'), '#!/bin/sh\necho again\n');
+  const niced = { ...tool, AGENT_NICED: '1', PATH: `${join(dir, 'bin')}:/usr/bin:/bin` };
+  expect(run(['bash', '-c', 'true'], niced).stdout).toBe('');
+});
+
+test("a review's tool commands run at nice 14, ahead of other chats' and behind T3", () => {
+  executable(join(dir, 'bin', 'in-review'), '#!/bin/sh\n[ "$1" = mine ]\n');
+  const env = {
+    PATH: '/usr/bin:/bin',
+    HOME: dir,
+    BASH_ENV: join(IMAGE, 'load-env.sh'),
+    AGENT_TOOL_SHELL: '1',
+    AGENT_IN_REVIEW: join(dir, 'bin', 'in-review'),
+  };
+  const told = 'nice; sh -c \'echo "${AGENT_REVIEW:-no} $AGENT_JOB_NICE"\'';
+  expect(run(['bash', '-c', told], { ...env, T3CODE_THREAD_ID: 'mine' }).stdout).toBe('14\n1 14\n');
+  expect(run(['bash', '-c', told], { ...env, T3CODE_THREAD_ID: 'other' }).stdout).toBe('19\nno 19\n');
+});
+
+test('whether a chat is a review’s is asked of the Accounts app once, and not kept when it does not say', async () => {
+  let asked = 0;
+  let down = true;
+  using server = Bun.serve({
+    port: 0,
+    fetch: (request) => {
+      asked++;
+      const thread = new URL(request.url).searchParams.get('thread');
+      if (down || request.headers.get('x-accounts-key') !== 'x'.repeat(12)) return new Response('', { status: 503 });
+      return Response.json({ review: thread === 'thread:a%3Ab' });
+    },
+  });
+  mkdirSync(join(dir, '.config', 'agent'), { recursive: true });
+  writeFileSync(join(dir, '.config', 'agent', 'accounts-key'), `${'x'.repeat(12)}\n`);
+  const env = {
+    PATH: '/usr/bin:/bin',
+    HOME: dir,
+    AGENT_REVIEW_CACHE: join(dir, 'cache'),
+    AGENT_ACCOUNTS_URL: `http://127.0.0.1:${server.port}`,
+  };
+  const ask = async (thread: string): Promise<number> =>
+    Bun.spawn([join(IMAGE, 'agent-in-review'), thread], { env }).exited;
+  expect(await ask('thread:a%3Ab')).toBe(1);
+  down = false;
+  expect(await ask('thread:a%3Ab')).toBe(0);
+  expect(await ask('thread:a%3Ab')).toBe(0);
+  expect(await ask('other')).toBe(1);
+  expect(await ask('other')).toBe(1);
+  expect(asked).toBe(3);
 });
 
 // The programs whose children are the people's own work (T3's turns, the shells), which a restart of the program leaves be.
@@ -312,6 +389,16 @@ test('the managed settings deny the tools and hook them to the script, where use
   expect(docker).toContain('image/claude-managed-settings.json /etc/claude-code/managed-settings.json');
   expect(docker).toContain('image/codex-requirements.toml /etc/codex/requirements.toml');
   expect(docker).toContain('image/use-t3-threads /usr/local/bin/');
+});
+
+test('a folder a 644 COPY writes into is made first: COPY would make it 644 too, closed to the agent user', () => {
+  const docker = readFileSync(join(IMAGE, 'Dockerfile'), 'utf8');
+  const made = /install -d -m 755 (.+?) \\/.exec(docker)?.[1]?.split(' ') ?? [];
+  const there = new Set(['/etc', '/etc/profile.d', ...made]); // the first two are in the base image already
+  const targets = [...docker.matchAll(/^COPY --chmod=644 .* (\/\S+)$/gm)].map((m) => m[1] ?? '');
+  const folders = targets.map((t) => t.slice(0, t.lastIndexOf('/')));
+  expect(folders).toContain('/etc/codex');
+  expect(folders.filter((f) => !there.has(f))).toEqual([]);
 });
 
 test('Claude Code and Codex hook every shell and MCP call to the review guard', () => {
@@ -517,6 +604,13 @@ test('load-env.sh puts the wrappers first in a tool shell only, once', () => {
   expect(shell('export AGENT_TOOL_SHELL=1').filter((p) => p === '/rtk')).toHaveLength(1);
   expect(shell('true')).not.toContain('/rtk'); // T3, Accounts, agent-tools, MCP servers, git hooks
   expect(shell('true')[0]).toBe('/usr/local/lib/agent-shims');
+});
+
+test("the policy turns on Claude Code's cache of connectors' tools, so a first message waits for fewer of them", () => {
+  const settings = JSON.parse(readFileSync(join(IMAGE, 'claude-managed-settings.json'), 'utf8')) as {
+    env: Record<string, string>;
+  };
+  expect(settings.env).toEqual({ DISABLE_AUTOUPDATER: '1', MCP_DISCOVERY_CACHE: '1' });
 });
 
 test("the policy lets a worktree's chat reach the workspace its links point into, without asking", () => {

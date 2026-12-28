@@ -529,6 +529,32 @@ export function readConfig(path: string): ConfigSnapshot {
   return edge.sync(readConfigEffect(path));
 }
 
+// The T3 chats of a companion's tasks that are not over, and those only its reviews ran in (read-only, live); undefined
+// when companion.db can't be read.
+export function companionChats(path: string): { open: string[]; reviews: string[] } | undefined {
+  let client: Database | undefined;
+  try {
+    const opened = edge.sync(
+      Effect.try({ try: () => new Database(path, { readonly: true }), catch: failure('open', path) }),
+    );
+    client = opened;
+    opened.run('pragma busy_timeout = 3000');
+    const of = (where: string) =>
+      `select thread_id from tasks t where ${where}
+       union select c.thread_id from chat_states c join tasks t on t.id = c.owner_key where ${where}`;
+    const threads = (sql: string) =>
+      (opened.query(sql).all() as { thread_id: string }[]).map((r) => r.thread_id).filter(Boolean);
+    return {
+      open: threads(of("t.status not in ('done', 'failed', 'stopped')")),
+      reviews: threads(`select * from (${of("t.kind = 'review'")}) except select * from (${of("t.kind <> 'review'")})`),
+    };
+  } catch {
+    return undefined;
+  } finally {
+    client?.close();
+  }
+}
+
 // The T3 chats a companion's tasks ran in, from its companion.db (read-only, live); none before it has tasks.
 export function companionThreads(path: string): string[] {
   if (!existsSync(path)) return [];

@@ -7,10 +7,13 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { CONTINUES, haltOf, needsOk, stageOf, stuckOf, type PipelineEvent } from '@/features/runs/machine.ts';
-import { coveredBy, readPlan, readReview, readWork } from './handoff.ts';
+import { askedStronger, coveredBy, readPlan, readReview, readWork } from './handoff.ts';
 import { follow, observed, restoreTurn, saveTurn } from '@/features/runs/turn.machine.ts';
+import { ASK_MAX } from '@agentlab/core/docket-link';
+import { longWaitNote, waitedLong, waitingWords, type Waiting } from '@agentlab/core/bridge';
 import { repoFolder } from '@agentlab/core/docket-repo';
-import { HALT_CHECK_MS, type RunWait, type Stage } from '@agentlab/core/docket-model';
+import { HALT_CHECK_MS, RUN_TEXT, type RunWait, type Stage } from '@agentlab/core/docket-model';
+import { clipWords } from '@agentlab/core/text-rules';
 import { ladderLine } from '@agentlab/platform/review/triage';
 import { RunsFolderService } from '@/features/runs/folder.service.ts';
 import { RunsRepository } from '@/features/runs/repository.ts';
@@ -19,12 +22,17 @@ import { isRecord } from '@agentlab/platform/utils/json';
 import { seen } from '@/core/utils/chat-runs.ts';
 import { handoverOver, ReviewsService } from '@/features/reviews/index.ts';
 import {
+  canClimb,
   chatOf,
+  climbTo,
+  sizeLine,
   folder,
   CI_WAITS,
   holdText,
   lowRisk,
+  planText,
   resumeTo,
+  reviewId,
   RESTART_GRACE_MS,
   risky,
   type Change,
@@ -93,8 +101,9 @@ function ticked(d: PipelineDeps, runId: string, run: Loaded): Look {
     case 'merging':
       return Effect.succeed(MERGE_LOOK_MS);
     case 'plan_ok':
-    case 'blocked':
       return Effect.succeed(OWNER_LOOK_MS);
+    case 'blocked':
+      return blocked(d, runId, run);
     case 'stopping':
     case 'failed':
       return halting(d, runId, run);
@@ -102,6 +111,24 @@ function ticked(d: PipelineDeps, runId: string, run: Loaded): Look {
     case 'merged':
       return Effect.succeed(undefined);
   }
+}
+
+// --- blocked ---------------------------------------------------------------------------------------------------------
+
+// Its owner was asked, but the chat may go on without the answer (its background work woke it, its owner wrote in it):
+// once a turn since handed its file over, the run goes back to where it asked and reads it.
+function blocked(d: PipelineDeps, runId: string, run: Loaded): Look {
+  return Effect.gen(function* blocked() {
+    const thread = run.chats.work;
+    if (!thread || !Object.keys(handedFile(d, runId, 'card.json')).length) return HELD_LOOK_MS;
+    const saw = yield* (yield* T3).turn(thread);
+    if (saw.state !== 'finished' || saw.run === run.facts.read[thread]) return HELD_LOOK_MS;
+    const change: Change = (f) => {
+      f.note = '';
+    };
+    yield* apply(runId, { type: 'went_on' }, { detail: 'the chat went on by itself' }, change, 'blocked');
+    return d.pollMs;
+  });
 }
 
 // --- queued ----------------------------------------------------------------------------------------------------------
@@ -119,18 +146,19 @@ function queued(d: PipelineDeps, runId: string, run: Loaded): Look {
       const to = resumeTo(back);
       const facts = back.facts;
       const words = { plan: 'its plan, for your OK', work: 'the work', review: 'its review' }[to];
-      const plan = facts.plan.map((s, n) => `${n + 1}. ${s}`).join('\n');
       yield* apply(
         runId,
         { type: 'resumed', to },
         {
           detail: `Back in the chat that holds its plan, to ${words}`,
           picked: facts.picked,
-          ask: { kind: 'plan', text: `Risk: ${facts.risk}. ${facts.reasons.join('; ')}\n\n${plan}`.slice(0, 4000) },
+          ask: { kind: 'plan', text: planText(facts, sizeLine(d, facts)) },
         },
         (f, chats) => {
           const { project, picked, plan: steps, parts, risk, reasons, touches } = facts;
           Object.assign(f, { project, picked, plan: steps, parts, risk, reasons, touches, resumed: true });
+          const { objections, told, size, build, tier, climbs } = facts; // what its chat was told and runs on
+          Object.assign(f, { objections, told, size, build, tier, climbs });
           Object.assign(f, { approved: back.approved, turns: {}, holding: '' });
           Object.assign(chats, { work: back.thread, plan: '' }); // its plan is in the chat it went back to
           f.branch = facts.branch; // its chat's worktree stays on it, whatever the issue is called now
@@ -180,6 +208,31 @@ function usageWait(runId: string, run: Loaded, limit: number | undefined): Effec
   // a wait another stage told, cleared on Docket by the move on, needs no report of its own
   if (!key && !run.facts.wait.startsWith(`${stage} `)) return patch(runId, clear).pipe(Effect.ignore);
   return note(runId, { wait: limit === undefined ? null : { why: 'usage', until: limit, ahead: 0 } }, clear);
+}
+
+// A chat that waits for something: its card says for what, once, its stall watch holds, and a long wait is told once.
+function waits(runId: string, run: Loaded, waiting: Waiting | null): Effect.Effect<void, never, Services> {
+  return Effect.gen(function* waits() {
+    if (!waiting) {
+      if (run.facts.waitOn) {
+        yield* patch(runId, (f) => {
+          f.waitOn = '';
+        }).pipe(Effect.ignore);
+      }
+      return;
+    }
+    const now = yield* nowMs;
+    const long = waitedLong(waiting, now);
+    const key = `${waiting.kind} ${waiting.label}${long ? ' long' : ''}`;
+    const active = (f: Facts) => {
+      f.activeMs = now;
+      f.waitOn = key;
+    };
+    if (run.facts.waitOn === key) return yield* patch(runId, active).pipe(Effect.ignore);
+    const words = waitingWords(waiting);
+    const detail = long ? longWaitNote(waiting) : words.charAt(0).toUpperCase() + words.slice(1);
+    yield* note(runId, { detail }, active);
+  });
 }
 
 // A queued run's wait, told to Docket each time it changes.
@@ -240,19 +293,21 @@ function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
     const until = yield* Effect.promise(() => d.pausedUntil());
     const limit = until !== undefined && until > now ? until : undefined;
     yield* usageWait(runId, run, limit);
+    if (stage === 'reviewing' && (yield* ownerWrote(runId, run))) return d.pollMs;
     if (stage === 'reviewing' && run.facts.holding) return yield* holding(d, runId, run);
     if (stage === 'reviewing' && run.facts.reviewBy === 'companion')
       return yield* companionReview(d, runId, run, limit);
     const thread = chatOf(run);
     if (!thread) return d.pollMs; // its chat's start is owed
     const t3 = yield* T3;
+    const before = restoreTurn(run.facts.turns[thread]);
+    const key = before.context.key;
+    // before the turn: a message that is in has its own turn in what is read next
+    const landed = before.value === 'owed' && key !== '' && (yield* t3.landed([key])).has(key);
     const saw = yield* t3.turn(thread);
     // a cut that may be a restart whose new start T3 has not written yet: wait for T3 to come back
     const restarted = yield* t3.restarted;
     if (d.ctx.t3.endedBy(saw, restarted, now) === 'unsure') return d.pollMs;
-    const before = restoreTurn(run.facts.turns[thread]);
-    const key = before.context.key;
-    const landed = before.value === 'owed' && key !== '' && (yield* t3.landed([key])).has(key);
     const turn = follow(before, observed(before, { state: saw.state, run: saw.run, landed, gone: saw.gone !== '' }));
     yield* set({ chat: { thread }, turn: { state: String(turn.value), run: turn.context.run } });
     if (turn !== before) {
@@ -316,6 +371,11 @@ function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
       });
       return HELD_LOOK_MS;
     }
+    // it ended its turn to wait for something that wakes it: nothing is missing yet, and its quiet time does not run
+    const waiting =
+      fileThere || ['question', 'limit', 'restart'].includes(saw.waiting?.kind ?? '') ? null : saw.waiting;
+    yield* waits(runId, run, waiting);
+    if (waiting) return d.pollMs;
     if (ranSince) {
       yield* handedOver(d, runId, run, thread, turn.context.run);
       return d.pollMs;
@@ -338,6 +398,35 @@ function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
       }
     }
     return d.pollMs;
+  });
+}
+
+// The owner wrote in the work chat after it handed its work over (its review goes on, or the merge waits): the run goes
+// back to work and follows that turn; whether they did. A run that came back to its chat first notes where it was.
+function ownerWrote(runId: string, run: Loaded): Effect.Effect<boolean, T3Unreachable, Services> {
+  return Effect.gen(function* ownerWrote() {
+    const thread = run.chats.work;
+    if (!thread) return false;
+    const saw = yield* (yield* T3).turn(thread);
+    const read = run.facts.read[thread];
+    if (read === undefined) {
+      yield* patch(runId, (f) => {
+        f.read[thread] = saw.run;
+      }).pipe(Effect.ignore);
+      return false;
+    }
+    if (saw.gone || !saw.byOwner || saw.run === read) return false;
+    const detail = 'You wrote in its chat: back to work, and reviewed again after';
+    const moved = yield* apply(
+      runId,
+      { type: 'steered', text: '' },
+      { detail },
+      (f) => {
+        Object.assign(f, { note: '', holding: '' });
+      },
+      stageOf(run.snapshot),
+    );
+    return moved !== undefined;
   });
 }
 
@@ -388,36 +477,96 @@ function handedOver(
     const folders = yield* RunsFolderService;
     const done = folders.remove(join(folder(d, runId), name));
 
+    const stronger = stage === 'reviewing' ? '' : askedStronger(got);
+    if (stronger) {
+      const attempt = run.snapshot.context.attempt;
+      // a step up from the quick tier may be followed by one more, to the top, in the same stage
+      const tried = run.facts.climbs.some(
+        (c) => c.attempt === attempt && c.stage === stage && (c.to === 'deep' || !c.switched),
+      );
+      if (canClimb(d, run.facts) && !tried) {
+        const to = climbTo(run.facts, 'chat');
+        const said = `The chat asked for ${to === 'deep' ? 'the strongest' : 'a stronger'} model: ${stronger}`;
+        yield* event({ type: 'asked_stronger' }, { detail: said, climbed: said }, (f) => {
+          f.climbing = { by: 'chat', why: stronger, to };
+        });
+        return yield* done;
+      }
+      // asked before, or it has it already: told once plainly, then the owner is asked, never round and round
+      const key = `${attempt} ${stage}`;
+      if (run.facts.plainly !== key) {
+        yield* event(
+          { type: 'asked_stronger', again: true },
+          { detail: `The chat asked again for a stronger model (${stronger}): there is none to give` },
+          (f) => {
+            f.plainly = key;
+          },
+        );
+        return yield* done;
+      }
+      const text = `It asks again for a stronger model (${stronger}) and there is none to give. Answer to go on.`;
+      yield* event({ type: 'question' }, { detail: text, ask: { kind: 'question', text } }, (f) => {
+        f.note = clipWords(text, 300);
+      });
+      return yield* done;
+    }
+
     const asked = typeof got['question'] === 'string' ? got['question'].trim() : '';
     if (asked) {
-      yield* event({ type: 'question' }, { ask: { kind: 'question', text: asked.slice(0, 4000) } }, (f) => {
-        f.note = asked.slice(0, 300);
+      yield* event({ type: 'question' }, { ask: { kind: 'question', text: clipWords(asked, ASK_MAX) } }, (f) => {
+        f.note = clipWords(asked, 300);
       });
       return yield* done;
     }
     if (stage === 'planning') {
       const plan = readPlan(got);
+      if (plan.outcome === 'partial') {
+        const long = plan.missing.join('; ');
+        yield* set({ decision: { why: `plan too long: ${long}` } });
+        yield* event(
+          { type: 'handed', outcome: 'partial', missing: plan.missing },
+          {
+            detail: clipWords(`The plan is too long: ${long}. Sent it back.`, RUN_TEXT.detail),
+            ask: {
+              kind: 'question',
+              text: clipWords(`The plan is still too long: ${long}. Answer to go on.`, ASK_MAX),
+            },
+          },
+        );
+        return yield* done;
+      }
       if (plan.outcome !== 'complete') {
         yield* event({ type: 'handed', outcome: 'missing' }, missing);
         return;
       }
       const p = plan.plan;
-      const parts = plan.parts;
-      const facts = { ...run.facts, plan: p.plan, risk: p.risk, reasons: p.reasons, touches: p.touches, parts };
-      const numbered = p.plan.map((s, n) => `${n + 1}. ${s}`).join('\n');
-      const split = parts.length
-        ? `\n\nIn ${parts.length} pull requests (the later ones become sub-issues on your OK):\n` +
-          parts.map((x, i) => `${i + 1}. ${x.title}: steps ${x.steps.join(', ')}`).join('\n')
-        : '';
-      const why = p.reasons.length ? `: ${p.reasons.join('; ')}` : '';
+      const parts = run.dispatch.followed === undefined ? plan.parts : []; // a followed run does it all
+      // the size of this run's part, else of the whole plan
+      const size = {
+        level: parts[0]?.complexity ?? p.complexity,
+        why: p.complexity_why,
+        mechanical: p.mechanical,
+        steps: p.step_complexity,
+      };
+      const read = {
+        plan: p.plan,
+        risk: p.risk,
+        reasons: p.reasons,
+        touches: p.touches,
+        parts,
+        size,
+        build: '' as const,
+      };
+      const facts = { ...run.facts, ...read };
+      const text = planText(facts, sizeLine(d, facts));
       yield* event(
         { type: 'planned', risky: risky(facts), split: parts.length > 1 },
         {
-          detail: `Plan (risk ${p.risk}${why})\n${numbered}${split}`.slice(0, 2000),
-          ask: { kind: 'plan', text: `Risk: ${p.risk}. ${p.reasons.join('; ')}\n\n${numbered}${split}`.slice(0, 4000) },
+          detail: clipWords(`Plan. ${text}`, RUN_TEXT.detail),
+          ask: { kind: 'plan', text },
         },
         (f, chats) => {
-          Object.assign(f, { plan: p.plan, risk: p.risk, reasons: p.reasons, touches: p.touches, parts });
+          Object.assign(f, read);
           chats.plan = ''; // the plan is in the work chat it was read in
           f.approved = !needsOk(run.snapshot.context.settings, risky(facts));
         },
@@ -438,8 +587,11 @@ function handedOver(
         yield* event(
           { type: 'handed', outcome: 'partial', missing: work.missing },
           {
-            detail: `The hand-over leaves out: ${left}. Sent it back.`.slice(0, 2000),
-            ask: { kind: 'question', text: `The hand-over still leaves out: ${left}. Answer to go on.`.slice(0, 4000) },
+            detail: clipWords(`The hand-over leaves out: ${left}. Sent it back.`, RUN_TEXT.detail),
+            ask: {
+              kind: 'question',
+              text: clipWords(`The hand-over still leaves out: ${left}. Answer to go on.`, ASK_MAX),
+            },
           },
         );
         return yield* done;
@@ -452,7 +604,12 @@ function handedOver(
       };
       const moved = work.moved.length ? ` Moved: ${work.moved.map((m) => `${m.step} to ${m.issue}`).join(', ')}.` : '';
       if (stage === 'fixing') {
-        yield* event({ type: 'fixed' }, { detail: `round ${run.snapshot.context.rounds} fixed` }, change);
+        const rounds = run.snapshot.context.rounds;
+        yield* event(
+          { type: 'fixed' },
+          { detail: rounds ? `round ${rounds} fixed` : 'What you asked for is in' },
+          change,
+        );
       } else {
         const pr = work.pr;
         yield* event({ type: 'pr_opened' }, { detail: `${pr.repo}#${pr.number}${moved}`, pr }, change);
@@ -503,12 +660,28 @@ function reviewed(
     const ci = pr?.ci ?? '';
     const clean = verdict === 'approve' && open === 0;
     const ladder = plan ? `\n${ladderLine(plan)}` : '';
+    // the agent's own review read the PR as it was when it began: an approval never covers a commit pushed since
+    const began = after.review.head || run.facts.reviewStart.head;
+    if (clean && after.reviewBy === 'agent' && pr?.head && pr.head !== began) {
+      yield* apply(
+        runId,
+        { type: 'moved' },
+        { detail: clipWords(`New commits during its review: reviewing it again. ${summary}`, RUN_TEXT.detail) },
+        (f) => {
+          change(f);
+          Object.assign(f, { holding: '' });
+          f.review.head = '';
+        },
+        'reviewing',
+      );
+      return;
+    }
     if (clean && ci === 'running') {
       const detail = `Review: approved. ${summary}${ladder}\nCI is still running: the merge waits for it`;
-      yield* note(runId, { detail: detail.slice(0, 2000) }, (f) => {
+      yield* note(runId, { detail: clipWords(detail, RUN_TEXT.detail) }, (f) => {
         change(f);
         Object.assign(f, { holding: 'ci', ciLooks: 0, ci, autoTried: false });
-        if (!f.review.head) f.review.head = pr?.head ?? '';
+        if (!f.review.head) f.review.head = f.reviewStart.head;
       });
       return;
     }
@@ -535,11 +708,10 @@ function reviewed(
     yield* apply(
       runId,
       { type: 'reviewed', verdict, open, ciFailing: failing },
-      { detail: said.slice(0, 2000), ask },
+      { detail: clipWords(said, RUN_TEXT.detail), ask },
       (f) => {
         change(f);
-        // the agent's own review chat read the PR as it was at the verdict
-        if (verdict === 'approve' && !f.review.head) f.review.head = pr?.head ?? '';
+        if (verdict === 'approve' && !f.review.head) f.review.head = f.reviewStart.head;
         Object.assign(f, { ci, failing: pr?.failing ?? [], holding: '', autoTried: false });
       },
       'reviewing',
@@ -583,7 +755,7 @@ function holding(d: PipelineDeps, runId: string, run: Loaded): Look {
 function companionReview(d: PipelineDeps, runId: string, run: Loaded, limit: number | undefined): Look {
   return Effect.gen(function* companionReview() {
     const ctx = run.snapshot.context;
-    const id = `${runId}-a${ctx.attempt}-r${ctx.rounds}-review`;
+    const id = reviewId(runId, ctx);
     const reviews = yield* ReviewsService;
     let row = yield* reviews.get(id);
     if (!row) return d.pollMs; // its startReview effect makes it
@@ -621,7 +793,8 @@ function companionReview(d: PipelineDeps, runId: string, run: Loaded, limit: num
     if (row.state === 'done' && (row.verdict === 'approve' || row.verdict === 'changes')) {
       const { summary, url, head, findings } = row;
       yield* reviewed(runId, run, row.verdict, summary, (f) => {
-        f.review = { summary, findings: [], url, head, open: findings }; // they are on GitHub, in its published review
+        // one that names no commit reviewed the one it was handed; its findings are on GitHub, in its published review
+        f.review = { summary, findings: [], url, head: head || f.reviewStart.head, open: findings };
       });
       return d.pollMs;
     }
@@ -629,7 +802,7 @@ function companionReview(d: PipelineDeps, runId: string, run: Loaded, limit: num
     yield* apply(
       runId,
       { type: 'review_fallback' },
-      { detail: `The companion did not review it: ${row.problem || row.state}`.slice(0, 2000) },
+      { detail: clipWords(`The companion did not review it: ${row.problem || row.state}`, RUN_TEXT.detail) },
       (f) => {
         f.reviewBy = 'agent';
       },
@@ -656,6 +829,14 @@ function mergeOk(runId: string, run: Loaded): Look {
         },
         'merge_ok',
       );
+      return MERGE_LOOK_MS;
+    }
+    if (yield* ownerWrote(runId, run)) return MERGE_LOOK_MS;
+    if (pr?.head && pr.head !== run.facts.review.head) {
+      // a change asked in one of its chats goes on: reviewed once that is done, not at each commit
+      if ((yield* chatsOf(run)).some((c) => c.runs.going.length)) return MERGE_LOOK_MS;
+      const detail = 'New commits since its review: reviewing it again';
+      yield* apply(runId, { type: 'moved' }, { detail }, undefined, 'merge_ok');
       return MERGE_LOOK_MS;
     }
     const rule = run.snapshot.context.settings.merge;

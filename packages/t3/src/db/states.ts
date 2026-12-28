@@ -1,6 +1,6 @@
 // Where each chat stands in the owner's list: settled or active, pinned, snoozed, gone, and when its newest run was asked
 // for (what tells T3's own unsettle on a new message from the owner's).
-import { inArray, max } from 'drizzle-orm';
+import { and, desc, inArray, isNotNull, max } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { epochMs, field, query, type T3, type T3DbError } from './index.ts';
 import { Run, Thread } from './schema.ts';
@@ -11,6 +11,30 @@ export interface ChatState {
   snoozed: boolean;
   closed: boolean; // archived or deleted: never touched
   lastRunAt: number; // when its newest run was asked for (epoch ms), 0 with none
+}
+
+// A group of the owner's list: the chats that carry the same id are shown together under its name.
+export interface ChatGroup {
+  id: string;
+  name: string;
+}
+
+// The group the newest of these chats is in; undefined when none is in one.
+export function groupAmong(db: T3, threads: readonly string[]): Effect.Effect<ChatGroup | undefined, T3DbError> {
+  return Effect.gen(function* among() {
+    if (!threads.length) return undefined;
+    const id = field(Thread.payload, 'group.id');
+    const row = yield* query(() =>
+      db
+        .select({ id, name: field(Thread.payload, 'group.name') })
+        .from(Thread)
+        .where(and(inArray(Thread.threadId, [...threads]), isNotNull(id)))
+        .orderBy(desc(Thread.updatedAt))
+        .limit(1)
+        .get(),
+    );
+    return row?.id && row.name ? { id: row.id, name: row.name } : undefined;
+  });
 }
 
 // The state of each of these chats; a chat T3 has no row for is left out.

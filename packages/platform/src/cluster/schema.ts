@@ -1,5 +1,7 @@
 // cluster.json: the resolved cluster.toml agentctl writes, the only config the gate, hub, edge, host and agents read.
 import { z } from 'zod';
+import { BUILD_MAX_FILE } from '@agentlab/core/build-rules';
+import { BuildShareSchema } from '@agentlab/core/builds';
 import { accountProblem, CHAT_APPS } from '@agentlab/core/chat-apps';
 import { CHANNEL_ID } from '@agentlab/core/names';
 import { isPrivateAddress } from '@agentlab/platform/utils/address';
@@ -11,7 +13,7 @@ export const Agent = z.object({
   id: z.string(),
   owner: z.string(),
   memory: z.string(),
-  cpus: z.number(),
+  cpus: z.union([z.number(), z.literal('auto')]), // 'auto': no cap of its own
   upstream: z.string(),
   hostname: z.string(),
   image: z.string(), // '' = the cluster's agent image
@@ -21,6 +23,10 @@ export const Agent = z.object({
   subnet: z.string(),
   pair_host: z.string(), // '' = app pairing unavailable
   color: z.string(),
+  gpu: z.boolean().optional(), // true: the host's NVIDIA GPU (its device nodes and driver libraries)
+  t3_connect: z.union([z.boolean(), z.literal('publish')]).optional(), // this agent's own, over [t3] connect
+  tailscale_http: z.boolean().optional(), // this agent's own, over [auth.tailscale] http
+  address_set: z.boolean().optional(), // the host agent's alone: [host_agent] address says where it listens
 });
 export type Agent = z.infer<typeof Agent>;
 
@@ -74,6 +80,9 @@ export const Auth = z.object({
     https: z.boolean(),
   }),
   tinyauth: z.object({ domain: z.string() }),
+  // [auth.tailscale] https: every published port also has a tailnet HTTPS address (`tailscale serve`); absent: off
+  // http false: published ports are https only, unless an agent's own tailscale_http says otherwise
+  tailscale: z.object({ https: z.boolean(), https_offset: z.number().int(), http: z.boolean().optional() }).optional(),
   // NetBird: who a request is comes from the management API (peer address -> user); no secret here, the token is a file
   netbird: z
     .object({
@@ -138,7 +147,7 @@ export const ClusterJson = z.object({
   short_host: z.string().default(''),
   short_host_set: z.boolean().default(false), // set in cluster.toml rather than found
   agents: z.array(Agent),
-  defaults: z.object({ memory: z.string(), cpus: z.number() }),
+  defaults: z.object({ memory: z.string(), cpus: z.union([z.number(), z.literal('auto')]) }),
   storage: z.object({
     mode: z.enum(['shared', 'per-person']),
     budget: z.string().default('100G'), // everything agentlab writes, together (@agentlab/core/storage)
@@ -155,11 +164,28 @@ export const ClusterJson = z.object({
     service_memory: z.string().default('2g'),
     // each agent container's cap on processes and threads together (a fork bomb stops there); 0: no cap of ours
     agent_pids: z.number().int().min(0).default(16384),
-    throttle: z.object({ agent_gb: z.number(), pool_gb: z.number(), io_psi_max: z.number() }),
+    // the memory one job in an agent may use before the memory guard ends it: a size, 'auto' or '0' (no cap)
+    job_memory: z.string().default('auto'),
+    // agentlab.slice's CPUWeight (the host's slices have 100), and the CPUs its quota keeps off it for the host
+    agents_cpu_weight: z.number().int().default(20),
+    host_cpu_reserve: z.string().default('auto'),
+    throttle: z.object({
+      agent_gb: z.number(),
+      pool_gb: z.number(),
+      io_psi_max: z.number(),
+      cpu_psi_max: z.number().default(80),
+    }),
   }),
   android: z.object({ enabled: z.boolean(), system_image: z.string() }),
-  // [t3] connect: agents may use T3 Connect (T3's cloud relay, which skips the gate); off unless an admin allows it
-  t3: z.object({ connect: z.boolean() }).default({ connect: false }),
+  // agents' Chrome draws on this Windows PC's graphics card (WSL); off unless an admin allows it
+  gpu: z.object({ enabled: z.boolean() }).default({ enabled: false }),
+  // [t3] connect: what agents may use T3 Connect (T3's cloud relay) for. 'publish' (the default): only to send agent
+  // activity to its owner's phone, tunnel shut; true: remote access too, which skips the gate; false: neither
+  t3: z.object({ connect: z.union([z.boolean(), z.literal('publish')]) }).default({ connect: 'publish' }),
+  // shared builds: who finds whose (@agentlab/core/build-rules); max_size '' is the storage budget's part for them
+  builds: z
+    .object({ share: BuildShareSchema, max_size: z.string(), max_file: z.string() })
+    .default({ share: 'person', max_size: '', max_file: BUILD_MAX_FILE }),
   // recipient: an age public key each night's set is encrypted to; '' (or absent in an older cluster.json) none
   backups: z.object({
     enabled: z.boolean(),
@@ -187,12 +213,66 @@ export const ClusterJson = z.object({
     // an allowed-signers file: `agentctl update` takes only a commit with an SSH signature by one of its keys ('' : any commit)
     signers_file: z.string().default(''),
   }),
+  // published port -> the tailnet HTTPS port it is served on now (what agentctl set up, not what was asked for)
+  https_served: z.record(z.string(), z.number().int()).optional(),
+  // the published ports whose plain http is switched off (from the settings; see httpsOnly for what is so now)
+  http_off: z.array(z.number().int()).optional(),
   // the host agent, when it is on (HostAgentJson); its folder holds its home
   host_agent: z.looseObject({ id: z.string(), folder: z.string().optional() }).optional(),
 });
 export type ClusterJson = z.infer<typeof ClusterJson>;
 
-type Addressed = Pick<ClusterJson, 'domain' | 'short_host' | 'hub_domain' | 'hub' | 'auth'>;
+type Addressed = Pick<ClusterJson, 'domain' | 'short_host' | 'hub_domain' | 'hub' | 'auth' | 'https_served'>;
+
+// Whether a host name is this machine's on the tailnet, full or short: the only names HTTPS links may replace.
+export function ownName(c: Pick<ClusterJson, 'domain' | 'short_host'>, host: string): boolean {
+  const name = host.toLowerCase();
+  const full = c.domain.toLowerCase();
+  return name === full || name === (c.short_host || full.split('.')[0]);
+}
+
+// Whether a published port takes https alone now: its plain http is switched off and HTTPS serves it. A port HTTPS
+// does not serve keeps plain http, so switching it off never leaves it unreachable.
+export function httpsOnly(c: Pick<ClusterJson, 'https_served' | 'http_off'>, port: number): boolean {
+  return Boolean(c.http_off?.includes(port)) && c.https_served?.[String(port)] !== undefined;
+}
+
+export const isLoopback = (address: string): boolean => address === '::1' || address.startsWith('127.');
+
+// Where a published port listens: publish_address, or loopback alone (behind `tailscale serve`) when https only.
+export function listenAddress(
+  c: Pick<ClusterJson, 'publish_address' | 'https_served' | 'http_off'>,
+  port: number,
+): string {
+  return httpsOnly(c, port) && !isLoopback(c.publish_address) ? '127.0.0.1' : c.publish_address;
+}
+
+// Where the page opened at `host` should reach a published port: https on the full name when it is served there, and
+// on every page when the port takes https alone.
+export function publishedOrigin(
+  c: Pick<ClusterJson, 'domain' | 'short_host' | 'https_served' | 'http_off'>,
+  host: string,
+  port: number,
+): string {
+  const https = c.https_served?.[String(port)];
+  return https && (httpsOnly(c, port) || ownName(c, host)) ? `https://${c.domain}:${https}` : `http://${host}:${port}`;
+}
+
+// The tailnet HTTPS port `tailscale serve` is to give each published port (published port -> HTTPS port): the hub's is
+// [auth] hub_port, the T3 frontend's t3_frontend_https_port, every other one the port plus [auth.tailscale] https_offset.
+export function tailnetHttpsPorts(
+  c: Pick<ClusterJson, 'auth' | 'hub' | 'agents'>,
+  hostAgentPort = 0,
+): Map<number, number> {
+  const out = new Map<number, number>();
+  if (!c.auth.tailscale?.https || !c.hub.publish) return out;
+  const offset = c.auth.tailscale.https_offset;
+  out.set(c.hub.publish, c.auth.hub_port);
+  if (c.hub.t3_frontend_port) out.set(c.hub.t3_frontend_port, c.hub.t3_frontend_https_port);
+  for (const a of c.agents) for (const port of Object.values(a.publish)) out.set(port, port + offset);
+  if (hostAgentPort) out.set(hostAgentPort, hostAgentPort + offset);
+  return out;
+}
 
 // The host for a plain-http link: the short tailnet name in place of the machine's full one, any other host as it is.
 export function shortened(c: Pick<ClusterJson, 'domain' | 'short_host'>, host: string): string {
@@ -229,7 +309,7 @@ export function agentsUrl(c: Pick<ClusterJson, 'domain' | 'auth'>): string {
 }
 
 // host[:port] people reach the hub on: its own name, or on Tailscale and NetBird the shared name on hub_port.
-export function hubAddress(c: Addressed): string {
+function hubAddress(c: Addressed): string {
   if (sharedName(c) && c.hub_domain === c.domain) return `${c.hub_domain}:${c.auth.hub_port}`;
   return c.hub_domain;
 }
@@ -237,6 +317,8 @@ export function hubAddress(c: Addressed): string {
 // The hub's address (on the short name when it is on a published port) and the same on the full name; HTTPS stays
 // on the full name, which its certificate names.
 export function hubUrls(c: Addressed): { url: string; full: string } {
+  const https = c.hub.publish ? c.https_served?.[String(c.hub.publish)] : undefined;
+  if (https) return { url: `https://${c.domain}:${https}`, full: `https://${c.domain}:${https}` };
   if (!c.hub.publish) {
     const url = `${edgeScheme(c)}://${hubAddress(c)}`;
     return { url, full: url };
@@ -279,7 +361,7 @@ export interface T3FrontendAccess {
   note: string; // what a person should know about it ('' nothing)
 }
 
-type FrontendSettings = Pick<ClusterJson, 'domain' | 'hub' | 'auth' | 'agents'>;
+type FrontendSettings = Pick<ClusterJson, 'domain' | 'hub' | 'auth' | 'agents' | 'https_served'>;
 
 export function t3FrontendAccess(c: FrontendSettings): T3FrontendAccess {
   const { t3_frontend_port: port, t3_frontend_https_port: https, publish } = c.hub;
@@ -332,8 +414,11 @@ export function t3FrontendAccess(c: FrontendSettings): T3FrontendAccess {
           'NetBird ingress, Cloudflare private network (WARP) or published ports.';
     return { route: 'off', url: '', note };
   }
-  // `tailscale serve` is Tailscale's: with NetBird the published port is the route
-  if (https && c.auth.mode !== 'netbird') return { route: 'serve', url: `https://${c.domain}:${https}`, note: '' };
+  // `tailscale serve` is Tailscale's: with NetBird the published port is the route. With [auth.tailscale] https it is
+  // https only once served.
+  const served = !c.auth.tailscale?.https || c.https_served?.[String(port)] === https;
+  if (https && served && c.auth.mode !== 'netbird')
+    return { route: 'serve', url: `https://${c.domain}:${https}`, note: '' };
   return { route: 'published', url: `http://${c.domain}:${port}`, note: '' };
 }
 

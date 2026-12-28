@@ -1,6 +1,7 @@
 import { seenBuild } from '@/shared/utils/newVersion';
+import { readsHeld, takeFirst } from './first';
 import type { T3Agent } from '@/shared/utils/t3';
-import type { AgentCompanions, Device, PairLink } from '@agentlab/core/accounts';
+import type { AgentCompanions, Device, PairLink, T3Link } from '@agentlab/core/accounts';
 import type {
   Reply as DocketReply,
   Archived as DocketArchived,
@@ -33,12 +34,13 @@ import type {
   Instructions,
   Routing,
   RoutingTry,
+  SentPage,
   Task,
   TaskPage,
   TaskQuery,
   VacationPage,
 } from '@agentlab/core/hub-companions';
-import type { ActivityFilter } from '@agentlab/core/hub-parts';
+import type { ActivityFilter, SavedInstructions, SharedInstructions } from '@agentlab/core/hub-parts';
 import type {
   ChannelsPage,
   Cleanup,
@@ -56,6 +58,7 @@ import type {
 } from '@agentlab/core/hub-system';
 import type { PeoplePage } from '@agentlab/core/hub-people';
 import type { JobView } from '@agentlab/core/jobs';
+import type { QaKits } from '@agentlab/core/qa-kits';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -127,7 +130,12 @@ function upload<R>(url: string, file: Blob, onProgress?: (done: number) => void)
   });
 }
 
-export const get = <R>(url: string) => request<R>(url);
+/** GET an answer: the one sent inside the page when it has it, else the hub's now. */
+export const get = async <R>(url: string): Promise<R> => {
+  await readsHeld();
+  const sent = takeFirst(url);
+  return sent === undefined ? request<R>(url) : (sent as R);
+};
 
 /** POST a JSON action; resolves to the hub's word, '' when it said none. */
 export async function postWord(url: string, body: Record<string, unknown> = {}): Promise<string> {
@@ -166,6 +174,8 @@ export const api = {
   agents: () => get<Agents>('/api/agents'),
   agent: (name: string) => get<AgentPage>(`/api/agents/${name}`),
   accounts: (name: string) => get<AccountsPage>(`/api/agents/${name}/accounts`),
+  t3Link: (name: string) => get<T3Link>(`/api/agents/${name}/t3-connect`),
+  qaKits: (name: string) => get<QaKits>(`/api/agents/${name}/qa-kits`),
   envValue: (name: string, key: string) =>
     get<{ value: string | null }>(`/api/agents/${name}/accounts/env-value?${q({ k: key })}`),
   devices: (name: string) => get<{ devices: Device[] }>(`/api/agents/${name}/devices`),
@@ -183,6 +193,7 @@ export const api = {
   companionVacation: (name: string) => get<VacationPage>(`/api/companions/${name}/vacation`),
   companionCases: (name: string, show: string, limit: number) =>
     get<CasePage>(`/api/companions/${name}/cases?show=${show}&limit=${limit}`),
+  companionSent: (name: string) => get<SentPage>(`/api/companions/${name}/sent`),
   companionTasks: (name: string, f: TaskQuery) =>
     get<TaskPage>(
       `/api/companions/${name}/tasks?${q({ kind: f.kind, outcome: f.outcome, who: f.who, page: String(f.page), limit: String(f.limit), q: f.q ?? '' })}`,
@@ -206,6 +217,9 @@ export const api = {
   job: (source: string, queue: string, id: string) =>
     get<{ job: HubJob; log: string[] }>(`/api/jobs/one?${q({ source, queue, id })}`),
   manage: () => get<Manage>('/api/manage'),
+  instructions: () => get<SharedInstructions>('/api/instructions'),
+  saveInstructions: (text: string, revision: string) =>
+    postFor<SavedInstructions>('/api/manage/instructions', { text, revision }),
   jobLog: (id: string) => get<{ text: string }>(`/api/manage/jobs/${id}/log`),
   secrets: () => get<Secrets>('/api/secrets'),
   secretValue: (name: string) => get<{ value: string }>(`/api/secrets/value?${q({ name })}`),

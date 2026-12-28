@@ -37,7 +37,7 @@ beforeEach(() => {
   api = new FakeNetbird();
   api.users = [
     { id: 'u-sara', email: 'sara@example.com' },
-    { id: 'u-omar', email: 'omar@example.com' },
+    { id: 'u-idris', email: 'idris@example.com' },
     { id: 'u-boss', email: 'boss@example.com' },
   ];
   api.peers = [
@@ -175,10 +175,10 @@ describe('doctor: NetBird', () => {
   });
 
   test('each listed person is checked: pinned, matched by email only, missing, or the wrong user', async () => {
-    const cfg = cluster({ users: { 'sara@example.com': 'u-sara', 'omar@example.com': 'u-gone' } });
+    const cfg = cluster({ users: { 'sara@example.com': 'u-sara', 'idris@example.com': 'u-gone' } });
     const got = await checked({}, cfg);
     expect(got['netbird-user-sara@example.com']?.ok).toBe(true);
-    expect(got['netbird-user-omar@example.com']?.message).toContain('u-gone is gone');
+    expect(got['netbird-user-idris@example.com']?.message).toContain('u-gone is gone');
     const byEmail = got['netbird-user-boss@example.com'];
     expect([byEmail?.ok, byEmail?.severity]).toEqual([false, 'warning']);
     expect(byEmail?.fix).toContain('"boss@example.com" = "u-boss"');
@@ -218,7 +218,7 @@ describe('doctor: NetBird', () => {
   });
 
   test('published ports with NetBird leave who may reach them to the policy, and say so', async () => {
-    const ports = `${NETBIRD.replace('owner = "omar@example.com"', 'owner = "sara@example.com"').replace(/\[\[agents\]\]\nid = "omar"\nowner = "sara@example.com"\n/, '')}\n[agents.publish]\nt3 = 7111\n\n[hub]\npublish = 7190\n`;
+    const ports = `${NETBIRD.replace('owner = "idris@example.com"', 'owner = "sara@example.com"').replace(/\[\[agents\]\]\nid = "idris"\nowner = "sara@example.com"\n/, '')}\n[agents.publish]\nt3 = 7111\n\n[hub]\npublish = 7190\n`;
     const got = await checked({}, resolve(ports, { cluster__data: tmp, auth__netbird: { address: MINE } }));
     expect(got['netbird-acl']?.severity).toBe('warning');
     expect(got['netbird-address']).toBeUndefined();

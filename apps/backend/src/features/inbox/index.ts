@@ -57,6 +57,8 @@ export const InboxDocketLayer = Layer.mergeAll(InboxDocketController.layer, Inbo
 export {
   InboxDocketClient,
   type DocketApi,
+  type DocketEnded,
+  type DocketWorking,
   type DocketListeners,
   type DocketNeeds,
   type Forwarded,
@@ -64,6 +66,7 @@ export {
 export { InboxDocketController, type DocketForwardOptions } from './docket.controller.ts';
 export { InboxInternalController } from './internal.controller.ts';
 export { notifyDocket } from './utils/docket.ts';
+export { carryWatches } from './utils/watches.ts';
 export { NoticeNotFound, WhichRow } from './errors.ts';
 export { InboxController } from './controller.ts';
 export { InboxNoticesController } from './notices.controller.ts';

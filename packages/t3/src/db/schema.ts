@@ -19,6 +19,7 @@ export const Thread = sqliteTable('orchestration_v2_projection_threads', {
   runtimeMode: text('runtime_mode'), // approval-required | auto-accept-edits | auto | full-access
   createdAt: text('created_at'),
   updatedAt: text('updated_at'),
+  archivedAt: text('archived_at'),
   deletedAt: text('deleted_at'),
   payload: text('payload_json', { mode: 'json' }).$type<Payload>().notNull(),
 });
@@ -53,6 +54,41 @@ export const Request = sqliteTable('orchestration_v2_projection_runtime_requests
   status: text('status'),
   createdAt: text('created_at'),
   payload: text('payload_json', { mode: 'json' }).$type<Payload>().notNull(),
+});
+
+// A chat as its provider knows it; payload.nativeThreadRef.nativeId is the provider's own id of its session.
+export const ProviderThread = sqliteTable('orchestration_v2_projection_provider_threads', {
+  providerThreadId: text('provider_thread_id').primaryKey(),
+  threadId: text('thread_id'),
+  payload: text('payload_json', { mode: 'json' }).$type<Payload>().notNull(),
+});
+
+// A helper a chat handed work to; running until T3 has its result, also between its turns (it waits on its own work).
+export const Subagent = sqliteTable('orchestration_v2_projection_subagents', {
+  subagentId: text('subagent_id').primaryKey(),
+  threadId: text('thread_id').notNull(), // the lead
+  childThreadId: text('child_thread_id'), // null for a helper on a linked machine (payload.remoteChild names it)
+  origin: text('origin').notNull(), // app_owned: a chat T3 started
+  status: text('status').notNull(),
+  startedAt: text('started_at'),
+  completedAt: text('completed_at'),
+  payload: text('payload_json', { mode: 'json' }).$type<Payload>(),
+});
+
+// A task T3 runs on a schedule; thread_id is the chat it goes on in, when it has one.
+export const ScheduledTask = sqliteTable('scheduled_tasks', {
+  taskId: text('task_id').primaryKey(),
+  threadId: text('thread_id'),
+  enabled: integer('enabled'),
+  title: text('title'),
+  nextRunAt: text('next_run_at'),
+});
+
+// A machine T3 is linked to; an unlinked one has no row.
+export const PeerLink = sqliteTable('peer_environment_links', {
+  environmentId: text('environment_id').primaryKey(),
+  lastReachedAt: text('last_reached_at'),
+  lastError: text('last_error'),
 });
 
 // A step of a run: reasoning, assistant_message, command_execution, dynamic_tool (payload.toolName, input, output),

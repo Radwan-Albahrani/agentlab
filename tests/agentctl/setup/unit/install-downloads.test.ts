@@ -34,7 +34,7 @@ afterAll(() => {
 function bash(code: string, env: Record<string, string> = {}): { out: string; rc: number } {
   writeFileSync(log, '');
   const run = Bun.spawnSync(['bash', '-c', code], { env: { PATH: `${stubs}:/usr/bin:/bin`, HOME: dir, ...env } });
-  return { out: `${run.stdout.toString()}${run.stderr.toString()}`, rc: run.exitCode };
+  return { out: `${run.stdout.toString()}${run.stderr.toString()}`, rc: run.success ? 0 : run.exitCode || 1 };
 }
 
 describe('Signed apt repositories', () => {

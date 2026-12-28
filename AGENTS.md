@@ -55,6 +55,8 @@ Whatever a file leaves behind reaches files that run after it. The harness puts 
 - **Web app (`tests/web/support/setup.ts`):** puts back mocks, stubbed globals and env, timers, `localStorage`,
   `sessionStorage`, the document body and title, and the URL.
 
+Each `bun test` process also has a `TMPDIR` of its own, removed when it ends, so nothing stays on the machine.
+
 The rest is each test file's job:
 
 1. Close what you open, in `afterEach` or `afterAll`: servers (`server.stop()`), databases (`db.close()`), queues and

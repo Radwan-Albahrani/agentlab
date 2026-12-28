@@ -96,8 +96,8 @@ describe('status and doctor on the conversion', () => {
     const tmp = temp();
     const cfg = perPerson({}, tmp);
     const at = new Date(2026, 11, 1, 12).getTime() / 1000;
-    saveProgress(cfg, 'omar-example-com', { state: 'done', at, why: '', data: 0, started: 0 });
-    const omar = { owner: 'omar@example.com', storage_unit: '/p/omar' } as AgentCfg;
+    saveProgress(cfg, 'idris-example-com', { state: 'done', at, why: '', data: 0, started: 0 });
+    const idris = { owner: 'idris@example.com', storage_unit: '/p/idris' } as AgentCfg;
     let fs = 'btrfs';
     const util = utilWith();
     const { collect } = statusWith({
@@ -106,10 +106,10 @@ describe('status and doctor on the conversion', () => {
       convert: StorageConvertService.make(util, disksWith(util), StorageEventsService.make()),
     });
     const fsOf = (a: AgentCfg): Promise<string> => Effect.runPromise(collect.fsOf(cfg, a));
-    expect(await fsOf(omar)).toBe('btrfs (converted 2026-12-01)');
-    expect(await fsOf({ ...omar, owner: 'sara@example.com' })).toBe('btrfs'); // made btrfs
+    expect(await fsOf(idris)).toBe('btrfs (converted 2026-12-01)');
+    expect(await fsOf({ ...idris, owner: 'sara@example.com' })).toBe('btrfs'); // made btrfs
     fs = 'ext4';
-    expect(await fsOf(omar)).toBe('ext4');
+    expect(await fsOf(idris)).toBe('ext4');
   });
 
   test("status and doctor print each disk's conversion", async () => {
@@ -117,7 +117,7 @@ describe('status and doctor on the conversion', () => {
     const cfg = perPerson({}, tmp);
     const p = { state: 'copying', at: 0, why: '', data: 27 * GIB, started: 0, copied: 11 * GIB, eta: 360 };
     saveProgress(cfg, 'sara-example-com', { ...p, fresh: true, passes: 1 });
-    saveProgress(cfg, 'omar-example-com', { ...p, state: 'paused', why: 'the copy ran too long' });
+    saveProgress(cfg, 'idris-example-com', { ...p, state: 'paused', why: 'the copy ran too long' });
     const active = { ...mounted, run: fakeRun(() => [0, 'active']) };
     const checks = new Checks();
     await Effect.runPromise(doctorWith({ util: active }).storage.storage(cfg, checks));
@@ -137,9 +137,9 @@ describe('status and doctor on the conversion', () => {
       checks.items.filter((c) => c.id.startsWith('convert')).map((c) => [c.id, c.severity]),
     );
     expect(converts['convert-sara-example-com']).toBe('ok');
-    expect(converts['convert-omar-example-com']).toBe('warning');
+    expect(converts['convert-idris-example-com']).toBe('warning');
     expect(OUT.messages).toContain('sara-example-com disk: ext4 → btrfs · Copying 40% · 11 of 27 GB · ~6 min left');
-    expect(shown.conversions?.['omar-example-com']).toContain('Paused: the copy ran too long');
+    expect(shown.conversions?.['idris-example-com']).toContain('Paused: the copy ran too long');
   });
 
   test('doctor shows what each agent stores, as the hub does', async () => {

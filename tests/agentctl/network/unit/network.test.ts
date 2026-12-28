@@ -128,7 +128,7 @@ describe('PrivateNetwork', () => {
     ]);
     const allow = ours()['agentlab-test allow'] ?? {};
     expect(allow['traffic']).toBe('net.dst.ip == 10.207.0.2 and net.dst.port in {80 443}');
-    for (const email of ['boss@example.com', 'sara@example.com', 'omar@example.com'])
+    for (const email of ['boss@example.com', 'sara@example.com', 'idris@example.com'])
       expect(String(allow['identity'])).toContain(email);
     expect(fake.gateway.find((r) => r['id'] === 'theirs')).toEqual(theirs); // untouched
     const before = fake.writes.length;
@@ -139,11 +139,11 @@ describe('PrivateNetwork', () => {
   test("gateway rules follow the people and the account's order", async () => {
     customAccount();
     await runSetup();
-    writeFileSync(configPath, text.replace('owner = "omar@example.com"', 'owner = "dev@other.com"'));
+    writeFileSync(configPath, text.replace('owner = "idris@example.com"', 'owner = "dev@other.com"'));
     await runSetup();
     const allow = ours()['agentlab-test allow'] ?? {};
     expect(String(allow['identity'])).toContain('dev@other.com');
-    expect(String(allow['identity'])).not.toContain('omar@example.com');
+    expect(String(allow['identity'])).not.toContain('idris@example.com');
     if (fake.gateway[0]) fake.gateway[0]['precedence'] = 500; // the admin moved their rule up
     await runSetup();
     expect(Object.values(ours()).map((r) => r['precedence'])).toEqual([499]);
@@ -578,6 +578,7 @@ describe('HostTunnelCheck', () => {
     );
   });
 
+  const PUBLIC = BASE.replace('team = "example"', 'team = "example"\nnetwork = "public"');
   const QUIC = 'ERR Failed to dial a quic connection error="failed to dial to edge with quic: timeout"\n';
   const REGISTERED = 'INF Registered tunnel connection connIndex=0 protocol=http2\n';
 
@@ -602,18 +603,31 @@ describe('HostTunnelCheck', () => {
     expect(await quic(REGISTERED)).toBeUndefined();
   });
 
-  test('the tunnel runs the configured protocol, http2 by default', () => {
-    expect(resolve().cloudflare.protocol).toBe('http2');
+  test('private names over http2 are a warning, whose lookups time out; public ones and QUIC are fine', async () => {
+    const check = await quic(REGISTERED, 'http2');
+    expect(check?.id).toBe('tunnel-lookups');
+    expect(check?.ok).toBe(false);
+    expect(check?.severity).toBe('warning');
+    expect(await quic(REGISTERED, 'quic')).toBeUndefined();
+    const c = new Checks();
+    await Effect.runPromise(doctorWith().network.tunnelProtocol(resolve(PUBLIC), c, REGISTERED));
+    expect(c.items).toEqual([]);
+  });
+
+  test('left empty, the tunnel runs auto for private names and http2 for public ones', () => {
+    expect(resolve().cloudflare.protocol).toBe('auto');
+    expect(resolve(PUBLIC).cloudflare.protocol).toBe('http2');
+    expect(resolve(undefined, { cloudflare__protocol: 'http2' }).cloudflare.protocol).toBe('http2');
     expect((Effect.runSync(rendering.cloudflaredService(resolve()))['command'] as string[]).slice(0, 3)).toEqual([
       'tunnel',
       '--protocol',
-      'http2',
+      'auto',
     ]);
     const quic = Effect.runSync(rendering.cloudflaredService(resolve(undefined, { cloudflare__protocol: 'quic' })));
     const q = quic['command'] as string[];
     expect(q.slice(0, 3)).toEqual(['tunnel', '--protocol', 'quic']);
     expect(problems(undefined, { cloudflare__protocol: 'udp' })).toContain('[cloudflare] protocol must be');
-    expect(install.stepEnv(resolve(), '/etc/agentlab/cluster.toml')['AGENTLAB_TUNNEL_PROTOCOL']).toBe('http2');
+    expect(install.stepEnv(resolve(), '/etc/agentlab/cluster.toml')['AGENTLAB_TUNNEL_PROTOCOL']).toBe('auto');
   });
 });
 
@@ -704,7 +718,7 @@ describe('PrivateHttps', () => {
       ['agents-hub.example.com', '80'],
       ['agents.example.com', '443'],
       ['agents.example.com', '80'],
-      ['omar-t3.example.com', '443'],
+      ['idris-t3.example.com', '443'],
       ['sara-t3.example.com', '443'],
     ]);
     expect(live()).toBe(true);

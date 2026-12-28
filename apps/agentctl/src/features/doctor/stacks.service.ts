@@ -1,5 +1,7 @@
 // The checks of what runs on the cluster: stacks and their containers, Coolify, the host queue.
 import { Context, Effect, Layer } from 'effect';
+import { T3_CHOICE_WORDS, t3Choice } from '@agentlab/core/t3-connect-rules';
+import { t3ConnectFor } from '@agentlab/platform/cluster';
 import type { Cluster, CompanionCfg } from '@/core/config.ts';
 import { errorText, Util, type UtilApi } from '@/core/util.ts';
 import { CompanionsStateService, type CompanionsState } from '@/features/companions/index.ts';
@@ -13,7 +15,7 @@ import {
 } from '@/features/stacks/index.ts';
 import { DoctorProbeService, type DoctorProbe } from './probe.service.ts';
 import type { Fails } from '@/core/utils/calling.ts';
-import { missingSecrets, t3ConnectOn } from './utils/stacks.ts';
+import { missingSecrets, t3ConnectOn, t3RelinkOwed } from './utils/stacks.ts';
 
 type Coolify = typeof StacksCoolifyService.Service;
 type Deploy = typeof StacksDeployService.Service;
@@ -24,7 +26,7 @@ export interface DoctorStacks {
   readonly stacks: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
   // what a companion that stopped as "not configured" misses; '' when it is not in that state
   readonly unconfigured: (cfg: Cluster, comp: CompanionCfg) => Effect.Effect<string>;
-  // a warning for each agent whose T3 Connect is on while the cluster's [t3] connect is off
+  // what each agent may use T3 Connect for, with a warning for one that does not match it
   readonly t3Connect: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
   // the Coolify API answers with its token
   readonly coolifyCheck: (cfg: Cluster, c: Checks) => Effect.Effect<void>;
@@ -83,26 +85,37 @@ export class DoctorStacksService extends Context.Service<DoctorStacksService, Do
         }
       });
 
-    // T3 Connect (T3's cloud relay, which skips the gate) on in an agent the cluster does not allow it for: it still runs
-    // without the cluster's policy (an older container, or a T3 too old to read it)
+    // What each agent may use T3 Connect (T3's cloud relay, which skips the gate) for, and what is wrong with it: on in
+    // an agent that may not use it, it runs without the cluster's policy (an older container, or a T3 too old to read it);
+    // allowed, one that was linked and that T3 unlinked while it was off. One never linked is no fault.
     const t3Connect = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* checking() {
-        if (cfg.t3.connect) return;
         for (const a of cfg.agents) {
           const id = (yield* deploy.containers(cfg, `agentlab-agent-${a.id}`, 'agent'))[0];
           if (!id) continue;
-          const [rc, out] = yield* util.run(['docker', 'exec', '-u', 'agent', id, 't3', 'status', '--json'], {
-            check: false,
-          });
+          const allowed = t3ConnectFor(cfg, a);
+          const from = a.t3_connect === undefined ? 'same as everyone' : 'its own setting';
+          const set = `${a.id}: T3 Connect "${T3_CHOICE_WORDS[t3Choice(allowed)]}" (${from})`;
+          const asked = allowed ? ['cat', '/home/agent/.config/agent/t3-connect.json'] : ['t3', 'status', '--json'];
+          const [rc, out] = yield* util.run(['docker', 'exec', '-u', 'agent', id, ...asked], { check: false });
+          if (allowed) {
+            const owed = rc === 0 && t3RelinkOwed(out) === true;
+            c.add(
+              `t3-connect-${a.id}`,
+              !owed,
+              owed ? `${set}: T3 unlinked it while it was off, and it is not linked again` : set,
+              `${a.owner} opens Notifications on the hub and connects it again`,
+              'warning',
+            );
+            continue;
+          }
           const on = rc === 0 ? t3ConnectOn(out) : null;
           if (on === null) continue; // T3's CLI did not answer: nothing to say
           c.add(
             `t3-connect-${a.id}`,
             !on,
-            on
-              ? `${a.id}: T3 Connect is on, and [t3] connect is off: it reaches the agent without the gate`
-              : `${a.id}: T3 Connect is off`,
-            'agentctl update --resume (the agent restarts on the cluster’s T3 policy), or [t3] connect = true to allow it',
+            on ? `${set}, but it is on: it reaches the agent without the gate` : set,
+            'agentctl update --resume (the agent restarts on the cluster’s T3 policy), or `agentctl t3 set publish` to allow notifications',
             'warning',
           );
         }

@@ -24,6 +24,11 @@ What it does:
   `case`); the one exception is a colleague's turn in a private case, where what it sends "to the owner" is yours. The thinking line knows
   where it was posted and is edited there; when a newer message moves the turn, the line moves with it. An edit that
   adds the companion's tag to a message counts as a new message.
+- **What you type in T3 is answered in T3.** Before anything from an outbox goes out, T3 is asked who wrote last in the
+  chat (never the turn's record, which can still hold the chat app's last turn). When it was you, what others would read
+  goes at once only if the item quotes the words of yours that ask for it (`"asked"`, checked against what you typed);
+  without them it waits for your yes in your private chat and in Needs you. Ask, there or in the chat app, and it deletes a
+  message it sent (`{"type": "delete", "id": "..."}`), its files too.
 - **Where a chat starts.** Every new T3 chat is routed by `src/projects.ts`: only work projects (the codebases) are
   ever chosen, never a companion's own folder (`/workspace/companions/<name>`), so its own name in an ask leads
   nowhere. Each route says why (`named`, `channel`, `thread`, `topic`, `default`; `repo` or `checkout` for reviews),
@@ -67,7 +72,8 @@ What it does:
   under a message linking a PR). A lead T3 chat reviews in lanes and runs the app to QA it, then the companion posts
   one review as its GitHub App: findings on their lines (one-click suggestions when small), a QA comment with
   screenshots, and on a re-review it edits its own comments and resolves the threads that were fixed. The agent only
-  hands its review to the companion (`review.json`), never posts on GitHub itself; a chat that ends without handing
+  hands its review to the companion (`review.json`; its code findings ahead of it in `code.json`, posted while QA still
+  runs), never posts on GitHub itself; a chat that ends without handing
   one over (not stopped, asking or failed) is reminded once, and fails only if it ends that way again. **Sized
   first** (on a ladder of model tiers, so a cheap model decides whenever it can; the owner can fix one tier for
   reviews instead, under Token efficiency mode in the hub). A tier is a position in the provider's regular model line
@@ -318,10 +324,12 @@ own GitHub sign-in, and otherwise the card says "merge it on GitHub".
 companion (on WhatsApp after the trigger word; in a group that only its admins give work in, an admin) asks the agent
 to follow the PR to production and check it there: did it do what it said, and did it break anything new
 (`src/watches.ts`, read by code, no model). The agent's notices about it (a repository's first plan to allow, "in
-production", a claim confirmed or failing, something new, a fix ready to merge with 6 s to undo, the verdict) come back through the bridge and are posted only where it was asked, by the companion it
+production", a claim confirmed or failing, something new, a fix ready to merge with 6 s to undo, the verdict) come back through the bridge and are posted where it was asked, by the companion it
 was asked of, with the owner's buttons only. Their Allow, Merge and Undo carry the owner's approval signed by the
 channels service, which signs only the owner's own press; the companion holds no key, so nothing it runs can make one.
-A watch asked from T3 or the hub posts to no chat app. Anyone else's `watch` is no command: it goes the way any of
+One asked from T3, the hub or a chat the companion can't post in tells the owner in their own chat. The PR's author hears
+how it goes too (watched, read, merged, in production, a claim confirmed or failing, the verdict) in their own chat, when
+the hub links their GitHub login to a person: without buttons, nor what waits on the owner. Anyone else's `watch` is no command: it goes the way any of
 their asks goes.
 
 **QA screenshots.** GitHub doesn't let an App upload images into comments, so screenshots are committed to a separate

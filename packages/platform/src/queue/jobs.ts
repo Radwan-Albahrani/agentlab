@@ -45,6 +45,7 @@ export interface JobDef<S extends z.ZodType = z.ZodType> {
   readonly options: JobsOptions;
   readonly title: (data: z.output<S>) => string;
   readonly link?: ((data: z.output<S>) => JobLink | undefined) | undefined;
+  readonly whole?: boolean | undefined;
 }
 
 export function defineJob<S extends z.ZodType>(def: {
@@ -54,6 +55,7 @@ export function defineJob<S extends z.ZodType>(def: {
   title: (data: z.output<S>) => string;
   link?: (data: z.output<S>) => JobLink | undefined; // what it is for: its chat, its PR, its card
   options?: JobsOptions;
+  whole?: boolean; // every run does all of its work, whatever its data: one that goes fine clears the failed ones before it
 }): JobDef<S> {
   return { ...def, options: def.options ?? {} };
 }
@@ -348,11 +350,15 @@ export function workerOf(
     }
   });
   worker.on('completed', (job) => {
-    if (!job.repeatJobKey) return;
-    scheduleRan(worker, job.repeatJobKey, true).catch(() => undefined);
+    const { name, repeatJobKey: schedule } = job;
+    const whole = byName.get(name)?.def.whole;
+    if (schedule) scheduleRan(worker, schedule, true).catch(() => undefined);
+    if (!schedule && !whole) return;
     if (worker.closing) return; // a queue made now would outlive the worker: 'closed' has closed what it had
     runs ??= queueOf(queue, connection);
-    clearFailedRuns(runs, job.repeatJobKey).catch(() => undefined);
+    clearFailedRuns(runs, (failed) => (whole ? failed.name === name : failed.repeatJobKey === schedule)).catch(
+      () => undefined,
+    );
   });
   // a cancel made in another process: read, never written, while jobs run here
   const poll = every(CANCEL_POLL_MS, () => {

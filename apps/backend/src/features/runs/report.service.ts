@@ -2,11 +2,16 @@
 // the stages, the issue follows, and what Docket asked of the run is done once the report shows it taken.
 import type { IssueBrief } from '@agentlab/core/docket-link';
 import { canMove, RUNNING } from '@agentlab/core/docket-model';
+import { clipWords } from '@agentlab/core/text-rules';
 import { Context, Effect, Layer } from 'effect';
 import type { z } from 'zod';
 import { DocketBase } from '@/core/docket-base.ts';
+import { DocketJobs } from '@/core/docket-jobs.ts';
+import { watchablePr } from '@/core/utils/docket-runs.ts';
 import { BoardsAccessService, BoardsService } from '@/features/boards/index.ts';
-import { IssuesService } from '@/features/issues/index.ts';
+import { authorKey, CommentsRepository, linearName } from '@/features/comments/index.ts';
+import { boundComments } from './utils/comments.ts';
+import { IssuesCompanionsService, IssuesService, type IssueRow } from '@/features/issues/index.ts';
 import { RunsCardService } from './card.service.ts';
 import { RunsCurrentService } from './current.service.ts';
 import { RunConflict, RunNotFound, type CardFailure } from './errors.ts';
@@ -14,6 +19,7 @@ import { RunsFollowService } from './follow.service.ts';
 import { RunsNoticesService } from './notices.service.ts';
 import { RunsRequestsService } from './requests.service.ts';
 import { haltAfter, late, resumeToOf, type Report } from './utils/report.ts';
+import type { RunRow } from './utils/rows.ts';
 import { RunsViewService } from './view.service.ts';
 
 export class RunsReportService extends Context.Service<
@@ -35,13 +41,38 @@ export class RunsReportService extends Context.Service<
     const requests = yield* RunsRequestsService;
     const card = yield* RunsCardService;
     const notices = yield* RunsNoticesService;
+    const jobs = yield* DocketJobs;
+    const companions = yield* IssuesCompanionsService;
+    const comments = yield* CommentsRepository;
+    // the board's "Watch merged work": only what the board's own agent did
+    const watchMerged = (boardAgent: string, run: RunRow, issue: IssueRow) =>
+      Effect.gen(function* watchMerged() {
+        const followed = views.filedBy(run.id) !== undefined;
+        const pr = watchablePr(run, followed, companions.reposOf([run.agent]));
+        if (!pr || run.agent !== boardAgent) return;
+        const input = { runId: run.id, pr: pr.url };
+        yield* Effect.orDie(jobs.dispatch({ call: 'watchMerged', agent: run.agent, issue: issue.id, input }));
+      });
     return {
       issueFor: (agent, id) =>
         Effect.gen(function* issueFor() {
           if (!views.ofIssues([id]).some((r) => r.agent === agent)) return null;
           const issue = yield* issues.byId(id);
           const board = issue && (yield* boards.byId(issue.board));
-          return issue && board ? yield* issues.brief(issue, board) : null;
+          if (!issue || !board) return null;
+          const owner = yield* access.ownerOf(agent);
+          const said = [];
+          for (const c of yield* comments.ofIssue(issue.id)) {
+            if (c.deleted) continue;
+            said.push({
+              id: c.id,
+              by: linearName(c.author) ?? (yield* issues.nameOf(authorKey(c.author))),
+              at: c.created,
+              body: c.body,
+              owner: c.author.kind === 'person' && c.author.email === owner,
+            });
+          }
+          return { ...(yield* issues.brief(issue, board)), ...boundComments(said) };
         }),
       report: (agent, input) =>
         Effect.gen(function* report() {
@@ -56,7 +87,8 @@ export class RunsReportService extends Context.Service<
             views.save(run.id, { seq });
             return;
           }
-          if (input.stage !== run.stage && !canMove(run.stage, input.stage)) {
+          const caughtUp = input.caughtUp && run.seq === 0;
+          if (input.stage !== run.stage && !caughtUp && !canMove(run.stage, input.stage)) {
             return yield* new RunConflict({ message: `A run can’t go from ${run.stage} to ${input.stage}.` });
           }
           const issue = yield* issues.get(run.issue);
@@ -66,6 +98,14 @@ export class RunsReportService extends Context.Service<
           const kept = haltAfter(run, input);
           if ('conflict' in kept) return yield* new RunConflict({ message: kept.conflict });
           const { halt } = kept;
+          // queued before the run is saved: a report sent again after a crash asks again, under the same job id
+          if (input.stage === 'merged' && run.stage !== 'merged' && board.pipeline.watch) {
+            yield* watchMerged(
+              board.pipeline.agent ?? '',
+              { ...run, stage: input.stage, pr: input.pr ?? run.pr },
+              issue,
+            );
+          }
           // on a running stage, a report that only sets or clears the wait leaves the rest (its detail, its ask) as it is
           const waitOnly = input.wait !== undefined && input.stage === run.stage && input.stage !== 'queued' && !over;
           // a running stage keeps the wait its chat's usage limit set until it is cleared or the stage moves on
@@ -92,6 +132,7 @@ export class RunsReportService extends Context.Service<
           yield* requests.settle(run, views.reported(run.id) ?? run);
           const by = `agent:${agent}`;
           if (input.stage !== run.stage) yield* issues.log(issue.id, 'stage', by, run.stage, input.stage, input.detail);
+          if (input.climbed) yield* issues.log(issue.id, 'climbed', by, '', '', input.climbed);
           // detail: what the agent saw in T3 (its refusal raw, which the hub words plainly)
           if (halt && halt.state !== run.halt?.state) {
             yield* issues.log(issue.id, 'halt', by, run.halt?.state ?? '', halt.state, halt.why);
@@ -100,7 +141,7 @@ export class RunsReportService extends Context.Service<
           if (input.stage === 'merged') yield* card.released(issue.id);
           const owner = yield* access.ownerOf(agent);
           if (ask && owner && (run.ask?.kind !== ask.kind || run.ask.text !== ask.text)) {
-            yield* issues.log(issue.id, 'asked', by, '', '', `${ask.kind}: ${ask.text.slice(0, 300)}`);
+            yield* issues.log(issue.id, 'asked', by, '', '', `${ask.kind}: ${clipWords(ask.text, 300)}`);
             yield* notices.addNotice({ person: owner, board, issue, kind: 'ask', by: { kind: 'agent', agent } });
           }
           if (over) yield* card.nextWaiting(agent, board);
@@ -117,6 +158,7 @@ export class RunsReportService extends Context.Service<
         RunsFollowService.layer,
         RunsRequestsService.layer,
         RunsCardService.layer,
+        CommentsRepository.layer,
       ),
     ),
   );

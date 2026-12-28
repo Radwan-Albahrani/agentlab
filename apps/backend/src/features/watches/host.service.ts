@@ -2,7 +2,6 @@
 // sign-in keeper, GitHub, the watch queue and workspace (utils/engine.ts WatchDeps). Tests give theirs.
 import { Context, Effect, Layer } from 'effect';
 import { AgentCtx } from '@/core/agent-ctx.ts';
-import { AgentBots } from '@/core/bots.ts';
 import { Pause } from '@/core/pause.ts';
 import { WatchQueue, LookQueue } from '@/core/queue.ts';
 import { Runner } from '@/core/runner.ts';
@@ -10,11 +9,13 @@ import { Shutdown } from '@/core/stopping.ts';
 import { realChats } from '@/features/chats/index.ts';
 import { ConnectorsMcpService, ConnectorsSigninService } from '@/features/connectors/index.ts';
 import { GithubGhClient } from '@/features/github/index.ts';
+import { RunsService } from '@/features/runs/index.ts';
 import { WorkspaceService } from '@/features/workspace/index.ts';
 import { WatchesChatsClient } from './chats.client.ts';
 import { WatchesFolderService } from './folder.service.ts';
 import { WatchesRepository } from './repository.ts';
 import { followLogins, spreadSignin, type WatchDeps } from './utils/engine.ts';
+import { fixRuns } from './utils/fix-runs.ts';
 import { bullJobs, LOOK, WATCH } from './utils/watch-jobs.ts';
 
 export class WatchesHostService extends Context.Service<WatchesHostService, WatchDeps>()(
@@ -22,7 +23,6 @@ export class WatchesHostService extends Context.Service<WatchesHostService, Watc
   {
     make: Effect.gen(function* make() {
       const ctx = yield* AgentCtx;
-      const bots = yield* AgentBots;
       const repository = yield* WatchesRepository;
       const folders = yield* WatchesFolderService;
       const mcp = yield* ConnectorsMcpService;
@@ -48,7 +48,7 @@ export class WatchesHostService extends Context.Service<WatchesHostService, Watc
         gh: gh.promise,
         jobs,
         workspace: workspace.plain,
-        hasBot: bots.has,
+        runs: fixRuns(yield* RunsService, run),
         pausedUntil: pause.promise,
         pollMs: 5000,
         stopped: stopping.signal,

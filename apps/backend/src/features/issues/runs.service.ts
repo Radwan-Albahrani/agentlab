@@ -9,9 +9,13 @@ import type { IssueRow } from './utils/types.ts';
 
 interface Api {
   readonly runOf: (issue: IssueRow) => Effect.Effect<RunRow | undefined>;
-  readonly runsOf: (list: IssueRow[]) => Effect.Effect<Map<string, RunRow>>;
+  readonly runsOf: (list: Pick<IssueRow, 'id' | 'board' | 'status'>[]) => Effect.Effect<Map<string, RunRow>>;
   // a run as its agent last reported it, with no request shown over it
   readonly reported: (runId: string) => Effect.Effect<RunRow | undefined>;
+  // the run its agent starts by itself for an issue it filed
+  readonly filed: (issue: IssueRow, agent: string, runId: string) => Effect.Effect<void>;
+  // the agent an issue was filed for under that run id, also once it is deleted
+  readonly filedBy: (runId: string) => Effect.Effect<string | undefined>;
   readonly waitingOnAll: (issueIds: string[]) => Effect.Effect<Map<string, string[]>>;
   readonly startWhy: (about: NonNullable<PendingStart['about']>) => Effect.Effect<string>;
   readonly slotsAhead: (issue: IssueRow) => Effect.Effect<number>;

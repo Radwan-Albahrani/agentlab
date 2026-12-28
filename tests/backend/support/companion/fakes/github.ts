@@ -59,6 +59,7 @@ export class FakeGitHub implements GitHub {
   comments: Body[] = []; // the PR's issue comments
   reviews: Body[] = []; // the reviews already on the PR
   evidence: string | null = null; // evidence repo head commit; null while empty
+  racing = 0; // how many commits of another review reach the evidence branch just before ours
   trees: Body[] = [];
   listing: Body[] = [];
   stacks = new Map<number, [number, 'open' | 'closed'][]>(); // stack number -> [PR number, state], bottom first
@@ -78,6 +79,11 @@ export class FakeGitHub implements GitHub {
       return { sha: `tree${this.trees.length}` };
     }
     if (path.endsWith('/git/commits')) return { sha: `commit${this.trees.length}`, parents: body?.['parents'] };
+    if (this.racing > 0) {
+      this.racing -= 1;
+      this.evidence = `other${this.racing}`;
+      throw new GitHubError({ status: 422, detail: 'Update is not a fast forward' });
+    }
     this.evidence = String(body?.['sha']);
     return {};
   }
@@ -147,6 +153,12 @@ export class FakeGitHub implements GitHub {
     if (method === 'POST' && path.endsWith('/issues/5922/comments')) {
       this.comments.push({ id: 900, user: { login: 'example-companion[bot]' }, body: body?.['body'] });
       return { html_url: 'https://github.com/qa/900' };
+    }
+    const review = /\/pulls\/\d+\/reviews\/(\d+)$/.exec(path);
+    if (review) {
+      const found = this.reviews.find((x) => String(x['id']) === review[1]);
+      if (!found) throw new GitHubError({ status: 404, detail: 'Not Found' });
+      return method === 'PUT' ? Object.assign(found, body) : found;
     }
     if (/\/pulls\/\d+$/.test(path)) {
       const pr: Body = {

@@ -50,6 +50,10 @@ describe('commands', () => {
       '--cpus',
       '2',
     ]);
+    expect(argv({ op: 'agent.set', id: 'lina', cpus: 'Auto' })).toEqual(['agent', 'set', 'lina', '--cpus', 'auto']);
+    expect(argv({ op: 'cpus.set', cpus: 'auto' })).toEqual(['cpus', 'set', 'auto']);
+    expect(argv({ op: 'cpus.set', cpus: 6 })).toEqual(['cpus', 'set', '6']);
+    for (const cpus of ['default', '-1', 'all']) expect(Manage.safeParse({ op: 'cpus.set', cpus }).success).toBe(false);
     expect(argv({ op: 'agent.remove', id: 'lina', deleteData: true })).toEqual(['agent', 'remove', 'lina', '--yes']);
     expect(argv({ op: 'agent.remove', id: 'lina', deleteData: false })).toEqual([
       'agent',
@@ -109,8 +113,8 @@ describe('commands', () => {
   });
 
   test("a job's title names what it does", () => {
-    expect(manageJob.title({ job: Manage.parse({ op: 'agent.set', id: 'omar', memory: '4g' }), by: 'a' })).toBe(
-      'Resize omar',
+    expect(manageJob.title({ job: Manage.parse({ op: 'agent.set', id: 'idris', memory: '4g' }), by: 'a' })).toBe(
+      'Resize idris',
     );
   });
 
@@ -224,10 +228,10 @@ describe('a job runs agentctl in its own unit', () => {
       from: 0,
       startedMs: now(),
     };
-    writeFileSync(run.log, '$ agentctl agent set omar --memory 4g\n');
+    writeFileSync(run.log, '$ agentctl agent set idris --memory 4g\n');
     u.active.add(run.unit);
     const job = fakeJob('manage-2', { run });
-    const following = agentctlRun(fake.host, job, ['agent', 'set', 'omar', '--memory', '4g'], 5);
+    const following = agentctlRun(fake.host, job, ['agent', 'set', 'idris', '--memory', '4g'], 5);
     await Bun.sleep(20);
     writeFileSync(run.rc, '0\n');
     expect((await following).code).toBe(0);
@@ -449,26 +453,26 @@ describe('the manage worker', () => {
     const u = units(fake);
     const manage = handlers(fake.host, { pollMs: 5 }).find((h) => h.def.name === 'manage');
     const job = fakeJob('manage-5', {}, 0, 4);
-    const data = { job: Manage.parse({ op: 'agent.set', id: 'omar', memory: '4g' }), by: 'admin@example.com' };
+    const data = { job: Manage.parse({ op: 'agent.set', id: 'idris', memory: '4g' }), by: 'admin@example.com' };
     const running = manage?.run(data, job, live);
     await Bun.sleep(20);
-    u.finish(1, 'error: omar has no such limit\n');
+    u.finish(1, 'error: idris has no such limit\n');
     expect(await rejection(running)).toBeInstanceOf(UnrecoverableError);
     await Bun.sleep(10);
     const [event] = fake.host.events.list(['agents']);
-    expect(event).toMatchObject({ title: 'Resize omar failed', detail: 'omar has no such limit', ok: false });
+    expect(event).toMatchObject({ title: 'Resize idris failed', detail: 'idris has no such limit', ok: false });
   });
 
   test('a done job is on the feed with its summary', async () => {
     const fake = fakeHost();
     const u = units(fake);
     const manage = handlers(fake.host, { pollMs: 5 }).find((h) => h.def.name === 'manage');
-    const data = { job: Manage.parse({ op: 'agent.remove', id: 'omar', deleteData: false }), by: 'a' };
+    const data = { job: Manage.parse({ op: 'agent.remove', id: 'idris', deleteData: false }), by: 'a' };
     const running = manage?.run(data, fakeJob('manage-6'), live);
     await Bun.sleep(20);
     u.finish(0, 'removed\n');
     expect(await running).toEqual({ ok: true, message: 'Done.' });
-    expect(fake.host.events.list(['agents'])[0]).toMatchObject({ title: 'Remove omar (files kept) done', ok: true });
+    expect(fake.host.events.list(['agents'])[0]).toMatchObject({ title: 'Remove idris (files kept) done', ok: true });
   });
 
   test("a conversion is started again, then followed by its state file to the end, its progress the job's", async () => {
@@ -519,10 +523,10 @@ describe('the manage worker', () => {
     const job = fakeJob('convert-2');
     (job as unknown as { updateProgress: () => Promise<void> }).updateProgress = () => Promise.resolve();
     mkdirSync(fake.host.paths.state, { recursive: true });
-    const state = join(fake.host.paths.state, 'convert-omar.json');
+    const state = join(fake.host.paths.state, 'convert-idris.json');
     writeFileSync(state, JSON.stringify({ state: 'waiting' }));
-    u.active.add('agentlab-convert-omar');
-    const running = convert?.run({ disk: 'omar', by: 'a' }, job, live);
+    u.active.add('agentlab-convert-idris');
+    const running = convert?.run({ disk: 'idris', by: 'a' }, job, live);
     await Bun.sleep(20);
     writeFileSync(state, JSON.stringify({ state: 'blocked', why: 'mkfs.btrfs is missing' }));
     expect(await rejection(running)).toBeInstanceOf(UnrecoverableError);

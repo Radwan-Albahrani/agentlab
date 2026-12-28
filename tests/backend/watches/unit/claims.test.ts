@@ -42,7 +42,7 @@ const MATRIX: [ClaimState, Partial<Record<ClaimEvent['type'], ClaimState>>][] = 
   ],
   ['confirmed', { checked: 'confirmed' }],
   ['not_confirmed', { report: 'not_confirmed' }],
-  ['failing', { checked: 'failing', report: 'failing' }],
+  ['failing', { checked: 'failing', cleared: 'watching', report: 'failing' }],
   // a claim waiting for traffic is checked again (unclear stays, so the matrix's event does) and can be set aside
   ['not_observable', { checked: 'not_observable', unconfirmable: 'set_aside', set_aside: 'set_aside' }],
   ['set_aside', { restore: 'not_observable' }],
@@ -202,7 +202,8 @@ describe('the verdict', () => {
     expect(verdictOf(['confirmed', 'not_observable'], false)).toBe('partly');
     expect(verdictOf(['confirmed', 'failing'], false)).toBe('failed');
     expect(verdictOf(['confirmed', 'set_aside'], false)).toBe('verified'); // a claim set aside is left out
-    expect(verdictOf(['set_aside'], false)).toBe('partly'); // nothing left was confirmed
+    expect(verdictOf(['set_aside'], false)).toBe('unverified'); // nothing left was confirmed
+    expect(verdictOf(['not_confirmed', 'set_aside'], false)).toBe('unverified');
     expect(verdictOf(['confirmed'], true)).toBe('failed');
   });
 

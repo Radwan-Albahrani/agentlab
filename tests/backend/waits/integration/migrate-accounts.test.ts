@@ -106,7 +106,8 @@ describe('the resumer', () => {
       expect(Object.keys(byRun).sort()).toEqual(['r1', 'r2', 'r6']);
       expect(byRun['r1']?.opts.delay).toBe(660_000);
       expect(byRun['r1']?.opts.attempts).toBe(5);
-      expect(byRun['r1']?.data).toEqual({ run: 'r1', thread: 't-r1', title: 'Chat r1', by: 'schedule' });
+      const r1 = { run: 'r1', thread: 't-r1', title: 'Chat r1', by: 'schedule', why: 'limit' };
+      expect(byRun['r1']?.data).toEqual(r1);
       expect(byRun['r2']?.opts.delay).toBe(0); // overdue: now
       expect(byRun['r2']?.opts.attempts).toBe(2); // the tries it had left
       expect(dig(byRun['r6']?.data, 'by')).toBe('hub');

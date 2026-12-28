@@ -16,6 +16,15 @@ export function errorText(error: unknown): string {
   }
 }
 
+// a socket that dropped, a server that is down or a timeout
+const UNREACHABLE =
+  /ECONNREFUSED|ConnectionRefused|ECONNRESET|EPIPE|socket|closed|timed? ?out|not running|unavailable|fetch failed|Unable to connect/i;
+
+/** Whether a failed call's words say the other side could not be reached, so it is worth waiting for. */
+export function saysUnreachable(why: string): boolean {
+  return UNREACHABLE.test(why);
+}
+
 /** Text with its first letter in capitals: "pipeline step" -> "Pipeline step". */
 export function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
@@ -24,6 +33,14 @@ export function capitalize(text: string): string {
 /** Text cut to `max` characters, the last of them an ellipsis when something was left out. */
 export function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+}
+
+/** As `clip`, but cut after a whole word. */
+export function clipWords(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = text.slice(0, max);
+  const space = head.search(/\s\S*$/);
+  return `${(space > 0 ? head.slice(0, space) : head.slice(0, max - 1)).trimEnd()}…`;
 }
 
 /** Text as one line: trimmed, with each run of white space made one space. */

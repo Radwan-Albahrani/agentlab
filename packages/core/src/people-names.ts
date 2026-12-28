@@ -92,6 +92,8 @@ export interface Word {
   skeleton: string;
   canon: string;
   initial: boolean; // "M" of "M. Hassan"
+  article: boolean; // written with an "al-" of its own ("Al-Najjar", "النجار")
+  bare?: Word; // "Najjar" of "Alnajjar", which counts beside a name that shows the al- is one; "Albert" has it too
 }
 
 export interface Name {
@@ -249,8 +251,11 @@ function skeletonArabic(word: string): string {
 const ABD = /^(?:abdul|abdel|abdal|abdu|abd)(?=[a-z]{3,}$)/;
 const ABD_WORDS = new Set(['abd', 'abdul', 'abdel', 'abdal', 'abdu', 'عبد']);
 
+const ARTICLE = 'al-';
+const plain = (word: string): string => (word.startsWith(ARTICLE) ? word.slice(ARTICLE.length) : word);
+
 // What a name is made of: the words of it that count, in order. A leading "al-"/"el-"/"ال" (the) is dropped; diacritics,
-// case, punctuation and digits don't count.
+// case, punctuation and digits don't count. A word that had one says so with "al-" in front.
 export function wordsOf(name: string): string[] {
   const text = plainArabic(
     name
@@ -261,10 +266,17 @@ export function wordsOf(name: string): string[] {
   );
   const raw = text.split(/[^\p{L}]+/u).filter(Boolean);
   const words: string[] = [];
+  let article = false;
   for (let i = 0; i < raw.length; i++) {
     let word = raw[i] ?? '';
-    if (word === 'al' || word === 'el' || word === 'ال') continue;
-    if (ARABIC_ONLY.test(word) && word.startsWith('ال') && word.length > 3) word = word.slice(2);
+    if (word === 'al' || word === 'el' || word === 'ال') {
+      article = true;
+      continue;
+    }
+    if (ARABIC_ONLY.test(word) && word.startsWith('ال') && word.length > 3) {
+      word = word.slice(2);
+      article = true;
+    }
     // "Alsayed": an al- joined to a name the table knows (any other word starting "al" is a name of its own: Albert)
     if (/^[a-z]+$/.test(word) && /^(?:al|el)/.test(word) && !CANON.has(word) && CANON.has(word.slice(2))) {
       word = word.slice(2);
@@ -278,15 +290,16 @@ export function wordsOf(name: string): string[] {
       raw.splice(i + 1, 0, word.slice(cut.length));
       word = 'abd';
     }
-    words.push(word);
+    words.push(article ? `${ARTICLE}${word}` : word);
+    article = false;
   }
   // "abd" and the word after it are one name
   const joined: string[] = [];
   for (let i = 0; i < words.length; i++) {
     const word = words[i] ?? '';
     const next = words[i + 1];
-    if (ABD_WORDS.has(word) && next && next.length > 1) {
-      joined.push(`abd+${next}`);
+    if (ABD_WORDS.has(plain(word)) && next && plain(next).length > 1) {
+      joined.push(`abd+${plain(next)}`);
       i++;
     } else {
       joined.push(word);
@@ -304,13 +317,16 @@ function wordOf(text: string): Word {
       canon: `abd+${rest.canon || rest.fold}`,
       skeleton: `bd${rest.skeleton}`,
       initial: false,
+      article: false,
     };
   }
+  if (text.startsWith(ARTICLE)) return { ...wordOf(plain(text)), article: true };
   const arabic = ARABIC.test(text);
   const fold = arabic ? text : foldLatin(text);
   const canon = CANON.get(text) ?? CANON.get(fold) ?? '';
   const skeleton = arabic ? skeletonArabic(text) : skeletonLatin(fold);
-  return { fold, arabic, skeleton, canon, initial: Array.from(text).length === 1 };
+  const word = { fold, arabic, skeleton, canon, initial: Array.from(text).length === 1, article: false };
+  return !canon && /^(?:al|el)[a-z]{3,}$/.test(text) ? { ...word, bare: wordOf(text.slice(2)) } : word;
 }
 
 // A name as it compares.
@@ -318,8 +334,11 @@ export function nameOf(name: string): Name {
   return { words: wordsOf(name).map(wordOf) };
 }
 
-// Are these two words one? Equal spellings; spellings of one common name; or, across the two scripts, the same consonants.
+// Are these two words one? Equal spellings; spellings of one common name; across the two scripts, the same consonants; or
+// one joined to the al- that the other has apart ("Alnajjar" and "Al-Najjar").
 export function sameWord(a: Word, b: Word): boolean {
+  if (a.bare && b.article && sameWord(a.bare, b)) return true;
+  if (b.bare && a.article && sameWord(a, b.bare)) return true;
   if (a.fold === b.fold) return true;
   if (a.canon && a.canon === b.canon) return true;
   return a.arabic !== b.arabic && a.skeleton.length >= 2 && a.skeleton === b.skeleton;
@@ -331,7 +350,7 @@ function sameStart(initial: Word, full: Word): boolean {
 
 // How two names compare:
 //   equal    every word equal, in order, with at least two words ("Muhammad Al-Sayed" and "محمد السيد")
-//   partial  one name's words are among the other's in order, or an initial stands for a word ("Omar" and "Omar Hejazi",
+//   partial  one name's words are among the other's in order, or an initial stands for a word ("Idris" and "Idris Haddad",
 //            "M. Hassan" and "Mohammed Hassan"), or a single word is equal
 //   none     anything else
 export type NameMatch = 'equal' | 'partial' | 'none';
@@ -356,7 +375,26 @@ function within(short: readonly Word[], long: readonly Word[]): boolean {
   return true;
 }
 
-// Is this the same name, however many words it has ("Omar" and "عمر"; the way a name typed to be looked up is exact)?
+// Does a person listed as `listed` answer to the name that was asked for? Every word asked for has to be there ("Idris" finds
+// "Idris Haddad", "Idris Haddad" never finds an "Idris"); an initial stands for a word only beside a word that is the same, and one
+// in the listed name only when that name has no further word ("Idris H.", not "Idris H Khalil").
+export function answersTo(asked: Name, listed: Name): boolean {
+  if (!asked.words.length || asked.words.length > listed.words.length) return false;
+  const short = asked.words.length === listed.words.length;
+  let at = 0;
+  let whole = 0;
+  for (const w of asked.words) {
+    const found = listed.words.findIndex(
+      (l, i) => i >= at && (sameWord(w, l) || sameStart(w, l) || (short && sameStart(l, w))),
+    );
+    if (found === -1) return false;
+    if (sameWord(w, listed.words[found] as Word)) whole++;
+    at = found + 1;
+  }
+  return whole > 0;
+}
+
+// Is this the same name, however many words it has ("Idris" and "ادريس"; the way a name typed to be looked up is exact)?
 export function sameName(a: Name, b: Name): boolean {
   return (
     a.words.length > 0 && a.words.length === b.words.length && a.words.every((w, i) => sameWord(w, b.words[i] as Word))

@@ -11,6 +11,7 @@ import type { Host } from '#backend/src/core/host-context.ts';
 import {
   buildCandidate,
   bunCandidate,
+  CBM_ASSET,
   GIT_SUMS,
   GRACE_MS,
   imageCandidate,
@@ -23,6 +24,7 @@ import {
   baseTree,
   capped,
   depsTitle,
+  PROGRAM_STARTED,
   sandboxed,
   type Candidate,
   type DepsEnv,
@@ -1012,7 +1014,7 @@ describe('the upgrade, checked on this machine', () => {
     fake.answer = (cmd, opts) => {
       if (!cmd[1]?.endsWith('overlay.ts')) return answer(cmd, opts);
       const ran = Bun.spawnSync(['bun', OVERLAY_TS, ...cmd.slice(2)]);
-      return { code: ran.exitCode, out: `${ran.stdout.toString()}${ran.stderr.toString()}` };
+      return { code: ran.success ? 0 : ran.exitCode || 1, out: `${ran.stdout.toString()}${ran.stderr.toString()}` };
     };
     expect((await reportOf(fake.host, env)).upgraded.map((c) => c.name)).toEqual(['filebrowser']);
     // the next day zod is out too, the release unchanged
@@ -1077,6 +1079,93 @@ describe('the upgrade, checked on this machine', () => {
     expect(heldUpdates(live, undefined, pinsAt(env.release)).map((h) => h.name)).toEqual(['npm:zod']);
     await reportOf(fake.host, env);
     expect(Object.keys(heldIn(env))).toEqual(['npm:zod']);
+  });
+
+  // A release pinning codebase-memory-mcp 0.12.1, a week-old 0.13.0 out whose download holds `bytes`, and a machine on
+  // which that program ends with `code`.
+  const newProgram = (code: number, bytes = 'a tarball') => {
+    const fake = fakeHost();
+    const root = release();
+    writeFileSync(
+      join(root, 'versions.json'),
+      JSON.stringify({ images: {}, builds: { 'codebase-memory-mcp': `0.12.1@sha256:${'a'.repeat(64)}` } }),
+    );
+    const sum = createHash('sha256').update('a tarball').digest('hex');
+    const feeds = sources(
+      { bullmq: {}, zod: {}, oxlint: {} },
+      {
+        'DeusData/codebase-memory-mcp': [
+          {
+            tag_name: 'v0.13.0',
+            published_at: daysAgo(9),
+            assets: [{ name: CBM_ASSET, digest: `sha256:${sum}` }],
+          },
+        ],
+      },
+    );
+    const src: Sources = {
+      ...feeds,
+      fetch: (url, init) =>
+        url.endsWith(`/v0.13.0/${CBM_ASSET}`) ? Promise.resolve(new Response(bytes)) : feeds.fetch(url, init),
+    };
+    const env = envOf(fake, { tests: '' }, src, root);
+    const others = fake.answer;
+    fake.answer = (cmd, opts) =>
+      cmd.at(-2)?.includes(PROGRAM_STARTED) ? { code, out: `${PROGRAM_STARTED}\n` } : others(cmd, opts);
+    return { fake, env };
+  };
+  const tried = (fake: Fake) => fake.calls.filter((c) => c.cmd.at(-2)?.includes(PROGRAM_STARTED));
+
+  test('a new program this processor cannot run is not taken: held saying why, and only a newer one is tried', async () => {
+    const { fake, env } = newProgram(132);
+    const report = await reportOf(fake.host, env);
+    expect(report.upgraded).toEqual([]);
+    expect(report.held.map((h) => [h.name, h.to.split('@')[0], h.check])).toEqual([
+      ['codebase-memory-mcp', '0.13.0', 'run'],
+    ]);
+    const [row] = heldUpdates(heldIn(env), undefined, pinsAt(env.release));
+    expect(row?.error).toBe(
+      'It does not run on this machine: it needs processor instructions this machine does not have (illegal instruction)',
+    );
+    expect(row?.waits).toBe('Waits for a release newer than 0.13.0.');
+    // it ran in the sandbox, with no network and nothing of the data folder
+    expect(tried(fake).map((c) => c.cmd[0])).toEqual(['systemd-run']);
+    expect(tried(fake)[0]?.cmd).toContain('PrivateNetwork=yes');
+    expect((await reportOf(fake.host, env)).held).toEqual([]); // the same version is not tried again
+    expect(tried(fake)).toHaveLength(1);
+  });
+
+  test('a new program that runs is taken', async () => {
+    const { fake, env } = newProgram(0);
+    const report = await reportOf(fake.host, env);
+    expect(report.upgraded.map((c) => c.to.split('@')[0])).toEqual(['0.13.0']);
+    expect(report.held).toEqual([]);
+  });
+
+  test('a download that is not the pinned one is held and never run', async () => {
+    const { fake, env } = newProgram(0, 'something else');
+    expect((await reportOf(fake.host, env)).held.map((h) => h.check)).toEqual(['download']);
+    expect(tried(fake)).toEqual([]);
+  });
+
+  test('a sandbox that never got to the program judges nothing: left for the next run', async () => {
+    const { fake, env } = newProgram(0);
+    const others = fake.answer;
+    fake.answer = (cmd, opts) =>
+      cmd.at(-2)?.includes(PROGRAM_STARTED) ? { code: 226, out: 'Failed at step NAMESPACE' } : others(cmd, opts);
+    const report = await reportOf(fake.host, env);
+    expect([report.upgraded, report.held]).toEqual([[], []]);
+  });
+
+  test('a rolled-back pin and a newer one held since show as one row, each waiting for a newer release', () => {
+    const at = { check: 'build', log: 'x', at: 1 };
+    const pins = new Map([['build:codebase-memory-mcp', '0.13.0@sha256:x']]);
+    const rolled = { 'build:codebase-memory-mcp': { ...at, version: '0.13.0@sha256:x', previous: '0.12.1@sha256:y' } };
+    expect(heldUpdates({}, rolled, pins).map((h) => h.waits)).toEqual(['Waits for a release newer than 0.13.0.']);
+    const newer = { 'build:codebase-memory-mcp': { ...at, check: 'run', version: '0.13.1@sha256:z', checks: CHECKS } };
+    expect(heldUpdates(newer, rolled, pins).map((h) => [h.rolledBack, h.waits])).toEqual([
+      [false, 'Waits for a release newer than 0.13.1.'],
+    ]);
   });
 
   test('up to date says so, and runs nothing', async () => {

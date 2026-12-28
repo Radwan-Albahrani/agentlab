@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page, type Route, type TestInfo } from '@playwright/test';
 import {
+  asksAll,
   atRest,
   fakeKeyboard,
   group,
@@ -42,6 +43,7 @@ test('a paused agent’s card opens its paused chats, each saying who continues 
   await guard(page);
   const at = Date.now();
   const idle = { chat: '', chats: [], running: 0, background: 0, waiting: 0, done: 0, failed: 0, recovered: 0 };
+  await asksAll(page);
   await page.route(/\/api\/now$/, (route) =>
     route.fulfill({ json: { agents: [{ ...idle, name: 'admin', limited: 2, resumesAt: at + 3_600_000 }], at } }),
   );
@@ -166,6 +168,7 @@ async function connectorSignIns(page: Page) {
       if (!reloading) throw error;
     }
   };
+  await asksAll(page);
   await page.route(/\/api\/agents\/admin\/accounts$/, (route) => {
     const task: Promise<void> = serve(route).finally(() => inflight.delete(task));
     inflight.add(task);
@@ -195,6 +198,8 @@ async function connectorSignIns(page: Page) {
       }
       return sheet;
     },
+    /** Before the test ends: the page may still be asking, and an answer after the end has nowhere to go. */
+    end: () => page.unrouteAll({ behavior: 'ignoreErrors' }),
     async close(sheet: Locator) {
       await sheet
         .getByRole('button', { name: /^(Close|Cancel sign-in)$/ })
@@ -240,6 +245,7 @@ test('a connector’s sign-in sheet: waiting, the link, then only the result onc
     }
     await signIns.close(sheet);
   }
+  await signIns.end();
 });
 
 test('a connector’s sign-in sheet on a phone at 390 and 320: every state fits @phone', async ({ page }, info) => {
@@ -260,6 +266,7 @@ test('a connector’s sign-in sheet on a phone at 390 and 320: every state fits 
     await page.setViewportSize({ width: 390, height: 700 });
     await signIns.close(sheet);
   }
+  await signIns.end();
   expect(errors).toEqual([]);
 });
 
@@ -296,6 +303,7 @@ test('connect your computer: the command, then connected with the connector, off
   let answer: unknown = WAITING;
   await sheetAnswers(page, () => answer);
   const token = { added: true, custom: true, token: true };
+  await asksAll(page);
   await page.route(/\/api\/agents\/admin\/accounts$/, async (route) => {
     const res = await route.fetch();
     const body = (await res.json()) as { connectors: unknown[] };
@@ -515,6 +523,7 @@ test('onboarding: sign-in steps, Finish, then Open T3 signs this browser in (int
   await expect(group(page, '3 · GitHub · optional')).toBeVisible();
   await page.getByRole('button', { name: 'Finish setup' }).click();
   await expect.poll(() => finished).toEqual(['POST']);
+  await asksAll(page);
   await page.route(/\/api\/agents\/sara\/accounts$/, async (route) => {
     const response = await route.fetch();
     const json = (await response.json()) as { onboarding: { done: boolean } };
@@ -574,6 +583,7 @@ test('the host agent’s page: chat and pair, admins only, none of a container a
     /^Sign-ins/,
     /^Devices/,
     /^Usage-limit restarts/,
+    /^Chat cleanup/,
     /^Memory.*of this machine/,
     /^Jobs\s*Its chats’ restarts/,
   ]);
@@ -752,11 +762,10 @@ test('PR watches: a card per PR on its way to production: a summary, claims and 
   }
   await expect(card(page, 400)).not.toContainText('p95 is 315 ms');
   await expect(card(page, 400)).not.toContainText('Checked in');
-  await expect(card(page, 409)).toContainText(
-    '0 of 1 claim working · 1 not working · no new issues · 1 fix to approve',
-  );
+  // a claim whose fix waits on a merge asks for the owner, it isn't just "Not working"
+  await expect(card(page, 409)).toContainText('0 of 1 claim working · no new issues · 1 fix to approve');
   await expect(
-    card(page, 409).getByRole('button', { name: /^Adds the gift card balance check\s*Not working$/ }),
+    card(page, 409).getByRole('button', { name: /^Adds the gift card balance check\s*Needs you$/ }),
   ).toBeVisible();
   await expect(
     card(page, 412).getByRole('button', { name: /^PaymentDeclined: card_token missing\s*Looking into it$/ }),
@@ -794,7 +803,9 @@ test('PR watches: a card per PR on its way to production: a summary, claims and 
   const finished = group(page, 'Finished');
   await expect(finished).toContainText('Verified · acme/shop · No new issues in 4 h after release');
   await expect(finished).toContainText('Partly verified');
-  await expect(finished).toContainText('Didn’t work · acme/shop · 1 new issue since release');
+  await expect(finished).toContainText(
+    'Didn’t work · acme/shop · Loads only the prices on screen: false alarm · 1 new issue since release',
+  );
   if (shots) {
     await page.screenshot({ path: shotName(info, '/agents/admin#watches'), fullPage: true });
     await cardShots(page, info, 'desktop');
@@ -822,6 +833,51 @@ test('PR watches: a card per PR on its way to production: a summary, claims and 
     expect.objectContaining({ action: 'undo', seen: 'c415' }),
     expect.objectContaining({ action: 'confirm', seen: 'a403' }),
   ]);
+  expect(errors).toEqual([]);
+});
+
+test('PR watches: a finished one opens as its whole card: what each claim came to and why, and back to the list', async ({
+  page,
+}, info) => {
+  const errors = await guard(page);
+  await page.goto('/agents/admin#watches');
+  await settled(page);
+  await group(page, 'Finished').getByRole('link', { name: /#387 / }).click();
+  await expect(page).toHaveURL(/\/agents\/admin\?watch=w-failed#watches$/);
+  await settled(page);
+  const watch = card(page, 387);
+  // a false alarm says what it was in place of the failure it looked like
+  await expect(watch).toContainText('False alarm · That user’s app was still on the version before this one');
+  await expect(watch).toContainText('Confirmed · No reads of the column in 3 hours');
+  await expect(watch).toContainText('DrizzleQueryError');
+  await expect(page.getByRole('main')).not.toContainText('Watching together');
+  if (shots) {
+    for (const width of [320, 390, 1440]) {
+      await page.setViewportSize({ width, height: 1000 });
+      await page.screenshot({ path: shotName(info, `/agents/admin#watch-finished-open-${width}`), fullPage: true });
+    }
+  }
+  await watch
+    .getByRole('button', { name: /^Loads only the prices on screen/ })
+    .first()
+    .click();
+  await detail(page).getByRole('button', { name: 'Details' }).click();
+  await expect(detail(page)).toContainText('One user made 116 price list requests in the hour');
+  await expect(detail(page)).toContainText('Not this PR · That user’s app was still');
+  if (shots) {
+    await still(detail(page));
+    await page.screenshot({ path: shotName(info, '/agents/admin#watch-finished-claim') });
+  }
+  await page.goto('/agents/admin?watch=w-failed#watches');
+  await settled(page);
+  await page.getByRole('button', { name: 'PR watches' }).click();
+  await expect(group(page, 'Finished')).toBeVisible();
+  // a chat notice's link opens a running one alone too, with what it asks
+  await page.goto('/agents/admin?watch=w-fix#watches');
+  await settled(page);
+  await expect(card(page, 409).getByRole('button', { name: /^Merge the fix/ })).toBeVisible();
+  await expect(card(page, 387)).toHaveCount(0);
+  await expect(group(page, 'Finished')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -893,6 +949,7 @@ test('PR watches: a claim waiting for traffic is set aside from its sheet, and o
     .getByRole('button', { name: /^Sends a receipt to the gift recipient/ })
     .click();
   const sheet = detail(page);
+  await sheet.getByRole('button', { name: 'Details' }).click();
   await expect(sheet).toContainText(
     'No order with a gift flag has been placed yet · checks go on until traffic shows it',
   );
@@ -911,6 +968,7 @@ test('PR watches: a claim waiting for traffic is set aside from its sheet, and o
   await card(page, 410)
     .getByRole('button', { name: /^Attaches the receipt as a PDF/ })
     .click();
+  await sheet.getByRole('button', { name: 'Details' }).click();
   await expect(sheet).toContainText('Set aside by you: the watch no longer waits for it');
   if (shots) {
     await still(sheet);
@@ -998,6 +1056,7 @@ test('PR watches: a tap opens the full words behind a claim, an issue, a line of
 }, info) => {
   const errors = await guard(page);
   // the fixture hub has no T3 to link: give each watch's chats a link
+  await asksAll(page);
   await page.route(/\/api\/agents\/admin\/watches$/, async (route) => {
     const response = await route.fetch();
     const body = (await response.json()) as { watches: { link: string; checks: { link: string } }[] };
@@ -1047,6 +1106,8 @@ test('PR watches: a tap opens the full words behind a claim, an issue, a line of
   // a claim: the check's why, its method and its evidence links
   await busy.getByRole('button', { name: /^Speeds up the treemap query/ }).click();
   const claim = await opened(detail(page));
+  await expect(claim).toContainText('Nothing to do');
+  await claim.getByRole('button', { name: 'Details' }).click();
   await expect(claim).toContainText('p95 is 210 ms since release, against 640 ms the day before');
   await expect(claim).toContainText('Axiom: p95 of treemap_query_ms where path == "/api/treemap" per hour');
   await expect(claim.getByRole('link', { name: 'treemap_query_ms | p95 by hour' })).toHaveAttribute(
@@ -1063,6 +1124,7 @@ test('PR watches: a tap opens the full words behind a claim, an issue, a line of
   // an issue: what the check saw, the model that looked into it, its fix and evidence
   await busy.getByRole('button', { name: /^RangeError.*Ours: fixing$/ }).click();
   const issue = await opened(detail(page));
+  await issue.getByRole('button', { name: 'Details' }).click();
   await expect(issue).toContainText('raised 6 times since the cache warmed up');
   await expect(issue).toContainText('Opus 4.5');
   await expect(issue).toContainText('Fix opened');
@@ -1083,8 +1145,284 @@ test('PR watches: a tap opens the full words behind a claim, an issue, a line of
   expect(errors).toEqual([]);
 });
 
+const COMMAND = 'bun run scripts/backfill.ts --since 30d --table board_snapshots --confirm-production';
+const NEXT_RUN = 'The next run is at 6:00 PM; it’s checked again then';
+
+// #400 as a release that left three claims failing: one with a step for the owner, one with nothing to do, one from
+// before issues said what happened
+async function failingWatch(page: Page) {
+  await page.route(/\/api\/agents\/admin\/watches$/, async (route) => {
+    const response = await route.fetch();
+    type Loose = { id?: string } & Record<string, unknown>;
+    const body = (await response.json()) as { watches: (Loose & { claims: Loose[]; hits: Loose[]; steps: Loose[] })[] };
+    const at = Date.now();
+    const w = body.watches.find((x) => x.id === 'w-watching');
+    const template = body.watches.flatMap((x) => x.hits).find((h) => h.id === 't4') ?? {};
+    if (w) {
+      const [first, second, third] = w.claims;
+      w.claims = [first, second, third].map((c) => ({ ...c, state: 'failing', verdict: 'not_working' }));
+      const hit = (id: string, claim: Loose | undefined, extra: Loose) => ({
+        ...template,
+        id,
+        claim: claim?.id,
+        first: at - 1_200_000,
+        last: at - 600_000,
+        ...extra,
+      });
+      w.hits = [
+        hit('s-step', first, {
+          happened: 'The nightly job ran before the new data was ready, so the board still shows old numbers.',
+          next: { who: 'you', text: 'Run the backfill for the last 30 days', command: COMMAND, by: at + 7_200_000 },
+        }),
+        hit('s-wait', second, {
+          happened: 'A job that runs every 3 hours started during the release and failed once.',
+          next: { who: 'nobody', text: NEXT_RUN, command: '', by: at + 7_200_000 },
+        }),
+        hit('s-old', third, { happened: '', next: null }),
+      ];
+      const step = { command: '', why: '', by: 0, doneAt: 0, doneBy: '' };
+      w.steps = [
+        {
+          ...step,
+          id: 's1',
+          hits: ['s-step'],
+          text: 'Run the backfill for the last 30 days',
+          command: COMMAND,
+          by: at + 7_200_000,
+        },
+        {
+          ...step,
+          id: 's2',
+          hits: [],
+          text: 'Turn on the board_cache_v2_for_every_workspace flag in the flags dashboard',
+          why: 'after the deploy',
+        },
+      ];
+    }
+    // a finished watch keeps the step nobody marked done
+    const over = body.watches.find((x) => x.id === 'w-failed') as Loose | undefined;
+    if (over) {
+      const step = { id: 's3', hits: [], command: COMMAND, why: '', by: 0, doneAt: 0, doneBy: '' };
+      Object.assign(over, {
+        releasedAt: at - 86_400_000,
+        steps: [{ ...step, text: 'Run the backfill for the last 30 days' }],
+      });
+    }
+    await route.fulfill({ response, json: body });
+  });
+}
+
+async function stepShots(page: Page, info: TestInfo, tag: string) {
+  const errors = await guard(page);
+  await asksAll(page);
+  await failingWatch(page);
+  const acted: unknown[] = [];
+  await page.route(/\/api\/agents\/admin\/watches\/act$/, async (route) => {
+    acted.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ok: true, message: '(test) not sent' } });
+  });
+  await page.goto('/agents/admin#watches');
+  await settled(page);
+  const watch = card(page, 400);
+  await expect(watch).toContainText('Needs you');
+  await expect(watch).toContainText(COMMAND);
+  await expect(watch).toContainText('2 steps for you');
+  await expect(watch.getByRole('button', { name: /^Speeds up the board query\s*Needs you$/ })).toBeVisible();
+  await expect(
+    watch.getByRole('button', { name: /^Keeps the board loading for everyone\s*Waiting for the next run$/ }),
+  ).toBeVisible();
+  await expect(watch).not.toContainText('Not working');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+    page.viewportSize()?.width ?? 0,
+  );
+  if (shots) await watch.screenshot({ path: shotName(info, `/agents/admin#steps-card-${tag}`) });
+  // the group's row says what it needs, and opens that PR's card
+  const together = group(page, /^Watching together/);
+  const inGroup = together.getByRole('link', { name: /^#400 / });
+  await expect(inGroup).toContainText('Needs you');
+  await expect(inGroup).toContainText('Run the backfill');
+  await expect(inGroup).toHaveAttribute('href', /watch=/);
+  if (shots) await together.screenshot({ path: shotName(info, `/agents/admin#steps-group-${tag}`) });
+  const row = page.getByRole('main').getByRole('link', { name: /^#387 / });
+  await expect(row).toContainText('1 step not done');
+  await row.click();
+  await settled(page);
+  const over = card(page, 387);
+  await expect(over).toContainText(COMMAND);
+  await expect(over.getByRole('button', { name: 'Mark done' })).toHaveCount(1); // still theirs to tick off
+  if (shots) await page.screenshot({ path: shotName(info, `/agents/admin#steps-finished-${tag}`), fullPage: true });
+  await page.goto('/agents/admin#watches');
+  await settled(page);
+  const sheet = async (claim: RegExp, shot: string, check: (dialog: Locator) => Promise<void>) => {
+    await watch.getByRole('button', { name: claim }).click();
+    const dialog = await opened(detail(page));
+    await check(dialog);
+    if (shots) await page.screenshot({ path: shotName(info, `/agents/admin#steps-${shot}-${tag}`) });
+    await page.keyboard.press('Escape');
+    await expect(detail(page)).toBeHidden();
+  };
+  await sheet(/^Speeds up the board query/, 'step', async (dialog) => {
+    await expect(dialog).toContainText('What to do');
+    await expect(dialog.locator('code')).toHaveText(COMMAND);
+    await expect(dialog).toContainText(/Before|Was due/);
+    await expect(dialog).not.toContainText('Last check');
+  });
+  await sheet(/^Keeps the board loading/, 'nothing', async (dialog) => {
+    await expect(dialog).toContainText('Nothing to do');
+    await expect(dialog).toContainText(NEXT_RUN);
+  });
+  await sheet(/^Keeps the board loading/, 'details', async (dialog) => {
+    await dialog.getByRole('button', { name: 'Details' }).click();
+    await expect(dialog).toContainText('Last check');
+    await expect(dialog).toContainText('Checked in');
+  });
+  await sheet(/^Serves repeat board loads/, 'old', async (dialog) => {
+    await expect(dialog).toContainText('Nothing to do');
+    await expect(dialog).toContainText('The thumbnail service restarts on its own deploys.');
+  });
+  await watch.getByRole('button', { name: 'Mark done' }).first().click();
+  await expect.poll(() => acted.length).toBe(1);
+  expect(acted).toEqual([expect.objectContaining({ action: 'done', step: 's1' })]);
+  expect(errors).toEqual([]);
+}
+
+test('PR watches: a step for the owner leads the card and the sheet; the rest is behind Details', async ({
+  page,
+}, info) => {
+  await stepShots(page, info, 'desktop');
+});
+
+for (const width of [390, 320])
+  test(`PR watches on a phone at ${width}: a step and its command fit @phone`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 700 });
+    await stepShots(page, info, String(width));
+  });
+
+// #400 asking a decision beside a plain step, then what was answered: one being done, one done, one it couldn't do
+async function decidingWatch(page: Page, answered: boolean) {
+  await page.route(/\/api\/agents\/admin\/watches$/, async (route) => {
+    const response = await route.fetch();
+    type Loose = { id?: string } & Record<string, unknown>;
+    const body = (await response.json()) as { watches: (Loose & { steps: Loose[] })[] };
+    const at = Date.now();
+    const w = body.watches.find((x) => x.id === 'w-watching');
+    const step = { hits: [], command: '', why: '', by: 0, doneAt: 0, doneBy: '' };
+    const said = (id: string, text: string, choice: string, state: string, result: string) => ({
+      ...step,
+      id,
+      text,
+      doneAt: at - 120_000,
+      doneBy: 'the owner',
+      answer: { choice, own: false, state, result, sent: true },
+    });
+    if (w)
+      w.steps = answered
+        ? [
+            said('a1', 'Remove the old uploads from the error tracker now?', 'Ask support', 'doing', ''),
+            said('a2', 'Keep the old board cache for another week?', 'Drop it', 'done', 'Turned the flag off.'),
+            said(
+              'a3',
+              'Raise the upload limit for every workspace?',
+              'Raise it',
+              'failed',
+              'It needs your yes to change a production setting.',
+            ),
+          ]
+        : [
+            {
+              ...step,
+              id: 'd1',
+              text: 'Remove the old uploads from the error tracker now?',
+              decision: {
+                why: 'The tracker removes them by itself after 30 days.',
+                options: [
+                  { label: 'Let them expire', effect: 'Nothing is done; they are gone in 30 days.', work: false },
+                  { label: 'Ask support', effect: 'An issue is filed to have them removed now.', work: true },
+                ],
+              },
+            },
+            { ...step, id: 's1', text: 'Run the backfill for the last 30 days', command: COMMAND },
+          ];
+    await route.fulfill({ response, json: body });
+  });
+}
+
+async function decisionShots(page: Page, info: TestInfo, tag: string) {
+  const errors = await guard(page);
+  await asksAll(page);
+  const acted: unknown[] = [];
+  await page.route(/\/api\/agents\/admin\/watches\/act$/, async (route) => {
+    acted.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ok: true, message: '(test) not sent' } });
+  });
+  const fits = async () => {
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      page.viewportSize()?.width ?? 0,
+    );
+  };
+  const shot = async (name: string) => {
+    await fits();
+    if (shots) await card(page, 400).screenshot({ path: shotName(info, `/agents/admin#${name}-${tag}`) });
+  };
+  await decidingWatch(page, false);
+  await page.goto('/agents/admin#watches');
+  await settled(page);
+  const watch = card(page, 400);
+  await expect(watch).toContainText('Needs you');
+  await expect(watch).toContainText('The tracker removes them by itself after 30 days.');
+  await expect(watch.getByRole('button', { name: /^Let them expire\s*Recommended/ })).toBeVisible();
+  await expect(watch.getByRole('button', { name: 'Mark done' })).toHaveCount(1);
+  await shot('decision');
+  await watch.getByRole('textbox', { name: 'Your answer' }).fill('Wait a week, then ask their support to remove them.');
+  await shot('decision-else');
+  const size = page.viewportSize();
+  if (size && size.width < 500) {
+    // the keyboard up: the layout is as short as a phone with it, the box and Send still in reach
+    await page.setViewportSize({ width: size.width, height: 400 });
+    const send = watch.getByRole('button', { name: 'Send' });
+    await send.scrollIntoViewIfNeeded();
+    await expect(send).toBeInViewport();
+    if (shots) await page.screenshot({ path: shotName(info, `/agents/admin#decision-keyboard-${tag}`) });
+    await page.setViewportSize(size);
+  }
+  await watch.getByRole('button', { name: 'Send' }).click();
+  await watch.getByRole('button', { name: /^Ask support/ }).click();
+  await expect.poll(() => acted.length).toBe(2);
+  expect(acted).toEqual([
+    expect.objectContaining({
+      action: 'decide',
+      step: 'd1',
+      text: 'Wait a week, then ask their support to remove them.',
+    }),
+    expect.objectContaining({ action: 'decide', step: 'd1', option: 'Ask support' }),
+  ]);
+  await page.unroute(/\/api\/agents\/admin\/watches$/);
+  await decidingWatch(page, true);
+  await page.reload();
+  await settled(page);
+  await expect(watch).toContainText('Being done');
+  await expect(watch).toContainText('Done: Turned the flag off.');
+  await expect(watch).not.toContainText('Needs you');
+  await shot('decision-answered');
+  await watch.getByRole('button', { name: 'Change answer' }).first().click();
+  await expect.poll(() => acted.length).toBe(3);
+  expect(acted[2]).toEqual(expect.objectContaining({ action: 'done', step: 'a1', undo: true }));
+  expect(errors).toEqual([]);
+}
+
+test('PR watches: a decision is answered where it is asked, and shows what became of it', async ({ page }, info) => {
+  await decisionShots(page, info, 'desktop');
+});
+
+for (const width of [390, 320])
+  test(`PR watches on a phone at ${width}: a decision and its answers fit @phone`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 700 });
+    await decisionShots(page, info, String(width));
+  });
+
 test('PR watches: none yet says what a watch is and how to start one @one-theme', async ({ page }, info) => {
   const errors = await guard(page);
+  await asksAll(page);
   await page.route(/\/api\/agents\/admin\/watches$/, (route) =>
     route.fulfill({ json: { watches: [], connectors: [], repoHours: {}, waiting: 0 } }),
   );

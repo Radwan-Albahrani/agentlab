@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { IN_GIT, LAUNCHER, REPO, run } from '#tests/agentctl/support/launcher.ts';
+import { BUN_VERSION, IN_GIT, LAUNCHER, REPO, run } from '#tests/agentctl/support/launcher.ts';
 
 describe('Launcher', () => {
   test.skipIf(!IN_GIT || process.getuid?.() !== 0)(
@@ -21,9 +21,9 @@ describe('Launcher', () => {
     () => {
       const d = mkdtempSync(join(tmpdir(), 'agentctl-launcher-'));
       try {
-        mkdirSync(`${d}/bun/1.4.5`, { recursive: true });
-        symlinkSync(process.execPath, `${d}/bun/1.4.5/bun`);
-        symlinkSync('1.4.5', `${d}/bun/current`);
+        mkdirSync(`${d}/bun/${BUN_VERSION}`, { recursive: true });
+        symlinkSync(process.execPath, `${d}/bun/${BUN_VERSION}/bun`);
+        symlinkSync(BUN_VERSION, `${d}/bun/current`);
         writeFileSync(`${d}/cluster.toml`, `[cluster]\nname = "t"\ndata = "${d}/data"\n`);
         const env = {
           AGENTLAB_RELEASES: `${d}/rel`,

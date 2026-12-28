@@ -1,12 +1,13 @@
 // PR watches from chat: the owner's `watch <PR>` (code, no model) starts one on their agent; its notices come back
 // where it was asked, the owner's buttons relayed and no one else's.
 import { OWNER, bot, click, fresh, receive } from '#tests/backend/support/companion/harness.ts';
-import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import type { Client } from '@agentlab/core';
 import type { Notice, watchBridge } from '@agentlab/core/watch';
-import { ID } from '#tests/backend/support/companion/env.ts';
+import { config, ID } from '#tests/backend/support/companion/env.ts';
+import { chat } from '#backend/src/features/channels/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
-import type { Json } from '#backend/src/features/tasks/index.ts';
+import { reload, state, tasking, type Json } from '#backend/src/features/tasks/index.ts';
 import * as watches from '#backend/src/features/watches/utils/chat-command.ts';
 
 type Calls = Client<typeof watchBridge>;
@@ -17,6 +18,7 @@ let acted: Parameters<Calls['act']>[0][];
 let taken: string[];
 let waiting: Notice[];
 let again: boolean;
+let watchCalls: Pick<Calls, 'taken'>;
 
 beforeEach(async () => {
   await fresh();
@@ -27,7 +29,7 @@ beforeEach(async () => {
   taken = [];
   waiting = [];
   again = false;
-  const fake: Pick<Calls, 'start' | 'startMany' | 'notices' | 'taken' | 'act'> = {
+  const fake: Pick<Calls, 'start' | 'startMany' | 'notices' | 'taken' | 'act' | 'chat'> = {
     start: (input) => {
       started.push(input);
       return Promise.resolve({ id: 'w1', repo: 'acme/api', number: 7, hours: input.hours ?? 4, again });
@@ -52,7 +54,9 @@ beforeEach(async () => {
       acted.push(input);
       return Promise.resolve({ message: 'Merging.' });
     },
+    chat: () => Promise.resolve({ thread: '', record: '' }),
   };
+  watchCalls = fake;
   watches.useCalls(fake);
 });
 
@@ -60,6 +64,15 @@ afterEach(() => {
   watches.useCalls(null);
   mock.restore();
 });
+
+// A posted message's words: a notice is a card, any other line a text.
+interface Card {
+  color: string;
+  fallback: string;
+  blocks: Json[];
+}
+const cardOf = (m: Json | undefined) => (m?.['attachments'] as Card[] | undefined)?.[0];
+const wordsOf = (m: Json | undefined) => cardOf(m)?.fallback ?? m?.['text'];
 
 let seq = 300;
 async function say(text: string, who: string = OWNER, channel = 'D_OWNER'): Promise<string> {
@@ -70,7 +83,7 @@ async function say(text: string, who: string = OWNER, channel = 'D_OWNER'): Prom
   await Bun.sleep(5);
   return bot.messages
     .slice(before)
-    .map((m) => String(m['text']))
+    .map((m) => String(wordsOf(m)))
     .join('\n');
 }
 
@@ -78,9 +91,16 @@ const notice = (id: string, extra: Partial<Notice> = {}): Notice => ({
   id,
   watch: 'w1',
   kind: 'hit',
+  tone: 'warn',
+  pr: { title: 'Retry payments', url: 'https://github.com/acme/api/pull/7', repo: 'acme/api', number: 7 },
+  hub: 'http://hub.example.com:7190/agents/sara#watches',
   text: `notice ${id}`,
+  owner: '',
+  about: '',
+  hit: '',
   called: null,
   buttons: [],
+  author: null,
   ...extra,
 });
 
@@ -143,14 +163,176 @@ test('the owner starts a watch where they asked; its first notice is posted ther
   expect([said, taken]).toEqual(['Watching #7 to production.', ['n1']]);
 });
 
-test('a notice of a watch asked from T3, the hub or another companion is never posted here', async () => {
+test('a notice of a watch asked from T3 or the hub goes to the owner, another companion’s is left to it', async () => {
   waiting = [
-    notice('n1'),
+    notice('n1', { buttons: [{ action: 'confirm', label: 'Allow', hit: '', seen: 's1' }] }),
     notice('n2', { called: { companion: 'another', app: 'slack', channel: 'C_TEAM', thread: null } }),
   ];
   const before = bot.messages.length;
   await watches.tick();
-  expect([bot.messages.length - before, taken]).toEqual([0, []]);
+  const [sent, ...more] = bot.messages.slice(before);
+  expect([sent?.['channel'], sent?.['thread_ts'], wordsOf(sent), more, taken]).toEqual([
+    'D_OWNER',
+    undefined,
+    'notice n1',
+    [],
+    ['n1'],
+  ]);
+  expect(JSON.stringify(cardOf(sent)?.blocks)).toContain('watch_confirm');
+});
+
+test('a notice for a chat the companion can’t post in goes to the owner instead; one refused otherwise is kept', async () => {
+  const called = { companion: ID, app: 'slack', channel: 'D_OTHERS', thread: '9.1' };
+  waiting = [notice('n1', { called, kind: 'released' })];
+  const refuse = (why: string) => {
+    const post = chat.post;
+    spyOn(chat, 'post').mockImplementation((channel, ...rest) =>
+      channel === 'D_OTHERS' ? Promise.resolve(null) : post(channel, ...rest),
+    );
+    spyOn(chat, 'lastError').mockReturnValue(why);
+  };
+  refuse('ratelimited');
+  await watches.tick();
+  expect(taken).toEqual([]);
+  mock.restore();
+  refuse('An API error occurred: channel_not_found');
+  await watches.tick();
+  expect([bot.messages.at(-1)?.['channel'], taken]).toEqual(['D_OWNER', ['n1']]);
+});
+
+test('what broke goes to the owner’s own chat by name, wherever the watch was asked; how it goes along stays in the thread', async () => {
+  const text = '#7: something new broke.';
+  const owner = '#7: Payments page slower.';
+  const team = { companion: ID, app: 'slack', channel: 'C_TEAM', thread: '9.1' };
+  waiting = [
+    notice('n1', { text, owner }),
+    notice('n2', { text, owner, called: team }),
+    notice('n3', { kind: 'released', text: '#7 is in production.', owner: 'for the owner', called: team }),
+  ];
+  const before = bot.messages.length;
+  await watches.tick();
+  expect(bot.messages.slice(before).map((m) => [m['channel'], cardOf(m)?.fallback])).toEqual([
+    ['D_OWNER', owner],
+    ['D_OWNER', owner],
+    ['C_TEAM', '#7 is in production.'],
+  ]);
+});
+
+test('steps due at release go to the owner’s own chat; the thread only hears the PR is in production', async () => {
+  const called = { companion: ID, app: 'slack', channel: 'C_TEAM', thread: '9.1' };
+  const owner = 'Do this now: Run the backfill.\n`bin/backfill --all`';
+  waiting = [notice('n1', { kind: 'released', tone: 'ask', text: '#7 is in production.', owner, called })];
+  const before = bot.messages.length;
+  await watches.tick();
+  const sent = bot.messages.slice(before);
+  expect(sent.map((m) => [m['channel'], cardOf(m)?.fallback])).toEqual([
+    ['D_OWNER', owner],
+    ['C_TEAM', '#7 is in production.'],
+  ]);
+  expect(JSON.stringify(sent[1])).not.toContain('backfill');
+  expect(taken).toEqual(['n1']);
+});
+
+test('a finished watch’s steps not done go to the owner’s own chat; the thread hears how it ended', async () => {
+  const called = { companion: ID, app: 'slack', channel: 'C_TEAM', thread: '9.1' };
+  const owner = 'Still not done:\nDo this: Run the backfill.\n#7: done.';
+  waiting = [notice('n1', { kind: 'summary', tone: 'ask', text: '#7: done.', owner, called })];
+  const before = bot.messages.length;
+  await watches.tick();
+  expect(bot.messages.slice(before).map((m) => [m['channel'], cardOf(m)?.fallback])).toEqual([
+    ['D_OWNER', owner],
+    ['C_TEAM', '#7: done.'],
+  ]);
+});
+
+test('a notice is a card: its words whole beside its buttons, the evidence, the PR and the hub as links', async () => {
+  const link = `https://logs.example.com/query?q=${'x'.repeat(400)}`;
+  const text = `#7: something new broke. Fixed by https://github.com/acme/api/pull/9. [See the evidence](${link})`;
+  waiting = [notice('n1', { text, buttons: [{ action: 'stop', label: 'Stop', hit: '', seen: '' }] })];
+  await watches.tick();
+  const card = cardOf(bot.messages.at(-1));
+  expect([card?.color, card?.fallback]).toEqual(['#ecb22e', '#7: something new broke. Fixed by #9. See the evidence']);
+  expect(card?.blocks.slice(0, 2)).toEqual([
+    {
+      type: 'section',
+      text: {
+        type: 'mrkdwn',
+        text: `:warning: *#7: something new broke.*\nFixed by <https://github.com/acme/api/pull/9|#9>. <${link}|See the evidence>`,
+      },
+    },
+    {
+      type: 'context',
+      elements: [
+        {
+          type: 'mrkdwn',
+          text: '<https://github.com/acme/api/pull/7|Retry payments> · acme/api · <http://hub.example.com:7190/agents/sara#watches|Open on the hub>',
+        },
+      ],
+    },
+  ]);
+  expect(card?.blocks[2]?.['type']).toBe('actions');
+});
+
+test('the end’s summary shows its short lines as a list with their labels in bold', async () => {
+  waiting = [
+    notice('n1', { tone: 'warn', text: '#7: 1 of 2 verified.\n- **Verified:** pages\n- **Can’t be checked:** logo' }),
+  ];
+  await watches.tick();
+  expect(cardOf(bot.messages.at(-1))?.blocks[0]).toEqual({
+    type: 'section',
+    text: { type: 'mrkdwn', text: ':warning: *#7: 1 of 2 verified.*\n• *Verified:* pages\n• *Can’t be checked:* logo' },
+  });
+});
+
+test('a notice posted while the agent restarts is only marked once it answers, never posted again', async () => {
+  waiting = [notice('n1')];
+  const marks = spyOn(watchCalls, 'taken').mockRejectedValue(new Error('the agent is restarting'));
+  const before = bot.messages.length;
+  await watches.tick();
+  expect([bot.messages.length - before, taken]).toEqual([1, []]);
+  reload(); // the companion restarts too
+  marks.mockRestore();
+  await watches.tick();
+  await watches.tick();
+  expect([bot.messages.length - before, taken]).toEqual([1, ['n1']]);
+});
+
+test('a notice for the owner’s DM with a colleague goes to the owner’s own, with nothing refused on the way', async () => {
+  waiting = [notice('n1', { called: { companion: ID, app: 'slack', channel: 'D_ALEX', thread: '9.1' } })];
+  const post = spyOn(chat, 'post');
+  await watches.tick();
+  expect([post.mock.calls.map(([channel]) => channel), taken]).toEqual([['D_OWNER'], ['n1']]);
+});
+
+test('the PR’s author hears it in their own chat, without buttons, when the hub knows them; the owner never twice', async () => {
+  const known = spyOn(config, 'slackForGithub').mockReturnValue('U_COLLEAGUE');
+  const author = { login: 'sara-gh', text: '#7 is in production.' };
+  const buttons = [{ action: 'stop' as const, label: 'Stop', hit: '', seen: '' }];
+  const tick = async (id: string, extra: Partial<Notice> = {}) => {
+    waiting = [notice(id, { author, buttons, ...extra })];
+    const before = bot.messages.length;
+    await watches.tick();
+    return bot.messages.slice(before).map((m) => [wordsOf(m), JSON.stringify(m).includes('watch_stop')]);
+  };
+  expect(await tick('n1')).toEqual([
+    ['notice n1', true],
+    [author.text, false],
+  ]);
+  expect(await tick('n2', { text: '' })).toEqual([[author.text, false]]);
+  known.mockReturnValue('');
+  expect(await tick('n3')).toEqual([['notice n3', true]]);
+  known.mockReturnValue(OWNER);
+  expect(await tick('n4')).toEqual([['notice n4', true]]);
+});
+
+test('a watch started with no chat to answer in tells the owner in their own', async () => {
+  again = true;
+  await watches.start(null, { prs: ['acme/api#7'], hours: 2 }, 'the owner in Slack');
+  expect(started).toEqual([{ pr: 'acme/api#7', hours: 2, by: 'the owner in Slack' }]);
+  expect([bot.messages.at(-1)?.['channel'], bot.messages.at(-1)?.['text']]).toEqual([
+    'D_OWNER',
+    'Already watching acme/api#7.',
+  ]);
 });
 
 test('a watch already going is said so', async () => {
@@ -163,7 +345,7 @@ test('a colleague without access cannot start one', async () => {
   expect(started).toEqual([]);
 });
 
-test('notices go where their watch was asked, with the owner buttons; only the owner presses them', async () => {
+test('a decision is asked in the owner’s own chat, not where the watch was asked; only the owner presses its buttons', async () => {
   const called = { companion: ID, app: 'slack', channel: 'C_TEAM', thread: '50.1' };
   waiting = [
     notice('n2', {
@@ -179,14 +361,9 @@ test('notices go where their watch was asked, with the owner buttons; only the o
   ];
   await watches.tick();
   const last = bot.messages.at(-1);
-  expect([last?.['channel'], last?.['thread_ts'], last?.['text'], taken]).toEqual([
-    'C_TEAM',
-    '50.1',
-    'Fix for #7 is ready. Merge it?',
-    ['n2'],
-  ]);
+  expect([last?.['channel'], wordsOf(last), taken]).toEqual(['D_OWNER', 'Fix for #7 is ready. Merge it?', ['n2']]);
   // the Merge button's value names the commit it shows, which its approval is signed with
-  expect(JSON.stringify(last?.['blocks'])).toContain('"value":"w1|h1|c1"');
+  expect(JSON.stringify(cardOf(last)?.blocks)).toContain('"value":"w1|h1|c1"');
   await click('watch_merge', 'U_COLLEAGUE');
   expect(acted).toEqual([]);
   await click('watch_merge');
@@ -197,6 +374,31 @@ test('notices go where their watch was asked, with the owner buttons; only the o
   await click('watch_undo', 'U_COLLEAGUE');
   await click('watch_undo');
   expect(acted.at(-1)).toEqual({ id: 'w1', action: 'undo', hit: 'h1', by: 'the owner in Slack', approval: '' });
+});
+
+test('a step’s decision shows a button for each option; only the owner’s press answers it', async () => {
+  waiting = [
+    notice('n4', {
+      kind: 'released',
+      tone: 'ask',
+      text: '#7 is in production.',
+      owner: 'Your call: Remove them?',
+      buttons: [
+        { action: 'decide', label: 'Let them expire', hit: 'step-1', seen: 'Let them expire' },
+        { action: 'decide', label: 'Ask support', hit: 'step-1', seen: 'Ask support' },
+      ],
+    }),
+  ];
+  await watches.tick();
+  const card = JSON.stringify(cardOf(bot.messages.at(-1))?.blocks);
+  expect(card).toContain('"action_id":"watch_decide_0"');
+  expect(card).toContain('"value":"w1|step-1|Ask support"');
+  await click('watch_decide_1', 'U_COLLEAGUE');
+  expect(acted).toEqual([]);
+  await click('watch_decide_1');
+  expect(acted).toEqual([
+    { id: 'w1', action: 'decide', step: 'step-1', option: 'Ask support', by: 'the owner in Slack' },
+  ]);
 });
 
 test('Allow, Merge and Undo carry the approval their press came with; Not now and Stop need none', async () => {
@@ -218,4 +420,48 @@ test('a press the channels service could not sign says why at once, and nothing 
   const unsigned = 'approval key not installed: run agentctl update';
   await watches.pressed({ ...at, action: 'watch_merge', value: 'w1|h1|c1', unsigned });
   expect([acted, bot.messages.at(-1)?.['text']]).toEqual([[], `Couldn't do that: ${unsigned}.`]);
+});
+
+test("the owner's reply under a notice in their own chat starts a task that knows what the notice was about", async () => {
+  waiting = [
+    notice('n1', {
+      owner: '#7: Map errors, but not because of this PR.',
+      about: '> Seen: a TypeError in the map',
+      hit: 'w1/broke/map',
+    }),
+  ];
+  await watches.tick();
+  const at =
+    Object.keys(state.watch_threads ?? {})
+      .at(-1)
+      ?.split(':')[1] ?? '';
+  const begun = spyOn(tasking, 'start').mockResolvedValue();
+  await receive((m) => routing.route(m), {
+    channel: 'D_OWNER',
+    ts: '900.1',
+    thread_ts: at,
+    user: OWNER,
+    text: 'explore and solve it',
+  });
+  await Bun.sleep(5);
+  expect(begun).toHaveBeenCalledTimes(1);
+  const call = begun.mock.calls[0] ?? [];
+  expect(call.slice(0, 4)).toEqual(['D_OWNER', at, '900.1', 'explore and solve it']);
+  expect(call[9]?.watch).toBe('w1'); // whose chat it goes on in
+  expect(call[9]?.about).toContain('acme/api#7');
+  expect(call[9]?.about).toContain('https://github.com/acme/api/pull/7');
+  expect(call[9]?.about).toContain('> Seen: a TypeError in the map');
+});
+
+test("the owner's reply in any other thread of their own chat starts a task too, with nothing to add", async () => {
+  const begun = spyOn(tasking, 'start').mockResolvedValue();
+  await receive((m) => routing.route(m), {
+    channel: 'D_OWNER',
+    ts: '901.1',
+    thread_ts: '899.1',
+    user: OWNER,
+    text: 'and this?',
+  });
+  await Bun.sleep(5);
+  expect(begun.mock.calls.map((c) => [c[1], c[3], c[9]])).toEqual([['899.1', 'and this?', null]]);
 });

@@ -20,7 +20,8 @@ const Step = Id.extend({
   sinceMs: z.number().optional(), // a job queued before ms (`since`, seconds) starts its chat's clock again
 });
 const HitStep = Step.extend({ hitId: z.string().min(1) });
-const short = (id: string) => id.replace(/-[a-z0-9]+$/, '').replace(/-(\d+)$/, '#$1');
+// "#7 (acme-api)": the number first, as a phone cuts a job's title short
+const short = (id: string) => id.replace(/-[a-z0-9]+$/, '').replace(/^(.+)-(\d+)$/, '#$2 ($1)');
 const opts = {
   attempts: 3,
   backoff: { type: 'exponential' as const, delay: 30_000 },
@@ -73,14 +74,14 @@ export const fix = defineJob({
   queue: WATCH,
   name: 'watch-fix',
   schema: HitStep,
-  title: (d) => `Draft the fix for ${short(d.watchId)}`,
+  title: (d) => `Start the fix for ${short(d.watchId)}`,
   options: { ...opts, attempts: 2 },
 });
 export const review = defineJob({
   queue: WATCH,
   name: 'watch-review',
-  schema: HitStep.pick({ watchId: true, hitId: true }),
-  title: (d) => `Look for the review of ${short(d.watchId)}'s fix`,
+  schema: HitStep,
+  title: (d) => `Follow the fix of ${short(d.watchId)}`,
   options: { ...opts, removeOnComplete: true, removeOnFail: { age: 86400 } }, // one short look a minute
 });
 export const merge = defineJob({
@@ -89,6 +90,14 @@ export const merge = defineJob({
   schema: HitStep.pick({ watchId: true, hitId: true }),
   title: (d) => `Merge the fix for ${short(d.watchId)}`,
   options: { ...opts, attempts: 1, removeOnComplete: true, removeOnFail: true }, // its id comes back on Try again
+});
+// the owner's answer to a step, acted on in the watch's chat
+export const decision = defineJob({
+  queue: WATCH,
+  name: 'watch-decision',
+  schema: Step.extend({ stepId: z.string().min(1), at: z.number() }),
+  title: (d) => `Act on your answer for ${short(d.watchId)}`,
+  options: { ...opts, attempts: 2 },
 });
 export const investigate = defineJob({
   queue: LOOK,
@@ -125,6 +134,7 @@ export const WATCH_DEFS: JobDef[] = [
   merge,
   end,
   investigate,
+  decision,
   signinFollow,
 ];
 const BY_NAME = new Map<string, JobDef>(WATCH_DEFS.map((def) => [def.name, def]));
@@ -260,8 +270,15 @@ function watchWorker(d: engine.WatchDeps, connection: ConnectionOptions): Worker
         fix,
         step((data, job) => engine.fix(d, data, checkpointOf(job))),
       ),
-      handle(review, (data) => engine.review(d, data)),
+      handle(
+        review,
+        step((data, job) => engine.followRun(d, data, checkpointOf(job))),
+      ),
       handle(merge, (data) => engine.merge(d, data)),
+      handle(
+        decision,
+        step((data, job) => engine.decision(d, data, checkpointOf(job))),
+      ),
       handle(end, (data) => engine.end(d, data)),
       handle(signinFollow, (data) => engine.signinFollow(d, data, (ms) => idle(ms, d.stopped))),
     ],

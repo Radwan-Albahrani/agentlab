@@ -5,11 +5,13 @@ import { generateKeyPairSync } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Nudge } from '@agentlab/core/accounts';
+import { NO_CHAT_CLEANUP } from '@agentlab/core/chat-cleanup';
 import { readApproval } from '@agentlab/platform/auth/approval';
 import { HOUR_MS } from '@agentlab/platform/utils/time';
 import type { Payload } from '@agentlab/t3/db';
 import * as actions from '#backend/src/features/companions/utils/actions.ts';
 import * as deploys from '#backend/src/features/deploys/utils/actions.ts';
+import { EVERY_CHAT_CLEANUP } from '#tests/backend/support/host/helpers.ts';
 import { addT3 } from '#tests/backend/support/hub/t3db.ts';
 import { overview } from '#backend/src/features/overview/index.ts';
 import { accessSetup } from '#backend/src/features/deploys/index.ts';
@@ -21,6 +23,7 @@ import {
   refusal,
   t3Db,
   testHub,
+  useMode,
   viewAs,
   type Answer,
   type TestHub,
@@ -168,6 +171,35 @@ describe('routes', () => {
     expect((await post(t, '/api/agents/admin/nudges/cancel', { run: 'r2' }, ADMIN)).status).toBe(400); // already sent
   });
 
+  test("an agent's chat cleanup is its owner's alone: all kept until saved, whole and valid", async () => {
+    const on = EVERY_CHAT_CLEANUP;
+    const chats = { ...on.chats, own: { action: 'delete', days: 0 } };
+    editCluster(t, (conf) => {
+      conf['host_agent'] = {
+        id: 'host',
+        owner: 'admin@example.com',
+        upstream: 'http://10.207.0.1',
+        publish: { t3: 7181 },
+      };
+    });
+    for (const agent of ['admin', 'host']) {
+      const path = `/api/agents/${agent}/chat-cleanup`;
+      expect((await get(t, path, ADMIN)).json).toEqual(NO_CHAT_CLEANUP);
+      expect((await get(t, path, SARA)).status).toBe(403);
+      expect((await post(t, path, on, SARA)).status).toBe(403);
+      for (const bad of [{ own: true }, { ...on, copies: 'true' }, { ...on, chats }, {}]) {
+        expect((await post(t, path, bad, ADMIN)).status).toBe(400);
+      }
+      expect((await get(t, path, ADMIN)).json).toEqual(NO_CHAT_CLEANUP);
+      expect((await post(t, path, on, ADMIN)).status).toBe(200);
+      expect((await get(t, path, ADMIN)).json).toEqual(on);
+    }
+    // an admin is no owner of another's agent
+    expect((await get(t, '/api/agents/sara/chat-cleanup', ADMIN)).status).toBe(403);
+    expect((await post(t, '/api/agents/sara/chat-cleanup', on, ADMIN)).status).toBe(403);
+    expect(t.up.acts.filter((a) => a.path === '/api/chat-cleanup').map((a) => a.agent)).toEqual(['admin', 'host']);
+  });
+
   test("an agent's PR watches are its owner's: read, started and acted on as the owner on the hub", async () => {
     const list = (await get(t, '/api/agents/admin/watches', ADMIN)).json as {
       watches: { id: string; link: string; checks: { thread: string; link: string } }[];
@@ -249,6 +281,7 @@ describe('routes', () => {
     ]);
     expect(await titles('sara@example.com')).toEqual([]);
     t.up.down.add('admin'); // an agent that doesn't answer: Home goes on without its watches
+    t.hub.agents.forget('admin'); // its last answer is too old to show
     expect(await titles('admin@example.com')).toEqual([]);
   });
 
@@ -329,6 +362,84 @@ describe('routes', () => {
     expect((await get(t, '/api/manage', SARA)).status).toBe(403);
     expect((await post(t, '/api/manage/add', {}, SARA)).status).toBe(403);
     expect(t.up.manageAsked).toEqual([]);
+  });
+
+  test("only an admin sets who may use T3 Connect, and never the host agent's", async () => {
+    expect((await post(t, '/api/manage/t3', { connect: 'remote' }, SARA)).status).toBe(403);
+    expect((await post(t, '/api/manage/t3', { id: 'sara', connect: 'remote' }, SARA)).status).toBe(403);
+    expect((await post(t, '/api/manage/t3', { id: 'nobody', connect: 'off' }, ADMIN)).status).not.toBe(200);
+    expect((await post(t, '/api/manage/t3', { connect: 'default' }, ADMIN)).status).not.toBe(200);
+    expect(t.up.manageAsked).toEqual([]);
+    expect((await post(t, '/api/manage/t3', { id: 'sara', connect: 'remote' }, ADMIN)).status).toBe(200);
+    expect(t.up.manageAsked.at(-1)?.job).toEqual({ op: 't3.set', id: 'sara', connect: 'remote' });
+  });
+
+  test('only an admin sets the CPUs for everyone, a number or auto', async () => {
+    expect((await post(t, '/api/manage/cpus', { cpus: 'auto' }, SARA)).status).toBe(403);
+    for (const cpus of ['', 'default', 'all', '0', '600']) {
+      expect((await post(t, '/api/manage/cpus', { cpus }, ADMIN)).status).not.toBe(200);
+    }
+    expect(t.up.manageAsked).toEqual([]);
+    expect((await post(t, '/api/manage/cpus', { cpus: 'auto' }, ADMIN)).status).toBe(200);
+    expect(t.up.manageAsked.at(-1)?.job).toEqual({ op: 'cpus.set', cpus: 'auto' });
+  });
+
+  test('everyone reads the instructions for everyone, and only an admin saves them, never over a newer text', async () => {
+    const read = async (who: typeof ADMIN) =>
+      (await get(t, '/api/instructions', who)).json as { text: string; revision: string };
+    const save = async (text: string, revision: string, who = ADMIN) =>
+      post(t, '/api/manage/instructions', { text, revision }, who);
+    const empty = await read(SARA);
+    expect(empty.text).toBe('');
+    expect((await save('mine', empty.revision, SARA)).status).toBe(403);
+    expect(t.up.hostAsked.filter((a) => a.path === '/api/host/instructions')).toEqual([]);
+    expect((await save('x'.repeat(8001), empty.revision)).status).toBe(400);
+    expect((await save('Use example.com.', empty.revision)).json).toMatchObject({ message: { saved: true } });
+    expect((await read(SARA)).text).toBe('Use example.com.');
+    expect((await save('older', empty.revision)).json).toMatchObject({
+      message: { saved: false, text: 'Use example.com.' },
+    });
+  });
+
+  test('plain http: admins only, refused until HTTPS serves what it closes, then a job for the host', async () => {
+    const off = { http: 'off' };
+    expect((await post(t, '/api/manage/http', off, ADMIN)).status).not.toBe(200); // no tailnet HTTPS here
+    useMode(t, 'tailscale');
+    editCluster(t, (conf) => {
+      (conf['auth'] as Json)['tailscale'] = { https: true, https_offset: 1000 };
+      (conf['hub'] as Json)['publish'] = 7190;
+      conf['https_served'] = { '7190': 8443 };
+      conf['agents'] = (conf['agents'] as Json[]).map((a) =>
+        a['id'] === 'sara' ? { ...a, publish: { t3: 7101 } } : a,
+      );
+    });
+    expect((await post(t, '/api/manage/http', off, SARA)).status).toBe(403);
+    expect(said(await post(t, '/api/manage/http', off, ADMIN))).toBe(
+      'HTTPS isn’t serving sara’s t3 yet, so turning plain http off would lock you out.',
+    );
+    const page = (await get(t, '/api/manage', ADMIN)).json as { http: { blocked: string; agents: Json[] } };
+    expect(page.http.blocked).toContain('sara’s t3');
+    expect(page.http.agents.find((a) => a['id'] === 'sara')).toMatchObject({ value: 'default', held: false });
+    expect(t.up.manageAsked).toEqual([]);
+    editCluster(t, (conf) => {
+      conf['https_served'] = { '7190': 8443, '7101': 8101 };
+    });
+    expect((await post(t, '/api/manage/http', off, ADMIN)).status).toBe(200);
+    expect(t.up.manageAsked.at(-1)?.job).toEqual({ op: 'http.set', http: 'off' });
+  });
+
+  test("a T3 sign-in is its owner's alone, and its link and code go nowhere else", async () => {
+    t.up.t3Link['sara'] = { state: 'waiting', url: 'https://connect.example.com/device', code: 'ABCD-EFGH' };
+    const own = await get(t, '/api/agents/sara/t3-connect', SARA);
+    expect((own.json as Json)['code']).toBe('ABCD-EFGH');
+    for (const viewer of [ADMIN, proved('idris@example.com')]) {
+      expect((await get(t, '/api/agents/sara/t3-connect', viewer)).status).toBe(403);
+      expect((await post(t, '/api/agents/sara/t3-connect', { action: 'connect' }, viewer)).status).toBe(403);
+    }
+    expect(t.up.acts).toEqual([]);
+    expect((await post(t, '/api/agents/sara/t3-connect', { action: 'connect' }, SARA)).status).toBe(200);
+    expect(t.up.acts.at(-1)).toMatchObject({ agent: 'sara', path: '/api/t3-connect' });
+    expect((await post(t, '/api/agents/sara/t3-connect', { action: 'steal' }, SARA)).status).toBe(400);
   });
 
   test('stacks are read-only', () => {

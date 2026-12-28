@@ -8,11 +8,12 @@
 import { z } from 'zod';
 import { EpochMs } from './hub-parts.ts';
 import { call, Done } from './rpc.ts';
-import { MAX_EXTEND_HOURS, MAX_HOURS, MIN_HOURS, WATCH_STATES } from './watch-rules.ts';
+import { MAX_EXTEND_HOURS, MAX_HOURS, MAX_OPTIONS, MIN_HOURS, WATCH_STATES } from './watch-rules.ts';
 
 export {
   MAX_EXTEND_HOURS,
   MAX_HOURS,
+  MAX_OPTIONS,
   MIN_HOURS,
   WATCH_OVER,
   WATCH_STATES,
@@ -50,7 +51,7 @@ export type Evidence = z.infer<typeof Evidence>;
 
 // The answer at the end: every claim confirmed and nothing new broke; some claims not seen or not confirmed; a claim
 // failed or something broke.
-export const VERDICTS = ['verified', 'partly', 'failed'] as const;
+export const VERDICTS = ['verified', 'partly', 'unverified', 'failed'] as const;
 export type Verdict = (typeof VERDICTS)[number];
 
 export const SIGNIN_STATES = ['not_connected', 'ok', 'refreshing', 'expired', 'needs_signin'] as const;
@@ -76,7 +77,7 @@ export type FixState = (typeof FIX_STATES)[number];
 
 const Repo = z.string().regex(/^[\w.-]+\/[\w.-]+$/);
 
-// Where a watch was asked for: its notices go there (an answer stays where it was asked).
+// Where a watch was asked for: its notices go there (an answer stays where it was asked); one asked from T3 or the hub has none, and its notices go to the owner's own chat.
 export const Called = z.object({
   companion: z.string().min(1), // the companion bot's container name
   app: z.string().min(1), // its chat app
@@ -95,27 +96,69 @@ export type WatchLog = z.infer<typeof WatchLog>;
 export const NOTICE_KINDS = ['started', 'released', 'severe', 'hit', 'claim', 'fix', 'needs', 'summary'] as const;
 export type NoticeKind = (typeof NOTICE_KINDS)[number];
 
+// How a notice reads at a glance: a chat app shows each with an emoji and a colour of its own.
+export const NOTICE_TONES = [
+  'watch',
+  'live',
+  'good',
+  'bad',
+  'alarm',
+  'warn',
+  'look',
+  'fix',
+  'wait',
+  'ask',
+  'stop',
+] as const;
+export type NoticeTone = (typeof NOTICE_TONES)[number];
+export const TONE_OF: Record<NoticeKind, NoticeTone> = {
+  started: 'watch',
+  released: 'live',
+  severe: 'alarm',
+  hit: 'warn',
+  claim: 'bad',
+  fix: 'fix',
+  needs: 'ask',
+  summary: 'stop',
+};
+
 // What the owner may decide from a chat app (anything else is the hub's): a notice's buttons, and the Undo a companion
 // shows on its own reply to a Merge.
-export const BUTTON_ACTIONS = ['merge', 'undo', 'decline', 'confirm', 'stop'] as const;
+export const BUTTON_ACTIONS = ['merge', 'undo', 'decline', 'confirm', 'stop', 'decide'] as const;
 export const NoticeButton = z.object({
   action: z.enum(BUTTON_ACTIONS),
   label: z.string(),
-  hit: z.string().default(''), // a fix's hit, for merge and decline
+  hit: z.string().default(''), // a fix's hit, for merge and decline; the step, for decide (`seen`: the option's label)
   seen: z.string().default(''), // what an Allow or Merge shows, for its value (approval.ts buttonOf)
 });
 export type NoticeButton = z.infer<typeof NoticeButton>;
 
-// Short text with checked links only: a claim's or problem's words made plain; never log lines or payloads.
+// What the PR's author hears of it, in their own chat: the same, without what only the owner can open or decide.
+export const NoticeAuthor = z.object({ login: z.string(), text: z.string() });
+export type NoticeAuthor = z.infer<typeof NoticeAuthor>;
+
+// Short text ('': only its author hears it) with checked links only: a claim's or problem's words made plain; never log lines or payloads.
 export const Notice = z.object({
   id: z.string(),
   watch: z.string(),
   kind: z.enum(NOTICE_KINDS),
+  tone: z.enum(NOTICE_TONES),
   text: z.string(),
-  called: Called.nullable(),
+  owner: z.string().default(''), // its words in the owner's own chat, naming what broke ('': the same as `text`)
+  about: z.string().default(''), // what the checks and the triage found, for the task the owner's reply to it starts
+  hit: z.string().default(''), // the problem it is about, '' for the watch as a whole
+  pr: z.object({ title: z.string(), url: z.string(), repo: z.string(), number: z.number().int() }), // its title made plain
+  hub: z.string(), // the watch's card on the hub, a link for the owner only ('' unknown)
+  called: Called.nullable(), // null: the owner's own chat
   buttons: z.array(NoticeButton),
+  author: NoticeAuthor.nullable().default(null),
 });
 export type Notice = z.infer<typeof Notice>;
+
+// Where the owner's reply under a notice goes on: the watch's own chat ('' for a new one), and the file with
+// its record for that chat to read.
+export const WatchChat = z.object({ thread: z.string(), record: z.string().default('') });
+export type WatchChat = z.infer<typeof WatchChat>;
 
 export const StartInput = z.object({
   pr: z.string().min(1).max(300), // a PR link, or owner/repo#123
@@ -166,6 +209,23 @@ export const ActInput = z.discriminatedUnion('action', [
     by: z.string().default(''),
   }),
   z.object({ id: z.string(), action: z.literal('check'), by: z.string().default('') }),
+  // a step the owner did (`undo`: not done yet); the next check looks for its effect
+  z.object({
+    id: z.string(),
+    action: z.literal('done'),
+    step: z.string(),
+    undo: z.boolean().optional(),
+    by: z.string().default(''),
+  }),
+  // the owner's answer to a step: one of its options (by its label), or their own words
+  z.object({
+    id: z.string(),
+    action: z.literal('decide'),
+    step: z.string(),
+    option: z.string().min(1).max(100).optional(),
+    text: z.string().trim().min(1).max(2000).optional(),
+    by: z.string().default(''),
+  }),
   z.object({ id: z.string(), action: z.literal('confirm'), by: z.string().default(''), approval: Signed }),
   z.object({
     id: z.string(),
@@ -211,6 +271,57 @@ export type ClaimView = z.infer<typeof ClaimView>;
 
 export const FixPr = z.object({ repo: Repo, number: z.number().int(), url: z.string() });
 
+// A question only the owner can answer: 2 to 4 real options, the recommended one first.
+export const Decision = z.object({
+  options: z
+    .array(
+      z.object({
+        label: z.string(), // the button: a few words
+        effect: z.string(), // one short sentence of what happens then
+        work: z.boolean(), // the watch's chat has something to do when it is picked
+      }),
+    )
+    .min(2)
+    .max(MAX_OPTIONS),
+  why: z.string(), // why the first is recommended
+});
+export type Decision = z.infer<typeof Decision>;
+
+// What the owner answered, and what became of it.
+export const Answer = z.object({
+  choice: z.string(), // the option's label, or their own words
+  own: z.boolean(), // their own words, not an option
+  state: z.enum(['closed', 'doing', 'done', 'failed']), // closed: the answer needed nothing done
+  result: z.string(), // what the chat did, or why it couldn't
+  sent: z.boolean(), // the chat has it
+});
+export type Answer = z.infer<typeof Answer>;
+
+// What happens next with an issue: a person must do something (`you`) or nobody does, it goes on by itself.
+export const NextStep = z.object({
+  who: z.enum(['you', 'nobody']),
+  text: z.string(), // starts with a verb for `you`, or is the decision's question; what happens by itself for `nobody`
+  command: z.string(), // exact and copyable, '' for none
+  by: EpochMs, // when it has to be done (or happens), 0 when it doesn't matter
+  decision: Decision.optional(),
+});
+export type NextStep = z.infer<typeof NextStep>;
+
+// Something only a person can do, from the PR's own after-merge steps or a triage: shown until it is done.
+export const Step = z.object({
+  id: z.string(),
+  hits: z.array(z.string()), // the issues it answers, [] for one of the PR's own
+  text: z.string(),
+  command: z.string(),
+  why: z.string(),
+  by: EpochMs,
+  doneAt: EpochMs, // when the owner said it is done, or answered it; 0 while open
+  doneBy: z.string(),
+  decision: Decision.optional(), // `text` is its question
+  answer: Answer.optional(), // what the owner answered (a decision, or any step with no command)
+});
+export type Step = z.infer<typeof Step>;
+
 export const HitView = z.object({
   id: z.string(),
   claim: z.string(), // the claim whose failure it is, '' for something new that broke
@@ -222,6 +333,8 @@ export const HitView = z.object({
   models: z.object({ triage: z.string(), fix: z.string() }), // the model its triage and its fix ran on, '' not yet
   first: EpochMs,
   last: EpochMs,
+  happened: z.string().default(''), // one plain sentence of what went wrong, '' before triage and on an old row
+  next: NextStep.nullable().default(null), // what triage says happens next
   fix: z
     .object({
       state: z.enum(FIX_STATES),
@@ -234,6 +347,9 @@ export const HitView = z.object({
       sha: z.string(), // the reviewed commit: the only one a Merge merges, and what its approval is signed with
       adopted: z.object({ by: z.string(), title: z.string() }).nullable(), // a colleague's PR the watch took as the fix
       findings: z.string(), // what the review of an adopted PR found ('' for the watch's own fix)
+      run: z.string().default(''), // the Docket run that makes it ('' : none)
+      card: z.string().default(''), // its issue on the hub, which shows its run, or the one filed when it isn't the PR's ('' : it has none)
+      question: z.string().default(''), // what the fix waits on the owner to answer ('' : nothing)
     })
     .nullable(),
 });
@@ -268,6 +384,7 @@ export const WatchView = z.object({
   number: z.number().int(),
   title: z.string(),
   url: z.string(),
+  hub: z.string().optional(), // its card on the hub, for the owner ('' unknown; none from an older agent)
   by: z.string(),
   batch: BatchView.nullable(),
   app: z.string(), // the chat app it was asked from, '' for T3 or the hub
@@ -287,7 +404,7 @@ export const WatchView = z.object({
   limitUntil: EpochMs, // the reset of the last usage limit that held it, 0 if none (its window was moved out by the wait)
   rollbackAt: EpochMs,
   why: z.string(), // why it is done, stopped or expired
-  thread: z.string(), // its T3 chat: the exploration, triage and the fix
+  thread: z.string(), // its T3 chat, which decides on what is found; the one that set it up until then
   models: z.object({ explore: z.string(), look: z.string() }), // the model its exploration and its looks ran on
   release: z.string(), // how it knows the PR is live, in words: "a GitHub deployment to production succeeds"
   // what its checks read (each connector with its read tools by name, the ones an Allow covers) and what else they
@@ -303,6 +420,7 @@ export const WatchView = z.object({
   claims: z.array(ClaimView),
   verdict: z.enum(VERDICTS).or(z.literal('')), // once it is done
   hits: z.array(HitView),
+  steps: z.array(Step).default([]), // every step for a person, the done ones too
   // its scheduled checks: the read-only T3 chat they run in now, its model, and how they went
   checks: z.object({
     thread: z.string(),
@@ -360,9 +478,20 @@ export const watchBridge = {
   }),
   taken: call({ method: 'POST', path: '/api/watch/notices/taken', input: z.object({ id: z.string() }), output: Done }),
   act: call({ method: 'POST', path: '/api/watch/act', input: ActInput, output: z.object({ message: z.string() }) }),
+  // the T3 chat the owner's reply under a notice goes on in: the watch's own, '' when it has none
+  chat: call({
+    method: 'POST',
+    path: '/api/watch/chat',
+    input: z.object({ id: z.string() }),
+    output: WatchChat,
+  }),
 } as const;
 
 // What the hub and the agent's `watch` command ask (the Accounts key).
+// A watch named by its pull request.
+export const WatchRef = z.object({ id: z.string(), repo: Repo, number: z.number().int(), state: z.enum(WATCH_STATES) });
+export type WatchRef = z.infer<typeof WatchRef>;
+
 export const watchOwner = {
   list: call({
     method: 'GET',
@@ -370,6 +499,8 @@ export const watchOwner = {
     input: z.object({}),
     output: z.object({
       watches: z.array(WatchView),
+      // every watch ever, the newest first, past the ones shown in full (none from an older agent)
+      refs: z.array(WatchRef).default([]),
       connectors: z.array(z.string()),
       group: GroupView,
       repoHours: z.record(z.string(), z.number()), // each repository's own watch window, "owner/repo" to hours
@@ -384,6 +515,19 @@ export const watchOwner = {
   }),
   start: call({ method: 'POST', path: '/api/watches/start', input: StartInput, output: Started }),
   startMany: call({ method: 'POST', path: '/api/watches/start-many', input: StartManyInput, output: StartedMany }),
+  // the notices no one has posted yet, and marking them posted: the hub carries them for an agent with no companion
+  notices: call({
+    method: 'GET',
+    path: '/api/watches/notices',
+    input: z.object({}),
+    output: z.object({ items: z.array(Notice.extend({ created: EpochMs })) }),
+  }),
+  taken: call({
+    method: 'POST',
+    path: '/api/watches/notices/taken',
+    input: z.object({ ids: z.array(z.string()) }),
+    output: Done,
+  }),
   // confirm only from the hub: an agent's own chats can't approve a watch's plan (routes.ts)
   act: call({ method: 'POST', path: '/api/watches/act', input: ActInput, output: z.object({ message: z.string() }) }),
 } as const;

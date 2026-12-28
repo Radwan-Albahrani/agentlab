@@ -4,7 +4,7 @@
 import { Context, Effect, Layer } from 'effect';
 import { readFileSync } from 'node:fs';
 import { parseToml, privateHttps, privateNetwork, type Cluster } from '@/core/config.ts';
-import { Failed, Needs, Util, type Json, type Plan, type UtilApi } from '@/core/util.ts';
+import { Failed, Needs, OUT, Util, type Json, type Plan, type UtilApi } from '@/core/util.ts';
 import * as tomledit from '@/core/utils/tomledit.ts';
 import { render } from '@/features/stacks/index.ts';
 import { NetworkAccessService, type NetworkAccess } from './access.service.ts';
@@ -125,6 +125,7 @@ export class NetworkSetupService extends Context.Service<NetworkSetupService, Ne
         }
         const cloud = api.session(cfg, yield* api.open(cfg, fetcher), plan);
         cloud.readdIdp = readdIdp;
+        const changed = OUT.changes.length;
         const priv = privateNetwork(cfg);
         const tunneled = cfg.auth.ingress === 'cloudflared';
         const isAccess = cfg.auth.mode === 'cloudflare-access';
@@ -158,14 +159,14 @@ export class NetworkSetupService extends Context.Service<NetworkSetupService, Ne
         const isHttps = privateHttps(cfg);
         let port443 = false;
         if (isAccess) {
-          if (!isHttps && !plan.dry) yield* https.markLive(cloud, false); // the redirect stops before Access stops covering 443
+          if (!isHttps) yield* https.markLive(cloud, false); // the redirect stops before Access stops covering 443
           const auth = cfg.auth.cloudflare;
           // the sign-in app and the gate's client must exist before 443 joins the people's app
           const peopleApp = yield* access.access(cloud, isHttps);
           auth.audience = peopleApp.aud || auth.audience;
           port443 = peopleApp.port_443;
           if (priv) {
-            yield* access.enrollment(cloud, yield* access.peoplePolicy(cloud));
+            yield* access.enrollment(cloud, peopleApp.policy);
             const seen = yield* gateway.rules(cloud);
             yield* util.say(`  Gateway: agentlab's rule sits ahead of the account's ${seen.rules} own`);
           } else {
@@ -189,8 +190,9 @@ export class NetworkSetupService extends Context.Service<NetworkSetupService, Ne
             yield* tunnels.ipRoute(cloud, tunnel);
           }
         }
-        if (isAccess && isHttps && !plan.dry) yield* https.markLive(cloud, true);
+        if (isAccess && isHttps) yield* https.markLive(cloud, true);
         if (isAccess && !isHttps) yield* https.dropSignIn(cloud);
+        if (OUT.changes.length === changed) yield* util.say('  no changes');
         let where = priv ? 'private: Cloudflare One client only' : 'public sign-in page';
         if (isHttps) where += port443 ? ', HTTPS' : ', HTTPS once the edge has its certificate (agentctl apply)';
         const names = priv ? render.privateNames(cfg) : hostnames(cfg);

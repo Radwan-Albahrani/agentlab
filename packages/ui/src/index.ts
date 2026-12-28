@@ -42,15 +42,15 @@ export {
   Tag,
   Textarea,
   Tile,
-  useKeyboardUp,
   type SwipeAction,
   type Tone,
 } from 'liquid-glass-ui-sdk';
+export { useKeyboardUp } from './hooks/useKeyboardUp';
 export { ChipMenu, RowChipGroup, SheetChip, ToggleChip } from './ChipMenu';
 export { Group } from './Group';
 export { QuickActions } from './QuickActions';
 export { say, sayError } from './feedback';
-export { AreaField, BodyField, FieldNote, FieldRow, SettingRow, TextField, TitleField } from './fields';
+export { AreaField, BodyField, FieldNote, FieldRow, SettingRow, TextField, TextRow, TitleField } from './fields';
 export { FormSheet } from './FormSheet';
 export { TypedConfirm } from './TypedConfirm';
 export {
@@ -61,16 +61,18 @@ export {
   Kbd,
   LongValue,
   Mono,
+  Prose,
   SectionHeader,
   Split,
   Stack,
   Text,
   Tiles,
   Wraps,
+  EndLines,
 } from './layout';
 export { LiveCard, LivePin } from './LiveCard';
 export { UsageBars, type UsageWindow } from './UsageBars';
-export { AgentHues, AgentMark, BrandTile, ChatAppTile, GlyphTile, PersonMark } from './marks';
+export { AgentHues, AgentMark, BoardGlyph, BoardTile, BrandTile, ChatAppTile, GlyphTile, PersonMark } from './marks';
 export { SaveBar } from './SaveBar';
 export { Screen, StatusPart, type BarConfig } from './Screen';
 export { ScreenBoundary } from './ScreenBoundary';
@@ -109,5 +111,5 @@ export { revealRow } from 'liquid-glass-ui-sdk';
 export { ColorPicker, RingMark } from './Swatches';
 export { useEvent } from './hooks/useEvent';
 export { useFolded } from './hooks/useFolded';
-export { useMedia, useWide } from './hooks/useMedia';
+export { useMedia, useNarrow, useWide } from './hooks/useMedia';
 export { useNow, useNowFor } from './hooks/useNow';

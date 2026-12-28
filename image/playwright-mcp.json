@@ -14,7 +14,8 @@
         "--window-size=1920,1080",
         "--no-first-run",
         "--no-default-browser-check",
-        "--disable-dev-shm-usage"
+        "--disable-dev-shm-usage",
+        "--disk-cache-size=268435456"
       ]
     },
     "contextOptions": { "viewport": null }

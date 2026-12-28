@@ -169,6 +169,13 @@ export function commandNamesOf(files: string[]): string[] {
     .toSorted();
 }
 
+// `docker info`'s answer to which store Docker keeps its images in, and how a build is stored there: containerd's keeps
+// every layer compressed too, and zstd takes about half the time of its default gzip. The older store keeps none.
+export const STORE = ['docker', 'info', '-f', '{{json .DriverStatus}}'];
+export function outputOf(store: string): string[] {
+  return store.includes('io.containerd.snapshotter') ? ['--output', 'type=image,compression=zstd'] : [];
+}
+
 // The build arguments an image builds with (the agent's name the Valkey image, built only when it builds).
 export function buildArgsOf(
   name: ImageName,

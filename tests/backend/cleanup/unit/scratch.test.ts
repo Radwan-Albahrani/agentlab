@@ -59,6 +59,7 @@ function scratchOf(disk: Disk, cwds: string[] = []): CleanupScratch {
   const walk: Walk = { ...real, size: (path) => (/\/big[^/]*$/.test(path) ? 3 * 10 ** 8 : real.size(path)) };
   const procs: CleanupProcs = {
     readProcs: () => Effect.succeed(cwds.map((cwd) => ({ cwd }) as Proc)),
+    inContainer: () => Effect.succeed([]),
     sweep: () => Effect.succeed([]),
   };
   return CleanupScratchService.make(fakeHost().host, procs, walk, () => disk);
@@ -174,7 +175,11 @@ describe('the host agent and the agents', () => {
     const fake = fakeHost();
     fake.answer = (cmd) => (cmd[1] === 'inspect' ? { code: 0, out: '4242' } : { code: 0, out: '' });
     const seen: number[] = [];
-    const procs: CleanupProcs = { readProcs: () => Effect.succeed([]), sweep: () => Effect.succeed([]) };
+    const procs: CleanupProcs = {
+      readProcs: () => Effect.succeed([]),
+      inContainer: () => Effect.succeed([]),
+      sweep: () => Effect.succeed([]),
+    };
     const scratch = CleanupScratchService.make(
       fake.host,
       procs,

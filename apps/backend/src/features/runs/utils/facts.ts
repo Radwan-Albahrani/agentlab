@@ -1,11 +1,19 @@
 // What a Docket run keeps of its own besides its machine (runs.db's runs.facts): the shape of the facts, and the shape a row
 // of them can have (a run saved before a fact existed lacks it; pipeline.ts factsFrom puts it back).
+import { COMPLEXITY, TIERS } from '@agentlab/core/models';
 import { Plan } from '@agentlab/platform/review/triage';
 import { z } from 'zod';
 import { SavedTurn } from '@/features/runs/turn.machine.ts';
 import { Finding, Part } from './handoff.ts';
 
 const Pr = z.object({ repo: z.string(), number: z.number(), url: z.string() });
+
+export const Climb = z.object({
+  by: z.enum(['chat', 'sent_back', 'owner']),
+  why: z.string(),
+  to: z.enum(TIERS).default('deep'),
+});
+export type Climb = z.infer<typeof Climb>;
 
 export const Facts = z.looseObject({
   project: z.string(), // the workspace folder of the board's repository, or the one the agent picked
@@ -33,12 +41,18 @@ export const Facts = z.looseObject({
     head: z.string(),
     open: z.number(),
   }),
+  // the PR's head when a review last began, and the effect that began it: the commit the agent's own verdict is of
+  reviewStart: z.object({ key: z.string(), head: z.string() }),
+  unfollowed: z.boolean(), // a followed run its follower let go: its asks reach its card like any other run's
   ci: z.enum(['', 'passing', 'failing', 'running']),
   failing: z.array(z.object({ name: z.string(), url: z.string() })), // the checks that failed when the fix round began
   holding: z.enum(['', 'ci']), // an approved review with nothing open whose merge ask waits for CI to finish
   ciLooks: z.number(), // looks at the CI a held verdict waits for
   note: z.string(),
+  asked: z.string(), // what it waits on an answer for, in full ('' : nothing)
+  passed: z.boolean(), // a followed run's ask that whoever follows it passed on to the owner
   ended: z.string(), // what stopped or failed it, as its card says while its chats halt
+  closes: z.string(), // why nothing is left to do on its issue, which is canceled saying so ('' : it stays open)
   reports: z.number(), // how many reports it has made: the next one's seq
   owed: z.number(), // how many effects it has owed, for their keys
   turns: z.record(z.string(), SavedTurn), // its chats' turns, as it follows them
@@ -46,11 +60,27 @@ export const Facts = z.looseObject({
   activeMs: z.number(), // when it last entered a chat stage or was nudged (epoch ms): its stall watch counts from then
   heldMs: z.number(), // when it was last stuck (epoch ms)
   wait: z.string(), // the wait last told to Docket: a queued run's, or a usage limit holding a chat stage ('' : none)
+  waitOn: z.string(), // what its chat last waited on, as told on its card
   limitHeldMs: z.number(), // ms a usage limit held the companion's review: they do not count toward companionWaitMs
   limitLookedMs: z.number(), // the last look at the limit while the companion reviews (epoch ms)
   haltReadMs: z.number(), // a halting run's next read of T3 (epoch ms)
   mergeLooks: z.number(), // looks at a merge's running CI
   autoTried: z.boolean(), // the low_risk rule was checked for this approval
+  objections: z.array(z.string()), // why the owner sent each plan back, oldest first
+  told: z.array(z.string()), // the owner's comments its work chat has been told (commentKey)
+  // how hard the plan said the work is, and the steps of another size (by their 1-based number)
+  size: z.object({
+    level: z.enum(COMPLEXITY),
+    why: z.string(),
+    mechanical: z.boolean(),
+    steps: z.record(z.string(), z.enum(COMPLEXITY)),
+  }),
+  build: z.enum(['', ...TIERS]), // the tier the owner picked for the work when they OK'd the plan ('': by the plan)
+  tier: z.enum(['', ...TIERS]), // the tier its work chat is on ('': unknown, or Token efficiency mode is off)
+  // every climb to a stronger tier: in which stage of which attempt, who asked (and why), and whether T3 switched
+  climbs: z.array(Climb.extend({ attempt: z.number(), stage: z.string(), switched: z.boolean() })),
+  climbing: Climb.nullable(), // a climb the message about to be owed carries out
+  plainly: z.string(), // the stage a second request was already answered in ('' : none)
 });
 export type Facts = z.infer<typeof Facts>;
 

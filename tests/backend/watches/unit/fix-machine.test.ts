@@ -17,8 +17,8 @@ const EVENTS: FixEvent[] = [
   { type: 'verdict', verdict: 'ours', summary: 'the retry loop drops the idempotency key' },
   { type: 'covered', by: 'w1/broke/a', summary: 'the same retry bug' },
   { type: 'pr_opened', pr: PR, sha: 'f00d' },
-  { type: 'adopted', pr: PR, sha: 'c0de', by: 'yosef-gh', title: 'fix: guard the retry' },
-  { type: 'adopted_merged', pr: PR, sha: 'c0de', by: 'yosef-gh', title: 'fix: guard the retry', mergedBy: 'sara-gh' },
+  { type: 'adopted', pr: PR, sha: 'c0de', by: 'noah-gh', title: 'fix: guard the retry' },
+  { type: 'adopted_merged', pr: PR, sha: 'c0de', by: 'noah-gh', title: 'fix: guard the retry', mergedBy: 'sara-gh' },
   { type: 'moved', sha: 'feed' },
   { type: 'reviewed', verdict: 'approve', url: 'https://github.com/acme/api/pull/131#review', sha: 'beef' },
   { type: 'review_skipped', why: 'no companion with a GitHub App' },
@@ -38,22 +38,32 @@ const EVENTS: FixEvent[] = [
 // a stopped watch dismisses every fix GitHub isn't merging yet
 const STOP = { stopped: 'dismissed' } as const;
 
-// the watch's own fix: what a colleague's adopted PR may also take (moved, merged or closed while it is reviewed,
-// released, confirmed) is refused here
+// the watch's own fix: what a colleague's adopted PR may also take (moved, merged or closed while it is reviewed) is
+// refused here
 const MATRIX: [FixState, Partial<Record<FixEvent['type'], FixState>>][] = [
   ['triage', { verdict: 'drafting', covered: 'dismissed', failed: 'failed', ...STOP }],
-  ['drafting', { pr_opened: 'pr_open', adopted: 'pr_open', adopted_merged: 'merged', failed: 'failed', ...STOP }],
-  ['pr_open', { reviewed: 'reviewed', review_skipped: 'reviewed', failed: 'failed', ...STOP }],
+  [
+    'drafting',
+    {
+      pr_opened: 'pr_open',
+      adopted: 'pr_open',
+      adopted_merged: 'merged',
+      covered: 'dismissed',
+      failed: 'failed',
+      ...STOP,
+    },
+  ],
+  ['pr_open', { reviewed: 'reviewed', review_skipped: 'reviewed', merged: 'merged', failed: 'failed', ...STOP }],
   ['reviewed', { offered: 'waiting_owner', ...STOP }],
-  ['waiting_owner', { merge: 'merging', decline: 'declined', merged: 'merged', ...STOP }],
+  ['waiting_owner', { merge: 'merging', decline: 'declined', merged: 'merged', moved: 'pr_open', ...STOP }],
   ['changes_asked', { decline: 'declined', merged: 'merged', moved: 'pr_open', ...STOP }],
   ['merging', { run: 'merge_running', merge_failed: 'waiting_owner', undo: 'waiting_owner', ...STOP }],
   ['merge_running', { merged: 'merged', merge_failed: 'waiting_owner' }], // no undo, no stop: GitHub is merging it
-  ['merged', {}],
+  ['merged', { released: 'released' }],
   ['released', { confirmed: 'confirmed' }],
   ['confirmed', {}],
   ['dismissed', {}],
-  ['declined', {}],
+  ['declined', { merged: 'merged', moved: 'pr_open' }], // the owner had it changed, or merged it on GitHub after all
   ['failed', {}],
 ];
 
@@ -64,11 +74,15 @@ const ADOPTED: [FixState, Partial<Record<FixEvent['type'], FixState>>][] = [
     { reviewed: 'reviewed', review_skipped: 'reviewed', moved: 'pr_open', merged: 'merged', decline: 'declined' },
   ],
   ['waiting_owner', { merge: 'merging', decline: 'declined', merged: 'merged', moved: 'pr_open' }],
-  ['merged', { released: 'released' }],
 ];
 
+// an own fix is a run's; an adopted PR has none
 const at = (state: FixState, adopted = false) =>
-  restoreFix(state, { ...freshFix().context, adopted: adopted ? { by: 'yosef-gh', title: 'fix: guard' } : null });
+  restoreFix(state, {
+    ...freshFix().context,
+    run: adopted ? '' : 'fix-run',
+    adopted: adopted ? { by: 'noah-gh', title: 'fix: guard' } : null,
+  });
 
 describe('the fix machine', () => {
   test('it knows every state it keeps, and the matrix tries each', () => {
@@ -104,7 +118,7 @@ describe('the fix machine', () => {
       .reduce(moveFix, freshFix());
     expect([fixState(adopted), adopted.context.adopted, adopted.context.sha, adopted.context.releasedAt]).toEqual([
       'released',
-      { by: 'yosef-gh', title: 'fix: guard the retry' },
+      { by: 'noah-gh', title: 'fix: guard the retry' },
       'beef',
       1_800_000_000,
     ]);
@@ -118,7 +132,7 @@ describe('the fix machine', () => {
     ].reduce((s, e) => moveFix(s, e as FixEvent), freshFix());
     expect([fixState(merged), merged.context.adopted, merged.context.sha, merged.context.by]).toEqual([
       'merged',
-      { by: 'yosef-gh', title: 'fix: guard the retry' },
+      { by: 'noah-gh', title: 'fix: guard the retry' },
       'c0de',
       'sara-gh',
     ]);

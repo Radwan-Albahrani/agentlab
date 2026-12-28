@@ -11,7 +11,15 @@ import { Context, Effect, Layer } from 'effect';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Failed, isObject, stamp, Util, type UtilApi } from './util.ts';
-import { channelsFile, dataOf, DEFAULT_PATH, parseToml, stateFile, type Cluster } from './utils/cluster.ts';
+import {
+  channelsFile,
+  dataOf,
+  DEFAULT_PATH,
+  parseToml,
+  stateFile,
+  tailnetFile,
+  type Cluster,
+} from './utils/cluster.ts';
 
 export {
   agent,
@@ -135,11 +143,13 @@ export class Config extends Context.Service<Config, ConfigApi>()('agentlab/Confi
       previous: Record<string, number> = {},
       state?: CompanionState,
       channels?: ChannelsState,
+      served?: Record<string, number>,
     ): Effect.Effect<Cluster, Failed> =>
       Effect.try({
         try: () =>
           resolveCluster(raw, {
             previous,
+            ...(served ? { served } : {}),
             ...(state ? { state } : {}),
             ...(channels ? { channels } : {}),
             ramBytes: () => host.ramBytes(),
@@ -158,7 +168,15 @@ export class Config extends Context.Service<Config, ConfigApi>()('agentlab/Confi
         );
         const data = dataOf(raw);
         const previous = previousSubnets(yield* util.loadJson(join(data, 'rendered', 'cluster.json')));
-        return yield* resolve(raw, previous, yield* loadState(data), yield* loadChannels(data));
+        const tailnet = yield* util.loadJson(tailnetFile(data));
+        const served = isObject(tailnet) && isObject(tailnet['served']) ? tailnet['served'] : {};
+        return yield* resolve(
+          raw,
+          previous,
+          yield* loadState(data),
+          yield* loadChannels(data),
+          served as Record<string, number>,
+        );
       });
 
     return {

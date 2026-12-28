@@ -2,6 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import { Button, Sheet, SheetContent, SheetTitle } from 'liquid-glass-ui-sdk';
 import { font, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
 import { useSyncExternalStore, type ReactNode } from 'react';
+import { useTyping } from './hooks/useKeyboardUp';
 import { useWide } from './hooks/useMedia';
 import { DeskDialog } from './DeskDialog';
 
@@ -52,6 +53,8 @@ export function FormSheet({
   danger,
   onSubmit,
   onCancel,
+  initialFocus = 'textarea, input',
+  roomy,
   children,
 }: {
   open: boolean;
@@ -65,10 +68,15 @@ export function FormSheet({
   onSubmit: () => void;
   /** Asked before closing with something typed: resolve false to stay. */
   onCancel?: () => void;
+  /** What is focused as it opens: a phone's keyboard comes up for a field, so a sheet of choices names a choice. */
+  initialFocus?: string;
+  /** A wide dialog on a desktop, for a long text. */
+  roomy?: boolean;
   children: ReactNode;
 }) {
   const wide = useWide();
-  const cover = useSyncExternalStore(watchViewport, keyboardCover, () => 0);
+  const covered = useSyncExternalStore(watchViewport, keyboardCover, () => 0);
+  const cover = useTyping() ? covered : 0;
   const cancel = () => {
     if (onCancel) onCancel();
     else onOpenChange(false);
@@ -80,8 +88,8 @@ export function FormSheet({
         onOpenChange={onOpenChange}
         onClose={cancel}
         title={title}
-        width="sm"
-        initialFocus="textarea, input"
+        width={roomy ? 'lg' : 'sm'}
+        initialFocus={initialFocus}
         onSubmit={(e) => {
           e.preventDefault();
           if (canSubmit && !busy) onSubmit();
@@ -105,7 +113,7 @@ export function FormSheet({
       {/* with the keyboard up, the whole sheet fits above it: its fields and its button stay in sight */}
       <SheetContent
         material="solid"
-        initialFocus="textarea, input"
+        initialFocus={initialFocus}
         data-perf="sheet"
         style={cover ? { height: `calc(100dvh - ${cover}px - 56px)`, marginBottom: cover + 8 } : undefined}
       >

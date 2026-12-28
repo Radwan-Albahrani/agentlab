@@ -20,13 +20,21 @@ import { Runner } from '@/core/runner.ts';
 import { Transaction } from '@/core/transaction.ts';
 import {
   AgentLinkCallsService,
+  AgentLinkChatsService,
   AgentLinkController,
   AgentLinkOptions,
   AgentLinkService,
   type LinkOptions,
   type LinksApi,
 } from '@/features/agent-link/index.ts';
-import { BoardsAccessService, BoardsController, BoardsEditService, BoardsService } from '@/features/boards/index.ts';
+import {
+  BoardsAccessService,
+  BoardsController,
+  BoardsEditService,
+  BoardsHomeService,
+  BoardsService,
+} from '@/features/boards/index.ts';
+import { BuildsDocketLayer, BuildsOptions, BuildsService, type BuildsSettings } from '@/features/builds/index.ts';
 import {
   CommentsController,
   CommentsEditService,
@@ -74,6 +82,7 @@ import {
 } from '@/features/runs/index.ts';
 
 const CLUSTER_CHECK_MS = 5000; // a new or removed agent is dialled or dropped this soon
+const BUILDS_CLEAN_MS = 3_600_000; // shared builds unused too long go, within the hour
 
 // The service's settings, from its environment (agentctl renders them into the docket container).
 export interface Env {
@@ -81,6 +90,7 @@ export interface Env {
   db: string; // <DOCKET_DATA>/docket.db: <data>/docket mounted at /data
   files: string; // <DOCKET_DATA>/files: uploads and the Linear file cache
   secrets: string; // <data>/secrets/docket: links/<agent>.key, linear/<board>.key
+  builds: string; // <data>/builds: shared builds' files
   cluster: string; // cluster.json
   gateKey: string; // the gate's session.key: proofs are checked with it
   hub: string; // the hub on network agentlab-docket, for notify
@@ -103,6 +113,7 @@ export function readEnv(env: Record<string, string | undefined> = process.env): 
     db: `${env['DOCKET_DATA'] ?? '/data'}/docket.db`,
     files: `${env['DOCKET_DATA'] ?? '/data'}/files`,
     secrets: env['DOCKET_SECRETS'] ?? '/secrets',
+    builds: env['DOCKET_BUILDS'] ?? '/builds',
     cluster: env['AGENTLAB_CLUSTER'] ?? '/etc/agentlab/cluster.json',
     gateKey: env['DOCKET_GATE_KEY'] ?? '/gate/session.key',
     hub: env['DOCKET_HUB'] ?? 'http://hub:8081', // the hub's internal port, where it hears Docket's notices
@@ -141,9 +152,11 @@ const runsMentionsPort = Layer.effect(
   Effect.map(MentionsViewService, (m) => RunsMentionsService.make({ retrying: m.retrying })),
 );
 
-// What the service is set up with beside its edge: how it dials its agents, and where the hub hears of notices.
+// What the service is set up with beside its edge: how it dials its agents, where shared builds are kept, and where the
+// hub hears of notices.
 export interface DocketSettings {
   link: LinkOptions;
+  builds: BuildsSettings;
   hub: string;
 }
 
@@ -169,20 +182,22 @@ export const docketOf = (base: Base, jobs: DocketJobsApi, edge: Layer.Layer<Edge
     Layer.provideMerge(InboxPortsLayer),
     Layer.provideMerge(comments),
   );
-  const issueEdits = Layer.mergeAll(IssuesEditService.layer, IssuesReadService.layer).pipe(Layer.provideMerge(lower));
+  const home = BoardsHomeService.layer.pipe(Layer.provideMerge(PeoplePortsLayer), Layer.provideMerge(lower));
+  const issueEdits = Layer.mergeAll(IssuesEditService.layer, IssuesReadService.layer).pipe(Layer.provideMerge(home));
   const boardReads = IssuesBoardReadService.layer.pipe(Layer.provideMerge(issueEdits));
   const files = FilesService.layer.pipe(Layer.provideMerge(boardReads));
   const boardsEdit = BoardsEditService.layer.pipe(
-    Layer.provideMerge(Layer.mergeAll(IssuesPortsLayer, FilesPortsLayer, PeoplePortsLayer)),
+    Layer.provideMerge(Layer.mergeAll(IssuesPortsLayer, FilesPortsLayer)),
     Layer.provideMerge(files),
   );
   const commentsEdit = CommentsEditService.layer.pipe(Layer.provideMerge(boardsEdit));
   const reports = MentionReportLayer.pipe(Layer.provideMerge(commentsEdit));
   // the agents' MCP server, over which the links dial and the calls to the agents are made
   const runs = RunsDocketLayer.pipe(Layer.provideMerge(reports));
-  const links = AgentLinkCallsService.layer.pipe(
+  const links = Layer.mergeAll(AgentLinkCallsService.layer, AgentLinkChatsService.layer).pipe(
     Layer.provideMerge(AgentLinkService.layer.pipe(Layer.provide(Layer.succeed(AgentLinkOptions, settings.link)))),
     Layer.provideMerge(Layer.mergeAll(DocketMcpMcp.layer, DocketMcpService.layer)),
+    Layer.provideMerge(BuildsDocketLayer.pipe(Layer.provide(Layer.succeed(BuildsOptions, settings.builds)))),
     Layer.provideMerge(runs),
   );
   return Layer.mergeAll(
@@ -269,6 +284,7 @@ export const workersOf = (attempt: <A, E>(work: Effect.Effect<A, E, Docket>) => 
       linear((j) => j.repair(board, (done, total) => Effect.promise(() => progress(done, total)))),
     linearResync: (board) => linear((j) => j.resync(board)),
     runStuck: (runId) => runs((j) => j.runStuck(runId)),
+    chatCards: () => attempt(Effect.flatMap(Effect.service(AgentLinkChatsService), (c) => c.sweep)),
   };
 };
 
@@ -315,7 +331,11 @@ const program = Effect.gen(function* docketProgram() {
   const runtime = ManagedRuntime.make(
     Layer.mergeAll(
       ChangesFeed.layer(db.$client),
-      docketOf(base, queue.jobs, edgeOf(env.files, env.secrets), { link, hub: env.hub }),
+      docketOf(base, queue.jobs, edgeOf(env.files, env.secrets), {
+        link,
+        builds: { dir: env.builds, secrets: env.secrets },
+        hub: env.hub,
+      }),
     ),
   );
   const attempt = async <A, E>(work: Effect.Effect<A, E, Docket>): Promise<A> => {
@@ -323,9 +343,10 @@ const program = Effect.gen(function* docketProgram() {
     if (Exit.isSuccess(exit)) return exit.value;
     throw Cause.squash(exit.cause);
   };
-  const { feed, links, linear, stuck } = yield* Effect.promise(() =>
+  const { builds, feed, links, linear, stuck } = yield* Effect.promise(() =>
     runtime.runPromise(
       Effect.all({
+        builds: Effect.service(BuildsService),
         feed: Effect.service(ChangesFeed),
         links: Effect.service(AgentLinkService),
         linear: Effect.service(LinearJobs),
@@ -334,9 +355,14 @@ const program = Effect.gen(function* docketProgram() {
     ),
   );
   yield* queue.work(workersOf(attempt));
+  yield* queue.schedule;
   const recovered = yield* queue.recover;
   if (recovered.length) log.info(`stopped by a restart, back in line: ${recovered.join(', ')}`);
   yield* Effect.promise(() => attempt(linear.start));
+  yield* builds.start;
+  const cleaning = every(BUILDS_CLEAN_MS, () => {
+    runtime.runFork(builds.clean());
+  });
   links.sync(cluster.get());
   const watch = every(CLUSTER_CHECK_MS, () => {
     links.sync(cluster.get());
@@ -360,6 +386,8 @@ const program = Effect.gen(function* docketProgram() {
   yield* Effect.addFinalizer(() =>
     Effect.promise(async () => {
       watch.cancel();
+      cleaning.cancel();
+      await Effect.runPromise(builds.close);
       await Effect.runPromise(Fiber.interrupt(runsFollowed));
       await runtime.dispose();
       links.stop();

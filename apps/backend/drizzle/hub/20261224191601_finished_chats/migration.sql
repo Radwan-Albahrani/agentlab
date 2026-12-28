@@ -1,0 +1,1 @@
+ALTER TABLE `bark_devices` ADD `finished` text DEFAULT 'every' NOT NULL;

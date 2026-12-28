@@ -3,11 +3,14 @@
 // Every call carries the agent's Accounts key (agentctl's <data>/secrets/accounts/<agent>.key), which only the hub and
 // the gate have: the agent's companions reach :8790 too. The hub scopes each call to the agent's owner before it
 // makes it.
+import { ChatCleanup } from './chat-cleanup.ts';
 import { Tool } from './docket-model.ts';
 import { KeepaliveSave, KeepaliveView } from './keepalive.ts';
 import { ModelSettings, ModelsView } from './models.ts';
+import { QaKitAct, QaKitNow, QaKits } from './qa-kits.ts';
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
+import { T3_CHOICES } from './t3-connect-rules.ts';
 import { fromWireSeconds, fromWireSecondsOrNull } from './wire-time.ts';
 
 export const PORT = 8790;
@@ -140,6 +143,10 @@ export const CodeIndexHealth = z.object({
 });
 export type CodeIndexHealth = z.infer<typeof CodeIndexHealth>;
 
+// How an agent is linked to T3 Connect (`t3 connect status`'s linkMode): with a tunnel, or for notifications only
+export const T3_LINK_MODES = ['managed', 'publish_only'] as const;
+export type T3LinkMode = (typeof T3_LINK_MODES)[number];
+
 // What the hub shows on the agent's card; anyone who sees the agent sees this (no names of what it works on).
 export const Summary = z.object({
   agent: z.string(),
@@ -161,7 +168,16 @@ export const Summary = z.object({
   t3Update: z.object({ installed: z.string(), running: z.string(), since: z.number() }).nullable(),
   // T3 Connect (T3's cloud relay, which skips the gate): on now, whether the cluster allows it, and how many of its
   // devices were revoked; null before the agent's watch reported (default: an agent on an image from before it)
-  t3Connect: z.object({ on: z.boolean(), allowed: z.boolean(), revoked: z.number().int() }).nullable().default(null),
+  // relink: the kind of link T3 dropped while the cluster had it off, to make again now it is allowed
+  t3Connect: z
+    .object({
+      on: z.boolean(),
+      allowed: z.boolean(),
+      revoked: z.number().int(),
+      relink: z.enum(T3_LINK_MODES).nullable().default(null),
+    })
+    .nullable()
+    .default(null),
   // its CLIs' updates that failed their check and were rolled back (default: an agent on an image from before them)
   toolsHeld: z
     .array(
@@ -272,6 +288,24 @@ export type AgentCompanion = AgentCompanions['companions'][number];
 
 const Message = z.object({ message: z.string() }); // '' when it simply worked
 
+// The owner's link of this agent to T3 Connect. url, code and screen are the running sign-in's, the owner's alone.
+export const T3Link = z.object({
+  allowed: z.enum(T3_CHOICES), // what this agent may use it for
+  // restarting: signed in, linked once T3 restarts (which waits for running chats)
+  state: z.enum(['off', 'none', 'waiting', 'restarting', 'connected', 'failed']),
+  mode: z.enum(T3_LINK_MODES).nullable(), // how it is linked
+  url: z.string(),
+  code: z.string(),
+  screen: z.string(),
+});
+export type T3Link = z.infer<typeof T3Link>;
+
+export const T3LinkAct = z.object({
+  action: z.enum(['connect', 'cancel', 'disconnect']),
+  how: z.enum(['publish', 'remote']).default('publish'),
+});
+export type T3LinkAct = z.input<typeof T3LinkAct>;
+
 // A pairing link for a browser or the T3 app, or why none can be made.
 export const PairLink = z.discriminatedUnion('available', [
   z.object({
@@ -304,6 +338,12 @@ export const accounts = {
     output: z.union([Flow, LoginState]),
   }),
   summary: call({ method: 'GET', path: '/api/summary', input: z.object({}), output: Summary }),
+  t3Link: call({ method: 'GET', path: '/api/t3-connect', input: z.object({}), output: T3Link }),
+  t3LinkAct: call({ method: 'POST', path: '/api/t3-connect', input: T3LinkAct, output: Message }),
+  // the owner's repositories with their QA kits, and Make or Stop on one (message: '' when done, else why not)
+  qaKits: call({ method: 'GET', path: '/api/qa-kits', input: z.object({}), output: QaKits }),
+  qaKitNow: call({ method: 'GET', path: '/api/qa-kits/now', input: z.object({}), output: QaKitNow }),
+  qaKitAct: call({ method: 'POST', path: '/api/qa-kits', input: QaKitAct, output: Message }),
   onboarding: call({ method: 'GET', path: '/api/onboarding', input: z.object({}), output: Onboarding }),
   // 409 until an AI sign-in is there
   finishOnboarding: call({ method: 'POST', path: '/api/onboarding/finish', input: z.object({}), output: Onboarding }),
@@ -338,6 +378,9 @@ export const accounts = {
   models: call({ method: 'GET', path: '/api/models', input: z.object({}), output: ModelsView }),
   // the owner's model settings, saved whole (Token efficiency mode, what each kind of work uses, the pinned tiers)
   saveModels: call({ method: 'POST', path: '/api/models', input: ModelSettings, output: ModelsView }),
+  // what the chat cleanup does with each kind of chat (nothing until the owner says), saved whole
+  chatCleanup: call({ method: 'GET', path: '/api/chat-cleanup', input: z.object({}), output: ChatCleanup }),
+  saveChatCleanup: call({ method: 'POST', path: '/api/chat-cleanup', input: ChatCleanup, output: ChatCleanup }),
   // keeping each signed-in provider's usage window running (off unless the owner turns it on), and the switch saved
   keepalive: call({ method: 'GET', path: '/api/keepalive', input: z.object({}), output: KeepaliveView }),
   saveKeepalive: call({ method: 'POST', path: '/api/keepalive', input: KeepaliveSave, output: KeepaliveView }),

@@ -27,6 +27,7 @@ const env = testEnv(root, {
 });
 const up = new Upstream();
 up.agentsRoot = join(root, 'agents');
+up.renderedRoot = root;
 // the host's watcher keeps looking, so a long run never finds it down (ALIVE_WITHIN)
 setInterval(() => {
   up.usage.at = Date.now();

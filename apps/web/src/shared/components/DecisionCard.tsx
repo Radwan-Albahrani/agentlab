@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { Button, Icon } from 'liquid-glass-ui-sdk';
+import { Button, Icon, SwitchRow } from 'liquid-glass-ui-sdk';
 import { colors, font, media, radius, size, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
 import { useId, useState, type ReactNode } from 'react';
 import { Markdown, SlackText } from './Markdown';
@@ -88,6 +88,10 @@ const styles = stylex.create({
   error: { margin: 0, fontSize: type.footnote, color: colors.bad },
   // Change…: one line back to the companion
   change: { display: 'grid', gap: space.sm },
+  // a line of its own among the actions
+  line: { display: 'flex', flexBasis: '100%' },
+  // a choice that goes with the change, in a well like the field's
+  option: { borderRadius: radius.sm, backgroundColor: colors.sunk, overflow: 'hidden' },
   field: {
     width: '100%',
     boxSizing: 'border-box',
@@ -125,6 +129,14 @@ export interface DecisionCardProps {
   out: string;
   /** `out` is a question put to you: it is labelled "Asks" and the answer is typed right in the card (onSubmitChange). */
   asks?: boolean;
+  /** What `out` is, when it neither goes out nor asks: "Plan". */
+  label?: string;
+  /** A change may take a few lines (2,000 characters); else it is one short line. */
+  longChange?: boolean;
+  /** A change can ask for the strongest model: a switch under the field. */
+  offersStrongest?: boolean;
+  /** A choice that goes with the yes, above the buttons. */
+  option?: ReactNode;
   /** It goes out to Slack, written in Slack's markup: drawn as Slack draws it. Else it is Markdown. */
   slack?: boolean;
   yes: string;
@@ -136,7 +148,7 @@ export interface DecisionCardProps {
   onDecline: () => void;
   onChange: () => void;
   onCancelChange: () => void;
-  onSubmitChange: (text: string) => void;
+  onSubmitChange: (text: string, strongest?: boolean) => void;
   onRetry: () => void;
   /** A desktop shows the keys that decide it. */
   keys?: boolean;
@@ -149,6 +161,7 @@ export interface DecisionCardProps {
 export function DecisionCard(p: DecisionCardProps) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
+  const [strongest, setStrongest] = useState(false);
   const field = useId();
   const long = p.out.length > 280 || p.out.split('\n').length > 6;
   const busy = p.state === 'sending' || p.state === 'submitting';
@@ -168,7 +181,7 @@ export function DecisionCard(p: DecisionCardProps) {
       <h3 {...stylex.props(styles.title)}>{p.title}</h3>
       {p.out && (
         <>
-          <span {...stylex.props(styles.outLabel)}>{p.asks ? 'Asks' : 'Goes out'}</span>
+          <span {...stylex.props(styles.outLabel)}>{p.label ?? (p.asks ? 'Asks' : 'Goes out')}</span>
           <blockquote {...stylex.props(styles.out, open && styles.outOpen)}>
             {p.slack ? <SlackText text={p.out} /> : <Markdown text={p.out} />}
             {long && !open && <span aria-hidden {...stylex.props(styles.fade)} />}
@@ -239,25 +252,54 @@ export function DecisionCard(p: DecisionCardProps) {
           {...stylex.props(styles.change)}
           onSubmit={(e) => {
             e.preventDefault();
-            if (text.trim()) p.onSubmitChange(text.trim());
+            if (text.trim()) p.onSubmitChange(text.trim(), strongest);
           }}
         >
           <label htmlFor={field} {...stylex.props(styles.outLabel)}>
             What to change
           </label>
-          <input
-            id={field}
-            // eslint-disable-next-line jsx-a11y/no-autofocus -- the field is what Change… opened
-            autoFocus
-            enterKeyHint="send"
-            maxLength={500}
-            placeholder="Shorter, and mention the release date"
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-            }}
-            {...stylex.props(styles.field)}
-          />
+          {p.longChange ? (
+            <textarea
+              id={field}
+              // eslint-disable-next-line jsx-a11y/no-autofocus -- the field is what Change… opened
+              autoFocus
+              maxLength={2000}
+              placeholder="What should be different, and why"
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit();
+              }}
+              {...stylex.props(styles.field, styles.answer)}
+            />
+          ) : (
+            <input
+              id={field}
+              // eslint-disable-next-line jsx-a11y/no-autofocus -- the field is what Change… opened
+              autoFocus
+              enterKeyHint="send"
+              maxLength={500}
+              placeholder="Shorter, and mention the release date"
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+              }}
+              {...stylex.props(styles.field)}
+            />
+          )}
+          {p.offersStrongest && (
+            <div {...stylex.props(styles.option)}>
+              <SwitchRow
+                icon={<Icon name="sparkle" />}
+                title="Use the strongest model"
+                wrap
+                checked={strongest}
+                onCheckedChange={setStrongest}
+              />
+            </div>
+          )}
           <div {...stylex.props(styles.actions)}>
             <Button type="submit" variant="filled" loading={p.state === 'submitting'} disabled={!text.trim()}>
               Send change
@@ -269,6 +311,7 @@ export function DecisionCard(p: DecisionCardProps) {
         </form>
       ) : (
         <div {...stylex.props(styles.actions)}>
+          {p.option && p.state === 'waiting' && <div {...stylex.props(styles.line)}>{p.option}</div>}
           {p.state === 'failed' ? (
             <Button variant="filled" onClick={p.onRetry}>
               Try again

@@ -33,9 +33,9 @@ import { readSync } from '#tests/support/t3/read.ts';
 const DDL = `
 create table projection_projects (project_id text primary key, title text, workspace_root text, deleted_at text);
 create table orchestration_v2_projection_threads (thread_id text primary key, project_id text, title text,
-  runtime_mode text, created_at text, updated_at text, deleted_at text, payload_json text not null);
+  runtime_mode text, created_at text, updated_at text, archived_at text, deleted_at text, payload_json text not null);
 create table orchestration_v2_projection_runs (run_id text primary key, thread_id text not null, status text,
-  requested_at text, completed_at text);
+  requested_at text, completed_at text, payload_json text);
 create table orchestration_v2_projection_messages (message_id text primary key, thread_id text not null, run_id text,
   role text, streaming integer, created_at text, payload_json text not null);
 create table orchestration_v2_projection_runtime_requests (runtime_request_id text primary key, thread_id text not null,
@@ -83,7 +83,7 @@ beforeAll(() => {
     null,
     JSON.stringify({ lineage: { parentThreadId: 'lead', relationshipToParent: 'subagent' } }),
   );
-  const run = db.prepare('insert into orchestration_v2_projection_runs values (?, ?, ?, ?, ?)');
+  const run = db.prepare('insert into orchestration_v2_projection_runs values (?, ?, ?, ?, ?, null)');
   run.run('r1', 'lead', 'running', null, null);
   run.run('r2', 'w1', 'completed', null, '2026-11-04T11:00:00.000Z');
   run.run('r3', 'old', 'interrupted', null, null);

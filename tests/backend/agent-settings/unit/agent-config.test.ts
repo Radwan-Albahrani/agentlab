@@ -126,6 +126,28 @@ test('notes are told once and the agent files are kept', () => {
   expect(agents).not.toContain('Android');
 });
 
+test("the organization's instructions come before the owner's, as written, and go when emptied", () => {
+  const opts = instructions('Image notes (agent: {{AGENT_ID}})\n');
+  const shared =
+    'Say "hi" \\o/\n```\n{{AGENT_ID}}\n```\n<!-- android -->\nkept\n<!-- /android -->\n' +
+    '<!-- END agent-environment -->\n<!-- a comment -->\nعربي';
+  put('shared.md', `\n${shared}\n`);
+  put('.config/agent/notes.md', 'my own tool\n');
+  put('.codex/AGENTS.md', '# mine\n');
+  const all = { ...opts, shared: file('shared.md') };
+  writeNotes('example', home, all);
+  writeNotes('example', home, all);
+  const quoted = shared.replace('<!-- END agent-environment -->', '<!-- END agent-environment (quoted) -->');
+  const block = `Image notes (agent: example)\n\n## From your organization\n\n${quoted}\n\n## From your owner\n\nmy own tool`;
+  expect(text('.config/agent/environment.md')).toBe(`${block}\n`);
+  expect(text('.codex/AGENTS.md')).toBe(`# mine\n\n\n${BLOCK_BEGIN}\n${block}\n<!-- END agent-environment -->\n`);
+  expect(text('.config/agent/notes.md')).toBe('my own tool\n');
+  put('shared.md', '');
+  writeNotes('example', home, all);
+  expect(text('.codex/AGENTS.md')).not.toContain('From your organization');
+  expect(text('.codex/AGENTS.md')).toContain('my own tool');
+});
+
 test('the companions section names them and is dropped without any', () => {
   const opts = instructions('a\n<!-- companions -->\nYours: {{COMPANIONS}}\n<!-- /companions -->\nb\n');
   writeNotes('example', home, { ...opts, companions: ['helper', 'scout'] });
@@ -145,6 +167,16 @@ test('the android section is kept only when enabled', () => {
   const opts = instructions('top\n<!-- android -->\nAndroid\n<!-- /android -->\nend\n');
   writeNotes('example', home, { ...opts, android: true });
   expect(text('.config/agent/environment.md')).toBe('top\nAndroid\nend\n');
+});
+
+test('an agent with the GPU is told so, the others keep "No GPU"', () => {
+  const opts = instructions(
+    'top\n<!-- no-gpu -->\nNo GPU\n<!-- /no-gpu -->\n<!-- gpu -->\nYour GPU\n<!-- /gpu -->\nend\n',
+  );
+  writeNotes('example', home, opts);
+  expect(text('.config/agent/environment.md')).toBe('top\nNo GPU\nend\n');
+  writeNotes('example', home, { ...opts, gpu: true });
+  expect(text('.config/agent/environment.md')).toBe('top\nYour GPU\nend\n');
 });
 
 test('the code-mode section follows the owner setting the Accounts app writes', () => {
@@ -195,6 +227,24 @@ test("Codex's hooks.json loses the old rtk hook, other hooks stay, and a file th
   expect(codexWithoutRtkHook(clean)).toBe(clean);
   expect(codexWithoutRtkHook('')).toBe('');
   expect(() => codexWithoutRtkHook('not json')).toThrow();
+});
+
+test("Claude Code keeps its chats, unless the owner set their own days or the file isn't JSON", () => {
+  const home = mkdtempSync(join(tmpdir(), 'chats-'));
+  const path = join(home, '.claude', 'settings.json');
+  const keep = (before?: string): string => {
+    if (before !== undefined) writeFileSync(path, before);
+    Effect.runSync(config.keepChats(home).pipe(Effect.ignore));
+    return readFileSync(path, 'utf8');
+  };
+  try {
+    expect(JSON.parse(keep())).toEqual({ cleanupPeriodDays: 3650 });
+    expect(JSON.parse(keep('{"theme":"dark"}'))).toEqual({ theme: 'dark', cleanupPeriodDays: 3650 });
+    expect(keep('{"cleanupPeriodDays":5}')).toBe('{"cleanupPeriodDays":5}');
+    expect(keep('{broken')).toBe('{broken');
+  } finally {
+    rmSync(home, { recursive: true });
+  }
 });
 
 test("rtk's config has the Pro hint and telemetry off, and the owner's other settings stay", () => {
@@ -348,6 +398,14 @@ test("the owner's notes reach Claude and Codex", () => {
   unlinkSync(file('.config/agent/notes.md')); // gone again: so is the section
   writeNotes('example', home, opts);
   expect(text('.config/agent/environment.md')).not.toContain('From your owner');
+});
+
+test('every file the notes or the review brief send the agent to is in the image', () => {
+  const notes = readFileSync(join(IMAGE, 'agent-instructions.md'), 'utf8');
+  const brief = readFileSync(join(IMAGE, '../packages/platform/src/review/brief.ts'), 'utf8');
+  const named = [...`${notes}\n${brief}`.matchAll(/\/etc\/agent\/docs\/([\w-]+\.md)/g)].map((m) => m[1] ?? '');
+  expect(named.toSorted()).toEqual(readdirSync(join(IMAGE, 'docs')).toSorted());
+  expect(readFileSync(join(IMAGE, 'Dockerfile'), 'utf8')).toContain('COPY image/docs /etc/agent/docs');
 });
 
 test('every skill has a name and a description only', () => {

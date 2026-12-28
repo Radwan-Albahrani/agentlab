@@ -13,25 +13,40 @@ import { wireSeconds } from '@agentlab/core/wire-time';
 import { activityToWire, worktreeUseToWire } from '@agentlab/core/runtime';
 import type { Activity, Project, ThreadIssue, WatchAsk, Watched, WorktreeUse } from '@agentlab/core/runtime';
 import type { NoticeAsk, NoticeSent, ProjectChat, T3Refused, T3Unreachable } from '@agentlab/t3';
+import { statSync } from 'node:fs';
 import { asScalarString as str } from '@agentlab/platform/utils/json';
 import { REVIEW_MARK } from '@agentlab/platform/review/brief';
 import { Context, Effect, Layer } from 'effect';
 import { AgentCtx } from '@/core/agent-ctx.ts';
+import { Database } from '@/core/database.ts';
 import { ChatsRepository } from './repository.ts';
 import { ChatsRuntimeHost } from './utils/hosts.ts';
 import { pauseClosed } from './utils/pause.ts';
 
 export const CHANGED_EVERY_MS = 500; // how often a held `wait` reads the chats it holds for
+const WROTE_EVERY_MS = 250; // how often a held `changed` looks at the database files
+const ACTIVITY_KEPT_MS = 30_000; // how long an answer about a T3 nobody wrote to is given again (its windows move on)
+const SETTLED_MS = 2_000; // a write this recent may still be on its way into what a read sees: that answer is not kept
 const REFUSALS_KEPT = 20; // a review chat's latest guard refusals
+
+// A SQLite database's files as they last changed.
+const stamp = (path: string): string =>
+  [path, `${path}-wal`]
+    .map((f) => statSync(f, { throwIfNoEntry: false }))
+    .map((f) => (f ? `${f.size}:${f.mtimeMs}` : ''))
+    .join(' ');
 const CHATS_KEPT = 200; // the review chats whose refusals are kept
 
 // What it answers keeps the wire's seconds (the controller turns the asks' waitS into ms), whatever the app holds in ms.
 export interface RuntimeApi {
   activity: Effect.Effect<Activity, T3Unreachable>;
   watch(ask: WatchAsk): Effect.Effect<Watched, T3Unreachable>;
+  // the state of T3's and the Accounts app's databases once it differs from `seen`, or after waitMs
+  wrote(seen: string, waitMs: number): Effect.Effect<string>;
   busy: Effect.Effect<boolean, T3Unreachable>;
   inflight: Effect.Effect<[string, string][], T3Unreachable>;
   worktrees: Effect.Effect<{ known: boolean; trees: Record<string, WorktreeUse> }, T3Unreachable>;
+  sessions: Effect.Effect<{ known: boolean; sessions: string[]; own: string[]; helpers: string[] }, T3Unreachable>;
   notice(ask: NoticeAsk): Effect.Effect<NoticeSent, T3Unreachable | T3Refused>;
   projects: Effect.Effect<Project[], T3Unreachable>;
   addProject(title: string, path: string): Effect.Effect<void, T3Unreachable | T3Refused>;
@@ -62,16 +77,32 @@ export class ChatsRuntimeService extends Context.Service<ChatsRuntimeService, Ru
   {
     make: Effect.gen(function* chatsRuntime() {
       const ctx = yield* AgentCtx;
+      const db = yield* Database;
       const { cancelled } = yield* ChatsRuntimeHost;
       const repo = yield* ChatsRepository;
       const t3 = () => ctx.t3.client(); // per call: a test that moves T3 is followed
       const refusals = new Map<string, [number, string][]>(); // by chat, oldest first
+      let told: { state: string; atMs: number; activity: Activity } | undefined; // the last answer, and T3's files then
       const service: RuntimeApi = {
-        activity: Effect.map(
-          Effect.suspend(() => t3().live),
-          activityToWire,
-        ),
+        activity: Effect.gen(function* kept() {
+          const askedAt = Date.now();
+          const { state, atMs } = yield* t3().lastWrite; // before the read: a write during it is another state
+          if (told?.state === state && askedAt - told.atMs < ACTIVITY_KEPT_MS) return told.activity;
+          const activity = activityToWire(yield* t3().live);
+          told = askedAt - atMs > SETTLED_MS ? { state, atMs: askedAt, activity } : undefined;
+          return activity;
+        }),
         watch: (ask) => t3().watched(ask),
+        wrote: (seen, waitMs) =>
+          Effect.gen(function* waiting() {
+            const until = Date.now() + waitMs;
+            for (;;) {
+              // notes to the owner are kept in the Accounts app's own database
+              const state = `${(yield* t3().lastWrite).state} ${stamp(db.$client.filename)}`;
+              if (state !== seen || Date.now() >= until) return state;
+              yield* Effect.sleep(WROTE_EVERY_MS);
+            }
+          }),
         busy: Effect.suspend(() => t3().busy),
         inflight: Effect.suspend(() => t3().inflight),
         worktrees: Effect.map(
@@ -79,6 +110,15 @@ export class ChatsRuntimeService extends Context.Service<ChatsRuntimeService, Ru
           (trees) => ({
             known: trees !== undefined,
             trees: Object.fromEntries([...(trees ?? [])].map(([path, use]) => [path, worktreeUseToWire(use)])),
+          }),
+        ),
+        sessions: Effect.map(
+          Effect.suspend(() => t3().sessions),
+          (found) => ({
+            known: found !== undefined,
+            sessions: found?.all ?? [],
+            own: found?.own ?? [],
+            helpers: found?.helpers ?? [],
           }),
         ),
         notice: (ask) => t3().notice(ask),
@@ -98,16 +138,7 @@ export class ChatsRuntimeService extends Context.Service<ChatsRuntimeService, Ru
             ),
             open,
           })),
-        changed: (chats, waitMs) =>
-          Effect.gen(function* look() {
-            const first = JSON.stringify(yield* t3().chats(chats));
-            const until = Date.now() + waitMs;
-            while (Date.now() < until) {
-              yield* Effect.sleep(CHANGED_EVERY_MS);
-              if (JSON.stringify(yield* t3().chats(chats)) !== first) return true;
-            }
-            return false;
-          }),
+        changed: (chats, waitMs) => t3().chatsChange(chats, waitMs, CHANGED_EVERY_MS),
         record: (thread) =>
           Effect.flatMap(t3().record(thread), ({ ended, ...rest }) =>
             Effect.map(

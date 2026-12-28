@@ -1,17 +1,17 @@
 // What the cleanup finds in an agent's folders and removes: idle worktrees (by the agent's T3), rebuildable folders in
-// scratch projects, old Turborepo cache entries, old agent transcripts. The agent's folders are walked through open folder
+// scratch projects, old Turborepo cache entries. The agent's folders are walked through open folder
 // handles: a link it planted (a symlinked .claude, a .turbo/cache pointing at /etc) is never followed, and `clear` reopens
 // each path the same way before removing it.
 import { existsSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
-import { MAX_DEPTH, type SafeFolder } from '@agentlab/platform/files/safe';
+import type { SafeFolder } from '@agentlab/platform/files/safe';
 import { runtime } from '@agentlab/core/runtime';
 import { Context, Effect, Layer } from 'effect';
 import { askAccounts } from '@/core/accounts-client.ts';
 import { HostContext, type Host } from '@/core/host-context.ts';
 import { DAY_MS, HOUR_MS } from '@agentlab/platform/utils/time';
 import { inMs, T3_TREES } from './utils/hostagent.ts';
-import { ORPHAN_DAYS, SCRATCH_DAYS, SETTLED_HOURS, TRANSCRIPT_DAYS, TRANSCRIPTS, TURBO_DAYS } from './utils/janitor.ts';
+import { ORPHAN_DAYS, SCRATCH_DAYS, SETTLED_HOURS, TURBO_DAYS } from './utils/janitor.ts';
 import { CleanupWalkService, type Walk } from './walk.service.ts';
 
 type Done = Map<string, number | null> | undefined;
@@ -36,8 +36,6 @@ export interface CleanupScan {
   // Turborepo cache entries (.turbo/cache) written `days` ago or more, in the agent's repos, worktrees and copies
   // (workspace and home): Turborepo never prunes its own cache.
   readonly turboEntries: (root: string, now?: number, days?: number, depth?: number) => Effect.Effect<string[]>;
-  // Claude's and Codex's session files not written for `days`.
-  readonly oldTranscripts: (root: string, now?: number, days?: number) => Effect.Effect<string[]>;
   // [paths, bytes freed] removing each (a folder with what is in it); every path is under the agent's folder `root`, and is
   // reopened from there part by part, never through a link. `dry` only counts, and never walks a folder: its size is the
   // storage page's last measure of it (`known`), or 0 when that didn't list it.
@@ -192,21 +190,6 @@ export class CleanupScanService extends Context.Service<CleanupScanService, Clea
         return out;
       });
 
-    const oldTranscripts: CleanupScan['oldTranscripts'] = (root, now = Date.now(), days = TRANSCRIPT_DAYS) =>
-      Effect.sync(() => {
-        const out: string[] = [];
-        for (const sub of TRANSCRIPTS) {
-          using folder = walk.open(root, sub);
-          if (!folder) continue;
-          walkFolders(folder, join(root, sub), MAX_DEPTH, (dir, path) => {
-            const files = dir.entries().filter((e) => !e.dir);
-            const old = new Set(olderIn(dir, now, days));
-            out.push(...files.filter((e) => old.has(e.name)).map((e) => join(path, e.name)));
-          });
-        }
-        return out;
-      });
-
     const clear: CleanupScan['clear'] = (root, paths, dry, known = () => undefined) =>
       Effect.sync((): [string[], number] => {
         let freed = 0;
@@ -237,7 +220,6 @@ export class CleanupScanService extends Context.Service<CleanupScanService, Clea
       idleWorktrees,
       staleBuilds,
       turboEntries,
-      oldTranscripts,
       clear,
       clearBuilds: (root, days = SCRATCH_DAYS, dry = false) =>
         Effect.flatMap(staleBuilds(root, Date.now(), days), (found) => clear(root, found, dry)),

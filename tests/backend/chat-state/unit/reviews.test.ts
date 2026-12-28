@@ -14,6 +14,7 @@ import { transition } from '#backend/src/features/reviews/utils/lifecycle.ts';
 import { keyOf, settled, state, type Task } from '#backend/src/features/tasks/index.ts';
 import { FakeGitHub, REPO } from '#tests/backend/support/companion/fakes/github.ts';
 import { askReview, holdReviews, type ReviewQueue } from '#tests/backend/support/companion/helpers-reviews.ts';
+import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 
 const CATCH_UP = 'chat-state-catch-up';
 let q: ReviewQueue;
@@ -34,6 +35,7 @@ beforeEach(async () => {
   COMP.markDone(CATCH_UP);
   spyOn(t3, 'startThread').mockResolvedValue(['T_REV1', '']);
   q = holdReviews();
+  spyOn(t3, 'snapshot').mockResolvedValue(aSnapshot('completed'));
 });
 
 async function started(

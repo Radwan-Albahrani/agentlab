@@ -1,7 +1,7 @@
 // An issue's changes: made, edited (each change in its history), moved between statuses, related, linked, archived, in
 // bulk and to another board. A change to an issue's assignee, status or archive also tells the pipeline (runs); one to
 // a linked issue goes to Linear. Each leaves what it touched consistent: the bulk change is one transaction.
-import type { toDocket } from '@agentlab/core/docket-link';
+import type { IssueBrief, toDocket } from '@agentlab/core/docket-link';
 import {
   actorKey,
   isClosedType,
@@ -12,6 +12,7 @@ import {
 } from '@agentlab/core/docket-model';
 import { Context, Effect, Layer } from 'effect';
 import type { z } from 'zod';
+import { oneLine } from '@agentlab/core/text-rules';
 import { Transaction } from '@/core/transaction.ts';
 import { newId } from '@/core/utils/ids.ts';
 import { DocketBase } from '@/core/docket-base.ts';
@@ -20,10 +21,13 @@ import { isRunning } from '@/core/utils/docket-runs.ts';
 import {
   BoardNotFound,
   BoardsAccessService,
+  BoardsHomeService,
   BoardsService,
   actorOf,
   cap,
+  ownAgentsBoard,
   whoKey,
+  type AgentWho,
   type BoardForbidden,
   type BoardRow,
   type StatusMissing,
@@ -33,27 +37,34 @@ import {
 } from '@/features/boards/index.ts';
 import { IssuesCompanionsService } from './companions.service.ts';
 import { PeopleService } from '@/features/people/index.ts';
-import { IssueForbidden, IssueNotFound, IssueRefused } from './errors.ts';
+import { IssueDeleted, IssueForbidden, IssueNotFound, IssueRefused } from './errors.ts';
 import { IssuesRepository } from './repository.ts';
 import { IssuesNoticesService } from './notices.service.ts';
 import { IssuesRunsService } from './runs.service.ts';
 import { IssuesService } from './service.ts';
+import { isChatUrl } from './utils/chat.ts';
 import { checkedPlain, FIELDS, isIssueId, said } from './utils/fields.ts';
 import { identifier } from './utils/identifier.ts';
 import { NO_LINK } from './utils/linear.ts';
 import { NEW_LABEL_COLOR, statusIn } from './utils/move.ts';
 import { prOf } from './utils/pr.ts';
 import { INVERSE, type RelationKind } from './utils/relations.ts';
-import { textOf } from './utils/text.ts';
+import { sameWords, textOf } from './utils/text.ts';
 import type { BulkValues, Field, Fields, IssueRow, IssueValues, MoveOutcome, NewIssue } from './utils/types.ts';
 
 type Split = z.output<(typeof toDocket)['split']['input']>;
+type Filed = z.output<(typeof toDocket)['file']['input']>;
 
 // What a change to an issue is refused with.
 type Refusal = IssueNotFound | IssueForbidden | IssueRefused | BoardNotFound | BoardForbidden;
 interface Picked {
   issue: IssueRow;
   board: BoardRow;
+}
+
+// Whether an agent's words count as its owner's: its own chat (a companion may relay others') on their agents' board.
+function speaksForOwner(who: AgentWho, board: BoardRow): boolean {
+  return !who.companion && ownAgentsBoard(who, board);
 }
 
 export class IssuesEditService extends Context.Service<
@@ -112,6 +123,12 @@ export class IssuesEditService extends Context.Service<
     readonly setSubscribed: (who: Who, ref: string, on: boolean) => Effect.Effect<IssueRow, Refusal>;
     // A run's plan the owner OK'd in more than one pull request: its later parts become sub-issues of the run's issue,
     // in the board's backlog, each blocked by the part before it. Made once per part key.
+    // Something the agent works on by itself: an issue on its owner's own board (made when they have none), assigned to
+    // it and in Working, with the run it starts under that id; the same run id gives the same issue.
+    readonly file: (
+      agent: string,
+      input: Filed,
+    ) => Effect.Effect<z.input<typeof IssueBrief>, Refusal | StatusMissing | IssueDeleted>;
     readonly split: (agent: string, input: Split) => Effect.Effect<{ issues: string[] }, Refusal | StatusMissing>;
     // Moving issues to another board: each gets the target's status of its type, its labels (made there when missing),
     // its people where they can be, a new key (the old one still finds it) and keeps its comments, relations, links
@@ -131,6 +148,7 @@ export class IssuesEditService extends Context.Service<
     const issues = yield* IssuesService;
     const boards = yield* BoardsService;
     const access = yield* BoardsAccessService;
+    const home = yield* BoardsHomeService;
 
     const refuse = (message: string) => new IssueRefused({ message });
 
@@ -270,9 +288,11 @@ export class IssuesEditService extends Context.Service<
           cycle: null,
           milestone: null,
         };
-        // a person's own words; Linear's may be anyone's
+        // a person's own words, or their agent's on its board (what it files and splits too); Linear's may be anyone's
         if (creator.kind === 'person' && !opts.linearId) {
           row.approved = { by: creator.email, text: textOf(row) };
+        } else if (who.kind === 'agent' && !opts.linearId && speaksForOwner(who, board)) {
+          row.approved = { by: who.owner, text: textOf(row) };
         }
         yield* issues.insert(row);
         yield* issues.log(row.id, 'created', actorKey(creator), '', status.name, row.title);
@@ -302,8 +322,15 @@ export class IssuesEditService extends Context.Service<
           Object.assign(set, { [f]: value });
         }
         if (!Object.keys(set).length) return issue;
-        if (('title' in set || 'body' in set) && who.kind === 'person' && !fromLinear) {
-          set.approved = { by: who.email, text: textOf({ ...issue, ...set }) };
+        if (('title' in set || 'body' in set) && !fromLinear) {
+          const text = textOf({ ...issue, ...set });
+          if (who.kind === 'person') set.approved = { by: who.email, text };
+          else if (speaksForOwner(who, board)) {
+            // never others' words with it: the old text was OK'd, or the agent writes all of it
+            const okd = issue.approved?.by === who.owner && sameWords(issue.approved.text, textOf(issue));
+            const whole = values.title !== undefined && (values.body !== undefined || !issue.body);
+            if (okd || whole) set.approved = { by: who.owner, text };
+          }
         }
         yield* issues.save(issue.id, { ...set, updated: now() });
         const after = yield* issues.get(issue.id);
@@ -341,7 +368,7 @@ export class IssuesEditService extends Context.Service<
         yield* issues.save(issue.id, { status: to.id, position, entered: at, updated: at });
         yield* issues.log(issue.id, 'moved', by, from?.name ?? '', to.name, '', { cause });
         const after = yield* issues.get(issue.id);
-        yield* noticesAbove.tellClosed(after, board, from, to, by);
+        if (!fromLinear) yield* noticesAbove.tellClosed(after, board, from, to, by); // Linear tells its own followers
         yield* runsAbove.moved(after, board, to.role, who, cause);
         if (!fromLinear) yield* issues.pushLinear(board, after);
         return yield* issues.get(issue.id);
@@ -438,6 +465,12 @@ export class IssuesEditService extends Context.Service<
         const keepsLinear = issue.linearId !== '' && target.linear.on;
         const parentGoes = !issue.parent || moving.has(issue.parent);
         yield* repo.keepKey(`${from.key}-${issue.number}`, issue.id);
+        // a chat's link stays on its owner's private agents' board
+        if (!target.agents) {
+          for (const l of (yield* issues.linksOf([issue.id])).get(issue.id) ?? []) {
+            if (isChatUrl(l.url)) yield* repo.dropLinkEntry(l.id);
+          }
+        }
         if (issue.linearKey && !keepsLinear) {
           yield* repo.keepKey(issue.linearKey, issue.id);
           yield* repo.addLinkEntry({
@@ -655,6 +688,39 @@ export class IssuesEditService extends Context.Service<
           const { issue } = yield* issues.issueFor(who, ref, 'read');
           yield* issues.subscribe(issue.id, who.email, on, true);
           return issue;
+        }),
+      file: (agent, input) =>
+        Effect.gen(function* file() {
+          const owner = yield* access.ownerOf(agent);
+          const known = yield* runsAbove.reported(input.runId);
+          if (!owner || (known && known.agent !== agent)) {
+            return yield* new IssueNotFound({ message: `No run ${input.runId} of ${agent}.` });
+          }
+          if (known) {
+            const issue = yield* issues.get(known.issue);
+            return yield* issues.brief(issue, yield* access.boardOf(issue));
+          }
+          // its run went with the issue: the person deleted it
+          if ((yield* runsAbove.filedBy(input.runId)) === agent) {
+            return yield* new IssueDeleted({ message: `The issue of run ${input.runId} was deleted.`, status: 410 });
+          }
+          const board = yield* home.homeOf(owner);
+          const status = yield* boards.roleStatus(board.id, 'working');
+          return yield* tx.atomic(
+            Effect.gen(function* fileIssue() {
+              const made = yield* createIssue(
+                { kind: 'agent', agent, owner },
+                board,
+                { title: oneLine(input.title), body: input.body, status: status.id },
+                { creator: { kind: 'agent', agent } },
+              );
+              yield* issues.save(made.id, { assignee: { kind: 'agent', agent } });
+              yield* issues.subscribe(made.id, owner);
+              const issue = yield* issues.get(made.id);
+              yield* runsAbove.filed(issue, agent, input.runId);
+              return yield* issues.brief(issue, board);
+            }),
+          );
         }),
       split: (agent, input) =>
         Effect.gen(function* split() {

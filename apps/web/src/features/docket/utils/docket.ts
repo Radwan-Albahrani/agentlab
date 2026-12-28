@@ -16,6 +16,7 @@ import type {
 } from '@agentlab/core/docket';
 import { actorKey as keyOf, compareStatuses, isClosedType, priorityRank } from '@agentlab/core/docket-rules';
 import { ago, capitalize, plural, span, thousands, upcoming } from '@/shared/utils/format';
+import { isT3Link } from '@/shared/utils/t3';
 
 // Docket's rules, as core has them for the backends too.
 export {
@@ -855,6 +856,12 @@ export function historyLine(
       if (e.to === 'requesting') return { icon: 'alert', text: `${haltWhy(e.detail)} — sending another stop` };
       if (e.to === 'halted') return { icon: 'check', text: `Its T3 chat stopped: ${e.detail}` };
       return { icon: 'alert', text: `Its T3 chat didn’t stop: ${haltWhy(e.detail)} — stop it in T3 yourself.` };
+    case 'linked':
+    case 'unlinked':
+      // a chat's link says nothing to read
+      if (isT3Link(e.detail))
+        return { icon: 'chat', text: `${who} ${e.kind === 'linked' ? 'linked a chat' : 'removed a chat’s link'}` };
+      return { icon: 'history', text: e.detail || e.kind };
     case 'commented':
     case 'comment_deleted':
     case 'reordered':

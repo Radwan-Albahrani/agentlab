@@ -30,7 +30,7 @@ import { Runner } from '@/core/runner.ts';
 import { realShell } from '@/core/shell.ts';
 import { Shutdown } from '@/core/stopping.ts';
 import { Logins, tmuxSessions } from '@/core/utils/logins.ts';
-import { AgentSettingsController } from '@/features/agent-settings/index.ts';
+import { AgentSettingsController, AgentSettingsJobs } from '@/features/agent-settings/index.ts';
 import {
   AgentLinkAgentClient,
   AgentLinkAgentJobs,
@@ -45,6 +45,7 @@ import {
 } from '@/features/agent-link/index.ts';
 import { AgentsController, AgentsPagesController } from '@/features/agents/index.ts';
 import { ChannelsMcp, ChannelTools, fileAsk } from '@/features/channels/index.ts';
+import { BuildsAgentLayer, BuildsController, BuildsLink } from '@/features/builds/index.ts';
 import {
   ChatsBridgeController,
   ChatsBridgeService,
@@ -55,6 +56,7 @@ import {
   release,
   useCompanions,
 } from '@/features/chats/index.ts';
+import { CleanupRetentionController } from '@/features/cleanup/index.ts';
 import {
   CODE_INDEX,
   codeIndex,
@@ -76,8 +78,10 @@ import { GithubGhClient } from '@/features/github/index.ts';
 import { KeepaliveLayer, KeepaliveJobs, KeepaliveController, usagePing } from '@/features/keepalive/index.ts';
 import { MentionsService, mentionRun } from '@/features/mentions/index.ts';
 import { ModelsController, ModelsJobs, ModelsLive, ModelsService, ModelsT3Service } from '@/features/models/index.ts';
+import { NotifyController } from '@/features/notify/index.ts';
 import { PairingController } from '@/features/pairing/index.ts';
-import { ReviewsRunService, ReviewsService } from '@/features/reviews/index.ts';
+import { QaKitsController, QaKitsJobs, QaKitsLayer } from '@/features/qa-kits/index.ts';
+import { ReviewsChatController, ReviewsRunService, ReviewsService } from '@/features/reviews/index.ts';
 import { docketEffects, docketTick, pipelineStall, pipelineStep, runStagesLayer } from '@/features/runs/index.ts';
 import {
   FLOWS,
@@ -85,6 +89,8 @@ import {
   SignInsCardService,
   SignInsController,
   SignInsService,
+  SignInsT3Service,
+  t3Link,
 } from '@/features/sign-ins/index.ts';
 import {
   migrateAccounts,
@@ -160,6 +166,12 @@ const processLayer = (ctx: Ctx, db: Db, queues: Queues) =>
     ),
   );
 
+// Shared builds' port to the Docket link, as the link fills it.
+const buildsLink = Layer.effect(
+  BuildsLink,
+  Effect.map(AgentLinkAgentClient, ({ link }) => ({ client: () => link.client })),
+);
+
 // The features' services, each on what it needs of the ones below it.
 export const accountsLayer = (ctx: Ctx, db: Db, queues: Queues) => {
   const leaves = Layer.mergeAll(
@@ -168,6 +180,7 @@ export const accountsLayer = (ctx: Ctx, db: Db, queues: Queues) => {
     ChatsJobs.layer,
     ChatsBridgeService.layer,
     SignInsService.layer,
+    SignInsT3Service.layer,
     ConnectorsService.layer,
     ConnectorsMcpService.layer,
     ConnectorsSigninService.layer,
@@ -189,23 +202,32 @@ export const accountsLayer = (ctx: Ctx, db: Db, queues: Queues) => {
     AgentLinkRunsHostService.runsLayer,
     AgentLinkRunsHostService.layer,
     AgentLinkMentionsHostService.asHost,
-    WatchesHostService.layer,
+    WatchesHostService.layer.pipe(Layer.provide(AgentLinkRunsHostService.runsLayer)), // its fixes are runs
     ReviewsService.layer,
     ReviewsRunService.layer.pipe(Layer.provide(runStagesLayer)),
+    ReviewsChatController.layer,
+    NotifyController.layer,
     KeepaliveLayer,
+    QaKitsLayer,
     WaitsJobs.layer,
     AgentSettingsController.layer,
+    AgentSettingsJobs.layer,
     PairingController.layer,
     SignInsController.layer,
     ChatsRuntimeController.layer,
     ChatsBridgeController.layer,
+    CleanupRetentionController.layer,
     DocketMcpRegisterService.layer,
     AgentLinkEndpointController.layer,
+    BuildsAgentLayer.pipe(Layer.provide(buildsLink)),
   ).pipe(Layer.provideMerge(hosts));
-  const mentions = Layer.mergeAll(MentionsService.layer, AgentLinkMentionsJobs.layer).pipe(Layer.provideMerge(middle));
+  const mentions = Layer.mergeAll(
+    MentionsService.layer,
+    AgentLinkMentionsJobs.layer,
+    WatchesService.layer, // the link tells it of a fix's run started again
+  ).pipe(Layer.provideMerge(middle));
   const top = Layer.mergeAll(
     AgentLinkHandlersService.layer,
-    WatchesService.layer,
     WatchesController.layer,
     WatchesJobs.layer,
     AgentsController.layer,
@@ -237,6 +259,8 @@ const accountsProgram = (valkey: ConnectionOptions, queues: Queues) =>
     const chats = yield* ChatsService;
     const chatsJobs = yield* ChatsJobs;
     const keepalive = yield* KeepaliveJobs;
+    const agentSettings = yield* AgentSettingsJobs;
+    const qaKits = yield* QaKitsJobs;
     const models = yield* ModelsJobs;
     const runs = yield* AgentLinkRunsJobs;
     const mentions = yield* AgentLinkMentionsJobs;
@@ -244,6 +268,7 @@ const accountsProgram = (valkey: ConnectionOptions, queues: Queues) =>
     const codeIndexJobs = yield* CodeIndexJobs;
     const watches = yield* WatchesJobs;
     const signIns = yield* SignInsService;
+    const signInsT3 = yield* SignInsT3Service;
     const connectors = yield* ConnectorsService;
     const signin = yield* ConnectorsSigninService;
     const index = yield* CodeIndexService;
@@ -256,7 +281,13 @@ const accountsProgram = (valkey: ConnectionOptions, queues: Queues) =>
     const running: Worker[] = [
       workerOf(
         AGENT,
-        [...waitsJobs.handlers, ...chatsJobs.handlers, ...keepalive.handlers, ...signin.handlers],
+        [
+          ...waitsJobs.handlers,
+          ...chatsJobs.handlers,
+          ...keepalive.handlers,
+          ...signin.handlers,
+          ...signInsT3.handlers,
+        ],
         valkey,
         { concurrency: 4 },
       ),
@@ -298,11 +329,13 @@ const accountsProgram = (valkey: ConnectionOptions, queues: Queues) =>
           ),
         ),
       );
-    yield* Effect.forkScoped(waitsJobs.scanning); // chats a usage limit stopped go on after the reset
+    yield* Effect.forkScoped(waitsJobs.scanning); // stopped chats go on once what stopped them clears
     yield* Effect.forkScoped(models.following); // the model tiers follow T3, and the agent's instructions follow them
     yield* Effect.forkScoped(keepalive.following); // the usage window pings follow their switch
+    yield* Effect.forkScoped(agentSettings.following); // the notes follow "Instructions for everyone"
     yield* Effect.forkScoped(agentLink.repositories); // the workspace's repositories, for the board settings' Repository menu
     yield* Effect.forkScoped(codeIndexJobs.indexing); // the T3 projects' repositories indexed, and updated after chat turns change them
+    yield* Effect.forkScoped(qaKits.following); // what became of the chat making a QA kit
     yield* background('scheduling the nightly code index update', codeIndexJobs.nightly);
     // each rewrites Codex's config, so one after the other
     yield* background(
@@ -373,7 +406,13 @@ export const accountsApp = (queues: Queues) =>
       yield* KeepaliveController,
       yield* AgentSettingsController,
       yield* AgentLinkCompanionsController,
+      yield* QaKitsController,
+      yield* ReviewsChatController,
+      yield* NotifyController,
+      yield* CleanupRetentionController,
+      yield* BuildsController,
     ];
+    const builds = yield* BuildsController;
     const waitsController = yield* WaitsController;
     useCompanions(records);
     const app = Fastify({ bodyLimit: 1_048_576 });
@@ -412,6 +451,7 @@ export const accountsApp = (queues: Queues) =>
           codeIndexNightly,
           usagePing,
           signinCheck,
+          t3Link,
           ...WATCH_DEFS,
         ],
       );
@@ -424,8 +464,10 @@ export const accountsApp = (queues: Queues) =>
       also: (scope, caller) => {
         watches.bridge(scope, caller);
       },
+      watching: watches.chatIsOf,
     });
     yield* endpoint.routes(app, link.link);
+    builds.door(app);
     return app;
   });
 

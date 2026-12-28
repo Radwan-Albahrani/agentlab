@@ -396,7 +396,7 @@ jobs:
         run: |
           cache() {  # main writes the layer cache, everything else reads it
             local out=(--cache-from "type=gha,scope=$1")
-            [ "$SCOPE" = write ] && out+=(--cache-to "type=gha,scope=$1,mode=max")
+            [ "$SCOPE" = write ] && out+=(--cache-to "type=gha,scope=$1,mode=max,ignore-error=true")
             printf '%s\n' "${out[@]}"
           }
           mapfile -t own < <(cache "${IMAGE//\//-}")

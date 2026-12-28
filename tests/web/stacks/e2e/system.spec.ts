@@ -1,7 +1,25 @@
-import { expect, test } from '@playwright/test';
-import { group, guard, menuItem, settled, shotName, shots, withHostAgent } from '#tests/web/support/e2e.ts';
+import { expect, test, type Page } from '@playwright/test';
+import {
+  asksAll,
+  atRest,
+  fakeKeyboard,
+  group,
+  guard,
+  isPhone,
+  keyboard,
+  menuItem,
+  opened,
+  settled,
+  sheetsSettled,
+  shotName,
+  shots,
+  withHostAgent,
+} from '#tests/web/support/e2e.ts';
 
 // System: the machine's pages (services, secrets, storage, notifications) and what shows while presenting.
+
+// a handler passing a request through to the hub may still run as the test ends: let it finish before the page goes
+test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
 
 test('system: how the machine is doing, and its pages a row each @one-theme', async ({ page }) => {
   await guard(page);
@@ -66,8 +84,8 @@ test('secrets: search and filters narrow the list and live in the URL @one-theme
   await settled(page);
   const main = page.getByRole('main');
   const rows = group(page, 'Cluster secrets').getByRole('listitem');
+  await expect(rows.nth(2)).toBeVisible(); // the list is drawn once the secrets are read
   const total = await rows.count();
-  expect(total).toBeGreaterThan(2);
   await main.getByRole('searchbox', { name: 'Search secrets' }).fill('scout');
   await expect(rows).not.toHaveCount(total);
   expect(await rows.count()).toBeGreaterThan(0);
@@ -149,8 +167,314 @@ test('notifications: this device, linking an iPhone, and the homelab alerts @one
   await settled(page);
   await expect(group(page, 'On this device').getByRole('switch', { name: 'Notify me here' })).toBeVisible();
   await expect(group(page, 'Link your iPhone')).toContainText('Install Bark');
+  await expect(group(page, 'Finished chats').getByRole('radio', { name: 'Every chat' })).toBeChecked();
   await expect(group(page, 'Homelab alerts').getByRole('switch', { name: 'Memory pressure' })).toBeChecked();
 });
+
+// Manage agents as a tailnet with published ports answers it: sara is https only, lab can't be switched off yet.
+async function plainHttp(page: Page, https = true) {
+  await asksAll(page);
+  const agent = (id: string, more: object = {}) => ({
+    id,
+    value: 'default',
+    fixed: false,
+    host: false,
+    blocked: '',
+    held: false,
+    ...more,
+  });
+  const lab = 'HTTPS isn’t serving lab’s t3 yet, so turning plain http off would lock you out.';
+  await page.route(/\/api\/manage$/, async (route) => {
+    const answer = await route.fetch();
+    const json = (await answer.json()) as object;
+    const http = {
+      https,
+      url: https ? 'https://box.tail1234.ts.net:8443' : '',
+      everyone: true,
+      blocked: https ? lab : '',
+      held: false,
+      agents: https
+        ? [agent('sara', { value: 'off' }), agent('lab', { blocked: lab }), agent('host', { host: true })]
+        : [],
+    };
+    await route.fulfill({ response: answer, json: { ...json, http } });
+  });
+}
+
+// on desktops, and again on a phone
+for (const on of ['', ' @phone']) {
+  test(`manage: plain http for everyone, an agent and the host agent, refused while HTTPS lacks a port (intercepted)${on}`, async ({
+    page,
+  }, info) => {
+    await guard(page);
+    await plainHttp(page);
+    const asked: unknown[] = [];
+    await page.route(/\/api\/manage\/http$/, (route) => {
+      asked.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true, message: '(test) changing' } });
+    });
+    for (const width of isPhone(info) ? [390, 320] : [1440]) {
+      await page.setViewportSize({ width, height: isPhone(info) ? 844 : 1000 });
+      await page.goto('/manage');
+      await settled(page);
+      const rows = group(page, 'Plain HTTP');
+      await expect(rows).toContainText('HTTPS only');
+      const shot = async (name: string) => {
+        if (!shots) return;
+        await page.waitForTimeout(700); // the sheet has finished opening
+        await page.screenshot({ path: shotName(info, `/${name}-${width}`) });
+      };
+      // the whole group in view, clear of the tab bar
+      await rows.evaluate((el) => {
+        el.scrollIntoView({ block: 'center' });
+      });
+      await shot('rows');
+      const sheet = page.getByRole('dialog');
+      const off = sheet.getByRole('radio', { name: 'HTTPS only', exact: true });
+      for (const [row, name] of [
+        [/^Everyone/, 'everyone'],
+        [/^lab/, 'refused'],
+        [/^host/, 'host'],
+      ] as const) {
+        await rows.getByRole('button', { name: row }).click();
+        await expect(sheet).toBeVisible();
+        if (name !== 'host') {
+          await expect(sheet).toContainText('would lock you out');
+          await expect(off).toHaveCount(0);
+        }
+        await shot(name);
+        await page.keyboard.press('Escape');
+        await sheetsSettled(page);
+      }
+      await rows.getByRole('button', { name: /^host/ }).click();
+      await off.click();
+      const confirm = page.getByRole('alertdialog', { name: 'Plain HTTP for host?' });
+      await expect(confirm).toContainText('paired again on the https one');
+      await shot('confirm');
+      await confirm.getByRole('button', { name: 'Change' }).click();
+      await expect.poll(() => asked.at(-1)).toEqual({ id: 'host', http: 'off' });
+      await sheetsSettled(page);
+    }
+  });
+
+  test(`manage: without tailnet HTTPS, plain http says why there is nothing to choose (intercepted)${on}`, async ({
+    page,
+  }, info) => {
+    await guard(page);
+    await plainHttp(page, false);
+    for (const width of isPhone(info) ? [390, 320] : [1440]) {
+      await page.setViewportSize({ width, height: isPhone(info) ? 844 : 1000 });
+      await page.goto('/manage');
+      await settled(page);
+      const rows = group(page, 'Plain HTTP');
+      await expect(page.getByRole('main')).toContainText('Turn on [auth.tailscale] https in cluster.toml to choose.');
+      await expect(rows.getByRole('button')).toHaveCount(0);
+      await rows.evaluate((el) => {
+        el.scrollIntoView({ block: 'center' });
+      });
+      if (shots) await page.screenshot({ path: shotName(info, `/nohttps-${width}`) });
+    }
+  });
+}
+
+for (const on of ['', ' @phone']) {
+  test(`shared builds: who shares is one row on Manage agents, and Storage counts what is held (intercepted)${on}`, async ({
+    page,
+  }, info) => {
+    await guard(page);
+    await asksAll(page);
+    const asked: unknown[] = [];
+    await page.route(/\/api\/manage\/builds$/, (route) => {
+      asked.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true, message: '(test) changing' } });
+    });
+    for (const width of isPhone(info) ? [390, 320] : [1440]) {
+      await page.setViewportSize({ width, height: isPhone(info) ? 844 : 1000 });
+      const shot = async (name: string) => {
+        if (!shots) return;
+        await page.waitForTimeout(700); // the sheet has finished opening
+        await page.screenshot({ path: shotName(info, `/${name}-${width}`) });
+      };
+      await page.goto('/manage');
+      await settled(page);
+      const rows = group(page, 'Shared builds');
+      await expect(rows).toContainText('Each person’s own agents');
+      await rows.evaluate((el) => {
+        el.scrollIntoView({ block: 'center' });
+      });
+      await shot('row');
+      await rows.getByRole('button', { name: /^Who shares/ }).click();
+      const sheet = await opened(page.getByRole('dialog', { name: 'Shared builds' }));
+      await expect(sheet.getByRole('radio')).toHaveCount(3);
+      await shot('choices');
+      await sheet.getByRole('radio', { name: /^Everyone who has the same code/ }).click();
+      await expect.poll(() => asked.at(-1)).toEqual({ share: 'everyone' });
+      await sheetsSettled(page);
+      await page.goto('/storage');
+      await settled(page);
+      const part = page.getByRole('main').getByText('Shared builds');
+      await expect(part.first()).toBeVisible();
+      await part.first().evaluate((el) => {
+        el.scrollIntoView({ block: 'center' });
+      });
+      await shot('storage');
+    }
+  });
+}
+
+for (const on of ['', ' @phone']) {
+  test(`cpus: everyone can share the machine, set on Manage agents (intercepted)${on}`, async ({ page }, info) => {
+    await guard(page);
+    await asksAll(page);
+    const asked: unknown[] = [];
+    await page.route(/\/api\/manage\/cpus$/, (route) => {
+      asked.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true, message: '(test) changing' } });
+    });
+    for (const width of isPhone(info) ? [390, 320] : [1440]) {
+      await page.setViewportSize({ width, height: isPhone(info) ? 844 : 1000 });
+      const shot = async (name: string) => {
+        if (shots) await page.screenshot({ path: shotName(info, `/cpus-${name}-${width}`) });
+      };
+      await page.goto('/manage');
+      await settled(page);
+      const row = page.getByRole('main').getByRole('button', { name: /^CPUs for everyone/ });
+      await row.evaluate((el) => {
+        el.scrollIntoView({ block: 'center' });
+      });
+      await shot('row');
+      await row.click();
+      const sheet = await opened(page.getByRole('dialog', { name: 'CPUs' }));
+      await expect(sheet.getByRole('button', { name: 'Change' })).toBeDisabled();
+      await shot('number');
+      await sheet.getByRole('switch', { name: 'Share the machine' }).click();
+      await expect(sheet.getByRole('textbox', { name: 'CPUs' })).toHaveCount(0);
+      await shot('shared');
+      await sheet.getByRole('button', { name: 'Change' }).click();
+      await expect.poll(() => asked.at(-1)).toEqual({ cpus: 'auto' });
+      await sheetsSettled(page);
+    }
+  });
+}
+
+const LONG = [
+  '# How we work',
+  '',
+  '- Write commit messages in English, in the imperative.',
+  '- Ask before installing anything system-wide.',
+  '- Never push to `main`: open a pull request.',
+  '',
+  '## Deploys',
+  '',
+  'Deploys happen on weekdays. Check the status page at https://status.example.com/very/long/path/without-any-break first.',
+  '',
+  '```sh',
+  'make check && make test',
+  '```',
+  '',
+  'اكتب بالعربية عندما يكتب لك شخص بالعربية.',
+  ...Array.from({ length: 14 }, (_, i) => `- Rule ${i + 1}: keep changes small and say what you checked.`),
+].join('\n');
+
+/** The hub's answers about "Instructions for everyone", kept by the page's test. */
+async function instructions(page: Page, start = '') {
+  const kept = { text: start, revision: 'r0' };
+  const asked: { text: string; revision: string }[] = [];
+  await page.route(/\/api\/instructions$/, (route) => route.fulfill({ json: kept }));
+  await page.route(/\/api\/manage\/instructions$/, (route) => {
+    const body = route.request().postDataJSON() as { text: string; revision: string };
+    asked.push(body);
+    const saved = body.revision === kept.revision;
+    if (saved) Object.assign(kept, { text: body.text, revision: `r${asked.length}` });
+    return route.fulfill({ json: { ok: true, message: { ...kept, saved } } });
+  });
+  return { kept, asked };
+}
+
+for (const on of ['', ' @phone']) {
+  test(`instructions: one text for every agent, set on Manage agents, read on an agent (intercepted)${on}`, async ({
+    page,
+  }, info) => {
+    await guard(page);
+    await asksAll(page);
+    if (isPhone(info)) await fakeKeyboard(page);
+    const { kept, asked } = await instructions(page);
+    for (const width of isPhone(info) ? [390, 320] : [1440]) {
+      await page.setViewportSize({ width, height: isPhone(info) ? 844 : 1000 });
+      const shot = async (name: string) => {
+        if (shots) await page.screenshot({ path: shotName(info, `/instructions-${name}-${width}`) });
+      };
+      Object.assign(kept, { text: '', revision: 'r0' });
+      await page.goto('/manage');
+      await settled(page);
+      const row = page.getByRole('main').getByRole('button', { name: /^Instructions for everyone/ });
+      await expect(row).toContainText('Not set');
+      await row.evaluate((el) => {
+        el.scrollIntoView({ block: 'center' });
+      });
+      await shot('row-empty');
+      await row.click();
+      const sheet = await opened(page.getByRole('dialog', { name: 'Everyone' }));
+      const save = sheet.getByRole('button', { name: 'Save' });
+      // the whole header fits a narrow phone
+      await expect(save).toBeInViewport({ ratio: 1 });
+      await expect(save).toBeDisabled();
+      await shot('sheet-empty');
+      const box = sheet.getByRole('textbox', { name: 'Instructions for everyone' });
+      await box.fill('x'.repeat(8001));
+      await expect(save).toBeDisabled();
+      await box.fill(LONG);
+      await shot('sheet-long');
+      if (isPhone(info)) {
+        await box.focus();
+        await keyboard(page, 336);
+        await atRest(sheet);
+        await shot('sheet-keyboard');
+        await keyboard(page, 0);
+        await atRest(sheet);
+      }
+      await save.click();
+      await expect.poll(() => asked.at(-1)).toEqual({ text: LONG, revision: 'r0' });
+      await sheetsSettled(page);
+      await expect(row).toContainText('Set');
+      await shot('row-set');
+
+      // someone else saves while this sheet is open: nothing is overwritten unseen
+      await page.goto('/manage'); // the first save's toast would cover the sheet's header
+      await settled(page);
+      await row.click();
+      await opened(sheet);
+      await shot('sheet-filled');
+      await box.fill('Mine.');
+      Object.assign(kept, { text: 'Theirs: write tests first.', revision: 'other' });
+      await save.click();
+      await expect(sheet.getByText('Someone else saved this')).toBeVisible();
+      await sheet.getByText('Someone else saved this').scrollIntoViewIfNeeded();
+      await shot('sheet-conflict');
+      expect(kept.text).toBe('Theirs: write tests first.');
+      await sheet.getByRole('button', { name: 'Use their text' }).click();
+      await expect(box).toHaveValue('Theirs: write tests first.');
+      await sheet.getByRole('button', { name: 'Remove for everyone…' }).click();
+      await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
+      await expect.poll(() => asked.at(-1)).toEqual({ text: '', revision: 'other' });
+      await sheetsSettled(page);
+
+      Object.assign(kept, { text: LONG, revision: 'long' });
+      await page.goto('/agents/admin');
+      await settled(page);
+      const read = page.getByRole('main').getByRole('button', { name: /^Instructions for everyone/ });
+      await read.evaluate((el) => {
+        el.scrollIntoView({ block: 'center' });
+      });
+      await shot('agent-row');
+      await read.click();
+      const reading = await opened(page.getByRole('dialog', { name: 'Instructions for everyone' }));
+      await expect(reading).toContainText('How we work');
+      await expect(reading.getByRole('textbox')).toHaveCount(0);
+      await shot('agent-sheet');
+    }
+  });
+}
 
 test('presenting: three states per item, and a hidden one is gone from its page @one-theme', async ({ page }) => {
   await guard(page);

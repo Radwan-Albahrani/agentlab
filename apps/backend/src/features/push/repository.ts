@@ -1,6 +1,6 @@
 // hub.db's push tables: web push subscriptions, Bark devices and their alert switches, and the log of what went to a
 // phone.
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, ne } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import { Database } from '@/core/database.ts';
 import { PeopleOwnersRepository } from '@/features/people/index.ts';
@@ -16,6 +16,7 @@ export class PushRepository extends Context.Service<
   PushRepository,
   {
     readonly people: Effect.Effect<string[]>; // everyone with a web push subscription
+    readonly phones: Effect.Effect<string[]>; // everyone with a linked iPhone
     readonly subscriptions: (email: string) => Effect.Effect<SubscriptionRow[]>; // oldest first
     // the person's newest `keep` stay
     readonly addSubscription: (row: SubscriptionRow, keep: number) => Effect.Effect<void>;
@@ -35,6 +36,15 @@ export class PushRepository extends Context.Service<
           .selectDistinct({ email: pushSubscriptions.email })
           .from(pushSubscriptions)
           .orderBy(asc(pushSubscriptions.email))
+          .all()
+          .map((r) => r.email),
+      ),
+      phones: Effect.sync(() =>
+        db
+          .select({ email: barkDevices.email })
+          .from(barkDevices)
+          .where(ne(barkDevices.deviceKey, ''))
+          .orderBy(asc(barkDevices.email))
           .all()
           .map((r) => r.email),
       ),

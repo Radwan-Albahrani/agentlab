@@ -95,6 +95,8 @@ export {
 export { stageOf, type PipelineEvent, type PipelineSnapshot } from './machine.ts';
 export { resumeToOf, stopOf } from './utils/over.ts';
 export { CI_WAITS, HALT_RETRY_MS, PICKUP_MS, type Dispatch, type Facts, type PipelineDeps } from './utils/pipeline.ts';
+export type { Followed } from './utils/followed.ts';
+export type { RunLook } from './utils/look.ts';
 export { runStagesLayer } from './utils/stages.ts';
 export { docketEffects, docketTick, LANE_WORDS, pipelineStall, pipelineStep } from './utils/defs.ts';
 export { RunsController } from './controller.ts';
@@ -118,6 +120,7 @@ export { RunsReportService } from './report.service.ts';
 export { RunsRequestsService } from './requests.service.ts';
 export { RunsStuckService } from './stuck.service.ts';
 export { isRunning, resumeOf } from '@/core/utils/docket-runs.ts';
+export { ownersHold } from './utils/holds.ts';
 export type { RunRow } from './utils/rows.ts';
 export type { Report } from './utils/report.ts';
 export type { RunCall } from './utils/unreached.ts';

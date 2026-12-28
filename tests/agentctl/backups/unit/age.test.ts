@@ -369,8 +369,8 @@ describe('restore', () => {
       const cfg = world(d, encrypted);
       const { run } = backupsOver(host());
       await Effect.runPromise(run.runBackup(cfg, `${d}/cluster.toml`, NIGHT));
-      const error = await Effect.runPromise(Effect.flip(run.restore(cfg, '2026-01-02', 'omar', true, identity)));
-      expect(error.message).toContain('no backup of omar on 2026-01-02');
+      const error = await Effect.runPromise(Effect.flip(run.restore(cfg, '2026-01-02', 'idris', true, identity)));
+      expect(error.message).toContain('no backup of idris on 2026-01-02');
     } finally {
       gone();
     }

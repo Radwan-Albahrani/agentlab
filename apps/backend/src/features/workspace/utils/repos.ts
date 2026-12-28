@@ -8,6 +8,7 @@ import { namesWord } from '@agentlab/platform/utils/text';
 export interface Workspace {
   repos(): Promise<WorkspaceRepo[]>; // folders with a .git, each with its origin's owner/name on GitHub
   files(folder: string): Promise<string[]>; // the files git tracks there
+  holding(folder: string, sha: string, word: string): Promise<string[]>; // the files at a commit that hold the word
   about(folder: string): string; // its README's first lines and its top-level files, for the model
 }
 

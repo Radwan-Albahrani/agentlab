@@ -113,10 +113,12 @@ describe('UnusedDisks', () => {
   test('an unused disk is deleted only when asked, and free', async () => {
     const img = `${tmp}/disks/alex-example-org.img`;
     await remove(undefined, { dry: true });
-    expect(remove()).rejects.toBeInstanceOf(Needs); // no --yes
+    await expect(remove()).rejects.toBeInstanceOf(Needs); // no --yes
     expect(existsSync(img)).toBe(true);
-    expect(remove(undefined, { mounted: true, busy: '4242', yes: true })).rejects.toThrow(/in use .pids 4242./);
-    expect(remove(undefined, { attached: '/dev/loop7', yes: true })).rejects.toThrow(/still attached to a loop device/);
+    await expect(remove(undefined, { mounted: true, busy: '4242', yes: true })).rejects.toThrow(/in use .pids 4242./);
+    await expect(remove(undefined, { attached: '/dev/loop7', yes: true })).rejects.toThrow(
+      /still attached to a loop device/,
+    );
     expect(existsSync(img)).toBe(true); // refused: nothing touched
     expect(feed().at(-1)).toEqual(['alex-example-org disk not removed', false]);
     const calls = await remove(undefined, { mounted: true, yes: true }); // left mounted by its last agent, nothing open on it
@@ -125,9 +127,9 @@ describe('UnusedDisks', () => {
     expect(feed().at(-1)).toEqual(['alex-example-org disk deleted', true]);
   });
 
-  test('a disk in use is never removed', () => {
-    expect(remove('sara-example-com', { yes: true })).rejects.toThrow(/used by sara: remove those agents first/);
-    expect(remove('nobody', { yes: true })).rejects.toThrow(/no disk image/);
+  test('a disk in use is never removed', async () => {
+    await expect(remove('sara-example-com', { yes: true })).rejects.toThrow(/used by sara: remove those agents first/);
+    await expect(remove('nobody', { yes: true })).rejects.toThrow(/no disk image/);
     expect(existsSync(`${tmp}/disks/sara-example-com.img`)).toBe(true);
   });
 

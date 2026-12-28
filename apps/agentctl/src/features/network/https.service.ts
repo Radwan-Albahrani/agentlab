@@ -64,21 +64,24 @@ export class NetworkHttpsService extends Context.Service<NetworkHttpsService, Ne
         if (found && !(yield* gate.secret(cfg, 'client_secret'))) found = undefined;
         if (found) {
           const have = obj(found['saas_app']);
-          if (
-            !same(sortedStrings(have['redirect_uris']), sortedStrings(saas['redirect_uris'])) ||
-            !same(sortedStrings(have['scopes']), sortedStrings(saas['scopes'])) ||
-            !same(sortedStrings(have['grant_types']), sortedStrings(saas['grant_types'])) ||
-            !same(
+          const listed = (key: string): boolean => !same(sortedStrings(have[key]), sortedStrings(saas[key]));
+          const changed = [
+            listed('redirect_uris') ? 'its sign-in addresses' : '',
+            listed('scopes') || listed('grant_types') ? 'what it asks for' : '',
+            same(
               objs(found['policies']).map((p) => p['id']),
               [policy],
-            ) ||
-            !same(sortedStrings(found['allowed_idps']), [...idps].sort()) ||
-            Boolean(found['allow_authenticate_via_warp']) !== warp
-          ) {
+            )
+              ? ''
+              : 'its policy',
+            same(sortedStrings(found['allowed_idps']), [...idps].sort()) ? '' : 'its login methods',
+            Boolean(found['allow_authenticate_via_warp']) === warp ? '' : 'client sign-in',
+          ].filter(Boolean);
+          if (changed.length) {
             body['saas_app'] = { ...saas, client_id: mine }; // a PUT replaces the app: keep its client
             yield* api.write(
               cloud,
-              `update Access application ${s(body['name'])} (OIDC sign-in for the gate)`,
+              `update Access application ${s(body['name'])} (OIDC sign-in for the gate): ${changed.join(', ')}`,
               'PUT',
               `/accounts/${account}/access/apps/${s(found['id'])}`,
               body,

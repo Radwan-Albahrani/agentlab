@@ -17,6 +17,7 @@ export interface PipelineSettings {
   repo: string;
   agent?: string; // the board's default agent ('' : none)
   autoPickup?: boolean; // Ready issues nobody else has go to the default agent by themselves
+  watch?: boolean; // what the default agent's runs merge is watched to production by itself
 }
 
 export const boards = sqliteTable('boards', {
@@ -26,6 +27,7 @@ export const boards = sqliteTable('boards', {
   name: text().notNull(),
   description: text().notNull().default(''),
   owner: text().notNull(), // a private board's person; a team board's maker
+  agents: integer({ mode: 'boolean' }).notNull().default(false), // its person's agents' board: where they file
   nextNumber: integer().notNull().default(1),
   estimates: text().$type<EstimateScale>().notNull().default('fibonacci'),
   archived: integer({ mode: 'boolean' }).notNull().default(false),
@@ -53,6 +55,7 @@ export const boardPipeline = sqliteTable(
     repo: text().notNull().default(''),
     agent: text().notNull().default(''), // the board's default agent ('' : none)
     autoPickup: integer('auto_pickup', { mode: 'boolean' }).notNull().default(false),
+    watch: integer({ mode: 'boolean' }).notNull().default(false),
   },
   (t) => [
     oneOf('board_pipeline_start', t.start, ['auto', 'ask']),

@@ -26,6 +26,7 @@ import { useFeedback } from '@/shared/hooks/feedback';
 import {
   useNow,
   AgentMark,
+  BoardGlyph,
   FormSheet,
   PersonMark,
   PickerSheet,
@@ -227,7 +228,7 @@ export function PropSheet({
           value: s.id,
           label: s.name,
           icon: <StatusMark status={s} decorative />,
-          hint: i < 9 ? String(i + 1) : undefined,
+          shortcut: i < 9 ? String(i + 1) : undefined,
         }))}
         onPick={(status) => onChange({ status })}
       />
@@ -241,7 +242,7 @@ export function PropSheet({
           value: String(p),
           label: PRIORITY_LABEL[p],
           icon: <PriorityIcon priority={p} label={PRIORITY_LABEL[p]} decorative />,
-          hint: String(i),
+          shortcut: String(i),
         }))}
         onPick={(v) => onChange({ priority: Number(v) as DocketCard['priority'] })}
       />
@@ -333,7 +334,7 @@ export function PropSheet({
           items={elsewhere.map((b) => ({
             value: b.key,
             label: b.name,
-            icon: <Icon name={b.kind === 'private' ? 'key' : 'people'} />,
+            icon: <BoardGlyph linear={b.linear} agents={b.agents} icon={b.kind === 'private' ? 'key' : 'people'} />,
             hint: b.kind === 'private' ? 'Private' : plural(b.members, 'member'),
             group: b.kind === 'private' ? 'Private' : 'Team',
           }))}

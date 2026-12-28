@@ -5,6 +5,7 @@ import type { Resumable } from '@agentlab/core/docket-model';
 import { RunsRepository } from '@/features/runs/repository.ts';
 import {
   approvedIn,
+  boardless,
   branchOf,
   factsFrom,
   isOver,
@@ -22,6 +23,7 @@ export function earlier(
   dispatch: Dispatch,
 ): Effect.Effect<Earlier | undefined, T3Unreachable, RunsRepository | T3> {
   return Effect.gen(function* earlier() {
+    if (boardless(dispatch)) return undefined; // each is a task of its own
     const t3 = yield* T3;
     const { issue } = dispatch;
     const rows = yield* (yield* RunsRepository).ofIssue(

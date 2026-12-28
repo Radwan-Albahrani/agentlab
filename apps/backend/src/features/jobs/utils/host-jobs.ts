@@ -14,10 +14,14 @@ export const hostSchedules = (v: View): Promise<unknown> =>
 
 export async function hostAgain(v: View, which: string, body: Record<string, unknown>): Promise<string> {
   const ref = { queue: str(body['queue']), id: str(body['id']) };
-  await v.services.host.call(() =>
-    which === 'retry' ? v.services.host.api.retry(ref) : v.services.host.api.dismiss(ref),
-  );
-  return which === 'retry' ? 'Trying it again.' : 'Dismissed.';
+  if (which === 'retry') {
+    await v.services.host.call(() => v.services.host.api.retry(ref));
+    return 'Trying it again.';
+  }
+  const older = Array.isArray(body['older']) ? body['older'].map(str) : [];
+  for (const id of [...older, ref.id])
+    await v.services.host.call(() => v.services.host.api.dismiss({ queue: ref.queue, id }));
+  return 'Dismissed.';
 }
 
 export async function hostRunNow(v: View, body: Record<string, unknown>): Promise<string> {

@@ -89,6 +89,16 @@ const WATCHES_OTHER = [
   'utils/watch-jobs.ts',
 ].map((f) => `${SRC}/features/watches/${f}`);
 
+// The agent's own side of the reviews feature: a review asked for in a T3 chat (the companion's own go through its bridge).
+const REVIEWS_OTHER = [
+  'chat.controller.ts',
+  'chat.service.ts',
+  'cli.ts',
+  'owner.client.ts',
+  'utils/asked.ts',
+  'utils/command.ts',
+].map((f) => `${SRC}/features/reviews/${f}`);
+
 // The host's features (alerts, stacks, storage, deploys, jobs): their files serve the host and the hub; the companion
 // has only the `jobs` chat commands (the companions feature's utils/job-commands.ts).
 const HOST_FEATURES = ['alerts', 'deploys', 'jobs', 'stacks', 'storage'];
@@ -116,7 +126,15 @@ export function companionFiles(): string[] {
   return importGraph(REPO)
     .reach(
       [`${SRC}/entry/companion.ts`],
-      [...OTHER_TARGETS, ...COMPANIONS_OTHER, ...CHATS_OTHER, ...WATCHES_OTHER, ...HOST_OTHER, ...HUB_CLIENTS],
+      [
+        ...OTHER_TARGETS,
+        ...COMPANIONS_OTHER,
+        ...CHATS_OTHER,
+        ...WATCHES_OTHER,
+        ...REVIEWS_OTHER,
+        ...HOST_OTHER,
+        ...HUB_CLIENTS,
+      ],
     )
     .filter((f) => f.startsWith(`${SRC}/`) && f.endsWith('.ts'))
     .map((f) => f.slice(SRC.length + 1))

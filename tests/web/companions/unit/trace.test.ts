@@ -29,7 +29,7 @@ describe('who a step names', () => {
     expect(actorLabel({ actor: 'agent', step: 'handed' })).toBe('Agent');
     expect(actorLabel({ actor: 'github', step: 'posted' })).toBe('GitHub');
     expect(actorLabel({ actor: 'owner', step: 'stopped' })).toBe('You');
-    expect(actorLabel({ actor: 'Omar', step: 'stopped' })).toBe('Omar');
+    expect(actorLabel({ actor: 'Idris', step: 'stopped' })).toBe('Idris');
   });
 
   it('leaves the asker to the title that already names them, and a climb is the agent whatever it signed', () => {

@@ -2,12 +2,15 @@
 // jobs and channels. What the host, the job queues and the channels service answer is passed on in their own shapes
 // (host.ts, jobs.ts, channels.ts), with what the hub adds.
 import { z } from 'zod';
+import { BUILD_SHARES } from './build-rules.ts';
 import { Budget } from './storage.ts';
 import { ChannelState, FailReason, WhatsappLink } from './channels.ts';
 import { AlertKind, CleanupItem, CleanupRun, HeldUpdate, Image } from './host.ts';
 import { Convert, Event, Pool, EpochMs, Stack } from './hub-parts.ts';
 import { JobView, QueueView, ScheduleView } from './jobs.ts';
+import { Finished } from './notify.ts';
 import { T3Frontend } from './t3-frontend.ts';
+import { T3_CHOICES } from './t3-connect-rules.ts';
 
 export const Services = z.object({
   domains: z.array(z.object({ profile: z.string(), stacks: z.array(Stack) })),
@@ -170,6 +173,7 @@ export const Notifications = z.object({
   settings: z.object({
     deviceKey: z.string(),
     minMinutes: z.number(),
+    finished: Finished, // which finished chats are pushed without the agent saying so
     muted: z.boolean(),
     encrypt: z.boolean(),
     encKey: z.string(),
@@ -201,12 +205,13 @@ export const ManagedAgent = z.object({
   id: z.string(),
   owner: z.string(),
   memory: z.string(),
-  cpus: z.number(),
+  cpus: z.union([z.number(), z.literal('auto')]),
   customMemory: z.boolean(),
   customCpus: z.boolean(),
   state: z.enum(['up', 'starting', 'down']),
   used: z.number().nullable().optional(), // bytes in its folder, from the last storage scan
   disk: Pool.nullable().optional(), // its person's disk (per-person storage)
+  t3: z.enum([...T3_CHOICES, 'default']), // its own T3 Connect setting; default: everyone's
 });
 export type ManagedAgent = z.infer<typeof ManagedAgent>;
 
@@ -244,10 +249,36 @@ export const NetbirdLinks = z.object({
 });
 export type NetbirdLinks = z.infer<typeof NetbirdLinks>;
 
+const PlainHttpState = {
+  blocked: z.string(), // why it can't be switched off now ('' when it can)
+  held: z.boolean(), // switched off, but still on because HTTPS doesn't serve it
+};
+
+export const PlainHttpAgent = z.object({
+  id: z.string(),
+  value: z.enum(['default', 'on', 'off']), // its own setting
+  fixed: z.boolean(), // [host_agent] address in cluster.toml decides it
+  host: z.boolean(),
+  ...PlainHttpState,
+});
+export type PlainHttpAgent = z.infer<typeof PlainHttpAgent>;
+
+export const PlainHttp = z.object({
+  https: z.boolean(), // false: tailnet HTTPS is off, so there is nothing to choose
+  url: z.string(), // the hub's HTTPS address ('' none)
+  everyone: z.boolean(),
+  agents: z.array(PlainHttpAgent),
+  ...PlainHttpState,
+});
+export type PlainHttp = z.infer<typeof PlainHttp>;
+
 export const Manage = z.object({
   agents: z.array(ManagedAgent),
   owners: z.array(z.string()),
-  defaults: z.object({ memory: z.string().optional(), cpus: z.number().optional() }),
+  defaults: z.object({
+    memory: z.string().optional(),
+    cpus: z.union([z.number(), z.literal('auto')]).optional(),
+  }),
   storage: z.object({
     mode: StorageMode,
     personSize: z.string(),
@@ -258,6 +289,10 @@ export const Manage = z.object({
   }),
   jobs: z.array(ManageJob),
   watcher: z.boolean(),
+  t3: z.enum(T3_CHOICES), // what everyone may use T3 Connect for
+  builds: z.enum(BUILD_SHARES).optional(), // who may find whose shared builds (none: a hub from before)
+  host: z.object({ id: z.string(), t3: z.enum(['off', 'publish']) }).optional(), // the host agent's own, when it is on
+  http: PlainHttp.optional(), // on a tailnet: whether published ports take plain http
   access: z.object({
     mode: z.string(),
     cloudflare: z.boolean(),

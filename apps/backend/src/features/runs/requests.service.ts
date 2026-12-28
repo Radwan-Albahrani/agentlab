@@ -30,7 +30,7 @@ export class RunsRequestsService extends Context.Service<
     const { now } = yield* DocketBase;
     const views = yield* RunsViewService;
     const requestOf = (d: DispatchData) =>
-      d.call === 'runMention' || !d.request ? undefined : views.request(d.request);
+      d.call === 'runMention' || d.call === 'watchMerged' || !d.request ? undefined : views.request(d.request);
     return {
       waitingStop: (runId) =>
         Effect.sync(() =>

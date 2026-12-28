@@ -66,9 +66,9 @@ describe("the agent card's T3 Connect", () => {
     expect(t3Connect(ctx)).toBeNull();
     mkdirSync(dirname(ctx.paths.t3Connect), { recursive: true });
     writeFileSync(ctx.paths.t3Connect, JSON.stringify({ on: true, allowed: false, revoked: 2 }));
-    expect(t3Connect(ctx)).toEqual({ on: true, allowed: false, revoked: 2 });
-    writeFileSync(ctx.paths.t3Connect, JSON.stringify({ on: false, allowed: true, revoked: -1 }));
-    expect(t3Connect(ctx)).toEqual({ on: false, allowed: true, revoked: 0 });
+    expect(t3Connect(ctx)).toEqual({ on: true, allowed: false, revoked: 2, relink: null });
+    writeFileSync(ctx.paths.t3Connect, JSON.stringify({ on: false, allowed: true, revoked: -1, relink: 'managed' }));
+    expect(t3Connect(ctx)).toEqual({ on: false, allowed: true, revoked: 0, relink: 'managed' });
   });
 
   test('is none from a file that says nothing of it', () => {

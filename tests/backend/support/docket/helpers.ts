@@ -1,5 +1,5 @@
 // A Docket service in memory for tests: its database, a clock that moves only when told, a cluster of three people
-// (sara and omar own agents, ada is an admin), and a queue that records what would be queued.
+// (sara and idris own agents, ada is an admin), and a queue that records what would be queued.
 import { expect } from 'bun:test';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { logger } from '@agentlab/platform/log';
@@ -8,6 +8,7 @@ import type { FastifyInstance } from 'fastify';
 import { ctxOf, type Ctx } from './ctx.ts';
 import { createBoard, setMember } from './legacy/boards.ts';
 import { AgentLinkController, type LinkOptions } from '#backend/src/features/agent-link/index.ts';
+import type { BuildsSettings } from '#backend/src/features/builds/index.ts';
 import {
   DEFAULT_PIPELINE,
   LINEAR_OFF,
@@ -21,7 +22,7 @@ import { openDb } from './database.ts';
 import { clusterOf, RecordedJobs, servicesFor } from './memory.ts';
 
 export const SARA = 'sara@example.com';
-export const OMAR = 'omar@example.com';
+export const IDRIS = 'idris@example.com';
 export const ADA = 'ada@example.com';
 
 export interface World {
@@ -39,7 +40,12 @@ export interface World {
 
 // `edge`: where it keeps files and Linear keys and the Linear it reaches (none: a world without them); `link`: how its
 // links to the agents dial.
-export function world(cluster: ClusterJson = clusterOf(), edge?: Layer.Layer<Edge>, link?: LinkOptions): World {
+export function world(
+  cluster: ClusterJson = clusterOf(),
+  edge?: Layer.Layer<Edge>,
+  link?: LinkOptions,
+  builds?: BuildsSettings,
+): World {
   const clock = { now: 1_780_000_000_000 };
   const jobs = new RecordedJobs();
   const holder = { value: cluster };
@@ -49,7 +55,7 @@ export function world(cluster: ClusterJson = clusterOf(), edge?: Layer.Layer<Edg
     cluster: () => holder.value,
     log: logger('docket-test'),
   };
-  const services = servicesFor(base, jobs, edge, link);
+  const services = servicesFor(base, jobs, edge, link, builds);
   return {
     ctx: ctxOf(base, services),
     services,
@@ -105,10 +111,10 @@ export function oldBoard(
   );
 }
 
-// A team board ENG that sara owns and omar is a member of.
+// A team board ENG that sara owns and idris is a member of.
 export async function teamBoard(w: World, key = 'ENG') {
   const board = createBoard(w.ctx, person(SARA), 'team', key, 'Engineering');
-  await setMember(w.ctx, person(SARA), board.id, OMAR, 'member');
+  await setMember(w.ctx, person(SARA), board.id, IDRIS, 'member');
   w.tick();
   return board;
 }

@@ -1,7 +1,10 @@
 // The hub -> host API: a Fastify server of the host's on a unix socket only the hub's group may open
 // (<data>/hub/host.sock). Every input is checked here; no call takes a command line or a path. Long work comes back as a
 // job of the host queue (its state from `jobs` in jobs.ts, served on the same socket).
+import { BUILD_SHARES } from './build-rules.ts';
 import { CHAT_APPS } from './chat-apps.ts';
+import { SavedInstructions } from './hub-parts.ts';
+import { INSTRUCTIONS_MAX } from './instructions-rules.ts';
 import { LABEL } from './name-rules.ts';
 import { COMPANION_NAME, EMAIL, ID } from './names.ts';
 import { Budget } from './storage.ts';
@@ -9,6 +12,7 @@ import { z } from 'zod';
 import { ChannelId, Triggers } from './channels.ts';
 import { call, Done } from './rpc.ts';
 import { SIZE_PATTERN } from './size-rules.ts';
+import { T3_CHOICES } from './t3-connect-rules.ts';
 import { T3Frontend } from './t3-frontend.ts';
 
 // Values that end up on agentctl's command line: each fully matched, so none can be read as an option.
@@ -28,7 +32,10 @@ const Memory = lower(new RegExp(`^(default|auto|${SIZE_PATTERN})$`), 'memory is 
 const Cpus = z
   .union([z.string(), z.number()])
   .transform((v) => String(v).trim().toLowerCase())
-  .refine((v) => v === 'default' || (CPUS.test(v) && Number(v) > 0), 'cpus is a number such as 2, or default');
+  .refine(
+    (v) => v === 'default' || v === 'auto' || (CPUS.test(v) && Number(v) > 0),
+    'cpus is a number such as 2, auto or default',
+  );
 const AgentId = z.string().regex(ID, 'agent names are lowercase letters, digits and dashes');
 const Disk = z.string().regex(DISK, 'no such disk');
 const Companion = z.string().regex(COMPANION_NAME, 'no such companion');
@@ -54,6 +61,18 @@ export const Manage = z.discriminatedUnion('op', [
     .object({ op: z.literal('agent.set'), id: AgentId, memory: Memory.optional(), cpus: Cpus.optional() })
     .refine((m) => m.memory !== undefined || m.cpus !== undefined, 'nothing to change'),
   z.object({ op: z.literal('agent.remove'), id: AgentId, deleteData: z.boolean() }),
+  // what everyone may use T3 Connect for, or with an id that agent's own setting
+  z
+    .object({ op: z.literal('t3.set'), id: AgentId.optional(), connect: z.enum([...T3_CHOICES, 'default']) })
+    .refine((m) => m.connect !== 'default' || m.id !== undefined, 'only an agent has a default to go back to'),
+  // what agents without their own CPU setting get ([defaults] cpus)
+  z.object({ op: z.literal('cpus.set'), cpus: Cpus.refine((v) => v !== 'default', 'a number or auto') }),
+  // who may find whose shared builds ([builds] share)
+  z.object({ op: z.literal('builds.set'), share: z.enum(BUILD_SHARES) }),
+  // whether published ports take plain http, for everyone or with an id that agent's own setting
+  z
+    .object({ op: z.literal('http.set'), id: AgentId.optional(), http: z.enum(['on', 'off', 'default']) })
+    .refine((m) => m.http !== 'default' || m.id !== undefined, 'only an agent has a default to go back to'),
   z
     .object({
       op: z.literal('storage.set'),
@@ -208,6 +227,7 @@ export const HeldUpdate = z.object({
   error: z.string().optional(), // its first error, in a sentence
   log: z.string().optional(), // the check's last lines
   retryAt: z.number().nullable().optional(), // epoch ms: the dependency job's next run, which tries it again
+  waits: z.string().optional(), // only a newer release is tried: says so, in a sentence
 });
 export type HeldUpdate = z.infer<typeof HeldUpdate>;
 
@@ -269,6 +289,7 @@ export const CLEANUP_KINDS = [
   'docker',
   'files',
   'temp',
+  'chats',
 ] as const;
 export type CleanupKind = (typeof CLEANUP_KINDS)[number];
 export const CleanupItem = z.object({
@@ -356,6 +377,14 @@ export const host = {
     path: '/api/host/manage',
     input: z.object({ by: z.string(), job: Manage }),
     output: JobRef,
+  }),
+  // "Instructions for everyone", written at once; `revision` is the text the admin was editing
+  instructionsSet: call({
+    method: 'POST',
+    path: '/api/host/instructions',
+    // twice the limit: a CRLF text is that long before it is tidied
+    input: z.object({ by: z.string(), text: z.string().max(INSTRUCTIONS_MAX * 2), revision: z.string() }),
+    output: SavedInstructions,
   }),
   // a disk's conversion to btrfs started again (the copy so far is kept)
   convert: call({

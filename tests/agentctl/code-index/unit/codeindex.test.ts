@@ -145,7 +145,7 @@ describe('The update line', () => {
     const r = codeindex.report([
       codeindex.judge(seen({ version: 'codebase-memory-mcp 0.11.0', lag: 'it runs an older agent image' }), PIN, HUB),
       codeindex.judge(seen({ name: 'host agent', index: health({ indexed: 2, notIndexed: 1 }) }), PIN, HUB),
-      codeindex.judge(seen({ name: 'omar', index: health({ on: false }) }), PIN, HUB),
+      codeindex.judge(seen({ name: 'idris', index: health({ on: false }) }), PIN, HUB),
     ]);
     expect(r.tone).toBe('bad');
     expect(r.result).toBe('2/3 environments · 5 projects indexed, 1 not indexed, 1 off');
@@ -160,7 +160,7 @@ describe('The update line', () => {
 describe('Finding each place', () => {
   const pinsService = StacksPinsService.make(utilWith());
 
-  // the places' pins and containers: sara on our image, omar on one of its own
+  // the places' pins and containers: sara on our image, idris on one of its own
   const answers: Partial<StacksDeploy> = {
     containers: (_cfg, stack) => Effect.succeed([`${stack}-c1`]),
     imageLag: () => Effect.succeed('runs an older agentlab/agent:latest'),
@@ -179,7 +179,7 @@ describe('Finding each place', () => {
     const base = resolve(ONE, { host_agent__enabled: true, host_agent__port: 7181 });
     const cfg: Cluster = {
       ...base,
-      agents: base.agents.map((a) => (a.id === 'omar' ? { ...a, image: 'example/agent:1' } : a)),
+      agents: base.agents.map((a) => (a.id === 'idris' ? { ...a, image: 'example/agent:1' } : a)),
     };
     const asked: string[] = [];
     const slept: number[] = [];
@@ -217,7 +217,7 @@ describe('Finding each place', () => {
     expect(places.map((p) => [p.id, p.verdict])).toEqual([
       ['code-index-image', 'ok'],
       ['code-index-sara', 'bad'],
-      ['code-index-omar', 'bad'],
+      ['code-index-idris', 'bad'],
       ['host-agent-code-index', 'ok'],
     ]);
     expect(places[1]?.problem).toBe(
@@ -227,7 +227,7 @@ describe('Finding each place', () => {
     expect(places[2]?.fix).toBe(`put codebase-memory-mcp ${pin} in its image example/agent:1`);
     // asked side by side, so in no fixed order
     expect(asked.toSorted()).toEqual([
-      'agentlab-agent-omar-c1 key-omar',
+      'agentlab-agent-idris-c1 key-idris',
       'agentlab-agent-sara-c1 key-sara',
       'host key-host',
       'host key-host',
@@ -264,7 +264,7 @@ describe('Finding each place', () => {
     expect((got as codeindex.Place[]).map((p) => p.id)).toEqual([
       'code-index-image',
       'code-index-sara',
-      'code-index-omar',
+      'code-index-idris',
       'host-agent-code-index',
     ]);
   });

@@ -28,6 +28,8 @@ export class ChannelsService extends Context.Service<
     readonly get: (id: string) => Effect.Effect<ChannelActor, ChannelRefused>;
     // every channel's state, or only those `companion` is attached to
     readonly list: (companion?: string) => ChannelStatus[];
+    // the people list brought up to date with each app's contacts as they are now (the owner opened it)
+    readonly freshenPeople: () => Effect.Effect<void>;
     readonly settings: (companion?: string) => ChannelSetting[];
     // the owner's change of a companion's home or paused; the companion is told of its settings at once
     readonly setting: (
@@ -148,6 +150,10 @@ export class ChannelsService extends Context.Service<
         [...actors.values()]
           .filter((a) => !companion || a.channel.attach.some((x) => x.companion === companion))
           .map((a) => a.status()),
+      freshenPeople: () =>
+        Effect.promise(async () => {
+          await Promise.all([...actors.values()].map((a) => a.freshenPeople()));
+        }),
       settings: (companion) => settings.list(companion),
       setting: (companion, app, change, by) =>
         settings.change(companion, app, change, by).pipe(Effect.flatMap(() => Effect.promise(() => told(companion)))),

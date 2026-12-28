@@ -7,8 +7,8 @@ import { Log } from '@/core/log.ts';
 import { Runner } from '@/core/runner.ts';
 import { Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
-import { PairingClient, type BrowserSession } from '@/features/pairing/index.ts';
 import {
+  type BrowserSession,
   LOCAL,
   noneAllowed,
   SessionsAuditService,
@@ -21,6 +21,7 @@ import {
   SessionsNetbirdService,
   SessionsOidcService,
   SessionsOnboardingClient,
+  SessionsPairingClient,
   SessionsSecretsService,
   SessionsTokensService,
   type SessionsAudit,
@@ -84,7 +85,7 @@ export function fromEnv(env: Record<string, string | undefined> = process.env): 
     config,
     keys: SessionsTokensService.make(log),
     onboarding,
-    pairing: PairingClient.ask(accountsKeys),
+    pairing: SessionsPairingClient.ask(accountsKeys),
     oidc: SessionsOidcService.make(secrets, log),
     netbird: SessionsNetbirdService.make(secrets, log),
     audit: SessionsAuditService.make(auditLog(env['GATE_AUDIT'] ?? ''), log),
@@ -103,7 +104,7 @@ export function layerOf(parts: Parts): Layer.Layer<SessionsController> {
     SessionsAuditService.layer(parts.audit),
     SessionsEdgeService.layer(parts.edge),
     SessionsOnboardingClient.layer(parts.onboarding),
-    PairingClient.layer(parts.pairing),
+    SessionsPairingClient.layer(parts.pairing),
     Runner.layer(Effect),
   );
   return SessionsLayer.pipe(Layer.provide(around));

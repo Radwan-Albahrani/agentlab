@@ -2,7 +2,7 @@
 import { Cause, Context, Effect, Layer } from 'effect';
 import { DocketBase } from '@/core/docket-base.ts';
 import { BoardsAccessService, BoardsService } from '@/features/boards/index.ts';
-import { IssuesService, type IssueRow } from '@/features/issues/index.ts';
+import { isChatUrl, IssuesService, type IssueRow } from '@/features/issues/index.ts';
 import { LinearBoardService } from './board.service.ts';
 import { LinearCommentsService } from './comments.service.ts';
 import { LinearLedgerService } from './ledger.service.ts';
@@ -51,7 +51,7 @@ export class LinearPushService extends Context.Service<LinearPushService, Linear
           if (l.gone) {
             yield* api.deleteLink(l.linearId);
             yield* issues.dropLinkEntry(l.id);
-          } else if (!l.linearId) {
+          } else if (!l.linearId && !isChatUrl(l.url)) {
             yield* issues.saveLinkEntry(l.id, { linearId: yield* api.createLink(issue.linearId, l.url, l.title) });
           }
         }

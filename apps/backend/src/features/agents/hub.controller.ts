@@ -1,8 +1,11 @@
 // The agents' routes: the screens, and what the owner asks of an agent's Accounts app from the hub (scoped to its owner
 // here first).
+import { T3LinkAct } from '@agentlab/core/accounts';
 import { ActInput } from '@agentlab/core/watch';
+import { ChatCleanup } from '@agentlab/core/chat-cleanup';
 import { KeepaliveSave } from '@agentlab/core/keepalive';
 import { ModelSettings } from '@agentlab/core/models';
+import { QaKitAct } from '@agentlab/core/qa-kits';
 import { asString as str } from '@agentlab/platform/utils/json';
 import { Context, Effect, Layer } from 'effect';
 import { Refusal } from '@/core/answer.ts';
@@ -50,9 +53,17 @@ export class AgentsHubController extends Context.Service<AgentsHubController, { 
           ),
           // the model tiers as T3 reports them and the owner's model settings (Token efficiency mode)
           route('GET', `/api/agents/${AGENT}/models`, OWN(), (v, m) => v.services.agents.get(m[0] ?? '', 'models', {})),
+          // which chat cleanups the owner turned on
+          route('GET', `/api/agents/${AGENT}/chat-cleanup`, OWN(), (v, m) =>
+            v.services.agents.get(m[0] ?? '', 'chatCleanup', {}),
+          ),
           // keeping each signed-in provider's usage window running: its switch and each provider's last and next ping
           route('GET', `/api/agents/${AGENT}/keepalive`, OWN(), (v, m) =>
             v.services.agents.get(m[0] ?? '', 'keepalive', {}),
+          ),
+          // the repositories' QA kits: what each has and the chat making one
+          route('GET', `/api/agents/${AGENT}/qa-kits`, OWN(), (v, m) =>
+            v.services.agents.get(m[0] ?? '', 'qaKits', {}),
           ),
           route('GET', `/api/agents/${AGENT}/devices`, OWN(['agent.pairing']), (v, m) =>
             v.services.agents.get(m[0] ?? '', 'devices', {}),
@@ -71,14 +82,27 @@ export class AgentsHubController extends Context.Service<AgentsHubController, { 
           ),
           route('GET', `/api/agents/${AGENT}/watches`, OWN(), (v, m) => watchesOf(v, m[0] ?? '')),
 
+          // '' when done; a word is a refusal, so none is made up for a done one
           route('POST', `/api/agents/${AGENT}/accounts/act`, OWN(), (v, m, b) =>
             Effect.map(
               Effect.promise(() =>
                 v.services.agents.post(m[0] ?? '', 'act', { ...b, action: str(b['action']), p: str(b['p']) }),
               ),
-              (out) => out.message || 'Done.',
+              (out) => out.message,
             ),
           ),
+          // the owner's link of their agent to T3 Connect: the sign-in link and code are theirs alone
+          route('GET', `/api/agents/${AGENT}/t3-connect`, OWN(), (v, m) =>
+            v.services.agents.get(m[0] ?? '', 't3Link', {}),
+          ),
+          route('POST', `/api/agents/${AGENT}/t3-connect`, OWN(), (v, m, b) => {
+            const ask = T3LinkAct.safeParse(b);
+            if (!ask.success) throw new Refusal('That is not something T3 Connect does.');
+            return Effect.map(
+              Effect.promise(() => v.services.agents.post(m[0] ?? '', 't3LinkAct', ask.data)),
+              (out) => out.message,
+            );
+          }),
           route('POST', `/api/agents/${AGENT}/accounts/env/(set|delete|import)`, OWN(['agent.env']), (v, m, b) =>
             Effect.promise(() => envChange(v, m[0] ?? '', m[1] ?? '', b)),
           ),
@@ -118,10 +142,24 @@ export class AgentsHubController extends Context.Service<AgentsHubController, { 
               ),
             ),
           ),
+          route('POST', `/api/agents/${AGENT}/chat-cleanup`, OWN(), (v, m, b) => {
+            const saved = ChatCleanup.safeParse(b);
+            if (!saved.success) throw new Refusal('That setting is not valid.');
+            return v.services.agents.post(m[0] ?? '', 'saveChatCleanup', saved.data);
+          }),
           route('POST', `/api/agents/${AGENT}/keepalive`, OWN(), (v, m, b) => {
             const saved = KeepaliveSave.safeParse(b);
             if (!saved.success) throw new Refusal('That setting is not valid.');
             return v.services.agents.post(m[0] ?? '', 'saveKeepalive', saved.data);
+          }),
+          // Make or Stop on a QA kit: '' when done, a word is why not
+          route('POST', `/api/agents/${AGENT}/qa-kits`, OWN(), (v, m, b) => {
+            const asked = QaKitAct.safeParse(b);
+            if (!asked.success) throw new Refusal('That is not a QA kit action.');
+            return Effect.map(
+              Effect.promise(() => v.services.agents.post(m[0] ?? '', 'qaKitAct', asked.data)),
+              (out) => out.message,
+            );
           }),
           // the owner's model settings saved whole
           route('POST', `/api/agents/${AGENT}/models`, OWN(), (v, m, b) => {

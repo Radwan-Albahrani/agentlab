@@ -6,6 +6,7 @@ import { accounts } from '@agentlab/core/accounts';
 import { refuse, serve } from '@agentlab/platform/rpc/fastify';
 import { Runner } from '@/core/runner.ts';
 import { SignInsService } from './service.ts';
+import { SignInsT3Service } from './t3.service.ts';
 
 export class SignInsController extends Context.Service<
   SignInsController,
@@ -14,8 +15,11 @@ export class SignInsController extends Context.Service<
   make: Effect.gen(function* make() {
     const run = (yield* Runner).promise;
     const signIns = yield* SignInsService;
+    const t3 = yield* SignInsT3Service;
     return {
       routes: (app) => {
+        serve(app, accounts.t3Link, () => run(t3.state));
+        serve(app, accounts.t3LinkAct, (input) => run(Effect.map(t3.act(input), (message) => ({ message }))));
         serve(app, accounts.page, () => run(signIns.page));
         serve(app, accounts.act, (input) =>
           run(

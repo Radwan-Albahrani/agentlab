@@ -39,7 +39,7 @@ describe('where it answers', () => {
 describe('linking a teammate GitHub name', () => {
   const pairs = [
     { github: 'ali-dev', slack: 'U_ALI' },
-    { github: 'omar-k', slack: 'U_OMAR' },
+    { github: 'idris-k', slack: 'U_IDRIS' },
   ];
 
   it('reads a typed name as a login: an @, a profile address and spaces are dropped', () => {
@@ -53,19 +53,19 @@ describe('linking a teammate GitHub name', () => {
 
   it('saves one name for the person, replacing their earlier one, and takes the name from anyone else', () => {
     expect(withGithub(pairs, 'U_ALI', 'ali-new')).toEqual([
-      { github: 'omar-k', slack: 'U_OMAR' },
+      { github: 'idris-k', slack: 'U_IDRIS' },
       { github: 'ali-new', slack: 'U_ALI' },
     ]);
-    expect(withGithub(pairs, 'U_SAM', 'OMAR-K')).toEqual([
+    expect(withGithub(pairs, 'U_SAM', 'IDRIS-K')).toEqual([
       { github: 'ali-dev', slack: 'U_ALI' },
-      { github: 'OMAR-K', slack: 'U_SAM' },
+      { github: 'IDRIS-K', slack: 'U_SAM' },
     ]);
-    expect(withoutGithub(pairs, 'U_ALI')).toEqual([{ github: 'omar-k', slack: 'U_OMAR' }]);
+    expect(withoutGithub(pairs, 'U_ALI')).toEqual([{ github: 'idris-k', slack: 'U_IDRIS' }]);
   });
 
   it('suggests the names nobody else has, the ones that look like the person first', () => {
     const known = [
-      { login: 'omar-k', avatar: '' },
+      { login: 'idris-k', avatar: '' },
       { login: 'sam-rivers', avatar: '' },
       { login: 'x', avatar: '' },
       { login: 'sam-r', avatar: '' },
@@ -73,8 +73,8 @@ describe('linking a teammate GitHub name', () => {
     const got = suggest({ value: 'U_SAM', label: 'Sam Rivers' }, known, pairs);
     expect(got.map((g) => g.login)).toEqual(['sam-rivers', 'sam-r', 'x']);
     expect(got[0]?.likely).toBe(true);
-    expect(got.some((g) => g.login === 'omar-k')).toBe(false);
+    expect(got.some((g) => g.login === 'idris-k')).toBe(false);
     // the person's own current name stays on offer
-    expect(suggest({ value: 'U_OMAR', label: 'Omar K' }, known, pairs).map((g) => g.login)).toContain('omar-k');
+    expect(suggest({ value: 'U_IDRIS', label: 'Idris K' }, known, pairs).map((g) => g.login)).toContain('idris-k');
   });
 });

@@ -6,7 +6,8 @@ import { stageOf, stuckOf, type SavedRun } from '#backend/src/features/runs/mach
 import type { StoredFacts } from '#backend/src/features/runs/utils/facts.ts';
 import { chats, handovers } from '#tests/support/accounts/tables.ts';
 import { tick } from '#backend/src/features/runs/utils/reconcile.ts';
-import { reportResumables, startRun } from '#backend/src/features/runs/utils/owner-events.ts';
+import { decide, reportResumables, startRun } from '#backend/src/features/runs/utils/owner-events.ts';
+import { companion, toReview } from '#tests/support/accounts/flows.ts';
 import { dispatch, loudLog, quietLog, World } from '#tests/support/accounts/world.ts';
 
 const worlds: World[] = [];
@@ -168,5 +169,28 @@ describe('a run from before the upgrade', () => {
     expect(run?.snapshot.context.hold).toBe('owner');
     await w.later('10 minutes');
     expect(w.t3.sent(PLAN_CHAT)).toEqual([]); // nothing by itself: an owner's stop is final
+  });
+
+  test('a run saved before reviews were counted takes the review it had handed over, and merges on a yes', async () => {
+    const w = await world();
+    w.bot = true;
+    await toReview(w);
+    companion(w, 'run1-a1-r0-review', { type: 'answer' }, { verdict: 'changes', summary: 'a bug' });
+    await w.look();
+    w.hand('t1', 'card.json', { pr: 'acme/app#12', fixed: true });
+    await w.look();
+    // as the version before wrote it: its hand-overs named after the fix rounds, none of the new facts
+    w.deps.db.$client.run(
+      `update runs set saved = json_remove(saved, '$.context.reviews'), facts = json_remove(facts, '$.asked', '$.passed')`,
+    );
+    expect(w.loaded()?.snapshot.context.reviews).toBe(1);
+    expect(w.facts()).toMatchObject({ asked: '', passed: false });
+    companion(w, 'run1-a1-r1-review', { type: 'answer' }, { verdict: 'approve', summary: 'good' });
+    await w.look();
+    expect(w.stage()).toBe('merge_ok');
+    expect(w.link.lastAsk()?.kind).toBe('merge');
+    await w.do('decide', decide({ runId: 'run1', ask: 'merge', yes: true, by: 'owner' }));
+    await w.look();
+    expect(w.stage()).toBe('merged');
   });
 });

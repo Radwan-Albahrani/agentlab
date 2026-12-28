@@ -7,7 +7,7 @@ import { shown } from '#backend/src/features/runs/utils/view.ts';
 const run = (stage: RunRow['stage'], more: Partial<RunRow> = {}): RunRow => ({
   id: 'r1',
   issue: 'i1',
-  agent: 'omar',
+  agent: 'idris',
   companion: '',
   attempt: 1,
   stage,
@@ -33,7 +33,7 @@ const request = (kind: RequestRow['kind'], state: RequestRow['state'], more: Par
   runId: 'r1',
   kind,
   cause: 'person',
-  by: 'person:omar@example.com',
+  by: 'person:idris@example.com',
   payload: {},
   state,
   why: '',

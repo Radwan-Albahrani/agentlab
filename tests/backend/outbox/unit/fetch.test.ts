@@ -41,7 +41,7 @@ function sheet(extra: Json = {}, member: Record<string, boolean> = {}): void {
       ok: true,
       file: {
         id: SHEET,
-        name: 'netzero urls (3).xlsx',
+        name: 'site urls (3).xlsx',
         size: 9,
         url_private: 'https://files.slack.com/x',
         channels: ['C_DM'],
@@ -68,18 +68,18 @@ test('a file found by id lands in the task folder, read with the owner token', a
   sheet();
   const got = download();
   const box = await agentSends(t, [
-    { type: 'fetch', file: `https://x.slack.com/files/U1/${SHEET}/netzero_urls.xlsx`, id: 'urls' },
+    { type: 'fetch', file: `https://x.slack.com/files/U1/${SHEET}/site_urls.xlsx`, id: 'urls' },
   ]);
   expect(fetched(box)).toEqual([
     {
       id: 'urls',
       file: expect.stringContaining(SHEET),
       state: 'fetched',
-      name: 'netzero_urls_3_.xlsx',
+      name: 'site_urls_3_.xlsx',
       why: '',
     },
   ]);
-  expect(readFileSync(join(box, 'netzero_urls_3_.xlsx'), 'utf8')).toBe('PK-sheet');
+  expect(readFileSync(join(box, 'site_urls_3_.xlsx'), 'utf8')).toBe('PK-sheet');
   expect(got).toHaveBeenCalledTimes(1);
   expect(bot.messages).toEqual([]); // fetching posts nothing
 });
@@ -94,7 +94,7 @@ test('the owner must be in the conversation the file was shared in', async () =>
     why: "the owner isn't in a conversation this file was shared in",
   });
   expect(got).not.toHaveBeenCalled();
-  expect(existsSync(join(box, 'netzero_urls_3_.xlsx'))).toBe(false);
+  expect(existsSync(join(box, 'site_urls_3_.xlsx'))).toBe(false);
 });
 
 test('a file over the size cap is refused before it downloads', async () => {
@@ -149,15 +149,15 @@ test('the fetched file goes out through the approval gate like any file', async 
   sheet();
   download();
   const box = await agentSends(t, [{ type: 'fetch', file: SHEET }]);
-  await agentSends(t, [{ type: 'message', to: 'Ali', text: 'The sheet.', files: ['netzero_urls_3_.xlsx'] }]);
-  expect(bot.text()).toContain('netzero_urls_3_.xlsx');
+  await agentSends(t, [{ type: 'message', to: 'Ali', text: 'The sheet.', files: ['site_urls_3_.xlsx'] }]);
+  expect(bot.text()).toContain('site_urls_3_.xlsx');
   expect(bot.uploads).toEqual([]); // nothing leaves before the owner says so
   await click('post_send');
   expect(bot.uploads).toHaveLength(1);
   const up = bot.uploads[0] as Json;
   expect(up['channel_id']).toBe('D_U_ALI');
-  expect((up['file_uploads'] as Json[]).map((f) => f['filename'])).toEqual(['netzero_urls_3_.xlsx']);
-  expect(gate.one(box, 'netzero_urls_3_.xlsx')[1]).toBe('');
+  expect((up['file_uploads'] as Json[]).map((f) => f['filename'])).toEqual(['site_urls_3_.xlsx']);
+  expect(gate.one(box, 'site_urls_3_.xlsx')[1]).toBe('');
 });
 
 test('a Slack transcript names the files it did not download by id', async () => {

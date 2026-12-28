@@ -130,7 +130,15 @@ describe('cases', () => {
     const items = [
       item({ seq: 1, label: 'Sara', text: 'Can you check?' }),
       item({ seq: 2, kind: 'message', to: 'colleague', label: 'Sara', state: 'sent', text: 'Checked.' }),
-      item({ seq: 3, kind: 'message', to: 'colleague', label: 'Omar', state: 'sent', text: 'Ready.', app: 'whatsapp' }),
+      item({
+        seq: 3,
+        kind: 'message',
+        to: 'colleague',
+        label: 'Idris',
+        state: 'sent',
+        text: 'Ready.',
+        app: 'whatsapp',
+      }),
     ];
     const c = task({ party: 'colleague', items });
     expect(ledgerLines(c, 'Sara', 'Leafy', 'slack').thread.map((l) => l.app)).toEqual(['slack', 'slack', 'whatsapp']);
@@ -302,9 +310,9 @@ describe('deliveries', () => {
       what: 'Review',
       note: 'no findings · QA verified',
     });
-    expect(d('Message sent to Ali Al-Shaikh by DM', 'Ali Al-Shaikh by DM', '\nHi Ali,\nmore')).toMatchObject({
+    expect(d('Message sent to Ali Al-Amin by DM', 'Ali Al-Amin by DM', '\nHi Ali,\nmore')).toMatchObject({
       where: 'person',
-      to: 'Ali Al-Shaikh',
+      to: 'Ali Al-Amin',
       what: 'Message sent',
       note: 'Hi Ali,',
     });

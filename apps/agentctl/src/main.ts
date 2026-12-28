@@ -1,5 +1,8 @@
 // agentctl CLI: exit 0 done, 1 failed, 2 needs --yes, sudo or a manual step.
+import { BUILD_SHARES } from '@agentlab/core/build-rules';
 import { CHAT_APPS } from '@agentlab/core/chat-apps';
+import { T3_CHOICES } from '@agentlab/core/t3-connect-rules';
+import { t3ConnectFor } from '@agentlab/platform/cluster';
 import { initWideEvents } from '@agentlab/platform/log';
 import { Cause, Effect, Exit, Layer } from 'effect';
 import { resolve } from 'node:path';
@@ -113,7 +116,7 @@ export const CLI: Command = {
         },
         { flag: '--hub-domain', kind: 'value', help: 'the address of the dashboard (cloudflare, tinyauth)' },
         { flag: '--tinyauth-domain', kind: 'value', help: 'the address of the sign-in page (tinyauth)' },
-        { flag: '--people', kind: 'value', help: 'who gets agents: "sara@example.com=2, omar@example.com"' },
+        { flag: '--people', kind: 'value', help: 'who gets agents: "sara@example.com=2, idris@example.com"' },
         { flag: '--agents', kind: 'value', help: 'just me: your agents\' names, e.g. "work, personal"' },
         { flag: '--allow-domains', kind: 'value', help: 'also let everyone at these email domains sign in' },
         {
@@ -200,7 +203,7 @@ export const CLI: Command = {
           pos: [{ name: 'id' }, { name: 'email' }],
           opts: [
             { flag: '--memory', kind: 'value', help: 'memory cap, e.g. 12g (default: [defaults] memory)' },
-            { flag: '--cpus', kind: 'value', help: 'CPU cap, e.g. 4 (default: [defaults] cpus)' },
+            { flag: '--cpus', kind: 'value', help: 'CPU cap, e.g. 4, or "auto" to share (default: [defaults] cpus)' },
             dryRun,
           ],
         },
@@ -252,6 +255,54 @@ export const CLI: Command = {
           help: 'set [cluster] short_host (a name, or "auto" to find it), then apply',
           pos: [{ name: 'name' }],
           opts: [dryRun],
+        },
+      },
+    },
+    t3: {
+      help: 'what agents may use T3 Connect for',
+      sub: {
+        set: {
+          help: 'off, publish (phone notifications) or remote (remote access too; never for the host agent), for everyone or one agent, then apply',
+          pos: [{ name: 'choice', choices: [...T3_CHOICES, 'default'] }],
+          opts: [{ flag: '--agent', kind: 'value', help: 'this agent only ("default" drops its own setting)' }, dryRun],
+        },
+      },
+    },
+    cpus: {
+      help: 'the CPUs agents without their own setting get',
+      sub: {
+        set: {
+          help: '"auto" shares the machine, a number caps each, then apply',
+          pos: [{ name: 'cpus' }],
+          opts: [dryRun],
+        },
+      },
+    },
+    instructions: {
+      help: 'the instructions for everyone: one text every agent gets (new chats)',
+      sub: {
+        show: { help: 'print them' },
+        set: { help: "replace them with a file's text ('-' reads stdin)", pos: [{ name: 'file' }] },
+        clear: { help: 'remove them from every agent' },
+      },
+    },
+    builds: {
+      help: 'shared builds: who may find whose',
+      sub: {
+        share: {
+          help: 'person (one person’s agents), everyone (same repository and key) or off, then apply',
+          pos: [{ name: 'choice', choices: [...BUILD_SHARES] }],
+          opts: [dryRun],
+        },
+      },
+    },
+    http: {
+      help: 'whether published ports take plain http beside tailnet HTTPS',
+      sub: {
+        set: {
+          help: 'on or off, for everyone or one agent ("host" the host agent), then apply; off only once HTTPS serves the ports',
+          pos: [{ name: 'choice', choices: ['on', 'off', 'default'] }],
+          opts: [{ flag: '--agent', kind: 'value', help: 'this agent only ("default" drops its own setting)' }, dryRun],
         },
       },
     },
@@ -447,6 +498,11 @@ export const CHANGES = new Set([
   'agent',
   'storage',
   'address',
+  't3',
+  'cpus',
+  'builds',
+  'http',
+  'instructions',
   'disk',
   'companion',
   'channel',
@@ -635,6 +691,30 @@ export const dispatch = (args: Args, argv: string[]) =>
         dry,
       );
       return result(sizes);
+    }
+    if (cmd === 't3' && action === 'set') {
+      const agents = yield* AgentsCommand;
+      const choice = yield* need(args, 'choice');
+      return result(yield* agents.setT3(path, choice, args.value('agent'), dry));
+    }
+    if (cmd === 'cpus' && action === 'set') {
+      const agents = yield* AgentsCommand;
+      return result(yield* agents.setDefaultCpus(path, yield* need(args, 'cpus'), dry));
+    }
+    if (cmd === 'instructions') {
+      const agents = yield* AgentsCommand;
+      if (action === 'show') return result(yield* agents.showInstructions(path));
+      const file = action === 'clear' ? null : yield* need(args, 'file');
+      return result(yield* agents.setInstructions(path, file));
+    }
+    if (cmd === 'builds' && action === 'share') {
+      const agents = yield* AgentsCommand;
+      return result(yield* agents.setBuildShare(path, yield* need(args, 'choice'), dry));
+    }
+    if (cmd === 'http' && action === 'set') {
+      const agents = yield* AgentsCommand;
+      const choice = yield* need(args, 'choice');
+      return result(yield* agents.setHttp(path, choice, args.value('agent'), dry));
     }
     if (cmd === 'address' && action === 'set') {
       return result(yield* (yield* NetworkCommand).set(path, yield* need(args, 'name'), dry));
@@ -839,8 +919,11 @@ export const dispatch = (args: Args, argv: string[]) =>
       return {};
     }
     if (cmd === 'config') {
-      if (!OUT.json) process.stdout.write(`${JSON.stringify(cfg, null, 2)}\n`);
-      return { config: cfg };
+      // each agent with what it may use T3 Connect for in effect: its own setting, else [t3] connect
+      const agents = cfg.agents.map((a) => ({ ...a, t3_connect_effective: t3ConnectFor(cfg, a) }));
+      const shown = { ...cfg, agents };
+      if (!OUT.json) process.stdout.write(`${JSON.stringify(shown, null, 2)}\n`);
+      return { config: shown };
     }
     return {};
   });

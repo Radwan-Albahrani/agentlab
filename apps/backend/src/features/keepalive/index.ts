@@ -27,8 +27,11 @@ export {
   farAheadMs,
   nextPing,
   PING_PROMPT,
-  resetOf,
+  restUntil,
   rollingOf,
   ROLLING,
   SIGNED_OUT_LOOK_MS,
+  UNKNOWN,
+  usageOf,
+  type Usage,
 } from './utils/plan.ts';

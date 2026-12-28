@@ -8,4 +8,10 @@ export class IssueForbidden extends Schema.TaggedError<IssueForbidden>()('IssueF
   message: Schema.String,
 }) {}
 
+// an issue an agent filed that was deleted: it stops asking
+export class IssueDeleted extends Schema.TaggedError<IssueDeleted>()('IssueDeleted', {
+  message: Schema.String,
+  status: Schema.Number,
+}) {}
+
 export class IssueRefused extends Schema.TaggedError<IssueRefused>()('IssueRefused', { message: Schema.String }) {}

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as codeindex from '#backend/src/features/code-index/utils/codeindex.ts';
 import * as codemode from '#backend/src/features/connectors/utils/codemode.ts';
@@ -17,6 +17,12 @@ function home(): TestCtx {
   const ctx = testCtx();
   mkdirSync(dirname(ctx.paths.codexConfig), { recursive: true });
   return ctx;
+}
+
+// The program replaced by a new file of the same bytes, as an installer does it.
+function reinstall(program: string): void {
+  writeFileSync(`${program}.new`, readFileSync(program), { mode: 0o755 });
+  renameSync(`${program}.new`, program);
 }
 
 function codex(ctx: TestCtx): unknown {
@@ -185,10 +191,24 @@ describe('the code index switch', () => {
     expect(await codeindex.register(ctx, true)).toContain('does not start');
     expect(claudeServer(ctx)).toBeUndefined();
     works = true;
-    writeFileSync(ctx.env.codebaseMemory, '#!/bin/sh\necho "codebase-memory-mcp 0.12.1"\n'); // the reinstall
+    reinstall(ctx.env.codebaseMemory);
     expect(await codeindex.version(ctx)).toBe('0.12.1');
     await check();
     expect(dig(claudeServer(ctx), 'command')).toBe(ctx.env.codebaseMemory);
+  });
+
+  test('a reinstall of the same size and time is asked about again', async () => {
+    const ctx = home();
+    let printed = '0.12.1';
+    ctx.sh.answer = (argv) =>
+      argv[1] === '--version' ? { code: 0, stdout: `codebase-memory-mcp ${printed}\n`, stderr: '' } : undefined;
+    const at = new Date(2026, 0, 1);
+    utimesSync(ctx.env.codebaseMemory, at, at);
+    expect(await codeindex.version(ctx)).toBe('0.12.1');
+    printed = '0.12.2';
+    reinstall(ctx.env.codebaseMemory);
+    utimesSync(ctx.env.codebaseMemory, at, at);
+    expect(await codeindex.version(ctx)).toBe('0.12.2');
   });
 
   test('its settings failing to save keeps it unregistered, and says why', async () => {

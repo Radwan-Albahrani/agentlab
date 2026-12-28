@@ -29,6 +29,7 @@ import {
 } from '@agentlab/ui';
 import { useAct, copyText } from '@/shared/hooks/act';
 import { ConnectComputer } from '@/features/pairing';
+import { QaKitsGroup } from './qaKits';
 import {
   AddConnector,
   CODEX_NOTE,
@@ -188,6 +189,7 @@ function AccountsView({ agent, d, ai }: { agent: string; d: AccountsPage; ai: st
             />
           ))}
       </Group>
+      <QaKitsGroup agent={agent} />
       {d.env && <EnvVars agent={agent} env={d.env} />}
     </>
   );

@@ -14,6 +14,9 @@ see theirs.
   whether you're already signed in before asking your owner.
 - Chrome starts on your first browser action and closes after about 10 idle minutes. Just use the
   tools again; there's no need to manage it.
+- For checks of your own (Playwright), don't launch a Chrome per script (a fourth is refused): read
+  `/etc/agent/docs/browser-checks.md` first. It covers `qa-browser page` (a page that stays open between steps), `run`
+  (a script) and `shots` (pictures at many widths, languages and themes).
 - Your owner can watch it live from the hub ("Browser"). If a site needs a human step
   (a CAPTCHA, 2FA, a login only they can do), say so and wait.
 
@@ -25,8 +28,26 @@ see theirs.
   `localhost:5432`.
 - Run the repo's own setup (databases, Redis and similar) as its docs describe.
 - Clean up afterwards: `docker compose down -v`.
-- No GPU. Memory and CPU are limited (`cat /sys/fs/cgroup/memory.max`) and shared with Chrome.
-  Big installs, builds and test runs may wait a little before they start; that's normal.
+- One job (a command and what it starts, or a container) that takes too much memory is ended, and you are told what and
+  why. `docker run --memory` has no effect in here: keep memory use down yourself (stream, work in batches).
+
+<!-- no-gpu -->
+
+- No GPU for your own programs (Chrome draws on one when this server shares it). Memory is limited (`cat /sys/fs/cgroup/memory.max`) and shared with Chrome.
+
+<!-- /no-gpu -->
+<!-- gpu -->
+
+- You have the host's NVIDIA GPU (`nvidia-smi`), shared with the host and maybe other agents: CUDA, NVENC and NVDEC work,
+  the driver's libraries are on `LD_LIBRARY_PATH`. Use it for heavy work: `h264_nvenc`/`hevc_nvenc` instead of `libx264`
+  (with an ffmpeg built with NVENC), PyTorch's CUDA build (what pip and uv install here). Its memory is limited: free it
+  when you are done. Memory is limited (`cat /sys/fs/cgroup/memory.max`) and shared with Chrome.
+
+<!-- /gpu -->
+
+Big installs, builds and test runs may wait a little before they start; that's normal.
+
+CPU: `cat /sys/fs/cgroup/cpu.max` shows `max` when you share the whole machine, else your cap (quota and period: 4 cores is `400000 100000`); `nproc` shows the host's, so under a cap give build tools the real number.
 
 <!-- android -->
 
@@ -36,13 +57,7 @@ see theirs.
   `adb` sees it; `android-emulator stop` shuts it down, `android-emulator status` tells you its state.
   It stops by itself after about 30 minutes without `adb` use.
 - It runs on the same virtual display as the browser, so your owner can watch it in the hub's "Browser" view.
-- Drive it with `adb`: `adb install app.apk`, `adb shell am start -n <package>/<activity>`,
-  `adb shell input tap <x> <y>` / `input text`, `adb exec-out screencap -p > shot.png`,
-  `adb shell uiautomator dump /sdcard/ui.xml && adb pull /sdcard/ui.xml` to find elements.
-- For scripted UI flows you can install Maestro (`brew install openjdk` first, then
-  `curl -fsSL https://get.maestro.mobile.dev | bash`), or add a mobile MCP server for yourself
-  (`claude mcp add mobile -- npx -y @mobilenext/mobile-mcp@latest`).
-- The emulator's data lives in `~/.android`; `android-emulator wipe` starts it from a clean phone.
+- Before you drive it (`adb` commands, scripted UI flows, wiping its data), read `/etc/agent/docs/android.md`.
 
 <!-- /android -->
 
@@ -80,6 +95,8 @@ runs on, and a helper can only use that provider's models.
   below (the quick tier unless your owner changed it) at its lowest effort.
 - The **deep** tier is for a helper only when your owner asks for it, or a ladder you were given escalates to it. Never
   pick it, or the highest effort, on your own.
+- Where a prompt offers it, asking agentlab to move your own chat to a stronger model is allowed. agentlab decides and
+  switches; never pass such a request on to a helper you start yourself.
 - Your own main conversation keeps the model your owner picked.
 - Helpers are T3 child threads, so give the model and effort of their tier below: `delegate_task` takes `target.model`
   and `target.options`, and `t3 thread start` takes `--provider`, `--model` and `--option <name>=<level>`; a headless
@@ -95,6 +112,16 @@ own model, so do not pick a smaller one for a helper unless your owner asks for 
 alone and read back as a result, and keep your own context for the thinking that needs the whole conversation.
 <!-- /no-token-efficiency -->
 
+### Telling your owner
+
+- `notify "<text>"` pushes to your owner's iPhone and browsers: use the `notify` skill when work they wait for is done
+  or they asked to be told. Helper chats don't.
+
+### Builds that take long
+
+- `shared-build` fetches a finished build another chat or agent handed in, instead of building it again (`shared-build` with
+  no arguments explains it).
+
 ### Installing tools
 
 - No sudo. Use `brew install <tool>` (Homebrew; packages persist), `bun add -g` (or `npm i -g`), `pip install --user`,
@@ -109,6 +136,7 @@ alone and read back as a result, and keep your own context for the thinking that
   page. If `eas whoami` says you're not logged in, ask them to; don't log in with a password yourself.
 - Other services (Linear, Sentry, PostHog, Notion, ...) are available as MCP tools once your owner
   connects them on the Accounts page. If a tool you need is missing, tell them which connector to add.
+- A tool of your own for anything else (their mailbox, a password vault, a ticket system): the `helper-tool` skill.
 
 <!-- code-mode -->
 
@@ -158,7 +186,13 @@ alone and read back as a result, and keep your own context for the thinking that
   `worktree`, or `t3 thread start --worktree <base> --branch <name>`. Only without T3 make one by hand
   (`git worktree add /workspace/worktrees/<repo>/<name> <branch>`) and remove it when you are done (`git worktree remove`).
 - Run `git worktree prune` only from inside this container, never with the repository opened from another path.
+
+<!-- no-gpu -->
+
 - This machine has no GPU: install PyTorch's CPU build (the default here; never `--index-url` a CUDA wheel index).
+
+<!-- /no-gpu -->
+
 - Put a task's scratch files (renders, downloads, clones, QA runs) in `~/work/<task>`, never in a new folder directly in
   your home, which your owner browses. Delete what you no longer need from it when the task ends.
 

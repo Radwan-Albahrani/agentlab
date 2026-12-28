@@ -352,6 +352,111 @@ describe('a refusal', () => {
   });
 });
 
+describe('a refused sign-in that still has a refresh token', () => {
+  const marked = (r: ReturnType<typeof rig>) => {
+    r.stored(shared('axiom'));
+    r.signIn('axiom', { refresh_token: 'x'.repeat(12), expires_in: 300, expires_at: NOW - sec(60) });
+    // a row as an older version left it, marked after the token file was written
+    r.rows.set('axiom', {
+      server: 'axiom',
+      state: 'needs_signin',
+      context: { expiresAt: NOW - sec(60), why: 'x', failures: 0, from: 'ok', probes: 0, probedAt: 0 },
+      updated: NOW + 1,
+    });
+  };
+
+  test('recovers by itself: the probe renews the token', async () => {
+    const r = rig();
+    marked(r);
+    r.pool.onCall = () => {
+      r.signIn('axiom', { refresh_token: 'y'.repeat(12), expires_in: 300, expires_at: r.ctx.clock + sec(300) });
+    };
+    expect(await r.keeper.check('axiom')).toBe('ok');
+    expect(r.calls).toEqual([{ server: 'axiom', keepMs: 0 }]);
+    expect(r.told).toEqual([['axiom', 'ok']]);
+  });
+
+  test('is probed ever more rarely while it fails, and no renewal is timed', async () => {
+    const r = rig();
+    marked(r);
+    r.pool.outcome = 'down';
+    const probedAt: number[] = [];
+    for (let minute = 0; minute <= 24 * 60; minute++) {
+      r.ctx.clock = NOW + minute * MINUTE_MS;
+      const before = r.calls.length;
+      expect(await r.keeper.check('axiom')).toBe('needs_signin');
+      if (r.calls.length > before) probedAt.push(minute);
+    }
+    expect(probedAt).toEqual([0, 2, 6, 14, 30, 62, 126, 254, 510, 870, 1230]);
+    expect(r.timed.size).toBe(0);
+  });
+
+  test('two checks at once probe once', async () => {
+    const r = rig();
+    marked(r);
+    r.pool.outcome = 'down';
+    await Promise.all([r.keeper.check('axiom'), r.keeper.check('axiom')]);
+    expect(r.calls.length).toBe(1);
+  });
+
+  test('a provider that refuses it deletes the file, and it is not asked again', async () => {
+    const r = rig();
+    marked(r);
+    r.pool.outcome = 'auth';
+    r.pool.onCall = () => {
+      r.signOut('axiom');
+    };
+    expect(await r.keeper.check('axiom')).toBe('needs_signin');
+    r.ctx.clock += 24 * HOUR_MS;
+    expect(await r.keeper.check('axiom')).toBe('needs_signin');
+    expect(r.calls.length).toBe(1);
+  });
+});
+
+describe('a slow start', () => {
+  test('a 300 s token survives it: still ok, retried a minute later, then renewed', async () => {
+    const { ctx, keeper, pool, timed, told, stored, signIn } = rig();
+    stored(shared('axiom'));
+    signIn('axiom', { refresh_token: 'x'.repeat(12), expires_in: 300, expires_at: NOW + RENEW_LEAD_MS });
+    pool.outcome = 'down';
+    expect(await keeper.check('axiom')).toBe('ok');
+    expect(timed.get('axiom')).toBe(NOW + MINUTE_MS);
+    ctx.clock += MINUTE_MS;
+    pool.outcome = 'ok';
+    pool.onCall = () => {
+      signIn('axiom', { expires_in: 300, expires_at: ctx.clock + sec(300) });
+    };
+    expect(await keeper.check('axiom')).toBe('ok');
+    expect(keeper.snapshot('axiom').context.failures).toBe(0);
+    expect(told).toEqual([['axiom', 'ok']]);
+  });
+
+  test('a sign-in file that the renewal deleted is a refusal, whatever the failure said', async () => {
+    const { keeper, pool, stored, signIn, signOut } = rig();
+    stored(shared('axiom'));
+    signIn('axiom', { expires_in: 300, expires_at: NOW + RENEW_LEAD_MS });
+    pool.outcome = 'down';
+    pool.onCall = () => {
+      signOut('axiom');
+    };
+    expect(await keeper.check('axiom')).toBe('needs_signin');
+  });
+
+  test('state changes are logged with their reason, without a URL query', async () => {
+    const { ctx, keeper, stored, signIn } = rig();
+    const lines: string[] = [];
+    ctx.log = { ...ctx.log, info: (line: string) => void lines.push(line) };
+    stored(shared('cranl'));
+    signIn('cranl', { expires_in: 3600, expires_at: NOW + HOUR_MS });
+    await keeper.check('cranl');
+    await keeper.refused('cranl', 'turned down: https://auth.example.com/a?code=abc');
+    expect(lines).toEqual([
+      'cranl sign-in: not_connected -> ok',
+      'cranl sign-in: ok -> needs_signin (turned down: https://auth.example.com/a)',
+    ]);
+  });
+});
+
 describe('a network failure', () => {
   test('changes nothing for two checks, is waited out longer each time, and the third past expiry is expired; one success is ok', async () => {
     const { ctx, keeper, pool, scheduled, told, stored, signIn } = rig();

@@ -332,7 +332,7 @@ test("an agent's broken results folder never stops another agent's requests, nor
     join(home('sara'), '.agentlab/requests', `${sara}.json`),
     JSON.stringify({ id: sara, at: 1, action: 'settings', companion: 'helper', settings: { tone: 'calm' } }),
   );
-  const result = await ask('omar', { action: 'restart', companion: 'boss-bot' });
+  const result = await ask('idris', { action: 'restart', companion: 'boss-bot' });
   expect(result.ok).toBe(true);
   const feed = fake.host.events.list(['companion']).map((e) => [e.title, e.detail]);
   expect(feed).toContainEqual([
@@ -358,14 +358,14 @@ test('a request file still being written is left for the next look; one left beh
 });
 
 test('bad names and symlinks are removed and ignored', async () => {
-  const folder = join(home('omar'), '.agentlab/requests');
+  const folder = join(home('idris'), '.agentlab/requests');
   mkdirSync(folder, { recursive: true });
   symlinkSync('/etc/hostname', join(folder, `${newRequestId()}.json`));
   writeFileSync(join(folder, 'rm~-rf~slash'), '');
   await intake(fake.host, async () => Promise.resolve());
   expect(readdirSync(folder)).toEqual([]);
   expect(fake.calls).toEqual([]);
-  expect(existsSync(join(home('omar'), '.agentlab/results'))).toBe(false);
+  expect(existsSync(join(home('idris'), '.agentlab/results'))).toBe(false);
 });
 
 type Json = Record<string, unknown>;
@@ -489,7 +489,7 @@ describe("channels: the agent's owner's, changed through agentctl", () => {
         access: [],
       }),
     ).toMatchObject({ ok: false, message: 'boss-bot is not one of your companions' });
-    expect(await ask('omar', { action: 'channel-pause', channel: 'sara-slack' })).toMatchObject({
+    expect(await ask('idris', { action: 'channel-pause', channel: 'sara-slack' })).toMatchObject({
       ok: false,
       message: "sara-slack is not one of your owner's channels",
     });

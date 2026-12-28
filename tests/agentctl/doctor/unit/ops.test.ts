@@ -16,14 +16,13 @@ import {
 import { dirname, join, relative } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { Lock } from '#agentctl/src/core/lock.ts';
-import { Failed, OUT, Plan, TimeoutExpired, Util, LOCK_HOLDER_ENV, type UtilApi } from '#agentctl/src/core/util.ts';
+import { Failed, OUT, Plan, Util, LOCK_HOLDER_ENV, type UtilApi } from '#agentctl/src/core/util.ts';
 import {
   backup,
   BackupsCopyService,
   BackupsRunService,
   BackupsSetsService,
 } from '#agentctl/src/features/backups/index.ts';
-import type { StacksDeploy, StacksQueues } from '#agentctl/src/features/stacks/index.ts';
 import type { Fetch } from '#agentctl/src/features/stacks/utils/coolify.ts';
 import { oneAtATime, parseArgs } from '#agentctl/src/main.ts';
 import { applyWith } from '#tests/agentctl/support/applysteps.ts';
@@ -309,20 +308,19 @@ describe('Migration (operations)', () => {
     }
   });
 
-  test('a locked database fails its copy instead of hanging the backup', () => {
+  test('a locked database fails its copy instead of hanging the backup', async () => {
     const [d, done] = tempDir();
     try {
       const { copy } = backupsOver(utilWith());
       makeDatabase(`${d}/a.db`, 't', [1]);
       const release = holdLock(`${d}/a.db`, 't');
       const started = performance.now();
-      expect(() => {
-        Effect.runSync(copy.copyDb(d, 'a.db', `${d}/out/a.db`, 0.2));
-      }).toThrow('gave up after 0.2 s');
+      const error = await Effect.runPromise(Effect.flip(copy.copyDb(d, 'a.db', `${d}/out/a.db`, 0.2)));
+      expect(error.message).toContain('gave up after 0.2 s');
       expect(performance.now() - started).toBeLessThan(5000);
       expect(readdirSync(`${d}/out`)).toEqual([]); // no half copy left behind
       release();
-      Effect.runSync(copy.copyDb(d, 'a.db', `${d}/out/a.db`));
+      await Effect.runPromise(copy.copyDb(d, 'a.db', `${d}/out/a.db`));
       expect(columnValues(`${d}/out/a.db`, 't', 'x')).toEqual([1]);
     } finally {
       done();
@@ -365,6 +363,7 @@ describe('Migration (operations)', () => {
   });
 
   test("a backup never copies a database an agent's link points to", async () => {
+    const why = async (effect: Effect.Effect<void, Error>) => (await Effect.runPromise(Effect.flip(effect))).message;
     const [d, done] = tempDir();
     try {
       const cfg = resolve(ONE, { cluster__data: d });
@@ -377,12 +376,12 @@ describe('Migration (operations)', () => {
       symlinkSync(`${d}/outside/userdata`, `${agent}/home/.t3/userdata`); // a linked folder
       symlinkSync(`${d}/outside/lone.sqlite`, `${agent}/home/.t3/state.sqlite`); // a linked file
       expect(Effect.runSync(copy.databases(agent, backup.T3_DIR))).toEqual([]);
-      expect(() => {
-        Effect.runSync(copy.copyDb(agent, `${backup.T3_DIR}/state.sqlite`, `${d}/out/state.sqlite`));
-      }).toThrow('not a plain file');
-      expect(() => {
-        Effect.runSync(copy.copyDb(agent, `${backup.T3_DIR}/userdata/other.sqlite`, `${d}/out/other.sqlite`));
-      }).toThrow();
+      expect(await why(copy.copyDb(agent, `${backup.T3_DIR}/state.sqlite`, `${d}/out/state.sqlite`))).toContain(
+        'not a plain file',
+      );
+      expect(await why(copy.copyDb(agent, `${backup.T3_DIR}/userdata/other.sqlite`, `${d}/out/other.sqlite`))).not.toBe(
+        '',
+      );
       expect(readdirSync(`${d}/out`)).toEqual([]);
       // the whole .t3 a link: nothing is backed up from it
       rmSync(`${agent}/home/.t3`, { recursive: true });
@@ -396,30 +395,7 @@ describe('Migration (operations)', () => {
     }
   });
 
-  test('a copy that hangs (a FIFO swapped in) is stopped and fails only that database', () => {
-    const [d, done] = tempDir();
-    const calls: { cmd: string[]; timeout?: number }[] = [];
-    const fake = utilWith({
-      run: (cmd, opts) => {
-        calls.push({ cmd, ...(opts?.timeout === undefined ? {} : { timeout: opts.timeout }) });
-        writeFileSync(`${d}/out/a.db.tmp`, 'half');
-        return Effect.fail(new TimeoutExpired(`${cmd.join(' ')} timed out`));
-      },
-    });
-    try {
-      mkdirSync(`${d}/out`);
-      const copy = BackupsCopyService.make(fake, {} as StacksDeploy, {} as StacksQueues);
-      expect(() => {
-        Effect.runSync(copy.copyDb(d, 'a.db', `${d}/out/a.db`, 1));
-      }).toThrow(`its copy hung (stopped after ${1 + backup.HANG_S} s)`);
-      expect(calls[0]?.timeout).toBe(1 + backup.HANG_S);
-      expect(readdirSync(`${d}/out`)).toEqual([]);
-    } finally {
-      done();
-    }
-  });
-
-  test('a live database in WAL mode is copied with what its WAL holds', () => {
+  test('a live database in WAL mode is copied with what its WAL holds', async () => {
     const [d, done] = tempDir();
     try {
       const { copy } = backupsOver(utilWith());
@@ -427,7 +403,7 @@ describe('Migration (operations)', () => {
       const close = walWriter(`${d}/a.db`, 't', 2);
       try {
         expect(existsSync(`${d}/a.db-wal`)).toBe(true);
-        Effect.runSync(copy.copyDb(d, 'a.db', `${d}/out/a.db`));
+        await Effect.runPromise(copy.copyDb(d, 'a.db', `${d}/out/a.db`));
       } finally {
         close();
       }

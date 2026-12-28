@@ -1,5 +1,7 @@
 // What `agentctl install` tells its steps and where it looks: the host's paths, the variables of the host/install/ steps.
+import { cpus } from 'node:os';
 import { basename, resolve } from 'node:path';
+import { poolCpuQuota } from '@agentlab/platform/cluster';
 import { portsOnly, privateNetwork, type Cluster } from '@/core/config.ts';
 import { CHECKOUT, REPO, sizeBytes } from '@/core/util.ts';
 import { render } from '@/features/stacks/index.ts';
@@ -38,9 +40,15 @@ export const stepVars = (cfg: Cluster, configPath: string): Record<string, strin
     AGENTLAB_ANDROID: cfg.android.enabled ? '1' : '',
     AGENTLAB_SYSTEM_IMAGE: cfg.android.system_image,
     ...(cfg.backups.recipient ? { AGENTLAB_BACKUP_AGE: '1' } : {}), // only then: the units' key stays the same without
+    AGENTLAB_CPU_WEIGHT: String(cfg.limits.agents_cpu_weight),
+    // the host's CPUs, whatever cap this process itself runs under
+    AGENTLAB_CPU_QUOTA: poolCpuQuota(cfg.limits.host_cpu_reserve, cpus().length),
     AGENTLAB_MEMORY_MAX: String(total),
-    AGENTLAB_MEMORY_HIGH: String(Math.max(total - 2 * 2 ** 30, Math.floor(total * 0.9))),
+    AGENTLAB_MEMORY_SWAP: String(Math.floor(total / 6)),
+    AGENTLAB_MEMORY_HIGH: String(Math.floor(total * 0.98)), // further below, a runaway crawls there and is never killed
     AGENTLAB_SERVE: portsOnly(cfg) ? '' : '1',
+    // published ports with tailnet HTTPS: apply serves them, so the step only sees to Tailscale and its certificates
+    ...(cfg.auth.tailscale?.https ? { AGENTLAB_TAILNET_HTTPS: '1' } : {}),
     AGENTLAB_SERVE_EXTRA: render
       .tailnetServes(cfg)
       .map((s) => `${s.https}=${s.target}`)

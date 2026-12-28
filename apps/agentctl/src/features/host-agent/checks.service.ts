@@ -1,12 +1,13 @@
 // The doctor's host-agent checks: the unit, the pool, the paths a container can write, the tools, the sign-ins and T3's
 // settings (its code index is checked with every other place a coding agent runs).
 import { Context, Effect, Layer } from 'effect';
+import { T3_CHOICE_WORDS, t3Choice } from '@agentlab/core/t3-connect-rules';
 import type { Cluster } from '@/core/config.ts';
 import { Util, type Failed, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
 import type { Checks } from '@/features/stacks/index.ts';
 import { HostAgentProbeService, type HostAgentProbe } from './probe.service.ts';
 import { HostAgentStateService, type HostAgentState } from './state.service.ts';
-import { mergeT3, POOL_SLICE, T3_SETTINGS, t3Defaults, UNIT } from './utils/hostagent.ts';
+import { mergeT3, POOL_SLICE, T3_SETTINGS, t3Defaults, t3LinkFiles, UNIT } from './utils/hostagent.ts';
 
 type Failure = Failed | TimeoutExpired;
 
@@ -110,6 +111,18 @@ export class HostAgentChecksService extends Context.Service<HostAgentChecksServi
             ? "host agent: T3's new chats run with full access, as root"
             : 'host agent: T3 never defaults to full access',
           'agentctl host-agent setup',
+        );
+        let linked = false;
+        for (const file of t3LinkFiles(cfg)) linked ||= yield* util.isFile(file);
+        const stillLinked = !ha.t3_connect && linked;
+        c.add(
+          'host-agent-t3-connect',
+          !stillLinked,
+          stillLinked
+            ? 'host agent: T3 Connect is off, but its T3 is still linked to it'
+            : `host agent: T3 Connect "${T3_CHOICE_WORDS[t3Choice(ha.t3_connect)]}"; its devices can't turn on remote access`,
+          'agentctl t3 set off --agent host',
+          'warning',
         );
         const applied = yield* state.readApplied(cfg);
         const due = mergeT3(settings, t3Defaults(cfg), applied.t3).set;

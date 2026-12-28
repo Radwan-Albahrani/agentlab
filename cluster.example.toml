@@ -47,6 +47,12 @@ tunnel_idp = false # private or require_warp: true also puts the login provider 
 https = false # private only: a Let's Encrypt certificate and the gate's own sign-in through
 # Access (nothing on devices); `agentctl setup` writes true for new installs
 
+[auth.tailscale] # mode = "tailscale" with published ports (one person)
+https = false # true: every published port also gets https://<domain>:<port> through `tailscale serve` (tailnet
+# only, never Funnel). domain must be the machine's full ".ts.net" name, with HTTPS Certificates on; the http ports stay
+http = true # false (needs https): those ports answer on https only, once it serves them; also on the hub's Manage agents
+https_offset = 1000 # a port's HTTPS port is itself plus this (the hub: hub_port; the frontend: t3_frontend_https_port)
+
 [auth.netbird] # mode = "netbird": the people are the NetBird network's users; plain http over the tunnel
 management_url = "https://api.netbird.io" # NetBird cloud; self-hosted: "https://<management-domain>" (a trailing /api is fine)
 address = "" # this machine's NetBird address (`agentctl setup` finds it): the edge's ports bind to it, so
@@ -68,7 +74,7 @@ google_client_secret_file = "" # "" = <data>/secrets/tinyauth-google-secret
 
 [defaults] # per-agent limits unless the agent overrides them
 memory = "12g" # or "auto": all of [limits] total_memory (limits cap, they don't reserve)
-cpus = 4
+cpus = "auto" # no cap: idle CPU goes to whoever needs it, busy agents split it evenly; a number caps each agent
 
 [storage]
 budget = "100G" # the one disk budget: the agents' pool is this size and holds everything agentlab writes but its images
@@ -84,7 +90,11 @@ total_memory = "96g" # all agents together (agentlab.slice); "auto" = RAM minus 
 # host_reserve = "auto"            # with total_memory "auto": RAM kept for the host (a size, a share; "auto": 15%, 8g+)
 service_memory = "2g" # each agentlab service container's own ceiling (hub, gate, edge, Docket, companions, queues...): a guard against a runaway, never a reservation
 agent_pids = 16384 # each agent container's cap on processes and threads together, so a fork bomb stops there (0: no cap of ours)
+job_memory = "auto" # what one job (a command and what it starts) in an agent may use before it is ended; "auto": a third of the agent's memory, at least 4g, and more while memory is not short; "0": no cap
+agents_cpu_weight = 20 # agentlab.slice's CPU weight when CPUs are fought over; the host's services have 100
+host_cpu_reserve = "auto" # CPUs all agents together leave to the host; "auto": 1 on a host with 4 or more; "0": none
 throttle_io_psi_max = 25 # heavy jobs wait while disk pressure is above this (%)
+throttle_cpu_psi_max = 80 # heavy jobs wait, while another one runs, when this share of the time (%) something waits for a CPU
 
 [[agents]]
 id = "admin" # lowercase letters, digits, dashes; becomes container and network names
@@ -94,7 +104,10 @@ owner = "admin@example.com"
 id = "sara"
 owner = "sara@example.com"
 memory = "16g" # optional overrides: memory, cpus, hostname, image
+# t3_connect = false               # this agent's own T3 Connect value, over [t3] connect below
+# tailscale_http = false           # this agent's own plain http value, over [auth.tailscale] http
 # color = "teal"                   # the hub's colour for this agent: green, pink, violet, amber, sky, red, teal or indigo
+# gpu = true                       # this host's NVIDIA GPU for the agent's own programs (CUDA, NVENC); on Linux apply again after a driver upgrade
 
 [[agents]]
 id = "sara-mobile" # one person can own several agents; they pick on the menu
@@ -156,6 +169,14 @@ owner = "sara@example.com"
 enabled = true # Android emulator on demand (needs /dev/kvm: bare metal or nested virt)
 system_image = "system-images;android-35;google_apis;x86_64"
 
+[gpu]
+enabled = false # true: agents' Chrome draws on this PC's graphics card (WSL 2 only), so maps and other WebGL pages don't run on the CPU
+
+[builds] # finished builds (an APK, a binary) agents hand in with `shared-build` instead of building them again
+share = "person" # "person": one person's agents share; "everyone": also with anyone who has the same code; "off"
+max_size = ""    # all of them together (e.g. "20g"); "": the part's share of the storage budget, 2%
+max_file = "1g"  # one file
+
 [backups]
 enabled = true # nightly backups of chats and companion data; `agentctl backup run` works either way
 keep_days = 14
@@ -187,8 +208,9 @@ zone = "" # found the same way
 api_token_file = "" # "" = <data>/secrets/cloudflare-api.token
 acme_token_file = "" # private https: the edge's certificate token (Zone · DNS → Edit is enough);
 # "" = api_token_file
-protocol = "http2" # how the tunnel reaches Cloudflare: "http2" (TCP 7844, works through any
-# firewall), "quic" (needs outbound UDP 7844) or "auto" (cloudflared's pick)
+protocol = "" # how the tunnel reaches Cloudflare: "" (agentlab picks: "auto" for private names, whose lookups
+# often time out over http2, else "http2"), "http2" (TCP 7844, works through any firewall), "quic" (needs outbound
+# UDP 7844) or "auto" (QUIC, and http2 after about 2 minutes on a network that blocks UDP 7844)
 
 [coolify] # only with deploy = "coolify"
 url = "http://127.0.0.1:8000"
@@ -202,9 +224,13 @@ project = "agentlab"
 # agent = "admin"
 
 [t3]
-# true: agents may use T3 Connect (T3's cloud relay). Off by default: it reaches an agent through a personal T3 account,
-# skipping the gate (your sign-in, WARP posture, per-person rules, revocation and the audit log). Takes effect at the next apply.
-connect = false
+# What agents may use T3 Connect (T3's cloud relay) for; an agent's own `t3_connect` goes over it. Also set in the hub
+# (Manage agents) or with `agentctl t3 set`. Allowing links nobody: each person signs in on the hub's Notifications page.
+# "publish" (default): only T3's phone notifications and Live Activities, no way in. Chat and project titles go to T3's relay.
+# true: also remote access, which reaches an agent through a personal T3 account, skipping the gate (your sign-in, WARP
+# posture, per-person rules, revocation and the audit log).
+# false: off. Takes effect at the next apply.
+connect = "publish"
 
 [companion_policy] # each agent creates and controls its own companions
 self_service = true
@@ -236,12 +262,16 @@ max_per_agent = 0 # 0 = no cap
 # [host_agent]
 # enabled = true
 # port = 7181                       # T3's port on the host (not one of the published ports)
-# address = "100.64.0.1"            # where T3 listens (default: [cluster] publish_address), e.g. the tailnet address
+# address = "100.64.0.1"            # where T3 listens (default: [cluster] publish_address), e.g. the tailnet address;
+#                                   # set, it wins over the plain http switch
+# tailscale_http = false            # the host agent's own plain http value, over [auth.tailscale] http
 # model = "claude-opus-5-5"         # T3's default model for new chats (default: T3's own)
 # runtime_mode = "auto"             # auto (default), auto-accept-edits or approval-required; never full-access
 # thread_mode = "local"             # new chats run in the project folder (default), or "worktree" for a worktree of it
 # context = "/opt/homelab/hostagent/CONTEXT.md"   # read by its Claude Code and Codex at every session start (optional)
 # cpu_weight = 50                   # its share of CPU in the pool against the agents' 100 (1 to 10000)
+# t3_connect = false                # "publish": T3's phone notifications and Live Activities, connected on the hub's
+#                                   # Notifications page. [t3] connect is not for it, and true is refused: it is root
 #
 # T3 projects it starts with; a git repository root doesn't own gets a safe.directory entry. One removed in T3 stays
 # removed, and T3 defaults changed in T3 stay as changed.

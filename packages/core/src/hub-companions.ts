@@ -545,12 +545,16 @@ export const SentMessage = z.object({
 });
 export type SentMessage = z.infer<typeof SentMessage>;
 
+// The messages a companion sent, newest first (GET /api/companions/:name/sent).
+export const SentPage = z.object({ messages: z.array(SentMessage) });
+export type SentPage = z.infer<typeof SentPage>;
+
 export const Companion = z.object({
   name: z.string(),
   app: ChatAppId.optional(), // its home app
   apps: z.array(CompanionApp),
   caseCounts: CaseCounts,
-  taskCount: z.number(), // all its tasks (`tasks` is the newest window)
+  taskCount: z.number(), // all its tasks (`tasks` is the open ones)
   display: z.string(),
   problem: z.string(),
   profile: z.string(),
@@ -560,10 +564,9 @@ export const Companion = z.object({
   since: EpochMs.nullable().optional(), // its heartbeat's start, and its last one (null before the first)
   seen: EpochMs.nullable().optional(),
   mode: z.string(),
-  tasks: z.array(Task),
-  events: z.array(Event),
-  sentThisWeek: z.array(SentMessage),
-  delivered: z.array(SentMessage).optional(),
+  tasks: z.array(Task), // working, waiting or paused, whole; the rest are pages of their own
+  events: z.array(Event), // the latest few
+  sentCount: z.number().optional(), // the messages it sent to others (SentPage lists them, with its notices to the owner)
   settings: z.array(SettingField).optional(),
   health: CompanionHealth,
   decisions: z.array(Decision).optional(), // its owner only: what waits on their yes or no

@@ -105,6 +105,7 @@ export interface PostOptions {
   broadcast?: boolean;
   noteBelow?: boolean;
   previews?: boolean;
+  color?: string | null; // '#rrggbb': the message as a card with a bar in this colour, where the app has such cards (Slack)
   aloud?: string | null; // plain words a WhatsApp call's status message may show too (it otherwise says only how long)
   firstPiece?: boolean; // an update of the message that carries a longer text's first part (a card): rewrite just that part
 }
@@ -156,6 +157,8 @@ export interface Transport {
   // Everyone the owner could write to in this app, with what it knows of each, for the people list; [] where the app
   // can't say yet (not connected, a list not read yet).
   addressBook(): AddressEntry[];
+  // Reads the app's contacts again now, for the next addressBook(); absent where the app tells of changes itself.
+  refreshContacts?(): Promise<void>;
   dmOwner(): string;
   openDm(uid: string): Promise<string>;
   isDm(channel: string): boolean;

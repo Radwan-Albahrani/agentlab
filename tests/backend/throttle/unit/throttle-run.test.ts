@@ -115,6 +115,21 @@ test('with a live broker it waits for its go, touching its job meanwhile', async
   expect(await waiting).toBe(id);
 });
 
+test('a job looks for its answer often at first, then as often as the broker ticks', async () => {
+  let t = Date.now();
+  const start = t;
+  const looks: { at: number; ms: number }[] = [];
+  const sleep = (ms: number) =>
+    Effect.sync(() => {
+      looks.push({ at: t - start, ms });
+      t += ms;
+    });
+  alive();
+  await admit(options({ now: () => t, sleep }), 'bun', 's', 'l', start + 4 * SECOND_MS);
+  expect(new Set(looks.filter((l) => l.at < 2 * SECOND_MS).map((l) => l.ms))).toEqual(new Set([25]));
+  expect(new Set(looks.filter((l) => l.at >= 2 * SECOND_MS).map((l) => l.ms))).toEqual(new Set([500]));
+});
+
 test('a broker that goes quiet leaves the decision to the local check; the deadline ends any wait', async () => {
   alive();
   let t = Date.now();
@@ -162,6 +177,22 @@ test('the command runs at nice 19 and its exit code or signal is what the run en
   const [code] = await runMeasured(options(), ['sh', '-c', 'test "$(nice)" -ge 19'], 'aaaaaaaaaaaa');
   expect(code).toBe(0);
   expect(JSON.parse(readFileSync(join(spool, 'aaaaaaaaaaaa.run'), 'utf8'))).toHaveProperty('rss_mb');
+});
+
+test("a review's command says so to the broker and keeps the niceness of its shell", async () => {
+  const own = Bun.spawnSync(['nice']).stdout.toString().trim();
+  const [code] = await runMeasured(options({ review: true }), ['sh', '-c', `test "$(nice)" -eq ${own}`], undefined);
+  expect(code).toBe(0);
+  alive();
+  const waiting = admit(options({ review: true }), 'bun', 'sig', 'label', Date.now() + 10 * SECOND_MS);
+  let job: string | undefined;
+  while (!job) {
+    await Bun.sleep(5);
+    job = readdirSync(spool).find((f) => f.endsWith('.job'));
+  }
+  expect(JSON.parse(readFileSync(join(spool, job), 'utf8'))).toMatchObject({ review: true });
+  writeFileSync(join(spool, job.replace('.job', '.go')), '{"estimate_mb":1}');
+  await waiting;
 });
 
 test('a whole run with a broker: job, go, the leader mark while it runs, then the done report', async () => {

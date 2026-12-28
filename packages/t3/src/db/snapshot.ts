@@ -3,35 +3,40 @@
 // what a side answer tells of a chat, the projects.
 import { readKey, type ChatRecord, type Routing, type Snapshot } from '@agentlab/core/bridge';
 import { isRecord } from '@agentlab/core/json';
-import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { and, asc, desc, eq, gt, inArray, isNull, like, max, not, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
 import { Effect } from 'effect';
 import { stopCause } from '../ended.ts';
 import {
   answeredByMessage,
+  dataVersion,
   dbError,
   epochMs,
   field,
   isAsk,
   isOpen,
+  openAnywhere,
   parentOf,
   query,
+  remoteHelpers,
+  startedBy,
   textOf,
   typedInT3,
   type T3,
   type T3DbError,
 } from './index.ts';
 import { fromRun } from './limits.ts';
+import { NATIVE_AGENT, subagentBusy } from './subagents.ts';
 import { Message, Project, Request, Run, Thread, TurnItem } from './schema.ts';
 import { closedBy, settled } from './stopped.ts';
+import { waitingOn } from './waiting.ts';
 
 type Json = Record<string, unknown>;
 
 export type { Snapshot };
 
 // What snapshotIn reads; the rest of a Snapshot is judged from it (chatSnapshot).
-type Read = Omit<Snapshot, 'last_cut' | 'interrupted_cut' | 'error' | 'limit' | 'closed'>;
+type Read = Omit<Snapshot, 'last_cut' | 'interrupted_cut' | 'error' | 'limit' | 'closed' | 'waiting'>;
 
 // A worker chat of a lead: [thread id, title, updated_at, has an open run].
 export type Child = [string, string | null, string | null, boolean];
@@ -66,18 +71,6 @@ const lastRuns = (db: T3, tids: string[]): Effect.Effect<Map<string, [string | n
     catch: dbError,
   });
 
-const NATIVE_AGENT = /native-thread.*?([0-9a-f]{12,})$/;
-const SUBAGENT_STALE_MS = 20 * MINUTE_MS;
-
-// A Claude subagent's chat has no T3 runs: it is working until the lead hears its report (by its agent id).
-function subagentBusy(wTid: string, updated: string | null, reported: readonly string[], now?: number): boolean {
-  const m = NATIVE_AGENT.exec(wTid);
-  const id = m?.[1];
-  if (!id) return false;
-  if (reported.some((text) => text.includes(id))) return false;
-  return (now ?? Date.now()) - epochMs(updated) < SUBAGENT_STALE_MS;
-}
-
 // The text of the chat's latest ask when the owner typed it in T3; null when the companion sent it.
 const lastAsk = (db: T3, tid: string): Effect.Effect<string | null, T3DbError> =>
   Effect.try({
@@ -94,24 +87,25 @@ const lastAsk = (db: T3, tid: string): Effect.Effect<string | null, T3DbError> =
     catch: dbError,
   });
 
-// The worker chats of each lead in `leads`: one scan of the chats, however many leads.
-export const workersOf = (db: T3, leads: string[]): Effect.Effect<Map<string, Child[]>, T3DbError> =>
-  Effect.try({
-    try: () => {
-      const out = new Map<string, Child[]>(leads.map((t) => [t, []]));
-      if (!leads.length) return out;
-      const child = alias(Thread, 'child');
-      const running = sql<number>`exists (select 1 from ${Run} where ${Run.threadId} = ${child.threadId} and ${Run.completedAt} is null)`;
-      const parent = parentOf(child.payload);
-      const rows = db
+// The worker chats of each lead in `leads`, those on linked machines too: two statements, however many leads.
+export const workersOf = (db: T3, leads: string[], now = Date.now()): Effect.Effect<Map<string, Child[]>, T3DbError> =>
+  Effect.gen(function* workersOf() {
+    const out = new Map<string, Child[]>(leads.map((t) => [t, []]));
+    if (!leads.length) return out;
+    const child = alias(Thread, 'child');
+    const running = sql<number>`exists (select 1 from ${Run} where ${Run.threadId} = ${child.threadId} and ${Run.completedAt} is null)`;
+    const parent = parentOf(child.payload);
+    const rows = yield* query(() =>
+      db
         .select({ id: child.threadId, title: child.title, running, updated: child.updatedAt, parent })
         .from(child)
-        .where(leads.length === 1 ? eq(parent, leads[0] ?? '') : inArray(parent, leads))
-        .all();
-      for (const r of rows) out.get(r.parent ?? '')?.push([r.id, r.title, r.updated, Boolean(Number(r.running))]);
-      return out;
-    },
-    catch: dbError,
+        .where(startedBy(child.payload, leads))
+        .all(),
+    );
+    for (const r of rows) out.get(r.parent ?? '')?.push([r.id, r.title, r.updated, Boolean(Number(r.running))]);
+    for (const r of yield* remoteHelpers(db, leads, now))
+      out.get(r.lead)?.push([r.thread, r.title, r.updatedAt, r.running]);
+    return out;
   });
 
 // One chat's read (its new answers after `sinceIso`); `children` when workersOf already read them.
@@ -169,7 +163,7 @@ function snapshotIn(
         if (found) items.set(p.id, found);
       }
     }
-    const found = children ?? (yield* workersOf(db, [tid])).get(tid) ?? [];
+    const found = children ?? (yield* workersOf(db, [tid], now)).get(tid) ?? [];
     // what the lead was told, read only when a Claude subagent's report could be among it
     const reported = found.some(([id]) => NATIVE_AGENT.test(id))
       ? (yield* query(() =>
@@ -262,7 +256,7 @@ const openChatsIn = (db: T3): Effect.Effect<string[], T3DbError> =>
         .select({ thread: Run.threadId, parent: field(Thread.payload, 'lineage.parentThreadId') })
         .from(Run)
         .leftJoin(Thread, eq(Thread.threadId, Run.threadId))
-        .where(isOpen())
+        .where(openAnywhere())
         .all();
       return [...new Set(rows.flatMap((r) => [r.thread, r.parent]).filter((t): t is string => Boolean(t)))];
     },
@@ -293,6 +287,7 @@ function chatSnapshot(
       error,
       limit: ended ? fromRun(error, [yield* lastAnswer(db, tid)], stopped) : [false, null],
       closed: yield* closedIn(db, tid),
+      waiting: read.running ? null : yield* waitingOn(db, tid, { now, restart }),
     };
   });
 }
@@ -325,11 +320,37 @@ export function readChats(
   restart: number,
 ): Effect.Effect<ChatsRead, T3DbError> {
   return Effect.gen(function* readChats() {
-    const kids = yield* workersOf(db, [...new Set(chats.map(([t]) => t))]);
+    const kids = yield* workersOf(db, [...new Set(chats.map(([t]) => t))], now);
     const snapshots: Record<string, Snapshot> = {};
     for (const [tid, since] of chats)
       snapshots[readKey(tid, since)] = yield* chatSnapshot(db, tid, since, now, restart, kids.get(tid));
     return { snapshots, open: yield* openChatsIn(db) };
+  });
+}
+
+// Whether readChats comes to answer otherwise within `waitMs`, looked at each `everyMs`: the chats are read again only
+// once something wrote to the database, so a T3 with nothing to do costs nothing.
+export function chatsChange(
+  db: T3,
+  chats: readonly [string, string][],
+  restarted: () => number,
+  { waitMs, everyMs }: { waitMs: number; everyMs: number },
+): Effect.Effect<boolean, T3DbError> {
+  return Effect.gen(function* chatsChange() {
+    const read = Effect.suspend(() =>
+      Effect.map(readChats(db, chats, Date.now(), restarted()), (r) => JSON.stringify(r)),
+    );
+    const until = Date.now() + waitMs;
+    let version = yield* dataVersion(db); // before the read: a write during it is seen at the next look
+    const first = yield* read;
+    while (Date.now() < until) {
+      yield* Effect.sleep(everyMs);
+      const now = yield* dataVersion(db);
+      if (now === version) continue;
+      version = now;
+      if ((yield* read) !== first) return true;
+    }
+    return false;
   });
 }
 

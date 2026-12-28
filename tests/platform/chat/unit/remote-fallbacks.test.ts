@@ -26,6 +26,22 @@ const remote = (app: 'whatsapp' | 'slack') =>
     log: logger('remote-fallbacks', () => {}),
   });
 
+test('a channel still connecting after a restart is no problem; one that is down is', async () => {
+  const failing = (name: string) =>
+    new RemoteTransport({
+      channel: 'c1',
+      app: 'slack',
+      bare: true,
+      link: { ...silent, query: () => Promise.reject(Object.assign(new Error('not there'), { name })) },
+      spool: '/nonexistent/spool',
+      files: '/nonexistent/files',
+      agentFiles: '/workspace/.companion/leafy',
+      log: logger('remote-fallbacks', () => {}),
+    });
+  expect(await failing('ChannelAway').checkSetup()).toEqual([]);
+  expect((await failing('Error').checkSetup()).at(0)?.[0]).toContain('is not connected');
+});
+
 test('an unanswered name lookup on WhatsApp reads as a contact with no saved name, never a number', () => {
   expect(remote('whatsapp').nameForAgent('4917000000002@s.whatsapp.net')).toBe(NO_NAME);
 });

@@ -6,12 +6,28 @@ import type { PinnedImage } from './pins.ts';
 import * as release from './layout.ts';
 import type { Doc } from '@/core/utils/yaml.ts';
 
-// What rendering reads off the machine: the images the stacks run (the pins, less what a rollback holds back) and the
-// group id of kvm (null without it).
+// What rendering reads off the machine: the images the stacks run (the pins, less what a rollback holds back), the
+// group id of kvm (null without it), whether WSL offers the PC's graphics card, and the NVIDIA driver an agent with
+// gpu = true gets (null without one).
 export interface Reads {
   images: Record<PinnedImage, string>;
   kvm: number | null;
+  gpu: boolean;
+  nvidia: Nvidia | null;
 }
+
+// The host's NVIDIA driver as an agent gets it: its device nodes and its libraries and nvidia-smi, read-only. Each
+// library is mounted at its soname, since a bind mount can't make the .so.1 symlinks; CDI's hooks can't run under Sysbox.
+export interface Nvidia {
+  version: string; // 'wsl': Windows' driver, whose files keep their names from one version to the next
+  devices: string[];
+  volumes: string[];
+  libraries: string; // the folder the libraries are in, inside the agent
+}
+
+// The PC's graphics card under WSL, and the folder with its drivers.
+export const GPU_DEVICE = '/dev/dxg';
+export const GPU_DRIVERS = '/usr/lib/wsl';
 
 export const GOWA_UID = 1000; // its storage volume's owner; the image's entrypoint (chown, then su-exec) is skipped
 export const GOWA_EVENTS =

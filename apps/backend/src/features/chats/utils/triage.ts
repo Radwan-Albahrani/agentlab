@@ -108,6 +108,7 @@ export const codexArgv = (
   level: string | undefined,
   out: string,
   images: readonly TriageImage[] = [],
+  aim: readonly string[] = [],
 ): string[] => [
   'codex',
   'exec',
@@ -119,6 +120,7 @@ export const codexArgv = (
   '-m',
   model,
   ...(level ? ['-c', `model_reasoning_effort="${level}"`] : []),
+  ...aim,
   '-o',
   out,
   '-',

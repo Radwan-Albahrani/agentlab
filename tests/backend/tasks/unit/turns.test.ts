@@ -527,23 +527,31 @@ test('an escalation whose default run never starts is treated as any turn after 
 
 test('a busy model gets an automatic continue', async () => {
   t3Quiet();
-  snap('failed', null, { error: '{"message": "Selected model is at capacity"}' });
+  snap('failed', null, { error: '{"message": "Selected model is at capacity"}', last_done: stamp() });
   const t = aTask();
   await tasks.tick(t);
   expect(machine.running(t)).toBe(true);
   expect(t.retry?.state).toBe('waiting');
   expect(t.retry?.count).toBe(1);
+  await tasks.tick(t); // the same failure: the agent's "continue" is waited for
+  expect(t.retry?.count).toBe(1);
+  snap('failed', null, { error: 'Overloaded', last_done: stamp(Date.now() + 1000) });
+  await tasks.tick(t);
+  expect(t.retry?.count).toBe(2);
+  expect(machine.running(t)).toBe(true);
 });
 
 test('with auto retry off the failure is reported', async () => {
   t3Quiet();
   setSettings({ auto_retry: false });
+  const noRetry = spyOn(t3, 'noRetry').mockResolvedValue({ ok: true });
   snap('failed', null, { error: '{"message": "Selected model is at capacity"}' });
   const t = aTask();
   await tasks.tick(t);
   expect(machine.running(t)).toBe(false);
   expect(machine.outcome(t)).toBe('failed');
   expect(t.phase).toBe('failed');
+  expect(noRetry).toHaveBeenCalledWith(t.thread);
 });
 
 test('an errand that needs nothing closes quietly', async () => {
@@ -604,7 +612,7 @@ test("a failure at the turn's end stops it there", async () => {
   spyOn(errands, 'afterTurn').mockRejectedValue(new Error('division by zero'));
   const t = aTask({ who: 'U_ALEX', kind: 'errand', extra: { channel: 'D_OWNER' } });
   await agentSends(t, [{ type: 'no_action', why: 'nothing to do' }]);
-  expect(tasks.tick(t)).rejects.toThrow('division by zero');
+  await expect(tasks.tick(t)).rejects.toThrow('division by zero');
   await Bun.sleep(0);
   expect(machine.running(t)).toBe(true);
 });
@@ -1202,4 +1210,53 @@ test('a default model that sends nothing after an escalation is asked once, like
   expect(sent).toHaveLength(2);
   expect(sent[1]).toContain('You sent nothing to');
   expect(machine.running(t)).toBe(true);
+});
+
+// A watch's chat in the owner's list: settled between the watch's steps, or archived.
+const watchChat = (closed: boolean): t3.ChatState => ({
+  settled: true,
+  pinned: false,
+  snoozed: false,
+  closed,
+  lastRunAt: 0,
+});
+
+test("the owner's reply to a watch's notice goes on in the watch's own chat; what it had already is no news", async () => {
+  const sent = followUps();
+  const asked = spyOn(t3, 'watchChat').mockResolvedValue({ thread: 'T_WATCH', record: '/h/record.md' });
+  spyOn(t3, 'states').mockResolvedValue({ T_WATCH: watchChat(false) });
+  const opened = spyOn(t3, 'startThread').mockResolvedValue(['T_NEW', '']);
+  snap('completed', null, {
+    prs: [{ url: 'https://github.com/acme/api/pull/131', number: 131 }],
+    workers: [['T_HELPER', 'reads the logs', false]],
+  });
+  const notice = { watch: 'w1', about: '\n\n## The message this answers\nthe page got slower' };
+  await tasks.start('D_OWNER', '70.1', '71.1', 'use the ORM instead', null, null, false, null, '', notice);
+  const t = state.tasks[key('D_OWNER', '70.1')];
+  expect([t?.thread, t?.prs, t?.workers_said]).toEqual(['T_WATCH', ['https://github.com/acme/api/pull/131'], 1]);
+  expect(sent).toHaveLength(1);
+  expect(asked).toHaveBeenCalledWith('w1');
+  expect(sent[0]).toContain('use the ORM instead');
+  expect(sent[0]).toContain('/h/record.md'); // what the chat may have lost
+  expect(sent[0]).toContain('the page got slower');
+  expect(opened).not.toHaveBeenCalled();
+});
+
+test("a watch whose chat is gone or archived, or one this companion can't write in, gets a new chat", async () => {
+  const opened = spyOn(t3, 'startThread').mockResolvedValue(['T_NEW', '']);
+  const notice = { watch: 'w1', about: 'the page got slower' };
+  const ask = (ts: string) => tasks.start('D_OWNER', ts, `${ts}1`, 'look', null, null, false, null, '', notice);
+  spyOn(t3, 'watchChat').mockResolvedValue({ thread: '', record: '/h/record.md' });
+  await ask('72.1');
+  expect(opened.mock.calls[0]?.[2]).toContain('/h/record.md'); // what the watch knows, for the chat that starts clean
+  spyOn(t3, 'watchChat').mockResolvedValue({ thread: 'T_WATCH', record: '/h/record.md' });
+  const sent = followUps();
+  const states = spyOn(t3, 'states').mockResolvedValue({ T_WATCH: watchChat(true) });
+  await ask('74.1');
+  expect(sent).toEqual([]);
+  states.mockResolvedValue({ T_WATCH: watchChat(false) });
+  spyOn(t3, 'send').mockResolvedValue({ ok: false, error: 'not a chat this companion started', refused: true });
+  snap('completed');
+  await ask('73.1');
+  expect([opened.mock.calls.length, state.tasks[key('D_OWNER', '73.1')]?.thread]).toEqual([3, 'T_NEW']);
 });

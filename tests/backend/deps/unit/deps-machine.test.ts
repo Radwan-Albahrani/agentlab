@@ -53,7 +53,9 @@ describe('the run machine', () => {
   test('red on the upgrade twice and green without it: one upgrade alone is held, nothing taken', () => {
     const s = run([found([npm('a')]), upgradeAtFault]);
     expect(stateOf(s)).toBe('done');
-    expect(s.context.held).toEqual([{ candidate: npm('a'), check: 'test', log: 'tests failed twice' }]);
+    expect(s.context.held).toEqual([
+      { candidate: npm('a'), check: 'test', log: 'tests failed twice', jobs: ['tests (apps/host)'] },
+    ]);
     expect(s.context.passed).toEqual([]);
   });
 
@@ -90,6 +92,29 @@ describe('the run machine', () => {
     ]);
     expect(s.context.deferred.map((c) => c.name)).toEqual(['e', 'f']);
     expect(s.context.flakes.map((f) => f.job)).toEqual(['tests (apps/hub)']);
+  });
+
+  test('a test found red without the upgrade later in the run frees what was held for it, to be tried again', () => {
+    const job = 'tests (apps/host)';
+    const baseToo = checked({ flakes: [{ job, kind: 'base', log: '' }], baseRed: [job] });
+    let s = run([found([npm('a'), npm('b')]), upgradeAtFault, upgradeAtFault]); // a held on the job, b being tried
+    expect(s.context.held.map((h) => h.candidate.name)).toEqual(['a']);
+    s = run([baseToo], s); // b shows the job is red without any upgrade
+    expect([s.context.held, s.context.alone?.name]).toEqual([[], 'a']);
+    s = run([green], s);
+    expect(s.context.passed.map((c) => c.name)).toEqual(['b', 'a']);
+    // held for another test too: it stays held
+    const two = checked({ upgrade: [job, 'tests (apps/hub)'], log: 'x' });
+    const kept = run([found([npm('a'), npm('b')]), upgradeAtFault, two, baseToo]);
+    expect(kept.context.held.map((h) => h.candidate.name)).toEqual(['a']);
+  });
+
+  test('a program this machine cannot run is held before any check, whatever else there is to try', () => {
+    const refused = [{ candidate: npm('p'), check: 'run', log: 'x' }];
+    const none = run([{ type: 'found', release: 'r1', candidates: [], refused }]);
+    expect([stateOf(none), none.context.held]).toEqual(['done', refused]);
+    const some = run([{ type: 'found', release: 'r1', candidates: [npm('a')], refused }, green]);
+    expect([stateOf(some), some.context.held]).toEqual(['accepting', refused]);
   });
 
   test('a failed check: a set of many is bisected, one upgrade alone is held', () => {
@@ -173,6 +198,39 @@ describe('attribution', () => {
 });
 
 describe('logs', () => {
+  test('a failed expect keeps what was expected and what was received', () => {
+    const log = [
+      ' 94 |     try {',
+      'error: expect(received).toMatchObject(expected)',
+      '',
+      '  {',
+      '-   "err": "",',
+      '+   "err": "awk: cannot open",',
+      '  }',
+      '',
+      '- Expected  - 1',
+      '+ Received  + 1',
+      '',
+      '      at <anonymous> (/x/a.test.ts:95:47)',
+      '(fail) an open page > waits [1ms]',
+      'error: expect(received).toBe(expected)',
+      'Expected: 1',
+      'Received: 2',
+      '(fail) another [1ms]',
+      ' 1 pass',
+    ].join('\n');
+    const said = whyFailed(log).split('\n');
+    expect(said).toContain('+   "err": "awk: cannot open",');
+    expect(said).toContain('+ Received  + 1');
+    expect(said.slice(-4)).toEqual([
+      'error: expect(received).toBe(expected)',
+      'Expected: 1',
+      'Received: 2',
+      '(fail) another [1ms]',
+    ]);
+    expect(said.some((l) => l.includes('1 pass') || l.includes('try {'))).toBe(false);
+  });
+
   test('a log says why: failed tests, lint findings with where, type errors; else its last lines', () => {
     expect(whyFailed('one\ntwo\n')).toBe('one\ntwo');
     const lint = [

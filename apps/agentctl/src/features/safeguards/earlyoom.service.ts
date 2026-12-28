@@ -41,7 +41,7 @@ export class SafeguardsEarlyoomService extends Context.Service<SafeguardsEarlyoo
         const changed = (yield* util.readText(files.config)) !== want;
         if (changed) {
           yield* plan.change(
-            `write ${files.config}: act at 6% free memory, ours first, never the host's services`,
+            `write ${files.config}: act at 8% free memory, ours first, never the host's services`,
             null,
             util.writeIfChanged(files.config, want),
           );

@@ -261,6 +261,7 @@ const cardProps = (p: BoardProps, card: DocketCard) => ({
   onAssign: p.onAssign,
   onSelect: p.onSelect,
   onStatus: p.onStatus,
+  watching: p.watching,
   display: p.display,
   selected: p.selected.includes(card.id),
   picking: p.selected.length > 0,
@@ -274,7 +275,10 @@ const MenuCard = memo(function MenuCard({
   sortable,
   laid,
   ...p
-}: Pick<BoardProps, 'd' | 'statuses' | 'onOpen' | 'onMove' | 'onAssign' | 'onSelect' | 'onStatus' | 'display'> & {
+}: Pick<
+  BoardProps,
+  'd' | 'statuses' | 'onOpen' | 'onMove' | 'onAssign' | 'onSelect' | 'onStatus' | 'watching' | 'display'
+> & {
   card: DocketCard;
   selected: boolean;
   picking: boolean;
@@ -310,6 +314,7 @@ const MenuCard = memo(function MenuCard({
         onAssign={onAssign}
         onSelect={onSelect}
         onStatus={p.onStatus}
+        watching={p.watching}
         selected={selected}
         showPick={picking}
         handle={sortable && <SortHandle item={card.id} label={`Reorder ${card.title}`} />}

@@ -1,6 +1,6 @@
 ---
 name: watch
-description: Run with /watch <PR> [hours] to watch a pull request all the way to production and then check, there, that it does what it says and breaks nothing new. You read the PR's claims and say how each shows in production once; scheduled read-only checks on a quick model then follow it and wake you, on the standard tier's model, only when a claim fails or something new breaks. Use whenever the person asks to watch, monitor or keep an eye on a PR, a deploy or a release, asks how a watch is going, or wants to stop or extend one.
+description: Run with /watch <PR> [hours] to watch a pull request all the way to production and then check, there, that it does what it says and breaks nothing new. Use whenever the person asks to watch, monitor or keep an eye on a PR, a deploy or a release, asks how a watch is going, or wants to stop or extend one.
 ---
 
 # Watching a PR to production
@@ -17,14 +17,16 @@ It ends with a verdict: Verified, Partly verified or Didn't work.
 
 ## Start, follow, stop
 
-Use the `watch` command (it talks to the Accounts app; a watch started here posts to no chat app, it reports on the
-hub and in its own T3 chat):
+Use the `watch` command (it talks to the Accounts app). A watch reports on the hub and in its own T3 chat. What needs
+the person, and how it went, also reaches them: in their companion's chat when they have one, else as hub
+notifications on the devices where they turned them on. Don't promise a chat message:
 
 ```
 watch https://github.com/acme/api/pull/123 4h   # start (or owner/repo#123)
 watch acme/api#123 acme/api#124 acme/web#9 4h   # several at once: one Allow, one shared check chat
-watch list                                      # every watch, its state and claims
-watch stop acme/api#123                         # stop it
+watch list                                      # every watch: claims, open issues, fix PRs, what it needs
+watch stop acme/api#123                         # stop it (add `all` for every PR started with it)
+watch decline acme/api#123                      # turn down the fix it offers
 watch extend acme/api#123 2                     # 2 hours longer
 watch check acme/api#123                        # run its checks now
 watch answer acme/api#123 we check the Grafana board "api errors"
@@ -32,7 +34,7 @@ watch retry acme/api#123                        # after an error
 ```
 
 Say what it printed, in a sentence. The hub's agent page shows each watch as a card titled by the PR: its stages,
-each claim before → after, what broke, and the fix; the person decides the merge of a fix there or from the
+each claim before → after, what broke, and the fix; the person decides the merge of a fix there, or from their
 companion's message.
 
 ## What happens next (not yours to do by hand)

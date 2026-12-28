@@ -500,10 +500,17 @@ function AgentsSection({ d, act, home }: { d: DocketBoard; act: DocketAct; home:
     );
   return (
     <>
-      <Group footer={p.on ? undefined : 'Off: they only answer @mentions.'}>
+      <Group
+        footer={
+          p.on
+            ? 'Watch merged work: follows what the agent merges to production and tells you.'
+            : 'Off: they only answer @mentions.'
+        }
+      >
         <SwitchRow
           icon={<GlyphTile icon="bot" />}
           title="Agents work here"
+          wrap
           checked={p.on}
           onCheckedChange={(on) => void set({ on })}
         />
@@ -511,11 +518,21 @@ function AgentsSection({ d, act, home }: { d: DocketBoard; act: DocketAct; home:
           <SwitchRow
             icon={<GlyphTile icon="play" />}
             title="Pick up Ready issues automatically"
+            wrap
             checked={p.autoPickup}
             onCheckedChange={(autoPickup) => void set({ autoPickup })}
           />
         )}
-        {p.on && p.autoPickup && agents.length > 1 && (
+        {p.on && (
+          <SwitchRow
+            icon={<GlyphTile icon="eye" />}
+            title="Watch merged work"
+            wrap
+            checked={p.watch}
+            onCheckedChange={(watch) => void set({ watch })}
+          />
+        )}
+        {p.on && (p.autoPickup || p.watch) && agents.length > 1 && (
           <Row
             icon={<GlyphTile icon="bot" />}
             title="Agent"

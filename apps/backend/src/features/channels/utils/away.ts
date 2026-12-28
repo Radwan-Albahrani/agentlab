@@ -12,6 +12,7 @@ export class ChannelAway extends Error {
 
   constructor(channel: string) {
     super(`${channel} is not live yet`);
+    this.name = 'ChannelAway'; // the platform package knows it by this
     this.channel = channel;
   }
 }

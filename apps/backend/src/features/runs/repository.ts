@@ -37,7 +37,8 @@ export class RunsRepository extends Context.Service<
     readonly newestPerIssue: () => Effect.Effect<RunSummary[]>;
     // the repository each other run of the board settled on, the newest first
     readonly projectsOnBoard: (runId: string, board: string) => Effect.Effect<string[]>;
-    readonly insert: (run: NewRun) => Effect.Effect<void>;
+    // a new run, with what it owes from the start, in one transaction
+    readonly insert: (run: NewRun, owed?: readonly NewEffect[]) => Effect.Effect<void>;
     // the run's columns and its chats' bindings, in one transaction
     readonly save: (runId: string, columns: Partial<NewRun>, binding: Binding) => Effect.Effect<void>;
     // the run as saved with its new move, its chats and the effects it owes, in one transaction
@@ -188,7 +189,13 @@ export class RunsRepository extends Context.Service<
             .all()
             .flatMap((r) => (typeof r.project === 'string' && r.project ? [r.project] : [])),
         ),
-      insert: (run) => Effect.sync(() => void db.insert(runs).values(run).run()),
+      insert: (run, owed = []) =>
+        Effect.sync(() => {
+          db.transaction((tx) => {
+            tx.insert(runs).values(run).run();
+            for (const e of owed) tx.insert(effects).values(e).run();
+          });
+        }),
       save: (runId, columns, binding) =>
         Effect.sync(() => {
           db.transaction((tx) => {

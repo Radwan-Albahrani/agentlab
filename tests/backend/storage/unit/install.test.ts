@@ -26,7 +26,7 @@ function fakeBin(commands: Record<string, string>): { path: string; calls: strin
 
 function bash(line: string, path: string): { code: number; out: string } {
   const p = Bun.spawnSync(['bash', '-c', line], { env: { ...process.env, PATH: path } });
-  return { code: p.exitCode, out: p.stdout.toString() };
+  return { code: p.success ? 0 : p.exitCode || 1, out: p.stdout.toString() };
 }
 
 const callsOf = (file: string): string[] =>
@@ -150,7 +150,8 @@ describe.skipIf(!existsSync(DISKS))("boot-time mounts and binds (host/bin/agentl
     });
     try {
       const p = Bun.spawnSync(['bash', DISKS, list], { env: { ...process.env, PATH: bin.path } });
-      return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString(), calls: callsOf(bin.calls) };
+      const code = p.success ? 0 : p.exitCode || 1;
+      return { code, out: p.stdout.toString(), err: p.stderr.toString(), calls: callsOf(bin.calls) };
     } finally {
       rmSync(bin.dir, { recursive: true, force: true });
     }

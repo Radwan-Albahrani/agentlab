@@ -44,7 +44,7 @@ function bash(code: string, env: Record<string, string> = {}): { out: string; rc
   const run = Bun.spawnSync(['bash', '-c', `source "${SCRIPT}"; ${code}`], {
     env: { PATH: `${stubs}:/usr/bin:/bin`, AGENTLAB_SYSBOX_VERSION: SYSBOX_VERSION, ...env },
   });
-  return { out: `${run.stdout.toString()}${run.stderr.toString()}`, rc: run.exitCode };
+  return { out: `${run.stdout.toString()}${run.stderr.toString()}`, rc: run.success ? 0 : run.exitCode || 1 };
 }
 
 const DEB_SHA = new Bun.CryptoHasher('sha256').update('deb').digest('hex');

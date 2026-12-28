@@ -117,6 +117,20 @@ export const useCompanion = (name: string) =>
     enabled: !!name,
     refetchInterval: every(5000),
   });
+/** Reads what the main pages show before anyone opens them: the agents, and the viewer's own agents and companions. */
+export function useReadMain(): () => Promise<void> {
+  const client = useQueryClient();
+  return useCallback(async () => {
+    const { agents } = await client.query({ queryKey: ['agents'], queryFn: api.agents });
+    const mine = agents.filter((a) => a.mine);
+    await Promise.allSettled([
+      ...mine.map((a) => client.query({ queryKey: ['agent', a.name], queryFn: () => api.agent(a.name) })),
+      ...mine
+        .flatMap((a) => a.companions ?? [])
+        .map((c) => client.query({ queryKey: ['companion', c.name], queryFn: () => api.companion(c.name) })),
+    ]);
+  }, [client]);
+}
 /** What came in while vacation mode was on and what became of it (its owner's), every 5 s. */
 export const useVacation = (name: string, enabled = true) =>
   useQuery({
@@ -170,6 +184,13 @@ export const useCompanionTasks = (name: string, f: TaskQuery) =>
     queryFn: () => api.companionTasks(name, f),
     refetchInterval: every(5000),
     placeholderData: keepPreviousData,
+  });
+/** Every message the companion sent; its key starts as the companion's, so a change of the companion reads it again. */
+export const useCompanionSent = (name: string) =>
+  useQuery({
+    queryKey: ['companion', name, 'sent'],
+    queryFn: () => api.companionSent(name),
+    refetchInterval: every(15_000),
   });
 /** One task (a case) whole, for its own page. */
 export const useCompanionTask = (name: string, id: string) =>
@@ -241,6 +262,7 @@ export const useJob = (ref: { source: string; queue: string; id: string } | null
     enabled: ref !== null,
     refetchInterval: (q) => (q.state.data && going(q.state.data.job.state) ? 2000 : 15_000),
   });
+export const useInstructions = () => useQuery({ queryKey: ['instructions'], queryFn: api.instructions });
 const working = (m: Manage | undefined) => !!m?.jobs.some((j) => j.state === 'queued' || j.state === 'running');
 export const useManage = () =>
   useQuery({
@@ -272,6 +294,22 @@ export const useAccounts = (name: string) =>
     queryKey: ['accounts', name],
     queryFn: () => api.accounts(name),
     refetchInterval: (q) => (q.state.data && signingIn(q.state.data) ? 2000 : 15_000),
+  });
+
+/** The owner's T3 Connect link of one agent, looked at often while it is on its way. */
+export const useT3Link = (name: string, enabled = true) =>
+  useQuery({
+    enabled,
+    queryKey: ['t3-link', name],
+    queryFn: () => api.t3Link(name),
+    refetchInterval: (q) => (['waiting', 'restarting'].includes(q.state.data?.state ?? '') ? 2000 : 15_000),
+  });
+
+export const useQaKits = (name: string) =>
+  useQuery({
+    queryKey: ['qa-kits', name],
+    queryFn: () => api.qaKits(name),
+    refetchInterval: (q) => (q.state.data?.repos.some((r) => r.run?.state === 'making') ? 5000 : 30_000),
   });
 
 // Revealed secret values are never kept in the cache.

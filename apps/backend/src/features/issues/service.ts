@@ -1,7 +1,15 @@
 // The issues as the rest of the service reads them: one by its id or identifier, what it holds (links, relations,
 // followers, history), how it is named and numbered and where it sits in its status, and what Linear's sync keeps of
 // it. Who may do what with it is the board's (boards' access service); its changes are edit.service.ts.
-import { actorKey, identifierOf, isClosedType, type Actor, type MoveCause } from '@agentlab/core/docket-model';
+import {
+  actorKey,
+  identifierOf,
+  isClosedType,
+  RUN_TEXT,
+  type Actor,
+  type MoveCause,
+} from '@agentlab/core/docket-model';
+import { clipWords } from '@agentlab/core/text-rules';
 import { hubUrls } from '@agentlab/platform/cluster';
 import type { SQL } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
@@ -34,7 +42,16 @@ import { keyOf, splitKey } from './utils/history.ts';
 import { identifier } from './utils/identifier.ts';
 import type { IssueLink, Push } from './utils/linear.ts';
 import { INVERSE, liveRelation } from './utils/relations.ts';
-import type { ArchivedView, IssueRow, IssueValues, LinkRow, LinkView, RefView, RelationView } from './utils/types.ts';
+import type {
+  ArchivedView,
+  CountedIssue,
+  IssueRow,
+  IssueValues,
+  LinkRow,
+  LinkView,
+  RefView,
+  RelationView,
+} from './utils/types.ts';
 
 type Brief = ReturnType<typeof briefOf>;
 
@@ -53,6 +70,8 @@ export class IssuesService extends Context.Service<
     readonly byPart: (part: string) => Effect.Effect<IssueRow | undefined>;
     // the board's issues that are not archived, in the order they were made; those in these statuses
     readonly live: (board: string) => Effect.Effect<IssueRow[]>;
+    // the live ones as the board list counts them
+    readonly counted: (board: string) => Effect.Effect<CountedIssue[]>;
     readonly liveIn: (board: string, statuses: string[]) => Effect.Effect<IssueRow[]>;
     // all the board's issues, archived or not, in the order they were made
     readonly inBoard: (board: string) => Effect.Effect<IssueRow[]>;
@@ -252,9 +271,9 @@ export class IssuesService extends Context.Service<
         at: now(),
         kind,
         by: keyOf(by),
-        from: from.slice(0, 200),
-        to: to.slice(0, 200),
-        detail: detail.slice(0, 2000),
+        from: clipWords(from, 200),
+        to: clipWords(to, 200),
+        detail: clipWords(detail, RUN_TEXT.detail),
         cause: opts.cause ?? '',
       });
 
@@ -290,6 +309,7 @@ export class IssuesService extends Context.Service<
       ofLinear: repo.ofLinear,
       byPart: repo.byPart,
       live: repo.live,
+      counted: repo.counted,
       inBoard: repo.inBoard,
       liveIn: repo.liveIn,
       ofBoard: repo.ofBoard,

@@ -1,12 +1,22 @@
 // cluster.toml -> the resolved cluster (cluster.json plus agentctl's own keys); validation is strict and names the
 // exact key. agentctl owns this file: it is the only writer of cluster.json.
 import { dirname } from 'node:path';
+import { BUILD_MAX_FILE, BUILD_SHARES } from '@agentlab/core/build-rules';
 import { isRecord } from '@agentlab/core/json';
 import { LABEL } from '@agentlab/core/name-rules';
 import { CLOUDFLARE_TEAM, COMPANION_NAME, EMAIL, ID, RESERVED } from '@agentlab/core/names';
 import { person } from '@agentlab/core/person-rules';
 import { sizeOf } from '@agentlab/core/size-rules';
-import { ClusterChannel, type Agent, type ClusterJson, type Companion } from './schema.ts';
+import type { T3Allowed } from '@agentlab/core/t3-connect-rules';
+import {
+  ClusterChannel,
+  isLoopback,
+  listenAddress,
+  tailnetHttpsPorts,
+  type Agent,
+  type ClusterJson,
+  type Companion,
+} from './schema.ts';
 
 type Table = Record<string, unknown>;
 
@@ -74,7 +84,10 @@ export type WslDiskType = (typeof WSL_DISK_TYPES)[number];
 export interface HostAgentCfg {
   enabled: boolean;
   port: number; // T3's port on the host
-  address: string; // the address T3 listens on
+  address: string; // the address T3 listens on now
+  open_address: string; // where it listens with plain http on: what the firewall closes to containers
+  address_set: boolean; // [host_agent] address is set, which the plain http switch leaves as it is
+  tailscale_http?: boolean; // its own, over [auth.tailscale] http
   home: string; // its HOME: tools, sign-ins, T3's data
   workspace: string;
   model: string; // T3's default model for new chats ('' leaves T3's own)
@@ -83,7 +96,10 @@ export interface HostAgentCfg {
   projects: HostAgentProject[]; // T3 projects it starts with
   context: string; // a file its Claude Code and Codex read at the start of every session ('' for none)
   cpu_weight: number; // its systemd CPUWeight in agentlab.slice (the default, an agent's, is 100)
+  t3_connect: HostAgentT3; // its own: [t3] connect is not for it, and remote access never is
 }
+
+export type HostAgentT3 = false | 'publish';
 
 export const HOST_AGENT_RUNTIME_MODES = ['approval-required', 'auto-accept-edits', 'auto'] as const;
 export type HostAgentRuntimeMode = (typeof HOST_AGENT_RUNTIME_MODES)[number];
@@ -100,7 +116,18 @@ export interface HostAgentJson {
   upstream: string;
   publish: { t3: number };
   folder: string; // its folder on the host (HOME's parent), whose bytes count toward the storage budget
+  t3_connect: HostAgentT3;
+  tailscale_http?: boolean;
+  address_set?: boolean;
   host: true;
+}
+
+// The cluster with what HTTPS serves now, and the host agent on the address that leaves it.
+export function withServed(cfg: ClusterConfig, served: Record<string, number>): ClusterConfig {
+  const next = { ...cfg, https_served: served };
+  const ha = cfg.host_agent;
+  if (!ha.enabled || ha.address_set) return next;
+  return { ...next, host_agent: { ...ha, address: listenAddress(next, ha.port) } };
 }
 
 // <data>/state/companions.json: entries are companions plus created_at, unchecked until fromState
@@ -160,7 +187,21 @@ export const HOST_AGENT_ADDRESS = '10.207.0.1'; // the host on agentlab-edge: it
 const SUBNET = (n: number): string => `10.207.${n}.0/24`; // agent n's network; 10.207.0.0/24 is the edge's
 const AGENTS_MAX = 252; // 10.207.253-255.0/24 are the hub over WARP, the published port and Docket
 const PROJECT = /^[a-z0-9][a-z0-9_-]*$/; // what Docker Compose accepts as a project name
-const AGENT_KEYS = new Set(['id', 'owner', 'memory', 'cpus', 'publish', 'hostname', 'image', 'color']);
+const AGENT_KEYS = new Set([
+  'id',
+  'owner',
+  'memory',
+  'cpus',
+  'publish',
+  'hostname',
+  'image',
+  'color',
+  'gpu',
+  't3_connect',
+  'tailscale_http',
+]);
+const T3_CONNECT_SAYS = 'true, false or "publish"';
+const isT3Allowed = (v: unknown): v is T3Allowed => v === true || v === false || v === 'publish';
 const COMPANION_KEYS = new Set(['name', 'agent', 'display_name']);
 
 const T3_FRONTEND_HTTPS_PORT = 8444; // Tailscale ingress: beside the hub's 8443
@@ -217,6 +258,12 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     cloudflare: {},
     tinyauth: {},
     netbird: {},
+    tailscale: {},
+  },
+  'auth.tailscale': {
+    https: false, // published ports also get tailnet HTTPS addresses (`tailscale serve`, never Funnel)
+    https_offset: 1000, // a port's HTTPS port is itself plus this (the hub: hub_port; the frontend: t3_frontend_https_port)
+    http: true, // false: once HTTPS serves a port it listens on loopback alone, so it takes https only
   },
   'auth.cloudflare': {
     team: '',
@@ -259,13 +306,22 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     host_reserve: 'auto',
     service_memory: '2g',
     agent_pids: 16384,
+    job_memory: 'auto',
+    agents_cpu_weight: 20,
+    host_cpu_reserve: 'auto',
     throttle_io_psi_max: 25,
+    throttle_cpu_psi_max: 80,
   },
   android: { enabled: false, system_image: 'system-images;android-35;google_apis;x86_64' },
-  t3: { connect: false }, // true lets agents use T3 Connect (T3's cloud relay), which skips every agentlab sign-in rule
+  gpu: { enabled: false }, // true lets agents' Chrome draw on the PC's graphics card (WSL only)
+  // shared builds: "person" (one person's agents), "everyone" or "off"; max_size '' is the storage budget's part for them
+  builds: { share: 'person', max_size: '', max_file: BUILD_MAX_FILE },
+  // "publish" lets agents send agent activity through T3 Connect (phone notifications, Live Activities), tunnel shut;
+  // true allows remote access too, which skips every agentlab sign-in rule; false neither
+  t3: { connect: 'publish' },
   backups: { enabled: true, keep_days: 14, time: '03:30', recipient: '' }, // recipient '': sets are not encrypted
   alerts: { watchdog_log: '' }, // '' : no out-of-band watchdog log to report firings from
-  cloudflare: { account_id: '', zone: '', api_token_file: '', acme_token_file: '', protocol: 'http2' },
+  cloudflare: { account_id: '', zone: '', api_token_file: '', acme_token_file: '', protocol: '' },
   coolify: { url: 'http://127.0.0.1:8000', token_file: '', project: 'agentlab' },
   images: { registry: '', tag: 'latest' },
   updates: {
@@ -291,6 +347,8 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     projects: [],
     context: '',
     cpu_weight: 50,
+    t3_connect: false,
+    tailscale_http: undefined, // unset: [auth.tailscale] http
   },
   wsl: {
     watchdog: true,
@@ -311,6 +369,8 @@ const SECTIONS = new Set([
   'storage',
   'limits',
   'android',
+  'gpu',
+  'builds',
   't3',
   'backups',
   'alerts',
@@ -423,6 +483,13 @@ export function reserved(reserveText: string, total: number): number {
     : sizeBytes(reserveText);
 }
 
+// agentlab.slice's CPUQuota on a host of `cores` CPUs ('' for none): all but [limits] host_cpu_reserve, at least one CPU.
+// "auto" keeps one CPU for the host where it has 4 or more.
+export function poolCpuQuota(reserveText: string, cores: number): string {
+  const kept = reserveText === 'auto' ? Number(cores >= 4) : Number(reserveText);
+  return kept > 0 ? `${Math.round(Math.max(1, cores - kept) * 100)}%` : '';
+}
+
 // [limits] total_memory; "auto" is this host's RAM minus host_reserve ("auto": 15% of it, at least 8 GiB)
 function totalMemory(limits: Table, problems: string[], ramBytes: () => number): string {
   const given = str(limits['host_reserve']).trim().toLowerCase();
@@ -450,9 +517,11 @@ function memory(value: unknown, total: string, where: string, problems: string[]
   return str(value).trim().toLowerCase() === 'auto' ? total : size(value, where, problems);
 }
 
-function cpus(value: unknown, where: string, problems: string[]): number {
+// An agent's CPU cap; "auto" is none of its own: agentlab.slice's equal weights share the CPUs
+function cpus(value: unknown, where: string, problems: string[]): number | 'auto' {
+  if (str(value).trim().toLowerCase() === 'auto') return 'auto';
   if (!isNumber(value) || value <= 0) {
-    problems.push(`${where}: cpus must be a positive number`);
+    problems.push(`${where}: cpus must be a positive number or "auto"`);
     return 1;
   }
   return value;
@@ -481,6 +550,9 @@ function hostAgent(given: unknown, c: Table, mode: AuthMode, taken: number[], pr
     enabled: s['enabled'] === true,
     port: 0,
     address: str(s['address']) || str(c['publish_address']),
+    open_address: str(s['address']) || str(c['publish_address']),
+    address_set: Boolean(str(s['address'])),
+    ...(typeof s['tailscale_http'] === 'boolean' ? { tailscale_http: s['tailscale_http'] } : {}),
     home: `${folder}/home`,
     workspace: `${folder}/workspace`,
     model: str(s['model']),
@@ -489,7 +561,19 @@ function hostAgent(given: unknown, c: Table, mode: AuthMode, taken: number[], pr
     projects: [],
     context: str(s['context']),
     cpu_weight: 50,
+    t3_connect: s['t3_connect'] === 'publish' ? 'publish' : false,
   };
+  if (s['t3_connect'] === true) {
+    problems.push(
+      '[host_agent] t3_connect = true is refused: the host agent is root on this machine, so remote access through ' +
+        'T3’s cloud is never opened; use false or "publish"',
+    );
+  } else if (s['t3_connect'] !== false && s['t3_connect'] !== 'publish') {
+    problems.push('[host_agent] t3_connect must be false or "publish"');
+  }
+  if (s['tailscale_http'] !== undefined && typeof s['tailscale_http'] !== 'boolean') {
+    problems.push('[host_agent] tailscale_http must be true or false');
+  }
   const weight = s['cpu_weight'];
   if (Number.isInteger(weight) && (weight as number) >= 1 && (weight as number) <= 10000)
     out.cpu_weight = weight as number;
@@ -697,14 +781,20 @@ function netbird(nb: Table, problems: string[]): void {
   nb['users'] = users;
 }
 
-function auth(raw: Table, problems: string[]): [Table, Table, Table, Table] {
+function auth(raw: Table, problems: string[]): [Table, Table, Table, Table, Table] {
   const a = section(raw['auth'] ?? {}, 'auth', problems);
   const cf = section(a['cloudflare'] || {}, 'auth.cloudflare', problems);
   const ta = section(a['tinyauth'] || {}, 'auth.tinyauth', problems);
   const nb = section(a['netbird'] || {}, 'auth.netbird', problems);
+  const ts = section(a['tailscale'] || {}, 'auth.tailscale', problems);
   delete a['cloudflare'];
   delete a['tinyauth'];
   delete a['netbird'];
+  delete a['tailscale'];
+  if (typeof ts['https'] !== 'boolean') problems.push('[auth.tailscale] https must be true or false');
+  if (!isInt(ts['https_offset']) || ts['https_offset'] < 1) {
+    problems.push('[auth.tailscale] https_offset must be a whole number above 0');
+  }
   let mode = str(a['mode']) as AuthMode;
   if (!(mode in MODES)) {
     problems.push(`[auth] mode must be one of ${Object.keys(MODES).join(', ')}`);
@@ -777,13 +867,14 @@ function auth(raw: Table, problems: string[]): [Table, Table, Table, Table] {
     netbird(nb, problems);
     if (nb['port'] === hubPort) problems.push('[auth.netbird] port and [auth] hub_port must differ');
   }
-  return [a, cf, ta, nb];
+  return [a, cf, ta, nb, ts];
 }
 
 export interface ResolveOptions {
   previous?: Record<string, number>; // previousSubnets of the last cluster.json
   state?: CompanionState;
   channels?: ChannelsState;
+  served?: Record<string, number>; // what agentctl serves on tailnet HTTPS now: published port -> HTTPS port
   ramBytes?: () => number; // for total_memory = "auto"
   shortHost?: (domain: string) => string; // for short_host = "": the domain's short name if this machine resolves it
   warn?: (msg: string) => void;
@@ -795,7 +886,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   const problems: string[] = [];
   for (const k of Object.keys(raw).sort()) if (!SECTIONS.has(k)) problems.push(`unknown section [${k}]`);
   const c = section(raw['cluster'] ?? {}, 'cluster', problems);
-  const [a, authCf, authTa, authNb] = auth(raw, problems);
+  const [a, authCf, authTa, authNb, authTs] = auth(raw, problems);
+  const tailnetHttps = authTs['https'] === true;
   const defaults = section(raw['defaults'] ?? {}, 'defaults', problems);
   const st = storage(raw, problems);
   const hub = section(raw['hub'] ?? {}, 'hub', problems);
@@ -828,15 +920,24 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   }
   const limits = section(raw['limits'] ?? {}, 'limits', problems);
   const android = section(raw['android'] ?? {}, 'android', problems);
+  const gpu = section(raw['gpu'] ?? {}, 'gpu', problems);
+  if (typeof gpu['enabled'] !== 'boolean') problems.push('[gpu] enabled must be true or false');
+  const builds = section(raw['builds'] ?? {}, 'builds', problems);
+  const share = BUILD_SHARES.find((s) => s === builds['share']) ?? 'person';
+  if (share !== builds['share'])
+    problems.push(`[builds] share must be ${BUILD_SHARES.map((s) => `"${s}"`).join(', ')}`);
+  const maxSize = builds['max_size'] ? size(builds['max_size'], '[builds] max_size', problems) : '';
+  const maxFile = size(builds['max_file'], '[builds] max_file', problems);
   const t3 = section(raw['t3'] ?? {}, 't3', problems);
-  if (typeof t3['connect'] !== 'boolean') problems.push('[t3] connect must be true or false');
+  const connect = isT3Allowed(t3['connect']) ? t3['connect'] : false;
+  if (connect !== t3['connect']) problems.push(`[t3] connect must be ${T3_CONNECT_SAYS}`);
   const backups = section(raw['backups'] ?? {}, 'backups', problems);
   const alerts = section(raw['alerts'] ?? {}, 'alerts', problems);
   const watchdogLog = str(alerts['watchdog_log']);
   if (watchdogLog && !watchdogLog.startsWith('/')) problems.push('[alerts] watchdog_log must be an absolute path');
   const cloudflare = section(raw['cloudflare'] ?? {}, 'cloudflare', problems);
-  if (!['auto', 'http2', 'quic'].includes(str(cloudflare['protocol']))) {
-    problems.push('[cloudflare] protocol must be "http2", "quic" or "auto"');
+  if (!['', 'auto', 'http2', 'quic'].includes(str(cloudflare['protocol']))) {
+    problems.push('[cloudflare] protocol must be "http2", "quic", "auto" or "" (agentlab picks)');
   }
   const coolify = section(raw['coolify'] ?? {}, 'coolify', problems);
   const images = section(raw['images'] ?? {}, 'images', problems);
@@ -956,6 +1057,9 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     if (color && !(COLORS as readonly string[]).includes(color)) {
       problems.push(`${where} (${aid}): color ${repr(color)} must be one of ${COLORS.join(', ')}`);
     }
+    if (entry['gpu'] !== undefined && typeof entry['gpu'] !== 'boolean') {
+      problems.push(`${where} (${aid}): gpu must be true or false`);
+    }
     let unit: string;
     let path: string;
     if (st['mode'] === 'per-person') {
@@ -979,7 +1083,16 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       subnet: '',
       pair_host: pairHost,
       color,
+      ...(entry['gpu'] === true ? { gpu: true } : {}),
+      ...(isT3Allowed(entry['t3_connect']) ? { t3_connect: entry['t3_connect'] } : {}),
+      ...(typeof entry['tailscale_http'] === 'boolean' ? { tailscale_http: entry['tailscale_http'] } : {}),
     });
+    if (entry['tailscale_http'] !== undefined && typeof entry['tailscale_http'] !== 'boolean') {
+      problems.push(`${where} (${aid}): tailscale_http must be true or false`);
+    }
+    if (entry['t3_connect'] !== undefined && !isT3Allowed(entry['t3_connect'])) {
+      problems.push(`${where} (${aid}): t3_connect must be ${T3_CONNECT_SAYS}`);
+    }
   });
   const hubPublish = isInt(hub['publish']) ? hub['publish'] : 0;
   const published = [...agents.flatMap((x) => Object.values(x.publish)), ...(hubPublish ? [hubPublish] : [])];
@@ -1007,7 +1120,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     !(hubPublish && agents.length > 0 && agents.every((x) => 't3' in x.publish));
   const t3FrontendHttps =
     (isInt(hub['t3_frontend_https_port']) ? hub['t3_frontend_https_port'] : 0) ||
-    (t3FrontendOn && throughEdge ? T3_FRONTEND_HTTPS_PORT : 0);
+    (t3FrontendOn && (throughEdge || tailnetHttps) ? T3_FRONTEND_HTTPS_PORT : 0);
   const netbirdEdge = mode === 'netbird' && throughEdge;
   if (netbirdEdge && !authNb['address']) {
     problems.push("[auth.netbird] address is this machine's NetBird address (agentctl setup finds it)");
@@ -1049,6 +1162,68 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   for (const v of slugs.values()) {
     if (v.length > 1) problems.push(`owners ${[...v].sort().join(' and ')} map to the same storage name; rename one`);
   }
+  if (tailnetHttps) {
+    if (mode !== 'tailscale' || !hubPublish || throughEdge) {
+      problems.push(
+        '[auth.tailscale] https is for auth.mode "tailscale" with [hub] publish and every agent\'s t3 published ' +
+          '(without published ports, tailnet HTTPS is on already)',
+      );
+    } else if (!str(c['domain']).endsWith('.ts.net')) {
+      problems.push(
+        '[auth.tailscale] https needs [cluster] domain to be this machine\'s full name, ending in ".ts.net"',
+      );
+    } else {
+      const serves = tailnetHttpsPorts(
+        {
+          auth: {
+            hub_port: a['hub_port'],
+            tailscale: { https: true, https_offset: authTs['https_offset'] },
+          } as ClusterJson['auth'],
+          hub: {
+            publish: hubPublish,
+            t3_frontend_port: t3FrontendPort,
+            t3_frontend_https_port: t3FrontendHttps,
+          } as ClusterJson['hub'],
+          agents,
+        },
+        hostAgentCfg.enabled ? hostAgentCfg.port : 0,
+      );
+      // a number in use would answer as two things: 443 is left to whatever else this machine serves
+      const inUse = new Set([443, ...serves.keys(), ...(barkTaken ? [barkTaken] : [])]);
+      const taken = new Set<number>();
+      for (const [from, https] of serves) {
+        if (https > 65535 || inUse.has(https) || taken.has(https)) {
+          problems.push(
+            `[auth.tailscale] port ${from} would get HTTPS port ${https}, which is not free: change ` +
+              '[auth.tailscale] https_offset, [auth] hub_port or [hub] t3_frontend_https_port',
+          );
+        }
+        taken.add(https);
+      }
+    }
+  }
+  const everyoneHttp = authTs['http'] !== false;
+  if (typeof authTs['http'] !== 'boolean') problems.push('[auth.tailscale] http must be true or false');
+  if (!tailnetHttps) {
+    for (const where of [
+      ...(everyoneHttp ? [] : ['[auth.tailscale] http']),
+      ...agents.filter((x) => x.tailscale_http === false).map((x) => `[[agents]] (${x.id}) tailscale_http`),
+      ...(hostAgentCfg.tailscale_http === false ? ['[host_agent] tailscale_http'] : []),
+    ]) {
+      problems.push(`${where} = false needs [auth.tailscale] https = true: without it nobody could reach those ports`);
+    }
+  }
+  // the published ports whose plain http is switched off; an explicit [host_agent] address decides the host agent's
+  const hostOff = hostAgentCfg.address_set
+    ? isLoopback(hostAgentCfg.address)
+    : !(hostAgentCfg.tailscale_http ?? everyoneHttp);
+  const httpOff = tailnetHttps
+    ? [
+        ...(everyoneHttp ? [] : [hubPublish, t3FrontendPort]),
+        ...agents.flatMap((x) => ((x.tailscale_http ?? everyoneHttp) ? [] : Object.values(x.publish))),
+        ...(hostAgentCfg.enabled && hostOff ? [hostAgentCfg.port] : []),
+      ].filter(Boolean)
+    : [];
   const personSizes = st['person_sizes'] as Record<string, string>;
   const owners = new Set(agents.map((x) => x.owner));
   for (const email of Object.keys(personSizes)) {
@@ -1127,8 +1302,22 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   const serviceMemory = size(limits['service_memory'], '[limits] service_memory', problems);
   const agentPids = limits['agent_pids'];
   if (!isInt(agentPids) || agentPids < 0) problems.push('[limits] agent_pids must be a whole number, 0 for no limit');
+  const job = str(limits['job_memory']).trim().toLowerCase();
+  const jobMemory = job === 'auto' || job === '0' ? job : size(limits['job_memory'], '[limits] job_memory', problems);
   const psi = limits['throttle_io_psi_max'];
   if (!isNumber(psi) || psi <= 0 || psi > 100) problems.push('[limits] throttle_io_psi_max must be a percentage');
+  const cpuPsi = limits['throttle_cpu_psi_max'];
+  if (!isNumber(cpuPsi) || cpuPsi <= 0 || cpuPsi > 100) {
+    problems.push('[limits] throttle_cpu_psi_max must be a percentage');
+  }
+  const cpuWeight = limits['agents_cpu_weight'];
+  if (!isInt(cpuWeight) || cpuWeight < 1 || cpuWeight > 10_000) {
+    problems.push('[limits] agents_cpu_weight must be a whole number from 1 to 10000');
+  }
+  const cpuReserve = String(limits['host_cpu_reserve']).trim().toLowerCase();
+  if (cpuReserve !== 'auto' && !/^\d+(\.\d+)?$/.test(cpuReserve)) {
+    problems.push('[limits] host_cpu_reserve must be a number of CPUs, "0" for none, or "auto"');
+  }
   const secrets = `${data}/secrets`;
   const apiToken = str(cloudflare['api_token_file']) || `${secrets}/cloudflare-api.token`;
   const acmeToken = str(cloudflare['acme_token_file']) || apiToken;
@@ -1140,8 +1329,9 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   // with a private name the Bark server is on the edge network only, so the hub reaches it there
   const barkUrl = barkHost ? 'http://bark:8080' : barkPort ? `http://host.docker.internal:${barkPort}` : '';
   const scheme = authCf['https'] === true ? 'https' : 'http';
+  const served = opts.served ?? {};
   const network = authCf['network'] as 'private' | 'public';
-  return {
+  const resolved: ClusterConfig = {
     name: str(c['name']),
     domain: str(c['domain']),
     timezone: str(c['timezone']),
@@ -1164,6 +1354,15 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
         https: authCf['https'] === true && mode === 'cloudflare-access' && network === 'private',
       },
       tinyauth: { domain: mode === 'tinyauth' ? str(authTa['domain']) : '' },
+      ...(tailnetHttps
+        ? {
+            tailscale: {
+              https: true,
+              https_offset: authTs['https_offset'] as number,
+              ...(everyoneHttp ? {} : { http: false }),
+            },
+          }
+        : {}),
       netbird: {
         management_url: str(authNb['management_url']),
         address: str(authNb['address']),
@@ -1204,6 +1403,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     pair_domain: str(c['pair_domain']),
     short_host: shortGiven || (opts.shortHost?.(str(c['domain'])) ?? ''),
     short_host_set: Boolean(shortGiven),
+    ...(tailnetHttps ? { https_served: served } : {}),
+    ...(httpOff.length ? { http_off: httpOff } : {}),
     agents,
     defaults: { memory: defaultMemory, cpus: defaultCpus },
     storage: {
@@ -1220,10 +1421,20 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       host_reserve: str(limits['host_reserve']),
       service_memory: serviceMemory,
       agent_pids: agentPids as number,
-      throttle: { agent_gb: gb(defaultMemory), pool_gb: gb(total), io_psi_max: psi as number },
+      job_memory: jobMemory,
+      agents_cpu_weight: cpuWeight as number,
+      host_cpu_reserve: cpuReserve,
+      throttle: {
+        agent_gb: gb(defaultMemory),
+        pool_gb: gb(total),
+        io_psi_max: psi as number,
+        cpu_psi_max: cpuPsi as number,
+      },
     },
     android: { enabled: Boolean(android['enabled']), system_image: str(android['system_image']) },
-    t3: { connect: t3['connect'] === true },
+    gpu: { enabled: gpu['enabled'] === true },
+    builds: { share, max_size: maxSize, max_file: maxFile },
+    t3: { connect },
     backups: {
       enabled: backups['enabled'] as boolean,
       keep_days: backups['keep_days'] as number,
@@ -1259,7 +1470,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       login_method: str(authCf['login_method']),
       client_session: str(authCf['client_session']),
       tunnel_idp: authCf['tunnel_idp'] === true && mode === 'cloudflare-access',
-      protocol: cloudflare['protocol'] as TunnelProtocol,
+      // private names are looked up through the tunnel, which times out over http2; public ones gain nothing from QUIC
+      protocol: (str(cloudflare['protocol']) || (privateCloudflare ? 'auto' : 'http2')) as TunnelProtocol,
     },
     coolify: { url: str(coolify['url']), token_file: coolifyToken, project: str(coolify['project']) },
     images: { registry: str(images['registry']), tag: str(images['tag']) },
@@ -1274,6 +1486,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     wsl,
     volumes: vols,
   };
+  return tailnetHttps ? withServed(resolved, served) : resolved;
 }
 
 const WINDOWS_PATH = /^[A-Za-z]:\\[^'"`\n\r]+$/;
@@ -1454,6 +1667,9 @@ export function publicCluster(cfg: ClusterConfig): ClusterJson & { host_agent?: 
       upstream: `http://${HOST_AGENT_ADDRESS}`,
       publish: { t3: ha.port },
       folder: dirname(ha.home),
+      t3_connect: ha.t3_connect,
+      ...(ha.tailscale_http === undefined ? {} : { tailscale_http: ha.tailscale_http }),
+      ...(ha.address_set && cfg.auth.tailscale?.https ? { address_set: true } : {}),
       host: true,
     };
     out['host_agent'] = listed;

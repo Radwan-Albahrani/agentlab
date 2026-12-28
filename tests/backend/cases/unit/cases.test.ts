@@ -294,6 +294,23 @@ test("a queued message waits for the turn's one follow-up, and goes in right aft
   expect(t.queue ?? []).toHaveLength(0);
 });
 
+test('a chat that waits for something is not reminded, and is once it has ended', async () => {
+  const t = await aCase();
+  await ended(t);
+  wait(10);
+  await ownerSays(t, '91.1', 'run the phone tests');
+  await settled();
+  const n = sent.length;
+  const waiting = { kind: 'helper' as const, label: 'the phone tests', since: Date.now() };
+  await finish(t, 'Waiting for the phone tests.', 'completed', { waiting });
+  await finish(t, 'Waiting for the phone tests.', 'completed', { waiting });
+  expect(sent).toHaveLength(n);
+  expect(t.turn?.state).toBe('running');
+  await finish(t, 'They passed.'); // ended, and nothing was sent: the one follow-up
+  expect(sent).toHaveLength(n + 1);
+  expect(sent.at(-1)).toContain('You sent nothing to');
+});
+
 test("an old case learns the sending rules from the owner's private word once", async () => {
   const t = await aCase();
   await ended(t);
@@ -323,9 +340,10 @@ test('a T3 turn has no place in Slack, and nothing else is at T3', async () => {
   }
   machine.beginTurn(t, 't3', 't3');
   expect(machine.finalGoesTo(t)).toBe('t3');
-  for (const lookup of [conversations.where, conversations.answerPlace, (task: Task) => conversations.at(task, 't3')]) {
+  for (const lookup of [conversations.where, (task: Task) => conversations.at(task, 't3')]) {
     expect(() => lookup(t)).toThrow('nothing of it goes to Slack');
   }
+  await expect(conversations.answerPlace(t)).rejects.toThrow('nothing of it goes to Slack');
   expect(conversations.at(t, 'thread')).toEqual([t.channel, t.thread_ts]); // a Slack question meanwhile is answered in Slack
   machine.retakeTurn(t, 'owner', 'case'); // the owner writes in Slack: the turn is answered there now
   expect(machine.inT3(t)).toBe(false);

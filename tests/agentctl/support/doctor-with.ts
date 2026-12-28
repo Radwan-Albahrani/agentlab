@@ -132,7 +132,17 @@ export function doctorWith(parts: DoctorParts = {}) {
   const storage = DoctorStorageService.make(util, probe, disks, images, convert, sets);
   const host = DoctorHostService.make(util, probe, wsl, storage, preflight, readiness);
   const safeguards = DoctorSafeguardsService.make(util, probe, { ...Lock.make(), ...parts.lock }, deps);
-  const network = DoctorNetworkService.make(util, probe, deploy, pins, net.api, net.permissions, net.setup, net.checks);
+  const network = DoctorNetworkService.make(
+    util,
+    probe,
+    deploy,
+    pins,
+    net.api,
+    net.permissions,
+    net.setup,
+    net.checks,
+    net.tailnet,
+  );
   const stacks = DoctorStacksService.make(
     util,
     probe,

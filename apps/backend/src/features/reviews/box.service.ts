@@ -2,6 +2,7 @@
 // screenshots) and the token the lead's chat reads, which goes once the review is published.
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeFileAtomic } from '@agentlab/platform/files';
 import { Context, Effect, Layer } from 'effect';
 import type { Thread } from './utils/pulls.ts';
 
@@ -13,6 +14,10 @@ export interface BoxPlain {
   report(path: string): string | null;
   names(box: string): string[];
   base64(path: string): string;
+  // what a chat's review needs besides (utils/asked.ts): a file written, something removed, the folders there are
+  write(path: string, text: string): void;
+  remove(path: string): void;
+  entries(dir: string): { name: string; writtenMs: number }[];
 }
 
 export class ReviewsBoxService extends Context.Service<
@@ -55,6 +60,14 @@ export class ReviewsBoxService extends Context.Service<
       },
       names: (box) => readdirSync(box),
       base64: (path) => readFileSync(path).toString('base64'),
+      write: (path, text) => {
+        writeFileAtomic(path, text, { mode: 0o644 });
+      },
+      remove: (path) => {
+        rmSync(path, { recursive: true, force: true });
+      },
+      entries: (dir) =>
+        existsSync(dir) ? readdirSync(dir).map((name) => ({ name, writtenMs: statSync(join(dir, name)).mtimeMs })) : [],
     };
     return {
       make: (dir) =>

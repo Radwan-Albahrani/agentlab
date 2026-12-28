@@ -6,12 +6,12 @@
 export const WEB_FOLDERS = ['apps/web', 'packages/core', 'packages/ui'];
 export const ROOT_FILES = ['package.json', 'bun.lock', 'bunfig.toml'];
 
-// A script, style or icon of the web app's bundle: gzipped beside itself when over 1 KB.
-export function gzippable(name: string): boolean {
+// A script, style or icon of the web app's bundle: compressed beside itself when over 1 KB.
+export function compressible(name: string): boolean {
   return /\.(js|css|svg|json)$/.test(name);
 }
 
-export const GZIP_OVER = 1024;
+export const COMPRESS_OVER = 1024;
 
 // What `finish` says it did.
 export function finished(web: string, count: number, built: number, reused: number): string {

@@ -1,4 +1,5 @@
 // Who this agent is and where its files are, read once from the environment (tests build their own).
+import { INSTRUCTIONS_FILE, INSTRUCTIONS_IN_AGENT } from '@agentlab/core/instructions-rules';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -7,13 +8,15 @@ export interface AgentEnv {
   owner: string;
   home: string;
   domain: string; // AGENTLAB_DOMAIN: the agent's own address, when it has one
-  hubDomain: string;
+  hubUrl: string; // AGENTLAB_HUB_URL: where people open the hub ('' unknown)
   scheme: string; // AGENTLAB_SCHEME: 'https', or 'http' where the tunnel is the encryption (NetBird)
   agentsPort: string; // AGENTLAB_AGENTS_PORT: the port of `domain` when it is not the scheme's own
   pairHost: string; // the T3 app's own address for this agent (pair_domain)
   authMode: string;
   published: string; // "t3=7101,accounts=7102,..." when the tools are published on host ports
   publishedHub: string;
+  publishedHttps: string; // "t3=8101,hub=8443": their tailnet HTTPS ports on `domain` ('' none)
+  httpsOnly: string; // "hub,t3": those whose plain http is switched off ('' none)
   codexHome: string;
   t3Url: string; // T3's server, which only this app calls
   t3Mcp: string; // T3's own MCP endpoint
@@ -27,6 +30,8 @@ export interface AgentEnv {
   // The public keys whose signatures approve a watch's call, merge or undo (hub.pub, chat.pub), mounted read-only
   // from the host: nothing in the agent's container can write them or holds their private keys.
   approvers: string;
+  sharedInstructions: string; // an admin's "Instructions for everyone", mounted read-only (none on the host agent)
+  t3Connect: string; // AGENTLAB_T3_CONNECT: what this agent may use T3 Connect for ('' off, 'publish', '1' remote too)
 }
 
 export function agentEnv(env: NodeJS.ProcessEnv = process.env): AgentEnv {
@@ -37,13 +42,15 @@ export function agentEnv(env: NodeJS.ProcessEnv = process.env): AgentEnv {
     owner: env['AGENT_OWNER'] ?? '',
     home,
     domain: env['AGENTLAB_DOMAIN'] ?? '',
-    hubDomain: env['AGENTLAB_HUB_DOMAIN'] ?? '',
+    hubUrl: env['AGENTLAB_HUB_URL'] ?? '',
     scheme: env['AGENTLAB_SCHEME'] === 'http' ? 'http' : 'https',
     agentsPort: env['AGENTLAB_AGENTS_PORT'] ?? '',
     pairHost: env['AGENTLAB_PAIR_HOST'] ?? '',
     authMode: env['AGENTLAB_AUTH_MODE'] ?? '',
     published: env['AGENTLAB_PUBLISHED'] ?? '',
     publishedHub: env['AGENTLAB_PUBLISHED_HUB'] ?? '',
+    publishedHttps: env['AGENTLAB_PUBLISHED_HTTPS'] ?? '',
+    httpsOnly: env['AGENTLAB_HTTPS_ONLY'] ?? '',
     codexHome: env['CODEX_HOME'] || join(home, '.codex'),
     t3Url,
     t3Mcp: `${t3Url}/mcp`,
@@ -51,8 +58,10 @@ export function agentEnv(env: NodeJS.ProcessEnv = process.env): AgentEnv {
     supervisorConf: env['AGENT_SUPERVISOR_CONF'] || '/etc/agent-supervisord.conf',
     bind: env['ACCOUNTS_BIND'] || '0.0.0.0',
     approvers: env['AGENT_APPROVERS'] || '/etc/agentlab-approvers',
+    sharedInstructions: env['AGENT_SHARED_INSTRUCTIONS'] || join(INSTRUCTIONS_IN_AGENT, INSTRUCTIONS_FILE),
     codebaseMemory: env['AGENT_CODEBASE_MEMORY'] || '/usr/local/bin/codebase-memory-mcp',
     codeIndexCache: env['CBM_CACHE_DIR'] || join(home, '.cache', 'codebase-memory-mcp'),
+    t3Connect: env['AGENTLAB_T3_CONNECT'] ?? '',
   };
 }
 
@@ -72,6 +81,7 @@ export interface Paths {
   mcpAuth: string;
   mcpRemote: string;
   mcpRemoteClient: string;
+  connectorHeaders: string; // the release's script that prints a connector's Authorization header
   codexConfig: string;
   codexAuth: string;
   claudeSettings: string;
@@ -122,6 +132,7 @@ export function pathsOf(home: string, codexHome = join(home, '.codex')): Paths {
     mcpAuth: join(home, '.mcp-auth'),
     mcpRemote: join(home, '.bun', 'bin', 'mcp-remote'),
     mcpRemoteClient: join(home, '.bun', 'bin', 'mcp-remote-client'),
+    connectorHeaders: '/opt/agentlab/releases/current/image/connector-headers',
     codexConfig: join(codexHome, 'config.toml'),
     codexAuth: join(codexHome, 'auth.json'),
     claudeSettings: join(home, '.claude', 'settings.json'),

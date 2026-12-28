@@ -29,6 +29,13 @@ agentctl wsl setup [--dry-run]          on WSL: the Windows boot task and freeze
                                         --dry-run diffs the scripts and lists the hand-made tasks it retires
 agentctl wsl remove [--dry-run]         on WSL: unregister those tasks and delete their scripts
 agentctl config [edit]                  the resolved config; `edit` opens $EDITOR (sudoedit) and validates
+agentctl t3 set <off|publish|remote|default> [--agent ID] [--dry-run]
+                                        what T3 Connect is allowed for, for everyone or one agent; "default" (with
+                                        --agent) drops the agent's own value
+agentctl builds share <person|everyone|off> [--dry-run]
+                                        who finds a build an agent handed in with `shared-build` ([builds])
+agentctl instructions <show|set FILE|clear>
+                                        the text every agent gets in its instructions; `set -` reads it from stdin
 ```
 
 Built for agents as much as people: only `setup` at a terminal and `secret set` ever ask anything (every setup

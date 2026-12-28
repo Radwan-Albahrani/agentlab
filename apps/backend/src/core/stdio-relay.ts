@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { CHANNELS_RELAY_URL, KEY_FILE, RELAY_URL, THREAD_HEADER, UNREACHABLE } from '@agentlab/core/mcp';
 import { writeOut } from '@agentlab/platform/io/stdio';
 import { errorText } from '@agentlab/core/text-rules';
@@ -14,6 +15,10 @@ import { Context, Effect, Layer } from 'effect';
 
 export const KEY = join(homedir(), KEY_FILE);
 const TIMEOUT_MS = 120_000;
+// A chat that starts while a service restarts would show its tools as failed for good: its first message is tried again
+// this long (the chat apps give a server 30 seconds).
+const START_MS = 15_000;
+const START_RETRY_MS = 500;
 
 export interface Relay {
   url: string;
@@ -21,6 +26,7 @@ export interface Relay {
   fetch?: typeof fetch;
   name?: string; // whose tools, in the errors a chat reads (Docket)
   timeoutMs?: number;
+  startMs?: number;
 }
 
 export const DOCKET: Relay = { url: RELAY_URL, key: KEY };
@@ -41,6 +47,12 @@ export interface Wiring {
   send: (line: string, thread: string) => Promise<string>;
 }
 
+// Whether the answer says the service behind it is not there yet (rpcError's `notYet`).
+function notYet(raw: string): boolean {
+  const answer = raw ? (JSON.parse(raw) as { error?: { data?: { notYet?: boolean } } }) : {};
+  return answer.error?.data?.notYet === true;
+}
+
 // one message (a line) -> the answer as a line ('' for a notification or a line that is not JSON), or a JSON-RPC
 // error of our own when it couldn't be delivered
 export const relay = async (line: string, thread: string, to = DOCKET): Promise<string> => {
@@ -51,7 +63,20 @@ export const relay = async (line: string, thread: string, to = DOCKET): Promise<
     return '';
   }
   const name = to.name ?? 'Docket';
-  let sent: { raw: string; why: string };
+  const starts = (message as { method?: unknown } | null)?.method === 'initialize';
+  const until = starts ? Date.now() + (to.startMs ?? START_MS) : 0;
+  let sent = await deliver(line, thread, to, name);
+  while (Date.now() < until && (sent.later || notYet(sent.raw))) {
+    await sleep(START_RETRY_MS);
+    sent = await deliver(line, thread, to, name);
+  }
+  const id = idOf(message);
+  if (sent.raw || id === undefined || id === null) return sent.raw;
+  return JSON.stringify({ jsonrpc: '2.0', id, error: { code: UNREACHABLE, message: sent.why } });
+};
+
+// One try at a message: the answer, or why there is none. later: the service may only be restarting.
+async function deliver(line: string, thread: string, to: Relay, name: string) {
   try {
     const key = readFileSync(to.key, 'utf8').trim();
     const res = await (to.fetch ?? fetch)(to.url, {
@@ -60,16 +85,12 @@ export const relay = async (line: string, thread: string, to = DOCKET): Promise<
       body: line,
       signal: AbortSignal.timeout(to.timeoutMs ?? TIMEOUT_MS),
     });
-    sent = res.ok
-      ? { raw: (await res.text()).trim(), why: '' }
-      : { raw: '', why: `${name} refused this chat (${res.status})` };
+    if (!res.ok) return { raw: '', why: `${name} refused this chat (${res.status})`, later: false };
+    return { raw: (await res.text()).trim(), why: '', later: false };
   } catch (error) {
-    sent = { raw: '', why: `${name} is not reachable: ${errorText(error)}` };
+    return { raw: '', why: `${name} is not reachable: ${errorText(error)}`, later: true };
   }
-  const id = idOf(message);
-  if (sent.raw || id === undefined || id === null) return sent.raw;
-  return JSON.stringify({ jsonrpc: '2.0', id, error: { code: UNREACHABLE, message: sent.why } });
-};
+}
 
 // reads stdin line by line, one relay at a time (MCP clients wait for each answer they need)
 export const main = async (

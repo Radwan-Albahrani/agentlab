@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { canPush, installed, onIos, pushing, startPush, stopPush } from '@/features/push/api/push';
 import { useNotifications } from '@/shared/api/queries';
+import { T3Notifications } from '@/features/sign-ins';
 import type { AlertKind } from '@agentlab/core/host';
 import type { Notifications as Data } from '@agentlab/core/hub-system';
 import { exact, plural } from '@/shared/utils/format';
@@ -11,6 +12,7 @@ import {
   GlyphTile,
   link,
   press,
+  choose,
   Qr,
   Screen,
   Stack,
@@ -65,6 +67,8 @@ export default function Notifications() {
       }
     >
       <PushHere />
+      <T3Notifications bark={!!d?.settings.deviceKey} />
+      {d && <FinishedChats d={d} />}
       {!d ? (
         read.isError ? (
           <EmptyState icon={<Icon name="alert" />} tone="warn" title="Can’t read notifications">
@@ -91,8 +95,8 @@ export default function Notifications() {
   );
 }
 
-/** Web push on this device: one notification per case, never the message; a tap opens it. On an iPhone only the hub
- * opened from the Home Screen gets them. */
+/** Web push on this device: one notification per thing, never a chat's messages; a tap opens it. On an iPhone only the
+ * hub opened from the Home Screen gets them. */
 function PushHere() {
   const [on, setOn] = useState<boolean | null>(null);
   const able = canPush() && !(onIos() && !installed());
@@ -115,10 +119,10 @@ function PushHere() {
       header="On this device"
       footer={
         able
-          ? 'One per case, replaced as it changes: who and where, never the message. A tap opens the decision.'
+          ? 'What waits on you, finished chats, your agents’ notes and how your PR watches went. A tap opens it.'
           : onIos()
             ? 'On an iPhone, add the hub to your Home Screen (Share, then Add to Home Screen) and turn them on there.'
-            : 'This browser can’t show notifications for the hub. Slack or Telegram tell you instead.'
+            : 'This browser can’t show notifications for the hub.'
       }
     >
       {able ? (
@@ -136,12 +140,57 @@ function PushHere() {
   );
 }
 
+const FINISHED: readonly [Data['settings']['finished'], string][] = [
+  ['every', 'Every chat'],
+  ['agent', 'When the agent says so'],
+];
+
+/** Which finished chats push by themselves, on every device; the rest of what waits on you always does. */
+export function FinishedChats({ d }: { d: Data }) {
+  const act = useAct();
+  const s = d.settings;
+  const every = s.finished === 'every';
+  const minutes = [...new Set([2, 5, 10, 15, 30, 60, s.minMinutes])].toSorted((a, b) => a - b);
+  return (
+    <Group
+      header="Finished chats"
+      footer={
+        every
+          ? 'A chat that ran at least this long pushes when it finishes. An agent that already told you about it stays quiet.'
+          : 'Your agent sends a note when it has something for you. Questions, approvals and failed chats still push.'
+      }
+    >
+      {FINISHED.map(([value, label]) => (
+        <Row
+          key={value}
+          title={label}
+          trailing={s.finished === value ? <Icon name="check" /> : undefined}
+          render={choose(s.finished === value, () => void act('/api/notify/finished', { finished: value }))}
+        />
+      ))}
+      {every && (
+        <Row
+          icon={<GlyphTile icon="clock" />}
+          title="At least"
+          trailing={
+            <ChipMenu
+              label="At least"
+              value={String(s.minMinutes)}
+              options={minutes.map((m) => ({ value: String(m), label: plural(m, 'minute') }))}
+              onChange={(v) => void act('/api/notify/minutes', { minutes: v })}
+            />
+          }
+        />
+      )}
+    </Group>
+  );
+}
+
 function Linked({ d }: { d: Data }) {
   const act = useAct();
   const s = d.settings;
   const [pasting, setPasting] = useState(false);
   const [key, setKey] = useState('');
-  const minutes = [...new Set([2, 5, 10, 15, 30, 60, s.minMinutes])].toSorted((a, b) => a - b);
   return (
     <>
       <Group
@@ -168,18 +217,6 @@ function Linked({ d }: { d: Data }) {
           title="Mute"
           checked={s.muted}
           onCheckedChange={() => void act('/api/notify/mute')}
-        />
-        <Row
-          icon={<GlyphTile icon="clock" />}
-          title="“Done” after"
-          trailing={
-            <ChipMenu
-              label="“Done” after"
-              value={String(s.minMinutes)}
-              options={minutes.map((m) => ({ value: String(m), label: plural(m, 'minute') }))}
-              onChange={(v) => void act('/api/notify/minutes', { minutes: v })}
-            />
-          }
         />
         <Row
           icon={<GlyphTile icon="send" />}
@@ -274,7 +311,7 @@ function Linking({ d }: { d: Data }) {
     <>
       <Group
         header="Link your iPhone"
-        footer="It pings you when one of your agents asks something or finishes a longer chat. Only your agents, only your phone."
+        footer="It pings you when one of your agents asks something, sends you a note or finishes a chat. Only your agents, only your phone."
       >
         {!d.barkUp && (
           <Row

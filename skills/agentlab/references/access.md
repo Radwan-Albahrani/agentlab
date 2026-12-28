@@ -124,9 +124,12 @@ addresses, so it may refuse a NetBird name; the browser and phone apps work.
 
 A Cloudflare tunnel brings the traffic in, so the server opens no ports, and Cloudflare Access decides who gets in.
 The cluster gets its own tunnel and its own Access application; being allowed here grants nothing anywhere else in the
-account. The tunnel dials out over HTTP/2 on TCP 7844 (`[cloudflare] protocol = "http2"`, the default), which gets
-through firewalls that drop UDP; `"quic"` or `"auto"` suit networks that allow outbound UDP 7844, and `agentctl doctor`
-flags a tunnel stuck dialing QUIC. There are two ways to set it up.
+account. Allow outbound port 7844, TCP and UDP. `[cloudflare] protocol` is how the tunnel dials out; left empty, agentlab
+picks: `"auto"` (QUIC over UDP) for private names, `"http2"` (TCP) for public ones. A private name is looked up through the
+tunnel, and over HTTP/2 that lookup often times out: the hub "can't be reached" although it is up. Where UDP 7844 is
+blocked, `"auto"` changes to HTTP/2 about 2 minutes after each start; a tunnel that loses UDP later keeps retrying until
+it is restarted. `agentctl doctor` flags both a tunnel stuck dialing QUIC and private names over HTTP/2. There are two ways
+to set it up.
 
 **Private (the default): only devices on your Cloudflare One client.** The addresses don't exist on the internet at
 all: there are no public DNS records, and a browser that isn't on the Cloudflare One (WARP) client can't even find

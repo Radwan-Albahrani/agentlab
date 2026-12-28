@@ -1,17 +1,18 @@
-// Builds T3's web app with the Agentlab overlay: T3 at a tag, the overlay's files copied in, the patches applied, then
+// Builds T3's web app with the Agentlab overlay: T3 at a tag, the overlay's files copied in, the edits made, then
 // T3's own toolchain (pnpm, Vite+) in a pinned node image, so the host needs nothing but git and docker.
 // Usage: bun apps/t3-frontend/build.ts --tag v0.1.17 --out <dir>   (a build; prints the path and a content hash)
-//        bun apps/t3-frontend/build.ts --tag v0.1.17 --check       (only applies the patches to the tag)
+//        bun apps/t3-frontend/build.ts --tag v0.1.17 --check       (only makes the edits in the tag)
 // Options: --cache <dir> (default ~/.cache/agentlab/t3-frontend), --repo <url or path> (default T3's GitHub).
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
-import { parseArgs } from 'node:util';
+import { parseArgs, promisify } from 'node:util';
+import { brotliCompress, constants, gzip } from 'node:zlib';
+import { edited, EDITS } from './edits.ts';
 
 const HERE = import.meta.dir;
 const OVERLAY = join(HERE, 'overlay');
-const PATCHES = join(HERE, 'patches');
 const T3_REPO = 'https://github.com/pingdotgg/t3code';
 // the build's memory, so a build can't starve the rest of the host
 const BUILD_MEMORY = '8g';
@@ -19,11 +20,6 @@ const BUILD_MEMORY = '8g';
 const fail = (why: string): never => {
   throw new Error(why);
 };
-
-function run(command: string, args: string[], cwd?: string): { ok: boolean; out: string } {
-  const result = Bun.spawnSync([command, ...args], { ...(cwd ? { cwd } : {}), stdout: 'pipe', stderr: 'pipe' });
-  return { ok: result.exitCode === 0, out: `${result.stdout.toString()}${result.stderr.toString()}`.trim() };
-}
 
 function runShown(command: string, args: string[], cwd?: string): void {
   const result = Bun.spawnSync([command, ...args], { ...(cwd ? { cwd } : {}), stdout: 'inherit', stderr: 'inherit' });
@@ -50,17 +46,10 @@ function hashFiles(entries: { name: string; path: string }[]): string {
   return hash.digest('hex');
 }
 
-/** What a build is keyed by besides the tag: the overlay's files and the patches. */
+/** What a build is keyed by besides the tag: the overlay's files and the edits. */
 export function overlayHash(): string {
   const overlay = filesUnder(OVERLAY).map((name) => ({ name: `overlay/${name}`, path: join(OVERLAY, name) }));
-  const patches = patchFiles().map((name) => ({ name: `patches/${name}`, path: join(PATCHES, name) }));
-  return hashFiles([...overlay, ...patches]);
-}
-
-function patchFiles(): string[] {
-  return readdirSync(PATCHES)
-    .filter((f) => f.endsWith('.patch'))
-    .sort();
+  return hashFiles([...overlay, { name: 'edits.ts', path: join(HERE, 'edits.ts') }]);
 }
 
 // A checkout of the tag in the cache: shallow, fetched once, put back to the tag's files (installed packages kept).
@@ -76,13 +65,12 @@ function checkout(cache: string, tag: string, repo: string): string {
   return work;
 }
 
-// The patches, in order, each by git apply; the first that does not apply is named with its hunk (git's own words).
-function applyPatches(work: string): void {
-  for (const name of patchFiles()) {
-    const patch = join(PATCHES, name);
-    const result = run('git', ['apply', '--whitespace=nowarn', patch], work);
-    if (!result.ok) fail(`patch ${name} does not apply to this T3 tag:\n${result.out}`);
-    console.log(`patch ${name} applied`);
+function makeEdits(work: string): void {
+  for (const edit of EDITS) {
+    const path = join(work, 'apps', 'web', edit.file);
+    if (!existsSync(path)) fail(`${edit.file}: this T3 tag has no such file`);
+    writeFileSync(path, edited(readFileSync(path, 'utf8'), edit));
+    console.log(`${edit.file} edited`);
   }
 }
 
@@ -135,6 +123,9 @@ function buildInDocker(cache: string, work: string, tag: string): string {
     // the tag's version: without git in the image, the web app would report its manifest's
     '-e',
     `APP_VERSION=${tag.replace(/^v/, '')}`,
+    // nobody reads the source maps of this build, which are half its size
+    '-e',
+    'T3CODE_WEB_SOURCEMAP=0',
     '-e',
     `NODE_OPTIONS=--max-old-space-size=${Number.parseInt(BUILD_MEMORY, 10) * 700}`,
     '-v',
@@ -149,8 +140,30 @@ function buildInDocker(cache: string, work: string, tag: string): string {
   return dist;
 }
 
+const COMPRESSED = /\.(?:js|mjs|css|html|json|svg|wasm|webmanifest|txt)$/;
+const COMPRESS_OVER = 1024; // bytes
+const COMPRESS_AT_ONCE = 8;
+const BROTLI_QUALITY = 9; // the highest takes ten times as long for a few percent
+
+// The files as the server sends them (<file>.gz and <file>.br), made once here: the desktop reads each one at every start.
+async function compress(dir: string): Promise<void> {
+  const files = filesUnder(dir).filter((name) => COMPRESSED.test(name));
+  const one = async (name: string): Promise<void> => {
+    const path = join(dir, name);
+    const body = readFileSync(path);
+    if (body.length <= COMPRESS_OVER) return;
+    const [gz, br] = await Promise.all([
+      promisify(gzip)(body, { level: 9 }),
+      promisify(brotliCompress)(body, { params: { [constants.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY } }),
+    ]);
+    writeFileSync(`${path}.gz`, gz);
+    writeFileSync(`${path}.br`, br);
+  };
+  while (files.length) await Promise.all(files.splice(0, COMPRESS_AT_ONCE).map(one));
+}
+
 // One build at a time on the host: a lock folder with the owner's pid; a dead owner's lock is taken over.
-function withLock<T>(cache: string, body: () => T): T {
+async function withLock<T>(cache: string, body: () => Promise<T>): Promise<T> {
   const lock = join(cache, 'lock');
   mkdirSync(cache, { recursive: true });
   try {
@@ -169,13 +182,13 @@ function withLock<T>(cache: string, body: () => T): T {
   }
   writeFileSync(join(lock, 'pid'), String(process.pid));
   try {
-    return body();
+    return await body();
   } finally {
     rmSync(lock, { recursive: true, force: true });
   }
 }
 
-export function main(argv: string[]): void {
+export async function main(argv: string[]): Promise<void> {
   const { values } = parseArgs({
     args: argv,
     options: {
@@ -191,12 +204,12 @@ export function main(argv: string[]): void {
   const repo = values.repo;
   if (!values.check && !values.out) fail('--out <dir> is required (or --check)');
 
-  withLock(cache, () => {
+  await withLock(cache, async () => {
     if (values.check) {
       const work = checkout(cache, tag, repo);
-      applyPatches(work);
+      makeEdits(work);
       runShown('git', ['reset', '--hard', '-q'], work);
-      console.log(`the patches apply to ${tag}`);
+      console.log(`the edits fit ${tag}`);
       return;
     }
     const key = `${tag}-${overlayHash().slice(0, 16)}`;
@@ -206,8 +219,9 @@ export function main(argv: string[]): void {
     } else {
       const work = checkout(cache, tag, repo);
       copyOverlay(work);
-      applyPatches(work);
+      makeEdits(work);
       const dist = buildInDocker(cache, work, tag);
+      await compress(dist);
       rmSync(built, { recursive: true, force: true });
       mkdirSync(join(cache, 'builds'), { recursive: true });
       cpSync(dist, built, { recursive: true });
@@ -223,7 +237,7 @@ export function main(argv: string[]): void {
 
 if (import.meta.main) {
   try {
-    main(process.argv.slice(2));
+    await main(process.argv.slice(2));
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);

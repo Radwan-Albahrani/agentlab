@@ -6,7 +6,6 @@ import {
   useDocketBoard,
   useDocketBoards,
   useDocketClosed,
-  useDocketInbox,
   useDocketSearch,
   usePrefetchBoard,
 } from '@/features/docket/api/docket';
@@ -59,6 +58,7 @@ import {
   BarButton,
   captureFlip,
   ChipMenu,
+  BoardGlyph,
   GlyphTile,
   Inline,
   Screen,
@@ -83,6 +83,7 @@ import { IssueList } from '@/features/docket/components/IssueList';
 import { TodoList } from '@/features/docket/components/TodoList';
 import { useShell, type IssuePreset } from '@/shared/hooks/shell';
 import IssuePage, { Decision } from './Issue';
+import { MergedWork } from './MergedWork';
 import { ImportLinear } from './ImportLinear';
 import { MoveIssues, moveTargets, PropSheet, useStopFirst, type PickKind } from './picks';
 import {
@@ -90,7 +91,6 @@ import {
   CommandBar,
   commands,
   GROUPS,
-  InboxSheet,
   kindLine,
   LayoutPicker,
   NewBoard,
@@ -136,7 +136,7 @@ const viewList = (saved: DocketBoard['views']) => [
 ];
 
 /** /docket (the last board), /docket/ENG (a board) or /docket/ENG-12 (an issue, its own page). A push's ?issue= and
- * an old ?inbox=1 still open what they named. */
+ * an old ?inbox=1 still go to what they named. */
 export default function DocketPage() {
   const { ref = '' } = useParams();
   const [search, setSearch] = useSearchParams();
@@ -147,6 +147,7 @@ export default function DocketPage() {
   if (issue) return <Navigate to={`/docket/${issue.toUpperCase()}`} replace />;
   if (IDENTIFIER.test(ref)) return <IssuePage />;
   const all = boards.data;
+  if (search.get('inbox')) return <Navigate to="/?tab=other" replace />;
   const known = all && homeBoard(all.boards, lastBoard());
   const key = ref.toUpperCase() || known?.key || '';
   const importing = search.get('import') === 'linear';
@@ -184,7 +185,6 @@ export default function DocketPage() {
           key={key}
           boardKey={key}
           all={all}
-          inbox={search.get('inbox') === '1'}
           making={search.get('new') === 'board'}
           onMade={() => {
             drop('new');
@@ -207,13 +207,11 @@ export default function DocketPage() {
 function BoardPage({
   boardKey,
   all,
-  inbox,
   making,
   onMade,
 }: {
   boardKey: string;
   all: DocketBoards;
-  inbox: boolean;
   making: boolean;
   onMade: () => void;
 }) {
@@ -243,7 +241,7 @@ function BoardPage({
         else void pages.fetchNextPage();
       },
     };
-    return <BoardView d={d} older={older} all={all} inbox={inbox} making={making} onMade={onMade} />;
+    return <BoardView d={d} older={older} all={all} making={making} onMade={onMade} />;
   }
   const missing = query.error instanceof ApiError && query.error.status === 404;
   return (
@@ -316,6 +314,9 @@ function useDebounced<T>(value: T, ms: number): T {
   return settled;
 }
 
+// one function for every draw, so a memoised card stays put
+const watching = (card: DocketCard) => <MergedWork card={card} />;
+
 /** The latest value in a ref, for a listener added once. */
 function useLatest<T>(value: T) {
   const [ref] = useState(() => ({ current: value }));
@@ -325,18 +326,21 @@ function useLatest<T>(value: T) {
   return ref;
 }
 
+/** The bar's New issue; without `onNew` (a board you only read, an empty one) nothing, not the hub's own New issue. */
+function BoardActions({ onNew }: { onNew?: () => void }) {
+  return onNew ? <BarButton icon="plus" label="New issue" perf="open-sheet" onClick={onNew} /> : null;
+}
+
 function BoardView({
   d,
   older,
   all,
-  inbox,
   making,
   onMade,
 }: {
   d: DocketBoard;
   older: Older;
   all: DocketBoards;
-  inbox: boolean;
   making: boolean;
   onMade: () => void;
 }) {
@@ -351,7 +355,6 @@ function BoardView({
   const stopFirst = useStopFirst(d);
   const canEdit = roleAtLeast(d.board.role, 'member');
   const canOwn = d.board.role === 'owner';
-  const unread = useDocketInbox().data?.unread ?? 0;
   // a phone opens on the person's To do; a desktop has room for the board
   const [view, setView] = usePref('view', VIEWS, wide ? 'board' : 'todo');
   const [group, setGroup] = usePref('group', GROUPS, 'status');
@@ -404,7 +407,6 @@ function BoardView({
     setSavingView(false);
     if (id) setViewId(id);
   };
-  const [inboxOpen, setInboxOpen] = useState(inbox);
   const [helping, setHelping] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [archivedOpen, setArchivedOpen] = useState(false);
@@ -706,6 +708,7 @@ function BoardView({
     onSelect: canEdit ? onSelect : undefined,
     onMove: canEdit ? onMove : undefined,
     onStatus: canEdit ? onStatus : undefined,
+    watching,
     onOpen,
     onAssign: canEdit && mine ? onAssign : undefined,
     onCreate: canEdit ? onCreate : undefined,
@@ -733,13 +736,6 @@ function BoardView({
       icon: 'board',
       onSelect: () => {
         setSwitching(true);
-      },
-    },
-    {
-      label: unread ? `Inbox, ${unread} new` : 'Inbox',
-      icon: 'bell',
-      onSelect: () => {
-        setInboxOpen(true);
       },
     },
     {
@@ -828,7 +824,14 @@ function BoardView({
       width="wide"
       status={
         <>
-          <span>{kindLine(d)}</span>
+          <span>
+            {(d.board.linear.state !== 'off' || d.board.agents) && (
+              <>
+                <BoardGlyph linear={d.board.linear.state !== 'off'} agents={d.board.agents} icon="board" />{' '}
+              </>
+            )}
+            {kindLine(d)}
+          </span>
           {d.issues.length > 0 && <StatusPart>{headerLine(counts)}</StatusPart>}
           {running.size > 0 && (
             // a tap narrows the board to exactly those issues, by name
@@ -845,25 +848,15 @@ function BoardView({
         </>
       }
       actions={
-        <>
-          <BarButton
-            icon="bell"
-            label={unread ? `Inbox, ${unread} new` : 'Inbox'}
-            onClick={() => {
-              setInboxOpen(true);
-            }}
-          />
-          {canEdit && d.issues.length > 0 && (
-            <BarButton
-              icon="plus"
-              label="New issue"
-              perf="open-sheet"
-              onClick={() => {
-                create();
-              }}
-            />
-          )}
-        </>
+        <BoardActions
+          onNew={
+            canEdit && d.issues.length > 0
+              ? () => {
+                  create();
+                }
+              : undefined
+          }
+        />
       }
       menu={more}
     >
@@ -901,7 +894,7 @@ function BoardView({
           title="No issues yet"
           action={
             (canEdit || (canOwn && team)) && (
-              <Inline gap="sm" justify="center">
+              <Inline gap="sm" wrap justify="center">
                 {canEdit && (
                   <Button
                     variant="filled"
@@ -1158,9 +1151,6 @@ function BoardView({
           onMembers: () => {
             settings('members');
           },
-          onInbox: () => {
-            setInboxOpen(true);
-          },
           onShortcuts: () => {
             setHelping(true);
           },
@@ -1181,16 +1171,6 @@ function BoardView({
         open={helping}
         onClose={() => {
           setHelping(false);
-        }}
-      />
-      <InboxSheet
-        open={inboxOpen}
-        onClose={() => {
-          setInboxOpen(false);
-        }}
-        onBoard={(b) => {
-          if (b === key) settings('members');
-          else void navigate(`/docket/${b}`);
         }}
       />
       <BoardSwitch

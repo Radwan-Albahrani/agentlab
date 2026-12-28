@@ -15,7 +15,7 @@ import {
   type StacksDeploy,
   type StacksQueues,
 } from '@/features/stacks/index.ts';
-import { AGENT_QUEUE_DIR, BUSY_S, DB_SUFFIXES, HANG_S, parent, T3_DIR } from './utils/backup.ts';
+import { AGENT_QUEUE_DIR, BUSY_S, COPY_MAX_S, DB_SUFFIXES, parent, STALL_S, T3_DIR, WATCH_S } from './utils/backup.ts';
 
 type Auth = NonNullable<Parameters<StacksQueues['snapshot']>[1]>;
 
@@ -26,7 +26,7 @@ export interface BackupsCopy {
   // goes through open folders and skips links: an agent's link never makes root back up a file outside its folder
   databases(base: string, sub?: string): Effect.Effect<string[]>;
   // a consistent copy of the database `rel` below `base` at `dst`, or a failure saying why not: in a child process
-  // (vacuum.cli.ts) killed when it hangs
+  // (vacuum.cli.ts) killed when its file stops growing, or past COPY_MAX_S
   copyDb(base: string, rel: string, dst: string, busyS?: number): Effect.Effect<void, Failed | TimeoutExpired>;
   // one database of a backup (`src`) put back as `rel` in the agent's T3 folder, its stale sidecars removed; never
   // through a link the agent planted, and owned by the agent from the start
@@ -113,37 +113,58 @@ export class BackupsCopyService extends Context.Service<BackupsCopyService, Back
         return files;
       });
 
+    // aborts `kill` once `file` has not grown for STALL_S; never ends by itself, the copy it watches does
+    const watchGrowth = (file: string, kill: AbortController): Effect.Effect<never> =>
+      Effect.gen(function* watching() {
+        let size = 0;
+        let grewAt = yield* util.monotonic;
+        while ((yield* util.monotonic) - grewAt < STALL_S) {
+          yield* util.sleep(WATCH_S);
+          const now = yield* util.fileSize(file);
+          if (now > size) {
+            size = now;
+            grewAt = yield* util.monotonic;
+          }
+        }
+        kill.abort();
+        return yield* Effect.never;
+      });
+
     const copyDb = (
       base: string,
       rel: string,
       dst: string,
       busyS: number,
-    ): Effect.Effect<void, Failed | TimeoutExpired> =>
-      Effect.gen(function* copying() {
-        const tmp = `${dst}.tmp`;
-        const gone = Effect.sync(() => {
-          rmSync(tmp, { force: true });
-        });
+    ): Effect.Effect<void, Failed | TimeoutExpired> => {
+      const tmp = `${dst}.tmp`;
+      const gone = Effect.sync(() => {
+        for (const suffix of ['', '-journal', '-wal', '-shm']) rmSync(tmp + suffix, { force: true });
+      });
+      return Effect.gen(function* copying() {
         yield* Effect.sync(() => {
           mkdirSync(dirname(dst), { recursive: true });
         });
         yield* gone;
-        const [rc, out] = yield* util
-          .run([process.execPath, VACUUM, base, rel, tmp, String(busyS)], { check: false, timeout: busyS + HANG_S })
-          .pipe(
-            Effect.tapError(() => gone), // no half copy left behind
-            Effect.catchIf(
-              (error): error is TimeoutExpired => error instanceof TimeoutExpired,
-              () => Effect.fail(new Failed(`its copy hung (stopped after ${busyS + HANG_S} s)`)),
-            ),
-          );
+        const kill = new AbortController();
+        const copy = util.runAsync([process.execPath, VACUUM, base, rel, tmp, String(busyS)], {
+          check: false,
+          timeout: COPY_MAX_S,
+          signal: kill.signal,
+        });
+        const [rc, out] = yield* Effect.raceFirst(copy, watchGrowth(tmp, kill)).pipe(
+          Effect.catchIf(
+            (error): error is TimeoutExpired => error instanceof TimeoutExpired,
+            () => Effect.fail(new Failed(`its copy timed out, still growing after ${COPY_MAX_S / 60} min`)),
+          ),
+        );
         if (rc) {
-          yield* gone;
+          if (kill.signal.aborted) return yield* new Failed(`its copy hung (no progress for ${STALL_S} s)`);
           if (/locked|busy/i.test(out)) return yield* new Failed(`database is locked (gave up after ${busyS} s)`);
           return yield* new Failed(out.split('\n').findLast(Boolean) ?? `its copy failed (${rc})`);
         }
         yield* util.run(['mv', '-f', '--', tmp, dst]);
-      });
+      }).pipe(Effect.ensuring(gone)); // no half copy left behind: only a finished one gets the name
+    };
 
     const queueAuth = (cfg: Cluster, name: string): Effect.Effect<Auth | undefined, Failed> =>
       Effect.gen(function* authing() {

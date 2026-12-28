@@ -12,7 +12,7 @@ import { comment } from '#tests/backend/support/docket/legacy/comments.ts';
 import { createIssue, saveLink } from '#tests/backend/support/docket/legacy/issues.ts';
 import { issueLinear } from '#backend/src/features/issues/index.ts';
 import { MIGRATIONS } from '#backend/src/core/database.ts';
-import { OMAR, oldBoard, person, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
+import { IDRIS, oldBoard, person, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
 
 const dirs: string[] = [];
 afterAll(() => {
@@ -56,10 +56,10 @@ describe("Docket's changes feed", () => {
     const board = await teamBoard(w);
     expect(changesOf(w)).toContainEqual({ topic: 'board', id: board.id });
     const start = seqOf(w);
-    const issue = await createIssue(w.ctx, person(OMAR), board, { title: 'Ship it' });
+    const issue = await createIssue(w.ctx, person(IDRIS), board, { title: 'Ship it' });
     expect(changesOf(w, start)).toContainEqual({ topic: 'issue', id: issue.id });
     const commented = seqOf(w);
-    await comment(w.ctx, person(OMAR), issue.id, 'Looks good');
+    await comment(w.ctx, person(IDRIS), issue.id, 'Looks good');
     const after = changesOf(w, commented);
     expect(after).toContainEqual({ topic: 'issue', id: issue.id });
     saveLink(w.ctx, issue.id, { linearId: 'lin-1' });

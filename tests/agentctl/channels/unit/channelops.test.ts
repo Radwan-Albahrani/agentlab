@@ -37,7 +37,7 @@ beforeEach(() => {
     BASE.replace('data = "/srv/agentlab"', `data = "${tmp}"`) +
       '\n[[companions]]\nname = "leafy"\nagent = "sara"\n' +
       '\n[[companions]]\nname = "sage"\nagent = "sara"\ndisplay_name = "Sage"\n' +
-      '\n[[companions]]\nname = "otto"\nagent = "omar"\n',
+      '\n[[companions]]\nname = "otto"\nagent = "idris"\n',
   );
   config.saveChannels(tmp, {
     channels: [

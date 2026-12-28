@@ -3,7 +3,6 @@ import { basename } from 'node:path';
 import type { Ci, GithubUser, OpenPull } from '@agentlab/platform/companion';
 import { DAY_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { GitHubError, type GitHub } from '@/features/github/index.ts';
-import { boxes } from './host.ts';
 import { permalink, type Inline } from './report.ts';
 
 const LIST = `query($q: String!) { search(query: $q, type: ISSUE, first: 100) { nodes { ... on PullRequest {
@@ -252,7 +251,15 @@ export async function stack(app: GitHub, repo: string, number: number): Promise<
   return (found.pull_requests ?? []).map((p) => ({ number: Number(p.number), open: p.state === 'open' }));
 }
 
-function thread(t: ThreadNode, bot: string): Thread {
+// Whether a comment is one this identity posted: by its login, and, for a person's sign-in, the hidden mark too (their
+// own hand-written comments are not ours, and neither is another person's review by agentlab).
+const ours = (app: GitHub, login: string, body: string, bot: string): boolean =>
+  (login.endsWith('[bot]') ? login.slice(0, -5) : login) === bot && (!app.mark || body.includes(app.mark));
+
+// A comment's text as it is posted.
+const signed = (app: GitHub, body: string): string => (app.mark ? `${body}\n\n${app.mark}` : body);
+
+function thread(t: ThreadNode, app: GitHub, bot: string): Thread {
   const comments = t.comments.nodes;
   const first = comments[0];
   const reactions = new Map((first?.reactionGroups ?? []).map((g) => [g.content, g.reactors.totalCount]));
@@ -263,7 +270,7 @@ function thread(t: ThreadNode, bot: string): Thread {
     line: t.line,
     resolved: t.isResolved,
     outdated: t.isOutdated,
-    mine: (login.endsWith('[bot]') ? login.slice(0, -5) : login) === bot,
+    mine: ours(app, login, first?.body ?? '', bot),
     up: reactions.get('THUMBS_UP') ?? 0,
     down: reactions.get('THUMBS_DOWN') ?? 0,
     first_comment: first?.id ?? null,
@@ -296,7 +303,7 @@ export async function facts(app: GitHub, repo: string, number: number): Promise<
     draft: pr.draft ?? false,
     head: pr.head.sha,
     head_ref: pr.head.ref,
-    fork: pr.head.repo?.full_name !== repo,
+    fork: pr.head.repo?.full_name.toLowerCase() !== repo.toLowerCase(),
     base: pr.base.sha,
     repo_id: pr.base.repo.id,
     base_ref: pr.base.ref,
@@ -307,7 +314,7 @@ export async function facts(app: GitHub, repo: string, number: number): Promise<
       deletions: f.deletions,
     })),
     changed: threads.changedFiles,
-    threads: threads.reviewThreads.nodes.map((t) => thread(t, bot)),
+    threads: threads.reviewThreads.nodes.map((t) => thread(t, app, bot)),
     bot,
   };
 }
@@ -360,7 +367,12 @@ export async function postReview(
   comments: Inline[],
 ): Promise<{ url: string; moved: number }> {
   const path = `/repos/${f.repo}/pulls/${f.number}/reviews`;
-  const payload = { commit_id: head, event: 'COMMENT', body, comments };
+  const payload = {
+    commit_id: head,
+    event: 'COMMENT',
+    body: signed(app, body),
+    comments: comments.map((c) => ({ ...c, body: signed(app, c.body) })),
+  };
   let r: Url;
   let movedCount = 0;
   try {
@@ -368,11 +380,21 @@ export async function postReview(
   } catch (error) {
     if (!(error instanceof GitHubError) || error.status !== 422 || !comments.length) throw error;
     const moved = comments.map((c) => (c.body.split('\n```suggestion')[0] ?? '') + `\n\n${permalink(f.repo, head, c)}`);
-    const again = { ...payload, body: [...moved, body].filter(Boolean).join('\n\n---\n\n'), comments: [] };
+    const again = { ...payload, body: signed(app, [...moved, body].filter(Boolean).join('\n\n---\n\n')), comments: [] };
     r = await app.call<Url>('POST', path, again, { installation: f.installation });
     movedCount = comments.length;
   }
   return { url: r.html_url ?? f.url, moved: movedCount };
+}
+
+// One sentence of a review the App posted earlier, by its URL, replaced where it still stands.
+export async function amendReview(app: GitHub, f: Target, url: string, from: string, to: string): Promise<void> {
+  const id = /#pullrequestreview-(\d+)$/.exec(url)?.[1];
+  if (!id) return;
+  const path = `/repos/${f.repo}/pulls/${f.number}/reviews/${id}`;
+  const on = { installation: f.installation };
+  const { body = '' } = await app.call<{ body?: string }>('GET', path, undefined, on);
+  if (body.includes(from)) await app.call('PUT', path, { body: body.replace(from, () => to) }, on);
 }
 
 interface Submitted {
@@ -383,12 +405,22 @@ interface Submitted {
 }
 
 // The URL of a review the App posted on `head` at or after `since` (epoch ms), or null: what a resumed publish looks for
-// before it posts again.
-export async function postedSince(app: GitHub, f: Target, head: string, since: number): Promise<string | null> {
+// before it posts again; `but`: one it posted earlier in the same run.
+export async function postedSince(
+  app: GitHub,
+  f: Target,
+  head: string,
+  since: number,
+  but = '',
+): Promise<string | null> {
   const bot = `${await app.slug()}[bot]`;
   const all = await app.pages<Submitted>(`/repos/${f.repo}/pulls/${f.number}/reviews`, f.installation);
   const found = all.find(
-    (x) => x.user?.login === bot && x.commit_id === head && Date.parse(x.submitted_at ?? '') >= since,
+    (x) =>
+      x.user?.login === bot &&
+      x.commit_id === head &&
+      Date.parse(x.submitted_at ?? '') >= since &&
+      (!but || x.html_url !== but),
   );
   return found ? (found.html_url ?? f.url) : null;
 }
@@ -404,7 +436,7 @@ export async function closeThread(app: GitHub, f: Target, threadId: string, note
     `mutation($id: ID!, $body: String!) { addPullRequestReviewThreadReply(input:
            {pullRequestReviewThreadId: $id, body: $body}) { clientMutationId } }`,
     f.installation,
-    { id: threadId, body: note },
+    { id: threadId, body: signed(app, note) },
   );
   await app.graphql(
     'mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { clientMutationId } }',
@@ -419,12 +451,13 @@ export async function updateComment(app: GitHub, f: Target, commentId: string, b
     `mutation($id: ID!, $body: String!) { updatePullRequestReviewComment(input:
            {pullRequestReviewCommentId: $id, body: $body}) { clientMutationId } }`,
     f.installation,
-    { id: commentId, body },
+    { id: commentId, body: signed(app, body) },
   );
 }
 
 export const EVIDENCE_BRANCH = 'main';
 export const KEEP_DAYS = 60;
+const MOVED_MAX = 8; // commits tried when other reviews move the branch in between
 
 // The evidence branch head; seeds an empty repo with a README (the Git Data API needs a first commit).
 async function evidenceHead(app: GitHub, evidence: string, inst: number): Promise<string> {
@@ -460,6 +493,26 @@ async function treeOf(app: GitHub, evidence: string, commit: string, inst: numbe
   return c.tree.sha;
 }
 
+// Commit `tree` on top of the evidence branch. Reviews that end together write to it at once: GitHub refuses a commit whose
+// parent is no longer the head, so it is made again on the new head.
+async function commitOnHead(app: GitHub, evidence: string, inst: number, tree: Entry[], message: string) {
+  const on = { installation: inst };
+  for (let tried = 1; ; tried += 1) {
+    const head = await evidenceHead(app, evidence, inst);
+    const base = await treeOf(app, evidence, head, inst);
+    const made = await app.call<Sha>('POST', `/repos/${evidence}/git/trees`, { tree, base_tree: base }, on);
+    const body = { message, tree: made.sha, parents: [head] };
+    const commit = (await app.call<Sha>('POST', `/repos/${evidence}/git/commits`, body, on)).sha;
+    try {
+      await app.call('PATCH', `/repos/${evidence}/git/refs/heads/${EVIDENCE_BRANCH}`, { sha: commit }, on);
+      return commit;
+    } catch (error) {
+      const moved = error instanceof GitHubError && error.status === 422 && /fast.forward/i.test(error.detail);
+      if (!moved || tried === MOVED_MAX) throw error;
+    }
+  }
+}
+
 // Commit screenshots to the `evidence` repo (never the product repo); returns {file name: commit-pinned raw url}.
 export async function uploadImages(
   app: GitHub,
@@ -467,25 +520,19 @@ export async function uploadImages(
   f: Target,
   paths: readonly string[],
   folder: string,
+  base64: (path: string) => string,
 ): Promise<Record<string, string>> {
   const inst = await app.installationFor(evidence);
   if (inst === null) throw new GitHubError({ status: 404, detail: `the App is not installed on ${evidence}` });
   const on = { installation: inst };
-  const head = await evidenceHead(app, evidence, inst);
+  await evidenceHead(app, evidence, inst); // an empty repo takes no blobs: its first commit is made before them
   const tree: Entry[] = [];
   for (const p of paths) {
-    const content = boxes.base64(p);
+    const content = base64(p);
     const blob = await app.call<Sha>('POST', `/repos/${evidence}/git/blobs`, { content, encoding: 'base64' }, on);
     tree.push({ path: `${folder}/${basename(p)}`, mode: '100644', type: 'blob', sha: blob.sha });
   }
-  const base = await treeOf(app, evidence, head, inst);
-  const made = await app.call<Sha>('POST', `/repos/${evidence}/git/trees`, { tree, base_tree: base }, on);
-  const message = `QA evidence for ${f.repo}#${f.number}`;
-  const parents = [head];
-  const commit = (
-    await app.call<Sha>('POST', `/repos/${evidence}/git/commits`, { message, tree: made.sha, parents }, on)
-  ).sha;
-  await app.call('PATCH', `/repos/${evidence}/git/refs/heads/${EVIDENCE_BRANCH}`, { sha: commit }, on);
+  const commit = await commitOnHead(app, evidence, inst, tree, `QA evidence for ${f.repo}#${f.number}`);
   return Object.fromEntries(
     tree.map((t) => [basename(t.path), `https://github.com/${evidence}/raw/${commit}/${t.path}`]),
   );
@@ -527,15 +574,19 @@ export const QA_MARK = '<!-- companion-qa-report -->';
 
 // Create or edit (found by QA_MARK) the PR's single QA report comment; returns its URL.
 export async function qaComment(app: GitHub, f: Target, body: string): Promise<string> {
-  const text = `${QA_MARK}\n${body}`.slice(0, 65000);
-  const bot = `${await app.slug()}[bot]`;
+  const text = signed(app, `${QA_MARK}\n${body}`.slice(0, 65000));
+  const bot = await app.slug();
   const on = { installation: f.installation };
   const listed = await app.pages<{ id: number; user: { login: string }; body?: string | null }>(
     `/repos/${f.repo}/issues/${f.number}/comments`,
     f.installation,
     500,
   );
-  const last = listed.findLast((c) => c.user.login === bot && (c.body ?? '').includes(QA_MARK));
+  // the App's comments are by <slug>[bot]; a person's carry the mark
+  const login = app.mark ? bot : `${bot}[bot]`;
+  const last = listed.findLast(
+    (c) => c.user.login === login && (c.body ?? '').includes(QA_MARK) && (!app.mark || c.body?.includes(app.mark)),
+  );
   const r = last
     ? await app.call<Url>('PATCH', `/repos/${f.repo}/issues/comments/${last.id}`, { body: text }, on)
     : await app.call<Url>('POST', `/repos/${f.repo}/issues/${f.number}/comments`, { body: text }, on);

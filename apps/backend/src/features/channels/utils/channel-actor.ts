@@ -36,6 +36,7 @@ import {
 } from '@agentlab/core/channels';
 import type { Logger } from '@agentlab/platform/log';
 import { every, after, type Timer } from '@agentlab/platform/io/time';
+import { withTimeout } from '@agentlab/platform/utils/timeout';
 import { makeFolder } from '@/core/files.ts';
 import type { ChannelsRepository } from '@/features/channels/repository.ts';
 import type { ChannelsConversationsService } from '@/features/channels/conversations.service.ts';
@@ -70,6 +71,8 @@ import { route, type Incoming } from '@/features/channels/utils/routing.ts';
 export const WATCH_MS = 5_000; // how often the transport's connection is looked at
 export const DIRECTORY_EVERY = 12; // watches between looks at whether the directory changed (a minute)
 export const CONNECT_MS = 90_000; // a transport not up (nor waiting on the person) by then has dropped
+const FRESH_MS = 60_000; // contacts read this recently are not read again for the list
+const FRESHEN_WAIT_MS = 2_000; // how long the list waits for them
 
 export const openAdapter: Opener = async (ctx) => (await loadAdapter(ctx.app)).transport(ctx);
 
@@ -110,6 +113,7 @@ export class ChannelActor {
   private told = ''; // the directory last sent to the attached companions, as JSON
   private readonly shown = new Map<string, Map<string, { thread: string | null }>>(); // companion -> its lines
   private watches = 0;
+  private freshenedMs = 0; // when freshenPeople last read the contacts
   private sending: Promise<unknown> = Promise.resolve(); // the queued send going out now
 
   constructor(channel: Channel, deps: ActorDeps) {
@@ -177,6 +181,20 @@ export class ChannelActor {
     } catch (error) {
       this.log.warn(`${this.channel.id}: the people list was not updated:`, String(error));
     }
+  }
+
+  // The same, with the app's contacts read again first: the owner is looking at the list. Without an answer in time the
+  // list stays as it was.
+  async freshenPeople(): Promise<void> {
+    const t = this.transport;
+    if (!t?.refreshContacts || this.life.state !== 'live' || Date.now() - this.freshenedMs < FRESH_MS) return;
+    this.freshenedMs = Date.now();
+    try {
+      await withTimeout(t.refreshContacts(), FRESHEN_WAIT_MS, () => 'its contacts took too long');
+    } catch (error) {
+      this.log.warn(`${this.channel.id}: contacts not read again:`, String(error));
+    }
+    this.syncPeople();
   }
 
   // Someone talked with the owner or a companion here: where they are reached last is on this channel.

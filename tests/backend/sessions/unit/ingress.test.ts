@@ -90,7 +90,7 @@ describe('the published port', () => {
 
   test("takes no identity from the request: the caller's own headers change nothing", async () => {
     g.write({ ...cluster(), publish_via_gate: true });
-    const r = await g.verify({ ...PUBLISHED, login: 'omar@example.com', remote: 'omar@example.com' });
+    const r = await g.verify({ ...PUBLISHED, login: 'idris@example.com', remote: 'idris@example.com' });
     expect(r.header('x-agentlab-user')).toBe('sara@example.com');
   });
 });

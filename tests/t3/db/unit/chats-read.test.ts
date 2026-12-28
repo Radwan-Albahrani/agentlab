@@ -6,8 +6,10 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readKey, type Snapshot } from '@agentlab/core/bridge';
-import { epochMs, stamp } from '#packages/t3/src/db/index.ts';
-import { chatRecord, readChats, routing } from '#packages/t3/src/db/snapshot.ts';
+import { Effect } from 'effect';
+import { epochMs, readT3, stamp } from '#packages/t3/src/db/index.ts';
+import { chatRecord, chatsChange, readChats, routing } from '#packages/t3/src/db/snapshot.ts';
+import { groupAmong } from '#packages/t3/src/db/states.ts';
 import { readSync } from '#tests/support/t3/read.ts';
 
 const LEAD = 'mcp:lead';
@@ -29,6 +31,12 @@ create table orchestration_v2_projection_runtime_requests (runtime_request_id te
   kind text, status text, created_at text, payload_json text not null);
 create table orchestration_v2_projection_turn_items (turn_item_id text primary key, thread_id text not null,
   run_id text, ordinal integer, type text, status text, payload_json text not null);
+create table orchestration_v2_projection_subagents (subagent_id text primary key, thread_id text not null,
+  child_thread_id text, origin text not null, status text not null, started_at text, completed_at text, payload_json text);
+create table orchestration_v2_projection_provider_threads (provider_thread_id text primary key, thread_id text,
+  payload_json text not null);
+create table scheduled_tasks (task_id text primary key, thread_id text, enabled integer, title text, next_run_at text);
+create table peer_environment_links (environment_id text primary key, last_reached_at text, last_error text);
 `;
 
 let dir = '';
@@ -289,6 +297,30 @@ test('reading a chat costs the same queries however many workers it has', () => 
   expect(few[0]).toBeGreaterThan(0);
 });
 
+test('a wait on chats ends at a write that changes them, and reads them again only after a write', async () => {
+  thread('c', 'Chat', null, {});
+  thread('other', 'Other', null, {});
+  let reads = 0;
+  const restarted = () => {
+    reads++; // asked once for each read of the chats
+    return 0;
+  };
+  const wait = (waitMs: number) =>
+    Effect.runPromise(readT3(path, (t3) => chatsChange(t3, [['c', '9999']], restarted, { waitMs, everyMs: 5 })));
+  expect(await wait(60)).toBe(false);
+  expect(reads).toBe(1);
+
+  reads = 0;
+  const quiet = wait(100);
+  message('m1', 'other', 'user', '2026-11-15T22:00:00Z', { text: 'hi' }); // a write, but none of this chat's
+  expect(await quiet).toBe(false);
+  expect(reads).toBeLessThanOrEqual(2);
+
+  const waiting = wait(5000);
+  run(1, 'c', 'running', '2026-11-15T22:00:00Z', null);
+  expect(await waiting).toBe(true);
+});
+
 test("the latest ask is the owner's only when they typed it in T3", () => {
   thread('T1', 'Chat', null, {});
   const add = db.prepare(
@@ -318,6 +350,15 @@ test('a chat settled in T3 closes its usage-limit wait, one still waiting does n
   expect(record('settled').ended).toEqual(['rs', 'marked settled in T3']);
   expect(record('waiting').ended).toEqual(['rw', '']);
   expect(record('nothing').ended).toEqual(['', '']);
+});
+
+test('the group of the newest of some chats: none when they are in none', () => {
+  thread('old', 'Old', '2026-01-01T00:00:01Z', { group: { id: 'g1', name: 'Before' } });
+  thread('new', 'New', '2026-01-01T00:00:02Z', { group: { id: 'g2', name: 'Watches' } });
+  thread('loose', 'Loose', '2026-01-01T00:00:03Z', { group: null });
+  const among = (...threads: string[]) => readSync(path, (t3) => groupAmong(t3, threads));
+  expect(among('old', 'new', 'loose')).toEqual({ id: 'g2', name: 'Watches' });
+  expect([among('loose'), among()]).toEqual([undefined, undefined]);
 });
 
 test("routing reads the projects and each newest chat's repositories", () => {

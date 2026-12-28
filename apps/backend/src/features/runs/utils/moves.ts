@@ -16,7 +16,10 @@ import {
   type PipelineSnapshot,
 } from '@/features/runs/machine.ts';
 import { restoreTurn, saveTurn, turnStep } from '@/features/runs/turn.machine.ts';
-import { CHAT_STAGES, type Hold, type Stage } from '@agentlab/core/docket-model';
+import { TIERS } from '@agentlab/core/models';
+import { ASK_MAX } from '@agentlab/core/docket-link';
+import { CHAT_STAGES, RUN_TEXT, type Hold, type Stage } from '@agentlab/core/docket-model';
+import { clipWords } from '@agentlab/core/text-rules';
 import { resumeToOf, stopOf } from './over.ts';
 import { ReviewsService } from '@/features/reviews/index.ts';
 import { RunsRepository, type NewEffect, type StoredRun } from '@/features/runs/repository.ts';
@@ -27,6 +30,7 @@ import {
   factsFrom,
   HALT_RETRY_MS,
   messageOf,
+  workTier,
   type Change,
   type Loaded,
   type PipelineDeps,
@@ -171,7 +175,7 @@ export function applyUnlocked(
 }
 
 // What an ending run can be resumed to; when T3 can't be read now, left out (the run's later report says it).
-function resumableReport(runId: string, run: Loaded): Effect.Effect<Pick<Report, 'resumable'>, never, Services> {
+export function resumableReport(runId: string, run: Loaded): Effect.Effect<Pick<Report, 'resumable'>, never, Services> {
   return resumableOf(runId, run.dispatch, run).pipe(
     Effect.map((resumable) => ({ resumable })),
     Effect.catchTag('T3Unreachable', (e: T3Unreachable) =>
@@ -204,6 +208,9 @@ function commit(
 ): Effect.Effect<Set<Lane>, never, RunsRepository> {
   return Effect.gen(function* commit() {
     run.facts.reports += 1;
+    const asks = askOf(run.snapshot);
+    if (!asks) Object.assign(run.facts, { asked: '', passed: false });
+    else if (asks === report.ask?.kind) run.facts.asked = clipWords(report.ask.text, ASK_MAX);
     const reported: NewEffect = {
       runId,
       key: `${runId}-report-${run.facts.reports}`,
@@ -238,20 +245,27 @@ function reportOf(
   const state = haltOf(run.snapshot);
   const asks = askOf(run.snapshot);
   const pr = run.facts.pr ?? undefined;
+  // by whoever follows it, until they pass an ask on or let the run go
+  const answered = run.dispatch.followed !== undefined && !run.facts.passed && !run.facts.unfollowed;
   const why = stopOf(stage, run.facts.ended); // why it is over and by whom: the column's own words
   return {
     runId,
     seq: run.facts.reports,
     stage,
     atMs: now,
-    detail: (report.detail ?? '').slice(0, 2000),
+    detail: clipWords(report.detail ?? '', RUN_TEXT.detail),
     ...(pr ? { pr } : {}),
-    ...(asks === report.ask?.kind ? { ask: { kind: report.ask.kind, text: report.ask.text.slice(0, 4000) } } : {}),
+    ...(!answered && asks === report.ask?.kind
+      ? { ask: { kind: report.ask.kind, text: clipWords(report.ask.text, ASK_MAX) } }
+      : {}),
     ...(report.picked !== undefined ? { picked: report.picked } : {}),
-    ...(state ? { halt: report.halt ?? { state, why: run.snapshot.context.haltWhy.slice(0, 1000) } } : {}),
+    ...(report.climbed ? { climbed: clipWords(report.climbed, 600) } : {}),
+    ...(state ? { halt: report.halt ?? { state, why: clipWords(run.snapshot.context.haltWhy, 1000) } } : {}),
     ...(report.wait !== undefined ? { wait: report.wait } : {}),
+    ...(report.caughtUp ? { caughtUp: true } : {}),
     ...(report.resumable !== undefined ? { resumable: report.resumable, resumeTo: resumeToOf(report.resumable) } : {}),
     ...(why.stopCause ? why : {}),
+    ...(stage === 'stopped' && run.facts.closes ? { closes: run.facts.closes } : {}),
   };
 }
 
@@ -260,6 +274,7 @@ const OWNERS: ReadonlySet<PipelineEvent['type']> = new Set([
   'nudged',
   'plan_answer',
   'answered',
+  'steered',
   'resumed',
   'merge_answer',
 ]);
@@ -307,7 +322,16 @@ function owedRows(
     const turn = turnStep(restoreTurn(run.facts.turns[thread]), { type: asked ? 'nudge' : 'owe', key });
     if (!turn) return []; // its owner stopped the chat: the run sends nothing there by itself
     run.facts.turns[thread] = saveTurn(turn);
-    return [row({ ...e, to: thread, text })];
+    const climb = run.facts.climbing;
+    run.facts.climbing = null;
+    // the go-ahead moves the chat to the work's tier; a resumed one never goes down from where it got to
+    let tier = climb?.to;
+    if (!tier && e.effect === 'goAhead' && d.modelSettings().enabled) {
+      const sized = workTier(d, run.facts);
+      const keep = run.facts.resumed && TIERS.indexOf(run.facts.tier || 'quick') > TIERS.indexOf(sized);
+      if (!keep && sized !== run.facts.tier) tier = sized;
+    }
+    return [row({ ...e, to: thread, text, ...(tier ? { tier } : {}), ...(climb ? { climb } : {}) })];
   });
 }
 

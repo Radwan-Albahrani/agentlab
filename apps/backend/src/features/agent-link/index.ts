@@ -4,6 +4,7 @@
 import { Layer } from 'effect';
 import { AgentLinkAgentClient } from './agent.client.ts';
 import { AgentLinkCallsService } from './calls.service.ts';
+import { AgentLinkChatsService } from './chats.service.ts';
 import { AgentLinkController } from './controller.ts';
 import { AgentLinkEndpointController } from './endpoint.controller.ts';
 import { AgentLinkDialClient } from './link.client.ts';
@@ -15,6 +16,7 @@ export const AgentLinkLayer = Layer.mergeAll(
   AgentLinkService.layer,
   AgentLinkController.layer,
   AgentLinkCallsService.layer,
+  AgentLinkChatsService.layer,
   AgentLinkDialClient.layer,
   AgentLinkAgentClient.layer,
   AgentLinkEndpointController.layer,
@@ -23,6 +25,7 @@ export const AgentLinkLayer = Layer.mergeAll(
 export { AgentLinkAgentClient, SERVED, type DocketLink, type OnConnect, type ToDocket } from './agent.client.ts';
 export { AgentLinkAgentJobs } from './agent.jobs.ts';
 export { AgentLinkCallsService } from './calls.service.ts';
+export { AgentLinkChatsService, QUIET_MS } from './chats.service.ts';
 export { AgentLinkCompanionsController } from './companions.controller.ts';
 export { AgentLinkHandlersService } from './handlers.service.ts';
 export { AgentLinkMentionsHostService } from './mentions-host.service.ts';

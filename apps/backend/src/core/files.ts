@@ -23,11 +23,14 @@ import { Refusal } from './answer.ts';
 
 export type Json = Record<string, unknown>;
 
-// What is at a path: a regular file or not, its size, and when it changed (ms, as the system gives it).
+// What is at a path: a regular file or not, its number, its size, and when it was written and changed (ms, as the
+// system gives it).
 export interface Stat {
   readonly file: boolean;
+  readonly ino: number;
   readonly size: number;
   readonly mtimeMs: number;
+  readonly ctimeMs: number;
 }
 
 export interface FilesApi {
@@ -175,7 +178,7 @@ export class Files extends Context.Service<Files, FilesApi>()('agentlab/Files') 
         Effect.try({
           try: () => {
             const s = statSync(path);
-            return { file: s.isFile(), size: s.size, mtimeMs: s.mtimeMs };
+            return { file: s.isFile(), ino: s.ino, size: s.size, mtimeMs: s.mtimeMs, ctimeMs: s.ctimeMs };
           },
           catch: failed('stat', path),
         }),

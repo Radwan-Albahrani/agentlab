@@ -28,18 +28,23 @@ import { CleanupProcsService } from '#backend/src/features/cleanup/procs.service
 import { CleanupScanService } from '#backend/src/features/cleanup/scan.service.ts';
 import type { CleanupScratch } from '#backend/src/features/cleanup/scratch.service.ts';
 import { CleanupService } from '#backend/src/features/cleanup/service.ts';
+import { CleanupSessionsService } from '#backend/src/features/cleanup/sessions.service.ts';
 import { CleanupTidyService } from '#backend/src/features/cleanup/tidy.service.ts';
 import { StacksInventoryService } from '#backend/src/features/stacks/inventory.service.ts';
 import { StorageDisksService } from '#backend/src/features/storage/disks.service.ts';
-import {
-  DOCKER_PRUNE,
-  SCRATCH_DAYS,
-  SCRATCH_FULL_DAYS,
-  TRANSCRIPT_FULL_DAYS,
-} from '#backend/src/features/cleanup/utils/janitor.ts';
+import { DOCKER_PRUNE, SCRATCH_DAYS, SCRATCH_FULL_DAYS } from '#backend/src/features/cleanup/utils/janitor.ts';
 import { CleanupWalkService, type Walk } from '#backend/src/features/cleanup/walk.service.ts';
 import type { Host } from '#backend/src/core/host-context.ts';
-import { accountsAnswer, fakeHost, NO_SCRATCH, worktreesAnswer, write } from '#tests/backend/support/host/helpers.ts';
+import {
+  accountsAnswer,
+  fakeHost,
+  NO_CHATS,
+  NO_COPIES,
+  NO_SESSIONS,
+  NO_SCRATCH,
+  worktreesAnswer,
+  write,
+} from '#tests/backend/support/host/helpers.ts';
 import { REPO } from '#tests/support/repo.ts';
 
 const DAY = DAY_MS;
@@ -65,6 +70,9 @@ function parts(host: Host, over: { walk?: Walk; dedupe?: CleanupDedupe; scratch?
     StacksInventoryService.make(),
     StorageDisksService.make(),
     over.scratch ?? NO_SCRATCH,
+    NO_COPIES,
+    NO_SESSIONS,
+    NO_CHATS,
   );
   return { scan, tidy, log, dedupe };
 }
@@ -74,8 +82,6 @@ const folders = parts({} as Host);
 const scanOf = folders.scan;
 const turboEntries = (...a: Parameters<typeof scanOf.turboEntries>): Promise<string[]> =>
   Effect.runPromise(scanOf.turboEntries(...a));
-const oldTranscripts = (...a: Parameters<typeof scanOf.oldTranscripts>): Promise<string[]> =>
-  Effect.runPromise(scanOf.oldTranscripts(...a));
 const staleBuilds = (...a: Parameters<typeof scanOf.staleBuilds>): Promise<string[]> =>
   Effect.runPromise(scanOf.staleBuilds(...a));
 const clear = (...a: Parameters<typeof scanOf.clear>): Promise<[string[], number]> =>
@@ -138,7 +144,7 @@ describe('dedupe', () => {
   });
 });
 
-describe('build caches and transcripts', () => {
+describe('build caches', () => {
   const now = Date.now();
   const putAged = (root: string, rel: string, days: number): string => put(root, rel, 'x'.repeat(4096), days * DAY);
 
@@ -156,16 +162,6 @@ describe('build caches and transcripts', () => {
     expect(freed).toBeGreaterThan(0);
     expect(existsSync(old)).toBe(false);
     expect(existsSync(fresh)).toBe(true);
-  });
-
-  test('old Claude and Codex sessions go, and nothing else there', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'talk-'));
-    const claude = putAged(root, 'home/.claude/projects/-workspace/old.jsonl', 40);
-    const codex = putAged(root, 'home/.codex/sessions/2026/10/01/rollout.jsonl', 40);
-    const recent = putAged(root, 'home/.claude/projects/-workspace/new.jsonl', 3);
-    putAged(root, 'home/.claude/settings.json', 90); // not a session
-    expect((await oldTranscripts(root, now)).sort()).toEqual([claude, codex].sort());
-    expect(await oldTranscripts(root, now, TRANSCRIPT_FULL_DAYS)).not.toContain(recent);
   });
 });
 
@@ -250,7 +246,7 @@ test('each mounted disk is trimmed once', async () => {
   fake.answer = () => ({ code: 0, out: '/p/sara: 3 GiB trimmed' });
   const base = fake.cfg.agents[0];
   if (!base) throw new Error('no agent');
-  const agents = ['/p/sara', '/p/sara', '/p/omar', ''].map((u, i) => ({ ...base, id: `a${i}`, storage_unit: u }));
+  const agents = ['/p/sara', '/p/sara', '/p/idris', ''].map((u, i) => ({ ...base, id: `a${i}`, storage_unit: u }));
   const trimmed = await Effect.runPromise(
     parts(fake.host).tidy.trim({ agents }, false, (p) => Effect.succeed(p === '/p/sara')),
   );
@@ -304,6 +300,9 @@ describe('session scratch, temporary folders and Docker in a run', () => {
       { ...CleanupLeftoversService.make(host), all: () => Effect.succeed([temp, docker]) },
       CleanupLogService.make(host),
       { ...NO_SCRATCH, host: () => Effect.succeed([scratched]) },
+      NO_COPIES,
+      NO_SESSIONS,
+      NO_CHATS,
     );
     const real = await Effect.runPromise(cleanup.run(false));
     expect(real.report).toEqual([
@@ -357,6 +356,9 @@ test("the cleanup reports on the hub's event feed in the same shape", async () =
     { ...CleanupLeftoversService.make(host), all: () => Effect.succeed([]) },
     CleanupLogService.make(host),
     NO_SCRATCH,
+    NO_COPIES,
+    NO_SESSIONS,
+    NO_CHATS,
   );
   const result = await Effect.runPromise(cleanup.run(false));
   expect(result.freed).toBe(4 * 10 ** 9);
@@ -447,6 +449,9 @@ describe('the preview', () => {
       { ...CleanupLeftoversService.make(fake.host), all: () => Effect.succeed([]) },
       CleanupLogService.make(fake.host),
       NO_SCRATCH,
+      NO_COPIES,
+      NO_SESSIONS,
+      NO_CHATS,
     );
     const dry = await Effect.runPromise(cleanup.run(true));
     expect([most, together]).toEqual([2, true]);
@@ -646,7 +651,11 @@ describe('links an agent planted', () => {
   test('a symlinked .claude is not walked, and nothing through it is removed', async () => {
     const { root, outside, bait } = setup();
     symlinkSync(outside, join(root, 'home/.claude'));
-    expect(await oldTranscripts(root, now)).toEqual([]);
+    const sessions = CleanupSessionsService.make({} as Host, scanOf);
+    const nobody = { own: new Set<string>(), helpers: new Set<string>() };
+    const days = { helpers: 7, others: 30 };
+    expect(await Effect.runPromise(sessions.old(root, nobody, days, now))).toEqual({ helpers: [], others: [] });
+    expect(await Effect.runPromise(sessions.state(root, now))).toEqual([]);
     await clear(root, [join(root, 'home/.claude/projects/-x/keep.jsonl')], false);
     expect(existsSync(bait)).toBe(true);
   });

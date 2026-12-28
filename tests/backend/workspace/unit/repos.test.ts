@@ -76,6 +76,16 @@ describe('the workspace', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  test('the files of a commit that hold a word, searched as a fixed string', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'workspace-'));
+    repo(root, 'api', { 'docs/run.md': 'bin/fix -e "a.*b" $(x)\n', 'other.md': 'axxb\n' });
+    const ws = workspaceAt(root);
+    expect(await ws.holding('api', 'HEAD', 'a.*b')).toEqual(['bin/fix -e "a.*b" $(x)\n']);
+    expect(await ws.holding('api', 'HEAD', '--open-files-in-pager=x')).toEqual([]);
+    expect(await ws.holding('api', 'f'.repeat(40), 'a.*b')).toEqual([]);
+    rmSync(root, { recursive: true, force: true });
+  });
+
   test('the repository an issue names a file of, the model when nothing says, and the one that answer names', async () => {
     const root = mkdtempSync(join(tmpdir(), 'workspace-'));
     repo(root, 'web', { 'src/cart.tsx': '' });

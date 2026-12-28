@@ -64,6 +64,26 @@ test("the relay brings T3's thread, and only this agent's key is taken", async (
   expect(noKey.error.message).toContain('not reachable');
 });
 
+test('a chat that starts while its service restarts waits for it; other messages are answered at once', async () => {
+  const START = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' });
+  const to = { url: closed, key: join(dir, 'key') };
+  let tries = 0;
+  const waking = () => {
+    tries += 1;
+    if (tries === 1) return Promise.reject(new Error('connection refused'));
+    const error = { code: -32000, message: 'Docket is unreachable', data: { notYet: true } };
+    return Promise.resolve(Response.json({ jsonrpc: '2.0', id: 1, ...(tries === 2 ? { error } : { result: {} }) }));
+  };
+  const fetch = Object.assign(waking, { preconnect: () => undefined }) as unknown as typeof globalThis.fetch;
+  expect(JSON.parse(await relay(START, 't', { ...to, fetch }))).toEqual({ jsonrpc: '2.0', id: 1, result: {} });
+  expect(tries).toBe(3);
+  tries = 0;
+  expect(await relay(LIST, 't', { ...to, fetch })).toContain('not reachable');
+  expect(tries).toBe(1);
+  expect(await relay(START, 't', { ...to, startMs: 100 })).toContain('not reachable'); // down for good: it says so
+  expect(await relay(START, 't', { ...to, url: server.url.href, key: join(dir, 'other') })).toContain('refused');
+});
+
 test('a line that is not JSON gets no answer, and a notification never gets an error', async () => {
   const to = { url: closed, key: join(dir, 'key') };
   expect(await relay('not json', 't', to)).toBe('');

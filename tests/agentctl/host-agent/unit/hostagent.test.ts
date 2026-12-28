@@ -113,6 +113,7 @@ describe('Config', () => {
       upstream: 'http://10.207.0.1',
       publish: { t3: 7181 },
       folder: '/srv/agentlab/hostagent',
+      t3_connect: false,
       host: true,
     });
     expect(config.HOST_AGENT_ADDRESS).toBe(config.gateway(render.EDGE_SUBNET));
@@ -129,8 +130,19 @@ describe('Config', () => {
     expect(problems(`${ONE}\n[hub]\npublish = 7181\n`, port)).toContain('already a published port');
     expect(problems(ONE, { ...port, host_agent__address: 'pc' })).toContain('must be an IP address');
     expect(problems(ONE, { host_agent__enabled: 'yes' })).toContain('enabled must be true or false');
-    expect(problems(ONE.replace('id = "omar"', 'id = "host"'), port)).toContain("named 'host'");
+    expect(problems(ONE.replace('id = "idris"', 'id = "host"'), port)).toContain("named 'host'");
     expect(problems(ONE, { host_agent__pool: 'sara' })).toContain("unknown key 'pool'");
+  });
+
+  test('T3 Connect is off unless it asks for notifications, never remote access, and never [t3] connect’s', async () => {
+    expect(on({ t3__connect: true }).host_agent.t3_connect).toBe(false);
+    const publishing = on({ host_agent__t3_connect: 'publish' });
+    expect(publishing.host_agent.t3_connect).toBe('publish');
+    const port = { host_agent__enabled: true, host_agent__port: 7181 };
+    expect(problems(ONE, { ...port, host_agent__t3_connect: true })).toContain('t3_connect = true is refused');
+    expect(problems(ONE, { ...port, host_agent__t3_connect: 'remote' })).toContain('must be false or "publish"');
+    const connect = async (cfg: config.Cluster) => (await run(ha.environment.environment(cfg)))['AGENTLAB_T3_CONNECT'];
+    expect([await connect(publishing), await connect(on({ t3__connect: true }))]).toEqual(['publish', undefined]);
   });
 
   test('T3 defaults to auto mode in the project folder, with no projects or context of its own', () => {
@@ -142,12 +154,17 @@ describe('Config', () => {
       hostAgent.projects,
       hostAgent.context,
     ]).toEqual(['', 'auto', 'local', [], '']);
-    expect(hostagent.t3Defaults(on())).toEqual({ defaultRuntimeMode: 'auto', defaultThreadEnvMode: 'local' });
+    expect(hostagent.t3Defaults(on())).toEqual({
+      defaultRuntimeMode: 'auto',
+      defaultThreadEnvMode: 'local',
+      keepAwakeWhileAgentsWork: false,
+    });
     const set = on({ host_agent__model: 'claude-opus-5-5', host_agent__thread_mode: 'worktree' });
     expect(hostagent.t3Defaults(set)).toEqual({
       defaultModelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-5-5' },
       defaultRuntimeMode: 'auto',
       defaultThreadEnvMode: 'worktree',
+      keepAwakeWhileAgentsWork: false,
     });
     expect(hostagent.instanceOf('gpt-5.5')).toBe('codex');
     const listed = on({
@@ -223,6 +240,11 @@ describe('Helpers in T3 child threads', () => {
     ]);
     expect((doc.permissions as { deny?: string[] }).deny).toEqual(hostagent.SUBAGENT_TOOLS);
     expect(hostagent.claudeSettings(once, hook)).toBeUndefined();
+    const { cleanupPeriodDays, ...before } = JSON.parse(once) as Record<string, unknown>;
+    expect(cleanupPeriodDays).toBe(3650); // its chats are the cleanup's to remove
+    expect(hostagent.claudeSettings(JSON.stringify(before), hook)).toBe(once);
+    const chosen = JSON.stringify({ ...before, cleanupPeriodDays: 5 });
+    expect(hostagent.claudeSettings(chosen, hook)).toBeUndefined();
     expect(hostagent.claudeSettings('not json', hook)).toBeUndefined();
     expect(hostagent.WRAPPERS).toContain('use-t3-threads');
     const managed = readFileSync(
@@ -528,6 +550,7 @@ describe('Setup', () => {
         defaultModelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-5-5' },
         defaultRuntimeMode: 'auto',
         defaultThreadEnvMode: 'local',
+        keepAwakeWhileAgentsWork: false,
       });
       expect(readFileSync(`${home}/${hostagent.CLAUDE_MD}`, 'utf8')).toBe(`@${d}/ctx.md\n`);
       expect(readFileSync(`${home}/${hostagent.AGENTS_MD}`, 'utf8')).toContain(`${d}/ctx.md`);
@@ -894,6 +917,12 @@ describe('Apply', () => {
     }
     mkdirSync(paths.codeIndexCache, { mode: 0o700 });
     for (const name of hostagent.WRAPPERS) symlinkSync(join(REPO, 'image', name), `${d}/hostagent/bin/${name}`);
+    writeIfChanged(`${d}/hostagent/bin/notify`, hostagent.notifyShim());
+    chmodSync(`${d}/hostagent/bin/notify`, 0o755);
+    for (const dir of hostagent.SKILL_DIRS) {
+      mkdirSync(`${hostAgent.home}/${dir}`, { recursive: true });
+      symlinkSync(hostagent.NOTIFY_SKILL, `${hostAgent.home}/${dir}/notify`);
+    }
     const program = binOf(cfg, PIN);
     mkdirSync(dirname(program), { recursive: true });
     writeFileSync(program, '');
@@ -1116,6 +1145,32 @@ describe('Status', () => {
     expect(outside.items[1]?.message).toBe(`host agent: outside agentlab.slice (/system.slice/${hostagent.UNIT})`);
   });
 
+  test('doctor says what T3 Connect is, and warns when it is off and T3 is still linked', async () => {
+    const [d, done] = tempDir();
+    try {
+      running(true);
+      ha = make({ isRoot: Effect.succeed(true) });
+      const found = async (cfg: config.Cluster) => {
+        const c = new Checks();
+        await run(ha.checks.checks(cfg, c));
+        return c.items.find((x) => x.id === 'host-agent-t3-connect');
+      };
+      const publishing = on({ cluster__data: d, host_agent__t3_connect: 'publish' });
+      const [linked] = hostagent.t3LinkFiles(publishing) as [string];
+      expect((await found(publishing))?.message).toContain('T3 Connect "Notifications only"');
+      mkdirSync(dirname(linked), { recursive: true });
+      writeFileSync(linked, 'user');
+      expect((await found(publishing))?.ok).toBe(true);
+      const off = await found(on({ cluster__data: d }));
+      expect([off?.ok, off?.message]).toEqual([
+        false,
+        'host agent: T3 Connect is off, but its T3 is still linked to it',
+      ]);
+    } finally {
+      done();
+    }
+  });
+
   test('doctor flags full access, a T3 behind its config, and paths a container can write', async () => {
     const [d, done] = tempDir();
     try {
@@ -1139,7 +1194,7 @@ describe('Status', () => {
       );
       expect(by.get('host-agent-bypass')?.ok).toBe(false);
       expect(by.get('host-agent-setup')?.message).toBe(
-        'host agent: T3 lacks defaultRuntimeMode, defaultThreadEnvMode, project Lab from [host_agent]',
+        'host agent: T3 lacks defaultRuntimeMode, defaultThreadEnvMode, keepAwakeWhileAgentsWork, project Lab from [host_agent]',
       );
       expect(by.get('host-agent-sign-ins')?.message).toBe('host agent: not signed in to claude, gh'); // Codex is off
     } finally {

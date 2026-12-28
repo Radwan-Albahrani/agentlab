@@ -29,6 +29,7 @@ export interface CallOptions {
 
 // What the reviewer asks of the App as promises (the tests' fake GitHub has the same).
 export interface GitHub {
+  mark?: string; // set when it writes as a person: hidden in its comments, which is how it knows its own
   slug(): Promise<string>;
   installations(): Promise<Installation[]>;
   token(installation: number): Promise<string>;

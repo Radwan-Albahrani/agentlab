@@ -99,15 +99,15 @@ describe('the hub asks the host', () => {
     const { fake, server } = await serverOf();
     const ok = await call(server, 'POST', '/api/host/manage', {
       by: 'admin@example.com',
-      job: { op: 'agent.set', id: 'omar', memory: '8G' },
+      job: { op: 'agent.set', id: 'idris', memory: '8G' },
     });
     expect(ok.status).toBe(200);
     expect(fake.enqueued).toEqual([
-      { kind: 'manage', data: { job: { op: 'agent.set', id: 'omar', memory: '8g' }, by: 'admin@example.com' } },
+      { kind: 'manage', data: { job: { op: 'agent.set', id: 'idris', memory: '8g' }, by: 'admin@example.com' } },
     ]);
     const option = await call(server, 'POST', '/api/host/manage', {
       by: 'a',
-      job: { op: 'agent.set', id: 'omar', memory: '--force' },
+      job: { op: 'agent.set', id: 'idris', memory: '--force' },
     });
     expect(option.status).toBe(400);
     const stack = await call(server, 'POST', '/api/host/manage', {

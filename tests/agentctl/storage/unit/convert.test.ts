@@ -261,11 +261,11 @@ describe('DiskSizes: lines of a conversion', () => {
     const tmp = temp();
     writeFileSync(
       `${tmp}/mounts`,
-      '/dev/loop1 /p/omar ext4 rw 0 0\n/dev/loop2 /p/omar btrfs rw,compress=zstd:1 0 0\n/dev/loop3 /p/sara ext4 rw 0 0\n',
+      '/dev/loop1 /p/idris ext4 rw 0 0\n/dev/loop2 /p/idris btrfs rw,compress=zstd:1 0 0\n/dev/loop3 /p/sara ext4 rw 0 0\n',
     );
     const disks = disksWith(utilWith());
     const fs = (path: string): Promise<string> => Effect.runPromise(disks.mountFs(path, `${tmp}/mounts`));
-    expect([await fs('/p/omar'), await fs('/p/sara'), await fs('/p/x')]).toEqual(['btrfs', 'ext4', '']);
+    expect([await fs('/p/idris'), await fs('/p/sara'), await fs('/p/x')]).toEqual(['btrfs', 'ext4', '']);
   });
 
   test("each disk's conversion has its line, from its state file and its unit", async () => {
@@ -273,13 +273,13 @@ describe('DiskSizes: lines of a conversion', () => {
     const cfg = perPerson({}, tmp);
     const p = { state: 'copying', at: 0, why: '', data: 27 * GIB, started: 0, copied: 11 * GIB, eta: 360 };
     saveProgress(cfg, 'sara-example-com', { ...p, fresh: true, passes: 1 });
-    saveProgress(cfg, 'omar-example-com', { ...p, state: 'paused', why: 'the copy ran too long' });
+    saveProgress(cfg, 'idris-example-com', { ...p, state: 'paused', why: 'the copy ran too long' });
     const fake = utilWith({ run: fakeRun(() => [0, 'active']) });
     const convert = StorageConvertService.make(fake, disksWith(fake), noEvents);
     expect(await Effect.runPromise(convert.lines(cfg))).toEqual(
       new Map<string, [boolean, string]>([
         ['sara-example-com', [true, 'ext4 → btrfs · Copying 40% · 11 of 27 GB · ~6 min left']],
-        ['omar-example-com', [false, 'ext4 → btrfs · Paused: the copy ran too long · sudo agentctl apply retries']],
+        ['idris-example-com', [false, 'ext4 → btrfs · Paused: the copy ran too long · sudo agentctl apply retries']],
       ]),
     );
   });

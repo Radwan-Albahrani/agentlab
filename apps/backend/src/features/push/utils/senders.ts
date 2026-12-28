@@ -3,7 +3,7 @@ import type { Job } from 'bullmq';
 import { UnrecoverableError } from 'bullmq';
 import type { z } from 'zod';
 import type { Ping } from './types.ts';
-import { refused } from './bark.ts';
+import { dated, delayOf, refused } from './bark.ts';
 import type { PushSenders, webPushJob } from '@/features/push/jobs.ts';
 
 // One web push: a subscription the push service calls gone (404, 410) is removed and the job ends there.
@@ -27,7 +27,7 @@ export async function sendBark(s: PushSenders, p: Ping, job: Pick<Job, 'attempts
   const why = s.bark.unsendable(settings);
   if (why) throw new UnrecoverableError(why);
   if (settings.reregister) return 'skipped: Bark on this iPhone has no push token';
-  const result = await s.bark.post(s.bark.payload(p, settings));
+  const result = await s.bark.post(s.bark.payload(dated(p, Date.now()), settings));
   const last = refused(result) || job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
   if (result[0] || last) s.push.record(p, result);
   s.push.note(p.person, result);
@@ -35,7 +35,7 @@ export async function sendBark(s: PushSenders, p: Ping, job: Pick<Job, 'attempts
     const reason = result[1] || 'Bark refused it';
     throw refused(result) ? new UnrecoverableError(reason) : new Error(reason);
   }
-  return 'sent';
+  return `sent ${delayOf(p, Date.now())}`.trim();
 }
 
 // One push now, logged: what the Notifications page's Test button and the iPhone link do (the person waits). It tries

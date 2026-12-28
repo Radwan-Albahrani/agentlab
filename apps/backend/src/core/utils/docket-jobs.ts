@@ -43,6 +43,7 @@ export const DispatchData = z.discriminatedUnion('call', [
     comment: z.string(),
     input: toAgentSteer.steer.input,
   }),
+  z.object({ call: z.literal('watchMerged'), agent: z.string(), issue: z.string(), input: toAgent.watchMerged.input }),
 ]);
 export type DispatchData = z.infer<typeof DispatchData>;
 
@@ -62,6 +63,8 @@ export const dispatch = defineJob({
         return `Stop ${d.agent}'s run`;
       case 'steer':
         return `Pass your comment on to ${d.agent}'s run`;
+      case 'watchMerged':
+        return `Ask ${d.agent} to watch merged work to production`;
     }
   },
   link: (d) =>
@@ -111,6 +114,15 @@ export const runStuck = defineJob({
   name: 'run-stuck',
   schema: RunStuckData,
   title: () => 'Show a queued run that has not started',
+  options: { attempts: 1, removeOnComplete: { count: 20 } },
+});
+
+// Every hour: a card a chat is on goes back once that chat was deleted, archived or went quiet.
+export const chatCards = defineJob({
+  queue: DOCKET,
+  name: 'chat-cards',
+  schema: z.object({}),
+  title: () => 'Put back cards whose chat is gone or quiet',
   options: { attempts: 1, removeOnComplete: { count: 20 } },
 });
 
@@ -174,4 +186,5 @@ export const DEFS = [
   linearRepair,
   linearResync,
   runStuck,
+  chatCards,
 ];

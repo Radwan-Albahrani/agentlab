@@ -45,6 +45,9 @@ export const ITEM_STATES = [
 export type ItemState = (typeof ITEM_STATES)[number];
 export const FILE_STATES = ['ready', 'held', 'sent', 'failed', 'withheld'] as const;
 export type FileState = (typeof FILE_STATES)[number];
+// What a task's card says it waits on the owner for (signin: paused until the agent is signed in again)
+export const WAITING_KINDS = ['approval', 'send', 'post', 'login', 'answer', 'signin'] as const;
+export type WaitingKind = (typeof WAITING_KINDS)[number];
 // What the owner decides: an errand's change, a reply, a post or an edit of one, a login, a requests-channel ask, a draft
 export const DECISION_KINDS = ['approval', 'reply', 'post', 'edit', 'login', 'request', 'draft'] as const;
 export type DecisionKind = (typeof DECISION_KINDS)[number];

@@ -24,6 +24,7 @@ import { JobView } from './jobs.ts';
 import { Failure, call, type Output } from './rpc.ts';
 
 import { LINEAR_FILE_PATH } from './docket-rules.ts';
+import { TIERS } from './model-rules.ts';
 
 export { RESUME_WORDS } from './docket-model.ts';
 export { LINEAR_FILE_PATH, LINEAR_UPLOADS, linearUpload, shownFileUrl, UPLOAD_MAX } from './docket-rules.ts';
@@ -60,6 +61,7 @@ export const BoardSummary = z.object({
   role: BoardRole,
   counts: Counts,
   linear: z.boolean(),
+  agents: z.boolean(), // its person's agents' board: where they file
   members: z.number().int(), // people on it (a private board: its owner)
 });
 
@@ -70,6 +72,7 @@ export const ArchivedBoard = z.object({
   name: z.string(),
   kind: BoardKind,
   linear: z.boolean(),
+  agents: z.boolean(),
   issues: z.number().int(),
 });
 
@@ -114,6 +117,7 @@ export const Pipeline = z.object({
   // Ready issues that are unassigned or its agent's owner's go to the default agent by themselves, most urgent and
   // oldest first, within `wip`; never another person's, a blocked or a closed one
   autoPickup: z.boolean(),
+  watch: z.boolean(), // what the default agent's runs merge is watched to production by itself
 });
 export type Pipeline = z.infer<typeof Pipeline>;
 
@@ -234,6 +238,7 @@ export const IssueCard = z.object({
   halt: z.object({ state: HaltShown, why: z.string() }).nullable(),
   // its run failed or stopped and the agent keeps a chat holding its plan (the OK given, or not): Resume goes back to it
   resume: Resumable,
+  chat: z.string(), // the T3 link of the chat doing it now, with no run ('' : none)
   ask: AskView.nullable(),
   pr: z.object({ repo: z.string(), number: z.number().int(), url: z.string() }).nullable(),
   note: z.string(), // where its run stands, in a line
@@ -241,6 +246,7 @@ export const IssueCard = z.object({
   picked: z.string(), // why its run's agent picked the repository it works in ('' : the board or project named it)
   ran: z.number().nullable(), // when its run last moved, ms (null: no run)
   waitsOn: z.enum(['', 'you', 'someone', 'stuck']),
+  watcher: z.string(), // the viewer's agent that can watch its merged pull request to production ('' : not offered)
   linear: z.object({ key: z.string(), url: z.string(), synced: z.enum(['', 'ok', 'pending', 'error']) }),
   archived: z.boolean(),
   created: z.number(),
@@ -260,6 +266,7 @@ export const Board = z.object({
     estimates: EstimateScale,
     pipeline: Pipeline,
     linear: LinearState,
+    agents: z.boolean(),
   }),
   statuses: z.array(Status.extend({ count: z.number().int() })), // count: all its issues, also the closed ones left out
   labels: z.array(Label),
@@ -285,6 +292,33 @@ export const Board = z.object({
   reactions: z.array(z.string()),
 });
 export type Board = z.infer<typeof Board>;
+
+// A running run's card, with the id the run has in its agent (a PR watch's fix runs under its problem's id).
+export const WorkingRun = z.object({ run: Id, card: IssueCard });
+export type WorkingRun = z.infer<typeof WorkingRun>;
+
+// A companion the viewer @mentioned that has not answered yet.
+export const WorkingMention = z.object({
+  id: Id,
+  identifier: z.string(),
+  title: z.string(),
+  agent: z.string(),
+  companion: z.string(),
+  thread: z.string(),
+  started: z.boolean(),
+  asked: z.number(),
+});
+export type WorkingMention = z.infer<typeof WorkingMention>;
+
+// A run of the viewer's own agents that ended: merged, stopped or failed.
+export const EndedRun = z.object({
+  identifier: z.string(),
+  title: z.string(),
+  agent: z.string(),
+  stage: z.enum(['merged', 'stopped', 'failed']),
+  at: z.number(),
+});
+export type EndedRun = z.infer<typeof EndedRun>;
 
 export const CommentAuthor = z.union([
   Actor,
@@ -444,6 +478,20 @@ export const docket = {
     path: '/api/docket/inbox',
     input: z.object({}),
     output: z.object({ unread: z.number().int(), items: z.array(Notice) }),
+  }),
+  // What runs now on every board the viewer is on, and their companions @mentioned and not yet answered
+  working: call({
+    method: 'GET',
+    path: '/api/docket/working',
+    input: z.object({}),
+    output: z.object({ runs: z.array(WorkingRun), mentions: z.array(WorkingMention) }),
+  }),
+  // The runs of the viewer's own agents that ended, newest first
+  ended: call({
+    method: 'GET',
+    path: '/api/docket/ended',
+    input: z.object({}),
+    output: z.object({ runs: z.array(EndedRun) }),
   }),
   // Home's Needs-you rows, one per thing: what waits on the viewer, and their newest notices
   needs: call({
@@ -659,7 +707,17 @@ export const docket = {
   // a failed or stopped run taken back to its chat and plan; dismiss: leave it, and Needs you stops listing it
   resume: act('resume', z.object({ issue: Ref })),
   dismissResume: act('dismiss-resume', z.object({ issue: Ref })),
-  decide: act('decide', z.object({ issue: Ref, yes: z.boolean(), text: z.string().max(2000).default('') })),
+  // strongest: a plan sent back is written again on the deep tier
+  decide: act(
+    'decide',
+    z.object({
+      issue: Ref,
+      yes: z.boolean(),
+      text: z.string().max(2000).default(''),
+      strongest: z.boolean().optional(),
+      build: z.enum(TIERS).optional(), // with a plan's OK: the tier the work goes to
+    }),
+  ),
   undo: act('undo', z.object({ issue: Ref })),
 
   readInbox: act('read-inbox', z.object({ issue: Ref.optional() })),

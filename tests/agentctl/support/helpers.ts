@@ -28,13 +28,13 @@ id = "sara"
 owner = "sara@example.com"
 
 [[agents]]
-id = "omar"
-owner = "omar@example.com"
+id = "idris"
+owner = "idris@example.com"
 `;
 
 // public hostnames behind the sign-in page (pair hosts need it); BASE is the default, private network
 export const PUBLIC = BASE.replace('team = "example"', 'team = "example"\nnetwork = "public"');
-export const ONE = BASE.replace('owner = "omar@example.com"', 'owner = "sara@example.com"').replace(
+export const ONE = BASE.replace('owner = "idris@example.com"', 'owner = "sara@example.com"').replace(
   'mode = "cloudflare-access"',
   'mode = "tailscale"',
 );

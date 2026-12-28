@@ -209,7 +209,7 @@ test('T3 not answering is retried, and the last try says why', async () => {
   const job = { id: 'hub-ask-x', data: {}, attemptsMade: 0, opts: { attempts: 8 }, updateData: async () => {} };
   const ask = { type: 'task', text: 'Announce it', channel: '', review: true } as const;
   const data = { id: 'hub:ask:x', ask };
-  expect(asks.start(ask, data, job as never)).rejects.toThrow('T3 is restarting');
+  await expect(asks.start(ask, data, job as never)).rejects.toThrow('T3 is restarting');
   await settled();
   expect(Object.keys(state.tasks)).toEqual([]);
   const heads = bot.messages.length;

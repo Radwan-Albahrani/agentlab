@@ -16,6 +16,8 @@ export class WatchesController extends Context.Service<
     readonly owner: (app: FastifyInstance) => void;
     // `caller` is the companion whose bridge key the request carries
     readonly bridge: (scope: FastifyInstance, caller: (req: FastifyRequest) => string) => void;
+    // whether a T3 chat is the own chat of one of `companion`'s watches: it may write there
+    readonly chatIsOf: (thread: string, companion: string) => Effect.Effect<boolean>;
   }
 >()('agentlab/watches/WatchesController', {
   make: Effect.gen(function* make() {
@@ -25,6 +27,8 @@ export class WatchesController extends Context.Service<
       owner: (app) => {
         serve(app, watchOwner.list, () => run(watches.list));
         serve(app, watchOwner.needs, () => run(watches.needs));
+        serve(app, watchOwner.notices, () => run(Effect.map(watches.unsent, (items) => ({ items }))));
+        serve(app, watchOwner.taken, (input) => run(Effect.as(watches.sent(input.ids), { ok: true as const })));
         serve(app, watchOwner.start, (input) =>
           run(watches.start({ ...input, by: input.by || 'the owner on the hub' })),
         );
@@ -33,7 +37,15 @@ export class WatchesController extends Context.Service<
         );
         serve(app, watchOwner.act, (input) => run(Effect.map(watches.act(input), (message) => ({ message }))));
       },
+      chatIsOf: watches.chatIsOf,
       bridge: (scope, caller) => {
+        serve(scope, watchBridge.chat, (input, req) =>
+          run(
+            Effect.flatMap(watches.chatFor(input.id, caller(req)), (chat) =>
+              chat ? Effect.succeed(chat) : Effect.fail(refuse(403, 'not a watch of this companion')),
+            ),
+          ),
+        );
         serve(scope, watchBridge.start, (input, req) => {
           if (input.called && input.called.companion !== caller(req))
             throw refuse(403, 'a companion starts watches as itself');
@@ -45,18 +57,7 @@ export class WatchesController extends Context.Service<
           return run(watches.startMany({ ...input, by: input.by || 'the owner' }));
         });
         serve(scope, watchBridge.notices, (_input, req) =>
-          run(
-            Effect.map(watches.noticesFor(caller(req)), (all) => ({
-              items: all.map((n) => ({
-                id: n.id,
-                watch: n.watchId,
-                kind: n.kind,
-                text: n.text,
-                called: n.called,
-                buttons: n.buttons,
-              })),
-            })),
-          ),
+          run(Effect.map(watches.noticesFor(caller(req)), (items) => ({ items }))),
         );
         serve(scope, watchBridge.taken, (input, req) =>
           run(

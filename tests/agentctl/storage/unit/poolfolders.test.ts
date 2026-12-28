@@ -111,7 +111,7 @@ function poolAt(d: string, bytes = 0): Pool {
   const answer = (cmd: string[]): [number, string] => {
     const line = cmd.join(' ');
     if (host.fail && line.startsWith(host.fail)) return [1, 'no'];
-    if (cmd[0] === 'mv' || cmd[0] === 'rmdir') return [Bun.spawnSync(cmd).exitCode, ''];
+    if (cmd[0] === 'mv' || cmd[0] === 'rmdir') return [Bun.spawnSync(cmd).success ? 0 : 1, ''];
     if (cmd[0] === 'btrfs') mkdirSync(cmd.at(-1) ?? '', { recursive: true });
     if (cmd[0] === 'findmnt') return [0, host.inside.join('\n')];
     if (cmd[0] === 'systemctl' && cmd[1] === 'is-active') {
@@ -160,6 +160,7 @@ describe('Which folders, and where', () => {
       ['bun', '/opt/agentlab/bun', '/d/agents/.agentlab/bun', [], false, run],
       ['build-cache', '', '/d/agents/.agentlab/build-cache', [], false, []],
       ['volumes', '', '/d/agents/.agentlab/volumes', [], false, []],
+      ['builds', '/d/builds', '/d/agents/.agentlab/builds', [], true, []],
     ]);
     expect(ha.keys).toContain('home/.claude/.credentials.json');
     expect(ha.keys).toContain(`home/${hostagent.T3_DB}`);
@@ -182,6 +183,7 @@ describe('Which folders, and where', () => {
         // a test's roots are its own
         `bind\t/d/agents/.agentlab/releases\t${d}/opt/releases`,
         `bind\t/d/agents/.agentlab/bun\t${d}/opt/bun`,
+        'bind\t/d/agents/.agentlab/builds\t/d/builds',
         '',
       ]);
       expect(await list(pooled('/d', { storage__pool_size: '' }))).toBe('');
@@ -274,6 +276,7 @@ describe('Apply', () => {
         `make ${d}/opt/bun a folder in the agents' pool (${at}/bun)`,
         `make the build-cache folder in the agents' pool (${at}/build-cache)`,
         `make the volumes folder in the agents' pool (${at}/volumes)`,
+        `make ${d}/builds a folder in the agents' pool (${at}/builds)`,
       ]);
       expect(OUT.messages.join('\n')).toContain(moveJob('cluster.toml', 'host-agent').join(' '));
       // already under way: nothing new, still the job's to restart

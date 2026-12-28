@@ -259,7 +259,7 @@ describe('the database', () => {
       );
       const notice = (id: number, board: string, issue: string) =>
         old.$client.run(
-          `insert into notices (id, person, board, issue, kind, by, at) values (?, 'omar@example.com', ?, ?, 'mention',
+          `insert into notices (id, person, board, issue, kind, by, at) values (?, 'idris@example.com', ?, ?, 'mention',
              'person:sara@example.com', 1)`,
           [id, board, issue],
         );
@@ -326,7 +326,7 @@ describe('the database', () => {
         labels: '["Bug","Frontend"]',
         project: 'p1',
         due: '2026-12-24',
-        assignee: '{"kind":"agent","agent":"omar","companion":"leafy"}',
+        assignee: '{"kind":"agent","agent":"idris","companion":"leafy"}',
         start: JSON.stringify(start),
         cycle: JSON.stringify(cycle),
         milestone: '{"id":"m1","name":"Beta"}',
@@ -334,7 +334,7 @@ describe('the database', () => {
       issue('i2', 2, {
         parent: 'i1',
         project: 'gone',
-        assignee: '{"kind":"person","email":"omar@example.com"}',
+        assignee: '{"kind":"person","email":"idris@example.com"}',
         cycle: JSON.stringify(cycle),
       });
       run(
@@ -345,7 +345,7 @@ describe('the database', () => {
         run(`insert into history (issue, at, kind, by, detail) values ('i1', 1, 'moved', ?, ?)`, by, detail);
       moved('linear', '');
       moved('person:sara@example.com', '');
-      moved('agent:omar', '');
+      moved('agent:idris', '');
       moved('pipeline', '');
       moved('person:sara@example.com', 'its status was removed');
       run(`insert into history (issue, at, kind, by) values ('i1', 1, 'commented', 'person:sara@example.com')`);
@@ -357,7 +357,7 @@ describe('the database', () => {
           project: 'p1',
           due: '2026-12-24',
           parent: '',
-          assignee: { kind: 'agent', agent: 'omar', companion: 'leafy' },
+          assignee: { kind: 'agent', agent: 'idris', companion: 'leafy' },
           start,
           cycle,
           milestone: { id: 'm1', name: 'Beta' },
@@ -366,7 +366,7 @@ describe('the database', () => {
         expect(issueById(db, 'i2')).toMatchObject({
           project: '', // its project was gone
           parent: 'i1',
-          assignee: { kind: 'person', email: 'omar@example.com' },
+          assignee: { kind: 'person', email: 'idris@example.com' },
           start: null,
           labels: [],
           cycle,

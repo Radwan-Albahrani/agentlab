@@ -8,6 +8,7 @@ export const SCREENS = [
   '/agents/admin',
   '/agents/admin/accounts',
   '/agents/admin/models',
+  '/agents/admin/cleanup',
   '/agents/sara/onboarding',
   '/companions',
   '/companions/scout',
@@ -43,13 +44,23 @@ export const SCREENS = [
 
 // Only reads, a logs request and display settings may reach the server; anything else is answered here.
 const MUTATIONS =
-  /\/api\/(services\/restart|config\/deploy|storage\/|cleanup\/|secrets\/(save|create|delete|restore)|channels(\/[\w-]+\/[\w-]+)?$|companions\/[\w-]+\/(restart|remove|settings|ask|stop|decide|undo|change|poll|pulls|review|secret|home|pause|connect|disconnect|test|whatsapp-link|whatsapp-allow|whatsapp-deny|notice|rule|rule-delete|rule-move|instructions|feature)$|inbox\/snooze|jobs\/(act|bulk|schedule)|manage\/(add|address|disks|remove|resize)|notify\/|agents\/[\w-]+\/(pair|onboarding\/finish|devices\/revoke|restart|nudges\/\w+|companions(\/[\w-]+)?|watches\/(start|act))$|agents\/[\w-]+\/accounts\/(act|env\/))/;
+  /\/api\/(services\/restart|config\/deploy|storage\/|cleanup\/|secrets\/(save|create|delete|restore)|channels(\/[\w-]+\/[\w-]+)?$|companions\/[\w-]+\/(restart|remove|settings|ask|stop|decide|undo|change|poll|pulls|review|secret|home|pause|connect|disconnect|test|whatsapp-link|whatsapp-allow|whatsapp-deny|notice|rule|rule-delete|rule-move|instructions|feature)$|inbox\/snooze|jobs\/(act|bulk|schedule)|manage\/(add|address|builds|cpus|disks|http|instructions|remove|resize|t3)|notify\/|agents\/[\w-]+\/(t3-connect|pair|onboarding\/finish|devices\/revoke|restart|qa-kits|nudges\/\w+|companions(\/[\w-]+)?|watches\/(start|act))$|agents\/[\w-]+\/accounts\/(act|env\/))/;
 
 export const shots = process.env.SHOTS;
 
-export async function guard(page: Page) {
+/** What the page throws. WebKit also reports the app's own requests that the test's next page cut off, as "access control
+ * checks", which a request to the page's own origin never fails. */
+export function pageErrors(page: Page) {
   const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('pageerror', (e) => {
+    const cut = e.message.endsWith('due to access control checks.') && e.message.includes(new URL(page.url()).host);
+    if (!cut) errors.push(e.message);
+  });
+  return errors;
+}
+
+export async function guard(page: Page) {
+  const errors = pageErrors(page);
   page.on('console', (m) => m.type() === 'error' && !m.text().includes('fonts.g') && errors.push(m.text()));
   // a read on the same path (GET .../instructions, GET /api/channels) goes through
   await page.route(MUTATIONS, (route) =>
@@ -58,6 +69,15 @@ export async function guard(page: Page) {
       : route.fulfill({ json: { ok: true, message: '(test) not sent' } }),
   );
   return errors;
+}
+
+/** The page asks the hub for every answer, as after its first look: a test that answers a read itself needs it, since
+ * the hub sends the first ones inside the page. */
+export async function asksAll(page: Page) {
+  // before the app's script runs, which the browser holds until the document is read
+  await page.addInitScript(() => {
+    document.addEventListener('readystatechange', () => document.querySelector('#hub-first')?.remove());
+  });
 }
 
 export async function settled(page: Page) {
@@ -94,6 +114,7 @@ const HOST_CHAT = 'http://127.0.0.1:7181/';
 
 /** An admin's hub as on a homelab host: the host agent beside the container agents, added to the hub's own answers. */
 export async function withHostAgent(page: Page, state: 'online' | 'offline' = 'online') {
+  await asksAll(page);
   const online = state === 'online';
   const card = {
     name: 'host',

@@ -97,6 +97,8 @@ const card = (over: Partial<DocketCard>): DocketCard => ({
   ran: null,
   picked: '',
   waitsOn: '',
+  watcher: '',
+  chat: '',
   linear: { key: '', url: '', synced: '' },
   archived: false,
   created: 0,
@@ -144,6 +146,7 @@ describe('docket', () => {
       role,
       counts,
       linear: false,
+      agents: false,
       members: 1,
     });
     const boards = [board('ART', 'team', 'viewer'), board('ENG', 'team', 'member'), board('ME', 'private', 'owner')];
@@ -293,7 +296,7 @@ describe('docket', () => {
     );
     expect(haltWhy('the chat: runtime_mode_escalation_denied')).toBe('T3 refused: the chat runs in auto mode');
     expect(haltWhy('T3 did not answer in time')).toBe('T3 didn’t answer');
-    expect(haltWhy('the stop did not reach omar: down')).toBe('The stop didn’t reach the agent');
+    expect(haltWhy('the stop did not reach idris: down')).toBe('The stop didn’t reach the agent');
     expect(haltLine(card({ stage: 'failed', halt: { state: 'halted', why: 'settled' } }))).toBe('');
     // Resume says where it goes: the plan, the work, or the review of a PR that was handed over whole
     expect(Object.values(RESUME_LABEL)).toEqual([
@@ -386,8 +389,8 @@ describe('docket', () => {
     expect(line('halt', { to: 'stuck', detail: 'the chat: runtime_mode_escalation_denied' })).toBe(
       'Its T3 chat didn’t stop: T3 refused: the chat runs in auto mode — stop it in T3 yourself.',
     );
-    expect(line('unreached', { detail: 'Your comment didn’t get through (omar isn’t reachable right now).' })).toBe(
-      'Your comment didn’t get through (omar isn’t reachable right now).',
+    expect(line('unreached', { detail: 'Your comment didn’t get through (idris isn’t reachable right now).' })).toBe(
+      'Your comment didn’t get through (idris isn’t reachable right now).',
     );
     expect(line('edited', { by: 'linear', detail: 'priority', to: '2' })).toBe('Linear set the priority to High');
     expect(line('edited', { detail: 'body' })).toBe('You changed the description');
@@ -397,6 +400,10 @@ describe('docket', () => {
     expect(line('asked_companion', { detail: 'QA' })).toBe('You asked QA');
     expect(line('asked', { by: 'pipeline', detail: 'stalled: ' })).toBe('The agent asked to nudge or stop: ');
     expect(line('asked', { by: 'pipeline', detail: 'stalled' })).toBe('The agent asked to nudge or stop');
+    const chat = 't3code://threads/env-1/t-1';
+    expect(line('linked', { to: 'Chat', detail: chat })).toBe('You linked a chat');
+    expect(line('unlinked', { from: 'Chat', detail: chat })).toBe('You removed a chat’s link');
+    expect(line('linked', { detail: 'https://example.com/a' })).toBe('https://example.com/a');
     expect(line('commented')).toBeUndefined();
     expect(line('reordered')).toBeUndefined();
   });
@@ -517,7 +524,7 @@ describe('docket', () => {
 
 describe('a queued run, in words', () => {
   const NOW = new Date(2026, 11, 7, 12, 0).getTime();
-  const queued = card({ assignee: { kind: 'agent', agent: 'netzero' }, stage: 'queued', note: 'attempt 1' });
+  const queued = card({ assignee: { kind: 'agent', agent: 'atlas' }, stage: 'queued', note: 'attempt 1' });
 
   it('says it waits for usage with when it starts, and that it is starting once that passed', () => {
     const at = (until: number) => ({ ...queued, wait: { why: 'usage' as const, until, ahead: 0 } });
@@ -534,13 +541,13 @@ describe('a queued run, in words', () => {
       'Waiting for a free slot · 1 run ahead',
     );
     expect(waitLine({ ...queued, wait: { why: 'agent', until: 0, ahead: 0 } }, NOW)).toBe(
-      'Waiting for netzero to come back online',
+      'Waiting for atlas to come back online',
     );
   });
 
   it('says to try again one that is stuck, and who starts one just queued', () => {
     expect(runNote({ ...queued, waitsOn: 'stuck' }, NOW)).toBe('Hasn’t started · try again');
-    expect(runNote(queued, NOW)).toBe('Queued · waiting for netzero to start it');
+    expect(runNote(queued, NOW)).toBe('Queued · waiting for atlas to start it');
   });
 
   it('holds a waiting run still, a stuck one in red, and a running one only for a usage limit', () => {

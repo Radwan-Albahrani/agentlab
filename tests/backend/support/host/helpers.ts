@@ -2,6 +2,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { NO_CHAT_CLEANUP, type ChatCleanup } from '@agentlab/core/chat-cleanup';
 import type { Container } from '@agentlab/core/host';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { exampleCluster } from '@agentlab/platform/cluster/testing';
@@ -9,6 +10,9 @@ import { logger } from '@agentlab/platform/log';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 import type { Job } from 'bullmq';
 import { Effect } from 'effect';
+import type { CleanupChats } from '#backend/src/features/cleanup/chats.service.ts';
+import type { CleanupCopies } from '#backend/src/features/cleanup/copies.service.ts';
+import type { CleanupSessions } from '#backend/src/features/cleanup/sessions.service.ts';
 import type { CleanupScratch } from '#backend/src/features/cleanup/scratch.service.ts';
 import { EventsLayer, eventSink, EventsService } from '#backend/src/features/events/index.ts';
 import { handlers as workerHandlers, type WorkerEnv } from '#backend/src/features/jobs/utils/worker.ts';
@@ -46,7 +50,7 @@ export interface Fake {
   answer: (cmd: string[], opts: RunOptions) => Ran | Promise<Ran>;
 }
 
-// Two people's agents (sara, omar) with folders under the temp data, companions helper (sara's) and boss-bot (omar's).
+// Two people's agents (sara, idris) with folders under the temp data, companions helper (sara's) and boss-bot (idris's).
 export function clusterIn(data: string, extra: Partial<ClusterJson> = {}): ClusterJson {
   const base = exampleCluster();
   const [first, , third] = base.agents;
@@ -56,11 +60,11 @@ export function clusterIn(data: string, extra: Partial<ClusterJson> = {}): Clust
     data,
     agents: [
       { ...first, id: 'sara', owner: 'sara@example.com', path: join(data, 'agents', 'sara'), storage_unit: '' },
-      { ...third, id: 'omar', owner: 'omar@example.com', path: join(data, 'agents', 'omar'), storage_unit: '' },
+      { ...third, id: 'idris', owner: 'idris@example.com', path: join(data, 'agents', 'idris'), storage_unit: '' },
     ],
     companions: [
       { name: 'helper', display_name: 'Helper', agent: 'sara' },
-      { name: 'boss-bot', display_name: 'Boss', agent: 'omar' },
+      { name: 'boss-bot', display_name: 'Boss', agent: 'idris' },
     ],
     ...extra,
   };
@@ -159,6 +163,22 @@ export const NO_SCRATCH: CleanupScratch = {
   agent: () => Effect.succeed([]),
 };
 
+// The cleanup's leftover copies of chats with none, for tests of the other parts.
+export const NO_COPIES: CleanupCopies = {
+  sweep: () => Effect.succeed([]),
+  host: () => Effect.succeed([]),
+  agent: () => Effect.succeed([]),
+};
+
+export const NO_SESSIONS: CleanupSessions = {
+  old: () => Effect.succeed({ helpers: [], others: [] }),
+  state: () => Effect.succeed([]),
+  host: () => Effect.succeed([]),
+  agent: () => Effect.succeed([]),
+};
+
+export const NO_CHATS: CleanupChats = { tidy: () => Effect.succeed([]) };
+
 export function write(path: string, text: string): void {
   mkdirSync(join(path, '..'), { recursive: true });
   writeFileSync(path, text);
@@ -168,6 +188,34 @@ export function write(path: string, text: string): void {
 export function accountsAnswer(body: unknown, status = 200): { code: number; out: string } {
   return { code: 0, out: `${JSON.stringify(body)}\n${status}` };
 }
+
+// The cleanup with `chats`' kinds and the rest set, everything else kept and off.
+export const chatCleanup = (
+  chats: Partial<ChatCleanup['chats']> = {},
+  rest: Partial<Omit<ChatCleanup, 'chats'>> = {},
+): ChatCleanup => ({ ...NO_CHAT_CLEANUP, ...rest, chats: { ...NO_CHAT_CLEANUP.chats, ...chats } });
+
+const gone = (days: number) => ({ action: 'delete', days }) as const;
+
+// Every kind on: helpers' and reviews' chats deleted after a week, agentlab's others after a month, a person's archived.
+export const EVERY_CHAT_CLEANUP: ChatCleanup = chatCleanup(
+  {
+    helpers: gone(7),
+    reviews: gone(7),
+    watches: gone(30),
+    tasks: gone(30),
+    runs: gone(30),
+    other: gone(30),
+    own: { action: 'archive', days: 30 },
+  },
+  { copies: true, files: { ...NO_CHAT_CLEANUP.files, on: true } },
+);
+
+// An agent whose owner set the cleanup to `rules`; every other call is `other`'s to answer.
+export const switchedOn =
+  (other: (cmd: string[]) => { code: number; out: string }, rules: ChatCleanup = EVERY_CHAT_CLEANUP) =>
+  (cmd: string[]): { code: number; out: string } =>
+    cmd.at(-1)?.endsWith('/api/t3/chat-cleanup') ? accountsAnswer(rules) : other(cmd);
 
 // Its answer to contracts' `runtime.worktrees`: when each worktree's last chat finished (epoch ms; null while one is
 // live). The agent's wire holds epoch seconds.

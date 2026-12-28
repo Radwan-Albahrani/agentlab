@@ -20,7 +20,7 @@ import {
   type FilesSettings,
 } from '#backend/src/features/files/index.ts';
 import { issues } from '#backend/src/features/issues/index.ts';
-import { ADA, OMAR, SARA, person, teamBoard, world, type World } from '#tests/backend/support/docket/helpers.ts';
+import { ADA, IDRIS, SARA, person, teamBoard, world, type World } from '#tests/backend/support/docket/helpers.ts';
 import { boardOf, connected } from '#tests/backend/support/docket/linear-fake.ts';
 import { bareEdge } from '#tests/backend/support/docket/memory.ts';
 
@@ -131,7 +131,7 @@ describe('uploads', () => {
     const w = worldWith(filesIn(temp()));
     await teamBoard(w);
     const a = app(w);
-    const up = await send(a, OMAR, 'board=ENG&name=Screen%20Shot.HEIC', PNG, 'application/octet-stream');
+    const up = await send(a, IDRIS, 'board=ENG&name=Screen%20Shot.HEIC', PNG, 'application/octet-stream');
     expect(up.status).toBe(200);
     const id = String(up.body['id']);
     expect(up.body).toEqual({
@@ -179,10 +179,10 @@ describe('uploads', () => {
     const a = app(w);
     const up = await send(a, SARA, 'board=ENG', PNG);
     const url = String(up.body['url']);
-    const ops = createBoard(w.ctx, person(OMAR), 'team', 'OPS', 'Ops');
-    await setMember(w.ctx, person(OMAR), ops.id, ADA, 'viewer');
+    const ops = createBoard(w.ctx, person(IDRIS), 'team', 'OPS', 'Ops');
+    await setMember(w.ctx, person(IDRIS), ops.id, ADA, 'viewer');
     expect((await fetchFile(a, ADA, url)).status).toBe(404);
-    await createIssue(w.ctx, person(OMAR), ops, { title: 'Moved here', body: `See ${String(up.body['markdown'])}` });
+    await createIssue(w.ctx, person(IDRIS), ops, { title: 'Moved here', body: `See ${String(up.body['markdown'])}` });
     expect((await fetchFile(a, ADA, url)).status).toBe(200);
     expect(eng.id).not.toBe(ops.id);
   });
@@ -205,7 +205,7 @@ describe('Linear’s uploads', () => {
   test('fetched once with the board’s key from Linear’s host, then served from the cache to the board’s readers', async () => {
     const { a, host } = await synced();
     host.files.set(SHOT, () => new Response(PNG));
-    const first = await fetchFile(a, OMAR, route(SHOT));
+    const first = await fetchFile(a, IDRIS, route(SHOT));
     expect(first.status).toBe(200);
     expect([...first.bytes]).toEqual([...PNG]);
     expect(first.headers['content-type']).toBe('image/png');
@@ -327,7 +327,7 @@ describe('uploads on a board synced with Linear', () => {
     expect(linksOf(s.w.ctx, made.id).map((l) => [l.url, l.title])).toEqual([[asset, 'shot.png']]);
     expect(s.w.jobs.pushed).toContainEqual({ board: board.id, issue: made.id });
     // shown at once from the copy kept here, before the Markdown is even saved
-    const got = await fetchFile(a, OMAR, `/api/docket/file?board=ENG&url=${encodeURIComponent(asset)}`);
+    const got = await fetchFile(a, IDRIS, `/api/docket/file?board=ENG&url=${encodeURIComponent(asset)}`);
     expect([got.status, [...got.bytes]]).toEqual([200, [...PNG]]);
     expect(host.asked).toHaveLength(1);
     // a viewer's upload (for a comment) is kept and sent, never attached by them

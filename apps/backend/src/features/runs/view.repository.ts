@@ -1,11 +1,12 @@
 // run_view and run_requests: reads and writes only, runs as stored (the agent's last report, no request shown over it).
+import { RUNNING } from '@agentlab/core/docket-model';
 import { and, asc, count, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import { Database } from '@/core/database.ts';
 import { boards } from '@/features/boards/index.ts';
 import { comments } from '@/features/comments/index.ts';
 import { history, issueLinear, issues, links, relations } from '@/features/issues/index.ts';
-import { runRequests, runView } from './view.schema.ts';
+import { runFiled, runRequests, runView } from './view.schema.ts';
 import { toColumns, toRun, type RunRow } from './utils/rows.ts';
 
 export type RequestRow = typeof runRequests.$inferSelect;
@@ -32,9 +33,13 @@ export interface RunViewStore {
   // the issue's runs, the newest first (at most `limit`)
   newest(issue: string, limit: number): RunRow[];
   insert(run: RunRow): void;
+  markFiled(runId: string, agent: string): void;
+  filedBy(runId: string): string | undefined;
   save(id: string, patch: Partial<RunRow>): void;
   // every run in `stage`
   inStage(stage: string): string[];
+  // every run its agent last reported as running
+  running(): RunRow[];
   addRequest(row: RequestRow): void;
   request(id: string): RequestRow | undefined;
   saveRequest(id: string, patch: RequestPatch): void;
@@ -109,6 +114,10 @@ export class RunsViewRepository extends Context.Service<RunsViewRepository, RunV
           .values({ ...toColumns(run) } as typeof runView.$inferInsert)
           .run();
       },
+      markFiled: (runId, agent) => {
+        db.insert(runFiled).values({ runId, agent }).onConflictDoNothing().run();
+      },
+      filedBy: (runId) => db.select().from(runFiled).where(eq(runFiled.runId, runId)).get()?.agent,
       save: (id, patch) => {
         db.update(runView).set(toColumns(patch)).where(eq(runView.id, id)).run();
       },
@@ -119,6 +128,13 @@ export class RunsViewRepository extends Context.Service<RunsViewRepository, RunV
           .where(eq(runView.stage, stage as never))
           .all()
           .map((r) => r.id),
+      running: () =>
+        db
+          .select()
+          .from(runView)
+          .where(inArray(runView.stage, [...RUNNING]))
+          .all()
+          .map(toRun),
       addRequest: (row) => {
         db.insert(runRequests).values(row).run();
       },

@@ -89,6 +89,7 @@ export interface RunOptions {
 
 export interface AsyncRunOptions extends Pick<RunOptions, 'check' | 'timeout' | 'env' | 'input'> {
   onLine?: (line: string) => void;
+  signal?: AbortSignal; // aborted: the program is killed
 }
 
 export interface Owner {
@@ -171,6 +172,12 @@ const stat = (path: string): Stats | undefined => {
   }
 };
 
+// The folder a command starts in; a Windows program (WSL) refuses to start from most Linux folders, so it gets its own.
+export const folderFor = (program: string, cwd?: string): { cwd?: string } => {
+  if (cwd) return { cwd };
+  return /^\/mnt\/[a-z]\//.test(program) ? { cwd: dirname(program) } : {};
+};
+
 export class Util extends Context.Service<Util, UtilApi>()('agentlab/Util') {
   static make(): UtilApi {
     // the command, run to its end here (blocking: agentctl is one step at a time); a missing program is exit 127
@@ -186,7 +193,7 @@ export class Util extends Context.Service<Util, UtilApi>()('agentlab/Util') {
               stderr: capture ? 'pipe' : 'inherit',
               timeout: (opts.timeout ?? 600) * 1000,
               ...(opts.env ? { env: opts.env } : {}),
-              ...(opts.cwd ? { cwd: opts.cwd } : {}),
+              ...folderFor(cmd[0] ?? '', opts.cwd),
             }),
           catch: () => undefined,
         }).pipe(
@@ -215,6 +222,7 @@ export class Util extends Context.Service<Util, UtilApi>()('agentlab/Util') {
           ...(opts.env ? { env: opts.env } : {}),
           ...(opts.input === undefined ? {} : { stdin: opts.input }),
           ...(opts.onLine ? { onLine: opts.onLine, onStderrLine: opts.onLine } : {}),
+          ...(opts.signal ? { signal: opts.signal } : {}),
         });
         if (got.timedOut) return yield* new TimeoutExpired(`${cmd.join(' ')} timed out`);
         if (got.missing) {

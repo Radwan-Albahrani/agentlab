@@ -13,6 +13,7 @@ export const SpoolJob = z.object({
   tool: z.string(),
   label: z.string(), // what the owner sees
   created: z.number(), // epoch seconds, as the shim writes it
+  review: z.boolean().optional(), // a review's job: it goes ahead of other chats' waiting ones
 });
 export type SpoolJob = z.infer<typeof SpoolJob>;
 
@@ -21,6 +22,20 @@ export const SpoolGo = z.object({ estimate_mb: z.number() });
 
 // <id>.refused (broker): the job may not start (the disk budget is full), and why; the shim says so and fails.
 export const SpoolRefused = z.object({ reason: z.string() });
+
+// <id>.held (broker): what holds a waiting job now.
+export const HOLD_REASONS = [
+  'pool memory',
+  'agent memory',
+  'memory pressure',
+  'disk pressure',
+  'processor pressure',
+  'the gap between starts',
+  'a first run of the same command',
+  'its turn',
+] as const;
+export type HoldReason = (typeof HOLD_REASONS)[number];
+export const SpoolHeld = z.object({ reason: z.enum(HOLD_REASONS) });
 
 // <id>.run (shim): rewritten every second while it runs.
 export const SpoolRun = z.object({ rss_mb: z.number() }).partial();
@@ -43,6 +58,7 @@ export const spoolFiles = {
   job: (id: string) => `${id}.job`,
   go: (id: string) => `${id}.go`,
   refused: (id: string) => `${id}.refused`,
+  held: (id: string) => `${id}.held`,
   run: (id: string) => `${id}.run`,
   done: (id: string) => `${id}.done`,
   settings: 'settings.json',

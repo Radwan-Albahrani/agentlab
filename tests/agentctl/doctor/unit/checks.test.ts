@@ -41,6 +41,32 @@ describe('DoctorHost', () => {
     expect(got['os']?.message).toBe('OS: Debian GNU/Linux 13 (trixie)');
   });
 
+  test('an agent with gpu = true runs with the NVIDIA driver that is loaded, or is told to be applied again', async () => {
+    const cfg = resolve(BASE.replace('owner = "sara@example.com"', 'owner = "sara@example.com"\ngpu = true'));
+    const gpu = async (driver: string, env: string) => {
+      const c = new Checks();
+      const { host: svc } = doctorWith({
+        util: {
+          exists: () => Effect.succeed(false),
+          readText: () => Effect.succeed(driver),
+          run: fakeRun((cmd) => [0, cmd.includes('ps') ? 'c1\n' : env]),
+        },
+      });
+      await Effect.runPromise(svc.gpu(cfg, c));
+      return c.items.map((i) => [i.id, i.ok]);
+    };
+    const loaded = 'NVRM version: NVIDIA UNIX x86_64 Kernel Module  610.57.04  Thu Feb 22\n';
+    expect(await gpu(loaded, 'A=1\nAGENTLAB_GPU=610.57.04\n')).toEqual([
+      ['gpu-driver', true],
+      ['gpu-agent', true],
+    ]);
+    expect(await gpu(loaded, 'AGENTLAB_GPU=550.54.14\n')).toEqual([
+      ['gpu-driver', true],
+      ['gpu-agent', false],
+    ]);
+    expect(await gpu('', '')).toEqual([['gpu-driver', false]]);
+  });
+
   test('kernel thresholds for Sysbox', async () => {
     expect((await host(ubuntu, '5.15.0'))['kernel']?.severity).toBe('warning');
     expect((await host(ubuntu, '5.10.0'))['kernel']?.severity).toBe('error');
@@ -187,7 +213,7 @@ describe('DoctorStacks', () => {
   });
 
   describe('T3 Connect', () => {
-    // each agent's T3 says what `t3 status --json` prints; sara's container is on, omar's off, and a third is not running
+    // each agent's T3 says what `t3 status --json` prints; sara's container is on, idris's off, and a third is not running
     const status = (enabled: boolean | null): string =>
       JSON.stringify({ connect: enabled === null ? null : { enabled } });
     async function checked(cfg: config.Cluster, answers: Record<string, string>): Promise<Check[]> {
@@ -201,7 +227,7 @@ describe('DoctorStacks', () => {
         deploy: {
           containers: (_c, stack) =>
             Effect.succeed(
-              stack === 'agentlab-agent-sara' ? ['sara-c'] : stack === 'agentlab-agent-omar' ? ['omar-c'] : [],
+              stack === 'agentlab-agent-sara' ? ['sara-c'] : stack === 'agentlab-agent-idris' ? ['idris-c'] : [],
             ),
         },
       });
@@ -211,22 +237,45 @@ describe('DoctorStacks', () => {
     }
 
     test('warns for each agent whose T3 Connect is on while the cluster does not allow it', async () => {
-      const got = await checked(resolve(BASE), { 'sara-c': status(true), 'omar-c': status(false) });
+      const off = resolve(BASE, { t3__connect: false });
+      const got = await checked(off, { 'sara-c': status(true), 'idris-c': status(false) });
       expect(got.map((i) => [i.id, i.ok, i.severity])).toEqual([
         ['t3-connect-sara', false, 'warning'],
-        ['t3-connect-omar', true, 'ok'],
+        ['t3-connect-idris', true, 'ok'],
       ]);
-      expect(got[0]?.message).toContain('sara: T3 Connect is on');
+      expect(got[0]?.message).toContain('but it is on');
       expect(got[0]?.fix).toContain('agentctl update --resume');
+      expect(got[1]?.message).toBe('idris: T3 Connect "Off" (same as everyone)');
     });
 
     test('a null answer is off, and an agent whose T3 does not answer or is not running says nothing', async () => {
-      const got = await checked(resolve(BASE), { 'sara-c': status(null), 'omar-c': 'not json' });
+      const off = resolve(BASE, { t3__connect: false });
+      const got = await checked(off, { 'sara-c': status(null), 'idris-c': 'not json' });
       expect(got.map((i) => [i.id, i.ok])).toEqual([['t3-connect-sara', true]]);
     });
 
-    test('says nothing when the cluster allows T3 Connect', async () => {
-      expect(await checked(resolve(BASE, { t3__connect: true }), { 'sara-c': status(true) })).toEqual([]);
+    test('checks each agent against its own setting', async () => {
+      const cfg = resolve(BASE.replace('id = "sara"', 'id = "sara"\nt3_connect = false'));
+      const got = await checked(cfg, { 'sara-c': status(true) });
+      expect(got.map((i) => [i.id, i.ok])).toEqual([
+        ['t3-connect-sara', false],
+        ['t3-connect-idris', true],
+      ]);
+      expect(got[0]?.message).toContain('(its own setting)');
+      expect(got[1]?.message).toBe('idris: T3 Connect "Notifications only" (same as everyone)');
+    });
+
+    test('with T3 Connect allowed, warns only for an agent T3 unlinked while it was off', async () => {
+      const state = (relink: string) => JSON.stringify({ on: false, allowed: true, revoked: 0, relink });
+      const allowed = resolve(BASE, { t3__connect: true });
+      const got = await checked(allowed, { 'sara-c': state('managed'), 'idris-c': state('') });
+      expect(got.map((i) => [i.id, i.ok, i.severity])).toEqual([
+        ['t3-connect-sara', false, 'warning'],
+        ['t3-connect-idris', true, 'ok'],
+      ]);
+      expect(got[0]?.fix).toContain('on the hub');
+      const unread = await checked(allowed, {}); // no state written: never linked
+      expect(unread.map((i) => i.ok)).toEqual([true, true]);
     });
   });
 });

@@ -4,11 +4,12 @@ export interface Ping {
   title: string;
   body: string;
   subtitle: string;
-  level: string; // active | timeSensitive
+  level: string; // passive (no sound) | active | timeSensitive
   group: string;
-  kind: string; // question, approval, reply, failed, done, stopped, test
+  kind: string; // question, approval, reply, failed, done, stopped, note, test
   profile: string; // the agent it is about
   url: string;
+  at?: number | undefined; // when what it tells of happened (ms): a late push says so, and the delay is kept
 }
 
 export interface Sent {
