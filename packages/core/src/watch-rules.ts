@@ -29,9 +29,9 @@ export interface StandingFacts {
     claim: string;
     first: number;
     next: { who: 'you' | 'nobody'; by: number } | null;
-    fix: { state: string; verdict: string } | null;
+    fix: { state: string; verdict: string; card: string } | null;
   }[];
-  steps: { id: string; hits: string[]; doneAt: number }[];
+  steps: { id: string; hits: string[]; command: string; doneAt: number }[];
 }
 type Hit = StandingFacts['hits'][number];
 type Claimed = StandingFacts['claims'][number];
@@ -50,17 +50,19 @@ const FIXING = new Set([
   'released',
 ]);
 
-// The steps nobody did: after the release, until done or what they answer is confirmed.
+// The steps nobody did: after the release, until done or what they answer is confirmed. What to decide about an issue that
+// isn't the PR's is asked on the Docket issue filed for it, not here; a command to run is still asked here.
 export function leftSteps<S extends StandingFacts['steps'][number]>(
   w: Omit<StandingFacts, 'steps'> & { steps: S[] },
 ): S[] {
   if (!w.releasedAt) return [];
-  const settled = (id: string) => {
+  const settled = (id: string, command: string) => {
     const hit = w.hits.find((h) => h.id === id);
     if (!hit) return false;
+    if (!command && hit.fix?.verdict === 'not_ours' && hit.fix.card) return true;
     return hit.fix?.state === 'confirmed' || w.claims.some((c) => c.id === hit.claim && c.state === 'confirmed');
   };
-  return w.steps.filter((s) => !s.doneAt && !(s.hits.length > 0 && s.hits.every(settled)));
+  return w.steps.filter((s) => !s.doneAt && !(s.hits.length > 0 && s.hits.every((id) => settled(id, s.command))));
 }
 
 // The steps still asked for: the ones left, while the watch runs (a finished one still shows them).

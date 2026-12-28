@@ -66,13 +66,13 @@ describe('the owner’s steps', () => {
 
 describe('where a failing claim stands', () => {
   const facts = (
-    fix: { state: string; verdict: string } | null,
+    fix: { state: string; verdict: string; card?: string } | null,
     more: Partial<StandingFacts> & { next?: { who: 'you' | 'nobody'; by: number } } = {},
   ): StandingFacts => ({
     state: 'watching',
     releasedAt: 1,
     claims: [{ id: 'a', state: 'failing', checkedAt: 50 }],
-    hits: [{ id: 'h', claim: 'a', first: 1, next: more.next ?? null, fix }],
+    hits: [{ id: 'h', claim: 'a', first: 1, next: more.next ?? null, fix: fix && { card: '', ...fix } }],
     steps: [],
     ...more,
   });
@@ -91,14 +91,23 @@ describe('where a failing claim stands', () => {
   });
 
   test('an open step needs you; done, it waits for the next check', () => {
-    const step = (doneAt: number) => [{ id: 's', hits: ['h'], doneAt }];
+    const step = (doneAt: number) => [{ id: 's', hits: ['h'], command: '', doneAt }];
     expect(at(facts(notOurs, { steps: step(0) }))).toBe('needs_you');
     expect(at(facts(notOurs, { steps: step(60) }))).toBe('checking');
     expect(at(facts(notOurs, { steps: step(40) }))).toBe('not_ours');
   });
 
+  test('what to decide about an issue filed elsewhere is asked there; a command to run is still asked here', () => {
+    const filed = { ...notOurs, card: 'https://hub.example.com/docket/AB-9' };
+    const steps = (command: string) => [{ id: 's', hits: ['h'], command, doneAt: 0 }];
+    expect(openSteps(facts(filed, { steps: steps('') }))).toEqual([]);
+    expect(at(facts(filed, { steps: steps('') }))).toBe('not_ours');
+    expect(openSteps(facts(filed, { steps: steps('make backfill') }))).toHaveLength(1);
+    expect(openSteps(facts({ ...filed, verdict: 'ours' }, { steps: steps('') }))).toHaveLength(1);
+  });
+
   test('no step is asked before the release or once the watch is over', () => {
-    const steps = [{ id: 's', hits: [], doneAt: 0 }];
+    const steps = [{ id: 's', hits: [], command: '', doneAt: 0 }];
     expect(openSteps(facts(null, { steps }))).toHaveLength(1);
     expect(openSteps(facts(null, { steps, releasedAt: 0 }))).toEqual([]);
     expect(openSteps(facts(null, { steps, state: 'stopped' }))).toEqual([]);

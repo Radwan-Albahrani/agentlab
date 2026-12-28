@@ -67,7 +67,7 @@ import {
 } from '@agentlab/ui';
 import { StageTrack } from '@/features/watches/components/StageTrack';
 import { copyText, useAct } from '@/shared/hooks/act';
-import { currentHit, leftSteps } from '@agentlab/core/watch-rules';
+import { currentHit, leftSteps, openSteps } from '@agentlab/core/watch-rules';
 
 // The agent's PR watches, its owner's: a card per running watch, titled by its PR (its way to production as a track,
 // one line on how it is going and what needs the owner, each claim and each new issue as a row with its status, then
@@ -215,7 +215,7 @@ function GroupCard({ agent, live, group }: { agent: string; live: Watch[]; group
     >
       {live.map((w) => {
         const pill = watchPill(w);
-        const head = headLine(w);
+        const head = openSteps(w)[0]?.text ?? headLine(w); // what it needs, before when it's checked
         return (
           <Row
             key={w.id}
@@ -230,6 +230,7 @@ function GroupCard({ agent, live, group }: { agent: string; live: Watch[]; group
                 {head && ` · ${head}`}
               </Wraps>
             }
+            render={page(`/agents/${agent}?watch=${encodeURIComponent(w.id)}#watches`)}
             accessory={
               <CardMenu
                 w={w}
