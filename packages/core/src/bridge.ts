@@ -61,6 +61,33 @@ const Item = z.record(z.string(), z.unknown()); // a turn item or a pull request
 export const Cut = z.enum(['restart', 'owner', 'unsure']);
 
 // A chat's state at a glance: its runs, new answers since the asked time, open questions, workers and pull requests.
+// What a chat that shows nothing running still waits on (@agentlab/t3's waitingOn).
+export const WAIT_KINDS = ['question', 'helper', 'background', 'schedule', 'pr', 'limit', 'queued', 'restart'] as const;
+export const Waiting = z.object({
+  kind: z.enum(WAIT_KINDS),
+  label: z.string(), // a few plain words: what it waits for
+  since: z.number(), // epoch ms
+  until: z.number().optional(), // when it is due, when that is known (epoch ms)
+});
+export type Waiting = z.infer<typeof Waiting>;
+
+export const waitingWords = (w: Waiting): string => `waiting for ${w.label}`;
+
+const HOUR = 3_600_000;
+// how long a wait goes on before its owner hears of it once; a question, a usage limit and a restart say so already
+const LONG_WAIT_MS: Partial<Record<Waiting['kind'], number>> = {
+  helper: 3 * HOUR,
+  background: 3 * HOUR,
+  queued: HOUR,
+  pr: 24 * HOUR,
+};
+export const waitedLong = (w: Waiting, now: number): boolean => {
+  const after = LONG_WAIT_MS[w.kind];
+  return after !== undefined && now - w.since >= after;
+};
+export const longWaitNote = (w: Waiting): string =>
+  `Still ${waitingWords(w)}. Nothing has failed. Open the chat to look, or stop it there if you no longer want it.`;
+
 export const Snapshot = z.object({
   running: z.boolean(),
   started: z.boolean(), // its open run has started: T3 handed the turn to the agent (not while queued or preparing its worktree)
@@ -80,6 +107,7 @@ export const Snapshot = z.object({
   error: z.string(), // its latest error turn item (T3's JSON) when its last run failed, else ''
   limit: z.tuple([z.boolean(), z.number().nullable()]), // a usage limit stopped its last run, and when it resets
   closed: z.string().default(''), // why the chat is closed in T3 (deleted, archived, marked settled), '' while it is open
+  waiting: Waiting.nullable().optional(), // what it waits on while nothing runs in it
   // [epoch ms, why] of the tool calls the review guard refused in a review chat (the agent keeps the latest few; none from
   // an agent too old to say)
   refusals: z.array(z.tuple([z.number(), z.string()])).optional(),

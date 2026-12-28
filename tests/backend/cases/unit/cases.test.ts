@@ -294,6 +294,23 @@ test("a queued message waits for the turn's one follow-up, and goes in right aft
   expect(t.queue ?? []).toHaveLength(0);
 });
 
+test('a chat that waits for something is not reminded, and is once it has ended', async () => {
+  const t = await aCase();
+  await ended(t);
+  wait(10);
+  await ownerSays(t, '91.1', 'run the phone tests');
+  await settled();
+  const n = sent.length;
+  const waiting = { kind: 'helper' as const, label: 'the phone tests', since: Date.now() };
+  await finish(t, 'Waiting for the phone tests.', 'completed', { waiting });
+  await finish(t, 'Waiting for the phone tests.', 'completed', { waiting });
+  expect(sent).toHaveLength(n);
+  expect(t.turn?.state).toBe('running');
+  await finish(t, 'They passed.'); // ended, and nothing was sent: the one follow-up
+  expect(sent).toHaveLength(n + 1);
+  expect(sent.at(-1)).toContain('You sent nothing to');
+});
+
 test("an old case learns the sending rules from the owner's private word once", async () => {
   const t = await aCase();
   await ended(t);

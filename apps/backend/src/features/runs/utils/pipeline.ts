@@ -113,6 +113,7 @@ export function freshFacts(): Facts {
     activeMs: 0,
     heldMs: 0,
     wait: '',
+    waitOn: '',
     limitHeldMs: 0,
     limitLookedMs: 0,
     haltReadMs: 0,

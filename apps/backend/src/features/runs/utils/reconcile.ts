@@ -10,6 +10,7 @@ import { CONTINUES, haltOf, needsOk, stageOf, stuckOf, type PipelineEvent } from
 import { askedStronger, coveredBy, readPlan, readReview, readWork } from './handoff.ts';
 import { follow, observed, restoreTurn, saveTurn } from '@/features/runs/turn.machine.ts';
 import { ASK_MAX } from '@agentlab/core/docket-link';
+import { longWaitNote, waitedLong, waitingWords, type Waiting } from '@agentlab/core/bridge';
 import { repoFolder } from '@agentlab/core/docket-repo';
 import { HALT_CHECK_MS, RUN_TEXT, type RunWait, type Stage } from '@agentlab/core/docket-model';
 import { clipWords } from '@agentlab/core/text-rules';
@@ -209,6 +210,31 @@ function usageWait(runId: string, run: Loaded, limit: number | undefined): Effec
   return note(runId, { wait: limit === undefined ? null : { why: 'usage', until: limit, ahead: 0 } }, clear);
 }
 
+// A chat that waits for something: its card says for what, once, its stall watch holds, and a long wait is told once.
+function waits(runId: string, run: Loaded, waiting: Waiting | null): Effect.Effect<void, never, Services> {
+  return Effect.gen(function* waits() {
+    if (!waiting) {
+      if (run.facts.waitOn) {
+        yield* patch(runId, (f) => {
+          f.waitOn = '';
+        }).pipe(Effect.ignore);
+      }
+      return;
+    }
+    const now = yield* nowMs;
+    const long = waitedLong(waiting, now);
+    const key = `${waiting.kind} ${waiting.label}${long ? ' long' : ''}`;
+    const active = (f: Facts) => {
+      f.activeMs = now;
+      f.waitOn = key;
+    };
+    if (run.facts.waitOn === key) return yield* patch(runId, active).pipe(Effect.ignore);
+    const words = waitingWords(waiting);
+    const detail = long ? longWaitNote(waiting) : words.charAt(0).toUpperCase() + words.slice(1);
+    yield* note(runId, { detail }, active);
+  });
+}
+
 // A queued run's wait, told to Docket each time it changes.
 function queuedWait(runId: string, run: Loaded, wait: RunWait): Effect.Effect<void, never, Services> {
   const key = `${wait.why} ${wait.until} ${wait.ahead}`;
@@ -345,9 +371,12 @@ function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
       });
       return HELD_LOOK_MS;
     }
+    // it ended its turn to wait for something that wakes it: nothing is missing yet, and its quiet time does not run
+    const waiting =
+      fileThere || ['question', 'limit', 'restart'].includes(saw.waiting?.kind ?? '') ? null : saw.waiting;
+    yield* waits(runId, run, waiting);
+    if (waiting) return d.pollMs;
     if (ranSince) {
-      // it ended its turn to wait for work it left in the background: that wakes it, and nothing is missing yet
-      if (saw.awaiting && !fileThere && now - saw.activity < d.stallMs) return d.pollMs;
       yield* handedOver(d, runId, run, thread, turn.context.run);
       return d.pollMs;
     }

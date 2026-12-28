@@ -23,6 +23,7 @@ import type {
   Step,
   Verdict,
 } from '@agentlab/core/watch';
+import { longWaitNote, waitedLong, waitingWords, type Waiting } from '@agentlab/core/bridge';
 import { answerable } from '@agentlab/core/watch-rules';
 import { commandCheck, UNWRITTEN, vetted } from './commands.ts';
 import { commandsOf, leftStepsOf, openStepsOf, withAsked, withManual } from './owner-steps.ts';
@@ -398,6 +399,12 @@ async function helpersOf(d: WatchDeps, thread: string): Promise<string[]> {
   return [...new Set(runs?.going.map((r) => r.thread).filter((t) => t !== thread))];
 }
 
+// What the chat waits on while no run of it goes; a usage limit is waitOutLimit's, a question the owner's.
+async function waitsOn(d: WatchDeps, thread: string): Promise<Waiting | null> {
+  const waiting = await d.chats.waiting(thread).catch(() => null);
+  return waiting && waiting.kind !== 'limit' && waiting.kind !== 'question' ? waiting : null;
+}
+
 // When the turn asked for at `asked` began: now while it still waits its turn, else its start (never before `since`).
 // Without its run among the open ones (a continuation after a restart), the newest open one stands for it.
 async function turnBegun(d: WatchDeps, thread: string, since: number, asked: number): Promise<number> {
@@ -432,6 +439,8 @@ async function fileOf(d: WatchDeps, thread: string, path: string, o: FileWait): 
   };
   // what was sent and T3 holds in the queue is cancelled: it would run once nobody waits for it
   const unsent = () => d.chats.unqueue(thread).catch(() => undefined);
+  let lookedAt = d.ctx.now();
+  let saidWait = '';
   // A usage limit is no failure: the step goes back to the queue until the reset and looks again, its cap's clock
   // starting then, the watch saying when.
   const waitOutLimit = async (resetsAt: number): Promise<never> => {
@@ -454,6 +463,20 @@ async function fileOf(d: WatchDeps, thread: string, path: string, o: FileWait): 
       continue;
     }
     if (d.files.exists(path)) return readJsonLoose(path) ?? { unreadable: true };
+    const waited = d.ctx.now() - lookedAt;
+    lookedAt = d.ctx.now();
+    const waiting = await waitsOn(d, thread);
+    if (waiting) {
+      // nothing is missing yet: its caps and the reminder's time to start do not run
+      since += waited;
+      if (remindedAt !== undefined) remindedAt += waited;
+      const long = waitedLong(waiting, d.ctx.now());
+      const said = long ? longWaitNote(waiting) : waitingWords(waiting);
+      if (said !== saidWait) store.log(d, o.watchId, 'the agent', said);
+      saidWait = said;
+      await pause(d.stopped, d.pollMs);
+      continue;
+    }
     const helping = (await helpersOf(d, thread)).length > 0;
     if (helping) helpedAt = d.ctx.now();
     if (helpedAt !== undefined && d.ctx.now() - helpedAt < WAKE_START_MS) {
@@ -1079,7 +1102,12 @@ async function followFix(d: WatchDeps, id: string, hit: store.HitRow): Promise<b
   } else if (pr?.head && pr.head !== c.sha) {
     const thread = must(d, id).thread;
     // still changing it, itself or through a helper: reviewed once they are done
-    if (!adopted && !c.run && thread && ((await d.chats.running(thread)) || (await helpersOf(d, thread)).length))
+    if (
+      !adopted &&
+      !c.run &&
+      thread &&
+      ((await d.chats.running(thread)) || (await helpersOf(d, thread)).length || (await waitsOn(d, thread)))
+    )
       return false;
     if (declined) {
       const { state } = must(d, id);
@@ -1301,6 +1329,8 @@ async function awaitCheck(d: WatchDeps, rows: store.CheckRow[]): Promise<Came> {
   if (!first) return { missed: 'it had nothing to check' };
   const unread: Unread[] = [];
   const answered = new Set<string>(); // T3's read can still list a request it took: it is answered once
+  let lookedAt = d.ctx.now();
+  let waitedMs = 0; // time it waited for something: not its turn's
   for (;;) {
     going(d.stopped);
     const live = rows.flatMap((r) => {
@@ -1337,7 +1367,10 @@ async function awaitCheck(d: WatchDeps, rows: store.CheckRow[]): Promise<Came> {
     const status = await d.t3.status(first.runId);
     if (status === 'completed') return { answer: await d.t3.output(first.runId), unread };
     if (ENDED.has(status)) return { missed: `its turn ended ${status}` };
-    if (d.ctx.now() - first.at > turnCapMs(rows.length)) {
+    const looked = d.ctx.now() - lookedAt;
+    lookedAt = d.ctx.now();
+    if (await waitsOn(d, first.thread)) waitedMs += looked;
+    else if (d.ctx.now() - first.at - waitedMs > turnCapMs(rows.length)) {
       await d.chats.stop(first.thread).catch(() => undefined);
       return {
         missed: `it ran past ${turnCapMs(rows.length) / MINUTE_MS} minutes and was stopped`,
@@ -1457,7 +1490,9 @@ async function beginTurn(
   // one whose job died mid-way never comes back
   for (const r of store.runningChecks(d)) {
     const size = store.turnOf(d, r).length;
-    if (now - r.at > 2 * turnCapMs(size)) store.patchCheck(d, r.id, { state: 'missed', why: 'it never came back' });
+    if (now - r.at > 2 * turnCapMs(size) && !(await waitsOn(d, r.thread))) {
+      store.patchCheck(d, r.id, { state: 'missed', why: 'it never came back' });
+    }
   }
   await settleOpenChecks(d);
   if (!data.now && dueIn(d, lead) > CHECK_RIDE_MS) return undefined; // an earlier turn covered it
@@ -2193,6 +2228,7 @@ async function takeOld(d: WatchDeps, w: store.WatchRow, hit: store.HitRow, data:
   if (w.thread) {
     const busy = await helpersOf(d, w.thread);
     if (await d.chats.running(w.thread)) busy.push(w.thread);
+    if (!busy.length && (await waitsOn(d, w.thread))) throw new Later(d.ctx.now() + BUSY_WAIT_MS);
     if (busy.length) {
       if (d.ctx.now() - (data.sinceMs ?? d.ctx.now()) < CAPS.oldFixMs) throw new Later(d.ctx.now() + BUSY_WAIT_MS);
       for (const chat of busy) await d.chats.stop(chat).catch(() => undefined);

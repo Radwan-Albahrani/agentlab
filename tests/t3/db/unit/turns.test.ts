@@ -23,6 +23,10 @@ create table orchestration_v2_projection_subagents (subagent_id text primary key
   payload_json text);
 create table orchestration_v2_projection_provider_threads (provider_thread_id text primary key, thread_id text,
   payload_json text not null);
+create table orchestration_v2_projection_runtime_requests (runtime_request_id text primary key, thread_id text not null,
+  kind text, status text, created_at text, payload_json text not null);
+create table scheduled_tasks (task_id text primary key, thread_id text, enabled integer, title text, next_run_at text);
+create table peer_environment_links (environment_id text primary key, last_reached_at text, last_error text);
 `;
 
 const START = 1_800_000_000; // the running T3 server's start
@@ -145,7 +149,8 @@ describe('a chat’s turn', () => {
   });
 
   test('a turn that ended with a command in the background awaits it, and the moment after it is done', () => {
-    const awaiting = (thread: string, at: number) => readSync(path, (db) => readTurn(db, thread, START + at)).awaiting;
+    const awaiting = (thread: string, at: number) =>
+      readSync(path, (db) => readTurn(db, thread, START + at)).waiting?.kind === 'background';
     expect(awaiting('checks', 30 * 60_000)).toBe(true);
     expect(awaiting('server', 400)).toBe(false); // one it doesn't wait on
     expect(awaiting('done', 31_000)).toBe(true); // T3 is waking the chat

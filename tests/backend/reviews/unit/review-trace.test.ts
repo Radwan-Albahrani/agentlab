@@ -40,6 +40,7 @@ beforeEach(async () => {
   let n = 0;
   spyOn(t3, 'startThread').mockImplementation(() => Promise.resolve([`T_REV${(n += 1)}`, '']));
   q = holdReviews();
+  spyOn(t3, 'snapshot').mockResolvedValue(aSnapshot('completed'));
 });
 
 const poll = (): Promise<void> => q.poll();

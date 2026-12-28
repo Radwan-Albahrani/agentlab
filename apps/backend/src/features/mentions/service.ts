@@ -190,10 +190,17 @@ export class MentionsService extends Context.Service<
           stateOf(m.mentionId),
           (now) => (now && mentionState(now) !== mentionState(run) ? now : undefined), // cancelled meanwhile
         );
-        while (yield* hosted(() => chats.running(thread))) {
+        // time spent waiting for something does not count toward GIVE_UP_MS, and a waiting chat is never reminded
+        let waitedMs = 0;
+        let lookedMs = ctx.now();
+        for (;;) {
+          const waiting = yield* hosted(() => chats.waiting(thread));
+          if (!waiting && !(yield* hosted(() => chats.running(thread)))) break;
           const moved = yield* movedOn;
           if (moved) return moved;
-          if (ctx.now() - startedMs > GIVE_UP_MS) return yield* advance(m, { type: 'overdue' });
+          if (waiting) waitedMs += ctx.now() - lookedMs;
+          else if (ctx.now() - startedMs - waitedMs > GIVE_UP_MS) return yield* advance(m, { type: 'overdue' });
+          lookedMs = ctx.now();
           yield* stopping.pause(host.stopped, host.pollMs);
         }
         yield* stopping.going(host.stopped);

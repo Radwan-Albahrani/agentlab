@@ -58,12 +58,17 @@ describe('a chat that ends its turn to wait for its own checks', () => {
     expect(w.link.got.some((r) => r.ask?.kind === 'question')).toBe(false);
   });
 
-  test('is reminded once they showed nothing for STALL_MS', async () => {
+  test('is not reminded however quiet it is, and is once the wait ends with nothing handed over', async () => {
     const w = await world();
     await working(w);
+    const sent = w.t3.messages.length;
     w.t3.background.add('t1');
     w.t3.finish('t1');
     await quiet(w, STALL_MS);
+    expect(w.t3.messages.length).toBe(sent);
+    expect(stalls(w)).toEqual([]);
+    w.t3.background.delete('t1');
+    await w.later('5 minutes');
     expect(w.t3.sent('t1').at(-1)).toStartWith('Docket is waiting for');
   });
 

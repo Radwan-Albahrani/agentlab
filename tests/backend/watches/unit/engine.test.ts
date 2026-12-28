@@ -24,6 +24,7 @@ import { openMigrated } from '#tests/support/migrated.ts';
 import { testCtx, within, type TestCtx } from '#tests/support/accounts/agent.ts';
 import { APPROVAL_REQUIRED, checksRoot } from '@agentlab/t3';
 import type { Pending, WatchChats } from '#backend/src/features/watches/utils/chats.ts';
+import type { Waiting } from '@agentlab/core/bridge';
 import * as engine from '#backend/src/features/watches/utils/engine.ts';
 import type { FixRuns, FixStart, ReviewAsk, RunLook } from '#backend/src/features/watches/utils/fix-runs.ts';
 import * as jobs from '#backend/src/features/watches/utils/watch-jobs.ts';
@@ -153,6 +154,7 @@ interface FakeT3 {
   stopped: string[];
   gone: Set<string>; // archived or deleted: a send to one is refused
   order: string[]; // what the watch's own chat was told, in order: "standard" (its model set), "send"
+  waiting: () => Waiting | null; // what a chat with nothing running waits on
   answer: unknown;
   requests: Pending[];
   holds: boolean; // T3 takes the runtime mode back to approval-required when asked
@@ -285,6 +287,7 @@ function fakeT3(state: string): { t3: FakeT3; chats: WatchChats; stop: (thread: 
     stopped: [],
     gone: new Set(),
     order: [],
+    waiting: () => null,
     answer: { claims: [] },
     requests: [],
     holds: true,
@@ -430,6 +433,7 @@ function setup(): Rig {
     },
     running: () => Promise.resolve(false),
     runs: () => Promise.resolve({ going: [], last: 'completed', ended: 0, restarted: 0 }),
+    waiting: () => Promise.resolve(fake.t3.waiting()),
     stop: (thread) => {
       fake.stop(thread);
       return Promise.resolve();
@@ -891,6 +895,33 @@ describe('a PR watch', () => {
     test('a helper that ends without waking the chat gets it one reminder, then the failure', async () => {
       const { id, nudges } = await handedOn(3, 30 * SECOND_MS, false);
       expect([state(id), nudges]).toEqual(['needs_you', 1]);
+    });
+
+    test('a chat that waits for something is neither reminded nor timed out, and says for what', async () => {
+      let polls = 0;
+      let path = '';
+      const { id, step } = await reminded(() => ({ running: false, ended: true }));
+      const send = rig.d.chats.send.bind(rig.d.chats);
+      rig.d.chats.send = (thread, message) => {
+        path = /(\/\S+\/watch-[^\s]+\/[\w.-]+\.json)/.exec(message)?.[1] ?? path;
+        return send(thread, message);
+      };
+      const start = rig.d.chats.start.bind(rig.d.chats);
+      rig.d.chats.start = (project, title, message, tier) => {
+        path = /(\/\S+\/watch-[^\s]+\/[\w.-]+\.json)/.exec(message)?.[1] ?? path;
+        return start(project, title, message, tier);
+      };
+      rig.t3.waiting = () => {
+        rig.ctx.clock += 10 * MINUTE_MS; // far past the exploration's 15 minutes
+        if (++polls === 5) {
+          mkdirSync(join(path, '..'), { recursive: true });
+          writeFileSync(path, JSON.stringify(PLAN));
+        }
+        return { kind: 'background', label: 'the phone tests', since: rig.ctx.clock };
+      };
+      await step();
+      expect([state(id), rig.sent.filter((m) => m.includes('is waiting for')).length]).toEqual(['validating', 0]);
+      expect(row(id).log.map((l) => l.what)).toContain('waiting for the phone tests');
     });
 
     test('a helper still working past the cap is stopped with its chat', async () => {

@@ -135,6 +135,8 @@ export const ReviewEntry = z.preprocess(
     title: z.string().optional(),
     state: ReviewStateZ.optional(),
     wait: Wait.optional(), // while it waits: why and since when
+    on: z.string().optional(), // while it reviews: what its quiet chat waits for
+    on_long: z.boolean().optional(), // the owner heard that this wait is long
     asked: Spot.optional(),
     for: z.array(Asker).optional(),
     by_owner: z.boolean().optional(), // the owner asked for it or approved it: the Reviews switch never turns it down

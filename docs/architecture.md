@@ -1416,9 +1416,18 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   run that asked something, and takes a run in review, or before or at its merge, back to work: the review is ended (the
   companion's hand-over withdrawn, the agent's own review chat stopped), a merge still waiting is dropped, and the change
   is reviewed again before anything merges. A message the owner types in the work chat does the same.
-- **A chat that waits on its own work.** A chat that ends its turn with a command in the background (T3's
-  `pendingBackgroundTasks`) or a helper T3 has no result of yet (also between two turns of its own) counts as working: no reminder, no question, until `STALL_MS`
-  passes with nothing shown. A run that asked its owner goes on by itself once the chat hands its file over.
+- **A chat that waits is never failed.** One reading, `waitingOn` in `packages/t3/src/db/waiting.ts`, says whether a
+  quiet chat still waits, on what and since when: a question or approval open to a person, a queued or held message, a
+  usage limit until its reset, a run a restart cut that T3 carries on, a helper still working or between its turns (at any
+  depth, also on a linked machine), a background command it waits on (not a server left running), a pull request T3
+  watches, or a scheduled task that comes back to it. A wait that can't come back stops counting: each kind has a longest
+  time, and a helper on a machine unlinked or unreached for an hour is not counted. Every feature that would remind,
+  fail, time out, settle or clean up a quiet chat asks it first (reviews, companion tasks, mentions, watches, Docket
+  runs, chat settling, chat retention and worktrees); while it waits their time limits pause, and the card or status line
+  says what it waits for. After a long wait the owner gets one note that nothing failed. A chat that ended with nothing
+  pending gets the one reminder and then fails with the reason. A review marked failed whose verdict later reaches GitHub
+  comes back by itself. A check that could not be made (T3 or a channel not there yet) is never told as a failure. A run
+  that asked its owner goes on by itself once the chat hands its file over.
 - **Other rules of a run.** An owner's stop of a run's chat in T3 is final: the run holds until they Nudge, Resume or
   Stop it, and stopping a run withdraws its companion review: one not taken yet is never reviewed, one queued is
   dropped, one running is stopped. A PR whose head the companion already reviewed keeps that verdict: neither the run

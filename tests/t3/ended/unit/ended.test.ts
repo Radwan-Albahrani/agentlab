@@ -83,7 +83,7 @@ describe('a turn as a read shows it', () => {
     continuation: false,
     byOwner: false,
     going: [],
-    awaiting: false,
+    waiting: null,
     activity: START - s(5),
     gone: '',
     ...over,

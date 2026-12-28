@@ -29,13 +29,14 @@ import { fromRun } from './limits.ts';
 import { NATIVE_AGENT, subagentBusy } from './subagents.ts';
 import { Message, Project, Request, Run, Thread, TurnItem } from './schema.ts';
 import { closedBy, settled } from './stopped.ts';
+import { waitingOn } from './waiting.ts';
 
 type Json = Record<string, unknown>;
 
 export type { Snapshot };
 
 // What snapshotIn reads; the rest of a Snapshot is judged from it (chatSnapshot).
-type Read = Omit<Snapshot, 'last_cut' | 'interrupted_cut' | 'error' | 'limit' | 'closed'>;
+type Read = Omit<Snapshot, 'last_cut' | 'interrupted_cut' | 'error' | 'limit' | 'closed' | 'waiting'>;
 
 // A worker chat of a lead: [thread id, title, updated_at, has an open run].
 export type Child = [string, string | null, string | null, boolean];
@@ -286,6 +287,7 @@ function chatSnapshot(
       error,
       limit: ended ? fromRun(error, [yield* lastAnswer(db, tid)], stopped) : [false, null],
       closed: yield* closedIn(db, tid),
+      waiting: read.running ? null : yield* waitingOn(db, tid, { now, restart }),
     };
   });
 }

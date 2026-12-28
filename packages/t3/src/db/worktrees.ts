@@ -20,6 +20,7 @@ import {
 } from './index.ts';
 import { ProviderThread, Run, Thread } from './schema.ts';
 import { limited } from './stopped.ts';
+import { PULL_MS, waitingOn } from './waiting.ts';
 
 export const PAUSED_MS = 7 * DAY_MS; // a chat a usage limit stopped this recently goes on after the reset
 
@@ -122,11 +123,13 @@ export function worktrees(db: T3, now: number = Date.now()): Effect.Effect<Map<s
       const live = (run?.unfinished ?? 0) > 0 || paused.has(thread);
       const settled = epochMs(payload['settledAt']);
       const unsettled = epochMs(payload['unsettledAt']);
-      const ended =
-        epochMs(deleted ?? payload['deletedAt']) ||
-        epochMs(payload['archivedAt']) ||
+      const closed = epochMs(deleted ?? payload['deletedAt']) || epochMs(payload['archivedAt']);
+      let ended =
+        closed ||
         (settled > unsettled ? settled : 0) ||
         (!settled && !unsettled ? epochMs(run?.ended ?? payload['updatedAt']) : 0);
+      // a chat that waits for something keeps its worktree, however long ago its turn ended
+      if (!closed && ended && now - ended < PULL_MS && (yield* waitingOn(db, thread, { now }))) ended = 0;
       if (live || !ended) use.done = null;
       else if (use.done !== null) use.done = Math.max(use.done, ended);
       if (live) use.running = true;

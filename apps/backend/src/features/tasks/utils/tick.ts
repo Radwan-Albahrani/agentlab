@@ -1,5 +1,6 @@
 // Following a task's turn: each pass looks at what T3 says of its chat and carries the turn on, posts what the agent
 // asks and reaches, and ends the turn when the chat's run is over.
+import { longWaitNote, waitedLong, waitingWords, type Waiting } from '@agentlab/core/bridge';
 import { mins } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { MINUTE_MS, SECOND_MS, epochMs, stamp } from '@agentlab/platform/utils/time';
@@ -8,12 +9,14 @@ import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { now } from '@/core/utils/clock.ts';
 import { FOLLOW_FOR_MS, followed } from './follow.ts';
 import { finishTurn, held } from './finish.ts';
-import { config, conversations, errands, log } from './host.ts';
+import { COMP, config, conversations, errands, log } from './host.ts';
+import * as ledger from './ledger.ts';
 import * as machine from './lifecycle.ts';
 import * as nudge from './nudge.ts';
 import { isReview, postLine, quiet, setLine, THINKING } from './lines.ts';
 import { closeLine, howToAnswer, questionText, reply, workingLine } from './progress.ts';
 import type { Json, Task } from './shapes.ts';
+import { keyOf, reviewOf } from './state.ts';
 import { endClosed, heldLine, holdForLimit, holdForSignIn, retryTransient, sayLine, unpause } from './waits.ts';
 
 export const LINE_STALE_MS = 5 * MINUTE_MS; // how long a turn's line may stand unchanged before the watchdog says what is going on
@@ -102,6 +105,11 @@ export async function tick(task: Task): Promise<void> {
     return;
   }
   if (machine.paused(task)?.why === 'slot') return; // held over "Reviews at a time": the reviews pass resumes it
+  const waiting = holdingFor(task, s);
+  if (waiting) {
+    await waits(task, waiting, at);
+    return;
+  }
   if (!task.quiet_since) task.quiet_since = at;
   if (task.workers_said && at - task.quiet_since < config.SETTLE_MS) return; // orchestrators may start more workers
   if (handingOn(task, s, at) || awaitingRun(machine.nudgedAt(task) || undefined, s, at)) return;
@@ -114,6 +122,35 @@ export async function tick(task: Task): Promise<void> {
     if (!machine.running(task)) return; // stopped while the follow-up was on its way: the turn already ended
   }
   await finishTurn(task, s);
+}
+
+// What the turn waits on while its chat is quiet, so that nothing is owed to it yet; null once it has delivered. A
+// question, a usage limit and a restart's cut have their own handling.
+export function holdingFor(task: Task, s: t3.Snapshot): Waiting | null {
+  const waiting = s.waiting;
+  if (!waiting || ['question', 'limit', 'restart'].includes(waiting.kind)) return null;
+  const delivered =
+    ledger.handedOver(task, machine.audience(task)) ||
+    Boolean(ledger.declined(task)) ||
+    Boolean(reviewOf(task).published);
+  return delivered ? null : waiting;
+}
+
+// No reminder, no end, no time limit while it waits: its line says for what, and after a long wait says so once.
+async function waits(task: Task, waiting: Waiting, at: number): Promise<void> {
+  task.quiet_since = 0;
+  unpause(task);
+  if (quiet(task)) return; // a review says it on its card (features/reviews)
+  const long = waitedLong(waiting, at);
+  const words = waitingWords(waiting);
+  const line = long ? longWaitNote(waiting) : words.charAt(0).toUpperCase() + words.slice(1);
+  if (line === task.last_status) return;
+  task.line ??= await postLine(conversations.progress(task), THINKING);
+  await setLine(task, 'waiting…', line);
+  Object.assign(task, { last_status: line, last_status_at: at });
+  if (long) {
+    COMP.event('trace', `Still ${words}: ${(task.title || '').slice(0, 80)}`, { task: keyOf(task), detail: line });
+  }
 }
 
 // The T3 chat was renamed (by the agent or in T3): its thread takes the new title. A review's thread is its batch's and a

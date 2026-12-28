@@ -326,7 +326,10 @@ export class FakeT3 {
       continuation: newest?.continuation ?? false,
       byOwner: newest?.byOwner ?? false,
       going,
-      awaiting: !going.length && newest?.status === 'completed' && this.background.has(thread),
+      waiting:
+        !going.length && newest?.status === 'completed' && this.background.has(thread)
+          ? { kind: 'background' as const, label: 'a background command', since: newest.ended }
+          : null,
       activity,
       gone: chat.gone,
     };
