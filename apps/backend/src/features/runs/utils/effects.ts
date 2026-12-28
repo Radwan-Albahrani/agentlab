@@ -485,10 +485,11 @@ function startReview(
         f.reviewStart = { key: row.key, head };
       }).pipe(Effect.ignore);
     }
-    if (pr && d.hasBot() && run.facts.reviewBy !== 'agent') {
-      const id = reviewId(runId, ctx);
+    const reviews = yield* ReviewsService;
+    const id = reviewId(runId, ctx);
+    // each review is the companion's first; the agent's own chat does only the one the companion refused or was late for
+    if (pr && d.hasBot() && (yield* reviews.get(id))?.state !== 'refused') {
       const kept = yield* keptReview(run.facts);
-      const reviews = yield* ReviewsService;
       yield* reviews.handOver(
         { id, runId, kind: 'review', repo: pr.repo, number: pr.number, state: 'open', createdMs: now },
         kept,
