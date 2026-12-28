@@ -382,7 +382,8 @@ describe('phone claims', () => {
       'adb -s <serial>',
       'android-emulator build-lock',
       'android-emulator give <serial>',
-      'mkdir /tmp/phone-qa', // the older agentlab's way
+      'mkdir /tmp/phone-qa-1', // the older agentlab's way
+      'no reason to wait',
       'never one that was there before',
       '(agentlab:review)',
       'orchestration_v2_projection_subagents',

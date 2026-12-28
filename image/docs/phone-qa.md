@@ -39,9 +39,12 @@ It sees only your message and its own machine, so the message has all of this:
   a Metro port of your own, and run a Gradle build as `android-emulator build-lock <command>`. At the end run
   `android-emulator give <serial>`, with the serial written out. A repository's own QA kit may start its phones itself
   instead, on ports and names of its own."
-- "Only if `take` is not a command there (an older agentlab): `mkdir /tmp/phone-qa` takes the machine's phone, wait
-  while that fails (a folder older than an hour was left behind, so remove it), start an emulator of your own, and at
-  the end stop only that one and `rmdir /tmp/phone-qa`."
+- "Only if `take` is not a command there (an older agentlab): up to three phone runs at a time, each with an emulator,
+  AVD name and ports of its own. Take the first place that `mkdir /tmp/phone-qa-1`, `-2` or `-3` gives you, once 10 GB
+  is free inside the container's limit (`memory.max` less `memory.current` plus `inactive_file` of `memory.stat`, in
+  `/sys/fs/cgroup`). Someone else's running emulator is no reason to wait. Only while all three are taken or memory is
+  short, try again every few seconds, preparing the rest meanwhile (a folder older than two hours was left behind, so
+  remove it). At the end stop only your emulator and `rmdir` your place."
 - "Test on a phone made for this run (an emulator of its own), never one that was there before: its apps, data,
   sign-ins and snapshots are someone's. Never uninstall, clear or replace an app you did not install. Undo what you
   changed on the machine, such as a blocked network, before you stop the emulator."
