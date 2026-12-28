@@ -828,7 +828,7 @@ describe('jobs the memory guard ended', () => {
     expect(await check(fake.host, NO_MEMORY, t + MINUTE_MS)).toEqual([]); // the same incident
     expect(told()).toHaveLength(2);
     expect(told()[1]?.text).toContain('ended `bun sync.ts` again');
-    expect(told()[1]?.text).toContain('Do not run it again as it is');
+    expect(told()[1]?.text).toContain('Do not run it again while other heavy jobs run');
 
     for (let m = 2; m < 10; m++) expect(await check(fake.host, NO_MEMORY, t + m * MINUTE_MS)).toEqual([]);
     expect(load(fake.host).machines['memory:job:sara']).toBeUndefined();

@@ -60,8 +60,8 @@ export function jobText(k: JobKill, again: boolean): string {
     `Notice from agentlab: the memory guard ended \`${k.command}\`${again ? ' again' : ''}: ${reason(k)}. ` +
     '`docker run --memory` does not limit anything inside an agent. ' +
     (again
-      ? 'Do not run it again as it is: first fix its memory use (stream, work in batches, stop a loop that never ends).'
-      : 'Fix its memory use (stream, work in batches, stop a loop that never ends) before you run it again.')
+      ? 'Do not run it again while other heavy jobs run. If it was the only one, first fix its memory use (stream, work in batches, stop a loop that never ends).'
+      : 'If it is a normal check, run it again by itself, with nothing else heavy running. If not, first fix its memory use (stream, work in batches, stop a loop that never ends).')
   );
 }
 

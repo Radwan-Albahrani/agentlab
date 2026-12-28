@@ -43,7 +43,7 @@ function addProcess(p: Process, group = AGENT): void {
   writeFileSync(join(cg(group), 'cgroup.procs'), `${p.pid}\n`, { flag: 'a' });
 }
 
-function group(name: string, { current = 10 * GIB, max = 18 * GIB, full = 0 } = {}): void {
+function group(name: string, { current = 16 * GIB, max = 18 * GIB, full = 0 } = {}): void {
   mkdirSync(cg(name), { recursive: true });
   writeFileSync(join(cg(name), 'memory.stat'), `anon ${current}\nfile ${max - current}\n`);
   writeFileSync(join(cg(name), 'memory.max'), `${max}\n`);
@@ -115,7 +115,7 @@ describe('the per-job cap', () => {
   });
 
   test('a session over it is ended as one, its processes summed; others and protected ones are left', () => {
-    group(AGENT, { current: 9 * GIB });
+    group(AGENT);
     // the tool call: a shell and two processes, together over 6 GiB
     addProcess({ pid: 10, sid: 10, comm: 'bash', argv: ['/bin/bash', '-c', 'bun run check'] });
     addProcess({
@@ -142,6 +142,58 @@ describe('the per-job cap', () => {
       },
     ]);
     expect(Number(records()[0]?.['bytes'])).toBeGreaterThan(7 * GIB);
+  });
+
+  describe('auto, which only ends a job when memory is short', () => {
+    const lint = (): void => {
+      addProcess({ pid: 10, sid: 10, gb: 8 });
+      addProcess({ pid: 20, sid: 20, gb: 7 });
+    };
+    const available = (gb: number): void => {
+      writeFileSync(
+        join(proc(), 'meminfo'),
+        `MemTotal: ${32 * 1024 * 1024} kB\nMemAvailable: ${gb * 1024 * 1024} kB\n`,
+      );
+    };
+
+    test('leaves a big job alone while there is room; a set size is a hard limit', () => {
+      group(AGENT, { current: 15 * GIB });
+      available(8);
+      lint();
+      expect(signalled(run('tick'))).toEqual([]);
+      expect(signalled(run('tick', { JOB_MEMORY: String(6 * GIB) })).sort()).toEqual([
+        'kill -TERM 10',
+        'kill -TERM 20',
+      ]);
+    });
+
+    test('ends only the biggest, then looks again', () => {
+      group(AGENT);
+      lint();
+      const room = `printf 'anon ${8 * GIB}\n' >"$SLICE/${AGENT}/memory.stat"`;
+      expect(signalled(run(`end_over; ${room}; end_over`))).toEqual(['kill -TERM 10']);
+    });
+
+    test('counts shared memory, which cannot be given back either', () => {
+      group(AGENT, { current: 15 * GIB });
+      lint();
+      writeFileSync(join(cg(), 'memory.stat'), `anon ${15 * GIB}\nfile ${2 * GIB}\nshmem ${GIB}\n`);
+      expect(signalled(run('end_over'))).toEqual(['kill -TERM 10']);
+    });
+
+    test('is short too when the slice or the host is', () => {
+      group(AGENT, { current: 9 * GIB });
+      lint();
+      writeFileSync(join(slice(), 'memory.max'), `${20 * GIB}\n`);
+      writeFileSync(join(slice(), 'memory.stat'), `anon ${15 * GIB}\n`);
+      available(8);
+      expect(signalled(run('end_over'))).toEqual([]);
+      writeFileSync(join(slice(), 'memory.stat'), `anon ${18 * GIB}\n`);
+      expect(signalled(run('end_over'))).toEqual(['kill -TERM 10']);
+      writeFileSync(join(slice(), 'memory.stat'), `anon ${15 * GIB}\n`);
+      available(3);
+      expect(signalled(run('end_over'))).toEqual(['kill -TERM 20']);
+    });
   });
 
   test('nothing is walked or ended while the whole cgroup is under it, or with no cap', () => {
@@ -209,6 +261,21 @@ describe('stalls', () => {
     expect(out.indexOf('kill')).toBeGreaterThan(out.indexOf('two'));
     expect(signalled(out)).toEqual(['kill -TERM 20']);
     expect(records()).toMatchObject([{ why: 'stall', limit: 0 }]);
+  });
+
+  test('a small cgroup that waits for memory another filled does not pay for it', () => {
+    group(AGENT, { current: GIB, full: 60 });
+    addProcess({ pid: 10, sid: 10, gb: 0.1 });
+    group('docker-def456def456.scope', { current: 15 * GIB });
+    addProcess({ pid: 20, sid: 20, gb: 3 }, 'docker-def456def456.scope');
+    addProcess({ pid: 30, sid: 30, gb: 2 }, 'docker-def456def456.scope');
+    expect(signalled(run('tick; tick; tick'))).toEqual(['kill -TERM 20']);
+  });
+
+  test('a job too small to help is never ended for a stall', () => {
+    group(AGENT, { current: 3 * GIB, full: 60 });
+    addProcess({ pid: 10, sid: 10, gb: 0.01 });
+    expect(signalled(run('tick; tick; tick'))).toEqual([]);
   });
 
   test('one bad check is no stall', () => {
