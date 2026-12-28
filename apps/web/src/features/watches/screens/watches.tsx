@@ -46,6 +46,7 @@ import {
   Row,
   SkeletonRows,
   Status,
+  TextRow,
   AreaField,
   BodyField,
   FieldNote,
@@ -67,7 +68,7 @@ import {
 } from '@agentlab/ui';
 import { StageTrack } from '@/features/watches/components/StageTrack';
 import { copyText, useAct } from '@/shared/hooks/act';
-import { currentHit, leftSteps, openSteps } from '@agentlab/core/watch-rules';
+import { answerable, currentHit, leftSteps, openSteps } from '@agentlab/core/watch-rules';
 
 // The agent's PR watches, its owner's: a card per running watch, titled by its PR (its way to production as a track,
 // one line on how it is going and what needs the owner, each claim and each new issue as a row with its status, then
@@ -365,7 +366,9 @@ function WatchCard({
     setShown(true);
   };
   const issues = w.hits.filter((h) => !h.claim);
-  const doneSteps = w.steps.filter((s) => s.doneAt);
+  // an answered one stays in sight (what was decided, what became of it); one only marked done folds away
+  const answeredSteps = w.steps.filter((s) => s.doneAt && s.answer);
+  const doneSteps = w.steps.filter((s) => s.doneAt && !s.answer);
   const kept = w.claims.filter((c) => c.state !== 'set_aside');
   const asideKinds = [
     {
@@ -403,6 +406,9 @@ function WatchCard({
         />
         {leftSteps(w).map((s) => (
           <StepRows key={s.id} step={s} run={over ? undefined : run} />
+        ))}
+        {answeredSteps.map((s) => (
+          <DoneRows key={s.id} w={w} step={s} run={run} />
         ))}
         <StageTrack stages={stagesOf(w)} label={`#${w.number} on its way to production`} />
         {w.releasedAt > 0 && (
@@ -904,9 +910,14 @@ export function FixDetail({ hit }: { hit: WatchHit }) {
 
 type Step = Watch['steps'][number];
 
-// A step only a person can do: what, by when, its command to copy, and Done while the watch runs.
+// A step only a person can do: what, by when, its command to copy, and Done while the watch runs. One that is a decision
+// (or has no command, so may be one) is answered right here: its options, the recommended one first, or their own words.
 function StepRows({ step, run }: { step: Step; run?: Run }) {
-  const about = capitalize([dueLine(step.by), step.why].filter(Boolean).join(' · '));
+  const [typing, setTyping] = useState(false);
+  const options = step.decision?.options ?? [];
+  // the recommended option is marked below; here, why it is
+  const about = capitalize([dueLine(step.by), step.why, step.decision?.why].filter(Boolean).join(' · '));
+  const answer = (how: { option?: string; text?: string }) => run?.({ action: 'decide', step: step.id, ...how });
   return (
     <>
       <Row
@@ -930,7 +941,19 @@ function StepRows({ step, run }: { step: Step; run?: Run }) {
           render={press(() => void copyText(step.command, 'Command copied'))}
         />
       )}
-      {run && (
+      {run &&
+        options.map((o, i) => (
+          <Row
+            key={o.label}
+            icon={<GlyphTile icon={i ? 'arrow' : 'check'} tone={i ? undefined : 'accent'} />}
+            title={o.label}
+            detail={<Wraps>{i ? o.effect : `Recommended · ${o.effect}`}</Wraps>}
+            variant="action"
+            wrap
+            render={press(() => void answer({ option: o.label }))}
+          />
+        ))}
+      {run && !step.decision && (
         <Row
           icon={<GlyphTile icon="check" tone="accent" />}
           title="Mark done"
@@ -938,23 +961,68 @@ function StepRows({ step, run }: { step: Step; run?: Run }) {
           render={press(() => void run({ action: 'done', step: step.id }))}
         />
       )}
+      {run && answerable(step) && (
+        <Row
+          icon={<GlyphTile icon="chat" />}
+          title={step.decision ? 'Something else' : 'Answer'}
+          variant="action"
+          render={press(() => {
+            setTyping(!typing);
+          })}
+        />
+      )}
+      {run && typing && (
+        <TextRow
+          label="Your answer"
+          placeholder="What should happen instead?"
+          button="Send"
+          onSubmit={(text) => answer({ text })}
+        />
+      )}
     </>
   );
 }
 
+// What was answered and what became of it, with a way to change it while the watch runs.
+function answeredLine(step: Step): ReactNode {
+  const a = step.answer;
+  if (!a) return `Done ${ago(step.doneAt)}`;
+  return (
+    <Wraps>
+      {`You answered “${a.choice}” ${ago(step.doneAt)}`}
+      {a.state === 'doing' && (
+        <>
+          {' · '}
+          <Status tone="info" live>
+            Being done
+          </Status>
+        </>
+      )}
+      {a.state === 'done' && ` · Done: ${a.result}`}
+      {a.state === 'failed' && ` · Couldn’t do it: ${a.result}`}
+    </Wraps>
+  );
+}
+
 function DoneRows({ w, step, run }: { w: Watch; step: Step; run: Run }) {
+  const a = step.answer;
   return (
     <>
       <Row
-        icon={<GlyphTile icon="check" tone="ok" />}
+        icon={
+          <GlyphTile
+            icon={a?.state === 'failed' ? 'alert' : a?.state === 'doing' ? 'clock' : 'check'}
+            tone={a?.state === 'failed' ? 'warn' : a?.state === 'doing' ? 'info' : 'ok'}
+          />
+        }
         title={<Wraps>{step.text}</Wraps>}
-        detail={`Done ${ago(step.doneAt)}`}
+        detail={answeredLine(step)}
         wrap
       />
       {!watchOver(w) && (
         <Row
           icon={<GlyphTile icon="restart" />}
-          title="Not done yet"
+          title={a ? 'Change answer' : 'Not done yet'}
           variant="action"
           render={press(() => void run({ action: 'done', step: step.id, undo: true }))}
         />

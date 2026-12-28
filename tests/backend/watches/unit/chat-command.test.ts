@@ -376,6 +376,31 @@ test('a decision is asked in the owner’s own chat, not where the watch was ask
   expect(acted.at(-1)).toEqual({ id: 'w1', action: 'undo', hit: 'h1', by: 'the owner in Slack', approval: '' });
 });
 
+test('a step’s decision shows a button for each option; only the owner’s press answers it', async () => {
+  waiting = [
+    notice('n4', {
+      kind: 'released',
+      tone: 'ask',
+      text: '#7 is in production.',
+      owner: 'Your call: Remove them?',
+      buttons: [
+        { action: 'decide', label: 'Let them expire', hit: 'step-1', seen: 'Let them expire' },
+        { action: 'decide', label: 'Ask support', hit: 'step-1', seen: 'Ask support' },
+      ],
+    }),
+  ];
+  await watches.tick();
+  const card = JSON.stringify(cardOf(bot.messages.at(-1))?.blocks);
+  expect(card).toContain('"action_id":"watch_decide_0"');
+  expect(card).toContain('"value":"w1|step-1|Ask support"');
+  await click('watch_decide_1', 'U_COLLEAGUE');
+  expect(acted).toEqual([]);
+  await click('watch_decide_1');
+  expect(acted).toEqual([
+    { id: 'w1', action: 'decide', step: 'step-1', option: 'Ask support', by: 'the owner in Slack' },
+  ]);
+});
+
 test('Allow, Merge and Undo carry the approval their press came with; Not now and Stop need none', async () => {
   const at = { channel: 'C_TEAM', thread: '50.1' };
   await watches.pressed({ ...at, action: 'watch_confirm', value: 'w1|', approval: 'signed-1' });

@@ -8,11 +8,12 @@
 import { z } from 'zod';
 import { EpochMs } from './hub-parts.ts';
 import { call, Done } from './rpc.ts';
-import { MAX_EXTEND_HOURS, MAX_HOURS, MIN_HOURS, WATCH_STATES } from './watch-rules.ts';
+import { MAX_EXTEND_HOURS, MAX_HOURS, MAX_OPTIONS, MIN_HOURS, WATCH_STATES } from './watch-rules.ts';
 
 export {
   MAX_EXTEND_HOURS,
   MAX_HOURS,
+  MAX_OPTIONS,
   MIN_HOURS,
   WATCH_OVER,
   WATCH_STATES,
@@ -123,11 +124,11 @@ export const TONE_OF: Record<NoticeKind, NoticeTone> = {
 
 // What the owner may decide from a chat app (anything else is the hub's): a notice's buttons, and the Undo a companion
 // shows on its own reply to a Merge.
-export const BUTTON_ACTIONS = ['merge', 'undo', 'decline', 'confirm', 'stop'] as const;
+export const BUTTON_ACTIONS = ['merge', 'undo', 'decline', 'confirm', 'stop', 'decide'] as const;
 export const NoticeButton = z.object({
   action: z.enum(BUTTON_ACTIONS),
   label: z.string(),
-  hit: z.string().default(''), // a fix's hit, for merge and decline
+  hit: z.string().default(''), // a fix's hit, for merge and decline; the step, for decide (`seen`: the option's label)
   seen: z.string().default(''), // what an Allow or Merge shows, for its value (approval.ts buttonOf)
 });
 export type NoticeButton = z.infer<typeof NoticeButton>;
@@ -216,6 +217,15 @@ export const ActInput = z.discriminatedUnion('action', [
     undo: z.boolean().optional(),
     by: z.string().default(''),
   }),
+  // the owner's answer to a step: one of its options (by its label), or their own words
+  z.object({
+    id: z.string(),
+    action: z.literal('decide'),
+    step: z.string(),
+    option: z.string().min(1).max(100).optional(),
+    text: z.string().trim().min(1).max(2000).optional(),
+    by: z.string().default(''),
+  }),
   z.object({ id: z.string(), action: z.literal('confirm'), by: z.string().default(''), approval: Signed }),
   z.object({
     id: z.string(),
@@ -261,12 +271,39 @@ export type ClaimView = z.infer<typeof ClaimView>;
 
 export const FixPr = z.object({ repo: Repo, number: z.number().int(), url: z.string() });
 
+// A question only the owner can answer: 2 to 4 real options, the recommended one first.
+export const Decision = z.object({
+  options: z
+    .array(
+      z.object({
+        label: z.string(), // the button: a few words
+        effect: z.string(), // one short sentence of what happens then
+        work: z.boolean(), // the watch's chat has something to do when it is picked
+      }),
+    )
+    .min(2)
+    .max(MAX_OPTIONS),
+  why: z.string(), // why the first is recommended
+});
+export type Decision = z.infer<typeof Decision>;
+
+// What the owner answered, and what became of it.
+export const Answer = z.object({
+  choice: z.string(), // the option's label, or their own words
+  own: z.boolean(), // their own words, not an option
+  state: z.enum(['closed', 'doing', 'done', 'failed']), // closed: the answer needed nothing done
+  result: z.string(), // what the chat did, or why it couldn't
+  sent: z.boolean(), // the chat has it
+});
+export type Answer = z.infer<typeof Answer>;
+
 // What happens next with an issue: a person must do something (`you`) or nobody does, it goes on by itself.
 export const NextStep = z.object({
   who: z.enum(['you', 'nobody']),
-  text: z.string(), // starts with a verb for `you`; what happens by itself for `nobody`
+  text: z.string(), // starts with a verb for `you`, or is the decision's question; what happens by itself for `nobody`
   command: z.string(), // exact and copyable, '' for none
   by: EpochMs, // when it has to be done (or happens), 0 when it doesn't matter
+  decision: Decision.optional(),
 });
 export type NextStep = z.infer<typeof NextStep>;
 
@@ -278,8 +315,10 @@ export const Step = z.object({
   command: z.string(),
   why: z.string(),
   by: EpochMs,
-  doneAt: EpochMs, // when the owner said it is done, 0 while open
+  doneAt: EpochMs, // when the owner said it is done, or answered it; 0 while open
   doneBy: z.string(),
+  decision: Decision.optional(), // `text` is its question
+  answer: Answer.optional(), // what the owner answered (a decision, or any step with no command)
 });
 export type Step = z.infer<typeof Step>;
 

@@ -35,6 +35,25 @@ describe('what a triage hands over', () => {
       expect(cleanCommand(bad)).toBe('');
   });
 
+  test('a decision is kept with the recommended option first and no command; with one real option it is a plain step', () => {
+    const option = (label: string) => ({ label, effect: 'It happens.' });
+    const next = (options: unknown[], recommended = 'Keep') =>
+      issue({ next: { who: 'you', text: 'Keep them?', command: 'rm x', decision: { options, recommended, why: 'w' } } })
+        ?.next;
+    expect(next([option('Drop | all'), option('Keep'), option('Keep')])).toMatchObject({
+      command: '',
+      decision: {
+        why: 'w',
+        options: [
+          { label: 'Keep', effect: 'It happens.', work: true },
+          { label: 'Drop / all', effect: 'It happens.', work: true },
+        ],
+      },
+    });
+    expect(next([option('Keep')])).toMatchObject({ command: 'rm x', decision: undefined });
+    expect(next('none' as never)?.decision).toBeUndefined();
+  });
+
   test('a PR’s manual steps: at most five, one that does not parse left out', () => {
     const steps = (manual_steps?: unknown) => Handover.parse({ manual_steps }).manual_steps.map((s) => s.text);
     expect(steps()).toEqual([]);

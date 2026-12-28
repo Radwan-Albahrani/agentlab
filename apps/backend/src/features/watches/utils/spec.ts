@@ -3,7 +3,7 @@
 // show; a check's structured answer; and the agent's memory of what the owner approved before (the connectors a
 // repository's checks read, a release tool's exact call), so a later watch asks only about something new.
 import { clip, oneLine } from '@agentlab/core/text-rules';
-import { CHECK_VERDICTS, CLAIM_KINDS, Evidence, MAX_HOURS } from '@agentlab/core/watch';
+import { CHECK_VERDICTS, CLAIM_KINDS, Evidence, MAX_HOURS, MAX_OPTIONS } from '@agentlab/core/watch';
 import { z } from 'zod';
 
 export const MAX_CLAIMS = 6;
@@ -100,8 +100,30 @@ const words = (max: number) =>
     .transform((text) => clip(oneLine(text), max));
 const Command = z.string().catch('').default('').transform(cleanCommand);
 
+// A decision as a chat hands it over, the recommended option named by its label; kept with that one first. Anything that
+// isn't a real choice between options is none, so its step stays a plain one.
+// no "|" in a label: a chat button carries it in its value
+const Label = words(40).transform((l) => l.replaceAll('|', '/'));
+const Option = z.object({ label: Label, effect: words(160), work: z.boolean().catch(true).default(true) });
+const Choice = z
+  .object({ options: z.array(Option), recommended: Label, why: words(200) })
+  .transform(({ options, recommended, why }) => {
+    const real = options.filter((o, i) => o.label && options.findIndex((x) => x.label === o.label) === i);
+    const first = real.find((o) => o.label === recommended) ?? real[0];
+    if (!first || real.length < 2) return undefined;
+    return { options: [first, ...real.filter((o) => o !== first)].slice(0, MAX_OPTIONS), why };
+  })
+  .optional()
+  .catch(undefined);
+
+// A decision has no command: the owner picks, nothing is copied.
+const decided = <T extends { command: string; decision?: unknown }>(step: T): T =>
+  step.decision ? { ...step, command: '' } : step;
+
 // A step the PR itself says a person does after merge or deploy.
-const Manual = z.object({ text: words(200), command: Command, why: words(200), when: words(100) });
+const Manual = z
+  .object({ text: words(200), command: Command, why: words(200), when: words(100), decision: Choice })
+  .transform(decided);
 export type Manual = z.output<typeof Manual>;
 // Each read alone: one that doesn't parse is left out, never the rest.
 const ManualSteps = z
@@ -228,7 +250,12 @@ const When = z
   .default(0);
 
 // What happens next with an issue, as triage hands it over.
-const Next = z.object({ who: z.enum(['you', 'nobody']), text: words(200), command: Command, by: When });
+const Next = z
+  .object({ who: z.enum(['you', 'nobody']), text: words(200), command: Command, by: When, decision: Choice })
+  .transform(decided);
+
+// decision.json, what the watch's chat hands over once it acted on the owner's answer.
+export const Acted = z.object({ done: z.boolean(), result: words(400) });
 
 // triage.json, a wake's hand-over: one verdict for each issue it was given, by the ref the prompt names it with.
 export const Triage = z.object({

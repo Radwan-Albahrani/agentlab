@@ -1298,6 +1298,129 @@ for (const width of [390, 320])
     await stepShots(page, info, String(width));
   });
 
+// #400 asking a decision beside a plain step, then what was answered: one being done, one done, one it couldn't do
+async function decidingWatch(page: Page, answered: boolean) {
+  await page.route(/\/api\/agents\/admin\/watches$/, async (route) => {
+    const response = await route.fetch();
+    type Loose = { id?: string } & Record<string, unknown>;
+    const body = (await response.json()) as { watches: (Loose & { steps: Loose[] })[] };
+    const at = Date.now();
+    const w = body.watches.find((x) => x.id === 'w-watching');
+    const step = { hits: [], command: '', why: '', by: 0, doneAt: 0, doneBy: '' };
+    const said = (id: string, text: string, choice: string, state: string, result: string) => ({
+      ...step,
+      id,
+      text,
+      doneAt: at - 120_000,
+      doneBy: 'the owner',
+      answer: { choice, own: false, state, result, sent: true },
+    });
+    if (w)
+      w.steps = answered
+        ? [
+            said('a1', 'Remove the old uploads from the error tracker now?', 'Ask support', 'doing', ''),
+            said('a2', 'Keep the old board cache for another week?', 'Drop it', 'done', 'Turned the flag off.'),
+            said(
+              'a3',
+              'Raise the upload limit for every workspace?',
+              'Raise it',
+              'failed',
+              'It needs your yes to change a production setting.',
+            ),
+          ]
+        : [
+            {
+              ...step,
+              id: 'd1',
+              text: 'Remove the old uploads from the error tracker now?',
+              decision: {
+                why: 'The tracker removes them by itself after 30 days.',
+                options: [
+                  { label: 'Let them expire', effect: 'Nothing is done; they are gone in 30 days.', work: false },
+                  { label: 'Ask support', effect: 'An issue is filed to have them removed now.', work: true },
+                ],
+              },
+            },
+            { ...step, id: 's1', text: 'Run the backfill for the last 30 days', command: COMMAND },
+          ];
+    await route.fulfill({ response, json: body });
+  });
+}
+
+async function decisionShots(page: Page, info: TestInfo, tag: string) {
+  const errors = await guard(page);
+  await asksAll(page);
+  const acted: unknown[] = [];
+  await page.route(/\/api\/agents\/admin\/watches\/act$/, async (route) => {
+    acted.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ok: true, message: '(test) not sent' } });
+  });
+  const fits = async () => {
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      page.viewportSize()?.width ?? 0,
+    );
+  };
+  const shot = async (name: string) => {
+    await fits();
+    if (shots) await card(page, 400).screenshot({ path: shotName(info, `/agents/admin#${name}-${tag}`) });
+  };
+  await decidingWatch(page, false);
+  await page.goto('/agents/admin#watches');
+  await settled(page);
+  const watch = card(page, 400);
+  await expect(watch).toContainText('Needs you');
+  await expect(watch).toContainText('The tracker removes them by itself after 30 days.');
+  await expect(watch.getByRole('button', { name: /^Let them expire\s*Recommended/ })).toBeVisible();
+  await expect(watch.getByRole('button', { name: 'Mark done' })).toHaveCount(1);
+  await shot('decision');
+  await watch.getByRole('button', { name: 'Something else' }).click();
+  await watch.getByRole('textbox', { name: 'Your answer' }).fill('Wait a week, then ask their support to remove them.');
+  await shot('decision-else');
+  const size = page.viewportSize();
+  if (size && size.width < 500) {
+    // the keyboard up: the layout is as short as a phone with it, the box and Send still in reach
+    await page.setViewportSize({ width: size.width, height: 400 });
+    const send = watch.getByRole('button', { name: 'Send' });
+    await send.scrollIntoViewIfNeeded();
+    await expect(send).toBeInViewport();
+    if (shots) await page.screenshot({ path: shotName(info, `/agents/admin#decision-keyboard-${tag}`) });
+    await page.setViewportSize(size);
+  }
+  await watch.getByRole('button', { name: 'Send' }).click();
+  await watch.getByRole('button', { name: /^Ask support/ }).click();
+  await expect.poll(() => acted.length).toBe(2);
+  expect(acted).toEqual([
+    expect.objectContaining({
+      action: 'decide',
+      step: 'd1',
+      text: 'Wait a week, then ask their support to remove them.',
+    }),
+    expect.objectContaining({ action: 'decide', step: 'd1', option: 'Ask support' }),
+  ]);
+  await page.unroute(/\/api\/agents\/admin\/watches$/);
+  await decidingWatch(page, true);
+  await page.reload();
+  await settled(page);
+  await expect(watch).toContainText('Being done');
+  await expect(watch).toContainText('Done: Turned the flag off.');
+  await expect(watch).not.toContainText('Needs you');
+  await shot('decision-answered');
+  await watch.getByRole('button', { name: 'Change answer' }).first().click();
+  await expect.poll(() => acted.length).toBe(3);
+  expect(acted[2]).toEqual(expect.objectContaining({ action: 'done', step: 'a1', undo: true }));
+  expect(errors).toEqual([]);
+}
+
+test('PR watches: a decision is answered where it is asked, and shows what became of it', async ({ page }, info) => {
+  await decisionShots(page, info, 'desktop');
+});
+
+for (const width of [390, 320])
+  test(`PR watches on a phone at ${width}: a decision and its answers fit @phone`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 700 });
+    await decisionShots(page, info, String(width));
+  });
+
 test('PR watches: none yet says what a watch is and how to start one @one-theme', async ({ page }, info) => {
   const errors = await guard(page);
   await asksAll(page);

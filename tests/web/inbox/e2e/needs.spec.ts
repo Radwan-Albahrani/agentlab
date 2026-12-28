@@ -166,6 +166,64 @@ test('opening a notice reads it; on a desktop its hover marks it read or unread 
   await expect.poll(() => asked.at(-1)).toEqual({ path: '/api/docket/read-inbox', body: {} });
 });
 
+for (const phone of [false, true])
+  test(`a watch’s decision is answered on its row${phone ? ' on a phone @phone' : ''}`, async ({ page }, info) => {
+    await guard(page);
+    const question = 'Remove the old uploads from the error tracker now?';
+    const act = '/api/agents/admin/watches/act';
+    const pick = (option: string, primary: boolean) => ({
+      type: 'post',
+      label: option,
+      url: act,
+      icon: null,
+      body: { id: 'w1', action: 'decide', step: 'd1', option },
+      confirm: null,
+      primary,
+    });
+    await overviewWith(page, (d) => {
+      d.needs = [
+        {
+          key: question,
+          tone: 'warn',
+          icon: 'eye',
+          badge: 'question',
+          actor: null,
+          ref: '',
+          title: question,
+          detail:
+            '#400 in acme/shop: Let them expire is recommended. The tracker removes them by itself after 30 days.',
+          since: Date.now() - 60_000,
+          actions: [pick('Let them expire', true), pick('Ask support', false)],
+          dismiss: null,
+          notice: null,
+          count: 1,
+          to: '/agents/admin#watches',
+          who: '',
+          companion: null,
+        },
+      ];
+    });
+    const acted: unknown[] = [];
+    await page.route(/\/api\/agents\/admin\/watches\/act$/, async (route) => {
+      acted.push(route.request().postDataJSON());
+      await route.fulfill({ json: { ok: true, message: 'Answered: Ask support. Doing it now.' } });
+    });
+    for (const width of phone ? [390, 320] : [1440]) {
+      await page.setViewportSize({ width, height: phone ? 700 : 900 });
+      await page.goto('/');
+      await settled(page);
+      await expect(page.getByRole('main')).toContainText(question);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      const button = page.getByRole('main').getByRole('button', { name: 'Ask support' });
+      await button.scrollIntoViewIfNeeded();
+      if (phone) expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+      if (shots) await page.screenshot({ path: `${shots}/needs-decision-${width}-${info.project.name}.png` });
+    }
+    await page.getByRole('main').getByRole('button', { name: 'Ask support' }).click();
+    await expect.poll(() => acted.length).toBe(1);
+    expect(acted).toEqual([{ id: 'w1', action: 'decide', step: 'd1', option: 'Ask support' }]);
+  });
+
 test('a notice swiped right by a finger is read (intercepted) @phone @one-theme', async ({ page }) => {
   await guard(page);
   const asked = await notices(page);

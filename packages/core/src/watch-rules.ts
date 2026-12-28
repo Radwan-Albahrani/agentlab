@@ -96,6 +96,11 @@ export function claimStanding(w: StandingFacts, claim: Claimed, now: number): St
   return (hit && hitStanding(w, hit, now, claim.checkedAt)) ?? 'broken';
 }
 
+export const MAX_OPTIONS = 4; // of one decision
+
+// A step the owner may answer: a decision, or one with no command (it may be a question in words).
+export const answerable = (s: { command: string }): boolean => !s.command;
+
 // How long a watch is asked to check production after its release, in hours (extending it has no limit).
 export const MIN_HOURS = 1;
 export const MAX_HOURS = 24;

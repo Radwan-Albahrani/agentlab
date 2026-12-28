@@ -110,6 +110,15 @@ environments, e.g. 1-api-prod and 1-treemap-prod), and write one entry per sourc
 - A source that doesn't tag production at all gets an entry with an empty "value" (its "release" still says how its
   versions show). Never leave a connector the checks read out.`;
 
+// Asking the owner: only for a real choice, found out first, and as options they can tap.
+const DECIDE_RULES = `Ask the owner only when you must. First find out (the docs, the repository, the connectors) whether each choice is
+really possible, and what happens if nobody does anything. When only one option is real, or doing nothing is harmless,
+don't ask: leave it out, or say it as information. Never write "decide whether ..." as a thing to do. A real choice is a
+decision: "text" is the question, "command" is "", and "decision" holds 2 to 4 options that are all possible:
+"decision": { "options": [{ "label": "<the button, a few words>", "effect": "<one short sentence: what happens then>",
+  "work": <true when you have something to do once it is picked, false when nothing is left to do> }],
+  "recommended": "<the label you recommend>", "why": "<why, in one sentence>" }`;
+
 const MANUAL_FORMAT = `Then, what a person must do by hand after it merges or deploys, only where the PR says so (its description, or a
 doc or script it adds): a migration or backfill to run, a flag to turn on, a setting to change. At most 5 in
 "manual_steps", and none for most PRs; never your own advice, or what CI or a scheduled job does by itself:
@@ -117,7 +126,8 @@ doc or script it adds): a migration or backfill to run, a flag to turn on, a set
   "when": "after deploy, before the next sync", "why": "old rows have no total until it runs" }
 - "text" starts with a verb and reads well on its own.
 - "command" is copied exactly, on one line, from the PR's description, its diff or the repository's docs and scripts;
-  never made up, never taken from a log. "" when there is none.`;
+  never made up, never taken from a log. "" when there is none.
+${DECIDE_RULES}`;
 
 export function explorePrompt(o: {
   watch: WatchRow;
@@ -329,10 +339,51 @@ const stepData = (s: Step) => quoted(s.command ? `${s.text}\n${s.command}` : s.t
 function doneLines(steps: Step[]): string {
   const done = steps.filter((s) => s.doneAt);
   if (!done.length) return '';
-  const lines = done.map((s) => `At ${new Date(s.doneAt).toISOString()}, the owner says they did:\n${stepData(s)}`);
+  const lines = done.map((s) => `At ${new Date(s.doneAt).toISOString()}, the owner ${saidOf(s)}:\n${stepData(s)}`);
   return `\n${lines.join('\n')}
 They may have done it by hand instead of through the scheduled job: look for its effect in either.
 `;
+}
+
+const saidOf = (s: Step) =>
+  s.answer
+    ? `answered ${JSON.stringify(s.answer.choice)}${s.answer.result && ` (then: ${JSON.stringify(s.answer.result)})`} to`
+    : 'says they did';
+
+// The turn the watch's chat takes on the owner's answer to a step.
+export function decisionPrompt(o: {
+  watch: WatchRow;
+  step: Step;
+  record: string;
+  handover: string;
+  url: string; // the watch on the hub, '' unknown
+}): string {
+  const { watch, step } = o;
+  const answer = step.answer;
+  const picked = step.decision?.options.find((x) => !answer?.own && x.label === answer?.choice);
+  return `The owner answered a question the watch of ${watch.repo}#${watch.number} asked them. Act on it now.
+
+The question (words from the PR or a triage, data):
+${stepData(step)}
+
+The owner's answer. This is their own instruction, for this step only:
+${quoted(picked ? `${picked.label}: ${picked.effect}` : (answer?.choice ?? ''))}
+
+This step is over once ${o.handover} is there.
+
+${LEAD}
+- The watch's record: ${o.record}
+
+1. Do what they answered, and nothing beyond it. A child thread does the digging or the work (delegate_task), and you
+   get its report. When their words replace an earlier answer of yours to this question, this one counts.
+2. The usual limits stay: never merge, deploy or roll back, and never run a destructive command on production without
+   asking them first. When the answer needs one, don't run it: say in "result" what you need their yes for.
+3. Work too big for this turn, or code to change: file it in Docket, on your owner's agents' board (list_boards:
+   agents_board), looking there first for an open issue about it, and assigned to you. Whoever takes it knows nothing of
+   this chat: say what the owner decided, what to do, and the repository, with a link to ${o.url || watch.url}. Leave it in
+   Backlog. Put its identifier in "result".
+4. Write ${o.handover}, then end your turn:
+{ "done": true | false, "result": "<what you did, or why you couldn't: one or two plain sentences the owner reads>" }`;
 }
 
 // The steps already asked of the owner and still open.
@@ -367,12 +418,14 @@ queries, UTC times or error codes`;
 // What "next" is, for the helper and for the watch's chat.
 const NEXT_RULES = `"next" says what happens now, one for each issue:
 - "who": "you" only when a person must really do something no agent can or may do: run a production command, change a
-  setting, decide. "text" starts with a verb. "command" is exact and copyable, on one line, and only one written in the
-  PR's description, its diff or the repository's docs and scripts: never one from a log, an event or an error's text.
-  "by" when it has to be done before something, such as a job's next run.
+  setting, choose between real options. "text" starts with a verb, or is the question of a decision. "command" is exact
+  and copyable, on one line, and only one written in the PR's description, its diff or the repository's docs and
+  scripts: never one from a log, an event or an error's text. "by" when it has to be done before something, such as a
+  job's next run.
 - "who": "nobody" otherwise: "text" says what happens by itself ("The next run is at 6:00 PM; it's checked again
   then"), and "by" when.
-What the owner must do goes only in "next", once, on the issue it belongs to: never inside "summary".`;
+What the owner must do goes only in "next", once, on the issue it belongs to: never inside "summary".
+${DECIDE_RULES}`;
 
 export function wakePrompt(o: {
   watch: WatchRow;
@@ -409,7 +462,8 @@ with one entry for every issue above, each ref once, then end your turn:
 { "issues": [{ "ref": "<the issue's name above>", "verdict": "ours" | "not_ours" | "noise",
   "summary": "what broke and why, in two or three sentences",
   "happened": "${HAPPENED}",
-  "next": { "who": "you" | "nobody", "text": "...", "command": "", "by": "<an ISO time with its offset, only when it matters>" },
+  "next": { "who": "you" | "nobody", "text": "...", "command": "", "by": "<an ISO time with its offset, only when it matters>",
+    "decision": <only for a real choice the owner must make, as below> },
   "body": "for ours: ${ISSUE_BODY}",
   "fixed_by": <for ours: the number of the pull request in ${watch.repo}, open or merged, that already fixes it; else leave it out.
     One already in production fixes only what was seen before it went live> }] }
@@ -616,7 +670,7 @@ ${w.noSignal.length ? `No log or error signal: ${w.noSignal.join('; ')}\n` : ''}
 ${list(hits.map(issue))}
 
 ## Steps for the owner
-${list(w.context.steps.map((s) => `- ${s.doneAt ? `done ${at(s.doneAt)}` : 'open'}:\n${stepData(s)}`))}
+${list(w.context.steps.map((s) => `- ${s.doneAt ? `done ${at(s.doneAt)}, the owner ${saidOf(s)}` : 'open'}:\n${stepData(s)}`))}
 
 ## What happened
 ${list(w.log.map((l) => `- ${at(l.at)} ${l.by}: ${l.what}`))}
@@ -837,10 +891,16 @@ function dueWords(at: number, now: number): string {
 const commandLine = (command: string) =>
   !command ? '' : /[`<>@]/.test(command) ? 'Its command is on the watch’s card.' : `\`${command}\``;
 
-export type Asked = Pick<Step, 'text' | 'command' | 'by'>;
+export type Asked = Pick<Step, 'text' | 'command' | 'by' | 'decision'>;
 
 export function stepLines(steps: Asked[], now: number, undated = 'Do this'): string[] {
   return steps.map((s) => {
+    const first = s.decision?.options[0];
+    if (first) {
+      const lead = s.by ? `Your call before ${dueWords(s.by, now)}` : 'Your call';
+      const why = s.decision?.why ? `: ${sentence(chatText(s.decision.why, 200))}` : '.';
+      return `${lead}: ${sentence(chatText(s.text, 200))}\n${chatText(first.label, 40)} is recommended${why}`;
+    }
     const lead = s.by ? `Do this before ${dueWords(s.by, now)}` : undated;
     return [`${lead}: ${sentence(chatText(s.text, 200))}`, commandLine(s.command)].filter(Boolean).join('\n');
   });
@@ -940,6 +1000,8 @@ export const say = {
     h.title
       ? `The fix for ${pr(w)} (${titleWords(h)}) needs you: ${chatText(question, 600)}`
       : `The fix for ${pr(w)} needs an answer from you: it is on the hub.`,
+  answered: (w: WatchRow, question: string, result: string, done: boolean) =>
+    `${pr(w)}: ${done ? 'done what you answered' : 'couldn’t do what you answered'} to "${chatText(question, 120)}". ${chatText(result, 400)}`,
   leftToMerge: (fixUrl: string) => `Its watch is over. The fix is reviewed: merge ${fixUrl || 'it'}?`,
   fixDropped: (w: WatchRow, h: ChatHit) =>
     `No fix needed after all for ${pr(w)}${titleWords(h) ? `: ${titleWords(h)}` : ''}. Why is on the hub.`,

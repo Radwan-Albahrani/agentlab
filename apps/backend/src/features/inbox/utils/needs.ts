@@ -844,6 +844,7 @@ export interface WatchAsk {
   title: string;
   detail: string;
   fix?: { key: string; ref: string }; // a fix to merge
+  decision?: { step: string; options: string[] }; // answered right on its row, the recommended option first
   since: number;
 }
 
@@ -863,7 +864,13 @@ export function askedBy(agent: string, w: WatchView): WatchAsk[] {
       slot: `step/${s.id}`,
       told: JSON.stringify([w.id, s.id, s.command, s.text]),
       title: s.text,
-      detail: `#${w.number} in ${w.repo} has a step only you can do.`,
+      ...(s.decision
+        ? {
+            detail:
+              `#${w.number} in ${w.repo}: ${s.decision.options[0]?.label} is recommended. ${s.decision.why}`.trim(),
+            decision: { step: s.id, options: s.decision.options.map((o) => o.label) },
+          }
+        : { detail: `#${w.number} in ${w.repo} has a step only you can do.` }),
       since: w.releasedAt,
     });
   }
@@ -887,7 +894,12 @@ function* watchNeeds(watches: Map<string, WatchView[]>): Generator<Need> {
   for (const [agent, list] of watches) {
     const open = link('Open', `/agents/${agent}#watches`, 'arrow');
     for (const a of list.flatMap((w) => askedBy(agent, w))) {
-      yield item(`own.${agent}`, 'warn', a.fix ? 'branch' : 'eye', a.title, a.detail, [open], {
+      const picks = (a.decision?.options ?? []).map((option, i) => ({
+        ...post(option, `/api/agents/${agent}/watches/act`),
+        body: { id: a.watch, action: 'decide', step: a.decision?.step, option },
+        primary: i === 0,
+      }));
+      yield item(`own.${agent}`, 'warn', a.fix ? 'branch' : 'eye', a.title, a.detail, picks.length ? picks : [open], {
         ...(a.fix ? { key: a.fix.key, ref: a.fix.ref } : {}),
         badge: a.fix ? 'merge' : 'question',
         actor: agentActor(agent),

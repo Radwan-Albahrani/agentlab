@@ -1244,6 +1244,16 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   PR author's words never carry step, command or what happened. Issues of one triage with one cause are one notice, and a
   failed claim is told after its triage (at once when nothing can triage). `watch-rules.ts` derives where each failing
   claim stands (needs you, being fixed, waiting, not this PR, not working) for the card, the sheet and Needs you.
+- **A step can be a decision**: the question (the step's words), 2 to 4 options (a label, what happens then, whether it
+  needs work), the recommended one first, and why. The chats are told to ask only for a real choice they checked; fewer
+  than two real options is a plain step. The owner answers where it is asked (the card and the sheets, the buttons of a
+  notice that asks one decision, the row on Needs you) with an option or their own words; a step with no command takes an
+  answer too, so one saved as words can be answered. `decide` keeps the answer on the step (what, when, who) and closes
+  it. One that needs work is a job (`watch-decision`): the watch's chat gets it as the owner's instruction for that step
+  only, with the usual limits (no merge, no deploy, no destructive production command without asking, bigger work filed
+  in Docket), and hands back what it did or why not, which the card shows and the owner is told. Changing the answer
+  opens the step again and stops the chat's turn on the old one. It needs no signed approval: an answer grants nothing the
+  chat couldn't already do.
 - **With no companion the hub tells it**: every 2 s it reads the agent's watches and pushes each new ask (web push and
   Bark) to its owner, once per ask: an ask that changed is told again, an answered one is not. It also carries the
   notice rows: it pushes what broke, what didn't hold, a failed fix and how the watch ended (not progress), then marks

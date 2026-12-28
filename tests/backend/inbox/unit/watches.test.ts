@@ -96,6 +96,27 @@ describe('what a watch asks', () => {
     expect(t.hub.sent.watchAsked('lab')).toEqual([]);
   });
 
+  test('a decision is pushed as its question, with the recommended option and why', async () => {
+    const decision = {
+      why: 'They are removed by themselves.',
+      options: ['Let them expire', 'Ask support'].map((label) => ({ label, effect: 'x', work: false })),
+    };
+    const step = { id: 'd1', hits: [], text: 'Remove them now?', command: '', why: '', by: 0, doneAt: 0, doneBy: '' };
+    const w: WatchView = {
+      ...needsSignin(),
+      state: 'watching',
+      need: null,
+      releasedAt: Date.now(),
+      steps: [{ ...step, decision }],
+    };
+    t.up.watches['lab'] = [w];
+    await carry('lab');
+    expect(t.background.pushes.at(-1)?.message).toMatchObject({
+      title: 'Remove them now?',
+      body: `#${w.number} in ${w.repo}: Let them expire is recommended. They are removed by themselves.`,
+    });
+  });
+
   test("an agent that doesn't answer keeps what was told", async () => {
     t.up.watches['lab'] = [needsSignin()];
     await carry('lab');
