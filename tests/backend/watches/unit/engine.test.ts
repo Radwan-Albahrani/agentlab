@@ -501,6 +501,7 @@ function setup(): Rig {
       repos: () => Promise.resolve([]),
       files: () => Promise.resolve([]),
       about: () => '',
+      checkout: () => Promise.resolve(undefined),
       holding: () => Promise.resolve([]),
     },
     runs: fixes.port,

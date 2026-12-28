@@ -32,6 +32,7 @@ export interface TurnRead {
   waiting: Waiting | null; // nothing runs, yet it still waits for something (waiting.ts)
   activity: number; // the newest change, run or message in the chat or its children (epoch ms, 0: none)
   gone: '' | 'archived' | 'deleted'; // the chat is out of the owner's T3
+  worktree: string; // the checkout the chat works in ('' : none of its own)
 }
 
 // The chat's turn now. restart: when the running T3 server started (0: unknown).
@@ -43,6 +44,7 @@ export function readTurn(db: T3, thread: string, now = Date.now(), restart = 0):
           deleted: Thread.deletedAt,
           archived: field(Thread.payload, 'archivedAt'),
           gone: field(Thread.payload, 'deletedAt'),
+          worktree: field(Thread.payload, 'worktreePath'),
         })
         .from(Thread)
         .where(eq(Thread.threadId, thread))
@@ -112,6 +114,7 @@ export function readTurn(db: T3, thread: string, now = Date.now(), restart = 0):
       waiting: going.length ? null : (waits?.waiting ?? null),
       activity: yield* activityOf(db, threads),
       gone,
+      worktree: chat?.worktree ?? '',
     };
   });
 }

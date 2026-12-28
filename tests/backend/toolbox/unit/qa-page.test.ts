@@ -11,8 +11,8 @@ const PLAYWRIGHT = `exports.chromium = { connectOverCDP: async () => {
   const context = () => {
     const c = { limit: 45000, on: () => {}, pages: () => [page], setDefaultTimeout: (ms) => { c.limit = ms; }, browser: () => browser,
       storageState: async () => 'signed in', newPage: async () => page, close: async () => { contexts.splice(contexts.indexOf(c), 1); } };
-    c.newCDPSession = async () => ({ send: async (what, how) => said.push(how?.playbackRate) });
-    const page = { on: () => {}, mouse: { down: async () => {}, up: async () => {} }, addInitScript: async () => {}, evaluate: async () => {}, waitForTimeout: async (ms) => said.push('wait ' + ms),
+    c.newCDPSession = async () => ({ on: () => {}, send: async (what, how) => what !== 'Network.enable' && said.push(how?.playbackRate) });
+    const page = { on: () => {}, goto: async () => null, mouse: { down: async () => {}, up: async () => {} }, addInitScript: async () => {}, evaluate: async () => {}, waitForTimeout: async (ms) => said.push('wait ' + ms),
       viewportSize: () => null, url: () => 'http://localhost/open', context: () => c, screenshot: async ({ path }) => require('fs').writeFileSync(path, 'png') };
     contexts.push(c);
     return page;
@@ -53,6 +53,11 @@ const page = async (name: string, step: string, ...args: string[]) => {
   });
   const [out, err] = await Promise.all([p.stdout.text(), p.stderr.text()]);
   return { out: out.trim(), err, code: await p.exited };
+};
+// a step that has begun leaves its mark: however long its process took to start, the next one comes after it
+const mark = (name: string) => `await Bun.write(${JSON.stringify(join(home, name))}, '')`;
+const begun = async (name: string) => {
+  while (!existsSync(join(home, name))) await Bun.sleep(5);
 };
 afterAll(async () => {
   const open = left().filter((f) => f.endsWith('.json'));
@@ -99,8 +104,8 @@ describe('an open page', () => {
     }
     env['QA_PAGE_STEPS'] = '1';
     await page('slots2', 'state.page = browser.open()');
-    const long = page('slots', `await new Promise((r) => setTimeout(r, 600)); return 'long'`);
-    await Bun.sleep(200);
+    const long = page('slots', `${mark('long')}; await new Promise((r) => setTimeout(r, 600)); return 'long'`);
+    await begun('long');
     expect((await page('slots2', 'return 2')).err).toContain('all 1 slots are busy');
     await long;
     delete env['QA_PAGE_STEPS'];
@@ -108,8 +113,8 @@ describe('an open page', () => {
 
   test('two steps at once run one after the other', async () => {
     await page('order', 'state.seen = []');
-    const slow = page('order', `await new Promise((r) => setTimeout(r, 400)); seen.push('slow')`);
-    await Bun.sleep(150);
+    const slow = page('order', `${mark('slow')}; await new Promise((r) => setTimeout(r, 400)); seen.push('slow')`);
+    await begun('slow');
     await page('order', `seen.push('quick')`);
     await slow;
     expect((await page('order', 'return seen')).out).toBe(`[ 'slow', 'quick' ]`);

@@ -77,10 +77,12 @@ export class Progress {
   }
 
   send(event: UpdateEvent, why = ''): Effect.Effect<UpdateState, Failed> {
+    // read here: the lint doesn't see a private member used inside a generator
+    const { now, save } = this;
     return Effect.gen({ self: this }, function* moving() {
       this.state = yield* Effect.try({ try: () => next(this.state, event), catch: (e) => e as Failed });
-      this.steps.push({ state: this.state, at: yield* this.now, why });
-      yield* this.save(this);
+      this.steps.push({ state: this.state, at: yield* now, why });
+      yield* save(this);
       return this.state;
     });
   }

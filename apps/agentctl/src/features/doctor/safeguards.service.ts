@@ -31,9 +31,9 @@ export interface DoctorSafeguards {
   readonly safeguards: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
   // the zram swap the kernel has on, and what it holds
   readonly zram: (c: Checks) => Effect.Effect<void, Fails>;
-  // the disk budget's safeguards: the journal's size cap, BuildKit's GC in daemon.json, and the daily trim
+  // the disk budget's safeguards: the journal's size cap, BuildKit's GC in daemon.json, and the regular trim
   readonly diskGuards: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
-  // when the daily trim last ran and how it went
+  // when the regular trim last ran and how it went
   readonly fstrim: (c: Checks) => Effect.Effect<void, Fails>;
   // WSL: when the cache trim last ran and the last release in its log
   readonly cacheTrim: (c: Checks) => Effect.Effect<void, Fails>;

@@ -5,10 +5,11 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { inspect } from 'node:util';
-import type { Browser, BrowserContext, Locator, Page } from 'playwright';
-import type { pace as setPace } from './qa-clock.ts';
+import type { Browser, BrowserContext, Frame, Locator, Page } from 'playwright';
+import { entering, QUIET, rests, type pace as setPace } from './qa-clock.ts';
 import { grids, SHEET_WIDTH, type Picture } from './qa-plan.ts';
 
 const MOST_AT = 3; // checks at once: more pages than that in one Chrome only wait for each other
@@ -22,6 +23,8 @@ const ROW = MOST_AT * 2 - 1; // failures in a row, none passing between them, th
 const STUCK_MS = 1000; // for a check whose pages were closed to fail
 const REST_MS = 3000; // the longest wait for a page to come to rest
 const OFFERS = 700; // characters of what a page has to click, beside a check that did not find its own
+const LOOK_MS = 200; // how often a wait is looked at for being hopeless
+const GAVE_UP = `Timeout cut short: nothing matches, and the page came to rest before the ${WAIT_MS / 1000} s were over`;
 
 export const CHECK_HELP = `usage: qa-browser check <file.mjs> [part of a name ...]    (a part: only the checks whose name has it)
 The file has every check of your claims; they run ${AT} at a time, a line for each and a picture at its end:
@@ -45,8 +48,9 @@ go(page, address, locator), shot(label) for a picture on the way, same(actual, w
 Options: { apps: [...], as: 'anything open() knows', fresh: true (a newly opened page), slow: true (the real clock, for
 what measures time or drags) }. Each line comes as its check ends, so put no \`timeout\` around it: that is refused. A check that did
 not find something prints what the page had instead: take the names from there, for all of them at once. NO MATCH: a locator
-found nothing in ${WAIT_MS / 1000} s. That says nothing about the claim yet and it is not run again: fix the locator and run it by name. When it
-is the app that lacks the element, run the same file again unchanged: then it is tried twice and FAILED. Anything else that
+found nothing in ${WAIT_MS / 1000} s, or sooner on a page where nothing is left to happen. That says nothing about the claim yet and it is not
+run again: fix the locator and run it by name. When it is the app that lacks the element, run the same file again unchanged:
+then every wait is a full one, and it is tried twice and FAILED. Anything else that
 fails is run again, on a new page at the real clock, and only then called FAILED; when most fail, the file is wrong: fix it
 and run them again by name.
 Checks with the same code (a loop over widths, languages, cases) and the other apps wait for the first of them: when that one does not find
@@ -129,8 +133,41 @@ const ELEMENT_CALLS = new Set(
   selectOption selectText setInputFiles tap textContent type uncheck waitForElementState waitForSelector`.split(/\s+/),
 );
 
-type Send = (object: { _type: string }, method: string, params: unknown, options: { timeout?: number }) => unknown;
+type Send = (
+  object: { _type: string },
+  method: string,
+  params: unknown,
+  options: { timeout?: number; signal?: AbortSignal | undefined },
+) => unknown;
 const cut = new WeakSet();
+
+/** Set while a wait is to take its whole time: a second try, and a file run again unchanged. */
+const patient = new AsyncLocalStorage<boolean>();
+
+// The frame and selector of a wait that may be given up early: one for an element to be there, on the page itself.
+function awaited(object: object, params: unknown): [Frame, string] | undefined {
+  const { selector, state } = (params ?? {}) as { selector?: unknown; state?: unknown };
+  if (typeof selector !== 'string' || state === 'hidden' || state === 'detached') return undefined;
+  // what an iframe still has to do is not seen from here
+  if (selector.includes('enter-frame')) return undefined;
+  const frame = object as Frame;
+  return frame.page().mainFrame() === frame ? [frame, selector] : undefined;
+}
+
+// Ends a wait whose locator matches nothing, hidden elements included, on a page at rest: it would only sit out its limit.
+async function watch(frame: Frame, selector: string, until: number, end: AbortController, over: AbortSignal) {
+  const any = frame.locator(selector.replace(/internal:role=[\w-]+/g, '$&[include-hidden=true]'));
+  try {
+    while (!over.aborted && until - Date.now() > QUIET) {
+      await sleep(LOOK_MS, undefined, { signal: over });
+      if ((await any.count()) || !(await rests(frame.page(), until - Date.now())) || (await any.count())) continue;
+      end.abort(new Error(GAVE_UP));
+      return;
+    }
+  } catch {
+    // in doubt, the wait goes on as long as it would
+  }
+}
 
 // Every call of the client goes through its connection, with the timeout it ends up with: a passed one or a default.
 export function capWaits(browser: Browser): boolean {
@@ -145,16 +182,35 @@ export function capWaits(browser: Browser): boolean {
       shortWaits.getStore() &&
       (object._type === 'Frame' || object._type === 'ElementHandle') &&
       ELEMENT_CALLS.has(method);
+    if (!waits) return send.call(this, object, method, params, options);
     // 0 is no limit at all
     const timeout = Math.min(options.timeout || WAIT_MS, WAIT_MS);
-    return send.call(this, object, method, params, waits ? { ...options, timeout } : options);
+    const found = patient.getStore() ? undefined : awaited(object, params);
+    if (!found) return send.call(this, object, method, params, { ...options, timeout });
+    const end = new AbortController();
+    const over = new AbortController();
+    const signal = options.signal ? AbortSignal.any([options.signal, end.signal]) : end.signal;
+    const sent = send.call(this, object, method, params, { ...options, timeout, signal }) as Promise<unknown>;
+    void watch(...found, Date.now() + timeout, end, over.signal);
+    return sent
+      .catch((e: unknown) => {
+        // said as the time limit it stands for, with the call log Playwright put under it
+        if (end.signal.aborted && e instanceof Error) {
+          e.name = 'TimeoutError';
+          e.message = e.message.replace(/^[^\n]*/, GAVE_UP).replace(/\n.*operation was aborted.*/, '');
+        }
+        throw e;
+      })
+      .finally(() => {
+        over.abort();
+      });
   };
   return true;
 }
 
 // Whether a locator waited the whole time and matched no element: what the script asked for is not on the page.
 const unmatched = (message: string): boolean =>
-  message.includes(`Timeout ${WAIT_MS}ms exceeded`) &&
+  (message.includes(`Timeout ${WAIT_MS}ms exceeded`) || message.includes(GAVE_UP)) &&
   /waiting for (getBy|locator\(|frameLocator\()/.test(message) &&
   !message.includes('resolved to');
 
@@ -231,7 +287,7 @@ const OFFERED = `(() => {
 })()`;
 
 // What can be used on the page by its names, in the open dialog or menu if there is one: the right name for a wrong selector.
-async function offered(page: Page): Promise<string> {
+export async function offered(page: Page): Promise<string> {
   const names = await within(page.evaluate<string>(OFFERED), 2000).catch(() => '');
   return names.length > OFFERS ? `${names.slice(0, OFFERS)}...` : names;
 }
@@ -323,7 +379,7 @@ export async function runChecks(
 
   const tabs = new Set(pool.tabs.map((t) => t.page.context())); // the ones it is for `close` to end
   const openTab = async (c: Case): Promise<Tab> => {
-    const got = await file.open(browser, file.apps[c.app] ?? '', c.as ?? '');
+    const got = await entering.run(true, () => file.open(browser, file.apps[c.app] ?? '', c.as ?? ''));
     const page = 'page' in got ? got.page : got;
     page.context().setDefaultTimeout(WAIT_MS);
     tabs.add(page.context());
@@ -375,14 +431,14 @@ export async function runChecks(
     return within(openTab(c), LIMIT_MS * 2).finally(() => (spent.opening += Date.now() - opening));
   };
   type Tried = Promise<[Outcome, Tab | undefined]>;
-  const attempt = async (c: Case, before: Tab | undefined, slow: boolean, whole: number): Tried => {
+  const attempt = async (c: Case, before: Tab | undefined, slow: boolean, limit: number): Tried => {
     const mine: Attempt = { over: false, own: new Set() };
-    const got = await attempts.run(mine, () => tried(c, before, slow, whole));
+    const got = await attempts.run(mine, () => tried(c, before, slow, limit));
     await tidy(browser, mine, got[0].ok, tabs);
     if (got[0].late) got[0].said += await stuckAt(got[0].late, path);
     return got;
   };
-  const tried = async (c: Case, before: Tab | undefined, slow: boolean, whole: number): Tried => {
+  const tried = async (c: Case, before: Tab | undefined, slow: boolean, limit: number): Tried => {
     const pictures: Picture[] = [];
     let tab: Tab | undefined;
     let start = Date.now();
@@ -401,8 +457,10 @@ export async function runChecks(
       page.context().setDefaultTimeout(WAIT_MS);
       if (slow) await pace(page, 1);
       start = Date.now();
-      running = shortWaits.run(true, async () => c.run(page, tools(c, page, pictures)));
-      const answer = await within(running, whole);
+      running = patient.run(slow || whole, () =>
+        shortWaits.run(true, async () => c.run(page, tools(c, page, pictures))),
+      );
+      const answer = await within(running, limit);
       if (answer !== undefined) said = show(answer);
     } catch (e) {
       ok = false;

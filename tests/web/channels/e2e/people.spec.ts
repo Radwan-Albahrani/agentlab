@@ -250,6 +250,7 @@ for (const width of [320, 390]) {
     page,
   }, info) => {
     test.skip(!isPhone(info));
+
     const errors = await guard(page);
     await fakeKeyboard(page);
     await people(page);
@@ -286,6 +287,7 @@ for (const width of [320, 390]) {
 
   test(`people on a phone at ${width}: a person's sheet and the empty list fit @phone`, async ({ page }, info) => {
     test.skip(!isPhone(info));
+
     const errors = await guard(page);
     await people(page);
     await page.setViewportSize({ width, height: 800 });
@@ -342,6 +344,7 @@ for (const width of [320, 390]) {
     page,
   }, info) => {
     test.skip(!isPhone(info));
+
     const errors = await guard(page);
     await people(page, BIG);
     await page.setViewportSize({ width, height: 800 });
@@ -403,6 +406,7 @@ for (const width of [320, 390]) {
     page,
   }, info) => {
     test.skip(!isPhone(info));
+
     const errors = await guard(page);
     await people(page);
     await page.setViewportSize({ width, height: 800 });

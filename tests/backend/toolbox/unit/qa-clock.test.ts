@@ -120,6 +120,35 @@ describe('a rest', () => {
     expect(done).toBeGreaterThan(0);
   });
 
+  test('with a quiet time, tells whether the page neither changed nor moved for that long', async () => {
+    let changed = () => {};
+    let spinning = false;
+    const p = live() as ReturnType<typeof live> & Record<string, unknown>;
+    p['MutationObserver'] = class {
+      constructor(seen: () => void) {
+        changed = seen;
+      }
+      observe() {}
+      disconnect() {
+        changed = () => {};
+      }
+    };
+    p['document'] = {
+      getAnimations: () =>
+        spinning ? [{ playState: 'running', effect: { getComputedTiming: () => ({ endTime: Infinity }) } }] : [],
+    };
+    const quiet = p.qaRest as unknown as (ms: number, quiet?: number) => Promise<boolean>;
+    expect(await quiet(1000, 100)).toBe(true);
+    const busy = setInterval(() => {
+      changed();
+    }, 30);
+    expect(await quiet(300, 100)).toBe(false);
+    clearInterval(busy);
+    spinning = true;
+    expect(await quiet(300, 100)).toBe(false);
+    expect(await quiet(1000)).toBe(true); // a fixed wait does not sit through a spinner
+  });
+
   test('is never longer than the wait it stands for', async () => {
     const p = live();
     const again = () => {

@@ -93,6 +93,7 @@ beforeEach(async () => {
       repos: () => Promise.resolve([]),
       files: () => Promise.resolve([]),
       about: () => '',
+      checkout: () => Promise.resolve(undefined),
       holding: () => Promise.resolve([]),
     },
     runs: {} as WatchDeps['runs'],

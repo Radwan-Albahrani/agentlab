@@ -1413,10 +1413,20 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   itself writes `escalate` to its hand-over file while planning, working or fixing (once per stage; asked again, the
   owner gets a question). After a plan escalation the work goes back to the run's tier. A switch T3 refuses, or Token
   efficiency mode being off, is said in the chat and the run carries on.
-- **The owner can steer a run at any time.** Their plain comment joins the chat while it plans, works or fixes, answers a
-  run that asked something, and takes a run in review, or before or at its merge, back to work: the review is ended (the
-  companion's hand-over withdrawn, the agent's own review chat stopped), a merge still waiting is dropped, and the change
-  is reviewed again before anything merges. A message the owner types in the work chat does the same.
+- **The owner can steer a run at any time.** Their plain comment joins the chat while it plans, works or fixes, and
+  answers a run that asked something. In review, or before or at its merge, talking is free: a comment (the chat is told
+  to answer it on the issue) or a message typed in the work chat moves nothing, ends no review and drops no approval. The
+  run's ticks then look for a change while that chat's turn goes on and after it: uncommitted changes in its worktree that
+  were not there at the hand-over, new commits there or on the PR, or a new `card.json` (also `question` or `escalate`).
+  At the first one the run goes back to work: the review is ended (the companion's hand-over withdrawn, the agent's own
+  review chat stopped), a merge still waiting is dropped, and the change is reviewed again before anything merges. While
+  the turn runs (or waits for its background work or helpers) nothing merges, also not on the owner's Merge, and the card
+  says so; with no change the merge then goes on by itself (`apps/backend/src/features/runs/utils/talk.ts`).
+- **A PR merged on GitHub ends its run.** Every look of an open run that has a PR first reads it, at most about once a
+  minute (and at once before the run would be held for a stopped chat or a review that ended without a verdict). Merged,
+  by anyone, the run ends as `merged` whatever it was at, asking or held included: its ask is gone, a review still going
+  is ended, and nothing more is sent to its chat. A GitHub that does not answer changes nothing, and a PR closed without
+  a merge does not end it.
 - **A chat that waits is never failed.** One reading, `waitingOn` in `packages/t3/src/db/waiting.ts`, says whether a
   quiet chat still waits, on what and since when: a question or approval open to a person, a queued or held message, a
   usage limit until its reset, a run a restart cut that T3 carries on, a helper still working or between its turns (at any
@@ -1457,6 +1467,10 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   Someone else's pull request
   is declined. It works with vacation mode on: the vacation path hands it to the reviews instead of drafting a reply for
   the owner, and records it in the digest and the hub's vacation list.
+- **A review leaves the whole checks to CI** (`packages/platform/src/review/brief.ts`, every mode and every child). Test
+  suites, type checks, linters and builds that only check are read from CI's result for the head commit; a review runs
+  only a single test file or test that settles a candidate or a claim, or a check CI does not run. CI still running is
+  noted, not run again.
 - **Phone claims** (`image/docs/phone-qa.md`, which the brief points a QA lane to). What a PR changes in a phone app is
   tried on an Android emulator: here when `android-emulator available`, else by a QA child on a linked machine of the
   same person (`delegate_task` with `target.environmentId`), which gets the whole job in its message. Each run takes a
@@ -1471,11 +1485,16 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   `kit.json`. The owner can have the agent make or remake it from the old reviews (the hub's Sign-ins page, "QA kits"): one
   chat at a time on the standard tier, which builds in `<kit>.next` and switches only once the new kit is proven. A kit
   also holds tested flows (`flows.mjs`, proven by `flows.check.mjs`) for the pages and controls reviews keep visiting; a
-  review checks them once and uses them before writing a locator. Kits made before have none and work as before.
+  review checks only the flows its plan's QA groups use and uses them before writing a locator. Kits made before have
+  none and work as before. A kit's copies, and a review's, are built and served as files (a phone app's web copy too);
+  where only a dev server works it runs without file watching and is stopped once its claims are done.
   `up.sh` run again with a name it made brings that copy back (after its servers died or the agent's container was
   recreated) instead of building one anew. In
   `qa-browser check` and `page` (`image/qa-check.ts`) a wait for an element is 10 s at most, and a check whose locator
-  matched nothing is reported as `NO MATCH` after one try; the unchanged file run again tries it twice.
+  matched nothing is reported as `NO MATCH` after one try; the unchanged file run again tries it twice. Such a wait ends
+  sooner when nothing matches, hidden elements included, and the page has been at rest for a second (no request in
+  flight, nothing received, no DOM change or running animation, no timer due within the wait); a second try and the
+  unchanged file run again wait in full. A page whose address answers 5xx while it is opened fails there and then.
 - **One service for a review** (`apps/backend/src/features/reviews`). Every source asks the same way:
   `reviews.request({pr, by, via, rereview?, approvedBy?})` with `via` one of chat, hub, docket or agent (a thread reply is
   not a request: it routes text into a running chat). Its one gate (`utils/gate.ts`) says go, queue (follow the review
@@ -1738,8 +1757,8 @@ clean first and refuse only if that was not enough, and a WSL disk reaching it s
 each image's current tag and `agentlab/agent:previous`; agentlab's volumes no container uses go. Check scripts label
 every image, container and volume they make `agentlab.check=1` and remove their per-run ones at exit. Release folders
 keep current plus one. The janitor removes T3 worktrees that are idle and safe (no uncommitted or unpushed work) and
-idle package caches. Backups are rotated to their cap. A daily `agentlab-fstrim.timer` trims the pool and `/`,
-since the sparse pool image and the WSL disk only shrink after a trim.
+idle package caches. Backups are rotated to their cap. `agentlab-fstrim.timer` trims the pool and `/` every
+4 hours, since the sparse pool image and the WSL disk only shrink after a trim.
 
 ## Containers and networks
 

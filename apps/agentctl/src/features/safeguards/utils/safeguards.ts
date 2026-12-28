@@ -2,7 +2,7 @@
 // restarts a container that stays unhealthy (Docker itself never does) and records each restart for the watcher's
 // alerts, the memory reservation that keeps the host's own services (the media server, Docker, Coolify) in RAM while
 // the agents' pool is squeezed, compressed RAM swap (zram) for the host, on WSL the cache trim that hands file cache
-// back to Windows, and for the disk budget the journal's size cap, BuildKit's GC and the daily trim that lets the disk
+// back to Windows, and for the disk budget the journal's size cap, BuildKit's GC and the regular trim that lets the disk
 // images shrink. What each one is made of is here; units.service.ts writes them. A failure only warns.
 import { AGENT_STACK } from '@agentlab/platform/cluster';
 import { stallFile } from '@agentlab/core/stall-rules';
@@ -331,14 +331,14 @@ export function daemonJson(text: string | undefined, keep: string): string | nul
 }
 
 // Sparse disk images (the agents' pool, people's disks, the host agent's) and WSL's virtual disk only shrink once the
-// blocks freed in them are trimmed: every day, from 30 minutes after boot.
+// blocks freed in them are trimmed: every 4 hours, from 30 minutes after boot.
 export const FSTRIM = 'agentlab-fstrim';
 
 export function fstrimScript(paths: readonly string[]): string {
   return [
     '#!/bin/bash',
     `# agentlab: trims the host's and agentlab's disks, so the disk images and WSL's virtual disk give back what was freed`,
-    `# in them. Written by agentctl apply; run daily by ${FSTRIM}.timer. Each run is one line of ${files.fstrimLog}:`,
+    `# in them. Written by agentctl apply; run every 4 hours by ${FSTRIM}.timer. Each run is one line of ${files.fstrimLog}:`,
     '# when, ok or failed, and what each filesystem trimmed (the last 100 runs are kept).',
     `log=${files.fstrimLog}`,
     'status=ok',
@@ -376,10 +376,10 @@ export function fstrimTimer(): string {
   return [
     '# agentlab: written by agentctl apply.',
     '[Unit]',
-    "Description=agentlab: trim the host's and agentlab's disks every day",
+    "Description=agentlab: trim the host's and agentlab's disks every 4 hours",
     '[Timer]',
     'OnBootSec=30min',
-    'OnUnitActiveSec=1d',
+    'OnUnitActiveSec=4h',
     '[Install]',
     'WantedBy=timers.target',
     '',

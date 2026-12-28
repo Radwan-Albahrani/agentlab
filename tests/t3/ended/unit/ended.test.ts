@@ -86,6 +86,7 @@ describe('a turn as a read shows it', () => {
     waiting: null,
     activity: START - s(5),
     gone: '',
+    worktree: '',
     ...over,
   });
 
