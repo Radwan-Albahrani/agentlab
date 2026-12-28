@@ -12,7 +12,8 @@ Don't launch a Chrome per script: a fourth Chrome launched by scripts is refused
   ended after 2 minutes.
 - On an open page and in `qa-browser check <file>` (many checks at once; without a file it says how), a wait for
   something on the page is 10 s at most, whatever `timeout` you pass. Page loads and `waitForFunction` keep theirs. So take
-  names from the components, and read `NO MATCH` as a wrong locator, not a result.
+  names from the components, and read `NO MATCH` as a wrong locator, not a result. A locator that matches nothing on a
+  page where nothing is left to happen fails after about a second; `qa-browser run` scripts wait as written.
 - Neither has the logins of the `playwright` browser.
 - To see pages at several widths, languages, themes or copies: `qa-browser shots <plan.json>` takes every picture in one
   go, checks each for errors and leaves a sheet per page to look at. Without a plan it prints the format.

@@ -1,5 +1,6 @@
 // The clock of the pages QA opens: it runs faster than the wall's, so a step doesn't sit through an animation or a
 // debounce, and a fixed wait ends when nothing is left to happen. Timers, frames, event times and the page's own clock keep in step with each other.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { BrowserContext, Page } from 'playwright';
 
 export const RATE = 20; // an animation is a handful of frames then; faster than that wins nothing more
@@ -11,7 +12,11 @@ interface Moving {
 }
 interface Clocked {
   qaClock?: (rate: number) => void;
-  qaRest?: (ms: number) => Promise<void>;
+  qaRest?: (ms: number, quiet?: number) => Promise<boolean>;
+  MutationObserver: new (seen: () => void) => {
+    observe: (what: unknown, how: Record<string, boolean>) => void;
+    disconnect: () => void;
+  };
   performance: { now: () => number };
   requestAnimationFrame: OnFrame;
   cancelAnimationFrame: (id: unknown) => void;
@@ -93,19 +98,27 @@ export function speedUp(first: number, page = globalThis as unknown as Clocked):
       clear(id);
     };
   }
-  // Waits `ms`, or until nothing is due before then and it has stayed so for a moment.
-  page.qaRest = async (ms) => {
+  // Waits `ms`, or until nothing is due before then and it has stayed so for a moment: true then.
+  // With `quiet`, that long, and nothing on the page may change or move at all: a spinner says something is still coming.
+  page.qaRest = async (ms, quiet) => {
     const until = real() + ms;
     let still = real();
-    while (real() < until) {
-      const moving = page.document
-        ?.getAnimations()
-        .some((a) => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity);
-      if (moving || [...due.values()].some((t) => t < until)) still = real();
-      if (real() - still >= STILL) return;
-      await new Promise((done) => {
-        later(done, 20);
-      });
+    const changes = quiet ? new page.MutationObserver(() => (still = real())) : undefined;
+    changes?.observe(page.document, { subtree: true, childList: true, attributes: true, characterData: true });
+    try {
+      while (real() < until) {
+        const moving = page.document
+          ?.getAnimations()
+          .some((a) => a.playState === 'running' && (quiet || a.effect?.getComputedTiming().endTime !== Infinity));
+        if (moving || [...due.values()].some((t) => t < until)) still = real();
+        if (real() - still >= (quiet ?? STILL)) return true;
+        await new Promise((done) => {
+          later(done, 20);
+        });
+      }
+      return false;
+    } finally {
+      changes?.disconnect();
     }
   };
   const time = Object.getOwnPropertyDescriptor(page.Event.prototype, 'timeStamp');
@@ -122,7 +135,17 @@ export function speedUp(first: number, page = globalThis as unknown as Clocked):
 
 const SHORT = 400; // the gap of a double click, a moment within a motion: these are meant as they are
 const STREAM = 10_000; // a request open for longer is a stream
+export const QUIET = 1000; // how long nothing has happened on a page before a wait on it is given up
 const rates = new WeakMap<Page, (rate: number) => Promise<void>>();
+const resting = new WeakMap<Page, (ms: number) => Promise<boolean>>();
+
+/** Set while a page is being opened: an address the server fails on then throws instead of showing its error page. */
+export const entering = new AsyncLocalStorage<boolean>();
+
+/** Whether the page stayed at rest for QUIET: nothing asked, received, changed, moving, or due within `ms`. */
+export async function rests(page: Page, ms: number): Promise<boolean> {
+  return (await resting.get(page)?.(ms)) ?? false;
+}
 
 /** Sets how fast a page's clock runs, here and after its next load; 1 is the wall's. */
 export async function pace(page: Page, rate: number): Promise<void> {
@@ -158,6 +181,32 @@ async function clocked(page: Page, first: number): Promise<void> {
   };
   page.on('requestfinished', answered);
   page.on('requestfailed', answered);
+  const goto = page.goto.bind(page);
+  page.goto = async (url, options) => {
+    const response = await goto(url, options);
+    if (entering.getStore() && response && response.status() >= 500)
+      throw new Error(`the server answered ${response.status()} for ${url}`);
+    return response;
+  };
+  let received = 0; // what reached the page: answers, parts of them, messages of its sockets and event streams
+  await cdp.send('Network.enable');
+  for (const event of [
+    'Network.requestWillBeSent',
+    'Network.dataReceived',
+    'Network.loadingFinished',
+    'Network.webSocketFrameReceived',
+    'Network.eventSourceMessageReceived',
+  ] as const)
+    cdp.on(event, () => received++);
+  const asked = () => [...open.values()].some((t) => Date.now() - t < STREAM);
+  resting.set(page, async (ms) => {
+    const before = received;
+    if (asked()) return false;
+    const still = await page
+      .evaluate(([t, quiet]) => (globalThis as unknown as Clocked).qaRest?.(t, quiet), [ms, QUIET] as const)
+      .catch(() => false); // a page that is loading another address
+    return still === true && received === before && !asked();
+  });
   const set = async (next: number) => {
     rate = next;
     await cdp.send('Animation.setPlaybackRate', { playbackRate: rate });
@@ -170,7 +219,6 @@ async function clocked(page: Page, first: number): Promise<void> {
     if (held || ms <= SHORT) return wait(ms / rate);
     const start = Date.now();
     const left = () => ms - (Date.now() - start);
-    const asked = () => [...open.values()].some((t) => Date.now() - t < STREAM);
     let before;
     do {
       before = answers;
