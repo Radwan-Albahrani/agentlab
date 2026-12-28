@@ -384,6 +384,8 @@ describe('phone claims', () => {
       'android-emulator give <serial>',
       'mkdir /tmp/phone-qa-1', // the older agentlab's way
       'no reason to wait',
+      'use it as written',
+      'the exact address the app asks for',
       'never one that was there before',
       '(agentlab:review)',
       'orchestration_v2_projection_subagents',

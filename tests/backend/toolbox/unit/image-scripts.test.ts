@@ -683,7 +683,10 @@ describe('phones of their own', () => {
   };
 
   beforeEach(() => {
-    executable(at('sdk', 'emulator', 'emulator'), `#!/bin/sh\necho "$@" >>"${dir}/args"\nexec sleep 300\n`);
+    executable(
+      at('sdk', 'emulator', 'emulator'),
+      `#!/bin/sh\necho "$@" >>"${dir}/args"\necho "$XDG_RUNTIME_DIR" >>"${dir}/daemons"\nexec sleep 300\n`,
+    );
     executable(
       at('sdk', 'platform-tools', 'adb'),
       `#!/bin/sh\necho "$@" >>"${dir}/adb.log"\ncase "$*" in\n  *getprop*) [ -e "${dir}/noboot" ] || echo 1 ;;\nesac\n`,
@@ -728,6 +731,9 @@ describe('phones of their own', () => {
     expect(readFileSync(at('args'), 'utf8')).toContain(`-port ${FIRST + 2}`);
     expect(readFileSync(at('args'), 'utf8')).toContain('-no-window');
     expect(emulator('status').stdout).toContain(`taken: emulator-${FIRST} (running`);
+    const daemons = readFileSync(at('daemons'), 'utf8').trim().split('\n');
+    expect(new Set(daemons).size).toBe(2); // a network daemon each
+    expect(daemons.every((folder) => existsSync(folder))).toBe(true);
 
     expect(emulator('give', `emulator-${FIRST}`).code).toBe(0);
     expect(runs(a)).toBe(false);

@@ -234,7 +234,9 @@ claim() {   # under the lock: starts a new phone and sets SERIAL, or sets WHY th
   remove_avd "${avd}"
   ensure_avd "${avd}"
   mkdir -p "${HOME}/logs"
-  setsid nice -n 19 bash "$0" emulate "${avd}" "${port}" -no-window </dev/null >"${HOME}/logs/android-${SERIAL}.log" 2>&1 9>&- &
+  # Its own network daemon: the emulator finds one through this folder, and a shared one would end with its first phone.
+  mkdir -m 700 "${AVD_HOME}/${avd}.avd/run"
+  XDG_RUNTIME_DIR="${AVD_HOME}/${avd}.avd/run" setsid nice -n 19 bash "$0" emulate "${avd}" "${port}" -no-window </dev/null >"${HOME}/logs/android-${SERIAL}.log" 2>&1 9>&- &
   pid=$!
   rm -f "${PHONES}/${SERIAL}.booted"
   echo "${avd} ${pid} $(started_at "${pid}") $(date +%s)" >"${PHONES}/${SERIAL}.lease"
