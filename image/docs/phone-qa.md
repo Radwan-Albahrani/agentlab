@@ -36,6 +36,9 @@ It sees only your message and its own machine, so the message has all of this:
 - "One phone run at a time: `mkdir /tmp/phone-qa` takes the phone. While that fails, or an emulator someone else
   started is busy, wait; a folder older than an hour was left behind, so remove it. At the end stop only the emulator
   you started and `rmdir /tmp/phone-qa`."
+- "Test on a phone made for this run (an emulator of its own), never one that was there before: its apps, data,
+  sign-ins and snapshots are someone's. Never uninstall, clear or replace an app you did not install. Undo what you
+  changed on the machine, such as a blocked network, before you stop the emulator."
 - "Post nothing to GitHub or any chat. Change no product code. Use only local stubs and test accounts, never a real
   service. Remove what you made."
 - "A claim passes only when you used the app and LOOKED at the screen: pass, fail (steps and what happened), blocked
