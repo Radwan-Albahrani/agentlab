@@ -16,6 +16,8 @@ import {
 import {
   childrenOf,
   hasRunGoing,
+  heldSends,
+  startable,
   lastActivity,
   markedLineage,
   modelOf,
@@ -119,10 +121,14 @@ export interface T3Reads {
 
 export interface T3Client extends T3Reads {
   start(start: Start): Effect.Effect<string, T3Unreachable | T3Refused>; // its thread
-  // a message into the chat (queued behind a running turn); with a key, sent once however often it is asked
+  // a message into the chat (queued behind a running turn); with a key, sent once however often it is asked. One T3
+  // takes into a held queue is started (queued-run.start), unless that would release what the owner queued
   message(thread: string, text: string, key?: string): Effect.Effect<{ delivery: string }, T3Unreachable | T3Refused>;
   nudge(thread: string, text: string): Effect.Effect<void, T3Unreachable | T3Refused>; // carry an idle chat on
-  // T3's Stop (its run, what is queued after it, the chats it started), confirmed once T3 shows it settled
+  // cancels the chat's held queued messages the owner did not type: they would never start on their own
+  unqueue(thread: string): Effect.Effect<void, T3Unreachable | T3Refused>;
+  // T3's Stop (its run, what is queued after it, the chats it started; what agentlab queued is cancelled), confirmed once
+  // T3 shows it settled
   stop(thread: string, waitMs?: number): Effect.Effect<void, T3Unreachable | T3Refused | NotSettled>;
   interrupt(thread: string): Effect.Effect<void, T3Unreachable | T3Refused>; // the same Stop, unconfirmed
   answer(thread: string, text: string): Effect.Effect<boolean, T3Unreachable | T3Refused>; // false: nothing asked
@@ -378,8 +384,41 @@ export function client(c: Config): T3Client {
       return found || (yield* startNew(s, `${s.prompt}\n\n${marker}`));
     });
 
+  // a queued message T3 holds (after a stop, a restart or a failure) never starts by itself: the one just sent is
+  // started. A refusal (a usage limit) leaves it held, told in the log: the send itself was taken.
+  const unhold = (thread: string, sent: { run?: string; message?: string }) =>
+    Effect.ignore(
+      op(
+        'unhold',
+        { chat: thread },
+        Effect.gen(function* unhold() {
+          const run = yield* ifDb('its held runs', (db) => startable(db, thread, sent), '');
+          if (run) yield* command('start a held message', { type: 'queued-run.start', threadId: thread, runId: run });
+        }),
+        'onError',
+      ),
+    );
+
+  const unqueue = (thread: string) =>
+    Effect.gen(function* unqueue() {
+      for (const held of yield* ifDb('its held runs', (db) => heldSends(db, thread), [])) {
+        yield* command('cancel a queued message', { type: 'queued-run.cancel', threadId: thread, runId: held.run });
+      }
+    });
+
   const interrupt = (thread: string) =>
-    command('stop a chat', { type: 'thread.stop', threadId: thread, reason: 'Stopped by agentlab' });
+    Effect.andThen(
+      command('stop a chat', { type: 'thread.stop', threadId: thread, reason: 'Stopped by agentlab' }),
+      unqueue(thread),
+    );
+
+  // `t3 thread send`, then the run it made started when T3 holds it
+  const sendInto = (label: string, thread: string, text: string) =>
+    Effect.gen(function* sendInto() {
+      const t = yield* threaded(label, cli.sendArgs(thread), text, 'T3 did not take it');
+      yield* unhold(thread, { run: str(t.out['runId']) });
+      return { delivery: str(t.out['delivery']) };
+    });
 
   const answer = (thread: string, text: string) =>
     Effect.gen(function* answer() {
@@ -428,6 +467,7 @@ export function client(c: Config): T3Client {
 
   const ask = (thread: string, text: string, schema: Json) =>
     Effect.gen(function* ask() {
+      yield* unqueue(thread); // an earlier check's held turn would run with this one
       const file = join(c.state, 'check-schema.json');
       mkdirSync(c.state, { recursive: true, mode: 0o700 });
       writeFileSync(file, JSON.stringify(schema), { mode: 0o600 });
@@ -435,6 +475,7 @@ export function client(c: Config): T3Client {
       const t = yield* threaded('ask a check', args, text, 'T3 did not take it');
       const run = str(t.out['runId']);
       if (!run) return yield* Effect.fail(T3Refused.of('ask a check: T3 did not take it'));
+      yield* unhold(thread, { run });
       return run;
     });
 
@@ -446,13 +487,14 @@ export function client(c: Config): T3Client {
         'message',
         { chat: thread, ...(key ? { keys: 1 } : {}) },
         key
-          ? Effect.as(command('send a message', cli.dispatchOf(thread, key, text)), { delivery: '' })
-          : Effect.map(threaded('send a message', cli.sendArgs(thread), text, 'T3 did not take it'), (t) => ({
-              delivery: str(t.out['delivery']),
-            })),
+          ? command('send a message', cli.dispatchOf(thread, key, text)).pipe(
+              Effect.andThen(unhold(thread, { message: cli.messageIdOf(key) })),
+              Effect.as({ delivery: '' }),
+            )
+          : sendInto('send a message', thread, text),
       ),
-    nudge: (thread, text) =>
-      op('nudge', { chat: thread }, Effect.asVoid(threaded('nudge', cli.sendArgs(thread), text, 'T3 did not take it'))),
+    nudge: (thread, text) => op('nudge', { chat: thread }, Effect.asVoid(sendInto('nudge', thread, text))),
+    unqueue: (thread) => op('unqueue', { chat: thread }, unqueue(thread), 'onError'),
     stop: (thread, waitMs = SETTLE_WAIT_MS) =>
       op(
         'stop',
@@ -655,6 +697,7 @@ export function client(c: Config): T3Client {
           chats: {
             newest: ifDb('its newest chat', (db) => newestOwnerChat(db, checksRoot(c.state)), ''),
             open: (chat) => ifDb('its chat', (db) => isOpenChat(db, chat, checksRoot(c.state)), false),
+            sent: (chat, run) => unhold(chat, { run }),
           },
         },
         ask,

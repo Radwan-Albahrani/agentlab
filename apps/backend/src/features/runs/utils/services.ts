@@ -149,6 +149,7 @@ export function liveT3(c: T3Client, unreachable: (why: string) => T3Unreachable)
     turn: (thread) => t3Call('read its turn', c.turn(thread)),
     runs: (thread) => t3Call('read its runs', c.runs(thread)),
     interrupt: (thread) => t3Call('stop a chat', c.interrupt(thread)),
+    unqueue: (thread) => t3Call('cancel its queued messages', c.unqueue(thread)),
   };
 }
 

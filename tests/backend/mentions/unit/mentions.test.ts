@@ -185,6 +185,10 @@ class World implements Chats {
     return Promise.resolve();
   }
 
+  unqueue() {
+    return Promise.resolve();
+  }
+
   activity() {
     return Promise.resolve(0);
   }

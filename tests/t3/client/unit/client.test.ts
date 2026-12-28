@@ -298,6 +298,68 @@ describe('message and nudge', () => {
   });
 });
 
+describe('a queue T3 holds', () => {
+  const sent = () =>
+    mcp.calls.filter((c) => c.tool.startsWith('queued-run') || c.tool === 'queue.resume').map((c) => c.arguments);
+  // a queued run of `thread` T3 holds, asked by a message typed `by` agentlab or the owner
+  const held = (run: string, thread: string, by = 'agent', message = `m-${run}`) => {
+    db.say(thread, 'user', 'go on', message, stamp(ago(20)), by);
+    db.addRun(run, thread, 'queued', stamp(ago(20)), null, message);
+    db.hold(run);
+  };
+
+  beforeEach(() => {
+    db.startThread('t1', 'p', 'Chat', stamp(ago(600)));
+    db.addRun('old', 't1', 'interrupted', stamp(ago(100)), stamp(ago(90)));
+    answer = () => ok({ delivery: 'queued', runId: 'r1' });
+  });
+
+  test('a message of ours T3 holds is started, that run alone', async () => {
+    held('r1', 't1');
+    await run(t3.message('t1', 'hello'));
+    expect(sent()).toMatchObject([{ type: 'queued-run.start', threadId: 't1', runId: 'r1' }]);
+  });
+
+  test('so is a keyed one, found by its message id', async () => {
+    db.addRun('r7', 't1', 'queued', stamp(ago(20)), null, 'message:agentlab:k1'); // its message lands with the send
+    db.hold('r7');
+    await run(t3.message('t1', 'hello', 'k1'));
+    expect(sent()).toMatchObject([{ type: 'queued-run.start', runId: 'r7' }]);
+  });
+
+  test('nothing is released while the owner has a message held: T3 would release it too', async () => {
+    held('mine', 't1', 'user');
+    held('r1', 't1');
+    await run(t3.message('t1', 'hello'));
+    expect(sent()).toEqual([]);
+  });
+
+  test('nor while a run of the chat is under way, nor for a message that is not held', async () => {
+    held('r1', 't1');
+    db.addRun('live', 't1', 'running', stamp(ago(5)), null);
+    await run(t3.nudge('t1', 'go on'));
+    answer = () => ok({ delivery: 'started', runId: 'live' });
+    await run(t3.nudge('t1', 'go on'));
+    expect(sent()).toEqual([]);
+  });
+
+  test('a chat with only held runs is not running, and its turn is read from the run before them', async () => {
+    held('r1', 't1');
+    expect(await run(t3.running('t1'))).toBe(false);
+    expect(await run(t3.busy)).toBe(false);
+    expect(await run(t3.runs('t1'))).toMatchObject({ going: [], last: 'interrupted' });
+    expect(await run(t3.turn('t1'))).toMatchObject({ run: 'old', going: [] });
+    await run(t3.settled('t1', 0));
+  });
+
+  test('Stop and unqueue cancel what was queued for the chat, never what the owner typed', async () => {
+    held('r1', 't1');
+    held('mine', 't1', 'user');
+    await run(t3.unqueue('t1'));
+    expect(sent()).toMatchObject([{ type: 'queued-run.cancel', threadId: 't1', runId: 'r1' }]);
+  });
+});
+
 describe('stop', () => {
   beforeEach(() => {
     db.startThread('lead', 'p', 'Lead', stamp(ago(60)));

@@ -1,12 +1,13 @@
 // A chat's turn as T3's database shows it: its runs going, its newest run and what it said, the chats it started.
 // How the newest run ended (finished, a restart's cut, its owner's stop) is @agentlab/t3's reading of these facts.
-import { and, desc, eq, gte, inArray, notInArray, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, not, notInArray, sql } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 import {
   dbError,
   epochMs,
   field,
+  isHeld,
   query,
   SETTLED,
   stamp,
@@ -83,7 +84,7 @@ export function readTurn(db: T3, thread: string, now = Date.now()): Effect.Effec
       db
         .select({ thread: Run.threadId, status: Run.status })
         .from(Run)
-        .where(and(inArray(Run.threadId, threads), notInArray(Run.status, SETTLED)))
+        .where(and(inArray(Run.threadId, threads), notInArray(Run.status, SETTLED), not(isHeld())))
         .all(),
     )).map((r) => ({ thread: r.thread, status: r.status ?? '' }));
     const newest = yield* query(() =>
@@ -97,7 +98,7 @@ export function readTurn(db: T3, thread: string, now = Date.now()): Effect.Effec
           message: field(Run.payload, 'userMessageId'),
         })
         .from(Run)
-        .where(eq(Run.threadId, thread))
+        .where(and(eq(Run.threadId, thread), not(isHeld())))
         // the run that ended last (or started last while it goes): a queued message cancelled early never hides a cut
         .orderBy(desc(sql`coalesce(${Run.completedAt}, ${Run.requestedAt})`), desc(Run.requestedAt))
         .limit(1)

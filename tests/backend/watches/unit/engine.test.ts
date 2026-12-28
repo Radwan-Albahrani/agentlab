@@ -434,6 +434,7 @@ function setup(): Rig {
       fake.stop(thread);
       return Promise.resolve();
     },
+    unqueue: () => Promise.resolve(),
     settle: (thread) => {
       fake.t3.ownSettled.push(thread);
       return Promise.resolve();
@@ -2177,13 +2178,22 @@ describe('one wake triages every issue waiting', () => {
     ]);
   });
 
-  test('a triage that names an issue twice, or one it was not given, is no triage: all are reported', async () => {
+  test('a triage that names an issue twice, or one it was not given, is no triage: none of it is taken', async () => {
     const id = await released();
     await checked(id, { broke: ISSUES.slice(0, 2) });
     const [declines, timeouts] = ISSUES.slice(0, 2).map((i) => hitFor(id, i.title).id) as [string, string];
-    triage(id, [declines, 'noise', 'x'], [declines, 'ours', 'y'], [timeouts, 'noise', 'z']);
+    const bad = () => {
+      triage(id, [declines, 'noise', 'x'], [declines, 'ours', 'y'], [timeouts, 'noise', 'z']);
+    };
+    const states = () => [declines, timeouts].map((h) => store.hitRow(rig.d, h)?.fixState);
+    bad();
     await engine.wake(rig.d, { watchId: id }, noop);
-    expect([state(id), store.hitsOf(rig.d, id).map((h) => h.fixState)]).toEqual(['watching', ['failed', 'failed']]);
+    // the severe one is given up at once; the other gets one more wake, with nothing told of it yet
+    expect([state(id), states(), row(id).context.wakes]).toEqual(['hit', ['triage', 'failed'], 2]);
+    expect(notices().filter(([, text]) => text.includes('Card declines'))).toEqual([]);
+    bad();
+    await engine.wake(rig.d, { watchId: id }, noop);
+    expect([state(id), states()]).toEqual(['watching', ['failed', 'failed']]);
   });
 
   test('an issue that arrives during triage is triaged by the next wake', async () => {
@@ -5115,3 +5125,97 @@ describe('the owner’s next step', () => {
 const d_setClaim = (claimId: string, state: 'confirmed') => {
   rig.d.repo.setClaim(claimId, { state });
 };
+
+describe('a check that found nothing, and a triage that could not look', () => {
+  const SLOW = { ...BROKE, title: 'Slow receipts', severe: false };
+  const about = (id: string) => store.waitingNotices(rig.d).filter((n) => n.watchId === id && n.hit !== '');
+  const slow = (id: string) => store.hitsOf(rig.d, id)[0] as store.HitRow;
+
+  test('a "broke" entry that only says all is well becomes no hit and no notice, and the check’s log says so', async () => {
+    const id = await released();
+    const nothing = { ...BROKE, title: 'No new errors on the release', severe: false, finding: 'nothing_found' };
+    await checked(id, { broke: [nothing] });
+    expect([state(id), store.hitsOf(rig.d, id), about(id), job('watch-wake')]).toEqual(['watching', [], [], undefined]);
+    expect(row(id).log.map((l) => l.what)).toContain('skipped 1 look that found nothing');
+    // one asked before the field existed counts as before, and the schema T3 holds the answer to carries it
+    await checked(id, { broke: [SLOW] });
+    expect(store.hitsOf(rig.d, id).map((h) => h.title)).toEqual(['Slow receipts']);
+    expect(JSON.stringify(checkSchema())).toContain('"enum":["problem","nothing_found"]');
+  });
+
+  test('a cut triage whose retry T3 holds is cancelled, tried on a new wake, and heals with nobody told', async () => {
+    const id = await released();
+    await checked(id, { broke: [SLOW] });
+    const saved: Record<string, unknown> = {};
+    const wake = () =>
+      engine.wake(rig.d, { watchId: id, ...saved }, (patch) => {
+        Object.assign(saved, patch);
+        return Promise.resolve();
+      });
+    // a restart cuts the triage before it starts: tried again later, from the top
+    let cut = rig.ctx.clock + 1;
+    rig.d.chats.runs = () => Promise.resolve({ going: [], last: 'interrupted', ended: cut, restarted: cut });
+    expect(await wake().catch((e: unknown) => e)).toBeInstanceOf(engine.Later);
+    // the retry sits in T3's held queue: no run goes, the cut one stays the newest
+    const unqueued: string[] = [];
+    rig.d.chats.unqueue = (thread) => {
+      unqueued.push(thread);
+      return Promise.resolve();
+    };
+    rig.d.chats.running = () => {
+      rig.ctx.clock += MINUTE_MS;
+      return Promise.resolve(false);
+    };
+    cut = rig.ctx.clock;
+    rig.ctx.clock += engine.RETRY_AFTER_MS;
+    await wake();
+    expect(unqueued).toContain(row(id).thread);
+    expect([state(id), slow(id).fixState, about(id)]).toEqual(['hit', 'triage', []]);
+    expect(job('watch-wake')).toMatchObject({ id: `wake-${id}-2`, delayMs: engine.RETRY_AFTER_MS });
+    // the next wake reaches the chat
+    for (const key of Object.keys(saved)) delete saved[key];
+    triage(id, [slow(id).id, 'noise', 'A batch job.']);
+    await wake();
+    expect([state(id), slow(id).fixState, about(id)]).toEqual(['watching', 'dismissed', []]);
+  });
+
+  test('a triage that fails twice tells only the owner, without a warning, that nobody could look', async () => {
+    const id = await released();
+    await checked(id, { broke: [SLOW] });
+    await engine.jobFailed(rig.d, 'watch-wake', { watchId: id }, 'T3 refused');
+    expect([state(id), about(id)]).toEqual(['hit', []]);
+    await engine.jobFailed(rig.d, 'watch-wake', { watchId: id }, 'T3 refused');
+    expect([state(id), slow(id).fixState]).toEqual(['watching', 'failed']);
+    expect(about(id)).toHaveLength(1);
+    expect(about(id)[0]).toMatchObject({ kind: 'hit', tone: 'look', called: null, author: null });
+    expect(about(id)[0]?.owner).toBe(
+      `Check #123 when you can: a possible problem nobody could look into: Slow receipts. [See the evidence](${LOGS_LINK})`,
+    );
+  });
+
+  test('the cap counts from when the turn began, not while it waited behind another', async () => {
+    const id = await released();
+    await checked(id, { broke: [SLOW] });
+    const asked = rig.ctx.clock;
+    let polls = 0;
+    rig.d.chats.running = () => {
+      rig.ctx.clock += 4 * MINUTE_MS;
+      polls++;
+      return Promise.resolve(polls <= 4);
+    };
+    // queued for three polls (past the 10 minute cap), then it starts and writes its file
+    rig.d.chats.runs = () => {
+      const started = polls > 3 ? rig.ctx.clock : 0;
+      return Promise.resolve({
+        going: [],
+        last: 'completed',
+        ended: rig.ctx.clock,
+        restarted: 0,
+        turns: [{ asked, started }],
+      });
+    };
+    triage(id, [slow(id).id, 'noise', 'A batch job.']);
+    await engine.wake(rig.d, { watchId: id }, noop);
+    expect([slow(id).fixState, polls]).toEqual(['dismissed', 5]);
+  });
+});

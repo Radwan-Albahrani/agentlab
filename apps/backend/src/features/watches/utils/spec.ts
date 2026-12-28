@@ -170,6 +170,8 @@ export const CheckOut = z.object({
     .array(
       z.object({
         title: z.string().min(1).max(120),
+        // whether this is a problem that was seen, or a look that found nothing (dropped, production.ts)
+        finding: z.enum(['problem', 'nothing_found']).default('problem').catch('problem'),
         why: z.string().max(500),
         evidence: z.array(Evidence).max(5).default([]),
         ...Where,

@@ -1,16 +1,18 @@
 // One chat as T3's database shows it, for the services that drive chats (through @agentlab/t3): its runs and its
 // workers', its activity, the approvals it waits on, what a check run handed back, its model and mode.
-import { and, asc, desc, eq, inArray, isNull, like, max, notInArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, like, max, not, notInArray, sql } from 'drizzle-orm';
 import { Effect } from 'effect';
 import {
   dbError,
   epochMs,
   field,
+  isHeld,
   parentOf,
   query,
   SETTLED,
   startedBy,
   textOf,
+  typedInT3,
   type T3,
   type T3DbError,
 } from './index.ts';
@@ -64,6 +66,8 @@ export interface RunsRead {
   going: { thread: string; status: string }[]; // its runs, and those of chats it started, with no finished status
   last: string; // the status of its own run that ended last, or that started last while it goes ('' : none)
   ended: number; // when that run ended (epoch ms, 0: none or not yet)
+  // its own unfinished runs, oldest asked first: when each was asked for and began (epoch ms, 0: not yet)
+  turns?: { asked: number; started: number }[];
   error?: string; // why that run failed, from its error item (set only when it failed and T3 said)
   limit?: number | null; // a usage limit stopped that run: when it resets (epoch ms, null: nothing says); unset otherwise
 }
@@ -82,18 +86,28 @@ function errorWords(payload: unknown): string {
 export function runsOf(db: T3, thread: string): Effect.Effect<RunsRead, T3DbError> {
   return Effect.gen(function* runsOf() {
     const threads = [thread, ...(yield* childrenOf(db, thread))];
-    const going = (yield* query(() =>
+    const open = yield* query(() =>
       db
-        .select({ thread: Run.threadId, status: Run.status })
+        .select({
+          thread: Run.threadId,
+          status: Run.status,
+          asked: Run.requestedAt,
+          started: field(Run.payload, 'startedAt'),
+        })
         .from(Run)
-        .where(and(inArray(Run.threadId, threads), notInArray(Run.status, SETTLED)))
+        .where(and(inArray(Run.threadId, threads), notInArray(Run.status, SETTLED), not(isHeld())))
+        .orderBy(asc(Run.requestedAt))
         .all(),
-    )).map((r) => ({ thread: r.thread, status: r.status ?? '' }));
+    );
+    const going = open.map((r) => ({ thread: r.thread, status: r.status ?? '' }));
+    const turns = open
+      .filter((r) => r.thread === thread)
+      .map((r) => ({ asked: epochMs(r.asked), started: epochMs(r.started) }));
     const last = yield* query(() =>
       db
         .select({ run: Run.runId, status: Run.status, ended: Run.completedAt })
         .from(Run)
-        .where(eq(Run.threadId, thread))
+        .where(and(eq(Run.threadId, thread), not(isHeld())))
         .orderBy(desc(sql`coalesce(${Run.completedAt}, ${Run.requestedAt})`), desc(Run.requestedAt))
         .limit(1)
         .get(),
@@ -129,6 +143,7 @@ export function runsOf(db: T3, thread: string): Effect.Effect<RunsRead, T3DbErro
       going,
       last: last?.status ?? '',
       ended: epochMs(last?.ended),
+      ...(turns.length && { turns }),
       ...(error && { error }),
       ...(limited && { limit: resetsAt }),
     };
@@ -142,11 +157,51 @@ export const hasRunGoing = (db: T3, thread: string): Effect.Effect<boolean, T3Db
       db
         .select({ id: Run.runId })
         .from(Run)
-        .where(and(eq(Run.threadId, thread), notInArray(Run.status, SETTLED)))
+        .where(and(eq(Run.threadId, thread), notInArray(Run.status, SETTLED), not(isHeld())))
         .limit(1)
         .all().length > 0,
     catch: dbError,
   });
+
+// The chat's held queued runs whose message the owner did not type in T3, oldest first: what agentlab may cancel.
+export const heldSends = (db: T3, thread: string): Effect.Effect<{ run: string; message: string }[], T3DbError> =>
+  Effect.try({
+    try: () =>
+      db
+        .select({ run: Run.runId, message: field(Run.payload, 'userMessageId') })
+        .from(Run)
+        .leftJoin(Message, sql`${Message.messageId} = ${field(Run.payload, 'userMessageId')}`)
+        .where(and(eq(Run.threadId, thread), isHeld(), sql`${typedInT3()} is not true`))
+        .orderBy(asc(Run.requestedAt))
+        .all()
+        .map((r) => ({ run: r.run, message: r.message ?? '' })),
+    catch: dbError,
+  });
+
+// The held run of a message just sent (by its run or message id), when it can be started: no run of the chat is under
+// way (T3 refuses it then), and nothing the owner queued is held (T3 releases all it holds). '' otherwise.
+export function startable(
+  db: T3,
+  thread: string,
+  sent: { run?: string; message?: string },
+): Effect.Effect<string, T3DbError> {
+  return Effect.gen(function* startable() {
+    const ours = yield* heldSends(db, thread);
+    const mine = ours.find((r) => r.run === sent.run || r.message === sent.message);
+    if (!mine) return '';
+    const counts = yield* query(() =>
+      db
+        .select({
+          held: sql<number>`count(*) filter (where ${isHeld()})`,
+          going: sql<number>`count(*) filter (where ${notInArray(Run.status, [...SETTLED, 'queued'])})`,
+        })
+        .from(Run)
+        .where(eq(Run.threadId, thread))
+        .get(),
+    );
+    return Number(counts?.going) === 0 && Number(counts?.held) === ours.length ? mine.run : ''; // bigint counts
+  });
+}
 
 // When the chat, or a chat it started, last showed activity (a change, a run asked or ended, a message), in epoch
 // ms; 0 when T3 shows none.
