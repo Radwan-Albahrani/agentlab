@@ -56,6 +56,8 @@ if (mocks) vi.resetModules();
 afterEach(() => {
   cleanup();
   clearToasts();
+  // UI SDK's screen reader regions keep their words: one test's must not be found by the next
+  for (const region of document.querySelectorAll('[data-ui-sdk-announcer]')) region.remove();
 });
 
 // This file runs before every test file, and files share a worker's globals: after each, put back what it changed.

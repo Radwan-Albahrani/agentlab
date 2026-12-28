@@ -144,6 +144,7 @@ test('chat cleanup on a phone: the days field and Save stay above the keyboard @
   page,
 }, info) => {
   test.skip(!isPhone(info));
+
   const errors = await guard(page);
   await fakeKeyboard(page);
   await page.setViewportSize({ width: 320, height: 700 });

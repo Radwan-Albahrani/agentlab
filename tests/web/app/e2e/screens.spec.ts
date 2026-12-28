@@ -7,6 +7,7 @@ import { guard, SCREENS, settled, shotName, shots } from '#tests/web/support/e2e
 
 test('every screen loads without errors', async ({ page }, info) => {
   test.slow(); // every screen, on a loaded machine
+
   const errors = await guard(page);
   for (const path of SCREENS) {
     await page.goto(path);
@@ -20,6 +21,7 @@ test('every screen loads without errors', async ({ page }, info) => {
 
 test('no link in the page goes to the page it is on @one-theme', async ({ page }) => {
   test.slow(); // every screen, on a loaded machine
+
   await guard(page);
   for (const path of SCREENS) {
     await page.goto(path);
@@ -102,6 +104,7 @@ async function clippedControls(page: Page, screens: string[], also?: (path: stri
 
 test('every button and link sits fully inside the screen and its card', async ({ page }) => {
   test.slow(); // every screen, on a loaded machine
+
   await guard(page);
   expect(await clippedControls(page, SCREENS)).toEqual([]);
 });
@@ -114,6 +117,7 @@ for (const width of [320, 360, 390, 768])
       SIDEWAYS.has(width) ? ', and nothing scrolls sideways' : ''
     } @phone`, async ({ page }, info) => {
       test.slow(); // every screen of the part, on a loaded machine
+
       await guard(page);
       await page.setViewportSize({ width, height: 844 });
       const wide: string[] = [];
@@ -133,6 +137,7 @@ for (const width of [320, 360, 390, 768])
 for (const k of [0, 1, 2, 3])
   test(`the screens (${k + 1} of 4) have no serious or critical accessibility problems @phone`, async ({ page }) => {
     test.setTimeout(240_000); // an axe pass per screen, on a loaded machine
+
     await guard(page);
     const found: string[] = [];
     for (const path of part(k, 4)) {
