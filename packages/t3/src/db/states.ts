@@ -1,6 +1,6 @@
 // Where each chat stands in the owner's list: settled or active, pinned, snoozed, gone, and when its newest run was asked
 // for (what tells T3's own unsettle on a new message from the owner's).
-import { and, desc, inArray, isNotNull, max } from 'drizzle-orm';
+import { and, desc, inArray, isNotNull, isNull, max, sql } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { epochMs, field, query, type T3, type T3DbError } from './index.ts';
 import { Run, Thread } from './schema.ts';
@@ -35,6 +35,26 @@ export function groupAmong(db: T3, threads: readonly string[]): Effect.Effect<Ch
     );
     return row?.id && row.name ? { id: row.id, name: row.name } : undefined;
   });
+}
+
+// Whether each of these chats has T3's tag `tag`; a chat T3 has no row for, or that was deleted, is left out.
+export function taggedAmong(
+  db: T3,
+  threads: readonly string[],
+  tag: string,
+): Effect.Effect<ReadonlyMap<string, boolean>, T3DbError> {
+  if (!threads.length) return Effect.succeed(new Map());
+  const has = sql<number>`exists (select 1 from json_each(${Thread.payload}, '$.tags') where value = ${tag})`;
+  return Effect.map(
+    query(() =>
+      db
+        .select({ id: Thread.threadId, has })
+        .from(Thread)
+        .where(and(inArray(Thread.threadId, [...threads]), isNull(Thread.deletedAt)))
+        .all(),
+    ),
+    (rows) => new Map(rows.map((r) => [r.id, Boolean(r.has)])),
+  );
 }
 
 // The state of each of these chats; a chat T3 has no row for is left out.

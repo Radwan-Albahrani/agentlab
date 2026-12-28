@@ -191,6 +191,9 @@ function build({ env, settings: kept }: CompanionConfigOptions) {
 
   const autoRetry = (): boolean => api.setting('auto_retry') === true;
 
+  // Its chats are left out of the owner's T3 lists (hub setting, applies live).
+  const hideChats = (): boolean => api.setting('hide_chats') === true;
+
   // Days its sent messages and activity are kept (hub setting, applies live); 0: forever.
   const retentionDays = (): number => {
     const n = Math.trunc(Number(api.setting('retention')));
@@ -308,6 +311,7 @@ function build({ env, settings: kept }: CompanionConfigOptions) {
     hasAccess,
     giveAccess,
     autoRetry,
+    hideChats,
     retentionDays,
     outboxKeepDays,
     org,

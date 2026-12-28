@@ -982,6 +982,15 @@ connect | disconnect | manifest | remove | secret | settings | restart | stop | 
   Telegram also has guest chats, `guest_<chat>_<conversation>`: a guest mention (the bot is mentioned in a chat it is not
   in) is one conversation per mention chain, a chat id of its own with one task. `<chat>` is the Telegram chat the mention
   came from (admin checks and links use it); `<conversation>` names the mention chain or forum topic.
+- **Chats hidden in T3.** With "Hide this companion's chats in T3" (`hide_chats`, off by default) the owner's T3 lists,
+  active and archived, leave out the chats the companion started over the bridge. T3 does the hiding: a chat gets its
+  `bot` tag once it has started, and T3's settings hide that tag (`hideTaggedThreads`, `hiddenThreadTags`; set through
+  its RPC on a token for settings only, the tags hidden already kept). Archiving would end the chat for the companion, a
+  tag changes nothing for it. A tag that fails never fails the start: every two minutes the companion asks the bridge
+  (`hide`) for what the setting says, which compares it with the tags T3 has and fixes some chats a call. The same call
+  tags the chats from before the setting was turned on and takes the tag off all of them once it is off. A Docket
+  mention's chat is never tagged. The tag command and the settings are T3's own and undocumented: if a T3 update drops
+  them, the chats show again and nothing else changes.
 - **Chat state.** Every T3 chat a companion opens is tied to its record (a task, a review or a product-update draft)
   through the chat-state feature (`chatState.track` / `chatState.open`); only that feature settles or wakes a chat
   (`scripts/arch-check.ts`, rule `chat-state`). One rule maps the record's phase to the state its chat should be in: active

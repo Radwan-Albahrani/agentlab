@@ -40,6 +40,8 @@ export class ChatsService extends Context.Service<
     readonly owns: (companionId: string, personaId: string | undefined, threadId: string) => Effect.Effect<boolean>;
     // the chat a bridge start with this request id opened in the last day
     readonly keptStart: (requestId: string, nowMs: number) => Effect.Effect<string | undefined>;
+    // the chats this companion started over the bridge, newest first (never a Docket mention's)
+    readonly bridgedBy: (companionId: string) => Effect.Effect<string[]>;
     readonly startedOverBridge: (start: BridgeStart) => Effect.Effect<void>;
     // for good: a reply in its Docket thread goes on in the same chat
     readonly startedForMention: (start: MentionStart) => Effect.Effect<void>;
@@ -108,6 +110,7 @@ export class ChatsService extends Context.Service<
           yield* repo.forgetRequest(requestId); // too old to be a retry: the id may open a new chat
           return undefined;
         }),
+      bridgedBy: (companionId) => repo.bridgedBy(companionId),
       startedOverBridge: (s) =>
         repo
           .add({

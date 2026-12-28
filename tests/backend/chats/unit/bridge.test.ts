@@ -8,6 +8,7 @@ import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { add } from '@agentlab/platform/queue';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 import type { BridgeDeps } from '#backend/src/features/chats/utils/bridge.ts';
+import { HIDE_BATCH } from '#backend/src/features/chats/bridge.service.ts';
 import { release, useCompanions } from '#backend/src/features/chats/index.ts';
 import { loginChangedAt } from '#backend/src/features/sign-ins/index.ts';
 import * as companions from '#backend/src/features/companions/utils/records.ts';
@@ -21,6 +22,7 @@ import { MIGRATIONS } from '#backend/src/core/database.ts';
 import { openMigrated } from '#tests/support/migrated.ts';
 import { fakeT3Mcp, t3Sessions, testCtx, type FakeMcp, type TestCtx } from '#tests/support/accounts/agent.ts';
 import { writeProjects, writeRuns, writeThreads } from '#tests/support/accounts/t3-fixture.ts';
+import { FakeT3Db } from '#tests/support/t3/fake-db.ts';
 import { resetTiers } from '#packages/t3/src/tiers.ts';
 import { CLAUDE, CODEX, listing, manifestFile, tiersOf } from '#tests/support/t3-models.ts';
 
@@ -36,6 +38,14 @@ afterEach(() => {
 
 const companionOf = (ctx: TestCtx, key: string) =>
   Effect.runSync(chatsRoutesOf(ctx, () => Promise.resolve([])).rules.companionOf(key));
+
+const byThread = (tags: unknown[][]) => tags.toSorted((a, b) => String(a[0]).localeCompare(String(b[0])));
+
+// Until `ready`: a new chat is tagged on its own, after the start has answered.
+async function waitFor(ready: () => boolean): Promise<void> {
+  for (let i = 0; i < 200 && !ready(); i += 1) await Bun.sleep(5);
+  expect(ready()).toBe(true);
+}
 
 const KEY = { 'x-agent-key': 's3cret' }; // leafy's
 const SAGE = { 'x-agent-key': 'sage-key' };
@@ -272,6 +282,112 @@ describe('the bridge', () => {
     expect(await post('/api/t3/unsettle', { thread: 't1' })).toEqual({ status: 200, body: { ok: true } });
     expect(mcp.calls.at(-1)).toMatchObject({ tool: 'thread.unsettle', arguments: { threadId: 't1' } });
     expect((await post('/api/t3/unsettle', { thread: 'other' })).status).toBe(403);
+  });
+
+  // T3 with these chats, taking tag commands (but for the chats in `refused`) and settings as its own server does
+  function taggingT3(ctx: TestCtx, threads: string[], refused = new Set<string>()) {
+    const t3 = new FakeT3Db(ctx.paths.t3Db);
+    for (const thread of threads) t3.startThread(thread, 'p', thread, '2026-12-01T10:00:00.000Z');
+    const mcp = fakeT3Mcp({
+      'thread.tag.set': (args) => {
+        const thread = String(args['threadId']);
+        if (refused.has(thread)) return new Error('no such command');
+        t3.patchThread(thread, { tags: args['tagged'] ? [args['tag']] : [] });
+        return { sequence: 1 };
+      },
+      'server.updateSettings': (args) => {
+        t3Settings(ctx, args['patch'] as Record<string, unknown>);
+        return {};
+      },
+    });
+    stops.push(mcp.stop, () => {
+      t3.close();
+    });
+    const tags = () =>
+      mcp.calls
+        .filter((c) => c.tool === 'thread.tag.set')
+        .map((c) => [c.arguments['threadId'], c.arguments['tag'], c.arguments['tagged']]);
+    return { mcp, tags };
+  }
+
+  test('a chat started hidden is tagged once it is recorded, and one started without the setting is not', async () => {
+    const ctx = testCtx();
+    const { mcp, tags } = taggingT3(ctx, ['t1', 't2']);
+    let n = 0;
+    ctx.sh.answer = (argv) =>
+      argv[1] === 'thread' ? { code: 0, stdout: JSON.stringify({ threadId: `t${(n += 1)}` }), stderr: '' } : undefined;
+    const { post } = await bridged(ctx, mcp);
+    expect((await post('/api/t3/start', { requestId: 'r1', message: 'hi' })).body).toEqual({ threadId: 't1' });
+    expect((await post('/api/t3/start', { requestId: 'r2', message: 'hi', hidden: true })).body).toEqual({
+      threadId: 't2',
+    });
+    await waitFor(() => tags().length > 0);
+    expect(tags()).toEqual([['t2', 'bot', true]]);
+  });
+
+  test('a failed tag neither fails nor repeats the start, and the next hide tags the chat', async () => {
+    const ctx = testCtx();
+    const refused = new Set(['t1']);
+    const { mcp, tags } = taggingT3(ctx, ['t1'], refused);
+    let starts = 0;
+    ctx.sh.answer = (argv) => {
+      if (argv[1] !== 'thread') return undefined;
+      starts += 1;
+      return { code: 0, stdout: '{"threadId": "t1"}', stderr: '' };
+    };
+    const { post, db } = await bridged(ctx, mcp);
+    const start = { requestId: 'r1', message: 'hi', hidden: true };
+    expect(await post('/api/t3/start', start)).toEqual({ status: 200, body: { threadId: 't1' } });
+    await waitFor(() => tags().length > 0);
+    expect(await post('/api/t3/start', start)).toEqual({ status: 200, body: { threadId: 't1' } });
+    expect(starts).toBe(1);
+    expect(db.select().from(chats).all()).toHaveLength(1);
+    expect(await post('/api/t3/hide', { hidden: true })).toEqual({ status: 200, body: { ok: true } });
+    refused.clear();
+    expect(await post('/api/t3/hide', { hidden: true })).toEqual({ status: 200, body: { ok: true } });
+    expect(tags()).toHaveLength(3);
+  });
+
+  test("hide tags only the companion's own bridge chats, once, and turning it off takes the tags off", async () => {
+    const ctx = testCtx();
+    const leafy = companions.save(ctx, { name: 'Leafy', container: 'leafy' });
+    const { mcp, tags } = taggingT3(ctx, ['a', 'b', 'mention', 'sages', 'owners']);
+    t3Settings(ctx, { hiddenThreadTags: ['noise'] });
+    const { post, own, granted, db } = await bridged(ctx, mcp);
+    own('a', 'b', 'gone'); // T3 has no `gone` any more
+    granted('mention', leafy.id);
+    db.insert(chats).values({ threadId: 'sages', purpose: 'bridge', companionId: 'sage', createdMs: 1 }).run();
+    expect((await post('/api/t3/hide', { hidden: true })).body).toEqual({ ok: true });
+    expect(byThread(tags())).toEqual([
+      ['a', 'bot', true],
+      ['b', 'bot', true],
+    ]);
+    const settings = () => mcp.calls.filter((c) => c.tool === 'server.updateSettings').map((c) => c.arguments['patch']);
+    expect(settings()).toEqual([{ hideTaggedThreads: true, hiddenThreadTags: ['noise', 'bot'] }]);
+
+    const before = mcp.calls.length;
+    expect((await post('/api/t3/hide', { hidden: true })).body).toEqual({ ok: true });
+    expect(mcp.calls).toHaveLength(before); // a second run sends T3 nothing
+
+    expect((await post('/api/t3/hide', { hidden: false })).body).toEqual({ ok: true });
+    expect(byThread(tags().slice(2))).toEqual([
+      ['a', 'bot', false],
+      ['b', 'bot', false],
+    ]);
+    expect(settings()).toHaveLength(1); // the owner's hidden tags stay as they are
+  });
+
+  test('a long history is tagged some chats a call, the rest by the next ones', async () => {
+    const ctx = testCtx();
+    const many = Array.from({ length: HIDE_BATCH + 3 }, (_, i) => `c${i}`);
+    const { mcp, tags } = taggingT3(ctx, many);
+    const { post, own } = await bridged(ctx, mcp);
+    own(...many);
+    expect((await post('/api/t3/hide', { hidden: true })).body).toEqual({ ok: true });
+    expect(tags()).toHaveLength(HIDE_BATCH);
+    expect((await post('/api/t3/hide', { hidden: true })).body).toEqual({ ok: true });
+    expect(new Set(tags().map(([thread]) => thread)).size).toBe(many.length);
+    expect(tags()).toHaveLength(many.length);
   });
 
   test('paused says when a usage limit holds the agent until, in epoch seconds, and null when it does not', async () => {

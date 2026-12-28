@@ -24,6 +24,7 @@ export const StartInput = z.object({
   companion: z.string().optional(), // its name: the chat gets this companion's Docket tools and role
   tier: z.preprocess(tierOfStored, z.enum(['default', 'leafy', ...TIERS])).default('default'), // default: T3's default model; leafy: the owner's tier for tasks
   effort: Effort.optional(), // the chat's reasoning effort; the model's own default when left out
+  hidden: z.boolean().optional(), // the owner hides this companion's chats in T3: tagged once it has started
 });
 
 // T3's delivery of a sent message: 'queued' when the chat reads it only after its current step ends
@@ -145,6 +146,9 @@ export const bridge = {
   settle: call({ method: 'POST', path: '/api/t3/settle', input: Thread, output: Done }),
   // a chat that needs the owner again is back in their active list
   unsettle: call({ method: 'POST', path: '/api/t3/unsettle', input: Thread, output: Done }),
+  // whether the owner's T3 lists leave out every chat this companion started over the bridge. Asked again and again: each
+  // call fixes some of the chats that are not so yet
+  hide: call({ method: 'POST', path: '/api/t3/hide', input: z.object({ hidden: z.boolean() }), output: Done }),
   // the chat's next turns run on the agent's default model, with the whole conversation
   escalate: call({ method: 'POST', path: '/api/t3/escalate', input: Thread, output: Done }),
   // what each tier runs on, on the agent's own provider (from T3's settings, manifest and live listing)

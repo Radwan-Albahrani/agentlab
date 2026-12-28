@@ -58,6 +58,7 @@ export function attach(config: CompanionConfigApi): void {
     key: () => config.secret('agent-key.txt'),
     log: config.log,
     restartMs: config.AGENT_RESTART_MS,
+    hidden: () => config.hideChats(),
   });
   projects.configure({ name: config.NAME, defaultProject: () => config.defaultProject() });
   // the companion lives in its chat apps (channels' chat) on what its config says; each function is called through it

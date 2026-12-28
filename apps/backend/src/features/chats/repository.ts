@@ -1,5 +1,5 @@
 // runs.db's chats rows: reads and writes only.
-import { eq, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import { Database } from '@/core/database.ts';
 import { chats, type Chat } from './schema.ts';
@@ -15,6 +15,8 @@ export class ChatsRepository extends Context.Service<
     readonly add: (chat: NewChat) => Effect.Effect<void>;
     // the chat's row, its purpose, mention and record set to these whether it had a row or not
     readonly put: (chat: NewChat) => Effect.Effect<void>;
+    // the chats this companion started over the bridge, newest first
+    readonly bridgedBy: (companionId: string) => Effect.Effect<string[]>;
     readonly setCompanion: (threadId: string, companionId: string) => Effect.Effect<void>;
     readonly forgetRequest: (requestId: string) => Effect.Effect<void>;
     readonly archive: (threadId: string, atMs: number) => Effect.Effect<void>;
@@ -39,6 +41,16 @@ export class ChatsRepository extends Context.Service<
               set: { purpose: chat.purpose, mentionId: chat.mentionId ?? null, personaId: chat.personaId ?? null },
             })
             .run(),
+        ),
+      bridgedBy: (companionId) =>
+        Effect.sync(() =>
+          db
+            .select({ id: chats.threadId })
+            .from(chats)
+            .where(and(eq(chats.companionId, companionId), eq(chats.purpose, 'bridge')))
+            .orderBy(desc(chats.createdMs))
+            .all()
+            .map((r) => r.id),
         ),
       setCompanion: (threadId, companionId) =>
         Effect.sync(() => db.update(chats).set({ companionId }).where(eq(chats.threadId, threadId)).run()),

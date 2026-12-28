@@ -9,7 +9,8 @@ export interface FakeMcp {
   stop: () => void;
 }
 
-// T3's MCP tools and orchestration commands, answered by `tools` (an Error is T3's refusal); the token is `t0k`.
+// T3's MCP tools, orchestration commands (by type) and other RPC calls (by tag, e.g. server.updateSettings), answered by
+// `tools` (an Error is T3's refusal); the token is `t0k`.
 export function fakeT3Mcp(tools: Record<string, (args: Record<string, unknown>) => unknown>): FakeMcp {
   const calls: FakeMcp['calls'] = [];
   const rpc = (id: unknown, result: unknown) => Response.json({ jsonrpc: '2.0', id, result });
@@ -50,8 +51,7 @@ export function fakeT3Mcp(tools: Record<string, (args: Record<string, unknown>) 
     websocket: {
       message: (ws, data) => {
         const msg = JSON.parse(String(data)) as { id: string; tag: string; payload: Record<string, unknown> };
-        if (msg.tag !== 'orchestration.dispatchCommand') return;
-        const type = String(msg.payload['type']);
+        const type = msg.tag === 'orchestration.dispatchCommand' ? String(msg.payload['type']) : msg.tag;
         calls.push({ tool: type, arguments: msg.payload });
         const command = tools[type];
         ws.send(JSON.stringify({ _tag: 'Exit', requestId: msg.id, exit: exitOf(command ? command(msg.payload) : {}) }));

@@ -89,6 +89,7 @@ test('the page gets a heartbeat, the settings schema and task cards', async () =
     ['advanced', 'retention'],
     ['advanced', 'outbox_keep'],
     ['advanced', 'auto_retry'],
+    ['advanced', 'hide_chats'],
   ]);
   const card = row('C1:3.1');
   expect([card?.title, card?.status, card?.kind, card?.party, card?.phase]).toEqual([

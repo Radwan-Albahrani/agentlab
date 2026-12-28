@@ -469,3 +469,41 @@ describe('release', () => {
     expect((await fails(broken.release('t1')))._tag).toBe('T3Unreachable');
   });
 });
+
+describe('hiding chats by tag', () => {
+  test("a tag goes as T3's own thread.tag.set, and is read back from its database", async () => {
+    for (const thread of ['t1', 't2', 'deleted']) db.startThread(thread, 'p', 'A chat', stamp(ago(60)));
+    db.patchThread('t1', { tags: ['other', 'bot'] });
+    db.patchThread('t2', { tags: ['robot'] });
+    await run(t3.tag('t1', 'bot', false));
+    expect(mcp.calls.at(-1)).toMatchObject({
+      tool: 'thread.tag.set',
+      arguments: { threadId: 't1', tag: 'bot', tagged: false },
+    });
+    expect(await run(t3.tagged(['t1', 't2', 'unknown'], 'bot'))).toEqual(
+      new Map([
+        ['t1', true],
+        ['t2', false],
+      ]),
+    );
+    expect(await run(t3.tagged([], 'bot'))).toEqual(new Map());
+  });
+
+  test("T3's settings change through its own RPC on a settings-only token, keeping the tags hidden already", async () => {
+    const file = join(dir, 'userdata', 'settings.json');
+    writeFileSync(file, JSON.stringify({ hiddenThreadTags: ['noise'] }));
+    await run(t3.hideTagged('bot'));
+    expect(mcp.calls).toEqual([
+      {
+        tool: 'server.updateSettings',
+        arguments: { patch: { hideTaggedThreads: true, hiddenThreadTags: ['noise', 'bot'] } },
+      },
+    ]);
+    const issued = ran.find((r) => r.argv[3] === 'issue')?.argv ?? [];
+    expect(issued.filter((_, i) => issued[i - 1] === '--scope')).toEqual(['settings:write']);
+    ran = [];
+    writeFileSync(file, JSON.stringify({ hideTaggedThreads: true, hiddenThreadTags: ['noise', 'bot'] }));
+    await run(t3.hideTagged('bot'));
+    expect([mcp.calls.length, ran]).toEqual([1, []]);
+  });
+});

@@ -34,6 +34,7 @@ export interface Config {
   key: () => string; // its bridge key
   log: Logger;
   restartMs: number; // an agent gone this long is an outage, not a restart
+  hidden: () => boolean; // the owner hides this companion's chats in T3
 }
 
 let configured: Config | undefined;
@@ -234,6 +235,7 @@ export async function startThread(
       companion: config().id,
       tier,
       ...(effort ? { effort } : {}),
+      ...(config().hidden() ? { hidden: true } : {}),
     });
     return [threadId, ''];
   } catch (error) {
@@ -290,6 +292,13 @@ export async function settle(thread: string): Promise<Reply> {
 // A chat that needs the owner again: back in their active list in T3.
 export async function unsettle(thread: string): Promise<Reply> {
   return done(() => api().unsettle({ thread }));
+}
+
+// Its chats are hidden in T3's lists, or shown again, as the owner's setting says now: a chat whose tag failed, the ones
+// from before the setting was turned on, and all of them once it is off. The agent does some a call, so it is asked on a
+// schedule.
+export async function syncHidden(): Promise<void> {
+  await api().hide({ hidden: config().hidden() });
 }
 
 // Where each of these chats stands in the owner's list (settled, pinned, snoozed, archived or deleted, when its newest
