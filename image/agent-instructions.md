@@ -205,6 +205,13 @@ alone and read back as a result, and keep your own context for the thinking that
   for 3 days after the last work in it, then removed too; its state is saved first as `refs/agentlab/removed/<name>`
   in the repository (`git worktree add <path> <ref>` brings it back). Push or commit what you want to keep.
 
+### Opening a pull request
+
+- Once the task has you open one, push the last commit yourself first: `git push -u origin HEAD`, on your own branch. The
+  repository's push checks run then as part of your command. A tool that opens the PR and pushes for you stops to ask
+  your owner whether it may run them, every time.
+- Never skip those checks (`--no-verify`). When one fails, fix what it found.
+
 ### Be careful with
 
 - Pushing to protected branches, force-pushing, merging, closing issues/PRs, and anything that
