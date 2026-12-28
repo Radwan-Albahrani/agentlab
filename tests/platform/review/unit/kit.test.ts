@@ -81,6 +81,11 @@ describe('the prompt', () => {
     expect(prompt).toContain('leave the live kit untouched');
   });
 
+  test('asks for built copies, and a dev server only without file watching', () => {
+    expect(prompt).toContain('serves it BUILT, as files');
+    expect(prompt).toContain('without file watching (many bundlers: CI=1)');
+  });
+
   test('asks for flows from what reviews kept coming back to, proven and listed', () => {
     for (const part of [
       'which selectors failed there',

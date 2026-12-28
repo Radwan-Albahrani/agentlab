@@ -769,10 +769,13 @@ describe('the brief', () => {
       expect(extra).toContain('qa-browser page <name>'); // things are tried on one open page, not a script per try
       expect(extra).toContain('qa-browser run node'); // a Chrome that is open already, not one per case
       expect(extra).toContain('qa-browser shots'); // one load per page, not one per width
-      expect(flat(extra)).toContain(
-        'start their checks once, in the background (`qa-browser check` on run/<name>/flows.check.mjs',
-      );
+      // only the flows the groups use, not the whole file
+      expect(flat(extra)).toContain('check only those, once, in the background, never the whole file');
+      expect(extra).toContain('qa-browser check run/<name>/flows.check.mjs <part of a name>');
       expect(flat(extra)).toContain('Never wait for them');
+      expect(flat(extra)).toContain('each runs BUILT and served as files, a phone app');
+      expect(flat(extra)).toContain('without file watching (many bundlers: CI=1)');
+      expect(flat(extra)).toContain("stopped the moment the claims that use it are done, the base's too");
       expect(flat(extra)).toContain("Use the kit's flows (flows.mjs) before writing a selector of your own");
       expect(flat(extra)).toContain('NO MATCH is not a result');
       expect(flat(extra)).toContain('may stop and delete everything this review itself started or made for its QA');
@@ -780,6 +783,24 @@ describe('the brief', () => {
       expect(extra).toContain('env -u T3CODE_THREAD_ID -u T3CODE_CLAUDE_CLI'); // T3 kills by either marker
       expect(flat(extra)).toContain("It does not cover another review's copies");
       expect(text.indexOf('d. QA, only when')).toBeLessThan(text.indexOf('## QA in parallel')); // the core lane first
+    }
+  });
+
+  test('whole suites and checks are left to CI, in every mode and for every child', () => {
+    const plans = [null, choose(sized('large')), orchestrate(sized('large')), orchestrate(sized('trivial'))];
+    for (const plan of plans) {
+      const text = lead(facts(), { ...opts, plan });
+      for (const part of [
+        "## Checks are CI's",
+        "put it word for word in each child's first message",
+        'read its result for the head commit with gh',
+        'Run here only a single test file or test',
+        'do not run it here instead',
+        'A CI failure is evidence to diagnose',
+      ])
+        expect(flat(text)).toContain(part);
+      expect(text.indexOf("## Checks are CI's")).toBeLessThan(text.indexOf('## 4. Find'));
+      expect(text).not.toContain('run the tests next to the change');
     }
   });
 

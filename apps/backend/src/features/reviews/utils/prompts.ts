@@ -152,7 +152,7 @@ Per claim, a bold one-line heading, then the request and the trimmed response, o
 
 <details><summary>How it ran</summary>
 
-The commands that started it, the line that showed it was up, the supporting test and check commands with the last
+The commands that started it, the line that showed it was up, CI's result, the tests run here with the last
 lines of their output, what was stopped at the end, and anything left for a person to check by hand.
 </details>
 
