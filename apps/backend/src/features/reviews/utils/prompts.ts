@@ -172,8 +172,8 @@ ${opening}${verdict}"findings": [{"title": "...", "severity": "blocking" | "non-
    images), "report": "qa.md", "images": ["<file names>"]},${threads}
  "limitation": "<only if part of the PR could not be reviewed or run: one or two plain sentences for the PR author,
    without your working terms (lanes, claims, heads, bindings): what was not checked, why, and what would let it be
-   checked, e.g. 'The new screens were not tried on a device: no Android build of this commit exists. An EAS
-   development build of this branch would let the next review run them.'>"}
+   checked, e.g. 'The new screens were not tried on a phone: neither this machine nor a linked one could run an
+   Android emulator. Linking one that can would let the next review check them.'>"}
 Blocking findings first, one per underlying problem. When nothing clears the bar, write it all the same with an
 ${clean}${advised}
 

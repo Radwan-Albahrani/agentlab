@@ -481,6 +481,13 @@ for word in the first message of every QA child: a child sees only what you send
 6. When every group has reported, bring the copies down with the kit (down.sh) and check that nothing of yours still runs:
    no container, server or folder under this review's run names is left behind.`;
 
+// Phone apps need a phone: the rest is in the agent image's doc, so any other PR reads only this.
+const PHONE = `## Phone claims
+When the PR changes how a phone app (Android, or code it shares) looks or behaves, read /etc/agent/docs/phone-qa.md
+before you plan QA; it is part of this brief. Those claims are a group of their own with their own time limit, run on a
+phone, here or on a linked machine; a web copy or JVM test is a fallback, never a reason to skip the phone. For any
+other PR, skip this.`;
+
 // Steps 3 to 5. No plan: every lane, every child on the agent's default model. A plan with no lanes: one pass, here.
 export function steps(plan: Plan | null, models: Models, box: string, head: string): string {
   const candidate = `Each candidate: path and line(s) on the PR side, the claim, the trigger (how it is reached), expected versus actual,
@@ -514,7 +521,7 @@ ${REST}${additions}`;
     : '';
   const qa = lanes.includes('d')
     ? `\nThe QA child thread reports its per-claim results to you and stops; it never writes review.json. Its report is what
-you build qa.md and the "qa" verdict from in step 7, not the end of your turn.\n\n${qaPace(plan ? qaSettings(plan, models) : '', box)}`
+you build qa.md and the "qa" verdict from in step 7, not the end of your turn.\n\n${qaPace(plan ? qaSettings(plan, models) : '', box)}\n\n${PHONE}`
     : '\nNo QA lane runs on this PR: leave "qa" out of review.json and never write qa.md.';
   const find = orchestrated
     ? `## 4. Find: read the diff yourself, then run these as T3 child threads, in parallel
