@@ -364,7 +364,7 @@ export class SafeguardsUnitsService extends Context.Service<SafeguardsUnitsServi
         yield* ensureUnits(plan, `${FSTRIM}.timer`, { what: '', unit: '', paths: [] }, [
           [files.fstrimScript, fstrimScript(paths), 0o755, `trims ${paths.join(', ')} and logs what each gave back`],
           [files.fstrimService, fstrimService(), 0o644, 'runs the script in agentlab.slice, capped at 128M, idle I/O'],
-          [files.fstrimTimer, fstrimTimer(), 0o644, 'every day, from 30 minutes after boot'],
+          [files.fstrimTimer, fstrimTimer(), 0o644, 'every 4 hours, from 30 minutes after boot'],
         ]);
       });
 
