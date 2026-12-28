@@ -405,7 +405,7 @@ function WatchCard({
           accessory={<CardMenu w={w} together={together} run={run} />}
         />
         {leftSteps(w).map((s) => (
-          <StepRows key={s.id} step={s} run={over ? undefined : run} />
+          <StepRows key={s.id} step={s} run={w.state === 'stopped' ? undefined : run} />
         ))}
         {answeredSteps.map((s) => (
           <DoneRows key={s.id} w={w} step={s} run={run} />
@@ -910,10 +910,10 @@ export function FixDetail({ hit }: { hit: WatchHit }) {
 
 type Step = Watch['steps'][number];
 
-// A step only a person can do: what, by when, its command to copy, and Done while the watch runs. One that is a decision
-// (or has no command, so may be one) is answered right here: its options, the recommended one first, or their own words.
+// A step only a person can do: what, by when, its command to copy, and Done unless the watch was stopped. One that is a
+// decision (or has no command, so may be one) is answered right here: its options, the recommended one first, or their
+// own words in the box under them.
 function StepRows({ step, run }: { step: Step; run?: Run }) {
-  const [typing, setTyping] = useState(false);
   const options = step.decision?.options ?? [];
   // the recommended option is marked below; here, why it is
   const about = capitalize([dueLine(step.by), step.why, step.decision?.why].filter(Boolean).join(' · '));
@@ -953,30 +953,20 @@ function StepRows({ step, run }: { step: Step; run?: Run }) {
             render={press(() => void answer({ option: o.label }))}
           />
         ))}
+      {run && answerable(step) && (
+        <TextRow
+          label="Your answer"
+          placeholder={options.length ? 'Or type your own answer' : 'Type your decision'}
+          button="Send"
+          onSubmit={(text) => answer({ text })}
+        />
+      )}
       {run && !step.decision && (
         <Row
           icon={<GlyphTile icon="check" tone="accent" />}
           title="Mark done"
           variant="action"
           render={press(() => void run({ action: 'done', step: step.id }))}
-        />
-      )}
-      {run && answerable(step) && (
-        <Row
-          icon={<GlyphTile icon="chat" />}
-          title={step.decision ? 'Something else' : 'Answer'}
-          variant="action"
-          render={press(() => {
-            setTyping(!typing);
-          })}
-        />
-      )}
-      {run && typing && (
-        <TextRow
-          label="Your answer"
-          placeholder="What should happen instead?"
-          button="Send"
-          onSubmit={(text) => answer({ text })}
         />
       )}
     </>
@@ -1095,7 +1085,7 @@ function Matter({
           }
         >
           {open.map((s) => (
-            <StepRows key={s.id} step={s} run={over ? undefined : run} />
+            <StepRows key={s.id} step={s} run={w.state === 'stopped' ? undefined : run} />
           ))}
           {hit && merge && <FixApprove agent={agent} w={w} hit={hit} run={run} />}
           {need && <NeedRows agent={agent} w={w} run={run} />}

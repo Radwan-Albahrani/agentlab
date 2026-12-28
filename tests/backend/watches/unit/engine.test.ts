@@ -5219,6 +5219,17 @@ describe('the owner’s next step', () => {
       expect(stepOf(id)?.answer).toMatchObject({ state: 'failed', result: 'It failed: T3 is gone' });
     });
 
+    test('one still open when its watch ends is answered then too, unless the watch was stopped', async () => {
+      const id = await released(ASKED);
+      rig.d.repo.setWatch(id, { state: 'expired' });
+      expect(await answer(id, { option: 'Ask support' })).toBe('Answered: Ask support. Doing it now.');
+      acts({ done: true, result: 'Filed AG-12.' });
+      await run(id);
+      expect(stepOf(id)?.answer).toMatchObject({ state: 'done', result: 'Filed AG-12.' });
+      rig.d.repo.setWatch(id, { state: 'stopped' });
+      expect(await refused(answer(id, { text: 'Leave them' }))).toContain('stopped');
+    });
+
     test('a step with a command is marked done, never answered', async () => {
       const id = await released(WITH_STEP);
       expect(await refused(answer(id, { text: 'Not now' }))).toContain('command to run');

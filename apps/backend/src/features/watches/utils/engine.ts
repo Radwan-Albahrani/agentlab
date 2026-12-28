@@ -3391,7 +3391,7 @@ export async function act(d: WatchDeps, input: ActInput): Promise<string> {
     case 'done': {
       const step = w.context.steps.find((s) => s.id === input.step);
       if (!step) throw refuse(404, 'No such step.');
-      if (watchOver(w.state)) refused('The watch is over.');
+      if (w.state === 'stopped') refused('The watch was stopped.');
       if (input.undo ? !step.doneAt : step.doneAt)
         refused(input.undo ? 'That step is not done.' : 'That step is already done.');
       const done = input.undo ? { doneAt: 0, doneBy: '' } : { doneAt: d.ctx.now(), doneBy: by };
@@ -3416,7 +3416,7 @@ export async function act(d: WatchDeps, input: ActInput): Promise<string> {
     case 'decide': {
       const step = w.context.steps.find((s) => s.id === input.step);
       if (!step) throw refuse(404, 'No such step.');
-      if (watchOver(w.state)) refused('The watch is over.');
+      if (w.state === 'stopped') refused('The watch was stopped.');
       if (step.doneAt) refused('That step is already answered.');
       if (!answerable(step)) refused('It has a command to run: mark it done instead.');
       const picked = step.decision?.options.find((o) => o.label === input.option);

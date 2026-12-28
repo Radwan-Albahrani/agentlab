@@ -1248,7 +1248,8 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   needs work), the recommended one first, and why. The chats are told to ask only for a real choice they checked; fewer
   than two real options is a plain step. The owner answers where it is asked (the card and the sheets, the buttons of a
   notice that asks one decision, the row on Needs you) with an option or their own words; a step with no command takes an
-  answer too, so one saved as words can be answered. `decide` keeps the answer on the step (what, when, who) and closes
+  answer too, so one saved as words can be answered. The box for their own words always shows, and a finished watch
+  still takes the answer (a stopped one doesn't). `decide` keeps the answer on the step (what, when, who) and closes
   it. One that needs work is a job (`watch-decision`): the watch's chat gets it as the owner's instruction for that step
   only, with the usual limits (no merge, no deploy, no destructive production command without asking, bigger work filed
   in Docket), and hands back what it did or why not, which the card shows and the owner is told. Changing the answer
