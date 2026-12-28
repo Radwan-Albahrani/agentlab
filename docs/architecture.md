@@ -1945,7 +1945,10 @@ unit in `agentlab.slice`. It runs when memory is short: bash builtins only, `OOM
 - A **job** is the processes of one of those cgroups that share a session id: Claude's and Codex's tool commands each
   start a session, and so does each nested container. Its size is the sum of their anonymous memory.
 - A job over `[limits] job_memory` (`auto`: a third of the agent's `memory.max`, at least 4 GiB, never above it; `0`:
-  no cap) gets SIGTERM, and SIGKILL 5 s later.
+  no cap) gets SIGTERM, and SIGKILL 5 s later. With `auto` only while memory is short, so a big but normal job (a type
+  check, a linter) runs: when anonymous and shared memory is above 85% of the agent's or the slice's `memory.max`, or
+  the host has under 10% available. That is looked at every second, and one job is ended at a time. A size is a hard
+  limit.
 - A cgroup whose `memory.pressure` `full avg10` is above 40 at 3 checks in a row loses its biggest job. When the whole
   host's is above 50, the biggest job of a cgroup holding at least a quarter of the host's RAM is ended. After any kill
   neither check acts for 30 s. Jobs are chosen by memory, never by `oom_score_adj`.

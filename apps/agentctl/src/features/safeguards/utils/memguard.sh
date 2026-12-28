@@ -2,8 +2,9 @@
 # agentlab: ends a runaway job in an agent before it stalls the server. Written by agentctl apply (memguard.sh).
 #
 # A job is the processes of one container (or of the host agent) that share a session id: every command Claude or Codex
-# runs starts a session of its own, and so does every nested container. A job over JOB_MEMORY is ended; so is the biggest
-# job of a container that stalls on memory, or of a big one while the whole host stalls.
+# runs starts a session of its own, and so does every nested container. A job over its share is ended when memory runs
+# short (over a JOB_MEMORY of a fixed size: always); so is the biggest job of a container that stalls on memory, or of a
+# big one while the whole host stalls.
 #
 # It runs when memory is short, so it only uses bash builtins: nothing is forked per process or per check.
 # Protected names come from a process's comm, which it can set itself: this guards against accidents, not against an
@@ -13,9 +14,12 @@ PROC=${PROC:-/proc}
 SLICE=${SLICE:-/sys/fs/cgroup/agentlab.slice}
 STATE=${RUNTIME_DIRECTORY:-/run/agentlab-memguard}
 KILL_LOG=${KILL_LOG:-/var/log/agentlab-memguard.jsonl}
-JOB_MEMORY=${JOB_MEMORY:-auto} # bytes a job may use; auto: a third of its memory, at least 4 GiB; 0: no cap
+# bytes a job may use; auto: a third of its memory, at least 4 GiB, and more while memory is not short; 0: no cap
+JOB_MEMORY=${JOB_MEMORY:-auto}
 
 INTERVAL=5
+SHORT=85       # percent of a memory limit in use that cannot be given back: above it memory is short
+HOST_FREE=10   # percent of the host's memory available: below it memory is short
 STRIKES=3      # bad checks in a row before acting
 CG_FULL=40     # a container's memory.pressure "full avg10" above this is a stall
 HOST_FULL=50   # the same for the whole host
@@ -67,19 +71,23 @@ read_full() {
   done 2>/dev/null <"$1"
 }
 
-# $1 a cgroup: its anonymous memory (memory.current counts file cache too, which the kernel can give back)
+# $1 a cgroup: its anonymous memory, and with shared memory what it holds (memory.current counts file cache too, which
+# the kernel can give back)
 anon_of() {
   local key bytes
-  anon=0
+  anon=0 held=0
   while read -r key bytes; do
     [[ $key == anon ]] && anon=$bytes
+    [[ $key == anon || $key == shmem ]] && ((held += bytes))
   done 2>/dev/null <"$1/memory.stat"
 }
 
 host_memory() {
   local key kb _
+  available=
   while read -r key kb _; do
     [[ $key == MemTotal: ]] && ram=$((kb * 1024))
+    [[ $key == MemAvailable: ]] && available=$((kb * 1024))
   done <"$PROC/meminfo"
 }
 
@@ -151,6 +159,18 @@ cap_of() {
   cap=$((memory / 3))
   ((cap >= 4 * GIB)) || cap=$((4 * GIB))
   ((cap <= memory)) || cap=$memory
+}
+
+# $1 a cgroup: whether it, the slice above it or the host is running out of memory
+short() {
+  memory_of "$1"
+  [[ -n $available ]] && ((available * 100 < ram * HOST_FREE)) && return 0
+  anon_of "$1"
+  ((held * 100 > memory * SHORT)) && return 0
+  read_value "$SLICE/memory.max"
+  [[ -n $value ]] || return 1
+  anon_of "$SLICE"
+  ((held * 100 > value * SHORT))
 }
 
 # ---- what is recorded
@@ -283,14 +303,23 @@ stalled() {
   ((++strikes[$1] >= STRIKES))
 }
 
-tick() {
-  local cg targets=("$SLICE"/docker-*.scope "$SLICE"/agentlab-host-agent.service)
-  restore_limit
+find_targets() { targets=("$SLICE"/docker-*.scope "$SLICE"/agentlab-host-agent.service); }
 
+# ends the jobs over their share
+end_over() {
+  local cg targets
+  find_targets
   for cg in "${targets[@]}"; do
     cap_of "$cg"
     anon_of "$cg"
     ((cap > 0 && anon > cap)) || continue # no job can be over what the whole cgroup is under
+    if [[ $JOB_MEMORY == auto ]]; then
+      short "$cg" || continue
+      scan "$cg"
+      # one at a time: the next look sees whether memory is still short
+      biggest && ((bytes > cap)) && end_job "$cg" "$job" cap "$cap"
+      continue
+    fi
     scan "$cg"
     local s over=()
     for s in "${!job_bytes[@]}"; do
@@ -302,6 +331,13 @@ tick() {
       scan "$cg"
     done
   done
+}
+
+tick() {
+  local cg targets
+  restore_limit
+  end_over
+  find_targets
 
   ((SECONDS >= quiet_until)) || return 0
 
@@ -335,8 +371,14 @@ main() {
   trap restore_limit EXIT
   trap 'exit 0' TERM INT
   restore_limit
+  local i
   while true; do
-    nap "$INTERVAL"
+    # a runaway can fill what is left within one interval, so shortness is looked at every second
+    for ((i = 1; i < INTERVAL; i++)); do
+      nap 1
+      [[ $JOB_MEMORY != auto ]] || end_over
+    done
+    nap 1
     tick
   done
 }
