@@ -49,15 +49,15 @@
   },
   "dependencies": {
     "@agentlab/core": "workspace:*",
-    "@effect/platform-bun": "4.1.7",
-    "bullmq": "6.7.10",
+    "@effect/platform-bun": "4.2.1",
+    "bullmq": "6.9.0",
     "drizzle-orm": "1.0.0-rc.6",
-    "effect": "4.1.7",
-    "evlog": "2.39.0",
-    "fastify": "5.12.8",
+    "effect": "4.2.1",
+    "evlog": "2.41.0",
+    "fastify": "5.12.10",
     "fastify-type-provider-zod": "7.0.0",
-    "ioredis": "6.1.0",
-    "xstate": "5.33.4",
+    "ioredis": "6.2.0",
+    "xstate": "5.33.5",
     "zod": "4.6.7"
   },
   "peerDependencies": {

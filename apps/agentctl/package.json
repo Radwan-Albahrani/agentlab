@@ -8,8 +8,8 @@
   "dependencies": {
     "@agentlab/core": "workspace:*",
     "@agentlab/platform": "workspace:*",
-    "effect": "4.1.7",
-    "xstate": "5.33.4",
+    "effect": "4.2.1",
+    "xstate": "5.33.5",
     "zod": "4.6.7"
   }
 }

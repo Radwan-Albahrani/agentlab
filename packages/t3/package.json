@@ -12,10 +12,10 @@
   "dependencies": {
     "@agentlab/core": "workspace:*",
     "@agentlab/platform": "workspace:*",
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "drizzle-orm": "1.0.0-rc.6",
-    "effect": "4.1.7",
-    "evlog": "2.39.0",
+    "effect": "4.2.1",
+    "evlog": "2.41.0",
     "zod": "4.6.7"
   }
 }
