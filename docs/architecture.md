@@ -1450,7 +1450,9 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   `kit.json`. The owner can have the agent make or remake it from the old reviews (the hub's Sign-ins page, "QA kits"): one
   chat at a time on the standard tier, which builds in `<kit>.next` and switches only once the new kit is proven. A kit
   also holds tested flows (`flows.mjs`, proven by `flows.check.mjs`) for the pages and controls reviews keep visiting; a
-  review checks them once and uses them before writing a locator. Kits made before have none and work as before. In
+  review checks them once and uses them before writing a locator. Kits made before have none and work as before.
+  `up.sh` run again with a name it made brings that copy back (after its servers died or the agent's container was
+  recreated) instead of building one anew. In
   `qa-browser check` and `page` (`image/qa-check.ts`) a wait for an element is 10 s at most, and a check whose locator
   matched nothing is reported as `NO MATCH` after one try; the unchanged file run again tries it twice.
 - **One service for a review** (`apps/backend/src/features/reviews`). Every source asks the same way:
@@ -1923,10 +1925,19 @@ an update) can take the host's other services down with it. Every safeguard belo
   (`load-env.sh` renices the tool shell, `AGENT_TOOL_SHELL`, once per process tree), every Chrome (`chrome-gpu`), the
   Docker engine with its containers, the Android emulator, and admitted heavy commands. agentlab's own programs keep
   theirs. No job is ever ended for CPU pressure.
+- **Reviews first.** What a review's chat and the chats it started run is at nice 14 instead: three times the CPU of
+  another chat's job while both want it (nice 19), still behind T3 (10), and no change when no review runs. `load-env.sh`
+  asks `agent-in-review` (the Accounts app's review mark, kept per chat in `/tmp`) and sets `AGENT_REVIEW` and
+  `AGENT_JOB_NICE` for the throttle and Chrome; a review's `qa-browser` scripts have Chromes of their own (ports from
+  9353). Containers keep the Docker engine's nice 19: a chat cannot raise them without privileges.
+  `scripts/review-priority-bench.sh <image>` measures it in a throwaway container.
 - agentlab's own parallelism inside an agent follows its CPU cap: `qa-browser`'s slots (from `cpu.max`, since `nproc`
   counts the host's), and the checks, shots and `sweep` tabs run at once, with the former numbers as the most.
 - The throttle broker also holds heavy jobs on CPU pressure: while `/proc/pressure/cpu` `some avg10` is above
   `[limits] throttle_cpu_psi_max` (80) and a heavy job runs. Light jobs pass, and the longest wait is unchanged.
+- A review's waiting jobs go ahead of other chats' (in every agent) until one of those has waited 2 minutes, when it
+  takes its turn among them. Processor and disk pressure hold a review's job only while another review's job runs, so at
+  most one starts past the limits for what other chats cause.
 
 **Services and containers.**
 

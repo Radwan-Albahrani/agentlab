@@ -179,6 +179,22 @@ test('the command runs at nice 19 and its exit code or signal is what the run en
   expect(JSON.parse(readFileSync(join(spool, 'aaaaaaaaaaaa.run'), 'utf8'))).toHaveProperty('rss_mb');
 });
 
+test("a review's command says so to the broker and keeps the niceness of its shell", async () => {
+  const own = Bun.spawnSync(['nice']).stdout.toString().trim();
+  const [code] = await runMeasured(options({ review: true }), ['sh', '-c', `test "$(nice)" -eq ${own}`], undefined);
+  expect(code).toBe(0);
+  alive();
+  const waiting = admit(options({ review: true }), 'bun', 'sig', 'label', Date.now() + 10 * SECOND_MS);
+  let job: string | undefined;
+  while (!job) {
+    await Bun.sleep(5);
+    job = readdirSync(spool).find((f) => f.endsWith('.job'));
+  }
+  expect(JSON.parse(readFileSync(join(spool, job), 'utf8'))).toMatchObject({ review: true });
+  writeFileSync(join(spool, job.replace('.job', '.go')), '{"estimate_mb":1}');
+  await waiting;
+});
+
 test('a whole run with a broker: job, go, the leader mark while it runs, then the done report', async () => {
   alive();
   const broker = setInterval(() => {

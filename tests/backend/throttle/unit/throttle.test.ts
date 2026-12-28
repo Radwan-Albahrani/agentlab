@@ -34,6 +34,7 @@ import {
   IO_PRESSURE_DEFAULT,
   MAX_WAIT_MS,
   MEMORY_PRESSURE_MAX,
+  OTHERS_TURN_MS,
   PEAK_MARGIN,
 } from '#backend/src/features/throttle/utils/settings.ts';
 import * as handshake from '#backend/src/features/throttle/utils/spool.ts';
@@ -102,9 +103,10 @@ function job(
   agent: string,
   n: number,
   mb = 2 * GB,
-  o: { admitted?: boolean; known?: boolean; signature?: string; rss?: number } = {},
+  o: { admitted?: boolean; known?: boolean; signature?: string; rss?: number; review?: boolean } = {},
 ): ThrottleJob {
   return {
+    review: o.review ?? false,
     agent,
     id: `${agent}-${n}`,
     signature: o.signature ?? `npm build ${agent}-${n}`,
@@ -121,7 +123,7 @@ function job(
 
 function admit(
   jobs: ThrottleJob[],
-  o: { pool?: MemoryUse; memory?: number; io?: number; cpu?: number; gap?: number } = {},
+  o: { pool?: MemoryUse; memory?: number; io?: number; cpu?: number; gap?: number; now?: number } = {},
 ): string[] {
   return toAdmit(
     jobs,
@@ -130,6 +132,7 @@ function admit(
     { memory: o.memory ?? 0, io: o.io ?? 0, cpu: o.cpu ?? 0 },
     { io: IO_PRESSURE_DEFAULT, cpu: CPU_PRESSURE_DEFAULT },
     o.gap ?? ADMIT_GAP_MS,
+    o.now,
   ).map((j) => j.id);
 }
 
@@ -172,6 +175,23 @@ describe('admission', () => {
     const held = [heavy, job('sara', 1)];
     admit(held, busy);
     expect(held[1]?.heldBy).toBe('processor pressure');
+  });
+
+  test("a review's job goes ahead of other chats' older ones, until theirs waited long enough", () => {
+    const jobs = [job('sara', 1), job('sara', 2, 2 * GB, { review: true })];
+    expect(admit(jobs, { now: 3 })).toEqual(['sara-2']);
+    expect(admit(jobs, { now: 1 + OTHERS_TURN_MS })).toEqual(['sara-1']);
+  });
+
+  test("a review's job waits for processor and disk pressure only while another review's job runs", () => {
+    const busy = { cpu: CPU_PRESSURE_DEFAULT + 1, io: IO_PRESSURE_DEFAULT + 1, now: 3 };
+    const other = job('idris', 0, 2 * GB, { admitted: true });
+    const mine = job('idris', 0, 2 * GB, { admitted: true, review: true });
+    const jobs = [other, job('sara', 1), job('sara', 2, 2 * GB, { review: true })];
+    expect(admit(jobs, busy)).toEqual(['sara-2']);
+    expect(jobs[1]?.heldBy).toBe('disk pressure');
+    expect(admit([mine, job('sara', 2, 2 * GB, { review: true })], busy)).toEqual([]);
+    expect(admit([mine, job('sara', 1)], { ...busy, io: 0 })).toEqual([]);
   });
 
   test('pool and agent room', () => {

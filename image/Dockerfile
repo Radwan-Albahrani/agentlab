@@ -162,7 +162,7 @@ RUN git config --system worktree.useRelativePaths true && git --version \
 # The repo's own files come last: a change to one of them exports a few kilobytes.
 COPY --chmod=755 image/entrypoint.sh /usr/local/bin/agent-entrypoint
 COPY --chmod=755 image/agent-terminal image/browser-idle-reaper image/chrome-on-demand image/qa-browser image/agent-dockerd \
-     image/android-emulator image/adb image/agent-teamclaude image/agent-worktree-remove image/agent-t3-connect /usr/local/bin/
+     image/android-emulator image/adb image/agent-teamclaude image/agent-worktree-remove image/agent-t3-connect image/agent-in-review /usr/local/bin/
 COPY --chmod=755 image/agent-dockerd-root /usr/local/sbin/
 COPY --chmod=755 image/pgrep /usr/local/bin/
 RUN ln -s pgrep /usr/local/bin/pkill

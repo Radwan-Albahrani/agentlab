@@ -273,6 +273,51 @@ test("everything a chat's tool commands start runs at nice 19, and no other shel
   expect(run(['bash', '-c', 'true'], niced).stdout).toBe('');
 });
 
+test("a review's tool commands run at nice 14, ahead of other chats' and behind T3", () => {
+  executable(join(dir, 'bin', 'in-review'), '#!/bin/sh\n[ "$1" = mine ]\n');
+  const env = {
+    PATH: '/usr/bin:/bin',
+    HOME: dir,
+    BASH_ENV: join(IMAGE, 'load-env.sh'),
+    AGENT_TOOL_SHELL: '1',
+    AGENT_IN_REVIEW: join(dir, 'bin', 'in-review'),
+  };
+  const told = 'nice; sh -c \'echo "${AGENT_REVIEW:-no} $AGENT_JOB_NICE"\'';
+  expect(run(['bash', '-c', told], { ...env, T3CODE_THREAD_ID: 'mine' }).stdout).toBe('14\n1 14\n');
+  expect(run(['bash', '-c', told], { ...env, T3CODE_THREAD_ID: 'other' }).stdout).toBe('19\nno 19\n');
+});
+
+test('whether a chat is a review’s is asked of the Accounts app once, and not kept when it does not say', async () => {
+  let asked = 0;
+  let down = true;
+  using server = Bun.serve({
+    port: 0,
+    fetch: (request) => {
+      asked++;
+      const thread = new URL(request.url).searchParams.get('thread');
+      if (down || request.headers.get('x-accounts-key') !== 'x'.repeat(12)) return new Response('', { status: 503 });
+      return Response.json({ review: thread === 'thread:a%3Ab' });
+    },
+  });
+  mkdirSync(join(dir, '.config', 'agent'), { recursive: true });
+  writeFileSync(join(dir, '.config', 'agent', 'accounts-key'), `${'x'.repeat(12)}\n`);
+  const env = {
+    PATH: '/usr/bin:/bin',
+    HOME: dir,
+    AGENT_REVIEW_CACHE: join(dir, 'cache'),
+    AGENT_ACCOUNTS_URL: `http://127.0.0.1:${server.port}`,
+  };
+  const ask = async (thread: string): Promise<number> =>
+    Bun.spawn([join(IMAGE, 'agent-in-review'), thread], { env }).exited;
+  expect(await ask('thread:a%3Ab')).toBe(1);
+  down = false;
+  expect(await ask('thread:a%3Ab')).toBe(0);
+  expect(await ask('thread:a%3Ab')).toBe(0);
+  expect(await ask('other')).toBe(1);
+  expect(await ask('other')).toBe(1);
+  expect(asked).toBe(3);
+});
+
 // The programs whose children are the people's own work (T3's turns, the shells), which a restart of the program leaves be.
 const KEEPS_CHILDREN = new Set(['t3', 'terminal', 'herdr']);
 

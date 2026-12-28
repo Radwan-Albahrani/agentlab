@@ -103,7 +103,7 @@ export class ThrottleRunService extends Context.Service<ThrottleRunService, Run>
           }
           const id = randomBytes(6).toString('hex');
           yield* Effect.sync(() => {
-            spool.post(spoolOf(), id, { signature, tool, label, created: o.now() });
+            spool.post(spoolOf(), id, { signature, tool, label, created: o.now(), ...(o.review && { review: true }) });
           });
           yield* waitForBroker(id, deadline, waits);
           return id;
@@ -111,7 +111,8 @@ export class ThrottleRunService extends Context.Service<ThrottleRunService, Run>
 
       const runMeasured: Run['runMeasured'] = (argv, id) =>
         Effect.gen(function* measuring() {
-          const child = Bun.spawn(['nice', '-n', '19', ...argv], { stdio: ['inherit', 'inherit', 'inherit'] });
+          const niced = o.review ? [...argv] : ['nice', '-n', '19', ...argv];
+          const child = Bun.spawn(niced, { stdio: ['inherit', 'inherit', 'inherit'] });
           const forward = (signal: NodeJS.Signals): void => {
             child.kill(signal);
           };
