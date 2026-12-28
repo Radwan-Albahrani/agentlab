@@ -18,6 +18,8 @@ create table orchestration_v2_projection_messages (message_id text primary key, 
   role text, streaming integer, created_at text, payload_json text not null);
 create table orchestration_v2_projection_turn_items (turn_item_id text primary key, thread_id text not null,
   run_id text, ordinal integer, type text, status text, payload_json text not null);
+create table orchestration_v2_projection_subagents (subagent_id text primary key, thread_id text not null,
+  child_thread_id text, origin text not null, status text not null);
 create table orchestration_v2_projection_provider_threads (provider_thread_id text primary key, thread_id text,
   payload_json text not null);
 `;
@@ -68,6 +70,18 @@ beforeAll(() => {
   child('native-thread:bbbbbbbbbbbb2222', 'told');
   said.run('r1', 'told', 'user', stamp(START + 195), JSON.stringify({ text: 'agent bbbbbbbbbbbb2222 reports' }));
   child('native-thread:cccccccccccc3333', 'stopped-lead');
+  // helpers whose own turn is over: one that waits on its checks (T3 has no result yet), one that is done
+  const helper = db.prepare("insert into orchestration_v2_projection_subagents values (?, ?, ?, 'app_owned', ?)");
+  for (const [lead, status] of [
+    ['helper-waits', 'running'],
+    ['helper-done', 'completed'],
+  ] as const) {
+    chat.run(lead, lead, '{}');
+    run.run(`${lead}-run`, lead, 'completed', stamp(START + 100), stamp(START + 200), '{}');
+    child(`task-${lead}`, lead);
+    run.run(`${lead}-kid`, `task-${lead}`, 'completed', stamp(START + 110), stamp(START + 150), '{}');
+    helper.run(`h-${lead}`, lead, `task-${lead}`, status);
+  }
   // chats that ended their turn at START + 200 with something in the background, or just after it
   const left = db.prepare('insert into orchestration_v2_projection_provider_threads values (?, ?, ?)');
   for (const [id, pendingBackgroundTasks, updated] of [
@@ -99,6 +113,8 @@ describe('a chat’s turn', () => {
     expect(going('waking', 320)).toEqual(['task-ended']);
     expect(going('waking', 90_000)).toEqual([]);
     expect(going('told', 400)).toEqual([]);
+    expect(going('helper-waits', 30 * 60_000)).toEqual(['task-helper-waits']); // between two turns of its own
+    expect(going('helper-done', 400)).toEqual([]);
     expect(going('stopped-lead', 400)).toEqual([]); // its owner's stop stands
   });
 
