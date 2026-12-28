@@ -60,7 +60,6 @@ const Item = z.record(z.string(), z.unknown()); // a turn item or a pull request
 // tell (a restart T3 has not written its new start for yet looks the same).
 export const Cut = z.enum(['restart', 'owner', 'unsure']);
 
-// A chat's state at a glance: its runs, new answers since the asked time, open questions, workers and pull requests.
 // What a chat that shows nothing running still waits on (@agentlab/t3's waitingOn).
 export const WAIT_KINDS = ['question', 'helper', 'background', 'schedule', 'pr', 'limit', 'queued', 'restart'] as const;
 export const Waiting = z.object({
@@ -88,6 +87,7 @@ export const waitedLong = (w: Waiting, now: number): boolean => {
 export const longWaitNote = (w: Waiting): string =>
   `Still ${waitingWords(w)}. Nothing has failed. Open the chat to look, or stop it there if you no longer want it.`;
 
+// A chat's state at a glance: its runs, new answers since the asked time, open questions, workers and pull requests.
 export const Snapshot = z.object({
   running: z.boolean(),
   started: z.boolean(), // its open run has started: T3 handed the turn to the agent (not while queued or preparing its worktree)

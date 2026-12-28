@@ -190,11 +190,13 @@ export class MentionsService extends Context.Service<
           stateOf(m.mentionId),
           (now) => (now && mentionState(now) !== mentionState(run) ? now : undefined), // cancelled meanwhile
         );
-        // time spent waiting for something does not count toward GIVE_UP_MS, and a waiting chat is never reminded
+        // time spent waiting for something does not count toward GIVE_UP_MS, and a waiting chat is never reminded; one that
+        // handed its reply over has nothing left to wait for here
+        const handed = Effect.sync(() => replyIn(readJsonLoose(file(m.mentionId))) !== '');
         let waitedMs = 0;
         let lookedMs = ctx.now();
         for (;;) {
-          const waiting = yield* hosted(() => chats.waiting(thread));
+          const waiting = (yield* handed) ? null : yield* hosted(() => chats.waiting(thread));
           if (!waiting && !(yield* hosted(() => chats.running(thread)))) break;
           const moved = yield* movedOn;
           if (moved) return moved;

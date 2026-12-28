@@ -405,6 +405,13 @@ async function waitsOn(d: WatchDeps, thread: string): Promise<Waiting | null> {
   return waiting && waiting.kind !== 'limit' && waiting.kind !== 'question' ? waiting : null;
 }
 
+// Whether the chat is still changing its PR through work it waits on. Waiting on the PR's own checks, or on a schedule,
+// its change is made.
+async function stillChanging(d: WatchDeps, thread: string): Promise<boolean> {
+  const waiting = await waitsOn(d, thread);
+  return waiting !== null && waiting.kind !== 'pr' && waiting.kind !== 'schedule';
+}
+
 // When the turn asked for at `asked` began: now while it still waits its turn, else its start (never before `since`).
 // Without its run among the open ones (a continuation after a restart), the newest open one stands for it.
 async function turnBegun(d: WatchDeps, thread: string, since: number, asked: number): Promise<number> {
@@ -1106,7 +1113,7 @@ async function followFix(d: WatchDeps, id: string, hit: store.HitRow): Promise<b
       !adopted &&
       !c.run &&
       thread &&
-      ((await d.chats.running(thread)) || (await helpersOf(d, thread)).length || (await waitsOn(d, thread)))
+      ((await d.chats.running(thread)) || (await helpersOf(d, thread)).length || (await stillChanging(d, thread)))
     )
       return false;
     if (declined) {
@@ -2228,7 +2235,7 @@ async function takeOld(d: WatchDeps, w: store.WatchRow, hit: store.HitRow, data:
   if (w.thread) {
     const busy = await helpersOf(d, w.thread);
     if (await d.chats.running(w.thread)) busy.push(w.thread);
-    if (!busy.length && (await waitsOn(d, w.thread))) throw new Later(d.ctx.now() + BUSY_WAIT_MS);
+    if (!busy.length && (await stillChanging(d, w.thread))) throw new Later(d.ctx.now() + BUSY_WAIT_MS);
     if (busy.length) {
       if (d.ctx.now() - (data.sinceMs ?? d.ctx.now()) < CAPS.oldFixMs) throw new Later(d.ctx.now() + BUSY_WAIT_MS);
       for (const chat of busy) await d.chats.stop(chat).catch(() => undefined);

@@ -456,6 +456,19 @@ describe('mention runs', () => {
     expect(w.reports.at(-1)?.state).not.toBe('failed');
   });
 
+  test('a reply handed over is posted though its chat still waits for something', async () => {
+    const w = new World();
+    const run = w.run(mention('m1', { companion: undefined }));
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    w.waits = Number.POSITIVE_INFINITY; // it watches a pull request, say
+    w.end('t1', 'm1', 'Here it is.');
+    await run;
+    expect([w.reports.at(-1)?.state, w.sent.length]).toEqual(['answered', 0]);
+  });
+
   test('a run waits for a usage limit to lift', async () => {
     const w = new World();
     maya(w.ctx);
