@@ -1,6 +1,6 @@
 // The image's shell scripts that stay shell (tools.sh, the Docker engine wrappers, the T3 threads hook, the emulator's
 // non-dumpable preload), tested as the Python suite did.
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import {
   chmodSync,
   copyFileSync,
@@ -11,6 +11,7 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -654,4 +655,216 @@ test.skipIf(!gcc)('a crashing emulator exits at once without a core', () => {
   const out = launch('crash');
   expect(out.signal).toBe('SIGSEGV');
   expect(readdirSync(dir).filter((f) => f.startsWith('core'))).toEqual([]);
+});
+
+// `android-emulator` with stand-ins for the emulator (a sleep), adb and supervisorctl, and fake memory and CPU files.
+describe('phones of their own', () => {
+  const SCRIPT = join(IMAGE, 'android-emulator');
+  const FIRST = 15560;
+  let env: Record<string, string> = {};
+
+  const at = (...parts: string[]): string => join(dir, ...parts);
+  const phone = (serial: string, ext = 'lease'): string => at('.local', 'state', 'android-phones', `${serial}.${ext}`);
+  const used = (name: string): string => at('.local', 'state', name);
+  const emulator = (...args: string[]): Ran => run(['bash', SCRIPT, ...args], env);
+  const pid = (serial: string): number => Number(readFileSync(phone(serial), 'utf8').split(' ')[1]);
+  const runs = (id: number): boolean => {
+    try {
+      return !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${id}/stat`, 'utf8'));
+    } catch {
+      return false;
+    }
+  };
+  const age = (path: string): void => {
+    utimesSync(path, new Date(0), new Date(0));
+  };
+  const memory = (mb: number): void => {
+    writeFileSync(at('meminfo'), `MemAvailable: ${mb * 1024} kB\n`);
+  };
+
+  beforeEach(() => {
+    executable(at('sdk', 'emulator', 'emulator'), `#!/bin/sh\necho "$@" >>"${dir}/args"\nexec sleep 300\n`);
+    executable(
+      at('sdk', 'platform-tools', 'adb'),
+      `#!/bin/sh\necho "$@" >>"${dir}/adb.log"\ncase "$*" in\n  *getprop*) [ -e "${dir}/noboot" ] || echo 1 ;;\nesac\n`,
+    );
+    executable(at('bin', 'supervisorctl'), `#!/bin/sh\n[ -e "${dir}/shared" ] && echo "android RUNNING"\nexit 0\n`);
+    mkdirSync(at('sdk', 'system-images', 'android-35', 'google_apis', 'x86_64'), { recursive: true });
+    mkdirSync(at('cgroup'));
+    writeFileSync(at('cgroup', 'memory.max'), 'max\n');
+    writeFileSync(at('cgroup', 'cpu.max'), '3200000 100000\n');
+    writeFileSync(at('kvm'), '');
+    memory(64_000);
+    env = {
+      PATH: `${at('bin')}:${PATH}`,
+      HOME: dir,
+      ANDROID_ENABLED: '1',
+      ANDROID_KVM: at('kvm'),
+      ANDROID_SDK_ROOT: at('sdk'),
+      ANDROID_AVD_HOME: at('avd'),
+      ANDROID_CGROUP: at('cgroup'),
+      ANDROID_MEMINFO: at('meminfo'),
+      ANDROID_FIRST_PORT: String(FIRST),
+      ANDROID_WAIT_SECONDS: '0.1',
+    };
+  });
+
+  afterEach(() => {
+    const phones = at('.local', 'state', 'android-phones');
+    if (!existsSync(phones)) return;
+    for (const lease of readdirSync(phones).filter((f) => f.endsWith('.lease'))) {
+      const id = pid(lease.slice(0, -'.lease'.length));
+      if (runs(id)) process.kill(-id, 'SIGKILL');
+    }
+  });
+
+  test('two takes get phones of their own, and give stops and deletes only its own', () => {
+    const first = emulator('take');
+    const second = emulator('take');
+    expect(first.stdout).toBe(`emulator-${FIRST}\n`);
+    expect(second.stdout).toBe(`emulator-${FIRST + 2}\n`);
+    const [a, b] = [pid(`emulator-${FIRST}`), pid(`emulator-${FIRST + 2}`)];
+    expect(readdirSync(at('avd')).filter((f) => f.endsWith('.ini'))).toHaveLength(2);
+    expect(readFileSync(at('args'), 'utf8')).toContain(`-port ${FIRST + 2}`);
+    expect(readFileSync(at('args'), 'utf8')).toContain('-no-window');
+    expect(emulator('status').stdout).toContain(`taken: emulator-${FIRST} (running`);
+
+    expect(emulator('give', `emulator-${FIRST}`).code).toBe(0);
+    expect(runs(a)).toBe(false);
+    expect(runs(b)).toBe(true);
+    expect(readdirSync(at('avd')).filter((f) => f.endsWith('.ini'))).toHaveLength(1);
+    for (const other of [`emulator-${FIRST}`, 'emulator-5554', '../x', '']) {
+      const refused = emulator('give', other);
+      expect(refused.code).toBe(1);
+      expect(refused.stderr).toContain("not a phone 'android-emulator take' made");
+    }
+    expect(emulator('give', `emulator-${FIRST + 2}`).code).toBe(0);
+    expect(runs(b)).toBe(false);
+  });
+
+  test('no room is exit code 3 and one line saying why: CPUs, memory, the container limit', () => {
+    writeFileSync(at('cgroup', 'cpu.max'), '200000 100000\n'); // 2 CPUs still allow one
+    expect(emulator('take').code).toBe(0);
+    const full = emulator('take');
+    expect(full.code).toBe(3);
+    expect(full.stderr).toBe(
+      'no room for another phone: this machine has room for 1 phone(s) at once, and they are all in use\n',
+    );
+
+    writeFileSync(at('cgroup', 'cpu.max'), '3200000 100000\n');
+    memory(10_000);
+    expect(emulator('take').stderr).toContain('not enough free memory: 10000 MB, a phone needs 7168 MB');
+
+    // 20 GB limit, 16 used, 4 of it file cache: 8 GB free
+    memory(64_000);
+    writeFileSync(at('cgroup', 'memory.max'), `${20 * 2 ** 30}\n`);
+    writeFileSync(at('cgroup', 'memory.current'), `${16 * 2 ** 30}\n`);
+    writeFileSync(at('cgroup', 'memory.stat'), `inactive_file ${3 * 2 ** 30}\nactive_file ${2 ** 30}\nshmem 9\n`);
+    expect(emulator('take').stderr).toContain('not enough free memory: 8192 MB');
+  });
+
+  test('a phone still booting counts in full, and --wait waits for room', async () => {
+    memory(15_000);
+    writeFileSync(at('noboot'), '');
+    const first = Bun.spawn(['bash', SCRIPT, 'take'], { env, stdout: 'pipe', stderr: 'ignore' });
+    while (!existsSync(phone(`emulator-${FIRST}`))) await Bun.sleep(20);
+    expect(emulator('take').stderr).toContain('not enough free memory: 7832 MB');
+    const waiting = Bun.spawn(['bash', SCRIPT, 'take', '--wait'], { env, stdout: 'pipe', stderr: 'pipe' });
+    await Bun.sleep(300);
+    expect(waiting.exitCode).toBeNull();
+    rmSync(at('noboot'));
+    expect(await new Response(first.stdout).text()).toBe(`emulator-${FIRST}\n`);
+    expect(await new Response(waiting.stdout).text()).toBe(`emulator-${FIRST + 2}\n`);
+    expect(await new Response(waiting.stderr).text()).toContain('waiting for room: ');
+  }, 20_000);
+
+  test('two takes at once for the last place give one phone', async () => {
+    env['ANDROID_MAX_PHONES'] = '1';
+    const both = [0, 1].map(() => Bun.spawn(['bash', SCRIPT, 'take'], { env, stdout: 'pipe', stderr: 'ignore' }));
+    const codes = await Promise.all(both.map((p) => p.exited));
+    expect(codes.toSorted((a, b) => a - b)).toEqual([0, 3]);
+  }, 20_000);
+
+  test('a port something listens on is skipped', () => {
+    const server = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } });
+    try {
+      const taken = server.port - (server.port % 2);
+      env['ANDROID_FIRST_PORT'] = String(taken);
+      expect(emulator('take').stdout).toBe(`emulator-${taken + 2}\n`);
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test('a phone that never boots is given back', () => {
+    writeFileSync(at('noboot'), '');
+    env['ANDROID_BOOT_TIMEOUT'] = '0';
+    const failed = emulator('take');
+    expect(failed.code).toBe(1);
+    expect(failed.stderr).toContain('did not boot');
+    expect(existsSync(phone(`emulator-${FIRST}`))).toBe(false);
+    expect(readdirSync(at('avd'))).toEqual([]);
+  });
+
+  test('the reaper takes back an idle phone and a dead one, and leaves a busy one', async () => {
+    for (let i = 0; i < 3; i++) expect(emulator('take').code).toBe(0);
+    const [idle, dead, busy] = [`emulator-${FIRST}`, `emulator-${FIRST + 2}`, `emulator-${FIRST + 4}`];
+    const [idlePid, busyPid, deadPid] = [pid(idle), pid(busy), pid(dead)];
+    process.kill(-deadPid, 'SIGKILL');
+    while (runs(deadPid)) await Bun.sleep(20);
+    age(used(`android-used-${idle}`));
+    expect(emulator('reap', 'once').code).toBe(0);
+    expect([idle, dead, busy].map((s) => existsSync(phone(s)))).toEqual([false, false, true]);
+    expect(runs(idlePid)).toBe(false);
+    expect(runs(busyPid)).toBe(true);
+  });
+
+  test('a reused pid is not the phone', () => {
+    expect(emulator('take').code).toBe(0);
+    const serial = `emulator-${FIRST}`;
+    const id = pid(serial);
+    const [avd, , , since] = readFileSync(phone(serial), 'utf8').trim().split(' ');
+    writeFileSync(phone(serial), `${avd} ${id} 1 ${since}\n`);
+    expect(emulator('give', serial).code).toBe(0);
+    expect(runs(id)).toBe(true); // not ours, so left alone
+    process.kill(-id, 'SIGKILL');
+  });
+
+  test("the shared phone's stop and reaper act on it alone", () => {
+    expect(emulator('take').code).toBe(0);
+    const id = pid(`emulator-${FIRST}`);
+    expect(emulator('stop').code).toBe(0); // the shared one is off: adb is not told to kill anything
+    expect(readFileSync(at('adb.log'), 'utf8')).not.toContain('emu kill');
+    writeFileSync(at('shared'), '');
+    writeFileSync(used('android-used'), '');
+    writeFileSync(used('android-used-emulator-5554'), '');
+    age(used('android-used'));
+    age(used('android-used-emulator-5554'));
+    expect(emulator('reap', 'once').stdout).toContain('stopping the emulator'); // a busy taken phone doesn't keep it up
+    expect(readFileSync(at('adb.log'), 'utf8')).toContain('-s emulator-5554 emu kill');
+    expect(runs(id)).toBe(true);
+  });
+
+  test('build-lock runs one build at a time and passes the exit code', async () => {
+    const build = `echo in >>"${dir}/builds"; sleep 0.3; echo out >>"${dir}/builds"; exit 7`;
+    const both = [0, 1].map(() =>
+      Bun.spawn(['bash', SCRIPT, 'build-lock', 'sh', '-c', build], { env, stderr: 'pipe' }),
+    );
+    expect(await Promise.all(both.map((p) => p.exited))).toEqual([7, 7]);
+    expect(readFileSync(at('builds'), 'utf8')).toBe('in\nout\nin\nout\n');
+    const said = await Promise.all(both.map((p) => new Response(p.stderr).text()));
+    expect(said.join('')).toBe('waiting for another native build to finish...\n');
+  });
+
+  test('the adb wrapper records use for the phone a call names', () => {
+    const wrapper = (args: string[], more: Record<string, string> = {}): string[] => {
+      rmSync(at('.local'), { recursive: true, force: true });
+      expect(run(['sh', join(IMAGE, 'adb'), ...args], { ...env, ...more }).code).toBe(0);
+      return readdirSync(at('.local', 'state'));
+    };
+    expect(wrapper(['-s', 'emulator-5560', 'shell', 'ls'])).toEqual(['android-used-emulator-5560']);
+    expect(wrapper(['shell', 'ls'], { ANDROID_SERIAL: 'emulator-5562' })).toEqual(['android-used-emulator-5562']);
+    expect(wrapper(['shell', 'thing', '-s', 'emulator-5560'])).toEqual(['android-used']);
+    expect(wrapper(['devices'])).toEqual(['android-used']);
+  });
 });

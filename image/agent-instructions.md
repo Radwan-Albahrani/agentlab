@@ -56,6 +56,8 @@ CPU: `cat /sys/fs/cgroup/cpu.max` shows `max` when you share the whole machine, 
 - `android-emulator start` boots an Android phone (first boot takes a minute or two) and waits until
   `adb` sees it; `android-emulator stop` shuts it down, `android-emulator status` tells you its state.
   It stops by itself after about 30 minutes without `adb` use.
+- To test a change, prefer a phone of your own, so other chats can test at once: `android-emulator take --wait`, then
+  `adb -s <serial>`, and `android-emulator give <serial>` when done.
 - It runs on the same virtual display as the browser, so your owner can watch it in the hub's "Browser" view.
 - Before you drive it (`adb` commands, scripted UI flows, wiping its data), read `/etc/agent/docs/android.md`.
 

@@ -1459,7 +1459,10 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   the owner, and records it in the digest and the hub's vacation list.
 - **Phone claims** (`image/docs/phone-qa.md`, which the brief points a QA lane to). What a PR changes in a phone app is
   tried on an Android emulator: here when `android-emulator available`, else by a QA child on a linked machine of the
-  same person (`delegate_task` with `target.environmentId`), which gets the whole job in its message. It has 45 minutes
+  same person (`delegate_task` with `target.environmentId`), which gets the whole job in its message. Each run takes a
+  phone of its own (`android-emulator take`/`give`), so several chats can test at once: as many as free memory inside
+  the container's limit (about 7 GB a phone, some kept back) and its CPUs (about 4 a phone) allow, measured at each
+  take; a phone nobody drives for 30 minutes is taken back, and native builds queue (`build-lock`). It has 45 minutes
   of its own. T3 carries no file back from a linked machine, so its pictures come as small WebP files in base64 in its
   report; the lead reads them from its own T3 database (never retyping them) and checks each sha256. The working
   machine is noted in the repository's QA kit README.

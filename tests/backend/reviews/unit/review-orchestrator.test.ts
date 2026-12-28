@@ -378,7 +378,12 @@ describe('phone claims', () => {
       'isolation: "worktree"',
       '45 minutes',
       'no emulator',
-      'mkdir /tmp/phone-qa',
+      'android-emulator take --wait',
+      'adb -s <serial>',
+      'android-emulator build-lock',
+      'android-emulator give <serial>',
+      'mkdir /tmp/phone-qa', // the older agentlab's way
+      'never one that was there before',
       '(agentlab:review)',
       'orchestration_v2_projection_subagents',
       "os.environ['T3CODE_THREAD_ID']",

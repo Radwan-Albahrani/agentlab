@@ -1,36 +1,62 @@
 #!/bin/bash
-# Android emulator on demand (shared host SDK, AVD in ~/.android), on display :99; reaped after ANDROID_IDLE_MINUTES.
-#   android-emulator start | stop | status | wipe | available | run (supervisord) | reap (supervisord)
+# Android emulators on demand (shared host SDK, AVDs in ~/.android); idle ones are reaped after ANDROID_IDLE_MINUTES.
+#   android-emulator start | stop | status | wipe | available          the shared phone (emulator-5554, on display :99)
+#   android-emulator take [--wait] | give <serial>                     a phone of your own; exit 3: no room for one
+#   android-emulator build-lock <command...>                           one heavy native build at a time
+#   android-emulator run | reap [once]                                 (supervisord)
 set -u
 SDK=${ANDROID_SDK_ROOT:-/opt/android-sdk}
 IMAGE=${ANDROID_SYSTEM_IMAGE:-system-images;android-35;google_apis;x86_64}
 AVD=default
 AVD_HOME=${ANDROID_AVD_HOME:-${HOME}/.android/avd}
-USED=${HOME}/.local/state/android-used          # touched by the adb wrapper on every call
+STATE=${HOME}/.local/state
+USED=${STATE}/android-used          # touched by the adb wrapper; USED-<serial> when a call names its phone
+PHONES=${STATE}/android-phones      # <serial>.lease (avd pid process-start since) and <serial>.booted per taken phone
+SHARED=emulator-5554
+FIRST_PORT=${ANDROID_FIRST_PORT:-5556}   # taken phones: even ports from here, 15 of them
 IDLE_MINUTES=${ANDROID_IDLE_MINUTES:-30}
 BOOT_TIMEOUT_S=${ANDROID_BOOT_TIMEOUT:-300}
+WAIT_S=${ANDROID_WAIT_SECONDS:-10}
+PHONE_MB=7168                       # one phone and its app's bundler
+KEEP_MB=3072                        # left free for everything else
+PHONE_CPUS=4
+KVM=${ANDROID_KVM:-/dev/kvm}
+CGROUP=${ANDROID_CGROUP:-/sys/fs/cgroup}
+MEMINFO=${ANDROID_MEMINFO:-/proc/meminfo}
 ADB=${SDK}/platform-tools/adb
 
 sv() { supervisorctl -c /etc/agent-supervisord.conf "$@"; }
 image_dir() { echo "${SDK}/${IMAGE//;//}"; }
+shared_runs() { sv status android | grep -q RUNNING; }
+listening() {   # <port>; read from the kernel, as a connect to a closed port can hang
+  cat /proc/net/tcp /proc/net/tcp6 2>/dev/null |
+    awk -v port=":$(printf '%04X' "$1")\$" '$4 == "0A" && $2 ~ port { found = 1 } END { exit !found }'
+}
 
 why_unavailable() {
   [[ "${ANDROID_ENABLED:-0}" == 1 ]] || { echo "Android is turned off for this cluster"; return; }
-  [[ -r /dev/kvm && -w /dev/kvm ]] || { echo "no usable /dev/kvm (the host needs KVM and must pass it in)"; return; }
+  [[ -r "${KVM}" && -w "${KVM}" ]] || { echo "no usable /dev/kvm (the host needs KVM and must pass it in)"; return; }
   [[ -x "${SDK}/emulator/emulator" ]] || { echo "the Android SDK is not installed on the host yet"; return; }
   [[ -d "$(image_dir)" ]] || echo "system image ${IMAGE} is missing from the shared SDK"
 }
 
 available() { [[ -z "$(why_unavailable)" ]]; }
 
-ensure_avd() {   # written by hand: avdmanager needs Java, which the image doesn't carry
-  [[ -f "${AVD_HOME}/${AVD}.ini" ]] && return
+require_available() {
+  local reason
+  reason=$(why_unavailable)
+  [[ -z "${reason}" ]] || { echo "Android emulator unavailable: ${reason}" >&2; exit 1; }
+}
+
+ensure_avd() {   # <name>; written by hand: avdmanager needs Java, which the image doesn't carry
+  local name=$1
+  [[ -f "${AVD_HOME}/${name}.ini" ]] && return
   local abi=${IMAGE##*;}
-  mkdir -p "${AVD_HOME}/${AVD}.avd"
+  mkdir -p "${AVD_HOME}/${name}.avd"
   printf 'avd.ini.encoding=UTF-8\npath=%s\npath.rel=avd/%s.avd\ntarget=%s\n' \
-    "${AVD_HOME}/${AVD}.avd" "${AVD}" "$(cut -d';' -f2 <<<"${IMAGE}")" >"${AVD_HOME}/${AVD}.ini"
-  cat >"${AVD_HOME}/${AVD}.avd/config.ini" <<EOF
-AvdId=${AVD}
+    "${AVD_HOME}/${name}.avd" "${name}" "$(cut -d';' -f2 <<<"${IMAGE}")" >"${AVD_HOME}/${name}.ini"
+  cat >"${AVD_HOME}/${name}.avd/config.ini" <<EOF
+AvdId=${name}
 avd.ini.displayname=Phone
 abi.type=${abi}
 hw.cpu.arch=x86_64
@@ -49,69 +75,256 @@ fastboot.forceColdBoot=yes
 EOF
 }
 
-booted() { [[ "$("${ADB}" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; }
+remove_avd() { rm -rf "${AVD_HOME:?}/${1:?}.avd" "${AVD_HOME}/$1.ini"; }
+
+emulate() {   # <avd> <port> [flags...]: becomes the emulator
+  export ANDROID_SDK_ROOT=${SDK} ANDROID_AVD_HOME=${AVD_HOME}
+  # Non-dumpable, so a crash never waits on the kernel's core dump, which can hang the guest's process for good
+  # (ulimit -c 0 doesn't help: the kernel waits for every thread before it checks the limit).
+  export LD_PRELOAD=${AGENT_NODUMP:-/usr/local/lib/agent-nodump.so}${LD_PRELOAD:+:${LD_PRELOAD}}
+  exec "${SDK}/emulator/emulator" -avd "$1" -port "$2" -no-audio -no-boot-anim -no-snapshot-save -no-metrics \
+    -gpu swiftshader_indirect "${@:3}"
+}
+
+booted() { [[ "$("${ADB}" -s "$1" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; }
 
 start() {
-  local reason
-  reason=$(why_unavailable)
-  [[ -z "${reason}" ]] || { echo "Android emulator unavailable: ${reason}" >&2; exit 1; }
-  ensure_avd
-  mkdir -p "$(dirname "${USED}")" && touch "${USED}"
+  require_available
+  if ! shared_runs && { listening 5554 || listening 5555; }; then
+    echo "port 5554 is used by an emulator another tool started; use 'android-emulator take' for one of your own" >&2
+    exit 1
+  fi
+  ensure_avd "${AVD}"
+  mkdir -p "${STATE}" && touch "${USED}"
   sv start xvfb vnc novnc >/dev/null 2>&1
   sv start android >/dev/null 2>&1
   echo "booting the emulator (first boot takes a minute or two)..."
   "${ADB}" start-server >/dev/null 2>&1
   local deadline=$((SECONDS + BOOT_TIMEOUT_S))
-  until booted; do
+  until booted "${SHARED}"; do
     if ((SECONDS > deadline)); then echo "not booted after ${BOOT_TIMEOUT_S} s (see ~/logs/android.log)" >&2; exit 1; fi
-    sv status android | grep -q RUNNING || { echo "the emulator stopped (see ~/logs/android.log)" >&2; exit 1; }
+    shared_runs || { echo "the emulator stopped (see ~/logs/android.log)" >&2; exit 1; }
     sleep 3
   done
-  echo "ready: $("${ADB}" devices | sed -n 2p)"
+  echo "ready: ${SHARED}"
 }
 
 stop() {
-  "${ADB}" emu kill >/dev/null 2>&1
+  # only when it is ours: another tool's phone may hold the same serial
+  shared_runs && "${ADB}" -s "${SHARED}" emu kill >/dev/null 2>&1
   sv stop android >/dev/null 2>&1
   echo "stopped"
 }
 
 status() {
-  local reason
+  local reason lease serial avd pid began since state
   reason=$(why_unavailable)
   if [[ -n "${reason}" ]]; then echo "unavailable: ${reason}"
-  elif ! sv status android | grep -q RUNNING; then echo "off"
-  elif booted; then echo "running: $("${ADB}" devices | sed -n 2p)"
+  elif ! shared_runs; then echo "off"
+  elif booted "${SHARED}"; then echo "running: ${SHARED}"
   else echo "booting"
   fi
+  for lease in "${PHONES}"/*.lease; do
+    [[ -e "${lease}" ]] || continue
+    serial=$(basename "${lease}" .lease)
+    read -r avd pid began since <"${lease}"
+    if ! alive "${pid}" "${began}"; then state=dead
+    elif [[ -e "${PHONES}/${serial}.booted" ]]; then state=running
+    else state=booting
+    fi
+    echo "taken: ${serial} (${state}, since $(date -d "@${since}" +%H:%M))"
+  done
 }
 
-run() {
-  ensure_avd
-  export DISPLAY=:99 ANDROID_SDK_ROOT=${SDK} ANDROID_AVD_HOME=${AVD_HOME}
-  # Non-dumpable, so a crash never waits on the kernel's core dump, which can hang the guest's process for good
-  # (ulimit -c 0 doesn't help: the kernel waits for every thread before it checks the limit).
-  export LD_PRELOAD=${AGENT_NODUMP:-/usr/local/lib/agent-nodump.so}${LD_PRELOAD:+:${LD_PRELOAD}}
-  exec "${SDK}/emulator/emulator" -avd "${AVD}" -no-audio -no-boot-anim -no-snapshot-save -no-metrics \
-    -gpu swiftshader_indirect
+# A process's start time, so a reused pid is never taken for the phone; nothing for a gone or zombie process.
+started_at() {
+  local stat fields
+  { stat=$(<"/proc/$1/stat"); } 2>/dev/null || return 1
+  read -ra fields <<<"${stat##*) }"
+  [[ "${fields[0]}" != Z ]] && echo "${fields[19]}"
+}
+alive() { [[ "$(started_at "$1")" == "$2" ]]; }
+
+locked() { mkdir -p "${PHONES}" && exec 9>"${PHONES}/lock" && flock 9; }
+unlock() { exec 9>&-; }
+
+release() {   # <serial>, under the lock: stops that phone's own processes and deletes everything it had
+  local avd pid began since i
+  read -r avd pid began since <"${PHONES}/$1.lease"
+  if alive "${pid}" "${began}"; then
+    kill -TERM -- "-${pid}" 2>/dev/null
+    for ((i = 0; i < 50; i++)); do alive "${pid}" "${began}" || break; sleep 0.2; done
+    kill -KILL -- "-${pid}" 2>/dev/null
+  fi
+  remove_avd "${avd}"
+  rm -f "${PHONES}/$1.lease" "${PHONES}/$1.booted" "${USED}-$1"
+}
+
+used_lately() { [[ -n "$(find "$@" -mmin -"${IDLE_MINUTES}" 2>/dev/null)" ]]; }
+
+sweep() {   # <dead|idle>, under the lock: gives back phones whose emulator died, and with idle also forgotten ones
+  local lease serial avd pid began since
+  for lease in "${PHONES}"/*.lease; do
+    [[ -e "${lease}" ]] || continue
+    serial=$(basename "${lease}" .lease)
+    read -r avd pid began since <"${lease}"
+    if ! alive "${pid}" "${began}"; then
+      echo "$(date +%T) ${serial}: its emulator is gone, cleaning up" >&2
+    elif [[ "$1" == idle ]] && ! used_lately "${USED}-${serial}"; then
+      echo "$(date +%T) ${serial}: no adb use for ${IDLE_MINUTES} min, giving it back" >&2
+    else
+      continue
+    fi
+    release "${serial}"
+  done
+}
+
+free_mb() {   # what one more phone could use: the host's free memory, and no more than the container's limit leaves
+  local host max current cache left
+  host=$(awk '$1 == "MemAvailable:" { print int($2 / 1024) }' "${MEMINFO}")
+  max=$(cat "${CGROUP}/memory.max" 2>/dev/null || echo max)
+  if [[ "${max}" != max ]]; then
+    current=$(cat "${CGROUP}/memory.current")
+    cache=$(awk '$1 == "inactive_file" || $1 == "active_file" { n += $2 } END { printf "%.0f", n }' "${CGROUP}/memory.stat")
+    left=$(((max - current + cache) / 1048576))
+    ((left < host)) && host=${left}
+  fi
+  echo "${host}"
+}
+
+max_phones() {
+  [[ -n "${ANDROID_MAX_PHONES:-}" ]] && { echo "${ANDROID_MAX_PHONES}"; return; }
+  local quota=max period=1 cpus
+  read -r quota period 2>/dev/null <"${CGROUP}/cpu.max"
+  if [[ "${quota}" == max ]]; then cpus=$(nproc); else cpus=$((quota / period)); fi
+  echo $((cpus < PHONE_CPUS ? 1 : cpus / PHONE_CPUS))
+}
+
+running_phones() {   # every emulator on this machine: taken ones and whatever else adb sees
+  { "${ADB}" devices | awk '/^emulator-/ { print $1 }'
+    for lease in "${PHONES}"/*.lease; do [[ -e "${lease}" ]] && basename "${lease}" .lease; done
+  } | sort -u
+}
+
+claim() {   # under the lock: starts a new phone and sets SERIAL, or sets WHY there is no room
+  local phones max free booting=0 lease port avd pid
+  phones=$(running_phones)
+  max=$(max_phones)
+  if (($(grep -c . <<<"${phones}") >= max)); then
+    WHY="this machine has room for ${max} phone(s) at once, and they are all in use"
+    return 1
+  fi
+  # a booting phone hasn't used its memory yet
+  for lease in "${PHONES}"/*.lease; do
+    [[ -e "${lease}" && ! -e "${lease%.lease}.booted" ]] && booting=$((booting + 1))
+  done
+  free=$(($(free_mb) - booting * PHONE_MB))
+  if ((free < PHONE_MB + KEEP_MB)); then
+    WHY="not enough free memory: ${free} MB, a phone needs ${PHONE_MB} MB and ${KEEP_MB} MB stay free"
+    return 1
+  fi
+  for ((port = FIRST_PORT; port < FIRST_PORT + 30; port += 2)); do
+    grep -qx "emulator-${port}" <<<"${phones}" || listening "${port}" || listening $((port + 1)) || break
+  done
+  if ((port >= FIRST_PORT + 30)); then WHY="no free emulator port"; return 1; fi
+  SERIAL=emulator-${port}
+  avd=phone-${port}-$$
+  remove_avd "${avd}"
+  ensure_avd "${avd}"
+  mkdir -p "${HOME}/logs"
+  setsid nice -n 19 bash "$0" emulate "${avd}" "${port}" -no-window </dev/null >"${HOME}/logs/android-${SERIAL}.log" 2>&1 9>&- &
+  pid=$!
+  rm -f "${PHONES}/${SERIAL}.booted"
+  echo "${avd} ${pid} $(started_at "${pid}") $(date +%s)" >"${PHONES}/${SERIAL}.lease"
+  touch "${USED}-${SERIAL}"
+}
+
+abandon() { locked; [[ -e "${PHONES}/${SERIAL}.lease" ]] && release "${SERIAL}"; unlock; }
+
+take() {
+  local wait=0 said="" deadline avd pid began since
+  [[ "${1:-}" == --wait ]] && wait=1
+  require_available
+  "${ADB}" start-server >/dev/null 2>&1
+  while :; do
+    locked
+    sweep dead
+    claim && break
+    unlock
+    ((wait)) || { echo "no room for another phone: ${WHY}" >&2; exit 3; }
+    [[ -n "${said}" ]] || { echo "waiting for room: ${WHY}" >&2; said=1; }
+    sleep "${WAIT_S}"
+  done
+  trap 'abandon; exit 130' HUP INT TERM
+  unlock
+  echo "booting ${SERIAL} (takes a minute or two)..." >&2
+  read -r avd pid began since <"${PHONES}/${SERIAL}.lease"
+  deadline=$((SECONDS + BOOT_TIMEOUT_S))
+  until booted "${SERIAL}"; do
+    if ((SECONDS > deadline)) || ! alive "${pid}" "${began}"; then
+      echo "${SERIAL} did not boot (see ~/logs/android-${SERIAL}.log)" >&2
+      abandon
+      exit 1
+    fi
+    sleep 3
+  done
+  touch "${PHONES}/${SERIAL}.booted" "${USED}-${SERIAL}"
+  echo "ready; give it back with: android-emulator give ${SERIAL}" >&2
+  echo "${SERIAL}"
+}
+
+give() {
+  local serial=${1:-}
+  locked
+  if [[ ! "${serial}" =~ ^emulator-[0-9]+$ || ! -e "${PHONES}/${serial}.lease" ]]; then
+    echo "not a phone 'android-emulator take' made: ${serial:-<none>}" >&2
+    exit 1
+  fi
+  release "${serial}"
+  echo "gave back ${serial}"
+}
+
+build_lock() {
+  (($#)) || { echo "usage: android-emulator build-lock <command...>" >&2; exit 2; }
+  mkdir -p "${STATE}"
+  exec 8>"${STATE}/android-build.lock"
+  flock -n 8 || { echo "waiting for another native build to finish..." >&2; flock 8; }
+  "$@" 8>&-   # the command doesn't get the lock, so a daemon it leaves behind never holds it
+}
+
+reap_once() {
+  local serial lease
+  locked
+  # a phone whose chat is building isn't idle
+  if [[ -e "${STATE}/android-build.lock" ]] && ! flock -n "${STATE}/android-build.lock" true; then
+    for lease in "${PHONES}"/*.lease; do
+      [[ -e "${lease}" ]] && serial=$(basename "${lease}" .lease) && touch "${USED}-${serial}"
+    done
+  fi
+  sweep idle
+  unlock
+  shared_runs || return 0
+  used_lately "${USED}" "${USED}-${SHARED}" && return
+  echo "$(date +%T) no adb use for ${IDLE_MINUTES} min, stopping the emulator"
+  stop >/dev/null
 }
 
 reap() {
-  while sleep 60; do
-    sv status android | grep -q RUNNING || continue
-    [[ -n "$(find "${USED}" -mmin -"${IDLE_MINUTES}" 2>/dev/null)" ]] && continue
-    echo "$(date +%T) no adb use for ${IDLE_MINUTES} min, stopping the emulator"
-    stop >/dev/null
-  done
+  [[ "${1:-}" == once ]] && { reap_once; return; }
+  while sleep 60; do reap_once; done
 }
 
 case "${1:-status}" in
   start) start ;;
   stop) stop ;;
   status) status ;;
-  wipe) stop >/dev/null; rm -rf "${AVD_HOME:?}/${AVD}.avd" "${AVD_HOME}/${AVD}.ini"; ensure_avd; echo "wiped; start it again" ;;
+  wipe) stop >/dev/null; remove_avd "${AVD}"; ensure_avd "${AVD}"; echo "wiped; start it again" ;;
   available) available ;;
-  run) run ;;
-  reap) reap ;;
-  *) sed -n '2,3p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  take) take "${2:-}" ;;
+  give) give "${2:-}" ;;
+  build-lock) build_lock "${@:2}" ;;
+  run) ensure_avd "${AVD}"; export DISPLAY=:99; emulate "${AVD}" 5554 ;;
+  emulate) emulate "${@:2}" ;;
+  reap) reap "${2:-}" ;;
+  *) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

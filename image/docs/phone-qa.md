@@ -33,9 +33,13 @@ It sees only your message and its own machine, so the message has all of this:
 - "Work only in your own worktree, never the main checkout: fetch the PR's head and check it out there. Follow this
   machine's own instructions and QA kit for testing the app. Look for a finished build with `shared-build` before
   building."
-- "One phone run at a time: `mkdir /tmp/phone-qa` takes the phone. While that fails, or an emulator someone else
-  started is busy, wait; a folder older than an hour was left behind, so remove it. At the end stop only the emulator
-  you started and `rmdir /tmp/phone-qa`."
+- "Take a phone of your own: `android-emulator take --wait` prints its serial. Use `adb -s <serial>` on every call,
+  a Metro port of your own, and run a Gradle build as `android-emulator build-lock <command>`. At the end run
+  `android-emulator give <serial>`, with the serial written out. A repository's own QA kit may start its phones itself
+  instead, on ports and names of its own."
+- "Only if `take` is not a command there (an older agentlab): `mkdir /tmp/phone-qa` takes the machine's phone, wait
+  while that fails (a folder older than an hour was left behind, so remove it), start an emulator of your own, and at
+  the end stop only that one and `rmdir /tmp/phone-qa`."
 - "Test on a phone made for this run (an emulator of its own), never one that was there before: its apps, data,
   sign-ins and snapshots are someone's. Never uninstall, clear or replace an app you did not install. Undo what you
   changed on the machine, such as a blocked network, before you stop the emulator."
