@@ -123,10 +123,13 @@
     "service_memory": "2g",
     "agent_pids": 16384,
     "job_memory": "auto",
+    "agents_cpu_weight": 20,
+    "host_cpu_reserve": "auto",
     "throttle": {
       "agent_gb": 12.0,
       "pool_gb": 96.0,
-      "io_psi_max": 25
+      "io_psi_max": 25,
+      "cpu_psi_max": 80
     }
   },
   "android": {
