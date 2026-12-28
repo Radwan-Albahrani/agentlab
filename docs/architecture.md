@@ -1903,6 +1903,8 @@ an update) can take the host's other services down with it. Every safeguard belo
   Browser, the bridges) has `mem_limit: limits.service_memory` (2 GiB by default). It is a guard that stops a runaway
   service taking the host down, never a size for normal use, so it sits far above what a service uses: a service that
   hits its ceiling has a leak to fix, and a service cut short by a low cap would fail the people who depend on it.
+- Each agent container has `memswap_limit` equal to its memory: no swap. At its limit the kernel ends a process in it;
+  with swap it would push the whole host into a stall first.
 - Each agent container has `pids_limit: limits.agent_pids` (16384 by default; `0` leaves it off): processes and threads
   together, counted over everything inside it (builds, Chrome, the emulator, its own Docker). A fork bomb stops there
   instead of at the host's own limit. A busy agent measured peaks near 2,100. An existing agent gets it when
@@ -1920,8 +1922,8 @@ an update) can take the host's other services down with it. Every safeguard belo
 - The host gets compressed RAM swap: `agentlab-zram.service` runs `/usr/local/sbin/agentlab-zram` at boot, a zram
   swap of a quarter of the RAM (at most 8 GiB; zstd, else lz4, lzo-rle or lzo), priority 100 so it fills before any
   disk swap, with `vm.swappiness=100` and `vm.page-cluster=0`. A zram swap already on is left as it is. It's for the
-  host's own services: agentlab's units and check containers never swap (above), and earlyoom still acts at 6% free
-  memory once half the swap is used. `apply` replaces a hand-made `homelab-zram` service; `doctor` reports the device
+  host's own services: agentlab's units and check containers never swap (above), and earlyoom acts at 8% free
+  memory however much swap is left. `apply` replaces a hand-made `homelab-zram` service; `doctor` reports the device
   it finds in `/proc/swaps`, its size, algorithm and what it holds, and fails when the swap is off or not ours.
 - On WSL the same script sets `vm.min_free_kbytes` to a thirty-second of the RAM, at most 512 MiB. Every connection
   Windows opens into WSL needs a free 512 KiB block; with the kernel's default (45 MiB) a full file cache leaves none,
@@ -1929,8 +1931,8 @@ an update) can take the host's other services down with it. Every safeguard belo
   and `vm.compaction_proactiveness=90` keep free memory in blocks that large: the reserve alone splits into small ones.
 - Heavy checks (full test suites, the browser suite) run on CI, not on the serving machine.
 
-**Before the kernel's OOM killer.** earlyoom (`/etc/default/earlyoom`, agentctl's) kills the largest runaway at 6%
-free memory, preferring agentlab's tools (bun, node, vitest, browsers, claude, tsc) and never touching systemd,
+**Before the kernel's OOM killer.** earlyoom (`/etc/default/earlyoom`, agentctl's) ends a runaway at 8%
+free memory (SIGTERM; SIGKILL at 5%), however much swap is left, preferring agentlab's tools (bun, node, vitest, browsers, claude, tsc) and never touching systemd,
 Docker, containerd, the data stores, Coolify, sshd, tailscaled or a media server.
 
 **Everything restarts itself.**
@@ -1972,7 +1974,7 @@ cgroup's `memory.pressure` under `/sys/fs/cgroup`. A cgroup that stalls while it
 File Browser is at its 2 GB memory limit"), pushed without time-sensitive and with no recovery note. When those
 cgroups hold at least 75% of the stall, it is not host pressure and "Memory pressure high" stays silent; otherwise, or
 under 10% available, the host alert goes out time-sensitive, naming the top three stalling cgroups and saying earlyoom
-stops the largest runaway if free memory falls to 6%.
+stops the largest runaway if free memory falls to 8%.
 
 The host API serves the notices (`GET /api/host/alerts`); the hub sends each once as a `bark` job to every admin whose
 phone is linked, not muted and has that kind on (Notifications page, all on by default), keeping its place in

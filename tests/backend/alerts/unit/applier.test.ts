@@ -229,7 +229,7 @@ describe('sensors', () => {
     expect(alerts.memoryReading(s, { explained: true, top: [] }).event).toBe('good');
     expect(alerts.memoryReading(s).alert.body).toBe(
       '25% available (3.8 GB of 15.3 GB), stalled 32% of the last 10 s for two minutes. ' +
-        'earlyoom stops the largest runaway if free memory falls to 6%.',
+        'earlyoom stops the largest runaway if free memory falls to 8%.',
     );
   });
 
@@ -304,7 +304,7 @@ describe('sensors', () => {
     expect(host?.title).toBe('Memory pressure high');
     expect(host?.body).toBe(
       '4% available (1.2 GB of 30.5 GB), stalled 25% of the last 10 s for two minutes. ' +
-        "Most stalled: sara's File Browser (3%). earlyoom stops the largest runaway if free memory falls to 6%.",
+        "Most stalled: sara's File Browser (3%). earlyoom stops the largest runaway if free memory falls to 8%.",
     );
   });
 

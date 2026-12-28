@@ -197,6 +197,12 @@ describe('Rendering', () => {
     expect(rec(at(agentDoc(off, 0), 'services', 'agent'))).not.toHaveProperty('pids_limit');
   });
 
+  test('an agent container never swaps: its swap limit is its memory', () => {
+    const agent = rec(at(agentDoc(cfg, 0), 'services', 'agent'));
+    expect(agent['mem_limit']).toBeTruthy();
+    expect(agent['memswap_limit']).toBe(agent['mem_limit']);
+  });
+
   test('an agent container has a CPU cap only when its cpus is a number', () => {
     const agent = (cpus: unknown) =>
       rec(at(agentDoc(resolve(PUBLIC, { defaults__cpus: cpus }), 0), 'services', 'agent'));

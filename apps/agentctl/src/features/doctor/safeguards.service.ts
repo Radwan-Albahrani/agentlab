@@ -107,7 +107,7 @@ export class DoctorSafeguardsService extends Context.Service<DoctorSafeguardsSer
         c.add(
           'earlyoom',
           (yield* probe.active('earlyoom')) && (yield* probe.read(earlyoom.files.config)) === earlyoom.render(),
-          "earlyoom runs with agentlab's settings (kills a runaway at 6% free memory)",
+          "earlyoom runs with agentlab's settings (kills a runaway at 8% free memory)",
           'agentctl apply',
         );
         c.add(

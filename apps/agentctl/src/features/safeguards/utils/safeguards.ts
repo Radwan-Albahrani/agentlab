@@ -136,8 +136,8 @@ export function reserve(): string {
 }
 
 // Compressed RAM swap for the host's own services: a quarter of the RAM, at most 8 GiB. agentlab's units and check
-// containers never swap (MemorySwapMax=0, --memory-swap = --memory), and earlyoom still acts at 6% free memory once half
-// the swap is used too.
+// containers never swap (MemorySwapMax=0, --memory-swap = --memory), and earlyoom acts at 8% free memory
+// however much swap is left.
 export const ZRAM = 'agentlab-zram';
 export const ZRAM_MAX = 8 * 2 ** 30;
 
