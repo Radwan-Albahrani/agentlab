@@ -2,7 +2,7 @@
 // the repository a Docket run works in (utils/repos.ts holds the rules of the pick).
 import { githubName, type WorkspaceRepo } from '@agentlab/core/docket-repo';
 import { Context, Effect, Layer } from 'effect';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Runner } from '@/core/runner.ts';
 import { WorkspaceHost } from './utils/host.ts';
@@ -90,7 +90,27 @@ export class WorkspaceService extends Context.Service<
       return aboutText(top, text);
     };
     const about = (folder: string) => Effect.sync(() => aboutNow(folder));
+    const checkout = async (dir: string, since: string) => {
+      const at = async (...args: string[]) => {
+        const r = await sh.exec(['git', '--no-optional-locks', '-C', dir, ...args], { timeoutMs: 30_000 });
+        return r.code === 0 ? r.stdout : undefined;
+      };
+      const head = (await at('rev-parse', 'HEAD'))?.trim();
+      const status = await at('status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all');
+      if (!head || status === undefined) return undefined;
+      const paths = status
+        .split('\0')
+        .filter(Boolean)
+        .map((line) => line.slice(3));
+      // a changed file's content says whether it changed again; a deleted one has none
+      const files = paths.slice(0, 500).filter((p) => lstatSync(join(dir, p), { throwIfNoEntry: false })?.isFile());
+      const hashes = files.length ? ((await at('hash-object', '--', ...files)) ?? '').split('\n') : [];
+      const hashOf = new Map(files.map((p, i) => [p, hashes[i] ?? '']));
+      const count = since && since !== head ? await at('rev-list', '--count', `${since}..HEAD`) : undefined;
+      return { head, ahead: Number(count ?? 0) > 0, dirty: paths.map((p) => `${p} ${hashOf.get(p) ?? ''}`) };
+    };
     const plain: Workspace = {
+      checkout,
       repos: () => run(repos),
       files: (folder) => run(files(folder)),
       holding: (folder, sha, word) => run(holding(folder, sha, word)),

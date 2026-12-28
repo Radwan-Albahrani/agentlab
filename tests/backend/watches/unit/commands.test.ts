@@ -19,6 +19,7 @@ function sources(o: { body?: string; diff?: string; files?: string[]; fails?: bo
         o.fails ? Promise.reject(new Error('no workspace')) : Promise.resolve([{ folder: 'api', github: 'acme/api' }]),
       files: () => Promise.resolve([]),
       about: () => '',
+      checkout: () => Promise.resolve(undefined),
       holding: (folder: string, sha: string, word: string) => {
         looked.push([folder, sha, word]);
         return Promise.resolve(o.files ?? []);

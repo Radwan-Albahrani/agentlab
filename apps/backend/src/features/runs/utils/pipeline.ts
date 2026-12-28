@@ -96,6 +96,9 @@ export function freshFacts(): Facts {
     touches: [],
     review: { summary: '', findings: [], url: '', head: '', open: 0 },
     reviewStart: { key: '', head: '' },
+    handedOver: null,
+    talk: false,
+    prLookedMs: 0,
     unfollowed: false,
     ci: '',
     failing: [],
@@ -523,10 +526,18 @@ export function messageOf(d: PipelineDeps, runId: string, run: Loaded, e: Owes):
         ? `The answer: ${e.text}\nGo on, and hand over in ${file} as asked before.`
         : `The owner answers: ${e.text}`;
     case 'steer': {
-      const said = `The owner says about ${run.dispatch.issue.identifier}, a requirement: ${e.text}\n\n`;
-      return stage === 'working'
-        ? `${said}Do it before anything else, then write ${file} again with every step and end your turn.`
-        : `${said}Your pull request waits for this: nothing is reviewed or merged until you are done. Do it here${handBack(d, runId, run.facts)}`;
+      const key = run.dispatch.issue.identifier;
+      const reply = e.comment ? `, reply_to "${e.comment}"` : '';
+      const change =
+        stage === 'pr_open'
+          ? `, then write ${folder(d, runId)}/card.json again with every step and end your turn.`
+          : handBack(d, runId, run.facts);
+      return (
+        `The owner commented on ${key}: ${e.text}\n\n` +
+        `If it asks for a change: make it here${change}\n` +
+        'If it only asks or tells something: answer it on the issue with your Docket tool create_comment ' +
+        `(issue "${key}"${reply}), change nothing, write no card.json and end your turn.`
+      );
     }
     case 'findings':
       return fixPrompt(d, runId, run.facts, ctx.rounds, ctx.settings.rounds, ctx.verdict);

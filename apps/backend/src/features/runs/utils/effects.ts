@@ -45,6 +45,7 @@ import { pulls } from '@/features/github/index.ts';
 import { handled, set } from './log.ts';
 import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { fail } from './owner-events.ts';
+import { ownerTalk } from './talk.ts';
 import { issueOf } from './issue.ts';
 import { commentKey, keysOf, ownerComments, requirements } from './comments.ts';
 import { selectionOf, type Tier } from '@agentlab/core/models';
@@ -159,9 +160,13 @@ const WHAT: Record<Owed['effect'], string> = {
   file: 'card',
 };
 
+// a comment T3 keeps refusing is tried on: the run it was made on may have no stage that can be held
 function holdsRun(owed: Owed): boolean {
-  return 'to' in owed || owed.effect === 'startPlan' || owed.effect === 'startReview';
+  return owed.effect !== 'steer' && ('to' in owed || owed.effect === 'startPlan' || owed.effect === 'startReview');
 }
+
+// the stages past the hand-over, where the owner's comment still reaches the work chat
+const HANDED: ReadonlySet<string> = new Set(['pr_open', 'merge_ok', 'merging']);
 
 // Whether the run still wants the effect: one for a stage or attempt it left is dropped, never done late.
 function wanted(run: Loaded, row: Row): boolean {
@@ -185,11 +190,12 @@ function wanted(run: Loaded, row: Row): boolean {
       return attempt && stage === 'pr_open';
     case 'merge':
       return attempt && stage === 'merging';
+    case 'steer':
+      return attempt && (CHAT_STAGES.includes(stage) || HANDED.has(stage));
     case 'goAhead':
     case 'planChange':
     case 'stronger':
     case 'answer':
-    case 'steer':
     case 'findings':
     case 'sendBack':
     case 'remind':
@@ -320,7 +326,7 @@ function carded(runId: string, card: Brief | undefined): Effect.Effect<void, nev
 type Message = Owes & Sent; // a machine effect that is a message into a chat
 
 // The messages that ask the chat for more than it has handed over.
-const NEW_WORK = new Set<string>(['goAhead', 'planChange', 'answer', 'steer', 'findings']);
+const NEW_WORK = new Set<string>(['goAhead', 'planChange', 'answer', 'findings']);
 
 // A message into the run's chat, once: done when T3 has it (sent before a crash, or now).
 function message(
@@ -628,7 +634,7 @@ function haltChats(runId: string, run: Loaded): Effect.Effect<Outcome, T3Unreach
 
 // A merge after the owner's yes (or the low-risk rule): as the owner, through this agent's own GitHub sign-in, only
 // once CI is green (a running CI is waited for, an hour at most).
-function merge(runId: string, run: Loaded): Effect.Effect<Outcome, GitHubFailed, Services> {
+function merge(runId: string, run: Loaded): Effect.Effect<Outcome, GitHubFailed | T3Unreachable, Services> {
   return Effect.gen(function* merge() {
     const pr = run.facts.pr;
     if (!pr) {
@@ -647,6 +653,9 @@ function merge(runId: string, run: Loaded): Effect.Effect<Outcome, GitHubFailed,
       }).pipe(Effect.as(DONE));
     const now = yield* prState(run.facts);
     if (now?.state === 'MERGED') return yield* merged('merged on GitHub');
+    const talk = yield* ownerTalk(runId, run);
+    if (talk === 'changed') return DONE;
+    if (talk === 'busy') return { later: (yield* Deps).pollMs } as const; // the run's tick says it waits
     if (now?.ci === 'running' && run.facts.mergeLooks < CI_WAITS) {
       yield* patch(runId, (f) => {
         f.mergeLooks += 1;

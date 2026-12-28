@@ -76,6 +76,29 @@ describe('the workspace', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  test('a chat’s worktree: its HEAD, commits past one, and each uncommitted change by its content', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'workspace-'));
+    const dir = repo(root, 'web', { 'a.ts': '1', 'b.ts': '1' });
+    const ws = workspaceAt(root);
+    const first = await ws.checkout(dir, '');
+    expect(first).toMatchObject({ ahead: false, dirty: [] });
+    writeFileSync(join(dir, 'a.ts'), '2');
+    writeFileSync(join(dir, 'new file.ts'), '1');
+    rmSync(join(dir, 'b.ts'));
+    const dirty = (await ws.checkout(dir, ''))?.dirty ?? [];
+    expect(dirty).toHaveLength(3);
+    writeFileSync(join(dir, 'a.ts'), '3'); // changed again
+    expect((await ws.checkout(dir, ''))?.dirty.filter((one) => !dirty.includes(one))).toHaveLength(1);
+    commit(dir, {});
+    const since = first?.head ?? '';
+    expect(await ws.checkout(dir, since)).toMatchObject({ ahead: true, dirty: [] });
+    const after = (await ws.checkout(dir, ''))?.head ?? '';
+    git(dir, 'checkout', '-q', since);
+    expect((await ws.checkout(dir, after))?.ahead).toBe(false); // an older commit is no new work
+    expect(await ws.checkout(join(root, 'gone'), '')).toBeUndefined();
+    rmSync(root, { recursive: true, force: true });
+  });
+
   test('the files of a commit that hold a word, searched as a fixed string', async () => {
     const root = mkdtempSync(join(tmpdir(), 'workspace-'));
     repo(root, 'api', { 'docs/run.md': 'bin/fix -e "a.*b" $(x)\n', 'other.md': 'axxb\n' });

@@ -1413,10 +1413,20 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   itself writes `escalate` to its hand-over file while planning, working or fixing (once per stage; asked again, the
   owner gets a question). After a plan escalation the work goes back to the run's tier. A switch T3 refuses, or Token
   efficiency mode being off, is said in the chat and the run carries on.
-- **The owner can steer a run at any time.** Their plain comment joins the chat while it plans, works or fixes, answers a
-  run that asked something, and takes a run in review, or before or at its merge, back to work: the review is ended (the
-  companion's hand-over withdrawn, the agent's own review chat stopped), a merge still waiting is dropped, and the change
-  is reviewed again before anything merges. A message the owner types in the work chat does the same.
+- **The owner can steer a run at any time.** Their plain comment joins the chat while it plans, works or fixes, and
+  answers a run that asked something. In review, or before or at its merge, talking is free: a comment (the chat is told
+  to answer it on the issue) or a message typed in the work chat moves nothing, ends no review and drops no approval. The
+  run's ticks then look for a change while that chat's turn goes on and after it: uncommitted changes in its worktree that
+  were not there at the hand-over, new commits there or on the PR, or a new `card.json` (also `question` or `escalate`).
+  At the first one the run goes back to work: the review is ended (the companion's hand-over withdrawn, the agent's own
+  review chat stopped), a merge still waiting is dropped, and the change is reviewed again before anything merges. While
+  the turn runs (or waits for its background work or helpers) nothing merges, also not on the owner's Merge, and the card
+  says so; with no change the merge then goes on by itself (`apps/backend/src/features/runs/utils/talk.ts`).
+- **A PR merged on GitHub ends its run.** Every look of an open run that has a PR first reads it, at most about once a
+  minute (and at once before the run would be held for a stopped chat or a review that ended without a verdict). Merged,
+  by anyone, the run ends as `merged` whatever it was at, asking or held included: its ask is gone, a review still going
+  is ended, and nothing more is sent to its chat. A GitHub that does not answer changes nothing, and a PR closed without
+  a merge does not end it.
 - **A chat that waits is never failed.** One reading, `waitingOn` in `packages/t3/src/db/waiting.ts`, says whether a
   quiet chat still waits, on what and since when: a question or approval open to a person, a queued or held message, a
   usage limit until its reset, a run a restart cut that T3 carries on, a helper still working or between its turns (at any
