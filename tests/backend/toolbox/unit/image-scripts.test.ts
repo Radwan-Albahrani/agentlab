@@ -685,11 +685,11 @@ describe('phones of their own', () => {
   beforeEach(() => {
     executable(
       at('sdk', 'emulator', 'emulator'),
-      `#!/bin/sh\necho "$@" >>"${dir}/args"\necho "$XDG_RUNTIME_DIR" >>"${dir}/daemons"\nexec sleep 300\n`,
+      `#!/bin/sh\necho "$@" >>"${dir}/args"\necho "$XDG_RUNTIME_DIR" >>"${dir}/daemons"\n: >"${dir}/up-$4"\nexec sleep 300\n`,
     );
     executable(
       at('sdk', 'platform-tools', 'adb'),
-      `#!/bin/sh\necho "$@" >>"${dir}/adb.log"\ncase "$*" in\n  *getprop*) [ -e "${dir}/noboot" ] || echo 1 ;;\nesac\n`,
+      `#!/bin/sh\necho "$@" >>"${dir}/adb.log"\ncase "$*" in\n  *getprop*) [ -e "${dir}/noboot" ] && exit\n    until [ -e "${dir}/up-\${2#emulator-}" ]; do sleep 0.02; done; echo 1 ;;\nesac\n`,
     );
     executable(at('bin', 'supervisorctl'), `#!/bin/sh\n[ -e "${dir}/shared" ] && echo "android RUNNING"\nexit 0\n`);
     mkdirSync(at('sdk', 'system-images', 'android-35', 'google_apis', 'x86_64'), { recursive: true });
