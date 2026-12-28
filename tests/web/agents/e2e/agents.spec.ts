@@ -1249,7 +1249,7 @@ async function stepShots(page: Page, info: TestInfo, tag: string) {
   await settled(page);
   const over = card(page, 387);
   await expect(over).toContainText(COMMAND);
-  await expect(over.getByRole('button', { name: 'Mark done' })).toHaveCount(0);
+  await expect(over.getByRole('button', { name: 'Mark done' })).toHaveCount(1); // still theirs to tick off
   if (shots) await page.screenshot({ path: shotName(info, `/agents/admin#steps-finished-${tag}`), fullPage: true });
   await page.goto('/agents/admin#watches');
   await settled(page);
@@ -1373,7 +1373,6 @@ async function decisionShots(page: Page, info: TestInfo, tag: string) {
   await expect(watch.getByRole('button', { name: /^Let them expire\s*Recommended/ })).toBeVisible();
   await expect(watch.getByRole('button', { name: 'Mark done' })).toHaveCount(1);
   await shot('decision');
-  await watch.getByRole('button', { name: 'Something else' }).click();
   await watch.getByRole('textbox', { name: 'Your answer' }).fill('Wait a week, then ask their support to remove them.');
   await shot('decision-else');
   const size = page.viewportSize();
