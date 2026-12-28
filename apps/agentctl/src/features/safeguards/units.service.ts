@@ -62,6 +62,7 @@ export interface SafeguardsUnits {
   readonly ensureZram: (plan: Plan, wsl: boolean) => Effect.Effect<void, Failure>;
   readonly ensureCacheTrim: (plan: Plan, wsl: boolean) => Effect.Effect<void, Failure>;
   readonly ensureReserve: (plan: Plan) => Effect.Effect<void, Failure>;
+  readonly ensureSliceWeight: (plan: Plan) => Effect.Effect<void, Failure>;
   readonly ensureWatchdog: (plan: Plan, wsl: boolean) => Effect.Effect<void, Failure>;
   readonly ensureJournald: (plan: Plan) => Effect.Effect<void, Failure>;
   // never restarts Docker (that would restart every container): the setting takes effect at Docker's next start
@@ -248,6 +249,20 @@ export class SafeguardsUnitsService extends Context.Service<SafeguardsUnitsServi
         );
       });
 
+    // a `systemctl set-property` CPUWeight on agentlab.slice outranks its unit file, so [limits] would never apply
+    const ensureSliceWeight = (plan: Plan): Effect.Effect<void, Failure> =>
+      Effect.gen(function* weighing() {
+        if (!(yield* util.exists(files.handSliceWeight))) return;
+        yield* plan.change(
+          `remove ${files.handSliceWeight} (set by hand; agentlab.slice's own unit replaces it) and reload systemd`,
+          null,
+          Effect.gen(function* removing() {
+            yield* remove(files.handSliceWeight);
+            yield* systemctl('daemon-reload');
+          }),
+        );
+      });
+
     const ensureWatchdog = (plan: Plan, wsl: boolean): Effect.Effect<void, Failure> =>
       Effect.gen(function* watching() {
         if (wsl) return;
@@ -358,6 +373,7 @@ export class SafeguardsUnitsService extends Context.Service<SafeguardsUnitsServi
         yield* ensureAutoheal(cfg, plan);
         yield* ensureMemguard(cfg, plan);
         yield* ensureReserve(plan);
+        yield* ensureSliceWeight(plan);
         yield* ensureWatchdog(plan, wsl);
         yield* ensureZram(plan, wsl);
         yield* ensureCacheTrim(plan, wsl);
@@ -374,6 +390,7 @@ export class SafeguardsUnitsService extends Context.Service<SafeguardsUnitsServi
       ensureZram,
       ensureCacheTrim,
       ensureReserve,
+      ensureSliceWeight,
       ensureWatchdog,
       ensureJournald,
       ensureBuildkitGc,

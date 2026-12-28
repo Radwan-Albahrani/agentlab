@@ -5,6 +5,8 @@ export const POOL_HEADROOM_MB = 2048; // keeps admissions below the slice's Memo
 export const AGENT_HEADROOM_MB = 1024; // room for the agent's own T3, chats and MCP servers
 export const MEMORY_PRESSURE_MAX = 10; // PSI memory "some" avg10, %; swap in use alone isn't pressure
 export const IO_PRESSURE_DEFAULT = 25; // PSI io "some" avg10, % (cluster.json limits.throttle.io_psi_max)
+// PSI cpu "some" avg10, % (limits.throttle.cpu_psi_max): above it something waits for a CPU most of the time
+export const CPU_PRESSURE_DEFAULT = 80;
 export const ADMIT_GAP_MS = 10 * SECOND_MS; // PSI avg10 needs this long to show a new job's load
 export const LIGHT_MB = 750; // a job that never needed more starts right away, whatever started just before it
 

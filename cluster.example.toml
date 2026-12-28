@@ -91,7 +91,10 @@ total_memory = "96g" # all agents together (agentlab.slice); "auto" = RAM minus 
 service_memory = "2g" # each agentlab service container's own ceiling (hub, gate, edge, Docket, companions, queues...): a guard against a runaway, never a reservation
 agent_pids = 16384 # each agent container's cap on processes and threads together, so a fork bomb stops there (0: no cap of ours)
 job_memory = "auto" # what one job (a command and what it starts) in an agent may use before it is ended; "auto": a third of the agent's memory, at least 4g, and more while memory is not short; "0": no cap
+agents_cpu_weight = 20 # agentlab.slice's CPU weight when CPUs are fought over; the host's services have 100
+host_cpu_reserve = "auto" # CPUs all agents together leave to the host; "auto": 1 on a host with 4 or more; "0": none
 throttle_io_psi_max = 25 # heavy jobs wait while disk pressure is above this (%)
+throttle_cpu_psi_max = 80 # heavy jobs wait, while another one runs, when this share of the time (%) something waits for a CPU
 
 [[agents]]
 id = "admin" # lowercase letters, digits, dashes; becomes container and network names

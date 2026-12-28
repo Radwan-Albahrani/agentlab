@@ -63,22 +63,29 @@ function fairOrder(queued: ThrottleJob[], running: ThrottleJob[]): ThrottleJob[]
 // A job known to need little memory: it starts without waiting out ADMIT_GAP_MS.
 export const isLight = (job: ThrottleJob): boolean => job.known && job.estimateMb <= LIGHT_MB;
 
+export interface Pressure {
+  memory: number;
+  io: number;
+  cpu: number;
+}
+
 // pool: [used, limit] MB; agents: {agent: [used, limit], or undefined while it isn't running}; the jobs to start now.
 export function toAdmit(
   jobs: ThrottleJob[],
   pool: MemoryUse,
   agents: ReadonlyMap<string, MemoryUse | undefined>,
-  memoryPressure: number,
-  ioPressure: number,
-  ioPressureMax: number,
+  pressure: Pressure,
+  max: { io: number; cpu: number },
   sinceLastStartMs: number,
 ): ThrottleJob[] {
   const running = jobs.filter((j) => j.admitted);
   const queued = jobs.filter((j) => !j.admitted);
-  if (running.length && ioPressure > ioPressureMax) {
+  if (running.length && pressure.io > max.io) {
     for (const job of queued) job.heldBy = 'disk pressure';
     return [];
   }
+  // only while a heavy job runs, so work always moves; light jobs pass
+  const cpuBusy = pressure.cpu > max.cpu && running.some((j) => !isLight(j));
   const tooSoon = running.length > 0 && sinceLastStartMs < ADMIT_GAP_MS;
   const free = freeRoom(running, pool, agents);
   const measuring = new Set(running.filter((j) => !j.known).map((j) => j.signature));
@@ -94,6 +101,10 @@ export function toAdmit(
       job.heldBy = 'agent memory';
       continue;
     }
+    if (cpuBusy && !isLight(job)) {
+      job.heldBy = 'processor pressure';
+      continue;
+    }
     if (tooSoon && !isLight(job)) {
       job.heldBy = 'the gap between starts';
       continue;
@@ -105,7 +116,7 @@ export function toAdmit(
     const idle = !running.length && !admitted.length;
     if (admitted.length)
       blocked = 'its turn'; // one start at a time; the next waits out ADMIT_GAP_MS
-    else if (!idle && memoryPressure > MEMORY_PRESSURE_MAX) blocked = 'memory pressure';
+    else if (!idle && pressure.memory > MEMORY_PRESSURE_MAX) blocked = 'memory pressure';
     else if (!idle && job.estimateMb > (free.get('pool') ?? 0)) blocked = 'pool memory';
     if (blocked) {
       job.heldBy = blocked;

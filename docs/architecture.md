@@ -1519,7 +1519,9 @@ gate, hub, edge and host services read (mounted read-only). Shape of `cluster.js
     "service_memory": "2g",
     "agent_pids": 16384,
     "job_memory": "auto",
-    "throttle": { "agent_gb": 12.0, "pool_gb": 96.0, "io_psi_max": 25 }
+    "agents_cpu_weight": 20,
+    "host_cpu_reserve": "auto",
+    "throttle": { "agent_gb": 12.0, "pool_gb": 96.0, "io_psi_max": 25, "cpu_psi_max": 80 }
   },
   "android": { "enabled": true, "system_image": "system-images;android-35;google_apis;x86_64" },
   "gpu": { "enabled": false },
@@ -1891,12 +1893,23 @@ an update) can take the host's other services down with it. Every safeguard belo
 - `cpus` (`[defaults]` and each agent) is a number, a hard cap (Docker's quota), or `"auto"`, no cap of its own. A config
   without `[defaults] cpus` keeps 4; `cluster.example.toml` says `"auto"`. `agentctl cpus set`, `agent set --cpus` and the
   hub's Manage agents page set it; a changed cap recreates the agent's container, once it is idle.
-- There is no cap on the agents together. `agentlab.slice`, `system.slice` (Docker's service containers, SSH) and
-  `user.slice` are siblings of equal CPU weight, so idle CPU goes to whoever asks and the host's side gets its share the
-  moment it wants it; a quota would only leave CPUs idle. Inside the slice agent containers weigh 100 each (the host
-  agent `[host_agent] cpu_weight`), so busy agents split it evenly however many processes each runs.
-- Inside an agent, T3, the terminal and Docker run at nice 10 under the Accounts app, and admitted heavy commands at
-  nice 19, so builds give way to T3.
+- **The host's services come first.** `agentlab.slice` has `CPUWeight` `[limits] agents_cpu_weight` (20), against the
+  100 of `system.slice` (Docker's service containers, SSH) and `user.slice`, and a `CPUQuota` that keeps
+  `host_cpu_reserve` CPUs off the agents together (`"auto"`: one on a host with 4 or more, else none; `"0"`: no quota;
+  the agents always keep at least one). `apply` rewrites the unit and reloads systemd, which changes the running slice
+  without touching agents, and removes a `systemctl set-property` CPUWeight drop-in on it, which would outrank the unit;
+  `system.slice`'s weight is never touched. `doctor` compares the slice's `cpu.weight` and `cpu.max` with the config.
+  Inside the slice agent containers weigh 100 each (the host agent `[host_agent] cpu_weight`), so busy agents split it
+  evenly however many processes each runs.
+- **Jobs give way to T3.** Inside an agent, T3 (with the Claude and Codex processes under it) and the terminals run at
+  nice 10, and what runs for a chat at nice 19: everything a tool command starts, background commands included
+  (`load-env.sh` renices the tool shell, `AGENT_TOOL_SHELL`, once per process tree), every Chrome (`chrome-gpu`), the
+  Docker engine with its containers, the Android emulator, and admitted heavy commands. agentlab's own programs keep
+  theirs. No job is ever ended for CPU pressure.
+- agentlab's own parallelism inside an agent follows its CPU cap: `qa-browser`'s slots (from `cpu.max`, since `nproc`
+  counts the host's), and the checks, shots and `sweep` tabs run at once, with the former numbers as the most.
+- The throttle broker also holds heavy jobs on CPU pressure: while `/proc/pressure/cpu` `some avg10` is above
+  `[limits] throttle_cpu_psi_max` (80) and a heavy job runs. Light jobs pass, and the longest wait is unchanged.
 
 **Services and containers.**
 

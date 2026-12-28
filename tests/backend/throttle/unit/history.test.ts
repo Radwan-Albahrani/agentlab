@@ -162,7 +162,7 @@ test('the scheduler says what holds each job it leaves waiting', () => {
     ['idris', [0, 64_000] as [number, number]],
   ]);
   const held = (jobs: ThrottleJob[], pool: number, io = 0, gap = ADMIT_GAP_MS) => {
-    toAdmit(jobs, [0, pool], agents, 0, io, 25, gap);
+    toAdmit(jobs, [0, pool], agents, { memory: 0, io, cpu: 0 }, { io: 25, cpu: 80 }, gap);
     return jobs.filter((j) => !j.admitted).map((j) => j.heldBy);
   };
   const running = () => job('idris', 0, 100, true);

@@ -38,6 +38,7 @@ export const files = {
   handService: '/etc/systemd/system/homelab-autoheal.service',
   handScript: '/usr/local/sbin/homelab-autoheal',
   handReserve: '/etc/systemd/system.control/system.slice.d/50-MemoryLow.conf', // `systemctl set-property`'s
+  handSliceWeight: '/etc/systemd/system.control/agentlab.slice.d/50-CPUWeight.conf',
   handZramService: '/etc/systemd/system/homelab-zram.service',
   handZramScript: '/usr/local/sbin/homelab-zram',
   handTrimTimer: '/etc/systemd/system/homelab-cache-trim.timer',

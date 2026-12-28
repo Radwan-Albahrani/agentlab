@@ -29,6 +29,7 @@ import {
   ADMIT_GAP_MS,
   LIGHT_MB,
   ALIVE_EVERY_MS,
+  CPU_PRESSURE_DEFAULT,
   DEFAULT_MB,
   IO_PRESSURE_DEFAULT,
   MAX_WAIT_MS,
@@ -120,15 +121,14 @@ function job(
 
 function admit(
   jobs: ThrottleJob[],
-  o: { pool?: MemoryUse; memory?: number; io?: number; gap?: number } = {},
+  o: { pool?: MemoryUse; memory?: number; io?: number; cpu?: number; gap?: number } = {},
 ): string[] {
   return toAdmit(
     jobs,
     o.pool ?? POOL,
     AGENTS,
-    o.memory ?? 0,
-    o.io ?? 0,
-    IO_PRESSURE_DEFAULT,
+    { memory: o.memory ?? 0, io: o.io ?? 0, cpu: o.cpu ?? 0 },
+    { io: IO_PRESSURE_DEFAULT, cpu: CPU_PRESSURE_DEFAULT },
     o.gap ?? ADMIT_GAP_MS,
   ).map((j) => j.id);
 }
@@ -158,6 +158,20 @@ describe('admission', () => {
     expect(admit([job('sara', 1)], { io: IO_PRESSURE_DEFAULT + 1 })).toEqual(['sara-1']);
     expect(admit([running, job('sara', 1)], { memory: MEMORY_PRESSURE_MAX + 1 })).toEqual([]);
     expect(admit([running, job('sara', 1)], { memory: MEMORY_PRESSURE_MAX - 1 })).toEqual(['sara-1']);
+  });
+
+  test('processor pressure holds heavy jobs only while a heavy one runs', () => {
+    const busy = { cpu: CPU_PRESSURE_DEFAULT + 1 };
+    const heavy = job('idris', 0, 2 * GB, { admitted: true });
+    const light = job('idris', 0, LIGHT_MB, { admitted: true });
+    expect(admit([heavy, job('sara', 1)], busy)).toEqual([]);
+    expect(admit([heavy, job('sara', 1)], { cpu: CPU_PRESSURE_DEFAULT })).toEqual(['sara-1']);
+    expect(admit([job('sara', 1)], busy)).toEqual(['sara-1']);
+    expect(admit([light, job('sara', 1)], busy)).toEqual(['sara-1']);
+    expect(admit([heavy, job('sara', 1), job('sara', 2, LIGHT_MB)], busy)).toEqual(['sara-2']);
+    const held = [heavy, job('sara', 1)];
+    admit(held, busy);
+    expect(held[1]?.heldBy).toBe('processor pressure');
   });
 
   test('pool and agent room', () => {
@@ -295,6 +309,7 @@ describe('the spool', () => {
       agent: () => Effect.succeed([500, 12_000]),
       memoryPressure: Effect.succeed(0),
       ioPressure: Effect.succeed(0),
+      cpuPressure: Effect.succeed(0),
       refused: () => Effect.succeed(new Map()),
     };
     await tick(c, join(d, 'peaks'), facts);
@@ -324,6 +339,7 @@ test('two docker builds of one image run side by side, though docker never repor
       agent: () => Effect.succeed([500, 12_000]),
       memoryPressure: Effect.succeed(0),
       ioPressure: Effect.succeed(0),
+      cpuPressure: Effect.succeed(0),
       refused: () => Effect.succeed(new Map()),
     };
     await tick(c, join(d, 'peaks'), facts);
@@ -350,6 +366,7 @@ describe('the disk budget', () => {
         agent: () => Effect.succeed([500, 12_000]),
         memoryPressure: Effect.succeed(0),
         ioPressure: Effect.succeed(0),
+        cpuPressure: Effect.succeed(0),
         refused: () =>
           Effect.succeed(new Map([['sara', 'This build or test run refused: the agents disk is 96% full.']])),
       };

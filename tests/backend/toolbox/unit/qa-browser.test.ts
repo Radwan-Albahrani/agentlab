@@ -200,6 +200,35 @@ exec /usr/bin/awk "$@"
     expect(lines(at(own, { TEST_WORKER_INDEX: '0' }))).toEqual(['started']); // Playwright's test runner
   });
 
+  test('Chrome is a job: it runs at nice 19 whoever starts it', () => {
+    const wrapper = join(home, 'chrome');
+    const real = join(home, 'chrome-bin');
+    writeFileSync(real, '#!/bin/sh\nnice\n', { mode: 0o755 });
+    const text = readFileSync(join(IMAGE, 'chrome-gpu'), 'utf8');
+    writeFileSync(wrapper, text.replace('/opt/google/chrome/chrome-bin', real), { mode: 0o755 });
+    const env = { ...browser(home), DISPLAY: '' };
+    expect(lines(Bun.spawnSync([wrapper, 'about:blank'], { env, timeout: 20_000 }))).toEqual(['19']);
+  });
+
+  test("the slots follow the CPUs the container is capped at, not the host's", () => {
+    writeFileSync(join(home, 'nproc'), '#!/bin/sh\necho 16\n', { mode: 0o755 });
+    const slots = (cap: string, held: number) => {
+      writeFileSync(join(home, 'cpu.max'), `${cap}\n`);
+      const env: Record<string, string | undefined> = { ...browser(home), QA_BROWSER_CPU_MAX: join(home, 'cpu.max') };
+      delete env['QA_BROWSER_MAX'];
+      env['QA_BROWSER_STAT'] = '/dev/null'; // no idle processors to open more slots with
+      const hold = Array.from({ length: held }, (_, i) => `exec {fd}>"${env['QA_BROWSER_SLOT']}-${i + 1}"; flock $fd`);
+      const p = Bun.spawnSync(['bash', '-c', `${hold.join('; ')}; timeout 1 ${join(IMAGE, 'qa-browser')} run true`], {
+        env,
+        timeout: 20_000,
+      });
+      return /all (\d+) slots are busy/.exec(p.stderr.toString())?.[1];
+    };
+    expect(slots('600000 100000', 3)).toBe('3');
+    expect(slots('max 100000', 8)).toBe('8');
+    expect(slots('50000 100000', 2)).toBe('2'); // never under two
+  });
+
   test('a headless launch runs on the Headless Shell when it is there, unless it needs an extension', () => {
     const wrapper = join(home, 'chrome');
     const [real, shell] = [join(home, 'chrome-bin'), join(home, 'shell')];

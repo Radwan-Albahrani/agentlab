@@ -246,8 +246,31 @@ test("Chrome's program is installed as chrome-bin with the wrapper in its place,
 test('supervisord starts the engine through the wrapper', () => {
   const conf = readFileSync(join(IMAGE, 'supervisord.conf'), 'utf8');
   const section = conf.split('[program:dockerd]')[1]?.split('[program:')[0] ?? '';
-  expect(section).toContain('command=nice -n 10 /usr/local/bin/agent-dockerd');
+  expect(section).toContain('command=nice -n 19 /usr/local/bin/agent-dockerd');
   expect(section).toContain('autostart=false');
+});
+
+test('jobs supervisord runs give way to T3, which keeps its niceness', () => {
+  const conf = readFileSync(join(IMAGE, 'supervisord.conf'), 'utf8');
+  const niced = (program: string): string | undefined =>
+    conf.split(`[program:${program}]`)[1]?.match(/^command=nice -n (\d+) /m)?.[1];
+  expect(['t3', 'terminal', 'herdr', 'dockerd', 'android'].map(niced)).toEqual(['10', '10', '10', '19', '19']);
+});
+
+test("everything a chat's tool commands start runs at nice 19, and no other shell is touched", () => {
+  const env = { PATH: '/usr/bin:/bin', HOME: dir, BASH_ENV: join(IMAGE, 'load-env.sh') };
+  const tool = { ...env, AGENT_TOOL_SHELL: '1' };
+  const own = run(['nice'], env).stdout; // whatever the tests run at
+  expect(run(['bash', '-c', 'nice'], env).stdout).toBe(own);
+  expect(run(['bash', '-c', 'nice; sh -c nice & wait; bash -c nice'], tool).stdout).toBe('19\n19\n19\n');
+  // as Claude Code does it: the variable and the file come inside the shell that runs the command
+  expect(
+    run(['bash', '-c', `export AGENT_TOOL_SHELL=1; . "${join(IMAGE, 'load-env.sh')}"; sh -c nice`], env).stdout,
+  ).toBe('19\n');
+  // once per process tree: a shell below one that did it forks nothing for this
+  executable(join(dir, 'bin', 'renice'), '#!/bin/sh\necho again\n');
+  const niced = { ...tool, AGENT_NICED: '1', PATH: `${join(dir, 'bin')}:/usr/bin:/bin` };
+  expect(run(['bash', '-c', 'true'], niced).stdout).toBe('');
 });
 
 // The programs whose children are the people's own work (T3's turns, the shells), which a restart of the program leaves be.

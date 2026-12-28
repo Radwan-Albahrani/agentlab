@@ -24,6 +24,7 @@ interface Facts {
   readonly agent: (agent: string, homes: ReadonlyMap<string, string>) => Effect.Effect<MemoryUse | undefined>;
   readonly memoryPressure: Effect.Effect<number>;
   readonly ioPressure: Effect.Effect<number>;
+  readonly cpuPressure: Effect.Effect<number>;
   // by agent, why its heavy jobs may not start (the disk is full)
   readonly refused: (cluster: Pick<ClusterJson, 'agents' | 'storage'>) => Effect.Effect<Map<string, string>>;
 }
@@ -87,6 +88,7 @@ export class ThrottleFactsService extends Context.Service<ThrottleFactsService, 
         }),
       memoryPressure: Effect.sync(() => pressureOf(read('/proc/pressure/memory'))),
       ioPressure: Effect.sync(() => pressureOf(read('/proc/pressure/io'))),
+      cpuPressure: Effect.sync(() => pressureOf(read('/proc/pressure/cpu'))),
       refused: (cluster) => Effect.sync(() => heavyRefusals(store, cluster, 'This build or test run')),
     };
   }

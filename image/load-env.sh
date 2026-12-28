@@ -17,6 +17,10 @@ PATH="/usr/local/lib/agent-shims${_rest:+:${_rest}}"
 [ "${AGENT_TOOL_SHELL:-}" = 1 ] && PATH="${_rtk}:${PATH}"
 unset _rest _ifs _dir _rtk
 export PATH
+# what a chat's commands start gives way to T3 (nice 10): once per process tree, niceness is inherited
+if [ "${AGENT_TOOL_SHELL:-}" = 1 ] && [ "${AGENT_NICED:-}" != 1 ]; then
+  renice -n 19 -p $$ >/dev/null 2>&1 && export AGENT_NICED=1
+fi
 # shellcheck source=/dev/null  # the owner's variables, written by the Accounts page
 [ -r "${HOME}/.config/agent/env" ] && { set -a; . "${HOME}/.config/agent/env"; set +a; }
 true
