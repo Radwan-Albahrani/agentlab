@@ -67,11 +67,12 @@ export const ProviderThread = sqliteTable('orchestration_v2_projection_provider_
 export const Subagent = sqliteTable('orchestration_v2_projection_subagents', {
   subagentId: text('subagent_id').primaryKey(),
   threadId: text('thread_id').notNull(), // the lead
-  childThreadId: text('child_thread_id'), // null for one on a linked machine
+  childThreadId: text('child_thread_id'), // null for a helper on a linked machine (payload.remoteChild names it)
   origin: text('origin').notNull(), // app_owned: a chat T3 started
   status: text('status').notNull(),
   startedAt: text('started_at'),
   completedAt: text('completed_at'),
+  payload: text('payload_json', { mode: 'json' }).$type<Payload>(),
 });
 
 // A task T3 runs on a schedule; thread_id is the chat it goes on in, when it has one.

@@ -19,7 +19,8 @@ create table orchestration_v2_projection_messages (message_id text primary key, 
 create table orchestration_v2_projection_turn_items (turn_item_id text primary key, thread_id text not null,
   run_id text, ordinal integer, type text, status text, payload_json text not null);
 create table orchestration_v2_projection_subagents (subagent_id text primary key, thread_id text not null,
-  child_thread_id text, origin text not null, status text not null, started_at text, completed_at text);
+  child_thread_id text, origin text not null, status text not null, started_at text, completed_at text,
+  payload_json text);
 create table orchestration_v2_projection_provider_threads (provider_thread_id text primary key, thread_id text,
   payload_json text not null);
 `;
@@ -71,7 +72,28 @@ beforeAll(() => {
   said.run('r1', 'told', 'user', stamp(START + 195), JSON.stringify({ text: 'agent bbbbbbbbbbbb2222 reports' }));
   child('native-thread:cccccccccccc3333', 'stopped-lead');
   // helpers whose own turn is over: one that waits on its checks (T3 has no result yet), one that is done
-  const helper = db.prepare("insert into orchestration_v2_projection_subagents values (?, ?, ?, 'app_owned', ?, ?, ?)");
+  const helper = db.prepare(
+    "insert into orchestration_v2_projection_subagents (subagent_id, thread_id, child_thread_id, origin, status) values (?, ?, ?, 'app_owned', ?)",
+  );
+  // a helper on a linked machine has no chat here, only T3's task
+  const remote = db.prepare(
+    "insert into orchestration_v2_projection_subagents values (?, ?, null, 'app_owned', ?, ?, ?, ?)",
+  );
+  for (const [lead, status, ended] of [
+    ['remote-runs', 'running', null],
+    ['remote-ended', 'completed', stamp(START + 300)],
+  ] as const) {
+    chat.run(lead, lead, '{}');
+    run.run(`${lead}-run`, lead, 'completed', stamp(START + 100), stamp(START + 200), '{}');
+    remote.run(
+      `r-${lead}`,
+      lead,
+      status,
+      stamp(START + 110),
+      ended,
+      JSON.stringify({ remoteChild: { threadId: `far-${lead}` } }),
+    );
+  }
   for (const [lead, status] of [
     ['helper-waits', 'running'],
     ['helper-done', 'completed'],
@@ -80,16 +102,7 @@ beforeAll(() => {
     run.run(`${lead}-run`, lead, 'completed', stamp(START + 100), stamp(START + 200), '{}');
     child(`task-${lead}`, lead);
     run.run(`${lead}-kid`, `task-${lead}`, 'completed', stamp(START + 110), stamp(START + 150), '{}');
-    helper.run(`h-${lead}`, lead, `task-${lead}`, status, null, null);
-  }
-  // helpers on a linked machine, whose chats this T3 doesn't have
-  for (const [lead, status, done] of [
-    ['afar-works', 'running', null],
-    ['afar-done', 'completed', stamp(START + 300)],
-  ] as const) {
-    chat.run(lead, lead, '{}');
-    run.run(`${lead}-run`, lead, 'completed', stamp(START + 100), stamp(START + 200), '{}');
-    helper.run(`h-${lead}`, lead, null, status, stamp(START + 110), done);
+    helper.run(`h-${lead}`, lead, `task-${lead}`, status);
   }
   // chats that ended their turn at START + 200 with something in the background, or just after it
   const left = db.prepare('insert into orchestration_v2_projection_provider_threads values (?, ?, ?)');
@@ -124,11 +137,11 @@ describe('a chat’s turn', () => {
     expect(going('told', 400)).toEqual([]);
     expect(going('helper-waits', 30 * 60_000)).toEqual(['task-helper-waits']); // between two turns of its own
     expect(going('helper-done', 400)).toEqual([]);
-    expect(going('afar-works', 90 * 60_000)).toEqual(['h-afar-works']);
-    expect(going('afar-works', 4 * 60 * 60_000)).toEqual([]); // its machine went away
-    expect(going('afar-done', 320)).toEqual(['h-afar-done']); // about to wake its lead
-    expect(going('afar-done', 90_000)).toEqual([]);
     expect(going('stopped-lead', 400)).toEqual([]); // its owner's stop stands
+    expect(going('remote-runs', 30 * 60_000)).toEqual(['far-remote-runs']);
+    expect(going('remote-runs', 4 * 60 * 60_000)).toEqual([]); // its machine went away
+    expect(going('remote-ended', 320)).toEqual(['far-remote-ended']); // about to wake the lead
+    expect(going('remote-ended', 90_000)).toEqual([]);
   });
 
   test('a turn that ended with a command in the background awaits it, and the moment after it is done', () => {

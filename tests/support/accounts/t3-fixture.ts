@@ -14,6 +14,9 @@ export function writeThreads(path: string, threads: FixtureThread[]): void {
   try {
     db.run(`create table orchestration_v2_projection_threads (thread_id text primary key, project_id text, title text,
       runtime_mode text, created_at text, updated_at text, archived_at text, deleted_at text, payload_json text not null)`);
+    db.run(`create table if not exists orchestration_v2_projection_subagents (subagent_id text primary key,
+      thread_id text not null, child_thread_id text, origin text not null, status text not null, started_at text, completed_at text,
+      payload_json text)`);
     const add = db.prepare(
       'insert into orchestration_v2_projection_threads (thread_id, project_id, title, updated_at, deleted_at, payload_json) values (?, ?, ?, ?, ?, ?)',
     );

@@ -8,7 +8,7 @@ create table projection_projects (project_id text primary key, title text, works
 create table orchestration_v2_projection_threads (thread_id text primary key, project_id text, title text,
   runtime_mode text, created_at text, updated_at text, archived_at text, deleted_at text, payload_json text not null);
 create table orchestration_v2_projection_subagents (subagent_id text primary key, thread_id text not null,
-  child_thread_id text, origin text not null, status text not null, started_at text, completed_at text);
+  child_thread_id text, origin text not null, status text not null, started_at text, completed_at text, payload_json text);
 create table orchestration_v2_projection_provider_threads (provider_thread_id text primary key, thread_id text,
   payload_json text not null);
 create table orchestration_v2_projection_runs (run_id text primary key, thread_id text not null, status text,

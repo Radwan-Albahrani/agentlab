@@ -1,14 +1,15 @@
 // A chat's turn as T3's database shows it: its runs going, its newest run and what it said, the chats it started.
 // How the newest run ended (finished, a restart's cut, its owner's stop) is @agentlab/t3's reading of these facts.
-import { and, desc, eq, gte, inArray, isNull, not, notInArray, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, not, notInArray, sql } from 'drizzle-orm';
 import { Effect } from 'effect';
-import { HOUR_MS, SECOND_MS } from '@agentlab/platform/utils/time';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import {
   dbError,
   epochMs,
   field,
   isHeld,
   query,
+  remoteHelpers,
   SETTLED,
   stamp,
   startedBy,
@@ -37,7 +38,6 @@ export interface TurnRead {
 }
 
 const WAKE_MS = 60_000; // a finished helper's lead is woken within this
-const REMOTE_MS = 3 * HOUR_MS; // a helper on a linked machine silent for longer went away with it
 
 // Whether T3 lists background work the chat waits on, or just took the last of it off (it wakes the chat next).
 // A command the chat doesn't wait on (a server it left running) is marked so.
@@ -108,7 +108,6 @@ export function readTurn(db: T3, thread: string, now = Date.now()): Effect.Effec
     // A lead that finished its turn while a helper it handed work to still works is woken by it: its turn goes on
     if (!going.length && newest?.status === 'completed') {
       going.push(...(yield* helping(db, thread, kids, epochMs(newest.ended), now)));
-      going.push(...(yield* helpingAfar(db, thread, epochMs(newest.ended), now)));
     }
     const awaiting =
       !going.length && newest?.status === 'completed' && (yield* awaits(db, thread, epochMs(newest.ended), now));
@@ -150,7 +149,10 @@ export function readTurn(db: T3, thread: string, now = Date.now()): Effect.Effec
 // it yet.
 function helping(db: T3, thread: string, kids: string[], ended: number, now: number) {
   return Effect.gen(function* helping() {
-    if (!kids.length) return [];
+    const remote = (yield* remoteHelpers(db, [thread], now))
+      .filter((r) => r.running || (epochMs(r.completedAt) > ended && now - epochMs(r.completedAt) < WAKE_MS))
+      .map((r) => ({ thread: r.thread, status: 'running' }));
+    if (!kids.length) return remote;
     const rows = yield* query(() =>
       db
         .select({ id: Thread.threadId, updated: Thread.updatedAt })
@@ -181,37 +183,12 @@ function helping(db: T3, thread: string, kids: string[], ended: number, now: num
     );
     const waking = (id: string) =>
       done.some((r) => r.thread === id && epochMs(r.done) > ended && now - epochMs(r.done) < WAKE_MS);
-    return rows
+    const local = rows
       .filter((r) => working.has(r.id) || subagentBusy(r.id, r.updated, reported, now) || waking(r.id))
       .map((r) => ({ thread: r.id, status: 'running' }));
+    return [...local, ...remote];
   });
 }
-
-// Its helpers on a linked machine, whose chats are not in this T3: one with no result yet, or whose result came after the
-// lead's turn and has not woken it yet.
-const helpingAfar = (db: T3, thread: string, ended: number, now: number) =>
-  Effect.map(
-    query(() =>
-      db
-        .select({
-          id: Subagent.subagentId,
-          status: Subagent.status,
-          started: Subagent.startedAt,
-          done: Subagent.completedAt,
-        })
-        .from(Subagent)
-        .where(and(eq(Subagent.threadId, thread), eq(Subagent.origin, 'app_owned'), isNull(Subagent.childThreadId)))
-        .all(),
-    ),
-    (rows) =>
-      rows
-        .filter((r) =>
-          r.status === 'running'
-            ? now - epochMs(r.started) < REMOTE_MS
-            : epochMs(r.done) > ended && now - epochMs(r.done) < WAKE_MS,
-        )
-        .map((r) => ({ thread: r.id, status: 'running' })),
-  );
 
 const activityOf = (db: T3, threads: string[]): Effect.Effect<number, T3DbError> =>
   Effect.try({
