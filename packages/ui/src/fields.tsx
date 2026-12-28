@@ -184,7 +184,6 @@ export function TextRow({
         aria-label={label}
         placeholder={placeholder}
         value={text}
-        autoFocus
         maxLength={2000}
         onChange={(e) => {
           setText(e.target.value);

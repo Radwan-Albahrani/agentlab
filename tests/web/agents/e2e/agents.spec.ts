@@ -1336,8 +1336,8 @@ async function decidingWatch(page: Page, answered: boolean) {
               decision: {
                 why: 'The tracker removes them by itself after 30 days.',
                 options: [
-                  { label: 'Let them expire', then: 'Nothing is done; they are gone in 30 days.', work: false },
-                  { label: 'Ask support', then: 'An issue is filed to have them removed now.', work: true },
+                  { label: 'Let them expire', effect: 'Nothing is done; they are gone in 30 days.', work: false },
+                  { label: 'Ask support', effect: 'An issue is filed to have them removed now.', work: true },
                 ],
               },
             },

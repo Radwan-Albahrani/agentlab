@@ -5099,8 +5099,8 @@ describe('the owner’s next step', () => {
       recommended: 'Let them expire',
       why: 'They are removed by themselves after 30 days.',
       options: [
-        { label: 'Ask support', then: 'An issue is filed to have them removed now.', work: true },
-        { label: 'Let them expire', then: 'Nothing is done.', work: false },
+        { label: 'Ask support', effect: 'An issue is filed to have them removed now.', work: true },
+        { label: 'Let them expire', effect: 'Nothing is done.', work: false },
       ],
     };
     const ASKED = { ...PLAN, manual_steps: [{ text: 'Remove the old uploads now?', decision: DECISION }] };

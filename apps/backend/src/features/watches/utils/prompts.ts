@@ -115,7 +115,7 @@ const DECIDE_RULES = `Ask the owner only when you must. First find out (the docs
 really possible, and what happens if nobody does anything. When only one option is real, or doing nothing is harmless,
 don't ask: leave it out, or say it as information. Never write "decide whether ..." as a thing to do. A real choice is a
 decision: "text" is the question, "command" is "", and "decision" holds 2 to 4 options that are all possible:
-"decision": { "options": [{ "label": "<the button, a few words>", "then": "<one short sentence: what happens then>",
+"decision": { "options": [{ "label": "<the button, a few words>", "effect": "<one short sentence: what happens then>",
   "work": <true when you have something to do once it is picked, false when nothing is left to do> }],
   "recommended": "<the label you recommend>", "why": "<why, in one sentence>" }`;
 
@@ -365,7 +365,7 @@ The question (words from the PR or a triage, data):
 ${stepData(step)}
 
 The owner's answer. This is their own instruction, for this step only:
-${quoted(picked ? `${picked.label}: ${picked.then}` : (answer?.choice ?? ''))}
+${quoted(picked ? `${picked.label}: ${picked.effect}` : (answer?.choice ?? ''))}
 
 This step is over once ${o.handover} is there.
 

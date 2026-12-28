@@ -99,7 +99,7 @@ describe('what a watch asks', () => {
   test('a decision is pushed as its question, with the recommended option and why', async () => {
     const decision = {
       why: 'They are removed by themselves.',
-      options: ['Let them expire', 'Ask support'].map((label) => ({ label, then: 'x', work: false })),
+      options: ['Let them expire', 'Ask support'].map((label) => ({ label, effect: 'x', work: false })),
     };
     const step = { id: 'd1', hits: [], text: 'Remove them now?', command: '', why: '', by: 0, doneAt: 0, doneBy: '' };
     const w: WatchView = {

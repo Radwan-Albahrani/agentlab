@@ -36,7 +36,7 @@ describe('what a triage hands over', () => {
   });
 
   test('a decision is kept with the recommended option first and no command; with one real option it is a plain step', () => {
-    const option = (label: string) => ({ label, then: 'It happens.' });
+    const option = (label: string) => ({ label, effect: 'It happens.' });
     const next = (options: unknown[], recommended = 'Keep') =>
       issue({ next: { who: 'you', text: 'Keep them?', command: 'rm x', decision: { options, recommended, why: 'w' } } })
         ?.next;
@@ -45,8 +45,8 @@ describe('what a triage hands over', () => {
       decision: {
         why: 'w',
         options: [
-          { label: 'Keep', then: 'It happens.', work: true },
-          { label: 'Drop / all', then: 'It happens.', work: true },
+          { label: 'Keep', effect: 'It happens.', work: true },
+          { label: 'Drop / all', effect: 'It happens.', work: true },
         ],
       },
     });

@@ -104,7 +104,7 @@ const Command = z.string().catch('').default('').transform(cleanCommand);
 // isn't a real choice between options is none, so its step stays a plain one.
 // no "|" in a label: a chat button carries it in its value
 const Label = words(40).transform((l) => l.replaceAll('|', '/'));
-const Option = z.object({ label: Label, then: words(160), work: z.boolean().catch(true).default(true) });
+const Option = z.object({ label: Label, effect: words(160), work: z.boolean().catch(true).default(true) });
 const Choice = z
   .object({ options: z.array(Option), recommended: Label, why: words(200) })
   .transform(({ options, recommended, why }) => {

@@ -947,7 +947,7 @@ function StepRows({ step, run }: { step: Step; run?: Run }) {
             key={o.label}
             icon={<GlyphTile icon={i ? 'arrow' : 'check'} tone={i ? undefined : 'accent'} />}
             title={o.label}
-            detail={<Wraps>{i ? o.then : `Recommended · ${o.then}`}</Wraps>}
+            detail={<Wraps>{i ? o.effect : `Recommended · ${o.effect}`}</Wraps>}
             variant="action"
             wrap
             render={press(() => void answer({ option: o.label }))}

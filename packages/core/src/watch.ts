@@ -277,7 +277,7 @@ export const Decision = z.object({
     .array(
       z.object({
         label: z.string(), // the button: a few words
-        then: z.string(), // one short sentence of what happens
+        effect: z.string(), // one short sentence of what happens then
         work: z.boolean(), // the watch's chat has something to do when it is picked
       }),
     )
