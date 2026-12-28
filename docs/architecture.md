@@ -1131,7 +1131,14 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   becomes a hit, so it never costs a wake: where the source tags production the environment must be that tag (none at
   all is not production); where nothing tags it, only a plainly other name (local, preview, staging, dev, test, PR...)
   is dropped and an unknown one stays. The watch's log says once per check what was skipped ("skipped 3 issues from
-  non-production environments"), and triage calls any issue from another environment noise without digging.
+  non-production environments"), and triage calls any issue from another environment noise without digging. Each thing
+  that broke also says whether it is a problem that was seen or a look that found nothing (`finding`); the second kind
+  is dropped in the same place, so it is never a hit, a triage or a notice. A check asked without the field counts as
+  seen.
+- **An alarm needs something that was looked at.** A triage that could not run or never answered is tried once more for
+  what is not severe, and its cap counts from when its turn started, not while it waited. If it still can't, the owner
+  alone is told that a possible problem nobody could look into is there to check, without a warning sign; the PR's
+  author hears nothing. A severe issue is told at once, and so is a claim that failed.
   Two working in a row confirm a claim, one not working fails it (and wakes triage), three unclear in a row make it
   can't be checked; three checks in a row that don't come back hold the watch on the owner. A check chat is settled for
   a fresh one after 12 checks, a day, or a compaction, so one is visible at a time. Evidence links are kept only on
@@ -2386,5 +2393,11 @@ When an agent is still busy at the end of the wait, `updates.on_busy` decides, f
 `AGENTLAB_ON_BUSY` and `AGENTLAB_UPDATE_WAIT_HOURS`): `defer` leaves it for the next run; `resume` notes the runs in
 progress, restarts it, and once T3 answers again sends each chat whose run became `interrupted` the message "The
 server restarted for an update; continue where you left off." (`t3 thread send`, as the companion bridge does).
+
+T3 holds a chat's queued messages after a stop, a restart or a failed run, and a new message can land in that queue,
+where it would never start. So agentlab starts its own message right after sending it (`queued-run.start`), only while
+no run is going and no message the owner typed is waiting, since T3 releases the whole queue with it. A held run is no
+work under way (busy checks, waits, turn readings), though its chat and worktree are still kept. Stopping a chat, or
+giving up on a step, cancels the messages still held that the owner did not type.
 The last run (time, commits, result, agents updated / deferred / chats resumed) is in `<data>/state/update.json`,
 shown by `agentctl status` and `doctor` (a failed nightly run is a warning).

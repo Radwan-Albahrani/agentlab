@@ -115,6 +115,7 @@ describe("a chat's runs as T3's database shows them", () => {
       last: 'running',
       ended: 0,
       restarted: 0,
+      turns: [{ asked: Date.parse(at), started: 0 }],
     });
     writeRuns(ctx.paths.t3Db, runs('interrupted'));
     expect(await chatRuns(ctx, 'lead')).toEqual({ going: [], last: 'interrupted', ended: 0, restarted: 0 });

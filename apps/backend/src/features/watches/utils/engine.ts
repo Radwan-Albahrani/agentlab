@@ -393,6 +393,15 @@ async function helpersOf(d: WatchDeps, thread: string): Promise<string[]> {
   return [...new Set(runs?.going.map((r) => r.thread).filter((t) => t !== thread))];
 }
 
+// When the turn asked for at `asked` began: now while it still waits its turn, else its start (never before `since`).
+// Without its run among the open ones (a continuation after a restart), the newest open one stands for it.
+async function turnBegun(d: WatchDeps, thread: string, since: number, asked: number): Promise<number> {
+  const turns = (await d.chats.runs(thread).catch(() => undefined))?.turns ?? [];
+  const ours = turns.findLast((t) => t.asked <= asked) ?? turns.at(-1);
+  if (!ours) return since;
+  return ours.started ? Math.max(since, ours.started) : d.ctx.now();
+}
+
 // Waits for the chat and the helpers it started to end and hands back its file. When it is missing then: one reminder, whose turn has
 // REMIND_START_MS to start and then the cap to finish; a Missing (with why) when still not there. A turn a provider
 // error or an interruption cut is tried again once, from the top of its step, after RETRY_AFTER_MS (Later). 'late'
@@ -403,6 +412,7 @@ async function fileOf(d: WatchDeps, thread: string, path: string, o: FileWait): 
   let after = o.reminded ? o.sinceMs : 0; // a turn ended after this is the reminder's (a reminder from before a crash: its start is unknown)
   let answered = false; // the reminder's turn was seen running, or ended after it was sent
   let helpedAt: number | undefined; // a helper was last seen working then, and the chat has not run since
+  let since = o.sinceMs; // the cap's clock: from when the turn asked for really began
   const missing = async (why: string, retry: boolean): Promise<Missing> => {
     if (retry && !o.retried) {
       await o.checkpoint({ sent: false, reminded: false, retried: true });
@@ -415,6 +425,8 @@ async function fileOf(d: WatchDeps, thread: string, path: string, o: FileWait): 
     for (const chat of [thread, ...helpers]) await d.chats.stop(chat).catch(() => undefined);
     return 'late';
   };
+  // what was sent and T3 holds in the queue is cancelled: it would run once nobody waits for it
+  const unsent = () => d.chats.unqueue(thread).catch(() => undefined);
   // A usage limit is no failure: the step goes back to the queue until the reset and looks again, its cap's clock
   // starting then, the watch saying when.
   const waitOutLimit = async (resetsAt: number): Promise<never> => {
@@ -431,7 +443,8 @@ async function fileOf(d: WatchDeps, thread: string, path: string, o: FileWait): 
     if (await d.chats.running(thread)) {
       answered ||= remindedAt !== undefined;
       helpedAt = undefined;
-      if (d.ctx.now() - o.sinceMs > o.capMs) return stopLate();
+      if (remindedAt === undefined) since = await turnBegun(d, thread, since, o.sinceMs);
+      if (d.ctx.now() - since > o.capMs) return stopLate();
       await pause(d.stopped, d.pollMs);
       continue;
     }
@@ -439,7 +452,7 @@ async function fileOf(d: WatchDeps, thread: string, path: string, o: FileWait): 
     const helping = (await helpersOf(d, thread)).length > 0;
     if (helping) helpedAt = d.ctx.now();
     if (helpedAt !== undefined && d.ctx.now() - helpedAt < WAKE_START_MS) {
-      if (d.ctx.now() - o.sinceMs > o.capMs) return stopLate();
+      if (d.ctx.now() - since > o.capMs) return stopLate();
       await pause(d.stopped, d.pollMs);
       continue;
     }
@@ -460,8 +473,12 @@ async function fileOf(d: WatchDeps, thread: string, path: string, o: FileWait): 
     answered ||= ended !== undefined;
     if (answered)
       return missing(ended?.why ?? `the turn ended without writing ${basename(path)}`, ended?.retry ?? false);
-    if (d.ctx.now() - o.sinceMs > o.capMs) return 'late';
+    if (d.ctx.now() - since > o.capMs) {
+      await unsent();
+      return 'late';
+    }
     if (d.ctx.now() - remindedAt >= REMIND_START_MS) {
+      await unsent();
       return missing(`the reminder to write ${basename(path)} was never answered: its turn did not start`, false);
     }
     await pause(d.stopped, d.pollMs);
@@ -517,6 +534,7 @@ async function tellStandard(
     store.patchWatch(d, w.id, { thread: opened.thread });
     return { thread: opened.thread, model: await d.t3.model(opened.thread) };
   }
+  await d.chats.unqueue(w.thread).catch(() => undefined); // an earlier step's held message would run after this one
   await d.t3.standard(w.thread);
   const model = await d.t3.model(w.thread);
   const sent = await d.chats.send(w.thread, prompt);
@@ -1899,7 +1917,7 @@ async function triageIssues(d: WatchDeps, data: { watchId: string } & StepData, 
   // each ref once, and only the ones it was given
   const valid = parsed.success && said.size === parsed.data.issues.length && [...said.keys()].every((r) => refs.has(r));
   if (!valid) {
-    triageFailed(
+    await triageFailed(
       d,
       w.id,
       got === 'late'
@@ -1917,7 +1935,7 @@ async function triageIssues(d: WatchDeps, data: { watchId: string } & StepData, 
   });
   for (const hit of hits.filter((h) => !verdicts.some((v) => v.hit.id === h.id))) {
     store.moveFixRow(d, hit.id, { type: 'failed', why: 'the triage gave no verdict for it' });
-    tellHit(d, hit, 'hit', (h) => prompts.say.reported(w, h));
+    tellNotLooked(d, hit);
   }
   // the fix a problem outlived is never named as its fix
   const fixOf = ({ hit, t }: (typeof verdicts)[number]) =>
@@ -1985,12 +2003,39 @@ async function triageIssues(d: WatchDeps, data: { watchId: string } & StepData, 
   await schedule(d, w.id);
 }
 
-// A triage that did not come back: its issues are reported with no model, and the watch goes on.
-function triageFailed(d: store.Store, watchId: string, detail: string): void {
+// A problem no triage looked into: a claim's failure is reported; anything else a check saw nobody verified, so only the
+// owner hears it (a severe one was told at once), in words that say so.
+function tellNotLooked(d: store.Store, hit: store.HitRow): void {
+  const w = must(d, hit.watchId);
+  if (hit.claim || hit.severe) {
+    tellHit(d, hit, 'hit', (h) => prompts.say.reported(w, h));
+    return;
+  }
+  store.notify(d, w.id, 'hit', prompts.say.notLooked(w, chatHit(d, hit)), [], {
+    owner: prompts.say.notLooked(w, ownerHit(d, hit)),
+    about: prompts.aboutHit(store.hitRow(d, hit.id) ?? hit),
+    hit: hit.id,
+    tone: 'look',
+    ownerOnly: true,
+  });
+}
+
+// A triage that did not come back. A new problem that isn't severe gets one more wake before anyone hears of it; the
+// rest, and one that had its second try, are told with no model, and the watch goes on.
+async function triageFailed(d: WatchDeps, watchId: string, detail: string): Promise<void> {
   const hits = store.triageHits(d, watchId);
-  for (const hit of hits) store.moveFixRow(d, hit.id, { type: 'failed', why: detail });
+  const again = new Set(hits.filter((h) => !h.claim && !h.severe && !h.fixContext?.retriaged));
+  for (const hit of hits.filter((h) => !again.has(h))) store.moveFixRow(d, hit.id, { type: 'failed', why: detail });
   store.moveIf(d, watchId, { type: 'triaged', open: store.fixesOpen(d, watchId) });
-  for (const hit of hits) tellHit(d, hit, 'hit', (h) => prompts.say.reported(must(d, watchId), h));
+  const retried = again.size > 0 && store.moveIf(d, watchId, { type: 'hit' }) === 'hit';
+  if (retried) {
+    for (const hit of again) store.patchFix(d, hit.id, { retriaged: true });
+    store.log(d, watchId, 'agentlab', `${detail}: trying once more`.slice(0, 300));
+    await d.jobs.add('watch-wake', { watchId }, { ...wakeJob(must(d, watchId)), delayMs: RETRY_AFTER_MS });
+  } else {
+    for (const hit of again) store.moveFixRow(d, hit.id, { type: 'failed', why: detail });
+  }
+  for (const hit of hits) if (!(retried && again.has(hit))) tellNotLooked(d, hit);
 }
 
 function fixFailed(d: store.Store, w: store.WatchRow, hitId: string, detail: string): void {
@@ -2978,7 +3023,7 @@ export async function jobFailed(
   const detail = error.slice(0, 300);
   switch (name) {
     case 'watch-wake':
-      triageFailed(d, w.id, `triage failed: ${detail}`);
+      await triageFailed(d, w.id, `triage failed: ${detail}`);
       break;
     case 'watch-fix': {
       // a run it started is not left going, also one it never got to record

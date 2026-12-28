@@ -7,6 +7,7 @@ import type { SigninKeeper } from '@/features/connectors/index.ts';
 import { issuesText } from '@agentlab/platform/rpc/fastify';
 import * as sheet from './batch.ts';
 import { hubOf, verdictFor, watchEveryMs, type WatchDeps, type WatchJobs } from './engine.ts';
+import { problems } from './production.ts';
 import { signalWords } from './release.ts';
 import * as store from './store.ts';
 
@@ -184,7 +185,7 @@ export async function viewOf(
           working: count('working'),
           notWorking: count('not_working'),
           unclear: count('unclear'),
-          broke: c.output?.broke.length ?? 0,
+          broke: problems(c.output?.broke ?? []).length,
         };
       }),
     },

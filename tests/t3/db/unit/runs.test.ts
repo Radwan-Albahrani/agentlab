@@ -12,7 +12,7 @@ const DDL = `
 create table orchestration_v2_projection_threads (thread_id text primary key, project_id text, title text,
   runtime_mode text, created_at text, updated_at text, deleted_at text, payload_json text not null);
 create table orchestration_v2_projection_runs (run_id text primary key, thread_id text not null, status text,
-  requested_at text, completed_at text);
+  requested_at text, completed_at text, payload_json text);
 create table orchestration_v2_projection_turn_items (turn_item_id text primary key, thread_id text not null,
   run_id text, ordinal integer, type text, status text, payload_json text not null);
 create table orchestration_v2_projection_messages (message_id text primary key, thread_id text not null, run_id text,
@@ -31,7 +31,7 @@ beforeAll(() => {
   const chat = db.prepare(
     'insert into orchestration_v2_projection_threads (thread_id, project_id, title, created_at, updated_at, deleted_at, payload_json) values (?, ?, ?, ?, ?, ?, ?)',
   );
-  const run = db.prepare('insert into orchestration_v2_projection_runs values (?, ?, ?, ?, ?)');
+  const run = db.prepare('insert into orchestration_v2_projection_runs values (?, ?, ?, ?, ?, null)');
   const item = db.prepare('insert into orchestration_v2_projection_turn_items values (?, ?, ?, ?, ?, ?, ?)');
   for (const id of ['overloaded', 'limited', 'plain', 'finished']) {
     chat.run(id, 'p', id, null, null, null, '{}');

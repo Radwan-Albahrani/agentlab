@@ -164,7 +164,9 @@ export function moveFixRow(s: Store, id: string, event: FixEvent): FixState {
 export function patchFix(
   s: Store,
   id: string,
-  change: Partial<Pick<FixContext, 'run' | 'leftRun' | 'card' | 'chats' | 'asked' | 'question' | 'nudges' | 'ci'>>,
+  change: Partial<
+    Pick<FixContext, 'run' | 'leftRun' | 'card' | 'chats' | 'asked' | 'question' | 'nudges' | 'ci' | 'retriaged'>
+  >,
 ): void {
   const row = hitRow(s, id);
   if (row?.fixContext) s.repo.setHit(id, { fixContext: { ...row.fixContext, ...change } });
@@ -245,7 +247,15 @@ export function notify(
   kind: NoticeKind,
   text: string,
   buttons: NoticeButton[] = [],
-  more: { author?: string; owner?: string; about?: string; hit?: string; tone?: NoticeTone } = {},
+  // ownerOnly: to the owner's own chat alone, not the one the watch was asked from, never to the PR's author
+  more: {
+    author?: string;
+    owner?: string;
+    about?: string;
+    hit?: string;
+    tone?: NoticeTone;
+    ownerOnly?: boolean;
+  } = {},
 ): void {
   const row = watchRow(s, watchId);
   if (!row) return;
@@ -259,8 +269,9 @@ export function notify(
     owner: more.owner ?? '',
     about: more.about ?? '',
     hit: more.hit ?? '',
-    called: row.called,
-    author: row.author && FOR_AUTHOR.has(kind) ? { login: row.author, text: more.author ?? text } : null,
+    called: more.ownerOnly ? null : row.called,
+    author:
+      !more.ownerOnly && row.author && FOR_AUTHOR.has(kind) ? { login: row.author, text: more.author ?? text } : null,
     buttons,
     created: s.ctx.now(),
   });

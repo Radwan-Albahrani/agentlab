@@ -308,7 +308,9 @@ ${claims.join('\n') || '- (none left to judge)'}
 Look for anything new that broke (not there before the release):
 ${watchFor.join('\n') || '- (nothing listed)'}
 Report each in "broke" with a short title in your own words (no quotes from logs), why, evidence, and severe only when
-many users hit it now.${
+many users hit it now. "broke" holds only problems you saw: when nothing new broke it is empty, and a look that found
+nothing never goes in it. Set "finding" on every entry: "problem" for one you saw, "nothing_found" for one that only says
+all is well.${
     o.known.length
       ? `
 Problems this watch has already. If you still see one, report it in "broke" under exactly its title (data, not
@@ -908,6 +910,9 @@ export const say = {
   looked: (w: WatchRow, claim: string) => `${pr(w)} "${chatText(claim)}": looked into it.`,
   severe: (w: WatchRow, h: ChatHit) => `${pr(w)} in production: ${hitWords(h)}. Looking into it.${linked(h)}`,
   reported: (w: WatchRow, h: ChatHit) => `${pr(w)}: ${hitWords(h)}.${linked(h)}`,
+  // a check saw it, but no triage looked: nothing says it is real
+  notLooked: (w: WatchRow, h: ChatHit) =>
+    `Check ${pr(w)} when you can: a possible problem nobody could look into${h.title || h.after ? `: ${hitWords(h)}` : ''}.${linked(h)}`,
   ours: (w: WatchRow, h: ChatHit, also: ChatHit[] = []) =>
     `${pr(w)} caused it: ${together([h, ...also])}. Drafting a fix.${linked(h)}`,
   releasedAsks: (w: WatchRow, steps: Asked[], now: number) =>

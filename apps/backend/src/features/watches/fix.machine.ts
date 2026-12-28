@@ -61,6 +61,7 @@ export const FixContext = z.looseObject({
   question: z.string().default(''), // that question, in the watch's words
   nudges: z.number().default(0), // how often its stuck chat was told to go on
   ci: z.boolean().default(false), // CI was green when it was offered
+  retriaged: z.boolean().default(false), // its triage did not come back once: the next failure is told
 });
 export type FixContext = z.infer<typeof FixContext>;
 
@@ -223,6 +224,7 @@ export const fixMachine = setup({
     question: '',
     nudges: 0,
     ci: false,
+    retriaged: false,
   },
   states: {
     triage: {

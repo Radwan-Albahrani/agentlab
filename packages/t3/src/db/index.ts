@@ -64,9 +64,14 @@ export function startedBy(payload: AnySQLiteColumn, leads: readonly string[]): S
   return and(family, inArray(parentOf(payload), ids)) ?? sql`0`;
 }
 
-// A run with no end time yet, whatever its status says.
+// A queued run T3 holds (after a stop, a restart or a failure): it starts only once someone releases it.
+export function isHeld(): SQL {
+  return sql`(${Run.status} = 'queued' and coalesce(${field(Run.payload, 'queueHeld')}, 0) = 1)`;
+}
+
+// A run with no end time yet; a held one is no work under way.
 export function isOpen(): SQL {
-  return isNull(Run.completedAt);
+  return and(isNull(Run.completedAt), sql`${isHeld()} is not true`) ?? sql`0`;
 }
 
 // The condition of T3's partial index of the runs that were executed, as T3 wrote it: SQLite uses the index only for it.

@@ -2,7 +2,7 @@
 // deploys), the runs without a finished status (a restart's list of cut-off turns), and each worktree's chats (the
 // janitors: an agent's idle worktrees, the host agent's T3 worktrees, a finished review's).
 import type { WorktreeUse } from '@agentlab/core/runtime';
-import { eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, not, sql } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { DAY_MS } from '@agentlab/platform/utils/time';
 import {
@@ -10,7 +10,7 @@ import {
   epochMs,
   field,
   inProgress,
-  isOpen,
+  isHeld,
   isSubagent,
   notFinished,
   query,
@@ -37,7 +37,7 @@ export const inflight = (db: T3): Effect.Effect<[string, string][], T3DbError> =
       db
         .select({ run: Run.runId, thread: Run.threadId })
         .from(Run)
-        .where(notFinished())
+        .where(and(notFinished(), not(isHeld())))
         .all()
         .map((r): [string, string] => [r.run, r.thread]),
     catch: dbError,
@@ -93,7 +93,8 @@ export function worktrees(db: T3, now: number = Date.now()): Effect.Effect<Map<s
             thread: Run.threadId,
             ended: sql<string | null>`max(${Run.completedAt})`,
             last: sql<string | null>`max(max(coalesce(${Run.requestedAt}, '')), max(coalesce(${Run.completedAt}, '')))`,
-            unfinished: sql<number>`count(*) filter (where ${isOpen()})`,
+            // a held run counts: what waits in a chat's queue keeps its worktree
+            unfinished: sql<number>`count(*) filter (where ${isNull(Run.completedAt)})`,
           })
           .from(Run)
           .groupBy(Run.threadId)

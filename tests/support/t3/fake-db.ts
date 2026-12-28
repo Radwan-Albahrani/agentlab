@@ -88,6 +88,14 @@ export class FakeT3Db {
     ]);
   }
 
+  // A queued run T3 holds: it starts only once released.
+  hold(run: string): void {
+    this.db.run(
+      "update orchestration_v2_projection_runs set payload_json = json_set(payload_json, '$.queueHeld', json('true')) where run_id = ?",
+      [run],
+    );
+  }
+
   // The run going in the chat ('' : none).
   going(thread: string): string {
     return (
