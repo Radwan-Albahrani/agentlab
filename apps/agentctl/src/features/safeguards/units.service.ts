@@ -6,6 +6,7 @@ import { ramBytes, type Cluster } from '@/core/config.ts';
 import { Util, type Failed, type Plan, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
 import { folder as hostAgentFolder } from '@/features/host-agent/index.ts';
 import { StorageDisksService, type StorageDisks } from '@/features/storage/index.ts';
+import { MEMGUARD, memguardScript, memguardService } from './utils/memguard.ts';
 import { cacheCap } from './utils/storagegc.ts';
 import {
   AUTOHEAL,
@@ -57,6 +58,7 @@ export interface SafeguardsUnits {
   // the paths fstrim's script trims: the root, every mounted disk of agentlab's, the host agent's folder
   readonly trimPaths: (cfg: Cluster) => Effect.Effect<string[], Failure>;
   readonly ensureAutoheal: (cfg: Pick<Cluster, 'data'>, plan: Plan) => Effect.Effect<void, Failure>;
+  readonly ensureMemguard: (cfg: Cluster, plan: Plan) => Effect.Effect<void, Failure>;
   readonly ensureZram: (plan: Plan, wsl: boolean) => Effect.Effect<void, Failure>;
   readonly ensureCacheTrim: (plan: Plan, wsl: boolean) => Effect.Effect<void, Failure>;
   readonly ensureReserve: (plan: Plan) => Effect.Effect<void, Failure>;
@@ -150,6 +152,21 @@ export class SafeguardsUnitsService extends Context.Service<SafeguardsUnitsServi
           [files.script, script(cfg), 0o755, `restarts a container unhealthy for ${FAILED_CHECKS} checks, records it`],
           [files.service, service(), 0o644, 'runs the script, capped at 128M'],
           [files.timer, timer(), 0o644, 'every minute, from 3 minutes after boot'],
+        ],
+      );
+
+    const ensureMemguard = (cfg: Cluster, plan: Plan): Effect.Effect<void, Failure> =>
+      ensureUnits(
+        plan,
+        `${MEMGUARD}.service`,
+        {
+          what: 'homelab-memguard',
+          unit: 'homelab-memguard.service',
+          paths: [files.handMemguardService, files.handMemguardScript],
+        },
+        [
+          [files.memguardScript, memguardScript(), 0o755, 'ends a runaway job before it stalls the server'],
+          [files.memguardService, memguardService(cfg), 0o644, 'runs the script, never an OOM target'],
         ],
       );
 
@@ -339,6 +356,7 @@ export class SafeguardsUnitsService extends Context.Service<SafeguardsUnitsServi
     const ensure = (cfg: Cluster, plan: Plan, wsl: boolean): Effect.Effect<void, Failure> =>
       Effect.gen(function* ensuring() {
         yield* ensureAutoheal(cfg, plan);
+        yield* ensureMemguard(cfg, plan);
         yield* ensureReserve(plan);
         yield* ensureWatchdog(plan, wsl);
         yield* ensureZram(plan, wsl);
@@ -352,6 +370,7 @@ export class SafeguardsUnitsService extends Context.Service<SafeguardsUnitsServi
       host,
       trimPaths,
       ensureAutoheal,
+      ensureMemguard,
       ensureZram,
       ensureCacheTrim,
       ensureReserve,

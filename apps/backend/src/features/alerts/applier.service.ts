@@ -13,7 +13,12 @@ import { failing, CheckFailed } from '@/core/errors.ts';
 import { now } from '@/core/utils/clock.ts';
 import { HostContext, type Host, type Tell } from '@/core/host-context.ts';
 import { usageOf } from '@/core/utils/disk-budget.ts';
-import { MEMORY_STALL_MIN, MEMORY_SOME_AVG10, MEMORY_FULL_AVG10 } from '@/core/utils/host-settings.ts';
+import {
+  ALERT_BACKLOG_MS,
+  MEMORY_STALL_MIN,
+  MEMORY_SOME_AVG10,
+  MEMORY_FULL_AVG10,
+} from '@/core/utils/host-settings.ts';
 import { containersOf, StacksInventoryService } from '@/features/stacks/index.ts';
 import { hostAgentFolder } from '@/features/storage/index.ts';
 import { AlertsFilesService, type AlertsFiles } from './files.service.ts';
@@ -46,6 +51,7 @@ import {
   type Reading,
   type Who,
 } from './utils/alerts.ts';
+import { JOB_KEY, jobReading, jobText, memguardLog, repeated, type JobKill } from './utils/job-kills.ts';
 
 export interface AlertsApplier {
   // one look: every sensor's readings through their machines, the file saved; the notices it wrote. A sensor that fails
@@ -107,7 +113,7 @@ export class AlertsApplierService extends Context.Service<AlertsApplierService, 
           out.push(cappedReading(`memory:${name}`, who, cap));
         }
         for (const key of open(file, 'memory')) {
-          if (key === 'memory' || key === STALL_KEY || seen.has(key)) continue;
+          if (key === 'memory' || key === STALL_KEY || key.startsWith(JOB_KEY) || seen.has(key)) continue;
           const name = key.slice('memory:'.length);
           out.push(cappedReading(key, file.names[name] ?? plain(name), null));
         }
@@ -117,6 +123,42 @@ export class AlertsApplierService extends Context.Service<AlertsApplierService, 
           top.push(`${(yield* cgroupWho(file, st.path))[1].name} (${Math.round(st.some)}%)`);
         }
         return [memoryReading(s, { explained: capped(stalls), top }), ...out];
+      });
+
+    // Whose container or unit the memory guard ended a job in: an agent's id, else the host agent's (the other
+    // containers in agentlab.slice are its own).
+    const jobOwner = (cgroup: string): Effect.Effect<string> =>
+      Effect.gen(function* owning() {
+        const id = DOCKER_SCOPE.exec(cgroup)?.[1];
+        if (id) {
+          for (const agent of host.cluster().agents) {
+            const cid = yield* Effect.orDie(inventory.agentContainer(host, agent.id));
+            if (cid && id.startsWith(cid)) return agent.id;
+          }
+        }
+        return HOST_AGENT;
+      });
+
+    // The memory guard's kills: each agent's incident, and what each agent is told (every time, in the job's chat).
+    const jobReadings = (file: AlertsFile, at: number, tells: Tell[]): Effect.Effect<Reading[]> =>
+      Effect.gen(function* sensing() {
+        const [kills, offset] = yield* files.kills(memguardLog(host.paths.watch), file.memguard.offset);
+        file.memguard.offset = offset;
+        const ended = new Map<string, JobKill>();
+        for (const k of kills) {
+          if (at - k.at > ALERT_BACKLOG_MS) continue;
+          const owner = yield* jobOwner(k.cgroup);
+          ended.set(owner, k);
+          const text = jobText(k, repeated(file.memguard.seen, owner, k));
+          tells.push({ agents: [owner], title: 'A job was ended for its memory', text, chat: k.thread });
+        }
+        const nameOf = (owner: string): string => (owner === HOST_AGENT ? 'The host agent' : `${owner} (agent)`);
+        const keys = new Set([...ended.keys()].map((owner) => JOB_KEY + owner));
+        for (const key of open(file, 'memory')) if (key.startsWith(JOB_KEY)) keys.add(key);
+        return [...keys].map((key) => {
+          const owner = key.slice(JOB_KEY.length);
+          return jobReading(key, nameOf(owner), ended.get(owner));
+        });
       });
 
     // The server stalling under its VM; the verdict is kept for `agentctl status` and the autoheal script to read.
@@ -187,7 +229,7 @@ export class AlertsApplierService extends Context.Service<AlertsApplierService, 
           const reach = yield* reachOf(id);
           if (!reach) continue;
           const kept = `${id}:${kind}`;
-          const ask = { text: tell.text, title: tell.title, chat: file.chats[kept] ?? '' };
+          const ask = { text: tell.text, title: tell.title, chat: file.chats[kept] ?? '', about: tell.chat ?? '' };
           const sent = yield* Effect.promise(() =>
             askAccounts(host, reach.agentId, reach.cid, runtime.notice, ask).then(
               (answer) => answer,
@@ -199,7 +241,7 @@ export class AlertsApplierService extends Context.Service<AlertsApplierService, 
             continue;
           }
           if (sent.own) file.chats[kept] = sent.chat;
-          else delete file.chats[kept];
+          else if (sent.chat !== tell.chat) delete file.chats[kept];
         }
       });
 
@@ -221,7 +263,9 @@ export class AlertsApplierService extends Context.Service<AlertsApplierService, 
               }),
             ),
           );
+        const jobTells: Tell[] = [];
         yield* sense('memory', memoryReadings(file));
+        yield* sense('job kills', jobReadings(file, at, jobTells));
         yield* sense('stall', stallReadings(at));
         yield* sense('autoheal', autohealReadings(file, at));
         yield* sense(
@@ -239,7 +283,7 @@ export class AlertsApplierService extends Context.Service<AlertsApplierService, 
         for (const n of applied) host.events.record('alert', n.title, n.body, n.phase !== 'alert');
         const notices = oneCrossing(file, applied);
         forget(file);
-        const tells: [AlertKind, Tell][] = [];
+        const tells: [AlertKind, Tell][] = jobTells.map((tell) => ['memory', tell]);
         for (const n of notices) {
           const tell = n.phase === 'alert' ? readings.find((r) => r.key === n.key)?.tell : undefined;
           if (tell) tells.push([n.kind, tell]);

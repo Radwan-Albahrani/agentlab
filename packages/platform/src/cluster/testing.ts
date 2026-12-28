@@ -87,6 +87,7 @@ export function exampleCluster(): ClusterJson {
       host_reserve: '4g',
       service_memory: '2g',
       agent_pids: 16384,
+      job_memory: 'auto',
       throttle: { agent_gb: 12, pool_gb: 96, io_psi_max: 25 },
     },
     android: { enabled: true, system_image: 'system-images;android-35;google_apis;x86_64' },

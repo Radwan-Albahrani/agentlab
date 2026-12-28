@@ -43,6 +43,7 @@ export interface Tell {
   agents: string[];
   title: string;
   text: string;
+  chat?: string; // the chat it is about, while that is open
 }
 
 export interface Host {

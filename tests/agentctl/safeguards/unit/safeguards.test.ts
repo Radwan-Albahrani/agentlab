@@ -19,6 +19,7 @@ import type { Cluster } from '#agentctl/src/core/config.ts';
 import { OUT, Plan } from '#agentctl/src/core/util.ts';
 import {
   earlyoom,
+  memguard,
   safeguards as guards,
   SafeguardsUnitsService,
   type UnitsHost,
@@ -208,6 +209,26 @@ test('apply replaces the hand-made autoheal, writes its own and turns the timer 
   expect(OUT.changes).toEqual([]);
 });
 
+test('apply replaces the hand-made memory guard with its own unit: never an OOM target, its cap in bytes', async () => {
+  const { calls, files, plan, service } = hostWith({ timer: false });
+  writeFileSync(files.handMemguardService, '[Service]\n');
+  writeFileSync(files.handMemguardScript, '#!/bin/bash\n');
+  const limits = { ...resolve().limits, job_memory: '6g' };
+  await Effect.runPromise(service.ensureMemguard({ ...resolve(), limits }, plan(false)));
+  expect(existsSync(files.handMemguardService)).toBe(false);
+  expect(existsSync(files.handMemguardScript)).toBe(false);
+  expect(readFileSync(files.memguardScript, 'utf8')).toBe(memguard.memguardScript());
+  const unit = readFileSync(files.memguardService, 'utf8');
+  expect(unit).toContain('OOMScoreAdjust=-1000');
+  expect(unit).toContain(`Environment=JOB_MEMORY=${6 * 1024 ** 3}\n`);
+  expect(unit).toContain('ExecStopPost=/usr/local/sbin/agentlab-memguard --restore');
+  expect(calls).toEqual([
+    ['systemctl', 'disable', '--now', 'homelab-memguard.service'],
+    ['systemctl', 'daemon-reload'],
+    ['systemctl', 'enable', '--now', 'agentlab-memguard.service'],
+  ]);
+});
+
 test('every script unit is capped at 128M and reclaims its page cache from 96M, before the limit kills it', () => {
   for (const unit of [guards.service(), guards.zramService(), guards.trimService(), guards.fstrimService()]) {
     expect(unit).toMatch(/^MemoryHigh=96M$/m);
@@ -369,9 +390,12 @@ test('doctor checks each safeguard and the nightly backups', async () => {
     data,
     backups: { enabled: true, keep_days: 14, time: '03:30' },
     storage: { budget: '100G' },
+    limits: { job_memory: 'auto' },
   } as unknown as Cluster;
   const seen: Record<string, string> = {
     [guards.files.script]: guards.script(c),
+    [guards.files.memguardScript]: memguard.memguardScript(),
+    [guards.files.memguardService]: memguard.memguardService(c),
     [guards.files.journald]: guards.journald(),
     [guards.files.dockerDaemon]: guards.daemonJson('{}', '8GB') ?? '',
     [guards.files.fstrimLog]: `${Math.floor(Date.now() / 1000)} ok; /: 1 GiB trimmed\n`,
@@ -395,6 +419,7 @@ test('doctor checks each safeguard and the nightly backups', async () => {
   expect(checks.items.map((i) => i.id)).toEqual([
     'earlyoom',
     'autoheal',
+    'memguard',
     'services-reserve',
     'zram',
     'journald',
@@ -483,6 +508,10 @@ test('a dry run on a hand-made host says each step and does nothing', async () =
     [`write ${files.timer}`, false],
     ['reload systemd', false],
     ['enable and start agentlab-autoheal.timer', false],
+    [`write ${files.memguardScript}`, false],
+    [`write ${files.memguardService}`, false],
+    ['reload systemd', false],
+    ['enable and start agentlab-memguard.service', false],
     [`remove ${files.handReserve}`, false],
     [`write ${files.reserve}`, false],
     ['reload systemd and apply MemoryLow=6G to system.slice now', false],

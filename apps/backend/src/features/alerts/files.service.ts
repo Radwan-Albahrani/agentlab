@@ -27,6 +27,7 @@ import {
   type Restart,
   type Stall,
 } from './utils/alerts.ts';
+import { killsOf, type JobKill } from './utils/job-kills.ts';
 
 export interface AlertsFiles {
   // the host's memory and pressure; null when /proc/meminfo can't be read
@@ -37,6 +38,8 @@ export interface AlertsFiles {
   readonly stalls: Effect.Effect<Stall[]>;
   // new lines of the autoheal script's log since `offset`; the offset to read from next time
   readonly restarts: (path: string, offset: number) => Effect.Effect<[Restart[], number]>;
+  // the same of the memory guard's log of what it ended
+  readonly kills: (path: string, offset: number) => Effect.Effect<[JobKill[], number]>;
   // the last bytes of a file, null when it can't be read
   readonly tail: (path: string, bytes?: number) => Effect.Effect<string | null>;
 }
@@ -85,7 +88,8 @@ export class AlertsFilesService extends Context.Service<AlertsFilesService, Aler
       return out;
     };
 
-    const newRestarts = (path: string, offset: number): [Restart[], number] => {
+    // What `parse` reads in the lines added to a log since `offset`, and the offset to read from next time.
+    const newLines = <T>(path: string, offset: number, parse: (text: string) => [T[], number]): [T[], number] => {
       let size: number;
       try {
         size = statSync(path).size;
@@ -101,8 +105,8 @@ export class AlertsFilesService extends Context.Service<AlertsFilesService, Aler
       } finally {
         closeSync(fd);
       }
-      const [restarts, used] = restartsOf(buf.toString('utf8'));
-      return [restarts, from + used];
+      const [read, used] = parse(buf.toString('utf8'));
+      return [read, from + used];
     };
 
     const tail = (path: string, bytes: number): string | null => {
@@ -176,7 +180,8 @@ export class AlertsFilesService extends Context.Service<AlertsFilesService, Aler
         }),
       memory: Effect.sync(() => memoryOf(readText(files.meminfo), readText(files.pressure) ?? '')),
       stalls: Effect.sync(() => readStalls(files.cgroup)),
-      restarts: (path, offset) => Effect.sync(() => newRestarts(path, offset)),
+      restarts: (path, offset) => Effect.sync(() => newLines(path, offset, restartsOf)),
+      kills: (path, offset) => Effect.sync(() => newLines(path, offset, killsOf)),
       tail: (path, bytes = TAIL_BYTES) => Effect.sync(() => tail(path, bytes)),
     };
   }

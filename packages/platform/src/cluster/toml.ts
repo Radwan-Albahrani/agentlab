@@ -306,6 +306,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     host_reserve: 'auto',
     service_memory: '2g',
     agent_pids: 16384,
+    job_memory: 'auto',
     throttle_io_psi_max: 25,
   },
   android: { enabled: false, system_image: 'system-images;android-35;google_apis;x86_64' },
@@ -1291,6 +1292,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   const serviceMemory = size(limits['service_memory'], '[limits] service_memory', problems);
   const agentPids = limits['agent_pids'];
   if (!isInt(agentPids) || agentPids < 0) problems.push('[limits] agent_pids must be a whole number, 0 for no limit');
+  const job = str(limits['job_memory']).trim().toLowerCase();
+  const jobMemory = job === 'auto' || job === '0' ? job : size(limits['job_memory'], '[limits] job_memory', problems);
   const psi = limits['throttle_io_psi_max'];
   if (!isNumber(psi) || psi <= 0 || psi > 100) problems.push('[limits] throttle_io_psi_max must be a percentage');
   const secrets = `${data}/secrets`;
@@ -1396,6 +1399,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       host_reserve: str(limits['host_reserve']),
       service_memory: serviceMemory,
       agent_pids: agentPids as number,
+      job_memory: jobMemory,
       throttle: { agent_gb: gb(defaultMemory), pool_gb: gb(total), io_psi_max: psi as number },
     },
     android: { enabled: Boolean(android['enabled']), system_image: str(android['system_image']) },

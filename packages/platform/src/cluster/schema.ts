@@ -164,6 +164,8 @@ export const ClusterJson = z.object({
     service_memory: z.string().default('2g'),
     // each agent container's cap on processes and threads together (a fork bomb stops there); 0: no cap of ours
     agent_pids: z.number().int().min(0).default(16384),
+    // the memory one job in an agent may use before the memory guard ends it: a size, 'auto' or '0' (no cap)
+    job_memory: z.string().default('auto'),
     throttle: z.object({ agent_gb: z.number(), pool_gb: z.number(), io_psi_max: z.number() }),
   }),
   android: z.object({ enabled: z.boolean(), system_image: z.string() }),

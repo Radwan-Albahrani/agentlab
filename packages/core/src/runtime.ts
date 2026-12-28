@@ -272,6 +272,8 @@ export const runtime = {
       text: z.string().min(1).max(4000),
       title: z.string().min(1).max(120),
       chat: z.string(),
+      // the chat the notice is about: it goes there instead while that is open
+      about: z.string().optional(),
     }),
     output: z.object({ chat: z.string(), own: z.boolean() }),
   }),
