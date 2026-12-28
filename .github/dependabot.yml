@@ -9,9 +9,9 @@ updates:
     commit-message: { prefix: ci }
     groups: { actions: { patterns: ['*'] } }
 
-  # the web app's pins (a member of the one workspace and its bun.lock); the host's deps-upgrade job moves the rest
+  # the whole workspace from its root: pointed at one member, Dependabot changes its package.json but not bun.lock
   - package-ecosystem: bun
-    directory: /apps/web
+    directory: /
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
     commit-message: { prefix: 'chore(deps)' }
@@ -19,7 +19,7 @@ updates:
     ignore: [{ dependency-name: '@ui-sdk/*' }]
     # majors (React, the router, TypeScript, Vite…) change code, so each comes as its own pull request instead of
     # failing the whole weekly group
-    groups: { web: { patterns: ['*'], update-types: [minor, patch] } }
+    groups: { workspace: { patterns: ['*'], update-types: [minor, patch] } }
 
   - package-ecosystem: docker
     directories: [/image, /apps/backend/docker]

@@ -107,6 +107,7 @@ const stop = (page: Page) =>
 
 test('idle: no animation-frame loop, few renders, and the page itself is never filtered', async ({ page }, info) => {
   test.skip(info.project.name !== 'dark', 'once is enough');
+
   await settle(page, COMPANION);
   // a loop chains every frame, for good; a rehearsal or a count easing in stops, however slowly a loaded machine draws
   let s: Seen | undefined;
@@ -129,6 +130,7 @@ test('a slowed phone scrolling the companion page reads its layout back only a l
   browser,
 }, info) => {
   test.skip(info.project.name !== 'phone-dark', 'once is enough');
+
   // Safari's user agent, so the glass takes the paths it takes on an iPhone
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },

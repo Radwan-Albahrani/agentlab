@@ -19,6 +19,7 @@ test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
 
 test.describe('installable', () => {
   test.use({ serviceWorkers: 'allow' });
+
   test('a manifest from the favicon set, and a service worker that keeps nothing itself @one-theme', async ({
     page,
     request,
@@ -86,6 +87,7 @@ test.describe('installable', () => {
 
 test.describe('the hub out of reach', () => {
   test.use({ serviceWorkers: 'allow' });
+
   test('the offline page says so, opens the page asked for once the network is back, and System lists it @one-theme', async ({
     page,
     context,
@@ -113,6 +115,7 @@ test.describe('in an iPhone Safari tab', () => {
     userAgent:
       'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
   });
+
   test('notifications say they need the Home Screen, and offer no switch @one-theme', async ({ page }) => {
     await guard(page);
     await page.goto('/notifications');

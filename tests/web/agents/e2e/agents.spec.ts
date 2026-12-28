@@ -233,6 +233,7 @@ test('a connector’s sign-in sheet: waiting, the link, then only the result onc
   page,
 }, info) => {
   test.skip(isPhone(info));
+
   await guard(page);
   const signIns = await connectorSignIns(page);
   for (const [state, flow] of SIGN_IN_STEPS) {
@@ -250,6 +251,7 @@ test('a connector’s sign-in sheet: waiting, the link, then only the result onc
 
 test('a connector’s sign-in sheet on a phone at 390 and 320: every state fits @phone', async ({ page }, info) => {
   test.skip(!isPhone(info));
+
   const errors = await guard(page);
   const signIns = await connectorSignIns(page);
   for (const [state, flow] of SIGN_IN_STEPS) {
@@ -369,6 +371,7 @@ test('connect your computer on a phone at 390 and 320: every state fits, nothing
   page,
 }, info) => {
   test.skip(!isPhone(info));
+
   const errors = await guard(page);
   let answer: unknown = WAITING;
   await sheetAnswers(page, () => answer);
@@ -425,6 +428,7 @@ test('the MCP server form on a phone at 320 and 390 rides the keyboard: its fiel
   page,
 }, info) => {
   test.skip(!isPhone(info));
+
   const errors = await guard(page);
   await fakeKeyboard(page);
   await page.setViewportSize({ width: 320, height: 700 });
@@ -1022,6 +1026,7 @@ for (const width of [390, 320])
     page,
   }, info) => {
     test.skip(!isPhone(info));
+
     const errors = await guard(page);
     await fakeKeyboard(page);
     await page.setViewportSize({ width, height: 700 });
@@ -1060,8 +1065,10 @@ test('PR watches: a tap opens the full words behind a claim, an issue, a line of
   await page.route(/\/api\/agents\/admin\/watches$/, async (route) => {
     const response = await route.fetch();
     const body = (await response.json()) as { watches: { link: string; checks: { link: string } }[] };
-    for (const w of body.watches)
-      [w.link, w.checks.link] = ['https://t3.example.com/watch', 'https://t3.example.com/check'];
+    for (const w of body.watches) {
+      w.link = 'https://t3.example.com/watch';
+      w.checks.link = 'https://t3.example.com/check';
+    }
     await route.fulfill({ response, json: body });
   });
   await page.goto('/agents/admin#watches');
@@ -1439,6 +1446,7 @@ for (const width of [390, 320])
     page,
   }, info) => {
     test.skip(!isPhone(info));
+
     const errors = await guard(page);
     await page.setViewportSize({ width, height: 700 });
     await page.goto('/agents/admin#watches');

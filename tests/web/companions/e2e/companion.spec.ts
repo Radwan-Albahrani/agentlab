@@ -441,6 +441,7 @@ test('pull requests: pick several with the box, shift and X, then watch them tog
   page,
 }, info) => {
   test.skip(isPhone(info));
+
   await guard(page);
   const watched: unknown[] = [];
   await page.route(/\/api\/agents\/admin\/watches\/start$/, async (route) => {
@@ -489,6 +490,7 @@ for (const width of [390, 320])
     page,
   }, info) => {
     test.skip(!isPhone(info));
+
     await guard(page);
     await page.setViewportSize({ width, height: 700 });
     const watched: unknown[] = [];
@@ -527,6 +529,7 @@ for (const width of [390, 320])
     page,
   }, info) => {
     test.skip(!isPhone(info));
+
     await guard(page);
     await page.setViewportSize({ width, height: 700 });
     await page.goto('/companions/scout/cases');
