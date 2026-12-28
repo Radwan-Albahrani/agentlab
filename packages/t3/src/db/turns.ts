@@ -9,6 +9,7 @@ import {
   field,
   isHeld,
   query,
+  remoteHelpers,
   SETTLED,
   stamp,
   startedBy,
@@ -148,7 +149,10 @@ export function readTurn(db: T3, thread: string, now = Date.now()): Effect.Effec
 // it yet.
 function helping(db: T3, thread: string, kids: string[], ended: number, now: number) {
   return Effect.gen(function* helping() {
-    if (!kids.length) return [];
+    const remote = (yield* remoteHelpers(db, [thread], now))
+      .filter((r) => r.running || (epochMs(r.completedAt) > ended && now - epochMs(r.completedAt) < WAKE_MS))
+      .map((r) => ({ thread: r.thread, status: 'running' }));
+    if (!kids.length) return remote;
     const rows = yield* query(() =>
       db
         .select({ id: Thread.threadId, updated: Thread.updatedAt })
@@ -179,9 +183,10 @@ function helping(db: T3, thread: string, kids: string[], ended: number, now: num
     );
     const waking = (id: string) =>
       done.some((r) => r.thread === id && epochMs(r.done) > ended && now - epochMs(r.done) < WAKE_MS);
-    return rows
+    const local = rows
       .filter((r) => working.has(r.id) || subagentBusy(r.id, r.updated, reported, now) || waking(r.id))
       .map((r) => ({ thread: r.id, status: 'running' }));
+    return [...local, ...remote];
   });
 }
 

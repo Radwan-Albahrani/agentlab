@@ -405,9 +405,10 @@ for word in the first message of every QA child: a child sees only what you send
    the group that has the claim does that, while the others are at work too. Something odd it sees goes into the plan as
    a line, not into an investigation.
    A kit with ${KIT_FILES.flows} has tested flows for the pages and controls reviews keep coming to: once the app is up,
-   run their checks once (\`qa-browser check\` on run/<name>/${KIT_FILES.flowsCheck} in the kit; they are quick), repair a
-   flow the app has outgrown, and name in the plan those that do not hold on this change (one that breaks only on the
-   PR's copy may be a finding).
+   start their checks once, in the background (\`qa-browser check\` on run/<name>/${KIT_FILES.flowsCheck} in the kit), and
+   write the plan meanwhile. Never wait for them: when the plan is written, stop what still runs and report, naming the
+   flows that were not checked. Repair a flow the app has outgrown, and name in the plan those that do not hold on this
+   change (one that breaks only on the PR's copy may be a finding).
    What more than one group needs and the kit lacks (a signed-in browser helper, a stand-in for an outside service, common
    test data) goes into the kit and its ${KIT_FILES.manifest} list, for every review after this one, never into this review's own folder. The kit has it already? Then
    it is used as it is and named in the plan: nobody writes a second helper.
