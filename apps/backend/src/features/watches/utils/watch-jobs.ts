@@ -91,6 +91,14 @@ export const merge = defineJob({
   title: (d) => `Merge the fix for ${short(d.watchId)}`,
   options: { ...opts, attempts: 1, removeOnComplete: true, removeOnFail: true }, // its id comes back on Try again
 });
+// the owner's answer to a step, acted on in the watch's chat
+export const decision = defineJob({
+  queue: WATCH,
+  name: 'watch-decision',
+  schema: Step.extend({ stepId: z.string().min(1), at: z.number() }),
+  title: (d) => `Act on your answer for ${short(d.watchId)}`,
+  options: { ...opts, attempts: 2 },
+});
 export const investigate = defineJob({
   queue: LOOK,
   name: 'watch-investigate',
@@ -126,6 +134,7 @@ export const WATCH_DEFS: JobDef[] = [
   merge,
   end,
   investigate,
+  decision,
   signinFollow,
 ];
 const BY_NAME = new Map<string, JobDef>(WATCH_DEFS.map((def) => [def.name, def]));
@@ -266,6 +275,10 @@ function watchWorker(d: engine.WatchDeps, connection: ConnectionOptions): Worker
         step((data, job) => engine.followRun(d, data, checkpointOf(job))),
       ),
       handle(merge, (data) => engine.merge(d, data)),
+      handle(
+        decision,
+        step((data, job) => engine.decision(d, data, checkpointOf(job))),
+      ),
       handle(end, (data) => engine.end(d, data)),
       handle(signinFollow, (data) => engine.signinFollow(d, data, (ms) => idle(ms, d.stopped))),
     ],

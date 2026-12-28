@@ -118,11 +118,16 @@ export async function start(at: [string, string] | null, cmd: Command, by: strin
 }
 
 function buttonsOf(n: Notice): Button[] {
-  return n.buttons.map((b: NoticeButton) => [
-    `watch_${b.action}`,
+  return n.buttons.map((b: NoticeButton, i) => [
+    // each option of a decision is a button of its own: an app wants their actions apart, and the first is recommended
+    b.action === 'decide' ? `watch_decide_${i}` : `watch_${b.action}`,
     b.label,
     buttonOf({ id: n.watch, action: b.action, hit: b.hit, seen: b.seen }).value, // what it shows, for its approval
-    b.action === 'merge' || b.action === 'confirm' ? 'primary' : b.action === 'stop' ? 'danger' : null,
+    b.action === 'merge' || b.action === 'confirm' || (b.action === 'decide' && i === 0)
+      ? 'primary'
+      : b.action === 'stop'
+        ? 'danger'
+        : null,
   ]);
 }
 
@@ -244,6 +249,7 @@ export async function tick(): Promise<void> {
 type Action = NoticeButton['action'] | 'undo';
 
 const DONE: Record<Action, string> = {
+  decide: 'Answered',
   merge: 'Merging the fix',
   decline: 'Left the fix unmerged',
   confirm: 'Allowed: watching it to production',
@@ -258,8 +264,8 @@ const DONE: Record<Action, string> = {
 export async function pressed(
   a: Pick<ChatAction, 'action' | 'value' | 'channel' | 'thread' | 'approval' | 'unsigned'>,
 ) {
-  const action = a.action.replace(/^watch_/, '') as Action;
-  const { id, hit } = partsOf(a.value);
+  const action = a.action.replace(/^watch_|_\d+$/g, '') as Action;
+  const { id, hit, seen } = partsOf(a.value);
   const by = `the owner in ${chat.appName(a.channel)}`;
   const approval = a.approval ?? '';
   if (a.unsigned && (action === 'merge' || action === 'undo' || action === 'confirm')) {
@@ -269,13 +275,15 @@ export async function pressed(
   const input =
     action === 'merge' || action === 'undo'
       ? { id, action, hit, by, approval }
-      : action === 'decline'
-        ? { id, action, hit, by }
-        : action === 'confirm'
-          ? { id, action, by, approval }
-          : hit === 'all'
-            ? { id, action, all: true, by }
-            : { id, action, by };
+      : action === 'decide'
+        ? { id, action, step: hit, option: seen, by }
+        : action === 'decline'
+          ? { id, action, hit, by }
+          : action === 'confirm'
+            ? { id, action, by, approval }
+            : hit === 'all'
+              ? { id, action, all: true, by }
+              : { id, action, by };
   let line: string;
   let undo: Button[] = [];
   try {
@@ -288,5 +296,5 @@ export async function pressed(
 }
 
 export function register(): void {
-  chat.onAction(/watch_(merge|decline|confirm|stop|undo)/, buttons.ownerOnly(pressed));
+  chat.onAction(/watch_(merge|decline|confirm|stop|undo|decide_\d+)/, buttons.ownerOnly(pressed));
 }

@@ -144,7 +144,60 @@ const row = stylex.create({
     backgroundColor: 'transparent',
     fontSize: { default: '17px', [media.desktop]: type.body },
   },
+  // several lines, the button under them at the end
+  column: { flexDirection: 'column', alignItems: 'stretch', paddingBlock: space.lg },
+  end: { display: 'flex', justifyContent: 'flex-end' },
 });
+
+/** A few lines of one's own words and their button, as a group's row: an answer in place. */
+export function TextRow({
+  label,
+  placeholder,
+  button,
+  onSubmit,
+}: {
+  label: string;
+  placeholder?: string;
+  button: string;
+  onSubmit: (text: string) => unknown;
+}) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      {...stylex.props(row.form, row.column)}
+      onSubmit={(e) => {
+        e.preventDefault();
+        const given = text.trim();
+        if (!given) return;
+        setBusy(true);
+        void Promise.resolve(onSubmit(given))
+          .then((ok) => {
+            if (ok !== false) setText('');
+          })
+          .finally(() => {
+            setBusy(false);
+          });
+      }}
+    >
+      <AreaField
+        aria-label={label}
+        placeholder={placeholder}
+        value={text}
+        autoFocus
+        maxLength={2000}
+        onChange={(e) => {
+          setText(e.target.value);
+        }}
+      />
+      <div {...stylex.props(row.end)}>
+        <Button type="submit" variant="tinted" loading={busy} disabled={!text.trim()}>
+          {button}
+        </Button>
+      </div>
+    </form>
+  );
+}
 
 /** One line to type or paste into and its button, as a group's single row: a code, an address, a token. */
 export function FieldRow({

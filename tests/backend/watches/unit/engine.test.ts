@@ -5094,6 +5094,96 @@ describe('the owner’s next step', () => {
     expect(openIds(id)).toEqual([COMMAND]);
   });
 
+  describe('a decision', () => {
+    const DECISION = {
+      recommended: 'Let them expire',
+      why: 'They are removed by themselves after 30 days.',
+      options: [
+        { label: 'Ask support', then: 'An issue is filed to have them removed now.', work: true },
+        { label: 'Let them expire', then: 'Nothing is done.', work: false },
+      ],
+    };
+    const ASKED = { ...PLAN, manual_steps: [{ text: 'Remove the old uploads now?', decision: DECISION }] };
+    const stepOf = (id: string) => row(id).context.steps[0];
+    const answer = async (id: string, how: { option?: string; text?: string }) =>
+      engine.act(rig.d, { id, action: 'decide', step: stepOf(id)?.id ?? '', by: 'the owner', ...how });
+    const run = async (id: string) => {
+      const data = job('watch-decision')?.data as { watchId: string; stepId: string; at: number };
+      expect(data.watchId).toBe(id);
+      await engine.decision(rig.d, data, noop);
+    };
+    const acts = (result: unknown) => {
+      rig.handOver((file) => (file.includes('decision-') ? [file, result] : undefined));
+    };
+
+    test('is told to the owner with a button for each option, the recommended one first, and nobody else', async () => {
+      const id = await released(ASKED);
+      const told = notice().find((n) => n.kind === 'released');
+      expect(told?.owner).toContain('Your call: Remove the old uploads now?');
+      expect(told?.owner).toContain('Let them expire is recommended: They are removed by themselves after 30 days.');
+      expect(told?.buttons.map((b) => [b.action, b.label, b.hit])).toEqual([
+        ['decide', 'Let them expire', stepOf(id)?.id ?? ''],
+        ['decide', 'Ask support', stepOf(id)?.id ?? ''],
+      ]);
+      for (const words of [told?.text, told?.author?.text]) expect(words ?? '').not.toContain('uploads');
+    });
+
+    test('an option that needs nothing closes the step at once, and nothing is asked any more', async () => {
+      const id = await released(ASKED);
+      const jobs = rig.jobs.added.length;
+      expect(await answer(id, { option: 'Let them expire' })).toBe('Answered: Let them expire.');
+      expect(stepOf(id)).toMatchObject({
+        doneBy: 'the owner',
+        answer: { choice: 'Let them expire', own: false, state: 'closed' },
+      });
+      expect([openStepsOf(rig.d, row(id)), engine.asksOf(rig.d), rig.jobs.added.length]).toEqual([[], 0, jobs]);
+      expect(await refused(answer(id, { option: 'Ask support' }))).toContain('already answered');
+    });
+
+    test('an option that needs work goes to the watch’s chat as the owner’s instruction, and its result is kept and told', async () => {
+      const id = await released(ASKED);
+      expect(await answer(id, { option: 'Ask support' })).toBe('Answered: Ask support. Doing it now.');
+      expect(stepOf(id)?.answer).toMatchObject({ state: 'doing', sent: false });
+      acts({ done: true, result: 'Filed AG-12.' });
+      await run(id);
+      const told = rig.sent.at(-1) ?? '';
+      expect(told).toContain('This is their own instruction, for this step only:\n> Ask support: An issue is filed');
+      expect(told).toContain('never merge, deploy or roll back');
+      expect(stepOf(id)?.answer).toMatchObject({ state: 'done', result: 'Filed AG-12.', sent: true });
+      expect(notice().at(-1)?.text).toBe('#123: done what you answered to "Remove the old uploads now?". Filed AG-12.');
+      expect(job('watch-check')?.data).toEqual({ watchId: id, now: true });
+    });
+
+    test('a step with no command takes the owner’s own words; taken back, it is asked again and nothing is done', async () => {
+      const id = await released({ ...PLAN, manual_steps: [{ text: 'Decide whether to remove the old uploads' }] });
+      expect(await refused(answer(id, { option: 'Ask support' }))).toContain('changed since you saw it');
+      await answer(id, { text: 'Leave them' });
+      expect(stepOf(id)?.answer).toMatchObject({ choice: 'Leave them', own: true, state: 'doing' });
+      await engine.act(rig.d, { id, action: 'done', step: stepOf(id)?.id ?? '', undo: true, by: 'the owner' });
+      expect([stepOf(id)?.answer, stepOf(id)?.doneAt, engine.asksOf(rig.d)]).toEqual([undefined, 0, 1]);
+      const sent = rig.sent.length;
+      await run(id);
+      expect(rig.sent).toHaveLength(sent);
+    });
+
+    test('one the chat could not do says why, as one whose job failed does', async () => {
+      const id = await released(ASKED);
+      await answer(id, { option: 'Ask support' });
+      acts({ done: false, result: 'It needs your yes to delete them.' });
+      await run(id);
+      expect(stepOf(id)?.answer).toMatchObject({ state: 'failed', result: 'It needs your yes to delete them.' });
+      await engine.act(rig.d, { id, action: 'done', step: stepOf(id)?.id ?? '', undo: true, by: 'the owner' });
+      await answer(id, { option: 'Ask support' });
+      await engine.jobFailed(rig.d, 'watch-decision', job('watch-decision')?.data ?? {}, 'T3 is gone');
+      expect(stepOf(id)?.answer).toMatchObject({ state: 'failed', result: 'It failed: T3 is gone' });
+    });
+
+    test('a step with a command is marked done, never answered', async () => {
+      const id = await released(WITH_STEP);
+      expect(await refused(answer(id, { text: 'Not now' }))).toContain('command to run');
+    });
+  });
+
   test('a step leaves once its claim is confirmed', async () => {
     const id = await released();
     await checked(id, verdict('not_working'));

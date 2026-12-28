@@ -196,11 +196,16 @@ function NeedRow({
   const openT3 = useOpenT3();
   const post = usePost();
   const mark = useNotice();
+  // a finger needs 44 px; a pointer is fine with the small one
+  const size = useWide() ? 'sm' : 'md';
   const { need, d } = row;
   const n = need.notice;
   const [hour, , morning] = laterChoices(now);
-  // a Docket item's own buttons (Resume, Retry) sit on its row, with Dismiss where it can be dismissed
-  const buttons = need.actions.filter((a): a is NeedPost => a.type === 'post' && !!a.url?.startsWith('/api/docket/'));
+  // a Docket item's own buttons (Resume, Retry) and a watch's decision (its options) sit on its row, with Dismiss where
+  // it can be dismissed
+  const buttons = need.actions.filter(
+    (a): a is NeedPost => a.type === 'post' && /^\/api\/(docket|agents\/[^/]+\/watches)\//.test(a.url ?? ''),
+  );
   const read = (yes: boolean) => {
     if (n) mark(n.id, { read: yes }).catch((e: unknown) => sayError(e));
   };
@@ -229,7 +234,7 @@ function NeedRow({
             <Button
               key={a.label}
               variant={a.primary ? 'gray' : 'plain'}
-              size="sm"
+              size={size}
               onClick={() => {
                 post(a.url, a.body).then(
                   (said) => say(said || `${a.label}: done`),
@@ -241,12 +246,12 @@ function NeedRow({
             </Button>
           ))}
           {need.dismiss && (
-            <Button variant="plain" size="sm" onClick={dismiss}>
+            <Button variant="plain" size={size} onClick={dismiss}>
               {need.dismiss.label}
             </Button>
           )}
           {need.to && (
-            <Button variant="plain" size="sm" render={opens(need.to, openT3)}>
+            <Button variant="plain" size={size} render={opens(need.to, openT3)}>
               Open
             </Button>
           )}

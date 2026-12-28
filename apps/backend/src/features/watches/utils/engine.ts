@@ -20,8 +20,10 @@ import type {
   NoticeButton,
   NoticeKind,
   NoticeTone,
+  Step,
   Verdict,
 } from '@agentlab/core/watch';
+import { answerable } from '@agentlab/core/watch-rules';
 import { commandCheck, UNWRITTEN, vetted } from './commands.ts';
 import { commandsOf, leftStepsOf, openStepsOf, withAsked, withManual } from './owner-steps.ts';
 import { repoFolder } from '@agentlab/core/docket-repo';
@@ -60,6 +62,7 @@ import * as prompts from './prompts.ts';
 import { prDiff, prInfo, releaseSeen, SignalRefused, type Gh, type PrInfo } from './release.ts';
 import type { Adopted } from '../fix.machine.ts';
 import {
+  Acted,
   AdoptReview,
   checkSchema,
   type CheckOut,
@@ -89,6 +92,7 @@ export const CAPS = {
   exploreMs: 15 * MINUTE_MS,
   checkMs: 5 * MINUTE_MS,
   wakeMs: 10 * MINUTE_MS,
+  decisionMs: 30 * MINUTE_MS, // acting on the owner's answer
   reviewMs: HOUR_MS,
   oldFixMs: 45 * MINUTE_MS, // a fix sent to its watch's chat before runs made them
 };
@@ -118,6 +122,7 @@ export type JobName =
   | 'watch-merge'
   | 'watch-end'
   | 'watch-investigate'
+  | 'watch-decision'
   | 'watch-signin-follow';
 
 // The queue as the steps use it (jobs.ts puts BullMQ behind it; job ids make a step sent twice one job).
@@ -974,10 +979,22 @@ function tellReleased(d: WatchDeps, w: store.WatchRow): void {
   const text = prompts.say.released(w);
   if (!steps.length) store.notify(d, w.id, 'released', text);
   else
-    store.notify(d, w.id, 'released', text, [], {
+    store.notify(d, w.id, 'released', text, decideButtons(steps), {
       owner: prompts.say.releasedAsks(w, steps, d.ctx.now()),
       tone: 'ask',
     });
+}
+
+// A notice's buttons for the one decision it asks, the recommended option first; several are answered on the hub.
+function decideButtons(steps: Step[]): NoticeButton[] {
+  const [step, ...more] = steps.filter((s) => s.decision);
+  if (!step?.decision || more.length) return [];
+  return step.decision.options.map((o) => ({
+    action: 'decide',
+    label: prompts.chatText(o.label, 40),
+    hit: step.id,
+    seen: o.label,
+  }));
 }
 
 // A watch that ends: the owner's words lead with the steps nobody marked done, so none is lost with it.
@@ -1781,7 +1798,7 @@ function tellCause(d: WatchDeps, id: string, group: Judged[]): void {
   const about = { steps, idle, happened: lead.t.happened, also, verdict, fixedBy: lead.fixedBy };
   const owner = prompts.ownerWords(w, ownerHit(d, lead.hit), about, d.ctx.now());
   const others = rest.map((g) => chatHit(d, g.hit));
-  tellHit(d, lead.hit, 'hit', (h) => say(w, h, h.title ? also : others), { owner });
+  tellHit(d, lead.hit, 'hit', (h) => say(w, h, h.title ? also : others), { owner, buttons: decideButtons(steps) });
 }
 
 // A host's registrable domain on the public suffix list ("logs.example.co.uk" -> "example.co.uk"), '' when it has none
@@ -2517,6 +2534,82 @@ async function carryOut(
   return kind === 'plan' ? reply(true) : reply(true, 'Go on as you propose.');
 }
 
+function patchStep(d: store.Store, watchId: string, stepId: string, change: Partial<Step>): void {
+  store.patchSteps(d, watchId, (steps) => steps.map((s) => (s.id === stepId ? { ...s, ...change } : s)));
+}
+
+// The step while it still waits for this answer: taken back or answered again, there is nothing to do.
+function answeredStep(d: store.Store, watchId: string, stepId: string, at: number): Step | undefined {
+  const step = store.watchRow(d, watchId)?.context.steps.find((s) => s.id === stepId);
+  return step?.doneAt === at && step.answer?.state === 'doing' ? step : undefined;
+}
+
+// How acting on an answer ended, kept on the step and told to the owner.
+function acted(d: store.Store, watchId: string, step: Step, done: boolean, result: string): void {
+  const answer = step.answer;
+  if (!answer) return;
+  patchStep(d, watchId, step.id, { answer: { ...answer, state: done ? 'done' : 'failed', result } });
+  const w = must(d, watchId);
+  store.log(d, watchId, 'the agent', `${done ? 'done' : 'couldn’t do'} "${answer.choice}": ${result}`.slice(0, 300));
+  if (w.state === 'stopped') return;
+  store.notify(d, watchId, 'fix', prompts.say.answered(w, step.text, result, done), [], {
+    tone: done ? 'good' : 'warn',
+  });
+}
+
+// The owner's answer to a step, acted on in the watch's chat: one job each, so it outlives a restart.
+export async function decision(
+  d: WatchDeps,
+  data: { watchId: string; stepId: string; at: number } & StepData,
+  checkpoint: Checkpoint,
+): Promise<void> {
+  const { watchId, stepId, at } = data;
+  const step = answeredStep(d, watchId, stepId, at);
+  if (!step) return;
+  const stoppedWhy = 'The watch was stopped before it was done.';
+  if (must(d, watchId).state === 'stopped') {
+    acted(d, watchId, step, false, stoppedWhy);
+    return;
+  }
+  const file = join(folder(d, watchId), `decision-${Bun.hash(`${stepId}/${at}`).toString(36)}.json`);
+  const got = await aloneInChat(d, watchId, async () => {
+    let sinceMs = data.sinceMs ?? d.ctx.now();
+    if (!data.sent) {
+      const held = await d.pausedUntil();
+      if (held && held > d.ctx.now()) await limitLater(d, watchId, held);
+      const w = await liveChat(d, watchId);
+      d.files.remove(file);
+      const record = writeRecord(d, folder(d, watchId), w);
+      const url = hubOf(d.ctx, watchId);
+      const told = await tellStandard(d, w, prompts.decisionPrompt({ watch: w, step, record, handover: file, url }));
+      if ('error' in told) throw new Error(told.error);
+      if (step.answer) patchStep(d, watchId, stepId, { answer: { ...step.answer, sent: true } });
+      sinceMs = d.ctx.now();
+      await checkpoint({ sent: true, sinceMs });
+    }
+    return awaitFile(d, must(d, watchId).thread, file, {
+      watchId,
+      sinceMs,
+      capMs: CAPS.decisionMs,
+      reminded: Boolean(data.reminded),
+      retried: Boolean(data.retried),
+      checkpoint,
+      what: 'what you did about their answer',
+    });
+  });
+  const now = answeredStep(d, watchId, stepId, at);
+  if (!now) return;
+  if (got === STOPPED) acted(d, watchId, now, false, stoppedWhy);
+  else {
+    const said = Acted.safeParse(got);
+    if (said.success && said.data.result) acted(d, watchId, now, said.data.done, said.data.result);
+    else acted(d, watchId, now, false, `${whyOf(got, 'it did not finish in time')}. Open its chat to see.`);
+  }
+  // behind a check running now it waits its turn (beginTurn)
+  if (checking(must(d, watchId)))
+    await d.jobs.add('watch-check', { watchId, now: true }, { id: `check-${watchId}-${Date.now()}` });
+}
+
 // Its watch is over, and follows the run no more: one whose fix only waits for the merge stays, its card asking the
 // owner; any other stops, as does one the owner said "Not now" to.
 async function letGo(d: WatchDeps, hit: store.HitRow): Promise<void> {
@@ -2996,6 +3089,11 @@ export async function jobFailed(
     case 'watch-merge':
       mergeFailed(d, w, hitId, detail, false);
       break;
+    case 'watch-decision': {
+      const step = answeredStep(d, w.id, String(data['stepId']), Number(data['at']));
+      if (step) acted(d, w.id, step, false, `It failed: ${detail}`);
+      break;
+    }
     case 'watch-review': {
       // a look that failed (T3 or GitHub down): the next one reads the same
       const hit = store.hitRow(d, hitId);
@@ -3209,13 +3307,46 @@ export async function act(d: WatchDeps, input: ActInput): Promise<string> {
       if (input.undo ? !step.doneAt : step.doneAt)
         refused(input.undo ? 'That step is not done.' : 'That step is already done.');
       const done = input.undo ? { doneAt: 0, doneBy: '' } : { doneAt: d.ctx.now(), doneBy: by };
-      store.patchSteps(d, w.id, (steps) => steps.map((s) => (s.id === step.id ? { ...s, ...done } : s)));
-      store.log(d, w.id, by, `${input.undo ? 'took back that they did' : 'marked done'}: ${step.text}`);
-      if (input.undo) return 'Not done yet.';
+      store.patchSteps(d, w.id, (steps) =>
+        steps.map((s) => {
+          if (s.id !== step.id) return s;
+          const { answer: _taken, ...rest } = s;
+          return { ...(input.undo ? rest : s), ...done };
+        }),
+      );
+      // a chat still acting on the answer taken back is stopped
+      if (input.undo && step.answer?.state === 'doing' && step.answer.sent && w.thread)
+        await d.chats.stop(w.thread).catch(() => undefined);
+      const undone = step.answer ? 'took back their answer to' : 'took back that they did';
+      store.log(d, w.id, by, `${input.undo ? undone : 'marked done'}: ${step.text}`);
+      if (input.undo) return step.answer ? 'Answer it again.' : 'Not done yet.';
       if (!checking(w)) return 'Marked done.';
       // behind a check running now it waits its turn (beginTurn)
       await d.jobs.add('watch-check', { watchId: w.id, now: true }, { id: `check-${w.id}-${Date.now()}` });
       return 'Marked done: checking for it now.';
+    }
+    case 'decide': {
+      const step = w.context.steps.find((s) => s.id === input.step);
+      if (!step) throw refuse(404, 'No such step.');
+      if (watchOver(w.state)) refused('The watch is over.');
+      if (step.doneAt) refused('That step is already answered.');
+      if (!answerable(step)) refused('It has a command to run: mark it done instead.');
+      const picked = step.decision?.options.find((o) => o.label === input.option);
+      if (input.option !== undefined && !picked) refused('This changed since you saw it: look at it again.');
+      const choice = picked?.label ?? input.text;
+      if (!choice) throw refuse(400, 'Say what you want done.');
+      const work = picked?.work ?? true;
+      const at = d.ctx.now();
+      const answer = { choice, own: !picked, state: work ? 'doing' : 'closed', result: '', sent: false } as const;
+      patchStep(d, w.id, step.id, { doneAt: at, doneBy: by, answer });
+      store.log(d, w.id, by, `answered "${choice}": ${step.text}`.slice(0, 300));
+      if (!work) return `Answered: ${choice}.`;
+      await d.jobs.add(
+        'watch-decision',
+        { watchId: w.id, stepId: step.id, at },
+        { id: `decision-${safeId(w.id)}-${step.id}-${at}` },
+      );
+      return `Answered: ${choice}. Doing it now.`;
     }
     case 'confirm': {
       if (w.context.need?.kind !== 'confirm') refused('Nothing to approve.');
