@@ -1463,7 +1463,7 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   phone of its own (`android-emulator take`/`give`), so several chats can test at once: as many as free memory inside
   the container's limit (about 7 GB a phone, some kept back) and its CPUs (about 4 a phone) allow, measured at each
   take; a phone nobody drives for 30 minutes is taken back, and native builds queue (`build-lock`). It has 45 minutes
-  of its own. T3 carries no file back from a linked machine, so its pictures come as small WebP files in base64 in its
+  of its own once the app is on its phone; a native build before that takes the time it needs. T3 carries no file back from a linked machine, so its pictures come as small WebP files in base64 in its
   report; the lead reads them from its own T3 database (never retyping them) and checks each sha256. The working
   machine is noted in the repository's QA kit README.
 - **QA kits** (`apps/backend/src/features/qa-kits`; contract `packages/platform/src/review/kit.ts`). A repository's kit
