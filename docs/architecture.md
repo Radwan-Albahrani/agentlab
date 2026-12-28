@@ -1435,7 +1435,9 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   nor the companion reviews an unchanged head again (the owner asking for a review still gets one). The run's own review
   chat covers the commit the PR had when the review began (recorded then, and when the chat is told to look again): a
   push during the review means the new commit is reviewed, and a GitHub that does not answer then holds nothing. A
-  companion's review names its own commit. A verdict with no commit never lets a merge through. A run a watch follows
+  companion's review names its own commit. With a companion every round of review is handed to it first; the run's own
+  chat, with the same brief, does only a round the companion refused or was late for. A verdict with no commit never lets
+  a merge through. A run a watch follows
   keeps what it asks off its card until the watch passes it on; one the watch lets go says everything on its card from
   then on, until a Resume has the watch take it back.
 - **A PR asked for again, and who may stop its reviews** (`apps/backend/src/features/reviews`). Nothing starts a review

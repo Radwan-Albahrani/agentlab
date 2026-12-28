@@ -29,8 +29,19 @@ export function jobIdOf(id: string): string {
 export async function tick(): Promise<void> {
   for (const { state, ...item } of await t3.handovers()) {
     if (state === 'withdrawn') await withdrawn(item);
-    else await jobs.enqueue(handoverJob, item, { jobId: jobIdOf(item.id) });
+    else {
+      if (state === 'open') await forgetEnded(item.id);
+      await jobs.enqueue(handoverJob, item, { jobId: jobIdOf(item.id) });
+    }
   }
+}
+
+// A hand-over made again keeps its id (its owner stopped the review, then had the run go on): the job that ended with the
+// first one is removed, else the queue takes the new one for it and nobody reviews.
+async function forgetEnded(id: string): Promise<void> {
+  if (!jobs.queues().length) return;
+  const job = await jobs.queue(HANDOVERS_QUEUE).getJob(jobIdOf(id));
+  if (job?.finishedOn) await job.remove();
 }
 
 // The review of a hand-over the run withdrew: dropped while it waits to start (with the job that follows it), stopped

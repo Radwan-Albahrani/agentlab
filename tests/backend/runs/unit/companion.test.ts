@@ -71,6 +71,21 @@ describe('with a companion', () => {
     expect(w.stage()).toBe('merge_ok');
   });
 
+  test("after a review the agent did itself, the next round is the companion's again", async () => {
+    const w = await world();
+    await toReview(w);
+    companion(w, 'run1-a1-r0-review', { type: 'refuse' }, { problem: 'it was restarting' });
+    await w.look();
+    w.hand('t2', 'review.json', { verdict: 'changes', summary: 'one bug', findings: [{ title: 'a bug' }] });
+    await w.look();
+    expect(w.stage()).toBe('fixing');
+    w.hand('t1', 'card.json', { pr: 'acme/app#12', fixed: true });
+    await w.look();
+    expect(w.facts()?.reviewBy).toBe('companion');
+    expect(handed(w).at(-1)).toMatchObject({ id: 'run1-a1-r1-review', state: 'open' });
+    expect(w.t3.chats).toHaveLength(2); // its own review chat is not asked again
+  });
+
   test('one that never picks it up (down or stuck) leaves it to the agent after the pickup window', async () => {
     const w = await windowed();
     await toReview(w);
