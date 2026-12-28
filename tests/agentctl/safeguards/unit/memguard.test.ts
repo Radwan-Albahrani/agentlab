@@ -149,11 +149,12 @@ describe('the per-job cap', () => {
       addProcess({ pid: 10, sid: 10, gb: 8 });
       addProcess({ pid: 20, sid: 20, gb: 7 });
     };
-    const available = (gb: number): void =>
+    const available = (gb: number): void => {
       writeFileSync(
         join(proc(), 'meminfo'),
         `MemTotal: ${32 * 1024 * 1024} kB\nMemAvailable: ${gb * 1024 * 1024} kB\n`,
       );
+    };
 
     test('leaves a big job alone while there is room; a set size is a hard limit', () => {
       group(AGENT, { current: 15 * GIB });
