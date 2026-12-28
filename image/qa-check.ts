@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { inspect } from 'node:util';
@@ -10,13 +11,14 @@ import type { Browser, BrowserContext, Locator, Page } from 'playwright';
 import type { pace as setPace } from './qa-clock.ts';
 import { grids, SHEET_WIDTH, type Picture } from './qa-plan.ts';
 
-const AT = 3; // checks at once: more pages than that in one Chrome only wait for each other
+const MOST_AT = 3; // checks at once: more pages than that in one Chrome only wait for each other
+const AT = Math.min(MOST_AT, availableParallelism()); // fewer on a container capped below that
 const KEPT = 6; // open pages, the ones kept for the next run included
 const LIMIT_MS = 30_000; // for one check
 const WAIT_MS = 10_000; // the most a script waits for something on its page
 const QUIET_MS = LIMIT_MS * 2; // a page a check opened itself that went nowhere for this long is left over: no check takes longer
 const FEW = 3; // failures that are always run again: more than that and than half of all is a mistake in the file
-const ROW = AT * 2 - 1; // failures in a row, none passing between them, that stop a run: the rest would only sit out its limits
+const ROW = MOST_AT * 2 - 1; // failures in a row, none passing between them, that stop a run: the rest would only sit out its limits
 const STUCK_MS = 1000; // for a check whose pages were closed to fail
 const REST_MS = 3000; // the longest wait for a page to come to rest
 const OFFERS = 700; // characters of what a page has to click, beside a check that did not find its own
@@ -558,7 +560,7 @@ export async function runChecks(
       } else {
         row++;
         // with one round left there is nothing to save
-        if (row >= ROW && waiting.length > AT && !whole) stop = true;
+        if (row >= ROW && waiting.length > MOST_AT && !whole) stop = true;
         // a second try would only wait as long again; a run of the unchanged file gives it one
         if (!first.unfound) log(`       ${next.name} (${next.app}) failed once: ${first.said}`);
         // one that stays open has its own line beside what the page had

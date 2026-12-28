@@ -253,6 +253,9 @@ Heavy commands (installs, builds, tests) pass through the throttle shim (`thrott
 long it waited and ran, what held it longest, whether it ran because the max wait passed), and a wait over 10 s is said
 on stderr before the command's output.
 
+Jobs run at nice 19 so T3 (nice 10) stays quick: what a chat's tool commands start (`load-env.sh`, in the same shells
+that get the RTK wrappers), every Chrome (`chrome-gpu`), the Docker engine and the emulator (`supervisord.conf`).
+
 ## Environment
 
 | Variable                                                                                      | Set by             | Meaning                                                                                                            |

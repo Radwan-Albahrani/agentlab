@@ -28,6 +28,7 @@ export const HOLD_REASONS = [
   'agent memory',
   'memory pressure',
   'disk pressure',
+  'processor pressure',
   'the gap between starts',
   'a first run of the same command',
   'its turn',

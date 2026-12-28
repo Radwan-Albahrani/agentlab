@@ -59,12 +59,17 @@ page_ended() { echo "qa-browser: the step ran over ${limit} s, so its page was c
 [[ "${mode}" != shots ]] || limit=900 # a big plan is many pages, each loaded once
 # one set of slots for all scripts, whichever port they ask for: a second Chrome does not bring more processors
 slot=${QA_BROWSER_SLOT:-/tmp/qa-browser.slot}
-slots=${QA_BROWSER_SLOTS:-$(($(nproc) / 2))}
+# the processors this container may use: nproc counts the host's, the container's cap is in cpu.max
+cores=$(nproc)
+if read -r quota period 2>/dev/null <"${QA_BROWSER_CPU_MAX:-/sys/fs/cgroup/cpu.max}" && [[ ${quota} != max ]]; then
+  ((quota / period >= cores)) || cores=$((quota < period ? 1 : quota / period))
+fi
+slots=${QA_BROWSER_SLOTS:-$((cores / 2))}
 ((slots > 1)) || slots=2
-max=${QA_BROWSER_MAX:-$(nproc)}
+max=${QA_BROWSER_MAX:-${cores}}
 # steps on pages that are open already take turns among themselves, one per processor: they never wait for a page to load
 if [[ "${mode}" == page && -S "${QA_PAGE_DIR:-/tmp/qa-page}/${3:-}.sock" ]]; then
-  slot+=-step slots=${QA_PAGE_STEPS:-$(nproc)} max=0
+  slot+=-step slots=${QA_PAGE_STEPS:-${cores}} max=0
 fi
 # processor ticks so far, a hundredth of a second of one processor each: idle ones (0 where /proc/stat is hidden)
 idle_ticks() { awk 'NR == 1 { print $5 }' "${QA_BROWSER_STAT:-/proc/stat}" 2>/dev/null || echo 0; }

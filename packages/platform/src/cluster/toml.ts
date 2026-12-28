@@ -307,7 +307,10 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     service_memory: '2g',
     agent_pids: 16384,
     job_memory: 'auto',
+    agents_cpu_weight: 20,
+    host_cpu_reserve: 'auto',
     throttle_io_psi_max: 25,
+    throttle_cpu_psi_max: 80,
   },
   android: { enabled: false, system_image: 'system-images;android-35;google_apis;x86_64' },
   gpu: { enabled: false }, // true lets agents' Chrome draw on the PC's graphics card (WSL only)
@@ -478,6 +481,13 @@ export function reserved(reserveText: string, total: number): number {
   return reserveText.endsWith('%')
     ? Math.floor((total * Number(reserveText.slice(0, -1))) / 100)
     : sizeBytes(reserveText);
+}
+
+// agentlab.slice's CPUQuota on a host of `cores` CPUs ('' for none): all but [limits] host_cpu_reserve, at least one CPU.
+// "auto" keeps one CPU for the host where it has 4 or more.
+export function poolCpuQuota(reserveText: string, cores: number): string {
+  const kept = reserveText === 'auto' ? Number(cores >= 4) : Number(reserveText);
+  return kept > 0 ? `${Math.round(Math.max(1, cores - kept) * 100)}%` : '';
 }
 
 // [limits] total_memory; "auto" is this host's RAM minus host_reserve ("auto": 15% of it, at least 8 GiB)
@@ -1296,6 +1306,18 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   const jobMemory = job === 'auto' || job === '0' ? job : size(limits['job_memory'], '[limits] job_memory', problems);
   const psi = limits['throttle_io_psi_max'];
   if (!isNumber(psi) || psi <= 0 || psi > 100) problems.push('[limits] throttle_io_psi_max must be a percentage');
+  const cpuPsi = limits['throttle_cpu_psi_max'];
+  if (!isNumber(cpuPsi) || cpuPsi <= 0 || cpuPsi > 100) {
+    problems.push('[limits] throttle_cpu_psi_max must be a percentage');
+  }
+  const cpuWeight = limits['agents_cpu_weight'];
+  if (!isInt(cpuWeight) || cpuWeight < 1 || cpuWeight > 10_000) {
+    problems.push('[limits] agents_cpu_weight must be a whole number from 1 to 10000');
+  }
+  const cpuReserve = String(limits['host_cpu_reserve']).trim().toLowerCase();
+  if (cpuReserve !== 'auto' && !/^\d+(\.\d+)?$/.test(cpuReserve)) {
+    problems.push('[limits] host_cpu_reserve must be a number of CPUs, "0" for none, or "auto"');
+  }
   const secrets = `${data}/secrets`;
   const apiToken = str(cloudflare['api_token_file']) || `${secrets}/cloudflare-api.token`;
   const acmeToken = str(cloudflare['acme_token_file']) || apiToken;
@@ -1400,7 +1422,14 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       service_memory: serviceMemory,
       agent_pids: agentPids as number,
       job_memory: jobMemory,
-      throttle: { agent_gb: gb(defaultMemory), pool_gb: gb(total), io_psi_max: psi as number },
+      agents_cpu_weight: cpuWeight as number,
+      host_cpu_reserve: cpuReserve,
+      throttle: {
+        agent_gb: gb(defaultMemory),
+        pool_gb: gb(total),
+        io_psi_max: psi as number,
+        cpu_psi_max: cpuPsi as number,
+      },
     },
     android: { enabled: Boolean(android['enabled']), system_image: str(android['system_image']) },
     gpu: { enabled: gpu['enabled'] === true },

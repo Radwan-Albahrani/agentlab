@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { createServer, request } from 'node:http';
 import { createRequire } from 'node:module';
 import { createServer as listen, type AddressInfo } from 'node:net';
-import { homedir } from 'node:os';
+import { availableParallelism, homedir } from 'node:os';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
 import type { Browser, BrowserContextOptions, chromium, Locator, Page } from 'playwright';
@@ -32,7 +32,7 @@ and looking end up the same. Only for a claim that measures time or is about a d
 failure: \`await pace(page, 1)\`, and \`pace(page, ${RATE})\` after it.
 Another address of the same app: \`await go(page, '/?id=7', page.getByText('Tree 7'))\` moves there without loading, 4 times
 as fast, and waits for what only that address shows; it loads the address when that does not come up.
-The same check over many cases that each need a load: \`return sweep(page, cases, async (tab, item) => { ... })\` hands them out to 3 tabs side by
+The same check over many cases that each need a load: \`return sweep(page, cases, async (tab, item) => { ... })\` hands them out to up to 3 tabs side by
 side, signed in like page but with a storage of their own, and gives the answers in order; a case that fails says so in
 its place. fn loads the tab. Options: { at: tabs, ready: async (tab) => { mocks }, locale, colorScheme, ... }. Cases that
 differ only in width are one case: load once, then tab.setViewportSize for each.
@@ -106,7 +106,7 @@ async function sweep<T, R>(
   page: Page,
   items: readonly T[],
   fn: (tab: Page, item: T) => Promise<R>,
-  { at = 3, ready, ...options }: SweepOptions = {},
+  { at = Math.min(3, availableParallelism()), ready, ...options }: SweepOptions = {},
 ): Promise<(R | string)[]> {
   const browser = page.context().browser();
   if (!browser) throw new Error('the page has no browser');

@@ -2,6 +2,8 @@
 import { Context, Effect, Layer } from 'effect';
 import { shortName, shortVersion } from '@agentlab/platform/utils/text';
 import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { cpus } from 'node:os';
+import { poolCpuQuota } from '@agentlab/platform/cluster';
 import type { Cluster } from '@/core/config.ts';
 import { Lock, type LockApi } from '@/core/lock.ts';
 import { LOCK, sizeBytes, Util, type UtilApi } from '@/core/util.ts';
@@ -47,6 +49,24 @@ export class DoctorSafeguardsService extends Context.Service<DoctorSafeguardsSer
   'agentlab/doctor/DoctorSafeguardsService',
 ) {
   static make(util: UtilApi, probe: DoctorProbe, lock: LockApi, upgrades: Deps): DoctorSafeguards {
+    // what agentlab.slice gets of the CPUs, as the kernel has it (a `set-property` by hand shows here)
+    const sliceCpu = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
+      Effect.gen(function* weighing() {
+        const weight = (yield* probe.read('/sys/fs/cgroup/agentlab.slice/cpu.weight'))?.trim();
+        const max = yield* probe.read('/sys/fs/cgroup/agentlab.slice/cpu.max');
+        if (!weight || !max) return; // no slice: the `slice` check says so
+        const [quota = '', period = ''] = max.trim().split(' ');
+        const got = quota === 'max' ? '' : `${Math.round((Number(quota) / Number(period)) * 100)}%`;
+        const want = poolCpuQuota(cfg.limits.host_cpu_reserve, cpus().length);
+        c.add(
+          'slice-cpu',
+          weight === String(cfg.limits.agents_cpu_weight) && got === want,
+          `agentlab.slice CPU weight ${weight} and quota ${got || 'none'} (wanted ${cfg.limits.agents_cpu_weight}, ${want || 'none'}): the host's services come first`,
+          'agentctl apply',
+          'warning',
+        );
+      });
+
     const zram = (c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* swapping() {
         const ours = yield* probe.active(`${guards.ZRAM}.service`);
@@ -133,6 +153,7 @@ export class DoctorSafeguardsService extends Context.Service<DoctorSafeguardsSer
           'agentctl apply',
           'warning',
         );
+        yield* sliceCpu(cfg, c);
         yield* zram(c);
         yield* diskGuards(cfg, c);
         if (yield* probe.isWsl) {

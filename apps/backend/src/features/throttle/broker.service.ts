@@ -9,7 +9,7 @@ import { ThrottlePeaksService } from './peaks.service.ts';
 import { ThrottleSpoolService } from './spool.service.ts';
 import { homes } from './utils/homes.ts';
 import { isLight, toAdmit, type MemoryUse, type ThrottleJob } from './utils/scheduler.ts';
-import { IO_PRESSURE_DEFAULT, STALE_MS } from './utils/settings.ts';
+import { CPU_PRESSURE_DEFAULT, IO_PRESSURE_DEFAULT, STALE_MS } from './utils/settings.ts';
 import * as spool from './utils/spool.ts';
 import { DAEMON_TOOLS } from './utils/throttle-run.ts';
 
@@ -54,14 +54,15 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
       Effect.gen(function* admitting() {
         const agents = new Map<string, MemoryUse | undefined>();
         for (const agent of folders.keys()) agents.set(agent, yield* facts.agent(agent, homes(cfg)));
-        const ioMax = cfg.limits.throttle.io_psi_max || IO_PRESSURE_DEFAULT;
         const admitted = toAdmit(
           jobs,
           yield* facts.pool,
           agents,
-          yield* facts.memoryPressure,
-          yield* facts.ioPressure,
-          ioMax,
+          { memory: yield* facts.memoryPressure, io: yield* facts.ioPressure, cpu: yield* facts.cpuPressure },
+          {
+            io: cfg.limits.throttle.io_psi_max || IO_PRESSURE_DEFAULT,
+            cpu: cfg.limits.throttle.cpu_psi_max || CPU_PRESSURE_DEFAULT,
+          },
           Date.now() - lastStart,
         );
         for (const job of admitted) {

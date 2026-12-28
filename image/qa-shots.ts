@@ -185,7 +185,8 @@ async function main(file: string): Promise<void> {
         const context = await open(url, v);
         for (const [name, p] of pages) jobs.push(() => visit(context, app, url, variant, name, p));
       }
-    const atOnce = (loadavg()[0] ?? 0) > availableParallelism() * 3 ? 2 : 4;
+    // availableParallelism counts the container's CPU cap
+    const atOnce = Math.min((loadavg()[0] ?? 0) > availableParallelism() * 3 ? 2 : 4, availableParallelism());
     await Promise.all(
       Array.from({ length: atOnce }, async () => {
         for (let job = jobs.shift(); job; job = jobs.shift()) await job();

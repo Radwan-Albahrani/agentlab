@@ -3,7 +3,9 @@
 // of units of its own, with systemctl, journalctl and sleep faked in a folder on PATH.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpus } from 'node:os';
 import { join } from 'node:path';
+import { poolCpuQuota } from '@agentlab/platform/cluster';
 import { pathsOf } from '#backend/src/core/utils/host-settings.ts';
 import { REPO } from '#agentctl/src/core/util.ts';
 import { stepVars } from '#agentctl/src/features/setup/utils/install.ts';
@@ -106,6 +108,33 @@ describe('the memory pool of the agents', () => {
     const bytes = (key: string): number => Number(slice.get(key));
     expect(bytes('MemoryHigh') / bytes('MemoryMax')).toBeCloseTo(0.98, 3);
     expect(bytes('MemorySwapMax') / bytes('MemoryMax')).toBeCloseTo(1 / 6, 3);
+  });
+
+  const slice = (limits = ''): Map<string, string> => {
+    expect(runUnits(cluster(`${tmp}/data`, limits && `\n[limits]\n${limits}\n`)).rc).toBe(0);
+    return directives(readFileSync(join(tmp, 'units', 'agentlab.slice'), 'utf8'));
+  };
+
+  test("weighs less than the host's slices and leaves them a CPU, both as [limits] says", () => {
+    const by = slice();
+    expect(by.get('CPUWeight')).toBe('20');
+    expect(by.get('CPUQuota')).toBe(poolCpuQuota('auto', cpus().length));
+    const set = slice('agents_cpu_weight = 50\nhost_cpu_reserve = "0"');
+    expect([set.get('CPUWeight'), set.get('CPUQuota')]).toEqual(['50', '']);
+  });
+
+  test('keeps a CPU for the host from 4 CPUs on, or as many as it is told, and never takes the last', () => {
+    expect([2, 3, 4, 6, 64].map((n) => poolCpuQuota('auto', n))).toEqual(['', '', '300%', '500%', '6300%']);
+    expect(['0', '2', '1.5', '8'].map((r) => poolCpuQuota(r, 6))).toEqual(['', '400%', '450%', '100%']);
+  });
+
+  test('takes a config without the CPU keys, and names a bad one', () => {
+    const { limits } = cluster();
+    expect([limits.agents_cpu_weight, limits.host_cpu_reserve, limits.throttle.cpu_psi_max]).toEqual([20, 'auto', 80]);
+    expect(cluster(`${tmp}/data`, '\n[limits]\nhost_cpu_reserve = 2\n').limits.host_cpu_reserve).toBe('2');
+    for (const bad of ['agents_cpu_weight = 0', 'host_cpu_reserve = "one"', 'throttle_cpu_psi_max = 101']) {
+      expect(() => cluster(`${tmp}/data`, `\n[limits]\n${bad}\n`)).toThrow(bad.split(' ')[0]);
+    }
   });
 });
 

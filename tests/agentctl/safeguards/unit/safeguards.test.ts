@@ -366,6 +366,19 @@ test('the reservation replaces the set-property drop-in with agentlab’s and ap
   expect(calls).toEqual([]);
 });
 
+test("a set-property CPUWeight on the agents' slice goes, so the unit's own weight applies", async () => {
+  const { calls, files, plan, service } = hostWith({ timer: true });
+  await Effect.runPromise(service.ensureSliceWeight(plan(false)));
+  expect(calls).toEqual([]);
+  writeFileSync(files.handSliceWeight, '[Slice]\nCPUWeight=100\n');
+  await Effect.runPromise(service.ensureSliceWeight(plan(true)));
+  expect(existsSync(files.handSliceWeight)).toBe(true);
+  expect(OUT.changes.at(-1)).toMatchObject({ done: false });
+  await Effect.runPromise(service.ensureSliceWeight(plan(false)));
+  expect(existsSync(files.handSliceWeight)).toBe(false);
+  expect(calls).toEqual([['systemctl', 'daemon-reload']]);
+});
+
 test('a Linux host gets the watchdog (softdog without a device); WSL is left to the Windows watchdog', async () => {
   const { calls, files, plan, service } = hostWith({ timer: true, watchdog: false });
   await Effect.runPromise(service.ensureWatchdog(plan(false), true));
@@ -390,7 +403,7 @@ test('doctor checks each safeguard and the nightly backups', async () => {
     data,
     backups: { enabled: true, keep_days: 14, time: '03:30' },
     storage: { budget: '100G' },
-    limits: { job_memory: 'auto' },
+    limits: { job_memory: 'auto', agents_cpu_weight: 20, host_cpu_reserve: '0' },
   } as unknown as Cluster;
   const seen: Record<string, string> = {
     [guards.files.script]: guards.script(c),
@@ -403,6 +416,8 @@ test('doctor checks each safeguard and the nightly backups', async () => {
     '/proc/swaps': 'Filename Type Size Used Priority\n/dev/zram0 partition 8388604 286244 100\n',
     '/sys/block/zram0/comp_algorithm': 'lzo [lzo-rle] zstd\n',
     '/sys/block/zram0/mm_stat': '283291648 86775968 93200384 0 1572605952 607 111881 365 56587\n',
+    '/sys/fs/cgroup/agentlab.slice/cpu.weight': '20\n',
+    '/sys/fs/cgroup/agentlab.slice/cpu.max': 'max 100000\n',
   };
   const { safeguards, storage } = doctorWith({
     util: { isRoot: Effect.succeed(true) },
@@ -421,6 +436,7 @@ test('doctor checks each safeguard and the nightly backups', async () => {
     'autoheal',
     'memguard',
     'services-reserve',
+    'slice-cpu',
     'zram',
     'journald',
     'buildkit-gc',
