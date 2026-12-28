@@ -274,7 +274,7 @@ const OWNERS: ReadonlySet<PipelineEvent['type']> = new Set([
   'nudged',
   'plan_answer',
   'answered',
-  'steered',
+  'told',
   'resumed',
   'merge_answer',
 ]);
@@ -317,7 +317,8 @@ function owedRows(
     }
     const text = messageOf(d, runId, run, e);
     if (text === undefined) return [row(e)];
-    const thread = chatOf(run);
+    // a comment after the hand-over is the work chat's, whatever chat the stage runs
+    const thread = e.effect === 'steer' ? run.chats.work : chatOf(run);
     if (!thread) return [];
     const turn = turnStep(restoreTurn(run.facts.turns[thread]), { type: asked ? 'nudge' : 'owe', key });
     if (!turn) return []; // its owner stopped the chat: the run sends nothing there by itself

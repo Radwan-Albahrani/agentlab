@@ -49,6 +49,7 @@ import type { GitHubFailed, IssueGone, LinkDown, T3Unreachable } from '@/feature
 import { issueOf } from './issue.ts';
 import { handled, set } from './log.ts';
 import { fail } from './owner-events.ts';
+import { handedNow, ownerTalk } from './talk.ts';
 import { earlier } from './resume.ts';
 import { Deps, locked, nowMs, prState, T3, type Link, type Services } from '@/features/runs/utils/services.ts';
 import { apply, load, note, patch } from './moves.ts';
@@ -56,6 +57,7 @@ import { apply, load, note, patch } from './moves.ts';
 export const HELD_LOOK_MS = 60_000; // a held run looks for its chat running again this often (a cheap read)
 const OWNER_LOOK_MS = 5 * 60_000; // a run waiting on its owner's answer looks again this often (their call kicks it)
 const MERGE_LOOK_MS = 60_000; // a PR waiting to merge is looked at this often
+const MERGE_WAITS = 'The merge waits until your chat is done with what you said.';
 const REVIEW_STOPPED_TEXT =
   'You stopped the review, so Docket left it alone. Nudge it to have it reviewed again, or stop the run.';
 
@@ -94,12 +96,12 @@ function ticked(d: PipelineDeps, runId: string, run: Loaded): Look {
     case 'fixing':
     case 'reviewing':
       return chatStage(d, runId, run);
-    case 'pr_open':
-      return Effect.succeed(d.pollMs); // its prReady effect moves it on
+    case 'pr_open': // its prReady effect moves it on
+      return Effect.as(ownerTalk(runId, run), d.pollMs);
     case 'merge_ok':
-      return mergeOk(runId, run);
+      return mergeOk(d, runId, run);
     case 'merging':
-      return Effect.succeed(MERGE_LOOK_MS);
+      return merging(d, runId, run);
     case 'plan_ok':
       return Effect.succeed(OWNER_LOOK_MS);
     case 'blocked':
@@ -293,7 +295,8 @@ function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
     const until = yield* Effect.promise(() => d.pausedUntil());
     const limit = until !== undefined && until > now ? until : undefined;
     yield* usageWait(runId, run, limit);
-    if (stage === 'reviewing' && (yield* ownerWrote(runId, run))) return d.pollMs;
+    // the review goes on while the owner only talks to the work chat
+    if (stage === 'reviewing' && (yield* ownerTalk(runId, run)) === 'changed') return d.pollMs;
     if (stage === 'reviewing' && run.facts.holding) return yield* holding(d, runId, run);
     if (stage === 'reviewing' && run.facts.reviewBy === 'companion')
       return yield* companionReview(d, runId, run, limit);
@@ -349,7 +352,7 @@ function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
     }
     if (fileThere && (turn.value === 'owner_stopped' || turn.value === 'cut')) {
       // it handed over before the stop or the cut: read like any other (the completion guard checks it is whole)
-      yield* handedOver(d, runId, run, thread, turn.context.run);
+      yield* handedOver(d, runId, run, thread, turn.context.run, saw.worktree);
       return d.pollMs;
     }
     if (turn.value === 'owner_stopped') {
@@ -377,7 +380,7 @@ function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
     yield* waits(runId, run, waiting);
     if (waiting) return d.pollMs;
     if (ranSince) {
-      yield* handedOver(d, runId, run, thread, turn.context.run);
+      yield* handedOver(d, runId, run, thread, turn.context.run, saw.worktree);
       return d.pollMs;
     }
     // the stall watch: a chat that runs (or waits for a message the run owes it) but shows nothing for stallMs
@@ -401,35 +404,6 @@ function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
   });
 }
 
-// The owner wrote in the work chat after it handed its work over (its review goes on, or the merge waits): the run goes
-// back to work and follows that turn; whether they did. A run that came back to its chat first notes where it was.
-function ownerWrote(runId: string, run: Loaded): Effect.Effect<boolean, T3Unreachable, Services> {
-  return Effect.gen(function* ownerWrote() {
-    const thread = run.chats.work;
-    if (!thread) return false;
-    const saw = yield* (yield* T3).turn(thread);
-    const read = run.facts.read[thread];
-    if (read === undefined) {
-      yield* patch(runId, (f) => {
-        f.read[thread] = saw.run;
-      }).pipe(Effect.ignore);
-      return false;
-    }
-    if (saw.gone || !saw.byOwner || saw.run === read) return false;
-    const detail = 'You wrote in its chat: back to work, and reviewed again after';
-    const moved = yield* apply(
-      runId,
-      { type: 'steered', text: '' },
-      { detail },
-      (f) => {
-        Object.assign(f, { note: '', holding: '' });
-      },
-      stageOf(run.snapshot),
-    );
-    return moved !== undefined;
-  });
-}
-
 function fileOf(stage: Stage): string {
   return stage === 'reviewing' ? 'review.json' : 'card.json';
 }
@@ -447,6 +421,7 @@ function handedOver(
   run: Loaded,
   thread: string,
   turnRun: string,
+  worktree: string,
 ): Effect.Effect<void, GitHubFailed, Services> {
   return Effect.gen(function* handedOver() {
     const stage = stageOf(run.snapshot);
@@ -597,8 +572,10 @@ function handedOver(
         return yield* done;
       }
       if (work.outcome !== 'complete') return;
+      const handed = yield* handedNow({ ...run.facts, pr: work.pr }, worktree);
       const change = (f: Facts) => {
         Object.assign(f, { pr: work.pr.url ? work.pr : { ...work.pr, url: f.pr?.url ?? '' }, note: '' });
+        Object.assign(f, { handedOver: handed, talk: false });
         f.branch ||= `docket/${run.dispatch.issue.identifier.toLowerCase()}`;
         if (stage === 'working') Object.assign(f, { handed: 'complete', moved: work.moved });
       };
@@ -669,7 +646,7 @@ function reviewed(
         { detail: clipWords(`New commits during its review: reviewing it again. ${summary}`, RUN_TEXT.detail) },
         (f) => {
           change(f);
-          Object.assign(f, { holding: '' });
+          Object.assign(f, { holding: '', handedOver: null }); // the pushed commits are what is handed over now
           f.review.head = '';
         },
         'reviewing',
@@ -814,9 +791,23 @@ function companionReview(d: PipelineDeps, runId: string, run: Loaded, limit: num
 
 // --- merging ---------------------------------------------------------------------------------------------------------
 
+// The merge effect merges; here the card says when it waits for the chat.
+function merging(d: PipelineDeps, runId: string, run: Loaded): Look {
+  return Effect.gen(function* merging() {
+    const talk = yield* ownerTalk(runId, run);
+    if (talk !== 'busy') return talk === 'quiet' ? MERGE_LOOK_MS : d.pollMs;
+    if (run.facts.note !== MERGE_WAITS) {
+      yield* note(runId, { detail: MERGE_WAITS }, (f) => {
+        f.note = MERGE_WAITS;
+      });
+    }
+    return d.pollMs;
+  });
+}
+
 // An approved PR: merged on GitHub meanwhile, or alone under the low_risk rule; else it waits for the owner's answer
 // (or, under `never`, for them to merge it on GitHub).
-function mergeOk(runId: string, run: Loaded): Look {
+function mergeOk(d: PipelineDeps, runId: string, run: Loaded): Look {
   return Effect.gen(function* mergeOk() {
     const pr = yield* prState(run.facts);
     if (pr?.state === 'MERGED') {
@@ -831,12 +822,16 @@ function mergeOk(runId: string, run: Loaded): Look {
       );
       return MERGE_LOOK_MS;
     }
-    if (yield* ownerWrote(runId, run)) return MERGE_LOOK_MS;
+    // no merge, by itself or for new commits, while the chat is at something the owner said
+    if ((yield* ownerTalk(runId, run)) !== 'quiet') return d.pollMs;
     if (pr?.head && pr.head !== run.facts.review.head) {
       // a change asked in one of its chats goes on: reviewed once that is done, not at each commit
       if ((yield* chatsOf(run)).some((c) => c.runs.going.length)) return MERGE_LOOK_MS;
       const detail = 'New commits since its review: reviewing it again';
-      yield* apply(runId, { type: 'moved' }, { detail }, undefined, 'merge_ok');
+      const fresh: Change = (f) => {
+        f.handedOver = null;
+      };
+      yield* apply(runId, { type: 'moved' }, { detail }, fresh, 'merge_ok');
       return MERGE_LOOK_MS;
     }
     const rule = run.snapshot.context.settings.merge;

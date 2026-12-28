@@ -43,6 +43,9 @@ export const Facts = z.looseObject({
   }),
   // the PR's head when a review last began, and the effect that began it: the commit the agent's own verdict is of
   reviewStart: z.object({ key: z.string(), head: z.string() }),
+  // the work as it was handed over: its worktree's HEAD and uncommitted changes, and the PR's head (null: not read yet)
+  handedOver: z.object({ head: z.string(), dirty: z.array(z.string()), pr: z.string() }).nullable(),
+  talk: z.boolean(), // its owner said something after the hand-over, and the work chat is at it
   unfollowed: z.boolean(), // a followed run its follower let go: its asks reach its card like any other run's
   ci: z.enum(['', 'passing', 'failing', 'running']),
   failing: z.array(z.object({ name: z.string(), url: z.string() })), // the checks that failed when the fix round began

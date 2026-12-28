@@ -64,8 +64,8 @@ export type PipelineEvent =
   | { type: 'question' } // the chat asks the owner something only they can answer
   | { type: 'asked_stronger'; again?: boolean } // the chat asks for a stronger model (again: it has asked before)
   | { type: 'answered'; text?: string }
-  // its owner said something new after the hand-over: the run goes back to work ('' : they wrote it in the chat itself)
-  | { type: 'steered'; text: string }
+  | { type: 'told'; text: string; comment?: string } // its owner commented after the hand-over: the chat reads it
+  | { type: 'steered' } // what its owner said after the hand-over changes the work: the run goes back to it
   | { type: 'went_on' } // the chat asked about handed its file over before its owner answered
   | { type: 'pr_opened' } // the work was handed over whole, with its PR
   | { type: 'handed'; outcome: 'partial' | 'missing'; missing?: string[] } // not whole: sent back, then the owner asked
@@ -100,7 +100,8 @@ export const Effect = z.discriminatedUnion('effect', [
   z.object({ effect: z.literal('planChange'), text: z.string() }),
   z.object({ effect: z.literal('stronger'), again: z.boolean() }), // the chat carries on, on the model it asked for
   z.object({ effect: z.literal('answer'), text: z.string() }), // the owner's answer into the chat that asked
-  z.object({ effect: z.literal('steer'), text: z.string() }), // what the owner said after the hand-over, to its chat
+  // the owner's comment after the hand-over, to its chat
+  z.object({ effect: z.literal('steer'), text: z.string(), comment: z.string().optional() }),
   z.object({ effect: z.literal('endReview') }), // the review that goes on, the companion's or the agent's own chat
   z.object({ effect: z.literal('split') }), // the later parts of a split plan become sub-issues on Docket
   z.object({ effect: z.literal('prReady') }), // the draft PR out of draft
@@ -122,12 +123,17 @@ const owe = (effect: Effect | Owed) => ({ type: 'owe' as const, params: effect }
 // the go-ahead, and the split of a plan that has parts
 const GO_AHEAD = [owe({ effect: 'goAhead' }), owe(({ context }) => (context.split ? { effect: 'split' } : null))];
 const ANSWER = owe(({ event }) => ({ effect: 'answer', text: event.type === 'answered' ? (event.text ?? '') : '' }));
-const STEER = owe(({ event }) =>
-  event.type === 'steered' && event.text ? { effect: 'steer', text: event.text } : null,
-);
-// back to a fix, its rounds counted anew; the change is reviewed like any other before it can merge
+const TOLD = {
+  told: {
+    actions: owe(({ event }) =>
+      event.type === 'told' ? { effect: 'steer', text: event.text, comment: event.comment } : null,
+    ),
+  },
+};
+// a change goes back to a fix, its rounds counted anew; it is reviewed like any other before it can merge
 const STEERED = {
-  steered: { target: 'fixing', actions: ['resetRounds', owe({ effect: 'endReview' }), STEER] },
+  ...TOLD,
+  steered: { target: 'fixing', actions: ['resetRounds', owe({ effect: 'endReview' })] },
 } as const;
 const STOPPABLE = { stop: { target: 'stopping' }, fail: { target: 'failed' } } as const;
 const REQUEUE = { requeue: { target: 'queued', actions: 'nextAttempt' } } as const;
@@ -362,7 +368,8 @@ export const pipeline = setup({
     pr_open: {
       on: {
         review_started: { target: 'reviewing', actions: owe({ effect: 'startReview' }) },
-        steered: { target: 'working', actions: STEER }, // its PR is not out of draft yet: handed over again
+        ...TOLD,
+        steered: { target: 'working' }, // its PR is not out of draft yet: handed over again
         ...STOPPABLE,
       },
     },

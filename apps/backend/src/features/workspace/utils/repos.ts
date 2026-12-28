@@ -10,6 +10,13 @@ export interface Workspace {
   files(folder: string): Promise<string[]>; // the files git tracks there
   holding(folder: string, sha: string, word: string): Promise<string[]>; // the files at a commit that hold the word
   about(folder: string): string; // its README's first lines and its top-level files, for the model
+  checkout(dir: string, since: string): Promise<Checkout | undefined>; // a chat's worktree; undefined: not readable
+}
+
+export interface Checkout {
+  head: string;
+  ahead: boolean; // HEAD has commits `since` has not ('' : not asked)
+  dirty: string[]; // each uncommitted change to a tracked or new file, as "path hash"
 }
 
 export interface Issue {
