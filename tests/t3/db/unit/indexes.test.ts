@@ -25,6 +25,11 @@ create table orchestration_v2_projection_runtime_requests (runtime_request_id te
   kind text, status text, created_at text, payload_json text not null);
 create table orchestration_v2_projection_turn_items (turn_item_id text primary key, thread_id text not null,
   run_id text, ordinal integer, type text, status text, payload_json text not null);
+create table orchestration_v2_projection_subagents (subagent_id text primary key, thread_id text not null,
+  child_thread_id text, origin text not null, status text not null, started_at text, completed_at text,
+  payload_json text);
+create index orchestration_v2_projection_subagents_thread_idx on orchestration_v2_projection_subagents(
+  thread_id, started_at, subagent_id);
 create index orchestration_v2_projection_threads_root_thread_idx on orchestration_v2_projection_threads(
   case when json_valid(payload_json) then json_extract(payload_json, '$.lineage.rootThreadId') end);
 create index orchestration_v2_projection_runs_thread_status_idx on orchestration_v2_projection_runs(thread_id, status);
@@ -89,6 +94,11 @@ beforeAll(() => {
       '{}',
     ]);
   };
+  // a helper on a linked machine: T3's task alone, no chat here
+  db.run(
+    "insert into orchestration_v2_projection_subagents (subagent_id, thread_id, origin, status, payload_json) values ('r1', 'old', 'app_owned', 'running', ?)",
+    [JSON.stringify({ title: 'Phone QA', remoteChild: { threadId: 'far-child' } })],
+  );
   run('done', 'lead', 'completed', AGO(30));
   run('going', 'worker', 'running', null);
   run('queued', 'other', 'queued', null);
@@ -161,7 +171,10 @@ test('a chat’s workers are those it started, whatever their state or age', () 
       { id: 'worker', open: true },
     ],
     other: [{ id: 'other-child', open: true }],
-    old: [{ id: 'old-child', open: false }],
+    old: [
+      { id: 'far-child', open: true },
+      { id: 'old-child', open: false },
+    ],
   });
 });
 
@@ -202,7 +215,7 @@ test('the reads made many times a minute use T3’s indexes', () => {
     .flatMap((sql) => db.query<{ detail: string }, []>(`explain query plan ${sql}`).all())
     .map((step) => step.detail)
     // a scan of the runs is only allowed on an index (a partial one holds just the rows it names)
-    .filter((detail) => /^SCAN (child|orchestration_v2_projection_(threads|runs))(?! USING)/.test(detail));
+    .filter((detail) => /^SCAN (child|orchestration_v2_projection_(threads|runs|subagents))(?! USING)/.test(detail));
   db.close();
   expect(statements.size).toBeGreaterThan(5);
   expect(scans).toEqual([]);

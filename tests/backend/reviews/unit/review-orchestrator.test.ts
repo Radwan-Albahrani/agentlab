@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'bun:test';
 import { ModelSettings } from '@agentlab/core/models';
 import { brief } from '#backend/src/features/reviews/utils/plan.ts';
@@ -352,6 +353,37 @@ describe('the orchestrator brief', () => {
     expect(text).toContain('\nf. Code quality and organisation');
     expect(text).toContain('## Additions');
     expect(text).toContain('"advised": <the number of questions you put to the top model, 0 or 1>');
+  });
+});
+
+describe('phone claims', () => {
+  const opts = { owner: 'Owner', box: '/box', workdir: '', project: 'p', rereview: '', models: MODELS };
+  const doc = '/etc/agent/docs/phone-qa.md';
+
+  test('a brief with QA sends a phone PR to the doc; one without QA says nothing about phones', () => {
+    const text = lead(facts(), { ...opts, plan: orchestrate(sized('medium')) });
+    expect(flat(text)).toContain('When the PR changes how a phone app (Android, or code it shares) looks or behaves');
+    expect(text).toContain(doc);
+    expect(lead(facts(), { ...opts, plan: null })).toContain(doc);
+    for (const plan of [orchestrate(sized('medium', { runnable: false })), orchestrate(sized('trivial'))])
+      expect(lead(facts(), { ...opts, plan })).not.toContain(doc);
+  });
+
+  test('the doc says where it runs, what a child on a linked machine gets and how pictures come back', () => {
+    const text = flat(readFileSync(new URL('../../../../image/docs/phone-qa.md', import.meta.url), 'utf8'));
+    for (const part of [
+      'android-emulator available',
+      't3_environment_links',
+      'target.environmentId',
+      'isolation: "worktree"',
+      '45 minutes',
+      'no emulator',
+      'mkdir /tmp/phone-qa',
+      '(agentlab:review)',
+      'base64 -d',
+      'real push',
+    ])
+      expect(text).toContain(part);
   });
 });
 

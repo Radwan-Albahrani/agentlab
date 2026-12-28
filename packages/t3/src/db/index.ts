@@ -8,7 +8,7 @@ import { Data, Effect } from 'effect';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { errorText } from '@agentlab/platform/utils/text';
-import { Message, Project, Request, Run, Thread } from './schema.ts';
+import { Message, Project, Request, Run, Subagent, Thread } from './schema.ts';
 
 export * from './schema.ts';
 
@@ -62,6 +62,48 @@ export function startedBy(payload: AnySQLiteColumn, leads: readonly string[]): S
   const theirs = sql`select ${rootOf(sql`l.payload_json`)} from ${Thread} as l where l.thread_id in ${ids}`;
   const family = sql`(${root} in ${ids} or ${root} in (${theirs}) or ${root} is null)`;
   return and(family, inArray(parentOf(payload), ids)) ?? sql`0`;
+}
+
+export interface RemoteHelper {
+  lead: string;
+  thread: string; // its chat on the other machine, not in this database
+  title: string | null;
+  running: boolean;
+  completedAt: string | null;
+  updatedAt: string | null;
+}
+
+// The helpers `leads` started on linked machines: they have no chat or run here, only T3's task.
+export function remoteHelpers(db: T3, leads: readonly string[]): Effect.Effect<RemoteHelper[], T3DbError> {
+  const thread = field(Subagent.payload, 'remoteChild.threadId');
+  return Effect.try({
+    try: () =>
+      db
+        .select({
+          lead: Subagent.threadId,
+          thread,
+          title: field(Subagent.payload, 'title'),
+          status: Subagent.status,
+          completedAt: Subagent.completedAt,
+          updatedAt: field(Subagent.payload, 'updatedAt'),
+        })
+        .from(Subagent)
+        .where(
+          and(
+            inArray(Subagent.threadId, [...leads]),
+            eq(Subagent.origin, 'app_owned'),
+            isNull(Subagent.childThreadId),
+            sql`${thread} is not null`,
+          ),
+        )
+        .all()
+        .map(({ status, thread: id, ...r }) => ({
+          ...r,
+          thread: id ?? '',
+          running: ['pending', 'running', 'waiting'].includes(status),
+        })),
+    catch: dbError,
+  });
 }
 
 // A queued run T3 holds (after a stop, a restart or a failure): it starts only once someone releases it.

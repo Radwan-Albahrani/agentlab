@@ -1445,6 +1445,13 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   Someone else's pull request
   is declined. It works with vacation mode on: the vacation path hands it to the reviews instead of drafting a reply for
   the owner, and records it in the digest and the hub's vacation list.
+- **Phone claims** (`image/docs/phone-qa.md`, which the brief points a QA lane to). What a PR changes in a phone app is
+  tried on an Android emulator: here when `android-emulator available`, else by a QA child on a linked machine of the
+  same person (`delegate_task` with `target.environmentId`), which gets the whole job in its message. It has 45 minutes
+  of its own. T3 carries no file back from a linked machine, so its pictures come as small WebP files in base64,
+  checked by their sha256. The working machine is noted in the repository's QA kit README. Such a helper has no chat in
+  this agent's T3 database, only its task (`projection_subagents`, `remoteChild`): `@agentlab/t3` counts it among the
+  lead's workers while it runs, so the review is not taken as ended or reminded meanwhile.
 - **QA kits** (`apps/backend/src/features/qa-kits`; contract `packages/platform/src/review/kit.ts`). A repository's kit
   is the folder `~/.agentlab/qa/<owner>-<repo>/` whose scripts bring its app up for a review's QA, described by its
   `kit.json`. The owner can have the agent make or remake it from the old reviews (the hub's Sign-ins page, "QA kits"): one

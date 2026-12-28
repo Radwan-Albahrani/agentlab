@@ -1,0 +1,61 @@
+# Phone claims in a review's QA
+
+The phone group is every claim about how a phone app (Android, or code it shares) looks or behaves. It is one group,
+apart from the others, run by one QA child on an Android phone. A web copy or a JVM test is a fallback: report it as
+that, never as the phone, and never skip the phone because of it.
+
+## Where it runs
+
+1. A line `Phone QA: <environment>` in this repository's QA kit README names the machine that worked before. Try it
+   first.
+2. Here, when `android-emulator available` succeeds.
+3. Else a linked machine of the same person: `t3_environment_links` (reachable ones), then `t3_project_list` with its
+   `environmentId` for this repository. Start the child with `delegate_task`, `target.environmentId`,
+   `target.projectId`, `isolation: "worktree"` and your other QA children's model settings. A noted machine that does
+   not answer or has no emulator: look again.
+
+A child that says "no emulator" moves you to the next machine. With none left, do what can be done here and mark the
+phone claims "not run", with why. When a machine worked, write its `Phone QA:` line in the kit's README.
+
+## When
+
+Start it as soon as nothing blocks, together with the setup child; it needs no web copy. The 10-minute limit of the
+other groups is not its limit: it has 45 minutes, after which its open claims are "not run", with why. Wait for its
+report before review.json.
+
+## What a child on a linked machine gets
+
+It sees only your message and its own machine, so the message has all of this:
+
+- The repository, PR number, full head and base commits.
+- The phone claims, numbered, with how to reach each in the app.
+- "Check `android-emulator available` first; when it fails, end at once with `no emulator` and why."
+- "Work only in your own worktree, never the main checkout: fetch the PR's head and check it out there. Follow this
+  machine's own instructions and QA kit for testing the app. Look for a finished build with `shared-build` before
+  building."
+- "One phone run at a time: `mkdir /tmp/phone-qa` takes the phone. While that fails, wait; a folder older than an hour
+  was left behind, so remove it. At the end run `android-emulator stop` and `rmdir /tmp/phone-qa`."
+- "Post nothing to GitHub or any chat. Change no product code. Use only local stubs and test accounts, never a real
+  service. Remove what you made."
+- "A claim passes only when you used the app and LOOKED at the screen: pass, fail (steps and what happened), blocked
+  or not run (why). A test or reading the code is not a pass."
+- "Finish within 45 minutes with what you have, and report the minutes each step took."
+- The pictures part below, word for word.
+- The last line `(agentlab:review)`.
+
+## Pictures
+
+T3 carries no file back from a linked machine, so a picture travels as text. Keep it to the ones that prove a claim,
+three at most. The child is told:
+
+> For each picture: `convert shot.png -resize 320x -quality 30 <name>.webp` (6 KB at most; lower the quality until it
+> fits), then end your report with one line per picture: `PICTURE <name>.webp <sha256sum> <base64 -w0>`.
+
+You write each line's base64 into a file with your Write tool, run `base64 -d` on it into your box folder and compare
+`sha256sum`. A mismatch: ask the child once to send it again, smaller; else write that the picture did not arrive and
+keep the claim's result. A child on this machine saves the screenshot into the box folder itself.
+
+## What a phone run cannot show
+
+iOS, the camera, real push, health data, sensors and blur speed on real hardware stay "not run", with one line on what
+a person should check.

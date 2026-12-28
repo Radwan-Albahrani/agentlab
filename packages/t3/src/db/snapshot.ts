@@ -18,6 +18,7 @@ import {
   openAnywhere,
   parentOf,
   query,
+  remoteHelpers,
   startedBy,
   textOf,
   typedInT3,
@@ -85,24 +86,24 @@ const lastAsk = (db: T3, tid: string): Effect.Effect<string | null, T3DbError> =
     catch: dbError,
   });
 
-// The worker chats of each lead in `leads`: one statement, however many leads.
+// The worker chats of each lead in `leads`, those on linked machines too: two statements, however many leads.
 export const workersOf = (db: T3, leads: string[]): Effect.Effect<Map<string, Child[]>, T3DbError> =>
-  Effect.try({
-    try: () => {
-      const out = new Map<string, Child[]>(leads.map((t) => [t, []]));
-      if (!leads.length) return out;
-      const child = alias(Thread, 'child');
-      const running = sql<number>`exists (select 1 from ${Run} where ${Run.threadId} = ${child.threadId} and ${Run.completedAt} is null)`;
-      const parent = parentOf(child.payload);
-      const rows = db
+  Effect.gen(function* workersOf() {
+    const out = new Map<string, Child[]>(leads.map((t) => [t, []]));
+    if (!leads.length) return out;
+    const child = alias(Thread, 'child');
+    const running = sql<number>`exists (select 1 from ${Run} where ${Run.threadId} = ${child.threadId} and ${Run.completedAt} is null)`;
+    const parent = parentOf(child.payload);
+    const rows = yield* query(() =>
+      db
         .select({ id: child.threadId, title: child.title, running, updated: child.updatedAt, parent })
         .from(child)
         .where(startedBy(child.payload, leads))
-        .all();
-      for (const r of rows) out.get(r.parent ?? '')?.push([r.id, r.title, r.updated, Boolean(Number(r.running))]);
-      return out;
-    },
-    catch: dbError,
+        .all(),
+    );
+    for (const r of rows) out.get(r.parent ?? '')?.push([r.id, r.title, r.updated, Boolean(Number(r.running))]);
+    for (const r of yield* remoteHelpers(db, leads)) out.get(r.lead)?.push([r.thread, r.title, r.updatedAt, r.running]);
+    return out;
   });
 
 // One chat's read (its new answers after `sinceIso`); `children` when workersOf already read them.
