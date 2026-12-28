@@ -60,7 +60,11 @@ export function factsOf(d: store.Store, w: store.WatchRow): StandingFacts & { st
       first: h.first,
       next: h.fixContext?.next ?? null,
       fix: h.fixState
-        ? { state: store.fixHolder(hits, h).fixState ?? h.fixState, verdict: h.fixContext?.verdict ?? '' }
+        ? {
+            state: store.fixHolder(hits, h).fixState ?? h.fixState,
+            verdict: h.fixContext?.verdict ?? '',
+            card: h.fixContext?.card ?? '',
+          }
         : null,
     })),
     steps: w.context.steps,

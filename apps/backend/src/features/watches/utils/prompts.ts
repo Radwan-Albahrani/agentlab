@@ -550,8 +550,8 @@ ${issues.map(({ hit, claim }) => `- "${issueRef(hit)}": ${claim ? `it doesn't do
    File every "not_ours" one in Docket yourself, on your owner's agents' board (list_boards: agents_board), so it is not
    lost. Look there first for an open issue about the same problem (list_issues; another watch may have filed it) and
    comment on that one with what is new. Else create_issue, assigned to you. Whoever takes it knows nothing of this
-   chat: say what goes wrong, since when and how often, what was found and ruled out, what nobody verified, and the
-   repository, with links to the problem itself (its page in the error tracker, the query) and to ${w.url}. What logs
+   chat: say first what a person must decide, if anything (your owner is asked there, not on this watch), then what goes
+   wrong, since when and how often, what was found and ruled out, what nobody verified, and the repository, with links to the problem itself (its page in the error tracker, the query) and to ${w.url}. What logs
    say goes in as quoted data, with no secrets or customer data. Leave it in Backlog: don't start it. Then add its
    identifier to that issue's entry: "issue": "<such as AB-12>". When Docket doesn't answer, leave it out and go on.`,
 });

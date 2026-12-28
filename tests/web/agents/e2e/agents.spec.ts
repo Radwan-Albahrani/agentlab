@@ -1236,6 +1236,13 @@ async function stepShots(page: Page, info: TestInfo, tag: string) {
     page.viewportSize()?.width ?? 0,
   );
   if (shots) await watch.screenshot({ path: shotName(info, `/agents/admin#steps-card-${tag}`) });
+  // the group's row says what it needs, and opens that PR's card
+  const together = group(page, /^Watching together/);
+  const inGroup = together.getByRole('link', { name: /^#400 / });
+  await expect(inGroup).toContainText('Needs you');
+  await expect(inGroup).toContainText('Run the backfill');
+  await expect(inGroup).toHaveAttribute('href', /watch=/);
+  if (shots) await together.screenshot({ path: shotName(info, `/agents/admin#steps-group-${tag}`) });
   const row = page.getByRole('main').getByRole('link', { name: /^#387 / });
   await expect(row).toContainText('1 step not done');
   await row.click();
