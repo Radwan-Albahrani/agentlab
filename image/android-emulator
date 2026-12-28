@@ -163,14 +163,16 @@ release() {   # <serial>, under the lock: stops that phone's own processes and d
 used_lately() { [[ -n "$(find "$@" -mmin -"${IDLE_MINUTES}" 2>/dev/null)" ]]; }
 
 sweep() {   # <dead|idle>, under the lock: gives back phones whose emulator died, and with idle also forgotten ones
-  local lease serial avd pid began since
+  local lease serial avd pid began since leases=("${PHONES}"/*.lease) unnamed=()
+  # adb without a serial works only while one phone runs, so it was that one
+  ((${#leases[@]} == 1)) && ! shared_runs && unnamed=("${USED}")
   for lease in "${PHONES}"/*.lease; do
     [[ -e "${lease}" ]] || continue
     serial=$(basename "${lease}" .lease)
     read -r avd pid began since <"${lease}"
     if ! alive "${pid}" "${began}"; then
       echo "$(date +%T) ${serial}: its emulator is gone, cleaning up" >&2
-    elif [[ "$1" == idle ]] && ! used_lately "${USED}-${serial}"; then
+    elif [[ "$1" == idle ]] && ! used_lately "${USED}-${serial}" "${unnamed[@]}"; then
       echo "$(date +%T) ${serial}: no adb use for ${IDLE_MINUTES} min, giving it back" >&2
     else
       continue
@@ -201,7 +203,7 @@ max_phones() {
 }
 
 running_phones() {   # every emulator on this machine: taken ones and whatever else adb sees
-  { "${ADB}" devices | awk '/^emulator-/ { print $1 }'
+  { "${ADB}" devices 9>&- | awk '/^emulator-/ { print $1 }'
     for lease in "${PHONES}"/*.lease; do [[ -e "${lease}" ]] && basename "${lease}" .lease; done
   } | sort -u
 }

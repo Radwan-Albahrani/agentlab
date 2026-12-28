@@ -819,6 +819,18 @@ describe('phones of their own', () => {
     expect(runs(busyPid)).toBe(true);
   });
 
+  test('adb use without a serial counts for the only phone', () => {
+    expect(emulator('take').code).toBe(0);
+    const serial = `emulator-${FIRST}`;
+    age(used(`android-used-${serial}`));
+    writeFileSync(used('android-used'), '');
+    expect(emulator('reap', 'once').code).toBe(0);
+    expect(existsSync(phone(serial))).toBe(true);
+    age(used('android-used'));
+    expect(emulator('reap', 'once').code).toBe(0);
+    expect(existsSync(phone(serial))).toBe(false);
+  });
+
   test('a reused pid is not the phone', () => {
     expect(emulator('take').code).toBe(0);
     const serial = `emulator-${FIRST}`;
