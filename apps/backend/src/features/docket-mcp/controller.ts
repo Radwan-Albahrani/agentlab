@@ -109,8 +109,8 @@ export class DocketMcpController extends Context.Service<
         const who = yield* speaker(owners, thread);
         const client = link.client;
         if (who === null)
-          return rpcError(msg, "This chat's companion is gone or still starting: it has no Docket tools.");
-        if (!client) return rpcError(msg, 'Docket is unreachable right now: try again in a minute.');
+          return rpcError(msg, "This chat's companion is gone or still starting: it has no Docket tools.", true);
+        if (!client) return rpcError(msg, 'Docket is unreachable right now: try again in a minute.', true);
         const work = yield* owners.runOf(thread);
         const environment = (readText(join(dirname(ctx.paths.t3Db), 'environment-id')) ?? '').trim();
         const sent = yield* Effect.tryPromise({
@@ -126,7 +126,7 @@ export class DocketMcpController extends Context.Service<
         }).pipe(Effect.result);
         return sent._tag === 'Success'
           ? sent.success.message
-          : rpcError(msg, `Docket is unreachable: ${errorText(sent.failure)}`);
+          : rpcError(msg, `Docket is unreachable: ${errorText(sent.failure)}`, true);
       });
 
     const serve = (
