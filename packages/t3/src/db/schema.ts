@@ -63,6 +63,15 @@ export const ProviderThread = sqliteTable('orchestration_v2_projection_provider_
   payload: text('payload_json', { mode: 'json' }).$type<Payload>().notNull(),
 });
 
+// A helper a chat handed work to; running until T3 has its result, also between its turns (it waits on its own work).
+export const Subagent = sqliteTable('orchestration_v2_projection_subagents', {
+  subagentId: text('subagent_id').primaryKey(),
+  threadId: text('thread_id').notNull(), // the lead
+  childThreadId: text('child_thread_id'),
+  origin: text('origin').notNull(), // app_owned: a chat T3 started
+  status: text('status').notNull(),
+});
+
 // A task T3 runs on a schedule; thread_id is the chat it goes on in, when it has one.
 export const ScheduledTask = sqliteTable('scheduled_tasks', {
   taskId: text('task_id').primaryKey(),

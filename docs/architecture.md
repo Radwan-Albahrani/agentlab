@@ -1400,7 +1400,7 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   companion's hand-over withdrawn, the agent's own review chat stopped), a merge still waiting is dropped, and the change
   is reviewed again before anything merges. A message the owner types in the work chat does the same.
 - **A chat that waits on its own work.** A chat that ends its turn with a command in the background (T3's
-  `pendingBackgroundTasks`) or a helper still working counts as working: no reminder, no question, until `STALL_MS`
+  `pendingBackgroundTasks`) or a helper T3 has no result of yet (also between two turns of its own) counts as working: no reminder, no question, until `STALL_MS`
   passes with nothing shown. A run that asked its owner goes on by itself once the chat hands its file over.
 - **Other rules of a run.** An owner's stop of a run's chat in T3 is final: the run holds until they Nudge, Resume or
   Stop it, and stopping a run withdraws its companion review: one not taken yet is never reviewed, one queued is

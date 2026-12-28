@@ -17,7 +17,7 @@ import {
   type T3DbError,
 } from './index.ts';
 import { limitStops } from './stopped.ts';
-import { Message, ProviderThread, Run, Thread } from './schema.ts';
+import { Message, ProviderThread, Run, Subagent, Thread } from './schema.ts';
 import { NATIVE_AGENT, subagentBusy } from './subagents.ts';
 
 export interface TurnRead {
@@ -142,8 +142,9 @@ export function readTurn(db: T3, thread: string, now = Date.now()): Effect.Effec
   });
 }
 
-// The helpers the lead still waits on with no run of theirs going: a Claude subagent not heard from, and one whose run
-// ended after the lead's own and has not woken it yet.
+// The helpers the lead still waits on with no run of theirs going: one T3 has no result of yet (it ended its turn to wait
+// on work of its own), a Claude subagent not heard from, and one whose run ended after the lead's own and has not woken
+// it yet.
 function helping(db: T3, thread: string, kids: string[], ended: number, now: number) {
   return Effect.gen(function* helping() {
     if (!kids.length) return [];
@@ -166,10 +167,19 @@ function helping(db: T3, thread: string, kids: string[], ended: number, now: num
     const done = yield* query(() =>
       db.select({ thread: Run.threadId, done: Run.completedAt }).from(Run).where(inArray(Run.threadId, kids)).all(),
     );
+    const working = new Set(
+      (yield* query(() =>
+        db
+          .select({ id: Subagent.childThreadId })
+          .from(Subagent)
+          .where(and(eq(Subagent.threadId, thread), eq(Subagent.origin, 'app_owned'), eq(Subagent.status, 'running')))
+          .all(),
+      )).map((s) => s.id),
+    );
     const waking = (id: string) =>
       done.some((r) => r.thread === id && epochMs(r.done) > ended && now - epochMs(r.done) < WAKE_MS);
     return rows
-      .filter((r) => subagentBusy(r.id, r.updated, reported, now) || waking(r.id))
+      .filter((r) => working.has(r.id) || subagentBusy(r.id, r.updated, reported, now) || waking(r.id))
       .map((r) => ({ thread: r.id, status: 'running' }));
   });
 }
