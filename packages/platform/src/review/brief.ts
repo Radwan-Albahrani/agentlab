@@ -162,6 +162,13 @@ const LANES = LANE_IDS.filter((id) => id !== 'f')
   .map((id) => LANE[id])
   .join('\n');
 
+// Every mode, beside the core lanes: the repository's whole checks are not run again here.
+const CI = `## Checks are CI's
+This wins over anything here that has them run, for you and every child thread: put it word for word in each child's
+first message. Whole test suites, type checks, linters and builds that only check are CI's: read its result for the head
+commit with gh. Run here only a single test file or test, when it settles a candidate or a claim, or a check CI does
+not run. CI still going: do not run it here instead, say so in your report. A CI failure is evidence to diagnose.`;
+
 // Orchestrator mode only: appended after the core rules (the bar, the never-list, the verify), which hold unchanged.
 // Each point is an exception or an addition to them, never a replacement.
 const ADDITIONS = `## Additions
@@ -362,9 +369,8 @@ function qaSettings(plan: Plan, models: Models): string {
 
 // How lane d runs without one child waiting its way through every claim: an extra beside the core lane, which stays as it is.
 const qaPace = (settings: string, box: string): string => `## QA in parallel
-This comes on top of lane d, which holds for every QA child; where they differ, this wins. QA is most of a review's time,
-and nearly all of that is one child waiting for pages, one claim after another. Every claim is still checked, to the same
-standard. Only the waiting goes.
+This comes on top of lane d, which holds for every QA child; where they differ, this wins. Every claim is still checked,
+to the same standard; only the waiting goes.
 
 QA comes last, and only on code that checks out. Start the other lanes without it. After steps 5 and 6, look at what
 blocks: a new finding that is blocking, or an earlier thread of yours that is and still stands. If there is one, QA does not run
@@ -396,23 +402,27 @@ for word in the first message of every QA child: a child sees only what you send
    cache where its own did not last), what still runs is left, and
    what died (the agent's container was recreated, a server was killed) starts again from the cache, in seconds. When a
    copy has died, run that same line, never a new name or a build from nothing; a kit that cannot do this yet gets it.
-   A copy of the base runs only when a claim compares with it. Another copy of any kind is up.sh again, with another name
-   and port; ports stay below 32768, since an outgoing connection may hold a higher one. Servers start with \`env -u T3CODE_THREAD_ID -u T3CODE_CLAUDE_CLI\`: T3 stops what
-   a chat left running when that chat ends (it knows it by either of the two), and the QA children need them after the setup child is done.
+   A copy of the base runs only when a claim compares with it. Copies are used, not edited: each runs BUILT and served as
+   files, a phone app's web copy too. Where only a dev server works, it starts without file watching (many bundlers:
+   CI=1) and is stopped the moment the claims that use it are done, the base's too.
+   Another copy of any kind is up.sh again, with another name and port; ports stay below 32768, since an outgoing
+   connection may hold a higher one. Servers start with \`env -u T3CODE_THREAD_ID -u T3CODE_CLAUDE_CLI\`: T3 stops what
+   a chat left running when that chat ends (it knows it by either of the two), and the QA children need them after the
+   setup child is done.
    Setting up is short: with a kit, about 3 minutes from start to report. Everything else waits for it. So it does only what
    every group needs: up.sh (and the base's copy, when a claim compares), started in the background at once (then wait with
    \`tail --pid=<its pid> -f <its log>\`, which ends the moment it does: never a loop that sleeps); while that runs
    it reads the diff and writes ${box}/qa-plan.md: every claim by number, how to reach each running copy, and the claims in
-   groups. Then it opens one page of each copy, so the first slow load is over, and reports. (Without
-   a kit's build: when that page takes over 5 seconds, it serves a production build instead of the dev server.)
+   groups. Then it opens one page of each copy, so the first slow load is over, and reports.
    It does not try claims, probe pages, measure how often something fails, or make data and scripts for a single claim:
    the group that has the claim does that, while the others are at work too. Something odd it sees goes into the plan as
    a line, not into an investigation.
-   A kit with ${KIT_FILES.flows} has tested flows for the pages and controls reviews keep coming to: once the app is up,
-   start their checks once, in the background (\`qa-browser check\` on run/<name>/${KIT_FILES.flowsCheck} in the kit), and
-   write the plan meanwhile. Never wait for them: when the plan is written, stop what still runs and report, naming the
-   flows that were not checked. Repair a flow the app has outgrown, and name in the plan those that do not hold on this
-   change (one that breaks only on the PR's copy may be a finding).
+   A kit with ${KIT_FILES.flows} has tested flows for the pages and controls reviews keep coming to. Once the app is up
+   and the plan's groups name the flows they use, check only those, once, in the background, never the whole file
+   (\`qa-browser check run/<name>/${KIT_FILES.flowsCheck} <part of a name> ...\` in the kit). Never wait for them: when the
+   plan is written, stop what still runs and report, naming those that were not checked. Repair a flow the app has
+   outgrown, and name in the plan those that do not hold on this change (one that breaks only on the PR's copy may be a
+   finding).
    What more than one group needs and the kit lacks (a signed-in browser helper, a stand-in for an outside service, common
    test data) goes into the kit and its ${KIT_FILES.manifest} list, for every review after this one, never into this review's own folder. The kit has it already? Then
    it is used as it is and named in the plan: nobody writes a second helper.
@@ -441,8 +451,8 @@ for word in the first message of every QA child: a child sees only what you send
      write a script that loads the same page again for another width or language.
    - Everything that has to be used (a flow, a form, a permission, a key, a hover) goes through \`qa-browser check <file.mjs>\`.
      WRITE EVERY CHECK OF EVERY CLAIM FIRST, into one file, then run it ONCE: it runs them side by side, dozens in under a
-     minute, and prints a line for each with the head beside the base and picture sheets to LOOK at. Trying claims one after another,
-     a script or a step each, is what made QA take an hour: never do that. Run without a file it prints the format; read
+     minute, and prints a line for each with the head beside the base and picture sheets to LOOK at. Never try claims one
+     after another, a script or a step each. Run without a file it prints the format; read
      it before you write. To know what to click, read the components and their tests, not the page. The steps are:
      a. Read the claims and the code they touch, and write the file: per claim its normal use, its edges and its misuse, for
         every width, language and theme it concerns (a loop over cases is one line, never a copy of the check). The first case
@@ -473,7 +483,7 @@ for word in the first message of every QA child: a child sees only what you send
      things load in, something that failed before.
    - It uses the kit's tools (what its ${KIT_FILES.manifest} lists; ${KIT_FILES.readme} when there is no ${KIT_FILES.manifest}), such as a browser helper
      that is signed in with outside services answered, and writes only what its claim adds.
-   - While something slow runs (a build, a test run), in the background with a log, it goes on with another claim.
+   - While something slow runs (a build, a test file), in the background with a log, it goes on with another claim.
 5. On a re-review, take the last QA comment on the PR. A claim that passed then is carried over, without running it again,
    when no commit since can reach it: not its files, nor anything they import, call, read or are styled by, nor the
    base's changes to those. Its line says "passed at <short sha>, untouched since". Everything else runs: what the new
@@ -501,8 +511,10 @@ the consequence, the evidence (file:line at ${head}, command output), and a fix 
 No child thread and no context.md: when the title, branch or description names a linked issue (an ID like ENG-1234),
 read it and its acceptance criteria yourself with your Linear tools, never changing anything there.
 
+${CI}
+
 ## 4. Find: yourself, in this chat
-Work through these ${orchestrated ? 'three' : 'two'} lanes in turn, and run the tests next to the change. No QA runs for a change this small: leave
+Work through these ${orchestrated ? 'three' : 'two'} lanes in turn. No QA runs for a change this small: leave
 "qa" out of review.json and never write qa.md.
 ${own.join('\n')}
 ${candidate}
@@ -537,6 +549,8 @@ lanes search further and in other directions: they do not replace your read).
       : '';
   const advice = orchestrated ? `\n\n${ADVISE_ORCHESTRATOR(models)}` : plan ? `\n\n${ADVISE(plan, models)}` : '';
   return `${CONTEXT(box)}
+
+${CI}
 
 ${find}Give each child thread the PR facts, the checkout path, the rules above, context.md and its brief. Child threads
 report candidates to you; they do not edit tracked files, commit, push or touch GitHub. The finding lanes search

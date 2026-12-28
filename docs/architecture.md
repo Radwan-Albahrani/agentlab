@@ -1457,6 +1457,10 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   Someone else's pull request
   is declined. It works with vacation mode on: the vacation path hands it to the reviews instead of drafting a reply for
   the owner, and records it in the digest and the hub's vacation list.
+- **A review leaves the whole checks to CI** (`packages/platform/src/review/brief.ts`, every mode and every child). Test
+  suites, type checks, linters and builds that only check are read from CI's result for the head commit; a review runs
+  only a single test file or test that settles a candidate or a claim, or a check CI does not run. CI still running is
+  noted, not run again.
 - **Phone claims** (`image/docs/phone-qa.md`, which the brief points a QA lane to). What a PR changes in a phone app is
   tried on an Android emulator: here when `android-emulator available`, else by a QA child on a linked machine of the
   same person (`delegate_task` with `target.environmentId`), which gets the whole job in its message. It has 45 minutes
@@ -1468,7 +1472,9 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   `kit.json`. The owner can have the agent make or remake it from the old reviews (the hub's Sign-ins page, "QA kits"): one
   chat at a time on the standard tier, which builds in `<kit>.next` and switches only once the new kit is proven. A kit
   also holds tested flows (`flows.mjs`, proven by `flows.check.mjs`) for the pages and controls reviews keep visiting; a
-  review checks them once and uses them before writing a locator. Kits made before have none and work as before.
+  review checks only the flows its plan's QA groups use and uses them before writing a locator. Kits made before have
+  none and work as before. A kit's copies, and a review's, are built and served as files (a phone app's web copy too);
+  where only a dev server works it runs without file watching and is stopped once its claims are done.
   `up.sh` run again with a name it made brings that copy back (after its servers died or the agent's container was
   recreated) instead of building one anew. In
   `qa-browser check` and `page` (`image/qa-check.ts`) a wait for an element is 10 s at most, and a check whose locator

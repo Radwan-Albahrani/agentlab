@@ -45,6 +45,8 @@ Build in ${next}, never in ${a.kit}: running reviews use that one. Start from a 
   left; stopped containers are started, not made anew, and dead servers start from what was built. That is how a copy
   survives the agent's container being recreated, so nothing it needs to come back lives outside run/<name>/, cache/,
   the checkout and the containers' own volumes.
+  Reviews use a copy and never edit it: ${KIT_FILES.up} serves it BUILT, as files, a phone app's web copy too. Where only
+  a dev server works, it starts without file watching (many bundlers: CI=1).
 - ${KIT_FILES.down} <name>: takes that copy down and removes run/<name>/.
 - ${KIT_FILES.readme}: what is odd about running this repository.
 - Small general tools for what you listed, none about one pull request: a browser helper that opens a signed-in page
