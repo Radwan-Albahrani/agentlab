@@ -115,13 +115,18 @@ export function threadFailure(r: Threaded, fallback: string): string {
   return (str(r.out['error']) || str(r.out['message']) || str(r.out['raw']) || r.stderr || fallback).slice(0, 300);
 }
 
-// Runs work on a 5-minute T3 bearer token (reading and operating chats only), revoked straight after. T3 takes an
+// What a token may do: read and operate chats; only a change to T3's own settings asks for more.
+const CHATS = ['orchestration:read', 'orchestration:operate'];
+const SETTINGS = ['settings:write'];
+
+// Runs work on a 5-minute T3 bearer token (for `scopes` only), revoked straight after. T3 takes an
 // `mcp-client` token only on /mcp, and any other only off it. `what` is the operation a failure names.
 function withToken<A, E>(
   r: Reach,
   label: string,
   subject: string,
   what: string,
+  scopes: readonly string[],
   work: (token: string) => Effect.Effect<A, E>,
 ): Effect.Effect<A, E | T3Unreachable | T3Refused> {
   const c = inAgent(r);
@@ -139,10 +144,7 @@ function withToken<A, E>(
       label,
       '--subject',
       subject,
-      '--scope',
-      'orchestration:read',
-      '--scope',
-      'orchestration:operate',
+      ...scopes.flatMap((scope) => ['--scope', scope]),
     ]),
     (issued) =>
       Effect.try({
@@ -177,7 +179,7 @@ export function withTools<A>(
   what: string,
   work: (t3: Tools) => Promise<A>,
 ): Effect.Effect<A, T3Unreachable | T3Refused> {
-  return withToken(r, label, 'mcp-client', what, (token) =>
+  return withToken(r, label, 'mcp-client', what, CHATS, (token) =>
     Effect.tryPromise({
       try: async () => {
         const client = new Client({ name: 'companion-bridge', version: '1' });
@@ -229,12 +231,23 @@ export function dispatchCommand(
   url: string,
   token: string,
   command: Json,
+  timeoutMs?: number,
+): Effect.Effect<unknown, Error> {
+  return rpc(url, token, 'orchestration.dispatchCommand', command, timeoutMs);
+}
+
+// One call of T3's WebSocket RPC; its result, or why T3 refused it.
+function rpc(
+  url: string,
+  token: string,
+  tag: string,
+  payload: Json,
   timeoutMs = 30_000,
 ): Effect.Effect<unknown, Error> {
   const socket = Effect.callback<unknown, Error>((resume) => {
     const ws = new WebSocket(url, { headers: { Authorization: `Bearer ${token}` } });
     ws.addEventListener('open', () => {
-      const request = { _tag: 'Request', id: '1', tag: 'orchestration.dispatchCommand', payload: command, headers: [] };
+      const request = { _tag: 'Request', id: '1', tag, payload, headers: [] };
       ws.send(JSON.stringify(request));
     });
     ws.addEventListener('message', (e: MessageEvent) => {
@@ -267,10 +280,20 @@ export function dispatchCommand(
 export function orchestrate(r: Reach, label: string, command: Json): Effect.Effect<unknown, T3Unreachable | T3Refused> {
   return Effect.suspend(() => {
     const commandId = str(command['commandId']) || `agentlab:${crypto.randomUUID()}`;
-    return withToken(r, label, 'agentlab-accounts', label, (token) =>
+    return withToken(r, label, 'agentlab-accounts', label, CHATS, (token) =>
       Effect.mapError(dispatchCommand(socketOf(r.mcp), token, { ...command, commandId }), (e) => failure(label, e)),
     );
   });
+}
+
+// Changes T3's own settings through its RPC (what the patch leaves out stays as it is), on a token of its own.
+export function updateSettings(r: Reach, label: string, patch: Json): Effect.Effect<void, T3Unreachable | T3Refused> {
+  return withToken(r, label, 'agentlab-accounts', label, SETTINGS, (token) =>
+    rpc(socketOf(r.mcp), token, 'server.updateSettings', { patch }).pipe(
+      Effect.asVoid,
+      Effect.mapError((e) => failure(label, e)),
+    ),
+  );
 }
 
 // `message.dispatch` for T3's orchestration socket: a message into a chat under ids derived from `key`, so T3's

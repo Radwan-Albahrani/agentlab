@@ -134,6 +134,8 @@ export const SCHEDULES = {
   handovers: { everyMs: MINUTE_MS, run: () => handovers.tick(), title: 'Pick up PRs Docket cards hand over' },
   // a missed event or a restart never leaves a finished chat active in T3
   chatState: { everyMs: 2 * MINUTE_MS, run: () => chatState.reconcile(), title: 'Fix chats left active' },
+  // "Hide its chats in T3": the chats from before it was turned on (or off), and any whose tag failed
+  hidden: { everyMs: 2 * MINUTE_MS, run: () => t3.syncHidden(), title: "Hide or show the companion's chats in T3" },
   // the owner's retention settings, once a day: history (the default keeps everything) and finished work's outbox files
   history: { everyMs: DAY_MS, run: () => retain(), title: 'Delete history and outbox files past their retention' },
   // a watch's hit or fix waits on the owner: soon, but the agent holds the notice until it is taken

@@ -286,6 +286,14 @@ export function settingsSchema(name: string, ownerModes: boolean): Field[] {
       help: 'Says "continue" after 30 s, 90 s and 3 min when a run fails on capacity or rate limits.',
       group: 'advanced',
     },
+    {
+      key: 'hide_chats',
+      label: "Hide this companion's chats in T3",
+      type: 'bool',
+      default: false,
+      help: `Leaves the chats ${name} starts out of your T3 lists, active and archived; you follow them in your chat app. Chats you start in T3 stay. Older chats follow within a few minutes, and turning it off brings them all back.`,
+      group: 'advanced',
+    },
   ];
 }
 

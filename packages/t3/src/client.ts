@@ -34,7 +34,7 @@ import type { Activity, Project, WatchAsk, Watched, WorktreeUse } from '@agentla
 import { activity, NO_CHATS } from './db/activity.ts';
 import { chatRecord, chatsChange, readChats, routing, type ChatsRead } from './db/snapshot.ts';
 import { retentionChats, type T3Chat } from './db/retention.ts';
-import { chatStates, groupAmong, type ChatGroup, type ChatState } from './db/states.ts';
+import { chatStates, groupAmong, taggedAmong, type ChatGroup, type ChatState } from './db/states.ts';
 import { settled, SETTLED_BY, stops, type Stop } from './db/stopped.ts';
 import { landed, readTurn, startedWith } from './db/turns.ts';
 import { watch } from './db/watch.ts';
@@ -135,6 +135,11 @@ export interface T3Client extends T3Reads {
   settle(thread: string): Effect.Effect<void, T3Unreachable | T3Refused>; // out of the owner's way, still there
   unsettle(thread: string): Effect.Effect<void, T3Unreachable | T3Refused>; // back in the owner's active list
   group(thread: string, group: ChatGroup): Effect.Effect<void, T3Unreachable | T3Refused>; // into a group of the list
+  // puts T3's tag on the chat or takes it off; either is a no-op when it already is so
+  tag(thread: string, tag: string, tagged: boolean): Effect.Effect<void, T3Unreachable | T3Refused>;
+  // T3's lists leave out the chats with this tag and the chats they started (T3's own settings, the tags hidden already
+  // kept); nothing is sent when they do already
+  hideTagged(tag: string): Effect.Effect<void, T3Unreachable | T3Refused>;
   setMode(thread: string, mode: string): Effect.Effect<void, T3Unreachable | T3Refused>;
   respond(
     thread: string,
@@ -190,6 +195,8 @@ export interface T3Client extends T3Reads {
   record(thread: string): Effect.Effect<Effect.Success<ReturnType<typeof chatRecord>>, T3Unreachable>;
   // where each chat stands in the owner's list (settled, pinned, snoozed, archived or deleted, newest run)
   chatStates(threads: readonly string[]): Effect.Effect<Record<string, ChatState>, T3Unreachable>;
+  // whether each of these chats has the tag; one T3 doesn't have (any more) is left out
+  tagged(threads: readonly string[], tag: string): Effect.Effect<ReadonlyMap<string, boolean>, T3Unreachable>;
   groupAmong(threads: readonly string[]): Effect.Effect<ChatGroup | undefined, T3Unreachable>; // the newest one's group
   routing: Effect.Effect<Routing, T3Unreachable>; // its projects and newest chats, for routing a companion's chat
   restartServer: Effect.Effect<void, T3Refused>; // supervisord's restart of T3's server
@@ -513,6 +520,20 @@ export function client(c: Config): T3Client {
         { chat: thread },
         Effect.asVoid(command('group a chat', { type: 'thread.group.set', threadId: thread, group })),
       ),
+    tag: (thread, tag, tagged) =>
+      op(
+        'tag',
+        { chat: thread, label: tag },
+        Effect.asVoid(command('tag a chat', { type: 'thread.tag.set', threadId: thread, tag, tagged })),
+      ),
+    hideTagged: (tag) =>
+      Effect.suspend(() => {
+        const now = settings(c.userdata);
+        const hidden = Array.isArray(now['hiddenThreadTags']) ? now['hiddenThreadTags'].map(str) : [];
+        if (now['hideTaggedThreads'] === true && hidden.includes(tag)) return Effect.void;
+        const patch = { hideTaggedThreads: true, hiddenThreadTags: [...new Set([...hidden, tag])] };
+        return op('hide-tagged', { label: tag }, cli.updateSettings(c, 'hide tagged chats', patch));
+      }),
     setMode: (thread, mode) =>
       op(
         'mode',
@@ -694,6 +715,13 @@ export function client(c: Config): T3Client {
         'states',
         { keys: threads.length },
         ifDb('its chat states', (db) => chatStates(db, threads), {}),
+        'onError',
+      ),
+    tagged: (threads, tag) =>
+      op(
+        'tagged',
+        { keys: threads.length, label: tag },
+        ifDb('its chats’ tags', (db) => taggedAmong(db, threads, tag), new Map<string, boolean>()),
         'onError',
       ),
     groupAmong: (threads) =>

@@ -1,5 +1,5 @@
 // The companion's T3 is the agent's Accounts bridge alone: what it sends and what it reads of its chats (t3.ts).
-import { fresh, IDLE_RECORD } from '#tests/backend/support/companion/harness.ts';
+import { fresh, IDLE_RECORD, setSettings } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { LIMITED, readKey, type Snapshot } from '@agentlab/core/bridge';
 import * as time from '@agentlab/platform/io/time';
@@ -224,4 +224,18 @@ test('a triage call that fails while the agent is restarting says so, and the ag
   expect(await t3.triage('size it', 'quick')).toMatchObject({ ok: false, away: true });
   expect(await t3.agentBack()).toBe(true);
   expect(health).toBe(3);
+});
+
+test("the owner's setting goes with each start and each sync; off, a start says nothing of it", async () => {
+  agent({ '/api/t3/start': { threadId: 'T1' }, '/api/t3/hide': { ok: true } });
+  const said = async () => {
+    calls.length = 0;
+    await t3.startThread('/p', 'Title', 'hi', 'r1');
+    await t3.syncHidden();
+    return calls.map((c) => (c.body as { hidden?: boolean }).hidden);
+  };
+  setSettings({});
+  expect(await said()).toEqual([undefined, false]);
+  setSettings({ hide_chats: true });
+  expect(await said()).toEqual([true, true]);
 });

@@ -139,6 +139,9 @@ export class ChatsBridgeController extends Context.Service<
               }),
             ),
           );
+          serve(scope, bridge.hide, (input, req) =>
+            run(Effect.as(rules.hide(b.features.chats, caller(req), input.hidden), { ok: true as const })),
+          );
           serve(scope, bridge.escalate, (input, req) =>
             run(
               Effect.gen(function* escalate() {
