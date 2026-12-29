@@ -15,6 +15,24 @@ export function usageOf(stat: string, current: string, max: string): MemoryUse {
   return [Math.floor(used / MiB), Math.floor(Number(max) / MiB)];
 }
 
+export interface CpuSample {
+  at: number; // epoch ms
+  usec: number; // a cgroup's cpu.stat usage_usec then
+}
+
+export const cpuUsec = (stat: string): number => Number(/^usage_usec (\d+)$/m.exec(stat)?.[1] ?? 0);
+
+// The cores kept busy over the last `windowMs`, from samples oldest first; drops the ones no longer needed. undefined
+// until there are two.
+export function coresOver(samples: CpuSample[], windowMs: number): number | undefined {
+  const last = samples.at(-1);
+  if (!last) return undefined;
+  while (samples.length > 2 && last.at - (samples[1]?.at ?? last.at) >= windowMs) samples.shift();
+  const [first] = samples;
+  if (!first || last.at <= first.at) return undefined;
+  return Math.max(0, last.usec - first.usec) / 1000 / (last.at - first.at);
+}
+
 // PSI "some" avg10, %, from /proc/pressure/<kind>.
 export function pressureOf(text: string): number {
   const some = text.split('\n')[0] ?? '';

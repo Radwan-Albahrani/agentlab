@@ -16,6 +16,10 @@ export const STALE_MS = 45 * SECOND_MS; // a job whose shim stopped reporting th
 export const POLL_MS = 500;
 export const ALIVE_EVERY_MS = 2 * SECOND_MS; // broker.alive is refreshed this often; the shim trusts it for BROKER_FRESH_MS (10 s)
 
+export const DEFAULT_CORES = 2; // what a job is taken to use until measured
+export const SETTLE_MS = 30 * SECOND_MS; // a job running longer than this counts for the cores it uses now
+export const CORES_WINDOW_MS = 5 * SECOND_MS; // an agent's processor use is averaged over this
+
 export const PEAK_HISTORY = 5;
 export const PEAK_MARGIN = 1.15;
 // first-run estimates, by tool

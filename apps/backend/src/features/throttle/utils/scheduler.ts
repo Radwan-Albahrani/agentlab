@@ -7,6 +7,7 @@ import {
   MEMORY_PRESSURE_MAX,
   OTHERS_TURN_MS,
   POOL_HEADROOM_MB,
+  SETTLE_MS,
 } from './settings.ts';
 
 export interface ThrottleJob {
@@ -23,6 +24,10 @@ export interface ThrottleJob {
   known: boolean; // a measured peak exists for this signature, or its tool never reports one
   review?: boolean; // asked for by a review's chat
   heldBy?: HoldReason; // set by toAdmit on a job it leaves waiting
+  cores: number; // the processors it is expected to keep busy
+  nowCores: number; // and keeps busy now
+  ranMs: number; // how long it has run
+  jobCores?: number | undefined; // the cores its agent's jobs run on; unknown: cores hold nothing
 }
 
 export type MemoryUse = [used: number, limit: number]; // MB
@@ -44,6 +49,17 @@ function freeRoom(
       free.set(agent, usage[1] - AGENT_HEADROOM_MB - usage[0] - stillToUse(running.filter((j) => j.agent === agent)));
   }
   return free;
+}
+
+// The job cores its agent has free: less what the agent keeps busy now (`used`: running jobs, dev servers, browsers)
+// and what those that just started are still expected to take. A dev server runs for hours on next to nothing, so an
+// older job reserves nothing.
+function freeCores(job: ThrottleJob, used: number, running: ThrottleJob[]): number {
+  let still = 0;
+  for (const j of running) {
+    if (j.agent === job.agent && j.ranMs < SETTLE_MS) still += Math.max(0, j.cores - j.nowCores);
+  }
+  return (job.jobCores ?? Infinity) - used - still;
 }
 
 // The least-loaded agent's oldest job first, round by round.
@@ -94,6 +110,7 @@ export function toAdmit(
   max: { io: number; cpu: number },
   sinceLastStartMs: number,
   now = Date.now(),
+  busy: ReadonlyMap<string, number | undefined> = new Map(), // the cores each agent keeps busy now
 ): ThrottleJob[] {
   const running = jobs.filter((j) => j.admitted);
   const queued = jobs.filter((j) => !j.admitted);
@@ -104,10 +121,11 @@ export function toAdmit(
   const free = freeRoom(running, pool, agents);
   const measuring = new Set(running.filter((j) => !j.known).map((j) => j.signature));
   const heldAgents = new Set<string>();
+  const fullAgents = new Set<string>(); // out of cores: their heavy jobs wait, light ones pass
   const admitted: ThrottleJob[] = [];
   let blocked: HoldReason | undefined; // holds the whole queue from here on
   for (const job of reviewsFirst(queued, running, now)) {
-    if (pressure.io > max.io && waitsFor(job).length) {
+    if (pressure.io > max.io && !isLight(job) && waitsFor(job).length) {
       job.heldBy = 'disk pressure';
       continue;
     }
@@ -117,6 +135,10 @@ export function toAdmit(
     }
     if (heldAgents.has(job.agent)) {
       job.heldBy = 'agent memory';
+      continue;
+    }
+    if (fullAgents.has(job.agent) && !isLight(job)) {
+      job.heldBy = 'free processor cores';
       continue;
     }
     // only while a heavy job runs, so work always moves; light jobs pass
@@ -144,6 +166,16 @@ export function toAdmit(
     if (!idle && job.estimateMb > (free.get(job.agent) ?? 0)) {
       heldAgents.add(job.agent);
       job.heldBy = 'agent memory';
+      continue;
+    }
+    // like pressure, only while a heavy job it gives way to runs, here in the same agent
+    if (
+      !isLight(job) &&
+      waitsFor(job).some((j) => j.agent === job.agent && !isLight(j)) &&
+      job.cores > freeCores(job, busy.get(job.agent) ?? 0, running)
+    ) {
+      fullAgents.add(job.agent);
+      job.heldBy = 'free processor cores';
       continue;
     }
     admitted.push(job);

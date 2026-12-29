@@ -4,6 +4,7 @@ export interface ProcStat {
   state: string; // R, S, D, Z, ...
   parent: number;
   cpu: number; // user + system ticks
+  reapedCpu: number; // those of the children it has waited for
   start: number; // ticks after boot
   rssPages: number;
 }
@@ -16,5 +17,12 @@ export function parseStat(stat: string, from = 'stat'): ProcStat {
     if (!Number.isInteger(n)) throw new Error(`${from}: no field ${i}`);
     return n;
   };
-  return { state: fields[0] ?? '', parent: num(1), cpu: num(11) + num(12), start: num(19), rssPages: num(21) };
+  return {
+    state: fields[0] ?? '',
+    parent: num(1),
+    cpu: num(11) + num(12),
+    reapedCpu: num(13) + num(14),
+    start: num(19),
+    rssPages: num(21),
+  };
 }

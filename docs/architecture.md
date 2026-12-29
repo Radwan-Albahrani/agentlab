@@ -1838,6 +1838,13 @@ headless browser or node/bun, has lived 2 h, runs as the agent user, and its fol
 chat's worktree (and, outside any worktree, no chat is running); when the agent's T3 or supervisord can't answer,
 nothing is stopped. Zombies are reported (they go when their orphaned parent is stopped).
 
+Between those runs the agent's own worker looks every minute at its orphans (`cleanup/utils/orphans.ts`) and stops one
+whose whole tree sat idle for `JANITOR_IDLE_MINUTES` (10): a server, script or headless browser that no chat's session
+started is idle under 2% of a core, anything else only at no CPU at all. One that listens on a port gets three times as
+long, and never goes while a connection to it is open or just closed; one still carrying its chat's
+`T3CODE_THREAD_ID` and listening is left to T3, which stops it when that chat ends. One whose working folder was deleted
+goes at once unless someone is connected.
+
 **What fills a disk between runs goes too** (`cleanup/utils/*.ts` has the constants). Everything here runs by rules with
 no setting, except what removes or archives chats and their files. That is the agent's `chat_cleanup` setting
 (`ChatCleanup`, contracts' `chat-cleanup.ts`), its owner's alone, on the agent's page under Chat cleanup (never an
@@ -1976,6 +1983,12 @@ an update) can take the host's other services down with it. Every safeguard belo
   (`load-env.sh` renices the tool shell, `AGENT_TOOL_SHELL`, once per process tree), every Chrome (`chrome-gpu`), the
   Docker engine with its containers, the Android emulator, and admitted heavy commands. agentlab's own programs keep
   theirs. No job is ever ended for CPU pressure.
+- **One core stays free of jobs.** Niceness orders who runs, but a container at its CPU limit is frozen whole, T3 with
+  it. So the same places that renice a job also pin it (CPU affinity, which children inherit and by which `nproc`, Go,
+  Rust and Node size themselves) to one core fewer than the container may use: its `cpu.max`, else the CPUs it is
+  allowed. `image/agent-job-cores` is that rule's one place. Agents start their set at different cores, each the same one
+  after a restart. With fewer than four cores (at two, jobs took twice as long), or without `taskset`, nothing changes. The price is that jobs alone no longer use the
+  whole limit. `scripts/job-cores-bench.sh <image>` measures both sides.
 - **Reviews first.** What a review's chat and the chats it started run is at nice 14 instead: three times the CPU of
   another chat's job while both want it (nice 19), still behind T3 (0), and no change when no review runs. `load-env.sh`
   asks `agent-in-review` (the Accounts app's review mark, kept per chat in `/tmp`) and sets `AGENT_REVIEW` and
@@ -1986,9 +1999,16 @@ an update) can take the host's other services down with it. Every safeguard belo
   counts the host's), and the checks, shots and `sweep` tabs run at once, with the former numbers as the most.
 - The throttle broker also holds heavy jobs on CPU pressure: while `/proc/pressure/cpu` `some avg10` is above
   `[limits] throttle_cpu_psi_max` (80) and a heavy job runs. Light jobs pass, and the longest wait is unchanged.
+- It also admits heavy jobs by cores. It learns the processors each command keeps busy (processor time over run time,
+  children included, the most of its last few runs; 2 until measured), and starts one only while it fits in its agent's
+  job cores beside what that container keeps busy now (running jobs, dev servers, browsers) and what its running jobs are
+  still expected to take in their first 30 seconds (an older one, such as a dev server, counts for what it uses now).
+  Only while another heavy job of that agent runs; light jobs pass; the longest wait is unchanged.
+- Memory peaks and cores are learned per command, repository and folder inside it, so every worktree of a repository
+  shares what was measured. A light job passes the processor, cores, disk-pressure and gap rules.
 - A review's waiting jobs go ahead of other chats' (in every agent) until one of those has waited 2 minutes, when it
-  takes its turn among them. Processor and disk pressure hold a review's job only while another review's job runs, so at
-  most one starts past the limits for what other chats cause.
+  takes its turn among them. Processor and disk pressure and the cores rule hold a review's job only while another
+  review's job runs, so at most one starts past the limits for what other chats cause.
 
 **Services and containers.**
 

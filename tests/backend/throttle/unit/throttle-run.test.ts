@@ -14,7 +14,7 @@ const procs = ThrottleProcService.make();
 const plainDir = ThrottleSpoolService.make().plainDir;
 const project = (cwd: string) => Effect.runSync(procs.project(cwd));
 const ownRoomMb = (cgroup: string) => Effect.runSync(procs.ownRoomMb(cgroup));
-const treeRssMb = (root: number, proc: string) => Effect.runSync(procs.treeRssMb(root, proc));
+const tree = (root: number, proc: string) => Effect.runSync(procs.tree(root, proc));
 const running = <A>(o: Options, use: (run: ThrottleRunService['Service']) => Effect.Effect<A, unknown>) =>
   Effect.runPromise(
     Effect.flatMap(Effect.service(ThrottleRunService), use).pipe(Effect.provide(ThrottleRunService.layer(o))),
@@ -22,7 +22,7 @@ const running = <A>(o: Options, use: (run: ThrottleRunService['Service']) => Eff
 const admit = (o: Options, tool: string, signature: string, label: string, deadline: number) =>
   running(o, (r) => r.admit(tool, signature, label, deadline));
 const report = (o: Options, id: string, tool: string, signature: string, peak: number) =>
-  running(o, (r) => r.report(id, tool, signature, peak));
+  running(o, (r) => r.report(id, tool, signature, peak, 1.5));
 const runMeasured = (o: Options, argv: readonly string[], id: string | undefined) =>
   running(o, (r) => r.runMeasured(argv, id));
 const main = (argv: readonly string[], o: Options) => running(o, (r) => r.run(argv));
@@ -54,15 +54,33 @@ const alive = (): void => {
   writeFileSync(join(spool, 'broker.alive'), JSON.stringify({ at: Date.now() / SECOND_MS })); // the shims' file: seconds
 };
 
-test('a command is described by its tool, first two words and the repository it runs in', () => {
-  mkdirSync(join(dir, 'shop', '.git'), { recursive: true });
-  mkdirSync(join(dir, 'shop', 'web', 'src'), { recursive: true });
-  expect(project(join(dir, 'shop', 'web', 'src'))).toBe('shop');
-  expect(describe('bun', ['run', '--watch', 'build', 'extra'], project(join(dir, 'shop', 'web')))).toEqual([
-    'bun run build @ shop',
-    'bun run build · shop',
+test('a command is learned under its repository and folder, the same from every worktree', () => {
+  mkdirSync(join(dir, 'shop', '.git', 'worktrees', 't3-1a2b'), { recursive: true });
+  writeFileSync(join(dir, 'shop', '.git', 'worktrees', 't3-1a2b', 'commondir'), '../..\n');
+  mkdirSync(join(dir, 'shop', 'web'), { recursive: true });
+  mkdirSync(join(dir, 't3-1a2b', 'web'), { recursive: true });
+  writeFileSync(join(dir, 't3-1a2b', '.git'), `gitdir: ${join(dir, 'shop', '.git', 'worktrees', 't3-1a2b')}\n`);
+  expect(project(join(dir, 'shop', 'web')).learns).toBe('shop/web');
+  const worktree = project(join(dir, 't3-1a2b', 'web'));
+  expect(describe('bun', ['run', '--watch', 'build', 'extra'], worktree)).toEqual([
+    'bun run build @ shop/web',
+    'bun run build · t3-1a2b',
   ]);
-  expect(project('/')).toBe('');
+  expect(project(join(dir, 't3-1a2b')).learns).toBe('shop');
+  expect(project('/').learns).toBe('');
+});
+
+test('commands that run different things are learned apart', () => {
+  const here = { label: 'shop', learns: 'shop', root: '/work/shop' };
+  const signature = (tool: string, ...args: string[]) => describe(tool, args, here)[0];
+  expect(signature('bunx', 'turbo', 'run', 'lint')).toBe('bunx turbo run lint @ shop');
+  expect(signature('bunx', 'turbo', 'run', 'lint', 'build')).toBe('bunx turbo run lint build @ shop');
+  expect(signature('turbo', 'run', 'test')).toBe('turbo run test @ shop');
+  expect(signature('bun', 'run', 'turbo', 'run', 'build')).toBe('bun run turbo run build @ shop');
+  expect(signature('pnpm', 'exec', 'vitest', 'run')).toBe('pnpm exec vitest @ shop');
+  expect(signature('bun', '/work/shop/tools/a.ts')).toBe('bun tools/a.ts @ shop');
+  expect(signature('bunx', 'vite', '--port', '47912')).toBe('bunx vite @ shop'); // a port is not what runs
+  expect(signature('bun', 'tools/b.ts')).toBe('bun tools/b.ts @ shop');
 });
 
 test("this agent's room is its cgroup limit less what it uses, the file cache counting as free", () => {
@@ -77,18 +95,39 @@ test("this agent's room is its cgroup limit less what it uses, the file cache co
   expect(ownRoomMb(join(dir, 'missing'))).toBe(1e6);
 });
 
-test("a process tree's memory adds up its children at any depth", () => {
+test("a process tree's memory and processor time add up its children at any depth, ended ones too", () => {
   const proc = join(dir, 'proc');
-  const fake = (pid: number, parent: number, pages: number): void => {
+  const fake = (pid: number, parent: number, pages: number, ticks: number): void => {
     mkdirSync(join(proc, String(pid)), { recursive: true });
     const rest = ['S', parent, ...Array.from({ length: 19 }, () => 0), pages];
+    rest[11] = ticks; // its own
+    rest[13] = ticks; // of the children it waited for
     writeFileSync(join(proc, String(pid), 'stat'), `${pid} (sh (x)) ${rest.join(' ')}\n`);
   };
-  fake(10, 1, 256 * 2); // 2 MB
-  fake(11, 10, 256 * 3);
-  fake(12, 11, 256);
-  fake(13, 1, 256 * 100); // someone else's
-  expect(treeRssMb(10, proc)).toBe(6);
+  fake(10, 1, 256 * 2, 50); // 2 MB
+  fake(11, 10, 256 * 3, 100);
+  fake(12, 11, 256, 0);
+  fake(13, 1, 256 * 100, 900); // someone else's
+  expect(tree(10, proc)).toEqual({ rssMb: 6, cpuSeconds: 3 });
+});
+
+test('a command runs on the job cores, and what it used of them is measured', async () => {
+  const cores = join(dir, 'agent-job-cores');
+  writeFileSync(cores, '#!/bin/sh\n[ "$1" = --count ] && { echo 4; exit; }\nexport ON_JOB_CORES=1\nexec "$@"\n', {
+    mode: 0o755,
+  });
+  const o = options({ jobCores: cores });
+  const [code, , used] = await runMeasured(
+    o,
+    ['sh', '-c', 'test "$ON_JOB_CORES" = 1 && timeout 0.5 sh -c "while :; do :; done"; test $? = 124'],
+    undefined,
+  );
+  expect(code).toBe(0);
+  expect(used).toBeGreaterThan(0);
+  alive();
+  await admit(o, 'bun', 's', 'l', Date.now() + 100);
+  const posted = readdirSync(spool).find((f) => f.endsWith('.job')) ?? '';
+  expect(JSON.parse(readFileSync(join(spool, posted), 'utf8'))).toMatchObject({ job_cores: 4 });
 });
 
 test('without a live broker it runs on the local check, writing nothing to the spool', async () => {
@@ -163,11 +202,13 @@ test('the report says the peak (none for docker) and clears the job', async () =
   expect(JSON.parse(readFileSync(join(spool, 'abc123abc123.done'), 'utf8'))).toEqual({
     signature: 'bun test @ shop',
     peak_mb: 812,
+    cores: 1.5,
   });
   await report(options(), 'def456def456', 'docker', 'docker build @ shop', 812);
   expect(JSON.parse(readFileSync(join(spool, 'def456def456.done'), 'utf8'))).toEqual({
     signature: 'docker build @ shop',
     peak_mb: null,
+    cores: null,
   });
 });
 

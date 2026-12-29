@@ -31,6 +31,8 @@ const SAY_WAIT_MS = 10 * SECOND_MS; // a longer wait is said on stderr
 const FIRST_LOOKS_MS = 2 * SECOND_MS;
 const FIRST_LOOK_EVERY_MS = 25;
 
+const tenths = (cores: number): number => Math.round(cores * 10) / 10;
+
 export type Outcome = number | NodeJS.Signals; // how the command ended: its exit code, or the signal
 
 interface Run {
@@ -43,9 +45,9 @@ interface Run {
     deadline: number,
     waits?: Waits,
   ) => Effect.Effect<string | undefined>;
-  // -> [exit code, or the signal that ended it; peak MB]
-  readonly runMeasured: (argv: readonly string[], id: string | undefined) => Effect.Effect<[Outcome, number]>;
-  readonly report: (id: string, tool: string, signature: string, peak: number) => Effect.Effect<void>;
+  // -> [exit code, or the signal that ended it; peak MB; cores used over the run]
+  readonly runMeasured: (argv: readonly string[], id: string | undefined) => Effect.Effect<[Outcome, number, number]>;
+  readonly report: (id: string, tool: string, signature: string, peak: number, cores: number) => Effect.Effect<void>;
 }
 
 export class ThrottleRunService extends Context.Service<ThrottleRunService, Run>()(
@@ -56,6 +58,13 @@ export class ThrottleRunService extends Context.Service<ThrottleRunService, Run>
       const proc = yield* ThrottleProcService;
       const spools = yield* ThrottleSpoolService;
       const spoolOf = (): spool.SpoolDir => spools.plainDir(o.spool);
+
+      // how many cores this agent's jobs run on; undefined when they are not kept off any
+      const jobCores = (): number | undefined => {
+        if (!o.jobCores) return undefined;
+        const count = Number(Bun.spawnSync([o.jobCores, '--count']).stdout.toString().trim());
+        return count > 0 ? count : undefined;
+      };
 
       const waitLocally = (deadline: number, waits: Waits) =>
         Effect.gen(function* waiting() {
@@ -103,7 +112,15 @@ export class ThrottleRunService extends Context.Service<ThrottleRunService, Run>
           }
           const id = randomBytes(6).toString('hex');
           yield* Effect.sync(() => {
-            spool.post(spoolOf(), id, { signature, tool, label, created: o.now(), ...(o.review && { review: true }) });
+            const cores = jobCores();
+            spool.post(spoolOf(), id, {
+              signature,
+              tool,
+              label,
+              created: o.now(),
+              ...(o.review && { review: true }),
+              ...(cores !== undefined && { job_cores: cores }),
+            });
           });
           yield* waitForBroker(id, deadline, waits);
           return id;
@@ -112,17 +129,24 @@ export class ThrottleRunService extends Context.Service<ThrottleRunService, Run>
       const runMeasured: Run['runMeasured'] = (argv, id) =>
         Effect.gen(function* measuring() {
           const niced = o.review ? [...argv] : ['nice', '-n', '19', ...argv];
-          const child = Bun.spawn(niced, { stdio: ['inherit', 'inherit', 'inherit'] });
+          const began = o.now();
+          const child = Bun.spawn(o.jobCores ? [o.jobCores, ...niced] : niced, {
+            stdio: ['inherit', 'inherit', 'inherit'],
+          });
           const forward = (signal: NodeJS.Signals): void => {
             child.kill(signal);
           };
           for (const s of SIGNALS) process.on(s, forward);
           let peak = 0;
           yield* Effect.gen(function* watching() {
+            let last = { cpuSeconds: 0, at: began };
             for (let ended = false; !ended;) {
-              const rss = yield* proc.treeRssMb(child.pid, o.proc);
-              peak = Math.max(peak, rss);
-              if (id) spool.running(spoolOf(), id, rss);
+              const { rssMb, cpuSeconds } = yield* proc.tree(child.pid, o.proc);
+              const at = o.now();
+              const cores = at > last.at ? (Math.max(0, cpuSeconds - last.cpuSeconds) * SECOND_MS) / (at - last.at) : 0;
+              last = { cpuSeconds, at };
+              peak = Math.max(peak, rssMb);
+              if (id) spool.running(spoolOf(), id, rssMb, tenths(cores), at - began);
               ended = yield* Effect.raceFirst(
                 Effect.sleep(1000).pipe(Effect.as(false)),
                 Effect.promise(() => child.exited).pipe(Effect.as(true)),
@@ -136,12 +160,16 @@ export class ThrottleRunService extends Context.Service<ThrottleRunService, Run>
             ),
           );
           const code = yield* Effect.promise(() => child.exited);
-          return [child.signalCode ?? code, peak] satisfies [Outcome, number];
+          // the processor time of the command and every child it waited for, over how long it ran
+          const usec = Number(child.resourceUsage()?.cpuTime.total ?? 0);
+          const cores = tenths(usec / 1000 / Math.max(1, o.now() - began));
+          return [child.signalCode ?? code, peak, cores] satisfies [Outcome, number, number];
         });
 
-      const report: Run['report'] = (id, tool, signature, peak) =>
+      const report: Run['report'] = (id, tool, signature, peak, cores) =>
         Effect.sync(() => {
-          spool.done(spoolOf(), id, signature, DAEMON_TOOLS.has(tool) ? null : peak);
+          const daemon = DAEMON_TOOLS.has(tool);
+          spool.done(spoolOf(), id, signature, daemon ? null : peak, daemon ? null : cores);
         });
 
       const run: Run['run'] = (argv) =>
@@ -186,7 +214,7 @@ export class ThrottleRunService extends Context.Service<ThrottleRunService, Run>
           };
           // a lost line never changes how the command ended
           yield* spools.record(o.spool, entry).pipe(Effect.catchDefect(() => Effect.void));
-          if (id) yield* report(id, tool, signature, result[1]).pipe(Effect.catchDefect(() => Effect.void)); // the broker learns nothing this time
+          if (id) yield* report(id, tool, signature, result[1], result[2]).pipe(Effect.catchDefect(() => Effect.void)); // the broker learns nothing this time
           return result[0];
         }).pipe(Effect.catchDefect((defect) => Effect.fail(failing('throttle run')(defect))));
 

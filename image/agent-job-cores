@@ -1,0 +1,47 @@
+#!/bin/bash
+# The cores an agent's jobs run on: one fewer than the container may use, so one is always free for T3
+# (docs/architecture.md, "Jobs give way to T3"). Children inherit them, and nproc, Go, Rust and Node size themselves by
+# them. With fewer than four cores (keeping one would cost jobs too much), or without taskset, nothing changes.
+#   agent-job-cores <command> [args...]   run the command on them
+#   agent-job-cores --count               how many there are (nothing when nothing changes)
+# Sourced (load-env.sh, chrome-gpu), it gives job_cores: the calling shell and what it starts from then on run there.
+
+job_core_list() { # sets JOB_CORES ("2,3,4"); fails where no core is to be kept free
+  local status='' list='' quota period range first last limit name hash=0 i char
+  local -a all=()
+  # pid 1's, which no job restricts: the caller's own may be the job cores already
+  read -r -d '' status 2>/dev/null <"${AGENT_PROC:-/proc}/1/status" || true # it ends without the delimiter
+  [[ "${status}" =~ Cpus_allowed_list:[[:space:]]+([0-9,-]+) ]] && list=${BASH_REMATCH[1]}
+  for range in ${list//,/ }; do
+    last=${range#*-}
+    for ((first = ${range%-*}; first <= last; first++)); do all+=("${first}"); done
+  done
+  limit=${#all[@]}
+  if read -r quota period 2>/dev/null <"${AGENT_CGROUP:-/sys/fs/cgroup}/cpu.max" &&
+    [[ "${quota}" != max ]] && ((quota / period < limit)); then
+    limit=$((quota / period))
+  fi
+  ((limit >= 4)) && command -v taskset >/dev/null || return 1
+  # agents that share a machine start at different cores, each the same one after a restart
+  name=${AGENT_ID:-${HOSTNAME}}
+  for ((i = 0; i < ${#name}; i++)); do
+    printf -v char %d "'${name:i:1}"
+    hash=$(((hash * 31 + char) % 65536))
+  done
+  JOB_CORES=''
+  for ((i = 0; i < limit - 1; i++)); do JOB_CORES+=${JOB_CORES:+,}${all[(hash + i) % ${#all[@]}]}; done
+}
+
+job_cores() {
+  local JOB_CORES
+  job_core_list && taskset -pc "${JOB_CORES}" $$ >/dev/null 2>&1
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  if [[ "${1:-}" == --count ]]; then
+    job_core_list && { IFS=, read -ra cores <<<"${JOB_CORES}"; echo "${#cores[@]}"; }
+    exit 0
+  fi
+  job_cores
+  exec "$@"
+fi

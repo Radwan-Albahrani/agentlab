@@ -1,12 +1,14 @@
 // agent-throttle-run <tool> <real tool> <args...>: runs one heavy command (a build, a test run, an install) the throttle
-// shim sent here, once the host's broker says go, and reports its peak memory so the broker learns it; when the broker
-// refuses it (the disk budget is full) it fails with the broker's reason. Without a live broker it waits until this
-// agent's own memory has room. Runs the command at nice 19, so T3 (nice 0) comes first; a review's keeps the niceness
-// of its tool shell (AGENT_REVIEW, load-env.sh). (The run itself is run.service.ts; this is what it is made of.)
+// shim sent here, once the host's broker says go, and reports its peak memory and cores so the broker learns them; when
+// the broker refuses it (the disk budget is full) it fails with the broker's reason. Without a live broker it waits until
+// this agent's own memory has room. Runs the command on the job cores at nice 19, so T3 (nice 0) comes first; a
+// review's keeps the niceness of its tool shell (AGENT_REVIEW, load-env.sh). (The run itself is run.service.ts; this is
+// what it is made of.)
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { SPOOL_DIR } from '@agentlab/platform/requests/spool';
 import { Effect } from 'effect';
+import type { Project } from '../proc.service.ts';
 
 export const FALLBACK_ESTIMATE_MB = 1500;
 export const LOCAL_HEADROOM_MB = 1024;
@@ -22,6 +24,7 @@ export interface Options {
   now: () => number; // epoch ms
   sleep: (ms: number) => Effect.Effect<void>;
   review?: boolean; // the command is a review's
+  jobCores?: string | undefined; // the image's agent-job-cores, which runs the command off T3's core
 }
 
 export function defaults(): Options {
@@ -33,13 +36,23 @@ export function defaults(): Options {
     now: () => Date.now(),
     sleep: (ms) => Effect.sleep(ms),
     review: process.env['AGENT_REVIEW'] === '1',
+    jobCores: Bun.which('agent-job-cores') ?? undefined,
   };
 }
 
-// [what the broker learns peaks under, the label the owner sees]; `project` is the repository the command runs in.
-export function describe(tool: string, args: readonly string[], project: string): [string, string] {
-  const command = [tool, ...args.filter((a) => !a.startsWith('-')).slice(0, 2)].join(' ');
-  return [`${command} @ ${project}`, `${command} · ${project}`];
+const RUNS_NEXT = new Set(['run', 'exec', 'turbo', 'nx']); // the word after one of these says what runs
+
+// [what the broker learns under, the label the owner sees]. The command is its first two words, more while the last
+// says nothing by itself, and every task of a turbo run; a path into the checkout counts from its root.
+export function describe(tool: string, args: readonly string[], project: Project): [string, string] {
+  const words = args
+    .filter((a) => !a.startsWith('-') && !/^\d+$/.test(a)) // a port or a count is not what runs
+    .map((a) => (a.startsWith(`${project.root}/`) ? a.slice(project.root.length + 1) : a));
+  let take = 2;
+  while (take < words.length && RUNS_NEXT.has(words[take - 1] ?? '')) take++;
+  if (words.slice(0, take).includes('turbo') || tool === 'turbo') take = words.length;
+  const command = [tool, ...words.slice(0, take)].join(' ');
+  return [`${command} @ ${project.learns}`, `${command} · ${project.label}`];
 }
 
 // Memory left under this agent's own limit from its cgroup's memory.max, memory.current and memory.stat (file cache

@@ -8,9 +8,9 @@ import type { Runner } from '@/core/run.ts';
 import { watchStore } from '@/core/watch-folder.ts';
 import { HostContext } from '@/core/host-context.ts';
 import { heavyRefusals } from '@/core/utils/disk-budget.ts';
-import { pressureOf, scopeOf, usageOf } from './utils/facts.ts';
+import { coresOver, cpuUsec, pressureOf, scopeOf, usageOf, type CpuSample } from './utils/facts.ts';
 import type { MemoryUse } from './utils/scheduler.ts';
-import { POOL_CGROUP } from './utils/settings.ts';
+import { CORES_WINDOW_MS, POOL_CGROUP } from './utils/settings.ts';
 
 const RESOLVE_EVERY_MS = 60_000;
 
@@ -22,6 +22,8 @@ const usage = (cgroup: string): MemoryUse =>
 interface Facts {
   readonly pool: Effect.Effect<MemoryUse>;
   readonly agent: (agent: string, homes: ReadonlyMap<string, string>) => Effect.Effect<MemoryUse | undefined>;
+  // the cores the agent's container kept busy lately; each call is one more sample
+  readonly agentCores: (agent: string, homes: ReadonlyMap<string, string>) => Effect.Effect<number | undefined>;
   readonly memoryPressure: Effect.Effect<number>;
   readonly ioPressure: Effect.Effect<number>;
   readonly cpuPressure: Effect.Effect<number>;
@@ -38,6 +40,7 @@ export class ThrottleFactsService extends Context.Service<ThrottleFactsService, 
     // Which agent's container is in which cgroup; docker is asked (slowly) only when a container appeared or was replaced.
     let scopes = new Map<string, string>();
     let resolvedAt = 0;
+    const samples = new Map<string, CpuSample[]>(); // by scope, so a replaced container starts over
 
     const resolve = (homes: ReadonlyMap<string, string>) =>
       Effect.gen(function* resolving() {
@@ -82,6 +85,19 @@ export class ThrottleFactsService extends Context.Service<ThrottleFactsService, 
           if (!scope) return undefined;
           try {
             return usage(scope);
+          } catch {
+            return undefined; // it stopped in between
+          }
+        }),
+      agentCores: (agent, homes) =>
+        Effect.gen(function* sampling() {
+          const scope = (yield* current(homes)).get(agent);
+          if (!scope) return undefined;
+          try {
+            const taken = samples.get(scope) ?? [];
+            samples.set(scope, taken);
+            taken.push({ at: Date.now(), usec: cpuUsec(read(join(scope, 'cpu.stat'))) });
+            return coresOver(taken, CORES_WINDOW_MS);
           } catch {
             return undefined; // it stopped in between
           }

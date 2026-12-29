@@ -247,7 +247,7 @@ test("Chrome's program is installed as chrome-bin with the wrapper in its place,
 test('supervisord starts the engine through the wrapper', () => {
   const conf = readFileSync(join(IMAGE, 'supervisord.conf'), 'utf8');
   const section = conf.split('[program:dockerd]')[1]?.split('[program:')[0] ?? '';
-  expect(section).toContain('command=nice -n 19 /usr/local/bin/agent-dockerd');
+  expect(section).toContain('command=/usr/local/bin/agent-job-cores nice -n 19 /usr/local/bin/agent-dockerd');
   expect(section).toContain('autostart=false');
 });
 
@@ -257,8 +257,51 @@ test('jobs supervisord runs give way to T3, which runs above everything a chat s
     conf
       .split(`[program:${program}]`)[1]
       ?.split('[program:')[0]
-      ?.match(/^command=nice -n (\d+) /m)?.[1];
+      ?.match(/^command=(?:\/usr\/local\/bin\/agent-job-cores )?nice -n (\d+) /m)?.[1];
   expect(['t3', 'terminal', 'herdr', 'dockerd', 'android'].map(niced)).toEqual([undefined, '10', '10', '19', '19']);
+  expect(conf.match(/^command=\/usr\/local\/bin\/agent-job-cores /gm)).toHaveLength(2); // the jobs, never T3
+});
+
+// image/agent-job-cores over a pid 1 allowed `allowed` and a cpu.max
+function jobCores(allowed: string, max: string, id: string, ...argv: string[]): string {
+  mkdirSync(join(dir, 'proc', '1'), { recursive: true });
+  writeFileSync(join(dir, 'proc', '1', 'status'), `Name:\tinit\nCpus_allowed_list:\t${allowed}\n`);
+  writeFileSync(join(dir, 'cpu.max'), `${max}\n`);
+  executable(join(dir, 'bin', 'taskset'), '#!/bin/sh\necho "taskset $2"\n');
+  const env = { PATH: `${join(dir, 'bin')}:/usr/bin:/bin`, AGENT_PROC: join(dir, 'proc'), AGENT_CGROUP: dir };
+  return run(['bash', join(IMAGE, 'agent-job-cores'), ...argv], { ...env, AGENT_ID: id }).stdout;
+}
+
+test('jobs get one core fewer than the container may use, a set of their own per agent', () => {
+  expect(jobCores('0-5', '500000 100000', 'sara', '--count')).toBe('4\n');
+  expect(jobCores('0-5', 'max 100000', 'sara', '--count')).toBe('5\n');
+  expect(jobCores('0,2,4,6', '800000 100000', 'sara', '--count')).toBe('3\n');
+  // the same after a restart, another for another agent; taskset's own line is hidden
+  const show = ['bash', '-c', `. "${join(IMAGE, 'agent-job-cores')}" && job_core_list && echo "$JOB_CORES"`];
+  const of = (id: string): string =>
+    run(show, {
+      PATH: `${join(dir, 'bin')}:/usr/bin:/bin`,
+      AGENT_PROC: join(dir, 'proc'),
+      AGENT_CGROUP: dir,
+      AGENT_ID: id,
+    }).stdout;
+  jobCores('0-5', '500000 100000', 'sara', '--count');
+  expect(of('sara')).toBe(of('sara'));
+  expect(of('sara').trim().split(',')).toHaveLength(4);
+  expect(of('sara')).not.toBe(of('idris'));
+  expect(jobCores('0-5', '500000 100000', 'sara', 'echo', 'ran')).toBe('ran\n');
+});
+
+test('with fewer than four cores jobs are left where they are', () => {
+  for (const [allowed, max] of [
+    ['3', 'max 100000'],
+    ['0-5', '150000 100000'],
+    ['0-5', '399000 100000'],
+    ['0-2', 'max 100000'],
+  ] as const) {
+    expect(jobCores(allowed, max, 'sara', '--count')).toBe('');
+    expect(jobCores(allowed, max, 'sara', 'echo', 'ran')).toBe('ran\n');
+  }
 });
 
 test("everything a chat's tool commands start runs at nice 19, and no other shell is touched", () => {

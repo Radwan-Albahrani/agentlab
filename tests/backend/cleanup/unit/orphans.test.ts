@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
@@ -153,6 +153,73 @@ test('a process gone between looks is forgotten, and one already gone at the kil
   janitor.look(new Map(), new Set(), 30 * SECOND_MS);
   expect(janitor.look(new Map([[10, orphan(5, 3)]]), new Set(), 70 * SECOND_MS)).toEqual([]); // forgotten: seen anew
   expect(janitor.look(new Map([[10, orphan(5, 3)]]), new Set(), 140 * SECOND_MS)).toEqual([10]);
+});
+
+// an Orphan as the looks see it, a minute apart, for `minutes` -> the minute it was stopped at, if it was
+function stoppedAt(at: (minute: number) => Partial<Orphan>, minutes = 45): number | undefined {
+  const janitor = new Janitor(10 * MINUTE_MS, () => {});
+  for (let m = 0; m <= minutes; m++) {
+    const seen = new Map([[10, { ...orphan(5, 0, 'node expo start'), ...at(m) }]]);
+    if (janitor.look(seen, new Set(), m * MINUTE_MS).length) return m;
+  }
+  return undefined;
+}
+
+// an idle server ticks a little; `cpu` is in 1/100 s
+const server = { listening: true, throwaway: true };
+
+test('a server that ticks a little with nobody connected is stopped after three idle times', () => {
+  expect(stoppedAt((m) => ({ ...server, cpu: m * 3 }))).toBe(30);
+  expect(stoppedAt((m) => ({ throwaway: true, cpu: m * 3 }))).toBe(10); // one that listens nowhere
+  expect(stoppedAt((m) => ({ ...server, cpu: m * 600 }))).toBeUndefined(); // a tenth of a core: it works
+});
+
+test('a server someone connects to is kept, and the wait starts over when they leave', () => {
+  expect(stoppedAt((m) => ({ ...server, connected: m % 20 === 0 }))).toBeUndefined();
+  expect(stoppedAt((m) => ({ ...server, connected: m <= 12 }))).toBe(42);
+});
+
+test("a chat's server is left to T3, which stops it when the chat ends", () => {
+  expect(stoppedAt(() => ({ ...server, chat: true }))).toBeUndefined();
+});
+
+test('anything else, and what a chat started, is stopped only when it uses nothing at all', () => {
+  expect(stoppedAt((m) => ({ cpu: m }))).toBeUndefined(); // a tmux, a database
+  expect(stoppedAt((m) => ({ throwaway: true, chat: true, cpu: m }))).toBeUndefined();
+  expect(stoppedAt(() => ({}))).toBe(10);
+});
+
+test('a tree whose folder was deleted goes at once, unless someone is connected', () => {
+  expect(stoppedAt(() => ({ ...server, gone: true }))).toBe(0);
+  expect(stoppedAt(() => ({ ...server, gone: true, connected: true }))).toBeUndefined();
+});
+
+// the kernel's socket table: a row per socket, addresses and states in hex
+const tcpRow = (local: number, remote: number, state: string, inode: number): string =>
+  `   0: 00000000:${local.toString(16)} 00000000:${remote.toString(16)} ${state} 0:0 00:0 0 1000 0 ${inode} 1`;
+
+test('a server is found by its socket, connected while a connection to its port is open or just closed', () => {
+  fake(10, 1, [0, 0], 5, ['node', 'expo', 'start']);
+  writeFileSync(join(proc, '10', 'environ'), 'HOME=/home/agent\0');
+  mkdirSync(join(proc, '10', 'fd'));
+  symlinkSync('socket:[777]', join(proc, '10', 'fd', '3'));
+  symlinkSync('/home/agent/work/gone (deleted)', join(proc, '10', 'cwd'));
+  mkdirSync(join(proc, 'net'));
+  const table = (...rows: string[]): void => {
+    writeFileSync(join(proc, 'net', 'tcp'), `  sl  local_address rem_address st\n${rows.join('\n')}\n`);
+  };
+  table(tcpRow(27451, 0, '0A', 777));
+  expect(orphans(proc).get(10)).toMatchObject({
+    listening: true,
+    connected: false,
+    gone: true,
+    chat: false,
+    throwaway: true,
+  });
+  table(tcpRow(27451, 0, '0A', 777), tcpRow(27451, 50000, '06', 0)); // TIME_WAIT
+  expect(orphans(proc).get(10)?.connected).toBe(true);
+  writeFileSync(join(proc, '10', 'environ'), 'T3CODE_THREAD_ID=thread-1\0');
+  expect(orphans(proc).get(10)?.chat).toBe(true);
 });
 
 test("supervisord's programs and the worker itself are kept", async () => {

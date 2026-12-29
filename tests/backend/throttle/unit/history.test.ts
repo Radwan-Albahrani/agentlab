@@ -156,6 +156,9 @@ test('the scheduler says what holds each job it leaves waiting', () => {
     rssMb: 0,
     estimateMb: mb,
     known: true,
+    cores: 0,
+    nowCores: 0,
+    ranMs: 0,
   });
   const agents = new Map([
     ['sara', [0, 4096] as [number, number]],
@@ -166,7 +169,7 @@ test('the scheduler says what holds each job it leaves waiting', () => {
     return jobs.filter((j) => !j.admitted).map((j) => j.heldBy);
   };
   const running = () => job('idris', 0, 100, true);
-  expect(held([running(), job('sara', 1, 100)], 64_000, 50)).toEqual(['disk pressure']);
+  expect(held([running(), job('sara', 1, 2000)], 64_000, 50)).toEqual(['disk pressure']);
   expect(held([running(), job('sara', 1, 2000)], 64_000, 0, 0)).toEqual(['the gap between starts']);
   expect(held([running(), job('sara', 1, 9000), job('sara', 2, 100)], 64_000)).toEqual([
     'agent memory',
