@@ -79,6 +79,7 @@ test('commands that run different things are learned apart', () => {
   expect(signature('bun', 'run', 'turbo', 'run', 'build')).toBe('bun run turbo run build @ shop');
   expect(signature('pnpm', 'exec', 'vitest', 'run')).toBe('pnpm exec vitest @ shop');
   expect(signature('bun', '/work/shop/tools/a.ts')).toBe('bun tools/a.ts @ shop');
+  expect(signature('bunx', 'vite', '--port', '47912')).toBe('bunx vite @ shop'); // a port is not what runs
   expect(signature('bun', 'tools/b.ts')).toBe('bun tools/b.ts @ shop');
 });
 

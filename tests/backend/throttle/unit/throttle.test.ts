@@ -28,6 +28,7 @@ import { toAdmit, type MemoryUse, type ThrottleJob } from '#backend/src/features
 import {
   ADMIT_GAP_MS,
   CORES_WINDOW_MS,
+  SETTLE_MS,
   LIGHT_MB,
   ALIVE_EVERY_MS,
   CPU_PRESSURE_DEFAULT,
@@ -122,6 +123,7 @@ function job(
     known: o.known ?? true,
     cores: 0,
     nowCores: 0,
+    ranMs: 0,
   };
 }
 
@@ -171,6 +173,14 @@ describe('heavy jobs are admitted by cores', () => {
     const light = { ...cored(3, 2), estimateMb: LIGHT_MB };
     expect(byCores([running(3), cored(2, 2), light])).toEqual(['free processor cores', 'go']);
     expect(byCores([running(3), cored(2, 2), cored(3, 1)])).toEqual(['free processor cores', 'free processor cores']);
+  });
+
+  test('a job that settled counts for what it uses now: an open dev server reserves nothing', () => {
+    const server = { ...running(2, 0.1), ranMs: SETTLE_MS };
+    expect(byCores([server, cored(2, 3)], { sara: 0.5 })).toEqual(['go']);
+    expect(byCores([{ ...server, ranMs: SETTLE_MS - 1 }, cored(2, 3)], { sara: 0.5 })).toEqual([
+      'free processor cores',
+    ]);
   });
 
   test("a review's job waits for cores only behind another review's", () => {

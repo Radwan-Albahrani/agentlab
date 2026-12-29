@@ -39,8 +39,9 @@ export const HOLD_REASONS = [
 export type HoldReason = (typeof HOLD_REASONS)[number];
 export const SpoolHeld = z.object({ reason: z.enum(HOLD_REASONS) });
 
-// <id>.run (shim): rewritten every second while it runs; `cores` is the processors it kept busy that second.
-export const SpoolRun = z.object({ rss_mb: z.number(), cores: z.number() }).partial();
+// <id>.run (shim): rewritten every second while it runs; `cores` is the processors it kept busy that second,
+// `ran_ms` how long it has run.
+export const SpoolRun = z.object({ rss_mb: z.number(), cores: z.number(), ran_ms: z.number() }).partial();
 
 // <id>.done (shim): its peak memory and the cores it used over its run, for the broker to learn (null for tools whose
 // work runs in a daemon, such as docker).

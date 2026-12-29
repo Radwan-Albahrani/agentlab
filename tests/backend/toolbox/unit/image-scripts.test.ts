@@ -275,7 +275,7 @@ function jobCores(allowed: string, max: string, id: string, ...argv: string[]): 
 test('jobs get one core fewer than the container may use, a set of their own per agent', () => {
   expect(jobCores('0-5', '500000 100000', 'sara', '--count')).toBe('4\n');
   expect(jobCores('0-5', 'max 100000', 'sara', '--count')).toBe('5\n');
-  expect(jobCores('0,2,4', '800000 100000', 'sara', '--count')).toBe('2\n');
+  expect(jobCores('0,2,4,6', '800000 100000', 'sara', '--count')).toBe('3\n');
   // the same after a restart, another for another agent; taskset's own line is hidden
   const show = ['bash', '-c', `. "${join(IMAGE, 'agent-job-cores')}" && job_core_list && echo "$JOB_CORES"`];
   const of = (id: string): string =>
@@ -292,10 +292,12 @@ test('jobs get one core fewer than the container may use, a set of their own per
   expect(jobCores('0-5', '500000 100000', 'sara', 'echo', 'ran')).toBe('ran\n');
 });
 
-test('with one core, or half of a second one, jobs are left where they are', () => {
+test('with fewer than four cores jobs are left where they are', () => {
   for (const [allowed, max] of [
     ['3', 'max 100000'],
     ['0-5', '150000 100000'],
+    ['0-5', '399000 100000'],
+    ['0-2', 'max 100000'],
   ] as const) {
     expect(jobCores(allowed, max, 'sara', '--count')).toBe('');
     expect(jobCores(allowed, max, 'sara', 'echo', 'ran')).toBe('ran\n');

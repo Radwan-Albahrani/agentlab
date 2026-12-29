@@ -1,7 +1,7 @@
 #!/bin/bash
 # The cores an agent's jobs run on: one fewer than the container may use, so one is always free for T3
 # (docs/architecture.md, "Jobs give way to T3"). Children inherit them, and nproc, Go, Rust and Node size themselves by
-# them. With one core, or without taskset, nothing changes.
+# them. With fewer than four cores (keeping one would cost jobs too much), or without taskset, nothing changes.
 #   agent-job-cores <command> [args...]   run the command on them
 #   agent-job-cores --count               how many there are (nothing when nothing changes)
 # Sourced (load-env.sh, chrome-gpu), it gives job_cores: the calling shell and what it starts from then on run there.
@@ -21,7 +21,7 @@ job_core_list() { # sets JOB_CORES ("2,3,4"); fails where no core is to be kept 
     [[ "${quota}" != max ]] && ((quota / period < limit)); then
     limit=$((quota / period))
   fi
-  ((limit > 1)) && command -v taskset >/dev/null || return 1
+  ((limit >= 4)) && command -v taskset >/dev/null || return 1
   # agents that share a machine start at different cores, each the same one after a restart
   name=${AGENT_ID:-${HOSTNAME}}
   for ((i = 0; i < ${#name}; i++)); do

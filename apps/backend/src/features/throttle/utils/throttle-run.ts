@@ -46,7 +46,7 @@ const RUNS_NEXT = new Set(['run', 'exec', 'turbo', 'nx']); // the word after one
 // says nothing by itself, and every task of a turbo run; a path into the checkout counts from its root.
 export function describe(tool: string, args: readonly string[], project: Project): [string, string] {
   const words = args
-    .filter((a) => !a.startsWith('-'))
+    .filter((a) => !a.startsWith('-') && !/^\d+$/.test(a)) // a port or a count is not what runs
     .map((a) => (a.startsWith(`${project.root}/`) ? a.slice(project.root.length + 1) : a));
   let take = 2;
   while (take < words.length && RUNS_NEXT.has(words[take - 1] ?? '')) take++;

@@ -1976,7 +1976,7 @@ an update) can take the host's other services down with it. Every safeguard belo
   it. So the same places that renice a job also pin it (CPU affinity, which children inherit and by which `nproc`, Go,
   Rust and Node size themselves) to one core fewer than the container may use: its `cpu.max`, else the CPUs it is
   allowed. `image/agent-job-cores` is that rule's one place. Agents start their set at different cores, each the same one
-  after a restart. With one core, or without `taskset`, nothing changes. The price is that jobs alone no longer use the
+  after a restart. With fewer than four cores (at two, jobs took twice as long), or without `taskset`, nothing changes. The price is that jobs alone no longer use the
   whole limit. `scripts/job-cores-bench.sh <image>` measures both sides.
 - **Reviews first.** What a review's chat and the chats it started run is at nice 14 instead: three times the CPU of
   another chat's job while both want it (nice 19), still behind T3 (0), and no change when no review runs. `load-env.sh`
@@ -1991,7 +1991,8 @@ an update) can take the host's other services down with it. Every safeguard belo
 - It also admits heavy jobs by cores. It learns the processors each command keeps busy (processor time over run time,
   children included, the most of its last few runs; 2 until measured), and starts one only while it fits in its agent's
   job cores beside what that container keeps busy now (running jobs, dev servers, browsers) and what its running jobs are
-  still expected to take. Only while another heavy job of that agent runs; light jobs pass; the longest wait is unchanged.
+  still expected to take in their first 30 seconds (an older one, such as a dev server, counts for what it uses now).
+  Only while another heavy job of that agent runs; light jobs pass; the longest wait is unchanged.
 - Memory peaks and cores are learned per command, repository and folder inside it, so every worktree of a repository
   shares what was measured. A light job passes the processor, cores, disk-pressure and gap rules.
 - A review's waiting jobs go ahead of other chats' (in every agent) until one of those has waited 2 minutes, when it

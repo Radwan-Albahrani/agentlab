@@ -7,6 +7,7 @@ import {
   MEMORY_PRESSURE_MAX,
   OTHERS_TURN_MS,
   POOL_HEADROOM_MB,
+  SETTLE_MS,
 } from './settings.ts';
 
 export interface ThrottleJob {
@@ -25,6 +26,7 @@ export interface ThrottleJob {
   heldBy?: HoldReason; // set by toAdmit on a job it leaves waiting
   cores: number; // the processors it is expected to keep busy
   nowCores: number; // and keeps busy now
+  ranMs: number; // how long it has run
   jobCores?: number | undefined; // the cores its agent's jobs run on; unknown: cores hold nothing
 }
 
@@ -50,10 +52,13 @@ function freeRoom(
 }
 
 // The job cores its agent has free: less what the agent keeps busy now (`used`: running jobs, dev servers, browsers)
-// and what its running jobs are still expected to take.
+// and what those that just started are still expected to take. A dev server runs for hours on next to nothing, so an
+// older job reserves nothing.
 function freeCores(job: ThrottleJob, used: number, running: ThrottleJob[]): number {
   let still = 0;
-  for (const j of running) if (j.agent === job.agent) still += Math.max(0, j.cores - j.nowCores);
+  for (const j of running) {
+    if (j.agent === job.agent && j.ranMs < SETTLE_MS) still += Math.max(0, j.cores - j.nowCores);
+  }
   return (job.jobCores ?? Infinity) - used - still;
 }
 

@@ -70,8 +70,8 @@ export const answered = (dir: SpoolDir, id: string): boolean =>
 export const heldBy = (dir: SpoolDir, id: string): HoldReason | undefined =>
   load(dir, spoolFiles.held(id), SpoolHeld)?.reason;
 
-export const running = (dir: SpoolDir, id: string, rssMb: number, cores: number): void => {
-  dir.writeJsonFile(spoolFiles.run(id), { rss_mb: rssMb, cores });
+export const running = (dir: SpoolDir, id: string, rssMb: number, cores: number, ranMs: number): void => {
+  dir.writeJsonFile(spoolFiles.run(id), { rss_mb: rssMb, cores, ran_ms: ranMs });
 };
 
 // What it used, for the broker to learn (null for tools whose work runs in a daemon, such as docker); the job's files go.
@@ -124,6 +124,7 @@ export function jobs(dir: SpoolDir, agent: string): ThrottleJob[] {
       jobCores: meta.data.job_cores,
       cores: 0,
       nowCores: run.success ? (run.data.cores ?? 0) : 0,
+      ranMs: run.success ? (run.data.ran_ms ?? 0) : 0,
     });
   }
   return out;

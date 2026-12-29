@@ -158,6 +158,7 @@ test('the scheduler says what holds each job it leaves waiting', () => {
     known: true,
     cores: 0,
     nowCores: 0,
+    ranMs: 0,
   });
   const agents = new Map([
     ['sara', [0, 4096] as [number, number]],

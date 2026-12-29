@@ -146,7 +146,7 @@ export class ThrottleRunService extends Context.Service<ThrottleRunService, Run>
               const cores = at > last.at ? (Math.max(0, cpuSeconds - last.cpuSeconds) * SECOND_MS) / (at - last.at) : 0;
               last = { cpuSeconds, at };
               peak = Math.max(peak, rssMb);
-              if (id) spool.running(spoolOf(), id, rssMb, tenths(cores));
+              if (id) spool.running(spoolOf(), id, rssMb, tenths(cores), at - began);
               ended = yield* Effect.raceFirst(
                 Effect.sleep(1000).pipe(Effect.as(false)),
                 Effect.promise(() => child.exited).pipe(Effect.as(true)),
