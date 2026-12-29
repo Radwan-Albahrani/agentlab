@@ -1771,6 +1771,14 @@ change the same lockfile each install the difference once; the first to finish i
 some worktrees itself: those get their packages at the `post-checkout` hook it runs last. Elsewhere it is a plain
 worktree.
 
+**Pull requests that build on each other become one stack.** After a `gh pr create` (the image's gh shim) or T3's
+`pull_request_create` (a PostToolUse hook of Claude Code and Codex), `agent-pr-stack` compares the new pull request with
+its author's other open ones from branches of the same repository, by the commits they share past the trunk. For the
+nearest one it builds on (or the one built on it) it sets the upper one's base and creates or grows a GitHub stack, over
+REST through `gh api`. It never pushes or rebases, puts a changed base back when GitHub refuses the stack, gives up after
+20 seconds, and tells the model or the person only when there is something to say. The agents also get GitHub's
+`gh stack` extension and skill.
+
 ## Containers and networks
 
 | Container            | Image                                                                                                                        | Networks                                                                                                                                              | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -2329,7 +2337,7 @@ delete and need `--yes`.
 Two layers, both of which never cut off a running T3 turn by default:
 
 - **Inside each agent**, the `agent-worker` program's `update` schedule (in the agent's own queue) moves each CLI in
-  the agent's home (Claude Code, T3, herdr, Bun, Codex, Playwright MCP, mcp-remote, EAS CLI, TeamClaude;
+  the agent's home (Claude Code, T3, herdr, `gh stack`, Bun, Codex, Playwright MCP, mcp-remote, EAS CLI, TeamClaude;
   `apps/backend/src/features/toolbox/utils/tools.ts`) every `updates.agent_tools_hours` (env `AGENTLAB_UPDATE_HOURS`) to its newest
   release that has been out for 7 days (npm's publish time, or the GitHub release's), through `image/tools.sh`'s
   installers. Each is then checked (it reports that version, and runs); a failed check installs the version before

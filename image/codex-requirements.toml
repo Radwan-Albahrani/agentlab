@@ -21,3 +21,12 @@ matcher = "^(Bash|mcp__.*)$"
 type = "command"
 command = "/usr/local/bin/review-guard"
 timeout = 10
+
+# A pull request T3 opened that builds on another one becomes a real stack, and the model is told.
+[[hooks.PostToolUse]]
+matcher = "^mcp__t3-code__pull_request_create$"
+
+[[hooks.PostToolUse.hooks]]
+type = "command"
+command = "/usr/local/bin/agent-pr-stack --hook"
+timeout = 25

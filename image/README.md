@@ -48,9 +48,9 @@ hub's card and `agentctl doctor` warn from. While `connect` is allowed it also r
 an agent T3 unlinked while it was off asks its owner to relink once it is allowed again. The host's firewall also drops
 an agent's traffic to port 7844, T3 Connect's tunnel.
 
-Skills: `skills/companion`, `skills/helper-tool`, `skills/notify`, `skills/review` and `skills/watch` are installed on every start into
-`~/.claude/skills/` and `$CODEX_HOME/skills/` (default `~/.codex/skills/`), marked `.agentlab-managed`; a same-named
-folder without that marker is left alone.
+Skills: `skills/companion`, `skills/gh-stack` (GitHub's own, MIT), `skills/helper-tool`, `skills/notify`,
+`skills/review` and `skills/watch` are installed on every start into `~/.claude/skills/` and `$CODEX_HOME/skills/`
+(default `~/.codex/skills/`), marked `.agentlab-managed`; a same-named folder without that marker is left alone.
 
 `agent-instructions.md` is in every chat, so long how-to text that only some tasks need is a file in `docs/`
 (`/etc/agent/docs/` in the image), named there by a one-line pointer.
@@ -173,7 +173,7 @@ which companions listen on each. `/usr/local/bin/channels-mcp` is the same relay
 served by the Accounts app to chats no companion was granted or started; its tools become request files the host
 answers.
 
-Claude Code, Codex, T3, herdr, Playwright MCP, mcp-remote, the EAS CLI and TeamClaude are installed into the home
+Claude Code, Codex, T3, herdr, `gh stack`, Playwright MCP, mcp-remote, the EAS CLI and TeamClaude are installed into the home
 volume on first start and kept on their latest versions by `updater` (`tools.sh`), so the image itself rarely changes.
 The npm-published ones come from Bun (`bun add -g`, in `~/.bun`; Bun itself is updated with them); `~/.npm-global`
 stays for the agents' own `npm i -g`. Homebrew installs into `/home/linuxbrew`.
@@ -255,7 +255,8 @@ long it waited and ran, what held it longest, whether it ran because the max wai
 on stderr before the command's output.
 
 Git has a shim too (`agent-git`): a new worktree is cloned with the packages its commit needs, and a finished full
-install is kept for the next one (docs/architecture.md, "New worktrees have their packages").
+install is kept for the next one (docs/architecture.md, "New worktrees have their packages"). So does gh (`agent-gh`):
+a pull request that builds on another becomes a real stack.
 
 Jobs run at nice 19 so T3 (nice 0) stays quick: what a chat's tool commands start (`load-env.sh`, in the same shells
 that get the RTK wrappers), every Chrome (`chrome-gpu`), the Docker engine and the emulator (`supervisord.conf`). A

@@ -428,6 +428,8 @@ test('skills are installed for both CLIs and replaced on each start', () => {
   }
   installSkills(SKILLS, home, {});
   expect(existsSync(file('.claude/skills/companion/stale.md'))).toBe(false);
+  for (const root of ['.claude/skills', '.codex/skills'])
+    expect(existsSync(file(`${root}/gh-stack/references/commands.md`))).toBe(true);
 });
 
 test("someone else's skill and other skills are left alone", () => {

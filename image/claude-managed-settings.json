@@ -22,6 +22,12 @@
         "matcher": "^(Bash|mcp__.*)$",
         "hooks": [{ "type": "command", "command": "/usr/local/bin/review-guard", "timeout": 10 }]
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^mcp__t3-code__pull_request_create$",
+        "hooks": [{ "type": "command", "command": "/usr/local/bin/agent-pr-stack --hook", "timeout": 25 }]
+      }
     ]
   }
 }

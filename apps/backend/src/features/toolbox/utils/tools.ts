@@ -9,6 +9,8 @@ const HOME = homedir();
 export const STATE = join(HOME, '.config', 'agent', 'tools.json');
 export const BUN_GLOBAL = join(HOME, '.bun', 'install', 'global', 'node_modules');
 const ARCH = process.arch === 'arm64' ? 'aarch64' : 'x86_64';
+// where gh keeps an extension's binary (image/tools.sh writes it there)
+const GH_STACK = '"${XDG_DATA_HOME:-${HOME}/.local/share}/gh/extensions/gh-stack/gh-stack"';
 
 // How a tool's installed version is found: the version its command reports, or a Bun global package's own package.json.
 export type Probe = { command: string } | { bunPackage: string };
@@ -67,6 +69,15 @@ export const TOOLS: Tool[] = [
     installed: { command: 'herdr' },
     install: (p) => `install_herdr ${quoted(p.version)} ${quoted(p.digest?.replace(/^sha256:/, '') ?? '')}`,
     versionCmd: 'herdr',
+  },
+  {
+    key: 'gh-stack',
+    label: 'gh stack',
+    feed: (feeds) =>
+      githubReleases(feeds, 'github/gh-stack', { asset: `linux-${ARCH === 'aarch64' ? 'arm64' : 'amd64'}` }),
+    installed: { command: GH_STACK },
+    install: (p) => `install_gh_stack ${quoted(p.version)} ${quoted(p.digest?.replace(/^sha256:/, '') ?? '')}`,
+    versionCmd: GH_STACK,
   },
   {
     key: 'bun',

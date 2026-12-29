@@ -154,6 +154,7 @@ test('every CLI the image ships has a feed, an installer and a check', () => {
     'claude',
     't3',
     'herdr',
+    'gh-stack',
     'bun',
     'codex',
     'playwright-mcp',
@@ -163,6 +164,14 @@ test('every CLI the image ships has a feed, an installer and a check', () => {
   ]);
   for (const t of TOOLS) expect(t.install({ version: '1.2.3' })).toContain('1.2.3');
   const tools = readFileSync(join(import.meta.dir, '..', '..', '..', '..', 'image', 'tools.sh'), 'utf8');
-  for (const fn of ['install_claude', 'install_t3', 'install_herdr', 'install_bun', 'bun_tool', 'tidy_tools'])
+  for (const fn of [
+    'install_claude',
+    'install_t3',
+    'install_herdr',
+    'install_gh_stack',
+    'install_bun',
+    'bun_tool',
+    'tidy_tools',
+  ])
     expect(tools).toContain(`${fn}() {`);
 });

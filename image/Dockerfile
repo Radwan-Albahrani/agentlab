@@ -176,6 +176,8 @@ COPY --chmod=755 image/chrome-gpu /opt/google/chrome/chrome
 RUN cd /usr/local/lib/agent-rtk && while read -r c; do ln -s rtk-shim "$c"; done < commands && rm commands
 # Git's shim, first on PATH, sends `git worktree add` to agent-git-worktree, which clones the worktree on a disk that can (btrfs).
 COPY --chmod=755 image/agent-git /usr/local/lib/agent-shims/git
+# gh's shim there too: a `gh pr create` that builds on another pull request becomes a real stack (agent-pr-stack).
+COPY --chmod=755 image/agent-gh /usr/local/lib/agent-shims/gh
 COPY --chmod=644 image/claude-managed-settings.json /etc/claude-code/managed-settings.json
 COPY --chmod=644 image/codex-requirements.toml /etc/codex/requirements.toml
 COPY --chmod=644 image/codex-config.toml /etc/codex/config.toml

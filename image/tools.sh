@@ -65,6 +65,33 @@ install_herdr() {
   rm -f "${tmp}"
 }
 
+# install_gh_stack [VERSION SHA256]: GitHub's `gh stack` extension, written as `gh extension install` lays it out, from
+# the public release so no sign-in is needed. An install made by hand is upgraded in place.
+GH_STACK_DIR="${XDG_DATA_HOME:-${HOME}/.local/share}/gh/extensions/gh-stack"
+
+install_gh_stack() {
+  local version=${1:-} sum=${2:-} arch tmp
+  case "$(uname -m)" in aarch64 | arm64) arch=arm64 ;; *) arch=amd64 ;; esac
+  tmp=$(mktemp)
+  if [ -z "${version}" ]; then   # the latest release and the checksum GitHub lists for it
+    attempt "gh-stack release" 120 curl -fsSL -o "${tmp}" https://api.github.com/repos/github/gh-stack/releases/latest \
+      && read -r version sum < <(jq -r --arg a "linux-${arch}" \
+        '"\(.tag_name | ltrimstr("v")) \(.assets[] | select(.name == $a) | .digest | ltrimstr("sha256:"))"' "${tmp}")
+  fi
+  if [ -z "${version}" ] \
+    || ! attempt "gh-stack download" 600 curl -fsSL -o "${tmp}" \
+      "https://github.com/github/gh-stack/releases/download/v${version}/linux-${arch}" \
+    || ! echo "${sum:-missing}  ${tmp}" | sha256sum -c --quiet - \
+    || ! install -D -m 755 "${tmp}" "${GH_STACK_DIR}/gh-stack" \
+    || ! printf 'owner: github\nname: gh-stack\nhost: github.com\ntag: v%s\nispinned: false\npath: %s\n' \
+      "${version}" "${GH_STACK_DIR}/gh-stack" >"${GH_STACK_DIR}/manifest.yml"; then
+    rm -f "${tmp}"
+    log "gh-stack ${version} install FAILED"
+    return 1
+  fi
+  rm -f "${tmp}"
+}
+
 install_bun() {
   attempt "Bun install" 600 bash -c 'set -o pipefail; curl -fsSL https://bun.sh/install | bash -s ${0} >"${HOME}/logs/bun-install.log" 2>&1' \
     "${1:+bun-v${1}}" || { log "Bun install FAILED"; return 1; }
@@ -157,6 +184,7 @@ install_missing_tools() {
   drop_retired_bun_tools
   command -v t3 >/dev/null || install_t3 ""
   command -v herdr >/dev/null || install_herdr ""
+  [ -x "${GH_STACK_DIR}/gh-stack" ] || install_gh_stack ""
   if [[ ! -x /home/linuxbrew/.linuxbrew/bin/brew && -w /home/linuxbrew ]]; then
     log "installing Homebrew in the background"
     (CURL_HOME="${CURL_HOME_DIR}" NONINTERACTIVE=1 bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" \
