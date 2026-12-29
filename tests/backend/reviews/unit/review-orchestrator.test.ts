@@ -383,6 +383,11 @@ describe('phone claims', () => {
       'android-emulator build-lock',
       'android-emulator give <serial>',
       'mkdir /tmp/phone-qa-1', // the older agentlab's way
+      'android-emulator room',
+      'stacks?pull_request=<n>',
+      'tested with the stack, on #<top>',
+      'risky by itself',
+      'one walk per state',
       'no reason to wait',
       'use it as written',
       'the exact address the app asks for',

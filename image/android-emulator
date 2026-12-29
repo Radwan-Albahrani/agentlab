@@ -2,6 +2,7 @@
 # Android emulators on demand (shared host SDK, AVDs in ~/.android); idle ones are reaped after ANDROID_IDLE_MINUTES.
 #   android-emulator start | stop | status | wipe | available          the shared phone (emulator-5554, on display :99)
 #   android-emulator take [--wait] | give <serial>                     a phone of your own; exit 3: no room for one
+#   android-emulator room [count]                                      exit 0: that many more (2) could start now
 #   android-emulator build-lock <command...>                           one heavy native build at a time
 #   android-emulator run | reap [once]                                 (supervisord)
 set -u
@@ -19,7 +20,11 @@ BOOT_TIMEOUT_S=${ANDROID_BOOT_TIMEOUT:-300}
 WAIT_S=${ANDROID_WAIT_SECONDS:-10}
 PHONE_MB=7168                       # one phone and its app's bundler
 KEEP_MB=3072                        # left free for everything else
-PHONE_CPUS=4
+BUN=/opt/agentlab/bun/bun
+[[ -x "${BUN}" ]] || BUN=bun
+ROOM=${0%/*}/phone-room.ts          # in the image it is in ../lib/agentlab
+[[ -f "${ROOM}" ]] || ROOM=${0%/*}/../lib/agentlab/phone-room.ts
+TICKET=""                           # this call's place in the line for a phone
 KVM=${ANDROID_KVM:-/dev/kvm}
 CGROUP=${ANDROID_CGROUP:-/sys/fs/cgroup}
 MEMINFO=${ANDROID_MEMINFO:-/proc/meminfo}
@@ -145,7 +150,7 @@ started_at() {
 }
 alive() { [[ "$(started_at "$1")" == "$2" ]]; }
 
-locked() { mkdir -p "${PHONES}" && exec 9>"${PHONES}/lock" && flock 9; }
+locked() { mkdir -p "${PHONES}/queue" && exec 9>"${PHONES}/lock" && flock 9; }
 unlock() { exec 9>&-; }
 
 release() {   # <serial>, under the lock: stops that phone's own processes and deletes everything it had
@@ -194,37 +199,62 @@ free_mb() {   # what one more phone could use: the host's free memory, and no mo
   echo "${host}"
 }
 
-max_phones() {
-  [[ -n "${ANDROID_MAX_PHONES:-}" ]] && { echo "${ANDROID_MAX_PHONES}"; return; }
-  local quota=max period=1 cpus
-  read -r quota period 2>/dev/null <"${CGROUP}/cpu.max"
-  if [[ "${quota}" == max ]]; then cpus=$(nproc); else cpus=$((quota / period)); fi
-  echo $((cpus < PHONE_CPUS ? 1 : cpus / PHONE_CPUS))
-}
-
 running_phones() {   # every emulator on this machine: taken ones and whatever else adb sees
   { "${ADB}" devices 9>&- | awk '/^emulator-/ { print $1 }'
     for lease in "${PHONES}"/*.lease; do [[ -e "${lease}" ]] && basename "${lease}" .lease; done
   } | sort -u
 }
 
-claim() {   # under the lock: starts a new phone and sets SERIAL, or sets WHY there is no room
-  local phones max free booting=0 lease port avd pid
+room_for() {   # <more>, under the lock: can that many more phones start now? Else sets WHY
+  local phones booting=0 lease free max=${ANDROID_MAX_PHONES:-} code
   phones=$(running_phones)
-  max=$(max_phones)
-  if (($(grep -c . <<<"${phones}") >= max)); then
-    WHY="this machine has room for ${max} phone(s) at once, and they are all in use"
-    return 1
-  fi
-  # a booting phone hasn't used its memory yet
+  # a booting phone hasn't used its memory and cores yet
   for lease in "${PHONES}"/*.lease; do
     [[ -e "${lease}" && ! -e "${lease%.lease}.booted" ]] && booting=$((booting + 1))
   done
+  if [[ -n "${max}" ]]; then   # the owner's own number instead of the processor's
+    if (($(grep -c . <<<"${phones}") + $1 > max)); then
+      WHY="this machine has room for ${max} phone(s) at once"
+      return 1
+    fi
+  else
+    # shellcheck disable=SC2086 # one argument per serial
+    WHY=$(ANDROID_QUOTA=$(cat "${CGROUP}/cpu.max" 2>/dev/null) "${BUN}" "${ROOM}" "$1" "${booting}" ${phones} 9>&-)
+    code=$?
+    ((code == 0 || code == 3)) || { echo "could not tell whether a phone fits (${ROOM})" >&2; exit 1; }
+    ((code == 0)) || return 1
+  fi
   free=$(($(free_mb) - booting * PHONE_MB))
-  if ((free < PHONE_MB + KEEP_MB)); then
+  if ((free < $1 * PHONE_MB + KEEP_MB)); then
     WHY="not enough free memory: ${free} MB, a phone needs ${PHONE_MB} MB and ${KEEP_MB} MB stay free"
     return 1
   fi
+}
+
+ahead() {   # under the lock: sets AHEAD, the callers in line before this one; gone ones are dropped
+  local ticket pid began
+  AHEAD=0
+  for ticket in "${PHONES}"/queue/*.ticket; do
+    [[ -e "${ticket}" ]] || continue
+    read -r pid began <"${ticket}"
+    if ! alive "${pid}" "${began}"; then rm -f "${ticket}"
+    elif [[ -z "${TICKET}" || "${ticket}" < "${TICKET}" ]]; then AHEAD=$((AHEAD + 1))
+    fi
+  done
+}
+
+join_line() {   # under the lock
+  local n=0
+  read -r n 2>/dev/null <"${PHONES}/queue/next"
+  echo $((n + 1)) >"${PHONES}/queue/next"
+  TICKET=$(printf '%s/queue/%010d.ticket' "${PHONES}" $((n + 1)))
+  echo "$$ $(started_at $$)" >"${TICKET}"
+}
+
+claim() {   # under the lock: starts a new phone and sets SERIAL, or sets WHY there is no room
+  local phones port avd pid
+  room_for 1 || return 1
+  phones=$(running_phones)
   for ((port = FIRST_PORT; port < FIRST_PORT + 30; port += 2)); do
     grep -qx "emulator-${port}" <<<"${phones}" || listening "${port}" || listening $((port + 1)) || break
   done
@@ -246,20 +276,34 @@ claim() {   # under the lock: starts a new phone and sets SERIAL, or sets WHY th
 abandon() { locked; [[ -e "${PHONES}/${SERIAL}.lease" ]] && release "${SERIAL}"; unlock; }
 
 take() {
-  local wait=0 said="" deadline avd pid began since
+  local wait=0 said="" line deadline avd pid began since
   [[ "${1:-}" == --wait ]] && wait=1
   require_available
   "${ADB}" start-server >/dev/null 2>&1
+  trap 'rm -f "${TICKET}"' EXIT
+  trap 'exit 130' HUP INT TERM
   while :; do
     locked
     sweep dead
-    claim && break
+    ahead
+    # only the first in line looks for room, and says why there is none to those behind
+    if ((AHEAD == 0)); then
+      claim && break
+      echo "${WHY}" >"${PHONES}/queue/why"
+    else
+      WHY=$(cat "${PHONES}/queue/why" 2>/dev/null)
+    fi
+    ((wait)) && [[ -z "${TICKET}" ]] && join_line
     unlock
-    ((wait)) || { echo "no room for another phone: ${WHY}" >&2; exit 3; }
-    [[ -n "${said}" ]] || { echo "waiting for room: ${WHY}" >&2; said=1; }
+    line="${AHEAD} ahead of you in line${WHY:+; ${WHY}}"
+    ((AHEAD)) || line=${WHY}
+    ((wait)) || { echo "no room for another phone: ${line}" >&2; exit 3; }
+    [[ "${line}" == "${said}" ]] || echo "waiting for room: ${line}" >&2
+    said=${line}
     sleep "${WAIT_S}"
   done
   trap 'abandon; exit 130' HUP INT TERM
+  rm -f "${TICKET}" "${PHONES}/queue/why"
   unlock
   echo "booting ${SERIAL} (takes a minute or two)..." >&2
   read -r avd pid began since <"${PHONES}/${SERIAL}.lease"
@@ -275,6 +319,21 @@ take() {
   touch "${PHONES}/${SERIAL}.booted" "${USED}-${SERIAL}"
   echo "ready; give it back with: android-emulator give ${SERIAL}" >&2
   echo "${SERIAL}"
+}
+
+room() {   # <count>: exit 0 when that many more phones could start now
+  local count=${1:-2} WHY=""
+  require_available
+  locked
+  sweep dead
+  ahead
+  if ((AHEAD)); then WHY="${AHEAD} waiting in line for a phone"
+  elif room_for "${count}"; then
+    echo "room: ${count} more phone(s) can start now"
+    return 0
+  fi
+  echo "no room: ${WHY}"
+  return 3
 }
 
 give() {
@@ -325,10 +384,11 @@ case "${1:-status}" in
   wipe) stop >/dev/null; remove_avd "${AVD}"; ensure_avd "${AVD}"; echo "wiped; start it again" ;;
   available) available ;;
   take) take "${2:-}" ;;
+  room) room "${2:-}" ;;
   give) give "${2:-}" ;;
   build-lock) build_lock "${@:2}" ;;
   run) ensure_avd "${AVD}"; export DISPLAY=:99; emulate "${AVD}" 5554 ;;
   emulate) emulate "${@:2}" ;;
   reap) reap "${2:-}" ;;
-  *) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

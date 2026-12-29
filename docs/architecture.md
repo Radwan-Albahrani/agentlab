@@ -1474,9 +1474,14 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
 - **Phone claims** (`image/docs/phone-qa.md`, which the brief points a QA lane to). What a PR changes in a phone app is
   tried on an Android emulator: here when `android-emulator available`, else by a QA child on a linked machine of the
   same person (`delegate_task` with `target.environmentId`), which gets the whole job in its message. Each run takes a
-  phone of its own (`android-emulator take`/`give`), so several chats can test at once: as many as free memory inside
-  the container's limit (about 7 GB a phone, some kept back) and its CPUs (about 4 a phone) allow, measured at each
-  take; a phone nobody drives for 30 minutes is taken back, and native builds queue (`build-lock`). It has 45 minutes
+  phone of its own (`android-emulator take`/`give`), so several chats can test at once: as many as the machine can
+  carry, measured at each take (`image/phone-room.ts`: free memory inside the container's limit, about 7 GB a phone with
+  some kept back; the cores left once the host's steal and a quarter for everything else are off, about 4 for a phone
+  drawing on the processor; CPU pressure and idle cores). A first phone always passes the processor rules, emulators
+  started some other way count, and `--wait` serves callers in order of arrival. `android-emulator room` says whether two
+  could start now. A review asks for one phone unless it does. In a GitHub stack the phone claims of a layer are not run
+  on it but once, on the highest open layer above that changes the same app, unless risky by themselves or asked for.
+  A phone nobody drives for 30 minutes is taken back, and native builds queue (`build-lock`). It has 45 minutes
   of its own once the app is on its phone; a native build before that takes the time it needs. T3 carries no file back from a linked machine, so its pictures come as small WebP files in base64 in its
   report; the lead reads them from its own T3 database (never retyping them) and checks each sha256. The working
   machine is noted in the repository's QA kit README.

@@ -2,7 +2,8 @@
 
 - Testing while other chats may too: `android-emulator take` (`--wait` queues for room) gives you a phone of your own
   and prints its serial; `android-emulator give <serial>` stops and deletes it. It has no window. How many fit depends
-  on the machine's free memory and CPUs; exit code 3 means no room.
+  on the machine's free memory and on what its processor can carry right now; exit code 3 means no room, and `--wait`
+  serves callers in order of arrival. `android-emulator room` says whether two could start now.
 - With your own phone, name it on every call (`adb -s <serial>`, or `ANDROID_SERIAL` for Gradle and other tools), use
   a Metro port of your own, and run native builds as `android-emulator build-lock ./gradlew ...`, one at a time.
 - A phone without `adb` use for about 30 minutes is taken back.

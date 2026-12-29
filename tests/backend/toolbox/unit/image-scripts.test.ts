@@ -779,6 +779,13 @@ describe('phones of their own', () => {
   const memory = (mb: number): void => {
     writeFileSync(at('meminfo'), `MemAvailable: ${mb * 1024} kB\n`);
   };
+  // an idle machine of 32 cores with nothing taken by its host
+  const processor = (): void => {
+    mkdirSync(at('proc', 'pressure'), { recursive: true });
+    writeFileSync(at('proc', 'pressure', 'cpu'), 'some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n');
+    const cores = Array.from({ length: 32 }, (_, i) => `cpu${i} 0 0 0 100 0 0 0 0`);
+    writeFileSync(at('proc', 'stat'), ['cpu 0 0 0 3200 0 0 0 0', ...cores, ''].join('\n'));
+  };
 
   beforeEach(() => {
     executable(
@@ -796,6 +803,7 @@ describe('phones of their own', () => {
     writeFileSync(at('cgroup', 'cpu.max'), '3200000 100000\n');
     writeFileSync(at('kvm'), '');
     memory(64_000);
+    processor();
     env = {
       PATH: `${at('bin')}:${PATH}`,
       HOME: dir,
@@ -807,6 +815,9 @@ describe('phones of their own', () => {
       ANDROID_MEMINFO: at('meminfo'),
       ANDROID_FIRST_PORT: String(FIRST),
       ANDROID_WAIT_SECONDS: '0.1',
+      ANDROID_PROC: at('proc'),
+      ANDROID_DRI: at('dri'),
+      ANDROID_SAMPLE_SECONDS: '0',
     };
   });
 
@@ -851,9 +862,7 @@ describe('phones of their own', () => {
     expect(emulator('take').code).toBe(0);
     const full = emulator('take');
     expect(full.code).toBe(3);
-    expect(full.stderr).toBe(
-      'no room for another phone: this machine has room for 1 phone(s) at once, and they are all in use\n',
-    );
+    expect(full.stderr).toBe('no room for another phone: 1 phone is testing; the machine has no room for a second\n');
 
     writeFileSync(at('cgroup', 'cpu.max'), '3200000 100000\n');
     memory(10_000);
@@ -880,6 +889,31 @@ describe('phones of their own', () => {
     expect(await new Response(first.stdout).text()).toBe(`emulator-${FIRST}\n`);
     expect(await new Response(waiting.stdout).text()).toBe(`emulator-${FIRST + 2}\n`);
     expect(await new Response(waiting.stderr).text()).toContain('waiting for room: ');
+  }, 20_000);
+
+  test('the line is served in order of arrival and says who is ahead; room answers for more phones', async () => {
+    expect(emulator('room').stdout).toBe('room: 2 more phone(s) can start now\n');
+    env['ANDROID_MAX_PHONES'] = '1';
+    expect(emulator('take').code).toBe(0);
+    const wait = () => Bun.spawn(['bash', SCRIPT, 'take', '--wait'], { env, stdout: 'pipe', stderr: 'pipe' });
+    const tickets = (): number => {
+      const queue = at('.local', 'state', 'android-phones', 'queue');
+      return readdirSync(queue).filter((f) => f.endsWith('.ticket')).length;
+    };
+    const first = wait();
+    while (tickets() < 1) await Bun.sleep(20);
+    const second = wait();
+    while (tickets() < 2) await Bun.sleep(20);
+    expect(emulator('room', '1').stdout).toBe('no room: 2 waiting in line for a phone\n');
+    expect(emulator('take').stderr).toContain('no room for another phone: 2 ahead of you in line; ');
+
+    expect(emulator('give', `emulator-${FIRST}`).code).toBe(0);
+    expect(await new Response(first.stdout).text()).toBe(`emulator-${FIRST}\n`);
+    expect(second.exitCode).toBeNull();
+    second.kill();
+    await second.exited;
+    expect(await new Response(second.stderr).text()).toContain('waiting for room: 1 ahead of you in line; ');
+    expect(tickets()).toBe(0);
   }, 20_000);
 
   test('two takes at once for the last place give one phone', async () => {
