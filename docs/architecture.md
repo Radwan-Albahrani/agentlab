@@ -1960,13 +1960,13 @@ an update) can take the host's other services down with it. Every safeguard belo
   `system.slice`'s weight is never touched. `doctor` compares the slice's `cpu.weight` and `cpu.max` with the config.
   Inside the slice agent containers weigh 100 each (the host agent `[host_agent] cpu_weight`), so busy agents split it
   evenly however many processes each runs.
-- **Jobs give way to T3.** Inside an agent, T3 (with the Claude and Codex processes under it) and the terminals run at
-  nice 10, and what runs for a chat at nice 19: everything a tool command starts, background commands included
+- **Jobs give way to T3.** Inside an agent, T3 (with the Claude and Codex processes under it) runs at nice 0, the
+  terminals at nice 10, and what runs for a chat at nice 19: everything a tool command starts, background commands included
   (`load-env.sh` renices the tool shell, `AGENT_TOOL_SHELL`, once per process tree), every Chrome (`chrome-gpu`), the
   Docker engine with its containers, the Android emulator, and admitted heavy commands. agentlab's own programs keep
   theirs. No job is ever ended for CPU pressure.
 - **Reviews first.** What a review's chat and the chats it started run is at nice 14 instead: three times the CPU of
-  another chat's job while both want it (nice 19), still behind T3 (10), and no change when no review runs. `load-env.sh`
+  another chat's job while both want it (nice 19), still behind T3 (0), and no change when no review runs. `load-env.sh`
   asks `agent-in-review` (the Accounts app's review mark, kept per chat in `/tmp`) and sets `AGENT_REVIEW` and
   `AGENT_JOB_NICE` for the throttle and Chrome; a review's `qa-browser` scripts have Chromes of their own (ports from
   9353). Containers keep the Docker engine's nice 19: a chat cannot raise them without privileges.

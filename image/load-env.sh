@@ -17,7 +17,7 @@ PATH="/usr/local/lib/agent-shims${_rest:+:${_rest}}"
 [ "${AGENT_TOOL_SHELL:-}" = 1 ] && PATH="${_rtk}:${PATH}"
 unset _rest _ifs _dir _rtk
 export PATH
-# what a chat's commands start gives way to T3 (nice 10), and other chats' give way to a review's (the chat of a review
+# what a chat's commands start gives way to T3 (nice 0), and other chats' give way to a review's (the chat of a review
 # and the ones it starts): nice 14 against 19 is three times the CPU when both want it, all of it when one does not.
 # Once per process tree, niceness is inherited; AGENT_REVIEW and AGENT_JOB_NICE tell the throttle and Chrome.
 if [ "${AGENT_TOOL_SHELL:-}" = 1 ] && [ "${AGENT_NICED:-}" != 1 ]; then
