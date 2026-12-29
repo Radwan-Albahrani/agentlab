@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stamp } from '#packages/t3/src/db/index.ts';
 import { readSync } from '#tests/support/t3/read.ts';
-import { waitingOn } from '#packages/t3/src/db/waiting.ts';
+import { waitingOn, waitsOf } from '#packages/t3/src/db/waiting.ts';
 import { longWaitNote, waitedLong } from '@agentlab/core/bridge';
 import { HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 
@@ -116,6 +116,23 @@ describe('what a quiet chat waits on', () => {
     chat('grandkid', { lineage: { parentThreadId: 'kid', rootThreadId: 'lead' } });
     run('grandkid', 'running', null);
     expect(read()).toMatchObject({ kind: 'helper' });
+  });
+
+  test('only linked machines still going is told apart: not while a helper or a command works here', () => {
+    const linked = () => readSync(path, (t3) => waitsOf(t3, 'lead', { now: END + MINUTE_MS })).linked;
+    run('lead');
+    remote('there');
+    link(null, END);
+    expect(linked()).toBe(true);
+    db.run('insert into orchestration_v2_projection_provider_threads values (?, ?, ?)', [
+      'p',
+      'lead',
+      JSON.stringify({ pendingBackgroundTasks: [{ description: 'the test suite' }], updatedAt: stamp(END) }),
+    ]);
+    expect(linked()).toBe(false); // QA also runs here
+    db.run('delete from orchestration_v2_projection_provider_threads');
+    helper('running');
+    expect(linked()).toBe(false); // a helper here is between its turns
   });
 
   test('a helper on a linked machine, unless that machine is unlinked or long unreachable', () => {

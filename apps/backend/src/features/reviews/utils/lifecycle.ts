@@ -48,6 +48,7 @@ const WAITED_TITLE: Readonly<Record<WaitWhy, string>> = {
   agent_restart: 'Agent is back, starting',
   earlier_review: 'Earlier review ended, starting',
   owner_answer: 'Answered, going on',
+  linked_machine: 'The linked machine is done, going on',
   other: 'Wait over, starting',
 };
 

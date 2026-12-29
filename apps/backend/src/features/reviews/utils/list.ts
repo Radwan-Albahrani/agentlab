@@ -6,7 +6,7 @@ import { errorText } from '@agentlab/platform/utils/text';
 import { DAY_MS, HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 import { GitHubError, type GitHub } from '@/features/github/index.ts';
 import type { CardRow, Task } from '@/features/tasks/index.ts';
-import { notStarted, run, verdictOf } from './batch.ts';
+import { entryOfTask, notStarted, run, verdictOf } from './batch.ts';
 import { config, COMP, github, log, machine, newestReviews, reviewOf, save, state } from './host.ts';
 import { app, now } from './lookup.ts';
 import * as pulls from './pulls.ts';
@@ -110,6 +110,8 @@ export function rows(card: (k: string, t: Task) => CardRow): PullRow[] {
         url: r.url ?? '',
       };
       if (r.counts) review.counts = r.counts;
+      const linked = entryOfTask(k)?.wait;
+      if (linked?.why === 'linked_machine') review.wait = { why: linked.why, since: linked.since };
       if (r.plan) {
         const { complexity, risk, guard, sized, reviewer, mode, advised, escalations } = r.plan;
         review.plan = {

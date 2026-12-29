@@ -17,7 +17,7 @@ import {
   type Routing,
   type Snapshot,
 } from '@agentlab/core/bridge';
-import { fromWireSeconds, fromWireSecondsOrNull } from '@agentlab/core/wire-time';
+import { fromWireSeconds, fromWireSecondsOrNull, wireSeconds } from '@agentlab/core/wire-time';
 import { say } from '@agentlab/platform/chat/when';
 import { epochMs, SECOND_MS } from '@agentlab/platform/utils/time';
 import type { Logger } from '@agentlab/platform/log';
@@ -373,6 +373,15 @@ export async function takeHandover(id: string): Promise<boolean> {
 
 export async function handBack(input: Parameters<Client<typeof bridge>['handBack']>[0]): Promise<void> {
   await api().handBack(input);
+}
+
+// A sign of life for a taken hand-over (`since` in epoch ms). An agent from before the call, or away, misses it.
+export async function handoverProgress(input: Parameters<Client<typeof bridge>['progress']>[0]): Promise<void> {
+  try {
+    await api().progress({ ...input, since: wireSeconds(input.since ?? 0) });
+  } catch {
+    // only a sign of life: the next look sends another
+  }
 }
 
 // --- what the chats are doing, asked of the agent's Accounts --------------------------------------------------------

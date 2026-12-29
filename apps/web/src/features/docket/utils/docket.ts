@@ -144,6 +144,12 @@ export function waitLine(c: Pick<DocketCard, 'wait' | 'assignee' | 'assigneeName
   }
   if (w.why === 'slot')
     return `Waiting for a free slot · ${w.ahead ? `${plural(w.ahead, 'run')} ahead` : 'next in line'}`;
+  if (w.why === 'review') {
+    const r = w.review;
+    if (r?.state === 'waiting') return r.words;
+    if (r?.state === 'queued') return `Waiting for a review: ${w.ahead ? `${w.ahead} ahead of it` : 'next in line'}`;
+    return r?.since ? `Being reviewed · ${span(now - r.since)}` : 'Being reviewed';
+  }
   return `Waiting for ${agentWord(c)} to come back online`;
 }
 
@@ -164,7 +170,10 @@ export function runNote(c: Queued, now = Date.now()): string {
 
 /** How a live run is held: paused while it waits for something that will pass, stuck when nothing will. */
 export function runHeld(c: Queued): 'paused' | 'stuck' | undefined {
-  if (c.stage !== 'queued') return c.wait?.why === 'usage' ? 'paused' : undefined;
+  if (c.stage !== 'queued') {
+    const stands = c.wait?.why === 'usage' || (c.wait?.why === 'review' && c.wait.review?.state !== 'running');
+    return stands ? 'paused' : undefined;
+  }
   if (c.waitsOn === 'stuck') return 'stuck';
   return c.wait ? 'paused' : undefined;
 }

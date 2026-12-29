@@ -45,11 +45,17 @@ function byAge(a: Task, b: Task): number {
   return (a.turn?.at ?? 0) - (b.turn?.at ?? 0);
 }
 
+// Whether the chat's review gave up its slot while it waited on a linked machine: it goes on to its end without one.
+function offSlot(t: Task): boolean {
+  return Boolean(entryOfTask(keyOf(t))?.off_slot);
+}
+
 // The review chats working now, oldest first, whatever started them: running (a usage-limit or sign-in wait included,
-// T3 or the companion wakes it there), not one waiting on an answer, not one held over the cap unless just told to go on.
+// T3 or the companion wakes it there), not one waiting on an answer, not one held over the cap unless just told to go on,
+// not one that gave up its slot.
 export function working(at = Date.now()): Task[] {
   return Object.values(state.tasks)
-    .filter((t) => reviewOf(t).id && machine.running(t) && !machine.asking(t))
+    .filter((t) => reviewOf(t).id && machine.running(t) && !machine.asking(t) && !offSlot(t))
     .filter((t) => !slotHeld(t) || at - (machine.paused(t)?.told ?? 0) < RESUME_GRACE_MS)
     .sort(byAge);
 }

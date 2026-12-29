@@ -9,6 +9,8 @@ import { Job, type Worker } from 'bullmq';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
 import { reviewJob, reviewing as reviews, type ReviewEntry } from '#backend/src/features/reviews/index.ts';
 import { SLOT_NUDGE } from '#backend/src/features/reviews/utils/prompts.ts';
+import { jobState } from '#backend/src/features/reviews/utils/queue.ts';
+import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 import { jobs, machine, reviewOf, state, type Task } from '#backend/src/features/tasks/index.ts';
 import { FakeGitHub, REPO } from '#tests/backend/support/companion/fakes/github.ts';
 import { askReview } from '#tests/backend/support/companion/helpers-reviews.ts';
@@ -109,6 +111,50 @@ describe.skipIf(!SOCKET)('the reviews queue', () => {
     await endReview(reviewOf(got(reviewing()[0], 'review task')).number ?? 0);
     await until('the third started', () => told.length === 3);
     expect(reviewing()).toHaveLength(3);
+  });
+
+  test('a review that only waits on a linked machine hands its slot to the next one', async () => {
+    setSettings({ review_slots: '1' });
+    await reviews.useSlots();
+    let linked = false;
+    spyOn(t3, 'snapshot').mockImplementation(() =>
+      Promise.resolve({ ...aSnapshot('completed'), running: !linked, started: !linked, linked }),
+    );
+    for (const n of [5922, 5923]) expect(await askReview(REPO, n)).toBe('');
+    await until('the first started', () => told.length === 1);
+    await until('its task', () => reviewing().length === 1);
+    const r = reviewOf(got(reviewing()[0], 'review task'));
+    r.early = { head: r.head ?? '', url: '', summary: '1 finding', comments: 0, findings: [], threads: {} };
+    linked = true;
+    await reviews.tick();
+    got(entry(5922), 'entry').linked_since = Date.now() - HOUR_MS; // quiet for long enough
+    await reviews.tick();
+    expect(entry(5922)?.off_slot).toBe(true);
+    await until('the second started', () => told.length === 2, 30_000);
+    const id = entry(5922)?.job ?? '';
+    await until('its job asleep', async () => (await jobs.queue('reviews').getJobState(id)) === 'delayed', 30_000);
+  }, 60_000);
+
+  test('a held review keeps its place in line, and says how many are ahead of it', async () => {
+    setSettings({ review_slots: '1' });
+    await reviews.useSlots();
+    let limited: number | null = Date.now() + HOUR_MS;
+    spyOn(t3, 'pausedUntil').mockImplementation(() => Promise.resolve(limited));
+    const q = jobs.queue('reviews');
+    expect(await askReview(REPO, 5922)).toBe(''); // held: its job sleeps
+    const held = entry(5922)?.job ?? '';
+    await until('the job delayed', async () => (await q.getJobState(held)) === 'delayed');
+    limited = null;
+    expect(await askReview(REPO, 5923)).toBe('');
+    await until('the later one takes the free slot', () => told.length === 1);
+    expect(await askReview(REPO, 5924)).toBe('');
+    const ahead = async (n: number) => (await jobState(got(entry(n), 'entry'))).ahead;
+    expect([await ahead(5922), await ahead(5924)]).toEqual([0, 1]);
+    await reviews.tick(); // the limit's hold is over: it wakes
+    await until('the held one is next', async () => (await q.getJobState(held)) === 'prioritized');
+    await endReview(5923);
+    await until('it starts before the one asked after it', () => told.length === 2);
+    expect(told[1]).toBe(held);
   });
 
   test('a review waits out the usage limit in the queue, without using up a try, and starts once it resets', async () => {
@@ -246,7 +292,7 @@ describe.skipIf(!SOCKET)('the reviews queue', () => {
     await until('its checkpoint', async () => Boolean(await checkpointOf(id)));
     for (let n = 0; n < 3; n++) {
       await stopWorkers(workers); // a deploy's SIGTERM, three times over
-      expect(await q.getJobState(id)).toBe('waiting');
+      expect(await q.getJobState(id)).toBe('prioritized'); // back in line, in its place
       workers = jobs.startWorkers({ reviews: 8 });
       await until('the job running again', async () => (await q.getJobState(id)) === 'active');
     }

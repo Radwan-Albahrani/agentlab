@@ -2,6 +2,7 @@
 // handed to the owner's companion to review, kept by the agent's Accounts) and companion.db's reviews (the pull request
 // a review task reviews and what it published) and pulls (the open ones), kept by the companion. All are made by their
 // database's migrations.
+import { ReviewSign } from '@agentlab/core/docket-model';
 import { Plan } from '@agentlab/platform/review/triage';
 import { jsonColumn } from '@agentlab/platform/utils/json-column';
 import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
@@ -72,6 +73,10 @@ export const pullLabels = sqliteTable(
   (t) => [primaryKey({ columns: [t.pullId, t.position] })],
 );
 
+// The companion's last sign of life for a hand-over's review, `at` when it came (epoch ms).
+export const Sign = ReviewSign.extend({ at: z.number() });
+export type Sign = z.infer<typeof Sign>;
+
 // A pull request handed to the owner's companion to review as its GitHub App (bridge handovers/handBack).
 export const handovers = sqliteTable(
   'handovers',
@@ -92,6 +97,7 @@ export const handovers = sqliteTable(
     takenMs: integer('taken_ms'),
     taker: text('taker'), // the companion that took it: only it answers it
     answeredMs: integer('answered_ms'),
+    sign: jsonColumn('sign', Sign), // where its companion last said the review is, and when (none: an older companion)
   },
   (t) => [index('handovers_run').on(t.runId, t.state), index('handovers_pr').on(t.repo, t.number)],
 );

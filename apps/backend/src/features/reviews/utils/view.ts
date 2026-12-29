@@ -7,7 +7,7 @@ import { plural } from '@agentlab/platform/utils/text';
 import { chat } from '@/features/channels/index.ts';
 import type { HeadFacts } from '@/features/conversations/index.ts';
 import { short as clip } from '@/core/utils/text.ts';
-import { waitWords, type WaitWhy } from '@/features/reviews/review.machine.ts';
+import { WAIT_TEXT, waitWords, type WaitWhy } from '@/features/reviews/review.machine.ts';
 import type { Review, ReviewBatch, ReviewEntry, ReviewStack } from './shapes.ts';
 import {
   askerName,
@@ -67,6 +67,7 @@ const WAIT_LOOK: Readonly<Record<WaitWhy, Look>> = {
   author_paused: 'queued',
   agent_restart: 'queued',
   earlier_review: 'queued',
+  linked_machine: 'reviewing', // its code review is posted and its chat lives on
   other: 'queued',
 };
 
@@ -90,7 +91,8 @@ export function waitLine(why: WaitWhy, until?: number): string {
 // What a running review says once its code findings are posted, and only QA is left.
 function codeDone(e: ReviewEntry): string {
   const summary = taskOf(e.task ?? '')?.review?.early?.summary;
-  return summary ? `code review done: ${summary} · QA is running` : '';
+  const left = e.wait?.why === 'linked_machine' ? WAIT_TEXT.linked_machine : 'QA is running';
+  return summary ? `code review done: ${summary} · ${left}` : '';
 }
 
 // What an entry says of itself in a few words, the one phrase the hub's row and the status line take their

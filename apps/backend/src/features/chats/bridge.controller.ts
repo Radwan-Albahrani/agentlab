@@ -2,7 +2,7 @@
 // (~/.config/agent/bridge-keys/<name>.key), and the key says which companion calls: it starts chats as itself only,
 // sends to, stops and ends only the chats it started (or Docket granted it), writes in its PR watches' chats, and answers only the hand-overs it took.
 import { bridge, KEY_HEADER } from '@agentlab/core/bridge';
-import { wireSeconds, wireSecondsOrNull } from '@agentlab/core/wire-time';
+import { fromWireSeconds, wireSeconds, wireSecondsOrNull } from '@agentlab/core/wire-time';
 import { refuse, serve } from '@agentlab/platform/rpc/fastify';
 import { HOUR_MS } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
@@ -206,6 +206,20 @@ export class ChatsBridgeController extends Context.Service<
                 const took = yield* b.features.reviews.take(input.id, caller(req), ctx.now());
                 if (took === 'elsewhere') return yield* Effect.fail(refuse(409, 'another companion took it'));
                 return { ok: true as const, taken: took === 'taken' };
+              }),
+            ),
+          );
+          serve(scope, bridge.progress, (input, req) =>
+            run(
+              Effect.gen(function* progress() {
+                const { id, since, ...sign } = input;
+                const noted = yield* b.features.reviews.progress(id, caller(req), {
+                  ...sign,
+                  since: fromWireSeconds(since),
+                  at: ctx.now(),
+                });
+                if (noted === 'elsewhere') return yield* Effect.fail(refuse(403, 'another companion took it'));
+                return { ok: true as const };
               }),
             ),
           );

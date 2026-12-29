@@ -3,6 +3,7 @@ import {
   Ask,
   HaltShown,
   RESUME_TO,
+  ReviewSign,
   STOP_CAUSES,
   Stage,
   WAITS,
@@ -51,6 +52,7 @@ export const runView = sqliteTable(
     waitKind: text('wait_kind').$type<'' | RunWait['why']>().notNull().default(''), // why a queued run has not started
     waitUntilMs: integer('wait_until_ms').notNull().default(0),
     waitAhead: integer('wait_ahead').notNull().default(0),
+    waitReview: jsonColumn('wait_review', ReviewSign), // where the companion's review is, while the wait is its review
     resumeTo: text('resume_to').$type<ResumeTo>().notNull().default(''), // where an over run can be taken back to
     stopCause: text('stop_cause').$type<StopCause>().notNull().default(''),
     stopBy: text('stop_by').notNull().default(''), // the person (email) or the service that ended it

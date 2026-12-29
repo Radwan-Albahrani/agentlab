@@ -52,7 +52,7 @@ export interface RunningFact {
   published: boolean;
 }
 
-const PAUSES: ReadonlySet<WaitWhy> = new Set(['limit', 'sign_in', 'slot']);
+const PAUSES: ReadonlySet<WaitWhy> = new Set(['limit', 'sign_in', 'slot', 'linked_machine']);
 
 // A review still being read or only paused, with nothing posted, may be stopped for a newer one.
 export const replaceable = (r: RunningFact | undefined): boolean => {

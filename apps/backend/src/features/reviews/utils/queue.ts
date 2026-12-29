@@ -3,11 +3,11 @@
 import { addFlow } from '@agentlab/platform/queue/flow';
 import { nextTry, reasonText, stateOf } from '@agentlab/platform/queue';
 import { errorText } from '@agentlab/platform/utils/text';
-import type { Queue } from 'bullmq';
+import type { Job, Queue } from 'bullmq';
 import type { z } from 'zod';
 import type { Origin, ReviewBatch, ReviewEntry } from './shapes.ts';
 import { batchJob, BatchData, reviewJob, ReviewData, REVIEWS_QUEUE } from '@/features/reviews/jobs.ts';
-import { batch, notStarted, run } from './batch.ts';
+import { batch, endedBatches, notStarted, run } from './batch.ts';
 import { jobs, log } from './host.ts';
 import type { Queued } from './read.ts';
 
@@ -46,14 +46,33 @@ export async function jobState(e: ReviewEntry): Promise<JobState> {
   const bull = await job.getState();
   const reason = reasonText(job.failedReason) ?? '';
   const state = stateOf(bull, job.attemptsMade);
-  if (state === 'delayed' || state === 'retrying') {
-    const at = await nextTry(q, id);
-    return { state: state === 'retrying' ? 'retrying' : 'waiting', ahead: 0, nextTryAt: at, reason };
-  }
   if (state === 'active' || state === 'failed' || state === 'completed')
     return { state, ahead: 0, nextTryAt: null, reason };
-  const waiting = (await q.getWaiting(0, -1)).filter((j) => j.name === reviewJob.name && j.timestamp < job.timestamp);
-  return { state: 'waiting', ahead: waiting.length, nextTryAt: null, reason };
+  const ahead = await aheadOf(q, job);
+  if (state === 'delayed' || state === 'retrying') {
+    const at = await nextTry(q, id);
+    return { state: state === 'retrying' ? 'retrying' : 'waiting', ahead, nextTryAt: at, reason };
+  }
+  return { state: 'waiting', ahead, nextTryAt: null, reason };
+}
+
+// The reviews not started that run before this one: those asked before it, a held one included.
+async function aheadOf(q: Queue, job: Job): Promise<number> {
+  const line = await q.getJobs(['waiting', 'prioritized', 'delayed'], 0, -1);
+  const place = (j: Job) => [j.opts.priority ?? 0, j.timestamp] as const;
+  const [order, at] = place(job);
+  return line.filter((j) => {
+    if (j.name !== reviewJob.name || j.id === job.id || (j.data as { task?: string }).task) return false;
+    const [other, then] = place(j);
+    return other < order || (other === order && then < at);
+  }).length;
+}
+
+// Its place in line: the order it was asked in, which a hold keeps (BullMQ runs the lowest first).
+function orderOf(e: ReviewEntry): number {
+  const all = [batch(), ...endedBatches()].flatMap((b) => b?.prs ?? []);
+  e.order ??= 1 + Math.max(0, ...all.map((x) => x.order ?? 0));
+  return e.order;
 }
 
 // A job id from a review's request: one per asking message (else per `at`: the hub's request time), never ':'.
@@ -81,7 +100,7 @@ export async function enqueue(e: ReviewEntry): Promise<void> {
   const data = dataOf(e, origins.get(id) ?? null);
   origins.delete(id);
   const b = batch();
-  const opts = { jobId: id, ignoreDependencyOnFailure: true };
+  const opts = { jobId: id, ignoreDependencyOnFailure: true, priority: orderOf(e) };
   if (!onQueue() || !b) {
     await jobs.enqueue(reviewJob, data, opts);
     return;

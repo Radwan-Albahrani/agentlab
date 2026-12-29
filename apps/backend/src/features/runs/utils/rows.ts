@@ -21,7 +21,14 @@ export function toRun(c: RunColumns): RunRow {
     pr: c.prUrl ? { repo: c.prRepo, number: c.prNumber, url: c.prUrl } : null,
     ask: c.askKind ? { kind: c.askKind, text: c.askText, at: c.askMs } : null,
     halt: c.haltState ? { state: c.haltState, why: c.haltWhy, at: c.haltMs } : null,
-    wait: c.waitKind ? { why: c.waitKind, until: c.waitUntilMs, ahead: c.waitAhead } : null,
+    wait: c.waitKind
+      ? {
+          why: c.waitKind,
+          until: c.waitUntilMs,
+          ahead: c.waitAhead,
+          ...(c.waitReview ? { review: c.waitReview } : {}),
+        }
+      : null,
     resumeTo: c.resumeTo,
     stopCause: c.stopCause,
     stopBy: c.stopBy,
@@ -74,4 +81,5 @@ const waitColumns = (wait: RunWait | null) => ({
   waitKind: wait?.why ?? '',
   waitUntilMs: wait?.until ?? 0,
   waitAhead: wait?.ahead ?? 0,
+  waitReview: wait?.review ?? null,
 });

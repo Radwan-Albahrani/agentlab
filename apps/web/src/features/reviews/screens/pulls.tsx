@@ -4,6 +4,7 @@ import { openOutside } from '@/shared/api/embed';
 import { useCompanionPoll, usePullsRefresh, useWatches } from '@/shared/api/queries';
 import type { AgentWatch as Watch } from '@agentlab/core/hub-agents';
 import type { Companion, Pull, ReviewDetail } from '@agentlab/core/hub-companions';
+import { PHONE_TEST_WAIT } from '@agentlab/core/pull-rules';
 import { SIGNIN_LABEL, resumesLabel } from '@/shared/utils/companion';
 import { ago, plural, thousands } from '@/shared/utils/format';
 import {
@@ -21,6 +22,7 @@ import {
   SORTS,
   sizeLine,
   namedWait,
+  phoneWait,
   waitWords,
   watchesByPull,
   watchState,
@@ -287,6 +289,7 @@ function reviewLine(p: Pull): [string, Tone] {
     return [`Paused for the usage limit · ${resumesLabel(r.resumes_at)}`, 'warn'];
   if (p.outcome === 'reviewing' && r?.status === 'queued' && r.wait)
     return [namedWait(r) ? r.outcome : `Queued · ${waitWords(r.outcome)}`, 'info'];
+  if (p.outcome === 'reviewing' && r && phoneWait(r)) return [PHONE_TEST_WAIT, 'info'];
   if (p.outcome === 'reviewing') return [r?.status === 'queued' ? 'Queued for review' : 'Being reviewed now', 'info'];
   if (p.outcome === 'failed') return ['The review failed', 'bad'];
   return [p.draft ? 'Draft · not reviewed yet' : 'Not reviewed yet', 'idle'];

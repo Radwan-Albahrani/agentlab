@@ -152,6 +152,9 @@ export const ReviewEntry = z.preprocess(
     counts: Counts.optional(),
     nudged: z.boolean().optional(),
     job: z.string().optional(),
+    order: z.number().int().optional(), // its job's priority: the order reviews were asked in, kept through a hold
+    linked_since: z.number().optional(), // since when only a linked machine has been at it
+    off_slot: z.boolean().optional(), // it gave up its slot while waiting on a linked machine, and runs on without one
     replaced_by: z.string().optional(), // the job of the newer review this one is stopped for
   }),
 );

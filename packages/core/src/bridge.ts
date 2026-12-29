@@ -1,6 +1,7 @@
 // The companion bridge: what a companion asks its agent's T3 (served by the agent's Accounts app on :8790, keyed by
 // that companion's own ~/.config/agent/bridge-keys/<name>.key, sent as X-Agent-Key and compared in constant time).
 import { z } from 'zod';
+import { REVIEW_SIGNS } from './docket-model.ts';
 import { effortOfStored, EFFORTS, ModelsView, tierOfStored, TIERS } from './models.ts';
 import { call, Done } from './rpc.ts';
 import { fromWireSecondsOrNull, wireSecondsOrNull } from './wire-time.ts';
@@ -53,6 +54,16 @@ export const HandBack = z.discriminatedUnion('state', [
   // the owner stopped the review: the run waits on them instead of reviewing it itself
   z.object({ id: z.string().min(1), state: z.literal('withdrawn'), problem: z.string().max(2000).default('') }),
 ]);
+
+// Where the companion's review of a handed-over pull request is, sent while it works on it (`since`: epoch seconds on
+// this wire; `words`: what a waiting one says). An older companion sends none, and an older agent has no such call.
+export const HandoverSign = z.object({
+  id: z.string().min(1),
+  state: z.enum(REVIEW_SIGNS),
+  ahead: z.number().int().min(0).default(0),
+  since: z.number().default(0),
+  words: z.string().max(200).default(''),
+});
 
 const Item = z.record(z.string(), z.unknown()); // a turn item or a pull request, as T3 wrote it
 
@@ -108,6 +119,8 @@ export const Snapshot = z.object({
   limit: z.tuple([z.boolean(), z.number().nullable()]), // a usage limit stopped its last run, and when it resets
   closed: z.string().default(''), // why the chat is closed in T3 (deleted, archived, marked settled), '' while it is open
   waiting: Waiting.nullable().optional(), // what it waits on while nothing runs in it
+  // only helpers on linked machines still go: nothing of it, or of a chat it started, works here (none from an older agent)
+  linked: z.boolean().optional(),
   // [epoch ms, why] of the tool calls the review guard refused in a review chat (the agent keeps the latest few; none from
   // an agent too old to say)
   refusals: z.array(z.tuple([z.number(), z.string()])).optional(),
@@ -231,6 +244,8 @@ export const bridge = {
     output: Done.extend({ taken: z.boolean() }),
   }),
   handBack: call({ method: 'POST', path: '/api/handovers/done', input: HandBack, output: Done }),
+  // a sign of life of a taken hand-over: where its review is now, which the run's card says
+  progress: call({ method: 'POST', path: '/api/handovers/progress', input: HandoverSign, output: Done }),
   // the companion's pass: each chat's snapshot by `thread since` (its new answers after `since`, T3's time), and the
   // chats with an open run with their parents
   read: call({

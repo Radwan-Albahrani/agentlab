@@ -258,6 +258,14 @@ describe('a queued run says why it waits', () => {
     expect(shown()).toMatchObject({ wait: { why: 'slot', ahead: 2 }, waitsOn: '' });
   });
 
+  test('where its review is, kept with the run', async () => {
+    const { w, issue, shown } = await queued();
+    for (const stage of ['planning', 'working', 'pr_open'] as const) await say(w, issue.id, stage);
+    const review = { state: 'queued' as const, ahead: 4, since: w.clock.now, words: '' };
+    await say(w, issue.id, 'reviewing', { wait: { why: 'review', until: 0, ahead: 4, review } });
+    expect(shown().wait).toEqual({ why: 'review', until: 0, ahead: 4, review });
+  });
+
   test('its agent while the call that starts it does not get through', async () => {
     const { w, issue, shown } = await queued();
     const call = w.jobs.calls('startRun').at(-1);

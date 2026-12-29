@@ -1,7 +1,7 @@
 // How a review ends and how the batch follows its reviews there: each entry closed on the card and in the thread, the
 // colleague who asked told, the one reminder to a chat that ended without handing the review over, reviews that run again
 // after their batch ended, and the batch's wrap-up. What each message says is the review view's (view.ts).
-import { longWaitNote, waitedLong, waitingWords } from '@agentlab/core/bridge';
+import { longWaitNote, waitedLong, waitingWords, type Snapshot } from '@agentlab/core/bridge';
 import { prUrl } from '@agentlab/core/pull-rules';
 import { stamp } from '@agentlab/platform/utils/time';
 import { aimAt, chat } from '@/features/channels/index.ts';
@@ -24,6 +24,7 @@ import {
 } from './batch.ts';
 import { handOn, REPLACED, REPLACED_BY } from './replace.ts';
 import { show, statusLine } from './card.ts';
+import { onLinkedMachine } from './linked.ts';
 import { COMP, keyOf, log, machine, prompts, reviewOf, save, send, state, taskOf, tasks, tasksIn } from './host.ts';
 import { transition } from './lifecycle.ts';
 import { tell, tellOwner } from './tell.ts';
@@ -74,6 +75,8 @@ export async function finish(
   if (replaced && t) t.closed = `Replaced: ${REPLACED}`;
   delete e.on;
   delete e.on_long;
+  delete e.linked_since;
+  delete e.off_slot;
   const next = replaced ? await handOn(e) : null;
   // the newer review may have ended already: those moved to it hear that end
   if (next && verdictOf(next.to)) {
@@ -204,15 +207,32 @@ export function rerunOf(k: string): ReviewEntry | null {
   return e;
 }
 
-// What a running review's quiet chat waits for, on its card; after a long wait its owner hears of it once. An agent
-// that can't be read now leaves the card as it was: that says nothing of the review. True when the card changed.
-async function sayWait(b: ReviewBatch, e: ReviewEntry, t: Task): Promise<boolean> {
-  let waiting: ReturnType<typeof tasks.holdingFor>;
+// The review's chat as it is now; undefined while the agent can't be read, which says nothing of the review.
+async function chatNow(t: Task): Promise<Snapshot | undefined> {
   try {
-    waiting = tasks.holdingFor(t, await t3.snapshot(t.thread, t.seen));
+    return await t3.snapshot(t.thread, t.seen);
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+// Where a running review stands: at work (with what its quiet chat waits for), or waiting on a linked machine alone.
+// True when the card changed.
+async function follow(b: ReviewBatch, e: ReviewEntry, t: Task): Promise<boolean> {
+  const s = await chatNow(t);
+  if (!s) return e.state !== 'waiting' && transition(e, 'reviewing');
+  if (onLinkedMachine(e, t, s)) {
+    delete e.on;
+    return transition(e, 'waiting', { why: 'linked_machine' });
+  }
+  const moved = transition(e, 'reviewing');
+  return (await sayWait(b, e, t, s)) || moved;
+}
+
+// What a running review's quiet chat waits for, on its card; after a long wait its owner hears of it once. True when the
+// card changed.
+async function sayWait(b: ReviewBatch, e: ReviewEntry, t: Task, s: Snapshot): Promise<boolean> {
+  const waiting = tasks.holdingFor(t, s);
   const on = waiting ? waitingWords(waiting) : undefined;
   if (waiting && !e.on_long && waitedLong(waiting, Date.now())) {
     e.on_long = true;
@@ -320,8 +340,7 @@ async function followBatch(b: ReviewBatch): Promise<boolean> {
         changed =
           transition(e, 'waiting', { why: PAUSED_WHY[paused.why] ?? 'other', ...(until ? { until } : {}) }) || changed;
       } else {
-        changed = transition(e, 'reviewing') || changed;
-        changed = (await sayWait(b, e, t)) || changed;
+        changed = (await follow(b, e, t)) || changed;
       }
       continue;
     }
