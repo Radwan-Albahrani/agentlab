@@ -23,4 +23,5 @@ export { ThrottleProcService } from './proc.service.ts';
 export { ThrottleRunService, type Outcome } from './run.service.ts';
 export { ThrottleService } from './service.ts';
 export { ThrottleSpoolService } from './spool.service.ts';
+export { isFullInstall } from './utils/full-install.ts';
 export { exitAs } from './utils/throttle-run.ts';
