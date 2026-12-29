@@ -1760,6 +1760,17 @@ keep current plus one. The janitor removes T3 worktrees that are idle and safe (
 idle package caches. Backups are rotated to their cap. `agentlab-fstrim.timer` trims the pool and `/` every
 4 hours, since the sparse pool image and the WSL disk only shrink after a trim.
 
+**New worktrees have their packages.** On an agent's btrfs disk, `git worktree add` (the image's git shim,
+`agent-git-worktree`) clones the worktree copy-on-write from the main checkout, and its `node_modules` comes from a copy
+kept for what the target commit installs: its lockfiles, `patches/` and package manager config. The repository keeps
+the three latest used in `<git dir>/agentlab-packages`; one is made after a full install finishes in any checkout (the
+throttle's `agent-throttle-run`), in the background and behind everything else. A worktree gets it as a snapshot (with
+the workspaces' own `node_modules`), so an install there finds nothing to do and nothing done in one reaches another. A
+commit without a copy starts from the latest one, and without any from the main checkout's packages. Two chats that
+change the same lockfile each install the difference once; the first to finish is what later worktrees get. T3 fills
+some worktrees itself: those get their packages at the `post-checkout` hook it runs last. Elsewhere it is a plain
+worktree.
+
 ## Containers and networks
 
 | Container            | Image                                                                                                                        | Networks                                                                                                                                              | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |

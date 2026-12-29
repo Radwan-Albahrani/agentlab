@@ -198,6 +198,7 @@ alone and read back as a result, and keep your own context for the thinking that
   `node_modules` and build caches (gigabytes each). Let T3 make them: a child thread with `delegate_task` and isolation
   `worktree`, or `t3 thread start --worktree <base> --branch <name>`. Only without T3 make one by hand
   (`git worktree add /workspace/worktrees/<repo>/<name> <branch>`) and remove it when you are done (`git worktree remove`).
+- A new worktree already has its `node_modules`: don't install first, only if something is missing or you changed deps.
 - Run `git worktree prune` only from inside this container, never with the repository opened from another path.
 
 <!-- no-gpu -->

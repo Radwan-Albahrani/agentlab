@@ -3,7 +3,9 @@
 The agent image's commands, each one `bun build` bundle in the release's `bin/`, linked from `/usr/local/bin` (`scripts/build-agent-tools.ts`, run by the release's
 Bun at `/opt/agentlab/bun/bun`; each command is an entry in `src/entry/agent-tools/` that dispatches to its feature):
 `agent-config`,
-`agent-git-worktree` (the `git worktree add` shim's target), `agent-shim-sync` (the throttle shims), `agent-throttle-run`
+`agent-git-worktree` (the git shim's target: `add` for `git worktree add`, `fill` for a worktree T3 filled itself, `keep`
+after a full install; see "New worktrees have their packages" in
+[architecture](../../../docs/architecture.md#storage)), `agent-shim-sync` (the throttle shims), `agent-throttle-run`
 (the shims' admission client, the agent's end of the spool handshake in `features/throttle`), `agent-worker` (the agent
 queue's worker: the tool `update` schedule of `features/toolbox`, which moves each CLI to its newest release a week old
 and rolls back one that fails its check, and the idle-process janitor of `features/cleanup`), `browser-mcp-lazy`, `companion`, `docker-on-demand`, `docket-mcp` (the stdio relay to Docket's
