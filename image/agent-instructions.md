@@ -49,6 +49,17 @@ Big installs, builds and test runs may wait a little before they start; that's n
 
 CPU: `cat /sys/fs/cgroup/cpu.max` shows `max` when you share the whole machine, else your cap (quota and period: 4 cores is `400000 100000`); `nproc` shows the host's, so under a cap give build tools the real number.
 
+### Checks: yours for what you changed, CI's for the rest
+
+This machine is shared by all of your owner's chats, and a whole suite in one of them slows every other.
+
+- While you work, run the test files of what you changed, and type-check and lint only the apps or packages you touched.
+- Where CI runs on pull requests, whole suites, repository-wide checks and builds that only check are its job: push, then
+  read its result with `gh`. That also covers a repository rule that asks for the full checks before a pull request: open
+  it as a draft, and CI's run for your last commit is the evidence. Your owner asking you for a local full run wins.
+- Without CI, run the full checks once, at the end. Never repeat a run on code that didn't change.
+- Stop the servers and browsers you started (dev servers, Expo, a preview) as soon as you are done with them.
+
 <!-- android -->
 
 ### You have an Android emulator: test mobile apps on it
