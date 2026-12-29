@@ -270,6 +270,14 @@ describe('admission', () => {
     expect(admit([running, job('sara', 1)], { memory: MEMORY_PRESSURE_MAX - 1 })).toEqual(['sara-1']);
   });
 
+  test('disk and memory pressure hold nobody while only an open dev server runs', () => {
+    const server = { ...job('idris', 0, 2 * GB, { admitted: true }), ranMs: SETTLE_MS };
+    for (const high of [{ io: IO_PRESSURE_DEFAULT + 1 }, { memory: MEMORY_PRESSURE_MAX + 1 }]) {
+      expect(admit([server, job('sara', 1)], high)).toEqual(['sara-1']);
+      expect(admit([{ ...server, nowCores: IDLE_CORES }, job('sara', 1)], high)).toEqual([]);
+    }
+  });
+
   test('processor pressure holds heavy jobs only while a heavy one runs', () => {
     const busy = { cpu: CPU_PRESSURE_DEFAULT + 1 };
     const heavy = job('idris', 0, 2 * GB, { admitted: true });

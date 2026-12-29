@@ -120,8 +120,8 @@ export function toAdmit(
 ): ThrottleJob[] {
   const running = jobs.filter((j) => j.admitted);
   const queued = jobs.filter((j) => !j.admitted);
-  // Pressure holds a job only while one it gives way to runs: any job, or for a review's only another review's, so a
-  // review never waits for pressure other chats cause.
+  // Pressure holds a job only while a busy one it gives way to runs: any chat's, or for a review's only another
+  // review's, so a review never waits for pressure other chats cause. An open dev server never ends, so nobody waits for it.
   const waitsFor = (job: ThrottleJob): ThrottleJob[] => (job.review ? running.filter((j) => j.review) : running);
   const tooSoon = running.length > 0 && sinceLastStartMs < ADMIT_GAP_MS;
   const free = freeRoom(running, pool, agents);
@@ -131,7 +131,7 @@ export function toAdmit(
   const admitted: ThrottleJob[] = [];
   let blocked: HoldReason | undefined; // holds the whole queue from here on
   for (const job of reviewsFirst(queued, running, now)) {
-    if (pressure.io > max.io && !isLight(job) && waitsFor(job).length) {
+    if (pressure.io > max.io && !isLight(job) && waitsFor(job).some(isBusy)) {
       job.heldBy = 'disk pressure';
       continue;
     }
@@ -163,7 +163,7 @@ export function toAdmit(
     const idle = !running.length && !admitted.length;
     if (admitted.length)
       blocked = 'its turn'; // one start at a time; the next waits out ADMIT_GAP_MS
-    else if (!idle && pressure.memory > MEMORY_PRESSURE_MAX) blocked = 'memory pressure';
+    else if (running.some(isBusy) && pressure.memory > MEMORY_PRESSURE_MAX) blocked = 'memory pressure';
     else if (!idle && job.estimateMb > (free.get('pool') ?? 0)) blocked = 'pool memory';
     if (blocked) {
       job.heldBy = blocked;
