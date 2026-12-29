@@ -17,7 +17,7 @@ enter() {   # where and how this git command runs, for agent-git-worktree
   local dir kv n=${GIT_CONFIG_COUNT:-0}
   for dir in "${dirs[@]}"; do cd "${dir:-.}" || exit 128; done
   for kv in "${config[@]}"; do
-    [[ "${kv}" == *=* ]] || kv+==true
+    [[ "${kv}" == *=* ]] || kv+='=true'
     export "GIT_CONFIG_KEY_${n}=${kv%%=*}" "GIT_CONFIG_VALUE_${n}=${kv#*=}"
     n=$((n + 1))
   done
