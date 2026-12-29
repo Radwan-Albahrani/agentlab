@@ -17,6 +17,7 @@ test('every command is one executable bundle run by the Bun the image carries', 
   expect(COMMANDS).toEqual([
     'agent-config',
     'agent-git-worktree',
+    'agent-pr-stack',
     'agent-shim-sync',
     'agent-throttle-run',
     'agent-worker',
