@@ -388,7 +388,7 @@ describe('phone claims', () => {
       'tested with the stack, on #<top>',
       'risky by itself',
       'one walk per state',
-      'no reason to wait',
+      '`android-emulator room 1`', // a kit starts its phone itself, so it looks for room first
       'use it as written',
       'the exact address the app asks for',
       'never one that was there before',
