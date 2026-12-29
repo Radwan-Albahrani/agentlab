@@ -3,6 +3,7 @@ import type { HoldReason } from '@agentlab/platform/requests/spool';
 import {
   ADMIT_GAP_MS,
   AGENT_HEADROOM_MB,
+  IDLE_CORES,
   LIGHT_MB,
   MEMORY_PRESSURE_MAX,
   OTHERS_TURN_MS,
@@ -22,6 +23,7 @@ export interface ThrottleJob {
   rssMb: number;
   estimateMb: number;
   known: boolean; // a measured peak exists for this signature, or its tool never reports one
+  quick: boolean; // most of its last runs took seconds
   review?: boolean; // asked for by a review's chat
   heldBy?: HoldReason; // set by toAdmit on a job it leaves waiting
   cores: number; // the processors it is expected to keep busy
@@ -92,8 +94,12 @@ function reviewsFirst(queued: ThrottleJob[], running: ThrottleJob[], now: number
   return [...first, ...fairOrder(rest, [...running, ...first])];
 }
 
-// A job known to need little memory: it starts without waiting out ADMIT_GAP_MS.
-export const isLight = (job: ThrottleJob): boolean => job.known && job.estimateMb <= LIGHT_MB;
+// A job known to need little memory, or only seconds: it waits for memory alone, not for the gap between starts, the
+// processors or the disk.
+export const isLight = (job: ThrottleJob): boolean => job.known && (job.quick || job.estimateMb <= LIGHT_MB);
+
+// A running job others give way to: neither light nor an open dev server.
+const isBusy = (job: ThrottleJob): boolean => !isLight(job) && (job.ranMs < SETTLE_MS || job.nowCores >= IDLE_CORES);
 
 export interface Pressure {
   memory: number;
@@ -142,7 +148,7 @@ export function toAdmit(
       continue;
     }
     // only while a heavy job runs, so work always moves; light jobs pass
-    if (pressure.cpu > max.cpu && !isLight(job) && waitsFor(job).some((j) => !isLight(j))) {
+    if (pressure.cpu > max.cpu && !isLight(job) && waitsFor(job).some(isBusy)) {
       job.heldBy = 'processor pressure';
       continue;
     }
@@ -171,7 +177,7 @@ export function toAdmit(
     // like pressure, only while a heavy job it gives way to runs, here in the same agent
     if (
       !isLight(job) &&
-      waitsFor(job).some((j) => j.agent === job.agent && !isLight(j)) &&
+      waitsFor(job).some((j) => j.agent === job.agent && isBusy(j)) &&
       job.cores > freeCores(job, busy.get(job.agent) ?? 0, running)
     ) {
       fullAgents.add(job.agent);

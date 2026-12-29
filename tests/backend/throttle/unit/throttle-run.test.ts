@@ -22,7 +22,7 @@ const running = <A>(o: Options, use: (run: ThrottleRunService['Service']) => Eff
 const admit = (o: Options, tool: string, signature: string, label: string, deadline: number) =>
   running(o, (r) => r.admit(tool, signature, label, deadline));
 const report = (o: Options, id: string, tool: string, signature: string, peak: number) =>
-  running(o, (r) => r.report(id, tool, signature, peak, 1.5));
+  running(o, (r) => r.report(id, tool, signature, { peakMb: peak, cores: 1.5, ranMs: 4000 }));
 const runMeasured = (o: Options, argv: readonly string[], id: string | undefined) =>
   running(o, (r) => r.runMeasured(argv, id));
 const main = (argv: readonly string[], o: Options) => running(o, (r) => r.run(argv));
@@ -80,6 +80,11 @@ test('commands that run different things are learned apart', () => {
   expect(signature('pnpm', 'exec', 'vitest', 'run')).toBe('pnpm exec vitest @ shop');
   expect(signature('bun', '/work/shop/tools/a.ts')).toBe('bun tools/a.ts @ shop');
   expect(signature('bunx', 'vite', '--port', '47912')).toBe('bunx vite @ shop'); // a port is not what runs
+  expect(signature('bun', 'test', './src/a.test.tsx')).toBe('bun test <test file> @ shop'); // each file is mostly run once
+  expect(signature('bunx', 'vitest', 'run', 'src/a.spec.ts', 'src/b.spec.ts')).toBe(
+    'bunx vitest run <test files> @ shop',
+  );
+  expect(describe('bun', ['test', 'src/a.test.ts'], here)[1]).toBe('bun test src/a.test.ts · shop');
   expect(signature('bun', 'tools/b.ts')).toBe('bun tools/b.ts @ shop');
 });
 
@@ -117,7 +122,7 @@ test('a command runs on the job cores, and what it used of them is measured', as
     mode: 0o755,
   });
   const o = options({ jobCores: cores });
-  const [code, , used] = await runMeasured(
+  const [code, { cores: used }] = await runMeasured(
     o,
     ['sh', '-c', 'test "$ON_JOB_CORES" = 1 && timeout 0.5 sh -c "while :; do :; done"; test $? = 124'],
     undefined,
@@ -203,12 +208,14 @@ test('the report says the peak (none for docker) and clears the job', async () =
     signature: 'bun test @ shop',
     peak_mb: 812,
     cores: 1.5,
+    ran_ms: 4000,
   });
   await report(options(), 'def456def456', 'docker', 'docker build @ shop', 812);
   expect(JSON.parse(readFileSync(join(spool, 'def456def456.done'), 'utf8'))).toEqual({
     signature: 'docker build @ shop',
     peak_mb: null,
     cores: null,
+    ran_ms: null,
   });
 });
 

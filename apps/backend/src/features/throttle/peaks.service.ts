@@ -1,6 +1,6 @@
 // What each job signature was measured to use, the last few runs: memory peaks (<data>/hub/throttle/peaks.json:
-// {signature: [MB, ...]}) and processor cores (cores.json, the same shape). This is the files' only owner: the broker
-// learns and estimates through it.
+// {signature: [MB, ...]}), processor cores (cores.json) and how long it ran (times.json, ms), both the same shape. This
+// is the files' only owner: the broker learns and estimates through it.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeFileAtomicEffect } from '@agentlab/platform/files';
@@ -9,7 +9,7 @@ import type { FsError } from '@agentlab/platform/io/errors';
 import { pyDumps } from '@agentlab/platform/utils/json';
 import { Context, Effect, Layer } from 'effect';
 import { HostContext } from '@/core/host-context.ts';
-import { DEFAULT_CORES, DEFAULT_MB, DEFAULT_OTHER_MB, PEAK_HISTORY, PEAK_MARGIN } from './utils/settings.ts';
+import { DEFAULT_CORES, DEFAULT_MB, DEFAULT_OTHER_MB, PEAK_HISTORY, PEAK_MARGIN, QUICK_MS } from './utils/settings.ts';
 
 type Measured = Record<string, number[]>; // by job signature, the last few runs
 
@@ -19,6 +19,8 @@ interface Peaks {
   readonly record: (signature: string, peakMb: number) => Effect.Effect<void, FsError>;
   readonly estimateCores: (signature: string) => Effect.Effect<number>;
   readonly recordCores: (signature: string, cores: number) => Effect.Effect<void, FsError>;
+  readonly quick: (signature: string) => Effect.Effect<boolean>; // most of its last runs ended within QUICK_MS
+  readonly recordTime: (signature: string, ms: number) => Effect.Effect<void, FsError>;
 }
 
 export class ThrottlePeaksService extends Context.Service<ThrottlePeaksService, Peaks>()(
@@ -44,6 +46,7 @@ export class ThrottlePeaksService extends Context.Service<ThrottlePeaksService, 
     };
     const history = load('peaks.json');
     const cores = load('cores.json');
+    const times = load('times.json');
     const keep = (file: string, into: Measured, signature: string, value: number) =>
       Effect.suspend(() => {
         into[signature] = [...(into[signature] ?? []), value].slice(-PEAK_HISTORY);
@@ -66,6 +69,12 @@ export class ThrottlePeaksService extends Context.Service<ThrottlePeaksService, 
       estimateCores: (signature) =>
         Effect.sync(() => (cores[signature]?.length ? Math.max(...cores[signature]) : DEFAULT_CORES)),
       recordCores: (signature, used) => keep('cores.json', cores, signature, used),
+      quick: (signature) =>
+        Effect.sync(() => {
+          const ran = times[signature] ?? [];
+          return ran.filter((ms) => ms <= QUICK_MS).length > ran.length / 2;
+        }),
+      recordTime: (signature, ms) => keep('times.json', times, signature, ms),
     };
   }
 

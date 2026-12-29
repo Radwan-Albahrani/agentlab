@@ -28,6 +28,7 @@ import { toAdmit, type MemoryUse, type ThrottleJob } from '#backend/src/features
 import {
   ADMIT_GAP_MS,
   CORES_WINDOW_MS,
+  IDLE_CORES,
   SETTLE_MS,
   LIGHT_MB,
   ALIVE_EVERY_MS,
@@ -38,6 +39,7 @@ import {
   MEMORY_PRESSURE_MAX,
   OTHERS_TURN_MS,
   PEAK_MARGIN,
+  QUICK_MS,
 } from '#backend/src/features/throttle/utils/settings.ts';
 import * as handshake from '#backend/src/features/throttle/utils/spool.ts';
 import { coresOver, cpuUsec } from '#backend/src/features/throttle/utils/facts.ts';
@@ -121,6 +123,7 @@ function job(
     rssMb: o.rss ?? 0,
     estimateMb: mb,
     known: o.known ?? true,
+    quick: false,
     cores: 0,
     nowCores: 0,
     ranMs: 0,
@@ -181,6 +184,20 @@ describe('heavy jobs are admitted by cores', () => {
     expect(byCores([{ ...server, ranMs: SETTLE_MS - 1 }, cored(2, 3)], { sara: 0.5 })).toEqual([
       'free processor cores',
     ]);
+  });
+
+  test('nobody gives way to an open dev server, however busy the rest of the agent is', () => {
+    const server = { ...running(2, 0.1), ranMs: SETTLE_MS };
+    expect(byCores([server, cored(2, 3)], { sara: 4 })).toEqual(['go']);
+    expect(byCores([{ ...server, nowCores: IDLE_CORES }, cored(2, 3)], { sara: 4 })).toEqual(['free processor cores']);
+  });
+
+  test('a job that takes seconds waits for memory alone', () => {
+    const quick = { ...cored(2, 3), quick: true };
+    expect(byCores([running(4), quick])).toEqual(['go']);
+    expect(admit([job('sara', 1, 2 * GB, { admitted: true }), quick], { io: 90, cpu: 99 })).toEqual([quick.id]);
+    expect(byCores([running(4), { ...quick, known: false }])).toEqual(['free processor cores']);
+    expect(admit([job('sara', 1, 2 * GB, { admitted: true }), { ...quick, estimateMb: 40 * GB }])).toEqual([]);
   });
 
   test("a review's job waits for cores only behind another review's", () => {
@@ -312,6 +329,17 @@ test('peaks are learned and kept in the same file format', () => {
   expect(readdirSync(dir)).toEqual(['peaks.json']);
 });
 
+test('a command is quick when most of its last runs took seconds', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'throttle-times-'));
+  const peaks = ThrottlePeaksService.make(dir);
+  expect(Effect.runSync(peaks.quick('x'))).toBe(false);
+  for (const ms of [QUICK_MS + 1, 400, 900]) Effect.runSync(peaks.recordTime('x', ms));
+  expect(Effect.runSync(peaks.quick('x'))).toBe(true);
+  for (const ms of [60_000, 70_000]) Effect.runSync(peaks.recordTime('x', ms));
+  expect(Effect.runSync(ThrottlePeaksService.make(dir).quick('x'))).toBe(false);
+  rmSync(dir, { recursive: true });
+});
+
 test('a Python-written peaks.json is read as it is', () => {
   const dir = mkdtempSync(join(tmpdir(), 'peaks-'));
   writeFileSync(
@@ -342,7 +370,7 @@ describe('the spool', () => {
     spool.admit(home, found);
     expect(spool.jobs('sara', home)[0]?.admitted).toBe(true);
     writeFileSync(join(folder, 'j1.done'), JSON.stringify({ signature: 's', peak_mb: 900 }));
-    expect(spool.finished(home)).toEqual([['s', 900, undefined]]);
+    expect(spool.finished(home)).toEqual([{ signature: 's', peakMb: 900 }]);
     expect(existsSync(join(folder, 'j1.done'))).toBe(false);
   });
 

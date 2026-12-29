@@ -2000,12 +2000,14 @@ an update) can take the host's other services down with it. Every safeguard belo
 - The throttle broker also holds heavy jobs on CPU pressure: while `/proc/pressure/cpu` `some avg10` is above
   `[limits] throttle_cpu_psi_max` (80) and a heavy job runs. Light jobs pass, and the longest wait is unchanged.
 - It also admits heavy jobs by cores. It learns the processors each command keeps busy (processor time over run time,
-  children included, the most of its last few runs; 2 until measured), and starts one only while it fits in its agent's
+  children included, the most of its last few runs; 1 until measured), and starts one only while it fits in its agent's
   job cores beside what that container keeps busy now (running jobs, dev servers, browsers) and what its running jobs are
   still expected to take in their first 30 seconds (an older one, such as a dev server, counts for what it uses now).
   Only while another heavy job of that agent runs; light jobs pass; the longest wait is unchanged.
 - Memory peaks and cores are learned per command, repository and folder inside it, so every worktree of a repository
-  shares what was measured. A light job passes the processor, cores, disk-pressure and gap rules.
+  shares what was measured, and runs of single test files share one entry. A light job (little memory, or most of its
+  last runs ended within 15 seconds) passes the processor, cores, disk-pressure and gap rules, and nobody gives way to
+  an open dev server that sits idle.
 - A review's waiting jobs go ahead of other chats' (in every agent) until one of those has waited 2 minutes, when it
   takes its turn among them. Processor and disk pressure and the cores rule hold a review's job only while another
   review's job runs, so at most one starts past the limits for what other chats cause.

@@ -74,9 +74,20 @@ export const running = (dir: SpoolDir, id: string, rssMb: number, cores: number,
   dir.writeJsonFile(spoolFiles.run(id), { rss_mb: rssMb, cores, ran_ms: ranMs });
 };
 
+export interface Used {
+  peakMb: number;
+  cores: number;
+  ranMs?: number | undefined; // undefined when it says nothing about how long the command takes
+}
+
 // What it used, for the broker to learn (null for tools whose work runs in a daemon, such as docker); the job's files go.
-export function done(dir: SpoolDir, id: string, signature: string, peakMb: number | null, cores: number | null): void {
-  dir.writeJsonFile(spoolFiles.done(id), { signature, peak_mb: peakMb, cores });
+export function done(dir: SpoolDir, id: string, signature: string, used: Used | null): void {
+  dir.writeJsonFile(spoolFiles.done(id), {
+    signature,
+    peak_mb: used?.peakMb ?? null,
+    cores: used?.cores ?? null,
+    ran_ms: used?.ranMs ?? null,
+  });
   for (const name of [spoolFiles.job, spoolFiles.held, spoolFiles.go, spoolFiles.run]) dir.remove(name(id));
 }
 
@@ -120,6 +131,7 @@ export function jobs(dir: SpoolDir, agent: string): ThrottleJob[] {
       rssMb: run.success ? Math.trunc(run.data.rss_mb ?? 0) : 0,
       estimateMb: 0,
       known: false,
+      quick: false,
       review: meta.data.review === true,
       jobCores: meta.data.job_cores,
       cores: 0,
@@ -130,15 +142,20 @@ export function jobs(dir: SpoolDir, agent: string): ThrottleJob[] {
   return out;
 }
 
-// [signature, peak MB, cores] of ended jobs, undefined where it did not measure; their records are consumed.
-export function finished(dir: SpoolDir): [string, number | undefined, number | undefined][] {
-  const out: [string, number | undefined, number | undefined][] = [];
+// What ended jobs used, undefined where it was not measured; their records are consumed.
+export function finished(dir: SpoolDir): ({ signature: string } & Partial<Used>)[] {
+  const out: ({ signature: string } & Partial<Used>)[] = [];
   for (const name of dir.names('.done')) {
     const record = SpoolDone.safeParse(dir.readJson(name));
     dir.remove(name);
     if (!record.success) continue;
-    const { signature, peak_mb: peak, cores } = record.data;
-    out.push([signature, typeof peak === 'number' ? Math.trunc(peak) : undefined, cores ?? undefined]);
+    const { signature, peak_mb: peak, cores, ran_ms: ranMs } = record.data;
+    out.push({
+      signature,
+      ...(typeof peak === 'number' && { peakMb: Math.trunc(peak) }),
+      ...(typeof cores === 'number' && { cores }),
+      ...(typeof ranMs === 'number' && { ranMs }),
+    });
   }
   return out;
 }

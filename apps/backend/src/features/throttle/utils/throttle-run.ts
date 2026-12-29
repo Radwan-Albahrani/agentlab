@@ -40,10 +40,12 @@ export function defaults(): Options {
   };
 }
 
+const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/;
 const RUNS_NEXT = new Set(['run', 'exec', 'turbo', 'nx']); // the word after one of these says what runs
 
 // [what the broker learns under, the label the owner sees]. The command is its first two words, more while the last
-// says nothing by itself, and every task of a turbo run; a path into the checkout counts from its root.
+// says nothing by itself, and every task of a turbo run; a path into the checkout counts from its root. Runs of single
+// test files are learned as one command: they are alike, and each file is mostly run once.
 export function describe(tool: string, args: readonly string[], project: Project): [string, string] {
   const words = args
     .filter((a) => !a.startsWith('-') && !/^\d+$/.test(a)) // a port or a count is not what runs
@@ -51,8 +53,10 @@ export function describe(tool: string, args: readonly string[], project: Project
   let take = 2;
   while (take < words.length && RUNS_NEXT.has(words[take - 1] ?? '')) take++;
   if (words.slice(0, take).includes('turbo') || tool === 'turbo') take = words.length;
-  const command = [tool, ...words.slice(0, take)].join(' ');
-  return [`${command} @ ${project.learns}`, `${command} · ${project.label}`];
+  const command = [tool, ...words.slice(0, take)];
+  const several = words.filter((w) => TEST_FILE.test(w)).length > 1;
+  const learned = command.map((w) => (TEST_FILE.test(w) ? (several ? '<test files>' : '<test file>') : w));
+  return [`${learned.join(' ')} @ ${project.learns}`, `${command.join(' ')} · ${project.label}`];
 }
 
 // Memory left under this agent's own limit from its cgroup's memory.max, memory.current and memory.stat (file cache
