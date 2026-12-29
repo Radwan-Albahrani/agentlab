@@ -14,6 +14,7 @@ export const SpoolJob = z.object({
   label: z.string(), // what the owner sees
   created: z.number(), // epoch seconds, as the shim writes it
   review: z.boolean().optional(), // a review's job: it goes ahead of other chats' waiting ones
+  job_cores: z.number().optional(), // the cores this agent's jobs run on (image/agent-job-cores)
 });
 export type SpoolJob = z.infer<typeof SpoolJob>;
 
@@ -30,6 +31,7 @@ export const HOLD_REASONS = [
   'memory pressure',
   'disk pressure',
   'processor pressure',
+  'free processor cores',
   'the gap between starts',
   'a first run of the same command',
   'its turn',
@@ -37,11 +39,16 @@ export const HOLD_REASONS = [
 export type HoldReason = (typeof HOLD_REASONS)[number];
 export const SpoolHeld = z.object({ reason: z.enum(HOLD_REASONS) });
 
-// <id>.run (shim): rewritten every second while it runs.
-export const SpoolRun = z.object({ rss_mb: z.number() }).partial();
+// <id>.run (shim): rewritten every second while it runs; `cores` is the processors it kept busy that second.
+export const SpoolRun = z.object({ rss_mb: z.number(), cores: z.number() }).partial();
 
-// <id>.done (shim): its peak, for the broker to learn (null for tools whose work runs in a daemon, such as docker).
-export const SpoolDone = z.object({ signature: z.string().min(1), peak_mb: z.number().nullable().optional() });
+// <id>.done (shim): its peak memory and the cores it used over its run, for the broker to learn (null for tools whose
+// work runs in a daemon, such as docker).
+export const SpoolDone = z.object({
+  signature: z.string().min(1),
+  peak_mb: z.number().nullable().optional(),
+  cores: z.number().nullable().optional(),
+});
 
 // settings.json (broker): how long the shim waits for a go before running anyway, in seconds.
 export const SpoolSettings = z.object({ max_wait_s: z.number() });

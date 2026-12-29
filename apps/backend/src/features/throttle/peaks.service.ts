@@ -1,5 +1,6 @@
-// Learned memory peaks per job signature (<data>/hub/throttle/peaks.json: {signature: [MB, ...]}, the last few runs).
-// This is the file's only owner: the broker learns and estimates through it.
+// What each job signature was measured to use, the last few runs: memory peaks (<data>/hub/throttle/peaks.json:
+// {signature: [MB, ...]}) and processor cores (cores.json, the same shape). This is the files' only owner: the broker
+// learns and estimates through it.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeFileAtomicEffect } from '@agentlab/platform/files';
@@ -8,31 +9,50 @@ import type { FsError } from '@agentlab/platform/io/errors';
 import { pyDumps } from '@agentlab/platform/utils/json';
 import { Context, Effect, Layer } from 'effect';
 import { HostContext } from '@/core/host-context.ts';
-import { DEFAULT_MB, DEFAULT_OTHER_MB, PEAK_HISTORY, PEAK_MARGIN } from './utils/settings.ts';
+import { DEFAULT_CORES, DEFAULT_MB, DEFAULT_OTHER_MB, PEAK_HISTORY, PEAK_MARGIN } from './utils/settings.ts';
+
+type Measured = Record<string, number[]>; // by job signature, the last few runs
 
 interface Peaks {
   readonly known: (signature: string) => Effect.Effect<boolean>;
   readonly estimateMb: (signature: string, tool: string) => Effect.Effect<number>;
   readonly record: (signature: string, peakMb: number) => Effect.Effect<void, FsError>;
+  readonly estimateCores: (signature: string) => Effect.Effect<number>;
+  readonly recordCores: (signature: string, cores: number) => Effect.Effect<void, FsError>;
 }
 
 export class ThrottlePeaksService extends Context.Service<ThrottlePeaksService, Peaks>()(
   'agentlab/throttle/ThrottlePeaksService',
 ) {
-  // Over the peaks.json in `dir`, read now.
+  // Over the files in `dir`, read now.
   static make(dir: string): Peaks {
-    let loaded: unknown;
-    try {
-      loaded = JSON.parse(readFileSync(join(dir, 'peaks.json'), 'utf8'));
-    } catch {
-      loaded = {};
-    }
-    const history: Record<string, number[]> = {};
-    if (typeof loaded === 'object' && loaded !== null) {
-      for (const [k, v] of Object.entries(loaded)) {
-        if (Array.isArray(v)) history[k] = v.filter((n): n is number => typeof n === 'number');
+    // none when the file is missing or unreadable
+    const load = (file: string): Measured => {
+      let loaded: unknown;
+      try {
+        loaded = JSON.parse(readFileSync(join(dir, file), 'utf8'));
+      } catch {
+        loaded = {};
       }
-    }
+      const measured: Measured = {};
+      if (typeof loaded === 'object' && loaded !== null) {
+        for (const [k, v] of Object.entries(loaded)) {
+          if (Array.isArray(v)) measured[k] = v.filter((n): n is number => typeof n === 'number');
+        }
+      }
+      return measured;
+    };
+    const history = load('peaks.json');
+    const cores = load('cores.json');
+    const keep = (file: string, into: Measured, signature: string, value: number) =>
+      Effect.suspend(() => {
+        into[signature] = [...(into[signature] ?? []), value].slice(-PEAK_HISTORY);
+        // the bytes the Python host wrote
+        return Effect.andThen(
+          mkdir(dir, { recursive: true }),
+          writeFileAtomicEffect(join(dir, file), pyDumps(into, { indent: 1, sortKeys: true })),
+        );
+      });
     return {
       known: (signature) => Effect.sync(() => signature in history),
       estimateMb: (signature, tool) =>
@@ -41,15 +61,11 @@ export class ThrottlePeaksService extends Context.Service<ThrottlePeaksService, 
           if (seen?.length) return Math.round(Math.max(...seen) * PEAK_MARGIN);
           return DEFAULT_MB[tool] ?? DEFAULT_OTHER_MB;
         }),
-      record: (signature, peakMb) =>
-        Effect.suspend(() => {
-          history[signature] = [...(history[signature] ?? []), peakMb].slice(-PEAK_HISTORY);
-          // the bytes the Python host wrote
-          return Effect.andThen(
-            mkdir(dir, { recursive: true }),
-            writeFileAtomicEffect(join(dir, 'peaks.json'), pyDumps(history, { indent: 1, sortKeys: true })),
-          );
-        }),
+      record: (signature, peakMb) => keep('peaks.json', history, signature, peakMb),
+      // the most it was seen to use: a run that had to share the processors shows too little
+      estimateCores: (signature) =>
+        Effect.sync(() => (cores[signature]?.length ? Math.max(...cores[signature]) : DEFAULT_CORES)),
+      recordCores: (signature, used) => keep('cores.json', cores, signature, used),
     };
   }
 

@@ -2,6 +2,8 @@
 # Stands in for Chrome's own program. WebGL needs the virtual display even when headless, so it is on first. With the
 # PC's graphics card shared ([gpu] in cluster.toml) Chrome draws on it; the card's libraries are for Chrome alone.
 renice -n "${AGENT_JOB_NICE:-19}" -p $$ >/dev/null 2>&1 # a browser is a job: it gives way to T3, whoever started it
+# shellcheck source=agent-job-cores
+[[ -r "${AGENT_JOB_CORES:=/usr/local/bin/agent-job-cores}" ]] && . "${AGENT_JOB_CORES}" && job_cores
 if [[ "${DISPLAY:-}" == :99 && ! -S /tmp/.X11-unix/X99 ]]; then
   supervisorctl -c /etc/agent-supervisord.conf start xvfb >/dev/null 2>&1
   for _ in {1..50}; do [[ -S /tmp/.X11-unix/X99 ]] && break; sleep 0.1; done

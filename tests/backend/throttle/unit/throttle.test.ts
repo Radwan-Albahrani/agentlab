@@ -27,6 +27,7 @@ import { ThrottleSpoolService } from '#backend/src/features/throttle/spool.servi
 import { toAdmit, type MemoryUse, type ThrottleJob } from '#backend/src/features/throttle/utils/scheduler.ts';
 import {
   ADMIT_GAP_MS,
+  CORES_WINDOW_MS,
   LIGHT_MB,
   ALIVE_EVERY_MS,
   CPU_PRESSURE_DEFAULT,
@@ -38,6 +39,7 @@ import {
   PEAK_MARGIN,
 } from '#backend/src/features/throttle/utils/settings.ts';
 import * as handshake from '#backend/src/features/throttle/utils/spool.ts';
+import { coresOver, cpuUsec } from '#backend/src/features/throttle/utils/facts.ts';
 import { clusterIn, fakeHost } from '#tests/backend/support/host/helpers.ts';
 
 const spools = ThrottleSpoolService.make();
@@ -118,8 +120,86 @@ function job(
     rssMb: o.rss ?? 0,
     estimateMb: mb,
     known: o.known ?? true,
+    cores: 0,
+    nowCores: 0,
   };
 }
+
+// a job of an agent whose jobs run on 4 cores
+const cored = (n: number, cores: number, o: Parameters<typeof job>[3] & { agent?: string; now?: number } = {}) => ({
+  ...job(o.agent ?? 'sara', n, 2 * GB, o),
+  cores,
+  nowCores: o.now ?? 0,
+  jobCores: 4,
+});
+
+// -> what holds each queued job, or 'go'; `busy` is the cores each agent keeps busy now
+function byCores(jobs: ThrottleJob[], busy: Record<string, number> = {}): string[] {
+  const go = toAdmit(
+    jobs,
+    POOL,
+    AGENTS,
+    { memory: 0, io: 0, cpu: 0 },
+    { io: IO_PRESSURE_DEFAULT, cpu: CPU_PRESSURE_DEFAULT },
+    ADMIT_GAP_MS,
+    1000,
+    new Map(Object.entries(busy)),
+  );
+  return jobs.filter((j) => !j.admitted).map((j) => (go.includes(j) ? 'go' : (j.heldBy ?? '')));
+}
+
+describe('heavy jobs are admitted by cores', () => {
+  const running = (cores: number, now = 0) => cored(1, cores, { admitted: true, now });
+
+  test('a job starts while its cores fit beside the running ones', () => {
+    expect(byCores([running(2), cored(2, 2)])).toEqual(['go']);
+    expect(byCores([running(2), cored(2, 3)])).toEqual(['free processor cores']);
+  });
+
+  test('what else the agent keeps busy takes room, and a running job counts once', () => {
+    expect(byCores([running(2, 2), cored(2, 1)], { sara: 3 })).toEqual(['go']);
+    expect(byCores([running(2, 2), cored(2, 1)], { sara: 3.5 })).toEqual(['free processor cores']);
+    expect(byCores([running(2, 0.5), cored(2, 2)], { sara: 1 })).toEqual(['free processor cores']);
+  });
+
+  test('with nothing running the next job starts, however many cores it takes or are busy', () => {
+    expect(byCores([cored(2, 6)], { sara: 4 })).toEqual(['go']);
+    expect(byCores([cored(1, 4, { admitted: true, agent: 'idris' }), cored(2, 4)], { sara: 4 })).toEqual(['go']);
+  });
+
+  test('a light job passes, also behind one that waits for cores', () => {
+    const light = { ...cored(3, 2), estimateMb: LIGHT_MB };
+    expect(byCores([running(3), cored(2, 2), light])).toEqual(['free processor cores', 'go']);
+    expect(byCores([running(3), cored(2, 2), cored(3, 1)])).toEqual(['free processor cores', 'free processor cores']);
+  });
+
+  test("a review's job waits for cores only behind another review's", () => {
+    expect(byCores([running(4), cored(2, 2, { review: true })])).toEqual(['go']);
+    const review = cored(1, 4, { admitted: true, review: true });
+    expect(byCores([review, cored(2, 2, { review: true })])).toEqual(['free processor cores']);
+  });
+
+  test('cores hold nothing for an agent that keeps none off its jobs', () => {
+    expect(byCores([{ ...running(4) }, { ...cored(2, 4), jobCores: undefined }], { sara: 4 })).toEqual(['go']);
+  });
+});
+
+test('a light job passes disk pressure, a heavy one waits', () => {
+  const light = job('sara', 2, LIGHT_MB);
+  expect(admit([job('sara', 1, 2 * GB, { admitted: true }), light], { io: 90 })).toEqual([light.id]);
+  expect(admit([job('sara', 1, 2 * GB, { admitted: true }), job('sara', 2)], { io: 90 })).toEqual([]);
+});
+
+test('an agent’s busy cores come from how far its usage counter moved', () => {
+  const samples = [{ at: 0, usec: 0 }];
+  expect(coresOver(samples, CORES_WINDOW_MS)).toBeUndefined();
+  samples.push({ at: 1000, usec: 3_000_000 });
+  expect(coresOver(samples, CORES_WINDOW_MS)).toBe(3);
+  samples.push({ at: 6000, usec: 13_000_000 });
+  expect(coresOver(samples, CORES_WINDOW_MS)).toBe(2);
+  expect(samples.map((s) => s.at)).toEqual([1000, 6000]);
+  expect(cpuUsec('usage_usec 42\nuser_usec 40\n')).toBe(42);
+});
 
 function admit(
   jobs: ThrottleJob[],
@@ -252,7 +332,7 @@ describe('the spool', () => {
     spool.admit(home, found);
     expect(spool.jobs('sara', home)[0]?.admitted).toBe(true);
     writeFileSync(join(folder, 'j1.done'), JSON.stringify({ signature: 's', peak_mb: 900 }));
-    expect(spool.finished(home)).toEqual([['s', 900]]);
+    expect(spool.finished(home)).toEqual([['s', 900, undefined]]);
     expect(existsSync(join(folder, 'j1.done'))).toBe(false);
   });
 
@@ -327,6 +407,7 @@ describe('the spool', () => {
     const facts: Facts = {
       pool: Effect.succeed([1000, 64_000]),
       agent: () => Effect.succeed([500, 12_000]),
+      agentCores: () => Effect.succeed(0),
       memoryPressure: Effect.succeed(0),
       ioPressure: Effect.succeed(0),
       cpuPressure: Effect.succeed(0),
@@ -357,6 +438,7 @@ test('two docker builds of one image run side by side, though docker never repor
     const facts: Facts = {
       pool: Effect.succeed([1000, 64_000]),
       agent: () => Effect.succeed([500, 12_000]),
+      agentCores: () => Effect.succeed(0),
       memoryPressure: Effect.succeed(0),
       ioPressure: Effect.succeed(0),
       cpuPressure: Effect.succeed(0),
@@ -384,6 +466,7 @@ describe('the disk budget', () => {
       const facts: Facts = {
         pool: Effect.succeed([1000, 64_000]),
         agent: () => Effect.succeed([500, 12_000]),
+        agentCores: () => Effect.succeed(0),
         memoryPressure: Effect.succeed(0),
         ioPressure: Effect.succeed(0),
         cpuPressure: Effect.succeed(0),

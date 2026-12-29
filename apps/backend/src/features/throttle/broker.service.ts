@@ -42,9 +42,13 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
           }
           return { ended: finished, live: jobs };
         });
-        for (const [signature, peak] of ended) if (peak) yield* peaks.record(signature, peak);
+        for (const [signature, peak, cores] of ended) {
+          if (peak) yield* peaks.record(signature, peak);
+          if (cores) yield* peaks.recordCores(signature, cores);
+        }
         for (const job of live) {
           job.estimateMb = yield* peaks.estimateMb(job.signature, job.tool);
+          job.cores = yield* peaks.estimateCores(job.signature);
           job.known = DAEMON_TOOLS.has(job.tool) || (yield* peaks.known(job.signature));
         }
         return live;
@@ -53,7 +57,11 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
     const admit = (jobs: ThrottleJob[], folders: ReadonlyMap<string, string>, cfg: Config) =>
       Effect.gen(function* admitting() {
         const agents = new Map<string, MemoryUse | undefined>();
-        for (const agent of folders.keys()) agents.set(agent, yield* facts.agent(agent, homes(cfg)));
+        const busy = new Map<string, number | undefined>();
+        for (const agent of folders.keys()) {
+          agents.set(agent, yield* facts.agent(agent, homes(cfg)));
+          busy.set(agent, yield* facts.agentCores(agent, homes(cfg)));
+        }
         const admitted = toAdmit(
           jobs,
           yield* facts.pool,
@@ -64,6 +72,8 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
             cpu: cfg.limits.throttle.cpu_psi_max || CPU_PRESSURE_DEFAULT,
           },
           Date.now() - lastStart,
+          Date.now(),
+          busy,
         );
         for (const job of admitted) {
           const home = folders.get(job.agent);

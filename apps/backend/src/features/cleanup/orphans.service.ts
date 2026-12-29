@@ -1,12 +1,13 @@
-// The agent's side of the cleanup: stops orphans (processes re-parented to init, not supervisord's) when neither they
-// nor anything below them used CPU for JANITOR_IDLE_MINUTES. A look is the agent-worker's `janitor` job; what it saw
-// stays in the service between looks.
-import { readdirSync, readFileSync } from 'node:fs';
+// The agent's side of the cleanup: stops orphans (processes re-parented to init, not supervisord's) that are idle
+// (utils/orphans.ts says what that is). A look is the agent-worker's `janitor` job; what it saw stays in the service
+// between looks.
+import { readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { Context, Effect, Layer } from 'effect';
 import { failing, type CheckFailed } from '@/core/errors.ts';
 import { parseStat, type ProcStat } from '@/core/utils/proc-stat.ts';
 import { SUPERVISOR, ToolboxExecService, type Exec } from '@/features/toolbox/index.ts';
-import { idleMs, Janitor, procOf, supervisedOf, treeOf, type Orphan, type Proc } from './utils/orphans.ts';
+import { idleMs, Janitor, procOf, supervisedOf, tcpOf, treeOf, type Orphan, type Proc } from './utils/orphans.ts';
+import { kindOf } from './utils/procs.ts';
 
 export interface CleanupOrphans {
   readonly look: Effect.Effect<number[], CheckFailed>; // the pids it stopped
@@ -36,17 +37,68 @@ export class CleanupOrphansService extends Context.Service<CleanupOrphansService
           continue; // gone, or unreadable
         }
       }
+      const tcp = tcpOf(['tcp', 'tcp6'].map((name) => textOf(`${proc}/net/${name}`)).join('\n'));
       const out = new Map<number, Orphan>();
       for (const [pid, { parent }] of stats) {
         if (parent !== 1) continue;
         try {
           const info = readProc(String(pid), proc);
-          if (info) out.set(pid, { ...info, ...treeOf(pid, stats) });
+          if (!info) continue;
+          const tree = treeOf(pid, stats);
+          const ports = portsOf(tree.members, tcp.listening, proc);
+          const argv = textOf(`${proc}/${pid}/cmdline`).split('\0').filter(Boolean);
+          const environment = textOf(`${proc}/${pid}/environ`);
+          out.set(pid, {
+            ...info,
+            ...tree,
+            listening: ports.length > 0,
+            connected: ports.some((port) => tcp.used.has(port)),
+            gone: linkOf(`${proc}/${pid}/cwd`).endsWith(' (deleted)'),
+            // one that can't be read counts as a chat's: the stricter rule
+            chat: !environment || environment.split('\0').some((v) => v.startsWith('T3CODE_THREAD_ID=')),
+            throwaway: kindOf(argv) !== undefined,
+          });
         } catch {
           continue; // gone meanwhile
         }
       }
       return out;
+    };
+
+    const textOf = (path: string): string => {
+      try {
+        return readFileSync(path).toString('utf8');
+      } catch {
+        return '';
+      }
+    };
+
+    const linkOf = (path: string): string => {
+      try {
+        return readlinkSync(path);
+      } catch {
+        return '';
+      }
+    };
+
+    // The TCP ports the processes of a tree listen on.
+    const portsOf = (members: string, listening: Map<string, number>, proc: string): number[] => {
+      const ports: number[] = [];
+      for (const member of members.split(' ')) {
+        const folder = `${proc}/${member.split(':')[0] ?? ''}/fd`;
+        let names: string[];
+        try {
+          names = readdirSync(folder);
+        } catch {
+          continue; // gone, or another user's
+        }
+        for (const name of names) {
+          const inode = /^socket:\[(\d+)\]$/.exec(linkOf(`${folder}/${name}`))?.[1];
+          const port = inode === undefined ? undefined : listening.get(inode);
+          if (port !== undefined) ports.push(port);
+        }
+      }
+      return ports;
     };
 
     const supervised = (): Effect.Effect<Set<number>, CheckFailed> =>
