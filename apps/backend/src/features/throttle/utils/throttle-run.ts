@@ -1,7 +1,7 @@
 // agent-throttle-run <tool> <real tool> <args...>: runs one heavy command (a build, a test run, an install) the throttle
 // shim sent here, once the host's broker says go, and reports its peak memory so the broker learns it; when the broker
 // refuses it (the disk budget is full) it fails with the broker's reason. Without a live broker it waits until this
-// agent's own memory has room. Runs the command at nice 19, so T3 (nice 10) comes first; a review's keeps the niceness
+// agent's own memory has room. Runs the command at nice 19, so T3 (nice 0) comes first; a review's keeps the niceness
 // of its tool shell (AGENT_REVIEW, load-env.sh). (The run itself is run.service.ts; this is what it is made of.)
 import { homedir } from 'node:os';
 import { join } from 'node:path';

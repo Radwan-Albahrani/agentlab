@@ -251,11 +251,14 @@ test('supervisord starts the engine through the wrapper', () => {
   expect(section).toContain('autostart=false');
 });
 
-test('jobs supervisord runs give way to T3, which keeps its niceness', () => {
+test('jobs supervisord runs give way to T3, which runs above everything a chat starts', () => {
   const conf = readFileSync(join(IMAGE, 'supervisord.conf'), 'utf8');
   const niced = (program: string): string | undefined =>
-    conf.split(`[program:${program}]`)[1]?.match(/^command=nice -n (\d+) /m)?.[1];
-  expect(['t3', 'terminal', 'herdr', 'dockerd', 'android'].map(niced)).toEqual(['10', '10', '10', '19', '19']);
+    conf
+      .split(`[program:${program}]`)[1]
+      ?.split('[program:')[0]
+      ?.match(/^command=nice -n (\d+) /m)?.[1];
+  expect(['t3', 'terminal', 'herdr', 'dockerd', 'android'].map(niced)).toEqual([undefined, '10', '10', '19', '19']);
 });
 
 test("everything a chat's tool commands start runs at nice 19, and no other shell is touched", () => {

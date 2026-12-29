@@ -193,7 +193,7 @@ describe('the agent image', () => {
 
   test('keeps the T3 server’s own start as it was', () => {
     expect(image('supervisord.conf')).toContain(
-      "[program:t3]\ncommand=nice -n 10 bash -lc 'exec t3 serve --host 0.0.0.0 --port 3773'",
+      "[program:t3]\ncommand=bash -lc 'exec t3 serve --host 0.0.0.0 --port 3773'",
     );
   });
 });
