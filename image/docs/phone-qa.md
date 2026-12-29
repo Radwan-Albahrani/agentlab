@@ -66,6 +66,9 @@ It sees only your message and its own machine, so the message has all of this:
   run: needs a new build'. Start a build of your own only when `shared-build` has none for this app, the app can't
   start on the nearest one, or most claims need what it lacks. Then start it at once, in the background with no time
   limit on the command, prepare the rest meanwhile, and hand it to `shared-build`."
+- "A kit starts its phone itself, so look for room first, in the background: go on when `android-emulator room 1`
+  succeeds, or, where that is no command, when `pgrep -c qemu-system` says fewer than 2. Look every 30 seconds with no time
+  limit, and prepare the rest meanwhile. More phones than the machine can carry make every test there slower."
 - "If this machine has a QA kit for this app, use it as written, from its start command to its clean-up command, with a
   run name of your own where it takes one: it brings the phone, the API stub and the app's JavaScript. Set none of them
   up by hand. Go on by hand only when the kit fails twice, has none of this, or takes no run name and another run is
@@ -79,10 +82,10 @@ It sees only your message and its own machine, so the message has all of this:
 - "Merge the claims into walks, one walk per state (light English, then dark Arabic). Test each claim first in the state
   most likely to break it; other languages, themes and sizes only where the change can make them differ, and say which
   were not needed and why."
-- "Only if `take` is not a command there (an older agentlab): up to three phone runs at a time, each with an emulator,
-  AVD name and ports of its own. Take the first place that `mkdir /tmp/phone-qa-1`, `-2` or `-3` gives you, once 10 GB
+- "Only if `take` is not a command there (an older agentlab): up to two phone runs at a time, each with an emulator,
+  AVD name and ports of its own. Take the first place that `mkdir /tmp/phone-qa-1` or `-2` gives you, once 10 GB
   is free inside the container's limit (`memory.max` less `memory.current` plus `inactive_file` of `memory.stat`, in
-  `/sys/fs/cgroup`). Someone else's running emulator is no reason to wait. Only while all three are taken or memory is
+  `/sys/fs/cgroup`). Only while both are taken or memory is
   short, try again every few seconds, preparing the rest meanwhile (a folder older than two hours was left behind, so
   remove it). At the end stop only your emulator and `rmdir` your place."
 - "Test on a phone made for this run (an emulator of its own), never one that was there before: its apps, data,
