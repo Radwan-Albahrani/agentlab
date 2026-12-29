@@ -223,6 +223,10 @@ alone and read back as a result, and keep your own context for the thinking that
   repository's push checks run then as part of your command. A tool that opens the PR and pushes for you stops to ask
   your owner whether it may run them, every time.
 - Never skip those checks (`--no-verify`). When one fails, fix what it found.
+- Work that needs another open pull request goes on top of it as a real stack (the `gh-stack` skill, or T3's pull
+  request tool with `base` = that PR's branch), never against main with "stacked on #N" in the text. Unrelated work
+  starts from main. agentlab links one it finds and says so.
+- Merge a stack with `gh stack merge` or T3's merge with stack, never one by one.
 
 ### Be careful with
 

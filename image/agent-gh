@@ -1,0 +1,55 @@
+#!/bin/bash
+# The gh shim (/usr/local/lib/agent-shims/gh): after `gh pr create` opened a pull request, agent-pr-stack makes it one
+# stack with the pull request it builds on, and says so on stderr; every other gh command is the real gh, untouched.
+# Its output and exit code stay gh's own.
+stack=${AGENT_PR_STACK:-/usr/local/bin/agent-pr-stack}
+
+real=${AGENT_REAL_GH:-}
+if [ -z "${real}" ]; then   # the next gh on PATH
+  IFS=: read -ra path <<<"${PATH}"
+  for dir in "${path[@]}"; do
+    if [ -x "${dir}/gh" ] && ! [ "${dir}/gh" -ef "$0" ]; then real=${dir}/gh; break; fi
+  done
+fi
+[ -n "${real}" ] || { echo 'gh: command not found' >&2; exit 127; }
+
+words=() repo='' head='' value='' skip=''
+for arg in "$@"; do
+  case "${value}" in
+    repo) repo=${arg}; value=''; continue ;;
+    head) head=${arg}; value=''; continue ;;
+    *) ;;
+  esac
+  case "${arg}" in
+    -R|--repo) value='repo' ;;
+    --repo=*) repo=${arg#*=} ;;
+    -H|--head) value='head' ;;
+    --head=*) head=${arg#*=} ;;
+    -w|--web|--dry-run|--help|-h) skip=1 ;;
+    -*) ;;
+    *) words+=("${arg}") ;;
+  esac
+done
+if [ -n "${skip}" ] || [ "${words[0]:-}" != pr ] || { [ "${words[1]:-}" != create ] && [ "${words[1]:-}" != new ]; }; then
+  exec "${real}" "$@"
+fi
+
+stacked() { timeout 25 "${stack}" "$@" </dev/null >&2 || true; }
+
+if [ -t 1 ]; then   # gh asks its questions on the terminal: find the pull request by its branch afterwards
+  "${real}" "$@"
+  code=$?
+  # a head of owner:branch is a fork's, which is never stacked
+  [ "${code}" != 0 ] || [[ "${head}" == *:* ]] || stacked --branch "${head}" ${repo:+--repo "${repo}"}
+  exit "${code}"
+fi
+
+out=$(mktemp) || exec "${real}" "$@"
+trap 'rm -f "${out}"' EXIT
+"${real}" "$@" | tee "${out}"
+code=${PIPESTATUS[0]}
+if [ "${code}" = 0 ]; then
+  url=$(grep -Eo '^https://[^[:space:]]+/pull/[0-9]+$' "${out}" | tail -n 1)
+  [ -z "${url}" ] || stacked --url "${url}"
+fi
+exit "${code}"

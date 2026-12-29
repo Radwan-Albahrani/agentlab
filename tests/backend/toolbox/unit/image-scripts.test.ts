@@ -128,6 +128,43 @@ test('attempt cuts off a stall and says so', () => {
   expect(out.stdout.split('stalled past its time limit').length - 1).toBe(3);
 }, 30_000);
 
+test('gh stack is laid out as gh writes an extension, over an install made by hand, only with its checksum', () => {
+  const ext = join(dir, '.local', 'share', 'gh', 'extensions', 'gh-stack');
+  executable(join(ext, 'gh-stack'), 'old');
+  writeFileSync(join(ext, 'manifest.yml'), 'tag: v0.2.1\nispinned: true\n');
+  // curl writes the "release" into the file it was asked for
+  executable(join(dir, 'bin', 'curl'), '#!/bin/bash\nwhile [ "$1" != -o ]; do shift; done\nprintf new >"$2"\n');
+  const env = { PATH: `${join(dir, 'bin')}:${PATH}` };
+  const sum = new Bun.CryptoHasher('sha256').update('new').digest('hex');
+
+  expect(tools('install_gh_stack 0.3.0 badsum', env).code).not.toBe(0);
+  expect(readFileSync(join(ext, 'gh-stack'), 'utf8')).toBe('old');
+  expect(tools(`install_gh_stack 0.3.0 ${sum}`, env).code).toBe(0);
+  expect(readFileSync(join(ext, 'gh-stack'), 'utf8')).toBe('new');
+  expect(Bun.YAML.parse(readFileSync(join(ext, 'manifest.yml'), 'utf8'))).toEqual({
+    owner: 'github',
+    name: 'gh-stack',
+    host: 'github.com',
+    tag: 'v0.3.0',
+    ispinned: false,
+    path: join(ext, 'gh-stack'),
+  });
+});
+
+test('a fresh home takes the latest gh stack, checked against the checksum GitHub lists', () => {
+  const sum = new Bun.CryptoHasher('sha256').update('new').digest('hex');
+  const release = JSON.stringify({ tag_name: 'v0.3.0', assets: [{ name: 'linux-amd64', digest: `sha256:${sum}` }] });
+  writeFileSync(join(dir, 'release.json'), release);
+  executable(
+    join(dir, 'bin', 'curl'),
+    `#!/bin/bash\nwhile [ "$1" != -o ]; do shift; done\ncase "$3" in *api.github.com*) cp ${dir}/release.json "$2" ;; *) printf new >"$2" ;; esac\n`,
+  );
+  executable(join(dir, 'bin', 'uname'), '#!/bin/sh\necho x86_64\n');
+  expect(tools('install_gh_stack', { PATH: `${join(dir, 'bin')}:${PATH}` }).code).toBe(0);
+  const ext = join(dir, '.local', 'share', 'gh', 'extensions', 'gh-stack');
+  expect(readFileSync(join(ext, 'manifest.yml'), 'utf8')).toContain('tag: v0.3.0');
+});
+
 test('every installer goes through attempt', () => {
   const text = readFileSync(TOOLS, 'utf8');
   for (const name of [
@@ -138,6 +175,7 @@ test('every installer goes through attempt', () => {
     'T3 Code install',
     'herdr install',
     'herdr download',
+    'gh-stack download',
   ])
     expect(text).toContain(`attempt "${name}"`);
   for (const line of text.split('\n')) {
@@ -156,6 +194,7 @@ const BUN_COMMANDS = ['codex', 'playwright-mcp', 'mcp-remote', 'eas', 'teamclaud
 // install_missing_tools with Bun and these commands in ~/.bun/bin -> what it asked Bun to do.
 function bunCalls(commands: readonly string[]): string[] {
   for (const name of INSTALLED) executable(join(dir, 'bin', name));
+  executable(join(dir, '.local', 'share', 'gh', 'extensions', 'gh-stack', 'gh-stack'));
   executable(join(dir, '.bun', 'bin', 'bun'), `#!/bin/sh\necho "$*" >> ${dir}/bun-calls\n`);
   for (const name of commands) executable(join(dir, '.bun', 'bin', name));
   mkdirSync(join(dir, 'logs'));
@@ -464,6 +503,19 @@ test('Claude Code and Codex hook every shell and MCP call to the review guard', 
     ).toBe(true);
     expect(matches.test('Read')).toBe(false);
   }
+});
+
+test("Claude Code and Codex stack a pull request T3 opened, and gh's shim is first on PATH", () => {
+  const toml = Bun.TOML.parse(readFileSync(join(IMAGE, 'codex-requirements.toml'), 'utf8')) as {
+    hooks: { PostToolUse: { matcher: string; hooks: { command: string }[] }[] };
+  };
+  const claude = JSON.parse(readFileSync(join(IMAGE, 'claude-managed-settings.json'), 'utf8')) as typeof toml;
+  for (const hooked of [claude.hooks.PostToolUse[0], toml.hooks.PostToolUse[0]]) {
+    expect(hooked?.matcher).toBe('^mcp__t3-code__pull_request_create$');
+    expect(hooked?.hooks[0]?.command).toBe('/usr/local/bin/agent-pr-stack --hook');
+  }
+  const docker = readFileSync(join(IMAGE, 'Dockerfile'), 'utf8');
+  expect(docker).toContain('image/agent-gh /usr/local/lib/agent-shims/gh');
 });
 
 test('the Codex requirements pin its multi-agent features off and hook its subagent tools to the script', () => {

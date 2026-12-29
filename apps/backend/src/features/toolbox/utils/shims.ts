@@ -29,7 +29,7 @@ export function defaults(home = homedir()): Options {
   };
 }
 
-export const OWN = new Set(['git']); // shims of other parts of the image (agent-git, for cloned worktrees): never strays
+export const OWN = new Set(['git', 'gh']); // shims of other parts of the image (agent-git, agent-gh): never strays
 export const LINK = '../agent-throttle/shim';
 
 // The tool names on the shim script's TOOLS line; undefined when it has none.
