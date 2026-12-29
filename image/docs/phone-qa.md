@@ -1,8 +1,10 @@
 # Phone claims in a review's QA
 
 The phone group is every claim about how a phone app (Android, or code it shares) looks or behaves. It is one group,
-apart from the others, run by one QA child on an Android phone. A web copy or a JVM test is a fallback: report it as
-that, never as the phone, and never skip the phone because of it.
+apart from the others, run on an Android phone. Up to five claims go to one QA child. More than five go to two children
+started together, each with a phone, a run name and half of the claims: keep claims on the same screens or in the same
+state (signed out, dark, Arabic) together, and give each child some of those most likely to fail. A web copy or a JVM
+test is a fallback: report it as that, never as the phone, and never skip the phone because of it.
 
 ## Where it runs
 
@@ -59,10 +61,12 @@ It sees only your message and its own machine, so the message has all of this:
   changed on the machine, such as a blocked network, before you stop the emulator."
 - "Post nothing to GitHub or any chat. Change no product code. Use only local stubs and test accounts, never a real
   service. Remove what you made."
+- "Write the claims as one check file for the kit's runner and run them in one go, then look at every screenshot. Drive
+  the phone by hand only for what the check could not settle. Without a kit, still script the way to each screen."
 - "A claim passes only when you used the app and LOOKED at the screen: pass, fail (steps and what happened), blocked
   or not run (why). A test or reading the code is not a pass."
 - "Finish within 45 minutes of the app being on your phone, with what you have, and report the minutes each step took.
-  Do the claims most likely to fail first."
+  Do the claims most likely to fail first, and stop when all are settled: the 45 minutes are a limit, not a plan."
 - The pictures part below, word for word.
 - The last line `(agentlab:review)`.
 
