@@ -1,10 +1,35 @@
 # Phone claims in a review's QA
 
 The phone group is every claim about how a phone app (Android, or code it shares) looks or behaves. It is one group,
-apart from the others, run on an Android phone. Up to five claims go to one QA child. More than five go to two children
-started together, each with a phone, a run name and half of the claims: keep claims on the same screens or in the same
-state (signed out, dark, Arabic) together, and give each child some of those most likely to fail. A web copy or a JVM
-test is a fallback: report it as that, never as the phone, and never skip the phone because of it.
+apart from the others, run on an Android phone by one QA child. Two children, each with a phone, a run name and half of
+the claims, only when the phones run here and `android-emulator room` succeeds: a second phone can start now (with no
+such command, or on a linked machine: one). A web copy or a JVM test is a fallback: report it as that, never as the
+phone, and never skip the phone because of it.
+
+## A stack is tested once, on its top
+
+Ask GitHub whether the pull request is a layer of a stack: `gh api "repos/<owner>/<repo>/stacks?pull_request=<n>"`
+(`pull_requests` run from the bottom to the top; nothing, or a 404, means no stack). The **top** is the highest open layer
+above this one that changes the same phone app.
+
+- **There is a top:** its phone claims are not run now. qa.md lists each with the result "⏭ tested with the stack, on
+  #<top>". That is no missing evidence, no failure, no limitation and no reason to withhold approval: the "qa" verdict is
+  what the other claims give, and "pass" when there are none.
+- **Still run now:** a claim that is risky by itself (a crash, lost data, sign-in, payment), alone; and every claim of
+  this layer when a person asked for a phone test of it in so many words.
+- **This is the top:** also collect the phone claims of every open layer below, from their published QA comments and,
+  where there is none, from their descriptions and diffs. Merge those about the same screen and state, and test them all
+  in one run at this head. A failure is a finding of this review and names the layer it belongs to, by whose diff it is.
+
+## Fewer, sharper claims
+
+None is dropped; each is settled the cheapest honest way.
+
+- What a unit test, a small script or the web copy settles honestly does not go to a phone (what is sent to an error
+  service, the bytes of a file, how text is formatted). A phone is for what needs Android.
+- Merge combinations into walks: one walk per state (light English, then dark Arabic) that settles every claim it passes.
+- Test each claim first in the state most likely to break it. Other languages, themes and sizes only where the diff can
+  make them differ; the report says which were not needed and why.
 
 ## Where it runs
 
@@ -41,19 +66,26 @@ It sees only your message and its own machine, so the message has all of this:
   run: needs a new build'. Start a build of your own only when `shared-build` has none for this app, the app can't
   start on the nearest one, or most claims need what it lacks. Then start it at once, in the background with no time
   limit on the command, prepare the rest meanwhile, and hand it to `shared-build`."
+- "A kit starts its phone itself, so look for room first, in the background: go on when `android-emulator room 1`
+  succeeds, or, where that is no command, when `pgrep -c qemu-system` says fewer than 2. Look every 30 seconds with no time
+  limit, and prepare the rest meanwhile. More phones than the machine can carry make every test there slower."
 - "If this machine has a QA kit for this app, use it as written, from its start command to its clean-up command, with a
   run name of your own where it takes one: it brings the phone, the API stub and the app's JavaScript. Set none of them
   up by hand. Go on by hand only when the kit fails twice, has none of this, or takes no run name and another run is
   using it, and say why in the report. By hand, warm
   the JavaScript bundle with the exact address the app asks for (the dev server's manifest names it); any other address
   builds a second bundle while the app shows a white screen."
-- "Without a kit, take a phone of your own: `android-emulator take --wait` prints its serial. Use `adb -s <serial>` on every call,
-  a Metro port of your own, and run a Gradle build as `android-emulator build-lock <command>`. At the end run
-  `android-emulator give <serial>`, with the serial written out."
-- "Only if `take` is not a command there (an older agentlab): up to three phone runs at a time, each with an emulator,
-  AVD name and ports of its own. Take the first place that `mkdir /tmp/phone-qa-1`, `-2` or `-3` gives you, once 10 GB
+- "Without a kit, take a phone of your own: `android-emulator take --wait` prints its serial. It waits in line until the
+  machine can carry one more phone, which can be long: run it in the background with no time limit, and prepare the rest
+  meanwhile. Use `adb -s <serial>` on every call, a Metro port of your own, and run a Gradle build as
+  `android-emulator build-lock <command>`. At the end run `android-emulator give <serial>`, with the serial written out."
+- "Merge the claims into walks, one walk per state (light English, then dark Arabic). Test each claim first in the state
+  most likely to break it; other languages, themes and sizes only where the change can make them differ, and say which
+  were not needed and why."
+- "Only if `take` is not a command there (an older agentlab): up to two phone runs at a time, each with an emulator,
+  AVD name and ports of its own. Take the first place that `mkdir /tmp/phone-qa-1` or `-2` gives you, once 10 GB
   is free inside the container's limit (`memory.max` less `memory.current` plus `inactive_file` of `memory.stat`, in
-  `/sys/fs/cgroup`). Someone else's running emulator is no reason to wait. Only while all three are taken or memory is
+  `/sys/fs/cgroup`). Only while both are taken or memory is
   short, try again every few seconds, preparing the rest meanwhile (a folder older than two hours was left behind, so
   remove it). At the end stop only your emulator and `rmdir` your place."
 - "Test on a phone made for this run (an emulator of its own), never one that was there before: its apps, data,

@@ -83,7 +83,7 @@ doesn't save those signed in through `connector-headers`, nor local servers: the
 browsers, through the Accounts app and the hub.
 
 Commands for the agents: `android-emulator` (start/stop/status/wipe for the shared phone; take/give for a phone of a
-chat's own, as many as free memory and CPUs allow; build-lock for one native build at a time) and `companion`
+chat's own, as many as the machine can carry, in order of arrival; room for whether two fit now; build-lock for one native build at a time) and `companion`
 (list/status/logs/test/restart/stop/start the companions whose code lives in `/workspace/companions/<name>`;
 start/stop/restart are requests the host's watcher answers through `~/.agentlab/requests/` and `~/.agentlab/results/`).
 

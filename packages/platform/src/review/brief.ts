@@ -495,8 +495,9 @@ for word in the first message of every QA child: a child sees only what you send
 const PHONE = `## Phone claims
 When the PR changes how a phone app (Android, or code it shares) looks or behaves, read /etc/agent/docs/phone-qa.md
 before you plan QA; it is part of this brief. Those claims are a group of their own with their own time limit, run on a
-phone, here or on a linked machine; a web copy or JVM test is a fallback, never a reason to skip the phone. For any
-other PR, skip this.`;
+phone, here or on a linked machine; a web copy or JVM test is a fallback, never a reason to skip the phone. In a GitHub
+stack they are tested once, on the top layer, as the doc says: a lower layer's claims listed as "tested with the stack"
+are no missing evidence. For any other PR, skip this.`;
 
 // Steps 3 to 5. No plan: every lane, every child on the agent's default model. A plan with no lanes: one pass, here.
 export function steps(plan: Plan | null, models: Models, box: string, head: string): string {
