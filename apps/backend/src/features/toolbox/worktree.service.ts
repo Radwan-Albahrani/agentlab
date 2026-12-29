@@ -1,30 +1,54 @@
 // `git worktree add`, cloned: on a disk with reflinks (btrfs; agentctl formats agent disks so), the new worktree is a
-// copy-on-write clone of the repository's main checkout (its node_modules and build output too), so it costs only the
-// files it changes. git then reads that checkout's commit into the index, drops the files the main checkout has that
-// git neither tracks nor ignores, and checks out the target, writing only what differs. Where cloning can't work it
-// is a plain worktree: this only ever saves space, it never fails a command that would have worked. The git shim
-// (agent-git) sends `git worktree add` here; `git worktree remove` needs nothing special.
-// Even a clone makes every file anew, a minute for the half million of a large node_modules. So the repository keeps a
-// copy of the main checkout's packages in a btrfs subvolume, and a worktree gets a snapshot of it at once. The copy is
-// made after the first worktree that had to clone them, and again once an install changed them (`keep`).
-import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { mkdir, rename, rm } from '@agentlab/platform/files/fs';
+// copy-on-write clone of the repository's main checkout (its build output too), so it costs only the files it changes.
+// git then reads that checkout's commit into the index, drops the files the main checkout has that git neither tracks
+// nor ignores, and checks out the target, writing only what differs. Where cloning can't work it is a plain worktree:
+// this only ever saves space, it never fails a command that would have worked. The git shim (agent-git) sends
+// `git worktree add` here; `git worktree remove` needs nothing special.
+// Packages belong to what a commit installs, not to the main checkout: the repository keeps a copy of them for each
+// set of lockfiles, patches and package manager config, made after an install finishes in any checkout (`keep`), and a
+// worktree gets the one for its commit as a btrfs snapshot at once, or else the newest so its install has little to do.
+// Snapshots, not links: an install or a delete in one worktree never reaches another.
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+  utimesSync,
+} from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import { mkdir, rename, rm, symlink, writeFile } from '@agentlab/platform/files/fs';
 import { writeErr } from '@agentlab/platform/io/stdio';
-import { HOUR_MS } from '@agentlab/platform/utils/time';
+import { HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
 import { ToolboxFailed } from './errors.ts';
-import { INSTALLED, KEPT, LOCKS, SKIP, worktreePaths, type Done, type Options } from './utils/worktree.ts';
+import {
+  dependencies,
+  INSTALLED,
+  isRoot,
+  KEPT,
+  KEPT_MOST,
+  SKIP,
+  worktreePaths,
+  type Deps,
+  type Done,
+  type Options,
+} from './utils/worktree.ts';
+
+// Behind everything else on the CPU and the disk.
+const IDLE = ['nice', '-n', '19', 'ionice', '-c', '3'];
 
 const defaults = (): Options => ({
   git: process.env['AGENT_REAL_GIT'] || '/usr/local/bin/git',
   clone: ['cp', '-a', '--reflink=always'],
   subvolume: ['btrfs', '-q', 'subvolume', 'create'],
   snapshot: ['btrfs', '-q', 'subvolume', 'snapshot'],
-  keepLater: (main) =>
+  keepLater: (checkout) =>
     Effect.sync(() => {
-      Bun.spawn([...process.argv.slice(0, 2), 'keep', main], {
+      Bun.spawn([...IDLE, ...process.argv.slice(0, 2), 'found', checkout], {
         stdio: ['ignore', 'ignore', 'ignore'],
         detached: true,
       }).unref();
@@ -33,9 +57,39 @@ const defaults = (): Options => ({
   err: writeErr,
 });
 
+// A kept copy's folder of packages: kept as `<copy>/<its place in the list>`.
+interface Kept {
+  dir: string;
+  snapshot: boolean;
+}
+
+const LIST = 'dirs.json';
+const INSTALL = 'installed'; // the copy was made after an install, not just found beside the lockfile
+
+const stat = (path: string) => statSync(path, { throwIfNoEntry: false });
+
+// Whether every lockfile's packages are installed.
+const installed = (checkout: string, deps: Deps): boolean =>
+  deps.locks.every((lock) => stat(join(checkout, dirname(lock), 'node_modules'))?.isDirectory() === true);
+
+// Another value once an install touched the checkout's packages.
+const stampOf = (checkout: string, deps: Deps): string =>
+  deps.dirs.flatMap((dir) => INSTALLED.map((name) => stat(join(checkout, dir, name))?.mtimeMs ?? '')).join(';');
+
+// Whether the packages are no older than their lockfiles: a pull without an install leaves them older.
+const fresh = (checkout: string, deps: Deps): boolean =>
+  deps.locks.every((lock) => {
+    const packages = join(checkout, dirname(lock), 'node_modules');
+    const last = Math.max(...INSTALLED.map((name) => stat(join(packages, name))?.mtimeMs ?? 0));
+    return last + MINUTE_MS >= (stat(join(checkout, lock))?.mtimeMs ?? 0); // an install writes its lockfile last
+  });
+
+const within = (path: string, folder: string): boolean => path === folder || path.startsWith(folder + sep);
+
 export class ToolboxWorktreeService extends Context.Service<
   ToolboxWorktreeService,
-  // the exit code of `add <git worktree add's arguments>`, or of `keep <main checkout>`
+  // the exit code of `add <git worktree add's arguments>`, `fill` (the worktree here gets its packages), `keep <folder
+  // an install finished in>` or `found <checkout with packages>`
   { readonly run: (argv: readonly string[]) => Effect.Effect<number> }
 >()('agentlab/toolbox/ToolboxWorktreeService') {
   static make(options?: Options) {
@@ -64,141 +118,260 @@ export class ToolboxWorktreeService extends Context.Service<
         return p.stdout.trim();
       });
 
+    const cloned = (from: string, to: string) =>
+      Effect.gen(function* copying() {
+        const p = yield* spawned([...opts.clone, from, to]);
+        if (p.code) {
+          return yield* new ToolboxFailed({
+            step: 'clone',
+            why: p.stderr.trim().slice(-200) || `${opts.clone.join(' ')} failed`,
+          });
+        }
+      });
+
     const worktrees = (repo: string) => Effect.map(git('-C', repo, 'worktree', 'list', '--porcelain'), worktreePaths);
 
-    // The repository's main working tree: where its dependencies are installed.
-    const mainCheckout = (repo: string) =>
-      Effect.map(git('-C', repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'), (common) =>
-        dirname(common),
+    const commonDir = (repo: string) => git('-C', repo, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+
+    // The repository's main working tree.
+    const mainCheckout = (repo: string) => Effect.map(commonDir(repo), dirname);
+
+    const keptFolder = (repo: string) => Effect.map(commonDir(repo), (common) => join(common, KEPT));
+
+    // What the checkout's commit installs.
+    const depsOf = (checkout: string) =>
+      git('-C', checkout, 'ls-tree', '-r', '-z', '--full-tree', 'HEAD').pipe(
+        Effect.map(dependencies),
+        Effect.orElseSucceed(() => undefined), // no commit yet
       );
 
-    const removeCopies = (path: string, copied: readonly string[]) =>
-      Effect.forEach(copied, (name) => {
-        const target = `${path}/${name}`;
-        return Effect.try({
-          try: () => lstatSync(target).isDirectory(),
-          catch: () => 'already gone',
-        }).pipe(
-          Effect.flatMap((directory) => rm(target, { recursive: directory, force: true })),
-          Effect.ignore, // already gone
-        );
-      });
+    // The kept copies, the latest used first; one still being made or removed is not among them.
+    const copies = (folder: string) => {
+      if (!existsSync(folder)) return [];
+      return readdirSync(folder)
+        .filter((name) => name !== 'making' && !name.startsWith('.') && existsSync(join(folder, name, LIST)))
+        .map((name) => ({ name, at: statSync(join(folder, name), { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
+        .toSorted((a, b) => b.at - a.at)
+        .map(({ name }) => name);
+    };
 
-    // What the installed packages of the checkout at `main` are: another value once an install changed them; undefined
-    // when it has none.
-    const packagesKey = (main: string): Effect.Effect<string | undefined> =>
-      Effect.sync(() => {
-        const packages = join(main, 'node_modules');
-        if (!statSync(packages, { throwIfNoEntry: false })?.isDirectory()) return undefined;
-        const hash = createHash('sha256');
-        for (const path of LOCKS.map((name) => join(main, name))) {
-          if (existsSync(path)) hash.update(path).update(readFileSync(path));
-        }
-        for (const name of INSTALLED) {
-          const found = statSync(join(packages, name), { throwIfNoEntry: false });
-          hash.update(`${name} ${found?.mtimeMs ?? 'none'};`);
-        }
-        return hash.digest('hex').slice(0, 24);
-      });
+    const listed = (copy: string): Kept[] => {
+      try {
+        return JSON.parse(readFileSync(join(copy, LIST), 'utf8')) as Kept[];
+      } catch {
+        return []; // not a copy, or gone meanwhile
+      }
+    };
 
-    const keptAt = (main: string, key: string): Effect.Effect<string, ToolboxFailed> =>
-      Effect.map(git('-C', main, 'rev-parse', '--path-format=absolute', '--git-common-dir'), (common) =>
-        join(common, KEPT, key),
-      );
+    const gone = (path: string) => rm(path, { recursive: true, force: true });
 
-    // The main checkout's packages into the new worktree as a snapshot of the kept copy; false when none is kept as
-    // they are now.
-    const snapshot = (main: string, path: string): Effect.Effect<boolean, ToolboxFailed> =>
-      Effect.gen(function* snapping() {
-        const key = yield* packagesKey(main);
-        if (!key) return false;
-        const kept = yield* keptAt(main, key);
-        if (!existsSync(kept)) return false;
-        return !(yield* spawned([...opts.snapshot, kept, `${path}/node_modules`])).code;
-      });
+    // Whether the folder the packages go in is part of the worktree's commit.
+    const has = (path: string, dir: string) => existsSync(join(path, dirname(dir)));
 
-    // The copy of the main checkout's packages that later worktrees are snapshots of, made when it is not there as they
-    // are now; the older ones go. On a disk without subvolumes nothing is kept.
-    const keep = (main: string) =>
-      Effect.gen(function* keeping() {
-        const key = yield* packagesKey(main);
-        if (!key) return 0;
-        const kept = yield* keptAt(main, key);
-        const folder = dirname(kept);
-        const making = `${folder}/making`; // one at a time: whoever made this folder
-        yield* mkdir(folder, { recursive: true });
-        const since = statSync(making, { throwIfNoEntry: false })?.mtimeMs;
-        if (since !== undefined && Date.now() - since > HOUR_MS) yield* rm(making, { recursive: true, force: true });
-        if (existsSync(kept) || existsSync(making)) return 0;
-        yield* mkdir(making);
-        yield* Effect.gen(function* copying() {
-          const copy = `${making}/copy`;
-          if ((yield* spawned([...opts.subvolume, copy])).code) return;
-          if ((yield* spawned([...opts.clone, `${main}/node_modules/.`, copy])).code) return;
-          if ((yield* packagesKey(main)) !== key) return; // an install ran meanwhile
-          yield* rename(copy, kept);
-          for (const name of readdirSync(folder)) {
-            if (name !== key && name !== 'making') yield* rm(`${folder}/${name}`, { recursive: true, force: true });
+    // The kept copy into the worktree; false when it could not be, and then none of it stays.
+    const place = (copy: string, path: string, deps: Deps | undefined): Effect.Effect<boolean> => {
+      const list = listed(copy);
+      const dirs = [...new Set([...(deps?.dirs ?? []), ...list.map((k) => k.dir)])];
+      const clear = Effect.forEach(dirs, (dir) => gone(join(path, dir))); // whatever came with the main checkout's clone
+      return Effect.gen(function* placing() {
+        yield* clear;
+        for (const [index, { dir, snapshot }] of list.entries()) {
+          if (!has(path, dir)) continue;
+          const [from, to] = [join(copy, String(index)), join(path, dir)];
+          const p = yield* spawned([...(snapshot ? opts.snapshot : opts.clone), from, to]);
+          if (p.code) {
+            yield* clear;
+            return false;
           }
-        }).pipe(Effect.ensuring(Effect.ignore(rm(making, { recursive: true, force: true }))));
-        return 0;
+        }
+        return list.length > 0;
+      }).pipe(Effect.orDie);
+    };
+
+    // The main checkout's own packages, cloned: how a repository without a kept copy starts.
+    const fromMain = (main: string, path: string) =>
+      Effect.gen(function* copying() {
+        if (!existsSync(join(main, 'node_modules'))) return;
+        const dirs = (yield* depsOf(main))?.dirs ?? ['node_modules'];
+        for (const dir of dirs) {
+          if (!existsSync(join(main, dir)) || !has(path, dir)) continue;
+          yield* gone(join(path, dir));
+          yield* cloned(join(main, dir), join(path, dir)).pipe(
+            Effect.onError(() => Effect.ignore(gone(join(path, dir)))),
+          );
+        }
+        yield* opts.keepLater(main);
+      }).pipe(Effect.ignore); // no packages is what a plain worktree has
+
+    // The worktree's packages: the kept copy for its commit, else the latest used one, else the main checkout's.
+    const give = (main: string, path: string) =>
+      Effect.gen(function* giving() {
+        const deps = yield* depsOf(path);
+        const folder = yield* keptFolder(main);
+        const all = copies(folder);
+        const exact = deps !== undefined && all.includes(deps.key);
+        const name = exact ? deps.key : all[0];
+        if (name !== undefined && (yield* place(join(folder, name), path, deps))) {
+          yield* Effect.ignore(
+            Effect.try(() => {
+              utimesSync(join(folder, name), new Date(), new Date());
+            }),
+          );
+          if (exact) opts.err("agent-git-worktree: this commit's packages are in place; no install needed\n");
+          return;
+        }
+        yield* fromMain(main, path);
       });
 
-    // The main checkout's files into the new worktree (which holds only its .git link), as clones; on any failure the
-    // worktree is left as git made it.
+    // The older copies and whatever a stopped removal left behind go.
+    const prune = (folder: string) =>
+      Effect.gen(function* pruning() {
+        const stay = new Set(['making', ...copies(folder).slice(0, KEPT_MOST)]);
+        for (const name of readdirSync(folder).filter((n) => !stay.has(n))) {
+          const dead = name.startsWith('.') ? name : `.gone-${name}-${process.pid}`;
+          if (dead !== name) yield* rename(join(folder, name), join(folder, dead)); // never seen half removed
+          yield* gone(join(folder, dead));
+        }
+      });
+
+    // The links of a folder of packages: its own, its scopes', its commands' and the hoisted ones of bun and pnpm.
+    const links = (folder: string): string[] => {
+      const out: string[] = [];
+      const scan = (dir: string) => {
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          const path = join(dir, entry.name);
+          if (entry.isSymbolicLink()) out.push(path);
+          else if (entry.isDirectory() && (entry.name.startsWith('@') || entry.name === '.bin')) scan(path);
+        }
+      };
+      scan(folder);
+      for (const hoisted of ['.bun/node_modules', '.pnpm/node_modules']) {
+        const dir = join(folder, hoisted);
+        if (lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) scan(dir);
+      }
+      return out;
+    };
+
+    // Makes the links in `copy` (a copy of the checkout's `dir`) that point into that checkout relative, so they point
+    // into whichever worktree gets the copy. False when one points into another checkout of the repository.
+    const relink = (copy: string, checkout: string, dir: string, checkouts: Iterable<string>) =>
+      Effect.gen(function* relinking() {
+        const all = [checkout, ...[...checkouts].filter((other) => other !== checkout)];
+        for (const link of links(copy)) {
+          const original = join(checkout, dir, relative(copy, link));
+          const to = readlinkSync(link);
+          const target = resolve(dirname(original), to);
+          // a worktree may sit inside the main checkout, or the other way round: the closer one holds the target
+          const holder = all.filter((c) => within(target, c)).toSorted((a, b) => b.length - a.length)[0];
+          if (holder !== undefined && holder !== checkout) return false;
+          if (holder === checkout && to.startsWith('/')) {
+            yield* rm(link);
+            yield* symlink(relative(dirname(original), target), link);
+          }
+        }
+        return true;
+      });
+
+    // The checkout's packages copied into `making`; false when they can't be kept.
+    const copy = (checkout: string, making: string, deps: Deps) =>
+      Effect.gen(function* copying() {
+        const checkouts = yield* worktrees(checkout);
+        const list: Kept[] = [];
+        for (const dir of deps.dirs) {
+          const from = join(checkout, dir);
+          if (!statSync(from, { throwIfNoEntry: false })?.isDirectory()) continue;
+          const to = join(making, String(list.length));
+          const snapshot = isRoot(deps, dir);
+          if (snapshot) {
+            if ((yield* spawned([...opts.subvolume, to])).code) return false;
+            yield* cloned(`${from}/.`, to);
+          } else yield* cloned(from, to);
+          if (!(yield* relink(to, checkout, dir, checkouts))) return false;
+          list.push({ dir, snapshot });
+        }
+        yield* writeFile(join(making, LIST), JSON.stringify(list));
+        return true;
+      });
+
+    // Keeps the packages of the checkout `folder` is in for later worktrees, when they are a whole install of what its
+    // commit says. `after`: an install just finished there; otherwise they are only taken when no older than the
+    // lockfile. One at a time in a repository; on a disk without subvolumes nothing is kept.
+    const keep = (folder: string, after: boolean) =>
+      Effect.gen(function* keeping() {
+        const checkout = yield* git('-C', folder, 'rev-parse', '--show-toplevel');
+        const deps = yield* depsOf(checkout);
+        if (!deps || !installed(checkout, deps) || (!after && !fresh(checkout, deps))) return;
+        const unchanged = git('-C', checkout, 'diff', '--quiet', 'HEAD', '--', ...deps.inputs).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        );
+        if (!(yield* unchanged)) return;
+        const kept = yield* keptFolder(checkout);
+        const target = join(kept, deps.key);
+        const current = () => listed(target).length > 0 && (!after || existsSync(join(target, INSTALL)));
+        if (current()) return;
+        const making = join(kept, 'making');
+        yield* mkdir(kept, { recursive: true });
+        const since = statSync(making, { throwIfNoEntry: false })?.mtimeMs;
+        if (since !== undefined && Date.now() - since > HOUR_MS) yield* gone(making);
+        const mine = yield* Effect.try(() => {
+          mkdirSync(making); // whoever makes this folder is the one
+        }).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        );
+        if (!mine) return;
+        yield* Effect.gen(function* copying() {
+          const stamp = stampOf(checkout, deps);
+          if (!(yield* copy(checkout, making, deps))) return;
+          if (stampOf(checkout, deps) !== stamp || !(yield* unchanged)) return; // an install ran meanwhile
+          if (after) yield* writeFile(join(making, INSTALL), '');
+          if (existsSync(target)) yield* rename(target, join(kept, `.gone-${deps.key}-${process.pid}`));
+          yield* rename(making, target);
+          yield* prune(kept);
+        }).pipe(Effect.ensuring(Effect.ignore(gone(making))));
+      }).pipe(
+        Effect.ignore, // not a repository, or a disk that can't: the next worktree installs as ever
+        Effect.as(0),
+      );
+
+    // The main checkout's files but its packages into the new worktree (which holds only its .git link), as clones; on
+    // any failure the worktree is left as git made it.
     const clone = (main: string, path: string): Effect.Effect<void, ToolboxFailed> => {
       const copied: string[] = [];
-      let slow = false; // the packages had to be cloned
+      const remove = Effect.forEach(copied, (name) => Effect.ignore(gone(join(path, name))));
       return Effect.gen(function* cloning() {
         const names = yield* Effect.sync(() => readdirSync(main).toSorted());
         for (const name of names) {
-          if (SKIP.has(name)) continue;
-          if (name === 'node_modules') {
-            if (yield* snapshot(main, path)) {
-              copied.push(name);
-              continue;
-            }
-            slow = true;
-          }
-          const p = yield* spawned([...opts.clone, `${main}/${name}`, `${path}/${name}`]);
-          if (p.code) {
-            return yield* new ToolboxFailed({
-              step: 'clone',
-              why: p.stderr.trim().slice(-200) || `${opts.clone.join(' ')} failed`,
-            });
-          }
+          if (SKIP.has(name) || name === 'node_modules') continue;
+          yield* cloned(`${main}/${name}`, `${path}/${name}`);
           copied.push(name);
         }
         const head = yield* git('-C', main, 'rev-parse', 'HEAD');
         yield* git('-C', path, 'read-tree', head); // what the clone holds
         yield* git('-C', path, 'update-index', '-q', '--refresh');
         yield* git('-C', path, 'clean', '-fdq'); // files the main checkout had that git neither tracks nor ignores
-        if (slow) yield* opts.keepLater(main);
       }).pipe(
-        Effect.onError(() =>
-          removeCopies(path, copied).pipe(Effect.andThen(Effect.ignore(git('-C', path, 'read-tree', '--empty')))),
-        ),
+        Effect.onError(() => remove.pipe(Effect.andThen(Effect.ignore(git('-C', path, 'read-tree', '--empty'))))),
       );
     };
 
-    // `git worktree add args`: made with --no-checkout, cloned when it can be, then checked out (as git does unless
-    // --no-checkout was asked for; a clone is always checked out, since its files are already there).
+    // `git worktree add args`: made with --no-checkout, cloned when it can be, then checked out, with the hook git runs
+    // after its own checkout. Whoever asks for --no-checkout fills the worktree themselves (T3, from its own cache), so
+    // that one is git's alone.
     const add = (args: readonly string[]) =>
       Effect.gen(function* adding() {
         const repo = opts.cwd;
+        const real = (extra: string[]) => spawned([opts.git, 'worktree', 'add', ...extra, ...args], repo, false);
+        if (args.includes('--no-checkout')) return (yield* real([])).code;
         const before = yield* worktrees(repo);
-        const plain = !args.includes('--no-checkout');
-        const made = yield* spawned(
-          [opts.git, 'worktree', 'add', '--no-checkout', ...args.filter((a) => a !== '--no-checkout')],
-          repo,
-          false,
-        );
+        const made = yield* real(['--no-checkout']);
         if (made.code) return made.code;
-        const fresh = [...(yield* worktrees(repo))].filter((w) => !before.has(w)).toSorted();
-        const path = fresh[0];
-        if (fresh.length !== 1 || path === undefined) return 0;
+        const added = [...(yield* worktrees(repo))].filter((w) => !before.has(w)).toSorted();
+        const path = added[0];
+        if (added.length !== 1 || path === undefined) return 0;
         const main = yield* mainCheckout(repo);
-        const cloned =
+        const whole =
           realpathSync(main) !== realpathSync(path) &&
           (yield* clone(main, path).pipe(
             Effect.as(true),
@@ -209,20 +382,30 @@ export class ToolboxWorktreeService extends Context.Service<
               }),
             ),
           ));
-        if (plain || cloned)
-          return (yield* spawned([opts.git, '-C', path, 'reset', '-q', '--hard', 'HEAD'], undefined, false)).code;
-        return 0;
+        const reset = yield* spawned([opts.git, '-C', path, 'reset', '-q', '--hard', 'HEAD'], undefined, false);
+        if (reset.code) return reset.code;
+        if (whole) yield* give(main, path);
+        const head = yield* git('-C', path, 'rev-parse', 'HEAD');
+        const none = '0'.repeat(head.length);
+        const hook = ['hook', 'run', '--ignore-missing', 'post-checkout', '--', none, head, '1'];
+        return (yield* spawned([opts.git, ...hook], path, false)).code;
       }).pipe(Effect.catchTag('ToolboxFailed', (error) => Effect.die(error))); // git itself could not be asked: a crash, as before
+
+    // The worktree here, filled by someone else, gets its packages unless it has some.
+    const fill = Effect.gen(function* filling() {
+      const path = yield* git('-C', opts.cwd, 'rev-parse', '--show-toplevel');
+      const main = yield* mainCheckout(path);
+      if (realpathSync(main) !== realpathSync(path) && !existsSync(join(path, 'node_modules'))) yield* give(main, path);
+    }).pipe(Effect.ignore, Effect.as(0));
 
     const run = (argv: readonly string[]) =>
       Effect.suspend(() => {
-        const main = argv[1];
-        if (argv[0] === 'keep' && main) return keep(main).pipe(Effect.orDie);
-        if (argv[0] !== 'add') {
-          opts.err('usage: agent-git-worktree add <git worktree add arguments>\n');
-          return Effect.succeed(2);
-        }
-        return add(argv.slice(1));
+        const [command, folder] = argv;
+        if (command === 'add') return add(argv.slice(1));
+        if (command === 'fill') return fill;
+        if ((command === 'keep' || command === 'found') && folder) return keep(folder, command === 'keep');
+        opts.err('usage: agent-git-worktree add <git worktree add arguments>\n');
+        return Effect.succeed(2);
       });
 
     return Effect.succeed({ run });

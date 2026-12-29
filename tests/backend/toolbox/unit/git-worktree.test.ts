@@ -6,15 +6,19 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
+  realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { Effect } from 'effect';
 import { ToolboxWorktreeService } from '#backend/src/features/toolbox/worktree.service.ts';
-import { KEPT, type Options } from '#backend/src/features/toolbox/utils/worktree.ts';
+import { dependencies, KEPT, KEPT_MOST, type Options } from '#backend/src/features/toolbox/utils/worktree.ts';
 
 const main = (argv: readonly string[], opts: Options): number =>
   Effect.runSync(Effect.flatMap(ToolboxWorktreeService.make(opts), (s) => s.run(argv)));
@@ -63,92 +67,195 @@ const opts = (clone = ['cp', '-a']): Options => ({
   err: (t) => errors.push(t),
 });
 
+const kept = () => join(repo, '.git', KEPT);
+const read = (path: string) => readFileSync(path, 'utf8');
+const commit = (cwd: string, message: string) => {
+  git(cwd, 'add', '-A');
+  git(cwd, 'commit', '-qm', message);
+};
+const add = (name: string, ref = 'main', options = opts()) => {
+  expect(main(['add', '--detach', join(tmp, name), ref], options)).toBe(0);
+  return join(tmp, name);
+};
+// An install in `checkout`: the package it writes, and the marker a later one is told apart by.
+const install = (checkout: string, name: string) => {
+  write(join(checkout, 'node_modules', name, 'index.js'), name);
+  const now = new Date(Date.now() + 5000);
+  utimesSync(join(checkout, 'node_modules'), now, now);
+};
+
+beforeEach(() => {
+  tmp = mkdtempSync(join(tmpdir(), 'worktree-'));
+  repo = join(tmp, 'main');
+  errors = [];
+  later = [];
+  mkdirSync(repo);
+});
+afterEach(() => {
+  rmSync(tmp, { recursive: true, force: true });
+});
+
 describe.skipIf(!GIT)('with git', () => {
   // A main checkout with installed dependencies, a build cache, untracked junk and an uncommitted edit, and a commit
   // ahead of it for the new worktree.
   beforeEach(() => {
-    tmp = mkdtempSync(join(tmpdir(), 'worktree-'));
-    repo = join(tmp, 'main');
-    errors = [];
-    later = [];
-    mkdirSync(repo);
     git(repo, 'init', '-q', '-b', 'main');
-    write(`${repo}/.gitignore`, 'node_modules/\n.turbo/\ndist/\n');
+    write(`${repo}/.gitignore`, 'node_modules\n.turbo/\ndist/\n');
+    write(`${repo}/package.json`, '{}');
+    write(`${repo}/bun.lock`, 'one');
+    write(`${repo}/apps/web/package.json`, '{}');
     write(`${repo}/app.js`, 'v1');
     write(`${repo}/lib.js`, 'same');
-    git(repo, 'add', '.');
-    git(repo, 'commit', '-qm', 'one');
-    git(repo, 'branch', 'feature');
+    commit(repo, 'one');
+    git(repo, 'branch', 'old');
     write(`${repo}/app.js`, 'v2');
-    git(repo, 'commit', '-qam', 'two');
-    git(repo, 'checkout', '-q', 'feature'); // the main checkout sits on the older commit
+    commit(repo, 'two');
+    git(repo, 'checkout', '-q', 'old'); // the main checkout sits on the older commit
     write(`${repo}/node_modules/react/index.js`, 'react');
     write(`${repo}/dist/out.js`, 'built');
     write(`${repo}/.turbo/cache/x.tar.zst`, 'cache');
     write(`${repo}/scratch.txt`, 'untracked junk');
     write(`${repo}/lib.js`, 'edited in main, not committed');
   });
-  afterEach(() => {
-    rmSync(tmp, { recursive: true, force: true });
-  });
 
   test('a worktree is a clone of the main checkout, checked out at its target', () => {
-    const wt = join(tmp, 'wt');
-    expect(main(['add', wt, 'main'], opts())).toBe(0);
+    const wt = add('wt');
     expect(files(wt)).toEqual(
-      new Set(['.gitignore', 'app.js', 'lib.js', 'node_modules/react/index.js', 'dist/out.js']),
+      new Set([
+        '.gitignore',
+        'app.js',
+        'lib.js',
+        'package.json',
+        'bun.lock',
+        'apps/web/package.json',
+        'node_modules/react/index.js',
+        'dist/out.js',
+      ]),
     );
-    expect(readFileSync(join(wt, 'app.js'), 'utf8')).toBe('v2'); // the target's, not the main checkout's
-    expect(readFileSync(join(wt, 'lib.js'), 'utf8')).toBe('same'); // the main checkout's edit stays there
+    expect(read(join(wt, 'app.js'))).toBe('v2'); // the target's, not the main checkout's
+    expect(read(join(wt, 'lib.js'))).toBe('same'); // the main checkout's edit stays there
     expect(git(wt, 'status', '--porcelain')).toBe('');
+    expect(later).toEqual([repo]); // its packages are kept afterwards
     git(repo, 'worktree', 'remove', wt); // an ordinary worktree: plain git removes it
     expect(existsSync(wt)).toBe(false);
   });
 
-  test('the packages are kept once cloned, and the next worktree is a snapshot of them until an install', () => {
-    const kept = join(repo, '.git', KEPT);
-    expect(main(['add', join(tmp, 'one'), 'main'], opts())).toBe(0);
-    expect(later).toEqual([repo]); // cloned: the copy is made afterwards
-    expect(main(['keep', repo], opts())).toBe(0);
-    const [first = '', ...others] = readdirSync(kept);
-    expect(others).toEqual([]);
-    writeFileSync(join(kept, first, 'from-the-copy.js'), '');
-    expect(main(['add', '--detach', join(tmp, 'two'), 'main'], opts())).toBe(0);
-    expect(existsSync(join(tmp, 'two/node_modules/from-the-copy.js'))).toBe(true);
-    expect(existsSync(join(tmp, 'two/dist/out.js'))).toBe(true); // the rest is cloned as ever
-    expect(later).toEqual([repo]);
+  test("a finished install is kept for its lockfile, and a worktree of it gets that, not the main checkout's", () => {
+    git(repo, 'checkout', '-q', '-f', 'main');
+    const first = add('first');
+    git(first, 'checkout', '-q', '-b', 'deps');
+    write(join(first, 'bun.lock'), 'two');
+    commit(first, 'new lockfile');
+    install(first, 'vue');
+    expect(main(['keep', join(first, 'apps')], opts())).toBe(0); // from any folder of the checkout
+    git(repo, 'checkout', '-q', '-f', 'old');
 
-    write(`${repo}/node_modules/vue/index.js`, 'vue'); // an install
-    expect(main(['add', '--detach', join(tmp, 'three'), 'main'], opts())).toBe(0);
-    expect(existsSync(join(tmp, 'three/node_modules/vue/index.js'))).toBe(true);
-    expect(later).toEqual([repo, repo]);
-    expect(main(['keep', repo], opts())).toBe(0);
-    expect(readdirSync(kept)).toHaveLength(1);
-    expect(readdirSync(kept)).not.toContain(first); // the older copy goes
+    errors = [];
+    const next = add('next', 'deps');
+    expect(existsSync(join(next, 'node_modules/vue/index.js'))).toBe(true);
+    expect(errors.join('')).toContain('no install needed');
+    expect(later).toEqual([repo]); // only the first one had the main checkout's to clone
+
+    rmSync(join(next, 'node_modules'), { recursive: true }); // what one worktree does stays there
+    expect(existsSync(join(add('after', 'deps'), 'node_modules/vue/index.js'))).toBe(true);
+    expect(existsSync(join(first, 'node_modules/vue/index.js'))).toBe(true);
+
+    errors = [];
+    const other = add('other', 'main'); // no copy for its lockfile: the newest one, so its install has little to do
+    expect(existsSync(join(other, 'node_modules/vue/index.js'))).toBe(true);
+    expect(errors.join('')).not.toContain('no install needed');
   });
 
-  test('a disk without subvolumes keeps no copy, and one being made is left alone', () => {
-    const kept = join(repo, '.git', KEPT);
-    expect(main(['keep', repo], { ...opts(), subvolume: ['false'] })).toBe(0);
-    expect(readdirSync(kept)).toEqual([]);
-    mkdirSync(join(kept, 'making'));
+  test('the newest few copies stay, and one being made is left alone', () => {
+    git(repo, 'checkout', '-q', '-f', 'main');
+    const wt = add('wt');
+    install(wt, 'a');
+    for (let n = 0; n <= KEPT_MOST; n++) {
+      write(join(wt, 'bun.lock'), `lock ${n}`);
+      commit(wt, `lock ${n}`);
+      expect(main(['keep', wt], opts())).toBe(0);
+    }
+    expect(readdirSync(kept())).toHaveLength(KEPT_MOST);
+    mkdirSync(join(kept(), 'making'));
+    write(join(wt, 'bun.lock'), 'later');
+    commit(wt, 'later');
+    expect(main(['keep', wt], opts())).toBe(0);
+    expect(readdirSync(kept())).toHaveLength(KEPT_MOST + 1);
+    expect(readdirSync(join(kept(), 'making'))).toEqual([]);
+  });
+
+  test('nothing is kept for a changed lockfile, a missing install or packages older than the lockfile', () => {
+    const none = () => (existsSync(kept()) ? readdirSync(kept()) : []);
+    write(`${repo}/bun.lock`, 'edited');
     expect(main(['keep', repo], opts())).toBe(0);
-    expect(readdirSync(kept)).toEqual(['making']);
+    expect(none()).toEqual([]);
+    git(repo, 'checkout', '-q', '-f', 'main');
+    write(`${repo}/api/bun.lock`, 'of its own');
+    write(`${repo}/api/package.json`, '{}');
+    commit(repo, 'a second project, not installed');
+    expect(main(['keep', repo], opts())).toBe(0);
+    expect(none()).toEqual([]);
+    git(repo, 'rm', '-qr', 'api');
+    commit(repo, 'without it');
+    const soon = new Date(Date.now() + 600_000);
+    utimesSync(join(repo, 'bun.lock'), soon, soon); // pulled, not installed
+    expect(main(['found', repo], opts())).toBe(0);
+    expect(none()).toEqual([]);
+    expect(main(['keep', repo], { ...opts(), subvolume: ['false'] })).toBe(0); // a disk without subvolumes
+    expect(none()).toEqual([]);
+  });
+
+  test("workspaces' packages come too, with their links into the new worktree", () => {
+    git(repo, 'checkout', '-q', '-f', 'main');
+    write(`${repo}/packages/ui/package.json`, '{}');
+    commit(repo, 'ui');
+    mkdirSync(`${repo}/apps/web/node_modules/@acme`, { recursive: true });
+    symlinkSync(join(repo, 'packages/ui'), `${repo}/apps/web/node_modules/@acme/ui`); // absolute
+    symlinkSync('../packages/ui', `${repo}/node_modules/ui`);
+    expect(main(['keep', repo], opts())).toBe(0);
+    const wt = add('wt');
+    for (const link of ['apps/web/node_modules/@acme/ui', 'node_modules/ui']) {
+      expect(readlinkSync(join(wt, link)).startsWith('/'), link).toBe(false);
+      expect(realpathSync(join(wt, link)), link).toBe(realpathSync(join(wt, 'packages/ui')));
+    }
+  });
+
+  test('packages that link into another checkout are not kept', () => {
+    git(repo, 'checkout', '-q', '-f', 'main');
+    const wt = add('wt');
+    install(wt, 'a');
+    symlinkSync(join(repo, 'apps/web'), join(wt, 'node_modules/web'));
+    expect(main(['keep', wt], opts())).toBe(0);
+    expect(readdirSync(kept())).toEqual([]);
+  });
+
+  test('a worktree someone else fills is left empty, and gets its packages when they are done', () => {
+    git(repo, 'checkout', '-q', '-f', 'main');
+    expect(main(['keep', repo], opts())).toBe(0);
+    const wt = join(tmp, 'wt');
+    expect(main(['add', '--no-checkout', wt, 'main'], opts())).not.toBe(0); // main is checked out there
+    expect(main(['add', '--no-checkout', '--detach', wt, 'main'], opts())).toBe(0);
+    expect(files(wt)).toEqual(new Set());
+    git(wt, 'reset', '-q', '--hard');
+    expect(main(['fill'], { ...opts(), cwd: wt })).toBe(0);
+    expect(existsSync(join(wt, 'node_modules/react/index.js'))).toBe(true);
+  });
+
+  test("the hook git runs after a checkout runs, with the caller's git config", () => {
+    write(`${repo}/.git/hooks/post-checkout`, '#!/bin/sh\necho "$3" > ran\n');
+    chmodSync(`${repo}/.git/hooks/post-checkout`, 0o755);
+    expect(read(join(add('wt'), 'ran'))).toBe('1\n');
   });
 
   test('a disk that cannot clone gets a plain worktree', () => {
     const wt = join(tmp, 'wt');
     expect(main(['add', '-b', 'topic', wt, 'main'], opts(['false']))).toBe(0);
-    expect(files(wt)).toEqual(new Set(['.gitignore', 'app.js', 'lib.js']));
-    expect(readFileSync(join(wt, 'app.js'), 'utf8')).toBe('v2');
+    expect(files(wt)).toEqual(
+      new Set(['.gitignore', 'app.js', 'lib.js', 'package.json', 'bun.lock', 'apps/web/package.json']),
+    );
+    expect(read(join(wt, 'app.js'))).toBe('v2');
     expect(git(wt, 'status', '--porcelain')).toBe('');
     expect(errors.join('')).toContain('a plain checkout instead');
-  });
-
-  test('--no-checkout is kept where nothing was cloned', () => {
-    const wt = join(tmp, 'wt');
-    expect(main(['add', '--no-checkout', wt, 'main'], opts(['false']))).toBe(0);
-    expect(files(wt)).toEqual(new Set());
   });
 
   test("a failing add is git's own answer", () => {
@@ -156,24 +263,26 @@ describe.skipIf(!GIT)('with git', () => {
   });
 });
 
-test('anything but add is a usage error', () => {
-  errors = [];
+test('what a commit installs: its lockfiles, patches and package manager config', () => {
+  const tree = (...paths: string[]) => paths.map((path) => `100644 blob ${path.length}\t${path}\0`).join('');
+  const base = ['bun.lock', 'package.json', 'apps/web/package.json', 'bunfig.toml', 'patches/a.patch'];
+  const deps = dependencies(tree(...base, 'src/index.ts'));
+  expect(deps?.inputs).toEqual(['bun.lock', 'bunfig.toml', 'patches/a.patch']);
+  expect(deps?.dirs).toEqual(['apps/web/node_modules', 'node_modules']);
+  expect(dependencies(tree(...base, 'other.ts'))?.key).toBe(deps?.key ?? '');
+  expect(dependencies(tree(...base, 'patches/b.patch'))?.key).not.toBe(deps?.key);
+  expect(dependencies(tree('package.json'))).toBeUndefined(); // no lockfile
+});
+
+test('anything else is a usage error', () => {
   expect(main(['list'], { ...opts([]), cwd: '.' })).toBe(2);
   expect(errors.join('')).toContain('usage');
 });
 
 describe('the git shim', () => {
-  let dir = '';
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'shim-'));
-  });
-  afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
-  });
-
   function runShim(args: string[]): string {
-    const fake = join(dir, 'fake');
-    writeFileSync(fake, '#!/bin/sh\necho "$(basename "$0") $PWD $*"\n');
+    const fake = join(tmp, 'fake');
+    writeFileSync(fake, '#!/bin/sh\necho "$(basename "$0") $PWD $GIT_CONFIG_KEY_0=$GIT_CONFIG_VALUE_0 $*"\n');
     chmodSync(fake, 0o755);
     const p = Bun.spawnSync(['bash', join(IMAGE, 'agent-git'), ...args], {
       env: { ...process.env, AGENT_GIT_WORKTREE: fake, AGENT_REAL_GIT: fake },
@@ -181,12 +290,18 @@ describe('the git shim', () => {
     return p.stdout.toString().trim();
   }
 
-  test('only worktree add goes to the cloner', () => {
-    const here = join(dir, 'repo');
-    mkdirSync(here);
-    expect(runShim(['-C', here, 'worktree', 'add', 'x', 'main'])).toBe(`fake ${here} add x main`);
-    expect(runShim(['worktree', 'add', '-b', 't', 'x']).endsWith('add -b t x')).toBe(true);
-    expect(runShim(['worktree', 'remove', 'x']).endsWith('worktree remove x')).toBe(true); // plain git
-    expect(runShim(['status', '--short']).endsWith('status --short')).toBe(true);
+  test('only worktree add goes to the cloner, past -C and -c', () => {
+    expect(runShim(['-C', repo, 'worktree', 'add', 'x', 'main'])).toBe(`fake ${repo} = add x main`);
+    expect(runShim(['-C', repo, '-c', 'checkout.workers=4', 'worktree', 'add', '--', 'x'])).toBe(
+      `fake ${repo} checkout.workers=4 add -- x`,
+    );
+    expect(runShim(['worktree', 'remove', 'x']).endsWith('= worktree remove x')).toBe(true); // plain git
+    expect(runShim(['-c', 'a.b=c', 'status']).endsWith('= -c a.b=c status')).toBe(true);
+  });
+
+  test('a post-checkout hook run by hand first gets the worktree its packages', () => {
+    const [first, second] = runShim(['-C', repo, 'hook', 'run', '--ignore-missing', 'post-checkout']).split('\n');
+    expect(first).toBe(`fake ${repo} = fill`);
+    expect(second?.endsWith(`= -C ${repo} hook run --ignore-missing post-checkout`)).toBe(true);
   });
 });
