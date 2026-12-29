@@ -4,7 +4,7 @@
 import { Context, Effect, Layer } from 'effect';
 import { handoverOver, moveHandover, type HandoverEvent } from './handover.machine.ts';
 import { ReviewsRepository, type Open } from './repository.ts';
-import type { Handover, NewHandover } from './schema.ts';
+import type { Handover, NewHandover, Sign } from './schema.ts';
 
 // What the companion hands back: its review, or why it can't.
 export type Answer =
@@ -36,6 +36,8 @@ export class ReviewsService extends Context.Service<
     // the companion takes one up: 'gone' when it is over or no more, 'elsewhere' when another took it
     readonly take: (id: string, caller: string, nowMs: number) => Effect.Effect<'taken' | 'gone' | 'elsewhere'>;
     readonly handBack: (id: string, caller: string, answer: Answer, nowMs: number) => Effect.Effect<'ok' | 'elsewhere'>;
+    // the taker's sign of life: where its review is now; one over, or another's, changes nothing
+    readonly progress: (id: string, caller: string, sign: Sign) => Effect.Effect<'ok' | 'elsewhere'>;
   }
 >()('agentlab/reviews/ReviewsService', {
   make: Effect.gen(function* make() {
@@ -97,6 +99,14 @@ export class ReviewsService extends Context.Service<
             taker: caller,
           });
           return 'taken' as const;
+        }),
+      progress: (id, caller, sign) =>
+        Effect.gen(function* progress() {
+          const row = yield* repo.get(id);
+          if (!row || handoverOver(row.state)) return 'ok' as const;
+          if (row.taker && row.taker !== caller) return 'elsewhere' as const;
+          yield* repo.update(id, { sign });
+          return 'ok' as const;
         }),
       handBack: (id, caller, answer, nowMs) =>
         Effect.gen(function* handBack() {

@@ -545,6 +545,24 @@ describe('a queued run, in words', () => {
     );
   });
 
+  it('says where the review by the companion is, holding the ring still unless it is being read', () => {
+    const at = (state: 'queued' | 'running' | 'waiting', ahead = 0, words = '') => {
+      const review = { state, ahead, since: NOW - 6 * 60_000, words };
+      return { ...queued, stage: 'reviewing' as const, wait: { why: 'review' as const, until: 0, ahead, review } };
+    };
+    expect(runNote(at('queued', 4), NOW)).toBe('Waiting for a review: 4 ahead of it');
+    expect(runNote(at('queued'), NOW)).toBe('Waiting for a review: next in line');
+    expect(runNote(at('running'), NOW)).toBe('Being reviewed · 6 min');
+    expect(runNote(at('waiting', 0, 'Code reviewed, waiting for the phone test'), NOW)).toBe(
+      'Code reviewed, waiting for the phone test',
+    );
+    expect([runHeld(at('queued')), runHeld(at('running')), runHeld(at('waiting'))]).toEqual([
+      'paused',
+      undefined,
+      'paused',
+    ]);
+  });
+
   it('says to try again one that is stuck, and who starts one just queued', () => {
     expect(runNote({ ...queued, waitsOn: 'stuck' }, NOW)).toBe('Hasn’t started · try again');
     expect(runNote(queued, NOW)).toBe('Queued · waiting for atlas to start it');

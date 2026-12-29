@@ -38,11 +38,13 @@ export interface Helper {
   thread: string;
   title: string;
   since: number;
+  linked?: boolean; // it works on a linked machine only
 }
 
 export interface Waits {
   waiting: Waiting | null;
   helpers: Helper[]; // the ones still working or between their turns
+  linked?: boolean; // only helpers on linked machines still go: nothing of the chat works here
 }
 
 export interface Clock {
@@ -128,7 +130,10 @@ export function waitsOf(db: T3, thread: string, clock: Clock = {}, depth = 0): E
     }
     if (last.status !== 'completed') return { waiting: queued, helpers: [] };
     const helpers = yield* helpersOf(db, thread, ended, clock, depth);
-    if (helpers.length) return { waiting: helperWait(helpers), helpers };
+    if (helpers.length) {
+      const linked = helpers.every((h) => h.linked) && !(yield* background(db, thread, ended, now, clock.restart ?? 0));
+      return { waiting: helperWait(helpers), helpers, linked };
+    }
     const other =
       (yield* background(db, thread, ended, now, clock.restart ?? 0)) ??
       (yield* pullWatch(db, thread, now)) ??
@@ -179,7 +184,8 @@ function helpersOf(db: T3, thread: string, ended: number, clock: Clock, depth: n
     for (const r of yield* remoteHelpers(db, [thread], now)) {
       const waking = epochMs(r.completedAt) > ended && now - epochMs(r.completedAt) < WAKE_MS;
       if (!waking && !(r.running && (yield* reachable(db, environments.get(r.thread) ?? '', now)))) continue;
-      out.push({ thread: r.thread, title: r.title ?? '', since: ended });
+      // one that just finished wakes the lead here
+      out.push({ thread: r.thread, title: r.title ?? '', since: ended, linked: !waking });
     }
     const kids = yield* query(() =>
       db
@@ -230,13 +236,16 @@ function helpersOf(db: T3, thread: string, ended: number, clock: Clock, depth: n
     for (const k of kids) {
       const waking = done.some((r) => r.thread === k.id && epochMs(r.done) > ended && now - epochMs(r.done) < WAKE_MS);
       const gone = Boolean(k.deleted || k.archived);
+      const going = open.has(k.id) || waking;
+      const own = !going && !gone && depth < MAX_DEPTH ? yield* waitsOf(db, k.id, clock, depth + 1) : none;
       const busy =
-        open.has(k.id) ||
-        waking ||
+        going ||
         (!gone && working.has(k.id) && now - epochMs(k.updated) < HELPER_MS) ||
         subagentBusy(k.id, k.updated, reported, now) ||
-        (!gone && depth < MAX_DEPTH && (yield* waitsOf(db, k.id, clock, depth + 1)).waiting !== null);
-      if (busy) out.push({ thread: k.id, title: k.title ?? '', since: epochMs(k.created) || ended });
+        own.waiting !== null;
+      // one here that only waits on a linked machine itself (its own phone test) works nothing here either
+      const linked = Boolean(own.linked);
+      if (busy) out.push({ thread: k.id, title: k.title ?? '', since: epochMs(k.created) || ended, linked });
     }
     return out;
   });

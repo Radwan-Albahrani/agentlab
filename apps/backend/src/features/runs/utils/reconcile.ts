@@ -20,7 +20,7 @@ import { RunsRepository } from '@/features/runs/repository.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
 import { seen } from '@/core/utils/chat-runs.ts';
-import { handoverOver, ReviewsService } from '@/features/reviews/index.ts';
+import { handoverOver, ReviewsService, type Sign } from '@/features/reviews/index.ts';
 import {
   canClimb,
   chatOf,
@@ -226,19 +226,33 @@ function queued(d: PipelineDeps, runId: string, run: Loaded): Look {
   });
 }
 
-// A chat stage while a usage limit holds the agent (its work, fix or review chat, or the companion's review chat):
-// the limit and when it lifts (`limit`, epoch ms; undefined: none holds it), told to Docket on its own so the stage's
-// detail and ask stay, and cleared once it lifts.
-function usageWait(runId: string, run: Loaded, limit: number | undefined): Effect.Effect<void, never, Services> {
+// What holds a chat stage, told to Docket on its own so the stage's detail and ask stay, and cleared once it lifts: a
+// usage limit on the agent (its work, fix or review chat, or the companion's; `until` its reset, epoch ms), or where
+// the companion's review is.
+function stageWait(runId: string, run: Loaded, wait: RunWait | null): Effect.Effect<void, never, Services> {
   const stage = stageOf(run.snapshot);
-  const key = limit === undefined ? '' : `${stage} usage ${limit}`;
+  const r = wait?.review;
+  const words = r ? `review ${r.state} ${r.ahead} ${r.since} ${r.words}` : `usage ${wait?.until}`;
+  const key = wait ? `${stage} ${words}` : '';
   if (run.facts.wait === key) return Effect.void;
   const clear = (f: Facts) => {
     f.wait = key;
   };
   // a wait another stage told, cleared on Docket by the move on, needs no report of its own
   if (!key && !run.facts.wait.startsWith(`${stage} `)) return patch(runId, clear).pipe(Effect.ignore);
-  return note(runId, { wait: limit === undefined ? null : { why: 'usage', until: limit, ahead: 0 } }, clear);
+  return note(runId, { wait }, clear);
+}
+
+const usage = (limit: number | undefined): RunWait | null =>
+  limit === undefined ? null : { why: 'usage', until: limit, ahead: 0 };
+
+export const SIGN_FRESH_MS = 10 * MINUTE_MS; // an older sign of life from the companion says nothing
+
+// The companion's review as its latest sign has it, when that is still fresh.
+function reviewWait(sign: Sign | null, now: number): RunWait | null {
+  if (!sign || now - sign.at > SIGN_FRESH_MS) return null;
+  const { at: _at, ...review } = sign;
+  return { why: 'review', until: 0, ahead: review.ahead, review };
 }
 
 // A chat that waits for something: its card says for what, once, its stall watch holds, and a long wait is told once.
@@ -323,7 +337,8 @@ function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
     const now = yield* nowMs;
     const until = yield* Effect.promise(() => d.pausedUntil());
     const limit = until !== undefined && until > now ? until : undefined;
-    yield* usageWait(runId, run, limit);
+    const byCompanion = stage === 'reviewing' && run.facts.reviewBy === 'companion' && !run.facts.holding;
+    if (!byCompanion) yield* stageWait(runId, run, usage(limit)); // its companion review says its own
     // the review goes on while the owner only talks to the work chat
     if (stage === 'reviewing' && (yield* ownerTalk(runId, run)) === 'changed') return d.pollMs;
     if (stage === 'reviewing' && run.facts.holding) return yield* holding(d, runId, run);
@@ -759,8 +774,8 @@ function holding(d: PipelineDeps, runId: string, run: Loaded): Look {
 }
 
 // The companion's review: its answer, or the agent's own review chat when it refused, was withdrawn (its owner
-// stopped it), or is late (not picked up within pickupMs, or no answer within companionWaitMs of picking it up, not
-// counting the time a usage limit held it: `limit`).
+// stopped it), or is late (not picked up within pickupMs, or silent for companionWaitMs: no answer and no sign of life
+// since it picked it up or last gave one, not counting the time a usage limit held it: `limit`). Waiting is not failing.
 function companionReview(d: PipelineDeps, runId: string, run: Loaded, limit: number | undefined): Look {
   return Effect.gen(function* companionReview() {
     const ctx = run.snapshot.context;
@@ -776,12 +791,17 @@ function companionReview(d: PipelineDeps, runId: string, run: Loaded, limit: num
         f.limitHeldMs = held;
         f.limitLookedMs = now;
       }).pipe(Effect.ignore);
+      const fresh = reviewWait(row.sign, now);
+      const heard = row.sign?.at ?? row.takenMs ?? row.createdMs;
       const late =
         row.state === 'open'
           ? now - row.createdMs >= d.pickupMs &&
             `the companion did not pick it up within ${Math.round(d.pickupMs / MINUTE_MS)} minutes`
-          : now - (row.takenMs ?? row.createdMs) - held >= d.companionWaitMs && 'no answer from the companion';
-      if (!late) return d.pollMs;
+          : !fresh && now - heard - held >= d.companionWaitMs && 'no answer from the companion';
+      if (!late) {
+        yield* stageWait(runId, run, usage(limit) ?? fresh);
+        return d.pollMs;
+      }
       row = yield* reviews.refuse(row, late, now);
     }
     // a review that ended with no verdict: of a merged PR it is neither asked about nor done again

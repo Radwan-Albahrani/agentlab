@@ -110,6 +110,7 @@ export async function runReview(data: z.output<typeof ReviewData>, job: Job, can
     if (v) return v;
     // a review paused on a limit or a sign-in keeps its slot: its chat is woken outside this queue, so a freed slot would
     // let another review start beside the resumed ones
+    if (x?.off_slot) await delayUntil(Date.now() + LOOK_AGAIN_MS, 'a linked machine');
     if (x?.state === 'waiting' && x.wait?.why === 'owner_answer')
       await delayUntil(Date.now() + LOOK_AGAIN_MS, 'an answer');
     await idle(config.POLL_MS);

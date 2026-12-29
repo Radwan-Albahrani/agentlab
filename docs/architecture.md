@@ -1502,7 +1502,8 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   the words to tell the asker); the answer is recorded and told through the one renderer (`utils/view.ts`: the batch card,
   a colleague's status line, the hub's rows and the case screen all read one review view, through conversations' head).
   A request's id is its review job's id. Its lifecycle is the XState machine in `review.machine.ts`: requested, waiting
-  (why: slot, author_paused, sign_in, limit, agent_restart, earlier_review, owner_answer, other; since when), reviewing,
+  (why: slot, author_paused, sign_in, limit, agent_restart, earlier_review, owner_answer, linked_machine, other; since
+  when), reviewing,
   handed, publishing, then approved or changes (posted, done), or asked, failed, stopped; only `utils/lifecycle.ts`
   moves a state, and a restart picks a review up with `resume` (a handed review goes on to publishing and is posted again
   from its review file). Entries stored before the lifecycle map onto it when read (queued is requested, paused is
@@ -1517,6 +1518,16 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   review by `owner/repo#N` or a PR address, and a re-review links to the earlier one and back. `scripts/arch-check.ts`
   (`review-service`) fails any file outside the service that queues a review job, moves a review's state or writes the
   reviews table.
+- **Review slots and the queue** (`utils/linked.ts`, `utils/slots.ts`, `utils/queue.ts`). "Reviews at a time" counts
+  reviews at work on this machine. One whose code review is posted and whose chats here have been quiet for a minute,
+  while a chat of it on a linked machine goes on, gives up its slot (wait `linked_machine`); it goes on without waiting
+  for one when its lead runs again, and no more are let off than there are slots, past which the slot is kept. A paused
+  review keeps its slot. Queued reviews run in the order they were asked: a review held before it started keeps its
+  place (its order is its BullMQ priority), and "ahead" counts that order. A companion tells the agent where a
+  hand-over's review is (`POST /api/handovers/progress`: queued and how many ahead, running since, or waiting for what);
+  the agent's Docket run shows it on its card, and `companionWaitMs` counts only the time without such a sign (one older
+  than 10 minutes is none), so no second review starts beside one that is queued, running or waiting. Either side may be
+  older than the other: without the call, or the snapshot's `linked` field, it works as before.
 - **Storage** shows each disk's real filesystem and size, live btrfs conversion progress, and disk images no agent
   uses (look inside, archive or delete, admins only; the same as `agentctl disk`).
 - The gate allows any verified user with an agent onto `hub_domain` (admins always); `coolify_domain` stays admins only.

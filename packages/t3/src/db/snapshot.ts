@@ -29,7 +29,7 @@ import { fromRun } from './limits.ts';
 import { NATIVE_AGENT, subagentBusy } from './subagents.ts';
 import { Message, Project, Request, Run, Thread, TurnItem } from './schema.ts';
 import { closedBy, settled } from './stopped.ts';
-import { waitingOn } from './waiting.ts';
+import { waitsOf, type Clock } from './waiting.ts';
 
 type Json = Record<string, unknown>;
 
@@ -287,8 +287,17 @@ function chatSnapshot(
       error,
       limit: ended ? fromRun(error, [yield* lastAnswer(db, tid)], stopped) : [false, null],
       closed: yield* closedIn(db, tid),
-      waiting: read.running ? null : yield* waitingOn(db, tid, { now, restart }),
+      ...(yield* quiet(db, tid, read.running, { now, restart })),
     };
+  });
+}
+
+// What a chat with nothing running waits on, and whether only linked machines still work for it.
+function quiet(db: T3, tid: string, running: boolean, clock: Clock) {
+  return Effect.gen(function* quiet() {
+    if (running) return { waiting: null };
+    const waits = yield* waitsOf(db, tid, clock);
+    return { waiting: waits.waiting, ...(waits.linked ? { linked: true } : {}) };
   });
 }
 

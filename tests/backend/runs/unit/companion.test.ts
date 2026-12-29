@@ -1,7 +1,10 @@
 // A run's review by the owner's companion (a hand-over in runs.db the bridge serves), or by the agent's own review
 // chat on the review ladder; and the merge, always the owner's.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import { SECOND_MS } from '@agentlab/platform/utils/time';
+import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
+import type { ReviewSign } from '@agentlab/core/docket-model';
+import { handovers } from '#backend/src/features/reviews/index.ts';
+import { SIGN_FRESH_MS } from '#backend/src/features/runs/utils/reconcile.ts';
 import { decide, startRun, stopRun } from '#backend/src/features/runs/utils/owner-events.ts';
 import { CLAUDE, tiersOf } from '#tests/support/t3-models.ts';
 import { companion, handed, toReview } from '#tests/support/accounts/flows.ts';
@@ -28,6 +31,14 @@ async function windowed(): Promise<World> {
   const w = await world();
   w.deps.pollMs = 30 * SECOND_MS;
   return w;
+}
+
+// The companion's sign of life, as the bridge stores it.
+function sign_(w: World, sign: ReviewSign): void {
+  w.deps.db
+    .update(handovers)
+    .set({ sign: { ...sign, at: w.nowMs() } })
+    .run();
 }
 
 describe('with a companion', () => {
@@ -123,6 +134,37 @@ describe('with a companion', () => {
     w.hand('t2', 'review.json', { verdict: 'approve' });
     await w.look();
     expect(w.stage()).toBe('merge_ok');
+  });
+
+  test('a sign of life keeps a queued, running or waiting review from being late, and the card says where it is', async () => {
+    const w = await world();
+    await toReview(w);
+    w.deps.pollMs = 4 * MINUTE_MS; // every simulated look costs real time
+    companion(w, 'run1-a1-r0-review', { type: 'take' });
+    const said = () => w.link.got.findLast((r) => r.wait !== undefined)?.wait;
+    const signs: ReviewSign[] = [
+      { state: 'queued', ahead: 4, since: 0, words: '' },
+      { state: 'running', ahead: 0, since: w.nowMs(), words: '' },
+      { state: 'waiting', ahead: 0, since: w.nowMs(), words: 'Code reviewed, waiting for the phone test' },
+    ];
+    const lastSign: ReviewSign = { state: 'running', ahead: 0, since: 0, words: '' };
+    for (const sign of signs) {
+      sign_(w, sign);
+      await w.look();
+      expect(said()).toEqual({ why: 'review', until: 0, ahead: sign.ahead, review: sign });
+      await w.later('8 minutes'); // in all past the answer cap, never silent
+    }
+    expect(handed(w)).toMatchObject([{ state: 'taken' }]);
+    expect(w.t3.chats).toHaveLength(1); // no second review beside the companion's
+
+    sign_(w, lastSign);
+    await w.later(SIGN_FRESH_MS); // an old sign says nothing
+    await w.look();
+    expect(said()).toBeNull();
+    expect(handed(w)).toMatchObject([{ state: 'taken' }]);
+    await w.later(w.deps.companionWaitMs); // silent for the whole cap since
+    expect(handed(w)).toMatchObject([{ state: 'refused', problem: 'no answer from the companion' }]);
+    expect(w.t3.chats).toHaveLength(2);
   });
 
   test('a review the owner stopped is withdrawn: the run is held asking Nudge or Stop, and a Nudge hands it over again', async () => {

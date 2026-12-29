@@ -159,6 +159,9 @@ export function waitWords(outcome: string): string {
 export const namedWait = (r: { wait?: { why: string } | undefined }): boolean =>
   r.wait?.why === 'limit' || r.wait?.why === 'sign_in';
 
+/** A review whose findings are posted and that only waits for its phone test on a linked machine. */
+export const phoneWait = (r: { wait?: { why: string } | undefined }): boolean => r.wait?.why === 'linked_machine';
+
 /** Where its review stands, in the words of the row's chip; `starting`: asked for here, not yet answered. */
 export function reviewState(p: Pull, starting: boolean): StateWord | null {
   const r = p.review;
@@ -173,6 +176,7 @@ export function reviewState(p: Pull, starting: boolean): StateWord | null {
   if (r.status === 'paused' && r.signin) return { word: capitalize(SIGNIN_LABEL), tone: 'warn', toned: true };
   if (r.status === 'paused') return { word: 'Paused', detail: resumesLabel(r.resumes_at), tone: 'warn' };
   if (r.status === 'waiting') return { word: 'Needs you', detail: place, tone: 'warn', toned: true };
+  if (r.status === 'working' && phoneWait(r)) return { word: 'Waiting', detail: 'phone test', tone: 'idle' };
   if (r.status === 'working') return { word: 'Reviewing…', detail: place, tone: 'info', live: true };
   if (r.status === 'failed') return { word: 'Review failed', tone: 'bad' };
   if (r.status !== 'done') return { word: 'Review stopped', tone: 'bad' };

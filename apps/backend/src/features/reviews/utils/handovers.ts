@@ -10,7 +10,11 @@ import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { HANDOVERS_QUEUE, handoverJob, type HandoverData } from '@/features/reviews/jobs.ts';
 import type { HandBack } from '@agentlab/core/bridge';
 import type { z } from 'zod';
-import { entryOfTask, queued } from './batch.ts';
+import { entryOfTask, queued, queuedEntry, verdictOf as ended } from './batch.ts';
+import { jobState } from './queue.ts';
+import { waitWords } from '@/features/reviews/review.machine.ts';
+import type { ReviewSign } from '@agentlab/core/docket-model';
+import { PHONE_TEST_WAIT } from '@agentlab/core/pull-rules';
 import { jobs, log, machine, reviewOf, tasks } from './host.ts';
 import { unqueue } from './join.ts';
 import { latest } from './lookup.ts';
@@ -136,6 +140,21 @@ export async function follow(item: HandoverData, asked: string): Promise<boolean
   return true;
 }
 
+// Where the review of the PR is now, for the run that waits for it (`since` in epoch ms); null when nothing says.
+export async function signOf(pr: string): Promise<(Omit<ReviewSign, 'ahead'> & { ahead?: number }) | null> {
+  const waiting = queuedEntry(pr);
+  const [k] = latest(pr);
+  const e = waiting ?? (k ? entryOfTask(k) : null);
+  if (!e || ended(e)) return null;
+  const wait = e.state === 'waiting' ? e.wait : undefined;
+  if (wait && !(waiting && wait.why === 'slot')) {
+    const words = wait.why === 'linked_machine' ? PHONE_TEST_WAIT : `Review ${waitWords(wait.why, wait.until)}`;
+    return { state: 'waiting', since: wait.since, words };
+  }
+  if (waiting) return { state: 'queued', ahead: (await jobState(e)).ahead, since: 0, words: '' };
+  return { state: 'running', since: e.began ?? 0, words: '' };
+}
+
 async function run(data: HandoverData, job: Job): Promise<void> {
   let asked = data.asked;
   if (!asked) {
@@ -159,6 +178,8 @@ async function run(data: HandoverData, job: Job): Promise<void> {
     await job.updateData({ ...data, asked });
   }
   if (await follow(data, asked)) return;
+  const sign = await signOf(`${data.repo}#${data.number}`);
+  if (sign) await t3.handoverProgress({ id: data.id, ...sign });
   if (jobs.queues().length && job.token) {
     // look again later, without using up a try
     await job.moveToDelayed(Date.now() + FOLLOW_EVERY_MS, job.token);

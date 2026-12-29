@@ -143,6 +143,8 @@ describe('pull requests', () => {
     expect(reviewState(pull({}), false)).toBeNull();
     expect(reviewState(pull({}), true)).toMatchObject({ word: 'Starting…', live: true });
     expect(reviewState(pull({ review: review('working') }), false)).toMatchObject({ word: 'Reviewing…', live: true });
+    const phone = { ...review('working'), wait: { why: 'linked_machine', since: 1 } };
+    expect(reviewState(pull({ review: phone }), false)).toMatchObject({ word: 'Waiting', detail: 'phone test' });
     expect(reviewState(pull({ review: review('failed') }), false)?.word).toBe('Review failed');
     expect(reviewState(pull({ review: review('done'), outcome: 'blocking' }), false)).toMatchObject({
       word: 'Reviewed',

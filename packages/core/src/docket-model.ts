@@ -150,9 +150,24 @@ export const RUNNING: readonly Stage[] = [
 ];
 
 // Why a queued run has not started: usage, every pooled account is at its limit until `until` (epoch ms, 0: not
-// known); slot, its agent's steps are all busy and `ahead` runs wait before it; agent, Docket can't reach its agent.
-export const WAITS = ['usage', 'slot', 'agent'] as const;
-export const RunWait = z.object({ why: z.enum(WAITS), until: z.number(), ahead: z.number().int() });
+// known); slot, its agent's steps are all busy and `ahead` runs wait before it; agent, Docket can't reach its agent;
+// review, its pull request is with the companion, `review` says where.
+export const WAITS = ['usage', 'slot', 'agent', 'review'] as const;
+// Where the companion's review is: queued behind `ahead` others, running since `since` (epoch ms), or waiting, as `words`.
+export const REVIEW_SIGNS = ['queued', 'running', 'waiting'] as const;
+export const ReviewSign = z.object({
+  state: z.enum(REVIEW_SIGNS),
+  ahead: z.number().int(),
+  since: z.number(),
+  words: z.string(),
+});
+export type ReviewSign = z.infer<typeof ReviewSign>;
+export const RunWait = z.object({
+  why: z.enum(WAITS),
+  until: z.number(),
+  ahead: z.number().int(),
+  review: ReviewSign.optional(),
+});
 export type RunWait = z.infer<typeof RunWait>;
 // A queued run nothing holds for this long (or that its usage limit's reset passed this long ago) is stuck.
 export const QUEUED_STUCK_MS = 5 * 60_000;

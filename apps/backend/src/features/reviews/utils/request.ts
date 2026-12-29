@@ -301,7 +301,8 @@ async function earlierRunning(prId: string, jobId: string): Promise<boolean> {
     if (reviewOf(t).id !== prId || !machine.running(t)) continue;
     const other = entryOfTask(k);
     if (other?.job === jobId) continue;
-    if (!onQueue() || (other && (await jobState(other)).state === 'active')) return true;
+    // one that gave up its slot runs on while its job sleeps
+    if (!onQueue() || other?.off_slot || (other && (await jobState(other)).state === 'active')) return true;
   }
   return false;
 }

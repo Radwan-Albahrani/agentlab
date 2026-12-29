@@ -678,6 +678,53 @@ test('a run whose chat went quiet asks its owner: Nudge or Stop @one-theme', asy
   expect(errors).toEqual([]);
 });
 
+// Where the companion's review of a run's pull request is, as the card says it.
+const REVIEWS = [
+  { name: 'queued', said: 'Waiting for a review: 4 ahead of it', ahead: 4, words: '' },
+  { name: 'running', said: 'Being reviewed · 6 min', ahead: 0, words: '' },
+  { name: 'waiting', said: 'Code reviewed, waiting for the phone test', ahead: 0, words: '' },
+] as const;
+
+for (const phone of [false, true]) {
+  test(`a run says where its review is, ${phone ? 'on a phone at 390 and 320 @phone' : 'at 1440'}`, async ({
+    page,
+  }, info) => {
+    const errors = await fresh(page);
+    const theme = info.project.name.endsWith('dark') ? 'dark' : 'light';
+    const widths = phone ? [390, 320] : [1440];
+    const docket = docketOf(info.project.use.baseURL ?? '');
+    // a run of its own, with nothing asked of anyone
+    expect((await page.request.post(`${docket}/test/queue`, { data: { issue: 'ENG-8' } })).ok()).toBe(true);
+    for (const stage of ['planning', 'working', 'pr_open'] as const) {
+      const moved = await page.request.post(`${docket}/test/report`, { data: { issue: 'ENG-8', stage, detail: '' } });
+      expect(moved.ok()).toBe(true);
+    }
+    for (const { name, said, ahead } of REVIEWS) {
+      const review = { state: name, ahead, since: Date.now() - 6 * 60_000, words: name === 'waiting' ? said : '' };
+      const reported = await page.request.post(`${docket}/test/report`, {
+        data: {
+          issue: 'ENG-8',
+          stage: 'reviewing',
+          detail: 'Opened a pull request',
+          pr: { repo: 'example/app', number: 43, url: 'https://github.com/example/app/pull/43' },
+          wait: { why: 'review', until: 0, ahead, review },
+        },
+      });
+      expect(reported.ok()).toBe(true);
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: phone ? 844 : 900 });
+        await open(page, undefined, '/docket/ENG-8');
+        await expect(page.getByRole('main').getByText(said).first()).toBeVisible();
+        if (shots) await page.screenshot({ path: `${shots}/issue-${name}-${width}-${theme}.png`, fullPage: true });
+        await open(page, undefined, '/docket/ENG');
+        await expect(page.getByRole('main').getByText(said).first()).toBeVisible();
+        if (shots) await page.screenshot({ path: `${shots}/board-${name}-${width}-${theme}.png`, fullPage: true });
+      }
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
 // A failed run whose agent still holds its approved plan in a chat (review: its work handed over, its PR open), as its
 // pipeline reports it.
 async function failedWithPlan(page: Page, resumable: 'approved' | 'review' = 'approved') {

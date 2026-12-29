@@ -1,5 +1,8 @@
 // A GitHub pull request as people write it: owner/repo#123 or a github.com/<owner>/<repo>/pull/<n> link.
 
+// What a review says, everywhere, while its findings are posted and only a phone test on a linked machine is left.
+export const PHONE_TEST_WAIT = 'Code reviewed, waiting for the phone test';
+
 export interface PrRef {
   repo: string; // owner/repo
   number: number;
