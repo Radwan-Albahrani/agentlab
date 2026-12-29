@@ -21,8 +21,8 @@ phone claims "not run", with why. When a machine worked, write its `Phone QA:` l
 
 Start it as soon as nothing blocks, together with the setup child; it needs no web copy. The 10-minute limit of the
 other groups is not its limit: it has 45 minutes from when the app is on its phone, after which its open claims are "not
-run", with why. Waiting for room and a native build come on top (a build can take 30 minutes and more). Wait for its
-report before review.json.
+run", with why. Waiting for room comes on top, and so does the rare native build (an hour on a busy machine). Wait for
+its report before review.json.
 
 ## What a child on a linked machine gets
 
@@ -32,9 +32,13 @@ It sees only your message and its own machine, so the message has all of this:
 - The phone claims, numbered, with how to reach each in the app.
 - "Check `android-emulator available` first; when it fails, end at once with `no emulator` and why."
 - "Work only in your own worktree, never the main checkout: fetch the PR's head and check it out there. Follow this
-  machine's own instructions and QA kit for testing the app. Look for a finished build with `shared-build` before
-  building. No build fits the PR's native code: start one at once, in the background with no time limit on the command,
-  prepare the rest meanwhile, and hand the finished build to `shared-build`. A slow build is not a reason to stop."
+  machine's own instructions and QA kit for testing the app."
+- "A finished build of another commit is good enough: a development build loads this PR's JavaScript. A QA kit picks the
+  build itself; without one, take the exact match from `shared-build`, else the build there with the fewest native
+  differences. Name the native modules, permissions or fonts it lacks, and mark only the claims that need those 'not
+  run: needs a new build'. Start a build of your own only when `shared-build` has none for this app, the app can't
+  start on the nearest one, or most claims need what it lacks. Then start it at once, in the background with no time
+  limit on the command, prepare the rest meanwhile, and hand it to `shared-build`."
 - "If this machine has a QA kit for this app, use it as written, from its start command to its clean-up command, with a
   run name of your own where it takes one: it brings the phone, the API stub and the app's JavaScript. Set none of them
   up by hand. Go on by hand only when the kit fails twice, has none of this, or takes no run name and another run is
