@@ -411,7 +411,7 @@ export function workPrompt(d: PipelineDeps, runId: string, dispatch: Dispatch, f
   return (
     start +
     `The plan steps this pull request covers:\n${stepsLine(facts)}\n\n` +
-    'Commit as you go, run the tests, rebase on the base branch before you finish, push the branch and open a DRAFT ' +
+    'Commit as you go, test what you changed, rebase on the base branch before you finish, push the branch and open a DRAFT ' +
     `pull request ${own ? 'as the task says' : `whose body says "Docket issue ${key}" (never "Fixes")`}. ` +
     `Only once every step is done${own ? '' : ' (or moved)'}, write ${folder(d, runId)}/card.json as ` +
     `{"pr": "owner/repo#number", "pr_url": "https://...", ${own ? OWN_STEPS_SHAPE : STEPS_SHAPE}} ` +
@@ -448,7 +448,7 @@ export function reviewPrompt(
 function handBack(d: PipelineDeps, runId: string, facts: Facts): string {
   const pr = facts.pr ? `${facts.pr.repo}#${facts.pr.number}` : '';
   return (
-    ", in this chat's worktree on the same branch, run the tests, push, then write " +
+    ", in this chat's worktree on the same branch, test what you changed, push, then write " +
     `${folder(d, runId)}/card.json as {"pr": "${pr}", "pr_url": "${facts.pr?.url ?? ''}", "fixed": true} and end ` +
     'your turn.'
   );
