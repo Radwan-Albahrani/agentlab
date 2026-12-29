@@ -43,12 +43,13 @@ export const SpoolHeld = z.object({ reason: z.enum(HOLD_REASONS) });
 // `ran_ms` how long it has run.
 export const SpoolRun = z.object({ rss_mb: z.number(), cores: z.number(), ran_ms: z.number() }).partial();
 
-// <id>.done (shim): its peak memory and the cores it used over its run, for the broker to learn (null for tools whose
-// work runs in a daemon, such as docker).
+// <id>.done (shim): its peak memory, the cores it used over its run and how long that was, for the broker to learn (null
+// for tools whose work runs in a daemon, such as docker).
 export const SpoolDone = z.object({
   signature: z.string().min(1),
   peak_mb: z.number().nullable().optional(),
   cores: z.number().nullable().optional(),
+  ran_ms: z.number().nullable().optional(),
 });
 
 // settings.json (broker): how long the shim waits for a go before running anyway, in seconds.

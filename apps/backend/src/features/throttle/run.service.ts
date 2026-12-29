@@ -23,7 +23,7 @@ import {
   type Options,
 } from './utils/throttle-run.ts';
 import { addWait, longestHold, noWaits, shortCommand, type JobRecord, type Waits } from './utils/history.ts';
-import { POLL_MS } from './utils/settings.ts';
+import { POLL_MS, QUICK_MS } from './utils/settings.ts';
 import * as spool from './utils/spool.ts';
 
 const SAY_WAIT_MS = 10 * SECOND_MS; // a longer wait is said on stderr
@@ -45,9 +45,9 @@ interface Run {
     deadline: number,
     waits?: Waits,
   ) => Effect.Effect<string | undefined>;
-  // -> [exit code, or the signal that ended it; peak MB; cores used over the run]
-  readonly runMeasured: (argv: readonly string[], id: string | undefined) => Effect.Effect<[Outcome, number, number]>;
-  readonly report: (id: string, tool: string, signature: string, peak: number, cores: number) => Effect.Effect<void>;
+  // -> [exit code, or the signal that ended it; what it used]
+  readonly runMeasured: (argv: readonly string[], id: string | undefined) => Effect.Effect<[Outcome, spool.Used]>;
+  readonly report: (id: string, tool: string, signature: string, used: spool.Used) => Effect.Effect<void>;
 }
 
 export class ThrottleRunService extends Context.Service<ThrottleRunService, Run>()(
@@ -162,14 +162,14 @@ export class ThrottleRunService extends Context.Service<ThrottleRunService, Run>
           const code = yield* Effect.promise(() => child.exited);
           // the processor time of the command and every child it waited for, over how long it ran
           const usec = Number(child.resourceUsage()?.cpuTime.total ?? 0);
-          const cores = tenths(usec / 1000 / Math.max(1, o.now() - began));
-          return [child.signalCode ?? code, peak, cores] satisfies [Outcome, number, number];
+          const ranMs = o.now() - began;
+          const cores = tenths(usec / 1000 / Math.max(1, ranMs));
+          return [child.signalCode ?? code, { peakMb: peak, cores, ranMs }] satisfies [Outcome, spool.Used];
         });
 
-      const report: Run['report'] = (id, tool, signature, peak, cores) =>
+      const report: Run['report'] = (id, tool, signature, used) =>
         Effect.sync(() => {
-          const daemon = DAEMON_TOOLS.has(tool);
-          spool.done(spoolOf(), id, signature, daemon ? null : peak, daemon ? null : cores);
+          spool.done(spoolOf(), id, signature, DAEMON_TOOLS.has(tool) ? null : used);
         });
 
       const run: Run['run'] = (argv) =>
@@ -214,7 +214,11 @@ export class ThrottleRunService extends Context.Service<ThrottleRunService, Run>
           };
           // a lost line never changes how the command ended
           yield* spools.record(o.spool, entry).pipe(Effect.catchDefect(() => Effect.void));
-          if (id) yield* report(id, tool, signature, result[1], result[2]).pipe(Effect.catchDefect(() => Effect.void)); // the broker learns nothing this time
+          // one that failed at once says nothing about how long a whole run takes
+          const { ranMs, ...measured } = result[1];
+          const told = result[0] === 0 || (ranMs ?? 0) > QUICK_MS;
+          const used = { ...measured, ranMs: told ? ranMs : undefined };
+          if (id) yield* report(id, tool, signature, used).pipe(Effect.catchDefect(() => Effect.void)); // the broker learns nothing this time
           return result[0];
         }).pipe(Effect.catchDefect((defect) => Effect.fail(failing('throttle run')(defect))));
 

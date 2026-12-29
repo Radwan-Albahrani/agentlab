@@ -42,14 +42,17 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
           }
           return { ended: finished, live: jobs };
         });
-        for (const [signature, peak, cores] of ended) {
-          if (peak) yield* peaks.record(signature, peak);
-          if (cores) yield* peaks.recordCores(signature, cores);
+        for (const { signature, peakMb, cores, ranMs } of ended) {
+          // 0 counts too: a command gone before its first look
+          if (peakMb !== undefined) yield* peaks.record(signature, peakMb);
+          if (cores !== undefined) yield* peaks.recordCores(signature, cores);
+          if (ranMs !== undefined) yield* peaks.recordTime(signature, ranMs);
         }
         for (const job of live) {
           job.estimateMb = yield* peaks.estimateMb(job.signature, job.tool);
           job.cores = yield* peaks.estimateCores(job.signature);
           job.known = DAEMON_TOOLS.has(job.tool) || (yield* peaks.known(job.signature));
+          job.quick = yield* peaks.quick(job.signature);
         }
         return live;
       });

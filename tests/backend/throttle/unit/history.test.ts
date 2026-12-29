@@ -156,6 +156,7 @@ test('the scheduler says what holds each job it leaves waiting', () => {
     rssMb: 0,
     estimateMb: mb,
     known: true,
+    quick: false,
     cores: 0,
     nowCores: 0,
     ranMs: 0,
