@@ -1,5 +1,5 @@
 // What the memory guard (agentctl's memguard.sh) ended, one JSON line each in memguard.jsonl: what the admins are told
-// (one quiet memory alert per agent while it goes on) and what the agent is told in its T3 (each time).
+// (shown in the hub; pushed once it keeps happening to an agent) and what the agent is told in its T3 (each time).
 import { join } from 'node:path';
 import { gigabytes } from '@agentlab/core/size-rules';
 import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
@@ -7,6 +7,8 @@ import type { Reading } from './alerts.ts';
 
 export const JOB_KEY = 'memory:job:'; // then the agent's id
 export const AGAIN_MS = 30 * MINUTE_MS; // the same command ended within this is a repeat
+export const OFTEN_KILLS = 3; // this many jobs of one agent ended within AGAIN_MS keeps happening
+export const OFTEN = ':often'; // the key of that incident, after the agent's
 
 export function memguardLog(watch: string): string {
   return join(watch, 'memguard.jsonl');
@@ -77,7 +79,31 @@ export function jobReading(key: string, name: string, k: JobKill | undefined): R
     },
     recovered: { title: `${name}: no more jobs ended`, body: '' },
     quiet: true,
+    silent: true,
   };
+}
+
+// The pushed incident of an agent whose jobs keep being ended: open while `count` of them lately is enough.
+export function oftenReading(key: string, name: string, k: JobKill | undefined, count: number): Reading {
+  return {
+    key,
+    kind: 'memory',
+    event: count < OFTEN_KILLS ? 'good' : k ? 'fire' : 'bad',
+    alert: {
+      title: `${name}: jobs keep being ended for memory`,
+      body: k ? `${count} in the last ${AGAIN_MS / MINUTE_MS} minutes, the latest ${k.command}: ${reason(k)}.` : '',
+    },
+    recovered: { title: `${name}: no more jobs ended`, body: '' },
+    quiet: true,
+  };
+}
+
+// How many of this agent's jobs were ended within AGAIN_MS of `at`, the new kill included; older ones are dropped.
+export function lately(recent: Record<string, number[]>, agent: string, at: number, k?: JobKill): number {
+  const kept = [...(recent[agent] ?? []), ...(k ? [k.at] : [])].filter((t) => at - t <= AGAIN_MS);
+  if (kept.length) recent[agent] = kept;
+  else delete recent[agent];
+  return kept.length;
 }
 
 // Whether this agent's command was ended within AGAIN_MS; records it in `seen`, dropping what is older.

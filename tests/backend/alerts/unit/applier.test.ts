@@ -233,7 +233,40 @@ describe('sensors', () => {
     );
   });
 
-  test('a container stalling at its own limit: one calm notice, no host alert, no recovery push', async () => {
+  test('an agent and the group above it at their limits are one unpushed incident, the agent’s', async () => {
+    const fake = fakeHost();
+    const AGENT_ID = 'aaaa1111aaaa1111aaaa1111';
+    const full = (current: number): Group => ({ some: 6, current, max: current });
+    const files = memoryOn(
+      fake,
+      { some: 25, full: 6, availablePct: 82 },
+      {
+        'agentlab.slice': { some: 0, current: 8000 * MI, max: 8000 * MI },
+        [`agentlab.slice/docker-${AGENT_ID}.scope`]: full(4000 * MI),
+        'agentlab.slice/other.service': { some: 6 },
+      },
+    );
+    const own = fake.answer;
+    fake.answer = (cmd, opts) => {
+      if (cmd.includes('{{.Name}}') && cmd.includes(AGENT_ID)) return { code: 0, out: '/agent-a1\n' };
+      return own(cmd, opts);
+    };
+    fake.host.store.dump('containers.json', {
+      at: 0,
+      items: [container({ name: 'agent-a1', service: 'agent', stack: 'agentlab-agent-sara', state: 'running' })],
+      stacks: [],
+    });
+    await check(fake.host, files, T0);
+    const notices = await check(fake.host, files, T0 + 130 * SECOND_MS);
+    expect(notices.map((n) => [n.key, n.silent])).toEqual([['memory:agent-a1', true]]);
+
+    writeFileSync(join(files.cgroup, `agentlab.slice/docker-${AGENT_ID}.scope/memory.max`), 'max\n');
+    await check(fake.host, files, T0 + 145 * SECOND_MS);
+    const group = await check(fake.host, files, T0 + 280 * SECOND_MS);
+    expect(group.map((n) => [n.key, n.silent])).toEqual([['memory:agentlab', true]]); // no agent under it is at its own
+  });
+
+  test('a container stalling at its own limit: one unpushed notice, no host alert, no recovery note', async () => {
     const fake = fakeHost();
     const files = memoryOn(fake, { some: 25, full: 6, availablePct: 82 }, CAPPED_FILES);
     const t = T0;
@@ -795,7 +828,45 @@ describe('jobs the memory guard ended', () => {
     }
   });
 
-  test('the agent is told in the job’s chat each time, told off on a repeat; admins get one quiet alert', async () => {
+  test('the third job of an agent ended within 30 minutes is pushed, once while it goes on', async () => {
+    const fake = fakeHost();
+    dirs.push(fake.host.paths.data);
+    fake.answer = (cmd) =>
+      cmd[1] === 'ps'
+        ? { code: 0, out: cmd.some((c) => c.endsWith('agentlab-agent-sara')) ? `${CID}\n` : 'other\n' }
+        : accountsAnswer({ chat: 'job-chat', own: false });
+    mkdirSync(fake.host.paths.watch, { recursive: true });
+    const look = async (min: number, command?: string): Promise<[string, boolean][]> => {
+      const at = T0 + min * MINUTE_MS;
+      if (command) {
+        appendFileSync(
+          join(fake.host.paths.watch, 'memguard.jsonl'),
+          `${JSON.stringify({ at: at / 1000, cgroup: `docker-${CID}ff.scope`, command, bytes: 7 * 2 ** 30, limit: 6 * 2 ** 30, why: 'cap', thread: 'job-chat' })}\n`,
+        );
+      }
+      const notices = await check(fake.host, NO_MEMORY, at);
+      return notices.map((n) => [n.key, n.silent === true]);
+    };
+
+    expect(await look(0, 'a.ts')).toEqual([['memory:job:sara', true]]);
+    for (const min of [1, 7, 8]) await look(min); // the first incident clears
+    expect(await look(10, 'b.ts')).toEqual([['memory:job:sara', true]]);
+    for (const min of [11, 17, 18]) await look(min);
+    const third = await look(20, 'c.ts');
+    expect(third).toEqual([
+      ['memory:job:sara', true],
+      ['memory:job:sara:often', false],
+    ]);
+    const notices = load(fake.host).notices;
+    expect(notices.at(-1)?.title).toBe('sara (agent): jobs keep being ended for memory');
+    expect(notices.at(-1)?.body).toStartWith('3 in the last 30 minutes, the latest c.ts: ');
+    expect((await look(29, 'd.ts')).filter(([, silent]) => !silent)).toEqual([]); // the same spell
+    for (const min of [35, 40, 45, 50, 60]) await look(min);
+    expect(load(fake.host).machines).toEqual({});
+    expect(await look(120, 'e.ts')).toEqual([['memory:job:sara', true]]); // the count starts again
+  });
+
+  test('the agent is told in the job’s chat each time, told off on a repeat; one kill is not pushed', async () => {
     const fake = fakeHost();
     dirs.push(fake.host.paths.data);
     fake.answer = (cmd) =>
@@ -817,7 +888,7 @@ describe('jobs the memory guard ended', () => {
 
     kill(t);
     const first = await check(fake.host, NO_MEMORY, t);
-    expect(first.map((n) => [n.key, n.title, n.quiet])).toEqual([
+    expect(first.map((n) => [n.key, n.title, n.silent])).toEqual([
       ['memory:job:sara', 'sara (agent): a job was ended for its memory', true],
     ]);
     expect(told().map((ask) => ask.about)).toEqual(['job-chat']);

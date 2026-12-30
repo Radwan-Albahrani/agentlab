@@ -43,6 +43,7 @@ export interface Reading {
   alert: Text;
   recovered: Text;
   quiet?: boolean; // its alert is not urgent, and its recovery is not worth a push
+  silent?: boolean; // shown in the hub, never pushed
   tell?: Tell; // agents told in their T3 when it alerts
 }
 
@@ -50,7 +51,8 @@ export interface AlertsFile {
   machines: Record<string, Persisted & { kind: AlertKind }>;
   notices: AlertNotice[];
   autoheal: { offset: number };
-  memguard: { offset: number; seen: Record<string, number> }; // the commands it ended lately, for repeats
+  // the commands it ended lately, for repeats, and when it ended any job of each agent, for one that keeps happening
+  memguard: { offset: number; seen: Record<string, number>; recent: Record<string, number[]> };
   watchdog: { seen: number | null }; // the newest firing already reported (epoch ms)
   names: Record<string, Who>; // by container, worked out when its incident started, kept while it is open
   chats: Record<string, string>; // the T3 chat a notice started, by `<agent>:<alert kind>`: later notices of its kind go there while it is open
@@ -63,7 +65,7 @@ export function loadFile(raw: unknown): AlertsFile {
     machines: file?.machines ?? {},
     notices: file?.notices ?? [],
     autoheal: file?.autoheal ?? { offset: 0 },
-    memguard: file?.memguard ?? { offset: 0, seen: {} },
+    memguard: { offset: 0, seen: {}, recent: {}, ...file?.memguard },
     watchdog: file?.watchdog ?? { seen: null },
     names: file?.names ?? {},
     chats: file?.chats ?? {},
@@ -160,6 +162,7 @@ export function apply(file: AlertsFile, readings: readonly Reading[], at = now()
       phase: notice === 'alert' ? 'alert' : 'recovered',
       ...text,
       ...(r.quiet ? { quiet: true } : {}),
+      ...(r.silent ? { silent: true } : {}),
     });
   }
   file.notices = [...file.notices, ...out].slice(-NOTICES_KEPT);
@@ -322,8 +325,11 @@ export function cappedReading(key: string, who: Who, cap: Limited | null): Readi
     },
     recovered: { title: `${who.name} is back under its memory limit`, body: '' },
     quiet: true,
+    silent: true,
   };
 }
+
+export const HOST_AGENT_UNIT = 'agentlab-host-agent'; // the host agent's cgroup, by its unit's name
 
 export const DOCKER_SCOPE = /(?:^|\/)docker-([0-9a-f]{12,})\.scope$/;
 

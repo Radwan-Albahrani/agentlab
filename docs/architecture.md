@@ -2102,7 +2102,8 @@ unit in `agentlab.slice`. It runs when memory is short: bash builtins only, `OOM
 - Each kill is a line in `<data>/hub/watch/memguard.jsonl` (the program and script, never other arguments). The watcher
   tells the agent in the job's T3 chat (`T3CODE_THREAD_ID`) while that is open, else (a helper's, archived or gone) as
   any notice, and says so when the same command is
-  ended again within 30 minutes. Admins get one quiet `memory:job:<agent>` alert per incident.
+  ended again within 30 minutes. Each `memory:job:<agent>` incident shows in the hub without a push; three jobs of one
+  agent ended within 30 minutes add one `memory:job:<agent>:often` incident, pushed once while that goes on.
 
 `apply` replaces a hand-made `homelab-memguard` service; `doctor` checks the unit and its settings.
 
@@ -2135,20 +2136,22 @@ unit in `agentlab.slice`. It runs when memory is short: bash builtins only, `OOM
 pressure (`/proc/pressure/memory` some avg10 ≥ 20% or full ≥ 5%, or under 10% available, for 2 minutes), new autoheal
 restarts, containers of known stacks down for 5 minutes (one stopped on purpose is not), and, with
 `[alerts] watchdog_log` (on WSL agentlab's own watchdog's `watchdog.jsonl` unless set), the freeze watchdog's restarts. Each incident (`memory`, `memory:<container>`, `autoheal:<container>`,
-`services:<container>`, `watchdog`, `memory:job:<agent>`) is an XState machine (ok → pressure → alerted → clearing → recovered → ok) kept in
+`services:<container>`, `watchdog`, `memory:job:<agent>` and its `:often`) is an XState machine (ok → pressure → alerted → clearing → recovered → ok) kept in
 `<data>/hub/watch/alerts.json`: entering alerted writes one notice, entering recovered one recovery note, repeats stay
 quiet.
 
 The host-wide PSI also counts tasks a cgroup's own limit holds back, so when it crosses, the watcher reads every leaf
 cgroup's `memory.pressure` under `/sys/fs/cgroup`. A cgroup that stalls while it (or a parent) sits at its own limit
-(`memory.current` ≥ 95% of `memory.max`, or above `memory.high`) gets its own quiet `memory:<container>` notice ("sara's
-File Browser is at its 2 GB memory limit"), pushed without time-sensitive and with no recovery note. When those
+(`memory.current` ≥ 95% of `memory.max`, or above `memory.high`) gets its own `memory:<container>` notice ("sara's
+File Browser is at its 2 GB memory limit"), shown in the hub, never pushed, with no recovery note. A group at its limit
+with an agent under it at its own limit is that agent's notice alone. When those
 cgroups hold at least 75% of the stall, it is not host pressure and "Memory pressure high" stays silent; otherwise, or
 under 10% available, the host alert goes out time-sensitive, naming the top three stalling cgroups and saying earlyoom
 stops the largest runaway if free memory falls to 8%.
 
 The host API serves the notices (`GET /api/host/alerts`); the hub sends each once as a `bark` job to every admin whose
-phone is linked, not muted and has that kind on (Notifications page, all on by default), keeping its place in
+phone is linked, not muted and has that kind on (Notifications page, all on by default; a notice marked `silent` goes to
+none), keeping its place in
 `hub.db` (what was sent) so an alert raised while the hub was down still goes out, but nothing older than 30
 minutes on a first start.
 
