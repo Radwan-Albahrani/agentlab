@@ -782,7 +782,8 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   (defaults first): one bot, a remote transport per channel. The service holds every connection and chat secret
   (Slack Socket Mode, Telegram long polling, Discord's gateway, all outbound only; WhatsApp through GOWA, a bridge per
   channel that agentctl runs beside the service on a network only the two share; the bridge is a linked device of the
-  owner's own number, so a companion writes only in their self chat or a chat they called it in:
+  owner's own number, so a companion writes only in their self chat or a chat they called it in; a poll is WhatsApp's
+  own, its votes back through the channel as `vote` events:
   `apps/backend/docs/companion.md`, "WhatsApp"). Which of its apps is home and which the owner turned off are the service's
   too, with the values of its features and where each channel stands (on each attachment, `GET /api/channels/settings`
   and `POST /api/channels/setting`; `GET /api/channels`): the hub reads and asks, the companion asks at start and is

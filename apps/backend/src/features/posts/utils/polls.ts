@@ -1,9 +1,11 @@
-// Public button polls the companion runs in a channel; state.polls[id].votes: user -> chosen option indexes.
-import { randomBytes } from 'node:crypto';
+// Public polls the companion runs: buttons in a channel, WhatsApp's own poll in a chat there; state.polls[id].votes:
+// user -> chosen option indexes.
+import { createHash, randomBytes } from 'node:crypto';
 import { plural } from '@agentlab/core/text-rules';
+import type { Vote } from '@agentlab/platform/chat';
 import type { PollRow } from '@agentlab/platform/companion';
 import type { OpenPoll } from '@/features/briefs/index.ts';
-import { chat, note, send, type Aim, type Outgoing } from '@/features/channels/index.ts';
+import { chat, note, send, sentError, type Aim, type Outgoing } from '@/features/channels/index.ts';
 import { conversations } from '@/features/conversations/index.ts';
 import { COMP, log } from '@/core/companion-config.ts';
 import {
@@ -40,13 +42,25 @@ export function useSlackPolls(polls: SlackPolls | null): void {
   slackPolls = polls;
 }
 
+// WhatsApp shows a poll as its own: no buttons to draw, and each vote arrives with all the voter has picked.
+export function native(channel: string): boolean {
+  return chat.appOf(channel) === 'whatsapp';
+}
+
+// Where a poll is, as the owner reads it.
+export function placeName(channel: string): string {
+  const name = chat.channelName(channel);
+  if (name || !native(channel)) return `#${name || channel}`;
+  return chat.isDm(channel) ? 'your own chat' : `your chat with ${chat.name(channel)}`;
+}
+
 // The poll as preview text.
-export function describe(poll: PollSpec | Poll): string {
+export function describe(poll: PollSpec | Poll, inChat = false): string {
   return (
     `:bar_chart: **${poll.question}**\n` +
     poll.options.map((o) => `- ${o}`).join('\n') +
     (poll.multiple ? '\n_People can pick as many as they like._' : '') +
-    `\n\nCloses ${say(poll.closes, 'date')}; the winner is announced in the channel.`
+    `\n\nCloses ${say(poll.closes, 'date')}; the winner is announced in the ${inChat ? 'chat' : 'channel'}.`
   );
 }
 
@@ -116,8 +130,26 @@ function warn(to: Aim, title: string, why: string): Promise<string | null> {
   return send({ source: 'notice', to: 'you', title, text: why, ...to, post: { md: `:warning: ${why}` } });
 }
 
+const letters = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+// A short line first (it is signed, the native poll shows no writer), then the poll; the poll's ts.
+async function postNative(poll: Poll): Promise<string> {
+  const intro = letters(poll.text) === letters(poll.question) ? '' : poll.text;
+  const md = `${intro ? `${intro}\n\n` : ''}Poll closes ${say(poll.closes, 'day')}.`;
+  const head = chat.must(await startOf(poll, { post: { md } }), 'the poll');
+  const ts = await chat.sendPoll(poll.channel, poll.question, poll.options, Boolean(poll.multiple));
+  if (!ts) {
+    const why = chat.lastError() || 'the chat app refused the poll';
+    await chat.del(poll.channel, head);
+    throw new chat.RefusedError(why);
+  }
+  poll.head = head;
+  return ts;
+}
+
 // Post the poll (no ts yet) or bring its message up to date; its ts.
 async function show(poll: Poll): Promise<string> {
+  if (native(poll.channel)) return poll.ts || postNative(poll); // WhatsApp keeps its own count
   const sm = chat.slackTransport(poll.channel) ? slackPolls : null;
   const [intro, rows, note, btns] = parts(poll);
   if (sm) {
@@ -138,7 +170,7 @@ async function show(poll: Poll): Promise<string> {
 
 // The poll's first message in its channel, recorded.
 function startOf(poll: Poll, how: Pick<Outgoing, 'blocks' | 'post'>): Promise<string | null> {
-  const where = `#${chat.channelName(poll.channel) || poll.channel}`;
+  const where = placeName(poll.channel);
   return send({
     source: 'post',
     task: poll.task,
@@ -187,6 +219,30 @@ export async function vote(poll: Poll, user: string, i: number): Promise<void> {
   await show(poll);
 }
 
+// A vote on a WhatsApp poll: everything the voter has picked now, so it replaces what they had. One after the closing
+// time, or for none of its options, changes nothing.
+export function cast(v: Vote): void {
+  const poll = Object.values(state.polls).find((p) => p.channel === v.channel && p.ts === v.ts);
+  if (!poll || !isOpen(poll) || Date.now() >= poll.closes) return;
+  const hashes = poll.options.map((o) => createHash('sha256').update(o).digest('hex'));
+  let picks = v.picks.map((h) => hashes.indexOf(h)).filter((i) => i >= 0);
+  if (v.picks.length && !picks.length) return;
+  if (!poll.multiple) picks = picks.slice(-1);
+  if (picks.length) poll.votes[v.user] = picks;
+  else delete poll.votes[v.user];
+  delete poll.added_by?.[v.user];
+  save();
+}
+
+// The poll whose message was deleted closes without a word.
+export function withdraw(channel: string, ts: string): void {
+  const poll = Object.values(state.polls).find((p) => p.channel === channel && p.ts === ts);
+  if (!poll || !isOpen(poll)) return;
+  poll.state = movePoll(poll.state, { type: 'close' });
+  poll.closed = Date.now();
+  save();
+}
+
 // The open polls, for the brief to tell the agent of (`here`: the thread of channel/threadTs is under it).
 export function openFor(channel = '', threadTs = ''): OpenPoll[] {
   return Object.values(state.polls)
@@ -226,6 +282,16 @@ export async function change(c: Readonly<Record<string, unknown>>, task: Task | 
   if (!isOpen(poll)) {
     await warn(to, 'Poll not changed', 'That poll is already closed.');
     return 'that poll is already closed';
+  }
+  if (native(poll.channel)) {
+    const choices = 'multiple' in c && Boolean(c['multiple']) !== Boolean(poll.multiple);
+    const intro = 'text' in c && str(c['text']).trim() !== poll.text;
+    if (choices || intro) {
+      const what = choices ? 'whether several can be picked' : 'its intro';
+      const why = `WhatsApp can't change ${what} on a posted poll: delete it and post a new one`;
+      await warn(to, 'Poll not changed', `${why}.`);
+      return why;
+    }
   }
   let closes: number | null = null;
   if (c['closes']) {
@@ -270,7 +336,7 @@ export async function change(c: Readonly<Record<string, unknown>>, task: Task | 
       await warn(to, 'Vote not added', line);
       return line;
     }
-    done.push(line);
+    done.push(native(poll.channel) ? `${line} (counted; the WhatsApp poll itself doesn't show it)` : line);
   }
   if (!done.length) {
     await note({ ...to, line: `:bar_chart: "${poll.question}" already is like that; nothing changed.` });
@@ -278,7 +344,10 @@ export async function change(c: Readonly<Record<string, unknown>>, task: Task | 
   }
   save();
   await show(poll);
-  const where = `#${chat.channelName(poll.channel) || poll.channel}`;
+  const where = placeName(poll.channel);
+  // the native poll shows no closing time, so the chat is told the new one
+  if (closes && native(poll.channel))
+    await reply(poll, `Poll now closes ${say(closes, 'day')}.`, 'Poll moved', 'moved');
   await note({
     ...to,
     line: `:bar_chart: Poll in ${where} updated: ${done.join('; ')}${task ? '' : ' (from the hub)'}`,
@@ -344,6 +413,24 @@ export function result(poll: Poll): string {
   return `${head}\n\n_${poll.question}_\n${table}`;
 }
 
+// The result or a moved closing time, as a reply to the poll; null when it didn't go. WhatsApp lets these into a chat
+// gone quiet (pollNote).
+function reply(poll: Poll, text: string, title: string, note: 'result' | 'moved'): Promise<string | null> {
+  const where = placeName(poll.channel);
+  return send({
+    source: 'post',
+    task: poll.task,
+    to: where,
+    title: `${title} in ${where}`,
+    text,
+    channel: poll.channel,
+    thread: poll.ts,
+    audience: 'thread',
+    notify: (text.split('\n')[0] ?? '').replace(/[*_:]/g, ''),
+    post: { md: text, pollNote: note, ...(note === 'result' ? { broadcast: true, previews: true } : {}) },
+  });
+}
+
 // Remove the buttons and announce the result.
 export async function close(poll: Poll, by = ''): Promise<void> {
   if (!isOpen(poll)) return;
@@ -353,23 +440,15 @@ export async function close(poll: Poll, by = ''): Promise<void> {
   await show(poll);
   const text = result(poll);
   const first = text.split('\n')[0] ?? '';
-  const where = `#${chat.channelName(poll.channel) || poll.channel}`;
-  await send({
-    source: 'post',
-    task: poll.task,
-    to: where,
-    title: `Poll result in ${where}`,
-    text,
-    channel: poll.channel,
-    thread: poll.ts,
-    audience: 'thread',
-    notify: first.replace(/[*_:]/g, ''),
-    post: { md: text, broadcast: true, previews: true },
-  });
+  const where = placeName(poll.channel);
+  const said = await reply(poll, text, 'Poll result', 'result');
   const task = taskOf(poll.task);
-  const line = `:bar_chart: Poll closed in ${where}${by ? ' by you' : ''}: ${first}`;
+  let line = `:bar_chart: Poll closed in ${where}${by ? ' by you' : ''}: ${first}`;
+  // the chat app may still refuse (a banned or paused channel): the owner hears the result and why
+  if (said === null) line += ` · not announced there: ${sentError()}`;
   if (task) {
-    await note({ ...(await conversations.aim(task, 'owner')), line });
+    const to = await conversations.aim(task, 'owner');
+    if (said === null || to.channel !== poll.channel) await note({ ...to, line });
     task.closed = line;
   }
   log.info('poll closed', poll.id);
@@ -386,7 +465,7 @@ export function card(poll: Poll): PollRow {
     closes: poll.closes,
     closed: poll.closed ?? null,
     question: poll.question,
-    channel: `#${chat.channelName(poll.channel) || poll.channel}`,
+    channel: placeName(poll.channel),
     link: chat.link(poll.channel, poll.ts),
     multiple: Boolean(poll.multiple),
     options: poll.options.map((o, i) => ({
@@ -425,4 +504,5 @@ export const onClose = buttons.ownerOnly(async (a: Action) => {
 export function register(): void {
   chat.onAction(/^poll_vote_\d+$/, onVote);
   chat.onAction('poll_close', onClose);
+  chat.onVote(cast);
 }

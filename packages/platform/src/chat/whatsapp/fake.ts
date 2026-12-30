@@ -1,7 +1,7 @@
 // A fake GOWA for tests (tests/fake_gowa.py): the fetch the WhatsApp transport reaches its bridge with, recording every
 // request and answering like the real one (checked against the v10.0.1 image: {code, message, results}), and the
 // signed webhook events GOWA would post.
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import type { Json } from '../contract.ts';
 import type { MakeFakeChannel } from '../testing.ts';
 import { WhatsappTransport } from './transport.ts';
@@ -207,6 +207,21 @@ export function payload(text: string, opts: { chat?: string; fromMe?: boolean; s
     body: text,
     ...extra,
   };
+}
+
+// A vote's `message` payload as GOWA 10.8 builds it: the options picked now (none: the vote taken back), and no
+// selection at all when it could not decrypt it (`picks` null).
+export function votePayload(pollId: string, picks: string[] | null, opts: Parameters<typeof payload>[1] = {}): Json {
+  const poll = { type: 'vote', poll_id: pollId };
+  const chosen =
+    picks === null
+      ? { resolution_status: 'decrypt_failed' }
+      : {
+          selected_options: picks,
+          selected_option_hashes: picks.map((o) => createHash('sha256').update(o).digest('hex')),
+          resolution_status: 'resolved',
+        };
+  return payload('Poll vote', { ...opts, poll: { ...poll, ...chosen } });
 }
 
 export function event(kind: string, p: Json): Json {

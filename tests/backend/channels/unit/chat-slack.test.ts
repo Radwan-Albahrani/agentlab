@@ -144,6 +144,7 @@ function calledByChat(): Set<string> {
   const src = companionSource('features/channels/utils/chat.ts');
   const called = new Set([...src.matchAll(/\b(?:t|on\([^()]*\))\.(\w+)/g)].flatMap((m) => m[1] ?? []));
   for (const flag of called) if (/^[A-Z_]+$/.test(flag)) called.delete(flag);
+  for (const optional of ['sendPoll', 'onVote']) called.delete(optional); // only where hasPolls
   return called;
 }
 

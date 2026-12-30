@@ -5,6 +5,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import {
   canLink,
   hasApi,
+  hasPolls,
   hasWebhook,
   type Action,
   type ChannelContext,
@@ -13,6 +14,7 @@ import {
   type PostOptions,
   type ThreadMessage,
   type Transport,
+  type Vote,
 } from '@agentlab/platform/chat';
 import { loadAdapter } from '@agentlab/platform/chat/registry';
 import { PARTLY } from '@agentlab/platform/chat/text';
@@ -516,6 +518,27 @@ export class ChannelActor {
     t.onChange((conversation, ts) => {
       void this.changed(conversation, ts);
     });
+    if (hasPolls(t)) t.onVote((v) => this.voted(v));
+  }
+
+  // A vote goes to the companion that posted the poll.
+  private async voted(v: Vote): Promise<void> {
+    if (this.life.state === 'paused') return;
+    const owner = this.deps.conversations.ownerOf(this.channel.id, v.channel, v.ts);
+    if (!owner || !this.channel.attach.some((x) => x.companion === owner)) return;
+    await this.deps.sink.deliver(
+      owner,
+      {
+        kind: 'vote',
+        channel: this.channel.id,
+        conversation: v.channel,
+        ts: v.ts,
+        user: v.user,
+        picks: v.picks,
+        lookups: this.about(aboutPerson(v.user)),
+      },
+      jobKey(this.channel.id, v.channel, v.ts, 'vote', v.user, String(Date.now())),
+    );
   }
 
   private owner(): string {
@@ -672,6 +695,7 @@ export class ChannelActor {
         contacted: (conversation, sinceMs) =>
           this.deps.conversations.contactedSince(this.channel.id, conversation, sinceMs),
         opened: (conversation, sinceMs) => (this.opened.get(conversation) ?? 0) >= sinceMs,
+        pollNote: this.followsPoll(send),
       },
       Date.now(),
       released,
@@ -706,6 +730,14 @@ export class ChannelActor {
     return { ...sent, lookups };
   }
 
+  // Is this the note a poll it posted may still get (the transport's own record, kept across restarts)?
+  private followsPoll(send: Send): boolean {
+    const t = this.transport;
+    const note = send.op === 'post' ? send.look?.pollNote : undefined;
+    if (send.op !== 'post' || !note || !send.thread || !t || !hasPolls(t)) return false;
+    return t.mayNote?.(send.conversation, send.thread, note) ?? false;
+  }
+
   // The companion's render hook turns Markdown into the text that goes out.
   private async rendered(a: Attachment, send: Send): Promise<Send> {
     const ownMd = send.op === 'turnEnded' || send.op === 'updateCaption';
@@ -729,6 +761,7 @@ export class ChannelActor {
           ...look(send.look),
           ...(send.look?.broadcast ? { broadcast: true } : {}),
           ...(send.look?.noteBelow ? { noteBelow: true } : {}),
+          ...(send.look?.pollNote ? { pollNote: send.look.pollNote } : {}),
           ...(send.look?.share ? { share: send.look.share } : {}),
         };
         const ts = await t.post(send.conversation, send.thread, this.signed(t, a, send.text), opts);
@@ -748,6 +781,10 @@ export class ChannelActor {
       case 'react':
         await t.react(send.conversation, send.ts, send.emoji, send.remove ?? false);
         return ok(send.ts);
+      case 'poll':
+        if (!hasPolls(t))
+          return { ts: null, thread: null, refused: `not sent: ${this.channel.app} has no polls of its own` };
+        return ok(await t.sendPoll(send.conversation, send.question, send.options, send.multiple));
       case 'delete':
         return ok((await t.delete(send.conversation, send.ts)) ? send.ts : null);
       case 'startThread': {
