@@ -4,13 +4,21 @@
 //   chat the companion opened (openDm) for a message the owner asked for in the last OPENED_MS (the adapter's own maySend
 //   still holds on top of this; opening a chat counts as a new conversation below), and, however quiet the chat, the
 //   result or moved closing time of a poll this channel posted there (mayNote), counted like any other message;
+// - group changes: WhatsApp only, at most GROUP_PEOPLE_MAX people each and GROUP_CHANGES_PER_DAY a day;
 // - every app: at most PER_MINUTE new messages a minute per channel, and at most NEW_PER_HOUR conversations an hour
 //   that haven't written to the channel in CONTACT_WINDOW (never bulk messaging). Edits and reactions on what is there
 //   don't count towards those (a turn's thinking line is edited every few seconds); what writes nothing at all (keep,
 //   guestClosed, lines) passes once the channel isn't paused;
 // - a send refused only for PER_MINUTE is not lost: the actor holds it for its turn (hold), as a delayed job.
 import type { ChatApp } from '@agentlab/core/chat-apps';
-import { isHeld, type ChannelState, type Send } from '@agentlab/core/channels';
+import {
+  GROUP_CAP_REFUSAL,
+  GROUP_CHANGES_PER_DAY,
+  groupRefusal,
+  isHeld,
+  type ChannelState,
+  type Send,
+} from '@agentlab/core/channels';
 
 export const CONTACT_WINDOW_MS = 24 * 3_600_000;
 export const OPENED_MS = 5 * 60_000;
@@ -40,6 +48,18 @@ export interface FloorInput {
 export class Floor {
   private sent: number[] = []; // epoch ms of this channel's sends in the last minute, then the turns held sends have
   private opened: number[] = []; // ...of its writes into uncontacted conversations in the last hour
+  private groups: number[] = []; // ...of its group changes in the last day
+
+  // A group made or changed: WhatsApp alone, within the limits and the day's cap.
+  private groupCheck(input: FloorInput, send: Extract<Send, { op: 'group' }>, at: number): string {
+    if (input.app !== 'whatsapp') return `not done: ${input.app} has no groups to change`;
+    const why = groupRefusal(send);
+    if (why) return `not done: ${why}`;
+    this.groups = this.groups.filter((t) => at - t < 86_400_000);
+    if (this.groups.length >= GROUP_CHANGES_PER_DAY) return `not done: ${GROUP_CAP_REFUSAL}`;
+    this.groups.push(at);
+    return '';
+  }
 
   // The time a send the minute has no room for may go: in line behind the sends held before it, and counted as sent
   // then. Null when that is past HOLD_MAX_MS. Call it right after check said RATE_REFUSAL.
@@ -59,6 +79,7 @@ export class Floor {
       return `not sent: this channel is ${input.state}`;
     }
     if (SILENT.has(send.op)) return '';
+    if (send.op === 'group') return this.groupCheck(input, send, at); // not a message: its own limits
     const writes = WRITES.has(send.op) && !(send.op === 'slackApi' && send.method === 'chat.update');
     const own = input.own.includes(send.conversation);
     const heard = input.contacted(send.conversation, at - CONTACT_WINDOW_MS);

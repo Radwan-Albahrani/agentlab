@@ -10,8 +10,10 @@ import { adapter, appOfFile, appOfId, CHAT_APPS, isChatApp, type ChatApp } from 
 import type { Ref, Resolution, ResolveAsk, SEEN_REASONS } from '@agentlab/core/people';
 import type { Channel, Field } from '@agentlab/platform/companion';
 import type { Button, Json, ThreadMessage } from '@/features/tasks/index.ts';
+import type { GroupChange, GroupDone, GroupFound } from '@agentlab/core/channels';
 import type {
   ConversationKind,
+  GroupTransport,
   Matcher,
   OnAction,
   OnChange,
@@ -22,7 +24,7 @@ import type {
   Problem,
   Transport,
 } from '@agentlab/platform/chat';
-import { hasPolls } from '@agentlab/platform/chat';
+import { hasGroups, hasPolls } from '@agentlab/platform/chat';
 import { FILE_CHANNEL, SEPARATOR } from '@agentlab/platform/chat/remote';
 import { PARTLY } from '@agentlab/platform/chat/text';
 import { companion, useCompanion, type Companion } from './companion.ts';
@@ -584,6 +586,33 @@ export async function sendPoll(
   if (isPaused(channel)) return null;
   const t = on(channel);
   return hasPolls(t) ? sent(t, await t.sendPoll(channel, question, options, multiple)) : null;
+}
+
+// The channel groups are made and changed on: the first one not paused that has them (WhatsApp).
+function groupsOn(): GroupTransport | null {
+  for (const [key, t] of transports)
+    if (!PAUSED.has(key) && companion().appOfKey(key) === 'whatsapp' && hasGroups(t)) return t;
+  return null;
+}
+
+// The owner's groups of this name; throws when the app can't be asked.
+export async function findGroups(name: string): Promise<GroupFound[]> {
+  return (await groupsOn()?.findGroups(name)) ?? [];
+}
+
+// Make or change a group; null: not done, or not known to be (lastError()).
+export async function changeGroup(change: GroupChange): Promise<GroupDone | null> {
+  const t = groupsOn();
+  if (!t) {
+    last = null;
+    return null;
+  }
+  return sent(t, await t.changeGroup(change));
+}
+
+// Open a group the companion made for the owner's message; unlike openDm it is nobody's private chat.
+export async function openGroup(group: string): Promise<void> {
+  await on(group).openDm(group);
 }
 
 export function onVote(handler: OnVote): void {

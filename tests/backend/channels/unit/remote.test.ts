@@ -223,6 +223,22 @@ test("the floor lets a poll's result, and only that, into a group quiet for days
   setSystemTime();
 });
 
+test('a group is found, made once and changed through the channel', async () => {
+  const s = await side(world(), 'leafy-whatsapp', true, undefined, 'whatsapp');
+  const [team] = await s.t.findGroups('team');
+  expect(team).toMatchObject({ id: GROUP, admin: true, made: false });
+  const change = { action: 'create' as const, group: '', name: 'Trip', people: ['491700000002@s.whatsapp.net'] };
+  const done = await s.t.changeGroup({ ...change, key: 'one' });
+  expect(done).toMatchObject({ done: change.people, missed: [], unchecked: false });
+  expect((await s.t.findGroups('Trip'))[0]?.made).toBe(true);
+  // the made group takes the owner's message once it is opened for it, as a contact's chat does
+  expect(await s.t.post(done?.group ?? '', null, 'hi')).toBeNull();
+  await s.t.openDm(done?.group ?? '');
+  expect(await s.t.post(done?.group ?? '', null, 'hi')).toBeTruthy();
+  expect(await s.t.changeGroup({ ...change, key: 'one' })).toBeNull();
+  expect(s.t.lastError()).toContain('not done again');
+});
+
 describe('a channel with bare ids: the ids the companion stored keep resolving', () => {
   test('the owner writes, the companion hears it with bare ids and answers in the same chat', async () => {
     const w = world();

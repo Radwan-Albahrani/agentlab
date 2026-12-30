@@ -317,6 +317,13 @@ WhatsApp transport (`whatsapp/transport.ts` in `@agentlab/platform/chat`) keeps 
   contacts, so it never handles one; a card waits for the owner's yes anywhere but their self chat. On the other apps a
   location is a line with a maps link, and cards and pins are refused. A location or card someone sends is read as words,
   with the card's number only when the owner sent it;
+- a `group` item makes a WhatsApp group, adds or removes people, or renames it. Every one waits for the owner's yes, in
+  their own turns too, on a card that says what happens and names who. People are contacts, named as for messages. Only
+  groups the owner is an admin of are changed; at most 20 people a change, names up to 25 characters (the bridge's rename
+  limit) and 10 changes a day, since WhatsApp bans numbers that add people in bulk. Who was not added is said, with why;
+  no invite link is sent. Each change is written down before WhatsApp is asked and never made a second time. A group
+  made this way can be messaged by `#name` after the owner's yes on that message. Leaving, deleting, admins and group
+  settings are left to the owner;
 - a message item can be an event (`"event"`: name, start, end, place, about, reminder), with no text or files: WhatsApp's
   own event card, under the chat's Events, where people tap Going, Maybe or Can't go. It follows the rules of any
   message (where it may write, the owner's preview, pacing, delete); an edit with `"event"` changes or cancels it, in

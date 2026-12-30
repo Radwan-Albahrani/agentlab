@@ -24,6 +24,8 @@
 //        thread, the owner, a colleague, a channel or people; a contact card waits for the owner's yes outside their
 //        self chat
 //   {"type": "pin", "id": "<a message's id>" | "replied", "for": 1 | 7 | 30} and {"type": "unpin", "id": ...}
+//   {"type": "group", "action": "create" | "add" | "remove" | "rename", "group": "<name>", "name": "<new name>",
+//    "people": [names]}: a WhatsApp group; every one waits for the owner's yes
 //   {"type": "approval", "action": "...", "details": "...", "reply": "<errands: for the requester once done>",
 //    "files": [...]}
 //   {"type": "withdraw", "why": "..."}                       takes back the approval waiting
@@ -404,6 +406,12 @@ function record(task: Task, box: string, kind: string, raw: Record<string, unkno
     const change = kind === 'delete' ? { delete: true } : { pin: days };
     const it = ledger.add(task, 'edit', null, { ref: refOf(raw), change, ...(theirs ? HELD : {}) });
     if (kind === 'pin' && ![1, 7, 30].includes(days)) ledger.move(task, it, 'refused', '"for" is 1, 7 or 30 days');
+    return it;
+  }
+  if (kind === 'group') {
+    const [ask, problem] = posts.parseGroup(raw);
+    const it = ledger.add(task, 'edit', null, { change: { group: { ...ask } } });
+    if (!ask) ledger.move(task, it, 'refused', problem);
     return it;
   }
   if (kind === 'approval') {

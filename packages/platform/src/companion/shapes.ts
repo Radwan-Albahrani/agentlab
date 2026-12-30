@@ -99,6 +99,7 @@ export const Post = z.strictObject({
   edit: z.string().optional(),
   where: z.string().optional(),
   msgs: z.array(Spot).optional(),
+  opens: z.literal(true).optional(), // a group the companion made: always previewed, then opened for this message
 });
 export type Post = z.infer<typeof Post>;
 

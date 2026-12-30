@@ -14,7 +14,7 @@
 //   user     a person (Discord "discord:<snowflake>")
 // Sends never throw (post, update, noteOnly, react): they log, return null/false and keep the app's reason for
 // lastError(); upload and updateCaption throw instead.
-import type { EventSpec, Share } from '@agentlab/core/channels';
+import type { EventSpec, GroupChange, GroupDone, GroupFound, Share } from '@agentlab/core/channels';
 import type { ChatApp } from '@agentlab/core/chat-apps';
 import type { Channel, Field, WhatsappLink } from '../companion/index.ts';
 import type { Logger } from '../log/index.ts';
@@ -79,6 +79,17 @@ export type PollNote = 'result' | 'moved';
 
 export function hasPolls(t: Transport): t is PollingTransport {
   return typeof (t as Partial<PollingTransport>).sendPoll === 'function';
+}
+
+// An app where the owner's account makes and changes groups (WhatsApp).
+export interface GroupTransport extends Transport {
+  findGroups(name: string): Promise<GroupFound[]>;
+  // null: not done, or not known to be done (lastError() says which)
+  changeGroup(change: GroupChange): Promise<GroupDone | null>;
+}
+
+export function hasGroups(t: Transport): t is GroupTransport {
+  return typeof (t as Partial<GroupTransport>).changeGroup === 'function';
 }
 
 // A message read back from the app, anyone's, the bot's own too.

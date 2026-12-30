@@ -12,6 +12,7 @@ import { conversations } from '@/features/conversations/index.ts';
 import { COMP, config, log } from '@/core/companion-config.ts';
 import { gate, notices } from '@/features/outbox/index.ts';
 import * as grants from './grants.ts';
+import * as groups from './groups.ts';
 import * as polls from './polls.ts';
 import { shareLine } from './shares.ts';
 import type { Share } from '@agentlab/core/channels';
@@ -39,6 +40,7 @@ import { DAY_MS, epochMs, SECOND_MS } from '@agentlab/platform/utils/time';
 import { say } from '@agentlab/platform/chat/when';
 
 export { parseEvent } from './events.ts';
+export { parseGroup } from './groups.ts';
 export { parseShare, shareCaption } from './shares.ts';
 
 export const MAX_OPTIONS = 10;
@@ -355,7 +357,9 @@ function toChannel(
   if (!ch) return [null, 'it names no channel'];
   if (!known.some((c) => c.member && c.id === ch)) {
     const how = chat.slackTransport(ch) ? `Invite me there with \`/invite @${config.NAME}\`` : 'Add me to that group';
-    return [null, `I am not in ${chat.channelRef(ch)}. ${how}, then reply here to try again`];
+    // a name no connected app knows reads as a Slack channel: named as written then
+    const ref = chat.apps().includes(chat.appOf(ch)) ? chat.channelRef(ch) : `#${ch}`;
+    return [null, `I am not in ${ref}. ${how}, then reply here to try again`];
   }
   const post: Post = { channel: ch, text: text.trim().slice(0, MESSAGE_MAX) };
   if (rawPoll && files) return [null, POLL_FILES];
@@ -450,20 +454,90 @@ export async function resolveShare(task: Task, it: Item): Promise<string> {
   const share = it.post?.share;
   if (share?.kind !== 'contact' || share.phone || share.id) return '';
   if (!chat.apps().includes('whatsapp')) return CARD_ELSEWHERE;
+  const [found, why] = pick(share.name, await whatsappFinder(task, [share.name]));
+  if (!found) return why.replace('as "to"', 'as the contact\'s "name"');
+  it.post = { ...it.post, share: { ...share, id: found.id, name: chat.nameForAgent(found.id) } };
+  return '';
+}
+
+// How names are looked up among the owner's WhatsApp people, whatever app the task is on.
+async function whatsappFinder(task: Task, names: readonly string[]): Promise<Finder> {
   const prefer = await aboutPeople(task);
-  const find: Finder = {
+  return {
     where: task.channel,
     own: chat.appOf(task.channel),
     on: 'whatsapp',
     elsewhere: [],
     prefer,
-    people: await listed(task, [share.name], 'whatsapp', prefer),
+    people: await listed(task, names, 'whatsapp', prefer),
     emails: new Map(),
   };
-  const [found, why] = pick(share.name, find);
-  if (!found) return why.replace('as "to"', 'as the contact\'s "name"');
-  it.post = { ...it.post, share: { ...share, id: found.id, name: chat.nameForAgent(found.id) } };
-  return '';
+}
+
+// --- a group made or changed (groups.ts), which always waits for the owner ---------------------------------------------
+
+async function offerGroup(task: Task, it: Item): Promise<void> {
+  const [post, problem] = await planGroup(task, it);
+  if (!post) {
+    ledger.move(task, it, 'refused', problem);
+    return;
+  }
+  it.post = post;
+  await preview(task, it, post);
+}
+
+// The group change worked out and kept on the item, as its preview; or why it can't be made.
+async function planGroup(task: Task, it: Item): Promise<[Post | null, string]> {
+  const ask = it.change?.['group'] as groups.GroupAsk;
+  if (!chat.apps().includes('whatsapp')) return [null, groups.WHATSAPP_ONLY];
+  const owner = chat.name(chat.owner(task.channel)).toLowerCase();
+  const names = ask.people.filter((n) => !['owner', 'me', owner].includes(n.toLowerCase()));
+  if (ask.action !== 'rename' && !names.length) return [null, 'it names nobody besides you'];
+  const find = await whatsappFinder(task, names);
+  const people: string[] = [];
+  for (const name of names) {
+    const [found, why] = pick(name, find);
+    if (!found) return [null, why.replace('as "to"', 'in "people"')];
+    if (!people.includes(found.id)) people.push(found.id);
+  }
+  const [group, problem] = await groups.findFor(ask, people);
+  if (!group) return [null, problem];
+  groups.keep(task, it, ask, group, people);
+  const real = { ...ask, group: ask.group && group.name };
+  const text = groups.sentence(
+    real,
+    people.map((id) => chat.name(id)),
+  );
+  it.text = groups.sentence(
+    real,
+    people.map((id) => chat.nameForAgent(id)),
+  );
+  return [{ edit: 'group', where: `the group "${ask.name || group.name}"`, channel: '', msgs: [], text }, ''];
+}
+
+// A message to the name of a group the companion made: that group, when the name is nobody and no channel.
+async function madeGroup(it: Item, files: boolean): Promise<[Post | null, string] | null> {
+  const to = it.to === 'channel' ? (it.label ?? '') : it.to === 'people' && !Array.isArray(it.raw_to) ? it.label : '';
+  const name = str(to ?? '')
+    .trim()
+    .replace(/^#+/, '');
+  if (!name || !chat.apps().includes('whatsapp')) return null;
+  let found;
+  try {
+    found = (await chat.findGroups(name)).filter((g) => g.made);
+  } catch (error) {
+    log.warn('whatsapp groups could not be read:', error);
+    return null;
+  }
+  const [group, ...more] = found;
+  if (!group || more.length) return null;
+  const post: Post = { channel: group.id, text: (it.text ?? '').trim().slice(0, MESSAGE_MAX), opens: true };
+  if (it.poll) {
+    const [poll, problem] = files ? [null, POLL_FILES] : pollOf(it.poll, MAX_NATIVE_OPTIONS);
+    if (!poll) return [null, problem];
+    post.poll = poll;
+  }
+  return [post, ''];
 }
 
 // [post, problem] for a ledger message to a channel or people (files: it carries some), or an edit.
@@ -625,11 +699,14 @@ export function previewMd(post: Post, files: readonly string[] = [], on?: ChatAp
 // A ledger message for a channel or people, or an edit: refused, sent at once (this channel, or review off), or a
 // preview card for the owner.
 export async function offer(task: Task, it: Item): Promise<void> {
+  if (groups.isGroup(it)) return offerGroup(task, it);
   const files = attachments.ready(it);
   // before it is checked, the item's post holds only the app the agent named ("on"), if any
   const find =
     it.kind === 'message' && it.to === 'people' ? await finderFor(task, namesOf(it), it.post?.app ?? '') : NO_FINDER;
-  const [post, problem] = target(task, it, files.length > 0, find);
+  const first = target(task, it, files.length > 0, find);
+  const made = first[0] || it.kind !== 'message' ? null : await madeGroup(it, files.length > 0);
+  const [post, problem] = made ?? first;
   if (problem || !post) {
     const help =
       it.kind === 'message' && it.to === 'people' && !Array.isArray(it.raw_to) && !machine.fromT3(task)
@@ -675,7 +752,7 @@ export async function offer(task: Task, it: Item): Promise<void> {
     return;
   }
   const asked = deletes(it) || pins(it);
-  if (!it.approve && !card && (here || off || asked)) {
+  if (!it.approve && !card && !post.opens && (here || off || asked)) {
     ledger.move(task, it, 'approved', here ? 'this channel' : asked ? 'asked for' : 'review is off');
     await send(task, it);
     return;
@@ -729,6 +806,16 @@ interface Asks {
 // The words of a preview's card.
 function asks(it: Item, post: Post): Asks {
   const its = post.where ?? '';
+  if (groups.isGroup(it)) {
+    const fresh = (it.change?.['resolved'] as { action?: string } | undefined)?.action === 'create';
+    return {
+      title: fresh ? 'Create this group?' : 'Change this group?',
+      note: 'Nothing has been changed yet.',
+      yes: fresh ? 'Create it' : 'Do it',
+      no: fresh ? "Don't create" : 'Leave it',
+      what: `a change of ${its}`,
+    };
+  }
   if (deletes(it)) {
     return {
       title: 'Delete this?',
@@ -765,11 +852,13 @@ function asks(it: Item, post: Post): Asks {
 async function preview(task: Task, it: Item, post: Post): Promise<void> {
   const says = asks(it, post);
   const to = await notices.place('approval', task);
-  const shown = deletes(it)
-    ? deletionMd(task, post)
-    : pins(it)
-      ? pinMd(task, it, post)
-      : previewMd(post, attachments.ready(it), chat.appOf(to.channel));
+  const shown = groups.isGroup(it)
+    ? `**${post.text ?? ''}**`
+    : deletes(it)
+      ? deletionMd(task, post)
+      : pins(it)
+        ? pinMd(task, it, post)
+        : previewMd(post, attachments.ready(it), chat.appOf(to.channel));
   let md = `:outbox_tray: ${shown}`;
   const held = attachments.held(it);
   if (held) md += `\n:no_entry: Held back: ${held}`;
@@ -813,7 +902,7 @@ export async function decide(task: Task, k: string, sendIt: boolean, card: strin
       ? sendIt
         ? ':white_check_mark: Deleting'
         : ':no_entry_sign: Kept'
-      : pins(it)
+      : pins(it) || groups.isGroup(it)
         ? sendIt
           ? ':white_check_mark: Doing it'
           : ':no_entry_sign: Left as it was'
@@ -839,6 +928,10 @@ export async function decide(task: Task, k: string, sendIt: boolean, card: strin
 export async function send(task: Task, it: Item): Promise<void> {
   const post = it.post;
   if (!post) return;
+  if (groups.isGroup(it)) {
+    await groups.applyGroup(task, it);
+    return;
+  }
   if (deletes(it)) {
     await applyDelete(task, it, post);
     return;
@@ -879,6 +972,7 @@ export async function send(task: Task, it: Item): Promise<void> {
     ...(upload ? { upload } : {}),
   });
   try {
+    if (post.opens) await chat.openGroup(post.channel ?? '');
     if (post.poll) {
       const person = post.to?.[0];
       if (person) pollChannel = (await conversations.aim(null, 'asker', { person, dm: true })).channel;
@@ -1029,10 +1123,20 @@ async function applyDelete(task: Task, it: Item, post: Post): Promise<void> {
   });
 }
 
+const forDays = (days: number): string => (days === 1 ? '1 day' : `${days} days`);
+
+// Where a pinned message is, as words after "Pinned": ' in your own chat', ' in your chat with Alex'.
+function pinSpot(where: string): string {
+  if (where === 'to you') return ' in your own chat';
+  if (where.startsWith('to ')) return ` in your chat with ${where.slice(3).replace(/ by DM$/, '')}`;
+  return where.startsWith('in ') ? ` ${where}` : `: ${where}`;
+}
+
 function pinMd(task: Task, it: Item, post: Post): string {
-  const verb = it.change?.['pin'] === 0 ? 'Unpin' : `Pin for ${String(it.change?.['pin'])} day(s)`;
-  if (post.edit === 'replied') return `**${verb} ${post.where ?? ''}**`;
-  return `**${verb} your message ${post.where ?? ''}:**\n${quote(ledger.get(task, post.edit ?? '')?.text ?? '')}`;
+  const days = Number(it.change?.['pin']);
+  const verb = days ? `Pin for ${forDays(days)}` : 'Unpin';
+  if (post.edit === 'replied') return `**${verb}: ${post.where ?? ''}**`;
+  return `**${verb} your message${pinSpot(post.where ?? '')}:**\n${quote(ledger.get(task, post.edit ?? '')?.text ?? '')}`;
 }
 
 // Pin or unpin a message, everywhere it went.
@@ -1046,14 +1150,14 @@ async function applyPin(task: Task, it: Item, post: Post): Promise<void> {
     ledger.move(task, it, 'failed', `couldn't ${word} the message ${its}: ${why}`.slice(0, 300));
     return;
   }
-  const done = days ? `Pinned for ${days} day(s)` : 'Unpinned';
-  await note({ ...(await conversations.aim(task, 'owner')), line: `:pushpin: ${done}: ${its}` });
-  ledger.move(task, it, 'sent', `${done}: ${its}`, { where: its });
+  const done = `${days ? `Pinned for ${forDays(days)}` : 'Unpinned'}${pinSpot(its)}`;
+  await note({ ...(await conversations.aim(task, 'owner')), line: `:pushpin: ${done}` });
+  ledger.move(task, it, 'sent', done, { where: its });
   COMP.sent({
     source: 'post',
     task: keyOf(task),
     to: its,
-    title: `${done}: ${its}`,
+    title: done,
     text: ledger.get(task, post.edit ?? '')?.text ?? '',
     link: '',
     channel: post.channel ?? '',
