@@ -62,9 +62,16 @@ bytes of a file, how text is formatted) does not go to a phone: a phone is for w
 The kit README's line `Phone QA: <here or environment>` says what worked (`here`: the kit's `phone/`); among linked
 machines try that one first, and look again when it doesn't answer or has no emulator. Write the line when a place works.
 
-Exit 3, 4 or 5 from the kit, a kit that failed twice or "no emulator" moves the group to the next place at once. When the
-kit's phone ran, only what it can't show goes further. With no place left, do what can be done here and mark the rest
-"not run", with why.
+A real phone here comes first, and the others only stand in for it. When the kit's README gives its own order, follow that;
+else:
+
+- **Busy (exit 4):** wait for it, up to 20 minutes more. Then one group at a time may run on the next place beside it.
+- **Not reachable (exit 5), or the kit failed twice:** try once more after 2 minutes, then the next place; say so in qa.md.
+- **Needs a native build (exit 3):** make it as the kit's README says and run the claims on the phone. When it says nothing
+  about builds, the next place.
+
+"No emulator" moves the group on at once. When the kit's phone ran, only what it can't show goes further. With no place left,
+do what can be done here and mark the rest "not run", with why.
 
 ## When
 
