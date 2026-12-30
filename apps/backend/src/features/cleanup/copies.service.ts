@@ -213,15 +213,15 @@ export class CleanupCopiesService extends Context.Service<CleanupCopiesService, 
           const before = old.filter((f) => f.said === chat.said && !out.has(f));
           if (!before.length) continue;
           const holds = new Set<number | bigint>();
-          let titled = false;
+          const titles = new Set<unknown>();
           yield* eachLine(folder, `${chat.session}.jsonl`, (line) => {
             const row = rowOf(line); // undefined for a line being written right now
             const said = row && saidOf(row);
             if (said !== undefined) holds.add(said);
-            titled ||= row?.['type'] === 'custom-title' && row['customTitle'] === COPY_TITLE;
+            if (row?.['type'] === 'custom-title') titles.add(row['customTitle']);
             return true;
           });
-          if (!titled) continue; // a fork the person made
+          if (!titles.has(COPY_TITLE)) continue; // a fork the person made
           for (const f of before) {
             let waiting = 0;
             const whole = yield* eachLine(folder, `${f.session}.jsonl`, (line) => {
