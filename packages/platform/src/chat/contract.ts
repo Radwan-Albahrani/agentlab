@@ -231,7 +231,8 @@ export interface Transport {
   tick(channel: string, ts: string, line: string): Promise<number>;
   noteOnly(channel: string, thread: string | null, line: string): Promise<string | null>;
   // The turn the message (channel, ts) started is over with this outcome, and `md`, a line the companion wrote (never the
-  // agent's words; '' for none): Telegram guest mode closes the one reply to the mention with it; nothing elsewhere.
+  // agent's words; '' for none): Telegram guest mode closes the one reply to the mention with it. 'decided': what
+  // still waited for the owner after the turn no longer does (ts: the thread); WhatsApp's status message says done.
   turnEnded(channel: string, ts: string, md: string, outcome: string): Promise<void>;
   react(channel: string, ts: string, emoji: string, remove?: boolean): Promise<void>;
   reactDone(channel: string, ts: string): Promise<void>; // a finished ask's mark: the 👀 taken off, or a mark of its own

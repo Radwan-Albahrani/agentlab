@@ -2012,7 +2012,7 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
 
   // A turn's thinking line closes: in the self chat as it says; a call's status message says DONE, or IN_T3 for the
   // owner's own call taken over in T3 (one still due is never sent), unless the turn waits for the owner (it then
-  // keeps saying how long, as if still working).
+  // keeps saying how long, as if still working, until the owner decided: turnEnded).
   tick(): Promise<number> {
     return Promise.resolve(0);
   }
@@ -2093,8 +2093,9 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
     return false;
   }
 
-  turnEnded(): Promise<void> {
-    return Promise.resolve();
+  // Only once what waited for the owner is decided: until then the call's status message goes on as if working (endLine).
+  async turnEnded(channel: string, thread: string, _md: string, outcome: string): Promise<void> {
+    if (outcome === 'decided') await this.statusDone(channel, thread);
   }
 
   // The turn this message started is over: the 👀 comes off.

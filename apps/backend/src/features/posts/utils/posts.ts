@@ -314,17 +314,19 @@ function direct(
 
 // '#general', 'Ali by DM' or, on another app than the task's, 'Idris Haddad on WhatsApp' (mentions and a channel link in
 // Markdown).
-export function where(post: Post, md = false): string {
+// md: as mentions and links, for a card on `on` (someone on another app is named instead: a mention there is only an id).
+export function where(post: Post, md = false, on?: ChatApp): string {
+  const linked = (id: string): boolean => md && (!on || chat.appOf(id) === on);
   if (post.edit !== undefined) return post.where ?? '';
   if (post.to?.length) {
-    const who = post.to.map((u) => (md ? chat.mention(u) : chat.name(u))).join(', ');
+    const who = post.to.map((u) => (linked(u) ? chat.mention(u) : chat.name(u))).join(', ');
     const how = post.via ? ` (${VIA_WORDS[post.via]})` : '';
     return post.app ? `${who} on ${chat.appLabel(post.app)}${how}` : `${who} by DM`;
   }
   if (post.thread && !post.channel) return 'the thread';
   const ch = post.channel ?? '';
   if (post.poll && polls.native(ch)) return polls.placeName(ch);
-  const ref = md ? chat.channelRef(ch) : `#${chat.channelName(ch) || ch}`;
+  const ref = linked(ch) ? chat.channelRef(ch) : `#${chat.channelName(ch) || ch}`;
   return post.thread ? `a thread in ${ref}` : ref;
 }
 
@@ -389,7 +391,7 @@ function pollOf(raw: unknown, max: number): [PollSpec | null, string] {
 // The names a message to people is written to.
 function namesOf(it: Item): string[] {
   const raw = it.raw_to;
-  return Array.isArray(raw) ? raw.map(String) : [it.label ?? ''];
+  return Array.isArray(raw) ? raw.map(String) : [str(raw ?? it.label ?? '')];
 }
 
 // The owner wrote to a name on one app in a task about a person of a like name on another: the list is told they may be
@@ -602,11 +604,11 @@ export function fromOwn(post: Post): string {
 }
 
 // The preview of a post (files: the paths that go with it).
-export function previewMd(post: Post, files: readonly string[] = []): string {
+export function previewMd(post: Post, files: readonly string[] = [], on?: ChatApp): string {
   if (post.edit) return `**Edit your message ${post.where ?? ''} to:**\n${quote(post.text ?? '')}`;
   const card = post.share?.kind === 'contact' ? post.share.name : '';
-  const whom = post.to?.length ? `with ${where(post, true)}` : card ? chat.via(post.channel ?? '') : '';
-  const head = card ? `Share ${card}'s number ${whom}` : `To ${where(post, true)}`;
+  const whom = post.to?.length ? `with ${where(post, true, on)}` : card ? chat.via(post.channel ?? '') : '';
+  const head = card ? `Share ${card}'s number ${whom}` : `To ${where(post, true, on)}`;
   let md = `**${head}${fromOwn(post)}:**${post.text ? `\n${quote(post.text)}` : ''}`;
   if (post.share) md += `\n${shareLine(post.share)}`;
   if (files.length) md += `\n_With ${attachments.described(files)}_`;
@@ -649,7 +651,10 @@ export async function offer(task: Task, it: Item): Promise<void> {
   }
   const card = needsOk(share, post.channel);
   it.post = post;
-  if (it.kind === 'message' && it.to === 'people') noteSeen(namesOf(it), find);
+  if (it.kind === 'message' && it.to === 'people') {
+    noteSeen(namesOf(it), find);
+    if (post.to?.length) it.label = post.to.map((u) => chat.name(u)).join(', '); // whom it found, not what the agent wrote
+  }
   // the owner's task's own channel goes at once, unless a routing rule asked for every post to wait (preview true)
   const here =
     inChannel(task) &&
@@ -750,11 +755,12 @@ function asks(it: Item, post: Post): Asks {
 // The preview card, in the owner's private chat only, whose buttons decide what becomes of the item.
 async function preview(task: Task, it: Item, post: Post): Promise<void> {
   const says = asks(it, post);
+  const to = await notices.place('approval', task);
   const shown = deletes(it)
     ? deletionMd(task, post)
     : pins(it)
       ? pinMd(task, it, post)
-      : previewMd(post, attachments.ready(it));
+      : previewMd(post, attachments.ready(it), chat.appOf(to.channel));
   let md = `:outbox_tray: ${shown}`;
   const held = attachments.held(it);
   if (held) md += `\n:no_entry: Held back: ${held}`;
@@ -764,7 +770,6 @@ async function preview(task: Task, it: Item, post: Post): Promise<void> {
     if (grants.offers(task, it, post))
       md += ` A yes also lets this chat keep updating ${chat.name(post.to?.[0] ?? '')} without asking.`;
   }
-  const to = await notices.place('approval', task);
   const k = keyOf(task);
   const card = await sendOut({
     source: 'notice',

@@ -9,6 +9,7 @@ import type { bridgeClient as t3 } from '@/features/chats/index.ts';
 import * as attachments from './attachments.ts';
 import { now } from '@/core/utils/clock.ts';
 import { COMP, cases, config, conversations, log, notices, posts } from './host.ts';
+import { later } from './later.ts';
 import * as ledger from './ledger.ts';
 import * as machine from './lifecycle.ts';
 import {
@@ -81,6 +82,19 @@ export async function closeLine(task: Task, end: string): Promise<void> {
   }
   task.line = null;
 }
+
+// What waited for the owner once the turn was over is decided: a call's status that kept saying it works says it is done.
+export async function waitOver(task: Task): Promise<void> {
+  const open = ledger.items(task).some((i) => ledger.OPEN.includes(i.state));
+  if (machine.running(task) || open) return;
+  const { channel, thread } = conversations.progress(task);
+  if (thread) await chat.turnEnded(channel, thread, '', 'decided');
+}
+
+ledger.onChange((task, it) => {
+  if (ledger.OPEN.includes(it.state) || !it.history.some(([state]) => state === 'awaiting_owner')) return;
+  later('status after a decision', () => waitOver(task));
+});
 
 export function sentToColleague(task: Task): boolean {
   return ledger
