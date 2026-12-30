@@ -32,6 +32,7 @@ type eventHistoryRequest struct {
 	AnchorID   string `json:"anchor_id"`
 	AnchorTime int64  `json:"anchor_time"`
 	AnchorMine bool   `json:"anchor_from_me"`
+	Creator    string `json:"creator"` // who sent the event, when known
 }
 
 // The routes of WhatsApp's events: send one, change or cancel one, read one, and ask the phone for one's history.
@@ -147,7 +148,8 @@ func (controller *Send) GetEvent(c fiber.Ctx) error {
 	return eventSuccess(c, "Event", record)
 }
 
-// EventHistory asks the phone for the messages before one that is known, which carry events with their answers.
+// EventHistory asks the phone for the event itself, and for the messages before one that is known: whichever it answers
+// carries the event with its answers.
 func (controller *Send) EventHistory(c fiber.Ctx) error {
 	var request eventHistoryRequest
 	utils.PanicIfNeeded(c.Bind().Body(&request))
@@ -159,6 +161,11 @@ func (controller *Send) EventHistory(c fiber.Ctx) error {
 		MessageSource: types.MessageSource{Chat: to, IsFromMe: request.AnchorMine},
 		ID:            request.AnchorID,
 		Timestamp:     time.Unix(request.AnchorTime, 0),
+	}
+	if creator, err := types.ParseJID(request.Creator); err == nil && creator.User != "" {
+		again := client.BuildUnavailableMessageRequest(to, creator.ToNonAD(), c.Params("message_id"))
+		_, err = client.SendPeerMessage(ctx, again)
+		utils.PanicIfNeeded(err)
 	}
 	_, err := client.SendPeerMessage(ctx, client.BuildHistorySyncRequest(anchor, 50))
 	utils.PanicIfNeeded(err)

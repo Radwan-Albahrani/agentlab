@@ -154,6 +154,10 @@ func Capture(ctx context.Context, client *whatsmeow.Client, evt *events.Message)
 	msg := unwrap(evt.Message)
 	chat := Phone(ctx, client, evt.Info.Chat)
 	if made := msg.GetEventMessage(); made != nil {
+		if evt.SourceWebMsg != nil { // the phone sent it again, with the answers it knows
+			CaptureHistory(ctx, client, evt.Info.Chat, evt.SourceWebMsg)
+			return &Update{EventID: evt.Info.ID}
+		}
 		put(client, Record{
 			ID: evt.Info.ID, Chat: chat, Creator: Phone(ctx, client, evt.Info.Sender),
 			FromMe: evt.Info.IsFromMe, Event: FromMessage(made), Complete: true,
@@ -227,7 +231,8 @@ func unwrap(m *waE2E.Message) *waE2E.Message {
 	return m
 }
 
-// CaptureHistory keeps an event the phone sent from its history, with the answers it had already read.
+// CaptureHistory keeps an event the phone sent from its history, with the answers it had already read. With none, there
+// may be some it did not say.
 func CaptureHistory(ctx context.Context, client *whatsmeow.Client, chat types.JID, msg *waWeb.WebMessageInfo) {
 	made := unwrap(msg.GetMessage()).GetEventMessage()
 	id := msg.GetKey().GetID()
@@ -249,7 +254,7 @@ func CaptureHistory(ctx context.Context, client *whatsmeow.Client, chat types.JI
 	creator := sender(key.GetFromMe(), firstOf(key.GetParticipant(), msg.GetParticipant()), chat.String())
 	put(client, Record{
 		ID: id, Chat: Phone(ctx, client, chat), Creator: Phone(ctx, client, creator),
-		FromMe: key.GetFromMe(), Event: FromMessage(made), Complete: true,
+		FromMe: key.GetFromMe(), Event: FromMessage(made), Complete: len(msg.GetEventResponses()) > 0,
 	})
 	for _, r := range msg.GetEventResponses() {
 		by := r.GetEventResponseMessageKey()

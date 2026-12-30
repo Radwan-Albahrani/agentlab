@@ -135,8 +135,9 @@ test("answers missing are asked of the phone, and what can't be had is said to b
     replied_to_sender: FRIEND,
     quoted_event: { id: 'EVT2', event: KEPT },
   });
-  expect(gowa.of('/event/EVT2/history')).toHaveLength(1);
+  expect(gowa.of('/event/EVT2/history')).toMatchObject([{ phone: GROUP, creator: FRIEND }]);
   expect(log.started[0]?.[2]).toContain('Some answers may be missing');
+  expect(log.started[0]?.[2]).toContain('Going (1): Alex Rivera'); // who made it is going, as WhatsApp shows
 });
 
 test('an answer to an event and a change of one are no messages and no calls', async () => {

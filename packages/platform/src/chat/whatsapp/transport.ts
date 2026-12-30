@@ -2403,6 +2403,7 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
       anchor_id: call.id,
       anchor_time: Math.floor(call.at / 1000),
       anchor_from_me: call.user === this.meta.owner,
+      ...(call.replied?.id === id && call.replied.from ? { creator: call.replied.from } : {}),
     };
     try {
       await this.call('POST', '/event/{id}/history', { body, ids: { id } });
