@@ -1,8 +1,9 @@
 #!/bin/bash
 # Prints the address of a test browser that stays open for the agent's scripts, starting it when it is off: scripts connect
 # to it (Playwright: chromium.connectOverCDP) and open a context of their own, which costs far less than a Chrome each.
-# `qa-browser run <command>` runs a script with that address in QA_BROWSER, once one of the QA_BROWSER_SLOTS is free: more
-# scripts at once than the machine can draw pages for makes every one of them slower, and their waits time out.
+# A Playwright server keeps that Chrome where it can (qa-server.ts): chromium.connect to it is much faster.
+# `qa-browser run <command>` runs a script with those addresses in QA_BROWSER_SERVER and QA_BROWSER, once one of the
+# QA_BROWSER_SLOTS is free: more scripts at once than the machine can draw pages for slows them all, and waits time out.
 # Each slot has a Chrome of its own, kept for the next script: Playwright follows every page of the Chrome it connects to,
 # so scripts that share one do the work of each other's pages too.
 # Scripts get a slot in the order they came. Up to QA_BROWSER_MAX run while processors sit idle: many scripts mostly wait.
@@ -17,6 +18,43 @@ first=9333
 [[ "${AGENT_REVIEW:-}" != 1 ]] || first=9353
 PORT=${QA_BROWSER_PORT:-${first}}
 up() { curl -fs -m 2 -o /dev/null "http://127.0.0.1:$1/json/version"; }
+lib=${QA_BROWSER_LIB:-$(dirname "$(readlink -f "$0")")/../lib/agentlab}
+chrome=/opt/google/chrome/chrome
+# T3 stops what a chat left listening once that chat ends, found by its T3CODE_THREAD_ID or, in a
+# Claude chat, T3CODE_CLAUDE_CLI: this one serves them all.
+apart=(env -u T3CODE_THREAD_ID -u T3CODE_CLAUDE_CLI setsid)
+# The flags are the ones Playwright starts its own with, so pages that are not in front run at full speed.
+flags=(--headless=new --no-sandbox --no-first-run --no-default-browser-check
+  --disable-dev-shm-usage --disable-extensions --disable-background-networking --disable-component-update
+  --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding
+  --disable-back-forward-cache '--disable-features=Translate,PaintHolding' --mute-audio --hide-scrollbars
+  --enable-unsafe-swiftshader)
+
+# Chrome on this port kept by a Playwright server (qa-server.ts), whose address is then in the .server file.
+served_on() {
+  local port=$1 folder=/tmp/qa-browser-$1 server
+  rm -rf "${folder}" "${folder}.server"
+  mkdir -p "${folder}"
+  TMPDIR=${folder} "${apart[@]}" node "${lib}/qa-server.ts" "${folder}" "${chrome}" "${flags[@]}" \
+    --remote-debugging-port="${port}" >>"${HOME}/logs/qa-browser-${port}.log" 2>&1 7>&- 8>&- 9>&- &
+  server=$!
+  for _ in {1..80}; do
+    if [[ -s "${folder}.server" ]] && up "${port}"; then
+      # a server opens no tab, and older scripts take the first one
+      curl -fs -m 2 -o /dev/null -X PUT "http://127.0.0.1:${port}/json/new?about:blank"
+      return 0
+    fi
+    kill -0 "${server}" 2>/dev/null || break
+    sleep 0.25
+  done
+  # its Chrome ends with it
+  kill "${server}" 2>/dev/null
+  for _ in {1..20}; do kill -0 "${server}" 2>/dev/null || break; sleep 0.1; done
+  kill -9 -- "-${server}" 2>/dev/null
+  for _ in {1..20}; do up "${port}" || break; sleep 0.1; done
+  rm -rf "${folder}" "${folder}.server"
+  return 1
+}
 
 # Chrome on this port, started when it is off. It holds none of the locks: it outlives the script.
 chrome_on() {
@@ -24,16 +62,14 @@ chrome_on() {
   exec 9>"/tmp/qa-browser-${port}.lock"
   flock 9
   if ! up "${port}"; then
-    # T3 stops what a chat left listening once that chat ends, found by its T3CODE_THREAD_ID or, in a
-    # Claude chat, T3CODE_CLAUDE_CLI: this one serves them all.
-    # The flags are the ones Playwright starts its own with, so pages that are not in front run at full speed.
-    env -u T3CODE_THREAD_ID -u T3CODE_CLAUDE_CLI setsid /opt/google/chrome/chrome --headless=new --no-sandbox --no-first-run --no-default-browser-check \
-      --disable-dev-shm-usage --disable-extensions --disable-background-networking --disable-component-update \
-      --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding \
-      --disable-back-forward-cache --disable-features=Translate,PaintHolding --mute-audio --hide-scrollbars \
-      --enable-unsafe-swiftshader --remote-debugging-port="${port}" --user-data-dir="/tmp/qa-browser-${port}" \
-      about:blank >"${HOME}/logs/qa-browser-${port}.log" 2>&1 7>&- 8>&- 9>&- &
-    for _ in {1..60}; do up "${port}" && break; sleep 0.25; done
+    : >"${HOME}/logs/qa-browser-${port}.log"
+    if [[ -n "${QA_BROWSER_DIRECT:-}" ]] || ! served_on "${port}"; then
+      [[ -n "${QA_BROWSER_DIRECT:-}" ]] ||
+        echo "qa-browser: no browser server (see ~/logs/qa-browser-${port}.log), so scripts use the debugging port" >&2
+      "${apart[@]}" "${chrome}" "${flags[@]}" --remote-debugging-port="${port}" --user-data-dir="/tmp/qa-browser-${port}" \
+        about:blank >>"${HOME}/logs/qa-browser-${port}.log" 2>&1 7>&- 8>&- 9>&- &
+      for _ in {1..60}; do up "${port}" && break; sleep 0.25; done
+    fi
   fi
   up "${port}" || { echo "qa-browser: Chrome did not start, see ~/logs/qa-browser-${port}.log" >&2; exit 1; }
   exec 9>&-
@@ -57,7 +93,7 @@ if [[ "${mode}" == check ]]; then
   mode=page limit=600
   set -- "check-$(cksum <<<"${file}" | cut -d' ' -f1)" --check "${file}" "${@:2}"
 fi
-[[ "${mode}" == run ]] || set -- node "${QA_BROWSER_LIB:-${QA_BROWSER_SELF%/*}/../lib/agentlab}/qa-${mode}.ts" "$@"
+[[ "${mode}" == run ]] || set -- node "${lib}/qa-${mode}.ts" "$@"
 [[ $# -gt 0 ]] || { echo "usage: qa-browser [run <command> | check <file> | page <name> | shots <plan.json>]" >&2; exit 2; }
 page_ended() { echo "qa-browser: the step ran over ${limit} s, so its page was closed. Send small steps." >&2; }
 [[ "${mode}" != shots ]] || limit=900 # a big plan is many pages, each loaded once
@@ -94,6 +130,11 @@ while :; do
       ((SECONDS - since < 5)) || echo "qa-browser: waited $((SECONDS - since)) s for one of ${slots} slots" >&2
       port=$((PORT + n - 1))
       [[ "${mode}" == page ]] || chrome_on "${port}" # a page has its own
+      unset QA_BROWSER_SERVER
+      if [[ "${mode}" != page && -s "/tmp/qa-browser-${port}.server" ]]; then
+        QA_BROWSER_SERVER=$(<"/tmp/qa-browser-${port}.server")
+        export QA_BROWSER_SERVER
+      fi
       # the command holds the slot until it ends
       QA_BROWSER=http://127.0.0.1:${port} timeout --foreground -k 5 "${limit}" "$@" <&0 &
       child=$!

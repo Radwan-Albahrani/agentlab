@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { availableParallelism, homedir, loadavg } from 'node:os';
 import { join, resolve } from 'node:path';
+import { connect } from './qa-connect.ts';
 import {
   blocked,
   HELP,
@@ -26,7 +27,12 @@ async function main(file: string): Promise<void> {
   mkdirSync(out, { recursive: true });
   const require = createRequire(join(homedir(), '.bun/install/global/node_modules/'));
   const playwright = require('playwright') as { chromium: typeof chromium };
-  const browser = await playwright.chromium.connectOverCDP(process.env['QA_BROWSER'] ?? '');
+  const { browser, told } = await connect(
+    playwright,
+    process.env['QA_BROWSER'] ?? '',
+    process.env['QA_BROWSER_SERVER'],
+  );
+  if (told) console.error(told);
   const since = Date.now();
   const shots: Shot[] = [];
   const contexts: BrowserContext[] = [];

@@ -45,7 +45,8 @@ describe('the shared test browser', () => {
   });
   afterEach(() => {
     rmSync(home, { recursive: true, force: true });
-    for (const name of readdirSync('/tmp')) if (name.startsWith(`qa-browser-${port / 100}`)) rmSync(join('/tmp', name));
+    for (const name of readdirSync('/tmp'))
+      if (name.startsWith(`qa-browser-${port / 100}`)) rmSync(join('/tmp', name), { recursive: true });
   });
 
   test("a review's scripts get Chromes of their own", () => {
@@ -65,9 +66,62 @@ describe('the shared test browser', () => {
   });
 
   test('it is started without what T3 finds the programs of an ended chat by', () => {
-    expect(readFileSync(join(IMAGE, 'qa-browser'), 'utf8')).toContain(
-      'env -u T3CODE_THREAD_ID -u T3CODE_CLAUDE_CLI setsid /opt/google/chrome/chrome',
+    const text = readFileSync(join(IMAGE, 'qa-browser'), 'utf8');
+    expect(text).toContain('apart=(env -u T3CODE_THREAD_ID -u T3CODE_CLAUDE_CLI setsid)');
+    expect(text.match(/"\$\{apart\[@\]\}" /g)).toHaveLength(2); // the server, and Chrome by itself
+  });
+
+  // Chrome is up once something has made `up`; node is the one that runs the tests
+  const served = () => {
+    mkdirSync(join(home, 'logs'));
+    writeFileSync(join(home, 'node'), `#!/bin/sh\nexec ${process.execPath} "$@"\n`, { mode: 0o755 });
+    const env = { ...browser(home), QA_BROWSER_LIB: IMAGE, QA_BROWSER_SERVER: 'ws://inherited' };
+    writeFileSync(join(home, 'curl'), `#!/bin/sh\ntest -e ${home}/up\n`, { mode: 0o755 }); // over the one of browser()
+    const say = 'echo "${QA_BROWSER_SERVER:-none} $QA_BROWSER"';
+    const run = () => Bun.spawnSync([join(IMAGE, 'qa-browser'), 'run', 'sh', '-c', say], { env, timeout: 20_000 });
+    return { env, run };
+  };
+
+  test('Chrome is kept by a server, whose address a script gets beside the debugging port', () => {
+    const playwright = join(home, '.bun/install/global/node_modules/playwright');
+    mkdirSync(playwright, { recursive: true });
+    // a server that says how it was asked to start, and stays until the test's folder is gone
+    writeFileSync(
+      join(playwright, 'index.js'),
+      `const fs = require('fs'); exports.chromium = { launchServer: async (o) => {
+        fs.appendFileSync('${home}/launches', JSON.stringify(o) + '\\n'); fs.writeFileSync('${home}/up', '');
+        const stay = setInterval(() => fs.existsSync('${home}') || process.exit(0), 50);
+        return { wsEndpoint: () => 'ws://127.0.0.1:1/random', on: () => {} };
+      } };`,
     );
+    const { run } = served();
+    const address = `ws://127.0.0.1:1/random http://127.0.0.1:${port}\n`;
+    expect([run().stdout.toString(), run().stdout.toString()]).toEqual([address, address]);
+    const launches = readFileSync(join(home, 'launches'), 'utf8').trim().split('\n');
+    expect(launches).toHaveLength(1); // the next script uses the same one
+    const asked = JSON.parse(launches[0] ?? '') as { executablePath: string; host: string; args: string[] };
+    expect(asked).toMatchObject({ executablePath: '/opt/google/chrome/chrome', host: '127.0.0.1' });
+    expect(asked.args).toContain(`--remote-debugging-port=${port}`);
+  });
+
+  test('where the server does not start, Chrome is started by itself and one line says so', () => {
+    const { env } = served();
+    const playwright = join(home, '.bun/install/global/node_modules/playwright');
+    mkdirSync(playwright, { recursive: true });
+    writeFileSync(
+      join(playwright, 'index.js'),
+      `exports.chromium = { launchServer: async () => { throw new Error() } };`,
+    );
+    const script = join(home, 'qa-browser');
+    const chrome = join(home, 'chrome');
+    writeFileSync(chrome, `#!/bin/sh\ntouch ${home}/up\n`, { mode: 0o755 });
+    const text = readFileSync(join(IMAGE, 'qa-browser'), 'utf8');
+    writeFileSync(script, text.replace('/opt/google/chrome/chrome', chrome), { mode: 0o755 });
+    const p = Bun.spawnSync([script, 'run', 'sh', '-c', 'echo "${QA_BROWSER_SERVER:-none}"'], { env, timeout: 20_000 });
+    expect(p.stdout.toString()).toBe('none\n');
+    const said = p.stderr.toString().trim();
+    expect(said).toStartWith('qa-browser: no browser server (see ~/logs/qa-browser-');
+    expect(said).not.toContain('\n');
   });
 
   test('scripts take turns on its slots, each with the address of its slot’s own Chrome', () => {
@@ -205,6 +259,7 @@ exec /usr/bin/awk "$@"
     expect(lines(refused)).toEqual(['refused']);
     expect(refused.stderr.toString()).toContain('qa-browser run node');
     expect(lines(at(`${wrapper} --headless=new --remote-debugging-port=9`))).toEqual(['started']); // the shared one
+    expect(lines(at(`${own} --remote-debugging-port=9`))).toEqual(['started']); // and kept by a server
     expect(lines(at(own, { TEST_WORKER_INDEX: '0' }))).toEqual(['started']); // Playwright's test runner
   });
 

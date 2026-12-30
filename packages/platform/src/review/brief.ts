@@ -472,7 +472,8 @@ for word in the first message of every QA child: a child sees only what you send
    - \`qa-browser page <name>\` keeps one page open and runs steps on it. It is for finding out how something works or why a
      check fails, a few steps, never for going through claims: it takes 15 steps and then refuses. End it when you are done.
    - \`qa-browser run node <script>\` is only for what neither can do: many people at once, a load repeated to measure it. It
-     gives the script the address of an open Chrome in QA_BROWSER (chromium.connectOverCDP) and is ended after 2 minutes.
+     gives the script an open Chrome, faster over chromium.connect(QA_BROWSER_SERVER) when that is set, else
+     chromium.connectOverCDP(QA_BROWSER), and is ended after 2 minutes.
      Never launch a browser of your own: a few of them stall the machine for everyone, and a fourth is refused.
    - The clock of these pages runs faster than the real one, so animations and debounces pass quickly, and waitForTimeout
      ends as soon as the page has nothing left to do. Clicks, taps, keys, camera moves and looking end up the same. Only a claim
