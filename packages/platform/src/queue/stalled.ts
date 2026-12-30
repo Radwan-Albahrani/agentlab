@@ -21,8 +21,8 @@ export function failedStalled(job: Job): boolean {
 }
 
 // What a job whose worker went away has left to do:
-//  - `continues`: its work runs elsewhere (a T3 turn the agent runs, a chat it opened) and the job only waits for it, so a
-//    restart is never a failure of the job: it goes back in line however often its worker went away;
+//  - `continues`: its work runs elsewhere (a T3 turn the agent runs, a chat it opened) or carries on from what it already
+//    did (a cleanup), so a restart is never a failure of the job: it goes back in line however often its worker went away;
 //  - `again`: it starts over from its own checkpoints, as many times as it has attempts (a stall is never a try of its
 //    own, but a job that takes its worker down every time still ends failed);
 //  - `lost`: what it was about is gone, so it stays failed.

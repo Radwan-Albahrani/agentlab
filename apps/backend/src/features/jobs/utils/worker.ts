@@ -213,11 +213,18 @@ export function handlers(host: Host, env: WorkerEnv, run: RunApi): Handler[] {
       const [ok, message] = await requestJobRun(host, run, job, data.agent, data.request, data.legacy);
       return { ok, message };
     }),
-    handle(janitorJob, async (data, job) =>
-      cleanup(job, false, () => inChild(host, run, env, ['janitor', '--why', data.why], JANITOR_MS, job)),
+    // a cleanup goes on where it was (what it removed stays removed), so a restart is never its failure
+    handle(
+      janitorJob,
+      async (data, job) =>
+        cleanup(job, false, () => inChild(host, run, env, ['janitor', '--why', data.why], JANITOR_MS, job)),
+      () => 'continues',
     ),
-    handle(janitorPreviewJob, async (_data, job) =>
-      cleanup(job, true, () => inChild(host, run, env, ['janitor', '--dry', '--why', 'preview'], JANITOR_MS, job)),
+    handle(
+      janitorPreviewJob,
+      async (_data, job) =>
+        cleanup(job, true, () => inChild(host, run, env, ['janitor', '--dry', '--why', 'preview'], JANITOR_MS, job)),
+      () => 'continues',
     ),
     // a job started while another one's run is in flight (a deploy, the schedule, the hub) joins that run and ends
     handle(depsJob, async (_data, job) => {

@@ -2,12 +2,12 @@
 // schedules that follow the cluster, a manage job from the hub's call to agentctl's answer, and its state on the API.
 import { afterAll, describe, expect, test } from 'bun:test';
 import { appendFileSync, writeFileSync } from 'node:fs';
-import { connection, queueOf, workerOf } from '@agentlab/platform/queue';
+import { connection, queueOf, recoverStalled, resumeOf, STALLED, workerOf } from '@agentlab/platform/queue';
 import type { Queue, Worker } from 'bullmq';
 import { Effect } from 'effect';
 import { hostApp, watchRuntime } from '#backend/src/entry/host.ts';
 import { CHORES, HOST, NETWORK, REQUESTS } from '#backend/src/features/jobs/utils/defs.ts';
-import { enqueueOf, newId, type Queues } from '#backend/src/features/jobs/utils/enqueue.ts';
+import { clearFailedOnStart, enqueueOf, newId, type Queues } from '#backend/src/features/jobs/utils/enqueue.ts';
 import { listSchedules, previewCleanup, runNow, syncSchedules } from '#backend/src/features/jobs/utils/schedules.ts';
 import { fakeHost, handlers, type Fake } from '#tests/backend/support/host/helpers.ts';
 
@@ -175,6 +175,67 @@ describe.skipIf(!socket)('on Valkey', () => {
     expect(await states(q, first.id, next.id)).toEqual(['completed', 'completed']);
     expect(worker.runs.map((r) => r.cmd)).toEqual(['janitor --why disk at 80%', 'janitor --why disk at 90%']);
     expect(worker.most()).toBe(1);
+    await open.pop()?.close();
+  });
+
+  // A cleanup added and failed for `reason`, as BullMQ leaves one whose worker kept going away.
+  async function failedCleanup(q: Queues, reason: string): Promise<string> {
+    const job = await q[CHORES].add('janitor', { why: 'WSL disk at 80%' }, { attempts: 1 });
+    const breaks = handlers(fakeHost().host)
+      .filter((h) => h.def.name === 'janitor')
+      .map((h) => ({ def: h.def, run: () => Promise.reject(new Error(reason)) }));
+    const worker = workerOf(CHORES, breaks, connection(socket));
+    await until(
+      () => job.getState(),
+      (s) => s === 'failed',
+    );
+    await worker.close();
+    return job.id ?? '';
+  }
+
+  test('a cleanup stopped by restarts goes back in line however often', async () => {
+    const q = await queues();
+    const id = await failedCleanup(q, STALLED);
+    const resume = resumeOf(handlers(fakeHost().host));
+    for (let restart = 0; restart < 4; restart += 1) {
+      expect(await recoverStalled(q[CHORES], resume)).toEqual([id]);
+      const job = await q[CHORES].getJob(id);
+      expect(await job?.getState()).toBe('waiting');
+      const dies = workerOf(
+        CHORES,
+        handlers(fakeHost().host)
+          .filter((h) => h.def.name === 'janitor')
+          .map((h) => ({ def: h.def, run: () => Promise.reject(new Error(STALLED)) })),
+        connection(socket),
+      );
+      await until(
+        async () => (await q[CHORES].getJob(id))?.getState(),
+        (s) => s === 'failed',
+      );
+      await dies.close();
+    }
+  });
+
+  test('an old failed cleanup is gone once a later one is asked for or runs', async () => {
+    const q = await queues();
+    await failedCleanup(q, 'it broke');
+    await enqueueOf(q).janitor('disk at 90%');
+    expect(await q[CHORES].getFailed()).toEqual([]);
+    await q[CHORES].obliterate({ force: true });
+    await failedCleanup(q, 'it broke');
+    const fake = fakeHost();
+    const worker = cleaner(fake);
+    const running = open.at(-1) as Worker;
+    clearFailedOnStart(running, q[CHORES]);
+    await q[CHORES].add('janitor', { why: 'scheduled' });
+    await started(worker, 1);
+    expect(
+      await until(
+        () => q[CHORES].getFailed(),
+        (f) => !f.length,
+      ),
+    ).toEqual([]);
+    worker.runs[0]?.end();
     await open.pop()?.close();
   });
 

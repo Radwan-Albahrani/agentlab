@@ -1962,7 +1962,8 @@ The host programs run on Bun from the current release (`/opt/agentlab/releases/c
 | `deps-upgrade`    | daily: the workspace's packages, Bun and the third-party pins in `versions.json` (every stack's images, the agent image's base and tools) moved to versions at least 7 days old, from the deployed release plus the accepted upgrades, tested on this machine (install, typecheck and the tests the change affects, one app or package at a time, capped; a red test is rerun with and without the upgrade before anything is held), kept only when that passes (the next `update` builds a release with them; see Staying up to date); not scheduled with `updates.deps = "off"` |
 
 **One cleanup at a time.** A request (the schedule, a full disk, the hub's button or preview) joins the one waiting or
-running; a disk alert that arrives while one runs gets one more after it. Sharing identical package files is the slow
+running; a disk alert that arrives while one runs gets one more after it. A restart is never a cleanup's failure (it
+goes back in line however often), and a failed one is dropped once a later one is asked for or runs. Sharing identical package files is the slow
 part, so it comes last, after a trim, and is skipped for an agent where it finished in the last 6 h (a restarted run
 goes on instead of starting over). It lists the files through `sort`, which spills to disk, and holds only the files of
 one size and owner at a time.

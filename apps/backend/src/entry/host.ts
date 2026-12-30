@@ -7,7 +7,7 @@ import { CallError } from '@agentlab/core/rpc';
 import { errorText } from '@agentlab/core/text-rules';
 import { runMain } from '@agentlab/platform/io/main';
 import type { Logger } from '@agentlab/platform/log';
-import { connection, queueOf, recoverStalled, stopWorkers, workerOf } from '@agentlab/platform/queue';
+import { connection, queueOf, recoverStalled, resumeOf, stopWorkers, workerOf } from '@agentlab/platform/queue';
 import { serveJobs } from '@agentlab/platform/queue/fastify';
 import { refuse, useContracts } from '@agentlab/platform/rpc/fastify';
 import type { Worker } from 'bullmq';
@@ -42,6 +42,7 @@ import { DepsLayer, DepsService, SOURCES } from '@/features/deps/index.ts';
 import { EventsApplierController, EventsLayer, eventSink, EventsService } from '@/features/events/index.ts';
 import {
   CHORES,
+  clearFailedOnStart,
   CONCURRENCY,
   DEFS,
   enqueueOf,
@@ -236,8 +237,10 @@ const mainWatch = Effect.gen(function* watching() {
       log.error(`${w.name} ${job?.name ?? '?'} ${job?.id ?? ''} failed: ${error.message}`);
     });
   }
+  for (const w of workers) if (w.name === CHORES) clearFailedOnStart(w, queues[CHORES]);
+  const resume = resumeOf(all);
   for (const q of Object.values(queues)) {
-    const ids = yield* Effect.promise(() => recoverStalled(q)); // each re-attaches to its agentctl run, or runs again
+    const ids = yield* Effect.promise(() => recoverStalled(q, resume)); // each re-attaches to its agentctl run, or runs again
     if (ids.length) log.info(`stopped by a restart, back in line: ${ids.join(', ')}`);
   }
   const server = yield* hostApp(queues, services);

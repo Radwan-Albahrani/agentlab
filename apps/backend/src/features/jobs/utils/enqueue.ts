@@ -2,8 +2,8 @@
 // (a cleanup, a network fix) is deduplicated only while one is waiting or running.
 import { randomBytes } from 'node:crypto';
 import type { Manage } from '@agentlab/core/host';
-import { add } from '@agentlab/platform/queue';
-import type { Job, Queue } from 'bullmq';
+import { add, clearFailedRuns } from '@agentlab/platform/queue';
+import type { Job, Queue, Worker } from 'bullmq';
 import type { Enqueue, JobRef, NetworkFixData } from '@/core/host-context.ts';
 import {
   CHORES,
@@ -47,9 +47,20 @@ async function cleanups(chores: Queue): Promise<{ running: Job | undefined; wait
   };
 }
 
+// A later cleanup, under way or in line, is the retry of one that failed: the old failure asks nothing of anyone.
+const clearFailedCleanups = (chores: Queue): Promise<void> =>
+  clearFailedRuns(chores, (failed) => failed.name === janitorJob.name);
+
+export function clearFailedOnStart(worker: Worker, chores: Queue): void {
+  worker.on('active', (job) => {
+    if (job.name === janitorJob.name) clearFailedCleanups(chores).catch(() => undefined);
+  });
+}
+
 // One cleanup at a time on a host: a request joins the one waiting or running. A disk alert (`after`) that finds only a
 // running one gets one more run after it, since that one may be past the steps that would free its space.
 export async function addCleanup(chores: Queue, why: string, after: boolean): Promise<JobRef> {
+  await clearFailedCleanups(chores);
   const { running, waiting } = await cleanups(chores);
   if (waiting) return ref(waiting);
   if (running && !after) return ref(running);
