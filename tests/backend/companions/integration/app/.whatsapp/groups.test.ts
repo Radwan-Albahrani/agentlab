@@ -128,17 +128,18 @@ test("the owner's no changes nothing", async () => {
   expect(changes()).toEqual([]);
 });
 
-test("someone else's request still waits for the owner's yes", async () => {
+test("someone else can't ask for a group change, nor learn from it which groups there are", async () => {
   setSettings({ access: [FRIEND] });
   agent();
   await hear(payload('/leafy make a group with Idris', { chat: FRIEND, fromMe: false, sender: FRIEND }));
   const [, task] = onlyTask();
   gowa.calls = [];
-  await agentSends(task, [group('create', { name: 'Trip', people: ['Idris Haddad'] })]);
-  await settled();
-  expect(last(task).state).toBe('awaiting_owner');
-  expect(last(task).md).toContain('Asked by');
-  expect(last(task).card?.ch).toBe(OWNER);
+  for (const name of ['Team', 'Nope']) {
+    await agentSends(task, [group('add', { group: name, people: ['Idris Haddad'] })]);
+    await settled();
+    expect(last(task).state).toBe('refused');
+    expect(last(task).note).toBe("only the owner can ask for a group change: it wasn't asked by them");
+  }
   expect(changes()).toEqual([]);
 });
 

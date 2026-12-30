@@ -317,7 +317,7 @@ WhatsApp transport (`whatsapp/transport.ts` in `@agentlab/platform/chat`) keeps 
   contacts, so it never handles one; a card waits for the owner's yes anywhere but their self chat. On the other apps a
   location is a line with a maps link, and cards and pins are refused. A location or card someone sends is read as words,
   with the card's number only when the owner sent it;
-- a `group` item makes a WhatsApp group, adds or removes people, or renames it. Every one waits for the owner's yes, in
+- a `group` item, taken only in a turn of the owner's, makes a WhatsApp group, adds or removes people, or renames it. Every one waits for the owner's yes, in
   their own turns too, on a card that says what happens and names who. People are contacts, named as for messages. Only
   groups the owner is an admin of are changed; at most 20 people a change, names up to 25 characters (the bridge's rename
   limit) and 10 changes a day, since WhatsApp bans numbers that add people in bulk. Who was not added is said, with why;
