@@ -1,9 +1,9 @@
-// "status": which words ask for it, what the owner and a colleague are each told, and that a colleague's answer carries
-// nothing of anyone else's.
+// /status: what the owner and a colleague are each told, and that a colleague's answer carries nothing of anyone
+// else's. Which messages are the command: tasks/unit/turns.test.ts.
 import { fresh, setSettings } from '#tests/backend/support/companion/harness.ts';
-import { beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
+import { beforeEach, expect, setSystemTime, test } from 'bun:test';
 import { statusFor } from '#backend/src/features/companions/utils/status.ts';
-import { reviewing as reviews, type ReviewEntry } from '#backend/src/features/reviews/index.ts';
+import type { ReviewEntry } from '#backend/src/features/reviews/index.ts';
 import { machine, newTask, state, type Task } from '#backend/src/features/tasks/index.ts';
 
 const SAM = 'U_SAM';
@@ -61,18 +61,6 @@ function task(channel: string, ts: string, title: string, party: Task['party']):
 const running = (t: Task, by: 'colleague' | 'owner' = 'colleague'): void => {
   machine.retakeTurn(t, by, 'thread', t.party?.user ?? '');
 };
-
-describe('the word', () => {
-  test.each(['status', 'Status', 'STATUS?', '/status', 'status!!', ' status . '])('%s asks for it', (words) => {
-    expect(reviews.statusAsk(words)).toBe(true);
-  });
-  test.each(["what's the status of the login bug?", 'status of #12', 'statuses', 'status please', ''])(
-    '%s does not',
-    (words) => {
-      expect(reviews.statusAsk(words)).toBe(false);
-    },
-  );
-});
 
 test('nothing going on is one friendly line each', () => {
   expect(statusFor(null).md).toBe('All quiet: nothing is being reviewed, queued, running or waiting for you.');

@@ -6,7 +6,7 @@
 // down colleagues' asks for the PR's review until the author resumes it.
 import type { OpenPull } from '@agentlab/platform/companion';
 import { briefs } from '@/features/briefs/index.ts';
-import { chat } from '@/features/channels/index.ts';
+import { chat, commandWord } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { z } from 'zod';
 import { notStarted, run } from './batch.ts';
@@ -15,7 +15,6 @@ import { dropQueued } from './join.ts';
 import { isPaused, pause, resume } from './pause.ts';
 import { short } from './read.ts';
 import type { ReviewEntry } from './shapes.ts';
-import { statusAsk } from './status.ts';
 
 const Said = z.object({
   action: z.enum(['none', 'stop', 'pause', 'resume']),
@@ -87,7 +86,7 @@ const reply = (md: string, stopped: string[] = [], paused: string[] = []): Contr
 export async function control(user: string, text: string): Promise<Controlled | null> {
   const own = ownPulls(user);
   const words = text.trim();
-  if (!own.length || !words || statusAsk(words)) return null; // "status" is answered by code, never asked about
+  if (!own.length || !words || commandWord(words)?.name === 'status') return null; // a command, never asked about
   const now = active(own);
   const name = own[0]?.author ?? 'someone'; // their GitHub login: all the prompt needs to call them
   const going = new Set(now.map((e) => e.id ?? ''));

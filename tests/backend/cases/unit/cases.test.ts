@@ -22,6 +22,7 @@ import { join } from 'node:path';
 import { briefs } from '#backend/src/features/briefs/index.ts';
 import { chat, useSlack } from '#backend/src/features/channels/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
+import { watchChat } from '#backend/src/features/watches/index.ts';
 import type { ItemKind, ItemState } from '@agentlab/core/companion-model';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import {
@@ -625,7 +626,7 @@ test("the owner's side questions are answered on the side and start no turn", as
   await ended(t);
   const n = sent.length;
   const turn = { ...t.turn };
-  await ownerSays(t, '95.1', 'status?');
+  await ownerSays(t, '95.1', '/status');
   expect(sent).toHaveLength(n);
   expect(t.turn).toEqual(turn as typeof t.turn);
   expect(ledger.items(t).at(-1)?.to).toBe('owner');
@@ -746,14 +747,14 @@ test("the owner asking in the colleague's thread is answered in that thread", as
   expect([t.turn?.by, t.turn?.place, machine.finalGoesTo(t)]).toEqual(['owner', 'thread', 'thread']);
   expect(sent.at(-1)).toContain('what you send there, "to": "Alex", Alex reads');
   bot.messages.length = 0;
-  await tasks.followUp(t, '<@BCOMPANION> updates?', null, '60.4', 'thread');
+  await tasks.followUp(t, '<@BCOMPANION> /status', null, '60.4', 'thread');
   await settled();
   const side = posted(ALEX_DM, '60.1').filter((m) => textOf(m).includes('It is checking the stack.'));
   expect(side.length).toBeGreaterThan(0);
   expect(textOf(side)).toContain('Side answer');
   expect(posted('D_OWNER').some((m) => textOf(m).includes('Side answer'))).toBe(false);
   const owners = ledger.items(t).filter((i) => i.kind === 'in' && i.by === OWNER);
-  expect(owners.map((i) => i.text)).toEqual(['@BCOMPANION bro why is there n+1', '@BCOMPANION updates?']); // as written
+  expect(owners.map((i) => i.text)).toEqual(['@BCOMPANION bro why is there n+1', '@BCOMPANION /status']); // as written
   expect(ledger.items(t).at(-1)?.to).toBe('colleague');
   expect(ledger.items(t).at(-1)?.side).toBeTruthy();
 });
@@ -774,7 +775,7 @@ describe('a side answer where others read gets a digest without the owner privat
   test("the owner's status ask in the colleague's thread", async () => {
     const t = await aCase();
     await ended(t);
-    await tasks.followUp(t, '<@BCOMPANION> updates?', null, '60.4', 'thread');
+    await tasks.followUp(t, '<@BCOMPANION> $status', null, '60.4', 'thread');
     await settled();
     expect(digestAsks()).toEqual([true]);
   });
@@ -791,7 +792,7 @@ describe('a side answer where others read gets a digest without the owner privat
     const t = await aCase();
     await ended(t);
     if (t.case) t.case.mode = 'shared';
-    await tasks.followUp(t, 'any update?', null, '60.5', 'thread', 'U_ALEX');
+    await tasks.followUp(t, '/status', null, '60.5', 'thread', 'U_ALEX');
     await settled();
     expect(digestAsks()).toEqual([true]);
   });
@@ -799,7 +800,7 @@ describe('a side answer where others read gets a digest without the owner privat
   test('the owner asking in their private thread still gets the whole record', async () => {
     const t = await aCase();
     await ended(t);
-    await tasks.followUp(t, 'status?', null, '61.5', 'case');
+    await tasks.followUp(t, '/status', null, '61.5', 'case');
     await settled();
     expect(digestAsks()).toEqual([false]);
   });
@@ -807,7 +808,7 @@ describe('a side answer where others read gets a digest without the owner privat
 
 test('the owner asking privately is answered privately', async () => {
   const t = await aCase();
-  await tasks.followUp(t, 'status?', null, '61.5', 'case');
+  await tasks.followUp(t, '/status', null, '61.5', 'case');
   await settled();
   expect(posted('D_OWNER', t.case?.private.ts ?? '').some((m) => textOf(m).includes('It is checking the stack.'))).toBe(
     true,
@@ -905,4 +906,38 @@ test('a case in a thread syncs the whole thread, and an ask written before the t
   copy = inCopy(t);
   expect(copy).toContain('nice');
   expect(copy).toContain('"text":"@BCOMPANION"'); // each once, as written
+});
+
+describe('a command the agent hands over', () => {
+  const handed = async (t: Task, item: Json) =>
+    (receipts(await agentSends(t, [{ type: 'command', ...item }])) as Json[]).at(-1);
+
+  test("status runs for whoever asked, where they asked, with a colleague's view", async () => {
+    const t = await aCase();
+    expect(await handed(t, { name: 'status' })).toMatchObject({ type: 'command', state: 'applied' });
+    expect(textOf(posted(ALEX_DM))).toContain('Your tasks: I fixed them (running)');
+    expect(inPrivate(t)).not.toContain('Your tasks:');
+  });
+
+  test('an unknown name is refused with the names there are', async () => {
+    const t = await aCase();
+    const receipt = await handed(t, { name: 'deploy' });
+    expect(receipt).toMatchObject({ type: 'command', state: 'refused' });
+    expect(receipt?.['note']).toBe('no command "deploy": it is one of status, watch');
+  });
+
+  test('a watch takes its rest, and only from someone who may start one', async () => {
+    const start = spyOn(watchChat, 'start').mockResolvedValue();
+    const t = await aCase();
+    expect(await handed(t, { name: 'watch', rest: 'soon' })).toMatchObject({ state: 'refused' });
+    spyOn(chat, 'hasAccessIn').mockReturnValue(false);
+    const denied = await handed(t, { name: 'watch', rest: 'acme/api#3' });
+    expect(denied).toMatchObject({ state: 'refused', note: 'they may not start a watch here' });
+    expect(start).not.toHaveBeenCalled();
+    mock.restore();
+    const again = spyOn(watchChat, 'start').mockResolvedValue();
+    spyOn(chat, 'hasAccessIn').mockReturnValue(true);
+    expect(await handed(t, { name: 'watch', rest: 'acme/api#3' })).toMatchObject({ state: 'applied' });
+    expect(again.mock.calls[0]?.[1]).toEqual({ prs: ['acme/api#3'], hours: undefined });
+  });
 });

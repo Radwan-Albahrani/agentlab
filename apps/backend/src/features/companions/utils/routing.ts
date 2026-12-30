@@ -10,10 +10,10 @@ import {
   vacationReply,
   vacationTeam,
 } from '@/features/cases/index.ts';
-import { aimAt, chat, ownerChat, send, type Aim } from '@/features/channels/index.ts';
+import { aimAt, chat, COMMANDS, ownerChat, send, type Aim, type HandedName } from '@/features/channels/index.ts';
 import { REMINDER_REPLY_VIA } from '@agentlab/core/vacation-rules';
 import { conversations } from '@/features/conversations/index.ts';
-import { config, dryRun, isOwner, log } from '@/core/companion-config.ts';
+import { config, dryRun, isOwner, log, owner } from '@/core/companion-config.ts';
 import { clip, errorText, oneLine } from '@agentlab/core/text-rules';
 import { drafts, posts } from '@/features/posts/index.ts';
 import * as jobCommands from './job-commands.ts';
@@ -159,18 +159,37 @@ function called(msg: Message, label: string, fn: () => unknown): void {
   });
 }
 
-// "status" alone is answered by code at once: never a task, a word to a running chat or a model call. The owner's answer
-// goes only where only they read; anyone else's where they asked. False: not that, or not from someone acted on.
+// The task whose thread this is, which /status is then about for this person; none in a review's thread (it mixes
+// reviews) nor where they may hear nothing of the task.
+function taskHere(msg: Message, user: string): Task | undefined {
+  const { channel: ch, thread: thr, dm: inDm } = msg;
+  const owner = isOwner(user);
+  if (!thr || !(owner || chat.hasAccessIn(ch, user)) || reviews.inThread(ch, thr)) return undefined;
+  const mine = owner && inDm ? (cases.at(ch, thr)?.[0] ?? conversations.ownedBy(ch, thr)) : undefined;
+  const task = threadCase(ch, thr) ?? mine;
+  return task && !tasks.keepsPrivate(task, user) ? task : undefined;
+}
+
+// /status outside a task's thread is answered by code at once: never a task, a word to a running chat or a model call.
+// The owner's answer goes only where only they read; anyone else's where they asked. False: not that, in a task's thread
+// (the task answers), or not from someone acted on.
 async function answeredStatus(msg: Message): Promise<boolean> {
   const { channel: ch, ts, user, mentioned, dm: inDm } = msg;
-  if (!user || msg.reply || msg.files.length || !reviews.statusAsk(chat.ask(msg.raw_text, ch))) return false;
+  if (!user || msg.reply || msg.files.length || !tasks.isStatusCommand(chat.ask(msg.raw_text, ch))) return false;
   if (!(mentioned || (inDm && (await ownDm(ch))))) return false;
   const owner = isOwner(user);
   if (!owner && !chat.hasAccessIn(ch, user) && !(await reviewsFrom(user, ch))) return false;
-  const thread = msg.thread ?? ts;
+  if (taskHere(msg, user)) return false;
+  await sendStatus(ch, msg.thread ?? ts, user, () => botReads(msg));
+  return true;
+}
+
+// The overview, to the owner where only they read, to anyone else where they asked (their DM where the bot can't post).
+async function sendStatus(ch: string, thread: string, user: string, reads: () => Promise<boolean>): Promise<void> {
+  const owner = isOwner(user);
   let to: Aim;
   if (owner) to = ownerChat(ch) ? aimAt(ch, thread, 'owner') : conversations.ownerAim({ where: ch });
-  else if (await botReads(msg)) to = aimAt(ch, thread, 'asker', user);
+  else if (await reads()) to = aimAt(ch, thread, 'asker', user);
   else to = await conversations.aim(null, 'asker', { person: user, dm: true });
   const said = statusFor(owner ? null : user);
   await send({
@@ -182,7 +201,33 @@ async function answeredStatus(msg: Message): Promise<boolean> {
     ...to,
     post: { md: said.md },
   });
-  return true;
+}
+
+// Called in a DM with someone else, where the companion can't post: a watch is then answered in the owner's own chat.
+const awayDm = async (ch: string, dm: boolean): Promise<boolean> => dm && chat.actsAsOwner(ch) && !(await ownDm(ch));
+
+const watcher = (ch: string, user: string | null): string =>
+  `${isOwner(user) ? 'the owner' : chat.name(String(user)) || 'someone with access'} in ${chat.appName(ch)}`;
+
+// A command the agent handed over for whoever asked in this turn, run as if they had typed it where they asked: their
+// rights, never the item's. '' when done, else why not (for the agent).
+export async function handedCommand(task: Task, name: HandedName, rest: string): Promise<string> {
+  const turn = machine.turn(task);
+  const user = turn.by === 'owner' ? owner() : turn.by === 'colleague' ? turn.who : '';
+  if (!user || machine.place(task) === 't3') return 'only for someone who asked from a chat: answer them yourself';
+  const [ch, thread] = conversations.at(task, machine.place(task));
+  if (name === 'status') {
+    if (!isOwner(user) && !chat.hasAccessIn(ch, user) && !(await reviewsFrom(user, ch))) {
+      return 'they may not ask for this here';
+    }
+    await sendStatus(ch, thread, user, async () => (chat.isDm(ch) ? ownDm(ch) : chat.botIn(ch)));
+    return '';
+  }
+  const watch = watches.parse(`/watch ${rest}`);
+  if (!watch) return `"rest" for watch is ${COMMANDS.watch.rest}`;
+  if (!(await mayWatch(ch, user))) return 'they may not start a watch here';
+  await watches.start((await awayDm(ch, chat.isDm(ch))) ? null : [ch, thread], watch, watcher(ch, user));
+  return '';
 }
 
 // Where a message in a thread is answered: in that thread. An errand's own thread is the owner's DM, so a message in the
@@ -237,10 +282,8 @@ export async function route(msg: Message): Promise<void> {
   }
   const watch = watches.parse(words);
   if (watch && (mentioned || (inDm && (await ownDm(ch)))) && (await mayWatch(ch, user))) {
-    const by = isOwner(user) ? 'the owner' : chat.name(String(user)) || 'someone with access';
-    // called in a DM with someone else, where the companion can't post: answered in the owner's own chat
-    const away = ['im', 'mpim'].includes(String(ev['channel_type'])) && chat.actsAsOwner(ch) && !(await ownDm(ch));
-    called(msg, 'watch', () => watches.start(away ? null : [ch, tts], watch, `${by} in ${chat.appName(ch)}`));
+    const away = await awayDm(ch, ['im', 'mpim'].includes(String(ev['channel_type'])));
+    called(msg, 'watch', () => watches.start(away ? null : [ch, tts], watch, watcher(ch, user)));
     return;
   }
   const ownerTag = mentioned && isOwner(user) && chat.actsAsOwner(ch);

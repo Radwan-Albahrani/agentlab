@@ -1,7 +1,7 @@
 // The watches feature: the owner's PR watches, a pull request followed to production and checked there. The agent's Accounts
 // app runs them (WatchesService over runs.db's rows, the steps in utils/engine.ts as jobs, each change through a machine)
 // and answers the hub and the agent's `watch` command (WatchesController); a companion carries the notices to the chat the
-// watch was asked from and starts one from `watch <PR>` there (utils/chat-command.ts).
+// watch was asked from and starts one from `/watch <PR>` there (utils/chat-command.ts).
 import { Layer } from 'effect';
 import { WatchesCli } from './cli.ts';
 import { WatchesController } from './controller.ts';

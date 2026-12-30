@@ -63,7 +63,7 @@ export function useReviews(box: BoxPlain): void {
 // The tasks and the outbox get what they need of the companion; before anything asks for either.
 export function useHosts(): void {
   useTasksHost({ cases, conversations, drafts, errands, gate, inbox, notices, polls, posts });
-  useOutboxHost({ cases, errands, polls, posts, vacationDigest, vacationReply, vacationTeam });
+  useOutboxHost({ cases, commands: routing, errands, polls, posts, vacationDigest, vacationReply, vacationTeam });
 }
 
 // What each record wants of its chat, and the chats the first run ties to the records from before the manager.

@@ -494,11 +494,11 @@ test('a WhatsApp call is answered on WhatsApp only, and the others never send th
   expect(gowa.sends()).toEqual([]);
 });
 
-test('"status" on Slack is answered at once: no chat, no task, nothing to a running turn', async () => {
+test('/status on Slack is answered at once: no chat, no task, nothing to a running turn', async () => {
   const log = agent();
   noHistory();
   setSettings({ access: ['U_ALEX'] });
-  await onSlack('C_TECH', '900.1', SLACK_OWNER, '<@BCOMPANION> status', true);
+  await onSlack('C_TECH', '900.1', SLACK_OWNER, '<@BCOMPANION> $status', true);
   expect(log.started).toEqual([]);
   expect(state.tasks).toEqual({});
   // the owner's answer goes to their own chat, nothing to the channel
@@ -511,13 +511,26 @@ test('"status" on Slack is answered at once: no chat, no task, nothing to a runn
   bot.messages.length = 0;
   const sent = spyOn(t3, 'send');
   sent.mockClear();
-  await onSlack('C_TECH', '901.2', 'U_ALEX', '<@BCOMPANION> Status?', true, '901.1'); // in the running turn's thread
+  await onSlack('C_TECH', '901.2', 'U_ALEX', '<@BCOMPANION> /status', true); // a message of its own
   expect(log.started).toHaveLength(1);
   expect(sent).not.toHaveBeenCalled();
   expect(onlyTask()).toBe(task);
-  expect(bot.messages.map((m) => [m['channel'], m['thread_ts']])).toEqual([['C_TECH', '901.1']]);
+  expect(bot.messages.map((m) => [m['channel'], m['thread_ts']])).toEqual([['C_TECH', '901.2']]);
   expect(String(bot.messages[0]?.['text'])).toContain('Nothing of yours');
   expect(String(bot.messages[0]?.['text'])).not.toContain('check the queue');
+
+  // in the task's own thread it is about that task, answered on the side
+  bot.messages.length = 0;
+  spyOn(t3, 'digest').mockResolvedValue('r');
+  spyOn(t3, 'triage').mockResolvedValue({ ok: true, text: 'Reading the queue.', error: '' });
+  await onSlack('C_TECH', '901.3', 'U_ALEX', '<@BCOMPANION> /status', true, '901.1');
+  expect(sent).not.toHaveBeenCalled();
+  expect(bot.messages.map((m) => m['thread_ts'])).toEqual(['901.1']);
+  expect(JSON.stringify(bot.messages[0])).toContain('Reading the queue.');
+
+  // and "status" without the sign is an ordinary message for the chat
+  await onSlack('C_TECH', '901.4', 'U_ALEX', '<@BCOMPANION> status?', true, '901.1');
+  expect(JSON.stringify(sent.mock.calls)).toContain('status?');
 });
 
 test("work from the hub reaches WhatsApp's self chat when it is home", async () => {

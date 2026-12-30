@@ -18,6 +18,7 @@ import {
   key,
   ledger,
   machine,
+  settled,
   state,
   tasking as tasks,
   type Json,
@@ -628,20 +629,35 @@ test('NO_REPLY and NO_ACTION lines mean nothing now', async () => {
 });
 
 test.each([
-  ['status?', true],
-  ["how's it going", true],
-  ['any update?', true],
-  ["what's going on?", true],
-  ['where is it at', true],
-  ['updates?', true],
-  ['update', true],
-  ['any news?', true],
-  ['push the updates', false],
-  ['fix the status badge', false],
-  ['check the status page and update the docs please now', false],
-])('status questions are told apart from instructions: %p', (message, isStatus) => {
-  expect(tasks.isStatusAsk(message)).toBe(isStatus);
+  ['/status', true],
+  ['$status', true],
+  ['/STATUS ?', true],
+  ['/btw which branch?', true],
+  ['$btw which branch?', true],
+  ['status?', false],
+  ["how's it going", false],
+  ['any update?', false],
+  ['btw did you run the e2e tests?', false],
+  ['/btw', false],
+  ['/status of the login bug', false],
+  ['/statuses', false],
+  ['/workspace/platform is broken', false],
+  ['$5 for that', false],
+])('only a command is a side question: %p', (message, side) => {
+  expect(tasks.isSideQuestion(message)).toBe(side);
 });
+
+test.each(['status?', 'any update?', "how's it going", 'btw use the other branch', '/deploy'])(
+  "plain words and an unknown command reach a running turn's chat: %p",
+  async (message) => {
+    t3Quiet();
+    const sent = followUps();
+    const t = aTask({ running: true, who: 'U_ALEX', kind: 'colleague' });
+    await tasks.followUp(t, message, null, '9.5', 'thread', 'U_ALEX');
+    await settled();
+    expect(sent.join('\n')).toContain(message);
+  },
+);
 
 test('a child cut off by a restart holds the turn until T3 resumes it', async () => {
   // the lead ended its turn waiting on QA; a restart interrupted QA's run: nothing is over yet
@@ -775,7 +791,7 @@ test('a new message in a DM sees the last days and its history', async () => {
   expect(sent[0]).toContain('Reviewed example/app#57');
 });
 
-for (const ask of ['status?', 'btw did you run the e2e tests?', '/btw which branch?']) {
+for (const ask of ['/status', '$btw did you run the e2e tests?', '/btw which branch?']) {
   for (const busy of [true, false]) {
     test(`a side question is answered by the quick model and never reaches the chat: ${ask} busy=${busy}`, async () => {
       t3Quiet();
@@ -809,10 +825,10 @@ test('without the quick model a status ask gets the plain summary', async () => 
   spyOn(t3, 'triage').mockResolvedValue({ ok: false, text: '', error: 'down' });
   snap('completed', 'x', { running: true });
   spyOn(t3, 'record').mockResolvedValue({ ...IDLE_RECORD, last_answer: 'Half way through the migration.' });
-  await tasks.followUp(aTask({ extra: { channel: 'D_OWNER' } }), 'status?', null, '9.6', 'thread'); // the owner's own DM
+  await tasks.followUp(aTask({ extra: { channel: 'D_OWNER' } }), '/status', null, '9.6', 'thread'); // the owner's own DM
   expect(bot.text()).toContain('Half way through the migration');
   bot.reset();
-  await tasks.followUp(aTask(), 'status?', null, '9.7', 'thread'); // a channel thread: others read it
+  await tasks.followUp(aTask(), '/status', null, '9.7', 'thread'); // a channel thread: others read it
   expect(bot.text()).toContain('Still working');
   expect(bot.text()).not.toContain('Half way through the migration');
 });
@@ -830,10 +846,10 @@ for (const mode of ['private', 'shared'] as const) {
       extra: { channel: 'D_U_ALEX', thread_ts: '60.1' },
     });
     mirror.begin(t);
-    slack?.noticed(bot.say('D_U_ALEX', '60.1', '60.5', 'U_ALEX', 'any update?'));
-    await tasks.followUp(t, 'any update?', null, '60.5', 'thread', 'U_ALEX');
+    slack?.noticed(bot.say('D_U_ALEX', '60.1', '60.5', 'U_ALEX', '$status'));
+    await tasks.followUp(t, '$status', null, '60.5', 'thread', 'U_ALEX');
     const inCopy = bot.messages.filter((m) => m['channel'] === 'D_OWNER' && m['thread_ts'] === '61.0');
-    expect(JSON.stringify(inCopy)).toContain('any update?'); // copied into the case's copy
+    expect(JSON.stringify(inCopy)).toContain('$status'); // copied into the case's copy
     const theirs = bot.messages.some(
       (m) => m['channel'] === 'D_U_ALEX' && JSON.stringify(m).includes('Reviewing PR 6257.'),
     );

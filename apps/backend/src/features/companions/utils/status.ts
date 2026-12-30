@@ -1,4 +1,4 @@
-// What "status" says, made by code from what the companion keeps: at most one line per kind of thing, what matters to the
+// What /status says outside a task's thread, made by code from what the companion keeps: at most one line per kind of thing, what matters to the
 // asker first. A colleague's answer is built from their own items and bare counts of the queue only; the owner's from all.
 import { say } from '@agentlab/platform/chat/when';
 import { MINUTE_MS } from '@agentlab/platform/utils/time';

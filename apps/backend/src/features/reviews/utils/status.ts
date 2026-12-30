@@ -1,4 +1,4 @@
-// Where the reviews stand, read for the "status" answer: the batch's entries as they are, in the order the queue really
+// Where the reviews stand, read for the /status answer: the batch's entries as they are, in the order the queue really
 // runs them, with a rough wait from how long the recent ones took. Read from the companion's state alone, so it is instant.
 import { chat } from '@/features/channels/index.ts';
 import { askers, endedBatches, run, verdictOf } from './batch.ts';
@@ -11,9 +11,6 @@ import { look, resetOf, type Look } from './view.ts';
 
 const FEW = 5; // fewer finished reviews than this say nothing about the wait
 const RECENT = 20;
-
-// "status" and nothing else (any case, a leading slash and trailing punctuation allowed).
-export const statusAsk = (words: string): boolean => /^\/?status[\s\p{P}]*$/iu.test(words.trim());
 
 export interface ReviewNow {
   name: string; // app#12

@@ -6,7 +6,7 @@ import type { Client } from '@agentlab/core';
 import { jobs as jobsCalls, type JobAction, type JobView } from '@agentlab/core/jobs';
 import { clip } from '@agentlab/core/text-rules';
 import { jobsApi } from '@agentlab/platform/queue';
-import { send } from '@/features/channels/index.ts';
+import { COMMANDS, send } from '@/features/channels/index.ts';
 import { conversations } from '@/features/conversations/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { jobs } from '@/features/tasks/index.ts';
@@ -64,7 +64,7 @@ const CONFIRM_MS = 5 * 60_000;
 
 export const HELP = [
   'Job commands:',
-  'status: what is being reviewed, queued, running and waiting for you, at once',
+  ...Object.values(COMMANDS).map((c) => `${c.usage} (or $): ${c.does}`),
   'jobs: your running, waiting, delayed and failed jobs, numbered',
   'cancel 2, pause 2, resume 2, retry 2, run 2 (now): by number or job id; several: cancel 1 3',
   'cancel all, or cancel all <kind> (like cancel all reviews): asks first',
