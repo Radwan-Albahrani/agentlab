@@ -34,6 +34,7 @@ import { enqueueBatchEnd } from './queue.ts';
 import { NUDGE } from './prompts.ts';
 import { keyOfEntry, record } from './record.ts';
 import { short } from './read.ts';
+import { wakeStackTops } from './stack-order.ts';
 import {
   backOnIt,
   CANCELLED,
@@ -66,6 +67,7 @@ export async function finish(
   else delete e.replaced_by; // it ended on its own
   transition(e, verdict, { actor: by, note: detail, link: link || e.url, replaced });
   Object.assign(e, { detail, link: link || e.url, ended: now() });
+  await wakeStackTops(); // before its job lets the slot go, so a top that waited for it takes it
   const t = taskOf(e.task ?? '');
   if (verdict !== 'asked' && t?.thread) {
     // its checkouts go now (a question keeps them)

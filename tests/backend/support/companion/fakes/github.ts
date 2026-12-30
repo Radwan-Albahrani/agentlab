@@ -137,6 +137,12 @@ export class FakeGitHub implements GitHub {
       if (!found) throw new GitHubError({ status: 404, detail: 'Not Found' });
       return { pull_requests: found.map(([number, state]) => ({ number, state })) };
     }
+    const of = /\/stacks\?pull_request=(\d+)$/.exec(path);
+    if (of) {
+      return [...this.stacks.values()]
+        .filter((prs) => prs.some(([number]) => number === Number(of[1])))
+        .map((prs) => ({ pull_requests: prs.map(([number, state]) => ({ number, state })) }));
+    }
     if (path.includes('/files?')) {
       // the diff, read at publish for the commented files only
       return path.endsWith('page=1')

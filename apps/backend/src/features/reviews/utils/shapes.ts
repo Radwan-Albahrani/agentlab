@@ -157,6 +157,7 @@ export const ReviewEntry = z.preprocess(
     linked_since: z.number().optional(), // since when only a linked machine has been at it
     off_slot: z.boolean().optional(), // it gave up its slot while waiting on a linked machine, and runs on without one
     replaced_by: z.string().optional(), // the job of the newer review this one is stopped for
+    stack_below: z.array(z.number().int()).optional(), // read once: the open layers under it when it is its stack's top
   }),
 );
 export type ReviewEntry = z.infer<typeof ReviewEntry>;

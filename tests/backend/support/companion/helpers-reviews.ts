@@ -6,6 +6,7 @@ import type { JobDef } from '@agentlab/platform/queue';
 import type { JobsOptions } from 'bullmq';
 import { config } from '#tests/backend/support/companion/env.ts';
 import { reviewJob, reviewing as reviews, type Origin } from '#backend/src/features/reviews/index.ts';
+import { layersToCome } from '#backend/src/features/reviews/utils/stack-order.ts';
 import { jobs, machine, reviewOf, settled, state } from '#backend/src/features/tasks/index.ts';
 
 export interface Held {
@@ -47,10 +48,19 @@ export function holdReviews(): ReviewQueue {
     return Promise.resolve(o.jobId ?? '');
   });
   const release = async (): Promise<void> => {
-    // a job of a PR whose earlier review still runs waits, as runReview makes it wait on the real queue
-    const ready = (h: Held): boolean =>
-      !Object.values(state.tasks).some((t) => reviewOf(t).id === (h.data as { id: string }).id && machine.running(t));
-    for (let next = held.find(ready); next && busy() < config.reviewSlots(); next = held.find(ready)) {
+    // a job of a PR whose earlier review still runs waits, as runReview makes it wait on the real queue; so does a
+    // stack's top with a layer still to come
+    const ready = async (h: Held): Promise<boolean> => {
+      const { id } = h.data as { id: string };
+      if (Object.values(state.tasks).some((t) => reviewOf(t).id === id && machine.running(t))) return false;
+      const e = state.review_batch?.prs?.find((x) => x.job === h.opts.jobId);
+      return !e || !(await layersToCome(e));
+    };
+    const first = async (): Promise<Held | undefined> => {
+      for (const h of held) if (await ready(h)) return h;
+      return undefined;
+    };
+    for (let next = await first(); next && busy() < config.reviewSlots(); next = await first()) {
       held.splice(held.indexOf(next), 1);
       await real(next.def, next.data as never, next.opts);
       await settled();

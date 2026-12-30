@@ -66,6 +66,7 @@ export interface StartFacts {
   earlierRunning: boolean; // a review of this PR other than its own runs
   limitedUntil: number | null; // when the agent's usage limit lets go (epoch ms)
   signedOut: boolean; // a running review waits for the agent's sign-in
+  layersToCome?: boolean; // it is its stack's top, and a layer under it is queued or running
   slotsFull: boolean; // "Reviews at a time" has no room
   now: number;
 }
@@ -86,6 +87,7 @@ export interface GateFacts {
 export const AGENT_WAIT_MS = 15 * SECOND_MS; // a start waits this long while the agent restarts, without using up a try
 export const SLOT_LOOK_MS = 3 * SECOND_MS; // a start waits this long for "Reviews at a time" to have room, without using up a try
 export const LIMIT_LOOK_MS = 10 * MINUTE_MS; // a start held by the usage limit looks again this often at the latest
+export const STACK_LOOK_MS = 10 * MINUTE_MS; // the same for a stack's top, which is woken as its last layer ends
 
 // What a colleague who asks for a paused PR's review hears.
 export const pausedText = (id: string): string =>
@@ -109,6 +111,7 @@ export const HOLD_JOB_TEXT: Readonly<Partial<Record<WaitWhy, string>>> = {
   limit: 'the usage limit',
   sign_in: "the agent's sign-in",
   slot: 'a free slot',
+  stack_layers: 'the other layers of its stack',
 };
 
 // Why each refusal turns a review down, in a few words for the trace.
@@ -170,6 +173,7 @@ export function gate(r: GateRequest, f: GateFacts): Decision {
     return hold('limit', Math.min(Math.max(s.limitedUntil - s.now, SLOT_LOOK_MS), LIMIT_LOOK_MS), s.limitedUntil);
   }
   if (s.signedOut) return hold('sign_in', SLOT_LOOK_MS);
+  if (s.layersToCome) return hold('stack_layers', STACK_LOOK_MS);
   if (s.slotsFull) return hold('slot', SLOT_LOOK_MS);
   return { kind: 'go' };
 }

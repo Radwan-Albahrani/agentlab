@@ -8,8 +8,11 @@ import { HOUR_MS } from '@agentlab/platform/utils/time';
 import { Job, type Worker } from 'bullmq';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
 import { reviewJob, reviewing as reviews, type ReviewEntry } from '#backend/src/features/reviews/index.ts';
+import { GitHubError } from '#backend/src/features/github/index.ts';
+import { signOf } from '#backend/src/features/reviews/utils/handovers.ts';
 import { SLOT_NUDGE } from '#backend/src/features/reviews/utils/prompts.ts';
 import { jobState } from '#backend/src/features/reviews/utils/queue.ts';
+import { config } from '#tests/backend/support/companion/env.ts';
 import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 import { jobs, machine, reviewOf, state, type Task } from '#backend/src/features/tasks/index.ts';
 import { FakeGitHub, REPO } from '#tests/backend/support/companion/fakes/github.ts';
@@ -479,6 +482,183 @@ describe.skipIf(!SOCKET)('the reviews queue', () => {
     expect(await q.getJobState(id)).toBe('failed'); // its work is gone: genuinely failed, not put back
     expect((await q.getJob(id))?.failedReason).toBe(STALLED);
   }, 60_000);
+
+  describe("a stack's top goes after its other layers", () => {
+    let gh: FakeGitHub;
+    const BLOCKER = 5930; // holds the one slot while the others are asked
+    const poll = config.POLL_MS;
+
+    afterEach(() => {
+      Object.assign(config, { POLL_MS: poll });
+    });
+
+    beforeEach(async () => {
+      gh = new FakeGitHub();
+      gh.stacks.set(1, [
+        [5922, 'open'],
+        [5923, 'open'],
+        [5924, 'open'],
+      ]);
+      spyOn(reviews, 'app').mockReturnValue(gh);
+      Object.assign(config, { POLL_MS: 50 }); // a job looks for its verdict this often: several end in one test
+      setSettings({ review_slots: '1' });
+      await reviews.useSlots();
+    });
+
+    async function ask(...numbers: number[]): Promise<void> {
+      for (const n of numbers) expect(await askReview(REPO, n)).toBe('');
+    }
+
+    async function blocked(...numbers: number[]): Promise<void> {
+      await ask(BLOCKER);
+      await until('the blocker started', () => told.length === 1);
+      await ask(...numbers);
+    }
+
+    const job = (n: number) => entry(n)?.job ?? '';
+    const started = () => told.slice(1).map((id) => [...(state.review_batch?.prs ?? [])].find((e) => e.job === id)?.id);
+    const ids = (...numbers: number[]) => numbers.map((n) => `${REPO}#${n}`);
+    const waits = (n: number) => entry(n)?.wait?.why === 'stack_layers';
+    const stackReads = () => gh.calls.filter(([, path]) => path.includes('stacks?')).length;
+
+    // End the running review of `n` and wait for the next one to start.
+    async function next(n: number): Promise<void> {
+      await until(`${n} to run`, () => reviewing().some((t) => reviewOf(t).number === n && machine.running(t)));
+      const before = told.length;
+      await endReview(n);
+      await until(`the one after ${n}`, () => told.length > before);
+    }
+
+    test('asked first: it steps behind them, holds no slot, and says why', async () => {
+      await blocked(5924, 5922, 5923, 5931);
+      await next(BLOCKER);
+      await until('the top waiting', () => waits(5924));
+      expect(started()).toEqual(ids(5922));
+      expect((await jobState(got(entry(5931), 'entry'))).ahead).toBe(1); // 5923, not the top
+      expect(await signOf(`${REPO}#5924`)).toMatchObject({
+        state: 'waiting',
+        words: 'Review after the other layers of its stack',
+      });
+      await next(5922);
+      await next(5923);
+      await next(5924);
+      expect(started()).toEqual(ids(5922, 5923, 5924, 5931));
+      expect(stackReads()).toBeLessThanOrEqual(4); // once each, at most
+    });
+
+    test('asked in the middle or last, with a free slot beside a running layer', async () => {
+      setSettings({ review_slots: '3' });
+      await reviews.useSlots();
+      await blocked(5922, 5924, 5923);
+      setSettings({ review_slots: '4' });
+      await reviews.useSlots();
+      await until('the layers started', () => told.length === 3);
+      await until('the top waiting', () => waits(5924));
+      await endReview(5922);
+      await Bun.sleep(300);
+      expect(told).toHaveLength(3); // one layer still runs
+      await next(5923);
+      expect(told.at(-1)).toBe(job(5924));
+    });
+
+    test('a layer asked while it waits is waited for too', async () => {
+      await blocked(5924, 5922);
+      await next(BLOCKER);
+      await until('the top waiting', () => waits(5924));
+      await ask(5923);
+      await next(5922);
+      await next(5923);
+      expect(started()).toEqual(ids(5922, 5923, 5924));
+    });
+
+    test('a layer that is cancelled is not waited for', async () => {
+      await blocked(5924, 5922, 5923);
+      await next(BLOCKER);
+      await until('the top waiting', () => waits(5924));
+      expect(await reviews.unqueue(`${REPO}#5923`, 'Withdrawn')).toBe(true);
+      expect(waits(5924)).toBe(true); // 5922 still runs
+      await next(5922);
+      expect(told.at(-1)).toBe(job(5924));
+    });
+
+    test('a layer whose start fails for good lets the top go', async () => {
+      spyOn(t3, 'startThread').mockImplementation((_p, title, _m, requestId) => {
+        told.push(requestId);
+        return Promise.resolve(title.includes('#5923') ? [null, 'T3 says no'] : [`T_${requestId}`, '']);
+      });
+      gh.stacks.set(1, [
+        [5923, 'open'],
+        [5924, 'open'],
+      ]);
+      await blocked(5924, 5923);
+      await endReview(BLOCKER);
+      await until('the top started', () => told.includes(job(5924)));
+      expect(entry(5923)?.state).toBe('failed');
+    });
+
+    test('a stack review going through the layers is waited for between them', async () => {
+      await blocked(5924);
+      expect(await reviews.fromSlack('C1', '91.1', '91.1', `review https://github.com/${REPO}/stack/1`)).toBe(true);
+      await next(BLOCKER);
+      await until('the top waiting', () => waits(5924));
+      await endReview(5922); // its slot is free, the next layer not asked for yet
+      await Bun.sleep(200);
+      expect([waits(5924), told.length]).toEqual([true, 2]);
+      await reviews.tick(); // the stack asks for it only now
+      await until('5923 started', () => told.length === 3);
+      expect(started()).toEqual(ids(5922, 5923));
+    });
+
+    test('two stacks asked interleaved each keep their own top last', async () => {
+      gh.stacks.set(1, [
+        [5922, 'open'],
+        [5923, 'open'],
+      ]);
+      gh.stacks.set(2, [
+        [5924, 'open'],
+        [5925, 'open'],
+      ]);
+      await blocked(5923, 5925, 5922, 5924);
+      await next(BLOCKER);
+      await until('both tops waiting', () => waits(5923) && waits(5925));
+      await next(5922);
+      await next(5923);
+      await next(5924);
+      expect(started()).toEqual(ids(5922, 5923, 5924, 5925));
+    });
+
+    test('no stack, or one GitHub cannot show, keeps the order asked', async () => {
+      const real = gh.call.bind(gh);
+      spyOn(gh, 'call').mockImplementation((method, path, ...rest) =>
+        path.includes('stacks?')
+          ? Promise.reject(new GitHubError({ status: 502, detail: 'Bad Gateway' }))
+          : real(method, path, ...rest),
+      );
+      await blocked(5924, 5922);
+      await next(BLOCKER);
+      await next(5924);
+      expect(started()).toEqual(ids(5924, 5922));
+    });
+
+    test('the top asked alone starts at once and its stack is not read', async () => {
+      await ask(5924);
+      await until('it started', () => told.length === 1);
+      expect(stackReads()).toBe(0);
+    });
+
+    test('a restart while it waits keeps it waiting, and it starts when the last layer ends', async () => {
+      await blocked(5924, 5922);
+      await next(BLOCKER);
+      await until('the top waiting', () => waits(5924));
+      await stopWorkers(workers);
+      workers = jobs.startWorkers({ reviews: 8 });
+      await reviews.tick();
+      await Bun.sleep(300);
+      expect([waits(5924), told.length]).toEqual([true, 2]);
+      await next(5922);
+      expect(told.at(-1)).toBe(job(5924));
+    });
+  });
 
   test('a start that really fails still fails the review, restarts or not', async () => {
     spyOn(t3, 'startThread').mockImplementation((_p, _t, _m, requestId) => {
