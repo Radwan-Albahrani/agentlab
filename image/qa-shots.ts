@@ -213,6 +213,8 @@ async function main(file: string): Promise<void> {
     );
   } finally {
     await Promise.all(contexts.map((c) => c.close().catch(() => {})));
+    // leaves Chrome running; unclosed, a connection over its port leaves a folder in /tmp
+    await browser.close();
   }
 }
 

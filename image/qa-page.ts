@@ -10,7 +10,7 @@ import { availableParallelism, homedir } from 'node:os';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
 import type { Browser, BrowserContextOptions, chromium, Locator, Page } from 'playwright';
-import { capWaits, CHECK_HELP, offered, runChecks, shortWaits, type Pool } from './qa-check.ts';
+import { capWaits, CHECK_HELP, limitWaits, offered, runChecks, shortWaits, type Pool } from './qa-check.ts';
 import { clock, entering, pace, RATE } from './qa-clock.ts';
 import { connect } from './qa-connect.ts';
 
@@ -124,7 +124,7 @@ async function sweep<T, R>(
   const work = async () => {
     const context = await browser.newContext({ viewport: page.viewportSize(), storageState, ...options });
     try {
-      context.setDefaultTimeout(WAIT_MS);
+      limitWaits(context);
       const tab = await context.newPage();
       await ready?.(tab);
       while (next < items.length) {
@@ -242,7 +242,7 @@ async function serve(name: string, port: number, checks: boolean): Promise<void>
       return false;
     } finally {
       // opening may take long on a busy machine; on an open page a long wait is a wrong selector
-      for (const context of browser.contexts()) context.setDefaultTimeout(WAIT_MS);
+      for (const context of browser.contexts()) limitWaits(context);
     }
   };
 

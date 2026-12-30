@@ -38,7 +38,8 @@ not end your turn while something you wait for is still running.
 Build in ${next}, never in ${a.kit}: running reviews use that one. Start from a copy of the old kit if there is one
 (without run/); a ${next} left by an earlier try may be reused or removed.
 - ${KIT_FILES.up} <checkout> <name> <first port>: brings the app up (services, migrations, seed, servers) and prints the URLs, logins and
-  process ids. It keeps each running copy's state in run/<name>/. It refuses a port of 32768 or above, or one any
+  process ids. Before it says ready, it opens every page it serves once in a browser, so that no first compile or bundle
+  is left for a check to sit through. It keeps each running copy's state in run/<name>/. It refuses a port of 32768 or above, or one any
   connection holds (outgoing connections take those), and stops at once with the log when a server can't start.
   Run again with a name it has made, it brings that copy back in seconds: same ports, and the data it had (the seeded
   one from cache/ where that did not last). What still runs is

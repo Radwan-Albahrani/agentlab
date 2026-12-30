@@ -465,6 +465,8 @@ for word in the first message of every QA child: a child sees only what you send
      A check that fails was already run twice, the second time on a new page at the real clock: that is its confirmation. A
      check stands alone, asserts or returns what it saw, and waits for things, not for time. A check that cannot fail is no
      check: assert what the claim promises, and compare with the base what it says has changed.
+     A check ends when none of its browser calls has returned for 30 s, and at 90 s in any case. It waits for a page with
+     \`settle(page)\`, never by counting frames or a timer inside the page.
      NO MATCH is not a result: fix the locator and run that check by name; if the app is what lacks the element, run the
      file again unchanged, and it is tried twice.
    - Use the kit's flows (${KIT_FILES.flows}) before writing a selector of your own. One you had to work out that another
