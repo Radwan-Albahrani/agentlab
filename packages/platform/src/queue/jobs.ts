@@ -20,7 +20,9 @@ import { Effect } from 'effect';
 import { z } from 'zod';
 import { edge } from '../io/edge.ts';
 import { QueueError } from '../io/errors.ts';
+import { neverLeft, offline as isOffline, type Online } from '../io/online.ts';
 import { after as later, every, type Timer } from '../io/time.ts';
+import { DAY_MS, MINUTE_MS } from '../utils/time.ts';
 import { PREFIX } from './connection.ts';
 import {
   audit,
@@ -181,6 +183,9 @@ export class CancelledError extends UnrecoverableError {
   }
 }
 
+// Work that ran to its end and failed: never run again, not even when its words read like a lost connection.
+export class EndedError extends UnrecoverableError {}
+
 // The running job's cancel signal (one that never aborts outside a worker): for code deep inside a handler.
 export function jobCancelled(): AbortSignal {
   return running.getStore()?.cancelled ?? NEVER;
@@ -269,13 +274,40 @@ onStopRunning((queue, id, by) => {
   for (const w of local.get(queue) ?? []) w.cancelJob(id, by);
 });
 
+// --- a job that failed only because the internet is down -------------------------------------------------------------
+
+export const NO_INTERNET = 'no internet';
+export const OFFLINE_LOOK_MS = 30_000; // how often it looks again, spread by up to a third so the return is no stampede
+export const OFFLINE_MAX_MS = DAY_MS; // waiting for the internet longer than this, it fails as any other
+const SKIP_WITHIN_MS = 15 * MINUTE_MS; // a periodic run whose next is this close is left to it
+
+export interface OfflineWait {
+  offline: Online['offline'];
+  lookMs: number;
+}
+
+// A failure thrown as final is run again only when nothing had gone out: its work may have been done in part.
+export function mayRunAgain(error: unknown): boolean {
+  if (error instanceof EndedError) return false;
+  return !(error instanceof UnrecoverableError) || neverLeft(error);
+}
+
+// Whether the schedule comes round soon enough that its next run is this one's retry.
+async function comesAgainSoon(queue: Queue, schedule: string): Promise<boolean> {
+  const next = (await queue.getJobScheduler(schedule))?.next;
+  return next !== undefined && next - Date.now() <= SKIP_WITHIN_MS;
+}
+
 export function workerOf(
   queue: string,
   handlers: readonly Handler[],
   connection: ConnectionOptions,
   opts: Partial<WorkerOptions> = {},
   releaseAfterMs = RELEASE_AFTER_MS,
+  net: Partial<OfflineWait> = {},
 ): Worker {
+  const offline = net.offline ?? ((error: unknown) => isOffline(error));
+  const lookMs = net.lookMs ?? OFFLINE_LOOK_MS;
   const byName = new Map(handlers.map((h) => [h.def.name, h]));
   for (const h of handlers) {
     if (h.def.queue !== queue) throw new Error(`${h.def.name} belongs to queue ${h.def.queue}, not ${queue}`);
@@ -283,6 +315,25 @@ export function workerOf(
   const stop = new AbortController();
   const mine = new Set<string>(); // ids of the jobs running here
   let runs: Queue | undefined; // for clearing a schedule's failed runs once one goes fine
+  const skipped = new Set<string>(); // periodic runs left to their next: they say nothing of their schedule
+  // Puts a job back in line until the internet is back, no try spent; a periodic one due again soon just ends.
+  const awaitInternet = async (job: Job, token: string, error: unknown): Promise<unknown> => {
+    const id = job.id ?? '';
+    if (job.repeatJobKey) {
+      runs ??= queueOf(queue, connection);
+      if (await comesAgainSoon(runs, job.repeatJobKey)) {
+        await audit(worker, id, SYSTEM, 'Skipped', NO_INTERNET);
+        skipped.add(id);
+        return { skipped: NO_INTERNET };
+      }
+    }
+    const [last] = await auditOf(worker, id, 1);
+    const since = last?.what === 'Waiting' && last.why === NO_INTERNET && last.at >= job.timestamp ? last.at : null;
+    if (since !== null && Date.now() - since >= OFFLINE_MAX_MS) throw error;
+    if (since === null) await audit(worker, id, SYSTEM, 'Waiting', NO_INTERNET);
+    await job.moveToDelayed(Date.now() + Math.round(lookMs * (1 + Math.random() / 3)), token);
+    throw new DelayedError(NO_INTERNET);
+  };
   const runJob = async (job: Job, token?: string, signal?: AbortSignal): Promise<unknown> => {
     const handler = byName.get(job.name);
     // a job nobody here knows, or data that doesn't fit, is a bug: no retry will fix it
@@ -317,7 +368,10 @@ export function workerOf(
         work.catch(() => undefined);
         throw error instanceof CancelledError ? error : new CancelledError(String(cancel.signal.reason));
       }
-      if (!(error instanceof ReleasedError)) throw error;
+      if (!(error instanceof ReleasedError)) {
+        if (mayRunAgain(error) && (await offline(error))) return await awaitInternet(job, token, error);
+        throw error;
+      }
       work.catch(() => undefined); // it may still end; the job is back in line either way
       await job.moveToWait(token); // not a stall: neither a try nor a stall is counted
       throw new WaitingError();
@@ -351,6 +405,7 @@ export function workerOf(
   });
   worker.on('completed', (job) => {
     const { name, repeatJobKey: schedule } = job;
+    if (skipped.delete(job.id ?? '')) return;
     const whole = byName.get(name)?.def.whole;
     if (schedule) scheduleRan(worker, schedule, true).catch(() => undefined);
     if (!schedule && !whole) return;

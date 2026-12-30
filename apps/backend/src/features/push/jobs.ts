@@ -21,6 +21,7 @@ export const webPushJob = defineJob({
     endpoint: z.url(),
     case: z.string(), // one notification per case: a later one replaces it (its tag and Topic)
     message: z.record(z.string(), z.unknown()),
+    waits: z.boolean().optional(), // told because the case waits on the person: not told late once it no longer does
   }),
   title: (d) => `Notification for ${d.person}`,
   options: NOTIFY_TRIES,
@@ -37,6 +38,7 @@ export const PingSchema = z.object({
   profile: z.string(),
   url: z.string(),
   at: z.number().optional(),
+  waiting: z.string().optional(), // the case that waits on the person, when that is why it is told
 });
 
 export const barkJob = defineJob({
@@ -54,6 +56,7 @@ export interface WebPushData {
   endpoint: string;
   case: string;
   message: Record<string, unknown>;
+  waits?: boolean;
 }
 
 // What the senders hand to the push queue; a fake in tests that run without Valkey.
@@ -67,6 +70,7 @@ export interface PushSenders {
   webpush: WebPushApi;
   bark: BarkApi;
   fetch?: typeof fetch;
+  stillWaits?: (person: string, key: string) => boolean; // whether the case still waits on the person
 }
 
 export class PushJobs extends Context.Service<
@@ -79,7 +83,10 @@ export class PushJobs extends Context.Service<
         Effect.sync(() =>
           workerOf(
             PUSH,
-            [handle(webPushJob, (d) => sendWebPush(s, d)), handle(barkJob, (d, job) => sendBark(s, d, job))],
+            [
+              handle(webPushJob, (d, job) => sendWebPush(s, d, job.timestamp)),
+              handle(barkJob, (d, job) => sendBark(s, d, job)),
+            ],
             connection,
             { concurrency: 8 },
           ),

@@ -1,6 +1,7 @@
 // What runs each host job. A job that runs agentctl follows its unit to the end; agentctl saying no is the job's answer
 // (failed at once with agentctl's reason), a run that never started or was lost is tried again.
-import { delayUntil, handle, idle, jobCancelled, type Handler } from '@agentlab/platform/queue';
+import { delayUntil, handle, idle, jobCancelled, mayRunAgain, type Handler } from '@agentlab/platform/queue';
+import { network } from '@/core/utils/network.ts';
 import { UnrecoverableError, type Job } from 'bullmq';
 import type { Host } from '@/core/host-context.ts';
 import { unitActive } from '@/core/run.ts';
@@ -178,7 +179,9 @@ export function handlers(host: Host, env: WorkerEnv, run: RunApi): Handler[] {
         host.events.record('agents', `${title} done`, message.slice(0, 300), true);
         return { ok: true, message };
       } catch (error) {
-        if (error instanceof UnrecoverableError || job.attemptsMade + 1 >= (job.opts.attempts ?? 1)) {
+        const last = error instanceof UnrecoverableError || job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
+        // offline the queue puts it back to wait, so nothing has failed yet
+        if (last && !(mayRunAgain(error) && (await network.offline(error)))) {
           host.events.record('agents', `${title} failed`, (error as Error).message.slice(0, 300), false);
         }
         throw error;

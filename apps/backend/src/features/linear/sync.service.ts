@@ -9,6 +9,7 @@ import { LinearBoardService } from './board.service.ts';
 import { LinearTakeService } from './take.service.ts';
 import { troubleOf, type LinearFailure } from './utils/failures.ts';
 import { BATCH, byUpdate, factsOf, REPAIR_VERSION, since } from './utils/pull.ts';
+import { network } from '@/core/utils/network.ts';
 import { noteOf } from './utils/push.ts';
 import type { Progress } from './utils/types.ts';
 
@@ -58,7 +59,14 @@ export class LinearSyncService extends Context.Service<LinearSyncService, Linear
         const changed = yield* api
           .issuesSince(board.linear.team, board.linear.label, since(board.linear, now(), all))
           .pipe(
-            Effect.tapError((error) => linear.save(board.id, { ...board.linear, state: 'error', note: noteOf(error) })),
+            // with no internet the pull waits (the queue), and the board keeps what it last said
+            Effect.tapError((error) =>
+              Effect.flatMap(
+                Effect.promise(() => network.offline(error)),
+                (cut) =>
+                  cut ? Effect.void : linear.save(board.id, { ...board.linear, state: 'error', note: noteOf(error) }),
+              ),
+            ),
           );
         let cursor = board.linear.cursor;
         let done = 0;

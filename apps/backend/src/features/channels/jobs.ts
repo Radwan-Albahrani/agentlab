@@ -2,8 +2,8 @@
 // events to the attached companions' queues, and a companion's send worker on a channel.
 import { Context, Effect, Layer } from 'effect';
 import { outboundQueue, type Inbound as InboundData, type Outbound, type Sent } from '@agentlab/core/channels';
-import { add, delayUntil, handle, queueOf, workerOf } from '@agentlab/platform/queue';
-import { UnrecoverableError, type ConnectionOptions, type Queue, type Worker } from 'bullmq';
+import { add, delayUntil, EndedError, handle, queueOf, workerOf } from '@agentlab/platform/queue';
+import type { ConnectionOptions, Queue, Worker } from 'bullmq';
 import { errorText } from '@agentlab/platform/utils/text';
 import { Held, NotLive } from './errors.ts';
 import type { Sink } from './runtime.service.ts';
@@ -64,7 +64,7 @@ export class ChannelsJobs extends Context.Service<
                 await delayUntil(error.until, HELD_WHY); // in a worker this never returns: the job runs again then
                 return { ts: null, thread: null, refused: RATE_REFUSAL } satisfies Sent;
               }
-              throw new UnrecoverableError(errorText(error));
+              throw new EndedError(errorText(error)); // it may have gone out before the connection broke
             }
           }),
         ],

@@ -38,7 +38,14 @@ const fetcher = ((input: string | URL | Request, init?: RequestInit) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
   return docket && url.startsWith(docket) ? fetch(input, init) : up.fetch(input, init);
 }) as typeof fetch;
-const hub = startHub(env, { background: new MemoryBackground(), fetch: fetcher, log: logger('hub') });
+// HUB_OFFLINE=1: Home as it reads while the machine has no internet
+const downSince = process.env['HUB_OFFLINE'] ? Date.now() - 12 * 60_000 : null;
+const hub = startHub(env, {
+  background: new MemoryBackground(),
+  fetch: fetcher,
+  log: logger('hub'),
+  net: { offlineSince: () => Promise.resolve(downSince) },
+});
 await hub.settings.refreshStates(); // the entry's loop that asks the channels service isn't run here
 await hub.hub.server().listen({ host: '127.0.0.1', port: env.port });
 console.log(`throwaway hub on http://127.0.0.1:${env.port}`);

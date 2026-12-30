@@ -61,6 +61,13 @@ lists every job a person may see (theirs whole; an admin others' status only, ne
 each control to the stack that owns the job in their name; a companion's owner does the same from any chat with plain
 words read by code (`jobs`, `cancel 2`, `cancel all reviews` then `yes`), which works when the agent is out of usage.
 
+While the machine's internet is down nothing fails, it waits (`packages/platform/src/io/online.ts`: a network error
+while none of a few known hosts answers). A job that fails for that goes back in line without spending a try, looks again
+about every 30 s, says "no internet" as its wait, and fails as usual only after 24 h; a periodic run whose next is within
+15 minutes just ends, leaving nothing. A channel neither counts retries nor grows its backoff meanwhile and connects
+again within seconds of the return; Home shows one line, "No internet", instead of each companion being down; a held-up
+push whose case no longer waits is dropped.
+
 Usage windows (opt-in, per agent, the Models page): a subscription's rolling window starts on its first request, so with
 `usage_keepalive` on each provider T3 lists and that is signed in gets one `usage-ping` job on the agent's queue
 (`features/keepalive`), one per instance under its id so a redeploy adds none. A provider served by the account pool gets

@@ -37,6 +37,34 @@ test('offline only for a network error while no host answers', async () => {
   expect(await net.offline(new Error('channel_not_found'))).toBe(false);
 });
 
+test("our own services saying they can't get through count while nothing answers", async () => {
+  const net = onlineOf(['a'], down);
+  for (const said of [
+    'team-slack is not live yet',
+    'the channel is offline; try again once it is live',
+    'Linear is not answering right now.',
+    'the push service is unreachable',
+  ]) {
+    expect(await net.offline(new Error(said))).toBe(true);
+  }
+});
+
+test('it says since when the internet is down, and nothing once it is back', async () => {
+  let now = 1_000;
+  let is = down;
+  const net = onlineOf(
+    ['a'],
+    () => is(),
+    () => now,
+  );
+  expect(await net.offlineSince()).toBe(1_000);
+  now = 61_000;
+  expect(await net.offlineSince()).toBe(1_000);
+  is = up;
+  now = 122_000;
+  expect(await net.offlineSince()).toBeNull();
+});
+
 test('a burst of failures asks once, and a later one asks again', async () => {
   let asked = 0;
   let now = 0;

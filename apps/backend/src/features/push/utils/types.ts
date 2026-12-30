@@ -10,6 +10,7 @@ export interface Ping {
   profile: string; // the agent it is about
   url: string;
   at?: number | undefined; // when what it tells of happened (ms): a late push says so, and the delay is kept
+  waiting?: string | undefined; // the case that waits on the person, when that is why it is told
 }
 
 export interface Sent {

@@ -1,6 +1,7 @@
 // What a screen of the hub reads: who is asking, and the services around it, each made once by the hub's layers.
 import type { AuditLog } from '@agentlab/platform/audit';
 import type { ClusterJson } from '@agentlab/platform/cluster';
+import type { Watched } from '@agentlab/platform/io/online';
 import type { Logger } from '@agentlab/platform/log';
 import type { Context, Effect } from 'effect';
 import type { EvlogLogger } from 'evlog/effect';
@@ -27,6 +28,7 @@ export interface ViewServices {
   readonly audit: AuditLog | undefined; // what an admin reads of what is not theirs is written down here
   cluster(): ClusterJson;
   readonly host: Host;
+  readonly net: Pick<Watched, 'offlineSince'>; // whether this machine has internet, for Home's one line
   // `work` as the wide event `action`, run for a screen's action: its value, or a Refusal with the failure in words
   answered<A, E extends { readonly message: string }>(
     action: string,

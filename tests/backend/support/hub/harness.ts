@@ -123,6 +123,7 @@ export interface TestHub {
   up: Upstream;
   background: MemoryBackground;
   logged: string[]; // the hub's error lines
+  net: { offlineSince: number | null }; // what the hub reads of the machine's internet
   app: FastifyInstance;
   internal: FastifyInstance;
 }
@@ -166,8 +167,14 @@ export function testHub(more: Record<string, string> = {}): TestHub {
       logged.push(parts.map(String).join(' '));
     },
   };
-  const hub = startHub(env, { background, fetch: up.fetch, log: silent });
-  const made = { root, env, hub, up, background, logged, app: hub.hub.server(), internal: hub.hub.internal() };
+  const net: TestHub['net'] = { offlineSince: null };
+  const hub = startHub(env, {
+    background,
+    fetch: up.fetch,
+    log: silent,
+    net: { offlineSince: () => Promise.resolve(net.offlineSince) },
+  });
+  const made = { root, env, hub, up, background, logged, net, app: hub.hub.server(), internal: hub.hub.internal() };
   open.push(made);
   while (open.length > OPEN_HUBS) retire(open.shift());
   return made;

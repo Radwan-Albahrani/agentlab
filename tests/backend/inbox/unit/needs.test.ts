@@ -23,6 +23,19 @@ const local = (): ReturnType<typeof viewAs> => viewAs(t);
 const as = (email: string): ReturnType<typeof viewAs> => viewAs(t, email);
 
 describe('needs', () => {
+  test('with no internet it says one calm line with nothing to press, gone once it is back', async () => {
+    const since = Date.now() - 5 * MINUTE_MS;
+    t.net.offlineSince = since;
+    const rows = ((await overview(local())) as { needs: Json[] }).needs;
+    const line = rows.filter((n) => n['title'] === 'No internet');
+    const said = { detail: 'Everything waits and goes on by itself.', since, actions: [], dismiss: null, count: 0 };
+    expect(line).toHaveLength(1);
+    expect(line[0]).toMatchObject(said);
+    t.net.offlineSince = null;
+    const back = ((await overview(local())) as { needs: Json[] }).needs;
+    expect(back.map((n) => n['title'])).not.toContain('No internet');
+  });
+
   test('an update held back says its first error and when it is tried again, and opens with its log', async () => {
     t.up.hostHeld = [
       {

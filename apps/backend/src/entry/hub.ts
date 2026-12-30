@@ -14,6 +14,8 @@ import {
   type ClusterJson,
 } from '@agentlab/platform/cluster';
 import { runMain } from '@agentlab/platform/io/main';
+import type { Watched } from '@agentlab/platform/io/online';
+import { network } from '@/core/utils/network.ts';
 import { after } from '@agentlab/platform/io/time';
 import { Failing, logger, type Logger } from '@agentlab/platform/log';
 import { connection, recoverStalled, stopWorkers } from '@agentlab/platform/queue';
@@ -120,6 +122,7 @@ export interface Parts {
   background: Background;
   fetch?: typeof fetch; // tests: the fake agents, companions, host and Docket
   log?: Logger;
+  net?: Pick<Watched, 'offlineSince'>; // tests; otherwise @agentlab/platform/io/online
 }
 
 // The hub as the servers and loops use it: its services as the screens read them, its routes and its listeners.
@@ -433,6 +436,7 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
         { base: 'http://host', unix: env.hostSocket, ...(parts.fetch ? { fetch: parts.fetch } : {}) },
         Runner.make(Effect),
       ),
+      net: parts.net ?? network,
       answered: (action, work) => runApi.promise(answer.answered(action, work)),
       agents,
       changes: r.changes,
@@ -547,6 +551,7 @@ const program = Effect.gen(function* hubProgram() {
     webpush: services.webpush,
     bark: services.bark,
     askBox: services.companionApi,
+    stillWaits: (person: string, key: string) => services.sent.webPushSeen(person).includes(key),
   };
 
   const running = workers(queueConnection, senders, { sync: Effect.runSync });
@@ -690,6 +695,10 @@ const program = Effect.gen(function* hubProgram() {
 
   yield* loop('channel settings', 30_000, () => services.settings.refresh());
   yield* loop('channel states', 5_000, () => services.settings.refreshStates());
+  // looked at even while nobody has Home open, so its line says since when the internet has been down
+  yield* loop('internet', 10_000, async () => {
+    await services.net.offlineSince();
+  });
 
   // the agents' cards are slow to make (the hub keeps them): asked once now, the first page is quick
   void services.agents.summaries(agentIds(services.cluster()));

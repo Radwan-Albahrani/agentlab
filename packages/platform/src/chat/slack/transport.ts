@@ -9,7 +9,8 @@ import { edge } from '../../io/edge.ts';
 import { request } from '../../io/http.ts';
 import { pause } from '../../io/time.ts';
 import { ErrorCode, type ChatPostMessageArguments, type WebClient } from '@slack/web-api';
-import { ownerClient, slackApp, tickClient } from './link.ts';
+import { ownerClient, readClient, slackApp, tickClient } from './link.ts';
+import { withTimeout } from '../../utils/timeout.ts';
 import { TICK_TEXT } from '@agentlab/core/channels';
 import * as background from '../later.ts';
 import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
@@ -44,6 +45,12 @@ export const IGNORED = ['message_changed', 'message_deleted', 'bot_message', 'ch
 export const WORDS = [undefined, 'thread_broadcast', 'file_share', 'bot_message', 'tombstone'];
 const VIDEOS = ['.mp4', '.mov', '.webm'];
 const SLACK_PIECE = PIECE_MAX;
+const PEOPLE_FOR = 10 * MINUTE_MS;
+const CHANNELS_FOR = 5 * MINUTE_MS;
+const RETRY_READ = MINUTE_MS; // a read that failed is asked again this long after
+const UNKNOWN_FOR = 60 * MINUTE_MS; // a user Slack does not know
+const SOCKET_GRACE_MS = 30 * SECOND_MS;
+const STOP_MS = 5 * SECOND_MS;
 const SHARE_TRIES = 30;
 const SHARE_EVERY = 2_000;
 const FILE_ID = /\bF[A-Z0-9]{8,}\b/;
@@ -132,6 +139,10 @@ export class SlackTransport implements ApiTransport {
   private scopes: Record<string, string | null> = {};
   private people: { at: number; list: Json[]; byId: Map<string, Json> } = { at: 0, list: [], byId: new Map() };
   private readonly others = new Map<string, Json>();
+  private readonly asking = new Map<string, Promise<Json | null>>(); // uid -> its users.info in flight
+  private readonly notBefore = new Map<string, { at: number; gone: boolean }>(); // a failed read, not asked again yet
+  private reading: WebClient | null = null;
+  private downSince = 0; // since when the socket has not been open
   private readonly byEmail = new Map<string, { at: number; found: [string | null, string] }>(); // users.lookupByEmail, kept like the people list
   private chans: { at: number; list: Channel[] } = { at: 0, list: [] };
   private readonly names = new Map<string, string>();
@@ -155,6 +166,7 @@ export class SlackTransport implements ApiTransport {
     this.app = opts.app ?? slackApp(ctx.secret, ctx.log);
     this.client = opts.client ?? this.app.client;
     this.ticking = opts.client ?? null;
+    this.reading = opts.client ?? null;
     this.user = opts.user !== undefined ? opts.user : ownerClient(this.ctx.secret);
     this.ACTS_AS_OWNER = this.user !== null;
   }
@@ -163,6 +175,8 @@ export class SlackTransport implements ApiTransport {
   reset(): void {
     this.people = { at: 0, list: [], byId: new Map() };
     this.others.clear();
+    this.asking.clear();
+    this.notBefore.clear();
     this.byEmail.clear();
     this.chans = { at: 0, list: [] };
     this.names.clear();
@@ -224,7 +238,7 @@ export class SlackTransport implements ApiTransport {
       }
     } catch (error) {
       this.log.warn('people list unavailable:', errorOf(error).slice(0, 80));
-      this.people.at = Date.now();
+      this.people.at = Date.now() - PEOPLE_FOR + RETRY_READ; // asked again in a minute, not ten
       return;
     }
     this.people = {
@@ -236,7 +250,7 @@ export class SlackTransport implements ApiTransport {
 
   // The workspace's active people (no bots), refreshed in the background every ten minutes.
   peopleList(): Json[] {
-    if (Date.now() - this.people.at > 10 * MINUTE_MS) {
+    if (Date.now() - this.people.at > PEOPLE_FOR) {
       this.people.at = Date.now();
       void background.guarded(this.log, 'slack people', () => this.refreshPeople());
     }
@@ -273,11 +287,43 @@ export class SlackTransport implements ApiTransport {
     this.peopleList();
     const m = this.people.byId.get(uid) ?? this.others.get(uid);
     if (m) return m;
-    void background.guarded(this.log, 'slack users.info', async () => {
-      const res = await this.client.users.info({ user: uid });
-      if (res.user) this.others.set(uid, rec(res.user));
-    });
+    if (!this.failed(uid)) void this.userInfo(uid, this.reads());
     return { id: uid };
+  }
+
+  // Whether a read of this user or channel failed too lately to be asked again.
+  private failed(id: string): boolean {
+    return (this.notBefore.get(id)?.at ?? 0) > Date.now();
+  }
+
+  private reads(): WebClient {
+    this.reading ??= readClient(this.ctx.secret);
+    return this.reading;
+  }
+
+  // One users.info in flight for each user; a failure is remembered, so a burst of lookups asks Slack once.
+  private userInfo(uid: string, client: WebClient): Promise<Json | null> {
+    let asking = this.asking.get(uid);
+    if (asking) return asking;
+    asking = (async () => {
+      try {
+        const res = await client.users.info({ user: uid });
+        if (!res.user) return null;
+        this.notBefore.delete(uid);
+        this.others.set(uid, rec(res.user));
+        return rec(res.user);
+      } catch (error) {
+        const why = errorOf(error);
+        const gone = why.includes('user_not_found');
+        this.notBefore.set(uid, { at: Date.now() + (gone ? UNKNOWN_FOR : RETRY_READ), gone });
+        this.log.warn('user unreadable:', uid, why.slice(0, 80));
+        return null;
+      } finally {
+        this.asking.delete(uid);
+      }
+    })();
+    this.asking.set(uid, asking);
+    return asking;
   }
 
   // One user, read (once, then cached) before answering; null when Slack can't say.
@@ -285,15 +331,8 @@ export class SlackTransport implements ApiTransport {
     this.peopleList();
     const known = this.people.byId.get(uid) ?? this.others.get(uid);
     if (known) return known;
-    try {
-      const res = await this.client.users.info({ user: uid });
-      if (!res.user) return null;
-      this.others.set(uid, rec(res.user));
-      return rec(res.user);
-    } catch (error) {
-      this.log.warn('user unreadable:', uid, errorOf(error).slice(0, 80));
-      return null;
-    }
+    if (this.notBefore.get(uid)?.gone && this.failed(uid)) return null; // a passing failure is asked again: one waits
+    return this.userInfo(uid, this.client);
   }
 
   // Whether a Slack message is a bot's. A message with a bot id is one unless an app posted it as a person (a user-token
@@ -485,10 +524,17 @@ export class SlackTransport implements ApiTransport {
     if (!channel.startsWith('C') && !channel.startsWith('G')) return '';
     const known = this.names.get(channel) ?? this.channels().find((c) => c.id === channel)?.name;
     if (known !== undefined) return known;
-    this.names.set(channel, '');
+    if (this.failed(channel)) return '';
+    this.names.set(channel, ''); // being asked
     void background.guarded(this.log, 'slack channel name', async () => {
-      const res = await this.client.conversations.info({ channel });
-      this.names.set(channel, str(rec(res.channel)['name']));
+      try {
+        const res = await this.reads().conversations.info({ channel });
+        this.names.set(channel, str(rec(res.channel)['name']));
+      } catch (error) {
+        this.names.delete(channel);
+        this.notBefore.set(channel, { at: Date.now() + RETRY_READ, gone: false });
+        throw error;
+      }
     });
     return '';
   }
@@ -515,9 +561,14 @@ export class SlackTransport implements ApiTransport {
 
   // Public channels and private ones the bot is in (member: it can post), refreshed every five minutes.
   channels(): Channel[] {
-    if (Date.now() - this.chans.at > 5 * MINUTE_MS) {
+    if (Date.now() - this.chans.at > CHANNELS_FOR) {
       this.chans.at = Date.now();
-      void background.guarded(this.log, 'slack channel list', () => this.refreshChannels());
+      void background.guarded(this.log, 'slack channel list', () =>
+        this.refreshChannels().catch((error: unknown) => {
+          this.chans.at = Date.now() - CHANNELS_FOR + RETRY_READ;
+          throw error;
+        }),
+      );
     }
     return this.chans.list;
   }
@@ -1201,12 +1252,29 @@ export class SlackTransport implements ApiTransport {
   }
 
   async close(): Promise<void> {
-    if (this.live) await this.app.stop();
+    const started = this.live;
     this.live = false;
+    this.downSince = 0;
+    if (!started) return;
+    // a socket already gone may never say it closed
+    await withTimeout(this.app.stop(), STOP_MS, () => 'the Slack socket did not close').catch((error: unknown) => {
+      this.log.warn(errorOf(error));
+    });
   }
 
+  // Socket Mode reconnects by itself and says nothing of it: a socket not open for longer than a refresh takes is down.
   connected(): boolean {
-    return this.live;
+    if (!this.live) return false;
+    const { receiver } = this.app as unknown as {
+      receiver?: { client?: { websocket?: { isActive(): boolean } } };
+    };
+    const socket = receiver?.client?.websocket;
+    if (!socket || socket.isActive()) {
+      this.downSince = 0;
+      return true;
+    }
+    this.downSince ||= Date.now();
+    return Date.now() - this.downSince < SOCKET_GRACE_MS;
   }
 
   paired(): boolean {
@@ -1218,7 +1286,7 @@ export class SlackTransport implements ApiTransport {
   }
 
   connectionError(): string {
-    return '';
+    return this.downSince ? 'the Slack socket is not connected' : '';
   }
 
   private once(ts: string): boolean {

@@ -1,5 +1,6 @@
 import type { NeedItem } from '@agentlab/core/hub';
 import type { NeedBadge } from '@agentlab/core/inbox';
+import { OFFLINE_NEED } from '@agentlab/core/inbox-rules';
 import type { Decision } from '@agentlab/core/hub-companions';
 import { answered, type DecisionState } from './decision';
 import { timeOfDay } from './format';
@@ -83,7 +84,9 @@ export const isUnread = ({ need }: InboxRow) => (need.notice ? !need.notice.read
 
 /** Every row of the inbox: the decisions still waiting (`stateOf`: where the owner has got with each), what waits on
  * you, then what only happened. */
-export function inboxRows(needs: NeedItem[], stateOf: (id: string) => DecisionState): InboxRow[] {
+export function inboxRows(all: NeedItem[], stateOf: (id: string) => DecisionState): InboxRow[] {
+  // the outage's line sits above the inbox, so it is neither a row nor unread
+  const needs = all.filter((n) => n.key !== OFFLINE_NEED);
   const open = inbox(needs).filter(
     (r) => !r.d || (r.d.state === 'waiting' && !answered(stateOf(r.d.id))) || stateOf(r.d.id) === 'failed',
   );

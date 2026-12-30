@@ -81,7 +81,8 @@ function world(open: Opener, hooks: Hooks = NO_HOOKS): World {
   const memory = openMemory();
   const sink = new MemorySink();
   const paths = { secrets: join(dir, 'secrets'), spool: join(dir, 'spool') };
-  const w = { memory, sink, dir, deps: depsOf(memory.db, { log, sink, hooks, open, paths, watchMs: 60_000 }) };
+  const online = (): Promise<boolean> => Promise.resolve(true); // never the machine's own reading
+  const w = { memory, sink, dir, deps: depsOf(memory.db, { log, sink, hooks, open, paths, online, watchMs: 60_000 }) };
   worlds.push(w);
   return w;
 }
@@ -280,6 +281,23 @@ describe('the lifecycle', () => {
     await Bun.sleep(1);
     actor.look();
     expect(actor.status().state).toBe('offline');
+  });
+
+  test('a drop with no internet costs no retry, and it is live again soon after the return', async () => {
+    const [open, s] = scripted();
+    const w = world(open);
+    let up = false;
+    w.deps.online = () => Promise.resolve(up);
+    w.deps.offlineMs = 5;
+    secrets(w, 'home-slack', SLACK_SECRETS);
+    const actor = run(SLACK, w);
+    await actor.start();
+    s.endServe(new Error('getaddrinfo EAI_AGAIN example.com'));
+    await Bun.sleep(40);
+    expect(actor.status()).toMatchObject({ state: 'offline', retries: 0 });
+    up = true;
+    await Bun.sleep(40);
+    expect(actor.status()).toMatchObject({ state: 'live', retries: 0 });
   });
 
   test('a transport that stops serving goes offline, and retries until the cap gives up', async () => {
