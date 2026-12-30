@@ -12,6 +12,8 @@ while the WhatsApp library of the time framed events as text; the one pinned now
 - `GET /event/{id}?phone=`: an event, who answered what, and a group's members.
 - `POST /event/{id}/history`: ask the phone for the event again and for the messages before a known one; either
   carries the event with its answers.
+- For an invite to an event kept on WhatsApp's servers, the read asks WhatsApp for the guest list as it is now, with
+  WhatsApp Web's own query (`src/infrastructure/calendar/invite.go`).
 - Webhooks say `event`, `quoted_event`, `event_answer` and `event_update`.
 
 Events and answers are kept in `storages/events.db`, beside the bridge's own files, whose schema is untouched. The linked

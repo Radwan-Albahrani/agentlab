@@ -134,6 +134,15 @@ func (controller *Send) ChangeEvent(c fiber.Ctx) error {
 func (controller *Send) GetEvent(c fiber.Ctx) error {
 	ctx, client, to := eventClient(c, c.Query("phone"))
 	record, ok := calendar.Find(client, c.Params("message_id"))
+	invite := c.Query("invite") // the reply to it may say its id before the bridge has kept it
+	if invite == "" && record.Event != nil {
+		invite = record.Event.InviteID
+	}
+	if invite != "" {
+		if now, err := calendar.Invited(ctx, client, invite); err == nil {
+			return eventSuccess(c, "Event", now)
+		}
+	}
 	if !ok || (record.Chat != "" && record.Chat != calendar.Phone(ctx, client, to)) {
 		return c.Status(fiber.StatusNotFound).JSON(utils.ResponseData{Status: 404, Code: "NOT_FOUND",
 			Message: "no such event is kept"})

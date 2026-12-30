@@ -57,7 +57,7 @@ import {
   type GroupFound,
   type Share,
 } from '@agentlab/core/channels';
-import { eventBody, EVENT_MARK, eventOf, eventReport, NO_EVENTS } from './events.ts';
+import { eventBody, EVENT_MARK, eventOf, eventReport, inviteWords, NO_EVENTS, type EventRead } from './events.ts';
 import { eventWords } from '../events.ts';
 import * as background from '../later.ts';
 import { agentName, OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
@@ -217,7 +217,7 @@ export interface Replied {
   id: string;
   from: string;
   text: string;
-  event?: EventSpec; // the message is an event, as the reply carried it
+  event?: EventRead; // the message is an event, as the reply carried it
 }
 
 interface Due {
@@ -2526,9 +2526,13 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport, Gr
     return out;
   }
 
-  private async readEvent(chat: string, id: string): Promise<Json | null> {
+  // invite: the event's id on WhatsApp's servers, when it is an invite.
+  private async readEvent(chat: string, id: string, invite?: string): Promise<Json | null> {
     try {
-      return await this.call('GET', '/event/{id}', { query: { phone: chat }, ids: { id } });
+      return await this.call('GET', '/event/{id}', {
+        query: { phone: chat, ...(invite ? { invite } : {}) },
+        ids: { id },
+      });
     } catch (error) {
       if (!(error instanceof WhatsAppError)) throw error;
       return null;
@@ -2541,17 +2545,20 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport, Gr
     chat: string,
     id: string,
     call: Entry | undefined,
-    quoted: EventSpec | null,
+    quoted: EventRead | null,
   ): Promise<string> {
-    let got = await this.readEvent(chat, id);
-    if (got?.['complete'] !== true && call && !this.historyAsked.has(id) && (await this.askHistory(chat, id, call))) {
-      for (let i = 0; i < EVENT_WAITS && got?.['complete'] !== true; i++) {
+    // an invite is read from WhatsApp's servers: the phone's history has no more to say
+    const whole = (e: Json | null): boolean => e?.['complete'] === true || Boolean(rec(e?.['event'])['invite_id']);
+    let got = await this.readEvent(chat, id, quoted?.invite);
+    if (!got && quoted?.invite) return inviteWords(quoted);
+    if (!whole(got) && call && !this.historyAsked.has(id) && (await this.askHistory(chat, id, call))) {
+      for (let i = 0; i < EVENT_WAITS && !whole(got); i++) {
         await this.sleep(SECOND_MS);
         got = (await this.readEvent(chat, id)) ?? got;
       }
     }
     if (!got) return '';
-    const named = (jid: string): string => this.eventName(jid);
+    const named = (jid: string, given?: string): string => this.eventName(jid, given);
     return eventReport(got, named, this.selfChats(), quoted);
   }
 
@@ -2574,7 +2581,7 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport, Gr
   }
 
   // A person in an event, by name as other people are: never a number.
-  private eventName(jid: string): string {
+  private eventName(jid: string, given?: string): string {
     const known = (name: string | undefined): string => (name && hasName(name) ? name : '');
     if (this.selfChats().has(jid)) return agentName(known(this.meta.names[this.meta.owner]) || 'the owner');
     const { people } = this.peopleAndTwins();
@@ -2583,7 +2590,8 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport, Gr
       known(people.get(number)) ||
       known(people.get(jid)) ||
       known(this.meta.names[jid]) ||
-      known(this.contacts.names[jid]);
+      known(this.contacts.names[jid]) ||
+      known(given); // an invited guest's, as WhatsApp's server says it
     return name ? agentName(name) : 'a contact with no saved name';
   }
 

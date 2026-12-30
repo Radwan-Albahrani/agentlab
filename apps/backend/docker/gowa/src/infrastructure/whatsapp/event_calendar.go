@@ -24,7 +24,7 @@ func captureCalendarHistory(ctx context.Context, client *whatsmeow.Client, chat 
 // What a webhook says of an event: the event a message is, the one it quotes, or the answer or change it is.
 func calendarPayload(ctx context.Context, client *whatsmeow.Client, evt *events.Message, payload map[string]any) bool {
 	msg := utils.UnwrapMessage(evt.Message)
-	if made := calendar.FromMessage(msg.GetEventMessage()); made != nil {
+	if made := calendar.In(msg); made != nil {
 		payload["event"] = made
 		return true
 	}
