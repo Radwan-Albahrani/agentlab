@@ -5,12 +5,12 @@
 #   missing     it missed $misses probes in a row (1 to $Limit - 1); a probe waits 60 s for an answer
 #   restarting  it missed $Limit: wsl --shutdown (the WSL service is stopped if that hangs), the boot task restarts it
 #   recovered   the first answer after restarting; the next answer is ok
-#   blocked     a probe was missed but the distro runs: only new sessions fail, so it is never restarted for that
+#   blocked     it missed $misses probes in a row but the distro runs: only new sessions fail, so it is never restarted
 # A probe while the distro is not running counts as nothing: bringing it back is the boot task's job.
 # A miss counts only when boot.beat stands still too: the boot task's open session prints into it every 5 s, which
 # needs no new connection into WSL (a probe needs one, and fragmented memory alone refuses it).
 # Every firing appends one JSON line {at, kind: 'watchdog', action, reason} to watchdog.jsonl in $Dir (action restart,
-# recovered, boot-task-started or blocked, once per blocked spell); the host reads it to alert the owner once per line.
+# recovered, boot-task-started or blocked, once per spell of $Limit); the host reads it to alert the owner once per line.
 # Log: watchdog.log. Every run writes what it saw to watchdog.last: "<UTC time> <answered | stopped | failed N |
 # no answer ... (with '; WSL runs, not restarting' when it does) | boot task disabled | boot task started>", so a quiet
 # run is told apart from one that never probed.
@@ -94,11 +94,11 @@ if ($answer -eq 'answered') {
 
 if (Test-Beat) {
     Saw "$answer; WSL runs, not restarting"
-    if ($state -ne 'blocked') {
-        $reason = "Nothing to do: WSL is running and was not restarted, only a new session into it failed ($answer)"
-        Log $reason
-        Save 'blocked' 0
-        Fired 'blocked' $reason
+    $misses = if ($state -eq 'blocked') { $misses + 1 } else { 1 }
+    Save 'blocked' $misses
+    if ($misses -eq 1) { Log "WSL is running and is not restarted, only a new session into it failed ($answer)" }
+    if ($misses -eq $Limit) {
+        Fired 'blocked' "Nothing to do: WSL is running and was not restarted, but took no new session for about $(2 * $misses) minutes ($answer)"
     }
     exit 0
 }

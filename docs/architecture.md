@@ -2320,8 +2320,8 @@ there is no beat and misses count as before.
 `{"at": "2026-12-05T10:00:00Z", "kind": "watchdog", "action": "restart", "reason": "WSL did not answer 3 probes in a
 row (about 6 minutes): no answer within 60 s"}`. `at` is UTC; `action` is `restart` (entering `restarting`),
 `recovered` (entering `recovered`), `boot-task-started` (the boot task had stopped, so nothing kept WSL up) or
-`blocked` (entering `blocked`, once per spell). The host reads the file and alerts the admins (Bark) once per `restart`
-or `blocked` line it hasn't alerted yet, the latter saying there is nothing to do;
+`blocked` (the third such miss in a row, once per spell). The host reads the file and alerts the
+admins (Bark) once per `restart` or `blocked` line it hasn't alerted yet, the latter saying there is nothing to do;
 `wslhost.watchdogEvents` parses it, skipping a half-written last line.
 
 **Replacing hand-made tasks.** `[wsl] retire_tasks` lists a host's own Windows tasks that these replace. `apply`
