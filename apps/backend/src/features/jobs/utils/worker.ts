@@ -165,7 +165,12 @@ export function handlers(host: Host, env: WorkerEnv, run: RunApi): Handler[] {
   const cleanup = oneCleanup(env.cleanupLookMs ?? CLEANUP_LOOK_MS);
   const builds = BuildsRunService.make(host, env.builds);
   return [
-    handle(buildRunJob, async (data, job) => settled(await run.promise(builds.run(data, job)))),
+    // its container runs on without the watcher, so a restart is never the build's failure
+    handle(
+      buildRunJob,
+      async (data, job) => settled(await run.promise(builds.run(data, job))),
+      () => 'continues',
+    ),
     handle(manageJob, async (data, job) => {
       const [argv, title] = command(data.job);
       try {
