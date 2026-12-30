@@ -313,9 +313,16 @@ function record(task: Task, box: string, kind: string, raw: Record<string, unkno
     const holds = unasked && readByOthers(task, target);
     // a teammate's nudge and a move to a private chat have no card to wait on
     const noCard = holds && (target === 'teammate' || target === 'private') ? gate.NOT_ASKED : '';
+    const replaces = refOf({ id: raw['replaces'] ?? '' });
     const problem =
-      toProblem || unmarkedPublic(task, target, raw) || onProblem || threadProblem || threadHere || noCard;
-    const fields: ItemData = { to: target, label, text, files };
+      toProblem ||
+      unmarkedPublic(task, target, raw) ||
+      onProblem ||
+      threadProblem ||
+      threadHere ||
+      noCard ||
+      (replaces ? unreplaceable(task, replaces, target, label) : '');
+    const fields: ItemData = { to: target, label, text, files, ...(replaces ? { ref: replaces } : {}) };
     if (thread && inChannel)
       fields.post = { thread: thread.thread, ...(thread.channel ? { channel: thread.channel } : {}) };
     if (target === 'requester') {
@@ -367,6 +374,15 @@ function record(task: Task, box: string, kind: string, raw: Record<string, unkno
   return null;
 }
 
+// Why a message's "replaces" is refused, '' when it names one to the same place that has not gone.
+function unreplaceable(task: Task, id: string, target: string, label: string): string {
+  const old = ledger.get(task, id);
+  if (old?.kind !== 'message' || old.to !== target || (old.label ?? '') !== label) {
+    return '"replaces" names no message to the same person or place (receipts.json has each message\'s id)';
+  }
+  return old.state === 'sent' ? `"replaces": message ${id} already went, so nothing can take its place` : '';
+}
+
 const HELD: ItemData = { approve: true, note: gate.NOT_ASKED };
 
 // The message an edit or a deletion names, by its id in receipts.json.
@@ -401,6 +417,7 @@ async function runDeliver(d: DeliverData, job: Job): Promise<void> {
   const box = join(outboxFolder(), task.outbox);
   try {
     await act(task, box, it);
+    if (it.kind === 'message') await errands.replaceOlder(task, it);
   } catch (error) {
     // act() may have moved the item before it failed
     if (job.attemptsMade + 1 >= (job.opts.attempts ?? 1) && (it.state as string) === 'received') {

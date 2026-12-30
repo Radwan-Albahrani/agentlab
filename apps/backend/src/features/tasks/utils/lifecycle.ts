@@ -199,6 +199,10 @@ export function audience(task: Task): ReadonlySet<string> | null {
   return null;
 }
 
+export function keepTyped(task: Task, words: string): void {
+  send(task, { type: 'typed', words });
+}
+
 // Who the running turn's follow-up names: the people waiting for an answer.
 export function waitingFor(task: Task, owner: string): string[] {
   const t = turn(task);

@@ -4,6 +4,7 @@ import { firstSentence, mins, noEmoji } from '@agentlab/platform/chat/text';
 import { MINUTE_MS, SECOND_MS, epochMs, stamp } from '@agentlab/platform/utils/time';
 import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
+import { dropAnswered } from './aside.ts';
 import { followUp } from './follow-up.ts';
 import { COMP, cases, config, isOwner } from './host.ts';
 import { later } from './later.ts';
@@ -140,6 +141,7 @@ export async function stopByOwner(task: Task, by = ''): Promise<string> {
 
 // The oldest message that waited for the turn goes now: the owner's private word (cases.ask) or a follow-up.
 export function nextInLine(task: Task): boolean {
+  dropAnswered(task);
   const waiting = cases.nextInLine(task);
   if (!waiting) return false;
   if (isOwner(waiting.by)) {

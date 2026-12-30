@@ -7,14 +7,16 @@ import { MINUTE_MS, SECOND_MS, epochMs, stamp } from '@agentlab/platform/utils/t
 import { chat, note } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { now } from '@/core/utils/clock.ts';
+import { give } from './aside.ts';
 import { FOLLOW_FOR_MS, followed } from './follow.ts';
+import { takenToT3 } from './in-t3.ts';
 import { finishTurn, held } from './finish.ts';
 import { COMP, config, conversations, errands, log } from './host.ts';
 import * as ledger from './ledger.ts';
 import * as machine from './lifecycle.ts';
 import * as nudge from './nudge.ts';
 import { isReview, postLine, quiet, readByOwnerAlone, setLine, THINKING } from './lines.ts';
-import { closeLine, howToAnswer, questionText, reply, sentToColleague, stepShown, workingLine } from './progress.ts';
+import { howToAnswer, questionText, reply, stepShown, workingLine } from './progress.ts';
 import type { Json, Task } from './shapes.ts';
 import { confirmRunning, stopClock } from './thinking-clock.ts';
 import { keyOf, reviewOf } from './state.ts';
@@ -80,6 +82,7 @@ export async function tick(task: Task): Promise<void> {
   }
   await syncTitle(task, s);
   await takenToT3(task, s);
+  await give(task); // a colleague's words that could not go into the owner's turn yet
   escalationBegun(task, s, at);
   machine.setAsking(task, Boolean(s.requests.length || s.asked.length));
   const newest = s.messages.at(-1);
@@ -188,38 +191,6 @@ async function syncTitle(task: Task, s: t3.Snapshot): Promise<void> {
   if (!title || title === task.title || isReview(task) || task.case) return;
   task.title = title;
   if (task.thread_ts) await chat.renameThread(task.channel, task.thread_ts, title);
-}
-
-const GO_ON = /^\W*(continue|go on|keep going|resume|retry|try again)\W*$/i;
-
-// The owner wrote to the chat in T3 itself while a turn the companion started ran: from that message on the turn is
-// theirs, answered in T3 and never in the chat app (machine.inT3), and its thinking line closes (a waiting colleague's
-// stays where it ticks). A bare "continue" only carries the companion's turn on.
-async function takenToT3(task: Task, s: t3.Snapshot): Promise<void> {
-  const typed = s.typed;
-  if (typed === null || !machine.running(task) || machine.inT3(task) || GO_ON.test(typed)) {
-    return;
-  }
-  // a colleague still waiting on their case keeps their line: it says nothing of the owner, and closes with the turn
-  const waited = task.line && chat.ticks(task.line.ch) && task.case && machine.party(task).kind === 'colleague';
-  const keep = waited && !readByOwnerAlone(task) && !sentToColleague(task);
-  machine.retakeTurn(task, 't3', 't3');
-  if (keep) {
-    await setLine(task, 'thinking…', THINKING, true);
-    Object.assign(task, { last_status: '', last_status_at: 0 });
-  } else await closeLine(task, 'continued in T3');
-  log.info('the owner took the turn over in T3', task.thread);
-  await errands.replaceHeldReply(task, 'you told the agent something new in T3');
-}
-
-// What the owner typed in T3 when the chat's latest ask is theirs; null when the companion sent it, or when a bare
-// "continue" only carries the companion's turn on. Read from T3 now, never from the turn's record: a turn typed in T3 can
-// write its messages, and even end, before a pass has seen it, and the record then still holds the chat app's last turn.
-export async function typedInT3(task: Task): Promise<string | null> {
-  if (!task.thread) return null;
-  const { typed } = await t3.snapshot(task.thread, '9999');
-  if (typed === null || (machine.running(task) && !machine.inT3(task) && GO_ON.test(typed))) return null;
-  return typed;
 }
 
 export const ESCALATE_GRACE_MS = 90 * SECOND_MS; // how long an escalated chat's next run gets to start before its turn ends as it stands

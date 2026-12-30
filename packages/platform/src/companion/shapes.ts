@@ -41,6 +41,7 @@ export const Turn = z.strictObject({
   who: z.string().optional(), // the person whose message the turn answers, when it is not the owner
   nudged: z.string().optional(), // a stamp: when the turn got its one follow-up for an answer
   ended: z.number().optional(), // epoch ms
+  typed: z.string().optional(), // what the owner typed in T3, kept when a colleague's words go into the chat after it
 });
 export type Turn = z.infer<typeof Turn>;
 
@@ -66,6 +67,7 @@ export const Queued = z.strictObject({
   text: z.string(),
   files: z.array(Any).nullable(),
   ts: z.string(),
+  given: z.number().optional(), // epoch ms: when the owner's running turn was given it
 });
 export type Queued = z.infer<typeof Queued>;
 

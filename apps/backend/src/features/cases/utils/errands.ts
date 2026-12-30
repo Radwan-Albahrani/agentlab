@@ -774,6 +774,23 @@ export function replaceHeldReply(task: Task, why: string): Promise<void> {
   });
 }
 
+// A newer message that went out, or has a card of its own, takes the place of one still waiting for the owner to the same
+// place: the one it names ("replaces"), or one of this turn with the very same words and no files. Any other waits beside it.
+export function replaceOlder(task: Task, it: Item): Promise<void> {
+  return serial(keyOf(task), async () => {
+    if (it.state !== 'sent' && it.state !== 'awaiting_owner') return;
+    const plain = (i: Item): boolean => !i.files?.length && !i.poll;
+    const thisTurn = new Set(ledger.turnItems(task));
+    for (const old of ledger.pending(task, 'message')) {
+      if (old === it || !ledger.samePlace(old, it)) continue;
+      const repeat = thisTurn.has(old) && plain(old) && plain(it) && old.text === it.text;
+      if (old.id !== it.ref && !repeat) continue;
+      await closeCard(task, old, ':arrows_counterclockwise: Replaced by a newer message');
+      ledger.move(task, old, 'replaced', `replaced by message ${it.id}`);
+    }
+  });
+}
+
 interface Login {
   service: string;
   url: string;

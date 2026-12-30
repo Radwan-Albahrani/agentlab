@@ -139,6 +139,16 @@ export function latest(task: Task, kind: ItemKind, states: readonly ItemState[] 
   return items(task).findLast((i) => i.kind === kind && states.includes(i.state));
 }
 
+// The messages a newer one can take the place of while they wait for the owner (an errand's requester has its own rules).
+const REPLACEABLE: ReadonlySet<string> = new Set(['colleague', 'thread', 'owner', 'channel', 'people']);
+
+// Do two messages go to the same people in the same place?
+export function samePlace(a: Item, b: Item): boolean {
+  const at = (i: Item): string =>
+    JSON.stringify([i.to, i.label, i.to === 'channel' ? i.post?.thread : '', i.to === 'people' ? i.post?.to : '']);
+  return REPLACEABLE.has(a.to ?? '') && at(a) === at(b);
+}
+
 // What the turn under way produced.
 export function turnItems(task: Task): Item[] {
   const since = task.turn?.at ?? 0;
@@ -202,6 +212,8 @@ export function receipts(task: Task): void {
     .filter((i) => i.kind !== 'in' && i.kind !== 'final')
     .map((i) => {
       const reached = reach(task, i);
+      const waits = i.kind === 'message' && i.state === 'awaiting_owner' && REPLACEABLE.has(i.to ?? '');
+      const hint = waits ? `to send another version instead of it, add "replaces": "${i.id}" to the new one` : '';
       return {
         id: i.id,
         type: i.change?.['delete'] ? 'delete' : i.kind,
@@ -209,7 +221,7 @@ export function receipts(task: Task): void {
         state: i.state,
         meaning: LABELS[i.state],
         ...(reached ? { reached } : {}),
-        note: i.note ?? '',
+        note: [i.note, hint].filter(Boolean).join('; '),
         text: (i.text ?? '').slice(0, 120),
         files: (i.attachments ?? []).map((a) => ({ name: a.name, state: a.state, why: a.note })),
       };
