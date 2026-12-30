@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path';
 import { flakeWords } from '@agentlab/core/host';
 import * as fs from '@agentlab/platform/files/fs';
 import type { FsError } from '@agentlab/platform/io/errors';
-import { offline } from '@agentlab/platform/io/online';
+import { network } from '@/core/utils/network.ts';
 import { firstError } from '@agentlab/platform/releases';
 import { CHECKS, pinned, type DepsHold as Held } from '@agentlab/platform/releases/held';
 import { errorText, shortSha } from '@agentlab/platform/utils/text';
@@ -534,7 +534,7 @@ export class DepsUpgradeService extends Context.Service<DepsUpgradeService, Deps
                 const outcome = yield* tryOut(env, c.trying, c.baseRed);
                 if (!outcome.ok) {
                   // no check failed where nothing could be fetched: the run waits and carries on from here
-                  if (yield* Effect.promise(() => offline(outcome.log)))
+                  if (yield* Effect.promise(() => network.offline(outcome.log)))
                     return yield* new DepsRunFailed({ why: outcome.log });
                   yield* sayTail(env, `It failed the ${outcome.check} check, the end of its output:`, outcome.log);
                   yield* send({ type: 'check_failed', check: outcome.check, log: outcome.log });

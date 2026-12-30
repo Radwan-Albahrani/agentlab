@@ -3,6 +3,7 @@
 // worker died continues the chat it opened, a restart never fails its job, and a usage-limit pause keeps its slot.
 import { bot, ended, fresh, got, setSettings, slack, t3Quiet } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import * as internet from '@agentlab/platform/io/online';
 import { connection, STALLED, stopWorkers } from '@agentlab/platform/queue';
 import { HOUR_MS } from '@agentlab/platform/utils/time';
 import { Job, type Worker } from 'bullmq';
@@ -101,6 +102,25 @@ describe.skipIf(!SOCKET)('the reviews queue', () => {
     await until('the batch to end', () => !state.review_batch);
     expect(bot.text()).toContain('Could not reach T3');
     expect(reviewing()).toEqual([]);
+  });
+
+  test('a start that fails on its last try while the internet is down waits, then starts', async () => {
+    let up = false;
+    spyOn(internet, 'offline').mockImplementation((error) => Promise.resolve(!up && internet.networkError(error)));
+    Object.assign(reviewJob.options, { attempts: 1 });
+    spyOn(t3, 'startThread').mockImplementation((_p, _t, _m, requestId) => {
+      told.push(requestId);
+      return Promise.resolve(up ? [`T_${requestId}`, ''] : [null, 'getaddrinfo EAI_AGAIN api.example.com']);
+    });
+    expect(await askReview(REPO, 5922)).toBe('');
+    const id = entry(5922)?.job ?? '';
+    await until('it waits', async () => (await jobs.queue('reviews').getJobState(id)) === 'delayed');
+    expect((await jobs.queue('reviews').getJob(id))?.attemptsMade).toBe(0);
+    expect(entry(5922)?.state).toBe('requested');
+    up = true;
+    await (await jobs.queue('reviews').getJob(id))?.promote(); // its own next look is half a minute off
+    await until('the review to start', () => reviewing().length === 1);
+    expect(told).toEqual([id, id]);
   });
 
   test('reviews at a time holds across the queue', async () => {

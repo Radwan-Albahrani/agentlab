@@ -94,7 +94,9 @@ export function card(k: string, t: Task): Shown {
       ? 'Waiting for you to sign in again'
       : why === 'slot'
         ? 'Waiting for a free slot'
-        : 'Paused for the usage limit';
+        : why === 'offline'
+          ? 'Waiting for the internet'
+          : 'Paused for the usage limit';
   }
   const p = machine.party(t);
   const a = t.audit;

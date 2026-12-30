@@ -65,6 +65,8 @@ export const Facts = z.looseObject({
   heldMs: z.number(), // when it was last stuck (epoch ms)
   wait: z.string(), // the wait last told to Docket: a queued run's, or a usage limit holding a chat stage ('' : none)
   waitOn: z.string(), // what its chat last waited on, as told on its card
+  // a chat's run a lost connection cut, and when the internet was first seen back after it (0: not yet)
+  cut: z.object({ run: z.string(), backMs: z.number() }),
   limitHeldMs: z.number(), // ms a usage limit held the companion's review: they do not count toward companionWaitMs
   limitLookedMs: z.number(), // the last look at the limit while the companion reviews (epoch ms)
   haltReadMs: z.number(), // a halting run's next read of T3 (epoch ms)

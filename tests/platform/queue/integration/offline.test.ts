@@ -9,6 +9,7 @@ import {
   auditOf,
   connection,
   defineJob,
+  EndedError,
   handle,
   queueOf,
   RELEASE_AFTER_MS,
@@ -40,7 +41,7 @@ interface Machine {
 }
 
 // A queue whose one kind of job calls out: it fails as a call would while `machine` has no internet, else with `broken`.
-function calling(broken?: string): { queue: Queue; def: JobDef<z.ZodObject>; machine: Machine } {
+function calling(broken?: string, Thrown = Error): { queue: Queue; def: JobDef<z.ZodObject>; machine: Machine } {
   const name = `test-${randomBytes(4).toString('hex')}`;
   const queue = queueOf(name, connection(socket));
   const def = defineJob({
@@ -57,7 +58,7 @@ function calling(broken?: string): { queue: Queue; def: JobDef<z.ZodObject>; mac
       handle(def, async () => {
         machine.runs += 1;
         await Promise.resolve();
-        if (broken) throw new Error(broken);
+        if (broken) throw new Thrown(broken);
         if (!machine.up) {
           throw new Error('GitHub did not show it', { cause: new Error('getaddrinfo EAI_AGAIN example.com') });
         }
@@ -115,6 +116,18 @@ describe.skipIf(!socket)('a job while the internet is down', () => {
         (s) => s === 'failed',
       ),
     ).toBe('failed');
+  });
+
+  test('work that ran to its end is never run again, whatever its words read like', async () => {
+    const { queue, def, machine } = calling('the download timed out', EndedError);
+    const job = must(await add(queue, def, {}));
+    expect(
+      await until(
+        () => job.getState(),
+        (s) => s === 'failed',
+      ),
+    ).toBe('failed');
+    expect(machine.runs).toBe(1);
   });
 
   test('a periodic run that comes again soon leaves nothing behind', async () => {

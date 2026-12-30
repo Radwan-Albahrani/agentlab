@@ -1,6 +1,6 @@
 // The waits on a real Valkey (scripts/check.sh ts sets AGENTLAB_TEST_QUEUE): one wait and one delayed resume job, its
 // timer, per stopped run.
-import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Job, Queue, Worker } from 'bullmq';
@@ -11,6 +11,7 @@ import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { T3Refused, T3Unreachable, type T3Client } from '@agentlab/t3';
 import { chats, waits as waitRows } from '#tests/support/accounts/tables.ts';
 import { agentNotes } from '#backend/src/features/notify/index.ts';
+import { network } from '#backend/src/core/utils/network.ts';
 import { MIGRATIONS, openDatabase, type Db } from '#backend/src/core/database.ts';
 import {
   CANCELLED,
@@ -561,6 +562,75 @@ describe.skipIf(!socket)('resume jobs', () => {
     expect(await delays()).toEqual({});
     expect(states(db)).toEqual({});
     expect(notes(db)).toEqual([]);
+  });
+
+  const cutStop = (run: string, thread = 't'): Stopped => ({
+    ...stopped(run, null, NOW, thread),
+    why: 'offline',
+    helpers: ['“Look at the logs” (thread h1)'],
+  });
+  const cutData = (run: string): ResumeData => ({ ...data(), run, thread: 't', why: 'offline' });
+
+  for (const [length, outageMs] of [
+    ['30 minutes', 30 * 60_000],
+    ['3 hours', 3 * 3_600_000],
+  ] as const) {
+    test(`a turn cut by ${length} without internet is continued once, after the return`, async () => {
+      const online = spyOn(network, 'online').mockResolvedValue(false);
+      const w = new World();
+      const { waits, jobs, db } = waitsOn(queue, w);
+      w.stopped = [cutStop('r1')];
+      await run(waits.scan(NOW_MS));
+      await run(waits.scan(NOW_MS + outageMs - 60_000));
+      await expect(run(jobs.resume(cutData('r1'), later, NOW_MS + outageMs - 1000))).rejects.toThrow('later');
+      expect([w.sent, states(db)]).toEqual([[], { r1: 'waiting' }]);
+      online.mockResolvedValue(true);
+      expect(await run(jobs.resume(cutData('r1'), later, NOW_MS + outageMs))).toEqual({ outcome: 'sent' });
+      expect(await run(jobs.resume(cutData('r1'), later, NOW_MS + outageMs))).toEqual({ outcome: 'sent' });
+      await run(waits.scan(NOW_MS + outageMs));
+      expect(w.sent).toEqual(['t']);
+      expect(w.texts[0]).toStartWith('Continue: the internet of this machine was down from');
+      expect(w.texts[0]).toContain('“Look at the logs” (thread h1)');
+    });
+  }
+
+  test('a cut chat that was settled meanwhile is left alone, and one still cut after a day is given up', async () => {
+    const online = spyOn(network, 'online').mockResolvedValue(false);
+    const w = new World();
+    const { waits, jobs, db } = waitsOn(queue, w);
+    w.stopped = [cutStop('r1'), cutStop('r2', 'other')];
+    await run(waits.scan(NOW_MS));
+    w.settled = { r1: 'archived' };
+    online.mockResolvedValue(true);
+    expect(await run(jobs.resume(cutData('r1'), later, NOW_MS + 60_000))).toEqual({
+      outcome: 'dropped',
+      note: 'settled: archived',
+    });
+    online.mockResolvedValue(false);
+    const gave = await run(jobs.resume({ ...cutData('r2'), thread: 'other' }, later, NOW_MS + 86_400_000));
+    expect(gave).toEqual({ outcome: 'dropped', note: 'the internet stayed down' });
+    expect([w.sent, states(db)]).toEqual([[], { r1: 'cancelled', r2: 'cancelled' }]);
+  });
+
+  test('chats cut by an outage come back a few at a time', async () => {
+    spyOn(network, 'online').mockResolvedValue(true);
+    const w = new World();
+    const { jobs, db } = waitsOn(queue, w);
+    const runs = ['r1', 'r2', 'r3', 'r4'];
+    const kept = runs.map((id) => ({ t3RunId: id, threadId: `t-${id}`, why: 'offline' as const }));
+    db.insert(waitRows)
+      .values(kept.map((k) => ({ ...k, stoppedMs: NOW_MS, dueMs: NOW_MS, updatedMs: NOW_MS })))
+      .run();
+    w.stopped = runs.map((id) => cutStop(id, `t-${id}`));
+    const resumeAt = (id: string, at: number) =>
+      run(jobs.resume({ ...cutData(id), thread: `t-${id}` }, later, at)).then(
+        (o) => o.outcome,
+        () => 'later',
+      );
+    const first: string[] = [];
+    for (const id of runs) first.push(await resumeAt(id, NOW_MS));
+    expect(first).toEqual(['sent', 'sent', 'sent', 'later']);
+    expect(await resumeAt('r4', NOW_MS + 30_000)).toBe('sent');
   });
 
   test('an expired sign-in is continued once the agent is signed in again', async () => {

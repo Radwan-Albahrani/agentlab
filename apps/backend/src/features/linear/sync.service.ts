@@ -9,7 +9,7 @@ import { LinearBoardService } from './board.service.ts';
 import { LinearTakeService } from './take.service.ts';
 import { troubleOf, type LinearFailure } from './utils/failures.ts';
 import { BATCH, byUpdate, factsOf, REPAIR_VERSION, since } from './utils/pull.ts';
-import { offline } from '@agentlab/platform/io/online';
+import { network } from '@/core/utils/network.ts';
 import { noteOf } from './utils/push.ts';
 import type { Progress } from './utils/types.ts';
 
@@ -62,7 +62,7 @@ export class LinearSyncService extends Context.Service<LinearSyncService, Linear
             // with no internet the pull waits (the queue), and the board keeps what it last said
             Effect.tapError((error) =>
               Effect.flatMap(
-                Effect.promise(() => offline(error)),
+                Effect.promise(() => network.offline(error)),
                 (cut) =>
                   cut ? Effect.void : linear.save(board.id, { ...board.linear, state: 'error', note: noteOf(error) }),
               ),

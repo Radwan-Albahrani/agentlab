@@ -10,7 +10,9 @@
 // declined and the turn stopped. Triage, the looks into
 // claims and the fix run in the watch's own chat on the standard tier's model, set on each of those turns.
 import { basename, join } from 'node:path';
+import { OFFLINE_GIVE_UP_MS, OFFLINE_LIMIT_MS, OFFLINE_LOOK_MS } from '@agentlab/core/passing';
 import { DAY_MS, HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
+import { networkError } from '@/core/utils/network.ts';
 import { getDomain } from 'tldts';
 import type {
   ActInput,
@@ -150,6 +152,7 @@ export interface WatchDeps extends store.Store {
   workspace: Workspace;
   runs: FixRuns; // the runs that make the fixes
   pausedUntil: () => Promise<number | undefined>; // epoch ms a usage limit holds the model until
+  online: () => Promise<boolean>; // whether this machine's internet is up
   pollMs: number;
   stopped: AbortSignal; // the service stops: a step waiting on its chat lets go (ReleasedError) and reads nothing more
 }
@@ -351,19 +354,20 @@ interface StepData {
   reminded?: boolean;
   retried?: boolean;
   sinceMs?: number | undefined;
+  backMs?: number | undefined; // when the internet was first seen back after it cut the chat's turn
   told?: boolean; // the owner was told the plain failure while its triage waits
 }
 
 // How the chat's newest turn ended, when it ended after `since`: undefined while none did. retry: a provider error or
 // an interruption (not the agent's own choice), which a second try may get past. limit: a usage limit stopped it, and
 // when it resets (epoch ms), whenever it stopped: the chat is continued after the reset, so the step waits, unless the
-// reset was long ago and nothing continued it.
+// reset was long ago and nothing continued it. cut: a lost connection stopped it, less than a day ago.
 async function endOf(
   d: WatchDeps,
   thread: string,
   path: string,
   since: number,
-): Promise<{ why: string; retry: boolean; limit?: number } | undefined> {
+): Promise<{ why: string; retry: boolean; limit?: number; cut?: boolean } | undefined> {
   const runs = await d.chats.runs(thread).catch(() => undefined);
   if (runs?.limit !== undefined) {
     const resetsAt = runs.limit ?? runs.ended + LIMIT_UNKNOWN_MS;
@@ -375,6 +379,7 @@ async function endOf(
     return {
       why: `the chat's turn failed${runs.error ? `: ${runs.error}` : ' (a provider error)'}`,
       retry: true,
+      cut: networkError(runs.error) && d.ctx.now() - runs.ended < OFFLINE_LIMIT_MS,
     };
   }
   if (runs.last === 'interrupted' || runs.last === 'cancelled') {
@@ -389,6 +394,7 @@ interface FileWait {
   capMs: number;
   reminded: boolean;
   retried: boolean;
+  backMs?: number | undefined; // StepData's
   checkpoint: Checkpoint;
   what: string;
 }
@@ -458,9 +464,28 @@ async function fileOf(d: WatchDeps, thread: string, path: string, o: FileWait): 
     await o.checkpoint({ sinceMs: at });
     throw new Later(at);
   };
+  // A turn a lost connection cut is continued by the agent's waits once it is back, so the step waits for that; a chat
+  // they have not continued OFFLINE_GIVE_UP_MS after the return goes on as any failed turn does.
+  const waitOutCut = async (): Promise<void> => {
+    const online = await d.online();
+    const now = d.ctx.now();
+    const backMs = online ? (o.backMs ?? now) : undefined;
+    if (backMs !== undefined && now - backMs >= OFFLINE_GIVE_UP_MS) return;
+    if (!online) await holdOffline(d, o.watchId);
+    await o.checkpoint({ backMs });
+    throw new Later(now + OFFLINE_LOOK_MS);
+  };
+  let seenAt = d.ctx.now();
   for (;;) {
     going(d.stopped);
     if ((store.watchRow(d, o.watchId)?.state ?? 'stopped') === 'stopped') return STOPPED;
+    const at = d.ctx.now();
+    if (!(await d.online())) {
+      // time offline counts toward no limit
+      since += at - seenAt;
+      if (remindedAt !== undefined) remindedAt += at - seenAt;
+    }
+    seenAt = at;
     if (await d.chats.running(thread)) {
       answered ||= remindedAt !== undefined;
       helpedAt = undefined;
@@ -494,6 +519,7 @@ async function fileOf(d: WatchDeps, thread: string, path: string, o: FileWait): 
     if (remindedAt === undefined) {
       const ended = await endOf(d, thread, path, o.sinceMs);
       if (ended?.limit !== undefined) return waitOutLimit(ended.limit);
+      if (ended?.cut) await waitOutCut();
       if (ended?.retry) return missing(ended.why, true);
       await d.chats.send(thread, briefs.waitingFor('The watch', path, o.what));
       remindedAt = d.ctx.now();
@@ -505,6 +531,7 @@ async function fileOf(d: WatchDeps, thread: string, path: string, o: FileWait): 
     // the reminder is in: its turn may not have started yet (queued, or the chat server slow)
     const ended = await endOf(d, thread, path, after);
     if (ended?.limit !== undefined) return waitOutLimit(ended.limit);
+    if (ended?.cut) await waitOutCut();
     answered ||= ended !== undefined;
     if (answered)
       return missing(ended?.why ?? `the turn ended without writing ${basename(path)}`, ended?.retry ?? false);
@@ -548,8 +575,14 @@ async function aloneInChat<T>(d: WatchDeps, watchId: string, run: () => Promise<
   }
 }
 
+// No prompt goes to a chat while the internet is down: the step goes back to the queue.
+async function whenOnline(d: WatchDeps): Promise<void> {
+  if (!(await d.online())) throw new Later(d.ctx.now() + OFFLINE_LOOK_MS);
+}
+
 // A new chat of the watch in the repository's checkout, beside the other watches' chats.
 async function openChat(d: WatchDeps, w: store.WatchRow, title: string, prompt: string) {
+  await whenOnline(d);
   const started = await startWatchChat(d, await projectOf(d, w.repo), title, prompt, 'standard');
   if ('thread' in started) await groupChat(d, started.thread);
   return started;
@@ -562,6 +595,7 @@ async function tellStandard(
   w: store.WatchRow,
   prompt: string,
 ): Promise<{ thread: string; model: string } | { error: string }> {
+  await whenOnline(d);
   await whenFree(d, w.thread);
   if (!w.thread) {
     const opened = await openChat(d, w, `Watch #${w.number}: ${w.title}`, prompt);
@@ -633,6 +667,7 @@ export async function explore(
     sinceMs,
     reminded: Boolean(data.reminded),
     retried: Boolean(data.retried),
+    backMs: data.backMs,
     checkpoint,
   });
   askBatch(d, must(d, w.id)); // a PR that couldn't be read no longer holds the others' sheet
@@ -689,7 +724,7 @@ async function handOver(
   id: string,
   thread: string,
   file: string,
-  o: { sinceMs: number; reminded: boolean; retried: boolean; checkpoint: Checkpoint },
+  o: { sinceMs: number; reminded: boolean; retried: boolean; backMs?: number | undefined; checkpoint: Checkpoint },
 ): Promise<void> {
   const got = await awaitFile(d, thread, file, {
     ...o,
@@ -1322,7 +1357,9 @@ interface Unread {
   server: string;
 }
 
-type Came = { answer: unknown; unread: Unread[] } | { missed: string } | typeof STOPPED;
+const CUT = Symbol('a lost connection cut the check turn');
+
+type Came = { answer: unknown; unread: Unread[] } | { missed: string } | typeof STOPPED | typeof CUT;
 
 // How long a turn covering `n` watches may run: more watches take longer to read.
 const turnCapMs = (n: number) => CAPS.checkMs * Math.min(n, 3);
@@ -1373,10 +1410,14 @@ async function awaitCheck(d: WatchDeps, rows: store.CheckRow[]): Promise<Came> {
     }
     const status = await d.t3.status(first.runId);
     if (status === 'completed') return { answer: await d.t3.output(first.runId), unread };
-    if (ENDED.has(status)) return { missed: `its turn ended ${status}` };
+    if (ENDED.has(status)) {
+      const runs = status === 'failed' ? await d.chats.runs(first.thread).catch(() => undefined) : undefined;
+      if (networkError(runs?.error) && d.ctx.now() - first.at < OFFLINE_LIMIT_MS) return CUT;
+      return { missed: `its turn ended ${status}` };
+    }
     const looked = d.ctx.now() - lookedAt;
     lookedAt = d.ctx.now();
-    if (await waitsOn(d, first.thread)) waitedMs += looked;
+    if (!(await d.online()) || (await waitsOn(d, first.thread))) waitedMs += looked;
     else if (d.ctx.now() - first.at - waitedMs > turnCapMs(rows.length)) {
       await d.chats.stop(first.thread).catch(() => undefined);
       return {
@@ -1421,6 +1462,12 @@ export async function check(
   if (came === STOPPED) {
     for (const r of rows) store.patchCheck(d, r.id, { state: 'missed', why: 'the watch was stopped' });
     return;
+  }
+  if (came === CUT) {
+    // neither done nor missed: it runs again, on a new prompt, once the internet is back
+    for (const r of rows) d.repo.dropCheck(r.id);
+    await checkpoint({ checkId: undefined });
+    throw new Later(d.ctx.now() + OFFLINE_LOOK_MS);
   }
   if ('missed' in came) return missAll(d, rows, came.missed);
   const covered = rows.flatMap((r) => {
@@ -1492,6 +1539,11 @@ async function beginTurn(
   if (held && held > d.ctx.now()) {
     await holdWindow(d, lead.id, held); // a usage limit: the next one runs after it
     return undefined;
+  }
+  if (!(await d.online())) {
+    await holdOffline(d, lead.id);
+    if (data.now) throw new Later(d.ctx.now() + OFFLINE_LOOK_MS); // the owner's "check now" still runs
+    return undefined; // the next scheduled one runs after it
   }
   const now = d.ctx.now();
   // one whose job died mid-way never comes back
@@ -1965,6 +2017,7 @@ async function triageIssues(d: WatchDeps, data: { watchId: string } & StepData, 
     capMs: CAPS.wakeMs,
     reminded: Boolean(data.reminded),
     retried: Boolean(data.retried),
+    backMs: data.backMs,
     checkpoint,
     what: 'your triage',
   });
@@ -2569,6 +2622,7 @@ async function decide(
       capMs: CAPS.wakeMs,
       reminded: Boolean(data.reminded),
       retried: Boolean(data.retried),
+      backMs: data.backMs,
       checkpoint,
       what: 'your decision on the fix',
     });
@@ -2681,6 +2735,7 @@ export async function decision(
       capMs: CAPS.decisionMs,
       reminded: Boolean(data.reminded),
       retried: Boolean(data.retried),
+      backMs: data.backMs,
       checkpoint,
       what: 'what you did about their answer',
     });
@@ -2758,6 +2813,7 @@ async function reviewPr(
     capMs: CAPS.reviewMs,
     reminded: Boolean(data.reminded),
     retried: Boolean(data.retried),
+    backMs: data.backMs,
     checkpoint,
     what: 'the review of the fix',
   });
@@ -2887,6 +2943,10 @@ async function holdEnd(d: WatchDeps, w: store.WatchRow): Promise<boolean> {
   const { endsAt, limitUntil } = w.context;
   const now = d.ctx.now();
   if (!endsAt || now < endsAt) return false;
+  if (!(await d.online())) {
+    const to = now + OFFLINE_HOLD_MS;
+    return extendTo(d, w, to, 'agentlab', `${OFFLINE_SAID}, extended to ${prompts.clock(to)}`);
+  }
   const held = await d.pausedUntil();
   if (held && held > now) {
     const to = held + watchEveryMs(d, w);
@@ -2997,6 +3057,23 @@ async function holdWindow(d: WatchDeps, watchId: string, until: number): Promise
     `waiting ${prompts.span(until - from)} for the usage limit (resets ${prompts.clock(until)}); window extended to ${prompts.clock(to)}`,
     until,
   );
+}
+
+const OFFLINE_HOLD_MS = 10 * MINUTE_MS; // the window moves out this far ahead at a time while the internet is down
+const OFFLINE_SAID = 'the internet is down: the window waits for it';
+
+// The window does not count the time the internet is down: it moves out with each look that finds it so.
+async function holdOffline(d: WatchDeps, watchId: string): Promise<void> {
+  const w = store.watchRow(d, watchId);
+  if (!w || watchOver(w.state)) return;
+  const now = d.ctx.now();
+  const { endsAt, offlineUntil = 0 } = w.context;
+  if (!endsAt || endsAt <= now || offlineUntil > now + OFFLINE_HOLD_MS / 2) return;
+  const until = now + OFFLINE_HOLD_MS;
+  const to = endsAt + (until - Math.max(offlineUntil, now));
+  if (!store.moveIf(d, w.id, { type: 'extend', endsAt: to, offlineUntil: until })) return;
+  if (store.watchRow(d, w.id)?.log.at(-1)?.what !== OFFLINE_SAID) store.log(d, w.id, 'agentlab', OFFLINE_SAID);
+  await afterMove(d, w.id);
 }
 
 // A step the usage limit holds: the window moves out by the wait, and the job goes back to the queue until the reset.
@@ -3128,6 +3205,7 @@ export async function investigate(
     capMs: CAPS.wakeMs,
     reminded: Boolean(data.reminded),
     retried: Boolean(data.retried),
+    backMs: data.backMs,
     checkpoint,
     what: 'what you found',
   });

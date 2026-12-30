@@ -14,7 +14,8 @@ import {
   type ClusterJson,
 } from '@agentlab/platform/cluster';
 import { runMain } from '@agentlab/platform/io/main';
-import { offlineSince, type Watched } from '@agentlab/platform/io/online';
+import type { Watched } from '@agentlab/platform/io/online';
+import { network } from '@/core/utils/network.ts';
 import { after } from '@agentlab/platform/io/time';
 import { Failing, logger, type Logger } from '@agentlab/platform/log';
 import { connection, recoverStalled, stopWorkers } from '@agentlab/platform/queue';
@@ -435,7 +436,7 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
         { base: 'http://host', unix: env.hostSocket, ...(parts.fetch ? { fetch: parts.fetch } : {}) },
         Runner.make(Effect),
       ),
-      net: parts.net ?? { offlineSince },
+      net: parts.net ?? network,
       answered: (action, work) => runApi.promise(answer.answered(action, work)),
       agents,
       changes: r.changes,

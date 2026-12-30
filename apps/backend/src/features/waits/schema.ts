@@ -14,7 +14,7 @@ export const waits = sqliteTable(
     dueMs: integer('due_ms').notNull(), // when "continue" goes, or a sign-in's wait gives up
     state: text('state', { enum: WAIT_STATES }).notNull().default('waiting'), // its machine's (machine.ts)
     updatedMs: integer('updated_ms').notNull(),
-    why: text('why', { enum: ['limit', 'retry', 'signin'] })
+    why: text('why', { enum: ['limit', 'retry', 'signin', 'offline'] })
       .notNull()
       .default('limit'),
   },

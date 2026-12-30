@@ -1,7 +1,6 @@
 // A build run as a job of the host queue: what it holds, and how its handler's end is told to the queue.
 import { BUILDS_QUEUE } from '@agentlab/core/build-runs';
-import { CancelledError, defineJob } from '@agentlab/platform/queue';
-import { UnrecoverableError } from 'bullmq';
+import { CancelledError, defineJob, EndedError } from '@agentlab/platform/queue';
 import { z } from 'zod';
 
 const Spec = z.object({
@@ -49,7 +48,7 @@ export interface Outcome {
 
 // The job's result, or its failure: a command that ended is never run again by the queue.
 export function settled({ exit, note }: Outcome): { exit: number } {
-  if (exit !== 0) throw new UnrecoverableError(note || `exit ${exit}`);
+  if (exit !== 0) throw new EndedError(note || `exit ${exit}`);
   return { exit };
 }
 

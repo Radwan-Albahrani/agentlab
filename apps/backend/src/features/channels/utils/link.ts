@@ -14,7 +14,7 @@ import {
   type Send,
 } from '@agentlab/core/channels';
 import { invoke } from '@agentlab/core';
-import { online as isOnline } from '@agentlab/platform/io/online';
+import { network } from '@/core/utils/network.ts';
 import { startThread } from '@agentlab/platform/io/thread';
 import type { Logger } from '@agentlab/platform/log';
 import { add, eventsOf, queueOf, type JobDef } from '@agentlab/platform/queue';
@@ -128,7 +128,7 @@ export class Outbox {
 
   private readonly online: () => Promise<boolean>;
 
-  constructor(conn: ConnectionOptions, companion: string, waitMs = SEND_WAIT_MS, online = isOnline) {
+  constructor(conn: ConnectionOptions, companion: string, waitMs = SEND_WAIT_MS, online = network.online) {
     this.conn = conn;
     this.companion = companion;
     this.waitMs = waitMs;

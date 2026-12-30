@@ -183,6 +183,9 @@ export class CancelledError extends UnrecoverableError {
   }
 }
 
+// Work that ran to its end and failed: never run again, not even when its words read like a lost connection.
+export class EndedError extends UnrecoverableError {}
+
 // The running job's cancel signal (one that never aborts outside a worker): for code deep inside a handler.
 export function jobCancelled(): AbortSignal {
   return running.getStore()?.cancelled ?? NEVER;
@@ -297,7 +300,7 @@ export function workerOf(
   releaseAfterMs = RELEASE_AFTER_MS,
   net: Partial<OfflineWait> = {},
 ): Worker {
-  const offline = net.offline ?? isOffline;
+  const offline = net.offline ?? ((error: unknown) => isOffline(error));
   const lookMs = net.lookMs ?? OFFLINE_LOOK_MS;
   const byName = new Map(handlers.map((h) => [h.def.name, h]));
   for (const h of handlers) {
@@ -360,7 +363,7 @@ export function workerOf(
         throw error instanceof CancelledError ? error : new CancelledError(String(cancel.signal.reason));
       }
       if (!(error instanceof ReleasedError)) {
-        if (await offline(error)) return await awaitInternet(job, token, error);
+        if (!(error instanceof EndedError) && (await offline(error))) return await awaitInternet(job, token, error);
         throw error;
       }
       work.catch(() => undefined); // it may still end; the job is back in line either way

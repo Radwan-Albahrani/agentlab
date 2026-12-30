@@ -11,7 +11,7 @@ import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
 import { COLUMNS_STEP, POLLS_PULLS_STEP } from '#packages/platform/src/companion/columns.ts';
 import { FOLD_STEP } from '#packages/platform/src/companion/fold.ts';
 import { COMPANION_MIGRATIONS } from '#packages/platform/src/companion/migrations.ts';
-import { CompanionStore, openCompanionDb } from '#packages/platform/src/companion/store.ts';
+import { CHANNEL_AWAY, CompanionStore, openCompanionDb } from '#packages/platform/src/companion/store.ts';
 
 const dirs: string[] = [];
 afterAll(() => {
@@ -233,6 +233,11 @@ test('latestSent lists where the latest messages of a source landed, newest firs
       ['you', 'ratelimited'],
       ['Ali', 'channel_not_found'],
     ]);
+    // refused only because the channel was away, and a later message of the task went: nothing is asked
+    store.sent({ source: 'reminder', to: 'Cy', title: 'x', task: 'k2', ok: false, why: CHANNEL_AWAY });
+    store.sent({ source: 'reminder', to: 'Bo', title: 'x', task: 'k2', ok: true });
+    store.sent({ source: 'reminder', to: 'Di', title: 'x', task: 'k3', ok: false, why: CHANNEL_AWAY });
+    expect(store.failedSent(since).map((m) => m.to)).toEqual(['Di', 'you', 'Ali']);
   } finally {
     store.close();
   }

@@ -32,7 +32,7 @@ export interface ReviewsNow {
   wait: { name: string; ms: number } | null; // until their first queued one starts, roughly
 }
 
-const WAITING: ReadonlySet<Look> = new Set(['queued', 'limited', 'signedout', 'paused', 'signin']);
+const WAITING: ReadonlySet<Look> = new Set(['queued', 'limited', 'signedout', 'paused', 'signin', 'offline']);
 
 // How long the recent reviews took, the middle one; null with too few to go by.
 function median(entries: readonly ReviewEntry[]): number | null {

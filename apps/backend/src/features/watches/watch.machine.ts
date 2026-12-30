@@ -46,6 +46,7 @@ export const WatchContext = z.looseObject({
   releasedAt: z.number(), // epoch ms, 0 before release
   endsAt: z.number(), // epoch ms, 0 before release
   limitUntil: z.number().default(0), // epoch ms the window was last moved out to for a usage limit's reset, 0 if never
+  offlineUntil: z.number().optional(), // epoch ms the window was last moved out to for an outage of the internet
   wakes: z.number(), // triages started; names each one's job and file
   repairs: z.number(),
   windowOver: z.boolean(), // the window ended while a wake or fix ran
@@ -84,7 +85,8 @@ export type WatchEvent =
   | { type: 'rolled_back'; at: number }
   | { type: 'redeployed' }
   | { type: 'window_over'; at: number }
-  | { type: 'extend'; endsAt: number; limitUntil?: number | undefined } // limitUntil: moved out by a usage limit's wait
+  // limitUntil, offlineUntil: moved out by a usage limit's wait, by an outage
+  | { type: 'extend'; endsAt: number; limitUntil?: number | undefined; offlineUntil?: number | undefined }
   | { type: 'close_window'; at: number } // nothing is left to wait for: the window ends now
   | { type: 'stop'; by: string };
 
@@ -183,6 +185,7 @@ export const watchMachine = setup({
             windowOver: false,
             reopened: '' as const, // a watch like any other again
             ...(event.limitUntil === undefined ? {} : { limitUntil: event.limitUntil }),
+            ...(event.offlineUntil === undefined ? {} : { offlineUntil: event.offlineUntil }),
           }
         : {},
     ),

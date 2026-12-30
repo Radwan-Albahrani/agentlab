@@ -1102,6 +1102,15 @@ this is done). Every minute it reads T3's chats whose last run ended within a da
 | a usage limit                                      | a minute after the reset                                                                | every chat                                                    |
 | a busy model or another passing error (429, 529 …) | after 30 s, 90 s and 3 min, then left; one first noticed over an hour later is left too | not a helper's, nor one a Docket run, mention or watch drives |
 | an expired sign-in                                 | once the agent's login is written                                                       | the same; given up after a day                                |
+| a lost connection while the internet is down       | once it is back, three chats every 30 s; given up after a day                           | not a helper's, nor a watch's check chat or a QA kit's        |
+
+While the internet is down nothing fails, it waits (`platform/io/online.ts` says whether it is, and whether an error
+was the connection). A cut turn does not use up the busy model's tries, and its "continue" says when the internet was
+down and names the helpers the same cut stopped, so their lead picks them up. A review or companion task stays paused
+("Waiting for the internet") and keeps its place; a watch's check runs again, and no time offline counts against a
+watch's, a Docket run's or a mention's limits. A connection lost while the machine is online (the provider's side) is a
+busy model's. Something that waits or runs again asks nothing in Needs you, nor does a message of it that failed only
+because its channel was away.
 
 Each stopped run is one row of the agent's `waits` table and one delayed job. Nothing is said to a chat that was
 archived, deleted, marked settled, written in or run since, and a chat the person stopped is never taken up. Giving up

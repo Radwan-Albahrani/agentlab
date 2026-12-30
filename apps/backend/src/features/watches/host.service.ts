@@ -2,6 +2,7 @@
 // sign-in keeper, GitHub, the watch queue and workspace (utils/engine.ts WatchDeps). Tests give theirs.
 import { Context, Effect, Layer } from 'effect';
 import { AgentCtx } from '@/core/agent-ctx.ts';
+import { network } from '@/core/utils/network.ts';
 import { Pause } from '@/core/pause.ts';
 import { WatchQueue, LookQueue } from '@/core/queue.ts';
 import { Runner } from '@/core/runner.ts';
@@ -50,6 +51,7 @@ export class WatchesHostService extends Context.Service<WatchesHostService, Watc
         workspace: workspace.plain,
         runs: fixRuns(yield* RunsService, run),
         pausedUntil: pause.promise,
+        online: network.online,
         pollMs: 5000,
         stopped: stopping.signal,
       };

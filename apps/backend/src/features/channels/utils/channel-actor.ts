@@ -35,7 +35,7 @@ import {
   type Sent,
 } from '@agentlab/core/channels';
 import type { Logger } from '@agentlab/platform/log';
-import { online as isOnline } from '@agentlab/platform/io/online';
+import { network } from '@/core/utils/network.ts';
 import { every, after, type Timer } from '@agentlab/platform/io/time';
 import { withTimeout } from '@agentlab/platform/utils/timeout';
 import { makeFolder } from '@/core/files.ts';
@@ -342,7 +342,7 @@ export class ChannelActor {
   }
 
   private reach(): Promise<boolean> {
-    return (this.deps.online ?? isOnline)();
+    return (this.deps.online ?? network.online)();
   }
 
   // While the machine has no internet nothing counts as a try: it looks again soon and, once it is back, connects at
