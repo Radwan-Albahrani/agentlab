@@ -17,7 +17,7 @@ export function networkError(error: unknown): boolean {
   for (let i = 0; i < DEPTH && at !== undefined && at !== null; i++) {
     if (typeof at === 'string') return NETWORK.test(at);
     const { code, message, cause } = at as { code?: unknown; message?: unknown; cause?: unknown };
-    if (NETWORK.test(`${String(code ?? '')} ${String(message ?? '')}`)) return true;
+    if ([code, message].some((said) => typeof said === 'string' && NETWORK.test(said))) return true;
     at = cause;
   }
   return false;
@@ -48,9 +48,9 @@ const dial: Dial = (host) =>
   });
 
 export interface Online {
-  online(): Promise<boolean>;
+  readonly online: () => Promise<boolean>;
   // Whether `error` is only this machine's internet being down.
-  offline(error: unknown): Promise<boolean>;
+  readonly offline: (error: unknown) => Promise<boolean>;
 }
 
 export function onlineOf(peers: readonly string[] = PEERS, call: Dial = dial, now: () => number = Date.now): Online {
