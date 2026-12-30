@@ -37,6 +37,7 @@ export interface Elsewhere {
   whose: string | null;
   kind: 'dm' | 'group-dm' | 'channel';
   name: string; // the other person of a DM, the channel's name; '' for a group DM
+  id?: string; // the other person of the owner's DM, to write to them by
 }
 
 // The row of the context table a request reads.
@@ -100,6 +101,9 @@ export function people(owner: string, names: readonly string[]): string {
 export function leadIn(c: Conversation, who: string): string {
   const row = CONTEXT[contextKind(c)];
   const there = where(c);
+  if (c.elsewhere) {
+    return `\n\n---\n${who} asked in ${there}. The messages there up to the request (the last one is the request):\n`;
+  }
   if (c.thread) {
     return (
       `\n\n---\n${who} asked in ${there}. ` +

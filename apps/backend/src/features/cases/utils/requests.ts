@@ -170,14 +170,18 @@ export async function taggedInDm(ev: Json): Promise<void> {
   }
   const s = slack();
   const [msgs, c] = await conversation(ev);
-  const who = c['user'] ? s.name(str(c['user'])) : str(c['name']) || (Object.keys(c).length ? 'a group' : 'someone');
+  const other = str(c['user'] ?? '');
+  const who = other ? s.name(other) : 'someone';
+  const elsewhere: briefs.Elsewhere = c['is_mpim']
+    ? { whose: null, kind: 'group-dm', name: '' }
+    : { whose: null, kind: 'dm', name: who, ...(other ? { id: other } : {}) };
   const asked = s.ask(text).trim();
   const to = await conversations.aim(null, 'owner', { app: 'slack' });
   const dm = to.channel;
-  const head = await postFrom(to, `DM with ${who}`, asked);
+  const head = await postFrom(to, c['is_mpim'] ? 'group DM' : `DM with ${who}`, asked);
   if (head) {
     log.info('tag with instructions in a DM', str(ev['channel']), '-> task');
-    await tasks.start(dm, head, head, text, [{ whose: null, kind: 'dm', name: who }, read(msgs)]);
+    await tasks.start(dm, head, head, text, [elsewhere, read(msgs)]);
   }
 }
 

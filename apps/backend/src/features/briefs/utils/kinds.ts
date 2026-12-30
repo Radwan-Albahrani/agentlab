@@ -15,7 +15,10 @@ import {
   credentials,
   editing,
   elsewhere,
+  elsewhereReminder,
+  elsewhereReply,
   fetching,
+  guestElsewhere,
   followUpReminder,
   GATHER,
   groupRules,
@@ -123,16 +126,26 @@ export function task(t: TaskBrief): string {
     const inPrivate = inChannel && chat.guestPrivate(c.channel);
     return p + groupRules(box, t.guest, t.owner, t.channels, { private: priv, inPrivate });
   }
-  if (t.guest) return p + colleagueRules(box, t.guest, t.owner, t.channels, Boolean(t.approved), priv);
-  const then = inChannel ? 'Messages to this channel go at once; anywhere else' : 'Everything';
+  const away = c.elsewhere;
+  if (t.guest) {
+    if (away) p += guestElsewhere(t.guest, where(c));
+    return p + colleagueRules(box, t.guest, t.owner, t.channels, Boolean(t.approved), priv);
+  }
+  const then = away
+    ? 'Anything to someone else'
+    : inChannel
+      ? 'Messages to this channel go at once; anywhere else'
+      : 'Everything';
   return (
     p +
-    ownerReply() +
+    (away ? elsewhereReply(t.owner, where(c), away) : ownerReply()) +
     sending(
       box,
       t.owner,
       [
-        '"thread": this thread, at once (your reply, with any files)',
+        away
+          ? `"thread": this thread, ${t.owner}'s private chat with ${config.NAME}, at once (your reply, with any files)`
+          : '"thread": this thread, at once (your reply, with any files)',
         ...priv,
         ...elsewhere(t.owner, t.channels, `${then} waits for ${t.owner} to approve a preview`),
       ],
@@ -248,6 +261,7 @@ export interface FollowUpBrief {
   colleague: { guest: string } | null; // the task is a private case with a colleague: who hears what
   ownerIn: { guest: string } | null; // the owner wrote in that thread
   publicSource: { guest: string } | null; // someone else wrote in the public thread a private case came from
+  elsewhere?: string; // the owner's task was tagged where the companion cannot post: that place, in words
   between: readonly string[]; // the thread's messages since the last one acted on
   files: readonly string[]; // downloaded for the agent
   missing: readonly string[]; // files that could not be saved, each "name (why)"
@@ -264,6 +278,7 @@ export function followUp(f: FollowUpBrief): string {
   if (f.colleague) msg += colleagueTurn(f.colleague.guest, f.owner);
   if (f.ownerIn) msg += ownerInThread(f.owner, f.ownerIn.guest);
   if (f.publicSource) msg += publicSourceTurn(f.publicSource.guest, f.owner);
+  if (f.elsewhere) msg += elsewhereReminder(f.owner, f.elsewhere);
   const c = f.conversation;
   if (f.between.length) {
     const head = chat.ownAccount(c.channel)

@@ -919,6 +919,11 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   owner can read, is refused, logged, recorded in `messages` as not sent with the reason (`refused: ...`) and returns
   null, whoever sent it. The agent outbox's `to` words keep their meaning (`owner` is the `owner` audience, `thread`
   the `thread` one); vacation mode's own public replies are `thread`, so they go out as before.
+  **A tag where the companion cannot post** (another DM, a group DM, a channel it is not in) runs in a thread under its
+  own notice in the asker's private chat. The brief says nobody in the original conversation sees that thread, and the
+  people there get messages of their own. Slack notifies nobody of a reply in such a thread, so the turn's first answer
+  and what waits for the asker (a preview, an approval, a question box) are also sent to the chat (`broadcast`), never
+  anything outside that thread (`underNotice`, `tasks/utils/lines.ts`).
   **What a conversation can be asked to do** is decided once, in `features/conversations` (`capabilities`, a pure function
   over a task's status and its `case` column: `copyAgain` and `stop`, each ok or a reason). The hub reads it into every
   task card and offers only what is ok (Copy again is not offered on an errand or vacation case, which has no copy in the

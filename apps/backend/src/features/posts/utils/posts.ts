@@ -19,6 +19,7 @@ import {
   ledger,
   machine,
   state,
+  tasking as tasks,
   tasksSince,
   tasksWithMessage,
   type Item,
@@ -620,6 +621,7 @@ async function preview(task: Task, it: Item, post: Post): Promise<void> {
         ['post_skip', says.no, k, null],
       ],
       previews: true,
+      ...(tasks.underNotice(task, to) ? { broadcast: true } : {}),
     },
   });
   const ts = chat.must(card, 'the preview');

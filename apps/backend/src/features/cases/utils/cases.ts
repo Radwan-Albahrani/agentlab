@@ -313,7 +313,7 @@ export async function deliver(task: Task, it: Item): Promise<void> {
     text,
     ...there,
     filesOnly: !text,
-    post: { md: text },
+    post: { md: text, ...(tasks.firstUnderNotice(task, there) ? { broadcast: true } : {}) },
     upload: async () => {
       cut = text ? chat.partial() : ''; // read before the files change what the app last said
       if (attachments.ready(it).length) await attachments.upload(it, [there]);

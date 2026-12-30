@@ -58,7 +58,7 @@ async function card(
     task: keyOf(task),
     title: text,
     ...to,
-    post: { md, note, buttons: items, previews: true },
+    post: { md, note, buttons: items, previews: true, ...(tasks.underNotice(task, to) ? { broadcast: true } : {}) },
   });
   return chat.must(sent, 'the card');
 }

@@ -158,6 +158,7 @@ export async function followUp(
       other && typed && answer === null && !(colleague && inPrivateCase) && publicThread(task, place)
         ? { guest: chat.nameForAgent(who) }
         : null,
+    ...(machine.party(task).kind === 'owner' && task.audit?.elsewhere ? { elsewhere: task.audit.elsewhere } : {}),
     between,
     files: paths,
     missing,

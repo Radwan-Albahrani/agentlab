@@ -2,6 +2,7 @@
 import { VACATION_DIGEST_VIA, VACATION_TEAM_VIA } from '@agentlab/core/vacation-rules';
 import { chat, note, type Aim } from '@/features/channels/index.ts';
 import { now } from '@/core/utils/clock.ts';
+import { sinceMessage } from './ledger.ts';
 import * as machine from './lifecycle.ts';
 import type { Line, Place, Task } from './shapes.ts';
 import { reviewOf } from './state.ts';
@@ -52,6 +53,22 @@ export function toOf(task: Task): string {
 
 export function isReview(task: Task): boolean {
   return Object.keys(reviewOf(task)).length > 0;
+}
+
+// A tag elsewhere runs in the thread under the companion's own notice, whose replies Slack notifies nobody of. True for
+// that thread only, in the asker's own private chat: what waits for them there is also sent to the chat.
+export function underNotice(task: Task, to: { channel: string; thread: string | null }): boolean {
+  const here = to.channel === task.channel && to.thread === task.thread_ts;
+  return Boolean(task.audit?.elsewhere) && here && chat.isDm(to.channel);
+}
+
+// The same for an answer: only the turn's first one notifies.
+export function firstUnderNotice(task: Task, to: { channel: string; thread: string | null }): boolean {
+  const mine = machine.party(task).kind === 'owner' ? ['owner', 'thread'] : ['colleague'];
+  const answered = sinceMessage(task).some(
+    (i) => i.kind === 'message' && i.state === 'sent' && !i.side && mine.includes(i.to ?? ''),
+  );
+  return !answered && underNotice(task, to);
 }
 
 // Does only the owner read what is posted at `place` (where the turn answers, by default)? Their private thread in a

@@ -112,6 +112,20 @@ test('a task', () => {
   ).toMatchSnapshot('task: elsewhere');
 });
 
+test('a tag where the companion cannot post: thread is private, the people there get messages', () => {
+  const at = (e: NonNullable<briefs.Conversation['elsewhere']>, o: Partial<briefs.TaskBrief> = {}): string =>
+    briefs.task({ ...base, conversation: convo('D1', { thread: true, elsewhere: e }), ...o });
+  const dm = at({ whose: null, kind: 'dm', name: 'Alex', id: 'U0000000003' });
+  expect(dm).toMatchSnapshot("task: the owner's tag in a DM");
+  expect(dm).toContain('"to": "U0000000003"');
+  expect(dm).not.toContain('for everyone in it');
+  const group = at({ whose: null, kind: 'group-dm', name: '' });
+  expect(group).toMatchSnapshot("task: the owner's tag in a group DM");
+  expect(group).not.toContain('for everyone in it');
+  const guest = at({ whose: 'Alex', kind: 'dm', name: 'Sam' }, { guest: 'Alex' });
+  expect(guest).toMatchSnapshot("task: a guest's tag in their DM with the owner");
+});
+
 test('what a request is told of the messages around it, by the row of the context table', () => {
   const lead = (c: briefs.Conversation): string => briefs.leadIn(c, 'Sam');
   expect(lead(convo(SELF))).toMatchSnapshot('lead-in: self chat');

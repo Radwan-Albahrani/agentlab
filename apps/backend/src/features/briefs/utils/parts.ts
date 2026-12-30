@@ -6,7 +6,7 @@ import { OUTBOX_FILE_TYPES } from '@agentlab/platform/chat/limits';
 import type { Channel } from '@agentlab/platform/companion';
 import { RULE, say } from '@agentlab/platform/chat/when';
 import { chat } from '@/features/channels/index.ts';
-import { placeOf } from './context.ts';
+import { placeOf, type Elsewhere } from './context.ts';
 import { config, org, workTools } from './host.ts';
 
 type Channels = readonly Channel[];
@@ -122,6 +122,37 @@ export function ownerReply(): string {
     '\n\n## Your reply\nIt is posted word for word in this thread, for everyone in it, when you send it with' +
     ' "to": "thread": the answer, readable on its own, not how you got there (no tool or character counts, no "I sent' +
     ` an edit"). If there is nothing to say, send ${NO_ACTION} and end the turn.`
+  );
+}
+
+// The reply of the owner's tag somewhere the companion cannot post: "thread" is private, the people there get messages.
+export function elsewhereReply(owner: string, there: string, e: Elsewhere): string {
+  const them = e.kind === 'dm' ? e.name : 'the people there';
+  const to =
+    e.kind === 'dm' && e.id ? `"to": "${e.id}"` : e.kind === 'dm' ? `"to": "${e.name}"` : '"to" their names or ids';
+  return (
+    `\n\n## Your reply\n"thread" is ${owner}'s own private chat with ${config.NAME}, not ${there}: nobody there sees` +
+    ` what you send in it, and ${config.NAME} cannot post there. Send your answer with "to": "thread", written to` +
+    ` ${owner}: readable on its own, not how you got there (no tool or character counts, no "I sent an edit").` +
+    `\nIf it is meant for ${them}, send it to them as a message of its own (${to}), which waits for ${owner} to` +
+    ` approve a preview; then tell ${owner} in "thread" only what they need, never the same text again.` +
+    `\nIf there is nothing to say, send ${NO_ACTION} and end the turn.`
+  );
+}
+
+// The same for someone the owner lets use the companion, who tagged it where it cannot post.
+export function guestElsewhere(guest: string, there: string): string {
+  return (
+    `\n\n## Where your answer goes\n${config.NAME} cannot post in ${there}, and nobody there sees what you send. This` +
+    ` thread is ${guest}'s own private chat with ${config.NAME}: write your answer to ${guest}, not to the people there.`
+  );
+}
+
+// The same, said again on the later turns of such a task.
+export function elsewhereReminder(owner: string, there: string): string {
+  return (
+    `\n\n(This thread is still ${owner}'s private chat with ${config.NAME}: nobody in ${there} sees what you send` +
+    ' "to": "thread".)'
   );
 }
 
