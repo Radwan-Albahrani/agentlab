@@ -258,6 +258,10 @@ Git has a shim too (`agent-git`): a new worktree is cloned with the packages its
 install is kept for the next one (docs/architecture.md, "New worktrees have their packages"). So does gh (`agent-gh`):
 a pull request that builds on another becomes a real stack.
 
+Puppeteer downloads no browser and drives the image's Chrome (`PUPPETEER_SKIP_DOWNLOAD`, `PUPPETEER_EXECUTABLE_PATH`).
+These override a project's Puppeteer config: one that needs its own pinned Chrome unsets both for its install and run,
+or passes `executablePath` to `launch()`. Playwright keeps its own browsers.
+
 Jobs run at nice 19 so T3 (nice 0) stays quick: what a chat's tool commands start (`load-env.sh`, in the same shells
 that get the RTK wrappers), every Chrome (`chrome-gpu`), the Docker engine and the emulator (`supervisord.conf`). A
 review's chats (`agent-in-review`) run theirs at nice 14, ahead of other chats' (docs/architecture.md, "Reviews first").

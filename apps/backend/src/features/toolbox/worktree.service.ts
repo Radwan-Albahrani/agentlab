@@ -409,14 +409,16 @@ export class ToolboxWorktreeService extends Context.Service<
         const head = yield* git('-C', path, 'rev-parse', 'HEAD');
         const none = '0'.repeat(head.length);
         const hook = ['hook', 'run', '--ignore-missing', 'post-checkout', '--', none, head, '1'];
-        return (yield* spawned([opts.git, ...hook], path, false)).code;
+        const filled = ['-c', 'hook.agentlab-packages.enabled=false']; // the image's hook: the packages were just given
+        return (yield* spawned([opts.git, ...filled, ...hook], path, false)).code;
       }).pipe(Effect.catchTag('ToolboxFailed', (error) => Effect.die(error))); // git itself could not be asked: a crash, as before
 
-    // The worktree here, filled by someone else, gets its packages unless it has some.
+    // The linked worktree here gets its packages unless it has some. Not a main checkout or a submodule.
     const fill = Effect.gen(function* filling() {
       const path = yield* git('-C', opts.cwd, 'rev-parse', '--show-toplevel');
-      const main = yield* mainCheckout(path);
-      if (realpathSync(main) !== realpathSync(path) && !existsSync(join(path, 'node_modules'))) yield* give(main, path);
+      const own = yield* git('-C', path, 'rev-parse', '--path-format=absolute', '--git-dir');
+      if (own === (yield* commonDir(path)) || existsSync(join(path, 'node_modules'))) return;
+      yield* give(yield* mainCheckout(path), path);
     }).pipe(Effect.ignore, Effect.as(0));
 
     const run = (argv: readonly string[]) =>

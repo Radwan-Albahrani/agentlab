@@ -155,10 +155,11 @@ COPY --link --from=pctx /out/ /usr/local/bin/
 COPY --link --from=cbm /out/ /usr/local/bin/
 COPY --link --from=rtk /out/ /usr/local/bin/
 COPY --link --from=shell /out/ /opt/
-# The current git (built above) ahead of Debian's, linking worktrees by relative paths (its shim is below).
+# The current git (built above) ahead of Debian's (its shim is below).
 COPY --link --from=git /out/usr/local/ /usr/local/
-RUN git config --system worktree.useRelativePaths true && git --version \
- && /opt/chrome-headless-shell/chrome-headless-shell --version
+# Its system config: relative worktree links, and the hook that gives a new worktree its packages.
+COPY --chmod=644 image/gitconfig /usr/local/etc/gitconfig
+RUN git --version && /opt/chrome-headless-shell/chrome-headless-shell --version
 # The repo's own files come last: a change to one of them exports a few kilobytes.
 COPY --chmod=755 image/entrypoint.sh /usr/local/bin/agent-entrypoint
 COPY --chmod=755 image/agent-terminal image/browser-idle-reaper image/chrome-on-demand image/qa-browser image/agent-dockerd \
@@ -227,6 +228,9 @@ ENV HOME=/home/agent \
     # no GPU here: PyTorch's CPU build (~0.2 GB) instead of the CUDA one (~5 GB with its nvidia and triton wheels)
     PIP_EXTRA_INDEX_URL=https://download.pytorch.org/whl/cpu \
     UV_TORCH_BACKEND=cpu \
+    # Puppeteer drives the image's Chrome and downloads none; Playwright keeps its own browsers
+    PUPPETEER_SKIP_DOWNLOAD=true \
+    PUPPETEER_EXECUTABLE_PATH=/usr/bin/google-chrome-stable \
     ANDROID_SDK_ROOT=/opt/android-sdk \
     ANDROID_HOME=/opt/android-sdk \
     ANDROID_AVD_HOME=/home/agent/.android/avd \

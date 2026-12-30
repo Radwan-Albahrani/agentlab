@@ -480,7 +480,7 @@ test('the managed settings deny the tools and hook them to the script, where use
 test('a folder a 644 COPY writes into is made first: COPY would make it 644 too, closed to the agent user', () => {
   const docker = readFileSync(join(IMAGE, 'Dockerfile'), 'utf8');
   const made = /install -d -m 755 (.+?) \\/.exec(docker)?.[1]?.split(' ') ?? [];
-  const there = new Set(['/etc', '/etc/profile.d', ...made]); // the first two are in the base image already
+  const there = new Set(['/etc', '/etc/profile.d', '/usr/local/etc', ...made]); // the first three are in the base image
   const targets = [...docker.matchAll(/^COPY --chmod=644 .* (\/\S+)$/gm)].map((m) => m[1] ?? '');
   const folders = targets.map((t) => t.slice(0, t.lastIndexOf('/')));
   expect(folders).toContain('/etc/codex');

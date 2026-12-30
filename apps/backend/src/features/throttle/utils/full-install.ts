@@ -11,3 +11,12 @@ export function isFullInstall(tool: string, args: readonly string[], env: Record
   const managed = ['bun', 'npm', 'pnpm', 'yarn'].includes(tool);
   return managed && installs && env['NODE_ENV'] !== 'production' && !args.some((a) => PARTIAL.test(a));
 }
+
+// Whether a worktree without packages should be given the kept ones before this command; npm's and pnpm's `ci` delete them.
+export function gainsFromPackages(
+  tool: string,
+  args: readonly string[],
+  env: Record<string, string | undefined>,
+): boolean {
+  return isFullInstall(tool, args, env) && (tool === 'bun' || !args.includes('ci'));
+}

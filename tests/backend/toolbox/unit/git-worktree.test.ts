@@ -251,6 +251,38 @@ describe.skipIf(!GIT)('with git', () => {
     expect(existsSync(join(wt, 'node_modules/react/index.js'))).toBe(true);
   });
 
+  test('fill says what add says of the packages it gives', () => {
+    git(repo, 'checkout', '-q', '-f', 'main');
+    expect(main(['keep', repo], opts())).toBe(0);
+    const emptied = (ref: string, name: string) => {
+      const wt = join(tmp, name);
+      git(repo, 'worktree', 'add', '-q', '--detach', wt, ref);
+      errors = [];
+      expect(main(['fill'], { ...opts(), cwd: wt })).toBe(0);
+      return errors.join('');
+    };
+    expect(emptied('main', 'same')).toContain("this commit's packages are in place; no install needed");
+    git(repo, 'checkout', '-q', '-b', 'deps');
+    write(`${repo}/bun.lock`, 'two');
+    commit(repo, 'new lockfile');
+    expect(emptied('deps', 'other')).toContain('these packages are of another lockfile; run the install now');
+    rmSync(kept(), { recursive: true });
+    git(repo, 'checkout', '-q', 'main'); // whose installed packages are not the new lockfile's
+    expect(emptied('deps', 'none')).toContain("these packages are the main checkout's and may not match");
+  });
+
+  test('fill leaves a main checkout and a submodule alone', () => {
+    git(repo, 'checkout', '-q', '-f', 'main');
+    expect(main(['keep', repo], opts())).toBe(0);
+    const clone = join(tmp, 'clone');
+    git(tmp, 'clone', '-q', repo, clone);
+    git(repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', clone, 'sub');
+    for (const cwd of [clone, join(repo, 'sub')]) {
+      expect(main(['fill'], { ...opts(), cwd })).toBe(0);
+      expect(existsSync(join(cwd, 'node_modules')), cwd).toBe(false);
+    }
+  });
+
   test("the hook git runs after a checkout runs, with the caller's git config", () => {
     write(`${repo}/.git/hooks/post-checkout`, '#!/bin/sh\necho "$3" > ran\n');
     chmodSync(`${repo}/.git/hooks/post-checkout`, 0o755);
@@ -309,9 +341,94 @@ describe('the git shim', () => {
     expect(runShim(['-c', 'a.b=c', 'status']).endsWith('= -c a.b=c status')).toBe(true);
   });
 
-  test('a post-checkout hook run by hand first gets the worktree its packages', () => {
-    const [first, second] = runShim(['-C', repo, 'hook', 'run', '--ignore-missing', 'post-checkout']).split('\n');
-    expect(first).toBe(`fake ${repo} = fill`);
-    expect(second?.endsWith(`= -C ${repo} hook run --ignore-missing post-checkout`)).toBe(true);
+  test("a hook run by hand is git's: its config hook gives the packages", () => {
+    const out = runShim(['-C', repo, 'hook', 'run', '--ignore-missing', 'post-checkout']);
+    expect(out.endsWith(`= -C ${repo} hook run --ignore-missing post-checkout`)).toBe(true);
+    expect(out).not.toContain('fill');
   });
+});
+
+const GITCONFIG = join(IMAGE, 'gitconfig');
+const NONE = '0'.repeat(40);
+
+// A stand-in agent-git-worktree on PATH that logs where it was asked to fill, and ends as told.
+function fakeFill(exit = 0): { env: Record<string, string>; fills: () => string[] } {
+  const log = join(tmp, 'fills');
+  write(
+    join(tmp, 'bin', 'agent-git-worktree'),
+    `#!/bin/sh\necho "$1 $(pwd -P) \${GIT_DIR:-}" >> ${log}\nexit ${exit}\n`,
+  );
+  chmodSync(join(tmp, 'bin', 'agent-git-worktree'), 0o755);
+  return {
+    env: { ...process.env, ...ENV, PATH: `${join(tmp, 'bin')}:${process.env['PATH'] ?? ''}` },
+    fills: () => (existsSync(log) ? read(log).split('\n').filter(Boolean) : []),
+  };
+}
+
+describe.skipIf(!GIT)("the image's post-checkout hook", () => {
+  const command = () => git(tmp, 'config', '--file', GITCONFIG, '--get', 'hook.agentlab-packages.command').trim();
+  // As git runs a hook's command: through the shell, with the hook's arguments after it.
+  const hook = (cwd: string, previous: string, env: Record<string, string | undefined>) =>
+    Bun.spawnSync(['/bin/sh', '-c', `${command()} "$@"`, 'hook', previous, 'b'.repeat(40), '1'], { cwd, env });
+
+  test('fills only a new linked worktree without packages, and never fails or speaks', () => {
+    const { env, fills } = fakeFill(1);
+    const linked = join(tmp, 'linked');
+    const checkout = join(tmp, 'checkout');
+    const full = join(tmp, 'full');
+    write(`${linked}/.git`, 'gitdir: x');
+    mkdirSync(`${checkout}/.git`, { recursive: true });
+    write(`${full}/.git`, 'gitdir: x');
+    mkdirSync(`${full}/node_modules`);
+    const runs = [
+      hook(linked, 'a'.repeat(40), env),
+      hook(checkout, NONE, env),
+      hook(full, NONE, env),
+      hook(linked, NONE, { ...env, PATH: '/nowhere' }),
+    ];
+    expect(fills()).toEqual([]);
+    runs.push(hook(linked, NONE, { ...env, GIT_DIR: '/elsewhere' }));
+    expect(fills()).toEqual([`fill ${realpathSync(linked)} `]); // without the hook's GIT_DIR
+    expect(runs.map((p) => [p.exitCode, p.stdout.toString()])).toEqual(runs.map(() => [0, '']));
+  });
+
+  // Hooks from config came with git 2.54; the image's git has them.
+  const version = GIT ? Bun.spawnSync([GIT, 'version']).stdout.toString() : '';
+  const [major = 0, minor = 0] = (/(\d+)\.(\d+)/.exec(version)?.slice(1) ?? []).map(Number);
+
+  test.skipIf(major < 2 || (major === 2 && minor < 54))(
+    "covers any git's new worktree, T3's way too, beside the repository's hooks",
+    () => {
+      const { env, fills } = fakeFill(1);
+      const at = (cwd: string, ...args: string[]) => {
+        const p = Bun.spawnSync([GIT ?? 'git', ...args], {
+          cwd,
+          env: { ...env, GIT_CONFIG_SYSTEM: GITCONFIG },
+          stderr: 'pipe',
+        });
+        expect(p.exitCode, p.stderr.toString()).toBe(0);
+        return p.stderr.toString();
+      };
+      git(repo, 'init', '-q', '-b', 'main');
+      write(`${repo}/a`, 'a');
+      commit(repo, 'a');
+      write(`${repo}/hooks/post-checkout`, '#!/bin/sh\necho repository-hook >&2\n');
+      chmodSync(`${repo}/hooks/post-checkout`, 0o755);
+      git(repo, 'config', 'core.hooksPath', join(repo, 'hooks'));
+
+      expect(at(repo, 'worktree', 'add', '-q', '-b', 'one', join(tmp, 'one'))).toContain('repository-hook');
+      const theirs = join(tmp, 'two');
+      at(repo, 'worktree', 'add', '-q', '--no-checkout', '--detach', theirs);
+      expect(fills()).toHaveLength(1);
+      at(theirs, 'reset', '-q', '--hard');
+      at(theirs, 'hook', 'run', '--ignore-missing', 'post-checkout', '--', NONE, 'b'.repeat(40), '1');
+      at(repo, 'checkout', '-q', '-b', 'other'); // an ordinary checkout
+      expect(fills()).toEqual(['one', 'two'].map((name) => `fill ${realpathSync(join(tmp, name))} `));
+    },
+  );
+});
+
+test('the image puts that config in place', () => {
+  expect(read(join(IMAGE, 'Dockerfile'))).toContain('image/gitconfig /usr/local/etc/gitconfig');
+  expect(read(GITCONFIG)).toContain('useRelativePaths = true');
 });

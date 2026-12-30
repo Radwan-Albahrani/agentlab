@@ -1780,15 +1780,19 @@ idle package caches. Backups are rotated to their cap. `agentlab-fstrim.timer` t
 4 hours, since the sparse pool image and the WSL disk only shrink after a trim.
 
 **New worktrees have their packages.** On an agent's btrfs disk, `git worktree add` (the image's git shim,
-`agent-git-worktree`) clones the worktree copy-on-write from the main checkout, and its `node_modules` comes from a copy
+`agent-git-worktree`) clones the worktree copy-on-write from the main checkout. Its `node_modules` comes from a copy
 kept for what the target commit installs: its lockfiles, `patches/` and package manager config. The repository keeps
 the three latest used in `<git dir>/agentlab-packages`; one is made after a full install finishes in any checkout (the
 throttle's `agent-throttle-run`), in the background and behind everything else. A worktree gets it as a snapshot (with
 the workspaces' own `node_modules`), so an install there finds nothing to do and nothing done in one reaches another. A
 commit without a copy starts from the latest one, and without any from the main checkout's packages. Two chats that
-change the same lockfile each install the difference once; the first to finish is what later worktrees get. T3 fills
-some worktrees itself: those get their packages at the `post-checkout` hook it runs last. Elsewhere it is a plain
-worktree.
+change the same lockfile each install the difference once; the first to finish is what later worktrees get.
+
+A worktree made any other way (the real git by its path, T3 filling one itself) gets them from a `post-checkout` hook in
+the image's system git config (`image/gitconfig`), which runs before the repository's own hooks and never fails a
+checkout. A full install in a linked worktree without `node_modules` (T3's storage cleanup removes it) gets them first,
+before it waits for the throttle; `npm ci` and `pnpm ci`, which delete them, do not. On a disk without reflinks a
+worktree is a plain one.
 
 **Pull requests that build on each other become one stack.** After a `gh pr create` (the image's gh shim) or T3's
 `pull_request_create` (a PostToolUse hook of Claude Code and Codex), `agent-pr-stack` compares the new pull request with

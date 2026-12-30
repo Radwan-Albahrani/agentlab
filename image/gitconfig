@@ -1,0 +1,8 @@
+# The image's system git config (/usr/local/etc/gitconfig).
+[worktree]
+	useRelativePaths = true
+# A new worktree (no previous commit) gets its packages, whoever made it. Runs before the repository's own
+# post-checkout hooks and never fails the checkout.
+[hook "agentlab-packages"]
+	event = post-checkout
+	command = "f() { case $1 in *[!0]*) ;; *) [ ! -f .git ] || [ -e node_modules ] || ! command -v agent-git-worktree >/dev/null || env -u GIT_DIR -u GIT_WORK_TREE agent-git-worktree fill || : ;; esac; }; f"
