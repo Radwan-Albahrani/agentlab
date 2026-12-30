@@ -1,11 +1,13 @@
 // The package-file dedupe: identical package files across an agent's workspace and home become one inode (the rules
 // and the `find` command are utils/dedupe.ts).
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, fstatSync, linkSync, readSync } from 'node:fs';
-import { basename, dirname } from 'node:path';
+import { closeSync, existsSync, fstatSync, linkSync, mkdtempSync, readSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 import { replaceFile, SafeFolder } from '@agentlab/platform/files/safe';
 import { Context, Effect, Layer } from 'effect';
-import { file, findCommand, inodeOf, parseFile, type Group } from './utils/dedupe.ts';
+import { findCommand, groups, inodeOf, packageFiles, sortCommand, type Group } from './utils/dedupe.ts';
+import { failing, type CheckFailed } from '@/core/errors.ts';
 
 // A file find listed, reached again from its top folder part by part (never through a link the agent planted since).
 interface Spot {
@@ -16,7 +18,11 @@ interface Spot {
 export interface CleanupDedupe {
   // [files linked, bytes freed] across `tops` (an agent's workspace and home: one disk). Only files with the same size,
   // owner, mode, device and content become one inode.
-  readonly dedupe: (tops: readonly string[], dry?: boolean, now?: number) => Effect.Effect<[number, number]>;
+  readonly dedupe: (
+    tops: readonly string[],
+    dry?: boolean,
+    now?: number,
+  ) => Effect.Effect<[number, number], CheckFailed>;
   // The file at `path` (inode `inode`) replaced by a hard link to `kept` (inode `keptInode`), both reached from `tops`
   // through open folders and checked to still be those inodes, so a folder swapped for a link since find listed them
   // never makes root link or replace a file outside the agent's own; false when it wasn't done.
@@ -94,66 +100,85 @@ export class CleanupDedupeService extends Context.Service<CleanupDedupeService, 
       }
     };
 
-    // Every package file of `tops`, grouped by shape and inode.
-    const grouped = (tops: readonly string[], now: number): Effect.Effect<Map<string, Group>> =>
-      Effect.promise(async () => {
-        const byShape = new Map<string, Group>();
-        const there = tops.filter((t) => existsSync(t));
-        if (!there.length) return byShape;
-        const proc = Bun.spawn(findCommand(there), { stdout: 'pipe', stderr: 'ignore', stdin: 'ignore' });
-        const decoder = new TextDecoder();
-        let partial = '';
-        for await (const chunk of proc.stdout) {
-          const records = (partial + decoder.decode(chunk, { stream: true })).split('\0');
-          partial = records.pop() ?? '';
-          for (const r of records) {
-            const f = parseFile(r);
-            if (f) file(byShape, f, now);
-          }
+    // find listing the package files of `tops` into sort, which spills to a temporary folder of its own.
+    const listing = (tops: readonly string[]) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const dir = mkdtempSync(join(tmpdir(), 'agentlab-dedupe-'));
+          const find = Bun.spawn(findCommand(tops), { stdout: 'pipe', stderr: 'ignore', stdin: 'ignore' });
+          const sort = Bun.spawn(sortCommand(dir), {
+            stdin: find.stdout,
+            stdout: 'pipe',
+            stderr: 'pipe',
+            env: { ...process.env, LC_ALL: 'C' },
+          });
+          return { dir, find, sort };
+        }),
+        ({ dir, find, sort }) =>
+          Effect.sync(() => {
+            find.kill();
+            sort.kill();
+            rmSync(dir, { recursive: true, force: true });
+          }),
+      );
+
+    // The files of one shape with equal content made one inode: [files linked, bytes freed].
+    const link = (tops: readonly string[], { size, inodes }: Group, dry: boolean): [number, number] => {
+      let linked = 0;
+      let freed = 0;
+      if (inodes.size < 2) return [linked, freed];
+      const keep = new Map<string, [string, string]>(); // content -> path and inode everyone else will share
+      for (const [inode, { nlink, paths }] of inodes) {
+        const first = paths[0] ?? '';
+        const at = spot(tops, first);
+        let key: string | undefined;
+        try {
+          key = at && digest(at, inode);
+        } catch {
+          key = undefined;
+        } finally {
+          at?.folder.close();
         }
-        await proc.exited;
-        return byShape;
-      });
+        if (key === undefined) continue;
+        const kept = keep.get(key);
+        if (kept === undefined) {
+          keep.set(key, [first, inode]);
+          continue;
+        }
+        let done = 0;
+        for (const p of paths) {
+          if (!dry && !share(tops, kept[0], kept[1], p, inode)) continue;
+          done += 1;
+        }
+        linked += done;
+        if (done === nlink) freed += size; // the old inode goes only once nothing points to it
+      }
+      return [linked, freed];
+    };
 
     return {
       dedupe: (tops, dry = false, now = Date.now()) =>
         Effect.gen(function* deduping() {
-          const byShape = yield* grouped(tops, now);
-          return yield* Effect.sync((): [number, number] => {
+          const there = tops.filter((t) => existsSync(t));
+          if (!there.length) return [0, 0] as [number, number];
+          const { sort } = yield* listing(there);
+          const done = yield* Effect.promise(async (): Promise<[number, number]> => {
             let linked = 0;
             let freed = 0;
-            for (const { size, inodes } of byShape.values()) {
-              if (inodes.size < 2) continue;
-              const keep = new Map<string, [string, string]>(); // content -> path and inode everyone else will share
-              for (const [inode, { nlink, paths }] of inodes) {
-                const first = paths[0] ?? '';
-                const at = spot(tops, first);
-                let key: string | undefined;
-                try {
-                  key = at && digest(at, inode);
-                } catch {
-                  key = undefined;
-                } finally {
-                  at?.folder.close();
-                }
-                if (key === undefined) continue;
-                const kept = keep.get(key);
-                if (kept === undefined) {
-                  keep.set(key, [first, inode]);
-                  continue;
-                }
-                let done = 0;
-                for (const p of paths) {
-                  if (!dry && !share(tops, kept[0], kept[1], p, inode)) continue;
-                  done += 1;
-                }
-                linked += done;
-                if (done === nlink) freed += size; // the old inode goes only once nothing points to it
-              }
+            for await (const group of groups(packageFiles(sort.stdout), now)) {
+              const [n, saved] = link(tops, group, dry);
+              linked += n;
+              freed += saved;
             }
             return [linked, freed];
           });
-        }),
+          // a list cut short (a full disk) is not a finished run
+          if (yield* Effect.promise(() => sort.exited)) {
+            const why = yield* Effect.promise(() => new Response(sort.stderr).text());
+            return yield* Effect.fail(failing('cleanup')(`couldn't sort the package files: ${why.trim()}`));
+          }
+          return done;
+        }).pipe(Effect.scoped),
       share: (tops, kept, keptInode, path, inode) => Effect.sync(() => share(tops, kept, keptInode, path, inode)),
     };
   }

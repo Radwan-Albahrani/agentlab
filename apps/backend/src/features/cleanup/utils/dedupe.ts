@@ -9,6 +9,7 @@ const CACHES = ['.cache/bun-install', '.cache/pnpm-store', '.bun/install/cache']
 const SKIP = ['.git', '.t3', '.claude', '.codex']; // never package trees; big to walk
 const MIN_BYTES = 4096; // smaller files cost a block either way
 export const SETTLED_MS = HOUR_MS; // files this new may still be mid-install
+export const SHARED_FOR_MS = 6 * HOUR_MS; // an agent's files shared this lately are not read again
 
 export interface PackageFile {
   path: string;
@@ -71,12 +72,41 @@ export interface Group {
   inodes: Map<string, { nlink: number; paths: string[] }>;
 }
 
-// One more file filed under its shape and inode; files still mid-install (`now` is epoch ms) are left out.
-export function file(byShape: Map<string, Group>, f: PackageFile, now: number): void {
-  if (now - f.mtime < SETTLED_MS) return;
-  let group = byShape.get(f.shape);
-  if (!group) byShape.set(f.shape, (group = { size: f.size, inodes: new Map() }));
-  let inode = group.inodes.get(f.inode);
-  if (!inode) group.inodes.set(f.inode, (inode = { nlink: f.nlink, paths: [] }));
-  inode.paths.push(f.path);
+// The files a stream of findCommand's NUL-ended records names.
+export async function* packageFiles(stream: AsyncIterable<Uint8Array>): AsyncGenerator<PackageFile> {
+  const decoder = new TextDecoder();
+  let partial = '';
+  for await (const chunk of stream) {
+    const records = (partial + decoder.decode(chunk, { stream: true })).split('\0');
+    partial = records.pop() ?? '';
+    for (const r of records) {
+      const f = parseFile(r);
+      if (f) yield f;
+    }
+  }
+}
+
+// Orders findCommand's records so files of one shape sit together, and those of one inode within them (run with
+// LC_ALL=C); it spills to `dir`, so millions of paths never sit in memory.
+export function sortCommand(dir: string): string[] {
+  return ['sort', '-z', '-S', '128M', '--parallel=2', '--compress-program=gzip', '-T', dir];
+}
+
+// The files of one shape at a time, by inode, from files in sortCommand's order; those still mid-install (`now` is epoch
+// ms) are left out. Only one shape's paths are ever held.
+export async function* groups(files: AsyncIterable<PackageFile>, now: number): AsyncGenerator<Group> {
+  let shape = '';
+  let group: Group | undefined;
+  for await (const f of files) {
+    if (now - f.mtime < SETTLED_MS) continue;
+    if (!group || f.shape !== shape) {
+      if (group) yield group;
+      shape = f.shape;
+      group = { size: f.size, inodes: new Map() };
+    }
+    let inode = group.inodes.get(f.inode);
+    if (!inode) group.inodes.set(f.inode, (inode = { nlink: f.nlink, paths: [] }));
+    inode.paths.push(f.path);
+  }
+  if (group) yield group;
 }

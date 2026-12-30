@@ -6,8 +6,8 @@ import { SCHEDULES } from '@agentlab/core/host';
 import { add, schedulePaused, type JobDef } from '@agentlab/platform/queue';
 import type { Queue } from 'bullmq';
 import type { JobRef } from '@/core/host-context.ts';
-import { backupJob, CHORES, depsJob, HOST, janitorJob, janitorPreviewJob, updateJob } from './defs.ts';
-import type { Queues } from './enqueue.ts';
+import { backupJob, CHORES, depsJob, HOST, janitorJob, updateJob } from './defs.ts';
+import { addCleanup, addPreview, type Queues } from './enqueue.ts';
 
 export type ScheduleName = (typeof SCHEDULES)[number];
 
@@ -86,17 +86,15 @@ export async function listSchedules(
   return out;
 }
 
-// One run of a schedule's job now (deduplicated while one waits or runs).
+// One run of a schedule's job now (deduplicated while one waits or runs; a cleanup joins any already live).
 export async function runNow(queues: Queues, cfg: ClusterJson, name: ScheduleName): Promise<JobRef> {
+  if (name === 'janitor') return addCleanup(queues[CHORES], 'from the hub', false);
   const plan = plans(cfg)[name];
-  const job = await add(queues[plan.queue], plan.def, name === 'janitor' ? { why: 'from the hub' } : plan.data, {
-    deduplication: { id: name },
-  });
+  const job = await add(queues[plan.queue], plan.def, plan.data, { deduplication: { id: name } });
   return { queue: plan.queue, id: job?.id ?? '' };
 }
 
-// A dry cleanup now (deduplicated while one waits or runs).
+// A dry cleanup now.
 export async function previewCleanup(queues: Queues): Promise<JobRef> {
-  const job = await add(queues[CHORES], janitorPreviewJob, {}, { deduplication: { id: janitorPreviewJob.name } });
-  return { queue: CHORES, id: job?.id ?? '' };
+  return addPreview(queues[CHORES]);
 }

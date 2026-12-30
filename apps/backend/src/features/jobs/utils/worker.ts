@@ -1,6 +1,6 @@
 // What runs each host job. A job that runs agentctl follows its unit to the end; agentctl saying no is the job's answer
 // (failed at once with agentctl's reason), a run that never started or was lost is tried again.
-import { handle, idle, jobCancelled, type Handler } from '@agentlab/platform/queue';
+import { delayUntil, handle, idle, jobCancelled, type Handler } from '@agentlab/platform/queue';
 import { UnrecoverableError, type Job } from 'bullmq';
 import type { Host } from '@/core/host-context.ts';
 import { unitActive } from '@/core/run.ts';
@@ -43,6 +43,28 @@ export interface WorkerEnv {
   pollMs?: number; // how often a run's unit is looked at
   convertPollMs?: number;
   convertStartMs?: number; // how long a conversion may say `starting` without its unit
+  cleanupLookMs?: number; // how often a cleanup in line looks whether the one running has ended
+}
+
+const CLEANUP_LOOK_MS = 30_000;
+const JOINED = { ok: true, message: 'Joined the cleanup already under way' };
+
+// Never two cleanups at once, however they were added (the schedule's job is BullMQ's own). One asked for before the
+// running one started is served by it, and so is a preview; a later one, or a real one behind a preview, waits its turn.
+function oneCleanup(lookMs: number) {
+  let running: { since: number; dry: boolean } | undefined;
+  return async (job: Job, dry: boolean, work: () => Promise<unknown>): Promise<unknown> => {
+    if (running) {
+      if (dry || (!running.dry && job.timestamp <= running.since)) return JOINED;
+      await delayUntil(Date.now() + lookMs, 'the cleanup under way');
+    }
+    running = { since: Date.now(), dry };
+    try {
+      return await work();
+    } finally {
+      running = undefined;
+    }
+  };
 }
 
 // agentctl in its unit: its summary when it worked, an unrecoverable failure with agentctl's own words when not.
@@ -138,6 +160,7 @@ function conversion(
 }
 
 export function handlers(host: Host, env: WorkerEnv, run: RunApi): Handler[] {
+  const cleanup = oneCleanup(env.cleanupLookMs ?? CLEANUP_LOOK_MS);
   return [
     handle(manageJob, async (data, job) => {
       const [argv, title] = command(data.job);
@@ -190,9 +213,18 @@ export function handlers(host: Host, env: WorkerEnv, run: RunApi): Handler[] {
       const [ok, message] = await requestJobRun(host, run, job, data.agent, data.request, data.legacy);
       return { ok, message };
     }),
-    handle(janitorJob, async (data, job) => inChild(host, run, env, ['janitor', '--why', data.why], JANITOR_MS, job)),
-    handle(janitorPreviewJob, async (_data, job) =>
-      inChild(host, run, env, ['janitor', '--dry', '--why', 'preview'], JANITOR_MS, job),
+    // a cleanup goes on where it was (what it removed stays removed), so a restart is never its failure
+    handle(
+      janitorJob,
+      async (data, job) =>
+        cleanup(job, false, () => inChild(host, run, env, ['janitor', '--why', data.why], JANITOR_MS, job)),
+      () => 'continues',
+    ),
+    handle(
+      janitorPreviewJob,
+      async (_data, job) =>
+        cleanup(job, true, () => inChild(host, run, env, ['janitor', '--dry', '--why', 'preview'], JANITOR_MS, job)),
+      () => 'continues',
     ),
     // a job started while another one's run is in flight (a deploy, the schedule, the hub) joins that run and ends
     handle(depsJob, async (_data, job) => {

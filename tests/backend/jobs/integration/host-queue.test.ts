@@ -2,13 +2,13 @@
 // schedules that follow the cluster, a manage job from the hub's call to agentctl's answer, and its state on the API.
 import { afterAll, describe, expect, test } from 'bun:test';
 import { appendFileSync, writeFileSync } from 'node:fs';
-import { connection, queueOf, workerOf } from '@agentlab/platform/queue';
+import { connection, queueOf, recoverStalled, resumeOf, STALLED, workerOf } from '@agentlab/platform/queue';
 import type { Queue, Worker } from 'bullmq';
 import { Effect } from 'effect';
 import { hostApp, watchRuntime } from '#backend/src/entry/host.ts';
 import { CHORES, HOST, NETWORK, REQUESTS } from '#backend/src/features/jobs/utils/defs.ts';
-import { enqueueOf, newId, type Queues } from '#backend/src/features/jobs/utils/enqueue.ts';
-import { listSchedules, runNow, syncSchedules } from '#backend/src/features/jobs/utils/schedules.ts';
+import { clearFailedOnStart, enqueueOf, newId, type Queues } from '#backend/src/features/jobs/utils/enqueue.ts';
+import { listSchedules, previewCleanup, runNow, syncSchedules } from '#backend/src/features/jobs/utils/schedules.ts';
 import { fakeHost, handlers, type Fake } from '#tests/backend/support/host/helpers.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
@@ -95,6 +95,148 @@ describe.skipIf(!socket)('on Valkey', () => {
     const now = await runNow(q, off, 'janitor');
     expect(now.queue).toBe(CHORES);
     expect((await q[CHORES].getJob(now.id))?.data).toEqual({ why: 'from the hub' });
+  });
+
+  // The host's cleanup worker, each run held until the test lets it end.
+  function cleaner(fake: Fake) {
+    const runs: { cmd: string; end: () => void }[] = [];
+    let now = 0;
+    let most = 0;
+    fake.answer = (cmd) =>
+      new Promise((resolve) => {
+        most = Math.max(most, (now += 1));
+        runs.push({
+          cmd: cmd.slice(cmd.indexOf('janitor')).join(' '),
+          end: () => {
+            now -= 1;
+            resolve({ code: 0, out: 'result: {"report":[],"freed":0}\n' });
+          },
+        });
+      });
+    const all = handlers(fake.host, { main: 'main.ts', cleanupLookMs: 20 }).filter((h) => h.def.queue === CHORES);
+    open.push(workerOf(CHORES, all, connection(socket), { concurrency: 2 }));
+    return { runs, most: () => most };
+  }
+
+  const started = (worker: { runs: unknown[] }, n: number) =>
+    until(
+      () => Promise.resolve(worker.runs.length),
+      (got) => got === n,
+    );
+
+  const states = (q: Queues, ...ids: string[]) =>
+    until(
+      async () => Promise.all(ids.map(async (id) => (await q[CHORES].getJob(id))?.getState())),
+      (got) => got.every((s) => s === 'completed'),
+    );
+
+  test('a cleanup asked for again joins the one waiting or running, whoever asks', async () => {
+    const q = await queues();
+    const fake = fakeHost();
+    const enqueue = enqueueOf(q);
+    await syncSchedules(q, fake.cfg);
+    const first = await enqueue.janitor('disk at 92%'); // not the schedule's next run, which is not due
+    expect((await q[CHORES].getJob(first.id))?.data).toEqual({ why: 'disk at 92%' });
+    expect(await runNow(q, fake.cfg, 'janitor')).toEqual(first);
+    expect(await previewCleanup(q)).toEqual(first);
+    const worker = cleaner(fake);
+    await started(worker, 1);
+    expect(await runNow(q, fake.cfg, 'janitor')).toEqual(first);
+    expect(await previewCleanup(q)).toEqual(first);
+    // the schedule's own job is added by BullMQ: it joins when it runs
+    const scheduled = await q[CHORES].add('janitor', { why: 'scheduled' }, { timestamp: 1 });
+    expect(await states(q, scheduled.id ?? '')).toEqual(['completed']);
+    expect(worker.runs).toHaveLength(1);
+    worker.runs[0]?.end();
+    expect(await states(q, first.id)).toEqual(['completed']);
+    await open.pop()?.close();
+  });
+
+  test('a disk alert during a cleanup gets one more after it, never two at once', async () => {
+    const q = await queues();
+    const fake = fakeHost();
+    const enqueue = enqueueOf(q);
+    const worker = cleaner(fake);
+    const first = await enqueue.janitor('disk at 80%');
+    await started(worker, 1);
+    await Bun.sleep(5); // asked after the running one started
+    const next = await enqueue.janitor('disk at 90%');
+    expect(next.id).not.toBe(first.id);
+    expect(await enqueue.janitor('WSL disk at 92%')).toEqual(next);
+    expect(await runNow(q, fake.cfg, 'janitor')).toEqual(next);
+    await until(
+      async () => (await q[CHORES].getJob(next.id))?.getState(),
+      (s) => s === 'delayed',
+    );
+    expect(worker.runs).toHaveLength(1);
+    worker.runs[0]?.end();
+    await started(worker, 2);
+    worker.runs[1]?.end();
+    expect(await states(q, first.id, next.id)).toEqual(['completed', 'completed']);
+    expect(worker.runs.map((r) => r.cmd)).toEqual(['janitor --why disk at 80%', 'janitor --why disk at 90%']);
+    expect(worker.most()).toBe(1);
+    await open.pop()?.close();
+  });
+
+  // A cleanup added and failed for `reason`, as BullMQ leaves one whose worker kept going away.
+  async function failedCleanup(q: Queues, reason: string): Promise<string> {
+    const job = await q[CHORES].add('janitor', { why: 'WSL disk at 80%' }, { attempts: 1 });
+    const breaks = handlers(fakeHost().host)
+      .filter((h) => h.def.name === 'janitor')
+      .map((h) => ({ def: h.def, run: () => Promise.reject(new Error(reason)) }));
+    const worker = workerOf(CHORES, breaks, connection(socket));
+    await until(
+      () => job.getState(),
+      (s) => s === 'failed',
+    );
+    await worker.close();
+    return job.id ?? '';
+  }
+
+  test('a cleanup stopped by restarts goes back in line however often', async () => {
+    const q = await queues();
+    const id = await failedCleanup(q, STALLED);
+    const resume = resumeOf(handlers(fakeHost().host));
+    for (let restart = 0; restart < 4; restart += 1) {
+      expect(await recoverStalled(q[CHORES], resume)).toEqual([id]);
+      const job = await q[CHORES].getJob(id);
+      expect(await job?.getState()).toBe('waiting');
+      const dies = workerOf(
+        CHORES,
+        handlers(fakeHost().host)
+          .filter((h) => h.def.name === 'janitor')
+          .map((h) => ({ def: h.def, run: () => Promise.reject(new Error(STALLED)) })),
+        connection(socket),
+      );
+      await until(
+        async () => (await q[CHORES].getJob(id))?.getState(),
+        (s) => s === 'failed',
+      );
+      await dies.close();
+    }
+  });
+
+  test('an old failed cleanup is gone once a later one is asked for or runs', async () => {
+    const q = await queues();
+    await failedCleanup(q, 'it broke');
+    await enqueueOf(q).janitor('disk at 90%');
+    expect(await q[CHORES].getFailed()).toEqual([]);
+    await q[CHORES].obliterate({ force: true });
+    await failedCleanup(q, 'it broke');
+    const fake = fakeHost();
+    const worker = cleaner(fake);
+    const running = open.at(-1) as Worker;
+    clearFailedOnStart(running, q[CHORES]);
+    await q[CHORES].add('janitor', { why: 'scheduled' });
+    await started(worker, 1);
+    expect(
+      await until(
+        () => q[CHORES].getFailed(),
+        (f) => !f.length,
+      ),
+    ).toEqual([]);
+    worker.runs[0]?.end();
+    await open.pop()?.close();
   });
 
   test("the hub's manage call runs agentctl in its unit; agentctl's no is the failed job's reason, and Retry runs it again", async () => {

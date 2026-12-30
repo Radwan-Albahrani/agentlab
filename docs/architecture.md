@@ -1961,6 +1961,13 @@ The host programs run on Bun from the current release (`/opt/agentlab/releases/c
 | `janitor-preview` | only from the hub's Cleanup page: the same cleanup, dry (changes nothing) and in seconds: it walks no folder to size it (sizes come from the storage page's last scan) and leaves sharing identical package files, which reads every one, to the real run                                                                                                                                                                                                                                                                                                                         |
 | `deps-upgrade`    | daily: the workspace's packages, Bun and the third-party pins in `versions.json` (every stack's images, the agent image's base and tools) moved to versions at least 7 days old, from the deployed release plus the accepted upgrades, tested on this machine (install, typecheck and the tests the change affects, one app or package at a time, capped; a red test is rerun with and without the upgrade before anything is held), kept only when that passes (the next `update` builds a release with them; see Staying up to date); not scheduled with `updates.deps = "off"` |
 
+**One cleanup at a time.** A request (the schedule, a full disk, the hub's button or preview) joins the one waiting or
+running; a disk alert that arrives while one runs gets one more after it. A restart is never a cleanup's failure (it
+goes back in line however often), and a failed one is dropped once a later one is asked for or runs. Sharing identical package files is the slow
+part, so it comes last, after a trim, and is skipped for an agent where it finished in the last 6 h (a restarted run
+goes on instead of starting over). It lists the files through `sort`, which spills to disk, and holds only the files of
+one size and owner at a time.
+
 **The janitor touches only what agentlab made**, found by agentlab's own labels and names, never by excluding other
 names: containers labelled `agentlab.check` (checks) once finished 6 h, and `agentlab.rendered` (stacks) stopped for a
 day that a newer container of the same service replaced or whose stack left the cluster (a stopped service of a stack
@@ -2052,7 +2059,7 @@ included.
   closed. Agents' own worktrees keep their rule (idle and nothing unsaved, `agent-worktree-remove`, inside the agent).
 - _Docker, on the host_, while its disk is above 80 %: BuildKit's cache and untagged images unused for 24 h are pruned
   (the cap's prune of agentlab's builder and images runs on every run, as before).
-- _Temporary folders_ in `/tmp` made by agentctl (`agentlab-template|objects|merge|peek-*`), by a release's check runs
+- _Temporary folders_ in `/tmp` made by agentctl (`agentlab-template|objects|merge|peek-*`) or the package sharing (`agentlab-dedupe-*`), by a release's check runs
   (`agentlab-release-run-*`) and by the hub tests (`hub-test-*`), untouched 2 days, are removed unless a disk is mounted in
   one or a process is working in it.
 - _Browser caches_ of an agent's own browser (`~/.chrome-profile`) and of T3's: pages and compiled scripts untouched for 14

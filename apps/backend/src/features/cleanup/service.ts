@@ -55,27 +55,28 @@ export class CleanupService extends Context.Service<CleanupService, Cleanup>()('
           const lane = dry ? a.id : a.storage_unit || a.path;
           lanes.set(lane, [...(lanes.get(lane) ?? []), a]);
         }
+        const eachAgent = (work: (a: ClusterJson['agents'][number]) => Effect.Effect<void>) =>
+          Effect.forEach([...lanes.values()], (agents) => Effect.forEach(agents, work, { discard: true }), {
+            concurrency: AGENTS_AT_ONCE,
+            discard: true,
+          });
+        // each agent's answer added to the run's, in the cluster's order
+        const add = (got: ReadonlyMap<string, Tidied>): void => {
+          for (const a of cfg.agents) {
+            const one = got.get(a.id);
+            if (!one) continue;
+            report.push(...one.lines);
+            items.push(...one.items);
+            freed += one.freed;
+          }
+        };
         const done = new Map<string, Tidied>();
-        yield* Effect.forEach(
-          [...lanes.values()],
-          (agents) =>
-            Effect.forEach(
-              agents,
-              (a) =>
-                Effect.map(tidy.tidy(a, dry, step), (got) => {
-                  done.set(a.id, got);
-                }),
-              { discard: true },
-            ),
-          { concurrency: AGENTS_AT_ONCE, discard: true },
+        yield* eachAgent((a) =>
+          Effect.map(tidy.tidy(a, dry, step), (got) => {
+            done.set(a.id, got);
+          }),
         );
-        for (const a of cfg.agents) {
-          const got = done.get(a.id);
-          if (!got) continue;
-          report.push(...got.lines);
-          items.push(...got.items);
-          freed += got.freed;
-        }
+        add(done);
         step("Checking the host agent's worktrees and caches…");
         const own = yield* hostagent.tidy(dry);
         const cleaned = own.filter((i) => i.outcome === 'cleaned');
@@ -128,11 +129,22 @@ export class CleanupService extends Context.Service<CleanupService, Cleanup>()('
           const kept = [...scratched, ...copied, ...talk, ...found].filter((i) => i.outcome === 'cleaned');
           freed += kept.reduce((n, i) => n + i.bytes, 0);
         }
-        if (!dry) step('Trimming the disk images…');
-        for (const line of yield* tidy.trim(cfg, dry)) {
-          report.push(line);
-          items.push({ kind: 'files', agent: '', name: 'disk image', outcome: 'cleaned', why: line, bytes: 0 });
-        }
+        const trim = Effect.gen(function* trimming() {
+          if (!dry) step('Trimming the disk images…');
+          for (const line of yield* tidy.trim(cfg, dry)) {
+            report.push(line);
+            items.push({ kind: 'files', agent: '', name: 'disk image', outcome: 'cleaned', why: line, bytes: 0 });
+          }
+        });
+        yield* trim; // what is freed so far reaches the host disk before the slow part
+        const shared = new Map<string, Tidied>();
+        yield* eachAgent((a) =>
+          Effect.map(done.get(a.id)?.share ?? Effect.succeed(undefined), (got) => {
+            if (got) shared.set(a.id, got);
+          }),
+        );
+        add(shared);
+        if ([...shared.values()].some((s) => s.lines.length)) yield* trim;
         const leftover = new Set(['container', 'network', 'volume', 'process', 'temp']);
         const removed = items.filter((i) => i.outcome === 'cleaned' && leftover.has(i.kind)).length;
         if (removed) report.push(`${dry ? 'would stop or remove' : 'stopped or removed'} ${removed} leftovers`);
