@@ -13,8 +13,9 @@ import { chatState } from '@/features/chat-state/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import { GitHubError } from '@/features/github/index.ts';
 import type { Review, ReviewEntry } from './shapes.ts';
-import { askers, batch, threadOf } from './batch.ts';
+import { askers, batch, endedBatches, threadOf } from './batch.ts';
 import { show } from './card.ts';
+import { carry } from './carry.ts';
 import { OFF } from './gate.ts';
 import {
   boxes,
@@ -28,6 +29,7 @@ import {
   reviewOf,
   save,
   state,
+  taskOf,
   tasks,
   COMP,
 } from './host.ts';
@@ -164,6 +166,17 @@ function made(box: string): boolean {
   }
 }
 
+// The review that was stopped for this one, with what it had proven now in this one's folder.
+function replacedBy(e: ReviewEntry, folder: string): brief.Replaced | undefined {
+  if (!e.job) return undefined;
+  const old = [batch(), ...endedBatches()].flatMap((b) => b?.prs ?? []).find((x) => x.replaced_by === e.job);
+  const task = taskOf(old?.task ?? '');
+  if (!task) return undefined;
+  const { head = '', base = '' } = reviewOf(task);
+  const carried = head ? carry(join(config.FILES, 'outbox'), task.outbox, folder) : null;
+  return carried ? { ...carried, head, base, folder: prompts.outbox(task.outbox) } : undefined;
+}
+
 // The lead chat of a review, with its brief, PR facts and a short-lived token in its outbox folder; -> the task key.
 export async function openChat(item: Queued, e: ReviewEntry, requestId: string): Promise<string> {
   const a = app();
@@ -203,6 +216,7 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
       project: inProject ? whereTo.project : '',
       rereview,
       rereviewBase: last?.base ?? '',
+      replaced: replacedBy(e, folder),
       plan,
       models: modelsOf((await t3.models())?.tiers ?? undefined),
     }),

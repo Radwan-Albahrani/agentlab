@@ -10,7 +10,7 @@ import type { Target, Thread } from './pulls.ts';
 import * as report from './report.ts';
 import type { Finding, Severity } from './report.ts';
 
-const IMAGES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp']);
+export const IMAGES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp']);
 
 // The reviewer's own threads on the PR that were open when the review started.
 export function openThreads(box: BoxPlain, folder: string): Map<string, Thread> {
