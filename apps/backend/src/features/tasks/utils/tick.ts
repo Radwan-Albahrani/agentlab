@@ -194,14 +194,14 @@ const GO_ON = /^\W*(continue|go on|keep going|resume|retry|try again)\W*$/i;
 
 // The owner wrote to the chat in T3 itself while a turn the companion started ran: from that message on the turn is
 // theirs, answered in T3 and never in the chat app (machine.inT3), and its thinking line closes (a waiting colleague's
-// stays). A bare "continue" only carries the companion's turn on.
+// stays where it ticks). A bare "continue" only carries the companion's turn on.
 async function takenToT3(task: Task, s: t3.Snapshot): Promise<void> {
   const typed = s.typed;
   if (typed === null || !machine.running(task) || machine.inT3(task) || GO_ON.test(typed)) {
     return;
   }
   // a colleague still waiting on their case keeps their line: it says nothing of the owner, and closes with the turn
-  const waited = task.line && task.case && machine.party(task).kind === 'colleague';
+  const waited = task.line && chat.ticks(task.line.ch) && task.case && machine.party(task).kind === 'colleague';
   const keep = waited && !readByOwnerAlone(task) && !sentToColleague(task);
   machine.retakeTurn(task, 't3', 't3');
   if (keep) {
