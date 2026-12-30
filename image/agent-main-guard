@@ -12,7 +12,7 @@ folder() {   # T3's worktreesDirectory setting, else its default (@agentlab/plat
   local dir
   dir=$(jq -r '.worktreesDirectory // empty' "${HOME}/.t3/userdata/settings.json" 2>/dev/null)
   case "${dir}" in
-    '~' | '~/'*) dir=${HOME}${dir#'~'} ;;
+    \~ | \~/*) dir=${HOME}${dir#\~} ;;
     /*) ;;
     *) dir=${HOME}/.t3/worktrees ;;
   esac
@@ -33,6 +33,7 @@ main_of() {
   [ "${gitdir}" = "${common}" ] && [ "${gitdir}" = "${top}/.git" ] || return 1
   case "${top}/" in "$(folder)"/* | "${workspace}"/worktrees*/*) return 1 ;; "${workspace}"/*) ;; *) return 1 ;; esac
   "${real}" -C "${top}" rev-parse -q --verify HEAD >/dev/null 2>&1 || return 1 # no commit yet: nothing to branch from
+  [ -n "$("${real}" -C "${top}" remote)" ] || return 1 # no remote: its main is the only place finished work can go
   # a clone inside a folder another repository ignores (node_modules, a scratch folder) is that folder's content
   parent=$("${real}" -C "${top}/.." rev-parse --show-toplevel 2>/dev/null) || return 0
   ! "${real}" -C "${parent}" check-ignore -q -- "${top}" 2>/dev/null

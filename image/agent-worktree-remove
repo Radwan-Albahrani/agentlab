@@ -9,19 +9,21 @@ NOTICE_DAYS=${NOTICE_DAYS:-3}
 # a broken worktree's folder is deleted only under T3's worktrees folder (its worktreesDirectory setting) or /workspace/worktrees
 if [ -z "${WORKTREES}" ]; then
   WORKTREES=$(jq -r '.worktreesDirectory // empty' "${HOME}/.t3/userdata/settings.json" 2>/dev/null)
-  case "${WORKTREES}" in /*) ;; '~/'*) WORKTREES=${HOME}${WORKTREES#'~'} ;; *) WORKTREES=/workspace/worktrees ;; esac
+  case "${WORKTREES}" in /*) ;; \~/*) WORKTREES=${HOME}${WORKTREES#\~} ;; *) WORKTREES=/workspace/worktrees ;; esac
 fi
 removed="" kept="" n=0 now=$(date +%s)
 [ -n "${DRY}" ] && export GIT_OPTIONAL_LOCKS=0  # a look writes nothing, not even git status's index refresh
 
 # the worktrees the chats in MADE_BY made by hand, as their repositories list them; agentlab's own (~/.agentlab) stay
 made_by() {
-  local repo mark wt
+  local repo mark wt places=("${REPOS}")
   [ -n "${MADE_BY}" ] || return 0
-  find ${REPOS:-/workspace "${HOME}"} -maxdepth 6 \( -name node_modules -o -name .agentlab \) -prune -o \
+  [ -n "${REPOS}" ] || places=(/workspace "${HOME}")
+  find "${places[@]}" -maxdepth 6 \( -name node_modules -o -name .agentlab \) -prune -o \
     -type d -name .git -print -prune 2>/dev/null | while read -r repo; do
     for mark in "${repo}"/worktrees/*/agentlab-chat; do
-      [ -f "${mark}" ] && grep -qxF -- "$(cat "${mark}")" <<<"${MADE_BY}" || continue
+      [ -f "${mark}" ] || continue
+      grep -qxF -- "$(cat "${mark}")" <<<"${MADE_BY}" || continue
       wt=$(cd "${mark%/*}" && realpath -m -- "$(cat gitdir)") && wt=${wt%/.git}
       case "${wt}" in "${HOME}"/.agentlab/*) ;; *) printf '%s\n' "${wt}" ;; esac
     done

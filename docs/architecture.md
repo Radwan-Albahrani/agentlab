@@ -1853,7 +1853,7 @@ NotebookEdit) and Codex (`apply_patch`) refuses a file of it that is tracked, or
 refuses an agent shell's commit, merge, rebase, cherry-pick, revert, am, reset to another commit and switch to another
 branch there. A refusal says what to run instead, and how to take uncommitted changes into a worktree. Fetch, a
 fast-forward to `origin/<default>`, switching back, stash and finishing or aborting an operation stay allowed, as do
-ignored files, linked worktrees and everything T3, agentlab's jobs and a person do. A file written by a shell command is
+ignored files, linked worktrees, repositories without a remote and everything T3, agentlab's jobs and a person do. A file written by a shell command is
 not seen by the hook; the commit refusal is what catches it. `keep-main` also returns a main checkout left on another
 branch to the default one when nothing there can be lost (nothing uncommitted or untracked, every commit on a remote, no
 operation under way, no process working in it, HEAD not moved for a day); the branch stays. All of this is the Sign-ins

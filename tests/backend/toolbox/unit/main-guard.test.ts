@@ -67,6 +67,8 @@ beforeAll(() => {
   git(tmp, 'clone', '-q', upstream, join(repo, 'scratch', 'clone'));
   git(ws, 'clone', '-q', upstream, join(ws, 'tools', 'nested'));
   git(tmp, 'clone', '-q', upstream, join(tmp, 'elsewhere'));
+  git(ws, 'clone', '-q', upstream, join(ws, 'local'));
+  git(join(ws, 'local'), 'remote', 'remove', 'origin');
   write(join(ws, 'notes', 'a.txt'));
   symlinkSync(join(repo, 'app.ts'), join(tmp, 'link.ts'));
   write(join(home, '.t3', 'userdata', 'settings.json'), JSON.stringify({ worktreesDirectory: join(ws, 'worktrees') }));
@@ -107,6 +109,7 @@ describe('file edits', () => {
     ["a linked worktree inside the main checkout's folder", () => join(repo, 'scratch', 'inner', 'app.ts')],
     ['a clone inside an ignored folder', () => join(repo, 'scratch', 'clone', 'app.ts')],
     ['a repository outside the workspace', () => join(tmp, 'elsewhere', 'app.ts')],
+    ['a repository without a remote', () => join(ws, 'local', 'app.ts')],
     ['a folder that is no repository', () => join(ws, 'notes', 'a.txt')],
     ['a new file outside any repository', () => join(tmp, 'new', 'file')],
   ])('allowed: %s', (_, path) => {
@@ -131,6 +134,10 @@ describe('file edits', () => {
     writeFileSync(settings, '{}');
     expect(edit(join(repo, 'app.ts')).code).toBe(2);
   });
+});
+
+test('a repository without a remote may be committed to', () => {
+  expect(asked(['commit', '-m', 'x'], join(ws, 'local')).code).toBe(0);
 });
 
 // Asked the way the git shim asks, in `cwd`.
