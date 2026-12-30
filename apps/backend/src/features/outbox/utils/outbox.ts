@@ -509,6 +509,18 @@ async function act(task: Task, box: string, it: Item): Promise<void> {
 // A checked message (its attachments ready or held) to the module that sends it to its "to".
 async function message(task: Task, it: Item): Promise<void> {
   const to = it.to ?? '';
+  if (it.poll && (to === 'thread' || to === 'owner' || to === 'colleague')) {
+    const there =
+      to === 'owner'
+        ? await conversations.aim(task, 'owner')
+        : to === 'colleague'
+          ? await conversations.aim(task, 'asker', { at: 'thread' })
+          : await conversations.aim(task, 'thread', { at: placeHere(task) });
+    const wait = Boolean(it.approve) && (to === 'colleague' || (to === 'thread' && readByOthers(task, to)));
+    await posts.pollHere(task, it, there, wait);
+    log.info('outbox item', it.id, it.kind, to, it.state);
+    return;
+  }
   const unfound = await posts.resolveShare(task, it);
   if (unfound) {
     ledger.move(task, it, 'refused', unfound);

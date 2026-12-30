@@ -56,6 +56,31 @@ export interface Action {
   unsigned?: string | undefined; // why that press carries no approval (the service's key isn't installed)
 }
 
+// Someone's choice on a poll the transport posted: all they have picked now, none when they took their vote back.
+export interface Vote {
+  channel: string;
+  ts: string; // the poll's message
+  user: string;
+  picks: string[]; // the SHA-256 (hex) of each picked option's text
+}
+
+export type OnVote = (v: Vote) => Promise<void> | void;
+
+// A transport whose app has polls of its own (WhatsApp): it posts one and hands on the votes.
+export interface PollingTransport extends Transport {
+  sendPoll(channel: string, question: string, options: readonly string[], multiple: boolean): Promise<string | null>;
+  onVote(handler: OnVote): void;
+  // may a note about its poll at `ts` go to the chat although it no longer writes there otherwise
+  mayNote?(channel: string, ts: string, note: PollNote): boolean;
+}
+
+// What may follow a poll, as a reply to it: its result, or a moved closing time.
+export type PollNote = 'result' | 'moved';
+
+export function hasPolls(t: Transport): t is PollingTransport {
+  return typeof (t as Partial<PollingTransport>).sendPoll === 'function';
+}
+
 // A message read back from the app, anyone's, the bot's own too.
 export interface ThreadMessage {
   ts: string;
@@ -109,6 +134,7 @@ export interface PostOptions {
   color?: string | null; // '#rrggbb': the message as a card with a bar in this colour, where the app has such cards (Slack)
   aloud?: string | null; // plain words a WhatsApp call's status message may show too (it otherwise says only how long)
   firstPiece?: boolean; // an update of the message that carries a longer text's first part (a card): rewrite just that part
+  pollNote?: PollNote; // a post in a poll's thread that follows the poll (PollingTransport.mayNote)
   share?: Share; // a map pin or contact card that follows the text (WhatsApp)
 }
 

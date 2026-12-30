@@ -59,7 +59,7 @@ export const QUIET = new Set<Send['op']>([
   'reactDone',
 ]);
 // Sends that write into a thread the sender then owns.
-export const WRITES_THREAD = new Set<Send['op']>(['post', 'startThread', 'upload', 'noteOnly', 'slackApi']);
+export const WRITES_THREAD = new Set<Send['op']>(['post', 'startThread', 'upload', 'noteOnly', 'slackApi', 'poll']);
 
 export function threadOf(send: Send): string | null {
   if ('thread' in send && typeof send.thread === 'string') return send.thread;

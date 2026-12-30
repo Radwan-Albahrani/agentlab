@@ -41,6 +41,7 @@ import { say } from '@agentlab/platform/chat/when';
 export { parseShare, shareCaption } from './shares.ts';
 
 export const MAX_OPTIONS = 10;
+export const MAX_NATIVE_OPTIONS = 12; // WhatsApp's own limit
 export const MAX_PEOPLE = 10;
 
 export function inChannel(task: Task): boolean {
@@ -270,7 +271,6 @@ function direct(
   files = false,
   find: Finder = NO_FINDER,
 ): [Post | null, string] {
-  if (poll) return [null, 'a poll goes to a channel, not to DMs'];
   if (names.length > MAX_PEOPLE) return [null, `that is more than ${MAX_PEOPLE} people; post it in a channel instead`];
   const ids: string[] = [];
   const apps = new Set<ChatApp>();
@@ -287,11 +287,29 @@ function direct(
     return [null, `those people are on ${where}: a message goes to one app, so send one to each`];
   }
   const said = text.trim().slice(0, MESSAGE_MAX);
-  if (!said && !files) return [null, 'there is nothing to send'];
+  let spec: PollSpec | undefined;
+  if (poll) {
+    // WhatsApp's own poll can be asked in one person's chat
+    if (ids.length !== 1 || !polls.native(ids[0] ?? '')) return [null, 'a poll goes to a channel, not to DMs'];
+    if (files) return [null, POLL_FILES];
+    const [got, problem] = pollOf(poll, MAX_NATIVE_OPTIONS);
+    if (!got) return [null, problem];
+    spec = got;
+  }
+  if (!said && !files && !spec) return [null, 'there is nothing to send'];
   const app = [...apps][0];
   const via = vias.has('last') ? 'last' : vias.has('only') ? 'only' : undefined;
   const elsewhere = app && app !== find.own;
-  return [{ to: ids, ...(elsewhere ? { app } : {}), ...(elsewhere && via ? { via } : {}), text: said }, ''];
+  return [
+    {
+      to: ids,
+      ...(elsewhere ? { app } : {}),
+      ...(elsewhere && via ? { via } : {}),
+      text: said,
+      ...(spec ? { poll: spec } : {}),
+    },
+    '',
+  ];
 }
 
 // '#general', 'Ali by DM' or, on another app than the task's, 'Idris Haddad on WhatsApp' (mentions and a channel link in
@@ -307,6 +325,7 @@ export function where(post: Post, md = false, on?: ChatApp): string {
   }
   if (post.thread && !post.channel) return 'the thread';
   const ch = post.channel ?? '';
+  if (post.poll && polls.native(ch)) return polls.placeName(ch);
   const ref = linked(ch) ? chat.channelRef(ch) : `#${chat.channelName(ch) || ch}`;
   return post.thread ? `a thread in ${ref}` : ref;
 }
@@ -338,11 +357,9 @@ function toChannel(
     return [null, `I am not in ${chat.channelRef(ch)}. ${how}, then reply here to try again`];
   }
   const post: Post = { channel: ch, text: text.trim().slice(0, MESSAGE_MAX) };
-  if (rawPoll && files) return [null, "a poll can't carry files: send them in a message of their own"];
+  if (rawPoll && files) return [null, POLL_FILES];
   if (rawPoll) {
-    const [poll, problem] = isJson(rawPoll)
-      ? pollOf(rawPoll)
-      : [null, `a poll needs a question and 2 to ${MAX_OPTIONS} different options`];
+    const [poll, problem] = pollOf(rawPoll, polls.native(ch) ? MAX_NATIVE_OPTIONS : MAX_OPTIONS);
     if (!poll) return [null, problem];
     post.poll = poll;
   } else if (!post.text && !files) {
@@ -351,12 +368,17 @@ function toChannel(
   return [post, ''];
 }
 
-function pollOf(p: Json): [PollSpec | null, string] {
-  const question = str(p['question']).trim().slice(0, 300);
-  const raw = Array.isArray(p['options']) ? (p['options'] as unknown[]) : [];
-  const options = [...new Set(raw.map((o) => String(o).trim().slice(0, 75)).filter(Boolean))];
-  if (!question || options.length < 2 || options.length > MAX_OPTIONS) {
-    return [null, `a poll needs a question and 2 to ${MAX_OPTIONS} different options`];
+const POLL_FILES = "a poll can't carry files: send them in a message of their own";
+
+function pollOf(raw: unknown, max: number): [PollSpec | null, string] {
+  const p = isJson(raw) ? raw : {};
+  const question = str(p['question'] ?? '')
+    .trim()
+    .slice(0, 300);
+  const asked = Array.isArray(p['options']) ? (p['options'] as unknown[]) : [];
+  const options = [...new Set(asked.map((o) => String(o).trim().slice(0, 75)).filter(Boolean))];
+  if (!question || options.length < 2 || options.length > max) {
+    return [null, `a poll needs a question and 2 to ${max} different options`];
   }
   const ms = Date.parse(String(p['closes']));
   if (Number.isNaN(ms)) return [null, 'the poll\'s "closes" is not an ISO 8601 time'];
@@ -565,6 +587,7 @@ function edit(task: Task, it: Item): [Post | null, string] {
     const known = [...sent].map(([i, s]) => `${i} (${s.where ?? ''})`).join(', ') || 'none';
     return [null, `"id" names no message this task sent (its messages: ${known})`];
   }
+  if (m.poll) return [null, 'a poll is changed with "poll_change", not "edit"'];
   if (!it.text) return [null, 'the edit has no new text'];
   const msgs = m.msgs ?? [];
   return [{ edit: m.id, where: m.where ?? '', msgs, channel: msgs[0]?.[0] ?? '', text: it.text }, ''];
@@ -589,7 +612,7 @@ export function previewMd(post: Post, files: readonly string[] = [], on?: ChatAp
   let md = `**${head}${fromOwn(post)}:**${post.text ? `\n${quote(post.text)}` : ''}`;
   if (post.share) md += `\n${shareLine(post.share)}`;
   if (files.length) md += `\n_With ${attachments.described(files)}_`;
-  if (post.poll) md += `\n\n${polls.describe(post.poll)}`;
+  if (post.poll) md += `\n\n${polls.describe(post.poll, polls.native(post.channel ?? post.to?.[0] ?? ''))}`;
   return md;
 }
 
@@ -663,6 +686,27 @@ export async function hold(task: Task, it: Item, there: Aim): Promise<void> {
     ...(share ? { share } : {}),
   };
   await preview(task, it, it.post);
+}
+
+// A poll written to the conversation itself ("thread", "owner", its person): WhatsApp's own goes right there; `wait`:
+// the owner looks first.
+export async function pollHere(task: Task, it: Item, there: Aim, wait: boolean): Promise<void> {
+  if (!polls.native(there.channel)) {
+    ledger.move(task, it, 'refused', 'a poll can\'t go in a thread: write the channel as "to"');
+    return;
+  }
+  const [poll, problem] = attachments.ready(it).length ? [null, POLL_FILES] : pollOf(it.poll, MAX_NATIVE_OPTIONS);
+  if (!poll) {
+    ledger.move(task, it, 'refused', problem);
+    return;
+  }
+  it.post = { channel: there.channel, text: it.text ?? '', poll };
+  if (wait) {
+    await preview(task, it, it.post);
+    return;
+  }
+  ledger.move(task, it, 'approved', 'this chat');
+  await send(task, it);
 }
 
 interface Asks {
@@ -804,6 +848,7 @@ export async function send(task: Task, it: Item): Promise<void> {
   const places: Aim[] = [];
   let ts = '';
   let cut = '';
+  let pollChannel = post.channel ?? '';
   const files = attachments.ready(it);
   const what = post.poll ? 'Poll' : 'Message';
   const sentTo = post.to?.length ? `sent to ${dest}${fromOwn(post)}` : `posted in ${dest}`;
@@ -821,9 +866,13 @@ export async function send(task: Task, it: Item): Promise<void> {
   });
   try {
     if (post.poll) {
-      const poll = await polls.start(post, k);
+      const person = post.to?.[0];
+      if (person) pollChannel = (await conversations.aim(null, 'asker', { person, dm: true })).channel;
+      const poll = await polls.start({ ...post, channel: pollChannel }, k);
       task.poll = poll.id;
       ts = poll.ts;
+      if (poll.head) at.push([pollChannel, poll.head]);
+      at.push([pollChannel, ts]);
     } else {
       const recipients = post.to?.length ? post.to : [post.channel ?? ''];
       for (const [i, to] of recipients.entries()) {
@@ -865,8 +914,10 @@ export async function send(task: Task, it: Item): Promise<void> {
   let sent = sentTo;
   if (it.attachments?.length) sent += ` · files: ${attachments.summary(it)}`;
   let line = `:white_check_mark: ${what} ${sent}${link ? ` · [open](${link})` : ''}`;
-  if (post.poll) {
-    line += ` · closes ${say(post.poll.closes, 'day')}`;
+  const native = Boolean(post.poll) && polls.native(pollChannel);
+  if (post.poll) line += ` · closes ${say(post.poll.closes, 'day')}`;
+  if (post.poll && !native) {
+    // WhatsApp has no buttons: its owner closes a poll from the hub or by asking
     let notice = inChannel(task)
       ? await notices.place('finished', null, task.channel)
       : await notices.place('finished', task);
@@ -888,7 +939,10 @@ export async function send(task: Task, it: Item): Promise<void> {
     });
   }
   // a T3 chat's updates are not announced one by one: they are in Sent
-  if (!machine.fromT3(task)) await note({ ...(await conversations.aim(task, 'owner')), line });
+  if (!machine.fromT3(task)) {
+    const to = await conversations.aim(task, 'owner');
+    if (!native || to.channel !== pollChannel) await note({ ...to, line }); // a poll there says so itself
+  }
   ledger.move(task, it, 'sent', `${what} ${sent}${cut ? ` · ${cut} (not sent again)` : ''}`.slice(0, 400), {
     where: post.to?.length ? `to ${dest}` : `in ${dest}`,
     msgs: at.length ? at : null,
@@ -900,7 +954,8 @@ export async function send(task: Task, it: Item): Promise<void> {
 function deletionMd(task: Task, post: Post): string {
   const m = ledger.get(task, post.edit ?? '');
   const files = m?.attachments?.length ? `\n_With ${attachments.summary(m)}_` : '';
-  return `**Delete your message ${post.where ?? ''}:**\n${quote(m?.text ?? '')}${files}`;
+  const said = m?.text || (isJson(m?.poll) ? str(m.poll['question']) : '');
+  return `**Delete your message ${post.where ?? ''}:**\n${quote(said)}${files}`;
 }
 
 const letters = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
@@ -942,6 +997,7 @@ async function applyDelete(task: Task, it: Item, post: Post): Promise<void> {
     ledger.move(task, it, 'failed', `couldn't delete the message ${its}: ${why}`.slice(0, 300));
     return;
   }
+  for (const [channel, ts] of spots) polls.withdraw(channel, ts);
   m.msgs = null;
   m.change = { deleted: true };
   await note({ ...(await conversations.aim(task, 'owner')), line: `:wastebasket: Deleted the message ${its}` });

@@ -827,7 +827,7 @@ test('sends are paced', async () => {
 });
 
 test('only the listed endpoints', async () => {
-  expect(await refusal(wa.call('POST', '/send/poll', { body: { phone: OWNER } }))).toMatch(/not a route/);
+  expect(await refusal(wa.call('POST', '/send/presence', { body: { phone: OWNER } }))).toMatch(/not a route/);
   const refused = await wa.call('POST', '/message/{id}/read', { ids: { id: 'x' } }).catch((e: unknown) => e);
   expect(refused).toBeInstanceOf(WhatsAppError);
   // by the package, not a path: in a companion's checkout the packages sit at its root, not four folders up
@@ -836,7 +836,7 @@ test('only the listed endpoints', async () => {
   const listed = new Set([...ENDPOINTS].map((e) => e.split(' ')[1]));
   expect(routes.length).toBeGreaterThan(0);
   for (const r of routes) expect(listed.has(r)).toBe(true); // every send route it names is one of ENDPOINTS
-  for (const r of ['/send/poll', '/send/presence', '/send/chat-presence', '/read']) expect(src).not.toContain(r);
+  for (const r of ['/send/presence', '/send/chat-presence', '/read']) expect(src).not.toContain(r);
 });
 
 // --- the webhook ----------------------------------------------------------------------------------------------------

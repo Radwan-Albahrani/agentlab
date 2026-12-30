@@ -2,7 +2,8 @@
 // - a paused, failed or removed channel sends nothing;
 // - WhatsApp writes only in the owner's self chat, a chat someone wrote to it in during the last CONTACT_WINDOW, or a
 //   chat the companion opened (openDm) for a message the owner asked for in the last OPENED_MS (the adapter's own maySend
-//   still holds on top of this; opening a chat counts as a new conversation below);
+//   still holds on top of this; opening a chat counts as a new conversation below), and, however quiet the chat, the
+//   result or moved closing time of a poll this channel posted there (mayNote), counted like any other message;
 // - every app: at most PER_MINUTE new messages a minute per channel, and at most NEW_PER_HOUR conversations an hour
 //   that haven't written to the channel in CONTACT_WINDOW (never bulk messaging). Edits and reactions on what is there
 //   don't count towards those (a turn's thinking line is edited every few seconds); what writes nothing at all (keep,
@@ -22,7 +23,7 @@ export const HOLD_MAX_MS = 10 * 60_000;
 export const HOLD_TRIES = 5;
 
 // Sends that write something new in a conversation (the others change or react to what is there).
-const WRITES = new Set<Send['op']>(['post', 'noteOnly', 'startThread', 'upload', 'slackApi']);
+const WRITES = new Set<Send['op']>(['post', 'noteOnly', 'startThread', 'upload', 'slackApi', 'poll']);
 // What reaches nobody: bookkeeping the transport keeps.
 const SILENT = new Set<Send['op']>(['keep', 'guestClosed', 'lines']);
 
@@ -33,6 +34,7 @@ export interface FloorInput {
   send: Send;
   contacted: (conversation: string, sinceMs: number) => boolean;
   opened?: (conversation: string, sinceMs: number) => boolean; // openDm opened it for the owner's message
+  pollNote?: boolean; // the result or moved closing time of a poll this channel posted there (the transport's mayNote)
 }
 
 export class Floor {
@@ -61,7 +63,7 @@ export class Floor {
     const own = input.own.includes(send.conversation);
     const heard = input.contacted(send.conversation, at - CONTACT_WINDOW_MS);
     const opened = input.opened?.(send.conversation, at - OPENED_MS) ?? false;
-    if (input.app === 'whatsapp' && !own && !heard && !opened) {
+    if (input.app === 'whatsapp' && !own && !heard && !opened && !input.pollNote) {
       return 'not sent: on WhatsApp a companion writes only in a chat that wrote to it';
     }
     this.opened = this.opened.filter((t) => at - t < 3_600_000);

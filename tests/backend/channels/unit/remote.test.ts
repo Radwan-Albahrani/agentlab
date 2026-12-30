@@ -3,11 +3,21 @@
 // ids it stored (a channel with bare ids) or qualified by channel (any other), the sync calls are answered from what
 // the service said, answers go back through the actor to the app, a send never throws, files travel through the
 // spool, and the companion's policy decides who may give work.
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
+import { DAY_MS } from '@agentlab/platform/utils/time';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Action, Button, Message } from '@agentlab/platform/chat';
+import type { Action, Button, Message, Vote } from '@agentlab/platform/chat';
+import {
+  event,
+  fakeChannel as whatsappFake,
+  GROUP,
+  OWNER as WA_OWNER,
+  payload,
+  votePayload,
+} from '@agentlab/platform/chat/whatsapp/fake';
+import type { WhatsappTransport } from '@agentlab/platform/chat/whatsapp/transport';
 import { settled } from '@agentlab/platform/chat/later';
 import { RemoteTransport, type ChannelLink } from '@agentlab/platform/chat/remote';
 import { fakeChannel as telegramFake, OWNER_ID } from '@agentlab/platform/chat/telegram/fake';
@@ -128,10 +138,11 @@ async function side(
   id: string,
   bare: boolean,
   approve?: (b: { action: string; value: string }) => { approval: string } | { unsigned: string },
+  app: 'telegram' | 'whatsapp' = 'telegram',
 ): Promise<Side> {
   const fakes: FakeChannel[] = [];
   const open: Opener = async (ctx) => {
-    const fake = await telegramFake(ctx);
+    const fake = await (app === 'whatsapp' ? whatsappFake : telegramFake)(ctx);
     fakes.push(fake);
     return Object.assign(fake.transport, {
       connect: () => Promise.resolve(''),
@@ -144,7 +155,8 @@ async function side(
   mkdirSync(secrets, { recursive: true });
   writeFileSync(join(secrets, 'telegram-owner.txt'), OWNER);
   writeFileSync(join(secrets, 'telegram-bot-token.txt'), '123:TEST');
-  const channel: Channel = { id, app: 'telegram', owner: 'sam', label: id, attach: [attach('leafy')] };
+  writeFileSync(join(secrets, 'whatsapp-gowa.env'), 'APP_BASIC_AUTH=a:b\n');
+  const channel: Channel = { id, app, owner: 'sam', label: id, attach: [attach('leafy')] };
   const memory = openMemory();
   const paths = { secrets: join(w.dir, 'secrets'), spool: join(w.dir, 'spool') };
   const deps = depsOf(memory.db, {
@@ -161,7 +173,7 @@ async function side(
   const link = new InProcess(actor, 'leafy');
   const t = new RemoteTransport({
     channel: id,
-    app: 'telegram',
+    app,
     bare,
     link,
     spool: join(w.dir, 'spool', 'leafy'),
@@ -181,6 +193,35 @@ async function side(
   w.sides.push(s);
   return s;
 }
+
+test('a WhatsApp poll goes out through the channel and its votes reach the companion that posted it', async () => {
+  const s = await side(world(), 'leafy-whatsapp', true, undefined, 'whatsapp');
+  const votes: Vote[] = [];
+  s.t.onVote((v) => {
+    votes.push(v);
+  });
+  const ts = (await s.t.sendPoll(WA_OWNER, 'Lunch?', ['Pizza', 'Sushi'], false)) ?? '';
+  expect(ts).not.toBe('');
+  const transport = s.fake.transport as WhatsappTransport;
+  await transport.handleEvent(event('message', votePayload(transport.waId(WA_OWNER, ts), ['Sushi'])));
+  await settled();
+  expect(votes.map((v) => [v.channel, v.ts, v.user, v.picks.length])).toEqual([[WA_OWNER, ts, WA_OWNER, 1]]);
+});
+
+test("the floor lets a poll's result, and only that, into a group quiet for days", async () => {
+  const s = await side(world(), 'leafy-whatsapp', true, undefined, 'whatsapp');
+  const transport = s.fake.transport as WhatsappTransport;
+  await transport.handleEvent(event('message', payload('/leafy a poll', { chat: GROUP })));
+  await settled();
+  const ts = (await s.t.sendPoll(GROUP, 'Lunch?', ['Pizza', 'Sushi'], false)) ?? '';
+  setSystemTime(new Date(Date.now() + 3 * DAY_MS));
+  expect(await s.t.post(GROUP, null, 'hello')).toBeNull();
+  expect(await s.t.post(GROUP, ts, 'hello')).toBeNull();
+  expect(s.t.lastError()).toContain('only in a chat that wrote to it');
+  expect(await s.t.post(GROUP, ts, 'Pizza wins', { pollNote: 'result' })).not.toBeNull();
+  expect(await s.t.post(GROUP, ts, 'Pizza wins', { pollNote: 'result' })).toBeNull();
+  setSystemTime();
+});
 
 describe('a channel with bare ids: the ids the companion stored keep resolving', () => {
   test('the owner writes, the companion hears it with bare ids and answers in the same chat', async () => {
