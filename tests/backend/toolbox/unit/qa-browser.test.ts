@@ -102,6 +102,9 @@ describe('the shared test browser', () => {
     const asked = JSON.parse(launches[0] ?? '') as { executablePath: string; host: string; args: string[] };
     expect(asked).toMatchObject({ executablePath: '/opt/google/chrome/chrome', host: '127.0.0.1' });
     expect(asked.args).toContain(`--remote-debugging-port=${port}`);
+    // none of Playwright's own flags: pages would see another browser than the one started by itself
+    expect(asked).toMatchObject({ ignoreDefaultArgs: true });
+    expect(asked.args.slice(-3)).toEqual(['--remote-debugging-pipe', expect.any(String), 'about:blank']);
   });
 
   test('where the server does not start, Chrome is started by itself and one line says so', () => {

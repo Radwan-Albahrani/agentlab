@@ -39,11 +39,7 @@ served_on() {
     --remote-debugging-port="${port}" >>"${HOME}/logs/qa-browser-${port}.log" 2>&1 7>&- 8>&- 9>&- &
   server=$!
   for _ in {1..80}; do
-    if [[ -s "${folder}.server" ]] && up "${port}"; then
-      # a server opens no tab, and older scripts take the first one
-      curl -fs -m 2 -o /dev/null -X PUT "http://127.0.0.1:${port}/json/new?about:blank"
-      return 0
-    fi
+    [[ -s "${folder}.server" ]] && up "${port}" && return 0
     kill -0 "${server}" 2>/dev/null || break
     sleep 0.25
   done

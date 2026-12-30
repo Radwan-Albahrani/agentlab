@@ -17,9 +17,10 @@ try {
 }
 const server = await playwright.chromium.launchServer({
   executablePath,
-  args,
+  // our flags only: Playwright's own would change what pages see (a mouse that can hover, for one)
+  ignoreDefaultArgs: true,
+  args: [...args, '--remote-debugging-pipe', `--user-data-dir=${join(folder, 'profile')}`, 'about:blank'],
   host: '127.0.0.1',
-  ignoreDefaultArgs: ['--enable-automation'], // a Chrome launched by hand has no such mark
   timeout: 15_000,
 });
 const address = `${folder}.server`;
