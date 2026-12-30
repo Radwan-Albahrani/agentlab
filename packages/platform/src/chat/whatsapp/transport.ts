@@ -280,6 +280,7 @@ export class WhatsappTransport implements WebhookTransport {
   readonly GUEST_FILES = false;
   readonly AUTO_SETTLE = true;
   readonly ROUTE_BY_NAME = true;
+  readonly TICKS = false; // a message can be edited only for a short while, and shows "edited"
   readonly GONE = ['not found', 'too old']; // GOWA's errors meaning the message to change is gone or too old
 
   // What tests replace: GOWA's address and the fetch reaching it, the store, waiting, and the status timer.
@@ -1796,6 +1797,10 @@ export class WhatsappTransport implements WebhookTransport {
   // A turn's thinking line closes: in the self chat as it says; a call's status message says DONE, or IN_T3 for the
   // owner's own call taken over in T3 (one still due is never sent), unless the turn waits for the owner (it then
   // keeps saying how long, as if still working).
+  tick(): Promise<number> {
+    return Promise.resolve(0);
+  }
+
   async endLine(
     channel: string,
     ts: string,

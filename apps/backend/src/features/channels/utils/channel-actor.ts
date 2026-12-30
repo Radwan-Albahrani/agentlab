@@ -840,6 +840,15 @@ export class ChannelActor {
   // --- queries ------------------------------------------------------------------------------------------------------
 
   // A read, with the sync answers about what it returned.
+  // A clock step of a line in a thread the companion owns: outside the queue and the floor, as an edit that counts for
+  // nothing; dropped when the channel can't send.
+  async tick(companion: string, conversation: string, ts: string, line: string): Promise<number> {
+    const t = this.transport;
+    if (!this.attachment(companion) || !t?.TICKS || this.life.state !== 'live') return 0;
+    if (this.deps.conversations.ownerOf(this.channel.id, conversation, ts) !== companion) return 0;
+    return t.tick(conversation, ts, line);
+  }
+
   async query(companion: string, q: Query): Promise<{ result: unknown; lookups: Lookup[] }> {
     if (!this.attachment(companion)) throw ChannelRefused.of(`${companion} is not attached to ${this.channel.id}`);
     const t = this.transport;

@@ -1052,6 +1052,12 @@ A push more than a minute late opens with how long ago it happened, and a finish
 pushed. A failed Bark push is retried after 1 s, 2 s, 4 s and so on for about two minutes. Chats still settling are
 remembered across a hub restart. The Notifications page shows each push's delay, event to accepted by Bark.
 
+**The thinking line.** While a turn runs, its line in the chat steps a clock (`🕒 thinking… 3 min`), written by code
+alone: one ticker per companion, at most 20 edits a minute, beside the passes, only for lines that say nothing of their
+own and only while the pass still sees the chat run. It goes straight to the channel (never queued, retried or
+recorded), on apps whose transport says `TICKS` (Slack). A colleague still waiting on their case keeps theirs when the
+owner takes the turn over in T3.
+
 ## Stopped chats
 
 A chat stopped by something that clears by itself is told to continue once it has (`features/waits`, the one place

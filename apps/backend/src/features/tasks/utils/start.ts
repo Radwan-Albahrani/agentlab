@@ -175,7 +175,7 @@ export async function escalate(task: Task, why: string): Promise<void> {
     task: keyOf(task),
     detail: why,
   });
-  if (task.line) await setLine(task, 'thinking…', ':seedling: thinking it through…');
+  if (task.line) await setLine(task, 'thinking…', ':seedling: thinking it through…', true);
   save();
 }
 

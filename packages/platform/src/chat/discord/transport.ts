@@ -176,6 +176,7 @@ export class DiscordTransport implements Transport {
   readonly GUEST_FILES = false;
   readonly AUTO_SETTLE = true;
   readonly ROUTE_BY_NAME = true;
+  readonly TICKS = false; // discord.js queues an edit past its limit, in the bucket the channel's messages use
   readonly GONE = GONE_MARKERS;
 
   readonly limits = { ...LIMITS }; // a test lowers them
@@ -1296,6 +1297,10 @@ export class DiscordTransport implements Transport {
     }
     this.changed(channel, ts);
     return true;
+  }
+
+  tick(): Promise<number> {
+    return Promise.resolve(0);
   }
 
   async endLine(channel: string, ts: string, text: string, note: string): Promise<void> {

@@ -45,7 +45,8 @@ export const Turn = z.strictObject({
 export type Turn = z.infer<typeof Turn>;
 
 // A thinking line: where it was posted (it is always edited there).
-export const Line = z.strictObject({ ch: z.string(), ts: z.string(), since: z.number() }); // since: epoch ms
+// since: epoch ms; own: it says something of its own, so no clock steps over it
+export const Line = z.strictObject({ ch: z.string(), ts: z.string(), since: z.number(), own: z.boolean().optional() });
 export type Line = z.infer<typeof Line>;
 
 // Who started a task and how; "for": who a run from the hub was for.

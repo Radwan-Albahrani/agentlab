@@ -85,6 +85,10 @@ export async function finishTurn(task: Task, s: t3.Snapshot): Promise<void> {
       await silentNote(task); // it did not say it had nothing to say
     }
   }
+  if (machine.inT3(task) && task.line) {
+    // the line a waiting colleague kept (tick.takenToT3)
+    await closeLine(task, outcome === 'failed' ? "that didn't work" : outcome === 'stopped' ? 'stopped' : 'done');
+  }
   await ended(task, outcome, status === 'completed');
   if (task.trigger_ts) {
     // a task with no thread in the chat app yet (a team look that had nothing to tell) has nothing to mark

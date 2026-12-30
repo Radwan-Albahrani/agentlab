@@ -632,6 +632,16 @@ export async function endLine(
   await on(channel).endLine(channel, ts, text, note, waiting, inT3);
 }
 
+// Can a thinking line in `channel` step as a clock (Transport.tick)?
+export function ticks(channel: string): boolean {
+  const key = keyOf(channel);
+  return !PAUSED.has(key) && transports.get(key)?.TICKS === true;
+}
+
+export async function tick(channel: string, ts: string, line: string): Promise<number> {
+  return on(channel).tick(channel, ts, line);
+}
+
 export async function noteOnly(channel: string, thread: string | null, line: string): Promise<string | null> {
   if (isPaused(channel)) return null;
   const t = on(channel);

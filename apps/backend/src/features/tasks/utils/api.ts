@@ -8,6 +8,7 @@ export * from './history.ts';
 export * from './lines.ts';
 export * from './progress.ts';
 export * from './start.ts';
+export * from './thinking-clock.ts';
 export * from './tick.ts';
 export * from './waiting.ts';
 export * from './waits.ts';

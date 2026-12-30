@@ -39,6 +39,7 @@ function directory(app: 'Slack' | 'WhatsApp', owner: string, more: Partial<Direc
       GUEST_FILES: false,
       AUTO_SETTLE: true,
       ROUTE_BY_NAME: app === 'WhatsApp',
+      TICKS: app === 'Slack',
       GONE: [],
     },
     workspace: app === 'Slack' ? 'https://team.slack.com' : '',
@@ -84,6 +85,10 @@ class Scripted implements ChannelLink {
 
   lookupNow(_calls: LookupCall[]): Lookup[] {
     return [];
+  }
+
+  tick(): Promise<number> {
+    return Promise.resolve(0);
   }
 
   policy(policy: Policy): Promise<void> {

@@ -96,7 +96,7 @@ async function runStart(d: StartData, job: Job): Promise<void> {
   }
   task.thread = tid;
   save();
-  if (job.attemptsMade && task.line && !quiet(task)) await setLine(task, 'thinking…', THINKING);
+  if (job.attemptsMade && task.line && !quiet(task)) await setLine(task, 'thinking…', THINKING, true);
   const o = d.opening;
   if (o && !task.case) await cases.openCase(task, o.ask, o.where, o.card, o.before, o.files, o.reminder);
   save();

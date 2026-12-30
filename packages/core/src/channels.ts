@@ -179,6 +179,13 @@ export function lookupKey(call: readonly [LookupFn, ...string[]]): string {
 export const Person = z.strictObject({ id: z.string(), name: z.string(), avatar: z.string() });
 export const Conversation = z.strictObject({ id: z.string(), name: z.string(), member: z.boolean() });
 
+// A running turn's thinking line as its clock steps: the only words a tick can write.
+export const CLOCKS = ['🕛', '🕒', '🕕', '🕘'] as const;
+export const clockLine = (step: number, minutes: number): string =>
+  `${CLOCKS[step % CLOCKS.length]} thinking…` + (minutes > 0 ? ` ${minutes} min` : '');
+export const CLOCK_LINE = new RegExp(`^(${CLOCKS.join('|')}) thinking…( \\d+ min)?$`, 'u');
+export const TICK_TEXT = 'thinking…'; // the text beside a tick: its own edit's echo is told by it
+
 // The transport's capability flags (contract.ts Transport), as the companion's RemoteTransport repeats them.
 export const Flags = z.strictObject({
   APP: z.enum(['Slack', 'Telegram', 'WhatsApp', 'Discord']),
@@ -199,6 +206,7 @@ export const Flags = z.strictObject({
   GUEST_FILES: z.boolean(),
   AUTO_SETTLE: z.boolean(),
   ROUTE_BY_NAME: z.boolean(),
+  TICKS: z.boolean(),
   GONE: z.array(z.string()),
 });
 export type Flags = z.infer<typeof Flags>;
@@ -523,6 +531,18 @@ export const channels = {
     path: '/api/channels/query',
     input: z.strictObject({ channel: ChannelId, query: Query }),
     output: z.strictObject({ result: z.unknown(), lookups: z.array(Lookup) }),
+  }),
+  // one clock step of a companion's own thinking line: sent straight, never queued or retried; waitMs: the app's limit
+  tick: call({
+    method: 'POST',
+    path: '/api/channels/tick',
+    input: z.strictObject({
+      channel: ChannelId,
+      conversation: z.string(),
+      ts: z.string(),
+      line: z.string().regex(CLOCK_LINE),
+    }),
+    output: z.strictObject({ waitMs: z.number() }),
   }),
   // a companion's key: its policy for a channel it is attached to
   policy: call({
