@@ -75,7 +75,36 @@ Build in ${next}, never in ${a.kit}: running reviews use that one. Start from a 
   "upSeconds": <measured>, "tools": [{"file": "<name>", "what": "<one line>"}]}. List every file a review should use,
   ${KIT_FILES.flows} with a line saying what it covers.
 
+## The phone
+Only for a repository with a phone app, and only when adb here reaches a phone or emulator you may use (not one another
+chat took): also make ${next}/phone/, which puts a pull request's app on that phone in minutes. Otherwise make none,
+and keep one the old kit has.
+- ${KIT_FILES.phoneUp} <pull request or head> <run name>: that head's app on the phone, the API stub up, signed in with
+  a test account. Exit 0: ready. 3: the head needs a native build. 4: the phone stayed busy (it waits 10 minutes at
+  most). 5: no phone. 1: anything else, with why. A busy phone is a folder made on the phone itself
+  (\`adb shell mkdir /data/local/tmp/agentlab-phone\`), so that every kit that reaches it sees it; one older than two
+  hours was left behind.
+- ${KIT_FILES.phoneDown} <run name>: gives the phone back clean: what the run started is stopped, port forwards and
+  every changed setting undone, the phone freed. It works after a killed run too, so each change is noted in
+  run/<name>/ before it is made.
+- phone/see, tap, type, shot, set, walk: small commands (what is on the screen, tap, type, screenshot, put the app or
+  phone in a state, a list of steps in one go), each with a time limit.
+- ${KIT_FILES.phoneReadme}: short: how to use these, and which claims this phone cannot show.
+- A real phone is someone's: never restart it, never turn off its network, never remove or clear an app the kit did not
+  install (when one is in the way, exit 1 and say so), and undo every setting. Use only the phone the kit was made for.
+What made such a kit fast, where the app allows it:
+- One release build of the default branch, made once and kept in cache/; per head only the JavaScript is bundled, put
+  into a copy of that APK and signed again. Never a development build: its restarts take minutes on a real phone.
+- One fixed checkout per phone, in ${a.kit}.phone/ (kept, and not moved by a switch of the kit), switched between heads,
+  so that the bundler's own cache stays valid. Hermes bytecode at -O0, except for claims about speed.
+- A native fingerprint compared with the base build's, stopping with 3 when it differs.
+- \`adb install --no-incremental\`. The screen read through T3's agent-device where it works (about 4 times faster than
+  uiautomator, and it sees inside bottom sheets), taps through plain adb.
+- The app's own developer panels or tools to set states. Every wait limited.
+- A check that no real service's address is left in the bundle.
+
 ## Prove it
+With phone/: run its up.sh for two heads in turn, do a walk, kill an up.sh halfway and see down.sh give the phone back.
 In ${next}: run up.sh twice from nothing (the second time with the cache), open a signed-in page with the browser
 helper, run \`qa-browser check run/<name>/${KIT_FILES.flowsCheck}\` until every flow is ok, kill its servers and stop its
 containers and see the same up.sh line bring them back with the data still there, and check that down.sh leaves

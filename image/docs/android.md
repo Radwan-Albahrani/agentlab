@@ -16,3 +16,12 @@
   `curl -fsSL https://get.maestro.mobile.dev | bash`), or add a mobile MCP server for yourself
   (`claude mcp add mobile -- npx -y @mobilenext/mobile-mcp@latest`).
 - The emulator's data lives in `~/.android`; `android-emulator wipe` starts it from a clean phone.
+
+## A real phone
+
+A person can offer a phone: turn on USB debugging, plug it into a computer once and run `adb tcpip 5555`, then give the
+agent its address. The phone must be reachable from the agent's container, which runs `adb connect <address>:5555`
+(again after the phone restarts: the person repeats `adb tcpip` first). The phone asks once to accept the container's
+adb key; tick "always allow". Never give a container the adb server of the machine it runs on: that hands it every
+device of that machine. The phone stays someone's: never restart it, never turn off its network, never remove or clear an
+app you did not install, and undo every setting you change.

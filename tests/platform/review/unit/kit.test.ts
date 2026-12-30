@@ -97,6 +97,31 @@ describe('the prompt', () => {
       expect(prompt).toContain(part);
   });
 
+  test('asks for a phone folder only for a phone app with a phone in reach', () => {
+    const text = prompt.replace(/\s+/g, ' ');
+    for (const part of [
+      'Only for a repository with a phone app, and only when adb here reaches a phone or emulator',
+      'phone/up.sh <pull request or head> <run name>',
+      'Exit 0: ready. 3: the head needs a native build. 4: the phone stayed busy (it waits 10 minutes at most). 5: no phone. 1: anything else',
+      'phone/down.sh <run name>: gives the phone back clean',
+      'after a killed run too',
+      'phone/see, tap, type, shot, set, walk',
+      'each with a time limit',
+      'phone/README.md',
+      'never restart it, never turn off its network, never remove or clear an app the kit did not install',
+      'Never a development build',
+      'per head only the JavaScript is bundled',
+      'Hermes bytecode at -O0',
+      'native fingerprint',
+      'adb install --no-incremental',
+      'agent-device',
+      'no real service',
+      '/home/agent/.agentlab/qa/acme-web-app.phone/',
+    ])
+      expect(text).toContain(part);
+    expect(prompt.indexOf('## The phone')).toBeLessThan(prompt.indexOf('## Prove it'));
+  });
+
   test('names no framework, product or company', () => {
     expect(prompt).not.toMatch(
       /react|next\.js|vite|rails|django|laravel|postgres|mysql|redis|docker\b|node\.js|chrome|playwright|supabase|stripe|leafy/i,

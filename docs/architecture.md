@@ -1472,8 +1472,9 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   only a single test file or test that settles a candidate or a claim, or a check CI does not run. CI still running is
   noted, not run again.
 - **Phone claims** (`image/docs/phone-qa.md`, which the brief points a QA lane to). What a PR changes in a phone app is
-  tried on an Android emulator: here when `android-emulator available`, else by a QA child on a linked machine of the
-  same person (`delegate_task` with `target.environmentId`), which gets the whole job in its message. Each run takes a
+  tried on an Android phone: the one of the repository's QA kit here when it has `phone/`, else an emulator here when
+  `android-emulator available`, else by a QA child on a linked machine of the same person (`delegate_task` with
+  `target.environmentId`), which gets the whole job in its message. Each emulator run takes a
   phone of its own (`android-emulator take`/`give`), so several chats can test at once: as many as the machine can
   carry, measured at each take (`image/phone-room.ts`: free memory inside the container's limit, about 7 GB a phone with
   some kept back; the cores left once the host's steal and a quarter for everything else are off, about 4 for a phone
@@ -1483,15 +1484,17 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   on it but once, on the highest open layer above that changes the same app, unless risky by themselves or asked for.
   A phone nobody drives for 30 minutes is taken back, and native builds queue (`build-lock`). It has 45 minutes
   of its own once the app is on its phone; a native build before that takes the time it needs. T3 carries no file back from a linked machine, so its pictures come as small WebP files in base64 in its
-  report; the lead reads them from its own T3 database (never retyping them) and checks each sha256. The working
-  machine is noted in the repository's QA kit README.
+  report; the lead reads them from its own T3 database (never retyping them) and checks each sha256. What worked (`here`
+  or the linked machine) is noted in the repository's QA kit README.
 - **QA kits** (`apps/backend/src/features/qa-kits`; contract `packages/platform/src/review/kit.ts`). A repository's kit
   is the folder `~/.agentlab/qa/<owner>-<repo>/` whose scripts bring its app up for a review's QA, described by its
   `kit.json`. The owner can have the agent make or remake it from the old reviews (the hub's Sign-ins page, "QA kits"): one
   chat at a time on the standard tier, which builds in `<kit>.next` and switches only once the new kit is proven. A kit
   also holds tested flows (`flows.mjs`, proven by `flows.check.mjs`) for the pages and controls reviews keep visiting; a
   review checks only the flows its plan's QA groups use and uses them before writing a locator. Kits made before have
-  none and work as before. A kit's copies, and a review's, are built and served as files (a phone app's web copy too);
+  none and work as before. A phone app's kit made while `adb` reaches a phone or emulator also has `phone/`: `up.sh`
+  puts a pull request's app on that phone (a release build made once, with that head's JavaScript bundled into a copy),
+  `down.sh` gives it back clean, and a review uses them instead of building. A kit's copies, and a review's, are built and served as files (a phone app's web copy too);
   where only a dev server works it runs without file watching and is stopped once its claims are done.
   `up.sh` run again with a name it made brings that copy back (after its servers died or the agent's container was
   recreated) instead of building one anew. In

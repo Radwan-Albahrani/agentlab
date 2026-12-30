@@ -71,6 +71,7 @@ This machine is shared by all of your owner's chats, and a whole suite in one of
   `adb -s <serial>`, and `android-emulator give <serial>` when done.
 - It runs on the same virtual display as the browser, so your owner can watch it in the hub's "Browser" view.
 - Before you drive it (`adb` commands, scripted UI flows, wiping its data), read `/etc/agent/docs/android.md`.
+- `adb devices` may also show a real phone someone offered. It is theirs: the same doc has its rules.
 
 <!-- /android -->
 
