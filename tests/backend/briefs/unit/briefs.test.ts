@@ -117,7 +117,9 @@ test('a tag where the companion cannot post: thread is private, the people there
     briefs.task({ ...base, conversation: convo('D1', { thread: true, elsewhere: e }), ...o });
   const dm = at({ whose: null, kind: 'dm', name: 'Alex', id: 'U0000000003' });
   expect(dm).toMatchSnapshot("task: the owner's tag in a DM");
-  expect(dm).toContain('"to": "U0000000003"');
+  expect(dm).toContain('Every answer is for Sam alone: send it with "to": "thread"');
+  expect(dm).toContain('Message Alex only when the task itself is to tell them something specific');
+  expect(dm).toContain('goes "to": "U0000000003" and always waits for Sam to approve a preview');
   expect(dm).not.toContain('for everyone in it');
   const group = at({ whose: null, kind: 'group-dm', name: '' });
   expect(group).toMatchSnapshot("task: the owner's tag in a group DM");

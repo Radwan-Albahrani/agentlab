@@ -923,7 +923,8 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   own notice in the asker's private chat. The brief says nobody in the original conversation sees that thread, and the
   people there get messages of their own. Slack notifies nobody of a reply in such a thread, so the turn's first answer
   and what waits for the asker (a preview, an approval, a question box) are also sent to the chat (`broadcast`), never
-  anything outside that thread (`underNotice`, `tasks/utils/lines.ts`).
+  anything outside that thread (`underNotice`, `tasks/utils/lines.ts`). Answers there are for the asker alone, and what
+  such a task writes to anyone else always waits for the owner's preview, review off or not.
   **What a conversation can be asked to do** is decided once, in `features/conversations` (`capabilities`, a pure function
   over a task's status and its `case` column: `copyAgain` and `stop`, each ok or a reason). The hub reads it into every
   task card and offers only what is ok (Copy again is not offered on an errand or vacation case, which has no copy in the

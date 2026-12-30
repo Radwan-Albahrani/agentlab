@@ -132,10 +132,13 @@ export function elsewhereReply(owner: string, there: string, e: Elsewhere): stri
     e.kind === 'dm' && e.id ? `"to": "${e.id}"` : e.kind === 'dm' ? `"to": "${e.name}"` : '"to" their names or ids';
   return (
     `\n\n## Your reply\n"thread" is ${owner}'s own private chat with ${config.NAME}, not ${there}: nobody there sees` +
-    ` what you send in it, and ${config.NAME} cannot post there. Send your answer with "to": "thread", written to` +
-    ` ${owner}: readable on its own, not how you got there (no tool or character counts, no "I sent an edit").` +
-    `\nIf it is meant for ${them}, send it to them as a message of its own (${to}), which waits for ${owner} to` +
-    ` approve a preview; then tell ${owner} in "thread" only what they need, never the same text again.` +
+    ` what you send in it, and ${config.NAME} cannot post there. Every answer is for ${owner} alone: send it with` +
+    ` "to": "thread", written to ${owner}, readable on its own, not how you got there (no tool or character counts,` +
+    ' no "I sent an edit").' +
+    `\nMessage ${them} only when the task itself is to tell them something specific: ${owner} asked for it, or it is` +
+    ' plainly to get something to them. A finding, a result or a "done" is not that, and neither is their having asked' +
+    ` the question there. Such a message goes ${to} and always waits for ${owner} to approve a preview; tell` +
+    ` ${owner} in "thread" only what they need, never the same text again.` +
     `\nIf there is nothing to say, send ${NO_ACTION} and end the turn.`
   );
 }
@@ -152,7 +155,7 @@ export function guestElsewhere(guest: string, there: string): string {
 export function elsewhereReminder(owner: string, there: string): string {
   return (
     `\n\n(This thread is still ${owner}'s private chat with ${config.NAME}: nobody in ${there} sees what you send` +
-    ' "to": "thread".)'
+    ` "to": "thread". Answers are for ${owner}; message someone there only when the task itself is to tell them.)`
   );
 }
 

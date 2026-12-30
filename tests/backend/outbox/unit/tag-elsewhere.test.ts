@@ -2,13 +2,14 @@
 // notifies nobody of a reply there, so the turn's first answer and what waits for them are also sent to the chat; nothing
 // else is, and never outside that thread.
 import { bot, fresh, ROUTE, slack } from '#tests/backend/support/companion/harness.ts';
-import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { chat, useSlack } from '#backend/src/features/channels/index.ts';
+import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { outbox } from '#backend/src/features/outbox/index.ts';
-import { machine, newTask, tasking, type Json, type Task } from '#backend/src/features/tasks/index.ts';
-import { agentSends } from '#tests/backend/support/companion/helpers-tasks.ts';
+import { ledger, machine, newTask, tasking, type Json, type Task } from '#backend/src/features/tasks/index.ts';
+import { agentSends, aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 
 beforeEach(async () => {
   await fresh();
@@ -82,6 +83,31 @@ test("a guest's answer is sent to their own chat, and nothing copied to the owne
   expect(loud()).toEqual([true]);
   const others = bot.messages.filter((m) => m['thread_ts'] !== HERE);
   expect(others.filter((m) => m['reply_broadcast'])).toEqual([]);
+});
+
+const states = (t: Task): unknown[] => ledger.items(t).map((i) => i.state);
+const toOthers = (): Json[] => bot.messages.filter((m) => m['channel'] !== 'D_OWNER');
+
+test('a message to the other person always waits for the owner, with review off too', async () => {
+  const t = made('D_OWNER', true);
+  t.preview = false;
+  await agentSends(t, [
+    { type: 'message', to: 'U_ALI', text: 'Hi Sam, it is done', approve: false },
+    { type: 'message', to: '#random', text: 'It is done' },
+  ]);
+  expect(states(t)).toEqual(['awaiting_owner', 'awaiting_owner']);
+  expect(toOthers()).toEqual([]);
+});
+
+test('and in a turn the owner typed in T3, even quoting their words', async () => {
+  const t = made('D_OWNER', true);
+  machine.endTurn(t, 'answered');
+  spyOn(t3, 'snapshot').mockImplementation(() =>
+    Promise.resolve({ ...aSnapshot('completed'), typed: 'Now send Ali the number, please.' }),
+  );
+  await agentSends(t, [{ type: 'message', to: 'U_ALI', text: 'It is 4', asked: 'send Ali the number' }]);
+  expect(states(t)).toEqual(['awaiting_owner']);
+  expect(toOthers()).toEqual([]);
 });
 
 test('a status line is not sent to the chat', async () => {
