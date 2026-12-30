@@ -1,5 +1,5 @@
 import { Effect } from 'effect';
-import { exitAs, isFullInstall, ThrottleRunService } from '@/features/throttle/index.ts';
+import { exitAs, gainsFromPackages, isFullInstall, ThrottleRunService } from '@/features/throttle/index.ts';
 
 const argv = process.argv.slice(2);
 const [tool = '', , ...args] = argv;
@@ -16,7 +16,16 @@ const keep = Effect.sync(() => {
   }).unref();
 });
 
-const run = throttle.pipe(
+// an install in a worktree without packages gets the kept ones first: seconds, so before waiting in the queue
+const fill = Effect.sync(() => {
+  const keeper = Bun.which('agent-git-worktree');
+  if (!keeper || !gainsFromPackages(tool, args, process.env)) return;
+  const { GIT_DIR: _dir, GIT_WORK_TREE: _tree, ...env } = process.env; // set where a git hook runs the install
+  Bun.spawnSync([keeper, 'fill', 'install'], { env, stdio: ['ignore', 'ignore', 'inherit'] });
+});
+
+const run = fill.pipe(
+  Effect.andThen(throttle),
   Effect.tap((outcome) => (outcome === 0 ? keep : Effect.void)),
   Effect.provide(ThrottleRunService.layer()),
 );

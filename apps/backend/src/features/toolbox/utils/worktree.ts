@@ -1,6 +1,6 @@
 // `git worktree add`, cloned: the options, and the plain parts of reading git's answers and a checkout's packages.
 import { createHash } from 'node:crypto';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { Effect } from 'effect';
 
 export interface Options {
@@ -11,6 +11,35 @@ export interface Options {
   keepLater: (checkout: string) => Effect.Effect<void>; // keeps this checkout's packages for the next worktree, after this command
   cwd: string;
   err: (text: string) => void;
+  proc: string; // the system's processes, /proc
+}
+
+const MANAGER = /^(bun|npm|pnpm|yarn)(-cli)?(\.c?js)?$/;
+const WRITES = new Set([
+  'install',
+  'i',
+  'ci',
+  'add',
+  'update',
+  'up',
+  'upgrade',
+  'remove',
+  'rm',
+  'uninstall',
+  'rebuild',
+]);
+
+const RUNNERS = new Set(['node', 'bun', 'agent-throttle-run']); // run a package manager's script, or wrap it
+
+// A package manager writing packages, by its command line: the program itself, not a shell that names one.
+export function installs(cmdline: string): boolean {
+  const [first = '', ...more] = cmdline.split('\0').filter(Boolean);
+  const words = [...first.split(' '), ...more]; // npm titles its process "npm install"
+  const name = () => basename(words[0] ?? '');
+  const runs = (word = '') => word === 'agent-throttle-run' || MANAGER.test(word);
+  while (RUNNERS.has(name()) && runs(basename(words[1] ?? ''))) words.shift();
+  if (!MANAGER.test(name())) return false;
+  return words.slice(1).some((word) => WRITES.has(word)) || (words.length === 1 && name().startsWith('yarn'));
 }
 
 export const SKIP = new Set(['.git', '.turbo']); // git's own (the worktree has its link), and a build cache no worktree needs

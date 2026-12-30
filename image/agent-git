@@ -1,7 +1,6 @@
 #!/bin/bash
 # The git shim (/usr/local/lib/agent-shims/git): `git [-C <dir>] [-c <k=v>] worktree add ...` goes to agent-git-worktree,
-# which clones the worktree on a disk that can; `git hook run ... post-checkout`, how T3 ends a worktree it filled
-# itself, first gets that worktree its packages; every other git command is the real git, untouched.
+# which clones the worktree on a disk that can; every other git command is the real git, untouched.
 clone=${AGENT_GIT_WORKTREE:-/usr/local/bin/agent-git-worktree} real=${AGENT_REAL_GIT:-/usr/local/bin/git}
 args=("$@") dirs=() config=()
 while :; do
@@ -27,8 +26,5 @@ enter() {   # where and how this git command runs, for agent-git-worktree
 if [ "${args[0]:-}" = worktree ] && [ "${args[1]:-}" = add ]; then
   enter
   exec "${clone}" add "${args[@]:2}"
-fi
-if [ "${args[0]:-}" = hook ] && [ "${args[1]:-}" = run ] && [[ " ${args[*]} " == *" post-checkout "* ]]; then
-  (enter && "${clone}" fill)
 fi
 exec "${real}" "$@"

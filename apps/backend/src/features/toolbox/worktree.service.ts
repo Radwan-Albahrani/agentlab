@@ -28,6 +28,7 @@ import { ToolboxFailed } from './errors.ts';
 import {
   dependencies,
   INSTALLED,
+  installs,
   isRoot,
   KEPT,
   KEPT_MOST,
@@ -55,6 +56,7 @@ const defaults = (): Options => ({
     }),
   cwd: process.cwd(),
   err: writeErr,
+  proc: '/proc',
 });
 
 // A kept copy's folder of packages: kept as `<copy>/<its place in the list>`.
@@ -88,8 +90,8 @@ const within = (path: string, folder: string): boolean => path === folder || pat
 
 export class ToolboxWorktreeService extends Context.Service<
   ToolboxWorktreeService,
-  // the exit code of `add <git worktree add's arguments>`, `fill` (the worktree here gets its packages), `keep <folder
-  // an install finished in>` or `found <checkout with packages>`
+  // the exit code of `add <git worktree add's arguments>`, `fill` (the worktree here gets its packages; `fill install`
+  // before an install), `keep <folder an install finished in>` or `found <checkout with packages>`
   { readonly run: (argv: readonly string[]) => Effect.Effect<number> }
 >()('agentlab/toolbox/ToolboxWorktreeService') {
   static make(options?: Options) {
@@ -409,21 +411,80 @@ export class ToolboxWorktreeService extends Context.Service<
         const head = yield* git('-C', path, 'rev-parse', 'HEAD');
         const none = '0'.repeat(head.length);
         const hook = ['hook', 'run', '--ignore-missing', 'post-checkout', '--', none, head, '1'];
-        return (yield* spawned([opts.git, ...hook], path, false)).code;
+        const filled = ['-c', 'hook.agentlab-packages.enabled=false']; // the image's hook: the packages were just given
+        return (yield* spawned([opts.git, ...filled, ...hook], path, false)).code;
       }).pipe(Effect.catchTag('ToolboxFailed', (error) => Effect.die(error))); // git itself could not be asked: a crash, as before
 
-    // The worktree here, filled by someone else, gets its packages unless it has some.
-    const fill = Effect.gen(function* filling() {
-      const path = yield* git('-C', opts.cwd, 'rev-parse', '--show-toplevel');
-      const main = yield* mainCheckout(path);
-      if (realpathSync(main) !== realpathSync(path) && !existsSync(join(path, 'node_modules'))) yield* give(main, path);
-    }).pipe(Effect.ignore, Effect.as(0));
+    // Whether this folder of packages holds one: an entry not starting with a dot. A link or a file counts as holding one.
+    const packaged = (folder: string): boolean => {
+      const found = lstatSync(folder, { throwIfNoEntry: false });
+      if (!found) return false;
+      return !found.isDirectory() || readdirSync(folder).some((name) => !name.startsWith('.'));
+    };
+
+    // Whether a process other than this one and its caller installs in this folder or below; true too when the
+    // processes can't be read.
+    const installing = (folder: string): boolean => {
+      const own = new Set([`${process.pid}`, `${process.ppid}`]);
+      let pids: string[];
+      try {
+        pids = readdirSync(opts.proc).filter((name) => /^\d+$/.test(name) && !own.has(name));
+      } catch {
+        return true;
+      }
+      return pids.some((pid) => {
+        try {
+          const cmdline = readFileSync(join(opts.proc, pid, 'cmdline'), 'utf8');
+          return installs(cmdline) && within(readlinkSync(join(opts.proc, pid, 'cwd')), folder);
+        } catch {
+          return false; // gone meanwhile, or not the agent's
+        }
+      });
+    };
+
+    // Whether what `give` would put in place holds a package in one of these folders.
+    const offers = (main: string, path: string, deps: Deps | undefined, roots: string[]) =>
+      Effect.gen(function* looking() {
+        const folder = yield* keptFolder(main);
+        const all = copies(folder);
+        const name = deps && all.includes(deps.key) ? deps.key : all[0];
+        if (name === undefined) return roots.some((dir) => packaged(join(main, dir)));
+        const copy = join(folder, name);
+        return listed(copy).some(
+          (k, index) => roots.includes(k.dir) && has(path, k.dir) && packaged(join(copy, `${index}`)),
+        );
+      });
+
+    // Before an install: a worktree without a single package beside its lockfiles (an install that stopped leaves only
+    // dot entries) gets them, unless another install is at work there. A folder of dot entries alone stays when what
+    // it would get holds no package either: that is how some installs end.
+    const refill = (path: string) =>
+      Effect.gen(function* refilling() {
+        const deps = yield* depsOf(path);
+        const roots = deps ? deps.dirs.filter((dir) => isRoot(deps, dir)) : ['node_modules'];
+        if (roots.some((dir) => packaged(join(path, dir)))) return;
+        const main = yield* mainCheckout(path);
+        const bare = roots.some((dir) => existsSync(join(path, dir)));
+        if (bare && !(yield* offers(main, path, deps, roots))) return;
+        if (installing(path)) return;
+        yield* give(main, path);
+      });
+
+    // The linked worktree here gets its packages unless it has some. Not a main checkout or a submodule.
+    const fill = (beforeInstall: boolean) =>
+      Effect.gen(function* filling() {
+        const path = yield* git('-C', opts.cwd, 'rev-parse', '--show-toplevel');
+        const own = yield* git('-C', path, 'rev-parse', '--path-format=absolute', '--git-dir');
+        if (own === (yield* commonDir(path))) return;
+        if (beforeInstall) yield* refill(path);
+        else if (!existsSync(join(path, 'node_modules'))) yield* give(yield* mainCheckout(path), path);
+      }).pipe(Effect.ignore, Effect.as(0));
 
     const run = (argv: readonly string[]) =>
       Effect.suspend(() => {
         const [command, folder] = argv;
         if (command === 'add') return add(argv.slice(1));
-        if (command === 'fill') return fill;
+        if (command === 'fill') return fill(folder === 'install');
         if ((command === 'keep' || command === 'found') && folder) return keep(folder, command === 'keep');
         opts.err('usage: agent-git-worktree add <git worktree add arguments>\n');
         return Effect.succeed(2);
