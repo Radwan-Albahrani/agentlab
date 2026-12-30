@@ -529,6 +529,19 @@ describe('sensors', () => {
     expect(gone.map((r) => [r.key, r.recovered.title])).toEqual([['services:agent-x1', 'sara (agent) is back']]);
   });
 
+  test('the watchdog: a WSL that runs but takes no new session says there is nothing to do; a restart wins', () => {
+    const t = Date.now();
+    const line = (at: number, action: string): string =>
+      `${JSON.stringify({ at: new Date(at).toISOString(), kind: 'watchdog', action, reason: 'x' })}\n`;
+    const file = load(fakeHost().host);
+    const [blocked] = alerts.watchdogReadings(line(t - MINUTE_MS, 'blocked'), file, t);
+    expect(blocked?.alert.title).toBe('Nothing to do: WSL is running');
+    expect(blocked?.alert.body).toContain('was not restarted');
+    const both = line(t - 30 * SECOND_MS, 'restart') + line(t - 10 * SECOND_MS, 'blocked');
+    const [restart] = alerts.watchdogReadings(both, file, t);
+    expect(restart?.alert.title).toBe('The host froze and was restarted');
+  });
+
   test('the watchdog: each new firing once, none from long ago, no recovery push', async () => {
     const fake = fakeHost();
     const { host } = fake;

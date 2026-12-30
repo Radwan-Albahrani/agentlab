@@ -6,6 +6,8 @@
 # short (over a JOB_MEMORY of a fixed size: always); so is the biggest job of a container that stalls on memory, or of a
 # big one while the whole host stalls.
 #
+# On WSL it also compacts memory when few 512 KiB blocks are left: every new connection from Windows needs one.
+#
 # It runs when memory is short, so it only uses bash builtins: nothing is forked per process or per check.
 # Protected names come from a process's comm, which it can set itself: this guards against accidents, not against an
 # agent that wants to escape it.
@@ -16,6 +18,13 @@ STATE=${RUNTIME_DIRECTORY:-/run/agentlab-memguard}
 KILL_LOG=${KILL_LOG:-/var/log/agentlab-memguard.jsonl}
 # bytes a job may use; auto: a third of its memory, at least 4 GiB, and more while memory is not short; 0: no cap
 JOB_MEMORY=${JOB_MEMORY:-auto}
+# the kernel's compact_memory file, set on WSL only; empty: never compact
+COMPACT_FILE=${COMPACT_FILE:-}
+
+# A session takes a few such blocks, so 64 (32 MiB) is room for about ten; a healthy host has hundreds.
+BLOCKS_FLOOR=64
+# A compaction takes about 0.5 s on 32 GiB: this bounds one that cannot help, and still fits 2 into the watchdog's 6 min.
+COMPACT_EVERY=120
 
 INTERVAL=5
 SHORT=85       # percent of a memory limit in use that cannot be given back: above it memory is short
@@ -33,6 +42,8 @@ PAGE=${PAGE:-4096}
 shopt -s nullglob extglob
 declare -A strikes=()
 quiet_until=0
+compact_after=0
+compacting=
 
 # waits without forking `sleep`
 nap() {
@@ -90,6 +101,33 @@ host_memory() {
     [[ $key == MemTotal: ]] && ram=$((kb * 1024))
     [[ $key == MemAvailable: ]] && available=$((kb * 1024))
   done <"$PROC/meminfo"
+}
+
+# the free 512 KiB (order 7) blocks of the zones the kernel allocates from, larger ones counted as several, into `blocks`
+free_blocks() {
+  local row=() i
+  blocks=0
+  while read -ra row; do
+    [[ ${row[3]} == DMA32 || ${row[3]} == Normal ]] || continue
+    # "Node 0, zone <name>", then the free blocks of order 0, 1, ...
+    for ((i = 11; i < ${#row[@]}; i++)); do ((blocks += row[i] << (i - 11))); done
+  done 2>/dev/null <"$PROC/buddyinfo"
+}
+
+# compacts in the background, one at a time, so ending a runaway never waits for it
+compact_if_fragmented() {
+  [[ -n $COMPACT_FILE && -r $PROC/buddyinfo ]] || return 0
+  ((SECONDS >= compact_after)) || return 0
+  [[ -z $compacting || ! -d /proc/$compacting ]] || return 0
+  free_blocks
+  ((blocks < BLOCKS_FLOOR)) || return 0
+  compact_after=$((SECONDS + COMPACT_EVERY))
+  local before=$blocks
+  {
+    echo 1 >"$COMPACT_FILE" && free_blocks &&
+      echo "compacted memory: $before -> $blocks free 512 KiB blocks (floor $BLOCKS_FLOOR)"
+  } &
+  compacting=$!
 }
 
 # $1 a cgroup: its processes, those of cgroups below it included, into `pids`
@@ -388,6 +426,7 @@ main() {
       [[ $JOB_MEMORY != auto ]] || end_over
     done
     nap 1
+    compact_if_fragmented
     tick
   done
 }

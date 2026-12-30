@@ -12,7 +12,8 @@
 # or compacted: a resize would make it dynamic again or fail, and a compaction frees nothing.
 # To keep WSL down on purpose (to compact or copy its disk), disable this task first, then stop it:
 #   Disable-ScheduledTask -TaskPath '\agentlab\' -TaskName agentlab-boot (the watchdog leaves a disabled one alone)
-# Log: boot.log in $Dir; boot.up there holds the time the distro's keepalive last started (gone while it is down).
+# Log: boot.log in $Dir; boot.up there holds the time the distro's keepalive last started (gone while it is down), and
+# boot.beat grows while that keepalive's distro runs (the watchdog reads it).
 $ErrorActionPreference = 'Continue'
 $env:WSL_UTF8 = 1
 $wsl = Join-Path $env:SystemRoot 'System32\wsl.exe'
@@ -119,6 +120,23 @@ function Start-Distro {
     return $ok
 }
 
+# WSL stops a distro once no wsl.exe client is attached; this one exits only when WSL goes down. It prints a line into
+# boot.beat every 5 s, which the watchdog reads to see the distro run without opening a session of its own.
+function Start-Keepalive {
+    $session = @{
+        FilePath     = $wsl
+        ArgumentList = @('-d', $Distro, '-u', 'root', '--exec', '/bin/sh', '-c', '"while echo .; do sleep 5; done"')
+        WindowStyle  = 'Hidden'
+        PassThru     = $true
+        ErrorAction  = 'Stop'
+    }
+    try { return Start-Process @session -RedirectStandardOutput (Join-Path $Dir 'boot.beat') }
+    catch {
+        Log "the keepalive has no boot.beat: $($_.Exception.Message)"
+        return Start-Process @session
+    }
+}
+
 # Why the disk is compacted now ('' when it isn't): in the half hour from $CompactAt, at most once a day, when
 # agentctl asked or the last try is a week old. Never a fixed disk: a request for one is dropped.
 function Get-CompactDue($fixed) {
@@ -179,9 +197,7 @@ while ($true) {
     if (Start-Distro) {
         Log 'keepalive started'
         Set-Content $up ((Get-Date).ToUniversalTime().ToString('o'))
-        # WSL stops a distro once no wsl.exe client is attached; this one exits only when WSL goes down.
-        $keepalive = Start-Process $wsl -ArgumentList @('-d', $Distro, '-u', 'root', '--exec', '/bin/sleep', 'infinity') `
-            -WindowStyle Hidden -PassThru
+        $keepalive = Start-Keepalive
         $null = $keepalive.Handle # so its exit code is kept
         while (-not $keepalive.WaitForExit(60000)) {
             $why = Get-CompactDue $fixed
