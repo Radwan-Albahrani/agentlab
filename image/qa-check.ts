@@ -15,9 +15,10 @@ import { grids, SHEET_WIDTH, type Picture } from './qa-plan.ts';
 const MOST_AT = 3; // checks at once: more pages than that in one Chrome only wait for each other
 const AT = Math.min(MOST_AT, availableParallelism()); // fewer on a container capped below that
 const KEPT = 6; // open pages, the ones kept for the next run included
-const LIMIT_MS = 30_000; // for one check
+const LIMIT_MS = 30_000; // the longest a check goes without one of its browser calls returning
+const CAP = 3; // times that limit is the most a check gets, however busy
 const WAIT_MS = 10_000; // the most a script waits for something on its page
-const QUIET_MS = LIMIT_MS * 2; // a page a check opened itself that went nowhere for this long is left over: no check takes longer
+const QUIET_MS = LIMIT_MS * CAP; // a page a check opened itself that went nowhere for this long is left over: no check takes longer
 const FEW = 3; // failures that are always run again: more than that and than half of all is a mistake in the file
 const ROW = MOST_AT * 2 - 1; // failures in a row, none passing between them, that stop a run: the rest would only sit out its limits
 const STUCK_MS = 1000; // for a check whose pages were closed to fail
@@ -43,8 +44,10 @@ The file has every check of your claims; they run ${AT} at a time, a line for ea
   };
 A check starts on the page as \`open\` left it, stands alone, and fails when it throws. In a check, a wait for something on
 the page is ${WAIT_MS / 1000} s at most, whatever \`timeout\` it passes; page loads, waitForFunction and \`open\` keep theirs.
+A check ends when no browser call of it has returned for ${LIMIT_MS / 1000} s, and at ${(LIMIT_MS * CAP) / 1000} s in any case.
 Its second argument has: app, url, as,
-go(page, address, locator), shot(label) for a picture on the way, same(actual, wanted), assert, pace(page, 1).
+go(page, address, locator), shot(label) for a picture on the way, same(actual, wanted), assert, pace(page, 1),
+settle(page): waits, ${REST_MS / 1000} s at most, until the page is at rest. Use it, never a count of frames or a timer inside the page.
 Options: { apps: [...], as: 'anything open() knows', fresh: true (a newly opened page), slow: true (the real clock, for
 what measures time or drags) }. Each line comes as its check ends, so put no \`timeout\` around it: that is refused. A check that did
 not find something prints what the page had instead: take the names from there, for all of them at once. NO MATCH: a locator
@@ -67,6 +70,7 @@ interface Tools {
   assert: typeof assert;
   same: (actual: unknown, wanted: unknown) => void;
   shot: (label: string) => Promise<void>;
+  settle: (page: Page) => Promise<void>;
 }
 type Go = (page: Page, to: string, seen: Locator) => Promise<unknown>;
 type Run = (page: Page, tools: Tools) => unknown;
@@ -144,6 +148,9 @@ const cut = new WeakSet();
 /** Set while a wait is to take its whole time: a second try, and a file run again unchanged. */
 const patient = new AsyncLocalStorage<boolean>();
 
+/** Called each time a browser call of the running check returns. */
+const returned = new AsyncLocalStorage<() => void>();
+
 // The frame and selector of a wait that may be given up early: one for an element to be there, on the page itself.
 function awaited(object: object, params: unknown): [Frame, string] | undefined {
   const { selector, state } = (params ?? {}) as { selector?: unknown; state?: unknown };
@@ -177,7 +184,7 @@ export function capWaits(browser: Browser): boolean {
   if (!proto || !send) return false;
   if (cut.has(proto)) return true;
   cut.add(proto);
-  proto.sendMessageToServer = function (this: unknown, object, method, params, options) {
+  const capped: Send = function (this: unknown, object, method, params, options) {
     const waits =
       shortWaits.getStore() &&
       (object._type === 'Frame' || object._type === 'ElementHandle') &&
@@ -191,7 +198,8 @@ export function capWaits(browser: Browser): boolean {
     const over = new AbortController();
     const signal = options.signal ? AbortSignal.any([options.signal, end.signal]) : end.signal;
     const sent = send.call(this, object, method, params, { ...options, timeout, signal }) as Promise<unknown>;
-    void watch(...found, Date.now() + timeout, end, over.signal);
+    // what the runner asks while it watches is no progress of the check
+    returned.exit(() => void watch(...found, Date.now() + timeout, end, over.signal));
     return sent
       .catch((e: unknown) => {
         // said as the time limit it stands for, with the call log Playwright put under it
@@ -204,6 +212,13 @@ export function capWaits(browser: Browser): boolean {
       .finally(() => {
         over.abort();
       });
+  };
+  proto.sendMessageToServer = function (this: unknown, object, method, params, options) {
+    const sent = capped.call(this, object, method, params, options);
+    const moved = returned.getStore();
+    // a call that failed did not get the check further
+    if (moved) void Promise.resolve(sent).then(moved, () => {});
+    return sent;
   };
   return true;
 }
@@ -292,6 +307,12 @@ export async function offered(page: Page): Promise<string> {
   return names.length > OFFERS ? `${names.slice(0, OFFERS)}...` : names;
 }
 
+// Waits for an element are short; a page load keeps its own time, as the help says.
+export function limitWaits(context: BrowserContext): void {
+  context.setDefaultTimeout(WAIT_MS);
+  context.setDefaultNavigationTimeout(LIMIT_MS);
+}
+
 class LateError extends Error {}
 
 function within<T>(work: Promise<T>, ms: number): Promise<T> {
@@ -304,6 +325,29 @@ function within<T>(work: Promise<T>, ms: number): Promise<T> {
   return Promise.race([work, late]).finally(() => {
     clearTimeout(timer);
   });
+}
+
+// Runs a check: `ms` counts from the last browser call of it that returned, and CAP times that is all it gets.
+function stalling<T>(work: () => Promise<T>, ms: number): { running: Promise<T>; ended: Promise<T> } {
+  const timers: NodeJS.Timeout[] = [];
+  let moved = (): void => {};
+  const late = new Promise<never>((_resolve, reject) => {
+    const after = (wait: number, why: string) => {
+      const timer = setTimeout(() => {
+        reject(new LateError(`not done after ${wait / 1000} s${why}`));
+      }, wait);
+      timers.push(timer);
+      return timer;
+    };
+    const stall = after(ms, ' without a browser call returning');
+    after(ms * CAP, ', the most a check gets');
+    moved = () => void stall.refresh();
+  });
+  const running = returned.run(() => moved(), work);
+  const ended = Promise.race([running, late]).finally(() => {
+    for (const timer of timers) clearTimeout(timer);
+  });
+  return { running, ended };
 }
 
 // Which line of the file a check that ran out of time was at. Its pages are closed by now, so the call it sat in has failed,
@@ -351,7 +395,14 @@ export async function runChecks(
     go,
     pace,
     log,
-  }: Pick<Tools, 'go' | 'pace'> & { path: string; only: string[]; out: string; log: (line: string) => void },
+    stall = LIMIT_MS,
+  }: Pick<Tools, 'go' | 'pace'> & {
+    path: string;
+    only: string[];
+    out: string;
+    log: (line: string) => void;
+    stall?: number; // a test's shorter limit
+  },
 ): Promise<void> {
   const file = (await import(`${pathToFileURL(path).href}?at=${Date.now()}`)) as CheckFile;
   if (typeof file.apps !== 'object' || typeof file.open !== 'function' || typeof file.default !== 'function')
@@ -381,7 +432,7 @@ export async function runChecks(
   const openTab = async (c: Case): Promise<Tab> => {
     const got = await entering.run(true, () => file.open(browser, file.apps[c.app] ?? '', c.as ?? ''));
     const page = 'page' in got ? got.page : got;
-    page.context().setDefaultTimeout(WAIT_MS);
+    limitWaits(page.context());
     tabs.add(page.context());
     const tab: Tab = { page, key: c.key, home: page.url(), used: false, problems: [] };
     page.on('pageerror', (e) => tab.problems.push(`uncaught ${text(e)}`));
@@ -403,6 +454,8 @@ export async function runChecks(
     pace,
     assert,
     same,
+    // a fixed wait on a page of this runner ends as soon as the page is at rest
+    settle: (on) => on.waitForTimeout(REST_MS),
     shot: async (label) => {
       const picture = join(out, `${c.n}-${c.app}-${pictures.length + 1}.jpg`);
       await page.screenshot({ path: picture, type: 'jpeg', quality: 70, timeout: 8000 });
@@ -454,13 +507,15 @@ export async function runChecks(
       const { page } = tab;
       tab.used = true;
       tab.problems.length = 0;
-      page.context().setDefaultTimeout(WAIT_MS);
+      limitWaits(page.context());
       if (slow) await pace(page, 1);
       start = Date.now();
-      running = patient.run(slow || whole, () =>
-        shortWaits.run(true, async () => c.run(page, tools(c, page, pictures))),
+      const run = stalling(
+        () => patient.run(slow || whole, () => shortWaits.run(true, async () => c.run(page, tools(c, page, pictures)))),
+        limit,
       );
-      const answer = await within(running, limit);
+      running = run.running;
+      const answer = await run.ended;
       if (answer !== undefined) said = show(answer);
     } catch (e) {
       ok = false;
@@ -551,7 +606,7 @@ export async function runChecks(
   let row = 0; // failures since a check last passed
   let stop = false; // for all workers: one that still passes a check must not go on alone
   const again = async (c: Case, first: Outcome): Promise<Outcome> => {
-    const [second, rest] = await attempt({ ...c, fresh: true }, undefined, true, LIMIT_MS);
+    const [second, rest] = await attempt({ ...c, fresh: true }, undefined, true, stall);
     if (rest) await close(rest);
     delete second.unfound; // after two tries it is a result
     finish(c, {
@@ -576,7 +631,7 @@ export async function runChecks(
   const limitOf = (c: Case): number => {
     const took = c.after?.n === c.n ? cleared.get(c.after) : undefined;
     // never under one whole wait for an element, which is what tells that it is not there
-    return whole || took === undefined ? LIMIT_MS : Math.min(LIMIT_MS, Math.max(WAIT_MS * 1.5, took * 4));
+    return whole || took === undefined ? stall : Math.min(stall, Math.max(WAIT_MS * 1.5, took * 4));
   };
   let wake = Promise.withResolvers<void>();
   const settled = () => {

@@ -9,10 +9,10 @@ const IMAGE = join(import.meta.dir, '..', '..', '..', '..', 'image');
 const PLAYWRIGHT = `exports.chromium = { connectOverCDP: async () => {
   const contexts = []; const left = []; const said = [];
   const context = () => {
-    const c = { limit: 45000, on: () => {}, pages: () => [page], setDefaultTimeout: (ms) => { c.limit = ms; }, browser: () => browser,
+    const c = { limit: 45000, on: () => {}, pages: () => [page], setDefaultTimeout: (ms) => { c.limit = ms; }, setDefaultNavigationTimeout: () => {}, browser: () => browser,
       storageState: async () => 'signed in', newPage: async () => page, close: async () => { contexts.splice(contexts.indexOf(c), 1); } };
     c.newCDPSession = async () => ({ on: () => {}, send: async (what, how) => what !== 'Network.enable' && said.push(how?.playbackRate) });
-    const page = { on: () => {}, goto: async () => null, mouse: { down: async () => {}, up: async () => {} }, addInitScript: async () => {}, evaluate: async () => {}, waitForTimeout: async (ms) => said.push('wait ' + ms),
+    const page = { on: () => {}, goto: async () => null, waitForFunction: async () => {},mouse: { down: async () => {}, up: async () => {} }, addInitScript: async () => {}, evaluate: async () => {}, waitForTimeout: async (ms) => said.push('wait ' + ms),
       viewportSize: () => null, url: () => 'http://localhost/open', context: () => c, screenshot: async ({ path }) => require('fs').writeFileSync(path, 'png') };
     contexts.push(c);
     return page;

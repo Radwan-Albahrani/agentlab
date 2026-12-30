@@ -1,6 +1,6 @@
 // image/qa-clock.ts: the fast clock of the pages QA opens, over a page whose real clock the test moves.
 import { describe, expect, test } from 'bun:test';
-import { speedUp } from '#image/qa-clock.ts';
+import { clock, speedUp } from '#image/qa-clock.ts';
 
 function page() {
   const p = {
@@ -147,6 +147,41 @@ describe('a rest', () => {
     spinning = true;
     expect(await quiet(300, 100)).toBe(false);
     expect(await quiet(1000)).toBe(true); // a fixed wait does not sit through a spinner
+  });
+
+  // the page of a check over one of these, which is what `settle` waits on
+  const opened = async (p: ReturnType<typeof live>, asked: unknown[] = []) => {
+    const done = () => Promise.resolve();
+    const raw = {
+      on: () => {},
+      mouse: { down: done, up: done },
+      context: () => ({ newCDPSession: () => Promise.resolve({ on: () => {}, send: done }) }),
+      addInitScript: done,
+      evaluate: (_fn: unknown, arg: unknown) => (typeof arg === 'number' && arg > 20 ? p.qaRest(arg) : done()),
+      goto: () => Promise.resolve(null),
+      waitForTimeout: done,
+      waitForFunction: (...args: unknown[]) => Promise.resolve(asked.push(args[2])),
+    };
+    return clock({ newPage: () => Promise.resolve(raw) } as never).newPage();
+  };
+
+  test('settle returns on a page with an endless animation, well before its bound', async () => {
+    const p = live() as ReturnType<typeof live> & Record<string, unknown>;
+    p['document'] = {
+      getAnimations: () => [{ playState: 'running', effect: { getComputedTiming: () => ({ endTime: Infinity }) } }],
+    };
+    const page = await opened(p);
+    const from = performance.now();
+    await page.waitForTimeout(3000);
+    expect(performance.now() - from).toBeLessThan(1000);
+  });
+
+  test('a wait for a condition of the page keeps the time of a load unless it names its own', async () => {
+    const asked: unknown[] = [];
+    const page = await opened(live(), asked);
+    await page.waitForFunction('ready');
+    await page.waitForFunction('ready', null, { timeout: 500, polling: 100 });
+    expect(asked).toEqual([{ timeout: 30_000 }, { timeout: 500, polling: 100 }]);
   });
 
   test('is never longer than the wait it stands for', async () => {

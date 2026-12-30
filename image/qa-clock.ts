@@ -135,6 +135,7 @@ export function speedUp(first: number, page = globalThis as unknown as Clocked):
 
 const SHORT = 400; // the gap of a double click, a moment within a motion: these are meant as they are
 const STREAM = 10_000; // a request open for longer is a stream
+const LOAD_MS = 30_000; // Playwright's own limit for a load
 export const QUIET = 1000; // how long nothing has happened on a page before a wait on it is given up
 const rates = new WeakMap<Page, (rate: number) => Promise<void>>();
 const resting = new WeakMap<Page, (ms: number) => Promise<boolean>>();
@@ -188,6 +189,10 @@ async function clocked(page: Page, first: number): Promise<void> {
       throw new Error(`the server answered ${response.status()} for ${url}`);
     return response;
   };
+  // what a page is to become may be a load away: it keeps Playwright's own time, not the short one of an element
+  const until = page.waitForFunction.bind(page) as (...args: unknown[]) => ReturnType<Page['waitForFunction']>;
+  page.waitForFunction = ((fn: unknown, arg?: unknown, options?: object) =>
+    until(fn, arg, { timeout: LOAD_MS, ...options })) as Page['waitForFunction'];
   let received = 0; // what reached the page: answers, parts of them, messages of its sockets and event streams
   await cdp.send('Network.enable');
   for (const event of [

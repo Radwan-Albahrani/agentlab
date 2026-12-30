@@ -18,22 +18,43 @@ let loads = 0;
 let sheets: string[] = [];
 let pool: Pool = { tabs: [], open: '' };
 beforeEach(() => {
+  sent.length = 0;
   [opened, closed, loads, sheets, pool] = [[], 0, 0, [], { tabs: [], open: '' }];
 });
 const done = Promise.resolve();
 const sent: number[] = [];
+// a call with `ms` answers or fails after that long; 'never' stays open
 class Connection {
-  sendMessageToServer(_object: object, _method: string, _params: object, options: { timeout?: number }) {
+  sendMessageToServer(
+    _object: object,
+    _method: string,
+    params: { ms?: number | 'never'; fails?: boolean },
+    options: { timeout?: number },
+  ) {
     sent.push(options.timeout ?? -1);
+    if (params.ms === undefined) return undefined;
+    return new Promise((resolve, reject) => {
+      if (params.ms === 'never') return;
+      setTimeout(() => {
+        if (params.fails) reject(new Error('gone'));
+        else resolve(1);
+      }, params.ms);
+    });
   }
 }
+const connection = new Connection();
+let limits: [string, number][] = [];
 const browser = {
-  _connection: new Connection(),
+  _connection: connection,
   opened: (what: string) => opened.push(what),
   newContext: () => {
     const context = {
       limit: 45_000,
-      setDefaultTimeout: (ms: number) => (context.limit = ms),
+      setDefaultTimeout: (ms: number) => {
+        context.limit = ms;
+        limits.push(['element', ms]);
+      },
+      setDefaultNavigationTimeout: (ms: number) => limits.push(['load', ms]),
       browser: () => browser,
       newPage: () => page,
       on: () => {},
@@ -48,7 +69,10 @@ const browser = {
       url: () => 'http://app/',
       goto: () => Promise.resolve(loads++),
       evaluate: () => Promise.resolve('/list: button "Add"'),
-      waitForTimeout: () => done,
+      waitForTimeout: (ms: number) => Promise.resolve(void waits.push(ms)),
+      // one call of the browser, as Playwright's client sends it
+      act: (ms: number | 'never', fails = false) =>
+        connection.sendMessageToServer({ _type: 'Page' }, 'act', { ms, fails }, {}),
       setContent: (html: string) => Promise.resolve(sheets.push(html)),
       screenshot: ({ path }: { path: string }) => {
         writeFileSync(path, 'jpg');
@@ -59,7 +83,8 @@ const browser = {
   },
 };
 let files = 0;
-async function run(checks: string, only: string[] = [], reset = ''): Promise<string> {
+let waits: number[] = [];
+async function run(checks: string, only: string[] = [], reset = '', stall?: number): Promise<string> {
   const path = join(dir, `${files++}.mjs`);
   writeFileSync(
     path,
@@ -76,9 +101,48 @@ async function run(checks: string, only: string[] = [], reset = ''): Promise<str
     go: () => done,
     pace: () => done,
     log: (line) => lines.push(line),
+    ...(stall ? { stall } : {}),
   });
   return lines.join('\n');
 }
+
+describe('the limit of a check', () => {
+  const one = (body: string) => run(`check('a', async (page) => { ${body} }, { apps: ['head'] });`, [], '', 200);
+
+  test('counts from the last browser call that returned: many quick ones outlast it', async () => {
+    expect(await one(`for (let i = 0; i < 9; i++) await page.act(40); return 'all'`)).toContain('ok     a: all\n');
+  });
+
+  test('ends a call that never answers when the limit is up', async () => {
+    const from = performance.now();
+    const said = await one(`await page.act(40); await page.act('never')`);
+    expect(said).toContain('not done after 0.2 s without a browser call returning');
+    expect(said).toContain('failed twice');
+    expect(performance.now() - from).toBeLessThan(4000);
+  });
+
+  test('is not put off by calls that fail', async () => {
+    const said = await one(`for (let i = 0; i < 20; i++) await page.act(40, true).catch(() => {})`);
+    expect(said).toContain('not done after 0.2 s without a browser call returning');
+  });
+
+  test('has a cap, however busy the check is', async () => {
+    const said = await one(`for (let i = 0; i < 40; i++) await page.act(30)`);
+    expect(said).toContain('not done after 0.6 s, the most a check gets');
+  });
+
+  test('gives a page load its own time, and an element 10 s', async () => {
+    limits = [];
+    await run(`check('a', async () => 1, { apps: ['head'] });`);
+    expect(new Set(limits.map(String))).toEqual(new Set(['element,10000', 'load,30000']));
+  });
+
+  test('a check can wait for its page to come to rest, 3 s at most', async () => {
+    waits = [];
+    await run(`check('a', async (page, { settle }) => settle(page), { apps: ['head'] });`);
+    expect(waits).toContain(3000);
+  });
+});
 
 describe('a file of checks', () => {
   test('runs on every app and prints one line where they agree, one each where they differ', async () => {
@@ -283,7 +347,7 @@ describe('a file of checks', () => {
       `check('calls', async (page) => { for (const [_type, method, timeout] of ${JSON.stringify(calls)}) page.context().browser()._connection.sendMessageToServer({ _type }, method, {}, { timeout }); }, { apps: ['head'] });`,
     );
     expect(sent.splice(0)).toEqual([10_000, 10_000, 2000, 45_000, 45_000, 45_000]);
-    browser._connection.sendMessageToServer({ _type: 'Frame' }, 'click', {}, { timeout: 45_000 });
+    void browser._connection.sendMessageToServer({ _type: 'Frame' }, 'click', {}, { timeout: 45_000 });
     expect(sent.splice(0)).toEqual([45_000]); // outside a check, as `open` is
   });
 
@@ -412,6 +476,7 @@ describe('a wait for an element that is not there', () => {
       addInitScript: () => done,
       evaluate: (_fn: unknown, args: unknown) => Promise.resolve(Array.isArray(args) ? rest : undefined),
       waitForTimeout: () => done,
+      waitForFunction: () => done,
       goto: () => Promise.resolve(null),
       mainFrame: () => main,
     };
