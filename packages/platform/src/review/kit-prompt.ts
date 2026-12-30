@@ -50,7 +50,9 @@ Build in ${next}, never in ${a.kit}: running reviews use that one. Start from a 
 - ${KIT_FILES.down} <name>: takes that copy down and removes run/<name>/.
 - ${KIT_FILES.readme}: what is odd about running this repository.
 - Small general tools for what you listed, none about one pull request: a browser helper that opens a signed-in page
-  (in the \`browser\` it is given, which is how an open page of \`qa-browser page\` uses it, else in the one at QA_BROWSER; what it answers
+  (in the \`browser\` it is given, which is how an open page of \`qa-browser page\` uses it, else one it connects to:
+  chromium.connect(QA_BROWSER_SERVER), much faster, and chromium.connectOverCDP(QA_BROWSER) when that variable is missing
+  or connecting fails; what it answers
   or blocks for outside services goes through CDP Fetch patterns for those hosts, not context.route, which switches the
   browser cache off for the whole app; closing its page keeps up to 3 for the script's next open, emptied: storage, cookies, routes and listeners
   gone and the page loaded anew, since a new session fetches and compiles the whole app again; a page with what can't be

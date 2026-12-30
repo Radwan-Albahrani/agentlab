@@ -12,6 +12,7 @@ import { inspect } from 'node:util';
 import type { Browser, BrowserContextOptions, chromium, Locator, Page } from 'playwright';
 import { capWaits, CHECK_HELP, offered, runChecks, shortWaits, type Pool } from './qa-check.ts';
 import { clock, entering, pace, RATE } from './qa-clock.ts';
+import { connect } from './qa-connect.ts';
 
 const DIR = process.env['QA_PAGE_DIR'] ?? '/tmp/qa-page';
 const IDLE_MS = Number(process.env['QA_PAGE_IDLE'] ?? 6 * 60) * 1000; // its memory is for others then
@@ -72,10 +73,16 @@ function sessions(): (Session & { name: string })[] {
     .map((f) => ({ name: f.slice(0, -5), ...(JSON.parse(readFileSync(join(DIR, f), 'utf8')) as Session) }));
 }
 
-async function connect(port: number): Promise<Browser> {
+// A run of checks goes through the browser's server; pages of steps stay on the debugging port.
+async function reach(port: number, checks = false): Promise<{ browser: Browser; told: string }> {
   const require = createRequire(join(homedir(), '.bun/install/global/node_modules/'));
   const playwright = require('playwright') as { chromium: typeof chromium };
-  return playwright.chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+  const cdp = `http://127.0.0.1:${port}`;
+  if (!checks) return connect(playwright, cdp);
+  const address = `/tmp/qa-browser-${port}.server`;
+  if (existsSync(address)) return connect(playwright, cdp, readFileSync(address, 'utf8'));
+  const { browser } = await connect(playwright, cdp);
+  return { browser, told: 'qa-browser: there is no browser server, so this run uses the debugging port' };
 }
 
 // Moves the app to another address the way its own links do, and loads it when `seen` does not show up.
@@ -142,13 +149,14 @@ async function closeChrome({ name, port }: { name: string; port: number }, brows
   // first of all, so the next call opens a page of its own instead of finding this one on its way out
   for (const f of ['json', 'sock', 'png', 'shots']) rmSync(file(name, f), { recursive: true, force: true });
   try {
-    const cdp = await (browser ?? (await connect(port))).newBrowserCDPSession();
+    const cdp = await (browser ?? (await reach(port)).browser).newBrowserCDPSession();
     await cdp.send('Browser.close');
   } catch {
     // gone already
   }
   await pause(500); // Chrome writes its folder until it is gone
   rmSync(`/tmp/qa-browser-${port}.lock`, { force: true });
+  rmSync(`/tmp/qa-browser-${port}.server`, { force: true });
   rmSync(join(homedir(), `logs/qa-browser-${port}.log`), { force: true });
   rmSync(`/tmp/qa-browser-${port}`, { recursive: true, force: true, maxRetries: 5 });
 }
@@ -166,8 +174,8 @@ async function freePort(): Promise<number> {
 }
 
 // The process that holds the page: takes one step at a time on its socket and answers with what it printed.
-async function serve(name: string, port: number): Promise<void> {
-  const browser = await connect(port);
+async function serve(name: string, port: number, checks: boolean): Promise<void> {
+  const { browser, told } = await reach(port, checks);
   const pool: Pool = { tabs: [], open: '' };
   let steps = 0;
   process.env['QA_BROWSER'] = `http://127.0.0.1:${port}`; // a kit's own helper connects to the same Chrome
@@ -239,6 +247,7 @@ async function serve(name: string, port: number): Promise<void> {
   };
 
   const check = async (what: { path: string; only: string[] }, print: (line: string) => void): Promise<boolean> => {
+    if (told) print(told);
     try {
       await runChecks(browser, pool, { ...what, out: file(name, 'shots'), go, pace, log: print });
       return true;
@@ -289,7 +298,7 @@ async function serve(name: string, port: number): Promise<void> {
 }
 
 // Starts the session's Chrome and process, and waits until it answers.
-async function start(name: string): Promise<void> {
+async function start(name: string, checks: boolean): Promise<void> {
   const open: string[] = [];
   for (const s of sessions())
     if (alive(s.pid)) open.push(s.name);
@@ -297,11 +306,12 @@ async function start(name: string): Promise<void> {
   if (open.length >= MOST) throw new Error(`${MOST} pages are open already: ${open.join(', ')}. End one you made.`);
   const port = await freePort();
   const chrome = spawnSync(process.env['QA_BROWSER_SELF'] ?? 'qa-browser', {
-    env: { ...process.env, QA_BROWSER_PORT: String(port) },
+    // pages of steps connect to the debugging port: a server beside their Chrome would only take memory
+    env: { ...process.env, QA_BROWSER_PORT: String(port), QA_BROWSER_DIRECT: checks ? '' : '1' },
     encoding: 'utf8',
   });
   if (chrome.status !== 0) throw new Error(chrome.stderr);
-  const child = spawn(process.execPath, [import.meta.filename, 'serve', name, String(port)], {
+  const child = spawn(process.execPath, [import.meta.filename, 'serve', name, String(port), checks ? 'checks' : ''], {
     detached: true,
     stdio: 'ignore',
   });
@@ -338,7 +348,7 @@ async function main([name = '', what, path = '', ...only]: string[]): Promise<nu
   const code = checks ? JSON.stringify({ path, only }) : readFileSync(what ?? 0, 'utf8');
   if (!code.trim()) throw new Error(HELP);
   if (!live) {
-    await start(name);
+    await start(name, checks);
     if (!checks)
       console.error(
         `(Its pages' clock runs ${RATE} times as fast: leave it so for clicks, taps and looking. Measuring time, drag, wheel: pace(page, 1).)`,
@@ -348,7 +358,7 @@ async function main([name = '', what, path = '', ...only]: string[]): Promise<nu
 }
 
 const [mode, ...args] = process.argv.slice(2);
-if (mode === 'serve') await serve(args[0] ?? '', Number(args[1]));
+if (mode === 'serve') await serve(args[0] ?? '', Number(args[1]), args[2] === 'checks');
 else {
   try {
     process.exitCode = await main(process.argv.slice(2));

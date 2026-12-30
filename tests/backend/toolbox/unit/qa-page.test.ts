@@ -23,7 +23,9 @@ const PLAYWRIGHT = `exports.chromium = { connectOverCDP: async () => {
   const send = (method, timeout) => _connection.sendMessageToServer({ _type: 'Frame' }, method, {}, { timeout });
   const browser = { _connection, sent, send, said, contexts: () => contexts, open: context, newContext: async (o) => { const p = context(); p.made = o; return p.context(); }, on: (name, fn) => left.push(fn), newBrowserCDPSession: async () => ({ send: () => new Promise((done) => setTimeout(done, 200)) }) };
   return browser;
-} };`;
+} };
+const overPort = exports.chromium.connectOverCDP;
+exports.chromium.connect = async (address) => { require('fs').appendFileSync(process.env.HOME + '/connected', address); return overPort(); };`;
 
 let home = '';
 let env: Record<string, string | undefined> = {};
@@ -32,7 +34,13 @@ beforeAll(() => {
   const playwright = join(home, '.bun/install/global/node_modules/playwright');
   mkdirSync(playwright, { recursive: true });
   writeFileSync(join(playwright, 'index.js'), PLAYWRIGHT);
-  writeFileSync(join(home, 'curl'), '#!/bin/sh\nexit 0\n', { mode: 0o755 }); // Chrome is up
+  // Chrome is up; while there is a `served` file, a server keeps it
+  writeFileSync(
+    join(home, 'curl'),
+    `#!/bin/sh\ntest ! -e ${home}/served || for url; do p=\${url#http://127.0.0.1:}; done\n` +
+      `test ! -e ${home}/served || printf ws://served >"/tmp/qa-browser-\${p%%/*}.server"\n`,
+    { mode: 0o755 },
+  );
   writeFileSync(join(home, 'node'), `#!/bin/sh\nexec ${process.execPath} "$@"\n`, { mode: 0o755 });
   env = {
     ...process.env,
@@ -199,8 +207,26 @@ describe('an open page', () => {
     };
     expect((await run()).err).toContain('usage: qa-browser check <file.mjs>');
     expect((await run('nowhere.mjs')).err).toContain('there is no file');
-    expect((await run(file)).out).toContain('ok     1 it is there: H');
+    const first = (await run(file)).out;
+    expect(first).toContain('ok     1 it is there: H');
+    expect(first).toContain('there is no browser server, so this run uses the debugging port');
     expect((await run(file, 'other')).out).toContain('no check has other in its name');
+  });
+
+  test("checks go through the browser's server, steps on a page stay on the debugging port", async () => {
+    writeFileSync(join(home, 'served'), '');
+    const file = join(home, 'served.mjs');
+    writeFileSync(
+      file,
+      `export const apps = { head: 'H' };
+      export const open = async (browser) => { const p = await (await browser.newContext()).newPage(); p.setContent = async () => {}; return { page: p }; };
+      export default (check) => { check('1 it is there', async () => true); };`,
+    );
+    const p = Bun.spawn([join(IMAGE, 'qa-browser'), 'check', file], { env, stderr: 'pipe', timeout: 20_000 });
+    expect(await p.stdout.text()).not.toContain('debugging port');
+    await page('steps', 'return 1');
+    expect(readFileSync(join(home, 'connected'), 'utf8')).toBe('ws://served'); // once: the checks
+    rmSync(join(home, 'served'));
   });
 
   test('a step stopped from outside ends its page, and the next one gets a new page at once', async () => {

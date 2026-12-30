@@ -10,7 +10,9 @@ if [[ "${DISPLAY:-}" == :99 && ! -S /tmp/.X11-unix/X99 ]]; then
 fi
 # Scripts use the headless Chromes qa-browser keeps open. A few of their own are fine; past that each one slows all the others.
 # Playwright's own test runner is left alone: it has its workers setting.
-if [[ " $* " == *" --headless"* && " $* " == *" --remote-debugging-pipe "* && -z "${TEST_WORKER_INDEX:-}" ]]; then
+# qa-browser's own have a debugging port beside the pipe.
+if [[ " $* " == *" --headless"* && " $* " == *" --remote-debugging-pipe "* && " $* " != *" --remote-debugging-port="* &&
+  -z "${TEST_WORKER_INDEX:-}" ]]; then
   taken=1
   for _ in {1..20}; do
     for ((n = 1; n <= ${OWN_CHROMES:-3}; n++)); do
@@ -22,7 +24,8 @@ if [[ " $* " == *" --headless"* && " $* " == *" --remote-debugging-pipe "* && -z
   if [[ -n "${taken}" ]]; then
     echo "Chrome refused: ${OWN_CHROMES:-3} headless Chromes of scripts already run here. Use one that is open:" \
       "start the script with 'qa-browser run node <script>', and in it replace chromium.launch(...) by" \
-      "chromium.connectOverCDP(process.env.QA_BROWSER). browser.close() then only disconnects." >&2
+      "chromium.connect(process.env.QA_BROWSER_SERVER), else chromium.connectOverCDP(process.env.QA_BROWSER)." \
+      "browser.close() then only disconnects." >&2
     exit 1
   fi
 fi

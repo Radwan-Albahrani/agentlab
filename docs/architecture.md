@@ -2019,6 +2019,10 @@ an update) can take the host's other services down with it. Every safeguard belo
   `AGENT_JOB_NICE` for the throttle and Chrome; a review's `qa-browser` scripts have Chromes of their own (ports from
   9353). Containers keep the Docker engine's nice 19: a chat cannot raise them without privileges.
   `scripts/review-priority-bench.sh <image>` measures it in a throwaway container.
+- `qa-browser`'s Chromes are each kept by a Playwright server (`image/qa-server.ts`, `launchServer` on 127.0.0.1 with a
+  random path), with the debugging port open beside it. `check`, `shots` and scripts that use `QA_BROWSER_SERVER` connect
+  with `chromium.connect`, about a third faster than over the port. `page` and older scripts stay on the port. Without a
+  server, or when the two Playwright versions differ, everything falls back to the port and says so.
 - agentlab's own parallelism inside an agent follows its CPU cap: `qa-browser`'s slots (from `cpu.max`, since `nproc`
   counts the host's), and the checks, shots and `sweep` tabs run at once, with the former numbers as the most.
 - The throttle broker also holds heavy jobs on CPU pressure: while `/proc/pressure/cpu` `some avg10` is above
