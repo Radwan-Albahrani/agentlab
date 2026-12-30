@@ -7,7 +7,7 @@ import { handle, queueOf, workerOf } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
 import { Context, Effect, Layer } from 'effect';
 import { failing, type CheckFailed } from '@/core/errors.ts';
-import { janitorLook, QUEUE, TIMING, toolsUpdate, type Timing, type Work } from './utils/agent-jobs.ts';
+import { janitorLook, keepMain, QUEUE, TIMING, toolsUpdate, type Timing, type Work } from './utils/agent-jobs.ts';
 
 const log = logger('agent-worker');
 
@@ -37,11 +37,21 @@ export class CleanupAgentJobs extends Context.Service<
             { every: timing.janitorEveryMs },
             { name: janitorLook.name, data: {}, opts: janitorLook.options },
           );
+          // spread out: agents on one machine don't all fetch at once
+          await queue.upsertJobScheduler(
+            keepMain.name,
+            {
+              every: timing.followEveryMs,
+              startDate: Date.now() + Math.floor(Math.random() * timing.followEveryMs),
+            },
+            { name: keepMain.name, data: {}, opts: keepMain.options },
+          );
           const worker = workerOf(
             queueName,
             [
               handle({ ...toolsUpdate, queue: queueName }, work.check),
               handle({ ...janitorLook, queue: queueName }, work.look),
+              handle({ ...keepMain, queue: queueName }, work.follow),
             ],
             conn,
             { concurrency: 1 }, // one at a time: an update never overlaps the next check

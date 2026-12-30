@@ -27,7 +27,16 @@ export const janitorLook = defineJob({
   options: REPEATING,
 });
 
-export const JOBS = [toolsUpdate, janitorLook];
+export const keepMain = defineJob({
+  queue: QUEUE,
+  name: 'keep-main',
+  schema: z.object({}),
+  title: () => "Bring the main checkouts up to their default branch's origin",
+  options: REPEATING,
+});
+
+export const JOBS = [toolsUpdate, janitorLook, keepMain];
+export const FOLLOW_EVERY_MS = 10 * 60_000;
 export const CHECK_EVERY_MS = 5 * 60_000; // T3 waiting on a busy chat is looked at again this often
 export const FIRST_CHECK_MS = 120_000; // T3 starts first
 export const JANITOR_EVERY_MS = 60_000;
@@ -36,16 +45,19 @@ export const JANITOR_EVERY_MS = 60_000;
 export interface Work {
   check: () => Promise<unknown>;
   look: () => Promise<unknown>;
+  follow: () => Promise<unknown>;
 }
 
 export interface Timing {
   checkEveryMs: number;
   firstCheckMs: number;
   janitorEveryMs: number;
+  followEveryMs: number;
 }
 
 export const TIMING: Timing = {
   checkEveryMs: CHECK_EVERY_MS,
   firstCheckMs: FIRST_CHECK_MS,
   janitorEveryMs: JANITOR_EVERY_MS,
+  followEveryMs: FOLLOW_EVERY_MS,
 };

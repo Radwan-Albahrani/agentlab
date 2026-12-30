@@ -1,6 +1,7 @@
 #!/bin/bash
 # The git shim (/usr/local/lib/agent-shims/git): `git [-C <dir>] [-c <k=v>] worktree add ...` goes to agent-git-worktree,
-# which clones the worktree on a disk that can; every other git command is the real git, untouched.
+# which clones the worktree on a disk that can and starts a new branch at a freshly fetched default branch, as does
+# `git branch --no-track -- <name> <start>`, how T3 makes a worktree's branch; every other git command is the real git.
 clone=${AGENT_GIT_WORKTREE:-/usr/local/bin/agent-git-worktree} real=${AGENT_REAL_GIT:-/usr/local/bin/git}
 args=("$@") dirs=() config=()
 while :; do
@@ -26,5 +27,9 @@ enter() {   # where and how this git command runs, for agent-git-worktree
 if [ "${args[0]:-}" = worktree ] && [ "${args[1]:-}" = add ]; then
   enter
   exec "${clone}" add "${args[@]:2}"
+fi
+if [ "${args[0]:-}" = branch ] && [ "${args[1]:-}" = --no-track ] && [ "${args[2]:-}" = -- ] && [ "${#args[@]}" = 5 ]; then
+  enter
+  exec "${clone}" branch "${args[3]}" "${args[4]}"
 fi
 exec "${real}" "$@"

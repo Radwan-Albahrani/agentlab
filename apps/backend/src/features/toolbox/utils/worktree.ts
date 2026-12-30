@@ -2,15 +2,14 @@
 import { createHash } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
 import type { Effect } from 'effect';
+import type { BaseOptions } from './base.ts';
 
-export interface Options {
+export interface Options extends BaseOptions {
   git: string;
   clone: string[]; // the copy command; fails, rather than copying, where the disk can't clone
   subvolume: string[]; // makes a btrfs subvolume; fails on any other disk
   snapshot: string[]; // makes a new subvolume holding what another one holds, at once whatever its size
   keepLater: (checkout: string) => Effect.Effect<void>; // keeps this checkout's packages for the next worktree, after this command
-  cwd: string;
-  err: (text: string) => void;
   proc: string; // the system's processes, /proc
 }
 

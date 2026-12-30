@@ -17,6 +17,7 @@ import type { Queue } from 'bullmq';
 import { Effect } from 'effect';
 import { connection, handle, obliterateAll, queueOf, workerOf } from '@agentlab/platform/queue';
 import { HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
+import { lockTree } from '@agentlab/platform/files/tree-lock';
 import * as codeindex from '#backend/src/features/code-index/utils/codeindex.ts';
 import * as job from '#backend/src/features/code-index/utils/job.ts';
 import type { Ctx } from '#backend/src/core/agent-ctx.ts';
@@ -257,6 +258,55 @@ describe('indexing a repository', () => {
     // a later run that works clears it
     expect(await job.runIndex(ctx, { repo, why: 'changed' }, never, fake(ctx, []))).toBe('updated');
     expect(job.indexed(ctx)[repo]).toMatchObject({ ok: true });
+  });
+
+  test('a repository given up after aborted builds is tried again by the nightly run, unchanged as it is', async () => {
+    const { ctx, repo } = setup();
+    t3(ctx, [{ id: 'p1', root: repo, ended: iso(ctx.clock) }]);
+    await job.runIndex(ctx, { repo, why: 'first' }, never, fake(ctx, []));
+    const aborts: job.Runner = () => Promise.resolve({ code: 1, out: '', stdout: `{"status":"${job.ABORTED}"}` });
+    writeFileSync(join(repo, 'app.ts'), 'export const a = 2;\n');
+    for (let n = 0; n < job.ABORTS_BEFORE_FAILURE; n++) {
+      await job.runIndex(ctx, { repo, why: 'changed' }, never, aborts);
+    }
+    ctx.clock += 2 * job.FOLLOW_MS;
+    expect(await job.due(ctx)).toEqual([]);
+    expect(await job.due(ctx, true)).toEqual([{ repo, why: 'nightly' }]);
+    // aborted again, it stays failed and the next night tries again
+    await job.runIndex(ctx, { repo, why: 'nightly' }, never, aborts);
+    expect((await job.status(ctx, undefined)).notIndexed).toHaveLength(1);
+    expect(await job.due(ctx, true)).toEqual([{ repo, why: 'nightly' }]);
+  });
+
+  test('a checkout that only followed origin is built again after an hour, its own changes after ten minutes', async () => {
+    const { ctx, repo } = setup();
+    git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    git(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+    await job.runIndex(ctx, { repo, why: 'first' }, never, fake(ctx, []));
+    writeFileSync(join(repo, 'app.ts'), 'export const a = 2;\n');
+    git(repo, 'commit', '-qam', 'from origin');
+    git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    ctx.clock += job.DEBOUNCE_MS + MINUTE_MS;
+    t3(ctx, [{ id: 'p1', root: repo, ended: iso(ctx.clock) }]);
+    expect(await job.due(ctx)).toEqual([]);
+    ctx.clock += job.FOLLOW_MS;
+    expect(await job.due(ctx)).toEqual([{ repo, why: 'changed' }]);
+    ctx.clock -= job.FOLLOW_MS;
+    writeFileSync(join(repo, 'app.ts'), 'export const a = 3;\n'); // somebody's own change
+    expect(await job.due(ctx)).toEqual([{ repo, why: 'changed' }]);
+  });
+
+  test('a build and a fast-forward of the checkout never run at once', async () => {
+    const { ctx, repo } = setup();
+    let during: (() => void) | undefined;
+    const run = fake(ctx, [], () => {
+      during = lockTree(join(repo, '.git'));
+    });
+    expect(await job.runIndex(ctx, { repo, why: 'first' }, never, run)).toBe('indexed');
+    expect(during).toBeUndefined(); // the build holds it
+    const after = lockTree(join(repo, '.git'));
+    expect(after).toBeDefined(); // and lets it go
+    after?.();
   });
 
   test('a first build the program aborted is not shown as failed, and is tried again after the debounce', async () => {

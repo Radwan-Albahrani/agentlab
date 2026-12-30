@@ -1836,6 +1836,17 @@ dot entries in it (an install that stopped) where the kept copy holds packages, 
 throttle, unless another install is running there; `npm ci` and `pnpm ci`, which delete them, do not. On a disk without
 reflinks a worktree is a plain one.
 
+**New work starts from a fresh default branch.** A new worktree on a new branch whose base is the default branch's name,
+the main checkout's HEAD or nothing starts at a freshly fetched `origin/<default>` (`features/toolbox/base.service.ts`,
+behind the git shim's `worktree add` and `branch --no-track --`, the step T3 makes a worktree's branch with). A base
+somebody chose stays: another branch, a tag, a linked worktree's commit, a commit or branch an agent's own shell names,
+work that is on no remote. One fetch with a 5 s limit serves everyone who asks within 30 s; without a network the refs
+that are there serve. The local default branch is fast-forwarded with it while it has no commits of its own and nothing
+tracked is changed where it is checked out, and `agent-worker`'s `keep-main` job does the same every 10 minutes for
+every main checkout under `/workspace`. A fast-forward and a code index build of one repository never run at once
+(`<git dir>/agentlab-tree.lock`), and a checkout that only followed origin is indexed again at most once an hour (its
+own changes: every 10 minutes); a repository given up after aborted builds is tried again nightly.
+
 **Pull requests that build on each other become one stack.** After a `gh pr create` (the image's gh shim) or T3's
 `pull_request_create` (a PostToolUse hook of Claude Code and Codex), `agent-pr-stack` compares the new pull request with
 its author's other open ones from branches of the same repository, by the commits they share past the trunk. For the

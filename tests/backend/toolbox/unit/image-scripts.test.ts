@@ -618,6 +618,13 @@ test('a wrapper runs the real command when rtk is missing', () => {
   expect(shimmed(['git', 'status'], { rtk: false }).stdout).toBe('real git status\ntool-shell=unset\n');
 });
 
+test("an agent's git stays told apart from T3's behind the git wrapper", () => {
+  const { env } = rtkShims({ rtk: false });
+  writeFileSync(join(dir, 'real', 'git'), '#!/bin/sh\necho "agent-git=${AGENT_GIT_SHELL:-unset}"\n');
+  expect(run(['git', 'status'], env).stdout).toBe('agent-git=1\n');
+  expect(run(['git', 'status'], { ...env, AGENT_TOOL_SHELL: '' }).stdout).toBe('agent-git=unset\n');
+});
+
 test("exit codes pass through, rtk's and the real command's", () => {
   expect(shimmed(['git', 'status'], {}, { EXIT: '3' }).code).toBe(3);
   expect(shimmed(['git', 'status'], { settings: '{"token_efficiency":false}' }, { EXIT: '4' }).code).toBe(4);

@@ -11,12 +11,14 @@
 // A build the program aborted before publishing (the previous index keeps serving) is no failure: it is tried again after
 // DEBOUNCE_MS, and counts as one only after ABORTS_BEFORE_FAILURE in a row.
 import { basename, isAbsolute, join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { CodeIndexHealth } from '@agentlab/core/accounts';
 import type { Queue } from 'bullmq';
 import { add, obliterateAll } from '@agentlab/platform/queue';
 import { sha256Hex } from '@agentlab/platform/utils/hash';
 import { isRecord } from '@agentlab/platform/utils/json';
-import { MINUTE_MS } from '@agentlab/platform/utils/time';
+import { HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
+import { lockTree } from '@agentlab/platform/files/tree-lock';
 import { readNow } from '@agentlab/t3';
 import { epochMs } from '@agentlab/t3/db';
 import { projectsEnded } from '@agentlab/t3/db/chats';
@@ -31,6 +33,8 @@ import { capitalize } from '@agentlab/core/text-rules';
 import { short } from '@/core/utils/text.ts';
 
 export const DEBOUNCE_MS = 10 * MINUTE_MS; // a repository is updated at most this often after chat turns
+export const FOLLOW_MS = HOUR_MS; // and at most this often when all that changed is that it followed origin
+export const TREE_WAIT_MS = MINUTE_MS; // how long a build waits out a fast-forward of the checkout
 export const NIGHTLY = '30 3 * * *';
 export const LOOP_MS = 60_000;
 // a wedged index is stopped so it can't hold the queue (an 8,850-file monorepo takes under a minute on 2 CPUs)
@@ -70,6 +74,7 @@ const Entry = z.preprocess(
     // builds in a row the program aborted before publishing (the previous index kept serving): tried again after
     // DEBOUNCE_MS, and a failure from ABORTS_BEFORE_FAILURE on
     aborted: z.number().optional(),
+    nightly: z.boolean().optional(), // failed by those aborts, which say nothing of the repository: the nightly tries again
   }),
 );
 type Entry = z.infer<typeof Entry>;
@@ -266,7 +271,27 @@ export async function runIndex(ctx: Ctx, data: IndexData, cancelled: AbortSignal
   }
 }
 
+// The checkout held still for one build: its release, or undefined when a fast-forward does not end.
+async function holdTree(repo: string): Promise<(() => void) | undefined> {
+  for (let waited = 0; ; waited += WATCH_MS / 4) {
+    const release = lockTree(join(repo, '.git'));
+    if (release || waited >= TREE_WAIT_MS) return release;
+    await sleep(WATCH_MS / 4);
+  }
+}
+
 async function build(ctx: Ctx, repo: string, cancelled: AbortSignal, runner: Runner): Promise<string> {
+  if ((await fingerprint(ctx, repo)) === null) return `${repo} is no repository's main checkout`;
+  const release = await holdTree(repo);
+  if (!release) return 'the repository is being brought up to date; tries again';
+  try {
+    return await buildHeld(ctx, repo, cancelled, runner);
+  } finally {
+    release();
+  }
+}
+
+async function buildHeld(ctx: Ctx, repo: string, cancelled: AbortSignal, runner: Runner): Promise<string> {
   const now = await fingerprint(ctx, repo);
   if (now === null) return `${repo} is no repository's main checkout`;
   const last = indexed(ctx)[repo];
@@ -289,8 +314,9 @@ async function build(ctx: Ctx, repo: string, cancelled: AbortSignal, runner: Run
   const left = leaked(before, await statusPaths(ctx, repo));
   const ver = (await version(ctx)) ?? '';
   // a failed run is remembered at the state it left, so only a later change (or a new version) tries it again
-  const failed = async (error: string): Promise<string> => {
-    remember(ctx, repo, { fingerprint: (await fingerprint(ctx, repo)) ?? now, ok: false, error, version: ver });
+  const failed = async (error: string, nightly = false): Promise<string> => {
+    const at = (await fingerprint(ctx, repo)) ?? now;
+    remember(ctx, repo, { fingerprint: at, ok: false, error, version: ver, ...(nightly ? { nightly } : {}) });
     return `failed: ${error}`;
   };
   if (left.length) return failed(`the code index wrote into the repository: ${left.join(', ')}`);
@@ -305,7 +331,7 @@ async function build(ctx: Ctx, repo: string, cancelled: AbortSignal, runner: Run
     const count = (last?.aborted ?? 0) + 1;
     const transient = !last || last.ok;
     if (transient && count >= ABORTS_BEFORE_FAILURE)
-      return failed(`${PROGRAM} aborted ${count} builds in a row, the previous index is kept: ${ran.out}`);
+      return failed(`${PROGRAM} aborted ${count} builds in a row, the previous index is kept: ${ran.out}`, true);
     remember(ctx, repo, {
       fingerprint: '',
       ok: false,
@@ -320,9 +346,19 @@ async function build(ctx: Ctx, repo: string, cancelled: AbortSignal, runner: Run
   return fresh ? 'updated' : 'indexed';
 }
 
+// Whether the checkout only followed origin: on its default branch, nothing changed, no commit of its own.
+async function onlyFollowed(ctx: Ctx, repo: string): Promise<boolean> {
+  const origin = (await git(ctx, repo, 'symbolic-ref', '-q', 'refs/remotes/origin/HEAD'))?.trim();
+  const head = (await git(ctx, repo, 'symbolic-ref', '-q', 'HEAD'))?.trim();
+  if (!origin || head !== origin.replace('refs/remotes/origin/', 'refs/heads/')) return false;
+  if ((await git(ctx, repo, 'status', '--porcelain=v1', '-z')) !== '') return false;
+  return (await git(ctx, repo, 'merge-base', '--is-ancestor', 'HEAD', origin)) !== null;
+}
+
 // The repositories to index now: new ones, and those changed since their index whose project had a chat turn end
-// since, once DEBOUNCE_MS has passed (`nightly`: every changed one, and those that ran out of memory). A failed one is
-// tried again at once under a new version, and one that ran out of memory under a higher ceiling.
+// since, once DEBOUNCE_MS has passed, or FOLLOW_MS when it only followed origin (`nightly`: every changed one, those
+// that ran out of memory and those given up after aborts). A failed one is tried again at once under a new version, and
+// one that ran out of memory under a higher ceiling.
 export async function due(ctx: Ctx, nightly = false): Promise<IndexData[]> {
   if (!on(ctx) || (await paused(ctx))) return [];
   const seen = indexed(ctx);
@@ -345,8 +381,11 @@ export async function due(ctx: Ctx, nightly = false): Promise<IndexData[]> {
     if (now === null) continue;
     // a run that failed is tried again once the repository changes
     if (!last) out.push({ repo: p.repo, why: 'first' });
-    else if (again || lost || last.oom !== undefined || last.fingerprint !== now)
+    else if (again || lost || last.oom !== undefined || (nightly && last.nightly) || last.fingerprint !== now) {
+      const paced = !nightly && last.ok && last.aborted === undefined && ctx.now() - last.atMs < FOLLOW_MS;
+      if (paced && has && (await onlyFollowed(ctx, p.repo))) continue;
       out.push({ repo: p.repo, why: nightly ? 'nightly' : has ? 'changed' : 'first' });
+    }
   }
   return out;
 }

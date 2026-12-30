@@ -66,6 +66,8 @@ const opts = (clone = ['cp', '-a']): Options => ({
   cwd: repo,
   err: (t) => errors.push(t),
   proc: join(tmp, 'proc'), // no processes but what a test writes
+  agent: false,
+  fetchMs: 5000,
 });
 
 // A process as /proc shows it.
@@ -432,6 +434,9 @@ describe('the git shim', () => {
     expect(runShim(['-C', repo, '-c', 'checkout.workers=4', 'worktree', 'add', '--', 'x'])).toBe(
       `fake ${repo} checkout.workers=4 add -- x`,
     );
+    expect(runShim(['-C', repo, 'branch', '--no-track', '--', 't3/a', 'main'])).toBe(`fake ${repo} = branch t3/a main`);
+    expect(runShim(['branch', '--', 'b', 'main']).endsWith('= branch -- b main')).toBe(true); // a person's new branch
+    expect(runShim(['branch', '--no-track', 'b']).endsWith('= branch --no-track b')).toBe(true);
     expect(runShim(['worktree', 'remove', 'x']).endsWith('= worktree remove x')).toBe(true); // plain git
     expect(runShim(['-c', 'a.b=c', 'status']).endsWith('= -c a.b=c status')).toBe(true);
   });
