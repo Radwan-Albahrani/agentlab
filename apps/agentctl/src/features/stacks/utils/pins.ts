@@ -7,6 +7,10 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { Cluster } from '@/core/config.ts';
 
+// agentlab's own build of the WhatsApp bridge (bridge.ts)
+export const BRIDGE_REPOSITORY = 'agentlab/gowa';
+export const isBridge = (image: string): boolean => image.startsWith(`${BRIDGE_REPOSITORY}:`);
+
 export const IMAGES = ['bark', 'cloudflared', 'filebrowser', 'gowa', 'tinyauth', 'traefik', 'valkey'] as const;
 export type PinnedImage = (typeof IMAGES)[number];
 export const BUILDS = ['codebase-memory-mcp', 'git', 'node', 'pctx', 'rtk-oss', 'ttyd'] as const;
@@ -131,6 +135,7 @@ export function names(output: string | null, version: string): boolean {
 
 // Which pinned image an image reference is of (same registry and repository), if any.
 export function pinnedAs(ref: string, images: Record<PinnedImage, string>): PinnedImage | undefined {
+  if (isBridge(ref)) return 'gowa'; // agentlab's build of it: checked after its deploy like the upstream one
   const want = parseImage(ref);
   return IMAGES.find((n) => {
     const got = parseImage(images[n]);

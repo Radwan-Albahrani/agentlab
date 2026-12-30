@@ -15,6 +15,8 @@
 //        thread: a channel message replies inside a thread there: "<link to a message in it>" (then "to" may be left
 //        out: the link's channel) or the thread's ts (with "#channel" as "to")
 //   {"type": "edit", "id": "<a message's id from receipts.json>", "text": "<the complete new text>"}
+//        event: {name, start, end?, place?, about?, reminder?}: the message is an event, with no text, files or poll, to
+//        a thread, the owner, a channel or people; an edit with "event" changes or cancels ("cancelled": true) it
 //   {"type": "delete", "id": "<a message's id from receipts.json>"}       takes back a message it sent
 //        asked, on a message, an edit, a delete or a poll_change, in a turn the owner typed in T3: their exact words that
 //        ask for it. Without them it waits for the owner's yes in their private chat (gate.quotes, NOT_ASKED)
@@ -35,6 +37,7 @@
 // review.json is a PR review's own hand-over (features/reviews).
 import { basename, join } from 'node:path';
 import { handleOf } from '@agentlab/core/docket-rules';
+import { eventWords } from '@agentlab/platform/chat/events';
 import { CAPTION_MAX, chars, MESSAGE_MAX } from '@agentlab/platform/chat/text';
 import { handle } from '@agentlab/platform/queue';
 import { isRecord, pyStr as str } from '@agentlab/platform/utils/json';
@@ -318,12 +321,19 @@ function record(task: Task, box: string, kind: string, raw: Record<string, unkno
     return it;
   }
   const [share, shareProblem] = kind === 'message' ? posts.parseShare(raw) : [null, ''];
+  const [event, badEvent] = kind === 'message' || kind === 'edit' ? posts.parseEvent(raw, kind === 'edit') : [null, ''];
   const written = str(raw['text']).trim().slice(0, MESSAGE_MAX); // a reply no longer comes from the unbounded final message
-  const text = written || (share ? posts.shareCaption(share) : ''); // a pin or card alone still says who writes
   const files = (Array.isArray(raw['files']) ? raw['files'] : [])
     .map(str)
     .filter((f) => f.trim())
     .map((f) => basename(f));
+  const eventProblem =
+    badEvent ||
+    (event && (written || files.length || raw['poll'] || raw['location'] || raw['contact'])
+      ? 'an event is a message of its own: put words about it in "about", and send anything else apart'
+      : '');
+  // what the preview and the record show; a pin or card alone still says who writes
+  const text = event ? eventWords(event) : written || (share ? posts.shareCaption(share) : '');
   if (kind === 'message') {
     const [thread, threadProblem] = threadOf(raw['thread']);
     // a link to a message in a channel is the channel too, when "to" names none
@@ -348,6 +358,8 @@ function record(task: Task, box: string, kind: string, raw: Record<string, unkno
       threadProblem ||
       threadHere ||
       noCard ||
+      eventProblem ||
+      (event && !EVENT_TARGETS.has(target) ? "an event can't go with this message" : '') ||
       shareProblem ||
       (share && !SHARES.has(target) ? "a location or contact card can't go with this message" : '') ||
       (share && raw['poll'] ? "a poll can't carry a location or a contact card" : '') ||
@@ -371,6 +383,7 @@ function record(task: Task, box: string, kind: string, raw: Record<string, unkno
     // the post is built when the message is checked (posts.offer); until then it holds the app the agent named
     if (app) fields.post = { app };
     if (share) fields.post = { ...fields.post, share };
+    if (event) fields.post = { ...fields.post, event };
     const it = ledger.add(task, 'message', null, fields);
     attachments.check(it, box); // each file ready or held, from here on
     if (problem || (!text && !files.length && !raw['poll'])) {
@@ -379,7 +392,10 @@ function record(task: Task, box: string, kind: string, raw: Record<string, unkno
     return it;
   }
   if (kind === 'edit') {
-    return ledger.add(task, 'edit', null, { ref: refOf(raw), text, files, ...(unasked ? HELD : {}) });
+    const fields = { ref: refOf(raw), text, files, ...(event ? { post: { event } } : {}), ...(unasked ? HELD : {}) };
+    const it = ledger.add(task, 'edit', null, fields);
+    if (eventProblem) ledger.move(task, it, 'refused', eventProblem);
+    return it;
   }
   if (kind === 'delete' || kind === 'pin' || kind === 'unpin') {
     // the owner's to ask for: in anyone else's turn it waits for them too
@@ -422,6 +438,9 @@ const HELD: ItemData = { approve: true, note: gate.NOT_ASKED };
 
 // The "to" a map pin or contact card can go with.
 const SHARES: ReadonlySet<string> = new Set(['thread', 'owner', 'colleague', 'channel', 'people']);
+
+// The "to" an event can go to.
+const EVENT_TARGETS: ReadonlySet<string> = new Set(['thread', 'owner', 'channel', 'people']);
 
 // The message an edit or a deletion names, by its id in receipts.json.
 const refOf = (raw: Record<string, unknown>): string => str(raw['id']).trim().replace(/^#+/, '');
@@ -573,7 +592,12 @@ async function message(task: Task, it: Item): Promise<void> {
       text: md,
       ...where,
       filesOnly: !posts,
-      post: { md, ...(loud ? { broadcast: true } : {}), ...(share ? { share } : {}) },
+      post: {
+        md,
+        ...(loud ? { broadcast: true } : {}),
+        ...(share ? { share } : {}),
+        ...(it.post?.event ? { event: it.post.event } : {}),
+      },
       upload: async () => {
         cut = posts ? chat.partial() : ''; // read before the files change what the app last said
         if (files) await attachments.upload(it, [where], apart ? null : md || null);

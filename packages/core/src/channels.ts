@@ -337,6 +337,25 @@ export const Share = z.discriminatedUnion('kind', [
 ]);
 export type Share = z.infer<typeof Share>;
 
+// An event people can answer (WhatsApp's own card; elsewhere words and an .ics file). Times are epoch ms.
+export const EventSpec = z.strictObject({
+  name: z.string().min(1).max(100),
+  start: z.number().int(),
+  end: z.number().int().optional(),
+  place: z
+    .strictObject({
+      name: z.string().min(1).max(100),
+      address: z.string().max(200).optional(),
+      lat: z.number().min(-90).max(90).optional(),
+      lng: z.number().min(-180).max(180).optional(),
+    })
+    .optional(),
+  about: z.string().max(2000).optional(),
+  reminder: z.number().int().min(0).max(10_080).optional(), // minutes before the start
+  cancelled: z.boolean().optional(),
+});
+export type EventSpec = z.infer<typeof EventSpec>;
+
 const Look = z.strictObject({
   md: z.string().nullable().optional(),
   note: z.string().nullable().optional(),
@@ -344,6 +363,7 @@ const Look = z.strictObject({
   aloud: z.string().nullable().optional(),
   firstPiece: z.boolean().optional(),
   color: z.string().nullable().optional(),
+  event: EventSpec.optional(), // the message is this event (post, update)
 });
 
 export const Send = z.discriminatedUnion('op', [

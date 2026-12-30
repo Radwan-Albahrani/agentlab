@@ -802,5 +802,6 @@ function look(opts: Omit<PostOptions, 'broadcast' | 'noteBelow' | 'previews'>): 
     ...(opts.aloud !== undefined ? { aloud: opts.aloud } : {}),
     ...(opts.firstPiece ? { firstPiece: true } : {}),
     ...(opts.color ? { color: opts.color } : {}),
+    ...(opts.event ? { event: opts.event } : {}),
   };
 }

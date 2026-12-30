@@ -2573,6 +2573,10 @@ Two layers, both of which never cut off a running T3 turn by default:
   GOWA's store, Bark's) is put back from the copy taken before the deploy, and the stack runs the previous image
   again. Config files a new version reads are agentctl's renders (`apply` writes them), so they change with the code
   that needs them.
+- **The WhatsApp bridge with events** (`apps/backend/docker/gowa`): upstream's GOWA image by its pinned digest with only
+  the program replaced by a build of the same commit plus agentlab's event routes. Built with the other images when a
+  WhatsApp channel exists (`agentlab/gowa:<version>-<hash of pin and source>`) and run in place of the upstream image,
+  over the same volume. A build that fails changes nothing that runs; a new GOWA pin the patch no longer fits is held.
 - **Our images** carry what they were built from (`agentlab.source`: a hash of the build arguments and of every file
   the image is built from: its Dockerfile, the workspace's install files and every member's `package.json`, the
   folders of the members it runs and those they depend on, and what else its Dockerfile copies;

@@ -17,6 +17,7 @@ import {
   type Vote,
 } from '@agentlab/platform/chat';
 import { loadAdapter } from '@agentlab/platform/chat/registry';
+import { postEventFile } from '@agentlab/platform/chat/event-file';
 import { PARTLY } from '@agentlab/platform/chat/text';
 import { writingAs } from '@agentlab/platform/chat/writer';
 import { adapter as registered } from '@agentlab/core/chat-apps';
@@ -757,6 +758,10 @@ export class ChannelActor {
     const look = (l: Look | undefined): PostOptions => lookOf(l, (md) => this.signed(t, a, md));
     switch (send.op) {
       case 'post': {
+        if (send.look?.event && !t.EVENTS) {
+          const words = this.signed(t, a, send.text);
+          return ok(await postEventFile(t, send.conversation, send.thread, words, send.look.event));
+        }
         const opts = {
           ...look(send.look),
           ...(send.look?.broadcast ? { broadcast: true } : {}),
@@ -773,6 +778,10 @@ export class ChannelActor {
         return ok((await t.pin(send.conversation, send.ts, send.days, send.replied)) ? send.ts : null);
       }
       case 'update':
+        if (send.look?.event && !t.EVENTS) {
+          const refused = "an event can't be changed on this app: delete it and send a new one";
+          return { ts: null, thread: null, refused };
+        }
         return ok(
           (await t.update(send.conversation, send.ts, this.signed(t, a, send.text), look(send.look))) ? send.ts : null,
         );

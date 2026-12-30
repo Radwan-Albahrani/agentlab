@@ -1,0 +1,48 @@
+The hooks of agentlab's event support into the upstream bridge (github.com/aldinokemal/go-whatsapp-web-multidevice,
+MIT). Sending follows that project's closed pull request #784. Everything else is in the new files under src/.
+
+--- a/src/infrastructure/whatsapp/event_message.go
++++ b/src/infrastructure/whatsapp/event_message.go
+@@ -438,5 +438,5 @@ func buildMessageContent(ctx context.Context, client *whatsmeow.Client, evt *eve
+ 	addAlbumAssociation(evt, msg, payload)
+ 	addMessageMetadataFields(ctx, client, msg, payload)
+-	return recognized
++	return calendarPayload(ctx, client, evt, payload) || recognized
+ }
+
+--- a/src/infrastructure/whatsapp/event_message_handler.go
++++ b/src/infrastructure/whatsapp/event_message_handler.go
+@@ -65,4 +65,5 @@ func handleMessage(ctx context.Context, evt *events.Message, chatStorageRepo dom
+ 	// decryption fails.
+ 	evt = materializeSecretEditMessage(ctx, evt, client)
++	captureCalendar(ctx, client, evt)
+ 	pollPayload := preparePollWebhookPayload(ctx, client, chatStorageRepo, evt)
+
+--- a/src/infrastructure/whatsapp/history_sync.go
++++ b/src/infrastructure/whatsapp/history_sync.go
+@@ -112,4 +112,5 @@ func processConversationMessages(ctx context.Context, data *waHistorySync.Histor
+ 		for _, histMsg := range messages {
+ 			msg := histMsg.GetMessage()
++			captureCalendarHistory(ctx, client, jid, msg)
+ 			messageID := msg.GetKey().GetID()
+ 			if messageID == "" {
+--- a/src/pkg/utils/whatsapp.go
++++ b/src/pkg/utils/whatsapp.go
+@@ -292,4 +292,9 @@ func ExtractMessageTextFromProto(msg *waE2E.Message) string {
+ 	}
+
++	// An event has no text of its own: without this it is neither kept nor quoted
++	if event := msg.GetEventMessage(); event != nil {
++		return "📅 Event: " + event.GetName()
++	}
++
+ 	return ""
+ }
+--- a/src/ui/rest/send.go
++++ b/src/ui/rest/send.go
+@@ -30,4 +30,5 @@ func InitRestSend(app fiber.Router, service domainSend.ISendUsecase) Send {
+ 	app.Post("/send/audio", rest.SendAudio)
+ 	app.Post("/send/poll", rest.SendPoll)
++	rest.initEvents(app)
+ 	app.Post("/send/presence", rest.SendPresence)
+ 	app.Post("/send/chat-presence", rest.SendChatPresence)

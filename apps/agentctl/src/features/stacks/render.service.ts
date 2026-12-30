@@ -8,6 +8,7 @@ import type { AgentCfg, Cluster, CompanionCfg } from '@/core/config.ts';
 import { Util, type Failed, type Plan, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
 import type { Doc } from '@/core/utils/yaml.ts';
 import { StacksPinsService, type StacksPins } from './pins.service.ts';
+import { bridgeNow, bridgeNowCommand, usesBridge } from './utils/bridge.ts';
 import * as render from './utils/render.ts';
 import { GPU_DEVICE, GPU_DRIVERS, type Nvidia, type Reads } from './utils/compose.ts';
 
@@ -76,8 +77,16 @@ export class StacksRenderService extends Context.Service<StacksRenderService, St
 
     const reads = (cfg: Cluster): Effect.Effect<Reads> =>
       Effect.gen(function* reading() {
+        const pinned = yield* pins.images(cfg);
+        // the bridge with events, once built, in place of the upstream one
+        const [bridge] = usesBridge(cfg)
+          ? yield* util.run(bridgeNowCommand, { check: false }).pipe(
+              Effect.map(([rc, out]) => bridgeNow(rc, out)),
+              Effect.catch(() => Effect.succeed<[string, string]>(['', ''])),
+            )
+          : [''];
         return {
-          images: yield* pins.images(cfg),
+          images: bridge ? { ...pinned, gowa: bridge } : pinned,
           kvm: yield* kvmGid(),
           gpu: yield* util.exists(GPU_DEVICE),
           nvidia: cfg.agents.some((a) => a.gpu) ? yield* nvidia : null,

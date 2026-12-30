@@ -14,7 +14,7 @@
 //   user     a person (Discord "discord:<snowflake>")
 // Sends never throw (post, update, noteOnly, react): they log, return null/false and keep the app's reason for
 // lastError(); upload and updateCaption throw instead.
-import type { Share } from '@agentlab/core/channels';
+import type { EventSpec, Share } from '@agentlab/core/channels';
 import type { ChatApp } from '@agentlab/core/chat-apps';
 import type { Channel, Field, WhatsappLink } from '../companion/index.ts';
 import type { Logger } from '../log/index.ts';
@@ -99,6 +99,7 @@ export interface ThreadMessage {
   at?: number; // epoch ms
   quoted?: boolean; // its own message that the call replies to (WhatsApp)
   replied?: boolean; // someone's message (not its own) that the call replies to (WhatsApp)
+  eventId?: string; // an event: its id on the app, to read who is coming (WhatsApp)
 }
 
 export type Problem = readonly [what: string, fix: string];
@@ -136,6 +137,7 @@ export interface PostOptions {
   firstPiece?: boolean; // an update of the message that carries a longer text's first part (a card): rewrite just that part
   pollNote?: PollNote; // a post in a poll's thread that follows the poll (PollingTransport.mayNote)
   share?: Share; // a map pin or contact card that follows the text (WhatsApp)
+  event?: EventSpec; // the message is this event: WhatsApp's own event card (EVENTS), else words and an .ics file
 }
 
 export interface Transport {
@@ -155,6 +157,7 @@ export interface Transport {
   readonly TEAM_GROUPS: boolean; // the owner can name groups where everyone counts as an admin
   readonly GROUP_ACCESS: boolean; // everyone who writes in a group the owner added it to can have access
   readonly GUEST_FILES: boolean; // a guest reply's files are staged in a storage chat the owner names
+  readonly EVENTS?: boolean; // it posts and changes its app's own events (PostOptions.event)
   readonly AUTO_SETTLE: boolean; // each task's T3 chat can be told to settle itself (any app)
   readonly ROUTE_BY_NAME: boolean; // a new chat's project can be chosen by name only (any app)
   readonly TICKS: boolean; // a line can be edited every few seconds, silently and apart from the other sends (tick)

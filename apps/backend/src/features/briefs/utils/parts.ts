@@ -316,6 +316,19 @@ function sharing(owner: string): string {
   );
 }
 
+// An event people answer (WhatsApp's card; a calendar file elsewhere).
+function events(owner: string): string {
+  return (
+    '\nAn event: {"type": "message", "to": "<who>", "event": {"name": "...", "start": "<ISO 8601 with offset>",' +
+    ' "end": "...", "place": {"name": "...", "address": "...", "lat": <number>, "lng": <number>}, "about": "...",' +
+    ' "reminder": <minutes before>}}, only "name" and "start" required, with no "text" or "files". WhatsApp shows its' +
+    ' own event card, where people answer; other apps get the details with a calendar file. Times are' +
+    ` ${owner}'s (${Intl.DateTimeFormat().resolvedOptions().timeZone}). When the date or time isn't clear, ask; never` +
+    ' guess. To change or cancel one: {"type": "edit", "id": "<its id>", "event": {<the whole event>,' +
+    ' "cancelled": true to cancel it}}.'
+  );
+}
+
 // The outbox: one file, typed items, an explicit "to", and receipts to check.
 export function sending(
   box: string,
@@ -358,6 +371,7 @@ export function sending(
     ` short, clear, friendly. ${RULE} It is ${today}` +
     ' now.' +
     more +
+    events(owner) +
     `\n- {"type": "delete", "id": "<the message's id in receipts.json>"}: takes back a message you sent, wherever it` +
     ` went, with its files, when ${owner} asks. Never say you can't delete one.` +
     '\n- {"type": "review", "prs": ["<pull request or stack links>"]}: when someone asks for pull requests to be' +

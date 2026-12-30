@@ -46,6 +46,9 @@ import {
   type CallStatusState,
   type StatusDueState,
 } from './machines.ts';
+import type { EventSpec, Share } from '@agentlab/core/channels';
+import { eventBody, EVENT_MARK, eventOf, eventReport, NO_EVENTS } from './events.ts';
+import { eventWords } from '../events.ts';
 import * as background from '../later.ts';
 import { agentName, OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
 import { pickUser } from '../people.ts';
@@ -56,7 +59,6 @@ import { say } from '../when.ts';
 import { CONTEXT, lookback } from '../context.ts';
 import { writer } from '../writer.ts';
 import { contactWords, locationWords, withoutCardNumber } from '../share.ts';
-import type { Share } from '@agentlab/core/channels';
 import * as fmt from './format.ts';
 import type {
   Json,
@@ -123,6 +125,7 @@ export const MEDIA: Readonly<Record<string, readonly [string, string]>> = {
   sticker: ['.webp', 'sticker'],
 };
 const NO_MEDIA = 'does not contain downloadable media'; // GOWA's answer to a download of a message without media
+const EVENT_WAITS = 5; // reads of an event, a second apart, after asking the phone for its history
 const PERSON_JID = '@s.whatsapp.net';
 const GROUP_JID = '@g.us';
 // a person (by number or hidden id) or a group: never status, broadcast lists or channels
@@ -186,6 +189,7 @@ export interface Entry {
   replied?: Replied; // a call by a WhatsApp reply to someone else's message: that message
   upload?: string; // its media type ('image', 'video', 'document')
   edited?: boolean;
+  event?: boolean; // an event it sent
   call?: CallStatusState; // a call's status message, where it stands (fsm.CALL_STATUS)
   status?: boolean; // ...as a log from before CALL_STATUS had it (read once into `call` on load)
   word?: string; // ...what it says now
@@ -199,6 +203,7 @@ export interface Replied {
   id: string;
   from: string;
   text: string;
+  event?: EventSpec; // the message is an event, as the reply carried it
 }
 
 interface Due {
@@ -299,6 +304,7 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
   readonly ROUTE_BY_NAME = true;
   readonly TICKS = false; // a message can be edited only for a short while, and shows "edited"
   readonly GONE = ['not found', 'too old']; // GOWA's errors meaning the message to change is gone or too old
+  readonly EVENTS = true; // it posts a real event (agentlab's build of the bridge)
 
   // What tests replace: GOWA's address and the fetch reaching it, the store, waiting, and the status timer.
   gowa: GowaLink;
@@ -335,6 +341,7 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
   private failedWhy = '';
   private sending: Promise<unknown> = Promise.resolve(); // a send until its message id is recorded: an echo waits
   private stopped = false;
+  private historyAsked = new Set<string>(); // events whose history the phone was asked for
   private up = false; // paired and connected at the last read
   private server: Server<undefined> | null = null;
   private beat: Timer | null = null;
@@ -391,6 +398,7 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
     this.minute = [];
     this.flushed = 0;
     this.failedWhy = '';
+    this.historyAsked = new Set();
     this.gowa.forget();
     this.loaded = true;
   }
@@ -952,9 +960,10 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
     const id = str(p['replied_to_id']);
     if (!id || this.quotesIt(chat, id)) return null;
     const from = str(p['replied_to_sender']);
-    const words = str(p['quoted_body']);
+    const event = eventOf(rec(p['quoted_event'])['event']);
+    const words = event ? eventWords(event) : str(p['quoted_body']);
     const text = this.selfChats().has(this.bare(from)) ? words : withoutCardNumber(words);
-    return { id, from, text: text.slice(0, LOG_TEXT) };
+    return { id, from, text: text.slice(0, LOG_TEXT), ...(event ? { event } : {}) };
   }
 
   // What a message says without words of its own: the location or contact card in it. A card's number only when the
@@ -990,6 +999,7 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
   // (guestCall). The owner's /allow and /deny in a 1:1 chat are done here and are no call. Anything else is dropped
   // here, unrecorded. at: when it was written (a replay's; else now).
   private async onWaMessage(p: Json, at: number | null = null): Promise<(() => Promise<void>) | null> {
+    if (p['event_answer'] || p['event_update']) return null; // an answer or a change to an event is no message
     if (p['is_from_me'] !== true) return this.guestCall(p, at);
     const chat = await this.chatOf(p);
     const wid = str(p['id']);
@@ -1645,7 +1655,9 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
       try {
         got = await this.call('POST', route, { body, ...(files ? { files } : {}), ids: { id: msg } });
       } catch (error) {
-        this.failedWhy = errorText(error);
+        // the upstream bridge has none of the event routes
+        const stock = route.endsWith('/event') && error instanceof WhatsAppError && error.status === 404;
+        this.failedWhy = stock ? NO_EVENTS : errorText(error);
         this.log.warn('whatsapp send failed:', this.failedWhy);
         return null;
       }
@@ -1657,7 +1669,14 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
   }
 
   // Log a message it sent; -> its ts. upload: its media type ('image', 'video', 'document').
-  private sentEntry(chat: string, thread: string | null, got: Results, text: string, upload = ''): string {
+  private sentEntry(
+    chat: string,
+    thread: string | null,
+    got: Results,
+    text: string,
+    upload = '',
+    event = false,
+  ): string {
     const ts = this.mint();
     this.logAdd(chat, {
       ts,
@@ -1669,8 +1688,35 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
       text,
       at: now(),
       upload,
+      ...(event ? { event } : {}),
     });
     return ts;
+  }
+
+  // An event of its own in the chat (WhatsApp's card); it quotes nothing and is never signed.
+  private async postEvent(chat: string, thread: string | null, event: EventSpec): Promise<string | null> {
+    const got = await this.send('/send/event', chat, { phone: chat, ...eventBody(event) });
+    if (got === null) return null;
+    const ts = this.sentEntry(chat, thread, got, eventWords(event), '', true);
+    this.flush();
+    this.changed(chat, thread ?? ts);
+    await this.statusDone(chat, thread);
+    return ts;
+  }
+
+  // Change or cancel an event it sent, in any chat it may write in: WhatsApp's own apps do so at any time.
+  private async changeEvent(chat: string, ts: string, event: EventSpec): Promise<boolean> {
+    const e = this.own(chat, ts, 'anywhere');
+    if (typeof e === 'string' || !e.event) {
+      this.failedWhy = typeof e === 'string' ? e : 'not changed: that message is not an event';
+      return false;
+    }
+    const body = { phone: chat, ...eventBody(event) };
+    if ((await this.send('/message/{id}/event', chat, body, null, e.id)) === null) return false;
+    e.text = eventWords(event).slice(0, LOG_TEXT);
+    this.dirty.add(chat);
+    this.changed(chat, e.thread || ts);
+    return true;
   }
 
   // What a message in `thread` quotes: the latest call there, the one it answers (a follow-up by a reply is a call of
@@ -1725,6 +1771,7 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
     const chat = String(channel);
     if (opts.pollNote && thread) return this.postNote(chat, thread, fmt.render(opts.md ?? text), opts.pollNote);
     this.noStatusDue(chat, thread);
+    if (opts.event) return this.postEvent(chat, thread, opts.event);
     let body = fmt.render(opts.md ?? text, opts.note ?? null);
     if (opts.buttons?.length && this.selfChats().has(chat)) body += `\n\n${HUB_LINE}`;
     const ts = (await this.intoStatus(chat, thread, body)) ?? (await this.postBody(chat, thread, body));
@@ -2051,6 +2098,7 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
     text: string,
     opts: Omit<PostOptions, 'broadcast' | 'noteBelow' | 'previews'> = {},
   ): Promise<boolean> {
+    if (opts.event) return this.changeEvent(channel, ts, opts.event);
     const status = this.statusAt(channel, ts);
     if (opts.aloud && (status || this.due.has(ts))) await this.statusSays(channel, ts, opts.aloud);
     else if (status) await this.setStatus(channel, status, this.statusWord(Number(status.at)));
@@ -2283,14 +2331,100 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
       deleted: false,
       notice: false,
       native: null,
+      ...(e.event ? { eventId: e.id } : {}),
     };
   }
 
   // The thread from its own log, its root first; null when it has nothing there.
-  replies(channel: string, thread: string): Promise<ThreadMessage[] | null> {
-    const entries = (this.logs.get(String(channel)) ?? []).filter((e) => e.ts === thread || e.thread === thread);
-    const out = entries.sort((a, b) => Number(a.ts) - Number(b.ts)).map((e) => this.threadMessage(e));
-    return Promise.resolve(out.length ? out : null);
+  async replies(channel: string, thread: string): Promise<ThreadMessage[] | null> {
+    const out = this.logged(String(channel), thread);
+    return out.length ? this.withEvents(String(channel), undefined, out) : null;
+  }
+
+  private logged(channel: string, thread: string): ThreadMessage[] {
+    const entries = (this.logs.get(channel) ?? []).filter((e) => e.ts === thread || e.thread === thread);
+    return entries.sort((a, b) => Number(a.ts) - Number(b.ts)).map((e) => this.threadMessage(e));
+  }
+
+  // --- events -----------------------------------------------------------------------------------------------------
+
+  // Each event among `msgs` in words, with who is coming as the bridge knows it now.
+  private async withEvents(chat: string, call: Entry | undefined, msgs: ThreadMessage[]): Promise<ThreadMessage[]> {
+    const out: ThreadMessage[] = [];
+    for (const m of msgs) {
+      if (!m.eventId) {
+        out.push(m);
+        continue;
+      }
+      const quoted = call?.replied?.id === m.eventId ? (call.replied.event ?? null) : null;
+      const words = await this.eventText(chat, m.eventId, call, quoted);
+      out.push(
+        words
+          ? { ...m, text: words, raw_text: words }
+          : { ...m, raw_text: `${m.raw_text}\n(who is coming could not be read)` },
+      );
+    }
+    return out;
+  }
+
+  private async readEvent(chat: string, id: string): Promise<Json | null> {
+    try {
+      return await this.call('GET', '/event/{id}', { query: { phone: chat }, ids: { id } });
+    } catch (error) {
+      if (!(error instanceof WhatsAppError)) throw error;
+      return null;
+    }
+  }
+
+  // An event's words from the bridge; '' when it can't say. Missing answers are asked of the phone once: the history
+  // before the call carries them.
+  private async eventText(
+    chat: string,
+    id: string,
+    call: Entry | undefined,
+    quoted: EventSpec | null,
+  ): Promise<string> {
+    let got = await this.readEvent(chat, id);
+    if (got?.['complete'] !== true && call && !this.historyAsked.has(id) && (await this.askHistory(chat, id, call))) {
+      for (let i = 0; i < EVENT_WAITS && got?.['complete'] !== true; i++) {
+        await this.sleep(SECOND_MS);
+        got = (await this.readEvent(chat, id)) ?? got;
+      }
+    }
+    if (!got) return '';
+    const named = (jid: string): string => this.eventName(jid);
+    return eventReport(got, named, this.selfChats(), quoted);
+  }
+
+  private async askHistory(chat: string, id: string, call: Entry): Promise<boolean> {
+    this.historyAsked.add(id);
+    const body = {
+      phone: chat,
+      anchor_id: call.id,
+      anchor_time: Math.floor(call.at / 1000),
+      anchor_from_me: call.user === this.meta.owner,
+    };
+    try {
+      await this.call('POST', '/event/{id}/history', { body, ids: { id } });
+      return true;
+    } catch (error) {
+      if (!(error instanceof WhatsAppError)) throw error;
+      return false;
+    }
+  }
+
+  // A person in an event, by name as other people are: never a number.
+  private eventName(jid: string): string {
+    const known = (name: string | undefined): string => (name && hasName(name) ? name : '');
+    if (this.selfChats().has(jid)) return agentName(known(this.meta.names[this.meta.owner]) || 'the owner');
+    const { people } = this.peopleAndTwins();
+    const number = this.meta.lids[jid] ?? jid;
+    const name =
+      known(people.get(number)) ||
+      known(people.get(jid)) ||
+      known(this.meta.names[jid]) ||
+      known(this.contacts.names[jid]);
+    return name ? agentName(name) : 'a contact with no saved name';
   }
 
   // The messages just before a new call, from GOWA's store, people's names and all: read for this turn only, never
@@ -2337,6 +2471,7 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
       deleted: false,
       notice: false,
       native: null,
+      ...(raw.startsWith(EVENT_MARK) ? { eventId: mid } : {}),
     };
   }
 
@@ -2372,10 +2507,11 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
     const root = String(thread || '');
     const call = this.entry(chat, triggerTs);
     let msgs: ThreadMessage[];
-    if (root && root !== triggerTs) msgs = (await this.replies(chat, root)) ?? [];
+    if (root && root !== triggerTs) msgs = this.logged(chat, root);
     else msgs = call ? [...(await this.leadUp(chat, call)), this.threadMessage(call)] : [];
     if (call?.quoted && !call.me) msgs = await this.withQuoted(chat, call, msgs);
     if (call?.replied && !call.me) msgs = await this.withReplied(chat, call, call.replied, msgs);
+    msgs = await this.withEvents(chat, call, msgs);
     return since ? msgs.filter((m) => m.quoted === true || m.replied === true || Number(m.ts) >= Number(since)) : msgs;
   }
 
@@ -2395,7 +2531,8 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
           name: str(shown?.['sender_display_name']) || this.name(user),
           text: this.ask(r.text),
           raw_text: r.text,
-          files: [{ wa_id: r.id, chat, name: `replied_${r.id.slice(0, 12)}`, kind: '', probe: true }],
+          // an event has no file to look for
+          files: r.event ? [] : [{ wa_id: r.id, chat, name: `replied_${r.id.slice(0, 12)}`, kind: '', probe: true }],
           bot: false,
           me: false,
           mentioned: false,
@@ -2406,7 +2543,9 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
         };
     const rest = msgs.filter((m) => m.ts !== call.ts);
     const said = msgs.find((m) => m.ts === call.ts) ?? this.threadMessage(call);
-    return [...rest, { ...replied, replied: true }, said];
+    // nothing readable and no file: an event the reply did not carry may still be kept by the bridge
+    const kept = !found && !r.text && !r.event && (await this.readEvent(chat, r.id));
+    return [...rest, { ...replied, replied: true, ...(r.event || kept ? { eventId: r.id } : {}) }, said];
   }
 
   // A call by a WhatsApp reply to its own message: the thread, then the chat's messages since its last message there
@@ -2418,7 +2557,7 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
     const lastOwn = Math.max(0, ...log.filter((e) => e.me && e.at < call.at).map((e) => Number(e.at)));
     const thread = new Set(log.filter((e) => msgs.some((m) => m.ts === e.ts)).map((e) => String(e.id)));
     const around = (await this.storedBefore(chat, call, lastOwn, CONTEXT['own-reply'].read, thread)).filter(
-      (m) => !m.me,
+      (m) => !m.me || m.eventId,
     );
     const rest = msgs.filter((m) => m.ts !== call.ts && m.ts !== quoted?.ts);
     const said = msgs.find((m) => m.ts === call.ts) ?? this.threadMessage(call);
@@ -2439,7 +2578,7 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
     const lines: string[] = [];
     const files: string[] = [];
     for (const m of msgs) {
-      if (m.me && !m.quoted && !m.replied) continue;
+      if (m.me && !m.quoted && !m.replied && !m.eventId) continue; // its own event: who is coming
       const name = agentName(m.name);
       const who = m.quoted
         ? `${name} (your own earlier message; the new message is a reply to it)`
@@ -2459,11 +2598,11 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
         if (path) {
           files.push(`${this.ctx.agentFiles}/${folder}/${basename(path)}`);
           got.push(`${basename(path)} (${word})`);
-        } else if (!(f['probe'] && why.includes(NO_MEDIA))) {
+        } else if (!(f['probe'] && (why.includes(NO_MEDIA) || why.includes('not found')))) {
           const whose = m.replied ? 'replied-to ' : '';
           const reason = why.replace(/^couldn't download it: /, '');
           lines.push(`    not attached: the ${whose}${word} could not be downloaded: ${reason}`);
-        }
+        } else if (!said) lines.push('    (the replied-to message has nothing that can be read here)');
       }
       if (got.length) lines.push(`    attached: ${got.join(', ')}`);
     }

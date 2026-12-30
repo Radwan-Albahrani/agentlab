@@ -317,6 +317,14 @@ WhatsApp transport (`whatsapp/transport.ts` in `@agentlab/platform/chat`) keeps 
   contacts, so it never handles one; a card waits for the owner's yes anywhere but their self chat. On the other apps a
   location is a line with a maps link, and cards and pins are refused. A location or card someone sends is read as words,
   with the card's number only when the owner sent it;
+- a message item can be an event (`"event"`: name, start, end, place, about, reminder), with no text or files: WhatsApp's
+  own event card, under the chat's Events, where people tap Going, Maybe or Can't go. It follows the rules of any
+  message (where it may write, the owner's preview, pacing, delete); an edit with `"event"` changes or cancels it, in
+  whichever chat it went to. The other apps get the details with a calendar file, which can only be deleted and sent
+  again. An event someone made reads as words to the agent, with who is coming by name (never a number) when the call
+  replies to it or it is among the recent messages; answers the bridge does not hold are asked of the phone once, and
+  what may still be missing is said. An answer to an event is never a message or a call. Events need agentlab's build of
+  the bridge (`apps/backend/docker/gowa/README.md`);
 - calls made while it was down (a restart, a deploy) are read from the bridge's store when it is back: the self chat,
   the chats called in the last 24 hours and the 1:1 chats of the people with access (never all chats), only what came
   after the last message it heard and within 24 hours, oldest first, each through the same checks as live (access at

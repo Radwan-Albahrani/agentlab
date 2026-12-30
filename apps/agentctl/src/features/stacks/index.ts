@@ -46,7 +46,7 @@ export { GPU_DEVICE } from './utils/compose.ts';
 export { type StackKind } from './utils/coolify.ts';
 export { Checks, type Check } from './utils/health.ts';
 export { HOST_QUEUE, HOST_QUEUE_SOCKET } from './utils/queues.ts';
-export { buildArgs, codeIndexVersion, names } from './utils/pins.ts';
+export { buildArgs, codeIndexVersion, isBridge, names } from './utils/pins.ts';
 export { DOCKET_STACK } from './utils/render.ts';
 
 // the pure parts of each stack's files, by the name callers use (what touches the machine is on the services)
