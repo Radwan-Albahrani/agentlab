@@ -1,0 +1,70 @@
+// Whether this machine's internet is down: the one reading every part of agentlab asks before it calls something failed.
+// Work that needs the network waits while it is down and goes on once it is back.
+import { connect } from 'node:net';
+
+// A call that never got an answer: a name that didn't resolve, no route, a connection cut or timed out.
+const NETWORK = new RegExp(
+  String.raw`\b(EAI_AGAIN|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|ENETDOWN|ECONNRESET|ECONNABORTED|ETIMEDOUT|EPIPE)\b` +
+    String.raw`|error connecting to|connection (dropped|reset|closed|error)|socket connection was closed` +
+    String.raw`|could not resolve host|temporary failure in name resolution|no such host|network is unreachable` +
+    String.raw`|fetch failed|unable to connect|timed? ?out`,
+  'i',
+);
+const DEPTH = 5; // causes read below an error
+
+export function networkError(error: unknown): boolean {
+  let at = error;
+  for (let i = 0; i < DEPTH && at !== undefined && at !== null; i++) {
+    if (typeof at === 'string') return NETWORK.test(at);
+    const { code, message, cause } = at as { code?: unknown; message?: unknown; cause?: unknown };
+    if (NETWORK.test(`${String(code ?? '')} ${String(message ?? '')}`)) return true;
+    at = cause;
+  }
+  return false;
+}
+
+// Asked by name, so a dead resolver counts as down. One that answers is enough: a firewall may block the others.
+const PEERS = ['api.github.com', 'api.anthropic.com', 'one.one.one.one'];
+const ANSWER_MS = 4_000;
+const KEEP_MS = 5_000; // a burst of failures asks once
+
+export type Dial = (host: string) => Promise<void>;
+
+const dial: Dial = (host) =>
+  new Promise((resolve, reject) => {
+    const socket = connect({ host, port: 443, timeout: ANSWER_MS });
+    const end = (error?: Error): void => {
+      socket.destroy();
+      if (error) reject(error);
+      else resolve();
+    };
+    socket.once('connect', () => {
+      end();
+    });
+    socket.once('timeout', () => {
+      end(new Error('timed out'));
+    });
+    socket.once('error', end);
+  });
+
+export interface Online {
+  online(): Promise<boolean>;
+  // Whether `error` is only this machine's internet being down.
+  offline(error: unknown): Promise<boolean>;
+}
+
+export function onlineOf(peers: readonly string[] = PEERS, call: Dial = dial, now: () => number = Date.now): Online {
+  let last: { at: number; answer: Promise<boolean> } | undefined;
+  const online = (): Promise<boolean> => {
+    if (last && now() - last.at < KEEP_MS) return last.answer;
+    const answer = Promise.any(peers.map((p) => call(p))).then(
+      () => true,
+      () => false,
+    );
+    last = { at: now(), answer };
+    return answer;
+  };
+  return { online, offline: async (error) => networkError(error) && !(await online()) };
+}
+
+export const { online, offline } = onlineOf();
