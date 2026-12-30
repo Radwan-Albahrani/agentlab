@@ -65,7 +65,13 @@ export function eventReport(
 ): string {
   const event = eventOf(got['event']) ?? quoted;
   if (!event) return '';
-  const answers = (Array.isArray(got['answers']) ? got['answers'] : []).map(rec);
+  const said = (Array.isArray(got['answers']) ? got['answers'] : []).map(rec);
+  // WhatsApp marks who made the event as going, with no answer of their own until they change it
+  const creator = str(got['creator']);
+  const mine = own.has(creator);
+  const byCreator = (jid: string): boolean => jid === creator || (mine && own.has(jid));
+  const answers =
+    !creator || said.some((a) => byCreator(str(a['jid']))) ? said : [{ jid: creator, response: 'going' }, ...said];
   const complete = got['complete'] === true;
   const of = (response: string): string[] =>
     answers
@@ -73,11 +79,10 @@ export function eventReport(
       .map((a) => `${named(str(a['jid']))}${Number(a['guests']) ? ` (+${Number(a['guests'])} guests)` : ''}`);
   const members = (Array.isArray(got['members']) ? got['members'] : []).map(str);
   const answered = new Set(answers.map((a) => str(a['jid'])));
-  // the owner's account is listed by each of its ids; who made the event is not waited for
-  const mine = own.has(str(got['creator']));
-  const waiting = members.filter((m) => !answered.has(m) && !(mine && own.has(m))).map(named);
+  // the owner's account is listed by each of its ids
+  const waiting = members.filter((m) => !answered.has(m) && !byCreator(m)).map(named);
   const who: Attendance = {
-    ...(got['creator'] ? { creator: named(str(got['creator'])) } : {}),
+    ...(creator ? { creator: named(creator) } : {}),
     going: of('going'),
     maybe: of('maybe'),
     cantGo: of('not_going'),
