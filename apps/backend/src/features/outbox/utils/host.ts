@@ -3,6 +3,8 @@
 // companion's own settings, folders and database come from the core's companion config. Each one is a handle that reads
 // the registered module when it is used, so a module's spy or reload is seen at once.
 import { lazy, registry } from '@/core/utils/lazy.ts';
+import type { HandedName } from '@/features/channels/index.ts';
+import type { Task } from '@/features/tasks/index.ts';
 import type {
   cases as Cases,
   errands as Errands,
@@ -16,6 +18,7 @@ export { COMP, config, hasAccess, isOwner, log, owner } from '@/core/companion-c
 
 export interface Host {
   readonly cases: typeof Cases;
+  readonly commands: { handedCommand(task: Task, name: HandedName, rest: string): Promise<string> };
   readonly errands: typeof Errands;
   readonly polls: typeof Polls;
   readonly posts: typeof Posts;
@@ -29,6 +32,7 @@ export const useHost = host.register;
 const use = host.use;
 
 export const cases = lazy(() => use().cases);
+export const commands = lazy(() => use().commands);
 export const errands = lazy(() => use().errands);
 export const polls = lazy(() => use().polls);
 export const posts = lazy(() => use().posts);

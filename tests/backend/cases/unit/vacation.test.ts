@@ -839,7 +839,7 @@ test('a plain owner message while a draft is held is an instruction: it replaces
 test('a side question to the agent leaves the held draft waiting', async () => {
   const task = await aContractQuestion();
   toldAgent();
-  await ownerWrites(task, 'status?');
+  await ownerWrites(task, '/status');
   expect(heldReply(task)?.state).toBe('awaiting_owner');
 });
 

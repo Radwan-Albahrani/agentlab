@@ -128,6 +128,26 @@ test('in a group, a turn someone else started never posts a note for the owner t
   expect(gowa.sends(GROUP).map(([path]) => path)).toEqual(['/send/message']);
 });
 
+test('/status after the trigger is answered at once, only in the self chat, during a running turn too', async () => {
+  const log = agent();
+  await say('/leafy /status');
+  expect(log.started).toEqual([]);
+  expect(state.tasks).toEqual({});
+  expect(messages(OWNER)).toHaveLength(1);
+  expect(String(messages(OWNER)[0]?.['message'])).toContain('All quiet');
+
+  await say('/leafy what did we decide about the launch?', { chat: GROUP });
+  const [, task] = onlyTask();
+  gowa.calls = [];
+  log.sent.length = 0;
+  await say('/leafy $status', { chat: GROUP });
+  expect(log.started).toHaveLength(1);
+  expect(log.sent).toEqual([]);
+  expect(onlyTask()[1]).toBe(task);
+  expect(gowa.sends(GROUP)).toEqual([]);
+  expect(messages(OWNER)).toHaveLength(1);
+});
+
 test("the trigger is the owner's own word when they set one", async () => {
   const log = agent();
   const feature = spyOn(config, 'feature').mockReturnValue('/l');

@@ -4,7 +4,7 @@ import { firstSentence, mins, noEmoji, quote } from '@agentlab/platform/chat/tex
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { epochMs } from '@agentlab/platform/utils/time';
 import { briefs } from '@/features/briefs/index.ts';
-import { chat, note, send } from '@/features/channels/index.ts';
+import { chat, commandWord, note, send } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { give } from './aside.ts';
 import * as attachments from './attachments.ts';
@@ -18,29 +18,25 @@ import * as jobs from './runner.ts';
 import type { Json, Message, Place, Task } from './shapes.ts';
 import { keyOf, save } from './state.ts';
 
-const STATUS_ASK = new RegExp(
-  String.raw`\b(status|progress|eta|update me|any updates?|an update|how(?:'s| is) it going|how far` +
-    String.raw`|where (?:are|r) (?:we|you|u)|where(?:'s| is) it at|done yet|finished yet` +
-    String.raw`|what(?:'s| are you| r u) (?:doing|working on|up|happening|going on)|what(?:'s| is) going on` +
-    String.raw`|still (?:working|going|on it))\b`,
-  'i',
-);
-const INSTRUCTION =
-  /^\W*(fix|add|change|update|remove|make|move|rename|check|look|use|set|try|run|open|create|delete|revert|test)\b/i;
 const POLL_WORDS = /\b(poll|vote|votes|voting)\b/i;
-const BTW = /^\s*\/?btw\b[\s,:.-]*/i;
-const ONLY_UPDATE = /^\W*(?:any\s+)?(?:updates?|news)\W*$/i; // "updates?" alone; not "push the updates"
+const HOW_IT_GOES = 'What is it doing right now?';
 
-// A short "how's it going?", not an instruction mentioning status ("fix the status badge").
-export function isStatusAsk(msg: string): boolean {
-  if (ONLY_UPDATE.test(msg)) return true;
-  const words = msg.split(/\s+/).filter(Boolean);
-  return words.length <= 8 && !INSTRUCTION.test(msg) && STATUS_ASK.test(msg);
+// The `/status` command, with nothing but punctuation after it.
+export function isStatusCommand(msg: string): boolean {
+  const command = commandWord(msg);
+  return command?.name === 'status' && /^[\s\p{P}]*$/u.test(command.rest);
 }
 
-// Answered on the side from the chat's record, never by the chat: a status ask, or anything starting with btw.
+// The question a side command asks ('' when the message is none): `/btw <question>`, or `/status`.
+function sideQuestion(msg: string): string {
+  if (isStatusCommand(msg)) return HOW_IT_GOES;
+  const command = commandWord(msg);
+  return command?.name === 'btw' ? command.rest : '';
+}
+
+// Answered on the side from the chat's record, never by the chat.
 export function isSideQuestion(msg: string): boolean {
-  return isStatusAsk(msg) || (BTW.test(msg) && Boolean(msg.replace(BTW, '').trim()));
+  return Boolean(sideQuestion(msg));
 }
 
 // In a private case, anyone but the owner hears only what the agent chooses to send them: never a summary the
@@ -59,7 +55,7 @@ export async function sideReply(
   lead = '',
   by: string = chat.owner(task.channel),
 ): Promise<void> {
-  question = question.replace(BTW, '').trim() || question;
+  question = sideQuestion(question) || question;
   // where the owner doesn't read alone, the quick model never sees their private messages to the chat
   const shared = !readByOwnerAlone(task, place);
   const res = await t3.triage(briefs.sideAnswer(question, await t3.digest(task.thread, { shared })));
@@ -228,7 +224,7 @@ export async function sinceLast(
   );
 }
 
-// Answer "status?" from T3's record without messaging the busy chat, at `place`: where it was asked.
+// Answer /status from T3's record without messaging the busy chat, at `place`: where it was asked.
 export async function statusReply(task: Task, ts: string, place: Place): Promise<void> {
   const tid = task.thread;
   const s = await t3.snapshot(tid, task.burst_start || '');
@@ -256,6 +252,6 @@ export async function statusReply(task: Task, ts: string, place: Place): Promise
     ...(await conversations.aim(task, 'asker', { at: place })),
     post: { md: out.join('\n\n'), note: "Status from T3 · the agent wasn't interrupted" },
   });
-  task.seen_ts = ts; // keeps the "status?" out of sinceLast
+  task.seen_ts = ts; // keeps the /status out of sinceLast
   save();
 }

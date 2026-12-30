@@ -14,6 +14,7 @@ export const ITEM_TYPES = [
   'credential',
   'poll_change',
   'review',
+  'command',
   'escalate',
   'no_action',
   'fetch',

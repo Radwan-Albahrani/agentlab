@@ -38,13 +38,13 @@ afterEach(() => {
 });
 
 test('without the trigger it is an ordinary message, in any chat', async () => {
-  await say('watch acme/api#7', { chat: FRIEND });
-  await say('watch acme/api#7', { chat: GROUP });
+  await say('/watch acme/api#7', { chat: FRIEND });
+  await say('/watch acme/api#7', { chat: GROUP });
   expect(started).toEqual([]);
 });
 
 test('with the trigger the owner starts one where they asked', async () => {
-  await say('/leafy watch acme/api#7 2h', { chat: GROUP });
+  await say('/leafy /watch acme/api#7 2h', { chat: GROUP });
   const [s] = started;
   const called = s?.called;
   expect([started.length, s?.pr, s?.hours, s?.by, called?.companion, called?.app, called?.channel]).toEqual([
@@ -61,7 +61,7 @@ test('with the trigger the owner starts one where they asked', async () => {
 
 test('someone the owner gave access starts one: their call approves a plan that only reads', async () => {
   setSettings({ access: [FRIEND] });
-  await hear(payload('/leafy watch acme/api#7', { chat: FRIEND, fromMe: false, sender: FRIEND }));
+  await hear(payload('/leafy /watch acme/api#7', { chat: FRIEND, fromMe: false, sender: FRIEND }));
   const by = started[0]?.by ?? '';
   expect([started.length, started[0]?.pr, by.endsWith(' in WhatsApp'), by.startsWith('the owner')]).toEqual([
     1,
@@ -72,6 +72,6 @@ test('someone the owner gave access starts one: their call approves a plan that 
 });
 
 test('someone without access cannot start one', async () => {
-  await hear(payload('/leafy watch acme/api#7', { chat: FRIEND, fromMe: false, sender: FRIEND }));
+  await hear(payload('/leafy /watch acme/api#7', { chat: FRIEND, fromMe: false, sender: FRIEND }));
   expect(started).toEqual([]);
 });

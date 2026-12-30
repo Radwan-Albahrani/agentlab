@@ -1144,7 +1144,7 @@ for traffic`) keeps the watch active, checked every 6 h once nothing else is lef
   watch for. T3 holds its answer to a schema (`spec.ts BatchOut`): one `CheckOut` per watch, and in it per claim
   working, not working or unclear with why and evidence links, what new broke, and a connector it couldn't reach. Each
   watch's machine consumes its own part, so a not-working claim wakes only that watch's triage; a watch missing from the
-  answer counts as a missed check. PRs started together (`watch #a #b #c`, or picked on the hub's PR list) share one
+  answer counts as a missed check. PRs started together (`/watch #a #b #c`, or picked on the hub's PR list) share one
   plan sheet and one signed Allow over the union of their connectors (`batch.ts`); a PR whose exploration fails is left
   out without blocking the rest, and stopping one PR leaves the others going.
   A check judges production only (the release that carries the PR and later, no preview or staging environment, no
@@ -1502,6 +1502,18 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   Someone else's pull request
   is declined. It works with vacation mode on: the vacation path hands it to the reviews instead of drafting a reply for
   the owner, and records it in the digest and the hub's vacation list.
+- **Commands are explicit** (`features/channels/utils/command-word.ts`): a word with `/` or `$` right before it at the
+  start of a message, mention or trigger word aside (`/status`, `/btw <question>`, `/watch <PR>`, and the owner's own
+  `/assign @Name <project>`). Nothing is guessed:
+  plain words and a command nobody handles are ordinary messages. An agent that reads such a want in plain words hands
+  it over as an outbox item (`{"type": "command", "name", "rest"}`), and the companion runs it for whoever asked in that
+  turn, with their rights, where they asked (`status`, `watch`, and `assign`, which a colleague's turn can't run and
+  whose answer goes to the owner alone); `channels/utils/commands.ts` is the one list of commands.
+- **`/status` is answered at once** (`features/companions/utils/status.ts`). In a task's thread it is a side answer
+  about that task; elsewhere, where the companion would act on it, it is answered by code from its own state: no chat,
+  no model call, no task, and nothing is handed to a running chat. A colleague gets their own pull requests' reviews,
+  those they asked for and their own tasks, with bare counts of the queue (nobody else's titles or names), where they
+  asked. The owner gets everything, only where they alone read it: asked anywhere else, in their own chat.
 - **A review leaves the whole checks to CI** (`packages/platform/src/review/brief.ts`, every mode and every child). Test
   suites, type checks, linters and builds that only check are read from CI's result for the head commit; a review runs
   only a single test file or test that settles a candidate or a claim, or a check CI does not run. CI still running is

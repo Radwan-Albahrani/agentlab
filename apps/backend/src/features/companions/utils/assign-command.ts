@@ -12,6 +12,8 @@ import { config, isOwner, log } from '@/core/companion-config.ts';
 import { identitiesOf, projectOf, projectsByPerson, setProject } from './person-projects.ts';
 
 type Project = Awaited<ReturnType<typeof projects.list>>[number];
+// Where the command was asked, typed or handed over by the agent.
+type Asked = Pick<Message, 'channel' | 'ts' | 'thread' | 'raw_text' | 'native'>;
 
 const HOW = '`/assign @Name <project>`, or `/assign @Name auto`';
 
@@ -35,7 +37,7 @@ const titles = (of: readonly Project[], all: readonly Project[]): string =>
     .join(', ');
 
 // The other person of a one-to-one chat of the owner's, or '' where the message is in none.
-async function peerOf(msg: Message): Promise<string> {
+async function peerOf(msg: Asked): Promise<string> {
   const ch = msg.channel;
   if (chat.contextKind(ch) === 'person') return ch; // WhatsApp: the chat is the person
   const ownersDm = chat.actsAsOwner(ch) && msg.native?.['channel_type'] === 'im' && !(await requests.ownDm(ch));
@@ -43,7 +45,7 @@ async function peerOf(msg: Message): Promise<string> {
 }
 
 // Who the command is about: the one it mentions, else the other person of the chat; why when the mention names nobody.
-async function subjectOf(msg: Message, mention: string): Promise<{ uid: string } | { why: string }> {
+async function subjectOf(msg: Asked, mention: string): Promise<{ uid: string } | { why: string }> {
   if (!mention) return { uid: await peerOf(msg) };
   const token = mention.replace(/\|[^>]*>$/, '>').replace(/^@(\+?\d{6,})$/, '$1');
   const [uid, why] = chat.findUser(token, msg.channel);
@@ -89,7 +91,7 @@ function everyone(wanted: string, all: readonly Project[]): string {
   return `${said} Projects: ${titles(all, all)}. To set one: ${HOW}.`;
 }
 
-async function answerTo(msg: Message, rest: string): Promise<string> {
+async function answerTo(msg: Asked, rest: string): Promise<string> {
   // the mention is read from the message as written: its words name it, which a project's name could not be told from
   const at = msg.raw_text.search(/[/$]assign(?![a-z])/i);
   const tail = at < 0 ? '' : msg.raw_text.slice(at).replace(/^\S+\s*/, '');
@@ -109,7 +111,7 @@ async function answerTo(msg: Message, rest: string): Promise<string> {
 }
 
 // own: the message is in the owner's own chat with the companion, answered where it was written.
-export async function assign(msg: Message, rest: string, own: boolean): Promise<void> {
+export async function assign(msg: Asked, rest: string, own: boolean): Promise<void> {
   const text = await answerTo(msg, rest);
   const to = conversations.ownerAim(own ? { here: [msg.channel, msg.thread ?? msg.ts] } : { where: msg.channel });
   await send({ source: 'notice', to: 'you', title: firstSentence(text, 80), text, ...to, notify: text });

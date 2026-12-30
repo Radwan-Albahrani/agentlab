@@ -1,4 +1,4 @@
-// PR watches from chat: the owner's `watch <PR link> [4h]` (read by code, where they called the companion) asks their
+// PR watches from chat: the owner's `/watch <PR link> [4h]` (read by code, where they called the companion) asks their
 // agent to watch the PR to production and check it there; the agent's notices about it come back here, posted
 // where it was asked with the owner's buttons only (in the owner's own chat when that was T3, the hub or a chat the
 // companion can't post in), and told to the PR's author in theirs. The agent owns every watch (the rest of this feature); the
@@ -8,7 +8,7 @@ import { buttonOf, partsOf } from '@agentlab/platform/auth/approval';
 import { watchBridge, type Notice, type NoticeButton } from '@agentlab/core/watch';
 import { prRef } from '@agentlab/core/pull-rules';
 import type { Action as ChatAction, Button, PostOptions } from '@agentlab/platform/chat';
-import { chat, ownerChat, send } from '@/features/channels/index.ts';
+import { chat, commandWord, ownerChat, send } from '@/features/channels/index.ts';
 import { config, log } from '@/core/companion-config.ts';
 import { conversations } from '@/features/conversations/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
@@ -39,13 +39,14 @@ export interface Command {
   hours: number | undefined;
 }
 
-const WATCH = /^watch\s+(.+?)(?:\s+(?:for\s+)?(\d{1,2}(?:\.\d)?)\s*(?:h|hrs?|hours?))?[.!]?$/i;
+const WATCHED = /^(.+?)(?:\s+(?:for\s+)?(\d{1,2}(?:\.\d)?)\s*(?:h|hrs?|hours?))?[.!]?$/i;
 const BARE = /^#(\d+)$/;
 
-// `watch <PR link or owner/repo#N> ... [4h]` in the owner's words, else null (anything else is asked of the
+// `/watch <PR link or owner/repo#N> ... [4h]` in the owner's words, else null (anything else is asked of the
 // companion). A bare #N takes the repo of the first full reference beside it.
 export function parse(words: string): Command | null {
-  const m = WATCH.exec(words.trim());
+  const command = commandWord(words);
+  const m = command?.name === 'watch' ? WATCHED.exec(command.rest) : null;
   if (!m?.[1]) return null;
   const tokens = m[1].split(/\s+/).map((t) => t.replace(/^<|>$/g, '').split('|')[0] ?? '');
   const repo = tokens.map((t) => prRef(t)?.repo).find(Boolean);

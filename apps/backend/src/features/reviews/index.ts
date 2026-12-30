@@ -55,6 +55,7 @@ export { brief as reviewBrief, size as sizeReview, type BriefOptions } from './u
 export { reviewFromRow, reviewRow, type ReviewInsert, type ReviewRow } from './utils/rows.ts';
 export * from './utils/shapes.ts';
 export * as reviewing from './utils/api.ts';
+export type { ReviewNow, ReviewsNow } from './utils/status.ts';
 export * as handing from './utils/handovers.ts';
 export { startReviews } from './utils/start.ts';
 export type { Companion } from './utils/host.ts';

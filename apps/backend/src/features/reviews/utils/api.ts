@@ -6,6 +6,7 @@ export { entryOfTask, queued, VERDICTS } from './batch.ts';
 export { unqueue } from './join.ts';
 export { control, ownsPulls, type Controlled } from './control.ts';
 export { isPaused } from './pause.ts';
+export { ownerName, reviewsNow, type ReviewNow, type ReviewsNow } from './status.ts';
 export { cardOf, line, statusNote } from './view.ts';
 export { tellAuthor } from './posted.ts';
 export { handCode, handOver, publishReview, trim } from './publish.ts';

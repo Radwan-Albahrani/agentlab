@@ -24,6 +24,7 @@
 //   {"type": "credential", "for", "service", "url", "username", "password", "note"}
 //   {"type": "poll_change", "poll": "<id>", ...the fields that change}
 //   {"type": "review", "prs": ["<pull request or stack links>"]}  hands them to the review queue (reviews.fromTask)
+//   {"type": "command", "name": "status", "rest": "..."}    runs a chat command for whoever asked (channels/commands.ts)
 //   {"type": "escalate", "why": "..."}                      a chat on the standard model hands on (tasks.escalate)
 //   {"type": "no_action", "why": "..."}                     nothing to do or to say this turn (an errand: nothing for the agent to do)
 //   {"type": "fetch", "file": "<id or link>"}              a file found by search or history into the outbox folder
@@ -37,7 +38,7 @@ import type { Job } from 'bullmq';
 import { Effect } from 'effect';
 import { useService } from '@/core/companion-runtime.ts';
 import { pathExists } from '@/core/files.ts';
-import { chat, send, sentError } from '@/features/channels/index.ts';
+import { chat, HANDED_NAMES, handedName, send, sentError, type HandedName } from '@/features/channels/index.ts';
 import { conversations } from '@/features/conversations/index.ts';
 import { reviewing as reviews } from '@/features/reviews/index.ts';
 import {
@@ -60,6 +61,7 @@ import type { DeliverData } from './deliver.ts';
 import * as gate from './gate.ts';
 import {
   cases,
+  commands,
   config,
   errands,
   log,
@@ -292,6 +294,16 @@ function record(task: Task, box: string, kind: string, raw: Record<string, unkno
     const links = raw['prs'];
     return ledger.add(task, 'review', null, { text: Array.isArray(links) ? links.map(str).join(' ') : str(links) });
   }
+  // a command is handed over like a review (the ledger's "review" kind), told apart by its name in "action"
+  if (kind === 'command') {
+    const name = str(raw['name']).trim().toLowerCase();
+    const rest = str(raw['rest']).trim().slice(0, 500);
+    const it = ledger.add(task, 'review', null, { action: name || '?', text: rest });
+    if (!handedName(name)) {
+      ledger.move(task, it, 'refused', `no command "${name}": it is one of ${HANDED_NAMES.join(', ')}`);
+    }
+    return it;
+  }
   const text = str(raw['text']).trim().slice(0, MESSAGE_MAX); // a reply no longer comes from the unbounded final message
   const files = (Array.isArray(raw['files']) ? raw['files'] : [])
     .map(str)
@@ -456,6 +468,9 @@ async function act(task: Task, box: string, it: Item): Promise<void> {
     await posts.offer(task, it);
   } else if (it.kind === 'approval') {
     await errands.askApproval(task, it, box);
+  } else if (it.kind === 'review' && it.action) {
+    const problem = await commands.handedCommand(task, it.action as HandedName, it.text ?? '');
+    ledger.move(task, it, problem ? 'refused' : 'applied', problem);
   } else if (it.kind === 'review') {
     const [queued, problems] = await reviews.fromTask(task, (it.text ?? '').split(' ').filter(Boolean));
     ledger.move(task, it, queued.length ? 'applied' : 'refused', problems.join('; ').slice(0, 300));
