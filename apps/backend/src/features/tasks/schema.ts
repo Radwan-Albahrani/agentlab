@@ -48,7 +48,7 @@ export const tasks = sqliteTable(
     resumesAtMs: integer('resumes_at_ms'), // when a usage-limit pause ends (the pause's own), NULL if unknown
     pausedMs: integer('paused_ms'), // NULL: not paused
     pausedRun: text('paused_run'),
-    pausedWhy: text('paused_why').$type<'limit' | 'signin' | 'slot'>(),
+    pausedWhy: text('paused_why').$type<'limit' | 'signin' | 'slot' | 'offline'>(),
     pausedToldMs: integer('paused_told_ms'),
     pausedCheckedMs: integer('paused_checked_ms'),
     retryState: text('retry_state').$type<'idle' | 'waiting' | 'sent'>(), // NULL: no retry

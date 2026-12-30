@@ -98,6 +98,7 @@ beforeEach(async () => {
     },
     runs: {} as WatchDeps['runs'],
     pausedUntil: () => Promise.resolve(undefined),
+    online: () => Promise.resolve(true),
     pollMs: 5,
     stopped: new AbortController().signal,
   };

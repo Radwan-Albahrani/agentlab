@@ -226,10 +226,28 @@ export function nudge(who: string, folder: string): string {
   );
 }
 
+const utc = (ms: number): string => new Date(ms).toISOString().slice(11, 16);
+
+// What a lead is told of the helper chats the same cut stopped ('' when none).
+const cutHelpers = (helpers: readonly string[]): string =>
+  helpers.length
+    ? ` These helpers of yours were cut too and nothing has run in them since: ${helpers.join(', ')}. Send each one on,` +
+      ' or start it again with the same brief; leave the ones you already replaced, and do not take their work over' +
+      ' yourself.'
+    : '';
+
+// What a chat the internet's outage cut is told to carry on.
+export function resumeOffline(fromMs: number, toMs: number, helpers: readonly string[] = []): string {
+  return (
+    `Continue: the internet of this machine was down from ${utc(fromMs)} to ${utc(toMs)} UTC and cut your last turn` +
+    ` (agentlab carries on chats it cut). Nothing else failed. Go on where you stopped.${cutHelpers(helpers)}`
+  );
+}
+
 // What a chat that stopped on a limit or a sign-in, or waited to be told, is told to carry on. A limit stops the helpers
 // too, and T3 tells their chats to continue as well: the lead is told to check them first, not to redo their work.
-export function resume(why: 'limit' | 'signin' | 'continue'): string {
-  if (why === 'continue') return 'continue';
+export function resume(why: 'limit' | 'signin' | 'continue', helpers: readonly string[] = []): string {
+  if (why === 'continue') return helpers.length ? `continue.${cutHelpers(helpers)}` : 'continue';
   if (why === 'limit') {
     return (
       'Continue: the usage limit that stopped this chat has reset (agentlab carries on chats it stopped). Nothing ' +

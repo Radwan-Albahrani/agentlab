@@ -2,7 +2,8 @@
 // or an expired sign-in; or a review held over "Reviews at a time".
 import { say } from '@agentlab/platform/chat/when';
 import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS, stamp } from '@agentlab/platform/utils/time';
-import { passing, RETRY_WAITS_MS } from '@agentlab/core/passing';
+import { OFFLINE_LIMIT_MS, passing, RETRY_WAITS_MS } from '@agentlab/core/passing';
+import { network, networkError } from '@/core/utils/network.ts';
 import { briefs } from '@/features/briefs/index.ts';
 import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
@@ -109,6 +110,7 @@ export function unpause(task: Task): void {
       signin: 'resumed after sign-in',
       slot: 'resumed in a free slot',
       limit: 'resumed after the usage limit',
+      offline: 'resumed after the internet came back',
     };
     log.info(after[p.why], task.thread);
   }
@@ -124,9 +126,12 @@ export function signinLine(task: Task): string {
 
 export const SLOT_LINE = 'Waiting for a free review slot; the review carries on then.';
 
+export const OFFLINE_LINE = "Waiting for the internet; I'll carry on then.";
+
 export function heldLine(task: Task): string {
   const p = machine.paused(task);
   if (p?.why === 'slot') return SLOT_LINE;
+  if (p?.why === 'offline') return OFFLINE_LINE;
   return p?.why === 'signin' ? signinLine(task) : pausedLine(p?.resumes_at ?? null);
 }
 
@@ -178,17 +183,50 @@ export async function endClosed(task: Task, why: string, what: string): Promise<
 
 // The agent's resumer did not start a limited review's chat after the reset: say "continue" here, every
 // LIMIT_TELL_EVERY_MS. If the run ends on the limit again, the wait starts anew with its new reset.
-async function tellToGoOn(task: Task, p: Pause, at: number): Promise<void> {
+async function tellToGoOn(task: Task, p: Pause, at: number, what = 'The limit reset'): Promise<void> {
   if (at - (p.told ?? 0) < LIMIT_TELL_EVERY_MS) return;
   machine.pauseTold(task, at);
-  const res = await t3.send(task.thread, briefs.resume('limit'));
-  if (res.ok) log.info('the usage limit reset, said continue', task.thread);
-  else log.warn('the usage limit reset, but T3 refused the continue:', task.thread, t3.replyText(res));
-  COMP.event('retry', `The limit reset, said "continue": ${(task.title || '').slice(0, 80)}`, {
+  const words = p.why === 'offline' ? briefs.resumeOffline(p.at, at) : briefs.resume('limit');
+  const res = await t3.send(task.thread, words);
+  if (res.ok) log.info(`${what}, said continue`, task.thread);
+  else log.warn(`${what}, but T3 refused the continue:`, task.thread, t3.replyText(res));
+  COMP.event('retry', `${what}, said "continue": ${(task.title || '').slice(0, 80)}`, {
     task: keyOf(task),
     detail: res.ok ? 'the chat carries on' : `T3 refused it (${t3.replyText(res).slice(0, 200)}); I try again`,
     ok: res.ok,
   });
+}
+
+export const OFFLINE_RESUME_MS = 10 * MINUTE_MS; // once back online, the agent's "continue" gets this long
+
+// The chat's last run was cut while this machine's internet was down: the turn waits, not fails. The agent's waits say
+// "continue" once it is back; a chat they never started is told from here, and only after a day does the turn end as
+// failed. True while it waits.
+export async function holdForOffline(task: Task, s: t3.Snapshot, at: number): Promise<boolean> {
+  const p = machine.paused(task);
+  if (p?.why === 'offline' && p.run === s.last_done) {
+    // nothing ran since the cut
+    if (await network.online()) {
+      if (at - (p.checked ?? p.at) >= OFFLINE_RESUME_MS) await tellToGoOn(task, p, at, 'The internet is back');
+    } else if (at - p.at >= OFFLINE_LIMIT_MS) {
+      machine.unpause(task);
+      await finishTurn(task, s);
+    } else machine.pauseChecked(task, at);
+    return true;
+  }
+  if (s.last_status !== 'failed' || !networkError(s.error) || (await network.online())) {
+    if (p?.why === 'offline') unpause(task); // a run since ended some other way
+    return false;
+  }
+  machine.unpause(task); // a usage-limit pause before it is over: this one replaces it
+  machine.pause(task, at, null, s.last_done, 'offline');
+  await sayLine(task, OFFLINE_LINE, ':double_vertical_bar:');
+  log.info('waiting for the internet', task.thread);
+  COMP.event('paused', `Waiting for the internet: ${(task.title || '').slice(0, 80)}`, {
+    task: keyOf(task),
+    detail: 'the connection was lost; it carries on once it is back',
+  });
+  return true;
 }
 
 // True while a usage-limited chat waits for the agent to start it again after the reset (its resumer says "continue";

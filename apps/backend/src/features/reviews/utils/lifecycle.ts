@@ -45,6 +45,7 @@ const WAITED_TITLE: Readonly<Record<WaitWhy, string>> = {
   author_paused: 'Reviews resumed, starting',
   sign_in: 'Signed in, starting',
   limit: 'Limit reset, starting',
+  offline: 'The internet is back, going on',
   agent_restart: 'Agent is back, starting',
   earlier_review: 'Earlier review ended, starting',
   owner_answer: 'Answered, going on',

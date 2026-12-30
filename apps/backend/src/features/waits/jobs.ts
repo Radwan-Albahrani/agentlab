@@ -3,7 +3,9 @@
 import { Context, Effect, Layer } from 'effect';
 import { set, withLogger } from 'evlog/effect';
 import { handle, type Handler } from '@agentlab/platform/queue';
+import { OFFLINE_LIMIT_MS, OFFLINE_LOOK_MS } from '@agentlab/core/passing';
 import { AgentCtx } from '@/core/agent-ctx.ts';
+import { network } from '@/core/utils/network.ts';
 import { Runner } from '@/core/runner.ts';
 import { every } from '@/core/utils/loop.ts';
 import { NudgeRefused } from './errors.ts';
@@ -11,13 +13,14 @@ import { WaitsRepository } from './repository.ts';
 import { DROPPED, WaitsService, type Outcome, type ResumeData } from './service.ts';
 import { moveWait } from './utils/moves.ts';
 import { SETTLED } from './utils/nudge.ts';
-import { AGED_MS, SCAN_MS } from './utils/delay.ts';
+import { AGED_MS, BACK_BATCH, SCAN_MS } from './utils/delay.ts';
 import { postpone } from './utils/postpone.ts';
 import { resume } from './utils/resume.ts';
 
 export { MAX_TRIES, resume } from './utils/resume.ts';
 
-type Resume = (data: ResumeData, later: () => Promise<never>, nowMs: number) => Effect.Effect<Outcome, NudgeRefused>;
+type Later = (ms?: number) => Promise<never>;
+type Resume = (data: ResumeData, later: Later, nowMs: number) => Effect.Effect<Outcome, NudgeRefused>;
 
 export class WaitsJobs extends Context.Service<
   WaitsJobs,
@@ -40,6 +43,13 @@ export class WaitsJobs extends Context.Service<
     const run = (yield* Runner).promise;
     const waits = yield* WaitsService;
     const repo = yield* WaitsRepository;
+    let sentBack: number[] = []; // when the chats cut by an outage were last continued
+    const takeTurn = (nowMs: number): boolean => {
+      sentBack = sentBack.filter((at) => nowMs - at < OFFLINE_LOOK_MS);
+      if (sentBack.length >= BACK_BATCH) return false;
+      sentBack.push(nowMs);
+      return true;
+    };
     const resumed: Resume = (data, later, nowMs) =>
       Effect.gen(function* resuming() {
         yield* set({ wait: { run: data.run, by: data.by } });
@@ -55,7 +65,7 @@ export class WaitsJobs extends Context.Service<
           yield* moveWait(repo, data.run, { type: 'dropped' }, nowMs);
           return { outcome: 'dropped' as const, note: `${SETTLED}${reason}` };
         }
-        if ((!stopped || !why) && data.by === 'schedule') return yield* Effect.promise(later);
+        if ((!stopped || !why) && data.by === 'schedule') return yield* Effect.promise(() => later());
         if (data.why === 'signin' && data.by === 'schedule' && wait && !(yield* waits.signedInSince(wait.stoppedMs))) {
           yield* moveWait(repo, data.run, { type: 'dropped' }, nowMs);
           yield* waits.tell(data.thread, data.title, 'nobody signed the agent in again for a day');
@@ -66,8 +76,25 @@ export class WaitsJobs extends Context.Service<
           yield* moveWait(repo, data.run, { type: 'dropped' }, nowMs);
           return { outcome: 'dropped' as const, note: DROPPED };
         }
+        const listed = stopped?.find((s) => s.run === data.run);
+        const cut = data.why === 'offline' || listed?.why === 'offline';
+        if (cut && data.by === 'schedule') {
+          if (!(yield* Effect.promise(() => network.online()))) {
+            if (wait && nowMs - wait.stoppedMs >= OFFLINE_LIMIT_MS) {
+              yield* moveWait(repo, data.run, { type: 'dropped' }, nowMs);
+              yield* waits.tell(data.thread, data.title, 'the internet was down for a day');
+              return { outcome: 'dropped' as const, note: 'the internet stayed down' };
+            }
+            return yield* Effect.promise(() => later(OFFLINE_LOOK_MS));
+          }
+          if (!takeTurn(nowMs)) return yield* Effect.promise(() => later(OFFLINE_LOOK_MS));
+        }
         if (wait?.state === 'waiting') yield* moveWait(repo, data.run, { type: 'due' }, nowMs);
-        const said = yield* waits.sayContinue(data.thread, data.why);
+        const said = yield* waits.sayContinue(
+          data.thread,
+          data.why,
+          cut && wait ? { fromMs: wait.stoppedMs, helpers: listed?.helpers ?? [] } : undefined,
+        );
         if (!said.ok)
           return yield* Effect.fail(new NudgeRefused({ message: said.detail.slice(0, 200) || "T3 didn't take it" }));
         yield* moveWait(repo, data.run, { type: 'continued' }, nowMs);
@@ -75,7 +102,7 @@ export class WaitsJobs extends Context.Service<
       }).pipe(withLogger('waits.resume'));
     return {
       resume: resumed,
-      handlers: [handle(resume, (data, job) => run(resumed(data, () => postpone(job), ctx.now())))],
+      handlers: [handle(resume, (data, job) => run(resumed(data, (ms) => postpone(job, ms), ctx.now())))],
       scanning: every(
         SCAN_MS,
         Effect.suspend(() => waits.scan(ctx.now())),

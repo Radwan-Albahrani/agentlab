@@ -8,6 +8,7 @@ import { phaseOf, type Phase } from './phases.ts';
 
 export interface ViewFacts extends KindFacts {
   phase: TaskPhase | '';
+  pausedWhy?: string | null;
 }
 
 export interface View {
@@ -16,7 +17,7 @@ export interface View {
 }
 
 export function view(f: ViewFacts): View {
-  return { kind: kindOf(f), phase: phaseOf(f.phase) };
+  return { kind: kindOf(f), phase: phaseOf(f.phase, f.pausedWhy ?? '') };
 }
 
 // A failure is news for this long after it ended, then it is history.

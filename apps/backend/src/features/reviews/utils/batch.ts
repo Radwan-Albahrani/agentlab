@@ -9,7 +9,12 @@ import { state } from './host.ts';
 import { now } from './lookup.ts';
 
 // Why a review whose chat is paused waits, by the task's pause.
-export const PAUSED_WHY: Readonly<Record<string, WaitWhy>> = { limit: 'limit', signin: 'sign_in', slot: 'slot' };
+export const PAUSED_WHY: Readonly<Record<string, WaitWhy>> = {
+  limit: 'limit',
+  signin: 'sign_in',
+  slot: 'slot',
+  offline: 'offline',
+};
 
 // Whether the entry was stopped for a newer review of its PR.
 export const superseded = (e: ReviewEntry): boolean => e.state === 'stopped' && Boolean(e.replaced_by);

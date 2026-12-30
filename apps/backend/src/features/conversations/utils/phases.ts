@@ -5,14 +5,19 @@ import type { ConversationPhase as Phase } from '@agentlab/core/conversation-rul
 
 export type { Phase };
 
-// The phase a task's own phase stands for ('' is a row written before phases: it works).
-export function phaseOf(task: TaskPhase | ''): Phase {
+// The pauses that end by themselves with nothing for the owner to do: a free slot, the internet coming back. A task
+// paused for one is still at work, never stalled.
+export const GOES_ON = ['slot', 'offline'] as const;
+const goesOn = (why: string): boolean => (GOES_ON as readonly string[]).includes(why);
+
+// The phase a task's own phase stands for ('' is a row written before phases: it works); `pausedWhy`: what paused it.
+export function phaseOf(task: TaskPhase | '', pausedWhy = ''): Phase {
   switch (task) {
     case 'waiting_owner':
     case 'waiting_answer':
       return 'held';
     case 'paused':
-      return 'stalled';
+      return goesOn(pausedWhy) ? 'drafting' : 'stalled';
     case 'answered':
       return 'sent';
     case 'nothing_to_do':

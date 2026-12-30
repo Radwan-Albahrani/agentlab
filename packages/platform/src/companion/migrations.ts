@@ -791,6 +791,18 @@ UPDATE tasks SET route_by = route_by_old;
 ALTER TABLE tasks DROP COLUMN route_by_old;
 `;
 
+// v21: a turn can wait for the internet; the column is made again for its new CHECK.
+const V21 = `
+ALTER TABLE tasks RENAME COLUMN paused_why TO paused_why_old;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN paused_why TEXT CHECK (paused_why IS NULL OR paused_why IN ('limit', 'signin', 'slot',
+  'offline'));
+--> statement-breakpoint
+UPDATE tasks SET paused_why = paused_why_old;
+--> statement-breakpoint
+ALTER TABLE tasks DROP COLUMN paused_why_old;
+`;
+
 // 0000 to 0004 are what the one-time steps of columns.ts and fold.ts were written for: they run between them and 0005.
 export const LEGACY_COMPANION_MIGRATIONS: MigrationsJournal = [
   { name: '0000_baseline', timestamp: Date.UTC(2026, 11, 3), sql: BASELINE },
@@ -817,6 +829,7 @@ export const COMPANION_MIGRATIONS: MigrationsJournal = [
   { name: '0017_reviews_early', timestamp: Date.UTC(2026, 11, 24), sql: V18 },
   { name: '0018_reviews_base', timestamp: Date.UTC(2026, 11, 25), sql: V19 },
   { name: '0019_route_person', timestamp: Date.UTC(2026, 11, 26), sql: V20 },
+  { name: '0020_paused_offline', timestamp: Date.UTC(2026, 11, 27), sql: V21 },
 ];
 
 // config.db as the hub makes it (the hub runs these; the companion only reads). Home, paused and the features' values are

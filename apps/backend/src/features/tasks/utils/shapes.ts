@@ -68,15 +68,16 @@ export const Route = z.strictObject({ project: z.string(), by: z.enum(ROUTE_BY),
 export type Route = z.infer<typeof Route>;
 
 // why: a usage limit (T3's resumer carries on at the reset) or an expired sign-in (the companion carries on once the
-// agent's login changes) or a review held over "Reviews at a time" (the companion says "continue" when a slot is free);
-// told: when the companion last said "continue" to a sign-in or slot wait.
+// agent's login changes), a review held over "Reviews at a time" (the companion says "continue" when a slot is free) or
+// a lost internet connection (offline: the agent's waits say "continue" once it is back);
+// told: when the companion last said "continue" to a sign-in, slot or offline wait.
 export const Pause = z.strictObject({
   at: z.number(),
   resumes_at: z.number().nullable(),
   run: z.string().nullable(),
-  why: z.enum(['limit', 'signin', 'slot']).default('limit'),
+  why: z.enum(['limit', 'signin', 'slot', 'offline']).default('limit'),
   told: z.number().optional(),
-  checked: z.number().optional(), // when the companion last looked whether a limit wait was cancelled or settled
+  checked: z.number().optional(), // when it was last looked at: a limit wait cancelled or settled, an outage still on
 });
 export type Pause = z.infer<typeof Pause>;
 

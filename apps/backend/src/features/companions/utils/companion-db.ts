@@ -3,6 +3,7 @@
 import {
   POLL_FIELDS,
   PULL_FIELDS,
+  awayAndMovedOn,
   cardOutcome,
   cardResumesAt,
   cardTitle,
@@ -20,6 +21,7 @@ import { TaskKindFilter, TaskOutcome as TaskOutcomes, type Capabilities } from '
 import {
   capabilities,
   FAILED_FOR_MS,
+  GOES_ON,
   NEEDS_TASK_PHASES,
   view,
   type Subject,
@@ -180,6 +182,7 @@ export const CARD = {
   approvedBy: tasks.approvedBy,
   party: tasks.party,
   phase: tasks.phase,
+  pausedWhy: tasks.pausedWhy,
   caseLink: tasks.caseLink,
   project: tasks.project,
   routeBy: tasks.routeBy,
@@ -215,9 +218,13 @@ export function needsWhere(): SQL {
     sql`and ${ledgerItems.updatedMs} >= ${cutoff} and not coalesce(${finishedSince}, 0)`,
   );
   const unsent = sql`${tasks.id} in (select m.task from messages m where m.ok = 0 and m.at_ms >= ${cutoff}
-    and not exists (select 1 from messages n where n.task = m.task and n."to" = m."to" and n.ok = 1 and n.id > m.id))`;
+    and not exists (select 1 from messages n where n.task = m.task and n."to" = m."to" and n.ok = 1 and n.id > m.id)
+    and not ${sql.raw(awayAndMovedOn('m'))})`;
   const failed = and(eq(tasks.phase, 'failed'), gte(tasks.endedMs, cutoff));
-  return or(inArray(tasks.phase, [...NEEDS_TASK_PHASES]), failed, waiting, failedItem, unsent) ?? waiting;
+  // a pause that ends by itself (a slot, the internet) is nothing for the owner
+  const goesOn = and(eq(tasks.phase, 'paused'), inArray(sql`coalesce(${tasks.pausedWhy}, '')`, [...GOES_ON]));
+  const asking = sql`${inArray(tasks.phase, [...NEEDS_TASK_PHASES])} and not coalesce(${goesOn}, 0)`;
+  return or(asking, failed, waiting, failedItem, unsent) ?? waiting;
 }
 
 // The cases a filter shows: needs you (asking you, or an item waiting on you), open (also working, or its DM copy
@@ -304,6 +311,7 @@ export function cardOf(
       case: caseHeadOf(r.case),
       party: r.party,
       phase: r.phase,
+      pausedWhy: r.pausedWhy,
     }),
     needs_you: needs,
   };

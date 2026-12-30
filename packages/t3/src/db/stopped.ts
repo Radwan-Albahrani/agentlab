@@ -2,6 +2,7 @@
 // hub's way to tell a limit stop from a real failure.
 import { and, eq, gte, inArray, isNotNull, isNull, ne, notInArray, sql } from 'drizzle-orm';
 import { Effect } from 'effect';
+import { networkError } from '@agentlab/platform/io/online';
 import { HOUR_MS } from '@agentlab/platform/utils/time';
 import { passing, type Passing } from '@agentlab/core/passing';
 import {
@@ -28,10 +29,15 @@ export interface Limited {
   resets_at: number | null; // null when nothing says
 }
 
-// A chat stopped by something that clears by itself: a usage limit, a busy model, an expired sign-in.
+// A chat stopped by something that clears by itself: a usage limit, a busy model, an expired sign-in, or a call that
+// never got an answer ('offline': the internet, or the provider's side).
 export interface Stop extends Limited {
-  why: 'limit' | Passing;
+  why: 'limit' | 'offline' | Passing;
+  helpers?: string[] | undefined; // offline: its helper chats the same cut stopped, with nothing run in them since
 }
+
+// A helper cut this long before its lead's own cut was cut by another, which its lead has heard of.
+const SAME_CUT_MS = HOUR_MS;
 
 export interface EndedRun {
   run: string;
@@ -119,9 +125,16 @@ export function limited(db: T3, now: number, recent: number = RECENT_MS): Effect
   );
 }
 
-// Chats whose latest finished run a usage limit, a busy model or an expired sign-in stopped within `recent`, with no
-// run going since (a queued run that never started, which T3 keeps behind a paused turn, does not count), not archived
-// or deleted. A helper's passing failure is its lead's to handle: T3 reports it there.
+// Why a failed run's error words clear by themselves.
+const whyOf = (error: string): Stop['why'] | null => {
+  const why = passing(error);
+  return why !== 'signin' && networkError(error) ? 'offline' : why;
+};
+
+// Chats whose latest finished run a usage limit, a busy model, an expired sign-in or a lost connection stopped within
+// `recent`, with no run going since (a queued run that never started, which T3 keeps behind a paused turn, does not
+// count), not archived or deleted. A helper's passing failure is its lead's to handle: T3 reports it there, and an
+// offline lead's own "continue" names those the same cut stopped (Stop.helpers).
 export function stops(db: T3, now: number, recent: number = RECENT_MS): Effect.Effect<Stop[], T3DbError> {
   return Effect.gen(function* stops() {
     const since = stamp(now - recent);
@@ -171,23 +184,32 @@ export function stops(db: T3, now: number, recent: number = RECENT_MS): Effect.E
         .all();
     });
     const hits = yield* limitStops(db, rows);
-    const failed = rows.filter((r) => r.status === 'failed' && !r.parent && !hits.get(r.run)?.[0]);
+    const failed = rows.filter((r) => r.status === 'failed' && !hits.get(r.run)?.[0]);
     const errors = new Map<string, string>();
     for (const item of yield* wordsOf(db, failed))
       if (item.type === 'error' && item.run !== null) errors.set(item.run, JSON.stringify(item.payload));
+    const cut = failed.filter((r) => r.parent && whyOf(errors.get(r.run) ?? '') === 'offline');
     const out: Stop[] = [];
     for (const r of rows) {
       const [hit, resets] = hits.get(r.run) ?? [false, null];
-      const why = hit ? 'limit' : passing(errors.get(r.run) ?? '');
-      if (why)
-        out.push({
-          thread: r.thread,
-          title: r.title ?? '',
-          run: r.run,
-          stopped: epochMs(r.done),
-          resets_at: resets,
-          why,
-        });
+      const why = hit ? 'limit' : r.parent ? null : whyOf(errors.get(r.run) ?? '');
+      if (!why) continue;
+      const stopped = epochMs(r.done);
+      const helpers =
+        why === 'offline'
+          ? cut
+              .filter((c) => c.parent === r.thread && epochMs(c.done) >= stopped - SAME_CUT_MS)
+              .map((c) => `“${(c.title ?? '').slice(0, 80)}” (thread ${c.thread})`)
+          : [];
+      out.push({
+        thread: r.thread,
+        title: r.title ?? '',
+        run: r.run,
+        stopped,
+        resets_at: resets,
+        why,
+        ...(helpers.length ? { helpers } : {}),
+      });
     }
     return out;
   });

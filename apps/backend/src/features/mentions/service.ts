@@ -4,11 +4,13 @@
 // reached through the MentionHost.
 import { readJsonLoose } from '@agentlab/platform/files';
 import { mkdir, rm } from '@agentlab/platform/files/fs';
+import { OFFLINE_GIVE_UP_MS, OFFLINE_LIMIT_MS } from '@agentlab/core/passing';
 import { waitOutUsageLimit } from '@agentlab/platform/queue';
 import { errorText } from '@agentlab/platform/utils/text';
 import type { DelayedError } from 'bullmq';
 import { Context, Effect, Layer, Semaphore } from 'effect';
 import { join } from 'node:path';
+import { network, networkError } from '@/core/utils/network.ts';
 import { Stopping } from '@/core/stopping.ts';
 import { seen } from '@/core/utils/chat-runs.ts';
 import { briefs } from '@/features/briefs/index.ts';
@@ -195,13 +197,30 @@ export class MentionsService extends Context.Service<
         const handed = Effect.sync(() => replyIn(readJsonLoose(file(m.mentionId))) !== '');
         let waitedMs = 0;
         let lookedMs = ctx.now();
+        let backMs = 0; // when the internet was first seen back after it cut the chat's turn
+        // a turn a lost connection cut: the agent's waits say "continue" once it is back, so the chat has not ended
+        const cut = Effect.gen(function* cut() {
+          if (yield* handed) return false;
+          const runs = yield* hosted(() => chats.runs(thread));
+          if (!networkError(runs.error) || ctx.now() - runs.ended >= OFFLINE_LIMIT_MS) return false;
+          if (!(yield* Effect.promise(() => network.online()))) backMs = 0;
+          else backMs ||= ctx.now();
+          return !backMs || ctx.now() - backMs < OFFLINE_GIVE_UP_MS;
+        });
         for (;;) {
           const waiting = (yield* handed) ? null : yield* hosted(() => chats.waiting(thread));
-          if (!waiting && !(yield* hosted(() => chats.running(thread)))) break;
+          let lost = false;
+          if (!waiting && !(yield* hosted(() => chats.running(thread)))) {
+            lost = yield* cut;
+            if (!lost) break;
+          }
           const moved = yield* movedOn;
           if (moved) return moved;
-          if (waiting) waitedMs += ctx.now() - lookedMs;
-          else if (ctx.now() - startedMs - waitedMs > GIVE_UP_MS) return yield* advance(m, { type: 'overdue' });
+          if (waiting || lost) waitedMs += ctx.now() - lookedMs;
+          else if (ctx.now() - startedMs - waitedMs > GIVE_UP_MS) {
+            if (yield* Effect.promise(() => network.online())) return yield* advance(m, { type: 'overdue' });
+            waitedMs = ctx.now() - startedMs; // time offline is no time at work
+          }
           lookedMs = ctx.now();
           yield* stopping.pause(host.stopped, host.pollMs);
         }

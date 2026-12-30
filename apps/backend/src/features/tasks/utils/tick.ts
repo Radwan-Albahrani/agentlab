@@ -20,7 +20,16 @@ import { howToAnswer, questionText, reply, stepShown, workingLine } from './prog
 import type { Json, Task } from './shapes.ts';
 import { confirmRunning, stopClock } from './thinking-clock.ts';
 import { keyOf, reviewOf } from './state.ts';
-import { endClosed, heldLine, holdForLimit, holdForSignIn, retryTransient, sayLine, unpause } from './waits.ts';
+import {
+  endClosed,
+  heldLine,
+  holdForLimit,
+  holdForOffline,
+  holdForSignIn,
+  retryTransient,
+  sayLine,
+  unpause,
+} from './waits.ts';
 
 export const LINE_STALE_MS = 5 * MINUTE_MS; // how long a turn's line may stand unchanged before the watchdog says what is going on
 
@@ -126,6 +135,7 @@ export async function tick(task: Task): Promise<void> {
   if (handingOn(task, s, at) || awaitingRun(machine.nudgedAt(task) || undefined, s, at)) return;
   if (await restarting(task, s, at)) return;
   if (await holdForSignIn(task, s, at)) return;
+  if (await holdForOffline(task, s, at)) return; // before the limit's look, which ends any other pause
   if ((await holdForLimit(task, s, at)) || (await retryTransient(task, s, at))) return;
   if (await held(task)) return; // what the agent sent goes out before its last words
   if (nudge.needed(task, s)) {

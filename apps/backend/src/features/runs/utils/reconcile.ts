@@ -5,7 +5,9 @@
 // look again soon, never a move.
 import { join } from 'node:path';
 import { Effect } from 'effect';
+import { OFFLINE_GIVE_UP_MS, OFFLINE_LIMIT_MS } from '@agentlab/core/passing';
 import { MINUTE_MS } from '@agentlab/platform/utils/time';
+import { network, networkError } from '@/core/utils/network.ts';
 import { CONTINUES, haltOf, needsOk, stageOf, stuckOf, type PipelineEvent } from '@/features/runs/machine.ts';
 import { askedStronger, coveredBy, readPlan, readReview, readWork } from './handoff.ts';
 import { follow, observed, restoreTurn, saveTurn } from '@/features/runs/turn.machine.ts';
@@ -426,6 +428,22 @@ function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
       fileThere || ['question', 'limit', 'restart'].includes(saw.waiting?.kind ?? '') ? null : saw.waiting;
     yield* waits(runId, run, waiting);
     if (waiting) return d.pollMs;
+    if (ranSince && turn.value === 'failed' && !fileThere) {
+      // a turn a lost connection cut: the agent's waits say "continue" once it is back, so nothing is missing yet
+      const failed = yield* t3.runs(thread);
+      if (networkError(failed.error) && now - failed.ended < OFFLINE_LIMIT_MS) {
+        const online = yield* Effect.promise(() => network.online());
+        const seenBack = run.facts.cut.run === turn.context.run ? run.facts.cut.backMs : 0;
+        const backMs = online ? seenBack || now : 0;
+        if (!online || now - backMs < OFFLINE_GIVE_UP_MS) {
+          yield* patch(runId, (f) => {
+            f.cut = { run: turn.context.run, backMs };
+            f.activeMs = now;
+          }).pipe(Effect.ignore);
+          return d.pollMs;
+        }
+      }
+    }
     if (ranSince) {
       yield* handedOver(d, runId, run, thread, turn.context.run, saw.worktree);
       return d.pollMs;
@@ -439,6 +457,12 @@ function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
         return d.pollMs;
       }
       if (now - Math.max(run.facts.activeMs, saw.activity) >= d.stallMs) {
+        if (!(yield* Effect.promise(() => network.online()))) {
+          yield* patch(runId, (f) => {
+            f.activeMs = now; // time offline is no quiet time
+          }).pipe(Effect.ignore);
+          return d.pollMs;
+        }
         const text = holdText('quiet', stage, d.stallMs);
         const chat = stage === 'reviewing' ? 'the review chat' : 'the chat';
         yield* event({ type: 'stalled', why: 'quiet' }, { detail: text, ask: { kind: 'stalled', text } }, (f) => {
@@ -798,7 +822,13 @@ function companionReview(d: PipelineDeps, runId: string, run: Loaded, limit: num
           ? now - row.createdMs >= d.pickupMs &&
             `the companion did not pick it up within ${Math.round(d.pickupMs / MINUTE_MS)} minutes`
           : !fresh && now - heard - held >= d.companionWaitMs && 'no answer from the companion';
-      if (!late) {
+      // time offline is no answer's wait: its clock starts over once the internet is back
+      const offline = Boolean(late) && !(yield* Effect.promise(() => network.online()));
+      if (offline)
+        yield* patch(runId, (f) => {
+          f.limitHeldMs = now - heard;
+        }).pipe(Effect.ignore);
+      if (!late || offline) {
         yield* stageWait(runId, run, usage(limit) ?? fresh);
         return d.pollMs;
       }

@@ -4,7 +4,7 @@
 // did not go with nothing since to the same person.
 import type { PHASES } from '@agentlab/core/companion-model';
 import { DAY_MS } from '@agentlab/platform/utils/time';
-import { openCompanionDb } from '@agentlab/platform/companion';
+import { CHANNEL_AWAY, openCompanionDb } from '@agentlab/platform/companion';
 import { messages } from '@agentlab/platform/companion/tables';
 import { afterAll, expect, test } from 'bun:test';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
@@ -30,8 +30,11 @@ interface Row {
   phase: Phase;
   ended?: number; // how long ago it ended
   waiting?: boolean; // an item of its ledger waits on the owner
-  sent?: { ok: boolean; ago: number; to?: string }[]; // the messages of it, oldest first
+  sent?: { ok: boolean; ago: number; to?: string; why?: string }[]; // the messages of it, oldest first
+  pausedWhy?: 'slot' | 'offline';
 }
+
+const AWAY = { ok: false, ago: DAY_MS, why: CHANNEL_AWAY };
 
 const ROWS: Row[] = [
   { id: 'working', phase: 'working' },
@@ -64,6 +67,11 @@ const ROWS: Row[] = [
     ],
   },
   { id: 'refused_long_ago', phase: 'answered', sent: [{ ok: false, ago: FAILED_FOR_MS + DAY_MS }] },
+  { id: 'held_for_a_slot', phase: 'paused', pausedWhy: 'slot' },
+  { id: 'held_for_the_internet', phase: 'paused', pausedWhy: 'offline' },
+  { id: 'away_then_working', phase: 'working', sent: [AWAY] },
+  { id: 'away_then_held', phase: 'paused', pausedWhy: 'slot', sent: [AWAY] },
+  { id: 'away_and_done', phase: 'answered', sent: [AWAY] },
 ];
 
 let made = 0;
@@ -83,6 +91,7 @@ function both(): { sql: string[]; cases: string[]; record: string[] } {
           status: 'working',
           party: 'colleague',
           phase: r.phase,
+          pausedWhy: r.pausedWhy ?? null,
           createdMs: NOW - 10 * DAY_MS,
           updatedMs: NOW,
           endedMs: r.ended === undefined ? null : NOW - r.ended,
@@ -116,7 +125,7 @@ function both(): { sql: string[]; cases: string[]; record: string[] } {
             channel: null,
             ts: null,
             thread: null,
-            why: m.ok ? '' : 'not_in_channel',
+            why: m.ok ? '' : (m.why ?? 'not_in_channel'),
           })
           .run();
       }
@@ -136,12 +145,18 @@ function both(): { sql: string[]; cases: string[]; record: string[] } {
       .map((t) => t.id)
       .toSorted();
     const record = ROWS.filter((r) => {
+      const goesOn = r.phase === 'working' || r.pausedWhy !== undefined;
       const unsent = (r.sent ?? []).some(
         (m, i, all) =>
-          !m.ok && !all.slice(i + 1).some((n) => n.ok && (n.to ?? 'Ali') === (m.to ?? 'Ali')) && m.ago <= FAILED_FOR_MS,
+          !m.ok &&
+          !(m.why === CHANNEL_AWAY && goesOn) &&
+          !all.slice(i + 1).some((n) => n.ok && (n.to ?? 'Ali') === (m.to ?? 'Ali')) &&
+          m.ago <= FAILED_FOR_MS,
       );
       const facts = { ended: r.ended === undefined ? null : NOW - r.ended, waiting: r.waiting === true, unsent };
-      return needsYou(view({ kind: 'task', via: '', case: null, party: 'colleague', phase: r.phase }), facts, NOW);
+      const paused = r.pausedWhy ?? null;
+      const seen = { kind: 'task', via: '', case: null, party: 'colleague', phase: r.phase, pausedWhy: paused };
+      return needsYou(view(seen), facts, NOW);
     })
       .map((r) => r.id)
       .toSorted();
@@ -199,6 +214,7 @@ test('a conversation needs the owner while it waits, stalls, or failed within th
       'item_waiting',
       'refused',
       'refused_then_sent_to_another',
+      'away_and_done',
     ].toSorted(),
   );
 });
