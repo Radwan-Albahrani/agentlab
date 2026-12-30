@@ -275,6 +275,7 @@ describe.skipIf(!socket)('build runs', () => {
   });
 
   test('a second build waits its turn, and can be cancelled while it waits', async () => {
+    fake.cfg.builds.runs_at_once = 1;
     await cli(['run', 'one', '--detach', '--', 'make']).code;
     await until(() => state('one').state === 'running');
     await cli(['run', 'two', '--detach', '--', 'make']).code;
