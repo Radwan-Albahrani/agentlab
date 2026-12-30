@@ -1,5 +1,6 @@
 // The hub's Accounts page buttons: each action names a sign-in, a connector, a switch (code mode, claude.ai connectors,
-// the code index) or a pool account.
+// the code index, protected main copies) or a pool account.
+import { writeSetting } from '@/features/agent-settings/index.ts';
 import { codeindex } from '@/features/code-index/index.ts';
 import { claudeai, codemode, connectors } from '@/features/connectors/index.ts';
 import type { Ctx } from '@/core/agent-ctx.ts';
@@ -19,6 +20,11 @@ export async function act(ctx: Ctx, signIns: signin.SignIns, body: Record<string
   if (action === 'code-mode') return codemode.turn(ctx, Boolean(body['on']));
   if (action === 'claudeai-connectors') return claudeai.turn(ctx, Boolean(body['on']));
   if (action === 'code-index') return codeindex.turn(ctx, Boolean(body['on']));
+  // read by agent-main-guard and the keep-main job; nothing to apply
+  if (action === 'protect-main') {
+    writeSetting(ctx.paths.settings, 'protect_main', Boolean(body['on']));
+    return '';
+  }
   if (action === 'token' && target === 'github') return signin.saveGithubToken(ctx, signIns, text('token'));
   try {
     if (action.startsWith('pool-')) return await pool.act(ctx, action, target, text);

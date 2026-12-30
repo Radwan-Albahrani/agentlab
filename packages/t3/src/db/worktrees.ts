@@ -143,13 +143,9 @@ export function worktrees(db: T3, now: number = Date.now()): Effect.Effect<Map<s
   });
 }
 
-// worktrees(), only for the worktrees a chat and its workers (at any depth) use.
-export function chatWorktrees(
-  db: T3,
-  thread: string,
-  now: number = Date.now(),
-): Effect.Effect<Map<string, WorktreeUse>, T3DbError> {
-  return Effect.gen(function* chatWorktrees() {
+// A chat and the chats it started, at any depth.
+export function chatAndWorkers(db: T3, thread: string): Effect.Effect<Set<string>, T3DbError> {
+  return Effect.gen(function* chatAndWorkers() {
     const chats = new Set([thread]);
     let fresh = [thread];
     while (fresh.length) {
@@ -159,6 +155,18 @@ export function chatWorktrees(
       fresh = found.map((r) => r.thread).filter((t) => !chats.has(t));
       for (const t of fresh) chats.add(t);
     }
+    return chats;
+  });
+}
+
+// worktrees(), only for the worktrees a chat and its workers (at any depth) use.
+export function chatWorktrees(
+  db: T3,
+  thread: string,
+  now: number = Date.now(),
+): Effect.Effect<Map<string, WorktreeUse>, T3DbError> {
+  return Effect.gen(function* chatWorktrees() {
+    const chats = yield* chatAndWorkers(db, thread);
     const paths = new Set(
       (yield* query(() =>
         db

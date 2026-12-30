@@ -22,6 +22,15 @@ type = "command"
 command = "/usr/local/bin/review-guard"
 timeout = 10
 
+# A main copy of a repository is read only: chats edit in worktrees.
+[[hooks.PreToolUse]]
+matcher = "^apply_patch$"
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "/usr/local/bin/agent-main-guard hook"
+timeout = 5
+
 # A pull request T3 opened that builds on another one becomes a real stack, and the model is told.
 [[hooks.PostToolUse]]
 matcher = "^mcp__t3-code__pull_request_create$"

@@ -5,13 +5,15 @@
 import { existsSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import type { SafeFolder } from '@agentlab/platform/files/safe';
+import { T3_TREES, WORKSPACE_TREES, worktreesDirectory } from '@agentlab/platform/files/worktrees-dir';
 import { runtime } from '@agentlab/core/runtime';
 import { Context, Effect, Layer } from 'effect';
 import { askAccounts } from '@/core/accounts-client.ts';
 import { HostContext, type Host } from '@/core/host-context.ts';
 import { DAY_MS, HOUR_MS } from '@agentlab/platform/utils/time';
-import { inMs, T3_TREES } from './utils/hostagent.ts';
+import { inMs } from './utils/hostagent.ts';
 import { ORPHAN_DAYS, SCRATCH_DAYS, SETTLED_HOURS, TURBO_DAYS } from './utils/janitor.ts';
+import { belowRoot, HOME, inAgent, listed, PLACES, REPO_DEPTH } from './utils/trees.ts';
 import { CleanupWalkService, type Walk } from './walk.service.ts';
 
 type Done = Map<string, number | null> | undefined;
@@ -89,6 +91,48 @@ export class CleanupScanService extends Context.Service<CleanupScanService, Clea
         }
       });
 
+    // [on the host, in the agent] of every worktree the repositories in the agent's workspace and home list, wherever it is
+    const listedTrees = (root: string): [string, string][] => {
+      const trees: [string, string][] = [];
+      const read = (folder: SafeFolder, repo: string): void => {
+        using admins = walk.open(folder, '.git/worktrees');
+        for (const e of admins?.entries() ?? []) {
+          if (!admins || !e.dir) continue;
+          using admin = walk.open(admins, e.name);
+          const tree = listed(`${repo}/.git/worktrees/${e.name}`, admin?.read('gitdir') ?? '');
+          const below = tree === undefined ? undefined : belowRoot(tree);
+          if (tree === undefined || below === undefined) continue;
+          using there = walk.open(root, below);
+          if (there?.isFile('.git')) trees.push([join(root, below), tree]);
+        }
+      };
+      const visit = (folder: SafeFolder, inside: string, depth: number): void => {
+        read(folder, inside);
+        // not into a repository (its own folders), except the workspace and home themselves
+        if (depth >= REPO_DEPTH || (depth > 0 && folder.exists('.git'))) return;
+        for (const e of folder.entries()) {
+          if (!e.dir || e.name.startsWith('.') || e.name === 'node_modules') continue;
+          using sub = walk.open(folder, e.name);
+          if (sub) visit(sub, `${inside}/${e.name}`, depth + 1);
+        }
+      };
+      for (const place of PLACES) {
+        using folder = walk.open(root, place);
+        if (folder) visit(folder, inAgent(place, ''), 0);
+      }
+      return trees;
+    };
+
+    // where the agent's T3 makes worktrees now, when that is a folder of its own
+    const chosen = (root: string): [string, string][] => {
+      using userdata = walk.open(root, 'home/.t3/userdata');
+      const inside = worktreesDirectory(userdata?.readJson('settings.json'), HOME);
+      const below = belowRoot(inside);
+      if (below === undefined || inside === WORKSPACE_TREES || inside === `${HOME}/${T3_TREES}`) return [];
+      using folder = walk.open(root, below); // a link on the way: not walked
+      return folder ? [[join(root, below), inside]] : [];
+    };
+
     const idleWorktrees: CleanupScan['idleWorktrees'] = (
       agentId,
       cid,
@@ -101,10 +145,12 @@ export class CleanupScanService extends Context.Service<CleanupScanService, Clea
       Effect.gen(function* looking() {
         const doneSince = yield* ask;
         if (!doneSince) return [];
-        // [on the host, in the agent]: the agent's T3 makes its worktrees in the workspace, a T3 on its defaults in its home
+        // [on the host, in the agent]: the worktrees folders agentlab and T3 use; what their repositories forgot is only
+        // found here, and a thread's folder of several repos
         const places = [
-          [`${root}/workspace/worktrees`, '/workspace/worktrees'],
-          [`${root}/home/${T3_TREES}`, `/home/agent/${T3_TREES}`],
+          [`${root}/workspace/worktrees`, WORKSPACE_TREES],
+          [`${root}/home/${T3_TREES}`, `${HOME}/${T3_TREES}`],
+          ...chosen(root),
         ] as const;
         // [path, agent-side path, thread folder]: T3 makes <repo>/<name>, or <project>/<thread>/<repo> for a project of
         // several repos (the thread folder then holds one worktree per repo); a chat's own `git worktree add` may make <name>
@@ -124,6 +170,8 @@ export class CleanupScanService extends Context.Service<CleanupScanService, Clea
             }
           }
         }
+        const walked = new Set(found.map(([, wt]) => wt));
+        for (const [path, wt] of listedTrees(root)) if (!walked.has(wt)) found.push([path, wt]);
         const out: string[] = [];
         for (const [path, wt, thread] of found) {
           // A chat records the one repo it works in; the thread's other repos have no chat of their own and follow it.

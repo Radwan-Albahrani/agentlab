@@ -148,6 +148,14 @@ function AccountsView({ agent, d, ai }: { agent: string; d: AccountsPage; ai: st
           onCheckedChange={(on) => void act({ action: 'claudeai-connectors', on })}
         />
       </Group>
+      <Group footer="Chats edit only in worktrees, and each repository’s main copy stays on its main branch and current.">
+        <SwitchRow
+          icon={<GlyphTile icon="lock" />}
+          title="Protect main"
+          checked={d.protectMain}
+          onCheckedChange={(on) => void act({ action: 'protect-main', on })}
+        />
+      </Group>
       <Group footer="Chats ask an index of your T3 projects’ code where things are, instead of reading files to find out. It stays on this agent and never goes into a repository.">
         <SwitchRow
           icon={<GlyphTile icon="search" />}

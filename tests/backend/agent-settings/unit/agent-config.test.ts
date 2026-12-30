@@ -247,6 +247,33 @@ test("Claude Code keeps its chats, unless the owner set their own days or the fi
   }
 });
 
+test("T3 is told where worktrees go, unless the person chose a folder or the file isn't JSON", () => {
+  const home = mkdtempSync(join(tmpdir(), 'trees-'));
+  const folder = join(home, 'trees');
+  const path = join(home, '.t3', 'userdata', 'settings.json');
+  const chosen = (before?: string): string => {
+    if (before !== undefined) writeFileSync(path, before);
+    Effect.runSync(config.chooseWorktrees(home, folder).pipe(Effect.ignore));
+    return readFileSync(path, 'utf8');
+  };
+  try {
+    expect(JSON.parse(chosen())).toEqual({ worktreesDirectory: folder }); // a fresh agent, T3 not started yet
+    expect(existsSync(folder)).toBe(true);
+    expect(JSON.parse(chosen('{"theme":"dark","worktreesDirectory":""}'))).toEqual({
+      theme: 'dark',
+      worktreesDirectory: folder,
+    });
+    for (const theirs of [
+      '{"worktreesDirectory":"/srv/mine"}',
+      '{"worktreesDirectory":"","previousWorktreesDirectories":["/workspace/worktrees"]}', // back to T3's default
+      '{broken',
+    ])
+      expect(chosen(theirs)).toBe(theirs);
+  } finally {
+    rmSync(home, { recursive: true });
+  }
+});
+
 test("rtk's config has the Pro hint and telemetry off, and the owner's other settings stay", () => {
   const fresh = toml(rtkConfig(''));
   expect(fresh).toEqual({ display: { pro_hint: false }, telemetry: { enabled: false } });

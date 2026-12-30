@@ -19,11 +19,13 @@ import {
   statSync,
   utimesSync,
 } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { mkdir, rename, rm, symlink, writeFile } from '@agentlab/platform/files/fs';
 import { writeErr } from '@agentlab/platform/io/stdio';
 import { HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
+import { readSettings, SETTINGS } from '@/features/agent-settings/index.ts';
 import { ToolboxBaseService } from './base.service.ts';
 import { ToolboxFailed } from './errors.ts';
 import { NOT_MAIN } from './utils/base.ts';
@@ -34,6 +36,7 @@ import {
   isRoot,
   KEPT,
   KEPT_MOST,
+  MADE_BY,
   SKIP,
   worktreePaths,
   type Deps,
@@ -62,6 +65,9 @@ const defaults = (): Options => ({
   // AGENT_GIT_SHELL: what the RTK wrapper leaves of AGENT_TOOL_SHELL (image/rtk-shims/rtk-shim)
   agent: process.env['AGENT_TOOL_SHELL'] === '1' || process.env['AGENT_GIT_SHELL'] === '1',
   fetchMs: 5000,
+  quietMs: 24 * HOUR_MS,
+  protect: readSettings(join(homedir(), SETTINGS))['protect_main'] !== false,
+  chat: process.env['T3CODE_THREAD_ID'] ?? '',
 });
 
 // A kept copy's folder of packages: kept as `<copy>/<its place in the list>`.
@@ -394,13 +400,18 @@ export class ToolboxWorktreeService extends Context.Service<
         const repo = opts.cwd;
         const args = yield* bases.addArgs(given);
         const real = (extra: string[]) => spawned([opts.git, 'worktree', 'add', ...extra, ...args], repo, false);
-        if (args.includes('--no-checkout')) return (yield* real([])).code;
+        const theirs = args.includes('--no-checkout');
         const before = yield* worktrees(repo);
-        const made = yield* real(['--no-checkout']);
+        const made = yield* real(theirs ? [] : ['--no-checkout']);
         if (made.code) return made.code;
         const added = [...(yield* worktrees(repo))].filter((w) => !before.has(w)).toSorted();
         const path = added[0];
         if (added.length !== 1 || path === undefined) return 0;
+        if (opts.agent && opts.chat) {
+          const gitdir = yield* git('-C', path, 'rev-parse', '--absolute-git-dir');
+          yield* Effect.ignore(writeFile(join(gitdir, MADE_BY), opts.chat));
+        }
+        if (theirs) return 0;
         const main = yield* mainCheckout(repo);
         const whole =
           realpathSync(main) !== realpathSync(path) &&
@@ -507,6 +518,7 @@ export class ToolboxWorktreeService extends Context.Service<
     // Every main checkout of the workspace brought up to its origin's default branch.
     const follow = (workspace: string) =>
       Effect.gen(function* following() {
+        if (!opts.protect) return 0;
         for (const cwd of yield* Effect.sync(() => checkouts(workspace, 1))) {
           yield* ToolboxBaseService.make({ ...opts, cwd }).follow;
         }

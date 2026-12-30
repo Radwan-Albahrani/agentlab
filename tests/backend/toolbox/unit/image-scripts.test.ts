@@ -535,6 +535,7 @@ test('the policy and Codex config put the RTK wrappers on the tool shells only, 
   expect(settings.hooks['PreToolUse']?.map((h) => h.matcher)).toEqual([
     '^(Agent|Task|TeamCreate)$',
     '^(Bash|mcp__.*)$',
+    '^(Edit|MultiEdit|Write|NotebookEdit)$',
   ]);
   expect(JSON.stringify(settings)).not.toContain('rtk');
   const start = settings.hooks['SessionStart']?.[0]?.hooks[0]?.command ?? '';

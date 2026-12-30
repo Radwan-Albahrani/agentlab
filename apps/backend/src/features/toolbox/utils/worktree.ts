@@ -10,8 +10,12 @@ export interface Options extends BaseOptions {
   subvolume: string[]; // makes a btrfs subvolume; fails on any other disk
   snapshot: string[]; // makes a new subvolume holding what another one holds, at once whatever its size
   keepLater: (checkout: string) => Effect.Effect<void>; // keeps this checkout's packages for the next worktree, after this command
-  proc: string; // the system's processes, /proc
+  protect: boolean; // the owner's "Protect main": off, `follow` leaves every checkout alone
+  chat: string; // the chat asking (T3CODE_THREAD_ID), '' outside one: a worktree it makes is noted as its own
 }
+
+// In a worktree's own git folder: the chat that made it by hand, so a finished review takes it along.
+export const MADE_BY = 'agentlab-chat';
 
 const MANAGER = /^(bun|npm|pnpm|yarn)(-cli)?(\.c?js)?$/;
 const WRITES = new Set([

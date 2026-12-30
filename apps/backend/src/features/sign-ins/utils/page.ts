@@ -3,7 +3,7 @@ import type { Page } from '@agentlab/core/accounts';
 import { wireSeconds, wireSecondsOrNull } from '@agentlab/core/wire-time';
 import type { Queue } from 'bullmq';
 import type { Ctx } from '@/core/agent-ctx.ts';
-import { envfile } from '@/features/agent-settings/index.ts';
+import { envfile, readSettings } from '@/features/agent-settings/index.ts';
 import { status as codeIndexStatus } from '@/features/code-index/index.ts';
 import { claudeai, codemode, connectors, type SigninState } from '@/features/connectors/index.ts';
 import { browserUp } from '@/core/browser.ts';
@@ -83,6 +83,7 @@ export async function page(
     browserUp: await browserUp(),
     codeMode: codemode.on(ctx),
     claudeaiConnectors: claudeai.on(ctx),
+    protectMain: readSettings(ctx.paths.settings)['protect_main'] !== false,
     codeIndex: codeIndexToWire(await codeIndexStatus(ctx, indexQueue)),
   };
 }

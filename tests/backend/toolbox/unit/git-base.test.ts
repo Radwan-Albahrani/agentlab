@@ -1,9 +1,20 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { lockTree } from '@agentlab/platform/files/tree-lock';
+import { DAY_MS } from '@agentlab/platform/utils/time';
 import { ToolboxWorktreeService } from '#backend/src/features/toolbox/worktree.service.ts';
 import type { Options } from '#backend/src/features/toolbox/utils/worktree.ts';
 
@@ -49,6 +60,9 @@ const opts = (more: Partial<Options> = {}): Options => ({
   err: (t) => errors.push(t),
   proc: join(tmp, 'proc'),
   agent: false,
+  chat: '',
+  protect: true,
+  quietMs: 0,
   fetchMs: 5000,
   ...more,
 });
@@ -80,6 +94,14 @@ beforeEach(() => {
 });
 afterEach(() => {
   rmSync(tmp, { recursive: true, force: true });
+});
+
+test('a worktree a chat makes by hand is noted as its own, one T3 or a person makes is not', () => {
+  const mark = (name: string) => join(repo, '.git', 'worktrees', name, 'agentlab-chat');
+  topic(undefined, { agent: true, chat: 'chat-1' }, 'mine');
+  topic(undefined, { agent: false, chat: 'chat-1' }, 'theirs');
+  expect(readFileSync(mark('mine'), 'utf8')).toBe('chat-1');
+  expect(existsSync(mark('theirs'))).toBe(false);
 });
 
 describe('a new branch from an old main', () => {
@@ -210,6 +232,63 @@ describe('a main checkout left on another branch', () => {
     const local = commit(repo, 'unpushed');
     expect(topic('feat/x', {}, 'a')).toBe(local);
     expect(topic(undefined, {}, 'b')).toBe(local);
+  });
+
+  const follow = (more: Partial<Options> = {}) => {
+    expect(run(['follow', tmp], more)).toBe(0);
+  };
+  const on = () => git(repo, 'branch', '--show-current');
+
+  test('goes back to main and up to origin when nothing there can be lost, and keeps the branch', () => {
+    follow();
+    expect([on(), rev(repo)]).toEqual(['main', latest]);
+    expect(rev(repo, 'feat/x')).toBe(stale);
+    expect(errors.join('')).toContain(`${repo} was left on feat/x: back on main`);
+  });
+
+  test.each([
+    [
+      'an edited file',
+      () => {
+        writeFileSync(join(repo, 'one'), 'edited');
+      },
+    ],
+    [
+      'an untracked file',
+      () => {
+        writeFileSync(join(repo, 'new'), 'x');
+      },
+    ],
+    [
+      'a commit on no remote',
+      () => {
+        commit(repo, 'unpushed');
+      },
+    ],
+    [
+      'a merge under way',
+      () => {
+        writeFileSync(join(repo, '.git', 'MERGE_HEAD'), `${stale}\n`);
+      },
+    ],
+    [
+      'somebody working in it',
+      () => {
+        mkdirSync(join(tmp, 'proc', '77'), { recursive: true });
+        symlinkSync(join(repo, 'src'), join(tmp, 'proc', '77', 'cwd'));
+      },
+    ],
+  ])('stays with %s', (_, make) => {
+    make();
+    follow();
+    expect(on()).toBe('feat/x');
+  });
+
+  test('stays while its HEAD moved within a day, and while the setting is off', () => {
+    follow({ protect: false });
+    expect([on(), rev(repo, 'refs/heads/main')]).toEqual(['feat/x', first]);
+    follow({ quietMs: DAY_MS });
+    expect([on(), rev(repo, 'refs/heads/main')]).toEqual(['feat/x', latest]); // main itself still follows
   });
 });
 

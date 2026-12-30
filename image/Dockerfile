@@ -170,6 +170,7 @@ RUN ln -s pgrep /usr/local/bin/pkill
 COPY --chmod=644 image/qa-server.ts image/qa-connect.ts image/qa-shots.ts image/qa-plan.ts image/qa-page.ts image/qa-check.ts image/qa-clock.ts image/qa-sizes.ts image/phone-room.ts /usr/local/lib/agentlab/
 # helpers go through T3 threads (tracked and shown in T3), not the built-in subagent tools of Claude Code and Codex
 COPY --chmod=755 image/use-t3-threads /usr/local/bin/
+COPY --chmod=755 image/agent-main-guard /usr/local/bin/
 # one RTK wrapper per command rtk filters, first on PATH in the agents' own tool shells only (image/load-env.sh)
 COPY --chmod=755 image/rtk-shims/rtk-shim image/rtk-shims/commands /usr/local/lib/agent-rtk/
 # Every launch of Chrome (the browser tool's, an agent's own Playwright script's) goes through image/chrome-gpu.

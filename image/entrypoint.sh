@@ -30,6 +30,7 @@ install -d -m 0700 "${HOME}/.local/state/agent/queue"
 wait_for_final_network
 install_missing_tools
 register_browser_tool
+agent-config worktrees  # before notes, which name the folder
 agent-config notes "${AGENT_ID:?set by the compose file}"
 agent-config skills
 agent-config rtk

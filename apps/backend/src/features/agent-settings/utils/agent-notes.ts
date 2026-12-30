@@ -21,6 +21,7 @@ export const USAGE = `usage:
   agent-config codex <config.toml> <command>   register the browser tool in Codex's config
   agent-config notes <agent id>                environment notes for the agents
   agent-config chats                           Claude Code leaves its old chats' files to agentlab's cleanup
+  agent-config worktrees                       T3 makes worktrees in the workspace, unless the person chose a folder
   agent-config rtk                             rtk's config (Pro hint and telemetry off); drops the old Codex hook
   agent-config skills                          install our skills for Claude Code and Codex
 `;

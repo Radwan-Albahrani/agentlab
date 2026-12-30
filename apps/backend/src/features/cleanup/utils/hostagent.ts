@@ -7,7 +7,7 @@ import type { Effect } from 'effect';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 
 export const IDLE_DAYS = 7;
-export const T3_TREES = '.t3/worktrees'; // in the home: <project>/<name>
+export { T3_TREES } from '@agentlab/platform/files/worktrees-dir'; // in the home: <project>/<name>
 
 // An agent's worktree use with its times in epoch ms: the agent's Accounts app answers in epoch seconds.
 export function inMs(use: WorktreeUse): WorktreeUse {

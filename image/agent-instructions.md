@@ -199,7 +199,10 @@ alone and read back as a result, and keep your own context for the thinking that
 - For parallel work on a repository, use worktrees, never full copies or fresh clones: a copy brings its own
   `node_modules` and build caches (gigabytes each). Let T3 make them: a child thread with `delegate_task` and isolation
   `worktree`, or `t3 thread start --worktree <base> --branch <name>`. Only without T3 make one by hand
-  (`git worktree add /workspace/worktrees/<repo>/<name> <branch>`) and remove it when you are done (`git worktree remove`).
+  (`git worktree add {{WORKTREES}}/<repo>/<name> <branch>`; anywhere else is refused) and remove it when you are done
+  (`git worktree remove`).
+- A repository's main copy in the workspace stays on its default branch and read only (edits and commits there are
+  refused): change files in a worktree, of a repository you cloned too.
 - A new worktree already has its `node_modules`: don't install first, only if something is missing or you changed deps.
 - Run `git worktree prune` only from inside this container, never with the repository opened from another path.
 
@@ -210,7 +213,8 @@ alone and read back as a result, and keep your own context for the thinking that
 <!-- /no-gpu -->
 
 - Put a task's scratch files (renders, downloads, clones, QA runs) in `~/work/<task>`, never in a new folder directly in
-  your home, which your owner browses. Delete what you no longer need from it when the task ends.
+  your home, which your owner browses. Delete what you no longer need from it when the task ends. A worktree is not a
+  scratch file: it goes in `{{WORKTREES}}`.
 
 ### Worktrees
 

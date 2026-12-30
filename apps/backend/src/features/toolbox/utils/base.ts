@@ -5,6 +5,8 @@ export interface BaseOptions {
   err: (text: string) => void;
   agent: boolean; // an agent's own shell asks, not T3: a commit or branch it names is one it chose
   fetchMs: number; // the longest the one fetch of the default branch may take
+  proc: string; // the system's processes, /proc
+  quietMs: number; // how long a main checkout's HEAD must have stayed put before it goes back to the default branch
 }
 
 export interface Listed {
