@@ -55,6 +55,26 @@ export interface Action {
   unsigned?: string | undefined; // why that press carries no approval (the service's key isn't installed)
 }
 
+// Someone's choice on a poll the transport posted: all they have picked now, none when they took their vote back.
+export interface Vote {
+  channel: string;
+  ts: string; // the poll's message
+  user: string;
+  picks: string[]; // the SHA-256 (hex) of each picked option's text
+}
+
+export type OnVote = (v: Vote) => Promise<void> | void;
+
+// A transport whose app has polls of its own (WhatsApp): it posts one and hands on the votes.
+export interface PollingTransport extends Transport {
+  sendPoll(channel: string, question: string, options: readonly string[], multiple: boolean): Promise<string | null>;
+  onVote(handler: OnVote): void;
+}
+
+export function hasPolls(t: Transport): t is PollingTransport {
+  return typeof (t as Partial<PollingTransport>).sendPoll === 'function';
+}
+
 // A message read back from the app, anyone's, the bot's own too.
 export interface ThreadMessage {
   ts: string;

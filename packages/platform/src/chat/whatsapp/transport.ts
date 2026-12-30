@@ -66,9 +66,12 @@ import type {
   OnAction,
   OnChange,
   OnMessage,
+  OnVote,
   Person,
+  PollingTransport,
   PostOptions,
   Problem,
+  Vote,
   WebhookTransport,
 } from '../contract.ts';
 import type { Logger } from '../../log/index.ts';
@@ -140,8 +143,10 @@ export interface Hold {
 // called it; last: the newest ts minted (a ts, in seconds: see mint()); hold: what WhatsApp did to the account;
 // timelock: {until}; names: {JID: the name WhatsApp showed}; heard: the newest message time GOWA told it of (a replay
 // starts there); commands: {1:1 chat: when the owner last sent /allow or /deny}; opened: {1:1 chat: when openDm last
-// opened it for a message the owner asked for}; lids: {hidden id: the number WhatsApp showed it with}
+// opened it for a message the owner asked for}; lids: {hidden id: the number WhatsApp showed it with}; voters: {JID:
+// the name WhatsApp showed with their vote} (only for naming them: a voter is no contact)
 export interface Meta {
+  voters: Record<string, string>;
   owner: string;
   owner_lid: string;
   calls: Record<string, number>;
@@ -254,12 +259,13 @@ function fresh(): { meta: Meta; status: WhatsappTransport['status'] } {
       commands: {},
       opened: {},
       lids: {},
+      voters: {},
     },
     status: { okAt: 0, upSince: 0, connected: false, loggedIn: false, error: '' },
   };
 }
 
-export class WhatsappTransport implements WebhookTransport {
+export class WhatsappTransport implements WebhookTransport, PollingTransport {
   readonly ctx: ChannelContext;
   private readonly log: Logger;
   readonly APP = 'WhatsApp' as const;
@@ -303,6 +309,8 @@ export class WhatsappTransport implements WebhookTransport {
   linking = { gen: 0, until: 0 }; // the hub's link ask under way
   due = new Map<string, Due>(); // a thinking line's ts -> the owner's call's status, not sent yet
   handlers: OnMessage[] = [];
+  voteHandlers: OnVote[] = [];
+  private undecrypted = new Set<string>(); // polls with a vote that could not be read, logged once
   readonly actions: [Matcher, OnAction][] = [];
   badSignatures = 0;
   dirty = new Set<string>(); // 'meta', 'ids' or a chat whose log changed
@@ -359,6 +367,7 @@ export class WhatsappTransport implements WebhookTransport {
     this.index = new Map();
     this.sent = [];
     this.seen = [];
+    this.undecrypted = new Set();
     this.groups = { at: 0, names: {} };
     this.contacts = { at: 0, names: {} };
     this.linking = { gen: 0, until: 0 };
@@ -741,6 +750,10 @@ export class WhatsappTransport implements WebhookTransport {
     this.handlers.push(handler);
   }
 
+  onVote(handler: OnVote): void {
+    this.voteHandlers.push(handler);
+  }
+
   // Kept for the contract: WhatsApp has no buttons, so these never fire (decisions are on the hub).
   onAction(matcher: Matcher, handler: OnAction): void {
     this.actions.push([matcher, handler]);
@@ -784,12 +797,45 @@ export class WhatsappTransport implements WebhookTransport {
     if (kind === 'message') {
       // a replay reads what came after the newest message it heard of
       this.meta.heard = Math.max(Number(this.meta.heard || 0), until(p['timestamp']));
-      return this.onWaMessage(p);
+      return p['poll'] ? this.onPoll(p) : this.onWaMessage(p);
     }
     if (kind === 'message.edited') return this.onEdit(p);
     if (kind === 'device.logged_out' || kind === 'device.temporary_ban' || kind === 'device.reachout_timelock')
       this.onAccount(kind, p);
     return null;
+  }
+
+  // A poll event: a vote on a poll it sent goes to the vote handlers; it is never a message or a call, and every other
+  // poll event (a creation, an edit, an added option) is nothing to it.
+  private async onPoll(p: Json): Promise<(() => Promise<void>) | null> {
+    const poll = rec(p['poll']);
+    if (poll['type'] !== 'vote') return null;
+    if (!this.meta.owner) await this.refresh();
+    const pid = str(poll['poll_id']);
+    const wid = str(p['id']);
+    const found = this.sent.includes(pid) ? [...this.index].find(([, ids]) => ids.has(pid)) : undefined;
+    if (!found || !this.meta.owner || this.seen.includes(wid)) return null;
+    const hashes = poll['selected_option_hashes'];
+    if (!Array.isArray(hashes)) {
+      if (!this.undecrypted.has(pid))
+        this.log.warn('whatsapp: a vote could not be read:', str(poll['resolution_status']) || 'no selection');
+      this.undecrypted.add(pid);
+      return null;
+    }
+    const from = this.bare(str(p['from']));
+    this.learnLid(from, str(p['from_lid']));
+    const user = p['is_from_me'] === true ? this.meta.owner : (this.meta.lids[from] ?? from);
+    if (!user) return null;
+    const shown = str(p['sender_display_name']) || str(p['from_name']);
+    if (shown && user !== this.meta.owner) this.meta.voters[user] = shown;
+    this.remember(this.seen, wid);
+    this.dirty.add('meta');
+    this.flush(true);
+    const vote: Vote = { channel: found[0], ts: found[1].get(pid) ?? '', user, picks: hashes.map(str) };
+    const handlers = [...this.voteHandlers];
+    return async () => {
+      for (const handler of handlers) await handler(vote);
+    };
   }
 
   private async deliver(msg: Message): Promise<void> {
@@ -1251,7 +1297,8 @@ export class WhatsappTransport implements WebhookTransport {
 
   // The name WhatsApp showed with their messages, else the one the owner saved for them, else their number.
   name(uid: string): string {
-    return this.meta.names[String(uid)] || this.contacts.names[String(uid)] || this.number(String(uid));
+    const id = String(uid);
+    return this.meta.names[id] || this.contacts.names[id] || this.meta.voters[id] || this.number(id);
   }
 
   // The name for the agent: never a phone number.
@@ -1626,6 +1673,23 @@ export class WhatsappTransport implements WebhookTransport {
   // -> the ts of its first message, or null. WhatsApp has no buttons: in the self chat they become one line pointing
   // to the hub, elsewhere nothing. broadcast, noteBelow and previews mean nothing here. A call's status message becomes
   // the answer when it fits (one message, not two); else it says DONE once the answer is out.
+  // WhatsApp's own poll, its question as asked: the companion says who asks in a message before it.
+  async sendPoll(
+    channel: string,
+    question: string,
+    options: readonly string[],
+    multiple: boolean,
+  ): Promise<string | null> {
+    const chat = String(channel);
+    const max_answer = multiple ? options.length : 1;
+    const got = await this.send('/send/poll', chat, { phone: chat, question, options: [...options], max_answer });
+    if (!got) return null;
+    const ts = this.sentEntry(chat, null, got, question);
+    this.flush(true);
+    this.changed(chat, ts);
+    return ts;
+  }
+
   async post(channel: string, thread: string | null, text: string, opts: PostOptions = {}): Promise<string | null> {
     const chat = String(channel);
     this.noStatusDue(chat, thread);

@@ -442,8 +442,20 @@ export function pollsAndEdits(owner: string, polls: readonly OpenPoll[], sent = 
     ' "closes": "<ISO 8601 with offset>", "multiple": <true if people may pick several>}. "text" introduces it,' +
     ` without the closing time, which ${config.NAME} shows itself; ${config.NAME} runs it (buttons, count, closing, the winner).` +
     ` The time now is ${isoMinutes()} (ISO, for "closes"); with no closing time given, pick a sensible one.` +
+    whatsappPolls() +
     editing(owner, sent) +
     pollChanges(owner, polls)
+  );
+}
+
+// What differs for a poll on WhatsApp.
+function whatsappPolls(): string {
+  if (!chat.apps().includes('whatsapp')) return '';
+  return (
+    ` On WhatsApp it is WhatsApp's own poll, with up to 12 options: for the chat you are in (a one-person chat too)` +
+    ` write "to": "thread", for one contact's chat their name. Posted, its options and its "multiple" can't change` +
+    ` (delete it and post a new one). ${config.NAME} can announce the result there only if it was called in that chat` +
+    ' in the day before closing, so unless told otherwise close it within 24 hours.'
   );
 }
 

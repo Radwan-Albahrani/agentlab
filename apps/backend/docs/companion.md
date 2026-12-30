@@ -316,6 +316,18 @@ WhatsApp transport (`whatsapp/transport.ts` in `@agentlab/platform/chat`) keeps 
   after the last message it heard and within 24 hours, oldest first, each through the same checks as live (access at
   that time, 1:1, the trigger, not handled before); a person's 24 hours count from their call.
 
+A poll on WhatsApp is WhatsApp's own (up to 12 options), in the chat it was asked in (a 1:1 chat too) or a contact's,
+with one signed line before it saying when it closes. It is the same poll as elsewhere (the hub's card, the closing
+time, the winner, the outbox's delete), with these differences:
+
+- a vote is read from the bridge's webhook and replaces the voter's earlier choice; it is never a call. One the bridge
+  can't decrypt is logged once and not counted, and votes cast while the companion's channel was not running are only
+  those the bridge delivers again;
+- WhatsApp can't lock a poll: votes after the closing time don't count. The result is a reply to the poll, by the same
+  rule on where it writes: a chat quiet for over 24 hours gets none, and the owner is told the result and why;
+- a posted poll's choices and intro can't be changed (delete it and post a new one); a new closing time is said in the
+  chat; a vote the owner adds for someone counts here, the poll in WhatsApp doesn't show it.
+
 Linking: on the hub's Channels page, the WhatsApp channel → **Show a QR code** (scan it in WhatsApp → Settings → Linked
 devices → Link a device) or **Link with a code** (on the phone itself: type the number, then the 8-character code in
 WhatsApp → Linked devices → Link a device → Link with phone number instead). The hub asks the person's channels

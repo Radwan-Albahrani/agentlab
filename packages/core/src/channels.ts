@@ -271,6 +271,16 @@ export const Inbound = z.discriminatedUnion('kind', [
     ts: z.string(),
     lookups: Lookups,
   }),
+  // a vote on a poll the companion posted (contract.ts Vote)
+  z.strictObject({
+    kind: z.literal('vote'),
+    channel: ChannelId,
+    conversation: z.string(),
+    ts: z.string(),
+    user: z.string(),
+    picks: z.array(z.string()).max(50),
+    lookups: Lookups,
+  }),
   z.strictObject({ kind: z.literal('status'), channel: ChannelId, status: ChannelStatus }),
   z.strictObject({ kind: z.literal('directory'), channel: ChannelId, directory: Directory }),
   // the owner gave `user` access (or took it back) in the chat itself (WhatsApp's /allow): the companion keeps it
@@ -346,6 +356,14 @@ export const Send = z.discriminatedUnion('op', [
     remove: z.boolean().optional(),
   }),
   z.strictObject({ op: z.literal('delete'), conversation: z.string(), ts: z.string() }),
+  // the app's own poll (WhatsApp)
+  z.strictObject({
+    op: z.literal('poll'),
+    conversation: z.string(),
+    question: z.string().min(1),
+    options: z.array(z.string().min(1)).min(2).max(12),
+    multiple: z.boolean(),
+  }),
   z.strictObject({
     op: z.literal('startThread'),
     conversation: z.string(),

@@ -21,11 +21,12 @@ import type {
   OnAction,
   OnChange,
   OnMessage,
+  OnVote,
   Person,
+  PollingTransport,
   PostOptions,
   Problem,
   ThreadMessage,
-  Transport,
 } from '../contract.ts';
 import { adapter as registered, type ChatApp } from '@agentlab/core/chat-apps';
 import type { Channel as Conversation } from '../../companion/index.ts';
@@ -104,7 +105,7 @@ function matches(matcher: Matcher, action: string): boolean {
   return typeof matcher === 'string' ? matcher === action : matcher.test(action);
 }
 
-export class RemoteTransport implements Transport {
+export class RemoteTransport implements PollingTransport {
   readonly id: string;
   readonly app: ChatApp;
   readonly bare: boolean;
@@ -116,6 +117,7 @@ export class RemoteTransport implements Transport {
   private readonly messages: OnMessage[] = [];
   private readonly actions: [Matcher, OnAction][] = [];
   private readonly changes: OnChange[] = [];
+  private readonly votes: OnVote[] = [];
   private failedWhy = '';
   private stopped: (() => void) | null = null;
   private showing: ((ts: string) => { thread: string | null } | null) | null = null;
@@ -189,6 +191,12 @@ export class RemoteTransport implements Transport {
       case 'change':
         for (const fn of this.changes.slice()) fn(this.up(inbound.conversation), inbound.ts);
         return;
+      case 'vote': {
+        const { conversation, ts, user, picks } = inbound;
+        for (const fn of this.votes.slice())
+          await fn({ channel: this.up(conversation), ts, user: this.up(user), picks });
+        return;
+      }
       case 'status':
         this.status = inbound.status;
         return;
@@ -374,6 +382,20 @@ export class RemoteTransport implements Transport {
 
   onChange(fn: OnChange): void {
     this.changes.push(fn);
+  }
+
+  onVote(handler: OnVote): void {
+    this.votes.push(handler);
+  }
+
+  async sendPoll(
+    channel: string,
+    question: string,
+    options: readonly string[],
+    multiple: boolean,
+  ): Promise<string | null> {
+    const conversation = this.down(channel);
+    return (await this.sent({ op: 'poll', conversation, question, options: [...options], multiple })).ts;
   }
 
   async replay(channel: string): Promise<void> {

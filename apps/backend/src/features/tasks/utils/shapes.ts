@@ -209,6 +209,7 @@ export const Poll = z.strictObject({
   state: z.enum(['open', 'closed']),
   task: z.string(),
   ts: z.string(),
+  head: z.string().optional(), // WhatsApp: the message before its own poll
   closed: z.number().optional(),
   added_by: z.record(z.string(), z.string()).optional(),
 });

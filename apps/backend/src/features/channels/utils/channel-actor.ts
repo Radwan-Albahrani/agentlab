@@ -5,6 +5,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import {
   canLink,
   hasApi,
+  hasPolls,
   hasWebhook,
   type Action,
   type ChannelContext,
@@ -13,6 +14,7 @@ import {
   type PostOptions,
   type ThreadMessage,
   type Transport,
+  type Vote,
 } from '@agentlab/platform/chat';
 import { loadAdapter } from '@agentlab/platform/chat/registry';
 import { writingAs } from '@agentlab/platform/chat/writer';
@@ -515,6 +517,27 @@ export class ChannelActor {
     t.onChange((conversation, ts) => {
       void this.changed(conversation, ts);
     });
+    if (hasPolls(t)) t.onVote((v) => this.voted(v));
+  }
+
+  // A vote goes to the companion that posted the poll.
+  private async voted(v: Vote): Promise<void> {
+    if (this.life.state === 'paused') return;
+    const owner = this.deps.conversations.ownerOf(this.channel.id, v.channel, v.ts);
+    if (!owner || !this.channel.attach.some((x) => x.companion === owner)) return;
+    await this.deps.sink.deliver(
+      owner,
+      {
+        kind: 'vote',
+        channel: this.channel.id,
+        conversation: v.channel,
+        ts: v.ts,
+        user: v.user,
+        picks: v.picks,
+        lookups: this.about(aboutPerson(v.user)),
+      },
+      jobKey(this.channel.id, v.channel, v.ts, 'vote', v.user, String(Date.now())),
+    );
   }
 
   private owner(): string {
@@ -740,6 +763,10 @@ export class ChannelActor {
       case 'react':
         await t.react(send.conversation, send.ts, send.emoji, send.remove ?? false);
         return ok(send.ts);
+      case 'poll':
+        if (!hasPolls(t))
+          return { ts: null, thread: null, refused: `not sent: ${this.channel.app} has no polls of its own` };
+        return ok(await t.sendPoll(send.conversation, send.question, send.options, send.multiple));
       case 'delete':
         return ok((await t.delete(send.conversation, send.ts)) ? send.ts : null);
       case 'startThread': {

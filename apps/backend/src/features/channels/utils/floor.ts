@@ -22,7 +22,7 @@ export const HOLD_MAX_MS = 10 * 60_000;
 export const HOLD_TRIES = 5;
 
 // Sends that write something new in a conversation (the others change or react to what is there).
-const WRITES = new Set<Send['op']>(['post', 'noteOnly', 'startThread', 'upload', 'slackApi']);
+const WRITES = new Set<Send['op']>(['post', 'noteOnly', 'startThread', 'upload', 'slackApi', 'poll']);
 // What reaches nobody: bookkeeping the transport keeps.
 const SILENT = new Set<Send['op']>(['keep', 'guestClosed', 'lines']);
 

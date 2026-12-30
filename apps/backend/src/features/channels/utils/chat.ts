@@ -16,11 +16,13 @@ import type {
   OnAction,
   OnChange,
   OnMessage,
+  OnVote,
   Person,
   PostOptions,
   Problem,
   Transport,
 } from '@agentlab/platform/chat';
+import { hasPolls } from '@agentlab/platform/chat';
 import { FILE_CHANNEL, SEPARATOR } from '@agentlab/platform/chat/remote';
 import { PARTLY } from '@agentlab/platform/chat/text';
 import { companion, useCompanion, type Companion } from './companion.ts';
@@ -570,6 +572,22 @@ export async function post(
   if (isPaused(channel)) return null;
   const t = on(channel);
   return sent(t, await t.post(channel, thread, text, opts));
+}
+
+// The app's own poll (WhatsApp); its ts, null when refused.
+export async function sendPoll(
+  channel: string,
+  question: string,
+  options: readonly string[],
+  multiple: boolean,
+): Promise<string | null> {
+  if (isPaused(channel)) return null;
+  const t = on(channel);
+  return hasPolls(t) ? sent(t, await t.sendPoll(channel, question, options, multiple)) : null;
+}
+
+export function onVote(handler: OnVote): void {
+  for (const t of transports.values()) if (hasPolls(t)) t.onVote(handler);
 }
 
 export function lastError(): string {
