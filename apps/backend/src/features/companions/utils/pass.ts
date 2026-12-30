@@ -1,10 +1,13 @@
-// The sensing pass: each time a followed chat changes (the agent says so; at least every IDLE_MS) each followed
-// task's outbox and turn, reviews, polls, drafts and requests are looked at; what they decide to do runs as jobs. What
-// changed is written when the work that changed it ends (flush.ts). And the periodic work that isn't the pass.
+// The sensing passes: each time a followed chat changes (the agent says so; at least every IDLE_MS) each followed
+// task's outbox and turn, polls, drafts and requests are looked at, and beside that, never holding it up, the reviews;
+// what they decide to do runs as jobs. What changed is written when the work that changed it ends (flush.ts). And the
+// periodic work that isn't a pass.
 import { defineJob, handle } from '@agentlab/platform/queue';
 import { DAY_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { z } from 'zod';
 import { config, COMP, log } from '@/core/companion-config.ts';
+import { claim } from '@/core/utils/claim.ts';
+import { unwaited } from '@/core/utils/unwaited.ts';
 import { chat, remotes as channels } from '@/features/channels/index.ts';
 import { chatState } from '@/features/chat-state/index.ts';
 import { mirror, requests, vacation } from '@/features/cases/index.ts';
@@ -19,10 +22,10 @@ import { retain } from './retention.ts';
 
 const secs = (ms: number): string => (ms / SECOND_MS).toFixed(1);
 
-let doing = ''; // the step of the pass under way
+const doing = new Map<Pass, string>(); // the step each pass under way is on
 
-// What the pass is doing now ('' between passes).
-export const stepNow = (): string => doing;
+// What the passes are doing now ('' between them).
+export const stepNow = (): string => [...doing.values()].join(', ');
 
 // One pass's clock: ms per step (the tasks' steps summed) and the slowest task, so a slow pass says where its
 // time went.
@@ -33,10 +36,10 @@ export class Pass {
 
   async step(name: string, fn: () => unknown, label = ''): Promise<number> {
     const began = performance.now();
-    doing = label || name;
+    doing.set(this, label || name);
     // an agent away for a restart is no failure: the next pass tries again (t3.restarting says it once, at info)
     await guarded(label || name, fn);
-    doing = '';
+    doing.delete(this);
     const took = performance.now() - began;
     this.took.set(name, (this.took.get(name) ?? 0) + took);
     return took;
@@ -66,26 +69,25 @@ export function runningChats(): [string, string][] {
     .map((task): [string, string] => [task.thread, task.seen]);
 }
 
-// One pass: each followed task's outbox (before its turn) and turn, then reviews, polls, requests, drafts.
-export async function pollOnce(): Promise<Pass> {
-  const p = new Pass();
+// The tasks' pass: each followed task's outbox (before its turn) and turn, a review's chat included, then polls,
+// requests, drafts.
+export async function tasksPass(p = new Pass()): Promise<Pass> {
   const now = Date.now();
   const followed = Object.entries(state.tasks).filter(([, task]) => tasks.followed(task, now));
   // the running chats' reads, all at once by the agent: a slow disk never stalls the event loop
-  await p.step('read', () => t3.prefetch(runningChats()));
-  try {
+  const began = performance.now();
+  await t3.batched(runningChats(), async () => {
+    p.took.set('read', performance.now() - began);
     for (const [k, task] of followed) {
-      let took = await p.step('tasks', () => outbox.tick(task), `outbox ${task.thread}`);
-      took += await p.step('tasks', () => tasks.tick(task), `tick ${task.thread}`);
-      took += await p.step('tasks', () => tasks.watchLine(task, now), `line ${task.thread}`);
-      p.task(k, took);
+      await claim(k, async () => {
+        let took = await p.step('tasks', () => outbox.tick(task), `outbox ${task.thread}`);
+        took += await p.step('tasks', () => tasks.tick(task), `tick ${task.thread}`);
+        took += await p.step('tasks', () => tasks.watchLine(task, now), `line ${task.thread}`);
+        p.task(k, took);
+      });
       await new Promise((resolve) => setImmediate(resolve)); // Slack's socket and the chat apps' events get their turn
     }
-  } finally {
-    t3.forgetBatch();
-  }
-  await p.step('reviews', () => reviews.tick());
-  await p.step('evidence', () => reviews.pruneTick());
+  });
   await p.step('polls', () => polls.tick());
   await p.step('requests', requests.pendingTick);
   await p.step('vacation', vacation.tick);
@@ -95,24 +97,44 @@ export async function pollOnce(): Promise<Pass> {
   return p;
 }
 
+// The reviews' pass: the batch's reviews moved on and followed to their end.
+export async function reviewsPass(p = new Pass()): Promise<Pass> {
+  await p.step('reviews', () => reviews.tick());
+  await p.step('evidence', () => reviews.pruneTick());
+  return p;
+}
+
+// Both passes, one after the other.
+export async function pollOnce(): Promise<Pass> {
+  return reviewsPass(await tasksPass());
+}
+
 // Save the tasks and publish what the hub shows: what changed since the last write (state's and publish's own diffs).
 export async function write(): Promise<void> {
   save();
   await publish.now();
 }
 
-// Passes, for as long as the companion runs: each waits for a change in a running chat (or IDLE_MS).
+// Passes, for as long as the companion runs: each tasks' pass waits for a change in a running chat (or IDLE_MS), and
+// the reviews' pass follows it unwaited, so an answer never waits for the reviews.
 export async function poll(): Promise<never> {
+  const review = unwaited(async () => {
+    const began = performance.now();
+    const p = await reviewsPass();
+    const took = performance.now() - began;
+    if (took > config.SLOW_POLL_MS) log.info(`slow reviews pass: ${secs(took)} s: ${p.summary()}`);
+  });
   for (;;) {
     await t3.waitChange(runningChats(), config.IDLE_MS);
     const began = performance.now();
-    const p = await pollOnce();
+    const p = await tasksPass();
     const took = performance.now() - began;
     if (took > config.SLOW_POLL_MS) {
       // every answer waits for the pass that sees its turn end
       const n = Object.keys(state.tasks).length;
       log.info(`slow poll: ${secs(took)} s for ${p.tasks} of ${n} live tasks: ${p.summary()}`);
     }
+    review(); // after the tasks': a turn that just ended is seen
   }
 }
 

@@ -4,6 +4,7 @@
 import { longWaitNote, waitedLong, waitingWords, type Snapshot } from '@agentlab/core/bridge';
 import { prUrl } from '@agentlab/core/pull-rules';
 import { stamp } from '@agentlab/platform/utils/time';
+import { claim } from '@/core/utils/claim.ts';
 import { aimAt, chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import type { Outcome, Task } from '@/features/tasks/index.ts';
@@ -192,12 +193,14 @@ export function rerunEnded(task: Task, _outcome: Outcome, _completed: boolean): 
 export async function followReruns(): Promise<void> {
   const reruns = state.review_reruns ?? [];
   const each = [...reruns];
-  for (const e of each) {
-    const t = taskOf(e.task ?? '');
-    if (t && (posting(e) || machine.running(t) || (await remind(e, t)))) continue;
-    reruns.splice(reruns.indexOf(e), 1);
-    if (t) await finish(e, ...ended(t, Boolean(e.nudged)), '', [t.channel, t.thread_ts]);
-  }
+  for (const e of each) await claim(e.task ?? '', () => followRerun(reruns, e));
+}
+
+async function followRerun(reruns: ReviewEntry[], e: ReviewEntry): Promise<void> {
+  const t = taskOf(e.task ?? '');
+  if (t && (posting(e) || machine.running(t) || (await remind(e, t)))) return;
+  reruns.splice(reruns.indexOf(e), 1);
+  if (t) await finish(e, ...ended(t, Boolean(e.nudged)), '', [t.channel, t.thread_ts]);
 }
 
 // The followed re-run of task k, taken off the list (publish closes it).
@@ -322,33 +325,40 @@ export async function reopen(b: ReviewBatch, e: ReviewEntry): Promise<void> {
 async function followBatch(b: ReviewBatch): Promise<boolean> {
   let changed = false;
   for (const e of b.prs ?? []) {
-    const t = taskOf(e.task ?? '');
-    if ((e.state === 'asked' || e.state === 'failed' || e.state === 'stopped') && t && machine.running(t)) {
-      await reopen(b, e);
-      changed = true;
-    }
-    // ended without its review, then handed one over: it comes back by itself
-    const over = e.state === 'stopped' || e.state === 'failed';
-    if (over && e.counts && t && !machine.running(t) && machine.outcome(t) !== 'stopped') {
-      await finishPublished(e, t); // its verdict reached GitHub, but the state machine used to refuse it here
-      continue;
-    }
-    if (verdictOf(e) || !e.task || posting(e)) continue;
-    if (t && machine.running(t)) {
-      const paused = machine.paused(t);
-      if (machine.asking(t)) changed = transition(e, 'waiting', { why: 'owner_answer' }) || changed;
-      else if (paused) {
-        const until = paused.resumes_at ?? 0; // when it resumes, for the card
-        changed =
-          transition(e, 'waiting', { why: PAUSED_WHY[paused.why] ?? 'other', ...(until ? { until } : {}) }) || changed;
-      } else {
-        changed = (await follow(b, e, t)) || changed;
-      }
-      continue;
-    }
-    if (t && (await remind(e, t))) continue;
-    await finish(e, ...ended(t, Boolean(e.nudged)), '', null, stoppedBy(t));
+    await claim(e.task ?? '', async () => {
+      if (await followEntry(b, e)) changed = true;
+    });
   }
+  return changed;
+}
+
+async function followEntry(b: ReviewBatch, e: ReviewEntry): Promise<boolean> {
+  let changed = false;
+  const t = taskOf(e.task ?? '');
+  if ((e.state === 'asked' || e.state === 'failed' || e.state === 'stopped') && t && machine.running(t)) {
+    await reopen(b, e);
+    changed = true;
+  }
+  // ended without its review, then handed one over: it comes back by itself
+  const over = e.state === 'stopped' || e.state === 'failed';
+  if (over && e.counts && t && !machine.running(t) && machine.outcome(t) !== 'stopped') {
+    await finishPublished(e, t); // its verdict reached GitHub, but the state machine used to refuse it here
+    return changed;
+  }
+  if (verdictOf(e) || !e.task || posting(e)) return changed;
+  if (t && machine.running(t)) {
+    const paused = machine.paused(t);
+    if (machine.asking(t)) return transition(e, 'waiting', { why: 'owner_answer' }) || changed;
+    if (paused) {
+      const until = paused.resumes_at ?? 0; // when it resumes, for the card
+      return (
+        transition(e, 'waiting', { why: PAUSED_WHY[paused.why] ?? 'other', ...(until ? { until } : {}) }) || changed
+      );
+    }
+    return (await follow(b, e, t)) || changed;
+  }
+  if (t && (await remind(e, t))) return changed;
+  await finish(e, ...ended(t, Boolean(e.nudged)), '', null, stoppedBy(t));
   return changed;
 }
 

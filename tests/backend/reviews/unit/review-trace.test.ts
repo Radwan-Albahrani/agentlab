@@ -1,9 +1,10 @@
 // A review's trace end to end: the steps each scenario records, read back as conversations' timeline. The golden of each
 // scenario is its steps in order, each as `step | who | how it went` (a `!` marks a step that went wrong).
 import { ended, fresh, setSettings, slack } from '#tests/backend/support/companion/harness.ts';
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { asc, inArray } from 'drizzle-orm';
 import { events as eventsTable } from '@agentlab/platform/companion/tables';
 import { COMP, FILES } from '#tests/backend/support/companion/env.ts';
@@ -223,6 +224,23 @@ describe('the trace of a review', () => {
     const lines = traceOf(task);
     expect(gold(lines)).toEqual([...OPENING, ...SIZING, ...STARTED, 'guard_refused | review guard | wrong']);
     expect(lines.at(-1)?.outcome).toBe('git push');
+  });
+
+  test("refusals are read in one call, an ended review's chat a minute longer and then no more", async () => {
+    const done = await started(5922);
+    const running = await started(5923);
+    await finish(done, { head: A40, findings: [], threads: [] });
+    machine.endTurn(done, 'answered');
+    const reads = spyOn(t3, 'batched');
+    const read = (): string[] => reads.mock.calls.flatMap(([chats]) => chats.map(([thread]) => thread));
+    await reviews.tick();
+    expect(reads).toHaveBeenCalledTimes(1);
+    expect(read()).toEqual([done.thread, running.thread]);
+    reads.mockClear();
+    setSystemTime(Date.now() + 2 * MINUTE_MS);
+    await reviews.tick();
+    expect(read()).toEqual([running.thread]);
+    setSystemTime();
   });
 
   test('a request the gate turned down', async () => {

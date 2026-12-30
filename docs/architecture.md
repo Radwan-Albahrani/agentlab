@@ -1018,6 +1018,10 @@ review with inline findings and the QA report, on that head only. It uses the co
 `gh`-backed client; its comments carry a hidden mark, which with the person's login is how a re-review knows its own
 threads. A companion's reviews are unchanged.
 
+A companion follows its chats in two passes (`features/companions`, `utils/pass.ts`): the tasks' pass (every task's
+outbox and turn, review chats included, then polls and drafts) and the reviews' pass, started after it and never waited
+for, so an answer never waits for the reviews. Neither runs twice at once, and they never hold one task together.
+
 ## Notes to the owner
 
 `notify "<text>"` (skill `notify`; `--title`, `--urgent`, `--quiet`, `--link`) lets any T3 chat of the agent push to the
