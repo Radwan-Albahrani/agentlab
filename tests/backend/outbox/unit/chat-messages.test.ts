@@ -162,6 +162,31 @@ test('a send the chat app refuses is told to the agent', async () => {
   expect(refused.out).toContain('only in a chat that wrote to it');
 });
 
+test('a no, and a yes whose send failed, are told to the chat; a yes that went out is not', async () => {
+  const said = spyOn(t3, 'send').mockResolvedValue({ ok: true });
+  spyOn(t3, 'states').mockResolvedValue({ [THREAD]: listed(THREAD) });
+  await send('One.', []);
+  await click('post_send', OWNER);
+  await settled();
+  expect(said).not.toHaveBeenCalled();
+
+  await send('Two.', []);
+  await click('post_skip', OWNER);
+  await settled();
+  expect(said).toHaveBeenCalledTimes(1);
+  expect(said.mock.calls[0]?.[0]).toBe(THREAD);
+  expect(said.mock.calls[0]?.[1]).toContain('said no to your message to Ali (“Two.”)');
+
+  await send('Three.', []);
+  const post = spyOn(bot.asClient().chat, 'postMessage').mockRejectedValue(new Error('not sent: no such chat'));
+  await click('post_send', OWNER);
+  await settled();
+  post.mockRestore();
+  expect(states().at(-1)).toBe('failed');
+  expect(said).toHaveBeenCalledTimes(2);
+  expect(said.mock.calls[1]?.[1]).toContain('it was not sent: ');
+});
+
 test('the person’s answer goes into the chat as theirs, and nothing is posted about it', async () => {
   await send('One.');
   await click('post_send', OWNER);
