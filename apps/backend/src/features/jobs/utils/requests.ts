@@ -141,6 +141,7 @@ export async function perform(host: Host, run: RunApi, job: Job, agent: string, 
     }
     case 'secret':
     case 'settings':
+    case 'project':
       throw new Error(`${request.action} is answered at intake, never as a job`);
   }
 }

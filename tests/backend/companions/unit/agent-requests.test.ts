@@ -17,7 +17,11 @@ import { join } from 'node:path';
 import { newRequestId, type Request } from '@agentlab/platform/requests';
 import { requestJobRun as run } from '#backend/src/features/jobs/utils/requests.ts';
 import { intake } from '#backend/src/features/companions/utils/requests.ts';
-import { NOT_RUNNING, type SettingsCall } from '#backend/src/features/companions/utils/settings-call.ts';
+import {
+  NOT_RUNNING,
+  type ProjectCall,
+  type SettingsCall,
+} from '#backend/src/features/companions/utils/settings-call.ts';
 import { patchCompanionSettings, seedSettings, storedSettings } from '#tests/backend/support/hub/companion-settings.ts';
 import { Database } from 'bun:sqlite';
 import type { RunOptions } from '#backend/src/core/run.ts';
@@ -59,7 +63,16 @@ const companionSettings: SettingsCall = async (host, name, change) => {
   return done.version ?? 0;
 };
 
+let given: string[][]; // the project calls that reached a companion
+
+const companionProject: ProjectCall = (_host, name, person, project) => {
+  given.push([name, person, project]);
+  if (project !== 'shop') return Promise.reject(new Error(`No project is called "${project}". Projects: shop.`));
+  return Promise.resolve(`${person}'s requests now open in ${project}.`);
+};
+
 beforeEach(() => {
+  given = [];
   fake = fakeHost();
   jobs = [];
   settingsUp = true;
@@ -88,6 +101,7 @@ async function ask(agent: string, request: Record<string, unknown>): Promise<{ o
     },
     undefined,
     companionSettings,
+    companionProject,
   );
   expect(existsSync(path)).toBe(false); // request files are deleted
   return JSON.parse(readFileSync(join(home(agent), '.agentlab/results', `${id}.json`), 'utf8')) as {
@@ -216,6 +230,23 @@ describe('settings', () => {
         ['mode', 'agent:sara'],
       ]),
     );
+  });
+
+  test("a person's project is given by the companion, whose answer or refusal is the agent's", async () => {
+    const wanted = { action: 'project', companion: 'helper', person: 'Alex', project: 'shop' };
+    expect(await ask('sara', wanted)).toMatchObject({ ok: true, message: "Alex's requests now open in shop." });
+    expect(await ask('sara', { ...wanted, project: 'blog' })).toMatchObject({
+      ok: false,
+      message: 'project not changed: No project is called "blog". Projects: shop.',
+    });
+    expect(await ask('sara', { ...wanted, companion: 'boss-bot' })).toMatchObject({
+      ok: false,
+      message: 'boss-bot is not one of your companions',
+    });
+    expect(given).toEqual([
+      ['helper', 'Alex', 'shop'],
+      ['helper', 'Alex', 'blog'],
+    ]);
   });
 
   test('a companion that is not running takes nothing, and the agent is told', async () => {

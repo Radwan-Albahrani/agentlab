@@ -37,7 +37,7 @@ import { channels, type ChannelSetting, type ChannelStatus } from '@agentlab/cor
 import { refusalOf } from '@agentlab/core/channel-settings';
 import { people as peopleCalls, type PeopleView } from '@agentlab/core/people';
 import { jobs, type JobView, type ScheduleView } from '@agentlab/core/jobs';
-import { hubCompanion } from '@agentlab/core/hub-companion';
+import { hubCompanion, type CompanionProjects } from '@agentlab/core/hub-companion';
 import { patchCompanionSettings } from './companion-settings.ts';
 import { watchOwner, type WatchView } from '@agentlab/core/watch';
 import type { T3Frontend } from '@agentlab/core/t3-frontend';
@@ -149,6 +149,7 @@ export class Upstream {
   watches: Record<string, WatchView[]> = { admin: fakeWatches(NOW_MS) }; // each agent's PR watches
   notices: Record<string, Output<typeof watchOwner.notices>['items']> = {}; // and the notices nobody posted yet
   companionJobs: Record<string, JobView[]> = {}; // each companion's own (reviews, turns, sends)
+  companionProjects: Record<string, CompanionProjects> = {}; // each companion's work projects and who has which
   forced: Record<string, { status: number; body: unknown }> = {}; // an agent answering this to everything
   // the Bark server: the device keys it gave out, those it holds no push token for (the phone registered with
   // notifications off), every push it was sent, and what it answers a push to a key with a token
@@ -846,6 +847,16 @@ export class Upstream {
       if (done.refused) throw refuse(done.refused.status, done.refused.message);
       return { version: done.version ?? 0 };
     });
+    const choices = (): CompanionProjects => (this.companionProjects[name] ??= { projects: [], people: {} });
+    serve(app, hubCompanion.projects, () => Promise.resolve(choices()));
+    serve(app, hubCompanion.project, ({ person, project }) => {
+      const { projects, people } = choices();
+      const hit = projects.find((p) => p.root === project);
+      if (project !== 'auto' && !hit) throw refuse(422, `No project is called "${project}".`);
+      if (hit) people[person] = hit.root;
+      else delete people[person];
+      return Promise.resolve({ message: hit ? `Now in ${hit.title}.` : 'Automatic again.' });
+    });
     serve(app, jobs.list, () => Promise.resolve({ jobs: this.companionJobs[name] ?? [] }));
     this.jobControls(app, `companion:${name}`, () => this.companionJobs[name] ?? []);
     this.companionApps.set(name, app);
@@ -1165,7 +1176,7 @@ export class Upstream {
     } else if (
       url.host === 'companions' &&
       url.pathname.split('/')[2] === 'api' &&
-      (url.pathname.includes('/api/jobs') || url.pathname.includes('/api/hub/settings'))
+      /\/api\/(jobs|hub\/(settings|projects?))/.test(url.pathname)
     ) {
       const [, name = '', ...rest] = url.pathname.split('/');
       if (this.down.has(`companion:${name}`)) throw new TypeError('fetch failed: connection refused');

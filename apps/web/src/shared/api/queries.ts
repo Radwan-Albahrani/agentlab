@@ -201,6 +201,8 @@ export const useCompanionTask = (name: string, id: string) =>
   });
 export const useCompanionSecrets = (name: string) =>
   useQuery({ queryKey: ['companion-secrets', name], queryFn: () => api.companionSecrets(name) });
+export const useCompanionProjects = (name: string) =>
+  useQuery({ queryKey: ['companion-projects', name], queryFn: () => api.companionProjects(name) });
 export const useCompanionRouting = (name: string) =>
   useQuery({ queryKey: ['companion-routing', name], queryFn: () => api.companionRouting(name) });
 

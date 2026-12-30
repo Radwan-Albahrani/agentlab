@@ -1,6 +1,5 @@
 // The owner's "/assign <project>" in a chat app: the project a person's requests open in. Code only (no chat, no model,
 // no task), and the answer goes to the owner alone, in their own chat with the companion.
-import { basename, relative } from 'node:path';
 import { errorText } from '@agentlab/core/text-rules';
 import { firstSentence } from '@agentlab/platform/chat/text';
 import { chat, send } from '@/features/channels/index.ts';
@@ -8,31 +7,11 @@ import { requests } from '@/features/cases/index.ts';
 import { projects } from '@/features/chats/index.ts';
 import { conversations } from '@/features/conversations/index.ts';
 import type { Message } from '@/features/tasks/index.ts';
-import { config, isOwner, log } from '@/core/companion-config.ts';
-import { identitiesOf, projectOf, projectsByPerson, setProject } from './person-projects.ts';
-
-type Project = Awaited<ReturnType<typeof projects.list>>[number];
+import { isOwner, log } from '@/core/companion-config.ts';
+import { give, nameOf, projectOf, projectsByPerson } from './person-projects.ts';
+import { label, titles, type Project } from './project-names.ts';
 
 const HOW = '`/assign @Name <project>`, or `/assign @Name auto`';
-
-// What a project may be called: its title, its folder's name, or its repository's ("owner/name" or the name).
-function calledAs(p: Project): string[] {
-  const repos = [...(p.repos ?? [])].flatMap((r) => [r, r.slice(r.indexOf('/') + 1)]);
-  return [p.title, basename(p.root), ...repos].map((n) => n.toLowerCase());
-}
-
-// Its title, with its folder where another project has the same one.
-function label(p: Project, all: readonly Project[]): string {
-  const title = p.title || basename(p.root);
-  const twin = all.some((o) => o !== p && (o.title || basename(o.root)) === title);
-  return twin ? `${title} (${relative('/workspace', p.root)})` : title;
-}
-
-const titles = (of: readonly Project[], all: readonly Project[]): string =>
-  of
-    .map((p) => label(p, all))
-    .sort((a, b) => a.localeCompare(b))
-    .join(', ');
 
 // The other person of a one-to-one chat of the owner's, or '' where the message is in none.
 async function peerOf(msg: Message): Promise<string> {
@@ -52,8 +31,6 @@ async function subjectOf(msg: Message, mention: string): Promise<{ uid: string }
   return { uid };
 }
 
-const nameOf = (uid: string): string => (chat.attached(uid) ? chat.name(uid) : uid);
-
 async function setOne(uid: string, wanted: string, all: readonly Project[]): Promise<string> {
   const name = nameOf(uid);
   if (!wanted) {
@@ -64,18 +41,7 @@ async function setOne(uid: string, wanted: string, all: readonly Project[]): Pro
     else if (root) state = `${name}'s project is gone from T3, so their requests are automatic. Pick another.`;
     return `${state} Projects: ${titles(all, all)}.`;
   }
-  if (wanted.toLowerCase() === 'auto') {
-    await setProject(uid, '');
-    return `${name}'s requests are automatic again.`;
-  }
-  const hits = all.filter((p) => calledAs(p).includes(wanted.toLowerCase()));
-  const hit = hits[0];
-  if (!hit) return `No project is called "${wanted}". Projects: ${titles(all, all)}.`;
-  if (hits.length > 1) return `"${wanted}" fits several projects: ${titles(hits, all)}. Say it by its title.`;
-  await setProject(uid, hit.root);
-  const access = new Set(config.accessList());
-  const can = (await identitiesOf(uid)).some((id) => access.has(id));
-  return `${name}'s requests now open in ${label(hit, all)}.${can ? '' : ` ${name} can't ask me for things yet.`}`;
+  return (await give(uid, wanted, all)).said;
 }
 
 // With nobody named and no one-to-one chat: who has what, and how to say it.

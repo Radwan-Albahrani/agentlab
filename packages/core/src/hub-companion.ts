@@ -44,7 +44,23 @@ export const SettingsPatch = z.object({
 });
 export type SettingsPatch = z.infer<typeof SettingsPatch>;
 
+// The work projects a person's requests can be given, and the folder each person with one has, by the id `access`
+// holds (a linked account's project counts); a folder not among the projects is one that is gone.
+export const CompanionProjects = z.object({
+  projects: z.array(z.object({ root: z.string(), title: z.string() })),
+  people: z.record(z.string(), z.string()),
+});
+export type CompanionProjects = z.infer<typeof CompanionProjects>;
+
 export const hubCompanion = {
+  projects: call({ method: 'GET', path: '/api/hub/projects', input: z.object({}), output: CompanionProjects }),
+  // person: a name or an id; project: a title, a path, or 'auto'. A refusal (422) says why.
+  project: call({
+    method: 'POST',
+    path: '/api/hub/project',
+    input: z.object({ person: z.string().min(1).max(200), project: z.string().min(1).max(500) }),
+    output: z.object({ message: z.string() }),
+  }),
   // each value checked by the settings rule: a refused one (or a key that is not one of its settings) refuses the whole
   // change (422) with why; the answer is the settings' new version
   settings: call({

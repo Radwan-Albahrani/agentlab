@@ -99,6 +99,9 @@ async function act(h: ViewServices, ctx: Ctx, name: string, what: string, b: Jso
       await h.settings.change(name, app as ChatApp, { set: 'feature', key, value }, ctx.viewer.email);
       return `${field.label}: ${value === true ? 'on' : value === false ? 'off' : str(value)}.`;
     }
+    // the companion matches the person and the project, and says what it did or why not
+    case 'project':
+      return h.companionApi.project(name, str(b['person']), str(b['project']));
     case 'test': {
       const app = str(b['app']);
       if (!list.includes(app as never)) throw new Refusal(`${nice} is not on that app.`);

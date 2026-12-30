@@ -3,7 +3,7 @@
 // (queue.ts), so one the companion can't take now is retried, and fails with its reason when out of tries.
 import { Context, Layer } from 'effect';
 import { client, CallError, type Client, type ClientOptions } from '@agentlab/core';
-import { hubCompanion, type HubAsk, type SettingsPatch } from '@agentlab/core/hub-companion';
+import { hubCompanion, type CompanionProjects, type HubAsk, type SettingsPatch } from '@agentlab/core/hub-companion';
 import { jobs, type JobState, type JobView } from '@agentlab/core/jobs';
 import { Refusal } from '@/core/answer.ts';
 
@@ -18,6 +18,10 @@ export interface CompanionAsksApi extends AskBox {
   // Changes the companion's settings (a refusal says why, or that the companion is not reachable); -> their new version,
   // or 'changed' when they changed since the caller read them (its `ifVersion`).
   settings(companion: string, change: SettingsPatch): Promise<number | 'changed'>;
+  // The work projects and who has which; a refusal says why.
+  projects(companion: string): Promise<CompanionProjects>;
+  // Gives a person a project ('auto' takes it back) -> what the companion says of it.
+  project(companion: string, person: string, project: string): Promise<string>;
   // The companion's jobs API (the Jobs page's list and controls); the caller scopes it to the companion's owner first.
   jobsApi(companion: string): Client<typeof jobs>;
   // The companion's background jobs as it serves them; none when it doesn't answer.
@@ -41,7 +45,19 @@ export class CompanionsAsksClient extends Context.Service<CompanionsAsksClient, 
       ...(fetcher ? { fetch: fetcher } : {}),
     });
 
+    const asked = async <T>(companion: string, call: (api: Client<typeof hubCompanion>) => Promise<T>): Promise<T> => {
+      try {
+        return await call(client(hubCompanion, options(companion, 10_000)));
+      } catch (error) {
+        if (error instanceof CallError && error.status === 422) throw new Refusal(error.message, { cause: error });
+        throw new Refusal(`${companion} is not reachable right now.`, { cause: error });
+      }
+    };
+
     return {
+      projects: (companion) => asked(companion, (api) => api.projects({})),
+      project: (companion, person, project) =>
+        asked(companion, async (api) => (await api.project({ person, project })).message),
       settings: async (companion, change) => {
         try {
           return (await client(hubCompanion, options(companion, 10_000)).settings(change)).version;

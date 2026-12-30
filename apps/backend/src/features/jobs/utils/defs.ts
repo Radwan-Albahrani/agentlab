@@ -62,6 +62,7 @@ const REQUEST_WORDS: Record<Request['action'], string> = {
   remove: 'Remove',
   secret: 'Store a secret for',
   settings: 'Change the settings of',
+  project: "Set a person's project in",
   restart: 'Restart',
   stop: 'Stop',
   start: 'Start',

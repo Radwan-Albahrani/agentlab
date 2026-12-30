@@ -3,8 +3,10 @@ import {
   useChannelsRefresh,
   useCompanionInstructions,
   useCompanionLogs,
+  useCompanionProjects,
   useCompanionSecrets,
 } from '@/shared/api/queries';
+import { AccessPerson, projectDetail } from './accessPerson';
 import { isDownish } from '@agentlab/core/channel-rules';
 import type {
   Channel,
@@ -379,7 +381,7 @@ function Field({
         ))}
       </Group>
     );
-  if (f.type === 'people') return <People app={app} field={f} onChange={onChange} />;
+  if (f.type === 'people') return <People companion={d.name} app={app} field={f} onChange={onChange} />;
   if (f.type === 'links')
     return <Links app={app} field={f} onChange={onChange} authors={authorsOf(d)} github={github} />;
   const items: PickItem[] | null =
@@ -435,20 +437,51 @@ function Field({
   );
 }
 
-/** Who may tag it besides you, in one chat app: each with Remove, and Add from the app's people. */
-function People({ app, field: f, onChange }: { app: ChatAppId; field: SettingField; onChange: (v: unknown) => void }) {
+/** A list of people in one chat app, with Add from the app's people: who may tag it opens each one's sheet (their
+ * project, taking access back), any other list has Remove on the row. */
+function People({
+  companion,
+  app,
+  field: f,
+  onChange,
+}: {
+  companion: string;
+  app: ChatAppId;
+  field: SettingField;
+  onChange: (v: unknown) => void;
+}) {
   const [adding, setAdding] = useState(false);
+  const [open, setOpen] = useState<{ id: string; name: string } | null>(null);
+  const access = f.key === 'access';
+  const projects = useCompanionProjects(companion).data;
   const picked = list(f.value);
   const options = f.options ?? [];
   const byId = Object.fromEntries(options.map((o) => [o.value, o]));
+  const remove = (id: string) => {
+    onChange(picked.filter((p) => p !== id));
+  };
   return (
     <Group header={f.label} footer={f.help || (picked.length ? undefined : 'Only you can tag it.')}>
       {picked.map((id) => {
         const label = byId[id]?.label ?? id;
+        const mark = <PersonMark name={label} src={byId[id]?.avatar} />;
+        if (access)
+          return (
+            <Row
+              key={id}
+              icon={mark}
+              title={label}
+              detail={projectDetail(projects, id)}
+              chevron
+              render={press(() => {
+                setOpen({ id, name: label });
+              })}
+            />
+          );
         return (
           <Row
             key={id}
-            icon={<PersonMark name={label} src={byId[id]?.avatar} />}
+            icon={mark}
             title={label}
             trailing={
               <RowMenu
@@ -459,7 +492,7 @@ function People({ app, field: f, onChange }: { app: ChatAppId; field: SettingFie
                     icon: 'close',
                     danger: true,
                     onSelect: () => {
-                      onChange(picked.filter((p) => p !== id));
+                      remove(id);
                     },
                   },
                 ]}
@@ -468,6 +501,19 @@ function People({ app, field: f, onChange }: { app: ChatAppId; field: SettingFie
           />
         );
       })}
+      {access && (
+        <AccessPerson
+          companion={companion}
+          person={open}
+          onClose={() => {
+            setOpen(null);
+          }}
+          onRemove={(id) => {
+            remove(id);
+            setOpen(null);
+          }}
+        />
+      )}
       <Row
         icon={<GlyphTile icon="plus" />}
         title="Add a person"
@@ -640,8 +686,19 @@ function Links({
  * the phone comes back from a page shown before. */
 function WhatsAppPeople({ name, field: f }: { name: string; field: SettingField }) {
   const act = useAct();
+  const [open, setOpen] = useState<{ id: string; name: string } | null>(null);
+  const projects = useCompanionProjects(name).data;
   const people = list(f.value);
   const label = (id: string) => f.options?.find((o) => o.value === id)?.label ?? `+${id.split('@')[0]}`;
+  const remove = async (id: string) => {
+    const confirm = {
+      title: `Remove ${label(id)}?`,
+      text: 'They can’t call it until you add them again.',
+      confirm: 'Remove',
+      danger: true,
+    };
+    if (await act(`/api/companions/${name}/whatsapp-deny`, { person: id }, { confirm })) setOpen(null);
+  };
   return (
     <>
       <Group
@@ -654,33 +711,21 @@ function WhatsAppPeople({ name, field: f }: { name: string; field: SettingField 
             key={id}
             icon={<PersonMark name={label(id)} />}
             title={label(id)}
-            trailing={
-              <RowMenu
-                label={`${label(id)} options`}
-                actions={[
-                  {
-                    label: 'Remove',
-                    icon: 'close',
-                    danger: true,
-                    onSelect: () =>
-                      void act(
-                        `/api/companions/${name}/whatsapp-deny`,
-                        { person: id },
-                        {
-                          confirm: {
-                            title: `Remove ${label(id)}?`,
-                            text: 'They can’t call it until you add them again.',
-                            confirm: 'Remove',
-                            danger: true,
-                          },
-                        },
-                      ),
-                  },
-                ]}
-              />
-            }
+            detail={projectDetail(projects, id)}
+            chevron
+            render={press(() => {
+              setOpen({ id, name: label(id) });
+            })}
           />
         ))}
+        <AccessPerson
+          companion={name}
+          person={open}
+          onClose={() => {
+            setOpen(null);
+          }}
+          onRemove={(id) => void remove(id)}
+        />
       </Group>
       <Group header="Add by number">
         <FieldRow
