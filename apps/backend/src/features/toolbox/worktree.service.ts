@@ -28,11 +28,10 @@ import { ToolboxFailed } from './errors.ts';
 import {
   dependencies,
   INSTALLED,
-  installing,
+  installs,
   isRoot,
   KEPT,
   KEPT_MOST,
-  packaged,
   SKIP,
   worktreePaths,
   type Deps,
@@ -416,6 +415,33 @@ export class ToolboxWorktreeService extends Context.Service<
         return (yield* spawned([opts.git, ...filled, ...hook], path, false)).code;
       }).pipe(Effect.catchTag('ToolboxFailed', (error) => Effect.die(error))); // git itself could not be asked: a crash, as before
 
+    // Whether this folder of packages holds one: an entry not starting with a dot. A link or a file counts as holding one.
+    const packaged = (folder: string): boolean => {
+      const found = lstatSync(folder, { throwIfNoEntry: false });
+      if (!found) return false;
+      return !found.isDirectory() || readdirSync(folder).some((name) => !name.startsWith('.'));
+    };
+
+    // Whether a process other than this one and its caller installs in this folder or below; true too when the
+    // processes can't be read.
+    const installing = (folder: string): boolean => {
+      const own = new Set([`${process.pid}`, `${process.ppid}`]);
+      let pids: string[];
+      try {
+        pids = readdirSync(opts.proc).filter((name) => /^\d+$/.test(name) && !own.has(name));
+      } catch {
+        return true;
+      }
+      return pids.some((pid) => {
+        try {
+          const cmdline = readFileSync(join(opts.proc, pid, 'cmdline'), 'utf8');
+          return installs(cmdline) && within(readlinkSync(join(opts.proc, pid, 'cwd')), folder);
+        } catch {
+          return false; // gone meanwhile, or not the agent's
+        }
+      });
+    };
+
     // Whether what `give` would put in place holds a package in one of these folders.
     const offers = (main: string, path: string, deps: Deps | undefined, roots: string[]) =>
       Effect.gen(function* looking() {
@@ -440,7 +466,7 @@ export class ToolboxWorktreeService extends Context.Service<
         const main = yield* mainCheckout(path);
         const bare = roots.some((dir) => existsSync(join(path, dir)));
         if (bare && !(yield* offers(main, path, deps, roots))) return;
-        if (installing(opts.proc, path, new Set([`${process.pid}`, `${process.ppid}`]))) return; // and not our caller
+        if (installing(path)) return;
         yield* give(main, path);
       });
 

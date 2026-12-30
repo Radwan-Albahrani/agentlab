@@ -287,7 +287,9 @@ describe.skipIf(!GIT)('with git', () => {
       for (const name of left) write(join(wt, 'node_modules', name, 'x'), 'x');
       return wt;
     };
-    const fillIn = (cwd: string, ...args: string[]) => expect(main(['fill', ...args], { ...opts(), cwd })).toBe(0);
+    const fillIn = (cwd: string, ...args: string[]) => {
+      expect(main(['fill', ...args], { ...opts(), cwd })).toBe(0);
+    };
     const filled = (wt: string) => existsSync(join(wt, 'node_modules/react/index.js'));
     beforeEach(() => {
       git(repo, 'checkout', '-q', '-f', 'main');

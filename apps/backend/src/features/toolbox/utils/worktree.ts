@@ -1,7 +1,6 @@
 // `git worktree add`, cloned: the options, and the plain parts of reading git's answers and a checkout's packages.
 import { createHash } from 'node:crypto';
-import { lstatSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
-import { basename, dirname, join, sep } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { Effect } from 'effect';
 
 export interface Options {
@@ -13,13 +12,6 @@ export interface Options {
   cwd: string;
   err: (text: string) => void;
   proc: string; // the system's processes, /proc
-}
-
-// Whether this folder of packages holds one: an entry not starting with a dot. A link or a file counts as holding one.
-export function packaged(folder: string): boolean {
-  const found = lstatSync(folder, { throwIfNoEntry: false });
-  if (!found) return false;
-  return !found.isDirectory() || readdirSync(folder).some((name) => !name.startsWith('.'));
 }
 
 const MANAGER = /^(bun|npm|pnpm|yarn)(-cli)?(\.c?js)?$/;
@@ -40,7 +32,7 @@ const WRITES = new Set([
 const RUNNERS = new Set(['node', 'bun', 'agent-throttle-run']); // run a package manager's script, or wrap it
 
 // A package manager writing packages, by its command line: the program itself, not a shell that names one.
-function installs(cmdline: string): boolean {
+export function installs(cmdline: string): boolean {
   const [first = '', ...more] = cmdline.split('\0').filter(Boolean);
   const words = [...first.split(' '), ...more]; // npm titles its process "npm install"
   const name = () => basename(words[0] ?? '');
@@ -48,25 +40,6 @@ function installs(cmdline: string): boolean {
   while (RUNNERS.has(name()) && runs(basename(words[1] ?? ''))) words.shift();
   if (!MANAGER.test(name())) return false;
   return words.slice(1).some((word) => WRITES.has(word)) || (words.length === 1 && name().startsWith('yarn'));
-}
-
-// Whether a process other than `own` installs in this folder or below; true too when the processes can't be read.
-export function installing(proc: string, folder: string, own: ReadonlySet<string>): boolean {
-  let pids: string[];
-  try {
-    pids = readdirSync(proc).filter((name) => /^\d+$/.test(name) && !own.has(name));
-  } catch {
-    return true;
-  }
-  return pids.some((pid) => {
-    try {
-      if (!installs(readFileSync(join(proc, pid, 'cmdline'), 'utf8'))) return false;
-      const cwd = readlinkSync(join(proc, pid, 'cwd'));
-      return cwd === folder || cwd.startsWith(folder + sep);
-    } catch {
-      return false; // gone meanwhile, or not the agent's
-    }
-  });
 }
 
 export const SKIP = new Set(['.git', '.turbo']); // git's own (the worktree has its link), and a build cache no worktree needs
