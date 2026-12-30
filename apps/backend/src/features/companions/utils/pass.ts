@@ -11,8 +11,8 @@ import { unwaited } from '@/core/utils/unwaited.ts';
 import { chat, remotes as channels } from '@/features/channels/index.ts';
 import { chatState } from '@/features/chat-state/index.ts';
 import { mirror, requests, vacation } from '@/features/cases/index.ts';
-import { outbox } from '@/features/outbox/index.ts';
-import { drafts, polls } from '@/features/posts/index.ts';
+import { chatMessages, outbox } from '@/features/outbox/index.ts';
+import { drafts, grants, polls } from '@/features/posts/index.ts';
 import { handing as handovers, reviewing as reviews } from '@/features/reviews/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { guarded, jobs, machine, save, state, tasking as tasks } from '@/features/tasks/index.ts';
@@ -88,6 +88,7 @@ export async function tasksPass(p = new Pass()): Promise<Pass> {
       await new Promise((resolve) => setImmediate(resolve)); // Slack's socket and the chat apps' events get their turn
     }
   });
+  await p.step('messages', () => chatMessages.tick()); // what T3 chats asked to send
   await p.step('polls', () => polls.tick());
   await p.step('requests', requests.pendingTick);
   await p.step('vacation', vacation.tick);
@@ -156,6 +157,7 @@ export const SCHEDULES = {
   handovers: { everyMs: MINUTE_MS, run: () => handovers.tick(), title: 'Pick up PRs Docket cards hand over' },
   // a missed event or a restart never leaves a finished chat active in T3
   chatState: { everyMs: 2 * MINUTE_MS, run: () => chatState.reconcile(), title: 'Fix chats left active' },
+  grants: { everyMs: DAY_MS, run: () => grants.sweep(), title: 'End old yeses to message without asking' },
   // the owner's retention settings, once a day: history (the default keeps everything) and finished work's outbox files
   history: { everyMs: DAY_MS, run: () => retain(), title: 'Delete history and outbox files past their retention' },
   // a watch's hit or fix waits on the owner: soon, but the agent holds the notice until it is taken

@@ -12,7 +12,7 @@ import type {
   vacationReply as VacationReply,
   vacationTeam as VacationTeam,
 } from '../../cases/index.ts';
-import type { polls as Polls, posts as Posts } from '../../posts/index.ts';
+import type { grants as Grants, polls as Polls, posts as Posts } from '../../posts/index.ts';
 
 export { COMP, config, hasAccess, isOwner, log, owner } from '@/core/companion-config.ts';
 
@@ -20,6 +20,7 @@ export interface Host {
   readonly cases: typeof Cases;
   readonly commands: { handedCommand(task: Task, name: HandedName, rest: string): Promise<string> };
   readonly errands: typeof Errands;
+  readonly grants: typeof Grants;
   readonly polls: typeof Polls;
   readonly posts: typeof Posts;
   readonly vacationDigest: typeof VacationDigest;
@@ -34,6 +35,7 @@ const use = host.use;
 export const cases = lazy(() => use().cases);
 export const commands = lazy(() => use().commands);
 export const errands = lazy(() => use().errands);
+export const grants = lazy(() => use().grants);
 export const polls = lazy(() => use().polls);
 export const posts = lazy(() => use().posts);
 export const vacationDigest = lazy(() => use().vacationDigest);

@@ -11,5 +11,6 @@ export { pollOptions, pollVoters, polls as pollsTable } from './schema.ts';
 export { PostsRepository } from './repository.ts';
 export { PostsService } from './service.ts';
 export * as drafts from './utils/drafts.ts';
+export * as grants from './utils/grants.ts';
 export * as polls from './utils/polls.ts';
 export * as posts from './utils/posts.ts';

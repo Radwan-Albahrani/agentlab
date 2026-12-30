@@ -32,6 +32,11 @@ What it does:
   goes at once only if the item quotes the words of yours that ask for it (`"asked"`, checked against what you typed);
   without them it waits for your yes in your private chat and in Needs you. Ask, there or in the chat app, and it deletes a
   message it sent (`{"type": "delete", "id": "..."}`), its files too.
+- **A T3 chat can message people too.** "Update Sam on WhatsApp of your progress", typed in a chat you started in T3,
+  works: the agent's `message` command hands it to the companion (`src/features/outbox/utils/chat-messages.ts`). The
+  first message to a person waits for your yes (the card and Needs you); when it quotes your words, that yes also lets
+  the chat keep updating them, until you press Stop updates, say no to a later card, or 7 days pass without one. Their
+  reply goes back into the chat as theirs. On WhatsApp only a chat that wrote in the last day can be written to.
 - **Where a chat starts.** Every new T3 chat is routed by `src/projects.ts`: only work projects (the codebases) are
   ever chosen, never a companion's own folder (`/workspace/companions/<name>`), so its own name in an ask leads
   nowhere. Each route says why (`named`, `person`, `thread`, `topic`, `default`, strongest first; `repo` or `checkout`

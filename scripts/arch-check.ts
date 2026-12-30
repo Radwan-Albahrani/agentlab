@@ -66,7 +66,7 @@ export const ENTRIES: Record<string, string[]> = {
   ),
   't3-frontend': words('t3-frontend'),
   'agent-tools': words(
-    'agent-settings cleanup throttle toolbox watches channels companions review-guard reviews notify builds pr-stacks',
+    'agent-settings cleanup throttle toolbox watches channels companions review-guard reviews notify messages builds pr-stacks',
   ),
 };
 

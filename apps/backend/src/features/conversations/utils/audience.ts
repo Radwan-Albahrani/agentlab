@@ -36,6 +36,7 @@ async function ownerPlace(task: Task | null, want: Want): Promise<[string, strin
     const { channel, thread } = ownerAim(want);
     return [channel, thread];
   }
+  if (machine.fromT3(task)) return [chat.dmOwner(task.channel), null]; // it has no thread of its own
   const c = task.case;
   if (c) return [c.private.ch, c.private.ts];
   if (placeOf(task, true) === 'dm') return [chat.dmOwner(task.channel), null];

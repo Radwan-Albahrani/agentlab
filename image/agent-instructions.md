@@ -131,6 +131,7 @@ alone and read back as a result, and keep your own context for the thinking that
 
 - `notify "<text>"` pushes to your owner's iPhone and browsers: use the `notify` skill when work they wait for is done
   or they asked to be told. Helper chats don't.
+- To tell, update or ask someone else ("update Sam on WhatsApp"): `message`, per the `message` skill. Never a browser.
 
 ### Builds that take long
 

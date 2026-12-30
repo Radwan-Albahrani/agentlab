@@ -16,7 +16,7 @@ import {
 import { conversations, head } from '@/features/conversations/index.ts';
 import { GithubService } from '@/features/github/index.ts';
 import { gate, notices, outbox, useOutboxHost } from '@/features/outbox/index.ts';
-import { drafts, polls, posts } from '@/features/posts/index.ts';
+import { drafts, grants, polls, posts } from '@/features/posts/index.ts';
 import { reviewing, startReviews, type BoxPlain } from '@/features/reviews/index.ts';
 import { watchChat as watches } from '@/features/watches/index.ts';
 import {
@@ -63,7 +63,17 @@ export function useReviews(box: BoxPlain): void {
 // The tasks and the outbox get what they need of the companion; before anything asks for either.
 export function useHosts(): void {
   useTasksHost({ cases, conversations, drafts, errands, gate, inbox, notices, polls, posts });
-  useOutboxHost({ cases, commands: routing, errands, polls, posts, vacationDigest, vacationReply, vacationTeam });
+  useOutboxHost({
+    cases,
+    commands: routing,
+    errands,
+    grants,
+    polls,
+    posts,
+    vacationDigest,
+    vacationReply,
+    vacationTeam,
+  });
 }
 
 // What each record wants of its chat, and the chats the first run ties to the records from before the manager.

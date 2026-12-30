@@ -428,6 +428,9 @@ export const State = z.strictObject({
   _drafts_retry: z.number().optional(),
   pending_requests: z.record(z.string(), Request).optional(),
   vacation: VacationRecord.optional(),
+  // T3 chats' standing yes to message a person, "<task>|<user>" (posts' grants)
+  chat_grants: z.record(z.string(), z.strictObject({ asked: z.string(), at: z.number() })).optional(),
+  chat_asked: z.record(z.string(), z.string()).optional(), // "<task>|<item>": the owner's words a waiting one quotes
 });
 export type State = z.infer<typeof State>;
 

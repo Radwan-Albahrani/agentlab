@@ -12,7 +12,7 @@ import { taskOf } from './state.ts';
 // for a task or case chat in a chat app where the owner turned "Settle each task chat" off: that chat is left alone.
 export function chatWant(k: string): Want | undefined {
   const task = taskOf(k);
-  if (!task) return undefined;
+  if (!task || machine.fromT3(task)) return undefined; // a T3 chat that only sends messages is never settled
   const owner = chat.owner(task.channel);
   const kind = conversations.kindOfTask(task);
   if ((kind === 'task' || kind === 'case') && !chat.featureOn(chat.keyOf(task.channel), 'auto_settle'))

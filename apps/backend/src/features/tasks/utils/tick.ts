@@ -71,7 +71,7 @@ async function resumeIfRunning(task: Task): Promise<boolean> {
 }
 
 export async function tick(task: Task): Promise<void> {
-  if (!task.thread) return; // its chat is still starting (a turn job)
+  if (!task.thread || machine.fromT3(task)) return; // its chat is still starting (a turn job), or not ours to follow
   if (!machine.running(task) && !(await resumeIfRunning(task))) return;
   const s = await t3.snapshot(task.thread, task.seen);
   const at = now();
