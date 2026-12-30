@@ -11,6 +11,7 @@ import { chat, note, send as sendOut, type Aim, type Outgoing } from '@/features
 import { conversations } from '@/features/conversations/index.ts';
 import { COMP, config, log } from '@/core/companion-config.ts';
 import { gate, notices } from '@/features/outbox/index.ts';
+import * as grants from './grants.ts';
 import * as polls from './polls.ts';
 import {
   attachments,
@@ -103,6 +104,7 @@ function emailAddress(name: string): string {
 // The people a task is about: who it is for, who wrote in its thread (and where an errand came from) and who was
 // mentioned there; never the owner or the companion.
 async function aboutPeople(task: Task): Promise<string[]> {
+  if (machine.fromT3(task)) return []; // it has no thread to read
   const ids = new Set<string>();
   const party = machine.party(task);
   if (party.kind !== 'owner') ids.add(party.user);
@@ -128,7 +130,8 @@ function askedIn(find: Finder): (ChatApp | null)[] {
 async function finderFor(task: Task, names: readonly string[], named: string): Promise<Finder> {
   const own = chat.appOf(task.channel);
   const asked = chat.appNamed(named);
-  const on = asked && asked !== own ? asked : null;
+  // the app a T3 chat names is the only one asked, the owner's own included
+  const on = asked && (asked !== own || machine.fromT3(task)) ? asked : null;
   const find: Finder = {
     where: task.channel,
     own,
@@ -530,7 +533,10 @@ export async function offer(task: Task, it: Item): Promise<void> {
     it.kind === 'message' && it.to === 'people' ? await finderFor(task, namesOf(it), it.post?.app ?? '') : NO_FINDER;
   const [post, problem] = target(task, it, files.length > 0, find);
   if (problem || !post) {
-    const help = it.kind === 'message' && it.to === 'people' && !Array.isArray(it.raw_to) ? ` (${gate.TO_HELP})` : '';
+    const help =
+      it.kind === 'message' && it.to === 'people' && !Array.isArray(it.raw_to) && !machine.fromT3(task)
+        ? ` (${gate.TO_HELP})`
+        : '';
     ledger.move(task, it, 'refused', problem + help);
     return;
   }
@@ -551,6 +557,11 @@ export async function offer(task: Task, it: Item): Promise<void> {
     machine.party(task).kind === 'owner' && // anyone else's conversation is previewed: the thread is not the owner's alone
     task.preview !== true;
   const off = task.preview === false && !task.audit?.elsewhere; // a tag elsewhere never writes to others unseen
+  if (machine.fromT3(task) && grants.allows(task, it, post)) {
+    ledger.move(task, it, 'approved', 'you allowed this chat');
+    await send(task, it);
+    return;
+  }
   if (!it.approve && (here || off || deletes(it))) {
     ledger.move(task, it, 'approved', here ? 'this channel' : deletes(it) ? 'asked for' : 'review is off');
     await send(task, it);
@@ -605,6 +616,11 @@ async function preview(task: Task, it: Item, post: Post): Promise<void> {
   const held = attachments.held(it);
   if (held) md += `\n:no_entry: Held back: ${held}`;
   if (machine.party(task).kind !== 'owner') md += `\n\nAsked by **${chat.name(machine.party(task).user)}**`;
+  if (machine.fromT3(task)) {
+    md += `\n\nFrom your T3 chat “${task.title}”.`;
+    if (grants.offers(task, it, post))
+      md += ` A yes also lets this chat keep updating ${chat.name(post.to?.[0] ?? '')} without asking.`;
+  }
   const to = await notices.place('approval', task);
   const k = keyOf(task);
   const card = await sendOut({
@@ -655,6 +671,7 @@ export async function decide(task: Task, k: string, sendIt: boolean, card: strin
     ledger.move(task, it, 'rejected');
     COMP.event('skipped', 'You chose not to post it', { task: k });
   }
+  if (machine.fromT3(task)) await grants.decided(task, it, post, sendIt);
 }
 
 // An approved post or edit, out to the chat app: sent or failed.
@@ -758,7 +775,8 @@ export async function send(task: Task, it: Item): Promise<void> {
       },
     });
   }
-  await note({ ...(await conversations.aim(task, 'owner')), line });
+  // a T3 chat's updates are not announced one by one: they are in Sent
+  if (!machine.fromT3(task)) await note({ ...(await conversations.aim(task, 'owner')), line });
   ledger.move(task, it, 'sent', `${what} ${sent}${cut ? ` · ${cut} (not sent again)` : ''}`.slice(0, 400), {
     where: post.to?.length ? `to ${dest}` : `in ${dest}`,
     msgs: at.length ? at : null,
@@ -875,6 +893,7 @@ async function applyEdit(task: Task, it: Item, post: Post): Promise<void> {
 }
 
 export function register(): void {
+  grants.register();
   chat.onAction(
     'post_send',
     buttons.ownerAction((t, k, ts) => decide(t, k, true, ts)),

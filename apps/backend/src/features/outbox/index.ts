@@ -15,5 +15,6 @@ export { DeliverData, OUTBOX_QUEUE, deliverId, deliverJob } from './utils/delive
 export { OutboxFolderService, type OutboxFolders, type Swept } from './folder.service.ts';
 export { OutboxJobs } from './jobs.ts';
 export { OutboxService } from './service.ts';
+export * as chatMessages from './utils/chat-messages.ts';
 export * as notices from './utils/notices.ts';
 export * as outbox from './utils/outbox.ts';

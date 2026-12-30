@@ -251,6 +251,14 @@ export function inT3(task: Task): boolean {
   return t.by === 't3' || t.place === 't3';
 }
 
+export const CHAT_VIA = 'a T3 chat';
+
+// A T3 chat the companion only sends messages for (outbox's chat-messages): no turn of it is followed and nothing about
+// it is posted.
+export function fromT3(task: Task): boolean {
+  return task.audit?.via === CHAT_VIA;
+}
+
 export function asking(task: Task): boolean {
   return Boolean(task.question);
 }

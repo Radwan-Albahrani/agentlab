@@ -1043,6 +1043,18 @@ A companion follows its chats in two passes (`features/companions`, `utils/pass.
 outbox and turn, review chats included, then polls and drafts) and the reviews' pass, started after it and never waited
 for, so an answer never waits for the reviews. Neither runs twice at once, and they never hold one task together.
 
+## Messages to other people from a chat
+
+`message <person> "<text>" --asked "<the owner's words>"` (skill `message`; `--app`, `--file`, `--as`; `status`, `stop`)
+lets any T3 chat of the agent message someone through a companion, with no setup. The command (`features/messages`) and
+the companion exchange files in the companion's folder under `/workspace/.companion` (`@agentlab/core/chat-message`).
+The companion takes the chat on as a task with no turn (`features/outbox`, `utils/chat-messages.ts`), so the message is
+an item of the one outbox like any other: same people lookup, channel rules, card, ledger and Sent record. The first
+message from a chat to a person waits for the owner's yes. A yes to one that quotes the words the owner typed in that
+chat gives the chat a standing yes for that person (`features/posts`, `utils/grants.ts`); files, groups, another person
+or another chat ask again, and a no, `message stop`, the card's Stop updates, the chat's end or 7 unused days end it.
+Their reply goes into the T3 chat as theirs. Nothing else about that chat is posted, followed or settled.
+
 ## Notes to the owner
 
 `notify "<text>"` (skill `notify`; `--title`, `--urgent`, `--quiet`, `--link`) lets any T3 chat of the agent push to the

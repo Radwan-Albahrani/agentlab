@@ -84,7 +84,8 @@ const CHANNEL_ID = /^[CG][A-Z0-9]{6,}$/;
 const DELIVERED: ReadonlySet<string> = new Set(['message', 'edit', 'approval', 'poll_change', 'review']);
 
 export async function tick(task: Task): Promise<void> {
-  if (!task.outbox) return;
+  // a T3 chat's messages come in as requests (chat-messages.ts), never as a send.json
+  if (!task.outbox || machine.fromT3(task)) return;
   const box = join(outboxFolder(), task.outbox);
   // asked before the items are taken: with T3 away they stay for the next pass
   const typed = pathExists(join(box, 'send.json')) ? await tasks.typedInT3(task) : null;
@@ -253,7 +254,14 @@ function readByOthers(task: Task, target: string): boolean {
 
 // One item from the agent: checked and recorded; a recorded one goes on as a deliver job. `typed`: the owner's words when
 // they started the turn in T3 (tasks.typedInT3): what others would read then waits for them unless it quotes those words.
-export async function take(task: Task, box: string, raw: unknown, typed: string | null = null): Promise<void> {
+// `recorded` sees the item before it is delivered.
+export async function take(
+  task: Task,
+  box: string,
+  raw: unknown,
+  typed: string | null = null,
+  recorded?: (it: Item) => void,
+): Promise<void> {
   if (!isRecord(raw)) {
     ledger.add(task, 'message', 'refused', { note: 'an item must be a JSON object' });
     return;
@@ -284,6 +292,7 @@ export async function take(task: Task, box: string, raw: unknown, typed: string 
     return;
   }
   const it = record(task, box, kind, raw, typed !== null && !gate.quotes(typed, raw['asked']));
+  if (it) recorded?.(it);
   if (it && DELIVERED.has(it.kind) && it.state === 'received') await enqueue(task, it);
 }
 
