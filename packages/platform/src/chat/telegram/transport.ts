@@ -331,6 +331,7 @@ export class TelegramTransport implements Transport {
   readonly GUEST_FILES = true;
   readonly AUTO_SETTLE = true;
   readonly ROUTE_BY_NAME = true;
+  readonly TICKS = false; // a group allows 20 messages a minute, edits included; its own live status already moves
   readonly GONE = ['message to edit not found']; // Telegram's errors meaning the message to change no longer exists
 
   readonly limits = { ...LIMITS }; // a test lowers them
@@ -2447,6 +2448,10 @@ export class TelegramTransport implements Transport {
     }
     this.changed(String(channel), this.index.get(pair(String(channel), String(ts))) || ts);
     return true;
+  }
+
+  tick(): Promise<number> {
+    return Promise.resolve(0);
   }
 
   async endLine(channel: string, ts: string, text: string, note: string): Promise<void> {

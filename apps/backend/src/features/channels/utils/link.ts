@@ -25,6 +25,7 @@ import { Connecting } from './away.ts';
 import { HOLD_MAX_MS } from './floor.ts';
 
 export const SEND_WAIT_MS = 30_000; // a send the channel hasn't taken by then is "not sent", as a dropped connection's
+const TICK_WAIT_MS = 10_000;
 const LOOKUP_WAIT_MS = 2_500;
 const LOOKUP_BYTES = 1 << 20;
 
@@ -228,6 +229,15 @@ export class ServiceLink implements ChannelLink {
     const job = await this.o.outbox.add(this.o.channel, { send });
     if (!job) return { ts: null, thread: null, refused: 'not sent: cancelled' };
     return this.o.outbox.result(this.o.channel, job);
+  }
+
+  async tick(conversation: string, ts: string, line: string): Promise<number> {
+    const opts = { ...this.opts(), timeoutMs: TICK_WAIT_MS };
+    try {
+      return (await invoke(api.tick, { channel: this.o.channel, conversation, ts, line }, opts)).waitMs;
+    } catch {
+      return 0; // a failed tick is dropped
+    }
   }
 
   sendLater(send: Send): void {

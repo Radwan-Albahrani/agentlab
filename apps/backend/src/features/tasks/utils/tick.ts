@@ -15,9 +15,10 @@ import { COMP, config, conversations, errands, log } from './host.ts';
 import * as ledger from './ledger.ts';
 import * as machine from './lifecycle.ts';
 import * as nudge from './nudge.ts';
-import { isReview, postLine, quiet, setLine, THINKING } from './lines.ts';
-import { howToAnswer, questionText, reply, workingLine } from './progress.ts';
+import { isReview, postLine, quiet, readByOwnerAlone, setLine, THINKING } from './lines.ts';
+import { howToAnswer, questionText, reply, stepShown, workingLine } from './progress.ts';
 import type { Json, Task } from './shapes.ts';
+import { confirmRunning, stopClock } from './thinking-clock.ts';
 import { keyOf, reviewOf } from './state.ts';
 import { endClosed, heldLine, holdForLimit, holdForSignIn, retryTransient, sayLine, unpause } from './waits.ts';
 
@@ -98,15 +99,22 @@ export async function tick(task: Task): Promise<void> {
   if (s.running || s.workers.some(([, , r]) => r)) {
     task.quiet_since = 0;
     unpause(task);
-    if (quiet(task)) return;
+    if (quiet(task)) {
+      if (machine.inT3(task)) confirmRunning(task); // a line standing on such a turn is a waiting colleague's
+      return;
+    }
     task.line ??= await postLine(conversations.progress(task), THINKING);
-    const line = workingLine(task, s, at);
-    if (task.line && line !== task.last_status && at - task.last_status_at >= config.STATUS_EVERY_MS) {
-      await setLine(task, 'thinking…', line);
-      Object.assign(task, { last_status: line, last_status_at: at });
+    if (task.line && chat.ticks(task.line.ch) && !stepShown(task)) await keepTicking(task, at);
+    else {
+      const line = workingLine(task, s, at);
+      if (task.line && line !== task.last_status && at - task.last_status_at >= config.STATUS_EVERY_MS) {
+        await setLine(task, 'thinking…', line);
+        Object.assign(task, { last_status: line, last_status_at: at });
+      }
     }
     return;
   }
+  stopClock(task);
   if (machine.paused(task)?.why === 'slot') return; // held over "Reviews at a time": the reviews pass resumes it
   const waiting = holdingFor(task, s);
   if (waiting) {
@@ -127,6 +135,17 @@ export async function tick(task: Task): Promise<void> {
   await finishTurn(task, s);
 }
 
+// A running turn whose line is the clock's: put back to "thinking" after it said something else, and confirmed.
+async function keepTicking(task: Task, at: number): Promise<void> {
+  if (task.line?.own) {
+    await setLine(task, 'thinking…', THINKING, true);
+    Object.assign(task, { last_status: '', last_status_at: at });
+  } else if (at - task.last_status_at >= config.STATUS_EVERY_MS) {
+    Object.assign(task, { last_status: '', last_status_at: at }); // the watchdog sees the line is kept
+  }
+  confirmRunning(task);
+}
+
 // What the turn waits on while its chat is quiet, so that nothing is owed to it yet; null once it has delivered. A
 // question, a usage limit and a restart's cut have their own handling.
 export function holdingFor(task: Task, s: t3.Snapshot): Waiting | null {
@@ -139,6 +158,13 @@ export function holdingFor(task: Task, s: t3.Snapshot): Waiting | null {
   return delivered ? null : waiting;
 }
 
+// The waits whose label is the agent's own words, as said where others read.
+const OTHERS_READ: Partial<Record<Waiting['kind'], string>> = {
+  helper: 'a helper to finish',
+  background: 'a background step',
+  schedule: 'a scheduled run',
+};
+
 // No reminder, no end, no time limit while it waits: its line says for what, and after a long wait says so once.
 async function waits(task: Task, waiting: Waiting, at: number): Promise<void> {
   task.quiet_since = 0;
@@ -146,7 +172,9 @@ async function waits(task: Task, waiting: Waiting, at: number): Promise<void> {
   if (quiet(task)) return; // a review says it on its card (features/reviews)
   const long = waitedLong(waiting, at);
   const words = waitingWords(waiting);
-  const line = long ? longWaitNote(waiting) : words.charAt(0).toUpperCase() + words.slice(1);
+  const shown = readByOwnerAlone(task) ? waiting : { ...waiting, label: OTHERS_READ[waiting.kind] ?? waiting.label };
+  const said = waitingWords(shown);
+  const line = long ? longWaitNote(shown) : said.charAt(0).toUpperCase() + said.slice(1);
   if (line === task.last_status) return;
   task.line ??= await postLine(conversations.progress(task), THINKING);
   await setLine(task, 'waiting…', line);
@@ -220,12 +248,11 @@ async function postMilestones(task: Task, s: t3.Snapshot): Promise<void> {
     return;
   }
   const to = conversations.progress(task); // for the person whose turn it is, where its thinking line is (asker)
+  const alone = readByOwnerAlone(task); // the agent's titles only where the owner alone reads
   if (s.workers.length > task.workers_said) {
     const fresh = s.workers.map(([, t]) => t || 'a worker').slice(task.workers_said);
-    await note({
-      ...to,
-      line: `:jigsaw: Splitting this up: ${fresh.slice(0, 6).join(', ')}${fresh.length > 6 ? '…' : ''}`,
-    });
+    const names = `: ${fresh.slice(0, 6).join(', ')}${fresh.length > 6 ? '…' : ''}`;
+    await note({ ...to, line: `:jigsaw: Splitting this up${alone ? names : ''}` });
     task.workers_said = s.workers.length;
   }
   for (const pr of s.prs) {
@@ -237,7 +264,8 @@ async function postMilestones(task: Task, s: t3.Snapshot): Promise<void> {
       await note({
         ...to,
         line:
-          `:link: Opened [PR #${str(pr['number'])}](${url})${draft}` + (snap['title'] ? `: ${str(snap['title'])}` : ''),
+          `:link: Opened [PR #${str(pr['number'])}](${url})${draft}` +
+          (alone && snap['title'] ? `: ${str(snap['title'])}` : ''),
       });
     }
   }

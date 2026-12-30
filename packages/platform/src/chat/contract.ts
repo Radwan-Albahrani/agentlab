@@ -129,6 +129,7 @@ export interface Transport {
   readonly GUEST_FILES: boolean; // a guest reply's files are staged in a storage chat the owner names
   readonly AUTO_SETTLE: boolean; // each task's T3 chat can be told to settle itself (any app)
   readonly ROUTE_BY_NAME: boolean; // a new chat's project can be chosen by name only (any app)
+  readonly TICKS: boolean; // a line can be edited every few seconds, silently and apart from the other sends (tick)
   readonly GONE: readonly string[]; // its errors meaning a message is gone or can't be changed
 
   connect(): Promise<string>;
@@ -197,6 +198,9 @@ export interface Transport {
     opts?: Omit<PostOptions, 'broadcast' | 'noteBelow' | 'previews'>,
   ): Promise<boolean>;
   endLine(channel: string, ts: string, text: string, note: string, waiting: boolean, inT3: boolean): Promise<void>;
+  // One clock step of its own thinking line (TICKS): tried once, never queued or retried; how long the app says to hold
+  // off (ms, 0 when it didn't).
+  tick(channel: string, ts: string, line: string): Promise<number>;
   noteOnly(channel: string, thread: string | null, line: string): Promise<string | null>;
   // The turn the message (channel, ts) started is over with this outcome, and `md`, a line the companion wrote (never the
   // agent's words; '' for none): Telegram guest mode closes the one reply to the mention with it; nothing elsewhere.

@@ -74,6 +74,10 @@ class InProcess implements ChannelLink {
     return this.actor.lookup(this.companion, calls);
   }
 
+  tick(conversation: string, ts: string, line: string): Promise<number> {
+    return this.actor.tick(this.companion, conversation, ts, line);
+  }
+
   policy(policy: Policy): Promise<void> {
     this.actor.policy(this.companion, policy);
     return Promise.resolve();

@@ -18,6 +18,7 @@ import {
   save,
   settled,
   state,
+  tasking,
   type Action,
   type Json,
   type Message,
@@ -63,6 +64,7 @@ export async function fresh(): Promise<FakeSlack> {
   COMP.db.delete(chatStates).run(); // the chats a test tied to their records are not the next test's
   jobs.useInline();
   chat.forgetWriters();
+  tasking.resetClocks();
   bot.reset();
   user.reset();
   if (slack) {

@@ -1,22 +1,30 @@
 // The owner writing to a task's chat in T3 itself: the turn that becomes theirs, and the words of theirs it quotes.
+import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { errands, log } from './host.ts';
 import * as machine from './lifecycle.ts';
-import { closeLine } from './progress.ts';
+import { readByOwnerAlone, setLine, THINKING } from './lines.ts';
+import { closeLine, sentToColleague } from './progress.ts';
 import type { Task } from './shapes.ts';
 
 const GO_ON = /^\W*(continue|go on|keep going|resume|retry|try again)\W*$/i;
 
 // The owner wrote to the chat in T3 itself while a turn the companion started ran: from that message on the turn is
-// theirs, answered in T3 and never in the chat app (machine.inT3), and its thinking line closes. A bare "continue"
-// only carries the companion's turn on.
+// theirs, answered in T3 and never in the chat app (machine.inT3), and its thinking line closes (a waiting colleague's
+// stays where it ticks). A bare "continue" only carries the companion's turn on.
 export async function takenToT3(task: Task, s: t3.Snapshot): Promise<void> {
   const typed = s.typed;
   if (typed === null || !machine.running(task) || machine.inT3(task) || GO_ON.test(typed)) {
     return;
   }
+  // a colleague still waiting on their case keeps their line: it says nothing of the owner, and closes with the turn
+  const waited = task.line && chat.ticks(task.line.ch) && task.case && machine.party(task).kind === 'colleague';
+  const keep = waited && !readByOwnerAlone(task) && !sentToColleague(task);
   machine.retakeTurn(task, 't3', 't3');
-  await closeLine(task, 'continued in T3');
+  if (keep) {
+    await setLine(task, 'thinking…', THINKING, true);
+    Object.assign(task, { last_status: '', last_status_at: 0 });
+  } else await closeLine(task, 'continued in T3');
   log.info('the owner took the turn over in T3', task.thread);
   await errands.replaceHeldReply(task, 'you told the agent something new in T3');
 }

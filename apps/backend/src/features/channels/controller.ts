@@ -63,6 +63,18 @@ export class ChannelsController extends Context.Service<
             }),
           ),
         );
+        serve(app, api.tick, (input, req) =>
+          handled(
+            Effect.gen(function* tick() {
+              const companion = yield* companionFor(req, "a line is its companion's own");
+              const actor = yield* service.get(input.channel);
+              const { conversation, ts, line } = input;
+              const step = () => actor.tick(companion, conversation, ts, line);
+              const waitMs = yield* Effect.tryPromise({ try: step, catch: (e) => e });
+              return { waitMs };
+            }),
+          ),
+        );
         serve(app, api.policy, (input, req) =>
           handled(
             Effect.gen(function* policy() {
