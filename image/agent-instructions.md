@@ -16,7 +16,8 @@ see theirs.
   tools again; there's no need to manage it.
 - For checks of your own (Playwright), don't launch a Chrome per script (a fourth is refused): read
   `/etc/agent/docs/browser-checks.md` first. It covers `qa-browser page` (a page that stays open between steps), `run`
-  (a script) and `shots` (pictures at many widths, languages and themes).
+  (a script) and `shots` (pictures at many widths, languages and themes). Test languages, sizes and colour schemes where
+  the change can affect them, and name what you left out and why; that never leaves a claim out.
 - Your owner can watch it live from the hub ("Browser"). If a site needs a human step
   (a CAPTCHA, 2FA, a login only they can do), say so and wait.
 
