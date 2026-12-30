@@ -1358,6 +1358,11 @@ export class DiscordTransport implements Transport {
     }
   }
 
+  // Pins are WhatsApp's only: posts.ts refuses one here before it gets this far.
+  pin(): Promise<boolean> {
+    return Promise.resolve(false);
+  }
+
   // Delete one of the bot's own messages; one already gone counts as deleted.
   async delete(channel: string, ts: string): Promise<boolean> {
     try {

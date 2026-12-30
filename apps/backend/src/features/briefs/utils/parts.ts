@@ -299,6 +299,23 @@ function onAnotherApp(owner: string): string {
   );
 }
 
+// A map pin on a message, and with WhatsApp connected a contact card and pinned messages.
+function sharing(owner: string): string {
+  const location =
+    '\nA place: add "location": {"name": "...", "address": "...", "lat": <number>, "lng": <number>} to a message and' +
+    ' it goes as a map pin. Find the coordinates yourself with your web tools and be sure of the place: check them' +
+    ` against the place's own map entry. Never share where ${owner} is unless ${owner} gives the place.`;
+  if (!chat.apps().includes('whatsapp')) return location;
+  return (
+    location +
+    '\nA contact card (WhatsApp only): add "contact": {"name": "<person>"} to a message.' +
+    ` ${config.NAME} looks them up, so write no number; add "phone" only when ${owner} gave you that number. It waits` +
+    ` for ${owner}'s OK unless it goes to ${owner}'s own chat.` +
+    '\nPinning (WhatsApp only): {"type": "pin", "id": "<a message\'s id in receipts.json, or \\"replied\\" for the' +
+    ' message the request replies to>", "for": 1 | 7 | 30} (days, 7 by default), and {"type": "unpin", "id": "..."}.'
+  );
+}
+
 // The outbox: one file, typed items, an explicit "to", and receipts to check.
 export function sending(
   box: string,
@@ -322,6 +339,7 @@ export function sending(
     ' its id, "@Idris Haddad (U0000000003)": write that id (or the @mention) as "to" to reach exactly that person.' +
     ' When a name matches several people, the refusal lists each with its id: write the id.' +
     onAnotherApp(owner) +
+    sharing(owner) +
     `\nFiles: any message can carry them, whoever it is to. Save each file in ${box}/ first, then list just` +
     ' its file name in "files" (["report.xlsx"], not a path); a message may be files alone, with no "text".' +
     ' When someone asks for a report, chart, table, export or screenshot, make it a file (PDF, PNG, XLSX or CSV)' +

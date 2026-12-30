@@ -15,6 +15,7 @@ import {
   type Transport,
 } from '@agentlab/platform/chat';
 import { loadAdapter } from '@agentlab/platform/chat/registry';
+import { PARTLY } from '@agentlab/platform/chat/text';
 import { writingAs } from '@agentlab/platform/chat/writer';
 import { adapter as registered } from '@agentlab/core/chat-apps';
 import {
@@ -728,8 +729,15 @@ export class ChannelActor {
           ...look(send.look),
           ...(send.look?.broadcast ? { broadcast: true } : {}),
           ...(send.look?.noteBelow ? { noteBelow: true } : {}),
+          ...(send.look?.share ? { share: send.look.share } : {}),
         };
-        return ok(await t.post(send.conversation, send.thread, this.signed(t, a, send.text), opts));
+        const ts = await t.post(send.conversation, send.thread, this.signed(t, a, send.text), opts);
+        // the text went but its pin or card did not: the ts stands, and the companion is told how far it got
+        const short = send.look?.share && PARTLY.test(t.lastError()) ? t.lastError() : null;
+        return { ...ok(ts), refused: short };
+      }
+      case 'pin': {
+        return ok((await t.pin(send.conversation, send.ts, send.days, send.replied)) ? send.ts : null);
       }
       case 'update':
         return ok(

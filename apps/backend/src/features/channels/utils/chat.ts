@@ -670,6 +670,13 @@ export async function react(channel: string, ts: string, emoji: string, remove =
   if (!isPaused(channel)) await on(channel).react(channel, ts, emoji, remove);
 }
 
+// Pin a message for `days` (0: unpin); replied: the one the call in thread `ts` replies to.
+export async function pin(channel: string, ts: string, days: number, replied: boolean): Promise<boolean> {
+  if (isPaused(channel)) return false;
+  const t = on(channel);
+  return sent(t, await t.pin(channel, ts, days, replied));
+}
+
 export async function del(channel: string, ts: string): Promise<boolean> {
   return !isPaused(channel) && (await on(channel).delete(channel, ts));
 }

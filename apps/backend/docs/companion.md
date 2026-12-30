@@ -311,6 +311,12 @@ WhatsApp transport (`whatsapp/transport.ts` in `@agentlab/platform/chat`) keeps 
   takes over 5 seconds: a quick one gets 👀 and the answer alone.
   `send()` is the one caller of the bridge's send routes and asks `maySend` first (agentlab's boundaries check keeps
   it so); a refused send says why, like any app's refusal;
+- a message item can carry a map pin (`"location"`) or a contact card (`"contact"`), sent right after its signed text
+  and deleted with it, and `pin`/`unpin` items pin a message it sent or the one the request replies to (1, 7 or 30 days;
+  a group may let only admins pin). The agent names a card's person and the number is filled in from the owner's
+  contacts, so it never handles one; a card waits for the owner's yes anywhere but their self chat. On the other apps a
+  location is a line with a maps link, and cards and pins are refused. A location or card someone sends is read as words,
+  with the card's number only when the owner sent it;
 - calls made while it was down (a restart, a deploy) are read from the bridge's store when it is back: the self chat,
   the chats called in the last 24 hours and the 1:1 chats of the people with access (never all chats), only what came
   after the last message it heard and within 24 hours, oldest first, each through the same checks as live (access at

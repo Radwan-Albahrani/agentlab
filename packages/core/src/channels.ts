@@ -308,6 +308,25 @@ export function jobKey(...parts: readonly string[]): string {
 // The Slack Web API writes a companion's Slack-only features make through its channel (the bot's token only).
 export const SLACK_WRITES = ['chat.postMessage', 'chat.update', 'files.uploadV2'] as const;
 
+// A map pin or a contact card sent with a message (WhatsApp). A contact is the person's id there, or the number the
+// owner gave.
+export const Share = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('location'),
+    name: z.string().min(1).max(200),
+    address: z.string().max(300),
+    lat: z.number().min(-90).max(90),
+    lng: z.number().min(-180).max(180),
+  }),
+  z.strictObject({
+    kind: z.literal('contact'),
+    name: z.string().min(1).max(200),
+    id: z.string().max(200).optional(),
+    phone: z.string().max(20).optional(),
+  }),
+]);
+export type Share = z.infer<typeof Share>;
+
 const Look = z.strictObject({
   md: z.string().nullable().optional(),
   note: z.string().nullable().optional(),
@@ -323,7 +342,19 @@ export const Send = z.discriminatedUnion('op', [
     conversation: z.string(),
     thread: z.string().nullable(),
     text: z.string(),
-    look: Look.extend({ broadcast: z.boolean().optional(), noteBelow: z.boolean().optional() }).optional(),
+    look: Look.extend({
+      broadcast: z.boolean().optional(),
+      noteBelow: z.boolean().optional(),
+      share: Share.optional(),
+    }).optional(),
+  }),
+  // days: how long it stays pinned, 0 to unpin; replied: `ts` is a thread, and the message its call replies to is meant
+  z.strictObject({
+    op: z.literal('pin'),
+    conversation: z.string(),
+    ts: z.string(),
+    days: z.number().int().min(0).max(30),
+    replied: z.boolean(),
   }),
   z.strictObject({
     op: z.literal('update'),
