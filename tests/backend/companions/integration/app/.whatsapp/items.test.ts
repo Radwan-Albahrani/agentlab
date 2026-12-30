@@ -99,6 +99,7 @@ test('a contact card to a person waits, and one with the number the owner gave s
   ]);
   expect(last(task).state).toBe('awaiting_owner');
   expect(last(task).md).toContain("Share Sam Example's number");
+  expect(last(task).md).toContain('(+491700000009)');
   await approve(task);
   expect(gowa.of('/send/contact')).toEqual([
     { phone: FRIEND, contact_name: 'Sam Example', contact_phone: '491700000009' },

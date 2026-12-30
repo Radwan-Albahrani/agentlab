@@ -52,7 +52,10 @@ export function shareCaption(share: Share): string {
 
 // What goes out besides the text, for the owner's preview.
 export function shareLine(share: Share): string {
-  if (share.kind === 'contact') return `_With the contact card of ${share.name}_`;
+  if (share.kind === 'contact') {
+    const number = share.phone ? ` (${share.phone})` : ''; // the agent wrote this one: the owner checks it
+    return `_With the contact card of ${share.name}${number}_`;
+  }
   const place = [share.name, share.address].filter(Boolean).join(', ');
   return `_With a map pin: ${place} · [map](${mapsLink(share.lat, share.lng)})_`;
 }
