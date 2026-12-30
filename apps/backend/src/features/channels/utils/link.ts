@@ -155,7 +155,7 @@ export class Outbox {
   }
 
   // The send's result; a send still waiting for the channel after `waitMs` is taken back and refused. One the
-  // channel holds for its turn (the minute is full) is waited for, up to HOLD_MAX_MS and a try more; one the internet
+  // channel holds for its turn (the minute is full), or that is behind one being sent, is waited for, up to HOLD_MAX_MS and a try more; one the internet
   // holds up is waited for however long it is down, and goes out once it is back.
   async result(channel: string, job: Job): Promise<Sent> {
     const { q, events } = this.of(channel);
@@ -183,11 +183,14 @@ export class Outbox {
     }
   }
 
-  // Whether the job waits for its turn: it was started and no try failed (a failed one waits for its backoff instead).
+  // Whether the job waits for its turn or is being sent (paced by the app): no try of it failed (a failed one waits for
+  // its backoff instead), and it was started or is behind one under way.
   private async holding(q: Queue, job: Job, state: string): Promise<boolean> {
+    if (state === 'active') return true;
     if (state !== 'delayed' && state !== 'waiting' && state !== 'prioritized') return false;
     const now = job.id ? await q.getJob(job.id) : undefined;
-    return Boolean(now && now.attemptsStarted > 0 && now.attemptsMade === 0);
+    if (!now || now.attemptsMade > 0) return false;
+    return now.attemptsStarted > 0 || (await q.getActiveCount()) > 0;
   }
 
   async close(): Promise<void> {

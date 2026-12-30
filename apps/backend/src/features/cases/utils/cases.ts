@@ -214,7 +214,9 @@ ledger.onChange(async (task, it) => {
     const what =
       kind === 'in' ? 'A message' : kind === 'final' ? 'The reply' : `${config.NAME}'s ${kind.replaceAll('_', ' ')}`;
     const to = it.label ? ` to ${it.label}` : '';
-    await tellOwner(task, `:warning: ${what}${to} was ${ledger.LABELS[st]}: ${why}`);
+    const cause = why.replace(/^couldn't send it to .*?: (not sent: )?/, ''); // whom it was for is said already
+    const ended = st === 'failed' ? "didn't go through" : `was ${ledger.LABELS[st]}`;
+    await tellOwner(task, `:warning: ${what}${to} ${ended}: ${cause}`);
     return;
   }
   const behind = (it.attachments ?? []).filter((a) => a.state !== 'sent');

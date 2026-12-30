@@ -146,4 +146,32 @@ describe.skipIf(!socket)('on a real queue', () => {
       await outbox.close();
     }
   });
+
+  test('a send behind one the app paces is waited for, not called a channel that is not live', async () => {
+    const out = queueOf(outboundQueue('home-slack', 'juniper'), conn);
+    await out.obliterate({ force: true });
+    queues.push(out);
+    let went = 0;
+    workers.push(
+      channelJobs.sendWorker('home-slack', 'juniper', conn, async (): Promise<Sent> => {
+        await Bun.sleep(500); // longer than a sender waits for the channel to take a send, twice over
+        went += 1;
+        return { ts: `${went}.0`, thread: null, refused: null };
+      }),
+    );
+    const outbox = new Outbox(conn, 'juniper', 150);
+    try {
+      const results = ['one', 'two'].map(async (text) => {
+        const job = await outbox.add('home-slack', { send: { op: 'post', conversation: 'D1', thread: null, text } });
+        if (!job) throw new Error('not queued');
+        return outbox.result('home-slack', job);
+      });
+      expect((await Promise.all(results)).map((r) => [r.ts, r.refused])).toEqual([
+        ['1.0', null],
+        ['2.0', null],
+      ]);
+    } finally {
+      await outbox.close();
+    }
+  });
 });
