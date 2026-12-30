@@ -12,14 +12,14 @@ function open(answer: ProjectChoices) {
   vi.stubGlobal(
     'fetch',
     vi.fn((_url: string, init?: RequestInit) => {
-      if (init?.method === 'POST') posted.push(JSON.parse(String(init.body)));
+      if (init?.method === 'POST') posted.push(JSON.parse(init.body as string));
       return Promise.resolve(Response.json(init?.method === 'POST' ? { message: 'Done.' } : answer));
     }),
   );
   render(
     <ApiProvider>
       <AskProvider>
-        <AccessPerson companion="leafy" person={{ id: 'U1', name: 'Sam' }} onClose={() => {}} onRemove={() => {}} />
+        <AccessPerson companion="leafy" person={{ id: 'U1', name: 'Sam' }} onClose={vi.fn()} onRemove={vi.fn()} />
       </AskProvider>
     </ApiProvider>,
   );
@@ -31,7 +31,9 @@ describe("a person's project on their sheet", () => {
     const posted = open(choices());
     fireEvent.click(await screen.findByRole('button', { name: /Project.*Automatic/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Shop' }));
-    await vi.waitFor(() => expect(posted).toEqual([{ person: 'U1', project: '/workspace/shop' }]));
+    await vi.waitFor(() => {
+      expect(posted).toEqual([{ person: 'U1', project: '/workspace/shop' }]);
+    });
   });
 
   it('a set one says where new chats open, and Automatic takes it back', async () => {
@@ -39,7 +41,9 @@ describe("a person's project on their sheet", () => {
     fireEvent.click(await screen.findByRole('button', { name: /Project.*Shop/ }));
     expect(screen.getByText('New chats from Sam open here.')).toBeTruthy();
     fireEvent.click(await screen.findByRole('button', { name: 'Automatic' }));
-    await vi.waitFor(() => expect(posted).toEqual([{ person: 'U1', project: 'auto' }]));
+    await vi.waitFor(() => {
+      expect(posted).toEqual([{ person: 'U1', project: 'auto' }]);
+    });
   });
 
   it('a gone one says so and what to do', async () => {
