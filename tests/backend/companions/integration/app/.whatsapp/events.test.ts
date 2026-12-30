@@ -140,6 +140,50 @@ test("answers missing are asked of the phone, and what can't be had is said to b
   expect(log.started[0]?.[2]).toContain('Going (1): Alex Rivera'); // who made it is going, as WhatsApp shows
 });
 
+test('an invite is read with its guest list from WhatsApp, or says it could not be', async () => {
+  const log = agent();
+  const ask = async (id: string, invite: string): Promise<string> => {
+    const event = { ...KEPT, invite_id: invite };
+    const reply = { replied_to_id: id, replied_to_sender: FRIEND, quoted_event: { id, event } };
+    await say('/leafy who is coming?', { chat: GROUP, ...reply });
+    expect(gowa.of(`/event/${id}/history`)).toHaveLength(0);
+    return log.started.at(-1)?.[2] ?? '';
+  };
+  gowa.events = {
+    EVT3: {
+      event: { ...KEPT, invite_id: '77' },
+      creator: FRIEND,
+      invited: true,
+      complete: true,
+      answers: [
+        { jid: FRIEND, response: 'going' },
+        { jid: STRANGER, name: 'Noah', response: 'maybe' },
+        { jid: IDRIS, response: 'no_answer' },
+      ],
+    },
+  };
+  const read = await ask('EVT3', '77');
+  expect(gowa.of('/event/EVT3')).toMatchObject([{ invite: '77' }]);
+  expect(read).toContain('Going (1): Alex Rivera');
+  expect(read).toContain('Maybe (1): Noah');
+  expect(read).toContain('Not answered yet (1): Idris Haddad');
+
+  gowa.events = {
+    EVT4: { event: { ...KEPT, invite_id: '78' }, complete: false, answers: [], unread: 'failed' },
+    EVT6: { event: null, complete: false, answers: [], unread: 'gone' },
+  };
+  for (const [id, why] of [
+    ['EVT4', 'who is coming is unknown'],
+    ['EVT5', 'who is coming is unknown'],
+    ['EVT6', 'no longer invited'],
+  ] as const) {
+    const unread = await ask(id, '78');
+    expect(unread).toContain('📅 Event: Board games');
+    expect(unread).toContain(why);
+    expect(unread).not.toContain('Going (');
+  }
+});
+
 test('an answer to an event and a change of one are no messages and no calls', async () => {
   const log = agent();
   for (const extra of [{ event_answer: { event_id: 'EVT1' } }, { event_update: { event_id: 'EVT1' } }]) {

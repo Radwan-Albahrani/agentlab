@@ -9,6 +9,9 @@ export const NO_EVENTS =
   "this WhatsApp bridge can't send events yet: agentlab's build of it isn't running (agentctl images build says why)";
 export const EVENT_MARK = '📅 Event: '; // how the bridge keeps an event's message as text
 
+// An event read from WhatsApp. invite: its id on WhatsApp's servers, which alone have its guest list.
+export type EventRead = EventSpec & { invite?: string };
+
 // The bridge's request body for an event.
 export function eventBody(e: EventSpec): Json {
   const { place } = e;
@@ -32,7 +35,7 @@ export function eventBody(e: EventSpec): Json {
 }
 
 // An event the bridge said (a webhook's or its read route's), null when it is none.
-export function eventOf(value: unknown): EventSpec | null {
+export function eventOf(value: unknown): EventRead | null {
   const e = rec(value);
   const start = Number(e['start_time']) * 1000;
   if (!start) return null;
@@ -51,7 +54,17 @@ export function eventOf(value: unknown): EventSpec | null {
     ...(e['location'] ? { place } : {}),
     ...(e['description'] ? { about: str(e['description']) } : {}),
     ...(e['canceled'] ? { cancelled: true } : {}),
+    ...(e['invite_id'] ? { invite: str(e['invite_id']) } : {}),
   };
+}
+
+// The words of an event invite whose guest list could not be read; the note keeps the agent from guessing.
+export function inviteWords(event: EventRead, unread?: string): string {
+  const note =
+    unread === 'gone'
+      ? 'WhatsApp says this event was deleted, or the owner is no longer invited: there is no guest list.'
+      : "WhatsApp didn't give the guest list just now: who is coming is unknown. Reading it again later may work; the event in WhatsApp shows it.";
+  return `${eventWords(event)}\n${note}`;
 }
 
 const MANY = 40; // of a group's members who have not answered, named one by one up to this
@@ -59,12 +72,13 @@ const MANY = 40; // of a group's members who have not answered, named one by one
 // The words of an event read from the bridge: who made it, and who is coming. `named` gives a person's name.
 export function eventReport(
   got: Json,
-  named: (jid: string) => string,
+  named: (jid: string, given?: string) => string,
   own: ReadonlySet<string>,
-  quoted: EventSpec | null,
+  quoted: EventRead | null,
 ): string {
   const event = eventOf(got['event']) ?? quoted;
   if (!event) return '';
+  if (event.invite && got['invited'] !== true) return inviteWords(event, str(got['unread']));
   const said = (Array.isArray(got['answers']) ? got['answers'] : []).map(rec);
   // WhatsApp marks who made the event as going, with no answer of their own until they change it
   const creator = str(got['creator']);
@@ -76,18 +90,22 @@ export function eventReport(
   const of = (response: string): string[] =>
     answers
       .filter((a) => a['response'] === response)
-      .map((a) => `${named(str(a['jid']))}${Number(a['guests']) ? ` (+${Number(a['guests'])} guests)` : ''}`);
+      .map(
+        (a) =>
+          `${named(str(a['jid']), str(a['name']))}${Number(a['guests']) ? ` (+${Number(a['guests'])} guests)` : ''}`,
+      );
   const members = (Array.isArray(got['members']) ? got['members'] : []).map(str);
   const answered = new Set(answers.map((a) => str(a['jid'])));
   // the owner's account is listed by each of its ids
-  const waiting = members.filter((m) => !answered.has(m) && !byCreator(m)).map(named);
+  const silent = members.filter((m) => !answered.has(m) && !byCreator(m)).map((m) => named(m));
+  const waiting = [...silent, ...of('no_answer')];
   const who: Attendance = {
     ...(creator ? { creator: named(creator) } : {}),
     going: of('going'),
     maybe: of('maybe'),
     cantGo: of('not_going'),
     complete,
-    ...(complete && members.length && waiting.length <= MANY ? { waiting } : {}),
+    ...(complete && (members.length || event.invite) && waiting.length <= MANY ? { waiting } : {}),
   };
   return eventWords(event, who);
 }

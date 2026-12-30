@@ -28,12 +28,15 @@ MIT). Sending follows that project's closed pull request #784. Everything else i
  			if messageID == "" {
 --- a/src/pkg/utils/whatsapp.go
 +++ b/src/pkg/utils/whatsapp.go
-@@ -292,4 +292,9 @@ func ExtractMessageTextFromProto(msg *waE2E.Message) string {
+@@ -292,4 +292,12 @@ func ExtractMessageTextFromProto(msg *waE2E.Message) string {
  	}
 
 +	// An event has no text of its own: without this it is neither kept nor quoted
 +	if event := msg.GetEventMessage(); event != nil {
 +		return "📅 Event: " + event.GetName()
++	}
++	if invite := msg.GetEventInviteMessage(); invite != nil {
++		return "📅 Event: " + invite.GetEventTitle()
 +	}
 +
  	return ""

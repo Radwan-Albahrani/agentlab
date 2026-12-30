@@ -33,11 +33,13 @@ type Event struct {
 	Canceled    bool   `json:"canceled,omitempty"`
 	ExtraGuests bool   `json:"extra_guests_allowed,omitempty"`
 	Reminder    *int64 `json:"reminder_offset_sec,omitempty"`
+	InviteID    string `json:"invite_id,omitempty"` // an invite to an event kept on WhatsApp's servers (invite.go)
 }
 
 // Answer is one person's latest answer.
 type Answer struct {
 	JID      string `json:"jid"`
+	Name     string `json:"name,omitempty"` // an invited guest's, as WhatsApp's server says it
 	Response string `json:"response"`
 	Guests   int32  `json:"guests,omitempty"`
 	At       int64  `json:"at"`
@@ -53,6 +55,8 @@ type Record struct {
 	Answers  []Answer `json:"answers"`
 	Complete bool     `json:"complete"`
 	Members  []string `json:"members,omitempty"`
+	Invited  bool     `json:"invited,omitempty"` // the answers are WhatsApp's own list of who is invited
+	Unread   string   `json:"unread,omitempty"`  // why that list could not be read (Unread in invite.go)
 }
 
 var responses = map[waE2E.EventResponseMessage_EventResponseType]string{
@@ -153,14 +157,14 @@ func Capture(ctx context.Context, client *whatsmeow.Client, evt *events.Message)
 	}
 	msg := unwrap(evt.Message)
 	chat := Phone(ctx, client, evt.Info.Chat)
-	if made := msg.GetEventMessage(); made != nil {
+	if made := In(msg); made != nil {
 		if evt.SourceWebMsg != nil { // the phone sent it again, with the answers it knows
 			CaptureHistory(ctx, client, evt.Info.Chat, evt.SourceWebMsg)
 			return &Update{EventID: evt.Info.ID}
 		}
 		put(client, Record{
 			ID: evt.Info.ID, Chat: chat, Creator: Phone(ctx, client, evt.Info.Sender),
-			FromMe: evt.Info.IsFromMe, Event: FromMessage(made), Complete: true,
+			FromMe: evt.Info.IsFromMe, Event: made, Complete: made.InviteID == "",
 		})
 		return &Update{EventID: evt.Info.ID}
 	}
@@ -234,7 +238,7 @@ func unwrap(m *waE2E.Message) *waE2E.Message {
 // CaptureHistory keeps an event the phone sent from its history, with the answers it had already read. With none, there
 // may be some it did not say.
 func CaptureHistory(ctx context.Context, client *whatsmeow.Client, chat types.JID, msg *waWeb.WebMessageInfo) {
-	made := unwrap(msg.GetMessage()).GetEventMessage()
+	made := In(unwrap(msg.GetMessage()))
 	id := msg.GetKey().GetID()
 	if made == nil || id == "" || device(client) == "" {
 		return
@@ -254,7 +258,7 @@ func CaptureHistory(ctx context.Context, client *whatsmeow.Client, chat types.JI
 	creator := sender(key.GetFromMe(), firstOf(key.GetParticipant(), msg.GetParticipant()), chat.String())
 	put(client, Record{
 		ID: id, Chat: Phone(ctx, client, chat), Creator: Phone(ctx, client, creator),
-		FromMe: key.GetFromMe(), Event: FromMessage(made), Complete: len(msg.GetEventResponses()) > 0,
+		FromMe: key.GetFromMe(), Event: made, Complete: len(msg.GetEventResponses()) > 0,
 	})
 	for _, r := range msg.GetEventResponses() {
 		by := r.GetEventResponseMessageKey()
@@ -293,7 +297,7 @@ func Quoted(msg *waE2E.Message) (string, *Event) {
 		msg.GetAudioMessage().GetContextInfo(),
 		msg.GetStickerMessage().GetContextInfo(),
 	} {
-		if e := FromMessage(unwrap(ci.GetQuotedMessage()).GetEventMessage()); e != nil {
+		if e := In(unwrap(ci.GetQuotedMessage())); e != nil {
 			return ci.GetStanzaID(), e
 		}
 	}
