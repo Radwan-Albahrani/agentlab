@@ -396,8 +396,27 @@ describe('phone claims', () => {
       'orchestration_v2_projection_subagents',
       "os.environ['T3CODE_THREAD_ID']",
       'real push',
+      'never restart it, never turn off its network',
+      'Exit 3, 4 or 5 from the kit',
+      '`Phone QA: <here or environment>`',
     ])
       expect(text).toContain(part);
+  });
+
+  test('a child with the kit’s phone needs only the top of the doc', () => {
+    const text = flat(readFileSync(new URL('../../../../image/docs/phone-qa.md', import.meta.url), 'utf8'));
+    const its = text.slice(text.indexOf('## Every phone child'), text.indexOf('## A stack is tested once'));
+    for (const part of [
+      '## With the kit',
+      'phone/up.sh <pull request or head> <run name>',
+      'phone/down.sh <run name>',
+      'LOOKED',
+      '45 minutes',
+      'Post nothing to GitHub',
+      'never restart it',
+    ])
+      expect(its).toContain(part);
+    expect(its).not.toContain('android-emulator take');
   });
 });
 

@@ -1,117 +1,122 @@
 # Phone claims in a review's QA
 
-The phone group is every claim about how a phone app (Android, or code it shares) looks or behaves. It is one group,
-apart from the others, run on an Android phone by one QA child. Two children, each with a phone, a run name and half of
-the claims, only when the phones run here and `android-emulator room` succeeds: a second phone can start now (with no
-such command, or on a linked machine: one). A web copy or a JVM test is a fallback: report it as that, never as the
-phone, and never skip the phone because of it.
+The phone group is every claim about how a phone app (Android, or code it shares) looks or behaves: one group, one QA
+child per phone (with two phones here, of the kit's or when `android-emulator room` succeeds, two take half each). A web
+copy or JVM test is a fallback: report it as that, never as the phone, and never skip the phone because of it.
+
+A child with the kit's phone reads the next two sections and nothing else.
+
+## Every phone child
+
+- Merge claims into walks, one walk per state (light English, then dark Arabic). Test each claim first in the state most
+  likely to break it, other languages, themes and sizes only where the change can matter; say which you left out, and why.
+- A claim passes only when you used the app and LOOKED: pass, fail (steps and what happened), blocked or not run (why).
+  A test or reading the code is not a pass.
+- Likeliest failures first; stop when all claims are settled. The limit is 45 minutes from when the app is on your phone:
+  report what you have, with the minutes each step took.
+- A real phone is someone's: never restart it, never turn off its network, never remove, clear or replace an app that
+  neither you nor the kit installed. On any phone or machine, undo what you changed (settings, a blocked network).
+- Post nothing to GitHub or any chat, change no product code, use only local stubs and test accounts, never a real
+  service, and remove what you made.
+
+## With the kit's phone
+
+The QA kit's `phone/README.md` says how. No native build, no waiting for an emulator.
+
+1. `phone/up.sh <pull request or head> <run name>` puts that head's app on the phone, stub up, signed in. Exit 3 (needs a
+   native build), 4 (phone busy) or 5 (no phone): end at once, saying which. Another failure: once more, then end.
+2. Use `phone/`'s `see`, `tap`, `type`, `shot`, `set` and `walk`. Save the screenshots that prove a claim into the box
+   folder. A claim the README says this phone can't show is "not run".
+3. `phone/down.sh <run name>` at the end, whatever happened.
 
 ## A stack is tested once, on its top
 
-Ask GitHub whether the pull request is a layer of a stack: `gh api "repos/<owner>/<repo>/stacks?pull_request=<n>"`
-(`pull_requests` run from the bottom to the top; nothing, or a 404, means no stack). The **top** is the highest open layer
-above this one that changes the same phone app.
+`gh api "repos/<owner>/<repo>/stacks?pull_request=<n>"` tells whether the pull request is a layer of a stack
+(`pull_requests` run bottom to top; nothing, or a 404, means none). The **top** is the highest open layer above this one
+that changes the same phone app.
 
-- **There is a top:** its phone claims are not run now. qa.md lists each with the result "⏭ tested with the stack, on
-  #<top>". That is no missing evidence, no failure, no limitation and no reason to withhold approval: the "qa" verdict is
-  what the other claims give, and "pass" when there are none.
-- **Still run now:** a claim that is risky by itself (a crash, lost data, sign-in, payment), alone; and every claim of
-  this layer when a person asked for a phone test of it in so many words.
-- **This is the top:** also collect the phone claims of every open layer below, from their published QA comments and,
-  where there is none, from their descriptions and diffs. Merge those about the same screen and state, and test them all
-  in one run at this head. A failure is a finding of this review and names the layer it belongs to, by whose diff it is.
+- **There is a top:** don't run the phone claims now. qa.md lists each as "⏭ tested with the stack, on #<top>": no missing
+  evidence, failure, limitation or reason to withhold approval. The "qa" verdict is what the other claims give, "pass"
+  when there are none.
+- **Still run now:** a claim risky by itself (a crash, lost data, sign-in, payment), alone; and every claim of this layer
+  when a person asked for its phone test in so many words.
+- **This is the top:** add the phone claims of every open layer below (from their QA comments, else descriptions and
+  diffs), merge those about the same screen and state, and test them in one run at this head. A failure is a finding of
+  this review, naming the layer whose diff it is.
 
 ## Fewer, sharper claims
 
-None is dropped; each is settled the cheapest honest way.
-
-- What a unit test, a small script or the web copy settles honestly does not go to a phone (what is sent to an error
-  service, the bytes of a file, how text is formatted). A phone is for what needs Android.
-- Merge combinations into walks: one walk per state (light English, then dark Arabic) that settles every claim it passes.
-- Test each claim first in the state most likely to break it. Other languages, themes and sizes only where the diff can
-  make them differ; the report says which were not needed and why.
+None is dropped. What a unit test, a small script or the web copy settles honestly (what is sent to an error service, the
+bytes of a file, how text is formatted) does not go to a phone: a phone is for what needs Android.
 
 ## Where it runs
 
-1. A line `Phone QA: <environment>` in this repository's QA kit README names the machine that worked before. Try it
-   first.
-2. Here, when `android-emulator available` succeeds.
-3. Else a linked machine of the same person: `t3_environment_links` (reachable ones), then `t3_project_list` with its
-   `environmentId` for this repository. Start the child with `delegate_task`, `target.environmentId`,
-   `target.projectId`, `isolation: "worktree"` and your other QA children's model settings. A noted machine that does
-   not answer or has no emulator: look again.
+1. The kit's phone here, when the repository's QA kit has `phone/`. Give the child the kit's folder, repository, PR
+   number and head, the numbered claims with how to reach each, a run name, the box folder, and "read
+   `/etc/agent/docs/phone-qa.md` up to the end of 'With the kit's phone'".
+2. An emulator here, when `android-emulator available` succeeds.
+3. A linked machine of the same person: `t3_environment_links` (reachable ones), `t3_project_list` with its
+   `environmentId`, then `delegate_task` with `target.environmentId`, `target.projectId`, `isolation: "worktree"` and
+   your other QA children's model settings.
 
-A child that says "no emulator" moves you to the next machine. With none left, do what can be done here and mark the
-phone claims "not run", with why. When a machine worked, write its `Phone QA:` line in the kit's README.
+The kit README's line `Phone QA: <here or environment>` says what worked (`here`: the kit's `phone/`); among linked
+machines try that one first, and look again when it doesn't answer or has no emulator. Write the line when a place works.
+
+Exit 3, 4 or 5 from the kit, a kit that failed twice or "no emulator" moves the group to the next place at once. When the
+kit's phone ran, only what it can't show goes further. With no place left, do what can be done here and mark the rest
+"not run", with why.
 
 ## When
 
-Start it as soon as nothing blocks, together with the setup child; it needs no web copy. The 10-minute limit of the
-other groups is not its limit: it has 45 minutes from when the app is on its phone, after which its open claims are "not
-run", with why. Waiting for room comes on top, and so does the rare native build (an hour on a busy machine). Wait for
-its report before review.json.
+Start as soon as nothing blocks, with the setup child; no web copy is needed. The other groups' 10-minute limit is not
+its: it has its 45 minutes, then open claims are "not run", with why. Waiting for a phone and a rare native build (an
+hour on a busy machine) come on top. Wait for its report before review.json.
 
-## What a child on a linked machine gets
+## A child without the kit's phone
 
-It sees only your message and its own machine, so the message has all of this:
+A linked machine's child sees only your message and that machine, so send all of this:
 
-- The repository, PR number, full head and base commits.
-- The phone claims, numbered, with how to reach each in the app.
+- Repository, PR number, full head and base commits, and the numbered claims with how to reach each.
+- The section "Every phone child" and the pictures part below, word for word.
 - "Check `android-emulator available` first; when it fails, end at once with `no emulator` and why."
 - "Work only in your own worktree, never the main checkout: fetch the PR's head and check it out there. Follow this
-  machine's own instructions and QA kit for testing the app."
-- "A finished build of another commit is good enough: a development build loads this PR's JavaScript. A QA kit picks the
-  build itself; without one, take the exact match from `shared-build`, else the build there with the fewest native
-  differences. Name the native modules, permissions or fonts it lacks, and mark only the claims that need those 'not
-  run: needs a new build'. Start a build of your own only when `shared-build` has none for this app, the app can't
-  start on the nearest one, or most claims need what it lacks. Then start it at once, in the background with no time
-  limit on the command, prepare the rest meanwhile, and hand it to `shared-build`."
-- "A kit starts its phone itself, so look for room first, in the background: go on when `android-emulator room 1`
-  succeeds, or, where that is no command, when `pgrep -c qemu-system` says fewer than 2. Look every 30 seconds with no time
-  limit, and prepare the rest meanwhile. More phones than the machine can carry make every test there slower."
-- "If this machine has a QA kit for this app, use it as written, from its start command to its clean-up command, with a
-  run name of your own where it takes one: it brings the phone, the API stub and the app's JavaScript. Set none of them
-  up by hand. Go on by hand only when the kit fails twice, has none of this, or takes no run name and another run is
-  using it, and say why in the report. By hand, warm
-  the JavaScript bundle with the exact address the app asks for (the dev server's manifest names it); any other address
-  builds a second bundle while the app shows a white screen."
-- "Without a kit, take a phone of your own: `android-emulator take --wait` prints its serial. It waits in line until the
-  machine can carry one more phone, which can be long: run it in the background with no time limit, and prepare the rest
-  meanwhile. Use `adb -s <serial>` on every call, a Metro port of your own, and run a Gradle build as
-  `android-emulator build-lock <command>`. At the end run `android-emulator give <serial>`, with the serial written out."
-- "Merge the claims into walks, one walk per state (light English, then dark Arabic). Test each claim first in the state
-  most likely to break it; other languages, themes and sizes only where the change can make them differ, and say which
-  were not needed and why."
-- "Only if `take` is not a command there (an older agentlab): up to two phone runs at a time, each with an emulator,
-  AVD name and ports of its own. Take the first place that `mkdir /tmp/phone-qa-1` or `-2` gives you, once 10 GB
-  is free inside the container's limit (`memory.max` less `memory.current` plus `inactive_file` of `memory.stat`, in
-  `/sys/fs/cgroup`). Only while both are taken or memory is
-  short, try again every few seconds, preparing the rest meanwhile (a folder older than two hours was left behind, so
-  remove it). At the end stop only your emulator and `rmdir` your place."
-- "Test on a phone made for this run (an emulator of its own), never one that was there before: its apps, data,
-  sign-ins and snapshots are someone's. Never uninstall, clear or replace an app you did not install. Undo what you
-  changed on the machine, such as a blocked network, before you stop the emulator."
-- "Post nothing to GitHub or any chat. Change no product code. Use only local stubs and test accounts, never a real
-  service. Remove what you made."
-- "Write the claims as one check file for the kit's runner and run them in one go, then look at every screenshot. Drive
-  the phone by hand only for what the check could not settle. Without a kit, still script the way to each screen."
-- "A claim passes only when you used the app and LOOKED at the screen: pass, fail (steps and what happened), blocked
-  or not run (why). A test or reading the code is not a pass."
-- "Finish within 45 minutes of the app being on your phone, with what you have, and report the minutes each step took.
-  Do the claims most likely to fail first, and stop when all are settled: the 45 minutes are a limit, not a plan."
-- The pictures part below, word for word.
+  machine's instructions."
+- "If this machine has a QA kit for this app, use it as written, start to clean-up, with a run name of your own: it
+  brings the phone, API stub and JavaScript, so set none of them up by hand. With `phone/`, that is `phone/up.sh`, its README and `phone/down.sh`, and the
+  build and emulator rules below are not for you. Go by hand only when the kit fails twice, lacks this, or takes no run
+  name and is in use; say why."
+- "A finished build of another commit will do: a development build loads this PR's JavaScript. Without a kit that picks
+  one, take the exact match from `shared-build`, else its build with the fewest native differences; only claims that need
+  what it lacks (name it) are 'not run: needs a new build'. Build only when `shared-build` has none, the app can't start on
+  the nearest, or most claims need what it lacks: at once, in the background with no time limit, preparing the rest
+  meanwhile, and hand it to `shared-build`."
+- "Without a kit, `android-emulator take --wait` prints the serial of your own phone; it can wait long, so run it in the
+  background with no time limit and prepare meanwhile. Use `adb -s <serial>` on every call, your own Metro port,
+  `android-emulator build-lock <command>` for Gradle, and `android-emulator give <serial>` (written out) at the end."
+- "A kit that starts an emulator needs room first: wait in the background, looking every 30 seconds with no time limit,
+  for `android-emulator room 1` (without that command: `pgrep -c qemu-system` under 2). Too many phones slow every test."
+- "Only where `take` is not a command (an older agentlab): two phone runs at most, each with its own emulator, AVD name
+  and ports. Your place is what `mkdir /tmp/phone-qa-1` or `-2` gives you once 10 GB is free in the container's limit
+  (`memory.max` less `memory.current` plus `inactive_file` of `memory.stat`, in `/sys/fs/cgroup`); retry every few seconds
+  meanwhile preparing (a folder over two hours old was left behind: remove it). At the end stop only your emulator and
+  `rmdir` your place."
+- "Use a phone made for this run (an emulator of its own), never one that was there before: its apps, data, sign-ins and snapshots are someone's."
+- "Write the claims as one check file for the kit's runner, run it in one go and look at every screenshot; drive by hand
+  only what it couldn't settle. Without a kit, still script the way to each screen. By hand, warm the JavaScript bundle
+  with the exact address the app asks for (the dev server's manifest names it): another builds a second bundle while the
+  screen stays white."
 - The last line `(agentlab:review)`.
 
 ## Pictures
 
-T3 carries no file back from a linked machine, so a picture travels as text. Keep it to the ones that prove a claim,
-three at most. The child is told:
+T3 carries no file back from a linked machine, so a picture travels as text: only those that prove a claim, three at
+most. The child is told:
 
 > For each picture: `convert shot.png -resize 320x -quality 30 <name>.webp` (6 KB at most; lower the quality until it
 > fits), then end your report with one line per picture: `PICTURE <name>.webp <sha256sum> <base64 -w0>`.
 
-Never retype the base64 yourself: a copy by hand comes out wrong. Once the child has reported, T3's own database here
-holds its exact words. This writes each picture whose sha256 matches into your box folder:
+Never retype the base64: a copy by hand comes out wrong. Once the child has reported, T3's database here holds its exact
+words; this writes each picture whose sha256 matches into your box folder:
 
 ```sh
 python3 -I - <your box folder> <<'EOF'
@@ -134,10 +139,10 @@ for (row,) in rows:
 EOF
 ```
 
-`BROKEN` (the child copied it wrong): ask it once to send that one again, smaller; else write that the picture did not
-arrive and keep the claim's result. A child on this machine saves the screenshot into the box folder itself.
+`BROKEN` (copied wrong): ask once for that one again, smaller; else say the picture did not arrive and keep the claim's
+result. A child on this machine saves its screenshot into the box folder itself.
 
 ## What a phone run cannot show
 
-iOS, the camera, real push, health data, sensors and blur speed on real hardware stay "not run", with one line on what
-a person should check.
+iOS, the camera, real push, health data, sensors and blur speed on real hardware are "not run", with one line on what a
+person should check. The kit's real phone may show some: its `phone/README.md` says.

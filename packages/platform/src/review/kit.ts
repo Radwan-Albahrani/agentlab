@@ -12,6 +12,10 @@ export const KIT_FILES = {
   // kits made before these have neither: nothing may depend on them
   flows: 'flows.mjs',
   flowsCheck: 'flows.check.mjs',
+  // only in the kit of a phone app that was made with a phone or emulator in reach
+  phoneUp: 'phone/up.sh', // up.sh <pull request or head> <run name>
+  phoneDown: 'phone/down.sh', // down.sh <run name>
+  phoneReadme: 'phone/README.md',
 } as const;
 
 export const KitManifest = z.object({
