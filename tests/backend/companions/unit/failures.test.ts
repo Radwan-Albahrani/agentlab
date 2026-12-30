@@ -161,7 +161,7 @@ describe('an agent that restarts', () => {
     };
     await p.step('tasks', unreachable, 'tick one');
     await p.step('tasks', unreachable, 'tick two');
-    await t3.prefetch([['t1', '']]);
+    await t3.batched([['t1', '']], () => Promise.resolve());
     expect(await t3.agentUp(true)).toBe(false);
     expect(out.filter((l) => l.startsWith('info:') && l.includes('does not answer'))).toHaveLength(1);
     expect(out.filter((l) => l.startsWith('warn:') || l.startsWith('error:'))).toEqual([]);
@@ -189,7 +189,7 @@ describe('an agent that restarts', () => {
     expect(await t3.agentUp(true)).toBe(false);
     spyOn(Date, 'now').mockReturnValue(now + AGENT_RESTART_MS + SECOND_MS);
     expect(await t3.restarting(new Error('CallError: unreachable'))).toBe(false);
-    await t3.prefetch([['t1', '']]);
+    await t3.batched([['t1', '']], () => Promise.resolve());
     expect(out.some((l) => l.startsWith('warn: T3 read failed'))).toBe(true);
   });
 

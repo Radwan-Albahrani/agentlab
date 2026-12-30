@@ -1,5 +1,6 @@
 // The agent's T3, only through the Accounts bridge (contracts' `bridge`, keyed by agent-key.txt): its actions, and what
 // its chats are doing (the agent's Accounts is the one process that opens T3, so the companion reads no database).
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { CallError, client, type Calls, type Client, type ClientOptions } from '@agentlab/core';
 import type { Effort, ModelsView, Tier } from '@agentlab/core/models';
 import { watchBridge, type WatchChat } from '@agentlab/core/watch';
@@ -99,7 +100,6 @@ export function useFetch(f: typeof fetch | undefined): void {
   up = [-UP_FOR, false];
   awaySince = null;
   login = [-LOGIN_FOR, null];
-  batch = null;
   forgetOpenRuns();
 }
 
@@ -386,31 +386,37 @@ export async function handoverProgress(input: Parameters<Client<typeof bridge>['
 
 // --- what the chats are doing, asked of the agent's Accounts --------------------------------------------------------
 
-let batch: Record<string, Snapshot> | null = null;
+// the chats one pass read at once, seen only by the work of that pass: another pass under way reads its own
+const batch = new AsyncLocalStorage<{ got: Record<string, Snapshot> | null }>();
 
 const OPEN_FOR = 1_000; // ms one read of the running chats answers for
 let openChats: [number, Set<string>] = [-OPEN_FOR, new Set()];
 
-// Read every chat the pass will look at (thread, since) in one call; until forgetBatch, snapshot answers from it, and
-// the open chats are known. A failed read leaves them asked for one by one.
-export async function prefetch(chats: [string, string][]): Promise<void> {
-  batch = null;
+async function readAll(chats: [string, string][]): Promise<Record<string, Snapshot> | null> {
   try {
     const got = await api().read({ chats });
-    batch = Object.fromEntries(Object.entries(got.snapshots).map(([key, s]) => [key, snapshotFromWire(s)]));
     openChats = [performance.now(), new Set(got.open)];
+    return Object.fromEntries(Object.entries(got.snapshots).map(([key, s]) => [key, snapshotFromWire(s)]));
   } catch (error) {
     if (!(await restarting(error))) config().log.warn('T3 read failed:', why(error));
+    return null;
   }
 }
 
-export function forgetBatch(): void {
-  batch = null;
+// Read every chat `fn` will look at (thread, since) in one call: while it runs, snapshot answers it from that read, and
+// the open chats are known. A failed read leaves them asked for one by one.
+export async function batched<T>(chats: [string, string][], fn: () => Promise<T>): Promise<T> {
+  const held = { got: await readAll(chats) };
+  try {
+    return await batch.run(held, fn);
+  } finally {
+    held.got = null; // what `fn` left running reads for itself
+  }
 }
 
 export async function snapshot(tid: string, sinceIso: string): Promise<Snapshot> {
   const key = readKey(tid, sinceIso);
-  const held = batch?.[key];
+  const held = batch.getStore()?.got?.[key];
   if (held) return held;
   const got = (await api().read({ chats: [[tid, sinceIso]] })).snapshots[key];
   if (!got) throw new Error(`the agent did not read the chat ${tid}`);

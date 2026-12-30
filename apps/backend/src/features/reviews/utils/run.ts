@@ -18,7 +18,7 @@ import { HOLD_JOB_TEXT, OFF } from './gate.ts';
 import { COMP, config, log, machine, save, state, taskOf } from './host.ts';
 import { resume } from './lifecycle.ts';
 import { openChat, PrNotOpenError, ReviewsOffError, StartFailedError } from './open.ts';
-import { batchIdOf, jobState, onQueue, reviewsQueue } from './queue.ts';
+import { batchIdOf, hasJob, onQueue, reviewsQueue } from './queue.ts';
 import type { Queued } from './read.ts';
 import { adopt, barredEntry, requeue, startGate } from './request.ts';
 
@@ -176,10 +176,7 @@ export const reviewHandlers = [handle(reviewJob, runReview, resumeReview), handl
 // A batch entry not started whose job is gone (or that never had one: queued by the Python companion) goes back in
 // line: nothing else would ever start it.
 export async function requeueLost(): Promise<void> {
-  const entries = [...run()];
-  for (const e of entries) {
-    if (!notStarted(e)) continue;
-    if (e.job && (await jobState(e)).state !== 'gone') continue;
-    await requeue(e);
-  }
+  const entries = run().filter(notStarted);
+  const there = await Promise.all(entries.map(hasJob));
+  for (const [i, e] of entries.entries()) if (!there[i] && notStarted(e)) await requeue(e);
 }

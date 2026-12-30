@@ -1,4 +1,4 @@
-// The companion's 1.5 s pass, as far as the reviews go.
+// The reviews' pass, run beside the tasks' pass: each step that acts on a review's task takes it in hand (claim).
 import { stacksTick } from './ask.ts';
 import { keepPosted, tidy } from './card.ts';
 import { followEnded, followReruns, settle } from './finish.ts';
@@ -9,7 +9,7 @@ import { resumePublishing } from './publish.ts';
 import { keepSlots, markSlotWaits, useSlots } from './slots.ts';
 import { wakeStackTops } from './stack-order.ts';
 
-// The 1.5 s pass's part: stacks moved on, the batch's reviews followed to their end, colleagues kept posted.
+// Stacks moved on, the batch's reviews followed to their end, colleagues kept posted.
 export async function tick(): Promise<void> {
   await useSlots();
   await stacksTick(); // first: a stack's next PR is queued in this same pass

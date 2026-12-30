@@ -58,16 +58,19 @@ test('a chat is read with the pass, in one call, and only that pass', async () =
     [readKey('T2', '0')]: { ...aSnapshot(null), running: true },
   };
   agent({ '/api/t3/read': () => ({ snapshots, open: ['T2'] }) });
-  await t3.prefetch([
-    ['T1', '0'],
-    ['T2', '0'],
-  ]);
-  expect((await t3.snapshot('T1', '0')).messages[0]?.[2]).toBe('Done.');
-  expect((await t3.snapshot('T2', '0')).running).toBe(true);
-  expect(await t3.hasOpenRun('T2')).toBe(true);
-  expect(await t3.hasOpenRun('T1')).toBe(false);
-  expect(calls.map((c) => c.path)).toEqual(['/api/t3/read']); // everything above came from the one read
-  t3.forgetBatch();
+  await t3.batched(
+    [
+      ['T1', '0'],
+      ['T2', '0'],
+    ],
+    async () => {
+      expect((await t3.snapshot('T1', '0')).messages[0]?.[2]).toBe('Done.');
+      expect((await t3.snapshot('T2', '0')).running).toBe(true);
+      expect(await t3.hasOpenRun('T2')).toBe(true);
+      expect(await t3.hasOpenRun('T1')).toBe(false);
+      expect(calls.map((c) => c.path)).toEqual(['/api/t3/read']); // everything above came from the one read
+    },
+  );
   await t3.snapshot('T1', '0'); // after the pass, asked for itself
   expect(calls.map((c) => c.path)).toEqual(['/api/t3/read', '/api/t3/read']);
   expect(calls[1]?.body).toEqual({ chats: [['T1', '0']] });
@@ -75,8 +78,7 @@ test('a chat is read with the pass, in one call, and only that pass', async () =
 
 test('a pass the agent cannot read leaves each chat asked for itself', async () => {
   agent({ '/api/t3/read': () => Response.json({ error: 'T3 is not reachable' }, { status: 502 }) });
-  await t3.prefetch([['T1', '0']]);
-  const failed = await t3.snapshot('T1', '0').catch((e: unknown) => e);
+  const failed = await t3.batched([['T1', '0']], () => t3.snapshot('T1', '0').catch((e: unknown) => e));
   expect(String(failed)).toContain('T3 is not reachable');
 });
 

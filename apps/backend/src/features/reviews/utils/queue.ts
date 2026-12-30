@@ -59,6 +59,12 @@ export async function jobState(e: ReviewEntry): Promise<JobState> {
   return { state: 'waiting', ahead, nextTryAt: null, reason };
 }
 
+// Whether a review's job is still there, without working out where it stands in line.
+export async function hasJob(e: ReviewEntry): Promise<boolean> {
+  if (!onQueue()) return (await jobState(e)).state !== 'gone';
+  return Boolean(e.job && (await reviewsQueue().getJob(e.job)));
+}
+
 // The jobs of the stack tops that wait for their layers: asked earlier or not, they run after them.
 function stepsAside(): Set<string> {
   return new Set(

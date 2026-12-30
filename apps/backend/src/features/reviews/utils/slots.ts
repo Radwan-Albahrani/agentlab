@@ -1,6 +1,7 @@
 // "Reviews at a time": the reviews queue's concurrency, and the review chats held over it until a slot is free.
 import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import type { Queue } from 'bullmq';
+import { claim } from '@/core/utils/claim.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import type { Task } from '@/features/tasks/index.ts';
 import { entryOfTask, run } from './batch.ts';
@@ -121,19 +122,29 @@ export async function keepSlots(): Promise<void> {
   const over = working(at)
     .slice(cap)
     .filter((t) => !machine.paused(t)); // a limit's wait works nothing
-  for (const t of over) await holdOver(t, at);
+  // each looked at again once in hand: the tasks' pass runs beside this one and may have moved it
+  for (const t of over) {
+    await claim(keyOf(t), async () => {
+      if (machine.running(t) && !machine.paused(t)) await holdOver(t, at);
+    });
+  }
   let changed = over.length > 0;
   for (const t of held(at)) {
     if (working(at).length >= cap) break;
-    const p = machine.paused(t);
-    if (!p) continue;
-    changed = true;
-    machine.pauseTold(t, at);
-    const res = await t3.send(t.thread, SLOT_NUDGE);
-    if (!res.ok) {
-      machine.pauseUntold(t);
-      log.warn('telling a held review to go on:', t.thread, t3.replyText(res).slice(0, 200));
-    }
+    await claim(keyOf(t), async () => {
+      if (!machine.running(t) || !machine.paused(t)) return;
+      changed = true;
+      await goOn(t, at);
+    });
   }
   if (changed) save(); // a save compares every task with what was written
+}
+
+async function goOn(t: Task, at: number): Promise<void> {
+  machine.pauseTold(t, at);
+  const res = await t3.send(t.thread, SLOT_NUDGE);
+  if (!res.ok) {
+    machine.pauseUntold(t);
+    log.warn('telling a held review to go on:', t.thread, t3.replyText(res).slice(0, 200));
+  }
 }

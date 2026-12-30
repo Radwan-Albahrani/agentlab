@@ -6,6 +6,7 @@ import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { isRecord, pyStr as str } from '@agentlab/platform/utils/json';
 import { errorText } from '@agentlab/platform/utils/text';
 import * as triage from '@agentlab/platform/review/triage';
+import { claim } from '@/core/utils/claim.ts';
 import { GitHubError } from '@/features/github/index.ts';
 import type { Json, Task } from '@/features/tasks/index.ts';
 import { askers, batch, endedBatches, entryOfTask, verdictOf } from './batch.ts';
@@ -157,32 +158,34 @@ function namesOf(box: string): string[] {
 // Reviews handed over or being posted when the companion went away are posted again from their taken review file.
 export async function resumePublishing(): Promise<void> {
   const entries = [batch(), ...endedBatches()].flatMap((b) => b?.prs ?? []);
-  for (const e of [...entries, ...(state.review_reruns ?? [])]) {
-    const k = e.task ?? '';
-    const task = taskOf(k);
-    if (!task || !posting(e) || running.has(k)) continue;
-    const box = join(config.FILES, 'outbox', task.outbox);
-    const file = namesOf(box)
-      .filter((n) => /^review-\d+\.json$/.test(n))
-      .sort()
-      .at(-1);
-    const text = file ? boxes.report(join(box, file)) : null;
-    const data = parse(text);
-    resume(e, 'posting it again from its review file');
-    if (!data) {
-      await finish(e, 'failed', 'The review could not be posted: its review file is gone');
-      continue;
-    }
-    const already = await postedBefore(task);
-    if (already) {
-      record(k, 'resumed', 'The review was already on GitHub: not posted again', {
-        actor: 'system',
-        outcome: 'resumed: already posted',
-        link: already,
-      });
-    }
-    publish(task, box, data, e, already);
+  for (const e of [...entries, ...(state.review_reruns ?? [])]) await claim(e.task ?? '', () => resumeOne(e));
+}
+
+async function resumeOne(e: ReviewEntry): Promise<void> {
+  const k = e.task ?? '';
+  const task = taskOf(k);
+  if (!task || !posting(e) || running.has(k)) return;
+  const box = join(config.FILES, 'outbox', task.outbox);
+  const file = namesOf(box)
+    .filter((n) => /^review-\d+\.json$/.test(n))
+    .sort()
+    .at(-1);
+  const text = file ? boxes.report(join(box, file)) : null;
+  const data = parse(text);
+  resume(e, 'posting it again from its review file');
+  if (!data) {
+    await finish(e, 'failed', 'The review could not be posted: its review file is gone');
+    return;
   }
+  const already = await postedBefore(task);
+  if (already) {
+    record(k, 'resumed', 'The review was already on GitHub: not posted again', {
+      actor: 'system',
+      outcome: 'resumed: already posted',
+      link: already,
+    });
+  }
+  publish(task, box, data, e, already);
 }
 
 // The URL of the review the App posted for this publish before the companion went away ('' when none: GitHub can't say, or
