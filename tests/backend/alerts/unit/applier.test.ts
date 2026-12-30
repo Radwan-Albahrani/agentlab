@@ -3,7 +3,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { AlertNotice, Container } from '@agentlab/core/host';
+import type { AlertNotice, Container, Usage } from '@agentlab/core/host';
 import { HOST_AGENT_ADDRESS } from '@agentlab/platform/cluster';
 import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { type Budget, type Disk, diskOf, levelOf, worst } from '@agentlab/core/storage';
@@ -765,6 +765,54 @@ describe('the disk budget and agents disks', () => {
     }
     await check(fake.host, NO_MEMORY, t + 15 * SECOND_MS);
     expect(told()).toHaveLength(2); // once per crossing
+  });
+
+  test('storage that keeps filling tells the agents again, not while it hovers, and each notice trims the disks', async () => {
+    const fake = storageHost();
+    fake.answer = (cmd) =>
+      cmd[1] === 'ps' ? { code: 0, out: 'c-1\n' } : accountsAnswer({ chat: 'newest', own: false });
+    const t = Date.now();
+    const count = (last: string): number => fake.calls.filter((c) => c.cmd.at(-1)?.endsWith(last)).length;
+    const got: number[][] = [];
+    for (const [i, pct] of [82, 84, 83, 86, 86, 70, 70].entries()) {
+      const at = t + i * 15 * SECOND_MS;
+      saveUsage(fake.host.store, { at, budget: budgetAt(40, at, diskOf(100 * GB, (100 - pct) * GB)) });
+      const notices = await check(fake.host, NO_MEMORY, at);
+      got.push([pct, notices.length, count('/api/t3/notice'), count('agentlab-fstrim.service') / 2]);
+    }
+    expect(got).toEqual([
+      [82, 1, 2, 1],
+      [84, 0, 2, 1],
+      [83, 0, 2, 1],
+      [86, 0, 4, 1], // both agents again; nothing more is pushed to the owner
+      [86, 0, 4, 1],
+      [70, 1, 4, 2],
+      [70, 0, 4, 2],
+    ]);
+    expect(load(fake.host).told).toEqual({});
+  });
+
+  test('a shared pool filling tells the host agent too, a disk of one person does not', () => {
+    const fake = storageHost();
+    const file = load(fake.host);
+    const budget: Budget = {
+      ...budgetAt(70, T0),
+      parts: [{ key: 'pool', label: 'Agents', bytes: 50 * GB, cap: 62 * GB, inPool: true }],
+    };
+    const told = (mode: 'shared' | 'per-person'): (string[] | undefined)[] => {
+      const cfg = {
+        ...fake.cfg,
+        storage: { ...fake.cfg.storage, mode },
+        agents: fake.cfg.agents.map((a) => ({ ...a, storage_unit: '/srv/pool' })),
+      };
+      const units = { '/srv/pool': { size: 100 * GB, used: 85 * GB } } as unknown as Usage['units'];
+      return alerts
+        .storageReadings({ at: T0, budget, units }, file, cfg, true, T0)
+        .filter((r) => /^storage:(pool|\/srv\/pool)$/.test(r.key))
+        .map((r) => r.tell?.agents);
+    };
+    expect(told('shared')).toEqual([['sara', 'idris', 'host agent']]);
+    expect(told('per-person')).toEqual([['sara', 'idris']]);
   });
 
   test("a notice asks with its chat's title; the chat it started is kept and the next of its kind goes there", async () => {

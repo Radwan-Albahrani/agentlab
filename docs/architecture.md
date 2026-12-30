@@ -1883,8 +1883,9 @@ together could fill it before the pool fills.
 
 **Levels** (one rule, `WARN_AT`/`BLOCK_AT`, `levelOf`). At 80% of the pool, of the WSL disk (or under 8 GB free on it),
 or of an agent's share (the disk it lives on), the admins get a push and every affected agent gets a short notice in
-its T3 (through `@agentlab/t3`), once per crossing, at the same moment: into the chat an earlier storage notice started
-while that is still open, else the owner's newest open chat (never a settled, archived, deleted, subagent, worker or
+its T3 (through `@agentlab/t3`), at the crossing and again each time it is 3 points fuller. On a shared pool the host
+agent is told too, and a crossing or recovery starts a trim, so freed space reaches the disk under the
+pool. The notice goes into the chat an earlier storage notice started while that is still open, else the owner's newest open chat (never a settled, archived, deleted, subagent, worker or
 check chat), else a chat of its own in the agent's workspace titled by what it is ("Disk 80% full: free space"), which
 the owner can settle. The host keeps that chat per agent and alert kind in `alerts.json` (`chats`). The notice gives
 the agent the owner's permission to start deleting right away, without asking (its own scratch, build caches, finished worktrees,
