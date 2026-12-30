@@ -68,6 +68,7 @@ export async function start(
     dm && fresh ? '' : [...lines, about].join('\n'),
     '',
     chat.featureOn(chat.keyOf(channel), 'route_by_name'),
+    guest ?? '',
   );
   log.info('route', whereTo);
   const title = firstSentence(ask, 70).replace(/\.+$/, '');

@@ -140,6 +140,22 @@ test('unknown routes and purposes are refused', async () => {
   expect(refused).toBeInstanceOf(Error);
 });
 
+test("the asker's project comes after a named one and before thread, topic and default, never for a review", async () => {
+  agentRoutes();
+  const api = '/workspace/acme-app/apps/node-api';
+  setSettings({ default_project: '/workspace/acme-app', person_projects: { U0000000003: api } });
+  const of = async (ask: string, context = '', byName = false) =>
+    (await projects.route('task', ask, context, '', byName, 'U0000000003')).by;
+  expect(await of('check the frontend')).toBe('named');
+  expect(await of('look at this', 'Ali: the frontend build broke')).toBe('person');
+  expect(await of('the dashboard chart is wrong')).toBe('person'); // over the topic
+  expect(await of('hello', '', true)).toBe('person'); // by name only does not turn it off
+  expect((await projects.route('errand', 'x', '', '', false, 'U0000000003')).project).toBe(api);
+  expect((await projects.route('review', '', '', 'someone/else', false, 'U0000000003')).by).toBe('checkout');
+  setSettings({ default_project: '/workspace/acme-app', person_projects: { U0000000003: '/workspace/gone' } });
+  expect(await of('hello')).toBe('default');
+});
+
 test('by name only, words a thread or a topic shares with another project do not move the ask there', async () => {
   agentRoutes();
   const thread = ['task', 'look at this', 'Ali: the frontend build broke'] as const;

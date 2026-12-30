@@ -10,7 +10,8 @@ import {
   vacationReply,
   vacationTeam,
 } from '@/features/cases/index.ts';
-import { aimAt, chat, send, type Aim } from '@/features/channels/index.ts';
+import { aimAt, chat, commandWord, send, type Aim } from '@/features/channels/index.ts';
+import { assign } from './assign-command.ts';
 import { REMINDER_REPLY_VIA } from '@agentlab/core/vacation-rules';
 import { conversations } from '@/features/conversations/index.ts';
 import { config, dryRun, isOwner, log } from '@/core/companion-config.ts';
@@ -171,6 +172,15 @@ export async function route(msg: Message): Promise<void> {
   chat.heard(ch, thr, ts, user); // who writes where, for the send layer's check of who reads a thread
   // what the companion posted as the owner (a vacation reply) is never the owner's word, whatever the app says it is
   if (isOwner(user) && ev['app_id'] && vacationReply.isOwn({ ts, text })) return;
+  // the owner's command words are done in code, before anything takes the message as an ask; from anyone else they are words
+  const command = isOwner(user) ? commandWord(chat.ask(text, ch)) : null;
+  if (command?.name === 'assign') {
+    const own = inDm && (await ownDm(ch));
+    if (mentioned || own) {
+      called(msg, 'assign', () => assign(msg, command.rest, own));
+      return;
+    }
+  }
   const followed = thr ? taskIn(ch, thr) : undefined;
   if (followed) cases.inThread(followed, msg); // a case follows its whole thread, whoever writes, tagged or not
   // a person's answer to a message a task sent them, on any app, goes back to that task (never as work of their own)

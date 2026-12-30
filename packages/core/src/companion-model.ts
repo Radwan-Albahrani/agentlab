@@ -14,7 +14,17 @@ export const PHASES = [
 ] as const;
 export type Phase = (typeof PHASES)[number];
 // Why a task's chat started in its project
-export const ROUTE_BY = ['repo', 'named', 'channel', 'thread', 'topic', 'default', 'checkout', 'earlier'] as const;
+export const ROUTE_BY = [
+  'repo',
+  'named',
+  'person',
+  'channel',
+  'thread',
+  'topic',
+  'default',
+  'checkout',
+  'earlier',
+] as const;
 export type RouteBy = (typeof ROUTE_BY)[number];
 export const ITEM_KINDS = [
   'in',
