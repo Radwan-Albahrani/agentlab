@@ -122,16 +122,16 @@ func TestEventsAndAnswers(t *testing.T) {
 	require.False(t, record.Complete)
 	require.Equal(t, &Event{Name: "Dinner", Start: 1900000000, Location: &Place{Name: "Noah's"}, InviteID: "77"}, record.Event)
 	got77, err := parseInvited("77", []byte(`{"xwa_event_get": {
-		"privacy_aware_event": {"name": "Dinner", "start_ts_sec": "1900000000", "creator_lid": "1", "status": "ACTIVE",
-			"location": {"name": "Noah's", "coordinates": {"latitude": "1.5", "longitude": "2.5"}}},
+		"privacy_aware_event": {"name": "Dinner", "start_ts_sec": "1900000000", "end_ts_sec": 1900003600, "creator_lid": "1", "status": "ACTIVE",
+			"location": {"name": "Noah's", "coordinates": {"latitude": "1.5", "longitude": 2.5}}},
 		"privacy_aware_invitation": {"total_invited_count": 3, "invitation_list": [
-			{"invitee_lid": "1", "rsvp_status": "GOING", "extra_guest_count": 2},
+			{"invitee_lid": "1", "rsvp_status": "GOING", "extra_guest_count": 2, "last_updated_ts_usec": "1800000000000000"},
 			{"invitee_lid": "2", "rsvp_status": "NO_RESPONSE"},
-			{"guest_name": "Sara", "rsvp_status": "NOT_GOING"}]}}}`), func(lid string) string { return "p" + lid })
+			{"guest_name": "Sara", "rsvp_status": "NOT_GOING", "extra_guest_count": null}]}}}`), func(lid string) string { return "p" + lid })
 	require.NoError(t, err)
-	require.Equal(t, Record{Creator: "p1", Complete: true, Invited: true, Answers: []Answer{{JID: "p1", Response: "going", Guests: 2},
+	require.Equal(t, Record{Creator: "p1", Complete: true, Invited: true, Answers: []Answer{{JID: "p1", Response: "going", Guests: 2, At: 1800000000},
 		{JID: "p2", Response: "no_answer"}, {Name: "Sara", Response: "not_going"}}, Event: &Event{Name: "Dinner",
-		Start: 1900000000, Location: &Place{Name: "Noah's", Latitude: 1.5, Longitude: 2.5}, InviteID: "77"}}, got77)
+		Start: 1900000000, End: 1900003600, Location: &Place{Name: "Noah's", Latitude: 1.5, Longitude: 2.5}, InviteID: "77"}}, got77)
 
 	id, quoted := Quoted(&waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
 		ContextInfo: &waE2E.ContextInfo{StanzaID: proto.String("EV2"),

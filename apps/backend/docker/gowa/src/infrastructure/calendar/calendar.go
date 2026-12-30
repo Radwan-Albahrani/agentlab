@@ -56,6 +56,7 @@ type Record struct {
 	Complete bool     `json:"complete"`
 	Members  []string `json:"members,omitempty"`
 	Invited  bool     `json:"invited,omitempty"` // the answers are WhatsApp's own list of who is invited
+	Unread   string   `json:"unread,omitempty"`  // why that list could not be read (Unread in invite.go)
 }
 
 var responses = map[waE2E.EventResponseMessage_EventResponseType]string{

@@ -139,9 +139,11 @@ func (controller *Send) GetEvent(c fiber.Ctx) error {
 		invite = record.Event.InviteID
 	}
 	if invite != "" {
-		if now, err := calendar.Invited(ctx, client, invite); err == nil {
-			return eventSuccess(c, "Event", now)
+		now, err := calendar.Invited(ctx, client, invite)
+		if err != nil {
+			now = calendar.Record{Event: record.Event, Answers: []calendar.Answer{}, Unread: calendar.Unread(err)}
 		}
+		return eventSuccess(c, "Event", now)
 	}
 	if !ok || (record.Chat != "" && record.Chat != calendar.Phone(ctx, client, to)) {
 		return c.Status(fiber.StatusNotFound).JSON(utils.ResponseData{Status: 404, Code: "NOT_FOUND",

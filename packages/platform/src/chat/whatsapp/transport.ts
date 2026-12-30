@@ -2548,7 +2548,8 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport, Gr
     quoted: EventRead | null,
   ): Promise<string> {
     // an invite is read from WhatsApp's servers: the phone's history has no more to say
-    const whole = (e: Json | null): boolean => e?.['complete'] === true || Boolean(rec(e?.['event'])['invite_id']);
+    const whole = (e: Json | null): boolean =>
+      e?.['complete'] === true || Boolean(quoted?.invite || rec(e?.['event'])['invite_id']);
     let got = await this.readEvent(chat, id, quoted?.invite);
     if (!got && quoted?.invite) return inviteWords(quoted);
     if (!whole(got) && call && !this.historyAsked.has(id) && (await this.askHistory(chat, id, call))) {

@@ -59,8 +59,11 @@ export function eventOf(value: unknown): EventRead | null {
 }
 
 // The words of an event invite whose guest list could not be read; the note keeps the agent from guessing.
-export function inviteWords(event: EventRead): string {
-  const note = "This is an event invite: who is coming can't be read here, only in WhatsApp (open the event).";
+export function inviteWords(event: EventRead, unread?: string): string {
+  const note =
+    unread === 'gone'
+      ? 'WhatsApp says this event was deleted, or the owner is no longer invited: there is no guest list.'
+      : "WhatsApp didn't give the guest list just now: who is coming is unknown. Reading it again later may work; the event in WhatsApp shows it.";
   return `${eventWords(event)}\n${note}`;
 }
 
@@ -75,7 +78,7 @@ export function eventReport(
 ): string {
   const event = eventOf(got['event']) ?? quoted;
   if (!event) return '';
-  if (event.invite && got['invited'] !== true) return inviteWords(event);
+  if (event.invite && got['invited'] !== true) return inviteWords(event, str(got['unread']));
   const said = (Array.isArray(got['answers']) ? got['answers'] : []).map(rec);
   // WhatsApp marks who made the event as going, with no answer of their own until they change it
   const creator = str(got['creator']);

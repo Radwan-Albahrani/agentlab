@@ -168,11 +168,18 @@ test('an invite is read with its guest list from WhatsApp, or says it could not 
   expect(read).toContain('Maybe (1): Noah');
   expect(read).toContain('Not answered yet (1): Idris Haddad');
 
-  gowa.events = { EVT4: { event: { ...KEPT, invite_id: '78' }, complete: false, answers: [] } };
-  for (const id of ['EVT4', 'EVT5']) {
+  gowa.events = {
+    EVT4: { event: { ...KEPT, invite_id: '78' }, complete: false, answers: [], unread: 'failed' },
+    EVT6: { event: null, complete: false, answers: [], unread: 'gone' },
+  };
+  for (const [id, why] of [
+    ['EVT4', 'who is coming is unknown'],
+    ['EVT5', 'who is coming is unknown'],
+    ['EVT6', 'no longer invited'],
+  ] as const) {
     const unread = await ask(id, '78');
     expect(unread).toContain('📅 Event: Board games');
-    expect(unread).toContain("who is coming can't be read here");
+    expect(unread).toContain(why);
     expect(unread).not.toContain('Going (');
   }
 });
