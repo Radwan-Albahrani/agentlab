@@ -19,7 +19,12 @@ function open(answer: ProjectChoices) {
   render(
     <ApiProvider>
       <AskProvider>
-        <AccessPerson companion="leafy" person={{ id: 'U1', name: 'Sam' }} onClose={vi.fn()} onRemove={vi.fn()} />
+        <AccessPerson
+          companion="leafy"
+          person={{ id: 'U1', name: 'Sam' }}
+          onClose={vi.fn<() => void>()}
+          onRemove={vi.fn<() => void>()}
+        />
       </AskProvider>
     </ApiProvider>,
   );
