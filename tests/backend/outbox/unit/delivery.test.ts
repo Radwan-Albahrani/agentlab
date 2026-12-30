@@ -491,8 +491,8 @@ test('the prompts name only types and thread words the outbox takes', () => {
   ];
   texts[0] += briefs.standardStart('f'); // a chat started on the standard model
   const named = new Set(texts.flatMap((p) => [...p.matchAll(/"type": "(\w+)"/g)].map((m) => m[1] ?? '')));
-  // every type described is taken, and the reverse; pin and unpin are described only where WhatsApp is connected
-  expect([...named, 'pin', 'unpin'].sort()).toEqual([...gate.ITEM_TYPES].sort());
+  // every type described is taken, and the reverse; pin, unpin and group are described only where WhatsApp is connected
+  expect([...named, 'pin', 'unpin', 'group'].sort()).toEqual([...gate.ITEM_TYPES].sort());
   for (const p of texts) expect(p).toContain('never wrapped in another object');
   expect(gate.itemType(JSON.parse(gate.EXAMPLE) as Json)).toEqual(['message', '']); // the fix-it example passes itself
   const t = taskIn();

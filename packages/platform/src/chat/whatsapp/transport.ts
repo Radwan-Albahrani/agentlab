@@ -46,7 +46,17 @@ import {
   type CallStatusState,
   type StatusDueState,
 } from './machines.ts';
-import type { EventSpec, Share } from '@agentlab/core/channels';
+import {
+  GROUP_CAP_REFUSAL,
+  GROUP_CHANGES_PER_DAY,
+  groupRefusal,
+  type EventSpec,
+  type GroupAction,
+  type GroupChange,
+  type GroupDone,
+  type GroupFound,
+  type Share,
+} from '@agentlab/core/channels';
 import { eventBody, EVENT_MARK, eventOf, eventReport, NO_EVENTS } from './events.ts';
 import { eventWords } from '../events.ts';
 import * as background from '../later.ts';
@@ -68,6 +78,7 @@ import type {
   AddressEntry,
   ChannelContext,
   ChannelStore,
+  GroupTransport,
   Matcher,
   OnAction,
   OnChange,
@@ -155,9 +166,12 @@ export interface Hold {
 // starts there); commands: {1:1 chat: when the owner last sent /allow or /deny}; opened: {1:1 chat: when openDm last
 // opened it for a message the owner asked for}; lids: {hidden id: the number WhatsApp showed it with}; voters: {JID:
 // the name WhatsApp showed with their vote} (only for naming them: a voter is no contact); polls: {ts: a poll it posted
-// in a chat the owner had open, whose result may still follow (mayNote)}
+// in a chat the owner had open, whose result may still follow (mayNote)}; made: {group it made: its name};
+// groupChanges: [[key, when]] of the group changes of the last week, each written before it is made
 export interface Meta {
   voters: Record<string, string>;
+  made: Record<string, string>;
+  groupChanges: [string, number][];
   polls: Record<string, { chat: string; id: string; at: number; moved: number }>;
   owner: string;
   owner_lid: string;
@@ -276,12 +290,26 @@ function fresh(): { meta: Meta; status: WhatsappTransport['status'] } {
       lids: {},
       voters: {},
       polls: {},
+      made: {},
+      groupChanges: [],
     },
     status: { okAt: 0, upSince: 0, connected: false, loggedIn: false, error: '' },
   };
 }
 
-export class WhatsappTransport implements WebhookTransport, PollingTransport {
+// Why WhatsApp did not add or remove someone, from the code the bridge gives for them.
+function missedWhy(action: GroupAction, statuses: readonly Results[], forms: readonly string[]): string {
+  const row = statuses.find((s) => forms.includes(bare(str(s['participant']))) && s['status'] === 'error');
+  const code = /code (\d+)/.exec(str(row?.['message']))?.[1];
+  if (action === 'remove') return 'WhatsApp did not remove them';
+  if (code === '403') return 'their privacy settings only let them be invited';
+  if (code === '408') return 'they left it too recently';
+  return action === 'create'
+    ? 'WhatsApp did not add them; their privacy settings may only allow an invite'
+    : 'WhatsApp did not add them';
+}
+
+export class WhatsappTransport implements WebhookTransport, PollingTransport, GroupTransport {
   readonly ctx: ChannelContext;
   private readonly log: Logger;
   readonly APP = 'WhatsApp' as const;
@@ -577,6 +605,7 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
       if (this.meta.owner)
         this.log.info('whatsapp: linked to another number; the chats it was called in are forgotten');
       Object.assign(this.meta, { owner, owner_lid: '', calls: {}, guests: {}, commands: {}, polls: {} });
+      Object.assign(this.meta, { made: {}, groupChanges: [] });
       this.ctx.policy.learnOwner(owner);
     }
     if (this.meta.hold.state === 'logged_out' || this.meta.hold.state === 'locked') this.meta.hold = {};
@@ -1495,7 +1524,8 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
   // owner told it to send (posts.send), so it is the one way it ever writes to someone who has not called it.
   openDm(uid: string): Promise<string> {
     const chat = String(uid);
-    if (!this.personChat(chat) || !this.people().has(chat)) {
+    // or a group it made on the owner's yes, for a message they then said yes to
+    if (!(chat in this.meta.made) && (!this.personChat(chat) || !this.people().has(chat))) {
       return Promise.reject(new Error(`${this.ctx.name} writes on WhatsApp only to people in your contacts`));
     }
     this.meta.opened[chat] = now();
@@ -1601,16 +1631,20 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
     )
       return '';
     if (this.personChat(chat) && now() - Number(this.meta.commands[chat] ?? 0) < COMMAND_REPLY_MS) return ''; // its answer
-    if (this.personChat(chat) && now() - Number(this.meta.opened[chat] ?? 0) < OPENED_MS) return ''; // the owner's message
+    if (this.opened(chat)) return ''; // the owner's message
     return `not sent: on WhatsApp ${this.ctx.name} writes only in a chat you called it from`;
   }
 
-  // Is the chat open for the owner: their self chat, one they called it in, or a contact's opened for their message?
+  // Was openDm's chat (a contact's, or a group it made) opened just now for the owner's message?
+  private opened(chat: string): boolean {
+    const may = this.personChat(chat) || chat in this.meta.made;
+    return may && now() - Number(this.meta.opened[chat] ?? 0) < OPENED_MS;
+  }
+
+  // Is the chat open for the owner: their self chat, one they called it in, or one opened for their message?
   private ownerOpen(chat: string): boolean {
     return (
-      this.selfChats().has(chat) ||
-      now() - Number(this.meta.calls[chat] ?? 0) < CALL_WINDOW_MS ||
-      (this.personChat(chat) && now() - Number(this.meta.opened[chat] ?? 0) < OPENED_MS)
+      this.selfChats().has(chat) || now() - Number(this.meta.calls[chat] ?? 0) < CALL_WINDOW_MS || this.opened(chat)
     );
   }
 
@@ -1873,6 +1907,131 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
   private phoneOf(id: string): string {
     const jid = id.endsWith('@lid') ? (this.meta.lids[id] ?? this.peopleAndTwins().numbers.get(id) ?? '') : id;
     return jid.endsWith(PERSON_JID) ? (jid.split('@')[0] ?? '') : '';
+  }
+
+  // --- groups -----------------------------------------------------------------------------------------------------
+
+  // Who is in a group: each member under every id WhatsApp gives them.
+  private async membersOf(group: string): Promise<{ ids: string[]; admin: boolean }[]> {
+    const got = await this.call('GET', '/group/participants', { query: { group_id: group } });
+    return arr(got['data']).map((m) => {
+      const phone = str(m['phone_number']).split('@')[0] ?? '';
+      const ids = [this.bare(str(m['jid'])), this.bare(str(m['lid'])), phone ? personJid(phone) : ''];
+      return { ids: ids.filter(Boolean), admin: Boolean(m['is_admin']) || Boolean(m['is_super_admin']) };
+    });
+  }
+
+  private adminIn(members: readonly { ids: string[]; admin: boolean }[]): boolean {
+    const self = this.selfChats();
+    return members.some((m) => m.admin && m.ids.some((id) => self.has(id)));
+  }
+
+  // The owner's groups of this name.
+  async findGroups(name: string): Promise<GroupFound[]> {
+    const want = name.trim().toLowerCase();
+    const got = await this.call('GET', '/user/my/groups');
+    const found: GroupFound[] = [];
+    for (const g of arr(got['data'])) {
+      const id = str(g['jid'] ?? g['JID']);
+      const subject = str(g['name'] ?? g['Name']);
+      if (!id.endsWith(GROUP_JID) || subject.trim().toLowerCase() !== want) continue;
+      const members = await this.membersOf(id);
+      this.groups.names[id] = subject;
+      found.push({
+        id,
+        name: subject,
+        admin: this.adminIn(members),
+        members: members.flatMap((m) => m.ids),
+        made: id in this.meta.made,
+      });
+    }
+    return found;
+  }
+
+  private notChanged(why: string): null {
+    this.failedWhy = why;
+    this.log.info('whatsapp:', why);
+    return null;
+  }
+
+  // Make or change a group, once: its key is written down before WhatsApp is asked, so the same change is never made
+  // again however it ended. At most GROUP_CHANGES_PER_DAY a day.
+  async changeGroup(change: GroupChange): Promise<GroupDone | null> {
+    const why = groupRefusal(change) || (await this.blocked());
+    if (why) return this.notChanged(why);
+    return this.alone(async () => {
+      const at = now();
+      this.meta.groupChanges = this.meta.groupChanges.filter(([, t]) => at - t < 7 * DAY_MS);
+      if (this.meta.groupChanges.some(([key]) => key === change.key))
+        return this.notChanged('not done again: it was already started, so it may have happened (check WhatsApp)');
+      if (this.meta.groupChanges.filter(([, t]) => at - t < DAY_MS).length >= GROUP_CHANGES_PER_DAY)
+        return this.notChanged(GROUP_CAP_REFUSAL);
+      const numbers = change.people.map((id) => this.phoneOf(id));
+      const hidden = change.people.find((_id, i) => !numbers[i]);
+      if (hidden) return this.notChanged(`WhatsApp has not shown ${this.nameForAgent(hidden)}'s number`);
+      if (change.group && !this.adminIn(await this.membersOf(change.group).catch(() => [])))
+        return this.notChanged('you are not an admin of that group');
+      this.meta.groupChanges.push([change.key, at]);
+      this.dirty.add('meta');
+      this.flush(true);
+      await this.pace(change.group || this.meta.owner);
+      const asked = await this.askGroup(change, numbers);
+      if (!asked) return null;
+      const { group, statuses } = asked;
+      if (change.name) {
+        this.groups.names[group] = change.name;
+        if (change.action === 'create' || group in this.meta.made) this.meta.made[group] = change.name;
+      }
+      this.dirty.add('meta');
+      this.flush(true);
+      this.failedWhy = '';
+      return this.afterGroup(change, group, statuses);
+    });
+  }
+
+  private async askGroup(
+    change: GroupChange,
+    participants: string[],
+  ): Promise<{ group: string; statuses: Results[] } | null> {
+    const { action, group, name } = change;
+    try {
+      if (action === 'create') {
+        const made = str((await this.call('POST', '/group', { body: { title: name, participants } }))['group_id']);
+        if (!made) throw new WhatsAppError(0, 'the bridge did not say which group it made');
+        return { group: made, statuses: [] };
+      }
+      if (action === 'rename') {
+        await this.call('POST', '/group/name', { body: { group_id: group, name } });
+        return { group, statuses: [] };
+      }
+      const route = action === 'add' ? '/group/participants' : '/group/participants/remove';
+      const got = await this.call('POST', route, { body: { group_id: group, participants } });
+      return { group, statuses: arr(got) };
+    } catch (error) {
+      const unsure = error instanceof WhatsAppError && (error.status === 0 || error.status >= 500);
+      const check = unsure ? ' (it may still have happened: check WhatsApp before asking again)' : '';
+      return this.notChanged(`${errorText(error)}${check}`);
+    }
+  }
+
+  // Who it worked for, read from the group itself.
+  private async afterGroup(change: GroupChange, group: string, statuses: Results[]): Promise<GroupDone> {
+    const out: GroupDone = { group, done: [], missed: [], unchecked: false };
+    if (change.action === 'rename') return out;
+    let members: string[];
+    try {
+      members = (await this.membersOf(group)).flatMap((m) => m.ids);
+    } catch (error) {
+      this.log.warn('whatsapp: group members unavailable:', errorText(error));
+      return { ...out, unchecked: true };
+    }
+    const { twins } = this.peopleAndTwins();
+    for (const id of change.people) {
+      const forms = [id, personJid(this.phoneOf(id)), twins.get(id) ?? ''];
+      if (forms.some((f) => members.includes(f)) !== (change.action === 'remove')) out.done.push(id);
+      else out.missed.push([id, missedWhy(change.action, statuses, forms)]);
+    }
+    return out;
   }
 
   // Pin one of its own messages, or the message a call replies to, for `days` (0: unpin).

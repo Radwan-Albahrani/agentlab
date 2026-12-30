@@ -38,6 +38,14 @@ const CONTACTS: Json[] = [
   { jid: '491700000005@s.whatsapp.net', name: 'Sara Ahmed' },
 ];
 
+const member = (number: string, admin = false): Json => ({
+  jid: `${number}@s.whatsapp.net`,
+  phone_number: number,
+  is_admin: admin,
+});
+// GROUP: the owner (its admin) and Alex.
+const team = (): Json[] => [member(OWNER_NUMBER, true), member('491700000002')];
+
 // One request: its route, and its JSON body, multipart fields ({field: value}, files as 'file:<name>') or query.
 export interface Call {
   method: string;
@@ -63,6 +71,8 @@ export class FakeGOWA {
   history: Record<string, Json[]> = {}; // chat -> [MessageInfo] for /chat/<jid>/messages
   media: Record<string, string | null> = {}; // message id -> where /message/<id>/download saved it (null: no media)
   groups: Json[] = [{ JID: GROUP, Name: 'Team' }];
+  members: Record<string, Json[]> = { [GROUP]: team() }; // group -> /group/participants rows
+  refuses = new Set<string>(); // numbers whose privacy settings refuse an add
   contacts: Json[] = [...CONTACTS]; // the owner's saved contacts for /user/my/contacts
   duringSend: ((mid: string) => void) | null = null;
   events: Record<string, Json> = {}; // message id -> the event and its answers the bridge keeps
@@ -171,8 +181,44 @@ export class FakeGOWA {
     if (path.startsWith('/message/')) return answer({ message_id: path.split('/')[2], status: 'done' });
     if (path.startsWith('/chat/')) return answer({ data: this.history[path.split('/')[2] ?? ''] ?? [] });
     if (path === '/user/my/groups') return answer({ data: this.groups });
+    if (path === '/group' || path.startsWith('/group/')) return this.group(method, path, body);
     if (path === '/user/my/contacts') return answer({ data: this.contacts });
     return answer(null, 404, `no route ${path}`);
+  }
+
+  // The group routes (GOWA v10.8.0 ui/rest/group.go); GET parameters come in the query.
+  private group(method: string, path: string, body: Json | null): Response {
+    const asked = (Array.isArray(body?.['participants']) ? body['participants'] : []).map(String);
+    const given = body?.['group_id'] ?? this.calls.at(-1)?.body['group_id'];
+    const id = typeof given === 'string' ? given : '';
+    if (path === '/group') {
+      this.n += 1;
+      const made = `12036300000000${String(this.n).padStart(4, '0')}@g.us`;
+      this.groups.push({ jid: made, name: body?.['title'] });
+      const added = asked.filter((p) => !this.refuses.has(p)).map((p) => member(p));
+      this.members[made] = [member(OWNER_NUMBER, true), ...added];
+      return answer({ group_id: made });
+    }
+    const members = this.members[id];
+    if (!members) return answer(null, 500, 'that group does not exist', 'INTERNAL_SERVER_ERROR');
+    if (path === '/group/name') {
+      const group = this.groups.find((g) => (g['jid'] ?? g['JID']) === id);
+      if (group) Object.assign(group, { jid: id, name: body?.['name'], Name: body?.['name'] });
+      return answer({});
+    }
+    if (method === 'GET') return answer({ group_id: id, data: members });
+    const remove = path.endsWith('/remove');
+    const rows = asked.map((p) => {
+      const refused = !remove && this.refuses.has(p);
+      if (remove) this.members[id] = (this.members[id] ?? []).filter((m) => m['phone_number'] !== p);
+      else if (!refused) this.members[id]?.push(member(p));
+      return {
+        participant: `${p}@s.whatsapp.net`,
+        status: refused ? 'error' : 'success',
+        message: refused ? 'Action add failed (code 403)' : 'done',
+      };
+    });
+    return answer(rows);
   }
 
   // Every send and change request: [path, body], optionally to one chat.
@@ -200,6 +246,8 @@ export class FakeGOWA {
     this.history = {};
     this.media = {};
     this.groups = [{ JID: GROUP, Name: 'Team' }];
+    this.members = { [GROUP]: team() };
+    this.refuses = new Set();
     this.contacts = [...CONTACTS];
     this.duringSend = null;
     this.events = {};

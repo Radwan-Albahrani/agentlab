@@ -308,11 +308,22 @@ function sharing(owner: string): string {
   if (!chat.apps().includes('whatsapp')) return location;
   return (
     location +
+    groupChanges(owner) +
     '\nA contact card (WhatsApp only): add "contact": {"name": "<person>"} to a message.' +
     ` ${config.NAME} looks them up, so write no number; add "phone" only when ${owner} gave you that number. It waits` +
     ` for ${owner}'s OK unless it goes to ${owner}'s own chat.` +
     '\nPinning (WhatsApp only): {"type": "pin", "id": "<a message\'s id in receipts.json, or \\"replied\\" for the' +
     ' message the request replies to>", "for": 1 | 7 | 30} (days, 7 by default), and {"type": "unpin", "id": "..."}.'
+  );
+}
+
+// WhatsApp's groups: made, renamed, people added and removed.
+function groupChanges(owner: string): string {
+  return (
+    `\nWhatsApp groups (nowhere else), only when ${owner} asks: {"type": "group", "action": "create", "name": "...",` +
+    ' "people": ["<name>"]}; "add" or "remove" with "group": "<its name>" and "people"; "rename" with "group" and' +
+    ` "name". Each waits for ${owner}'s OK. Once one you made exists, message it with "to": "#<its name>". Leaving,` +
+    ' deleting, admins and group settings are not yours to change.'
   );
 }
 

@@ -117,6 +117,7 @@ function itemRow(k: string, task: Task, it: Item): DecisionRow | null {
         const title = off ? 'Unpin this?' : 'Pin this?';
         return row(id, 'edit', at, title, md, who, k, off ? 'Unpin it' : 'Pin it', 'Leave it');
       }
+      if (it.change?.['group']) return row(id, 'edit', at, 'Change your group?', md, who, k, 'Do it', 'Leave it');
       return row(id, 'edit', at, 'Edit your message?', md, who, k, 'Edit it', "Don't edit");
     case 'post': {
       const toPeople = Boolean(it.post?.to?.length);

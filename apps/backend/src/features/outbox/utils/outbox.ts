@@ -24,6 +24,8 @@
 //        thread, the owner, a colleague, a channel or people; a contact card waits for the owner's yes outside their
 //        self chat
 //   {"type": "pin", "id": "<a message's id>" | "replied", "for": 1 | 7 | 30} and {"type": "unpin", "id": ...}
+//   {"type": "group", "action": "create" | "add" | "remove" | "rename", "group": "<name>", "name": "<new name>",
+//    "people": [names]}: a WhatsApp group, only in a turn of the owner's; every one waits for their yes
 //   {"type": "approval", "action": "...", "details": "...", "reply": "<errands: for the requester once done>",
 //    "files": [...]}
 //   {"type": "withdraw", "why": "..."}                       takes back the approval waiting
@@ -404,6 +406,15 @@ function record(task: Task, box: string, kind: string, raw: Record<string, unkno
     const change = kind === 'delete' ? { delete: true } : { pin: days };
     const it = ledger.add(task, 'edit', null, { ref: refOf(raw), change, ...(theirs ? HELD : {}) });
     if (kind === 'pin' && ![1, 7, 30].includes(days)) ledger.move(task, it, 'refused', '"for" is 1, 7 or 30 days');
+    return it;
+  }
+  if (kind === 'group') {
+    const [ask, problem] = posts.parseGroup(raw);
+    const it = ledger.add(task, 'edit', null, { change: { group: { ...ask } } });
+    // someone else's chat must not learn which groups the owner has, or who is in them, from a refusal
+    const theirs = !['owner', 't3'].includes(machine.turn(task).by ?? '');
+    const why = theirs ? "only the owner can ask for a group change: it wasn't asked by them" : problem;
+    if (why) ledger.move(task, it, 'refused', why);
     return it;
   }
   if (kind === 'approval') {

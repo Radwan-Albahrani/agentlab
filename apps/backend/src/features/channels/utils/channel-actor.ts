@@ -5,6 +5,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import {
   canLink,
   hasApi,
+  hasGroups,
   hasPolls,
   hasWebhook,
   type Action,
@@ -713,7 +714,7 @@ export class ChannelActor {
     const sent = await writingAs(a.name, () => this.deliver(t, a, send));
     // an upload that failed throws; one Slack took into a thread says no ts; a raw Slack call answers with Slack's own
     // result, a refusal (channel_not_found) included, never "not sent"
-    const unsaid = QUIET.has(send.op) || send.op === 'upload' || send.op === 'slackApi';
+    const unsaid = QUIET.has(send.op) || send.op === 'upload' || send.op === 'slackApi' || Boolean(sent.answer);
     if (!sent.ts && !sent.refused && !unsaid) return refused(t.lastError() || 'not sent');
     if (sent.ts && WRITES_THREAD.has(send.op)) {
       this.talked(send.conversation); // a chat that is a person's (WhatsApp, Telegram) is one a companion wrote to
@@ -796,6 +797,12 @@ export class ChannelActor {
         return ok(await t.sendPoll(send.conversation, send.question, send.options, send.multiple));
       case 'delete':
         return ok((await t.delete(send.conversation, send.ts)) ? send.ts : null);
+      case 'group': {
+        if (!hasGroups(t)) return { ts: null, thread: null, refused: `not done: ${this.channel.app} has no groups` };
+        const { action, name, people, key, conversation: group } = send;
+        const done = await t.changeGroup({ action, group, name, people, key });
+        return done ? { ...ok(null), answer: { ...done } } : ok(null);
+      }
       case 'startThread': {
         const [ts, thread] = await t.startThread(
           send.conversation,
@@ -965,6 +972,8 @@ export class ChannelActor {
       }
       case 'isAdmin':
         return t.isAdmin(q.conversation, q.user);
+      case 'groups':
+        return hasGroups(t) ? t.findGroups(q.name) : [];
       case 'botIn':
         return t.botIn(q.conversation);
       case 'openDm':

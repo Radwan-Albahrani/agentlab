@@ -2,7 +2,7 @@
 // every app is capped per minute and on conversations it opens.
 import { expect, test } from 'bun:test';
 import type { ChatApp } from '@agentlab/core/chat-apps';
-import type { ChannelState, Send } from '@agentlab/core/channels';
+import { GROUP_CHANGES_PER_DAY, GROUP_PEOPLE_MAX, type ChannelState, type Send } from '@agentlab/core/channels';
 import {
   CONTACT_WINDOW_MS,
   Floor,
@@ -137,6 +137,24 @@ test("a held send's turn counts once: it goes through when its turn comes, and t
   expect(floor.check(input('slack', post('D_OWNER')), turn, true)).toBe('');
   for (let i = 0; i < PER_MINUTE - 1; i++) expect(floor.check(input('slack', post('D_OWNER')), turn + 1)).toBe('');
   expect(floor.check(input('slack', post('D_OWNER')), turn + 1)).toBe(RATE_REFUSAL);
+});
+
+test('group changes: WhatsApp only, within the limits, a few a day', () => {
+  const floor = new Floor();
+  const change = (people = ['a']): Send => ({
+    op: 'group',
+    conversation: '',
+    action: 'add',
+    name: '',
+    people,
+    key: 'k',
+  });
+  expect(floor.check(input('slack', change()), NOW)).toContain('no groups');
+  const many = Array.from({ length: GROUP_PEOPLE_MAX + 1 }, (_, i) => `p${i}`);
+  expect(floor.check(input('whatsapp', change(many)), NOW)).toContain(`at most ${GROUP_PEOPLE_MAX} people`);
+  for (let i = 0; i < GROUP_CHANGES_PER_DAY; i++) expect(floor.check(input('whatsapp', change()), NOW)).toBe('');
+  expect(floor.check(input('whatsapp', change()), NOW)).toContain('group changes a day');
+  expect(floor.check(input('whatsapp', change()), NOW + 86_400_000)).toBe('');
 });
 
 test('a turn more than HOLD_MAX_MS away is not given', () => {

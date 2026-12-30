@@ -366,7 +366,55 @@ const Look = z.strictObject({
   event: EventSpec.optional(), // the message is this event (post, update)
 });
 
+// Changes to WhatsApp groups, each one the owner said yes to. The limits hold in the floor and the transport.
+export const GROUP_PEOPLE_MAX = 20; // people in one change
+export const GROUP_NAME_MAX = 25; // the bridge refuses a longer rename, and WhatsApp a longer new group's
+export const GROUP_CHANGES_PER_DAY = 10; // WhatsApp bans numbers that add people in bulk
+export const GroupAction = z.enum(['create', 'add', 'remove', 'rename']);
+export type GroupAction = z.infer<typeof GroupAction>;
+export interface GroupChange {
+  action: GroupAction;
+  group: string; // the group's id, '' for a new one
+  name: string; // a new group's name, or the new name; else ''
+  people: string[];
+  key: string; // this one change: it is never made a second time
+}
+// The groups of one name: whether the account is an admin, who is in it, and whether the companion made it.
+export const GroupFound = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+  admin: z.boolean(),
+  members: z.array(z.string()),
+  made: z.boolean(),
+});
+export type GroupFound = z.infer<typeof GroupFound>;
+// What a change did: who it worked for, who not and why; unchecked: who is in the group could not be read afterwards.
+export const GroupDone = z.strictObject({
+  group: z.string(),
+  done: z.array(z.string()),
+  missed: z.array(z.tuple([z.string(), z.string()])),
+  unchecked: z.boolean(),
+});
+export type GroupDone = z.infer<typeof GroupDone>;
+
+// Why a change is over the limits, '' when it is within them.
+export function groupRefusal(change: Pick<GroupChange, 'name' | 'people'>): string {
+  if (change.people.length > GROUP_PEOPLE_MAX) return `at most ${GROUP_PEOPLE_MAX} people in one group change`;
+  if (change.name.length > GROUP_NAME_MAX) return `a group name is at most ${GROUP_NAME_MAX} characters`;
+  return '';
+}
+export const GROUP_CAP_REFUSAL = `at most ${GROUP_CHANGES_PER_DAY} group changes a day, so WhatsApp does not ban the number: try again tomorrow`;
+
 export const Send = z.discriminatedUnion('op', [
+  // a WhatsApp group made or changed; conversation is the group, '' for a new one
+  z.strictObject({
+    op: z.literal('group'),
+    conversation: z.string(),
+    action: GroupAction,
+    name: z.string().max(200),
+    people: z.array(z.string()).max(200),
+    key: z.string().min(1).max(500),
+  }),
   z.strictObject({
     op: z.literal('post'),
     conversation: z.string(),
@@ -527,6 +575,7 @@ export const Query = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('forgetChannels') }),
   z.strictObject({ op: z.literal('threadFor'), conversation: z.string(), ts: z.string(), title: z.string() }),
   z.strictObject({ op: z.literal('slackApi'), method: z.enum(SLACK_READS), args: Json, owner: z.boolean() }),
+  z.strictObject({ op: z.literal('groups'), name: z.string().min(1).max(200) }),
 ]);
 export type Query = z.infer<typeof Query>;
 

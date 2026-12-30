@@ -28,7 +28,8 @@ export const deliverJob = defineJob({
   title: (d) => {
     const task = store.taskOf(d.task);
     const it = task ? ledger.get(task, d.item) : undefined;
-    return `${DELIVER_WORDS[it?.kind ?? 'message']} from ${store.taskName(d.task)}`;
+    const words = it?.change?.['group'] ? 'Change a group' : DELIVER_WORDS[it?.kind ?? 'message'];
+    return `${words} from ${store.taskName(d.task)}`;
   },
   link: (d) => store.taskChat(d.task),
 });

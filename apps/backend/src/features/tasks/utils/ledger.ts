@@ -216,7 +216,13 @@ export function receipts(task: Task): void {
       const hint = waits ? `to send another version instead of it, add "replaces": "${i.id}" to the new one` : '';
       return {
         id: i.id,
-        type: i.change?.['delete'] ? 'delete' : i.kind === 'review' && i.action ? 'command' : i.kind,
+        type: i.change?.['group']
+          ? 'group'
+          : i.change?.['delete']
+            ? 'delete'
+            : i.kind === 'review' && i.action
+              ? 'command'
+              : i.kind,
         to: toWritten(i),
         state: i.state,
         meaning: LABELS[i.state],

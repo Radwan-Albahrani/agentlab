@@ -11,6 +11,7 @@ export const ITEM_TYPES = [
   'delete',
   'pin',
   'unpin',
+  'group',
   'approval',
   'withdraw',
   'credential',

@@ -15,6 +15,7 @@ import type {
   AddressEntry,
   Action,
   ConversationKind,
+  GroupTransport,
   Json,
   Matcher,
   Message,
@@ -31,10 +32,13 @@ import type {
 import { adapter as registered, type ChatApp } from '@agentlab/core/chat-apps';
 import type { Channel as Conversation } from '../../companion/index.ts';
 import {
+  GroupDone,
   lookupKey,
   type ChannelStatus,
   type Directory,
   type Flags,
+  type GroupChange,
+  type GroupFound,
   type Inbound,
   type Lookup,
   type LookupCall,
@@ -102,11 +106,17 @@ function noFlags(app: ChatApp): Flags {
   };
 }
 
+const changed = ({ action, name, key }: GroupChange): Pick<GroupChange, 'action' | 'name' | 'key'> => ({
+  action,
+  name,
+  key,
+});
+
 function matches(matcher: Matcher, action: string): boolean {
   return typeof matcher === 'string' ? matcher === action : matcher.test(action);
 }
 
-export class RemoteTransport implements PollingTransport {
+export class RemoteTransport implements PollingTransport, GroupTransport {
   readonly id: string;
   readonly app: ChatApp;
   readonly bare: boolean;
@@ -397,6 +407,24 @@ export class RemoteTransport implements PollingTransport {
   ): Promise<string | null> {
     const conversation = this.down(channel);
     return (await this.sent({ op: 'poll', conversation, question, options: [...options], multiple })).ts;
+  }
+
+  async findGroups(name: string): Promise<GroupFound[]> {
+    const found = (await this.read({ op: 'groups', name })) as GroupFound[];
+    return found.map((g) => ({ ...g, id: this.up(g.id), members: g.members.map((m) => this.up(m)) }));
+  }
+
+  async changeGroup(change: GroupChange): Promise<GroupDone | null> {
+    const people = change.people.map((p) => this.down(p));
+    const got = await this.sent({ op: 'group', conversation: this.down(change.group), ...changed(change), people });
+    if (got.refused || !got.answer) return null;
+    const done = GroupDone.parse(got.answer);
+    return {
+      ...done,
+      group: this.up(done.group),
+      done: done.done.map((p) => this.up(p)),
+      missed: done.missed.map(([p, why]) => [this.up(p), why]),
+    };
   }
 
   async replay(channel: string): Promise<void> {
