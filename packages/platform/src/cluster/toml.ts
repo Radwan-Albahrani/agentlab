@@ -324,7 +324,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     runs: true,
     run_max_memory: '16G',
     run_cpus: 0,
-    runs_at_once: 1,
+    runs_at_once: 2,
     run_tools: ['gradle'],
   },
   // "publish" lets agents send agent activity through T3 Connect (phone notifications, Live Activities), tunnel shut;

@@ -192,7 +192,7 @@ export const ClusterJson = z.object({
       runs: z.boolean().default(false),
       run_max_memory: z.string().default('16g'),
       run_cpus: z.number().default(0), // 0: half the host's
-      runs_at_once: z.number().int().default(1),
+      runs_at_once: z.number().int().default(2),
       run_tools: z.array(z.string()).default(['gradle']),
     })
     .default({
@@ -202,7 +202,7 @@ export const ClusterJson = z.object({
       runs: false,
       run_max_memory: '16g',
       run_cpus: 0,
-      runs_at_once: 1,
+      runs_at_once: 2,
       run_tools: ['gradle'],
     }),
   // recipient: an age public key each night's set is encrypted to; '' (or absent in an older cluster.json) none

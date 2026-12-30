@@ -1368,7 +1368,7 @@ labels or logs.
 
 The throttle's broker admits a build as it does a heavy command (30 minutes at most, then it starts: the agents' pool
 caps it anyway). `[builds]` in `cluster.toml` sets `runs` (on), `run_max_memory` (`16G`), `run_cpus` (0: half the
-machine), `runs_at_once` (1, at most 4) and `run_tools` (`["gradle"]`). A build has half an agent's CPU weight and is
+machine), `runs_at_once` (2, at most 4) and `run_tools` (`["gradle"]`). A build has half an agent's CPU weight and is
 killed before an agent's programs when the host runs out of memory. In the hub a build is its agent's owner's alone:
 a row in Working now, and a job on the Jobs page to cancel.
 

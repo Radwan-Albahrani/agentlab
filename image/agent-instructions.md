@@ -137,8 +137,10 @@ alone and read back as a result, and keep your own context for the thinking that
 
 - `shared-build` fetches a finished build another chat or agent handed in, instead of building it again (`shared-build` with
   no arguments explains it).
-- Anything that takes over ~10 minutes goes through `shared-build run <name> -- <command>`: it survives restarts and
-  updates. Gradle does that by itself, so build as usual; the same build started again follows the one running.
+- A build that takes over ~10 minutes goes through `shared-build run <name> -- <command>`: it runs in a container of its
+  own, with your files, and survives restarts and updates. Gradle does that by itself, so build as usual; the same build
+  started again follows the one running. That container has a `localhost` of its own, so tests that need a database or a
+  server you started stay here.
 
 ### Installing tools
 
