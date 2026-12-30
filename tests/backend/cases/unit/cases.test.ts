@@ -330,7 +330,7 @@ test('words that cannot reach the chat wait, and go on a later pass in the order
   expect(sent).toHaveLength(n);
   spyOn(t3, 'record').mockResolvedValue(IDLE_RECORD);
   await tasks.tick(t);
-  expect(sent.slice(n).map((m) => m.match(/Alex: (\w+)/)?.[1])).toEqual(['first', 'second']);
+  expect(sent.slice(n).map((m) => /Alex: (\w+)/.exec(m)?.[1])).toEqual(['first', 'second']);
 });
 
 test('in a turn the owner typed in T3, a colleague’s words do not lift the hold on what goes to them', async () => {
