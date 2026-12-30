@@ -29,8 +29,9 @@ export class WaitsRepository extends Context.Service<
     // how many of the chat's busy-model waits were continued since `sinceMs`
     readonly retried: (threadId: string, sinceMs: number) => Effect.Effect<number>;
     // those of these chats another part of agentlab drives and ends itself: a Docket run's, a mention's, a watch
-    // check's, a QA kit's
-    readonly driven: (threads: readonly string[]) => Effect.Effect<ReadonlySet<string>>;
+    // check's, a QA kit's. `cut`: the chats a lost connection stopped, where only those that start their work over are
+    // (a check, a QA kit); a Docket run and a mention wait for the "continue".
+    readonly driven: (threads: readonly string[], cut?: boolean) => Effect.Effect<ReadonlySet<string>>;
     // whether a companion started the chat (it tells of its own failures)
     readonly ofCompanion: (thread: string) => Effect.Effect<boolean>;
   }
@@ -101,23 +102,20 @@ export class WaitsRepository extends Context.Service<
         Effect.sync(
           () => db.all(sql`select 1 from chats where thread_id = ${thread} and companion_id is not null`).length > 0,
         ),
-      driven: (threads) =>
-        Effect.sync(
-          () =>
-            new Set(
-              threads.length
-                ? db
-                    .all<{ thread: string }>(
-                      // a companion's chat is its companion's, whatever run it looks at
-                      sql`select thread_id as thread from chats where run_id is not null and companion_id is null
-                          union select thread from mentions union select thread from watch_checks
-                          union select thread from watch_check_chats
-                          union select thread from qa_kit_runs where state = 'making'`,
-                    )
-                    .flatMap((r) => (threads.includes(r.thread) ? [r.thread] : []))
-                : [],
-            ),
-        ),
+      driven: (threads, cut = false) =>
+        Effect.sync(() => {
+          if (!threads.length) return new Set<string>();
+          const restarting = sql`select thread from watch_checks union select thread from watch_check_chats
+              union select thread from qa_kit_runs where state = 'making'`;
+          const rows = db.all<{ thread: string }>(
+            // a companion's chat is its companion's, whatever run it looks at
+            cut
+              ? restarting
+              : sql`select thread_id as thread from chats where run_id is not null and companion_id is null
+                    union select thread from mentions union ${restarting}`,
+          );
+          return new Set(rows.flatMap((r) => (threads.includes(r.thread) ? [r.thread] : [])));
+        }),
     };
   }),
 }) {

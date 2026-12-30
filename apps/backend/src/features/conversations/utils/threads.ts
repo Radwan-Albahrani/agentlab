@@ -26,18 +26,20 @@ import { needsYou, type View } from './view.ts';
 // The phase a task's own phase stands for, and how a finished one ended.
 function phaseFacts(task: Task): Pick<HeadFacts, 'phase' | 'status'> {
   const own = task.phase ?? 'working';
-  const phase = phaseOf(own);
+  const phase = phaseOf(own, task.paused?.why);
   const held = { n: ledger.pending(task).length, question: own === 'waiting_answer' };
   const ended = own === 'nothing_to_do' ? ('nothing' as const) : own === 'stopped' ? ('stopped' as const) : undefined;
   const why = own === 'paused' ? PAUSED[task.paused?.why ?? 'limit'] : '';
-  return { phase, status: { at: say(), held, ...(ended ? { ended } : {}), ...(why ? { why } : {}) } };
+  const said = phase === 'drafting' ? { detail: why } : { why }; // a pause that ends by itself is still at work
+  return { phase, status: { at: say(), held, ...(ended ? { ended } : {}), ...(why ? said : {}) } };
 }
 
 // Why a task is paused, as the status line says it.
 const PAUSED = {
   limit: 'Paused for the usage limit',
   signin: 'Paused until the agent is signed in',
-  slot: 'Paused until a slot is free',
+  slot: 'Waiting for a free slot',
+  offline: 'Waiting for the internet',
 } as const;
 
 // The kind of conversation a task is.
@@ -53,7 +55,7 @@ export function kindOfTask(task: Task): Kind {
 
 // What a task record is and where it stands, as the views read it.
 export function viewOfTask(task: Task): View {
-  return { kind: kindOfTask(task), phase: phaseOf(task.phase ?? '') };
+  return { kind: kindOfTask(task), phase: phaseOf(task.phase ?? '', task.paused?.why) };
 }
 
 // Does a task record need the owner (conversations' needsYou, the same rule companion-db's SQL applies to the rows):

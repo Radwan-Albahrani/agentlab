@@ -506,6 +506,7 @@ function setup(): Rig {
     },
     runs: fixes.port,
     pausedUntil: () => Promise.resolve(undefined),
+    online: () => Promise.resolve(true),
     pollMs: 2,
     stopped: stopping.signal,
   };
@@ -1003,6 +1004,28 @@ describe('a PR watch', () => {
       await engine.explore(rig.d, { watchId: id }, noop);
       expect(state(id)).toBe('validating');
     });
+  });
+
+  test('a check cut by a lost connection is neither done nor missed, and runs again once it is back', async () => {
+    const cut = 'API Error: Connection dropped (ECONNRESET). Check the gateway set in ANTHROPIC_BASE_URL.';
+    const id = await released();
+    const chats = rig.d.t3;
+    rig.d.t3 = { ...chats, status: () => Promise.resolve('failed') };
+    rig.d.chats.runs = () =>
+      Promise.resolve({ going: [], last: 'failed', ended: rig.ctx.clock, restarted: 0, error: cut });
+    await expect(checked(id, verdict('working'))).rejects.toBeInstanceOf(engine.Later);
+    const checks = () => rig.d.db.select().from(watchChecks).all();
+    expect(checks()).toEqual([]);
+
+    rig.d.t3 = chats;
+    rig.d.online = () => Promise.resolve(false);
+    const asked = rig.t3.asked.length;
+    await expect(checked(id)).rejects.toBeInstanceOf(engine.Later);
+    expect(rig.t3.asked.length).toBe(asked);
+
+    rig.d.online = () => Promise.resolve(true);
+    await checked(id, verdict('working'));
+    expect(checks().map((c) => c.state)).toEqual(['done']);
   });
 
   test('an automatic start happens once per pull request, ever; a person’s start can watch it again', async () => {

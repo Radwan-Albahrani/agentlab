@@ -7,6 +7,7 @@ import { errorText } from '@agentlab/platform/utils/text';
 import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { DelayedError, UnrecoverableError, type Job } from 'bullmq';
 import type { z } from 'zod';
+import { network } from '@/core/utils/network.ts';
 import { GitHubError } from '@/features/github/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import type { ReviewEntry } from './shapes.ts';
@@ -92,6 +93,7 @@ export async function runReview(data: z.output<typeof ReviewData>, job: Job, can
     } catch (error) {
       if (error instanceof ReviewsOffError) return declined(e);
       if (error instanceof PrNotOpenError) return notOpen(e, error);
+      if (await network.offline(error)) throw error; // no try's failure: it waits for the internet
       const why = errorText(error);
       const last = !passing(error) || job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
       if (!last) {

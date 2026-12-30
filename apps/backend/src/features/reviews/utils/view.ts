@@ -35,6 +35,7 @@ export type Look =
   | 'paused'
   | 'limited'
   | 'signedout'
+  | 'offline'
   | 'queued'
   | 'changes'
   | 'failed'
@@ -48,6 +49,7 @@ const LOOK: Readonly<Record<Look, readonly [string, string]>> = {
   paused: [':double_vertical_bar:', 'paused'],
   limited: [':hourglass_flowing_sand:', 'waiting: usage limit'], // not started, held by the usage limit
   signedout: [':hourglass_flowing_sand:', 'waiting: sign-in'], // not started, held by the agent's sign-in
+  offline: [':hourglass_flowing_sand:', 'waiting for the internet'],
   queued: [':hourglass_flowing_sand:', 'queued'],
   changes: [':octagonal_sign:', 'changes requested'],
   failed: [':x:', 'failed'],
@@ -63,6 +65,7 @@ const WAIT_LOOK: Readonly<Record<WaitWhy, Look>> = {
   owner_answer: 'waiting',
   sign_in: 'signin',
   limit: 'paused',
+  offline: 'offline',
   slot: 'queued',
   author_paused: 'queued',
   agent_restart: 'queued',
@@ -135,6 +138,7 @@ export function standing(e: ReviewEntry, job: JobState | null = null): Standing 
   if (st === 'limited' || st === 'signedout') {
     return { phase: 'stalled', status: { why: waitLine(st === 'limited' ? 'limit' : 'sign_in', e.wait?.until) } };
   }
+  if (st === 'offline') return { phase: 'drafting', status: { detail: waitLine('offline') } }; // it goes on by itself
   if (st === 'queued') {
     if (e.wait && e.wait.why !== 'slot')
       return { phase: 'drafting', status: { detail: waitLine(e.wait.why, e.wait.until) } };
@@ -253,6 +257,7 @@ export function cardOf(b: ReviewBatch): [string, string, string] {
     ['reviewing', count('reviewing')],
     [waitWords('limit', resetOf(prs.filter((e) => look(e) === 'limited')) ?? undefined), count('limited')],
     [waitWords('sign_in'), count('signedout')],
+    ['waiting for the internet', count('offline')],
     ['queued', count('queued')],
     ['failed', count('failed')],
     ['stopped', count('stopped')],

@@ -36,6 +36,15 @@ import {
 
 export const CONFIG_EVERY = 2_000; // ms a read of config.db is reused
 
+export const CHANNEL_AWAY = 'not sent: the channel is not live'; // a message's `why` when its chat app was away
+
+// SQL over the messages row `m` (and the tasks table): it failed only because the channel was away, and its task has
+// since moved on (it works, waits for what ends by itself, or a later message of it went), so it asks nothing.
+export const awayAndMovedOn = (m: string): string =>
+  `(${m}.why = '${CHANNEL_AWAY}' and (exists (select 1 from tasks t where t.id = ${m}.task and (t.phase = 'working' or` +
+  ` (t.phase = 'paused' and coalesce(t.paused_why, '') in ('slot', 'offline')))) or exists (select 1 from messages l` +
+  ` where l.task = ${m}.task and l.ok = 1 and l.id > ${m}.id)))`;
+
 export function noConfig(): ConfigSnapshot {
   return { notices: {}, rules: [], instructions: {} };
 }
@@ -365,7 +374,8 @@ export class CompanionStore {
   }
 
   // The messages that did not go since `sinceMs` and were not made up for (a later one to the same person about the same
-  // task went), newest first, each with why: what Needs you and the digest say was not sent.
+  // task went, or the channel was only away and the task moved on), newest first, each with why: what Needs you and the
+  // digest say was not sent.
   failedSent(sinceMs: number): { task: string | null; to: string; title: string; why: string; at: number }[] {
     return edge.sync(
       Effect.try({
@@ -379,6 +389,7 @@ export class CompanionStore {
                 gte(messages.at, sinceMs),
                 // not made up for: nothing went to the same person about the same thing since
                 sql`not exists (select 1 from messages n where n.ok = 1 and n.id > ${messages.id} and n."to" = ${messages.to} and n.task is ${messages.task})`,
+                sql.raw(`not ${awayAndMovedOn('messages')}`),
               ),
             )
             .orderBy(desc(messages.at), desc(messages.id))

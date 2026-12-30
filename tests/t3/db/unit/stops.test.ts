@@ -19,6 +19,7 @@ create table orchestration_v2_projection_turn_items (turn_item_id text primary k
 `;
 
 const STOP = 1_800_000_000_000;
+const CUT = 'API Error: Connection dropped (ECONNRESET). Check the gateway set in ANTHROPIC_BASE_URL, then try again.';
 let dir = '';
 let path = '';
 
@@ -43,6 +44,9 @@ beforeAll(() => {
   stopped('helper', 'API Error: 529 Overloaded', { lineage: { parentThreadId: 'lead' } });
   stopped('archived', 'API Error: 529 Overloaded', { archivedAt: stamp(STOP) });
   stopped('by-hand', 'API Error: 529 Overloaded', {}, 'interrupted');
+  stopped('cut', CUT);
+  stopped('cut-helper', CUT, { lineage: { parentThreadId: 'cut' } });
+  stopped('cut-orphan', CUT, { lineage: { parentThreadId: 'gone' } });
   db.close();
 });
 
@@ -52,8 +56,18 @@ afterAll(() => {
 
 test('a busy model and an expired sign-in stop a chat; a real failure, a helper, a chat archived or stopped by hand do not', () => {
   const all = readSync(path, (db) => stops(db, STOP + 1000));
-  expect(Object.fromEntries(all.map((s) => [s.thread, s.why]))).toEqual({ busy: 'retry', 'signed-out': 'signin' });
+  expect(Object.fromEntries(all.map((s) => [s.thread, s.why]))).toEqual({
+    busy: 'retry',
+    'signed-out': 'signin',
+    cut: 'offline',
+  });
   expect(readSync(path, (db) => limited(db, STOP + 1000))).toEqual([]);
+});
+
+test('a turn a lost connection cut is offline, and names the helpers the same cut stopped', () => {
+  const all = readSync(path, (db) => stops(db, STOP + 1000));
+  expect(all.find((s) => s.thread === 'cut')?.helpers).toEqual(['“cut-helper” (thread cut-helper)']);
+  expect(passing(CUT)).toBe('retry');
 });
 
 test('an error says whether it passes by itself, a sign-in before a busy model', () => {
