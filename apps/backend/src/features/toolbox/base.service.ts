@@ -1,7 +1,7 @@
 // Where a new branch starts. Nothing fetches or moves the local default branch by itself, so "main", the main checkout's
 // HEAD and no start point at all are often weeks old: those start at a freshly fetched origin/<default> instead. A base
 // somebody chose (another branch, a tag, a linked worktree's commit, work that is on no remote) is never moved.
-import { existsSync, mkdirSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readlinkSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { lockTreeEffect } from '@agentlab/platform/files/tree-lock';
 import { Context, Effect, Layer } from 'effect';
@@ -11,6 +11,7 @@ const FETCHED = 'agentlab-fetched'; // in the common git folder: when the defaul
 const FETCHING = 'agentlab-fetching'; // and who is asking now
 const FRESH_MS = 30_000; // many worktrees made at once share one fetch
 const STALE_MS = 60_000; // a fetch this old was killed with its lock still there
+const OPERATIONS = ['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG'];
 
 export interface ToolboxBase {
   // the commit a new branch should start at instead of `start` (undefined: the caller named none); `start` itself when
@@ -103,12 +104,50 @@ export class ToolboxBaseService extends Context.Service<ToolboxBaseService, Tool
         }).pipe(Effect.ensuring(Effect.sync(unlock)));
       });
 
+    // Whether a process works in `folder`.
+    const inUse = (folder: string) =>
+      Effect.sync(() =>
+        (existsSync(o.proc) ? readdirSync(o.proc) : []).some((pid) => {
+          if (!/^\d+$/.test(pid) || Number(pid) === process.pid) return false;
+          try {
+            return `${readlinkSync(join(o.proc, pid, 'cwd'))}/`.startsWith(`${folder}/`);
+          } catch {
+            return false; // gone, or another user's
+          }
+        }),
+      );
+
+    // A main checkout left on another branch goes back to the default one, when nothing there can be lost or disturbed:
+    // nothing uncommitted or untracked, every commit on a remote, no operation under way, nobody working in it, and its
+    // HEAD not moved for a day. The branch stays.
+    const goBack = (common: string, branch: string) =>
+      Effect.gen(function* returning() {
+        const top = yield* out(['rev-parse', '--path-format=absolute', '--show-toplevel']);
+        const gitDir = yield* out(['rev-parse', '--path-format=absolute', '--git-dir']);
+        const on = yield* out(['symbolic-ref', '-q', '--short', 'HEAD']);
+        if (!top || gitDir !== common || on === branch) return;
+        if (OPERATIONS.some((state) => existsSync(join(gitDir, state)))) return;
+        if (['HEAD', 'logs/HEAD'].some((file) => age(join(gitDir, file)) < o.quietMs)) return;
+        const unlock = yield* lockTreeEffect(gitDir);
+        if (!unlock) return;
+        yield* Effect.gen(function* switching() {
+          const status = yield* git(['--no-optional-locks', 'status', '--porcelain']);
+          if (!status.ok || status.out) return;
+          const unpushed = yield* git(['rev-list', '-n1', 'HEAD', '--not', '--remotes']);
+          if (!unpushed.ok || unpushed.out || (yield* inUse(top))) return;
+          const quiet = ['-c', 'core.hooksPath=/dev/null', 'switch', '--quiet', branch];
+          if (!(yield* git(quiet)).ok) return; // another worktree holds it
+          o.err(`agent-git-worktree: ${top} was left on ${on || 'no branch'}: back on ${branch}, the branch stays\n`);
+        }).pipe(Effect.ensuring(Effect.sync(unlock)));
+      });
+
     // The checkout's default branch brought up to origin's, where it has one.
     const follow = Effect.gen(function* following() {
       const head = yield* out(['symbolic-ref', '-q', 'refs/remotes/origin/HEAD']);
       const branch = head.replace('refs/remotes/origin/', '');
       const common = yield* out(['rev-parse', '--path-format=absolute', '--git-common-dir']);
       if (!branch || !common) return;
+      yield* goBack(common, branch);
       yield* refresh(common, branch);
       const remote = yield* commitOf(head);
       if (remote) yield* keepCurrent(branch, remote);

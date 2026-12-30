@@ -67,6 +67,9 @@ const opts = (clone = ['cp', '-a']): Options => ({
   err: (t) => errors.push(t),
   proc: join(tmp, 'proc'), // no processes but what a test writes
   agent: false,
+  chat: '',
+  protect: true,
+  quietMs: 0,
   fetchMs: 5000,
 });
 

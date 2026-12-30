@@ -232,6 +232,44 @@ describe('idle worktrees', () => {
     ]);
   });
 
+  test('worktrees are found through their repositories, wherever they are, and never outside the agent', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'listed-'));
+    const outside = mkdtempSync(join(tmpdir(), 'not-the-agent-'));
+    write(join(outside, '.git'), '');
+    const now = Date.now();
+    // the tree at `tree` (below the root) listed by the repository at `repo`, as git writes it: `gitdir`, or relative
+    const tree = (repo: string, name: string, at: string, gitdir: string): void => {
+      write(join(root, at, '.git'), '');
+      write(join(root, repo, '.git/worktrees', name, 'gitdir'), `${gitdir}\n`);
+    };
+    tree('workspace/shop', 'set', 'workspace/trees/shop/set', '/workspace/trees/shop/set/.git');
+    tree('workspace/shop', 't3', 'home/.t3/worktrees/shop/t3', '/home/agent/.t3/worktrees/shop/t3/.git');
+    tree('workspace/shop', 'work', 'home/work/task/base', '/home/agent/work/task/base/.git');
+    tree('workspace/shop', 'rel', 'home/work/rel', '../../../../../home/agent/work/rel/.git');
+    tree('home/code/api', 'own', 'home/work/api', '/home/agent/work/api/.git');
+    tree('workspace/shop', 'kit', 'home/.agentlab/qa/checkout', '/home/agent/.agentlab/qa/checkout/.git');
+    write(join(root, 'workspace/shop/.git/worktrees/evil/gitdir'), `${outside}/.git\n`);
+    write(join(root, 'workspace/shop/.git/worktrees/climb/gitdir'), `/workspace/../..${outside}/.git\n`);
+    symlinkSync(outside, join(root, 'home/link'));
+    write(join(root, 'workspace/shop/.git/worktrees/link/gitdir'), '/home/agent/link/.git\n');
+    write(join(root, 'home/.t3/userdata/settings.json'), '{"worktreesDirectory":"/workspace/trees"}');
+    write(join(root, 'workspace/trees/shop/forgotten/.git'), ''); // its repository forgot it: the folder walk's
+    const done = now - 20 * HOUR_MS;
+    const agentPaths = [
+      '/workspace/trees/shop/set',
+      '/home/agent/.t3/worktrees/shop/t3',
+      '/home/agent/work/task/base',
+      '/home/agent/work/rel',
+      '/home/agent/work/api',
+      '/workspace/trees/shop/forgotten',
+    ];
+    const chats = new Map<string, number | null>(agentPaths.map((p) => [p, done]));
+    const got = await Effect.runPromise(
+      parts(fakeHost().host).scan.idleWorktrees('sara', 'c1', root, now, undefined, undefined, Effect.succeed(chats)),
+    );
+    expect(got.sort()).toEqual(agentPaths.toSorted());
+  });
+
   test('an agent that cannot say keeps every worktree', async () => {
     expect(await idle({ out: accountsAnswer({ known: false, trees: {} }).out })).toEqual([]); // no T3 database yet
     expect(await idle({ rc: 7, out: 'curl: (7) Failed to connect' })).toEqual([]);

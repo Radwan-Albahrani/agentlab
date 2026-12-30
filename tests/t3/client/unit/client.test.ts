@@ -23,7 +23,7 @@ let db: FakeT3Db;
 let mcp: FakeMcp;
 let t3: T3Client;
 let config: Config;
-let ran: { argv: string[]; input: string }[];
+let ran: { argv: string[]; input: string; env?: ExecOptions['env'] }[];
 let answer: (argv: string[], opts: ExecOptions) => Exec;
 let stopSettles: boolean;
 let refuseStop: string;
@@ -58,7 +58,7 @@ beforeEach(() => {
     },
   });
   const exec = (argv: string[], opts: ExecOptions = {}): Promise<Exec> => {
-    ran.push({ argv, input: opts.input ?? '' });
+    ran.push({ argv, input: opts.input ?? '', env: opts.env });
     if (argv[1] === 'auth' && argv[3] === 'issue') return Promise.resolve(ok({ token: 't0k', sessionId: 's1' }));
     return Promise.resolve(answer(argv, opts));
   };
@@ -495,23 +495,20 @@ describe('release', () => {
     expect(e.why).toContain('fatal: cannot lock');
   });
 
-  test('a worktree that is already gone is a success, not a removal to fail', async () => {
+  test('a worktree that is already gone is not named; the chats are, for the ones they made by hand', async () => {
     db.startThread('t1', 'p', 'Lead', stamp(ago(600)));
+    db.startThread('kid', 'p', 'Worker', stamp(ago(500)), 't1');
     db.patchThread('t1', { worktreePath: join(dir, 'gone') });
-    answer = () => ({ code: 1, stdout: '', stderr: 'would fail' });
-    expect(await run(t3.release('t1'))).toBe('no worktrees left');
-    expect(ran).toEqual([]);
+    answer = () => ({ code: 0, stdout: 'removed 0 worktrees: none\n', stderr: '' });
+    expect(await run(t3.release('t1'))).toBe('removed 0 worktrees: none');
+    expect(ran.at(-1)?.input).toBe('');
+    expect(ran.at(-1)?.env?.['MADE_BY']).toBe('t1\nkid');
   });
 
-  test('a chat with no worktree left on disk has nothing to drop', async () => {
-    db.startThread('t1', 'p', 'Lead', stamp(ago(600)));
-    expect(await run(t3.release('t1'))).toBe('no worktrees left');
-    expect(ran).toEqual([]);
-  });
-
-  test('a chat T3 no longer knows has nothing to drop, and T3 being down is no reason to ask it', async () => {
-    expect(await run(t3.release('deleted-chat'))).toBe('no worktrees left');
-    expect(ran).toEqual([]); // the worktrees are read from its database, never asked of the server
+  test('a chat T3 no longer knows is still looked for by its own id', async () => {
+    answer = () => ({ code: 0, stdout: 'removed 0 worktrees: none\n', stderr: '' });
+    expect(await run(t3.release('deleted-chat'))).toBe('removed 0 worktrees: none');
+    expect(ran.at(-1)?.env?.['MADE_BY']).toBe('deleted-chat');
   });
 
   test('a database that cannot be read fails the try as unreachable, so the job tries again', async () => {

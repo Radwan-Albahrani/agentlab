@@ -35,6 +35,7 @@ const page = (over: Partial<AccountsPage> = {}): AccountsPage => ({
   browserUp: false,
   codeMode: false,
   claudeaiConnectors: false,
+  protectMain: true,
   codeIndex: { on: true, detail: '', notIndexed: [] },
   browserUrl: null,
   ...over,
@@ -72,6 +73,18 @@ function show(data: AccountsPage) {
   );
   return posted;
 }
+
+describe('the Protect main switch on the Accounts page', () => {
+  it('is on by default, and turning it off posts the action', async () => {
+    const posted = show(page());
+    const toggle = await screen.findByRole('switch', { name: 'Protect main' });
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(toggle);
+    await waitFor(() => {
+      expect(posted).toEqual([{ path: '/api/agents/sara/accounts/act', action: 'protect-main', on: false }]);
+    });
+  });
+});
 
 describe('the Claude.ai connectors switch on the Accounts page', () => {
   it('is off by default, says what it does, and turning it on posts the action', async () => {

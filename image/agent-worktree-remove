@@ -3,14 +3,34 @@
 # no remote) is kept as refs/agentlab/removed/<name> in the main repository first, once untouched NOTICE_DAYS (0: at
 # once); a worktree without a commit has nothing to keep; one its repository forgot (a lost .git/worktrees entry) has
 # its files saved there as a commit, then goes. DISCARD=1 keeps nothing (a finished PR review's checkouts: they only
-# read the code). DRY=1 only lists. Used by the host's janitor and the companion bridge's release (apps/backend/src/features/agent-link).
+# read the code). MADE_BY (chat ids, one a line) adds the worktrees those chats made by hand, wherever they are. DRY=1
+# only lists. Used by the host's janitor and the companion bridge's release (apps/backend/src/features/agent-link).
 NOTICE_DAYS=${NOTICE_DAYS:-3}
-WORKTREES=${WORKTREES:-/workspace/worktrees}  # a broken worktree's folder is deleted only under here
+# a broken worktree's folder is deleted only under T3's worktrees folder (its worktreesDirectory setting) or /workspace/worktrees
+if [ -z "${WORKTREES}" ]; then
+  WORKTREES=$(jq -r '.worktreesDirectory // empty' "${HOME}/.t3/userdata/settings.json" 2>/dev/null)
+  case "${WORKTREES}" in /*) ;; '~/'*) WORKTREES=${HOME}${WORKTREES#'~'} ;; *) WORKTREES=/workspace/worktrees ;; esac
+fi
 removed="" kept="" n=0 now=$(date +%s)
 [ -n "${DRY}" ] && export GIT_OPTIONAL_LOCKS=0  # a look writes nothing, not even git status's index refresh
+
+# the worktrees the chats in MADE_BY made by hand, as their repositories list them; agentlab's own (~/.agentlab) stay
+made_by() {
+  local repo mark wt
+  [ -n "${MADE_BY}" ] || return 0
+  find ${REPOS:-/workspace "${HOME}"} -maxdepth 6 \( -name node_modules -o -name .agentlab \) -prune -o \
+    -type d -name .git -print -prune 2>/dev/null | while read -r repo; do
+    for mark in "${repo}"/worktrees/*/agentlab-chat; do
+      [ -f "${mark}" ] && grep -qxF -- "$(cat "${mark}")" <<<"${MADE_BY}" || continue
+      wt=$(cd "${mark%/*}" && realpath -m -- "$(cat gitdir)") && wt=${wt%/.git}
+      case "${wt}" in "${HOME}"/.agentlab/*) ;; *) printf '%s\n' "${wt}" ;; esac
+    done
+  done
+}
 while read -r wt; do
   [ -e "${wt}/.git" ] || continue
   name=${wt#"${WORKTREES}"/}
+  name=${name//[^A-Za-z0-9._\/-]/-}  # part of a ref's name
   if ! git -C "${wt}" rev-parse --git-dir >/dev/null 2>&1; then  # its repository forgot it (its .git/worktrees entry)
     case "${wt}" in "${WORKTREES}"/*) ;; *) kept+=" ${name} (broken, outside ${WORKTREES})"; continue ;; esac
     if [ -n "${DRY}" ]; then removed+=" ${name} (broken: would save its files first)"; n=$((n + 1)); continue; fi
@@ -77,6 +97,6 @@ while read -r wt; do
      && git -C "${main}" worktree remove --force "${wt}" 2>/dev/null; then
     removed+=" ${name} (${why}; saved as ${ref})"; n=$((n + 1))
   else kept+=" ${name} (git refused)"; fi
-done
+done < <({ cat; echo; made_by; } | sed '/^$/d' | awk '!seen[$0]++')
 [ -n "${DRY}" ] || for r in /workspace/*/; do [ -d "${r}.git" ] && git -C "${r}" worktree prune; done
 echo "$([ -n "${DRY}" ] && echo "would remove" || echo removed) ${n} worktrees:${removed:- none}${kept:+; kept:${kept}}"

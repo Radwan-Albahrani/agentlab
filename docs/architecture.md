@@ -1847,6 +1847,26 @@ every main checkout under `/workspace`. A fast-forward and a code index build of
 (`<git dir>/agentlab-tree.lock`), and a checkout that only followed origin is indexed again at most once an hour (its
 own changes: every 10 minutes); a repository given up after aborted builds is tried again nightly.
 
+**Main copies are read only to chats.** A repository's main checkout under `/workspace` is what worktrees come from, so
+`agent-main-guard` keeps an agent's own tools out of it: a `PreToolUse` hook of Claude Code (Edit, Write,
+NotebookEdit) and Codex (`apply_patch`) refuses a file of it that is tracked, or new and not ignored, and the git shim
+refuses an agent shell's commit, merge, rebase, cherry-pick, revert, am, reset to another commit and switch to another
+branch there. A refusal says what to run instead, and how to take uncommitted changes into a worktree. Fetch, a
+fast-forward to `origin/<default>`, switching back, stash and finishing or aborting an operation stay allowed, as do
+ignored files, linked worktrees and everything T3, agentlab's jobs and a person do. A file written by a shell command is
+not seen by the hook; the commit refusal is what catches it. `keep-main` also returns a main checkout left on another
+branch to the default one when nothing there can be lost (nothing uncommitted or untracked, every commit on a remote, no
+operation under way, no process working in it, HEAD not moved for a day); the branch stays. All of this is the Sign-ins
+page's "Protect main" switch (`protect_main`), on unless turned off.
+
+**Worktrees live in one folder, and are found through git.** The folder is T3's `worktreesDirectory`, which
+`agent-config worktrees` sets to `/workspace/worktrees` at start unless the person chose one. An agent shell's
+`git worktree add` for a workspace repository elsewhere is refused with the right path (agentlab's own data under
+`~/.agentlab` is exempt). The janitor doesn't depend on that: it asks every repository in the agent's workspace and home
+for its worktrees (`.git/worktrees/*/gitdir`, read on the host as data through open folders, only paths inside the
+agent's own files), and walks the worktrees folders for those their repository forgot. A worktree a chat makes by hand is
+marked as its own (`agentlab-chat` in its git folder), so a finished review takes it along.
+
 **Pull requests that build on each other become one stack.** After a `gh pr create` (the image's gh shim) or T3's
 `pull_request_create` (a PostToolUse hook of Claude Code and Codex), `agent-pr-stack` compares the new pull request with
 its author's other open ones from branches of the same repository, by the commits they share past the trunk. For the

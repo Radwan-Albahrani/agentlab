@@ -497,6 +497,7 @@ export class Upstream {
       browserUp: agent === 'admin',
       codeMode: false,
       claudeaiConnectors: false,
+      protectMain: true,
       codeIndex:
         agent === 'admin'
           ? { on: true, detail: 'Indexing is paused', paused: `${MISSING}. ${FIX}`, notIndexed: [] }

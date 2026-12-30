@@ -40,7 +40,7 @@ import { chatStates, groupAmong, type ChatGroup, type ChatState } from './db/sta
 import { settled, SETTLED_BY, stops, type Stop } from './db/stopped.ts';
 import { landed, readTurn, startedWith } from './db/turns.ts';
 import { watch } from './db/watch.ts';
-import { busy, chatWorktrees, inflight, sessions, worktrees, type Sessions } from './db/worktrees.ts';
+import { busy, chatAndWorkers, chatWorktrees, inflight, sessions, worktrees, type Sessions } from './db/worktrees.ts';
 import type { ModelSettings, Resolved } from '@agentlab/core/models';
 import type { Pick } from '@agentlab/platform/review/triage';
 import { Context, Duration, Effect, Layer } from 'effect';
@@ -463,11 +463,12 @@ export function client(c: Config): T3Client {
         [],
       );
       const there = trees.filter((w) => existsSync(w));
-      if (!there.length) return 'no worktrees left';
+      // the command also finds the worktrees these chats made by hand (MADE_BY)
+      const chats = yield* ifDb('its workers', (db) => chatAndWorkers(db, thread), new Set([thread]));
       const done = yield* Effect.promise(() =>
         c.exec(['agent-worktree-remove'], {
           input: there.map((w) => `${w}\n`).join(''),
-          env: { ...process.env, DISCARD: '1', DRY: '' },
+          env: { ...process.env, DISCARD: '1', DRY: '', MADE_BY: [...chats].join('\n') },
           timeoutMs: 1_800_000,
         }),
       );

@@ -26,6 +26,7 @@
     "./files/instructions": "./src/files/instructions.ts",
     "./files/safe": "./src/files/safe.ts",
     "./files/tree-lock": "./src/files/tree-lock.ts",
+    "./files/worktrees-dir": "./src/files/worktrees-dir.ts",
     "./imports": "./src/imports.ts",
     "./io/*": "./src/io/*.ts",
     "./log": "./src/log/index.ts",

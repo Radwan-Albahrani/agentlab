@@ -2,6 +2,7 @@
 //   agent-config codex <config.toml> <command>   register the browser tool in Codex's config, replacing older forms
 //   agent-config notes <agent id>                environment notes for the agents (CLAUDE.md / AGENTS.md are theirs)
 //   agent-config chats                           Claude Code leaves its old chats' files to agentlab's cleanup
+//   agent-config worktrees                       T3 makes worktrees in the workspace, unless the person chose a folder
 //   agent-config rtk                             rtk's config (Pro hint and telemetry off); drops the old Codex hook
 //   agent-config skills                          install our skills for Claude Code and Codex (only our own folders)
 // The rules for what the files say are utils/agent-notes.ts.
@@ -10,6 +11,7 @@ import { keepingChats } from '@agentlab/platform/files/claude';
 import { readInstructions } from '@agentlab/platform/files/instructions';
 import { writeErr } from '@agentlab/platform/io/stdio';
 import { errorText } from '@agentlab/core/text-rules';
+import { choosingWorktrees, T3_SETTINGS, worktreesDirectory } from '@agentlab/platform/files/worktrees-dir';
 import { Context, Effect, Layer } from 'effect';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -50,6 +52,8 @@ export class AgentSettingsConfigService extends Context.Service<
     readonly writeRtk: (home: string) => Effect.Effect<void, AgentConfigInvalid>;
     // Claude Code told to keep its chats, unless the owner set their own days; a file that is not JSON is left as it is
     readonly keepChats: (home: string) => Effect.Effect<void, AgentConfigInvalid>;
+    // T3's worktrees folder set to `folder` and made, unless a person chose one; a file that is not JSON is left
+    readonly chooseWorktrees: (home: string, folder?: string) => Effect.Effect<void, AgentConfigInvalid>;
     // environment.md, and our block in CLAUDE.md (an @import) and AGENTS.md (the text), refreshed or appended once
     readonly writeNotes: (agent: string, home: string, opts?: NotesOptions) => Effect.Effect<void, AgentConfigInvalid>;
     // each skill copied into every root, replacing only our own folders -> the paths it skipped
@@ -71,6 +75,7 @@ export class AgentSettingsConfigService extends Context.Service<
       }
     };
     const setting = (home: string, key: string): unknown => readSettings(join(home, SETTINGS))[key];
+    const t3Settings = (home: string): unknown => readSettings(join(home, T3_SETTINGS));
     // the models Accounts last resolved and the owner's settings for them; undefined until it wrote them
     const modelView = (home: string): ModelsView | undefined => {
       try {
@@ -126,6 +131,18 @@ export class AgentSettingsConfigService extends Context.Service<
         },
         catch: invalid,
       });
+    const chooseWorktrees = (home: string, folder?: string) =>
+      Effect.try({
+        try: () => {
+          const path = join(home, T3_SETTINGS);
+          const next = choosingWorktrees(JSON.parse(read(path) || '{}') as unknown, folder);
+          if (!next) return;
+          mkdirSync(String(next['worktreesDirectory']), { recursive: true });
+          mkdirSync(dirname(path), { recursive: true });
+          writeFileSync(path, `${JSON.stringify(next, null, 2)}\n`);
+        },
+        catch: invalid,
+      });
     const tokenEfficiency = (home: string) => Effect.sync(() => setting(home, 'token_efficiency') !== false);
     const writeNotes = (agent: string, home: string, opts: NotesOptions = {}) =>
       Effect.try({
@@ -135,7 +152,8 @@ export class AgentSettingsConfigService extends Context.Service<
           let text = read(opts.instructions ?? INSTRUCTIONS)
             .replaceAll('{{AGENT_ID}}', agent)
             .replaceAll('{{COMPANIONS}}', companions.join(', '))
-            .replaceAll('{{MODELS}}', modelNotes(modelView(home)));
+            .replaceAll('{{MODELS}}', modelNotes(modelView(home)))
+            .replaceAll('{{WORKTREES}}', worktreesDirectory(t3Settings(home), home));
           text = sections(text, {
             'token-efficiency': efficient,
             'no-token-efficiency': !efficient,
@@ -220,6 +238,12 @@ export class AgentSettingsConfigService extends Context.Service<
           );
           return 0;
         }
+        if (command === 'worktrees' && rest.length === 0) {
+          yield* chooseWorktrees(homedir()).pipe(
+            Effect.catchTag('AgentConfigInvalid', (error) => stderr(`T3's settings left as they were: ${error.why}\n`)),
+          );
+          return 0;
+        }
         if (command === 'rtk' && rest.length === 0) {
           yield* writeRtk(homedir()).pipe(
             Effect.catchTag('AgentConfigInvalid', (error) => stderr(`rtk setup left as it was: ${error.why}\n`)),
@@ -234,7 +258,7 @@ export class AgentSettingsConfigService extends Context.Service<
         yield* stderr(USAGE);
         return 2;
       });
-    return { writeCodex, writeRtk, keepChats, writeNotes, installSkills, tokenEfficiency, run };
+    return { writeCodex, writeRtk, keepChats, chooseWorktrees, writeNotes, installSkills, tokenEfficiency, run };
   }),
 }) {
   static readonly layer = Layer.effect(this, this.make);

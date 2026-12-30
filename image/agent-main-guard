@@ -1,0 +1,261 @@
+#!/bin/bash
+# Keeps an agent's main checkouts (the workspace's repositories, not their worktrees) read only: chats edit in worktrees.
+#   agent-main-guard hook          PreToolUse of Claude Code's Edit/Write/NotebookEdit and Codex's apply_patch (stdin)
+#   agent-main-guard git <args>    asked by the git shim before an agent's own checkout, commit, merge, reset, ...
+# It also keeps a workspace repository's worktrees in T3's worktrees folder, where the cleanup expects them.
+# Refuses with exit 2 (hook) or 3 (git) and says what to run instead. Anything it can't tell is allowed.
+# The read-only rule is off while protect_main is false in the agent's settings (the Sign-ins page's "Protect main").
+real=${AGENT_REAL_GIT:-/usr/local/bin/git}
+workspace=$(realpath -m -- "${AGENT_WORKSPACE:-/workspace}")
+
+folder() {   # T3's worktreesDirectory setting, else its default (@agentlab/platform/files/worktrees-dir)
+  local dir
+  dir=$(jq -r '.worktreesDirectory // empty' "${HOME}/.t3/userdata/settings.json" 2>/dev/null)
+  case "${dir}" in
+    '~' | '~/'*) dir=${HOME}${dir#'~'} ;;
+    /*) ;;
+    *) dir=${HOME}/.t3/worktrees ;;
+  esac
+  realpath -m -- "${dir}"
+}
+
+off() {
+  local settings="${HOME:-/nonexistent}/.config/agent/settings.json"
+  [ -r "${settings}" ] && case $(tr -d ' \t\r\n' <"${settings}") in *'"protect_main":false'*) return 0 ;; esac
+  return 1
+}
+
+# the main checkout under the workspace that <dir> is in: sets top and gitdir; fails for everything else
+main_of() {
+  local out common parent
+  out=$("${real}" -C "$1" rev-parse --path-format=absolute --show-toplevel --git-dir --git-common-dir 2>/dev/null) || return 1
+  { read -r top && read -r gitdir && read -r common; } <<<"${out}"
+  [ "${gitdir}" = "${common}" ] && [ "${gitdir}" = "${top}/.git" ] || return 1
+  case "${top}/" in "$(folder)"/* | "${workspace}"/worktrees*/*) return 1 ;; "${workspace}"/*) ;; *) return 1 ;; esac
+  "${real}" -C "${top}" rev-parse -q --verify HEAD >/dev/null 2>&1 || return 1 # no commit yet: nothing to branch from
+  # a clone inside a folder another repository ignores (node_modules, a scratch folder) is that folder's content
+  parent=$("${real}" -C "${top}/.." rev-parse --show-toplevel 2>/dev/null) || return 0
+  ! "${real}" -C "${parent}" check-ignore -q -- "${top}" 2>/dev/null
+}
+
+default_of() {   # the default branch of the checkout ${top}
+  local ref name
+  ref=$("${real}" -C "${top}" symbolic-ref -q refs/remotes/origin/HEAD) && { printf '%s' "${ref#refs/remotes/origin/}"; return; }
+  for name in main master; do
+    "${real}" -C "${top}" rev-parse -q --verify "refs/heads/${name}" >/dev/null 2>&1 && { printf '%s' "${name}"; return; }
+  done
+  return 1
+}
+
+operating() {   # a merge, rebase, cherry-pick, revert or bisect is under way: finishing or aborting it stays allowed
+  local state
+  for state in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG; do
+    [ -e "${gitdir}/${state}" ] && return 0
+  done
+  return 1
+}
+
+# the two lines that make the worktree
+make_one() {
+  local base=$1 repo=${top##*/}
+  printf 'In a T3 chat, call t3_worktree_handoff with {"branch": "<branch>"} as the last thing in your turn, or run:\n'
+  printf '  git worktree add -b <branch> %s/%s/<name> %s   (packages come with it), then edit there.\n' \
+    "$(folder)" "${repo}" "${base}"
+}
+
+refusal() {   # <what was refused>
+  local default base moved
+  default=$(default_of) || default=main
+  base=origin/${default}
+  "${real}" -C "${top}" rev-parse -q --verify "refs/remotes/${base}" >/dev/null 2>&1 || base=${default}
+  echo "$1: ${top} is a main copy, which stays on ${default} and unchanged; work in a worktree."
+  if [ -n "$("${real}" -C "${top}" --no-optional-locks status --porcelain 2>/dev/null)" ]; then
+    moved=$(folder)/${top##*/}/'<name>'
+    printf 'It has uncommitted changes. Move them into a new worktree, losing nothing:\n'
+    printf '  cd %s && git stash push -u -m move-to-worktree\n' "${top}"
+    printf '  git worktree add -b <branch> %s HEAD && git -C %s stash pop\n' "${moved}" "${moved}"
+  else
+    make_one "${base}"
+    case $("${real}" -C "${top}" rev-list -n1 HEAD --not --remotes 2>/dev/null) in
+      ?*) echo "Commits of this copy are on no remote: start the worktree at HEAD instead of ${base} to take them." ;;
+    esac
+  fi
+}
+
+# whether the file at <path> is one of a main checkout's own: tracked, or new and not ignored
+guarded() {
+  local path dir
+  path=$(realpath -m -- "$1" 2>/dev/null) || return 1
+  dir=${path%/*}
+  while [ -n "${dir}" ] && [ ! -d "${dir}" ]; do dir=${dir%/*}; done
+  main_of "${dir:-/}" || return 1
+  case "${path}" in "${gitdir}" | "${gitdir}"/*) return 1 ;; esac
+  ! "${real}" -C "${top}" check-ignore -q -- "${path}" 2>/dev/null
+}
+
+hook() {
+  local input cwd path
+  off && exit 0
+  input=$(cat)
+  cwd=$(jq -r '.cwd // empty' <<<"${input}" 2>/dev/null)
+  while IFS= read -r path; do
+    [ -n "${path}" ] || continue
+    case "${path}" in /*) ;; *) path=${cwd:-${PWD}}/${path} ;; esac
+    if guarded "${path}"; then
+      refusal "Not edited" >&2
+      exit 2
+    fi
+  done < <(jq -r '.tool_input | (.file_path // .notebook_path // empty),
+      (.command // .input // empty | if type == "array" then join("\n") else . end
+        | split("\n")[] | capture("^\\*\\*\\* (Add File|Update File|Delete File|Move to): (?<file>.+)$").file)' \
+    <<<"${input}" 2>/dev/null)
+  exit 0
+}
+
+# `git checkout` and `git switch`: fails when it would leave the default branch
+moves() {
+  local cmd=$1 arg target='' new='' detach='' count=0 dashes='' default
+  shift
+  while [ $# -gt 0 ]; do
+    arg=$1
+    shift
+    case "${arg}" in
+      --) [ $# -gt 0 ] && dashes=paths
+        break ;;
+      -b | -B | -c | -C | --create | --force-create) new=${1:-} && [ $# -gt 0 ] && shift ;;
+      --create=* | --force-create=*) new=${arg#*=} ;;
+      --orphan) new=--orphan && [ $# -gt 0 ] && shift ;;
+      -d | --detach) detach=1 ;;
+      -q | --quiet | -f | --force | -m | --merge | -t | --track | --track=* | --no-track | --guess | --no-guess | \
+        --progress | --no-progress | --discard-changes | --ignore-other-worktrees | --overwrite-ignore | \
+        --no-overwrite-ignore | --recurse-submodules | --no-recurse-submodules | --conflict=*) ;;
+      -) target=- count=$((count + 1)) ;;
+      -*) return 0 ;; # -p, --ours, --help and what this does not know
+      *) target=${arg} count=$((count + 1)) ;;
+    esac
+  done
+  default=$(default_of) || return 0
+  [ -n "${new}" ] && { [ "${new}" = "${default}" ] && return 0 || return 1; }
+  # a ref and paths (or `-- paths`) restores files; it moves nothing
+  [ -n "${dashes}" ] || [ "${count}" -gt 1 ] && return 0
+  if [ -z "${target}" ]; then
+    [ -n "${detach}" ] && return 1
+    return 0
+  fi
+  [ "${target}" = - ] && target=$("${real}" -C "${top}" rev-parse --abbrev-ref '@{-1}' 2>/dev/null)
+  [ -n "${target}" ] || return 0
+  [ -z "${detach}" ] && [ "${target}" = "${default}" ] && return 0
+  [ -n "${detach}" ] && return 1
+  [ "${target}" = HEAD ] || [ "${target}" = "$("${real}" -C "${top}" symbolic-ref -q --short HEAD)" ] && return 0
+  "${real}" -C "${top}" rev-parse -q --verify "refs/heads/${target}" >/dev/null 2>&1 && return 1
+  [ -e "${target}" ] && return 0 # a file or folder here
+  "${real}" -C "${top}" rev-parse -q --verify --end-of-options "${target}^{commit}" >/dev/null 2>&1 && return 1
+  [ "${cmd}" != restore ] &&
+    [ -n "$("${real}" -C "${top}" for-each-ref "refs/remotes/*/${target}" 2>/dev/null)" ] && return 1
+  return 0
+}
+
+# `git reset`: fails when it would move the branch onto another commit
+resets() {
+  local arg
+  case " $* " in *' -- '?*) return 0 ;; esac # paths
+  for arg; do
+    case "${arg}" in
+      --) return 0 ;;
+      -p | --patch) return 0 ;;
+      -*) ;;
+      *)
+        local at
+        at=$("${real}" rev-parse -q --verify --end-of-options "${arg}^{commit}" 2>/dev/null) || return 0 # a path
+        [ "${at}" = "$("${real}" rev-parse HEAD)" ]
+        return ;;
+    esac
+  done
+  return 0
+}
+
+# `git merge --ff-only origin/<default>` and `git pull --ff-only` on the default branch: how a main copy moves
+forwards() {
+  local cmd=$1 arg default ff='' refs=()
+  shift
+  default=$(default_of) || return 0
+  [ "$("${real}" -C "${top}" symbolic-ref -q --short HEAD)" = "${default}" ] || return 1
+  for arg; do
+    case "${arg}" in
+      --ff-only) ff=1 ;;
+      -*) ;;
+      *) refs+=("${arg}") ;;
+    esac
+  done
+  [ -n "${ff}" ] || return 1
+  if [ "${cmd}" = pull ]; then
+    case "${refs[*]}" in '' | origin | "origin ${default}") return 0 ;; esac
+  else
+    case "${refs[*]}" in '' | "origin/${default}" | "refs/remotes/origin/${default}") return 0 ;; esac
+  fi
+  return 1
+}
+
+# `git worktree add`: a workspace repository's worktree goes into the worktrees folder; agentlab's own kit data is exempt
+placing() {
+  local args=("$@") i path='' at common target dir again
+  for ((i = 0; i < ${#args[@]}; i++)); do
+    case "${args[i]}" in
+      -b | -B | --reason) i=$((i + 1)) ;;
+      --) i=$((i + 1)) && break ;;
+      -*) ;;
+      *) break ;;
+    esac
+  done
+  at=${i} path=${args[i]:-}
+  [ -n "${path}" ] || return 0
+  common=$("${real}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 0
+  case "${common}" in "${workspace}"/*) ;; *) return 0 ;; esac
+  target=$(realpath -m -- "${path}") dir=$(folder)
+  case "${target}" in "${dir}"/* | "$(realpath -m -- "${HOME}/.agentlab")"/*) return 0 ;; esac
+  common=${common%/.git}
+  args[at]=${dir}/${common##*/}/${target##*/}
+  printf -v again ' %q' "${args[@]}"
+  printf 'git worktree add refused: worktrees go in %s, where they are cleaned up. Run instead:\n' "${dir}" >&2
+  printf '  git -C %q worktree add%s\n' "${PWD}" "${again}" >&2
+  exit 3
+}
+
+check_git() {
+  local cmd=${1:-} arg
+  shift || exit 0
+  if [ "${cmd}" = worktree ]; then
+    [ "${1:-}" = add ] && shift && placing "$@"
+    exit 0
+  fi
+  off && exit 0
+  main_of . || exit 0
+  for arg; do
+    case "${arg}" in
+      --help | -h) exit 0 ;;
+      --abort | --continue | --quit | --skip) exit 0 ;;
+      --) break ;;
+    esac
+  done
+  operating && exit 0
+  case "${cmd}" in
+    checkout | switch) moves "${cmd}" "$@" && exit 0 ;;
+    commit) case " $* " in *' --dry-run '*) exit 0 ;; esac ;;
+    merge | pull) forwards "${cmd}" "$@" && exit 0 ;;
+    reset) resets "$@" && exit 0 ;;
+    stash) [ "${1:-}" = branch ] || exit 0 ;;
+    cherry-pick | revert | am | rebase) ;;
+    *) exit 0 ;;
+  esac
+  refusal "git ${cmd} refused" >&2
+  [ "${cmd}" = pull ] && echo "To bring this copy up to date: git pull --ff-only" >&2
+  exit 3
+}
+
+case "${1:-}" in
+  hook) hook ;;
+  git)
+    shift
+    check_git "$@" ;;
+  *) echo 'usage: agent-main-guard hook | git <args>' >&2 && exit 1 ;;
+esac

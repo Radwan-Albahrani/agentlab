@@ -119,6 +119,7 @@ export const Page = z.object({
   browserUp: z.boolean(),
   codeMode: z.boolean(),
   claudeaiConnectors: z.boolean(), // Claude Code lists the owner's claude.ai account connectors
+  protectMain: z.boolean(), // main copies are read only to chats, stay on the default branch and are kept current
   // detail: what the index is doing; notIndexed: the repositories whose build failed, and why
   codeIndex: z.object({
     on: z.boolean(),

@@ -24,6 +24,16 @@ enter() {   # where and how this git command runs, for agent-git-worktree
   [ "${n}" = 0 ] || export GIT_CONFIG_COUNT="${n}"
 }
 
+# an agent's own shell (not T3, a person or a git hook) may not move or commit in a main copy, nor make a worktree
+# outside the worktrees folder (agent-main-guard)
+if [ -n "${AGENT_TOOL_SHELL:-}${AGENT_GIT_SHELL:-}" ] && [ -z "${GIT_EXEC_PATH:-}" ]; then
+  case "${args[0]:-} ${args[1]:-}" in
+    checkout\ * | switch\ * | commit\ * | merge\ * | pull\ * | rebase\ * | cherry-pick\ * | revert\ * | am\ * | reset\ * | \
+      stash\ * | 'worktree add')
+      (enter && exec "${AGENT_MAIN_GUARD:-/usr/local/bin/agent-main-guard}" git "${args[@]}")
+      [ $? != 3 ] || exit 1 ;;
+  esac
+fi
 if [ "${args[0]:-}" = worktree ] && [ "${args[1]:-}" = add ]; then
   enter
   exec "${clone}" add "${args[@]:2}"
