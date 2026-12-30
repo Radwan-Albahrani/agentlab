@@ -17,7 +17,7 @@ import type { JobView } from '@agentlab/core/jobs';
 import type { NeedActor, NeedBadge } from '@agentlab/core/inbox';
 import type { NeedKind, WatchView } from '@agentlab/core/watch';
 import type { DecisionRow } from '@agentlab/platform/companion';
-import { healthy, stackLabel, uptime } from '@/core/utils/stacks.ts';
+import { finished, healthy, stackLabel, uptime } from '@/core/utils/stacks.ts';
 import { now } from '@/core/utils/clock.ts';
 import { epochMs, link, post, type Button, type PostButton } from '@/core/utils/shapes.ts';
 import type { Reregister } from '@/features/push/index.ts';
@@ -391,7 +391,7 @@ export function* secretNeeds(snapshot: Snapshot): Generator<Need> {
 
 function* containers(c: ClusterJson, snapshot: Snapshot): Generator<Need> {
   for (const r of snapshot.containers.items) {
-    if (healthy(r)) continue;
+    if (healthy(r) || finished(r)) continue;
     const title = `${r.service} is ${r.status || r.state}`;
     yield item('page.services', 'bad', 'power', title, stackLabel(c, r.stack || 'other'), [
       link('Services', '/services', 'arrow'),

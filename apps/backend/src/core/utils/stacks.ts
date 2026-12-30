@@ -48,6 +48,11 @@ export function healthy(r: Container): boolean {
   return r.state === 'running' && !(r.status ?? '').includes('unhealthy');
 }
 
+// A container of no stack that did its work and ended without an error: a one-off, nothing to look at.
+export function finished(r: Container): boolean {
+  return (!r.stack || r.stack === 'other') && r.state === 'exited' && (r.status ?? '').startsWith('Exited (0)');
+}
+
 // Containers the page may restart or read logs of: those of known stacks.
 export function containerNames(c: ClusterJson, items: Container[]): Set<string> {
   return new Set(items.filter((r) => known(c, r.stack || 'other')).map((r) => r.name));
