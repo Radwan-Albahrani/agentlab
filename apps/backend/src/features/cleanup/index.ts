@@ -49,7 +49,7 @@ export { CleanupService, type CleanupDone } from './service.ts';
 export { CleanupOrphansService } from './orphans.service.ts';
 export { CleanupRetentionController } from './retention.controller.ts';
 export { cleanup } from './hub.page.ts';
-export { CHECK_EVERY_MS, JANITOR_EVERY_MS } from './utils/agent-jobs.ts';
+export { CHECK_EVERY_MS, FOLLOW_EVERY_MS, JANITOR_EVERY_MS } from './utils/agent-jobs.ts';
 export { CleanupHubController } from './hub.controller.ts';
 
 // The hub's side: the Cleanup page's routes.

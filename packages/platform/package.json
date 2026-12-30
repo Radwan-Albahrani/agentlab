@@ -25,6 +25,7 @@
     "./files/fs": "./src/files/fs.ts",
     "./files/instructions": "./src/files/instructions.ts",
     "./files/safe": "./src/files/safe.ts",
+    "./files/tree-lock": "./src/files/tree-lock.ts",
     "./imports": "./src/imports.ts",
     "./io/*": "./src/io/*.ts",
     "./log": "./src/log/index.ts",

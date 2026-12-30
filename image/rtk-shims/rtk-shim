@@ -14,6 +14,7 @@ for entry in $PATH; do [ "$entry" = "$dir" ] || path="${path:+$path:}$entry"; do
 IFS=$oldifs
 PATH=$path
 export PATH
+[ "$tool" = git ] && [ "${AGENT_TOOL_SHELL:-}" = 1 ] && export AGENT_GIT_SHELL=1 # still an agent's git (agent-git)
 unset AGENT_TOOL_SHELL # a bash the command starts must not put the folder back (BASH_ENV, load-env.sh)
 
 raw() { exec "$tool" "$@"; }

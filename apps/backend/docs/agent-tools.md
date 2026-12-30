@@ -3,7 +3,8 @@
 The agent image's commands, each one `bun build` bundle in the release's `bin/`, linked from `/usr/local/bin` (`scripts/build-agent-tools.ts`, run by the release's
 Bun at `/opt/agentlab/bun/bun`; each command is an entry in `src/entry/agent-tools/` that dispatches to its feature):
 `agent-config`,
-`agent-git-worktree` (`add` for the git shim's `git worktree add`, `fill` for a worktree without packages, from the
+`agent-git-worktree` (`add` for the git shim's `git worktree add`, `branch` for the branch T3 makes for one, `follow`
+for the worker's `keep-main`, `fill` for a worktree without packages, from the
 image's post-checkout hook and before an install, `keep` after a full install; see "New worktrees have their packages" in
 [architecture](../../../docs/architecture.md#storage)), `agent-shim-sync` (the throttle shims), `agent-throttle-run`
 (the shims' admission client, the agent's end of the spool handshake in `features/throttle`), `agent-worker` (the agent

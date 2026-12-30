@@ -37,8 +37,9 @@ describe.skipIf(!socket)('on a real queue', () => {
           }
           return Promise.resolve({ stopped: [] });
         },
+        follow: () => Promise.resolve(),
       },
-      { checkEveryMs: 400, firstCheckMs: 600, janitorEveryMs: 200 },
+      { checkEveryMs: 400, firstCheckMs: 600, janitorEveryMs: 200, followEveryMs: 300 },
       queueName,
     );
     try {
@@ -50,7 +51,11 @@ describe.skipIf(!socket)('on a real queue', () => {
       expect(ran.indexOf('check')).toBeGreaterThan(ran.indexOf('look')); // T3 gets its head start
       while (Date.now() < deadline && (await queue.getFailed()).length) await Bun.sleep(50);
       expect(await queue.getFailed()).toEqual([]);
-      expect((await queue.getJobSchedulers()).map((s) => s.key).toSorted()).toEqual(['janitor', 'tools-update']);
+      expect((await queue.getJobSchedulers()).map((s) => s.key).toSorted()).toEqual([
+        'janitor',
+        'keep-main',
+        'tools-update',
+      ]);
     } finally {
       await worker.close();
       await queue.obliterate({ force: true });

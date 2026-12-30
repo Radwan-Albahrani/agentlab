@@ -24,7 +24,9 @@ import { mkdir, rename, rm, symlink, writeFile } from '@agentlab/platform/files/
 import { writeErr } from '@agentlab/platform/io/stdio';
 import { HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
+import { ToolboxBaseService } from './base.service.ts';
 import { ToolboxFailed } from './errors.ts';
+import { NOT_MAIN } from './utils/base.ts';
 import {
   dependencies,
   INSTALLED,
@@ -57,6 +59,9 @@ const defaults = (): Options => ({
   cwd: process.cwd(),
   err: writeErr,
   proc: '/proc',
+  // AGENT_GIT_SHELL: what the RTK wrapper leaves of AGENT_TOOL_SHELL (image/rtk-shims/rtk-shim)
+  agent: process.env['AGENT_TOOL_SHELL'] === '1' || process.env['AGENT_GIT_SHELL'] === '1',
+  fetchMs: 5000,
 });
 
 // A kept copy's folder of packages: kept as `<copy>/<its place in the list>`.
@@ -90,12 +95,14 @@ const within = (path: string, folder: string): boolean => path === folder || pat
 
 export class ToolboxWorktreeService extends Context.Service<
   ToolboxWorktreeService,
-  // the exit code of `add <git worktree add's arguments>`, `fill` (the worktree here gets its packages; `fill install`
-  // before an install), `keep <folder an install finished in>` or `found <checkout with packages>`
+  // the exit code of `add <git worktree add's arguments>`, `branch <name> <start>` (the branch T3 makes for one), `fill`
+  // (the worktree here gets its packages; `fill install` before an install), `keep <folder an install finished in>`,
+  // `found <checkout with packages>` or `follow <workspace>` (its main checkouts brought up to date)
   { readonly run: (argv: readonly string[]) => Effect.Effect<number> }
 >()('agentlab/toolbox/ToolboxWorktreeService') {
   static make(options?: Options) {
     const opts = options ?? defaults();
+    const bases = ToolboxBaseService.make(opts);
     const spawned = (cmd: string[], cwd?: string, quiet = true): Effect.Effect<Done> =>
       Effect.sync(() => {
         const p = Bun.spawnSync(cmd, {
@@ -382,9 +389,10 @@ export class ToolboxWorktreeService extends Context.Service<
     // `git worktree add args`: made with --no-checkout, cloned when it can be, then checked out, with the hook git runs
     // after its own checkout. Whoever asks for --no-checkout fills the worktree themselves (T3, from its own cache), so
     // that one is git's alone.
-    const add = (args: readonly string[]) =>
+    const add = (given: readonly string[]) =>
       Effect.gen(function* adding() {
         const repo = opts.cwd;
+        const args = yield* bases.addArgs(given);
         const real = (extra: string[]) => spawned([opts.git, 'worktree', 'add', ...extra, ...args], repo, false);
         if (args.includes('--no-checkout')) return (yield* real([])).code;
         const before = yield* worktrees(repo);
@@ -480,10 +488,37 @@ export class ToolboxWorktreeService extends Context.Service<
         else if (!existsSync(join(path, 'node_modules'))) yield* give(yield* mainCheckout(path), path);
       }).pipe(Effect.ignore, Effect.as(0));
 
+    // `git branch --no-track -- name start`: how T3 makes the branch of a worktree, before it adds the worktree.
+    const branch = (name: string, start: string) =>
+      Effect.gen(function* branching() {
+        const base = yield* bases.startOf(start);
+        return (yield* spawned([opts.git, 'branch', '--no-track', '--', name, base], opts.cwd, false)).code;
+      });
+
+    // The workspace's main checkouts, its own folders' and one level below (/workspace/companions/<name>).
+    const checkouts = (folder: string, depth: number): string[] =>
+      readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+        if (!entry.isDirectory() || NOT_MAIN.test(entry.name) || entry.name.startsWith('.')) return [];
+        const path = join(folder, entry.name);
+        if (lstatSync(join(path, '.git'), { throwIfNoEntry: false })?.isDirectory()) return [path];
+        return depth > 0 ? checkouts(path, depth - 1) : [];
+      });
+
+    // Every main checkout of the workspace brought up to its origin's default branch.
+    const follow = (workspace: string) =>
+      Effect.gen(function* following() {
+        for (const cwd of yield* Effect.sync(() => checkouts(workspace, 1))) {
+          yield* ToolboxBaseService.make({ ...opts, cwd }).follow;
+        }
+        return 0;
+      });
+
     const run = (argv: readonly string[]) =>
       Effect.suspend(() => {
-        const [command, folder] = argv;
+        const [command, folder, start] = argv;
         if (command === 'add') return add(argv.slice(1));
+        if (command === 'branch' && folder && start) return branch(folder, start);
+        if (command === 'follow' && folder) return follow(folder);
         if (command === 'fill') return fill(folder === 'install');
         if ((command === 'keep' || command === 'found') && folder) return keep(folder, command === 'keep');
         opts.err('usage: agent-git-worktree add <git worktree add arguments>\n');

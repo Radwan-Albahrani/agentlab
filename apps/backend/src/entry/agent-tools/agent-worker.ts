@@ -5,7 +5,13 @@ import { runMain } from '@agentlab/platform/io/main';
 import { connection, stopWorkers } from '@agentlab/platform/queue';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { Log } from '@/core/log.ts';
-import { CHECK_EVERY_MS, CleanupAgentJobs, CleanupOrphansService, JANITOR_EVERY_MS } from '@/features/cleanup/index.ts';
+import {
+  CHECK_EVERY_MS,
+  CleanupAgentJobs,
+  CleanupOrphansService,
+  FOLLOW_EVERY_MS,
+  JANITOR_EVERY_MS,
+} from '@/features/cleanup/index.ts';
 import { ToolboxExecService, ToolboxLayer, ToolboxMigrateService, ToolboxService } from '@/features/toolbox/index.ts';
 
 const program = Effect.gen(function* working() {
@@ -16,7 +22,11 @@ const program = Effect.gen(function* working() {
   const services = yield* Effect.acquireRelease(
     Effect.sync(() =>
       ManagedRuntime.make(
-        Layer.mergeAll(ToolboxLayer, CleanupOrphansService.layer.pipe(Layer.provide(ToolboxExecService.layer))),
+        Layer.mergeAll(
+          ToolboxLayer,
+          ToolboxExecService.layer,
+          CleanupOrphansService.layer.pipe(Layer.provide(ToolboxExecService.layer)),
+        ),
       ),
     ),
     (runtime) => Effect.promise(() => runtime.dispose()),
@@ -27,9 +37,19 @@ const program = Effect.gen(function* working() {
       services.runPromise(
         Effect.flatMap(Effect.service(CleanupOrphansService), (o) => Effect.map(o.look, (stopped) => ({ stopped }))),
       ),
+    // a program of its own: its git calls wait, and would hold up the other jobs here
+    follow: () =>
+      services.runPromise(
+        Effect.flatMap(Effect.service(ToolboxExecService), (e) =>
+          e.run(['agent-git-worktree', 'follow', process.env['AGENT_WORKSPACE'] ?? '/workspace']),
+        ),
+      ),
   });
   yield* Effect.addFinalizer(() => Effect.promise(() => stopWorkers([worker]).then(() => queue.close())));
-  log.info(`started: tools every ${CHECK_EVERY_MS / 60_000} min, janitor every ${JANITOR_EVERY_MS / 1000} s`);
+  log.info(
+    `started: tools every ${CHECK_EVERY_MS / 60_000} min, janitor every ${JANITOR_EVERY_MS / 1000} s, ` +
+      `main checkouts every ${FOLLOW_EVERY_MS / 60_000} min`,
+  );
   return yield* Effect.never;
 });
 
