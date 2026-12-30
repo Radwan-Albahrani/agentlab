@@ -28,6 +28,7 @@ type Pill = [string, Exclude<Tone, ''>];
 export const ROUTE_BY: Record<RouteBy, string> = {
   repo: "the PR's repository",
   named: 'named in the ask',
+  person: "the asker's own project",
   channel: 'the channel',
   thread: 'mentioned in the thread',
   topic: 'by topic',
