@@ -8,6 +8,8 @@ import { install } from '@/features/setup/index.ts';
 export const POOL = '/sys/fs/cgroup/agentlab.slice';
 export const PRESSURE_SOME = 20; // % of the last 10 s some task waited for memory
 export const AVAILABLE_MIN = 10; // % of memory available
+// Pressure with this much available is one agent at its own memory limit, not a host that is short of it.
+export const AVAILABLE_ROOMY = 25;
 export const HEAVY_WAIT_S = 2 * 3600; // a scheduled update waits this long for heavy work, then tries the next run
 export const HEAVY_EVERY_S = 300;
 // agentlab's transient units: host jobs (agentctl runs, the deps upgrade), disk conversions, and systemd-run's own
@@ -31,7 +33,7 @@ export function memoryShort(pressure: string, meminfo: string): string {
   const total = Number(/^MemTotal:\s+(\d+)/m.exec(meminfo)?.[1] ?? 0);
   const available = Number(/^MemAvailable:\s+(\d+)/m.exec(meminfo)?.[1] ?? total);
   const pct = total ? Math.round((available / total) * 100) : 100;
-  if (some >= PRESSURE_SOME) return `memory pressure ${some}% (over ${PRESSURE_SOME}%)`;
+  if (some >= PRESSURE_SOME && pct < AVAILABLE_ROOMY) return `memory pressure ${some}% (over ${PRESSURE_SOME}%)`;
   if (pct < AVAILABLE_MIN) return `only ${pct}% of memory available (under ${AVAILABLE_MIN}%)`;
   return '';
 }
