@@ -195,6 +195,8 @@ export const WorkingRow = z.discriminatedUnion('kind', [
     until: EpochMs.nullable(), // a usage limit's reset
   }),
   z.object({ ...Agent, kind: z.literal('kit'), repo: z.string(), since: EpochMs }),
+  // a build run (`shared-build run`), on until it ends
+  z.object({ ...Agent, kind: z.literal('build'), id: z.string(), name: z.string(), waits: z.string(), since: EpochMs }),
   // a companion @mentioned on an issue, answering
   z.object({
     ...Agent,

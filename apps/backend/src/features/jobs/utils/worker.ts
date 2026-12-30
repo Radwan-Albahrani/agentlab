@@ -7,6 +7,7 @@ import { unitActive } from '@/core/run.ts';
 import type { RunApi } from '@/core/runner.ts';
 import { budgetRefusal } from '@/core/utils/disk-budget.ts';
 import { MAIN } from '@/core/utils/host-settings.ts';
+import { buildRunJob, BuildsRunService, settled, type RunEnv } from '@/features/builds/index.ts';
 import { DeploysApplierService, command, summary } from '@/features/deploys/index.ts';
 import { StacksInventoryService } from '@/features/stacks/index.ts';
 import {
@@ -44,6 +45,7 @@ export interface WorkerEnv {
   convertPollMs?: number;
   convertStartMs?: number; // how long a conversion may say `starting` without its unit
   cleanupLookMs?: number; // how often a cleanup in line looks whether the one running has ended
+  builds?: RunEnv;
 }
 
 const CLEANUP_LOOK_MS = 30_000;
@@ -161,7 +163,9 @@ function conversion(
 
 export function handlers(host: Host, env: WorkerEnv, run: RunApi): Handler[] {
   const cleanup = oneCleanup(env.cleanupLookMs ?? CLEANUP_LOOK_MS);
+  const builds = BuildsRunService.make(host, env.builds);
   return [
+    handle(buildRunJob, async (data, job) => settled(await run.promise(builds.run(data, job)))),
     handle(manageJob, async (data, job) => {
       const [argv, title] = command(data.job);
       try {

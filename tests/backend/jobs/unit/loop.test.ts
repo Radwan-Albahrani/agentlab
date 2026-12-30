@@ -8,7 +8,13 @@ import { JobsLoopService, type HostQueues } from '#backend/src/features/jobs/ind
 import { watchRuntime } from '#backend/src/entry/host.ts';
 import { fakeHost } from '#tests/backend/support/host/helpers.ts';
 
-const noQueues = { host: {}, 'host-requests': {}, 'host-chores': {}, 'host-network': {} } as unknown as HostQueues;
+const noQueues = {
+  host: {},
+  'host-requests': {},
+  'host-chores': {},
+  'host-network': {},
+  'host-builds': {},
+} as unknown as HostQueues;
 const dirs: string[] = [];
 afterAll(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });

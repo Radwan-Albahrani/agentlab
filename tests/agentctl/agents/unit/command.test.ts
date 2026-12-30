@@ -185,7 +185,16 @@ describe('t3 set', () => {
 
 describe('builds share', () => {
   test('writes the choice and applies; a dry run writes nothing', async () => {
-    expect(config.load(path).builds).toEqual({ share: 'person', max_size: '', max_file: '1g' });
+    expect(config.load(path).builds).toEqual({
+      share: 'person',
+      max_size: '',
+      max_file: '1g',
+      runs: true,
+      run_max_memory: '16g',
+      run_cpus: 0,
+      runs_at_once: 1,
+      run_tools: ['gradle'],
+    });
     const before = readFileSync(path, 'utf8');
     await Effect.runPromise(agents.setBuildShare(path, 'everyone', true));
     expect(readFileSync(path, 'utf8')).toBe(before);

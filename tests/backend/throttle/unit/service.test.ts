@@ -1,7 +1,7 @@
 // The throttle's two services: the broker serves until it is stopped, and the agent's end runs a command on the local
 // check when no broker is alive.
 import { afterAll, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Fiber, Layer } from 'effect';
@@ -22,6 +22,23 @@ test('the broker serves until it is interrupted', async () => {
   const fiber = Effect.runFork(serving);
   await Bun.sleep(100);
   await Effect.runPromise(Fiber.interrupt(fiber));
+});
+
+test('the broker admits a build run the watcher asks for, from a folder of the host’s own', async () => {
+  const { host } = fakeHost({ data });
+  const builds = join(host.paths.throttle, 'builds');
+  mkdirSync(builds, { recursive: true });
+  writeFileSync(
+    join(builds, 'aaaaaaaaaaaa.job'),
+    JSON.stringify({ signature: 'build run', tool: 'build', label: 'b', created: 1, estimate_mb: 8192 }),
+  );
+  const serving = Effect.flatMap(Effect.service(ThrottleService), (t) => t.serve).pipe(
+    Effect.provide(ThrottleService.layer.pipe(Layer.provide(Layer.succeed(HostContext, host)))),
+  );
+  const fiber = Effect.runFork(serving);
+  for (let i = 0; i < 100 && !existsSync(join(builds, 'aaaaaaaaaaaa.go')); i++) await Bun.sleep(20);
+  await Effect.runPromise(Fiber.interrupt(fiber));
+  expect(JSON.parse(readFileSync(join(builds, 'aaaaaaaaaaaa.go'), 'utf8'))).toEqual({ estimate_mb: 8192 });
 });
 
 test('the agent runs the command and ends as it ended, with no broker to ask', async () => {

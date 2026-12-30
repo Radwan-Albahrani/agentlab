@@ -73,6 +73,23 @@ test("runs of every board show, and a row's chat is not counted again as the age
   ]);
 });
 
+test('a build run leads to where it is cancelled; one that waits is never pinned', () => {
+  const run = (name: string, waits: string): WorkingRow => ({
+    kind: 'build',
+    agent: 'atlas',
+    id: `atlas~${name}~1`,
+    name,
+    waits,
+    since: 0,
+  });
+  const list = liveList(board({ rows: [run('docs', 'waits for room'), run('app', '')] }), new Set(), 1000);
+  const to = '/jobs?where=agent:atlas&kind=build-run';
+  expect(list.map((l) => [l.title, l.step, l.quiet ?? false, l.to])).toEqual([
+    ['Build · app', 'Building', false, to],
+    ['Build · docs', 'Build · waits for room', true, to],
+  ]);
+});
+
 test('what waits on the person comes first, and what only waits is never pinned', () => {
   const b = board({
     runs: [{ run: 'r1', card: card('ENG-1') }],

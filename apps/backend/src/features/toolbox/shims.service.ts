@@ -72,8 +72,19 @@ export class ToolboxShimsService extends Context.Service<
         return tools;
       });
 
-      const sync = (tools: ReadonlySet<string>) =>
+      const listed = (): string[] => {
+        try {
+          return readFileSync(o.buildTools, 'utf8')
+            .split('\n')
+            .filter((n) => /^[A-Za-z0-9._-]+$/.test(n) && !OWN.has(n));
+        } catch {
+          return []; // no build runs here
+        }
+      };
+
+      const sync = (heavy: ReadonlySet<string>) =>
         Effect.gen(function* syncing() {
+          const tools = new Set([...heavy, ...listed()]);
           for (const tool of tools) {
             const link = join(o.shims, tool);
             if (installed(tool)) {
@@ -95,7 +106,7 @@ export class ToolboxShimsService extends Context.Service<
           const changed = new Promise<void>((resolve) => {
             markChanged = resolve;
           });
-          for (const folder of new Set(o.toolDirs.map(nearestExisting))) {
+          for (const folder of new Set([...o.toolDirs, dirname(o.buildTools)].map(nearestExisting))) {
             try {
               watchers.push(
                 watch(folder, { persistent: true }, () => {

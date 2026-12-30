@@ -17,6 +17,13 @@ export { BuildsDocketController } from './docket.controller.ts';
 export { BuildsFailed, BuildsRefused } from './errors.ts';
 export { BuildsService } from './service.ts';
 export { builds, buildClaims } from './schema.ts';
+// build runs, the watcher's side (run.service.ts, run-host.service.ts) and the agent's (run-ask.service.ts)
+export { BuildsRunService } from './run.service.ts';
+export { BuildsHostService } from './run-host.service.ts';
+export { BuildsAskService, type RunsRun } from './run-ask.service.ts';
+export { RUNS_COMMANDS, RUNS_USAGE } from './utils/run-args.ts';
+export { buildRunJob, settled, type BuildRunData, type RunEnv } from './utils/run-job.ts';
+export { BUILDS_QUEUE } from '@agentlab/core/build-runs';
 export { EXIT as BUILDS_EXIT, USAGE as BUILDS_USAGE } from './utils/command.ts';
 export { BuildsLink } from './utils/link.ts';
 export { BuildsOptions, type BuildsSettings } from './utils/options.ts';

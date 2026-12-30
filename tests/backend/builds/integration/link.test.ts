@@ -194,7 +194,10 @@ beforeAll(async () => {
 // each test starts on an empty store with the default setting
 afterEach(async () => {
   for (const a of Object.values(agents)) a.door.cut = undefined;
-  w.cluster.value = { ...w.cluster.value, builds: { share: 'person', max_size: '', max_file: '1G' } };
+  w.cluster.value = {
+    ...w.cluster.value,
+    builds: { ...w.cluster.value.builds, share: 'person', max_size: '', max_file: '1G' },
+  };
   for (const agent of ['sam', 'alex']) for (const key of [KEY, OTHER_KEY]) await drop(agent, key);
 });
 
@@ -284,7 +287,10 @@ describe('shared builds through the link', () => {
     expect((await command('alex', ['list'])).said).not.toContain('acme');
     expect((await drop('alex', KEY)).code).toBe(3);
 
-    w.cluster.value = { ...w.cluster.value, builds: { share: 'everyone', max_size: '', max_file: '1G' } };
+    w.cluster.value = {
+      ...w.cluster.value,
+      builds: { ...w.cluster.value.builds, share: 'everyone', max_size: '', max_file: '1G' },
+    };
     const theirs = await get('alex', KEY, join(root, 'theirs.apk'));
     expect(theirs.code).toBe(0);
     expect(theirs.said).toContain('sam@example.com');
@@ -292,11 +298,17 @@ describe('shared builds through the link', () => {
     expect((await command('alex', ['list'])).said).not.toContain('acme');
     expect((await drop('alex', KEY)).code).toBe(3); // only its own person removes it
 
-    w.cluster.value = { ...w.cluster.value, builds: { share: 'off', max_size: '', max_file: '1G' } };
+    w.cluster.value = {
+      ...w.cluster.value,
+      builds: { ...w.cluster.value.builds, share: 'off', max_size: '', max_file: '1G' },
+    };
     for (const run of [get('sam', KEY, out), put('sam', KEY, file.path), command('sam', ['list']), drop('sam', KEY)])
       expect(await run).toEqual({ code: 5, said: 'Shared builds are turned off by the admin.' });
 
-    w.cluster.value = { ...w.cluster.value, builds: { share: 'person', max_size: '', max_file: '1G' } };
+    w.cluster.value = {
+      ...w.cluster.value,
+      builds: { ...w.cluster.value.builds, share: 'person', max_size: '', max_file: '1G' },
+    };
     expect((await command('sam', ['list'])).said).toContain('acme/api');
     expect((await drop('sam-two', KEY)).code).toBe(0);
     expect((await get('sam', KEY, out)).code).toBe(3);
@@ -434,7 +446,10 @@ describe('shared builds through the link', () => {
     expect((await put('sam', KEY, empty)).said).toContain('is empty');
     expect((await put('sam', KEY, link)).said).toContain('symlink');
     expect((await put('sam', KEY, root)).code).toBe(1);
-    w.cluster.value = { ...w.cluster.value, builds: { share: 'person', max_size: '', max_file: '1k' } };
+    w.cluster.value = {
+      ...w.cluster.value,
+      builds: { ...w.cluster.value.builds, share: 'person', max_size: '', max_file: '1k' },
+    };
     expect((await put('sam', KEY, file.path)).said).toContain('at most');
     expect(readdirSync(store)).toEqual([]);
   });

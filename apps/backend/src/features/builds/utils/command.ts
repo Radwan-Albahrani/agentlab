@@ -16,6 +16,7 @@ export const USAGE = `shared-build: a finished build one of your agents handed i
   shared-build release <key>                                      give your claim back
   shared-build drop <key>                                         remove it
   shared-build list                                               what your person's agents have
+  shared-build run <name> -- <command...>                         a long build that restarts don't stop (run help)
 
 <key> is a hash (40 to 128 lowercase hex characters) of everything that went into the build. --repo owner/name
 is the repository it is for (by default the GitHub remote of this folder). --json prints one object.

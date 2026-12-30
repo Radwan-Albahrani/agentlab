@@ -28,7 +28,7 @@ export { JobsController } from './controller.ts';
 export { JobsLoopService } from './loop.service.ts';
 export { JobsMigrateService } from './migrate.service.ts';
 export { JobsService } from './service.ts';
-export { CHORES, CONCURRENCY, DEFS, HOST, manageJob, NETWORK, QUEUES, REQUESTS } from './utils/defs.ts';
+export { BUILDS, CHORES, CONCURRENCY, DEFS, HOST, manageJob, NETWORK, QUEUES, REQUESTS } from './utils/defs.ts';
 export { clearFailedOnStart, enqueueOf, type Queues as HostQueues } from './utils/enqueue.ts';
 export type { Migrator } from './utils/migrate.ts';
 export {

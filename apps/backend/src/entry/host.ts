@@ -41,6 +41,7 @@ import { DeploysApplierController, DeploysApplierService } from '@/features/depl
 import { DepsLayer, DepsService, SOURCES } from '@/features/deps/index.ts';
 import { EventsApplierController, EventsLayer, eventSink, EventsService } from '@/features/events/index.ts';
 import {
+  BUILDS,
   CHORES,
   clearFailedOnStart,
   CONCURRENCY,
@@ -216,6 +217,7 @@ const mainWatch = Effect.gen(function* watching() {
     [REQUESTS]: queueOf(REQUESTS, conn),
     [CHORES]: queueOf(CHORES, conn),
     [NETWORK]: queueOf(NETWORK, conn),
+    [BUILDS]: queueOf(BUILDS, conn),
   };
   const enqueue = enqueueOf(queues);
   const host = hostOf(config, log, enqueue);

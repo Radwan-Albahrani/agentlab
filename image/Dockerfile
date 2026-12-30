@@ -194,6 +194,11 @@ COPY image/docs /etc/agent/docs
 COPY --chmod=755 image/throttle/shim /usr/local/lib/agent-throttle/shim
 COPY image/nodump.c /tmp/
 RUN gcc -shared -fPIC -O2 -o /usr/local/lib/agent-nodump.so /tmp/nodump.c && rm /tmp/nodump.c
+# Gradle goes to `shared-build gate` however it is started (image/build-gate.c): for every process, so no shell or
+# cleared environment gets around it.
+COPY image/build-gate.c /tmp/
+RUN gcc -shared -fPIC -O2 -o /usr/local/lib/agent-build-gate.so /tmp/build-gate.c && rm /tmp/build-gate.c \
+ && echo /usr/local/lib/agent-build-gate.so > /etc/ld.so.preload
 # The build context may be on a Windows drive (everything 777).
 RUN chmod -R u=rwX,go=rX /opt/agentlab/bun /etc/agent/skills /etc/agent/docs \
  && /opt/agentlab/bun/bun --version >/dev/null && valkey-server --version >/dev/null

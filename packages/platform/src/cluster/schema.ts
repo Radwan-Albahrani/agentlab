@@ -184,8 +184,27 @@ export const ClusterJson = z.object({
   t3: z.object({ connect: z.union([z.boolean(), z.literal('publish')]) }).default({ connect: 'publish' }),
   // shared builds: who finds whose (@agentlab/core/build-rules); max_size '' is the storage budget's part for them
   builds: z
-    .object({ share: BuildShareSchema, max_size: z.string(), max_file: z.string() })
-    .default({ share: 'person', max_size: '', max_file: BUILD_MAX_FILE }),
+    .object({
+      share: BuildShareSchema,
+      max_size: z.string(),
+      max_file: z.string(),
+      // build runs (@agentlab/core/build-runs): off in an older cluster.json, on once agentctl wrote it
+      runs: z.boolean().default(false),
+      run_max_memory: z.string().default('16g'),
+      run_cpus: z.number().default(0), // 0: half the host's
+      runs_at_once: z.number().int().default(1),
+      run_tools: z.array(z.string()).default(['gradle']),
+    })
+    .default({
+      share: 'person',
+      max_size: '',
+      max_file: BUILD_MAX_FILE,
+      runs: false,
+      run_max_memory: '16g',
+      run_cpus: 0,
+      runs_at_once: 1,
+      run_tools: ['gradle'],
+    }),
   // recipient: an age public key each night's set is encrypted to; '' (or absent in an older cluster.json) none
   backups: z.object({
     enabled: z.boolean(),

@@ -229,7 +229,8 @@ export default function Jobs() {
         <Group
           key={g}
           header={`${GROUPS.find((x) => x.key === g)?.title ?? g} · ${jobs.length}`}
-          footer={GROUP_FOOT[g]}
+          // the failed group's line speaks of Retry: not where none of its jobs offers it (a build run)
+          footer={g === 'failed' && !jobs.some((j) => j.actions?.includes('retry')) ? undefined : GROUP_FOOT[g]}
         >
           {jobs.map((j) => (
             <JobRow

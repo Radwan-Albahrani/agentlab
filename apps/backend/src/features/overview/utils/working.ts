@@ -1,5 +1,6 @@
 // Home's "Working now" beyond the chats: Docket's runs on every board the person is on, and a row for what else their
 // agents do or wait on, each read from the feature that holds it. Their own only, admins included.
+import { BUILDS_QUEUE } from '@agentlab/core/build-runs';
 import type { WorkingRun } from '@agentlab/core/docket';
 import type { WorkingRow } from '@agentlab/core/hub';
 import { watchOver, type WatchView } from '@agentlab/core/watch';
@@ -75,6 +76,20 @@ async function kitRows(v: View, agents: string[], covered: Set<string>): Promise
   });
 }
 
+async function buildRows(v: View, agents: string[]): Promise<Row<'build'>[]> {
+  if (!agents.length) return [];
+  // a host that doesn't answer leaves the rest of the board as it is
+  const got = await v.services.host.api.list({ queue: BUILDS_QUEUE }).catch(() => ({ jobs: [] }));
+  return got.jobs.flatMap((j) => {
+    const [agent = '', name = ''] = j.id.split('~');
+    if (j.queue !== BUILDS_QUEUE || !agents.includes(agent)) return [];
+    if (j.state === 'completed' || j.state === 'failed' || j.state === 'cancelled') return [];
+    const progress = typeof j.progress === 'object' ? j.progress?.['waits'] : undefined;
+    const waits = typeof progress === 'string' ? progress : j.state === 'active' ? '' : 'waits for its turn';
+    return [{ kind: 'build' as const, agent, id: j.id, name, waits, since: j.createdAt }];
+  });
+}
+
 // Chats a usage limit paused, but those a run or another row already shows.
 function limitRows(v: View, agents: string[], runs: WorkingRun[], covered: ReadonlySet<string>): Row<'limit'>[] {
   const issues = new Set(runs.map((r) => r.card.identifier));
@@ -93,13 +108,14 @@ export async function working(v: View): Promise<Working> {
   const docket = await v.docket.working(v.identity);
   const runs = docket?.runs ?? [];
   const covered = new Set<string>();
-  const [watches, kits] = await Promise.all([
+  const [watches, kits, builds] = await Promise.all([
     watchRows(v, new Set(runs.map((r) => r.run)), covered),
     kitRows(
       v,
       own.filter((p) => !isHostAgent(v.ctx.cluster, p)),
       covered,
     ),
+    buildRows(v, own),
   ]);
   const reviews = reviewRows(
     v,
@@ -112,5 +128,5 @@ export async function working(v: View): Promise<Working> {
     return { kind: 'mention', agent, id, companion, identifier, title, started, since: m.asked };
   });
   const limits = limitRows(v, own, runs, covered);
-  return { runs, rows: [...watches, ...reviews, ...kits, ...mentions, ...limits], covered: [...covered] };
+  return { runs, rows: [...watches, ...reviews, ...builds, ...kits, ...mentions, ...limits], covered: [...covered] };
 }

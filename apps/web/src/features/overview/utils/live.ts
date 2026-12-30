@@ -111,6 +111,16 @@ function fromRow(row: WorkingRow, now: number): Live {
         title: `${shortRepo(row.repo)}#${row.number} ${row.title}`,
         to: `/companions/${row.companion}/pulls?pr=${row.number}`,
       };
+    case 'build':
+      return {
+        ...base,
+        ...(row.waits ? paused : working),
+        key: `build ${row.id}`,
+        title: `Build · ${row.name}`,
+        step: row.waits ? `Build · ${row.waits}` : 'Building',
+        elapsed: elapsedSince(row.since, now),
+        to: `/jobs?where=agent:${row.agent}&kind=build-run`, // where it is cancelled
+      };
     case 'kit':
       return {
         ...base,
