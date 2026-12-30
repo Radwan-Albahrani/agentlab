@@ -333,7 +333,11 @@ export const Send = z.discriminatedUnion('op', [
     conversation: z.string(),
     thread: z.string().nullable(),
     text: z.string(),
-    look: Look.extend({ broadcast: z.boolean().optional(), noteBelow: z.boolean().optional() }).optional(),
+    look: Look.extend({
+      broadcast: z.boolean().optional(),
+      noteBelow: z.boolean().optional(),
+      pollNote: z.enum(['result', 'moved']).optional(),
+    }).optional(),
   }),
   z.strictObject({
     op: z.literal('update'),

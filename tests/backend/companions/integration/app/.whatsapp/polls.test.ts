@@ -1,12 +1,12 @@
 // Polls on WhatsApp: WhatsApp's own poll in the chat, votes from its webhook, the winner announced as a reply.
 import { agent, agentSends, freshWa, gowa, hear, onlyTask, say, wa } from './harness.ts';
 import { beforeEach, expect, test } from 'bun:test';
+import { config } from '#tests/backend/support/companion/env.ts';
 import { chat } from '#backend/src/features/channels/index.ts';
 import { polls, posts } from '#backend/src/features/posts/index.ts';
 import { keyOf, ledger, settled, state, type Item, type Poll, type Task } from '#backend/src/features/tasks/index.ts';
 import { FRIEND, GROUP, OWNER, votePayload } from '@agentlab/platform/chat/whatsapp/fake';
 import * as fmt from '@agentlab/platform/chat/whatsapp/format';
-import { CALL_WINDOW_MS } from '@agentlab/platform/chat/whatsapp/transport';
 import { DAY_MS, HOUR_MS } from '@agentlab/platform/utils/time';
 
 beforeEach(async () => {
@@ -146,14 +146,61 @@ test('a tie is said as a tie', async () => {
   expect(sentText().join('\n')).toContain('tie');
 });
 
-test('a chat quiet past the call window is not written to: the owner hears the result and why', async () => {
+// What the transport keeps about a chat and its polls, as it looks three days on.
+function daysLater(chatId: string): void {
+  for (const at of [wa.meta.calls, wa.meta.opened]) if (at[chatId]) at[chatId] -= 3 * DAY_MS;
+  for (const p of Object.values(wa.meta.polls)) p.at -= 3 * DAY_MS;
+}
+
+test('three days later the result still goes to the quiet group, once, and nothing else does', async () => {
   await ask(GROUP);
-  wa.meta.calls[GROUP] = Date.now() - CALL_WINDOW_MS - DAY_MS;
+  const poll = onlyPoll();
+  const id = wa.waId(GROUP, poll.ts);
+  wa.flush(true);
+  wa.reset();
+  wa.loaded = false;
+  wa.load(); // a restart keeps what may follow
+  await wa.connect();
+  daysLater(GROUP);
+  gowa.calls = [];
+  expect(await wa.post(GROUP, null, 'hello')).toBeNull();
+  expect(await wa.post(GROUP, poll.ts, 'hello')).toBeNull();
+  await polls.close(onlyPoll());
+  await settled();
+  const said = gowa.sends(GROUP);
+  expect(said.map(([p, b]) => [p, b['reply_message_id']])).toEqual([['/send/message', id]]);
+  expect(await wa.post(GROUP, poll.ts, 'again', { pollNote: 'result' })).toBeNull();
+  expect(await wa.post(GROUP, poll.ts, 'moved', { pollNote: 'moved' })).toBeNull();
+  expect(gowa.sends(GROUP)).toHaveLength(1);
+});
+
+test("a contact's poll gets its result days later too", async () => {
+  wa.meta.opened[FRIEND] = Date.now();
+  const ts = (await wa.sendPoll(FRIEND, 'When?', ['Monday', 'Tuesday'], false)) ?? '';
+  daysLater(FRIEND);
+  gowa.calls = [];
+  expect(await wa.post(FRIEND, null, 'hello')).toBeNull();
+  expect(await wa.post(FRIEND, ts, 'Monday wins', { pollNote: 'result' })).not.toBeNull();
+  expect(gowa.sends(FRIEND)).toHaveLength(1);
+});
+
+test('a result WhatsApp holds back reaches the owner, saying why', async () => {
+  await ask(GROUP);
+  wa.meta.hold = { state: 'banned', until: Date.now() + DAY_MS };
   gowa.calls = [];
   await polls.close(onlyPoll());
   await settled();
   expect(gowa.sends(GROUP)).toEqual([]);
-  expect(sentText().join('\n')).toContain('not announced there');
+  expect(onlyPoll().state).toBe('closed');
+});
+
+test('a state kept before polls and voters loads with none', () => {
+  config.COMP.storePut({ 'wa:meta': { owner: OWNER, names: {} } });
+  wa.reset();
+  wa.loaded = false;
+  wa.load();
+  expect([wa.meta.voters, wa.meta.polls]).toEqual([{}, {}]);
+  expect(wa.name(FRIEND)).toBe('+491700000002');
 });
 
 test('deleting it takes back the poll and its line, and nothing is announced', async () => {

@@ -454,8 +454,7 @@ function whatsappPolls(): string {
   return (
     ` On WhatsApp it is WhatsApp's own poll, with up to 12 options: for the chat you are in (a one-person chat too)` +
     ` write "to": "thread", for one contact's chat their name. Posted, its options and its "multiple" can't change` +
-    ` (delete it and post a new one). ${config.NAME} can announce the result there only if it was called in that chat` +
-    ' in the day before closing, so unless told otherwise close it within 24 hours.'
+    ' (delete it and post a new one).'
   );
 }
 

@@ -694,6 +694,7 @@ export class ChannelActor {
         contacted: (conversation, sinceMs) =>
           this.deps.conversations.contactedSince(this.channel.id, conversation, sinceMs),
         opened: (conversation, sinceMs) => (this.opened.get(conversation) ?? 0) >= sinceMs,
+        pollNote: this.followsPoll(send),
       },
       Date.now(),
       released,
@@ -728,6 +729,14 @@ export class ChannelActor {
     return { ...sent, lookups };
   }
 
+  // Is this the note a poll it posted may still get (the transport's own record, kept across restarts)?
+  private followsPoll(send: Send): boolean {
+    const t = this.transport;
+    const note = send.op === 'post' ? send.look?.pollNote : undefined;
+    if (send.op !== 'post' || !note || !send.thread || !t || !hasPolls(t)) return false;
+    return t.mayNote?.(send.conversation, send.thread, note) ?? false;
+  }
+
   // The companion's render hook turns Markdown into the text that goes out.
   private async rendered(a: Attachment, send: Send): Promise<Send> {
     const ownMd = send.op === 'turnEnded' || send.op === 'updateCaption';
@@ -751,6 +760,7 @@ export class ChannelActor {
           ...look(send.look),
           ...(send.look?.broadcast ? { broadcast: true } : {}),
           ...(send.look?.noteBelow ? { noteBelow: true } : {}),
+          ...(send.look?.pollNote ? { pollNote: send.look.pollNote } : {}),
         };
         return ok(await t.post(send.conversation, send.thread, this.signed(t, a, send.text), opts));
       }

@@ -346,7 +346,8 @@ export async function change(c: Readonly<Record<string, unknown>>, task: Task | 
   await show(poll);
   const where = placeName(poll.channel);
   // the native poll shows no closing time, so the chat is told the new one
-  if (closes && native(poll.channel)) await reply(poll, `Poll now closes ${say(closes, 'day')}.`, 'Poll moved');
+  if (closes && native(poll.channel))
+    await reply(poll, `Poll now closes ${say(closes, 'day')}.`, 'Poll moved', 'moved');
   await note({
     ...to,
     line: `:bar_chart: Poll in ${where} updated: ${done.join('; ')}${task ? '' : ' (from the hub)'}`,
@@ -412,8 +413,9 @@ export function result(poll: Poll): string {
   return `${head}\n\n_${poll.question}_\n${table}`;
 }
 
-// A message in the chat as a reply to the poll; null when it didn't go.
-function reply(poll: Poll, text: string, title: string, broadcast = false): Promise<string | null> {
+// The result or a moved closing time, as a reply to the poll; null when it didn't go. WhatsApp lets these into a chat
+// gone quiet (pollNote).
+function reply(poll: Poll, text: string, title: string, note: 'result' | 'moved'): Promise<string | null> {
   const where = placeName(poll.channel);
   return send({
     source: 'post',
@@ -425,7 +427,7 @@ function reply(poll: Poll, text: string, title: string, broadcast = false): Prom
     thread: poll.ts,
     audience: 'thread',
     notify: (text.split('\n')[0] ?? '').replace(/[*_:]/g, ''),
-    post: { md: text, ...(broadcast ? { broadcast: true, previews: true } : {}) },
+    post: { md: text, pollNote: note, ...(note === 'result' ? { broadcast: true, previews: true } : {}) },
   });
 }
 
@@ -439,10 +441,10 @@ export async function close(poll: Poll, by = ''): Promise<void> {
   const text = result(poll);
   const first = text.split('\n')[0] ?? '';
   const where = placeName(poll.channel);
-  const said = await reply(poll, text, 'Poll result', true);
+  const said = await reply(poll, text, 'Poll result', 'result');
   const task = taskOf(poll.task);
   let line = `:bar_chart: Poll closed in ${where}${by ? ' by you' : ''}: ${first}`;
-  // WhatsApp refuses a chat that stayed quiet too long: the owner hears the result and why
+  // the chat app may still refuse (a banned or paused channel): the owner hears the result and why
   if (said === null) line += ` · not announced there: ${sentError()}`;
   if (task) {
     const to = await conversations.aim(task, 'owner');

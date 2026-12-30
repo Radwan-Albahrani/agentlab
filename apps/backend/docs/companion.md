@@ -323,8 +323,10 @@ time, the winner, the outbox's delete), with these differences:
 - a vote is read from the bridge's webhook and replaces the voter's earlier choice; it is never a call. One the bridge
   can't decrypt is logged once and not counted, and votes cast while the companion's channel was not running are only
   those the bridge delivers again;
-- WhatsApp can't lock a poll: votes after the closing time don't count. The result is a reply to the poll, by the same
-  rule on where it writes: a chat quiet for over 24 hours gets none, and the owner is told the result and why;
+- WhatsApp can't lock a poll: votes after the closing time don't count. The result is a reply to the poll and goes to
+  its chat however long it has been quiet (and so does a moved closing time, at most three times), the one exception to
+  where it writes: only for a poll posted while the owner had the chat open, never anything else, and not while WhatsApp
+  holds the number or the channel is paused;
 - a posted poll's choices and intro can't be changed (delete it and post a new one); a new closing time is said in the
   chat; a vote the owner adds for someone counts here, the poll in WhatsApp doesn't show it.
 

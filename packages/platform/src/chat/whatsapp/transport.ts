@@ -18,6 +18,8 @@
 //   self chat (a person's, or the owner's when its answer is slow) gets only 👀 and one status message edited in
 //   neutral words (statusMessage) before its answer: no edits elsewhere.
 //   The owner's /allow or /deny in a 1:1 chat gets ✅ and one line there (they said it openly), for COMMAND_REPLY_MS.
+//   One exception to the windows: a poll it posted in a chat the owner had open gets its result there when it closes,
+//   and a moved closing time, each a reply to the poll (mayNote); nothing else does.
 // - send() is the only caller of GOWA's send and change routes, and asks maySend first; call() refuses any route not
 //   in ENDPOINTS. Every message starts with its writer's name (fmt.signature of writer(): the companion that sent it on
 //   a shared channel), so people see who writes. Its own messages coming back are known by the ids it sent (`sent`,
@@ -69,6 +71,7 @@ import type {
   OnVote,
   Person,
   PollingTransport,
+  PollNote,
   PostOptions,
   Problem,
   Vote,
@@ -82,6 +85,8 @@ import { hasName } from '@agentlab/core/people-names';
 
 export const PORT = 8791; // the webhook GOWA posts to (http://companion:8791/whatsapp)
 export const CALL_WINDOW_MS = DAY_MS; // a call opens its chat for a day; each new call there renews it
+export const POLL_NOTES_MS = 31 * DAY_MS; // a poll runs up to 30 days; its result may follow this long
+export const POLL_MOVES = 3; // ...and this many times a moved closing time before it
 export const OPENED_MS = 5 * MINUTE_MS; // openDm opens a contact's chat for the owner's message this long
 export const REPLY_WINDOW_MS = 7 * DAY_MS; // a contact's quoted reply to such a message reaches the companion this long
 export const CONTACTS_MS = HOUR_MS; // the owner's contacts are read again this often, and when they open their people list
@@ -144,9 +149,11 @@ export interface Hold {
 // timelock: {until}; names: {JID: the name WhatsApp showed}; heard: the newest message time GOWA told it of (a replay
 // starts there); commands: {1:1 chat: when the owner last sent /allow or /deny}; opened: {1:1 chat: when openDm last
 // opened it for a message the owner asked for}; lids: {hidden id: the number WhatsApp showed it with}; voters: {JID:
-// the name WhatsApp showed with their vote} (only for naming them: a voter is no contact)
+// the name WhatsApp showed with their vote} (only for naming them: a voter is no contact); polls: {ts: a poll it posted
+// in a chat the owner had open, whose result may still follow (mayNote)}
 export interface Meta {
   voters: Record<string, string>;
+  polls: Record<string, { chat: string; id: string; at: number; moved: number }>;
   owner: string;
   owner_lid: string;
   calls: Record<string, number>;
@@ -260,6 +267,7 @@ function fresh(): { meta: Meta; status: WhatsappTransport['status'] } {
       opened: {},
       lids: {},
       voters: {},
+      polls: {},
     },
     status: { okAt: 0, upSince: 0, connected: false, loggedIn: false, error: '' },
   };
@@ -557,7 +565,7 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
     if (owner !== this.meta.owner) {
       if (this.meta.owner)
         this.log.info('whatsapp: linked to another number; the chats it was called in are forgotten');
-      Object.assign(this.meta, { owner, owner_lid: '', calls: {}, guests: {}, commands: {} });
+      Object.assign(this.meta, { owner, owner_lid: '', calls: {}, guests: {}, commands: {}, polls: {} });
       this.ctx.policy.learnOwner(owner);
     }
     if (this.meta.hold.state === 'logged_out' || this.meta.hold.state === 'locked') this.meta.hold = {};
@@ -1557,6 +1565,15 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
     return `not sent: on WhatsApp ${this.ctx.name} writes only in a chat you called it from`;
   }
 
+  // Is the chat open for the owner: their self chat, one they called it in, or a contact's opened for their message?
+  private ownerOpen(chat: string): boolean {
+    return (
+      this.selfChats().has(chat) ||
+      now() - Number(this.meta.calls[chat] ?? 0) < CALL_WINDOW_MS ||
+      (this.personChat(chat) && now() - Number(this.meta.opened[chat] ?? 0) < OPENED_MS)
+    );
+  }
+
   // Wait so that one chat gets a message at most every PER_CHAT_GAP_MS, all chats PER_MINUTE a minute.
   private async pace(chat: string): Promise<void> {
     const t = now();
@@ -1584,8 +1601,9 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
     body: Json,
     files: Files | null = null,
     msg = '',
+    pass = false, // a poll's note (postNote): the chat's quiet does not stop it, WhatsApp's holds still do
   ): Promise<Results | null> {
-    const why = this.maySend(chat) || (await this.blocked());
+    const why = (pass ? '' : this.maySend(chat)) || (await this.blocked());
     if (why) {
       this.failedWhy = why;
       this.log.info('whatsapp:', why, chat);
@@ -1673,7 +1691,19 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
   // -> the ts of its first message, or null. WhatsApp has no buttons: in the self chat they become one line pointing
   // to the hub, elsewhere nothing. broadcast, noteBelow and previews mean nothing here. A call's status message becomes
   // the answer when it fits (one message, not two); else it says DONE once the answer is out.
-  // WhatsApp's own poll, its question as asked: the companion says who asks in a message before it.
+  async post(channel: string, thread: string | null, text: string, opts: PostOptions = {}): Promise<string | null> {
+    const chat = String(channel);
+    if (opts.pollNote && thread) return this.postNote(chat, thread, fmt.render(opts.md ?? text), opts.pollNote);
+    this.noStatusDue(chat, thread);
+    let body = fmt.render(opts.md ?? text, opts.note ?? null);
+    if (opts.buttons?.length && this.selfChats().has(chat)) body += `\n\n${HUB_LINE}`;
+    const ts = (await this.intoStatus(chat, thread, body)) ?? (await this.postBody(chat, thread, body));
+    if (ts) await this.statusDone(chat, thread);
+    return ts;
+  }
+
+  // WhatsApp's own poll, its question as asked: the companion says who asks in a message before it. One the owner opened
+  // the chat for may be followed there later (mayNote).
   async sendPoll(
     channel: string,
     question: string,
@@ -1681,23 +1711,50 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
     multiple: boolean,
   ): Promise<string | null> {
     const chat = String(channel);
+    const owners = this.ownerOpen(chat);
     const max_answer = multiple ? options.length : 1;
     const got = await this.send('/send/poll', chat, { phone: chat, question, options: [...options], max_answer });
     if (!got) return null;
     const ts = this.sentEntry(chat, null, got, question);
+    for (const [k, p] of Object.entries(this.meta.polls)) {
+      if (now() - p.at >= POLL_NOTES_MS) delete this.meta.polls[k];
+    }
+    if (owners) this.meta.polls[ts] = { chat, id: str(got['message_id']), at: now(), moved: 0 };
+    this.dirty.add('meta');
     this.flush(true);
     this.changed(chat, ts);
     return ts;
   }
 
-  async post(channel: string, thread: string | null, text: string, opts: PostOptions = {}): Promise<string | null> {
-    const chat = String(channel);
-    this.noStatusDue(chat, thread);
-    let body = fmt.render(opts.md ?? text, opts.note ?? null);
-    if (opts.buttons?.length && this.selfChats().has(chat)) body += `\n\n${HUB_LINE}`;
-    const ts = (await this.intoStatus(chat, thread, body)) ?? (await this.postBody(chat, thread, body));
-    if (ts) await this.statusDone(chat, thread);
-    return ts;
+  // May this note about the poll at `ts` go to `chat` however quiet the chat has been? Only for a poll it posted there
+  // while the owner had the chat open: its result once, and a moved closing time a few times before that.
+  mayNote(chat: string, ts: string, note: PollNote): boolean {
+    const p = this.meta.polls[ts];
+    if (!p || p.chat !== chat || now() - p.at >= POLL_NOTES_MS) return false;
+    return note === 'result' || p.moved < POLL_MOVES;
+  }
+
+  // Such a note: one signed message replying to the poll; the one send that may go to a chat maySend no longer allows.
+  private async postNote(chat: string, ts: string, body: string, note: PollNote): Promise<string | null> {
+    const pass = this.mayNote(chat, ts, note) ? this.meta.polls[ts] : undefined;
+    const wid = pass?.id ?? this.waId(chat, ts);
+    const message = (fmt.signature(writer(this.ctx)) + body).slice(0, fmt.LIMIT);
+    const got = await this.send(
+      '/send/message',
+      chat,
+      { phone: chat, message, ...(wid ? { reply_message_id: wid } : {}) },
+      null,
+      '',
+      Boolean(pass),
+    );
+    if (!got) return null;
+    if (note === 'result') delete this.meta.polls[ts];
+    else if (pass) pass.moved += 1;
+    this.dirty.add('meta');
+    const sent = this.sentEntry(chat, ts, got, message);
+    this.flush(true);
+    this.changed(chat, ts);
+    return sent;
   }
 
   // A small line (thinking, progress): in the self chat as it is; for a call anywhere else, its one status message
@@ -1971,7 +2028,10 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
       this.failedWhy = e;
       return false;
     }
-    return (await this.send('/message/{id}/revoke', channel, { phone: channel }, null, e.id)) !== null;
+    if ((await this.send('/message/{id}/revoke', channel, { phone: channel }, null, e.id)) === null) return false;
+    delete this.meta.polls[ts];
+    this.dirty.add('meta');
+    return true;
   }
 
   // One file (images and videos as such, anything else as a document) with its caption; -> its ts.

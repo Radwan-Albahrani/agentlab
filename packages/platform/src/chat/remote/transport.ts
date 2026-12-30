@@ -574,6 +574,7 @@ export class RemoteTransport implements PollingTransport {
         ...look(opts),
         ...(opts.broadcast ? { broadcast: true } : {}),
         ...(opts.noteBelow ? { noteBelow: true } : {}),
+        ...(opts.pollNote ? { pollNote: opts.pollNote } : {}),
       },
     });
     return got.ts;

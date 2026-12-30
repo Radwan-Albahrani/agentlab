@@ -3,7 +3,8 @@
 // ids it stored (a channel with bare ids) or qualified by channel (any other), the sync calls are answered from what
 // the service said, answers go back through the actor to the app, a send never throws, files travel through the
 // spool, and the companion's policy decides who may give work.
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
+import { DAY_MS } from '@agentlab/platform/utils/time';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,7 +12,9 @@ import type { Action, Button, Message, Vote } from '@agentlab/platform/chat';
 import {
   event,
   fakeChannel as whatsappFake,
+  GROUP,
   OWNER as WA_OWNER,
+  payload,
   votePayload,
 } from '@agentlab/platform/chat/whatsapp/fake';
 import type { WhatsappTransport } from '@agentlab/platform/chat/whatsapp/transport';
@@ -203,6 +206,21 @@ test('a WhatsApp poll goes out through the channel and its votes reach the compa
   await transport.handleEvent(event('message', votePayload(transport.waId(WA_OWNER, ts), ['Sushi'])));
   await settled();
   expect(votes.map((v) => [v.channel, v.ts, v.user, v.picks.length])).toEqual([[WA_OWNER, ts, WA_OWNER, 1]]);
+});
+
+test("the floor lets a poll's result, and only that, into a group quiet for days", async () => {
+  const s = await side(world(), 'leafy-whatsapp', true, undefined, 'whatsapp');
+  const transport = s.fake.transport as WhatsappTransport;
+  await transport.handleEvent(event('message', payload('/leafy a poll', { chat: GROUP })));
+  await settled();
+  const ts = (await s.t.sendPoll(GROUP, 'Lunch?', ['Pizza', 'Sushi'], false)) ?? '';
+  setSystemTime(new Date(Date.now() + 3 * DAY_MS));
+  expect(await s.t.post(GROUP, null, 'hello')).toBeNull();
+  expect(await s.t.post(GROUP, ts, 'hello')).toBeNull();
+  expect(s.t.lastError()).toContain('only in a chat that wrote to it');
+  expect(await s.t.post(GROUP, ts, 'Pizza wins', { pollNote: 'result' })).not.toBeNull();
+  expect(await s.t.post(GROUP, ts, 'Pizza wins', { pollNote: 'result' })).toBeNull();
+  setSystemTime();
 });
 
 describe('a channel with bare ids: the ids the companion stored keep resolving', () => {
