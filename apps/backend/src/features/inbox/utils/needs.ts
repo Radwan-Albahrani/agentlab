@@ -1,4 +1,5 @@
 // What needs the owner's decision or a fix, most urgent first.
+import { BUILDS_QUEUE } from '@agentlab/core/build-runs';
 import { plural } from '@agentlab/core/text-rules';
 import { openSteps } from '@agentlab/core/watch-rules';
 import { agentKey, companionKey, mineCompanion, shown, type Ctx } from '@/features/display/index.ts';
@@ -722,10 +723,11 @@ function jobLink(source: string, j: JobView): string {
 }
 
 // The host's failed jobs, one row for those that failed the same way: how often, since when; Retry takes the latest,
-// Dismiss all of them.
+// Dismiss all of them. An agent's build is left out: its agent reads how it ended and goes on from there.
 function* hostFailures(jobs: JobView[]): Generator<Need> {
   const at = (j: JobView): number => j.finishedAt ?? j.createdAt;
-  const alike = Map.groupBy(jobs, (j) => JSON.stringify([j.queue, j.title, j.failedReason]));
+  const own = jobs.filter((j) => j.queue !== BUILDS_QUEUE);
+  const alike = Map.groupBy(own, (j) => JSON.stringify([j.queue, j.title, j.failedReason]));
   for (const group of alike.values()) {
     const [latest, ...older] = group.toSorted((a, b) => at(b) - at(a)) as [JobView, ...JobView[]];
     const first = at(older.at(-1) ?? latest);
