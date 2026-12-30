@@ -144,7 +144,7 @@ test('/status after the trigger is answered at once, only in the self chat, duri
   expect(log.started).toHaveLength(1);
   expect(log.sent).toEqual([]);
   expect(onlyTask()[1]).toBe(task);
-  expect(gowa.sends(GROUP)).toEqual([]);
+  expect(inTheirChat(GROUP)).toEqual([['react', '✅']]); // nothing said there, only that it was done
   expect(messages(OWNER)).toHaveLength(1);
 });
 

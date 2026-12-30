@@ -1,7 +1,7 @@
 // The owner's "/assign" on Slack, and what it does to where a person's new chats start.
 import { OWNER, bot, fresh, receive, setSettings, t3Quiet, user } from '#tests/backend/support/companion/harness.ts';
 import { knowPeople } from '#tests/backend/support/companion/helpers-routing.ts';
-import { afterAll, afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, expect, spyOn, test, type Mock } from 'bun:test';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
 import { state, type Json } from '#backend/src/features/tasks/index.ts';
@@ -45,6 +45,7 @@ function profiles(rows = PROJECTS): void {
 }
 
 let started: string[] = [];
+let react: Mock<typeof bot.reactions.add>;
 
 beforeEach(async () => {
   await fresh();
@@ -53,6 +54,7 @@ beforeEach(async () => {
   profiles();
   setSettings({ default_project: '/workspace/platform', access: [ALEX], person_projects: {} });
   t3Quiet();
+  react = spyOn(bot.reactions, 'add');
   started = [];
   spyOn(t3, 'startThread').mockImplementation((project: string) => {
     started.push(project);
@@ -132,6 +134,72 @@ test("in the owner's DM with someone it is about them", async () => {
   expect(kept()).toEqual({ [ALEX]: '/workspace/shop' });
   expect(bot.messages.filter((m) => m['channel'] === 'D_ALEX')).toEqual([]);
   expect(told()).toBe("Alex's requests now open in Shop.");
+});
+
+// The owner's DM with someone, as the owner's token reads it.
+function dmWith(info: Json, said: Json[] = []): void {
+  spyOn(user.conversations, 'info').mockImplementation(() => Promise.resolve({ ok: true, channel: info }));
+  spyOn(user.conversations, 'history').mockImplementation(() => Promise.resolve({ ok: true, messages: said }));
+}
+
+const reacted = (): [string, unknown][] => {
+  const calls = react.mock.calls as unknown as [Json][];
+  return calls.map(([kw]) => [String(kw['channel']), kw['name']]);
+};
+
+test('a command answered elsewhere says on the message how it went', async () => {
+  await write('C_TECH', OWNER, tag(`/assign <@${ALEX}> shop`), true);
+  await write('C_TECH', OWNER, tag(`/assign <@${ALEX}> attic`), true);
+  await owner(`/assign <@${ALEX}> shop`);
+  await write('C_TECH', OWNER, tag('/status'), true);
+  await owner('/status');
+  expect(reacted()).toEqual([
+    ['C_TECH', 'white_check_mark'],
+    ['C_TECH', 'warning'],
+    ['C_TECH', 'white_check_mark'],
+  ]);
+});
+
+test('where the companion cannot react it does not try', async () => {
+  dmWith({ is_im: true, user: ALEX });
+  await write('D_ALEX', OWNER, tag('/assign shop'), true);
+  expect(reacted()).toEqual([]);
+});
+
+test('a reaction that fails does not fail the command', async () => {
+  react.mockImplementation(() => Promise.reject(new Error('no reaction')));
+  await write('C_TECH', OWNER, tag(`/assign <@${ALEX}> shop`), true);
+  expect(kept()).toEqual({ [ALEX]: '/workspace/shop' });
+  expect(told()).toBe("Alex's requests now open in Shop.");
+});
+
+test("the owner's tag in their DM with someone starts in that person's project", async () => {
+  await owner(`/assign <@${ALEX}> shop`);
+  dmWith({ is_im: true, user: ALEX }, [{ user: ALEX, ts: '50.0', text: 'the totals look wrong' }]);
+  await write('D_ALEX', OWNER, tag('read AGENTS.md and pick up the next task'), true);
+  expect(started).toEqual(['/workspace/shop']);
+  expect(Object.values(state.tasks)[0]?.route.why).toBe("Alex's requests go to Shop");
+});
+
+test("a bare tag in that DM, an errand, starts in that person's project", async () => {
+  await owner(`/assign <@${ALEX}> shop`);
+  dmWith({ is_im: true, user: ALEX }, [{ user: ALEX, ts: '50.0', text: 'the totals look wrong' }]);
+  await write('D_ALEX', OWNER, '<@BCOMPANION>', true);
+  expect(started).toEqual(['/workspace/shop']);
+});
+
+test('a project the owner names in that DM still wins', async () => {
+  await owner(`/assign <@${ALEX}> shop`);
+  dmWith({ is_im: true, user: ALEX });
+  await write('D_ALEX', OWNER, tag('in the blog project, fix the footer'), true);
+  expect(started).toEqual(['/workspace/blog-src']);
+});
+
+test('a group DM is nobody’s', async () => {
+  await owner(`/assign <@${ALEX}> shop`);
+  dmWith({ is_mpim: true }, [{ user: ALEX, ts: '50.0', text: 'the totals look wrong' }]);
+  await write('D_ALEX', OWNER, tag('pick up the next task'), true);
+  expect(started).toEqual(['/workspace/platform']);
 });
 
 test('a person with no access is stored, said so, and given none', async () => {

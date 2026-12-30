@@ -44,7 +44,10 @@ What it does:
   words. You can also just say it ("Sam's asks belong in the shop project"): the agent may run `/assign` for you. The
   hub has it too (the person's sheet under "Who can use", row "Project"), and you can tell your agent from any chat of
   its own: `companion project <name> <person> <project|auto>`, the person by name or id. A project gone from T3 counts
-  as automatic, and the hub says to pick another.
+  as automatic, and the hub says to pick another. It also holds for what you ask in your own one-to-one chat with that
+  person (their WhatsApp chat, a tag in your Slack DM with them), unless the message names a project.
+- **A command answered elsewhere.** When `/assign` or `/status` is answered somewhere other than where you wrote it, the
+  companion reacts on your message: ✅ done, ⚠️ not (the answer says why). Where it can't react, it doesn't.
 - **Cases.** Every conversation someone else has with it (a colleague's DM or tag, the requests channel, an errand,
   a review they asked for once they talk in it) is a case you follow from two threads in your DM. 📋 _the copy_ is
   their conversation exactly as it is (who said what, files, edits), and nothing else; 🔒 _You ↔ the companion_ is

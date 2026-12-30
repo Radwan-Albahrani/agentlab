@@ -61,6 +61,9 @@ export async function start(
   const parts = [...lead.map((m) => m.raw_text), text].map((t) => chat.ask(t, channel).trim()).filter(Boolean);
   const ask = parts.join('\n') || 'Look at this thread and handle it.';
   const chan = chat.channelName(channel);
+  // whose project may apply: who asked, else the other person of the owner's one-to-one chat it was asked in
+  const inChat = chat.contextKind(channel) === 'person' ? channel : '';
+  const theirs = guest ?? (elsewhere ? (elsewhere[0].id ?? '') : inChat);
   // A new private message is its own ask: the earlier ones in the transcript are other tasks, not its thread.
   const whereTo = await projects.route(
     'task',
@@ -68,7 +71,7 @@ export async function start(
     dm && fresh ? '' : [...lines, about].join('\n'),
     '',
     chat.featureOn(chat.keyOf(channel), 'route_by_name'),
-    guest ?? '',
+    theirs,
   );
   log.info('route', whereTo);
   const title = firstSentence(ask, 70).replace(/\.+$/, '');

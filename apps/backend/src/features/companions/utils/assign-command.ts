@@ -14,13 +14,24 @@ import { label, titles, type Project } from './project-names.ts';
 // Where the command was asked, typed or handed over by the agent.
 type Asked = Pick<Message, 'channel' | 'ts' | 'thread' | 'raw_text' | 'native'>;
 // What to tell the owner, and whether what they asked for was done.
-type Reply = { done: boolean; text: string };
+interface Reply {
+  done: boolean;
+  text: string;
+}
 
 const HOW = '`/assign @Name <project>`, or `/assign @Name auto`';
 
+// The other person of a one-to-one chat of the owner's, or '' where the message is in none.
+async function peerOf(msg: Asked): Promise<string> {
+  const ch = msg.channel;
+  if (chat.contextKind(ch) === 'person') return ch; // WhatsApp: the chat is the person
+  const ownersDm = chat.actsAsOwner(ch) && msg.native?.['channel_type'] === 'im' && !(await requests.ownDm(ch));
+  return ownersDm ? requests.dmPeer(ch) : '';
+}
+
 // Who the command is about: the one it mentions, else the other person of the chat; why when the mention names nobody.
 async function subjectOf(msg: Asked, mention: string): Promise<{ uid: string } | { why: string }> {
-  if (!mention) return { uid: await requests.peerOf(msg.channel, msg.native?.['channel_type'] === 'im') };
+  if (!mention) return { uid: await peerOf(msg) };
   const token = mention.replace(/\|[^>]*>$/, '>').replace(/^@(\+?\d{6,})$/, '$1');
   const [uid, why] = chat.findUser(token, msg.channel);
   if (!uid) return { why };

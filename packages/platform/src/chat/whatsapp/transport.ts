@@ -1889,13 +1889,14 @@ export class WhatsappTransport implements WebhookTransport {
   // Only an app that shows a thinking line as a status of its own needs to know which task shows it.
   watchLines(): void {}
 
-  // A reaction (Slack shortcode name) on a message of the self chat, and 👀 on a call anywhere else (it read it, never
-  // taken back); nothing else outside the self chat.
+  // A reaction (Slack shortcode name) on a message of the self chat, and on a call anywhere else 👀 (it read it) or how
+  // a command went (✅ ⚠️), never taken back; nothing else outside the self chat.
   async react(channel: string, ts: string, emoji: string, remove = false): Promise<void> {
     const e = this.entry(channel, ts);
     const sign = EMOJI[emoji.replace(/^:+|:+$/g, '')] ?? '';
-    const seen = sign === EMOJI['eyes'] && !remove && this.callEntry(channel, ts) !== undefined; // it stays
-    if (!e || !sign || !(this.selfChats().has(channel) || seen)) return;
+    const onCall = ['eyes', 'white_check_mark', 'warning'].some((name) => sign === EMOJI[name]);
+    const stays = onCall && !remove && this.callEntry(channel, ts) !== undefined;
+    if (!e || !sign || !(this.selfChats().has(channel) || stays)) return;
     await this.send('/message/{id}/reaction', channel, { phone: channel, emoji: remove ? '' : sign }, null, e.id);
   }
 
