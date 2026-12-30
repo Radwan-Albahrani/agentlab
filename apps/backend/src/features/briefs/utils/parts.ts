@@ -347,7 +347,7 @@ export function sending(
     ' each gets its own full review (a stack: its PRs one at a time, from the bottom), and whoever asked follows' +
     ' it in their thread. Then tell whoever asked, in one line, that you handed them over.' +
     `\n- {"type": "command", "name": "<name>", "rest": "<what follows it>"}: when whoever asked wants, in plain words,` +
-    ` what one of ${config.NAME}'s commands does (${HANDED_NAMES.map((n) => `${n}: ${COMMANDS[n].does}` + (COMMANDS[n].rest && `, "rest": "${COMMANDS[n].rest}"`)).join('; ')}), write it and end: it is run for them and answered where they asked, so send nothing` +
+    ` what one of ${config.NAME}'s commands does (${HANDED_NAMES.map((n) => `${n}${COMMANDS[n].owner ? ` (${owner} only)` : ''}: ${COMMANDS[n].does}` + (COMMANDS[n].rest && `, "rest": "${COMMANDS[n].rest}"`)).join('; ')}), write it and end: it is run for them and answered where they asked, so send nothing` +
     ' else.' +
     `\n- ${NO_ACTION}: you have nothing to do or to say this turn. Without it, a turn` +
     ' that sent nothing is asked once whether you meant to answer.' +

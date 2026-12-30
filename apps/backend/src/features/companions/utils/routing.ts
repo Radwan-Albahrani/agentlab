@@ -10,7 +10,17 @@ import {
   vacationReply,
   vacationTeam,
 } from '@/features/cases/index.ts';
-import { aimAt, chat, COMMANDS, ownerChat, send, type Aim, type HandedName } from '@/features/channels/index.ts';
+import {
+  aimAt,
+  chat,
+  COMMANDS,
+  commandWord,
+  ownerChat,
+  send,
+  type Aim,
+  type HandedName,
+} from '@/features/channels/index.ts';
+import { assign } from './assign-command.ts';
 import { REMINDER_REPLY_VIA } from '@agentlab/core/vacation-rules';
 import { conversations } from '@/features/conversations/index.ts';
 import { config, dryRun, isOwner, log, owner } from '@/core/companion-config.ts';
@@ -215,7 +225,15 @@ export async function handedCommand(task: Task, name: HandedName, rest: string):
   const turn = machine.turn(task);
   const user = turn.by === 'owner' ? owner() : turn.by === 'colleague' ? turn.who : '';
   if (!user || machine.place(task) === 't3') return 'only for someone who asked from a chat: answer them yourself';
+  if (COMMANDS[name].owner && !isOwner(user)) return `only the owner may run ${name}`;
   const [ch, thread] = conversations.at(task, machine.place(task));
+  if (name === 'assign') {
+    // the other person of a one-to-one chat of the owner's is who a command with nobody named is about
+    const native = { channel_type: chat.isDm(ch) ? 'im' : 'channel' };
+    const asked = { channel: ch, ts: thread, thread, raw_text: `/assign ${rest}`, native };
+    await assign(asked, rest, ownerChat(ch));
+    return '';
+  }
   if (name === 'status') {
     if (!isOwner(user) && !chat.hasAccessIn(ch, user) && !(await reviewsFrom(user, ch))) {
       return 'they may not ask for this here';
@@ -243,6 +261,15 @@ export async function route(msg: Message): Promise<void> {
   chat.heard(ch, thr, ts, user); // who writes where, for the send layer's check of who reads a thread
   // what the companion posted as the owner (a vacation reply) is never the owner's word, whatever the app says it is
   if (isOwner(user) && ev['app_id'] && vacationReply.isOwn({ ts, text })) return;
+  // the owner's command words are done in code, before anything takes the message as an ask; from anyone else they are words
+  const command = isOwner(user) ? commandWord(chat.ask(text, ch)) : null;
+  if (command?.name === 'assign') {
+    const own = inDm && (await ownDm(ch));
+    if (mentioned || own) {
+      called(msg, 'assign', () => assign(msg, command.rest, own));
+      return;
+    }
+  }
   if (await answeredStatus(msg)) return;
   const followed = thr ? taskIn(ch, thr) : undefined;
   if (followed) cases.inThread(followed, msg); // a case follows its whole thread, whoever writes, tagged or not

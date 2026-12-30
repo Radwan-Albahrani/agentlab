@@ -24,7 +24,7 @@ import { chat, useSlack } from '#backend/src/features/channels/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
 import { watchChat } from '#backend/src/features/watches/index.ts';
 import type { ItemKind, ItemState } from '@agentlab/core/companion-model';
-import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
+import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
 import {
   itemEvent,
   ledger,
@@ -923,7 +923,33 @@ describe('a command the agent hands over', () => {
     const t = await aCase();
     const receipt = await handed(t, { name: 'deploy' });
     expect(receipt).toMatchObject({ type: 'command', state: 'refused' });
-    expect(receipt?.['note']).toBe('no command "deploy": it is one of status, watch');
+    expect(receipt?.['note']).toBe('no command "deploy": it is one of status, watch, assign');
+  });
+
+  test("a colleague's turn can't run assign", async () => {
+    const t = await aCase();
+    const receipt = await handed(t, { name: 'assign', rest: '@Alex shop' });
+    expect(receipt).toMatchObject({ state: 'refused', note: 'only the owner may run assign' });
+    expect(textOf(bot.messages)).not.toContain('requests');
+  });
+
+  test("assign in the owner's turn is confirmed to the owner alone", async () => {
+    projects.useProfiles(
+      () =>
+        new Map([
+          [
+            '/workspace/shop',
+            { title: 'Shop', root: '/workspace/shop', names: new Set(), repos: new Set(), vocab: new Set() },
+          ],
+        ]),
+    );
+    const t = await aCase();
+    await ended(t);
+    await ownerSays(t, '95.1', 'their asks belong in the shop project');
+    expect(await handed(t, { name: 'assign', rest: '<@U0000000003> shop' })).toMatchObject({ state: 'applied' });
+    expect(inPrivate(t)).toContain('requests now open in Shop.');
+    expect(textOf(posted(ALEX_DM))).not.toContain('requests now open');
+    projects.useProfiles(null);
   });
 
   test('a watch takes its rest, and only from someone who may start one', async () => {

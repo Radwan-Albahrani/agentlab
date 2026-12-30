@@ -269,7 +269,8 @@ async function begin(p: Request, what: string, head: Head): Promise<void> {
   const [lines, files] = await gather(p, folder);
   const owner = s.name(ownerIn('slack'));
   const title = `${who}: ${firstSentence(asked, 60)}`;
-  const whereTo = await projects.route('errand');
+  // their request goes to their project; one the owner tagged is the owner's ask
+  const whereTo = await projects.route('errand', '', '', '', false, p.tagged ? '' : p.user);
   let prompt = briefs.errand(who, how.replace('you', owner), owner, asked, lines, files, folder);
   prompt += tasks.instructionsFor(dm, notices.about(ch, 'errand', p.user, whereTo.project, asked));
   if (!head.thread) {

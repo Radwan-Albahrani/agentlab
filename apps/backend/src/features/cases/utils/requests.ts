@@ -84,6 +84,17 @@ async function selfDm(ch: string): Promise<boolean> {
   }
 }
 
+// The other person of one of the owner's DMs, read with their token; '' when it can't be read.
+export async function dmPeer(ch: string): Promise<string> {
+  try {
+    const res = await slack().ownerClient().conversations.info({ channel: ch });
+    return str(((res.channel ?? {}) as Json)['user']);
+  } catch (error) {
+    log.warn('DM peer unreadable:', errorText(error));
+    return '';
+  }
+}
+
 // Not a bot, deactivated, guest or Slack Connect user.
 export async function teamMember(uid: string): Promise<boolean> {
   const k = `member:${uid}`;

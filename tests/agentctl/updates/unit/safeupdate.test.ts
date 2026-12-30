@@ -103,12 +103,14 @@ describe('HeavyWork', () => {
     ]);
   });
 
-  test('a quiet host has none; memory pressure alone is heavy', async () => {
+  test('a quiet host has none; memory pressure is heavy unless the host has plenty left', async () => {
     const safe = safeOver({ units: ['agentlab-host-agent.service', 'docker-abc.scope'] });
     expect(await Effect.runPromise(safe.heavyWork)).toEqual([]);
-    expect(memoryShort('some avg10=31.20 avg60=4\nfull avg10=1\n', IDLE.meminfo)).toBe(
-      'memory pressure 31.2% (over 20%)',
-    );
+    const pressed = 'some avg10=31.20 avg60=4\nfull avg10=1\n';
+    const left = (kb: number) => `MemTotal: 1000 kB\nMemAvailable: ${kb} kB\n`;
+    expect(memoryShort(pressed, left(200))).toBe('memory pressure 31.2% (over 20%)');
+    expect(memoryShort(pressed, left(380))).toBe(''); // an agent at its own limit
+    expect(memoryShort(IDLE.pressure, left(50))).toBe('only 5% of memory available (under 10%)');
   });
 
   test('its own unit is read from /proc/self/cgroup', () => {

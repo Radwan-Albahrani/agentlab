@@ -704,6 +704,10 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   chats. This holds the model and prompt injection to the owner's choice; it is not a sandbox (a chat is still the
   agent's user with a shell). The agent's other connectors are direct tools in every chat, which T3 can't hide per
   chat, so a companion's `connectors` are said in its prompt only.
+- **A new chat's project** is chosen by, strongest first: the repository (a review), a project the ask names, the
+  project the owner gave the person asking (`person`; the companion's `person_projects` setting, read across the
+  accounts their people list joins), what the thread or past chats say, the default. The owner sets it with `/assign`
+  in a chat app; the answer goes to them alone.
 - **One builder writes every brief, from one context table.** What a companion tells its agent (a task, a follow-up, an
   errand, a decision, a nudge) or the triage model is built by `features/briefs`: `utils/parts.ts` holds the named parts
   (the outbox rules, attachments, who hears what), `utils/context.ts` the "where and who" part and the messages around a
@@ -1499,10 +1503,12 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   is declined. It works with vacation mode on: the vacation path hands it to the reviews instead of drafting a reply for
   the owner, and records it in the digest and the hub's vacation list.
 - **Commands are explicit** (`features/channels/utils/command-word.ts`): a word with `/` or `$` right before it at the
-  start of a message, mention or trigger word aside (`/status`, `/btw <question>`, `/watch <PR>`). Nothing is guessed:
+  start of a message, mention or trigger word aside (`/status`, `/btw <question>`, `/watch <PR>`, and the owner's own
+  `/assign @Name <project>`). Nothing is guessed:
   plain words and a command nobody handles are ordinary messages. An agent that reads such a want in plain words hands
   it over as an outbox item (`{"type": "command", "name", "rest"}`), and the companion runs it for whoever asked in that
-  turn, with their rights, where they asked; `channels/utils/commands.ts` is the one list of commands.
+  turn, with their rights, where they asked (`status`, `watch`, and `assign`, which a colleague's turn can't run and
+  whose answer goes to the owner alone); `channels/utils/commands.ts` is the one list of commands.
 - **`/status` is answered at once** (`features/companions/utils/status.ts`). In a task's thread it is a side answer
   about that task; elsewhere, where the companion would act on it, it is answered by code from its own state: no chat,
   no model call, no task, and nothing is handed to a running chat. A colleague gets their own pull requests' reviews,
