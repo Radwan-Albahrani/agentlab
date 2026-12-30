@@ -33,6 +33,7 @@ import {
   forget,
   healthOf,
   HOST_AGENT,
+  HOST_AGENT_UNIT,
   labelsOf,
   loadFile,
   memoryReading,
@@ -51,7 +52,18 @@ import {
   type Reading,
   type Who,
 } from './utils/alerts.ts';
-import { JOB_KEY, jobReading, jobText, memguardLog, repeated, type JobKill } from './utils/job-kills.ts';
+import {
+  JOB_KEY,
+  jobReading,
+  jobText,
+  lately,
+  memguardLog,
+  OFTEN,
+  OFTEN_KILLS,
+  oftenReading,
+  repeated,
+  type JobKill,
+} from './utils/job-kills.ts';
 
 export interface AlertsApplier {
   // one look: every sensor's readings through their machines, the file saved; the notices it wrote. A sensor that fails
@@ -94,8 +106,8 @@ export class AlertsApplierService extends Context.Service<AlertsApplierService, 
         return [unit, id ? foreign(unit) : plain(unit)] as [string, Who]; // a container gone by now was a throwaway
       });
 
-    // The host's memory, and when it stalls, who is stalling: cgroups at their own limit get a calm notice each, and the
-    // host alert stays for what they do not explain or for low available memory.
+    // The host's memory, and when it stalls, who is stalling: cgroups at their own limit get an unpushed notice each, and
+    // the host alert stays for what they do not explain or for low available memory.
     const memoryReadings = (file: AlertsFile): Effect.Effect<Reading[]> =>
       Effect.gen(function* sensing() {
         const s = yield* files.memory;
@@ -106,9 +118,15 @@ export class AlertsApplierService extends Context.Service<AlertsApplierService, 
         const caps = new Map<string, Limited>();
         for (const st of stalls) if (st.cap && st.some >= MEMORY_STALL_MIN) caps.set(st.cap.path, st.cap);
         const seen = new Set<string>();
+        const reached: { cap: Limited; name: string; who: Who }[] = [];
         for (const cap of caps.values()) {
           const [name, who] = yield* cgroupWho(file, cap.path);
-          if (who.foreign) continue;
+          if (!who.foreign) reached.push({ cap, name, who });
+        }
+        const agents = reached.filter((r) => r.who.agent || r.name === HOST_AGENT_UNIT);
+        for (const { cap, name, who } of reached) {
+          // a group at its limit with an agent under it at its own is that agent's incident
+          if (agents.some((a) => a.cap.path.startsWith(`${cap.path}/`))) continue;
           seen.add(`memory:${name}`);
           out.push(cappedReading(`memory:${name}`, who, cap));
         }
@@ -139,7 +157,8 @@ export class AlertsApplierService extends Context.Service<AlertsApplierService, 
         return HOST_AGENT;
       });
 
-    // The memory guard's kills: each agent's incident, and what each agent is told (every time, in the job's chat).
+    // The memory guard's kills: each agent's incidents (one unpushed, one pushed once it keeps happening), and what each
+    // agent is told (every time, in the job's chat).
     const jobReadings = (file: AlertsFile, at: number, tells: Tell[]): Effect.Effect<Reading[]> =>
       Effect.gen(function* sensing() {
         const [kills, offset] = yield* files.kills(memguardLog(host.paths.watch), file.memguard.offset);
@@ -149,15 +168,23 @@ export class AlertsApplierService extends Context.Service<AlertsApplierService, 
           if (at - k.at > ALERT_BACKLOG_MS) continue;
           const owner = yield* jobOwner(k.cgroup);
           ended.set(owner, k);
+          lately(file.memguard.recent, owner, at, k);
           const text = jobText(k, repeated(file.memguard.seen, owner, k));
           tells.push({ agents: [owner], title: 'A job was ended for its memory', text, chat: k.thread });
         }
         const nameOf = (owner: string): string => (owner === HOST_AGENT ? 'The host agent' : `${owner} (agent)`);
-        const keys = new Set([...ended.keys()].map((owner) => JOB_KEY + owner));
-        for (const key of open(file, 'memory')) if (key.startsWith(JOB_KEY)) keys.add(key);
-        return [...keys].map((key) => {
-          const owner = key.slice(JOB_KEY.length);
-          return jobReading(key, nameOf(owner), ended.get(owner));
+        const owners = new Set(ended.keys());
+        for (const key of open(file, 'memory')) {
+          if (key.startsWith(JOB_KEY)) owners.add(key.slice(JOB_KEY.length).replace(OFTEN, ''));
+        }
+        return [...owners].flatMap((owner) => {
+          const [key, k] = [JOB_KEY + owner, ended.get(owner)];
+          const count = lately(file.memguard.recent, owner, at);
+          const often = count >= OFTEN_KILLS || file.machines[key + OFTEN];
+          return [
+            jobReading(key, nameOf(owner), k),
+            ...(often ? [oftenReading(key + OFTEN, nameOf(owner), k, count)] : []),
+          ];
         });
       });
 

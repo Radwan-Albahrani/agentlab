@@ -87,6 +87,14 @@ describe('the alert loop', () => {
     ]);
   });
 
+  test('a silent notice is never pushed', async () => {
+    t.hub.push.update('admin@example.com', { device_key: 'AdminKey' });
+    const now = 1_800_000_000_000;
+    const [alerts, sent] = alertsWith([notice('s', now, { key: 'memory:files-sara', quiet: true, silent: true })]);
+    expect(await alerts.round(now)).toBe(0);
+    expect(sent).toEqual([]);
+  });
+
   test('a first start sends what was raised lately (the host just came back), not old backlog', async () => {
     t.hub.push.update('admin@example.com', { device_key: 'AdminKey' });
     const now = 1_800_000_000_000;

@@ -214,6 +214,7 @@ export const AlertNotice = z.object({
   title: z.string(),
   body: z.string(),
   quiet: z.boolean().optional(), // worth knowing, not urgent: pushed without breaking through Focus
+  silent: z.boolean().optional(), // shown in the hub, never pushed
 });
 export type AlertNotice = z.infer<typeof AlertNotice>;
 

@@ -25,7 +25,7 @@ export class AlertsService extends Context.Service<AlertsService, Alerts>()('age
         const fresh = (await from.notices()).filter((n) => n.at >= since && !kept.ids.has(n.id));
         let count = 0;
         for (const n of fresh) {
-          for (const person of from.admins()) {
+          for (const person of n.silent ? [] : from.admins()) {
             const s = from.settings.settings(person);
             if (!s.device_key || s.reregister || s.muted || !s.alerts[n.kind]) continue;
             await from.deliver(pingOf(from.url ?? '', person, n));

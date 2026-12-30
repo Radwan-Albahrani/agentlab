@@ -164,6 +164,16 @@ describe.skipIf(!GIT)('with git', () => {
     const other = add('other', 'main'); // no copy for its lockfile: the newest one, so its install has little to do
     expect(existsSync(join(other, 'node_modules/vue/index.js'))).toBe(true);
     expect(errors.join('')).not.toContain('no install needed');
+    expect(errors.join('')).toContain('these packages are of another lockfile; run the install now');
+  });
+
+  test("the main checkout's packages are said to need an install unless they are the commit's", () => {
+    add('same'); // the target's lockfile is the main checkout's, installed there
+    expect(errors.join('')).not.toContain('run the install now');
+    write(`${repo}/bun.lock`, 'edited');
+    errors = [];
+    add('edited');
+    expect(errors.join('')).toContain("these packages are the main checkout's and may not match");
   });
 
   test('the newest few copies stay, and one being made is left alone', () => {

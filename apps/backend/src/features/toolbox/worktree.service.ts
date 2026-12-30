@@ -188,16 +188,36 @@ export class ToolboxWorktreeService extends Context.Service<
       }).pipe(Effect.orDie);
     };
 
+    // Whether the checkout's lockfiles and package config are as its commit has them.
+    const unchanged = (checkout: string, deps: Deps) =>
+      git('-C', checkout, 'diff', '--quiet', 'HEAD', '--', ...deps.inputs).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+
     // The main checkout's own packages, cloned: how a repository without a kept copy starts.
-    const fromMain = (main: string, path: string) =>
+    const fromMain = (main: string, path: string, wanted: Deps | undefined) =>
       Effect.gen(function* copying() {
         if (!existsSync(join(main, 'node_modules'))) return;
-        const dirs = (yield* depsOf(main))?.dirs ?? ['node_modules'];
+        const deps = yield* depsOf(main);
+        const dirs = deps?.dirs ?? ['node_modules'];
         for (const dir of dirs) {
           if (!existsSync(join(main, dir)) || !has(path, dir)) continue;
           yield* gone(join(path, dir));
           yield* cloned(join(main, dir), join(path, dir)).pipe(
             Effect.onError(() => Effect.ignore(gone(join(path, dir)))),
+          );
+        }
+        const match =
+          deps?.key === wanted?.key &&
+          deps !== undefined &&
+          installed(main, deps) &&
+          fresh(main, deps) &&
+          (yield* unchanged(main, deps));
+        if (wanted && !match) {
+          opts.err(
+            "agent-git-worktree: these packages are the main checkout's and may not match this commit's lockfile; " +
+              'run the install now (it takes seconds)\n',
           );
         }
         yield* opts.keepLater(main);
@@ -218,9 +238,14 @@ export class ToolboxWorktreeService extends Context.Service<
             }),
           );
           if (exact) opts.err("agent-git-worktree: this commit's packages are in place; no install needed\n");
+          else if (deps) {
+            opts.err(
+              'agent-git-worktree: these packages are of another lockfile; run the install now (it takes seconds)\n',
+            );
+          }
           return;
         }
-        yield* fromMain(main, path);
+        yield* fromMain(main, path, deps);
       });
 
     // The older copies and whatever a stopped removal left behind go.
@@ -301,11 +326,7 @@ export class ToolboxWorktreeService extends Context.Service<
         const checkout = yield* git('-C', folder, 'rev-parse', '--show-toplevel');
         const deps = yield* depsOf(checkout);
         if (!deps || !installed(checkout, deps) || (!after && !fresh(checkout, deps))) return;
-        const unchanged = git('-C', checkout, 'diff', '--quiet', 'HEAD', '--', ...deps.inputs).pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-        );
-        if (!(yield* unchanged)) return;
+        if (!(yield* unchanged(checkout, deps))) return;
         const kept = yield* keptFolder(checkout);
         const target = join(kept, deps.key);
         const current = () => listed(target).length > 0 && (!after || existsSync(join(target, INSTALL)));
@@ -324,7 +345,7 @@ export class ToolboxWorktreeService extends Context.Service<
         yield* Effect.gen(function* copying() {
           const stamp = stampOf(checkout, deps);
           if (!(yield* copy(checkout, making, deps))) return;
-          if (stampOf(checkout, deps) !== stamp || !(yield* unchanged)) return; // an install ran meanwhile
+          if (stampOf(checkout, deps) !== stamp || !(yield* unchanged(checkout, deps))) return; // an install ran meanwhile
           if (after) yield* writeFile(join(making, INSTALL), '');
           if (existsSync(target)) yield* rename(target, join(kept, `.gone-${deps.key}-${process.pid}`));
           yield* rename(making, target);

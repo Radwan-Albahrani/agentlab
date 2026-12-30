@@ -64,7 +64,9 @@ Build in ${next}, never in ${a.kit}: running reviews use that one. Start from a 
   run/<name>/${KIT_FILES.flowsCheck} for the copy, as it does shots.json: its addresses, with these checks. Each file
   imports the others as \`await import(path + '?at=' + Date.now())\`, so that a repaired flow is read again.
 - What did not change is not made twice: keep the built app and the migrated, seeded database in cache/, under the hash
-  of everything that goes into them.
+  of everything that goes into them. A bundler's or compiler's transform cache is kept in cache/ too, shared by all
+  copies of the app, under a key of everything that decides its output (lockfile, compiler and app config,
+  environment), with no path of one copy in it, and is never cleared at a start.
 - Servers start with \`env -u T3CODE_THREAD_ID -u T3CODE_CLAUDE_CLI\`, so they outlive the chat that starts them.
 - ${KIT_FILES.manifest}: {"version": 1, "repo": "${a.repo}", "made": <now in epoch ms: date +%s%3N>, "reviews": <old reviews you read>,
   "upSeconds": <measured>, "tools": [{"file": "<name>", "what": "<one line>"}]}. List every file a review should use,
