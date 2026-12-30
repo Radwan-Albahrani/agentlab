@@ -1,5 +1,6 @@
 // A T3 chat's standing yes: after the owner allows one of its messages that quotes their words, later ones from the
 // same chat to the same person go without asking. A no, a stop, the chat's end or a week without one ends it.
+import { clip, oneLine } from '@agentlab/core/text-rules';
 import { DAY_MS } from '@agentlab/platform/utils/time';
 import { chat, send as sendOut } from '@/features/channels/index.ts';
 import { conversations } from '@/features/conversations/index.ts';
@@ -12,6 +13,7 @@ import {
   save,
   state,
   taskOf,
+  tasking,
   type Item,
   type Post,
   type Task,
@@ -75,6 +77,17 @@ export function granted(task: Task): string[] {
     .map((k) => k.slice(mine.length));
 }
 
+// The message as its chat is told of it.
+function named(post: Post): string {
+  const to = (post.to ?? []).map((user) => chat.name(user)).join(', ');
+  return `your message${to ? ` to ${to}` : ''} (“${clip(oneLine(post.text ?? ''), 120)}”)`;
+}
+
+// What became of a card, said in the chat that asked for it: it only knows that the message waits.
+function tell(task: Task, it: Item, text: string): Promise<void> {
+  return tasking.followUp(task, text, null, `decided-${it.id}`, 'thread');
+}
+
 // The owner decided the card: a yes may give the standing yes (and says how to stop it), a no ends it.
 export async function decided(task: Task, it: Item, post: Post, yes: boolean): Promise<void> {
   const words = asked(task, it);
@@ -82,6 +95,11 @@ export async function decided(task: Task, it: Item, post: Post, yes: boolean): P
   if (!yes) {
     for (const user of post.to ?? []) end(task, user);
     save();
+    await tell(task, it, `Your owner said no to ${named(post)}. It was not sent. Don't send it again unless they ask.`);
+    return;
+  }
+  if (it.state === 'failed') {
+    await tell(task, it, `Your owner said yes to ${named(post)}, but it was not sent: ${it.note ?? 'it failed'}`);
     return;
   }
   const user = sole(it, post);
