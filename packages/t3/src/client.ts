@@ -101,6 +101,11 @@ export interface Start {
 export const APPROVAL_REQUIRED = 'approval-required';
 
 export const SETTLE_WAIT_MS = 20 * SECOND_MS; // how long a stopped chat is read for before it counts as still running
+
+// owner/name, lower case, of the repository a git remote's URL names (https, ssh or scp-like); '' for a local one
+const repoName = (url: string): string =>
+  /^(?:[a-z+]+:\/\/|[^/:]+:)(?:.*[/:])?([^/:]+\/[^/]+?)(?:\.git)?\/?$/.exec(url.trim())?.[1]?.toLowerCase() ?? '';
+
 const ROUTING_CHATS = 1500; // the newest chats a companion's routing learns its projects' words from
 
 export interface T3Reads {
@@ -340,6 +345,14 @@ export function client(c: Config): T3Client {
         timeoutMs: 30_000,
       });
       return got.code === 0 ? got.stdout.trim() || 'HEAD' : 'HEAD';
+    });
+
+  // the repository (owner/name, lower case) a folder's origin is; '' when it has none
+  const originOf = (folder: string | null) =>
+    Effect.promise(async () => {
+      if (!folder) return '';
+      const got = await c.exec(['git', '-C', folder, 'remote', 'get-url', 'origin'], { timeoutMs: 10_000 });
+      return got.code === 0 ? repoName(got.stdout) : '';
     });
 
   const startNew = (s: Start, prompt: string) =>
@@ -749,7 +762,16 @@ export function client(c: Config): T3Client {
     routing: op(
       'routing',
       {},
-      ifDb('its projects', (db) => routing(db, ROUTING_CHATS), { projects: [], chats: [] }),
+      Effect.flatMap(
+        ifDb('its projects', (db) => routing(db, ROUTING_CHATS), { projects: [], chats: [] }),
+        ({ projects, chats }) =>
+          Effect.map(
+            Effect.forEach(projects, (p) => Effect.map(originOf(p.root), (repo) => ({ ...p, repo })), {
+              concurrency: 'unbounded',
+            }),
+            (withRepos) => ({ projects: withRepos, chats }),
+          ),
+      ),
     ),
     restartServer: restart(c.exec, c.supervisor),
     up: up(c.url),

@@ -531,3 +531,29 @@ describe('release', () => {
     expect((await fails(broken.release('t1')))._tag).toBe('T3Unreachable');
   });
 });
+
+test("routing names each project's own repository from its folder's origin", async () => {
+  const rows: [string, string][] = [
+    ['app', '/workspace/app'],
+    ['web', '/workspace/web'],
+    ['ssh', '/workspace/ssh'],
+    ['none', '/workspace/none'],
+  ];
+  for (const [id, folder] of rows) db.project(id, folder);
+  const origins: Record<string, string> = {
+    '/workspace/app': 'https://github.com/Example/App.git\n',
+    '/workspace/web': 'https://x-access-token:t0k@github.com/example/web\n',
+    '/workspace/ssh': 'git@github.com:example/ssh.git\n',
+  };
+  answer = (argv) => {
+    const url = origins[argv[2] ?? ''];
+    return url ? { code: 0, stdout: url, stderr: '' } : { code: 2, stdout: '', stderr: 'error: No such remote' };
+  };
+  const got = await run(t3.routing);
+  expect(got.projects.map((p) => [p.id, p.repo])).toEqual([
+    ['app', 'example/app'],
+    ['web', 'example/web'],
+    ['ssh', 'example/ssh'],
+    ['none', ''],
+  ]);
+});

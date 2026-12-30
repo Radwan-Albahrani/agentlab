@@ -98,6 +98,25 @@ test("a review goes to its repository's project or a checkout", async () => {
   expect([other.project, other.by]).toEqual(['/workspace/acme-app', 'checkout']);
 });
 
+test('a repository belongs to the folder it is checked out in, not to a chat that linked one of its pull requests', async () => {
+  const routing: Routing = {
+    projects: [
+      { id: 'app', title: 'acme-app', root: '/workspace/acme-app', repo: 'example/app' },
+      { id: 'api', title: 'node-api', root: '/workspace/acme-app/apps/node-api', repo: 'example/app' },
+      { id: 'web', title: 'web', root: '/workspace/web', repo: 'example/web' },
+      { id: 'old', title: 'old', root: '/workspace/old', repo: '' },
+    ],
+    chats: [{ project: 'web', title: 'Redesign', repos: ['example/web', 'example/app', 'example/gone'] }],
+  };
+  t3.useFetch((() => Promise.resolve(Response.json(routing))) as unknown as typeof fetch);
+  setSettings({ default_project: '/workspace/old' });
+  const to = async (repo: string) => (await projects.route('review', '', '', repo)).project;
+  expect(await to('Example/app')).toBe('/workspace/acme-app');
+  expect(await to('example/web')).toBe('/workspace/web');
+  expect(await projects.route('review', '', '', 'example/gone')).toMatchObject({ by: 'checkout' });
+  expect((await projects.route('task', 'look at example/app')).project).toBe('/workspace/acme-app');
+});
+
 test('an unreadable T3 still routes to the default', async () => {
   projects.useProfiles(() => {
     throw Object.assign(new Error('database is locked'), { name: 'SQLiteError' });
