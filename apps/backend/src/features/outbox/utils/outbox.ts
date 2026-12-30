@@ -412,7 +412,7 @@ function record(task: Task, box: string, kind: string, raw: Record<string, unkno
 // Why a message's "replaces" is refused, '' when it names one to the same place that has not gone.
 function unreplaceable(task: Task, id: string, target: string, label: string): string {
   const old = ledger.get(task, id);
-  if (old?.kind !== 'message' || old.to !== target || (old.label ?? '') !== label) {
+  if (old?.kind !== 'message' || old.to !== target || ![old.label ?? '', old.raw_to].includes(label)) {
     return '"replaces" names no message to the same person or place (receipts.json has each message\'s id)';
   }
   return old.state === 'sent' ? `"replaces": message ${id} already went, so nothing can take its place` : '';

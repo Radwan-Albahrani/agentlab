@@ -583,6 +583,28 @@ test('a task in a group that tells Alex something waits for the owner, then goes
   expect(ledger.items(task).at(-1)?.note).toContain('Message sent to Alex Rivera');
 });
 
+test('a call whose message waited for the owner past its turn says done once they decide, sent or not', async () => {
+  for (const yes of [true, false]) {
+    await freshWa();
+    agent();
+    await wa.refreshContacts();
+    await say('/leafy tell Alex the build is green', { chat: GROUP });
+    const [k, task] = onlyTask();
+    const line = task.line;
+    if (!line) throw new Error('no line');
+    await wa.statusDue(line.ts);
+    await agentSends(task, [{ type: 'message', to: 'Alex', text: 'The build is green.' }]);
+    await finish(task, 'Drafted.', 'owner');
+    await settled();
+    const status = (wa.logs.get(GROUP) ?? []).findLast((e) => e.call);
+    expect(status?.call).toBe('working');
+    await posts.decide(task, k, yes, ledger.items(task).findLast((i) => i.card)?.card?.ts ?? '');
+    await settled();
+    expect(status?.call).toBe('done');
+    expect(ledger.items(task).findLast((i) => i.card)?.label).toBe('Alex Rivera');
+  }
+});
+
 // What reaches the transport's handlers while `run` runs: a contact's messages that are not the owner's calls.
 async function handed(run: () => Promise<void>): Promise<Message[]> {
   const got: Message[] = [];
