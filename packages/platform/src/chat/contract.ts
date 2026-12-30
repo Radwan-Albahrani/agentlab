@@ -14,6 +14,7 @@
 //   user     a person (Discord "discord:<snowflake>")
 // Sends never throw (post, update, noteOnly, react): they log, return null/false and keep the app's reason for
 // lastError(); upload and updateCaption throw instead.
+import type { Share } from '@agentlab/core/channels';
 import type { ChatApp } from '@agentlab/core/chat-apps';
 import type { Channel, Field, WhatsappLink } from '../companion/index.ts';
 import type { Logger } from '../log/index.ts';
@@ -134,6 +135,7 @@ export interface PostOptions {
   aloud?: string | null; // plain words a WhatsApp call's status message may show too (it otherwise says only how long)
   firstPiece?: boolean; // an update of the message that carries a longer text's first part (a card): rewrite just that part
   pollNote?: PollNote; // a post in a poll's thread that follows the poll (PollingTransport.mayNote)
+  share?: Share; // a map pin or contact card that follows the text (WhatsApp)
 }
 
 export interface Transport {
@@ -236,6 +238,9 @@ export interface Transport {
   // The apps that show a thinking line as a status of their own ask which task still shows each (wiring.ts).
   watchLines(showing: (ts: string) => { thread: string | null } | null): void;
   delete(channel: string, ts: string): Promise<boolean>;
+  // Pin a message for `days` (0: unpin); replied: `ts` is a thread, and the message its call replies to. Only WhatsApp
+  // pins: the others say false.
+  pin(channel: string, ts: string, days: number, replied: boolean): Promise<boolean>;
   upload(
     channel: string,
     thread: string | null,

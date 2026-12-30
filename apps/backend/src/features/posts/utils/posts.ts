@@ -13,6 +13,8 @@ import { COMP, config, log } from '@/core/companion-config.ts';
 import { gate, notices } from '@/features/outbox/index.ts';
 import * as grants from './grants.ts';
 import * as polls from './polls.ts';
+import { shareLine } from './shares.ts';
+import type { Share } from '@agentlab/core/channels';
 import {
   attachments,
   buttons,
@@ -35,6 +37,8 @@ import { chars, firstSentence, MESSAGE_MAX, PIECE_MAX, quote } from '@agentlab/p
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { DAY_MS, epochMs, SECOND_MS } from '@agentlab/platform/utils/time';
 import { say } from '@agentlab/platform/chat/when';
+
+export { parseShare, shareCaption } from './shares.ts';
 
 export const MAX_OPTIONS = 10;
 export const MAX_NATIVE_OPTIONS = 12; // WhatsApp's own limit
@@ -424,6 +428,41 @@ export async function answeredOn(task: Task, user: string): Promise<void> {
   }
 }
 
+// --- a message's map pin or contact card ------------------------------------------------------------------------------
+
+export const CARD_ELSEWHERE = 'a contact card can only be sent on WhatsApp';
+
+// Why this share can't go to `app`, '' when it can (a pin becomes a line elsewhere: channels' send).
+export function unsendable(share: Share | undefined, app: ChatApp): string {
+  return share?.kind === 'contact' && app !== 'whatsapp' ? CARD_ELSEWHERE : '';
+}
+
+// Someone's number waits for the owner's yes everywhere but their own self chat.
+export function needsOk(share: Share | undefined, channel: string | undefined): boolean {
+  return share?.kind === 'contact' && !(channel && chat.isDm(channel));
+}
+
+// Look up the person of a contact card among the owner's WhatsApp contacts: '' or why not (several of a name are listed).
+export async function resolveShare(task: Task, it: Item): Promise<string> {
+  const share = it.post?.share;
+  if (share?.kind !== 'contact' || share.phone || share.id) return '';
+  if (!chat.apps().includes('whatsapp')) return CARD_ELSEWHERE;
+  const prefer = await aboutPeople(task);
+  const find: Finder = {
+    where: task.channel,
+    own: chat.appOf(task.channel),
+    on: 'whatsapp',
+    elsewhere: [],
+    prefer,
+    people: await listed(task, [share.name], 'whatsapp', prefer),
+    emails: new Map(),
+  };
+  const [found, why] = pick(share.name, find);
+  if (!found) return why.replace('as "to"', 'as the contact\'s "name"');
+  it.post = { ...it.post, share: { ...share, id: found.id, name: chat.nameForAgent(found.id) } };
+  return '';
+}
+
 // [post, problem] for a ledger message to a channel or people (files: it carries some), or an edit.
 function target(task: Task, it: Item, files: boolean, find: Finder): [Post | null, string] {
   if (it.kind === 'edit') return edit(task, it);
@@ -514,8 +553,32 @@ function deletion(task: Task, it: Item): [Post | null, string] {
   return [{ edit: m.id, where: at, msgs, channel: msgs[0]?.[0] ?? task.channel }, ''];
 }
 
+// Is this item a pin (days) or an unpin (0) of a message?
+export function pins(it: Item): boolean {
+  return it.kind === 'edit' && typeof it.change?.['pin'] === 'number';
+}
+
+// The message a pin names: one the task sent, or "replied", the one the request replies to.
+function pinning(task: Task, it: Item): [Post | null, string] {
+  let post: Post;
+  if (it.ref === 'replied') {
+    if (machine.fromT3(task)) return [null, 'a T3 chat has no message it replies to'];
+    const msgs: [string, string][] = [[task.channel, task.thread_ts]];
+    post = { edit: 'replied', where: 'the message you replied to', msgs, channel: task.channel };
+  } else {
+    const [found, problem] = deletion(task, it);
+    if (!found) return [null, problem];
+    if (!found.msgs?.length) return [null, "that message can't be found in the chat to pin it"];
+    post = found;
+  }
+  const app = chat.appOf(post.channel);
+  if (app !== 'whatsapp') return [null, `${config.NAME} can't pin messages on ${chat.appLabel(app)}: WhatsApp only`];
+  return [post, ''];
+}
+
 function edit(task: Task, it: Item): [Post | null, string] {
   if (deletes(it)) return deletion(task, it);
+  if (pins(it)) return pinning(task, it);
   const sent = sentMessages(task);
   const m = sent.get(it.ref ?? '');
   if (!m) {
@@ -541,7 +604,11 @@ export function fromOwn(post: Post): string {
 // The preview of a post (files: the paths that go with it).
 export function previewMd(post: Post, files: readonly string[] = []): string {
   if (post.edit) return `**Edit your message ${post.where ?? ''} to:**\n${quote(post.text ?? '')}`;
-  let md = `**To ${where(post, true)}${fromOwn(post)}:**${post.text ? `\n${quote(post.text)}` : ''}`;
+  const card = post.share?.kind === 'contact' ? post.share.name : '';
+  const whom = post.to?.length ? `with ${where(post, true)}` : card ? chat.via(post.channel ?? '') : '';
+  const head = card ? `Share ${card}'s number ${whom}` : `To ${where(post, true)}`;
+  let md = `**${head}${fromOwn(post)}:**${post.text ? `\n${quote(post.text)}` : ''}`;
+  if (post.share) md += `\n${shareLine(post.share)}`;
   if (files.length) md += `\n_With ${attachments.described(files)}_`;
   if (post.poll) md += `\n\n${polls.describe(post.poll, polls.native(post.channel ?? post.to?.[0] ?? ''))}`;
   return md;
@@ -571,6 +638,16 @@ export async function offer(task: Task, it: Item): Promise<void> {
     }
     post.thread = root;
   }
+  const share = it.kind === 'message' ? it.post?.share : undefined;
+  if (share) {
+    const why = unsendable(share, chat.appNamed(post.app ?? '') ?? chat.appOf(post.channel ?? task.channel));
+    if (why) {
+      ledger.move(task, it, 'refused', why);
+      return;
+    }
+    post.share = share;
+  }
+  const card = needsOk(share, post.channel);
   it.post = post;
   if (it.kind === 'message' && it.to === 'people') noteSeen(namesOf(it), find);
   // the owner's task's own channel goes at once, unless a routing rule asked for every post to wait (preview true)
@@ -580,13 +657,14 @@ export async function offer(task: Task, it: Item): Promise<void> {
     machine.party(task).kind === 'owner' && // anyone else's conversation is previewed: the thread is not the owner's alone
     task.preview !== true;
   const off = task.preview === false && !task.audit?.elsewhere; // a tag elsewhere never writes to others unseen
-  if (machine.fromT3(task) && grants.allows(task, it, post)) {
+  if (machine.fromT3(task) && !card && grants.allows(task, it, post)) {
     ledger.move(task, it, 'approved', 'you allowed this chat');
     await send(task, it);
     return;
   }
-  if (!it.approve && (here || off || deletes(it))) {
-    ledger.move(task, it, 'approved', here ? 'this channel' : deletes(it) ? 'asked for' : 'review is off');
+  const asked = deletes(it) || pins(it);
+  if (!it.approve && !card && (here || off || asked)) {
+    ledger.move(task, it, 'approved', here ? 'this channel' : asked ? 'asked for' : 'review is off');
     await send(task, it);
     return;
   }
@@ -595,7 +673,13 @@ export async function offer(task: Task, it: Item): Promise<void> {
 
 // A message for the conversation's own thread (`there`) that waits for the owner's yes first.
 export async function hold(task: Task, it: Item, there: Aim): Promise<void> {
-  it.post = { channel: there.channel, text: it.text ?? '', ...(there.thread ? { thread: there.thread } : {}) };
+  const share = it.post?.share;
+  it.post = {
+    channel: there.channel,
+    text: it.text ?? '',
+    ...(there.thread ? { thread: there.thread } : {}),
+    ...(share ? { share } : {}),
+  };
   await preview(task, it, it.post);
 }
 
@@ -640,6 +724,16 @@ function asks(it: Item, post: Post): Asks {
       what: `a deletion of your message ${its}`,
     };
   }
+  if (pins(it)) {
+    const off = it.change?.['pin'] === 0;
+    return {
+      title: off ? 'Unpin this?' : 'Pin this?',
+      note: 'Nothing has been changed yet.',
+      yes: off ? 'Unpin it' : 'Pin it',
+      no: 'Leave it',
+      what: `${off ? 'an unpin' : 'a pin'} of ${post.edit === 'replied' ? its : `your message ${its}`}`,
+    };
+  }
   if (post.edit) {
     return {
       title: 'Edit this?',
@@ -656,7 +750,12 @@ function asks(it: Item, post: Post): Asks {
 // The preview card, in the owner's private chat only, whose buttons decide what becomes of the item.
 async function preview(task: Task, it: Item, post: Post): Promise<void> {
   const says = asks(it, post);
-  let md = `:outbox_tray: ${deletes(it) ? deletionMd(task, post) : previewMd(post, attachments.ready(it))}`;
+  const shown = deletes(it)
+    ? deletionMd(task, post)
+    : pins(it)
+      ? pinMd(task, it, post)
+      : previewMd(post, attachments.ready(it));
+  let md = `:outbox_tray: ${shown}`;
   const held = attachments.held(it);
   if (held) md += `\n:no_entry: Held back: ${held}`;
   if (machine.party(task).kind !== 'owner') md += `\n\nAsked by **${chat.name(machine.party(task).user)}**`;
@@ -700,13 +799,17 @@ export async function decide(task: Task, k: string, sendIt: boolean, card: strin
       ? sendIt
         ? ':white_check_mark: Deleting'
         : ':no_entry_sign: Kept'
-      : post.edit
+      : pins(it)
         ? sendIt
-          ? ':white_check_mark: Editing'
-          : ':no_entry_sign: Not edited'
-        : sendIt
-          ? ':white_check_mark: Posting'
-          : ':no_entry_sign: Not posted') + ` at ${say()}`;
+          ? ':white_check_mark: Doing it'
+          : ':no_entry_sign: Left as it was'
+        : post.edit
+          ? sendIt
+            ? ':white_check_mark: Editing'
+            : ':no_entry_sign: Not edited'
+          : sendIt
+            ? ':white_check_mark: Posting'
+            : ':no_entry_sign: Not posted') + ` at ${say()}`;
   await buttons.updateCard(task, it, card, line, line);
   if (sendIt) {
     ledger.move(task, it, 'approved');
@@ -724,6 +827,10 @@ export async function send(task: Task, it: Item): Promise<void> {
   if (!post) return;
   if (deletes(it)) {
     await applyDelete(task, it, post);
+    return;
+  }
+  if (pins(it)) {
+    await applyPin(task, it, post);
     return;
   }
   if (post.edit) {
@@ -749,7 +856,7 @@ export async function send(task: Task, it: Item): Promise<void> {
     ...to,
     filesOnly: !post.text,
     notify: firstSentence(text, 200),
-    post: { md: text, previews: true },
+    post: { md: text, previews: true, ...(post.share ? { share: post.share } : {}) },
     ...(upload ? { upload } : {}),
   });
   try {
@@ -896,6 +1003,39 @@ async function applyDelete(task: Task, it: Item, post: Post): Promise<void> {
     to: its,
     title: `Message deleted ${its}`,
     text: m.text ?? '',
+    link: '',
+    channel: post.channel ?? '',
+    ts: null,
+    thread: null,
+  });
+}
+
+function pinMd(task: Task, it: Item, post: Post): string {
+  const verb = it.change?.['pin'] === 0 ? 'Unpin' : `Pin for ${String(it.change?.['pin'])} day(s)`;
+  if (post.edit === 'replied') return `**${verb} ${post.where ?? ''}**`;
+  return `**${verb} your message ${post.where ?? ''}:**\n${quote(ledger.get(task, post.edit ?? '')?.text ?? '')}`;
+}
+
+// Pin or unpin a message, everywhere it went.
+async function applyPin(task: Task, it: Item, post: Post): Promise<void> {
+  const days = Number(it.change?.['pin']);
+  const its = post.where ?? '';
+  const word = days ? 'pin' : 'unpin';
+  for (const [channel, ts] of post.msgs ?? []) {
+    if (await chat.pin(channel, ts, days, post.edit === 'replied')) continue;
+    const why = chat.lastError() || 'the chat app refused';
+    ledger.move(task, it, 'failed', `couldn't ${word} the message ${its}: ${why}`.slice(0, 300));
+    return;
+  }
+  const done = days ? `Pinned for ${days} day(s)` : 'Unpinned';
+  await note({ ...(await conversations.aim(task, 'owner')), line: `:pushpin: ${done}: ${its}` });
+  ledger.move(task, it, 'sent', `${done}: ${its}`, { where: its });
+  COMP.sent({
+    source: 'post',
+    task: keyOf(task),
+    to: its,
+    title: `${done}: ${its}`,
+    text: ledger.get(task, post.edit ?? '')?.text ?? '',
     link: '',
     channel: post.channel ?? '',
     ts: null,

@@ -18,9 +18,10 @@ import { z } from 'zod';
 import { POLL_MS, TelegramError, TelegramLink, type CallOptions, type Fetcher } from './link.ts';
 import { GUEST, guestState, moveGuest, type GuestState } from './machines.ts';
 import * as background from '../later.ts';
-import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
+import { agentName, OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
 import { pickUser } from '../people.ts';
 import { buttonData, cap, chars, emoji, freeName, head, partly, split } from '../text.ts';
+import { contactWords, locationWords } from '../share.ts';
 import { asRecord as rec, asRecords as arr, asString as str } from '../../utils/json.ts';
 import { canState } from '../../utils/machine.ts';
 import { say } from '../when.ts';
@@ -110,6 +111,24 @@ const GUEST_LAST = 'tg:guest:last:'; // a chat -> its latest conversation (a rep
 const GUEST_KEEP_MS = 14 * DAY_MS;
 const UPLOAD_TIMEOUT_MS = 3 * MINUTE_MS; // a file's upload may take this long
 const GUEST_CH = 'guest_'; // a guest conversation is a chat of its own: guest_<chat>_<conversation>
+
+// A location, venue or contact card as words; a card's number only when the owner sent it.
+function sharedWords(m: Json, mine: boolean): string {
+  const venue = rec(m['venue']);
+  const spot = rec(m['venue'] ? venue['location'] : m['location']);
+  if (m['venue'] || m['location']) {
+    return locationWords(
+      str(venue['title']),
+      str(venue['address']),
+      Number(spot['latitude']),
+      Number(spot['longitude']),
+    );
+  }
+  if (!m['contact']) return '';
+  const card = rec(m['contact']);
+  const name = [str(card['first_name']), str(card['last_name'])].filter(Boolean).join(' ');
+  return contactWords(agentName(name), mine ? str(card['phone_number']) : '');
+}
 
 function guestChannel(conv: string): string {
   return GUEST_CH + conv.replace(/[^0-9A-Za-z-]/g, '_');
@@ -1259,7 +1278,7 @@ export class TelegramTransport implements Transport {
     const r = rec(m['reply_to_message']);
     if (r['from']) this.see(rec(r['from']), null, where);
     this.seeChat(chat);
-    const raw = str(m['text']) || str(m['caption']);
+    const raw = str(m['text']) || str(m['caption']) || sharedWords(m, uid === this.ctx.policy.owner());
     const files = this.filesOf(m);
     if (!raw && !files.length) return null;
     const thread = this.threadOf(m, chat);
@@ -2582,6 +2601,11 @@ export class TelegramTransport implements Transport {
     } catch {
       // a reaction is a courtesy
     }
+  }
+
+  // Pins are WhatsApp's only: posts.ts refuses one here before it gets this far.
+  pin(): Promise<boolean> {
+    return Promise.resolve(false);
   }
 
   // Delete one of the bot's own messages; false when Telegram refuses it (it allows deleting for 48 hours).

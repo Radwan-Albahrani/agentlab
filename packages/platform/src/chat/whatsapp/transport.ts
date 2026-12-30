@@ -55,6 +55,8 @@ import { canState } from '../../utils/machine.ts';
 import { say } from '../when.ts';
 import { CONTEXT, lookback } from '../context.ts';
 import { writer } from '../writer.ts';
+import { contactWords, locationWords, withoutCardNumber } from '../share.ts';
+import type { Share } from '@agentlab/core/channels';
 import * as fmt from './format.ts';
 import type {
   Json,
@@ -187,6 +189,7 @@ export interface Entry {
   call?: CallStatusState; // a call's status message, where it stands (fsm.CALL_STATUS)
   status?: boolean; // ...as a log from before CALL_STATUS had it (read once into `call` on load)
   word?: string; // ...what it says now
+  with?: string; // the ts of the pin or contact card sent after it: deleting it takes both back
   shown?: number; // ...when it last changed
   moved?: string; // ...the ts of the status message that took over once this one could no longer be edited
 }
@@ -948,7 +951,30 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
   private repliedOf(p: Json, chat: string): Replied | null {
     const id = str(p['replied_to_id']);
     if (!id || this.quotesIt(chat, id)) return null;
-    return { id, from: str(p['replied_to_sender']), text: str(p['quoted_body']).slice(0, LOG_TEXT) };
+    const from = str(p['replied_to_sender']);
+    const words = str(p['quoted_body']);
+    const text = this.selfChats().has(this.bare(from)) ? words : withoutCardNumber(words);
+    return { id, from, text: text.slice(0, LOG_TEXT) };
+  }
+
+  // What a message says without words of its own: the location or contact card in it. A card's number only when the
+  // owner sent it.
+  private sharedWords(p: Json): string {
+    for (const kind of ['location', 'live_location']) {
+      if (!p[kind]) continue;
+      const at = rec(p[kind]);
+      return locationWords(str(at['name']), str(at['address']), Number(at['latitude']), Number(at['longitude']));
+    }
+    const cards = p['contact'] ? [rec(p['contact'])] : arr(p['contacts_array']);
+    const mine = p['is_from_me'] === true;
+    return cards
+      .map((c) => contactWords(agentName(str(c['display_name'])), mine ? str(c['phone_number']) : ''))
+      .join('; ');
+  }
+
+  // A message's words: its text or caption, else what it shares.
+  private wordsOf(p: Json): string {
+    return str(p['body']) || this.captionOf(p) || this.sharedWords(p);
   }
 
   private captionOf(p: Json): string {
@@ -968,7 +994,7 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
     const chat = await this.chatOf(p);
     const wid = str(p['id']);
     if (!chat || !wid) return null;
-    const raw = str(p['body']) || this.captionOf(p);
+    const raw = this.wordsOf(p);
     await this.sending; // an echo of a send still under way waits here until its id is recorded
     if (this.sent.includes(wid) || this.seen.includes(wid)) return null; // its own sends, by id: never a call
     const quoted = str(p['replied_to_id']);
@@ -1021,7 +1047,7 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
     const them = new Set([chat, str(p['chat_lid'])].filter(Boolean));
     const sender = new Set([this.bare(str(p['from'])), str(p['from_lid'])].filter(Boolean));
     const who = [...them].sort().find((c) => sender.has(c) && this.ctx.policy.hasAccess(c) && !self.has(c)) ?? '';
-    const raw = str(p['body']) || this.captionOf(p);
+    const raw = this.wordsOf(p);
     const quoted = str(p['replied_to_id']);
     const called = this.triggered(raw) || this.quotesIt(chat, quoted);
     if (!called || this.seen.includes(wid) || this.sent.includes(wid)) return null;
@@ -1274,7 +1300,7 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
         chat_id: channel,
         from: m['sender_jid'],
         is_from_me: mine,
-        body: str(m['content']),
+        body: mine ? str(m['content']) : withoutCardNumber(str(m['content'])),
         sender_display_name: str(m['sender_display_name']),
       };
       const job = await this.onWaMessage(payload, at);
@@ -1354,7 +1380,11 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
   }
 
   // The same, with the @lid twin each number has: GOWA lists many contacts twice, by number and by LID.
-  private peopleAndTwins(): { people: Map<string, string>; twins: Map<string, string> } {
+  private peopleAndTwins(): {
+    people: Map<string, string>;
+    twins: Map<string, string>;
+    numbers: Map<string, string>; // the number each twin stands under
+  } {
     if (now() - this.contacts.at > CONTACTS_MS) {
       this.contacts.at = now();
       background.later(this.log, 'whatsapp contacts', () => this.refreshContacts());
@@ -1388,7 +1418,7 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
         twins.set(number, lid[0]);
       }
     }
-    return { people: out, twins };
+    return { people: out, twins, numbers: new Map([...twins].map(([number, lid]) => [lid, number])) };
   }
 
   // The owner's contacts with their numbers (a number's JID is its digits; a hidden id has none) and each one's twin.
@@ -1699,6 +1729,7 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
     if (opts.buttons?.length && this.selfChats().has(chat)) body += `\n\n${HUB_LINE}`;
     const ts = (await this.intoStatus(chat, thread, body)) ?? (await this.postBody(chat, thread, body));
     if (ts) await this.statusDone(chat, thread);
+    if (ts && opts.share) await this.shareAfter(chat, thread, ts, opts.share);
     return ts;
   }
 
@@ -1755,6 +1786,70 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
     this.flush(true);
     this.changed(chat, ts);
     return sent;
+  }
+
+  // The map pin or contact card that follows the text `ts`: both are one message to the companion.
+  private async shareAfter(chat: string, thread: string | null, ts: string, share: Share): Promise<void> {
+    const cut = this.failedWhy;
+    let route: string;
+    let body: Json;
+    let words: string;
+    if (share.kind === 'location') {
+      const { name, address, lat, lng } = share;
+      route = '/send/location';
+      body = { phone: chat, latitude: String(lat), longitude: String(lng), name, address };
+      words = locationWords(name, address, lat, lng);
+    } else {
+      const number = share.phone || this.phoneOf(share.id ?? '');
+      if (!number) {
+        this.failedWhy = partly(1, 2, `WhatsApp hides ${share.name}'s number, so there is no card to send`);
+        return;
+      }
+      const name = this.contacts.names[share.id ?? ''] || share.name;
+      route = '/send/contact';
+      body = { phone: chat, contact_name: name, contact_phone: number.replace(/\D/g, '') };
+      words = contactWords(name);
+    }
+    const got = await this.send(route, chat, body);
+    if (got === null) {
+      this.failedWhy = partly(1, 2, this.failedWhy);
+      return;
+    }
+    const after = this.sentEntry(chat, thread, got, words);
+    const e = this.entry(chat, ts);
+    if (e) e.with = after;
+    this.failedWhy = cut;
+    this.flush();
+  }
+
+  // The digits of a contact's number ('' for a hidden id WhatsApp never showed with one).
+  private phoneOf(id: string): string {
+    const jid = id.endsWith('@lid') ? (this.meta.lids[id] ?? this.peopleAndTwins().numbers.get(id) ?? '') : id;
+    return jid.endsWith(PERSON_JID) ? (jid.split('@')[0] ?? '') : '';
+  }
+
+  // Pin one of its own messages, or the message a call replies to, for `days` (0: unpin).
+  async pin(channel: string, ts: string, days: number, replied: boolean): Promise<boolean> {
+    const chat = String(channel);
+    let wid = '';
+    if (replied) {
+      const call = (this.logs.get(chat) ?? []).findLast(
+        (e) => !e.me && (e.ts === ts || e.thread === ts) && (e.replied ?? e.quoted) !== undefined,
+      );
+      wid = call?.replied?.id ?? call?.quoted ?? '';
+      if (!wid) this.failedWhy = 'not pinned: the request replies to no message';
+    } else {
+      const e = this.own(chat, ts, 'anywhere');
+      if (typeof e === 'string') this.failedWhy = e;
+      else wid = e.id;
+    }
+    if (!wid) return false;
+    const route = days ? '/message/{id}/pin' : '/message/{id}/unpin';
+    const body = { phone: chat, ...(days ? { duration: (days * DAY_MS) / SECOND_MS } : {}) };
+    if ((await this.send(route, chat, body, null, wid)) !== null) return true;
+    if (chat.endsWith(GROUP_JID) && !this.maySend(chat))
+      this.failedWhy = `WhatsApp refused it (in this group only admins may be allowed to pin): ${this.failedWhy}`;
+    return false;
   }
 
   // A small line (thinking, progress): in the self chat as it is; for a call anywhere else, its one status message
@@ -2031,6 +2126,9 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
     if ((await this.send('/message/{id}/revoke', channel, { phone: channel }, null, e.id)) === null) return false;
     delete this.meta.polls[ts];
     this.dirty.add('meta');
+    if (!e.with) return true;
+    if (!(await this.delete(channel, e.with))) return false;
+    delete e.with;
     return true;
   }
 
@@ -2219,7 +2317,7 @@ export class WhatsappTransport implements WebhookTransport, PollingTransport {
   // One message of GOWA's store, its media as files for fetchFile(): read for this turn only, never kept.
   private fromStore(channel: string, m: Json): ThreadMessage {
     const mid = str(m['id']);
-    const raw = str(m['content']);
+    const raw = m['is_from_me'] ? str(m['content']) : withoutCardNumber(str(m['content']));
     const mine = this.sent.includes(mid);
     const user = m['is_from_me'] ? this.meta.owner : this.bare(str(m['sender_jid']));
     // in the self chat each of the owner's messages is a call of its own, never the start of this one

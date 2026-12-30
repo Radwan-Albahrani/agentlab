@@ -868,6 +868,11 @@ export class SlackTransport implements ApiTransport {
     }
   }
 
+  // The bot has no pins scope: posts.ts refuses a pin here before it gets this far.
+  pin(): Promise<boolean> {
+    return Promise.resolve(false);
+  }
+
   // Delete one of the bot's own messages, waiting out Slack's rate limit; false when Slack refuses (gone counts as
   // deleted).
   async delete(channel: string, ts: string): Promise<boolean> {

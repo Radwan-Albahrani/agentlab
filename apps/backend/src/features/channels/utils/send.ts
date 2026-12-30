@@ -5,6 +5,7 @@
 // that does not fit where it goes is refused here, recorded as refused with the reason, whoever sent it.
 import type { PostOptions } from '@agentlab/platform/chat';
 import type { SentMessage } from '@agentlab/platform/companion';
+import { contactWords, locationWords } from '@agentlab/platform/chat/share';
 import { errorText } from '@agentlab/platform/utils/text';
 import { COMP, log } from '@/core/companion-config.ts';
 import { refusal, type Aim } from './audience.ts';
@@ -56,6 +57,30 @@ async function posted(out: Outgoing): Promise<string | null> {
   return null;
 }
 
+// The pin or card that went after the text, for the record.
+function shared(out: Outgoing): string {
+  const share = out.post?.share;
+  if (!share) return '';
+  if (share.kind === 'contact') return `\n${contactWords(share.name)}`;
+  return `\n${locationWords(share.name, share.address, share.lat, share.lng)}`;
+}
+
+// A map pin is a message of its own on WhatsApp alone: elsewhere its place and maps link close the text.
+function asLine(out: Outgoing): Outgoing {
+  const share = out.post?.share;
+  if (share?.kind !== 'location' || chat.appOf(out.channel) === 'whatsapp') return out;
+  const line = locationWords(share.name, share.address, share.lat, share.lng);
+  const after = (text: string): string => (text ? `${text}\n${line}` : line);
+  const { share: _sent, ...post } = out.post ?? {};
+  return {
+    ...out,
+    text: after(out.text ?? out.post?.md ?? ''),
+    notify: after(out.notify ?? out.title),
+    filesOnly: false,
+    post: { ...post, ...(post.md ? { md: after(post.md) } : {}) },
+  };
+}
+
 // Does the message fit where it goes? '' when it does, else why not (said in the log, so a refusal is never silent).
 async function fits(aim: Aim, what: string): Promise<string> {
   const why = await refusal(aim);
@@ -65,7 +90,8 @@ async function fits(aim: Aim, what: string): Promise<string> {
 
 // Post `out` and record it; its ts, null when it did not fit where it goes or the chat app refused it (recorded too, with
 // why: the caller says what it meant by it). A message of files alone gives '' (no ts).
-export async function send(out: Outgoing): Promise<string | null> {
+export async function send(message: Outgoing): Promise<string | null> {
+  const out = asLine(message);
   const misfit = await fits(out, `"${out.title.slice(0, 60)}"`);
   const ts = misfit ? null : await posted(out);
   let why = misfit ? `refused: ${misfit}` : ts === null ? sentError() : '';
@@ -86,7 +112,7 @@ export async function send(out: Outgoing): Promise<string | null> {
       task: out.task,
       to: out.to,
       title: out.title,
-      text: out.text ?? out.post?.md ?? out.notify ?? out.title,
+      text: (out.text ?? out.post?.md ?? out.notify ?? out.title) + shared(out),
       files,
       link: out.link ?? chat.messageLink(out.channel, at),
       ok,

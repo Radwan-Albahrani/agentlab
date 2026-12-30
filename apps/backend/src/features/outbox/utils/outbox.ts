@@ -18,6 +18,10 @@
 //   {"type": "delete", "id": "<a message's id from receipts.json>"}       takes back a message it sent
 //        asked, on a message, an edit, a delete or a poll_change, in a turn the owner typed in T3: their exact words that
 //        ask for it. Without them it waits for the owner's yes in their private chat (gate.quotes, NOT_ASKED)
+//        location: {name, address, lat, lng}, contact: {name, phone?}: a map pin or contact card after the text, to a
+//        thread, the owner, a colleague, a channel or people; a contact card waits for the owner's yes outside their
+//        self chat
+//   {"type": "pin", "id": "<a message's id>" | "replied", "for": 1 | 7 | 30} and {"type": "unpin", "id": ...}
 //   {"type": "approval", "action": "...", "details": "...", "reply": "<errands: for the requester once done>",
 //    "files": [...]}
 //   {"type": "withdraw", "why": "..."}                       takes back the approval waiting
@@ -313,7 +317,9 @@ function record(task: Task, box: string, kind: string, raw: Record<string, unkno
     }
     return it;
   }
-  const text = str(raw['text']).trim().slice(0, MESSAGE_MAX); // a reply no longer comes from the unbounded final message
+  const [share, shareProblem] = kind === 'message' ? posts.parseShare(raw) : [null, ''];
+  const written = str(raw['text']).trim().slice(0, MESSAGE_MAX); // a reply no longer comes from the unbounded final message
+  const text = written || (share ? posts.shareCaption(share) : ''); // a pin or card alone still says who writes
   const files = (Array.isArray(raw['files']) ? raw['files'] : [])
     .map(str)
     .filter((f) => f.trim())
@@ -342,6 +348,9 @@ function record(task: Task, box: string, kind: string, raw: Record<string, unkno
       threadProblem ||
       threadHere ||
       noCard ||
+      shareProblem ||
+      (share && !SHARES.has(target) ? "a location or contact card can't go with this message" : '') ||
+      (share && raw['poll'] ? "a poll can't carry a location or a contact card" : '') ||
       (replaces ? unreplaceable(task, replaces, target, label) : '');
     const fields: ItemData = { to: target, label, text, files, ...(replaces ? { ref: replaces } : {}) };
     if (thread && inChannel)
@@ -361,6 +370,7 @@ function record(task: Task, box: string, kind: string, raw: Record<string, unkno
     if (raw['to'] !== undefined && raw['to'] !== null) fields.raw_to = raw['to'] as ItemData['raw_to'];
     // the post is built when the message is checked (posts.offer); until then it holds the app the agent named
     if (app) fields.post = { app };
+    if (share) fields.post = { ...fields.post, share };
     const it = ledger.add(task, 'message', null, fields);
     attachments.check(it, box); // each file ready or held, from here on
     if (problem || (!text && !files.length && !raw['poll'])) {
@@ -371,10 +381,14 @@ function record(task: Task, box: string, kind: string, raw: Record<string, unkno
   if (kind === 'edit') {
     return ledger.add(task, 'edit', null, { ref: refOf(raw), text, files, ...(unasked ? HELD : {}) });
   }
-  if (kind === 'delete') {
+  if (kind === 'delete' || kind === 'pin' || kind === 'unpin') {
     // the owner's to ask for: in anyone else's turn it waits for them too
     const theirs = unasked || !['owner', 't3'].includes(machine.turn(task).by ?? '');
-    return ledger.add(task, 'edit', null, { ref: refOf(raw), change: { delete: true }, ...(theirs ? HELD : {}) });
+    const days = kind === 'unpin' ? 0 : Number(raw['for'] ?? 7);
+    const change = kind === 'delete' ? { delete: true } : { pin: days };
+    const it = ledger.add(task, 'edit', null, { ref: refOf(raw), change, ...(theirs ? HELD : {}) });
+    if (kind === 'pin' && ![1, 7, 30].includes(days)) ledger.move(task, it, 'refused', '"for" is 1, 7 or 30 days');
+    return it;
   }
   if (kind === 'approval') {
     const it = ledger.add(task, 'approval', null, {
@@ -405,6 +419,9 @@ function unreplaceable(task: Task, id: string, target: string, label: string): s
 }
 
 const HELD: ItemData = { approve: true, note: gate.NOT_ASKED };
+
+// The "to" a map pin or contact card can go with.
+const SHARES: ReadonlySet<string> = new Set(['thread', 'owner', 'colleague', 'channel', 'people']);
 
 // The message an edit or a deletion names, by its id in receipts.json.
 const refOf = (raw: Record<string, unknown>): string => str(raw['id']).trim().replace(/^#+/, '');
@@ -501,11 +518,32 @@ async function message(task: Task, it: Item): Promise<void> {
           : await conversations.aim(task, 'thread', { at: placeHere(task) });
     const wait = Boolean(it.approve) && (to === 'colleague' || (to === 'thread' && readByOthers(task, to)));
     await posts.pollHere(task, it, there, wait);
-  } else if (it.approve && (to === 'colleague' || (to === 'thread' && readByOthers(task, to)))) {
-    const there =
-      to === 'thread'
+    log.info('outbox item', it.id, it.kind, to, it.state);
+    return;
+  }
+  const unfound = await posts.resolveShare(task, it);
+  if (unfound) {
+    ledger.move(task, it, 'refused', unfound);
+    return;
+  }
+  const share = it.post?.share;
+  const approval = it.approve && (to === 'colleague' || (to === 'thread' && readByOthers(task, to)));
+  // where this conversation's own message lands ("owner": the owner's own ask in a group has its thread in their
+  // private chat, not the group)
+  const there =
+    to === 'colleague' && (approval || share)
+      ? await conversations.aim(task, 'asker', { at: 'thread' })
+      : to === 'thread'
         ? await conversations.aim(task, 'thread', { at: placeHere(task) })
-        : await conversations.aim(task, 'asker', { at: 'thread' });
+        : to === 'owner'
+          ? await conversations.aim(task, 'owner')
+          : null;
+  const elsewhere = there && share ? posts.unsendable(share, chat.appOf(there.channel)) : '';
+  if (elsewhere) {
+    ledger.move(task, it, 'refused', elsewhere);
+    return;
+  }
+  if (there && (approval || posts.needsOk(share, there.channel))) {
     await posts.hold(task, it, there);
   } else if (to === 'colleague') {
     await cases.deliver(task, it);
@@ -515,19 +553,15 @@ async function message(task: Task, it: Item): Promise<void> {
     vacationTeam.reported(task, it);
   } else if (to === 'digest') {
     await vacationDigest.deliver(task, it);
-  } else if (to === 'owner' || to === 'thread') {
-    // "owner": the owner's own ask in a group has its thread in their private chat, not the group
-    const where =
-      to === 'owner'
-        ? await conversations.aim(task, 'owner')
-        : await conversations.aim(task, 'thread', { at: placeHere(task) });
+  } else if (there && (to === 'owner' || to === 'thread')) {
+    const where = there;
     const held = attachments.held(it);
     const text = it.text ?? '';
     const md = text + (held ? `\n:no_entry: Held back: ${held}` : '');
     const files = attachments.ready(it).length > 0;
     const loud = tasks.firstUnderNotice(task, where);
     // too long for a caption, or to be sent to the chat too: it goes as messages first, then the files
-    const apart = files && Boolean(md) && (loud || chars(md) > CAPTION_MAX);
+    const apart = files && Boolean(md) && (loud || Boolean(share) || chars(md) > CAPTION_MAX);
     const posts = Boolean(md) && (!files || apart); // else the files carry the words as their caption
     let cut = '';
     const ts = await send({
@@ -539,7 +573,7 @@ async function message(task: Task, it: Item): Promise<void> {
       text: md,
       ...where,
       filesOnly: !posts,
-      post: { md, ...(loud ? { broadcast: true } : {}) },
+      post: { md, ...(loud ? { broadcast: true } : {}), ...(share ? { share } : {}) },
       upload: async () => {
         cut = posts ? chat.partial() : ''; // read before the files change what the app last said
         if (files) await attachments.upload(it, [where], apart ? null : md || null);
