@@ -202,6 +202,7 @@ describe.skipIf(!Bun.which('gcc'))('gradle reaches the gate', () => {
     const gradlew = join(dir, 'gradlew');
     writeFileSync(gradlew, `#!/bin/sh\nexec ${java} -jar /x/gradle/wrapper/gradle-wrapper.jar "$@"\n`);
     chmodSync(gradlew, 0o755);
+    rmSync(join(tools, 'tools'), { force: true });
     expect(run([gradlew, 'assemble'])).toBe('');
     writeFileSync(join(tools, 'tools'), 'gradle\n');
     expect(run([gradlew, 'assemble'])).toBe(

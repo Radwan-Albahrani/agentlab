@@ -1,12 +1,19 @@
 // The throttle's two services: the broker serves until it is stopped, and the agent's end runs a command on the local
 // check when no broker is alive.
 import { afterAll, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Fiber, Layer } from 'effect';
 import { HostContext } from '#backend/src/core/host-context.ts';
-import { ThrottleRunService, ThrottleService } from '#backend/src/features/throttle/index.ts';
+import {
+  ThrottleBrokerService,
+  ThrottleFactsService,
+  ThrottlePeaksService,
+  ThrottleRunService,
+  ThrottleService,
+  ThrottleSpoolService,
+} from '#backend/src/features/throttle/index.ts';
 import { fakeHost } from '#tests/backend/support/host/helpers.ts';
 
 const data = mkdtempSync(join(tmpdir(), 'throttle-service-'));
@@ -32,12 +39,25 @@ test('the broker admits a build run the watcher asks for, from a folder of the h
     join(builds, 'aaaaaaaaaaaa.job'),
     JSON.stringify({ signature: 'build run', tool: 'build', label: 'b', created: 1, estimate_mb: 8192 }),
   );
-  const serving = Effect.flatMap(Effect.service(ThrottleService), (t) => t.serve).pipe(
-    Effect.provide(ThrottleService.layer.pipe(Layer.provide(Layer.succeed(HostContext, host)))),
+  const facts = Layer.succeed(ThrottleFactsService, {
+    pool: Effect.succeed<[number, number]>([1000, 64_000]),
+    agent: () => Effect.succeed(undefined),
+    agentCores: () => Effect.succeed(undefined),
+    memoryPressure: Effect.succeed(0),
+    ioPressure: Effect.succeed(0),
+    cpuPressure: Effect.succeed(0),
+    refused: () => Effect.succeed(new Map<string, string>()),
+  });
+  await Effect.runPromise(
+    Effect.flatMap(Effect.service(ThrottleBrokerService), (b) => b.tick).pipe(
+      Effect.provide(
+        ThrottleBrokerService.layer.pipe(
+          Layer.provide(Layer.mergeAll(ThrottlePeaksService.layer, facts, ThrottleSpoolService.layer)),
+          Layer.provide(Layer.succeed(HostContext, host)),
+        ),
+      ),
+    ),
   );
-  const fiber = Effect.runFork(serving);
-  for (let i = 0; i < 100 && !existsSync(join(builds, 'aaaaaaaaaaaa.go')); i++) await Bun.sleep(20);
-  await Effect.runPromise(Fiber.interrupt(fiber));
   expect(JSON.parse(readFileSync(join(builds, 'aaaaaaaaaaaa.go'), 'utf8'))).toEqual({ estimate_mb: 8192 });
 });
 
