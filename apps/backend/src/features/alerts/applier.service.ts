@@ -10,6 +10,7 @@ import { basename } from 'node:path';
 import { Context, Effect, Layer } from 'effect';
 import { askAccounts } from '@/core/accounts-client.ts';
 import { failing, CheckFailed } from '@/core/errors.ts';
+import { startUnit } from '@/core/run.ts';
 import { now } from '@/core/utils/clock.ts';
 import { HostContext, type Host, type Tell } from '@/core/host-context.ts';
 import { usageOf } from '@/core/utils/disk-budget.ts';
@@ -51,6 +52,7 @@ import {
   type Limited,
   type Reading,
   type Who,
+  tellsAgain,
 } from './utils/alerts.ts';
 import {
   JOB_KEY,
@@ -72,6 +74,8 @@ export interface AlertsApplier {
   readonly check: Effect.Effect<void, CheckFailed>;
   readonly notices: Effect.Effect<AlertNotice[]>; // the recent ones, newest first
 }
+
+const TRIM_UNIT = 'agentlab-fstrim.service';
 
 export class AlertsApplierService extends Context.Service<AlertsApplierService, AlertsApplier>()(
   'agentlab/alerts/AlertsApplierService',
@@ -315,7 +319,10 @@ export class AlertsApplierService extends Context.Service<AlertsApplierService, 
           const tell = n.phase === 'alert' ? readings.find((r) => r.key === n.key)?.tell : undefined;
           if (tell) tells.push([n.kind, tell]);
         }
+        for (const tell of tellsAgain(file, readings, notices)) tells.push(['storage', tell]);
         host.store.dump('alerts.json', file);
+        // space freed in the pool only reaches the disk under it once it is trimmed
+        if (notices.some((n) => n.kind === 'storage')) yield* Effect.promise(() => startUnit(host.run, TRIM_UNIT));
         for (const [kind, tell] of tells) yield* tellAgents(file, kind, tell);
         if (tells.length) host.store.dump('alerts.json', file);
         if (failed.length)

@@ -45,6 +45,7 @@ export interface Reading {
   quiet?: boolean; // its alert is not urgent, and its recovery is not worth a push
   silent?: boolean; // shown in the hub, never pushed
   tell?: Tell; // agents told in their T3 when it alerts
+  pct?: number; // how full, for what is told again as it fills further
 }
 
 export interface AlertsFile {
@@ -55,6 +56,7 @@ export interface AlertsFile {
   memguard: { offset: number; seen: Record<string, number>; recent: Record<string, number[]> };
   watchdog: { seen: number | null }; // the newest firing already reported (epoch ms)
   names: Record<string, Who>; // by container, worked out when its incident started, kept while it is open
+  told: Record<string, number>; // how full each open storage incident was at its lowest since its agents were last told
   chats: Record<string, string>; // the T3 chat a notice started, by `<agent>:<alert kind>`: later notices of its kind go there while it is open
 }
 
@@ -69,6 +71,7 @@ export function loadFile(raw: unknown): AlertsFile {
     watchdog: file?.watchdog ?? { seen: null },
     names: file?.names ?? {},
     chats: file?.chats ?? {},
+    told: file?.told ?? {},
   };
 }
 
@@ -513,6 +516,7 @@ export function watchdogReadings(text: string | null, file: AlertsFile, at = now
 }
 
 export const HOST_AGENT = 'host agent'; // the host agent among the agents told (an agent's id has no space)
+const TELL_AGAIN = 3; // points
 const FREE = 'Free space (sudo agentctl storage clean) or raise [storage] budget.';
 const CLEAN_NOW =
   "You have the owner's permission to start deleting right away, without asking. First: your own scratch, build caches, finished worktrees, test temp folders, and Docker build cache and unused images you made. " +
@@ -531,7 +535,7 @@ function levels(file: AlertsFile, key: string, pct: number, warn: Said, block: O
   const blockKey = `${key}:block`;
   const blocked = past(file, blockKey, pct, disk.BLOCK_AT);
   return [
-    { key, kind: 'storage', event: past(file, key, pct, disk.WARN_AT), ...warn },
+    { key, kind: 'storage', event: past(file, key, pct, disk.WARN_AT), pct, ...warn },
     {
       key: blockKey,
       kind: 'storage',
@@ -549,6 +553,24 @@ export function oneCrossing(file: AlertsFile, notices: AlertNotice[]): AlertNoti
   const drop = new Set(notices.filter((n) => n.phase === 'alert' && alerted.has(`${n.key}:block`)).map((n) => n.id));
   file.notices = file.notices.filter((n) => !drop.has(n.id));
   return notices.filter((n) => !drop.has(n.id));
+}
+
+// What to tell again: storage still past its warning and TELL_AGAIN points fuller than when its agents were last told.
+export function tellsAgain(file: AlertsFile, readings: readonly Reading[], notices: readonly AlertNotice[]): Tell[] {
+  const alerted = new Set(notices.filter((n) => n.phase === 'alert').map((n) => n.key));
+  const out: Tell[] = [];
+  for (const { key, pct, tell } of readings) {
+    if (pct === undefined || !tell) continue;
+    const last = file.told[key];
+    if (!file.machines[key]) delete file.told[key];
+    else if (alerted.has(key) || alerted.has(`${key}:block`) || last === undefined) file.told[key] = pct;
+    else if (pct - last < TELL_AGAIN) file.told[key] = Math.min(last, pct);
+    else {
+      file.told[key] = pct;
+      out.push(tell);
+    }
+  }
+  return out;
 }
 
 // The WSL disk filling (the pool's image, Docker's store and the OS share it): the same two levels as the budget.
@@ -641,8 +663,9 @@ export function fills(scan: Usage['scan'], agents: readonly string[], n = 3): st
     .join(', ');
 }
 
-// An agent's share (the agents' part of the budget on a shared pool, its owner's own disk otherwise).
-export function shareReadings(s: Share, scan: Usage['scan'], file: AlertsFile): Reading[] {
+// An agent's share (the agents' part of the budget on a shared pool, its owner's own disk otherwise); `told`: its agents,
+// and the host agent for the shared pool.
+export function shareReadings(s: Share, scan: Usage['scan'], file: AlertsFile, told: string[]): Reading[] {
   const pct = Math.round((100 * s.used) / s.size);
   const left = disk.gb(Math.max(0, s.size - s.used));
   const most = fills(scan, s.agents);
@@ -655,9 +678,9 @@ export function shareReadings(s: Share, scan: Usage['scan'], file: AlertsFile): 
       alert: { title: `${s.label} is ${pct}% full`, body: `${left} left.${what}` },
       recovered: { title: `${s.label} back to ${pct}%`, body: `${left} free.` },
       tell: {
-        agents: s.agents,
+        agents: told,
         title: `${s.label} is ${pct}% full: free space`,
-        text: `Notice from agentlab: this agent's storage is ${pct}% full (${left} left). ${CLEAN_NOW}`,
+        text: `Notice from agentlab: ${s.label.toLowerCase()} is ${pct}% full (${left} left). ${CLEAN_NOW}`,
       },
     },
     {
@@ -666,10 +689,10 @@ export function shareReadings(s: Share, scan: Usage['scan'], file: AlertsFile): 
         body: `Only ${left} left. New builds and heavy jobs of its agents are blocked until space is freed.${what}`,
       },
       tell: {
-        agents: s.agents,
+        agents: told,
         title: `${s.label} is ${pct}% full: free space`,
         text:
-          `Notice from agentlab: this agent's storage is ${pct}% full (${left} left), so new builds, installs and ` +
+          `Notice from agentlab: ${s.label.toLowerCase()} is ${pct}% full (${left} left), so new builds, installs and ` +
           `test runs are refused until space is freed. ${CLEAN_NOW}`,
       },
     },
@@ -697,7 +720,8 @@ export function storageReadings(
   const seen = new Set<string>();
   for (const s of shares) {
     seen.add(`storage:${s.key}`).add(`storage:${s.key}:block`);
-    out.push(...shareReadings(s, usage?.scan, file));
+    const told = hostAgent && cluster.storage.mode !== 'per-person' ? [...s.agents, HOST_AGENT] : s.agents;
+    out.push(...shareReadings(s, usage?.scan, file, told));
   }
   const gone = { title: '', body: '' };
   for (const key of open(file, 'storage')) {
