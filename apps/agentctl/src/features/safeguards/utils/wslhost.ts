@@ -38,13 +38,14 @@ const TRIGGERS: Record<string, string> = {
 
 // The watchdog's states, as watchdog.ps1 names them (it is PowerShell, so this is its written-down machine).
 export const WATCHDOG = machine('WSL watchdog', {
-  ok: ['missing'],
-  missing: ['ok', 'restarting'], // missing(n) -> missing(n + 1) keeps the state and counts
-  restarting: ['recovered', 'missing'], // missing: it froze again before it answered once
-  recovered: ['ok', 'missing'],
+  ok: ['missing', 'blocked'],
+  missing: ['ok', 'restarting', 'blocked'], // missing(n) -> missing(n + 1) keeps the state and counts
+  restarting: ['recovered', 'missing', 'blocked'], // missing: it froze again before it answered once
+  recovered: ['ok', 'missing', 'blocked'],
+  blocked: ['ok', 'missing'], // only new sessions fail; missing: the distro stopped beating too
 });
 export type WatchdogState = (typeof WATCHDOG.states)[number];
-export const WATCHDOG_ACTIONS = ['restart', 'recovered', 'boot-task-started'] as const;
+export const WATCHDOG_ACTIONS = ['restart', 'recovered', 'boot-task-started', 'blocked'] as const;
 export type WatchdogAction = (typeof WATCHDOG_ACTIONS)[number];
 
 export interface WatchdogEvent {

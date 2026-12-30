@@ -5,11 +5,15 @@
 #   missing     it missed $misses probes in a row (1 to $Limit - 1); a probe waits 60 s for an answer
 #   restarting  it missed $Limit: wsl --shutdown (the WSL service is stopped if that hangs), the boot task restarts it
 #   recovered   the first answer after restarting; the next answer is ok
+#   blocked     a probe was missed but the distro runs: only new sessions fail, so it is never restarted for that
 # A probe while the distro is not running counts as nothing: bringing it back is the boot task's job.
+# A miss counts only when boot.beat stands still too: the boot task's open session prints into it every 5 s, which
+# needs no new connection into WSL (a probe needs one, and fragmented memory alone refuses it).
 # Every firing appends one JSON line {at, kind: 'watchdog', action, reason} to watchdog.jsonl in $Dir (action restart,
-# recovered or boot-task-started); the host reads it after boot to alert the owner once per firing. Log: watchdog.log.
-# Every run writes what it saw to watchdog.last: "<UTC time> <answered | stopped | failed N | no answer ... |
-# boot task disabled | boot task started>", so a quiet run is told apart from one that never probed.
+# recovered, boot-task-started or blocked, once per blocked spell); the host reads it to alert the owner once per line.
+# Log: watchdog.log. Every run writes what it saw to watchdog.last: "<UTC time> <answered | stopped | failed N |
+# no answer ... (with '; WSL runs, not restarting' when it does) | boot task disabled | boot task started>", so a quiet
+# run is told apart from one that never probed.
 $ErrorActionPreference = 'Continue'
 $env:WSL_UTF8 = 1
 $wsl = Join-Path $env:SystemRoot 'System32\wsl.exe'
@@ -29,11 +33,25 @@ function Fired($action, $reason) {
 function Save($state, $misses) { Set-Content $stateFile "$state $misses" }
 function Saw($what) { Set-Content (Join-Path $Dir 'watchdog.last') "$((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')) $what" }
 
+function Get-BeatLength {
+    try { $f = [IO.File]::Open((Join-Path $Dir 'boot.beat'), 'Open', 'Read', 'ReadWrite') } catch { return -1 }
+    try { return $f.Length } finally { $f.Close() }
+}
+# Whether boot.beat grows: waits up to 20 s for its next line.
+function Test-Beat {
+    $first = Get-BeatLength
+    for ($i = 0; $first -ge 0 -and $i -lt 10; $i++) {
+        Start-Sleep 2
+        if ((Get-BeatLength) -gt $first) { return $true }
+    }
+    return $false
+}
+
 $state = 'ok'
 $misses = 0
 if (Test-Path $stateFile) {
     $saved = "$(Get-Content $stateFile -Raw)".Trim() -split '\s+'
-    if ($saved[0] -in @('ok', 'missing', 'restarting', 'recovered')) { $state = $saved[0]; $misses = [int]$saved[1] }
+    if ($saved[0] -in @('ok', 'missing', 'restarting', 'recovered', 'blocked')) { $state = $saved[0]; $misses = [int]$saved[1] }
 }
 
 $boot = Get-ScheduledTask -TaskPath $TaskPath -TaskName $BootTask -ErrorAction SilentlyContinue
@@ -68,7 +86,19 @@ if ($answer -eq 'answered') {
     }
     elseif ($state -ne 'ok') {
         if ($state -eq 'missing') { Log "WSL answers again after $misses missed probes" }
+        if ($state -eq 'blocked') { Log 'WSL takes new sessions again' }
         Save 'ok' 0
+    }
+    exit 0
+}
+
+if (Test-Beat) {
+    Saw "$answer; WSL runs, not restarting"
+    if ($state -ne 'blocked') {
+        $reason = "Nothing to do: WSL is running and was not restarted, only a new session into it failed ($answer)"
+        Log $reason
+        Save 'blocked' 0
+        Fired 'blocked' $reason
     }
     exit 0
 }

@@ -137,11 +137,12 @@ export class DoctorSafeguardsService extends Context.Service<DoctorSafeguardsSer
           `${guards.AUTOHEAL}.timer restarts containers unhealthy for ${guards.FAILED_CHECKS} checks`,
           'agentctl apply',
         );
+        const wsl = yield* probe.isWsl;
         c.add(
           'memguard',
           (yield* probe.active(`${memguard.MEMGUARD}.service`)) &&
             (yield* probe.read(guards.files.memguardScript)) === memguard.memguardScript() &&
-            (yield* probe.read(guards.files.memguardService)) === memguard.memguardService(cfg),
+            (yield* probe.read(guards.files.memguardService)) === memguard.memguardService(cfg, wsl),
           `${memguard.MEMGUARD}.service runs with agentlab's settings (ends a runaway job in an agent)`,
           'agentctl apply',
         );
@@ -156,7 +157,7 @@ export class DoctorSafeguardsService extends Context.Service<DoctorSafeguardsSer
         yield* sliceCpu(cfg, c);
         yield* zram(c);
         yield* diskGuards(cfg, c);
-        if (yield* probe.isWsl) {
+        if (wsl) {
           yield* cacheTrim(c);
           return; // the Windows freeze watchdog covers a WSL host
         }

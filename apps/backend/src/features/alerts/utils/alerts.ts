@@ -448,12 +448,14 @@ export function servicesReadings(
 }
 
 // The Windows watchdog's watchdog.jsonl: {"at": "<UTC ISO>", "kind": "watchdog", "action": "restart", "reason": "WSL did
-// not answer 3 probes in a row (about 6 minutes): ..."}; only restarts are firings, a half-written line is skipped.
+// not answer 3 probes in a row (about 6 minutes): ..."}; restarts and blocked spells (WSL runs but takes no new session)
+// are firings, a half-written line is skipped.
 const MINUTES = /about (\d+) minutes/;
 
 export interface Firing {
   at: number; // epoch ms
   minutes: number | null;
+  blocked: boolean;
 }
 
 export function firings(text: string): Firing[] {
@@ -467,10 +469,10 @@ export function firings(text: string): Firing[] {
     }
     if (typeof e !== 'object' || e === null) continue;
     const { kind, action, at, reason } = e as Record<string, unknown>;
-    if (kind !== 'watchdog' || action !== 'restart' || typeof at !== 'string') continue;
+    if (kind !== 'watchdog' || (action !== 'restart' && action !== 'blocked') || typeof at !== 'string') continue;
     const when = new Date(at).getTime();
     const m = typeof reason === 'string' ? MINUTES.exec(reason) : null;
-    if (Number.isFinite(when)) out.push({ at: when, minutes: m ? Number(m[1]) : null });
+    if (Number.isFinite(when)) out.push({ at: when, minutes: m ? Number(m[1]) : null, blocked: action === 'blocked' });
   }
   return out;
 }
@@ -486,16 +488,26 @@ export function watchdogReadings(text: string | null, file: AlertsFile, at = now
   const last = recent.at(-1);
   if (last) file.watchdog.seen = last.at;
   else file.watchdog.seen ??= seen;
-  const texts = {
-    alert: {
-      title: 'The host froze and was restarted',
-      body:
-        `It stopped answering for about ${last?.minutes ?? '?'} minutes; the watchdog restarted it at ` +
-        `${last ? clock(last.at) : '?'}${recent.length > 1 ? ` (${recent.length} times since the last report)` : ''}. ` +
-        'Everything is back up.',
-    },
-    recovered: { title: 'The host is back', body: '' },
-  };
+  // a restart matters more than a blocked spell seen in the same look
+  const restarts = recent.filter((f) => !f.blocked);
+  const restart = restarts.at(-1);
+  const alert =
+    !restart && last
+      ? {
+          title: 'Nothing to do: WSL is running',
+          body:
+            `At ${clock(last.at)} Windows could not open a new session into it, so it was not restarted: chats and ` +
+            'services keep running, and memory is freed on its own. Only if new WSL terminals still fail after ' +
+            '30 minutes, run wsl --shutdown in PowerShell when it suits you.',
+        }
+      : {
+          title: 'The host froze and was restarted',
+          body:
+            `It stopped answering for about ${restart?.minutes ?? '?'} minutes; the watchdog restarted it at ` +
+            `${restart ? clock(restart.at) : '?'}${restarts.length > 1 ? ` (${restarts.length} times since the last report)` : ''}. ` +
+            'Everything is back up.',
+        };
+  const texts = { alert, recovered: { title: 'The host is back', body: '' } };
   if (last) return [{ key: 'watchdog', kind: 'watchdog', event: 'fire', ...texts }];
   return file.machines['watchdog'] ? [{ key: 'watchdog', kind: 'watchdog', event: 'good', ...texts }] : [];
 }

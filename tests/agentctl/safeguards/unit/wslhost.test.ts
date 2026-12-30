@@ -439,6 +439,16 @@ describe("the distro's disk: capped at the budget, compacted by the boot task", 
     expect(text).toContain('Log "FAIL: resizing failed (code $LASTEXITCODE), starting it as it is:');
   });
 
+  test('the watchdog restarts only a WSL whose keepalive stopped writing its beat too', () => {
+    const beat = "-RedirectStandardOutput (Join-Path $Dir 'boot.beat')";
+    expect(boot()).toContain(beat);
+    const text = readFileSync(join(REPO, 'host', 'wsl', 'watchdog.ps1'), 'utf8');
+    expect(text).toContain("(Join-Path $Dir 'boot.beat')");
+    // asked before a miss is counted
+    expect(text.indexOf('if (Test-Beat)')).toBeLessThan(text.indexOf('$misses + 1'));
+    expect(wslhost.watchdogState('blocked 0')).toEqual({ state: 'blocked', misses: 0 });
+  });
+
   test('a compaction trims, shuts WSL down, compacts, records the result and starts it all again', () => {
     const text = boot();
     const compact = text.slice(text.indexOf('function Compress-DistroDisk'));

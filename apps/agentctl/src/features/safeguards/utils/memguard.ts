@@ -14,7 +14,10 @@ export function memguardScript(): string {
   return script;
 }
 
-export function memguardService(cfg: { data: string; limits: Pick<Cluster['limits'], 'job_memory'> }): string {
+export function memguardService(
+  cfg: { data: string; limits: Pick<Cluster['limits'], 'job_memory'> },
+  wsl: boolean,
+): string {
   const job = cfg.limits.job_memory;
   return [
     '# agentlab: written by agentctl apply.',
@@ -25,6 +28,8 @@ export function memguardService(cfg: { data: string; limits: Pick<Cluster['limit
     `ExecStopPost=/usr/local/sbin/${MEMGUARD} --restore`,
     `Environment=JOB_MEMORY=${job === 'auto' || job === '0' ? job : sizeBytes(job)}`,
     `Environment=KILL_LOG=${memguardLog(cfg)}`,
+    // Windows' connections into WSL each need a free 512 KiB block
+    ...(wsl ? ['Environment=COMPACT_FILE=/proc/sys/vm/compact_memory'] : []),
     `RuntimeDirectory=${MEMGUARD}`,
     'RuntimeDirectoryPreserve=yes', // a restart must still find a limit it left raised
     'Restart=always',

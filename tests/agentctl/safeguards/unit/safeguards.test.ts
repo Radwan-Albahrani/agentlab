@@ -214,13 +214,16 @@ test('apply replaces the hand-made memory guard with its own unit: never an OOM 
   writeFileSync(files.handMemguardService, '[Service]\n');
   writeFileSync(files.handMemguardScript, '#!/bin/bash\n');
   const limits = { ...resolve().limits, job_memory: '6g' };
-  await Effect.runPromise(service.ensureMemguard({ ...resolve(), limits }, plan(false)));
+  await Effect.runPromise(service.ensureMemguard({ ...resolve(), limits }, plan(false), true));
   expect(existsSync(files.handMemguardService)).toBe(false);
   expect(existsSync(files.handMemguardScript)).toBe(false);
   expect(readFileSync(files.memguardScript, 'utf8')).toBe(memguard.memguardScript());
   const unit = readFileSync(files.memguardService, 'utf8');
   expect(unit).toContain('OOMScoreAdjust=-1000');
   expect(unit).toContain(`Environment=JOB_MEMORY=${6 * 1024 ** 3}\n`);
+  // only a WSL host compacts memory for Windows' connections
+  expect(unit).toContain('Environment=COMPACT_FILE=/proc/sys/vm/compact_memory\n');
+  expect(memguard.memguardService(resolve(), false)).not.toContain('COMPACT_FILE');
   expect(unit).toContain('ExecStopPost=/usr/local/sbin/agentlab-memguard --restore');
   expect(calls).toEqual([
     ['systemctl', 'disable', '--now', 'homelab-memguard.service'],
@@ -408,7 +411,7 @@ test('doctor checks each safeguard and the nightly backups', async () => {
   const seen: Record<string, string> = {
     [guards.files.script]: guards.script(c),
     [guards.files.memguardScript]: memguard.memguardScript(),
-    [guards.files.memguardService]: memguard.memguardService(c),
+    [guards.files.memguardService]: memguard.memguardService(c, false),
     [guards.files.journald]: guards.journald(),
     [guards.files.dockerDaemon]: guards.daemonJson('{}', '8GB') ?? '',
     [guards.files.fstrimLog]: `${Math.floor(Date.now() / 1000)} ok; /: 1 GiB trimmed\n`,

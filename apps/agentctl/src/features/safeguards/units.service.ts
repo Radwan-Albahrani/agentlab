@@ -58,7 +58,7 @@ export interface SafeguardsUnits {
   // the paths fstrim's script trims: the root, every mounted disk of agentlab's, the host agent's folder
   readonly trimPaths: (cfg: Cluster) => Effect.Effect<string[], Failure>;
   readonly ensureAutoheal: (cfg: Pick<Cluster, 'data'>, plan: Plan) => Effect.Effect<void, Failure>;
-  readonly ensureMemguard: (cfg: Cluster, plan: Plan) => Effect.Effect<void, Failure>;
+  readonly ensureMemguard: (cfg: Cluster, plan: Plan, wsl: boolean) => Effect.Effect<void, Failure>;
   readonly ensureZram: (plan: Plan, wsl: boolean) => Effect.Effect<void, Failure>;
   readonly ensureCacheTrim: (plan: Plan, wsl: boolean) => Effect.Effect<void, Failure>;
   readonly ensureReserve: (plan: Plan) => Effect.Effect<void, Failure>;
@@ -156,7 +156,7 @@ export class SafeguardsUnitsService extends Context.Service<SafeguardsUnitsServi
         ],
       );
 
-    const ensureMemguard = (cfg: Cluster, plan: Plan): Effect.Effect<void, Failure> =>
+    const ensureMemguard = (cfg: Cluster, plan: Plan, wsl: boolean): Effect.Effect<void, Failure> =>
       ensureUnits(
         plan,
         `${MEMGUARD}.service`,
@@ -167,7 +167,7 @@ export class SafeguardsUnitsService extends Context.Service<SafeguardsUnitsServi
         },
         [
           [files.memguardScript, memguardScript(), 0o755, 'ends a runaway job before it stalls the server'],
-          [files.memguardService, memguardService(cfg), 0o644, 'runs the script, never an OOM target'],
+          [files.memguardService, memguardService(cfg, wsl), 0o644, 'runs the script, never an OOM target'],
         ],
       );
 
@@ -371,7 +371,7 @@ export class SafeguardsUnitsService extends Context.Service<SafeguardsUnitsServi
     const ensure = (cfg: Cluster, plan: Plan, wsl: boolean): Effect.Effect<void, Failure> =>
       Effect.gen(function* ensuring() {
         yield* ensureAutoheal(cfg, plan);
-        yield* ensureMemguard(cfg, plan);
+        yield* ensureMemguard(cfg, plan, wsl);
         yield* ensureReserve(plan);
         yield* ensureSliceWeight(plan);
         yield* ensureWatchdog(plan, wsl);

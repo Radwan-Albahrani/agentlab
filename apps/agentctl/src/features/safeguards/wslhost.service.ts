@@ -232,7 +232,7 @@ export class SafeguardsWslhostService extends Context.Service<SafeguardsWslhostS
             }),
           );
         }
-        for (const file of ['boot.ps1', 'watchdog.ps1', 'watchdog.state', 'boot.up', 'compact.request']) {
+        for (const file of ['boot.ps1', 'watchdog.ps1', 'watchdog.state', 'boot.up', 'boot.beat', 'compact.request']) {
           const path = yield* linux(`${WINDOWS_DATA}\\${file}`);
           if (!(yield* util.exists(path))) continue;
           yield* plan.change(

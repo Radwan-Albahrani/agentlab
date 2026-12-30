@@ -1,7 +1,7 @@
 // The memory guard (memguard.sh) over a fake /proc and cgroup tree: the script is sourced, with `kill` and `nap`
 // replaced, so nothing is ever signalled and nothing waits.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -296,6 +296,47 @@ describe('stalls', () => {
     addProcess({ pid: 20, sid: 20, gb: 2 }, 'agentlab-host-agent.service');
     expect(signalled(run('tick; tick; tick'))).toEqual(['kill -TERM 20']);
     expect(records()).toMatchObject([{ why: 'host', cgroup: 'agentlab-host-agent.service' }]);
+  });
+});
+
+describe('compacting on WSL', () => {
+  const compactFile = (): string => join(root, 'compact_memory');
+  const wsl = (): Record<string, string> => ({ COMPACT_FILE: compactFile() });
+  // free blocks of order 0 to 10 per zone, as /proc/buddyinfo lists them
+  const buddy = (dma32: number[], normal: number[], dma: number[] = []): void => {
+    const line = (zone: string, free: number[]): string =>
+      `Node 0, zone ${zone.padStart(8)} ${free.map((n) => String(n).padStart(6)).join(' ')}\n`;
+    const zones = [line('DMA', dma), line('DMA32', dma32), line('Normal', normal)];
+    writeFileSync(join(proc(), 'buddyinfo'), zones.join(''));
+  };
+  const zeros = [0, 0, 0, 0, 0, 0, 0];
+  const compacted = (): boolean => existsSync(compactFile());
+
+  test('counts the 512 KiB blocks of DMA32 and Normal, a larger block as several', () => {
+    buddy([9, 9, 9, 9, 9, 9, 9, 1, 1, 1, 1], [...zeros, 2, 0, 0, 3], [...zeros, 100]);
+    expect(run('free_blocks; echo "$blocks"').trim()).toBe(String(1 + 2 + 4 + 8 + 2 + 3 * 8));
+  });
+
+  test('compacts below the floor, says what it gained, and waits out the cool-down', () => {
+    buddy([99999, ...zeros.slice(1), 3], [99999, ...zeros.slice(1), 2]);
+    const out = run('compact_if_fragmented; wait; compact_if_fragmented; wait', wsl());
+    expect(out.trim().split('\n')).toEqual(['compacted memory: 5 -> 5 free 512 KiB blocks (floor 64)']);
+    expect(readFileSync(compactFile(), 'utf8')).toBe('1\n');
+  });
+
+  test('tries again once the cool-down is over', () => {
+    buddy(zeros, zeros);
+    const out = run('compact_if_fragmented; wait; SECONDS=$((SECONDS + 121)); compact_if_fragmented; wait', wsl());
+    expect(out.trim().split('\n')).toHaveLength(2);
+  });
+
+  test('leaves memory alone with enough such blocks, off WSL, or without buddyinfo', () => {
+    run('compact_if_fragmented; wait', wsl());
+    buddy(zeros, [...zeros, 0, 0, 0, 8]);
+    run('compact_if_fragmented; wait', wsl());
+    buddy(zeros, zeros);
+    run('compact_if_fragmented; wait');
+    expect(compacted()).toBe(false);
   });
 });
 

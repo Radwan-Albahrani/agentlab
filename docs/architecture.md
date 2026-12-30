@@ -2080,8 +2080,11 @@ an update) can take the host's other services down with it. Every safeguard belo
   it finds in `/proc/swaps`, its size, algorithm and what it holds, and fails when the swap is off or not ours.
 - On WSL the same script sets `vm.min_free_kbytes` to a thirty-second of the RAM, at most 512 MiB. Every connection
   Windows opens into WSL needs a free 512 KiB block; with the kernel's default (45 MiB) a full file cache leaves none,
-  `wsl.exe` times out, and after three misses the Windows watchdog restarts WSL. `vm.watermark_scale_factor=200`
+  `wsl.exe` times out although everything inside runs. `vm.watermark_scale_factor=200`
   and `vm.compaction_proactiveness=90` keep free memory in blocks that large: the reserve alone splits into small ones.
+  Under load that isn't enough, so on WSL the memory guard (below) also reads `/proc/buddyinfo` every 5 s and, under 64
+  free 512 KiB blocks in the DMA32 and Normal zones (a session takes a few), writes `vm.compact_memory` in the
+  background, at most once per 120 s, logging one line with the count before and after.
 - Heavy checks (full test suites, the browser suite) run on CI, not on the serving machine.
 
 **Before the kernel's OOM killer.** earlyoom (`/etc/default/earlyoom`, agentctl's) ends a runaway at 8%
@@ -2270,10 +2273,10 @@ it again) and apply once more, or apply from a WSL terminal opened as administra
 Windows user (Modify for non-admin writes): the boot task runs these scripts elevated, so whoever can edit them could
 take admin rights.
 
-| Task                | What                                                                                                                                                                                                                                                                                                                                            |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `agentlab-boot`     | at startup: attaches `[wsl] vhds` (`wsl --mount --vhd --bare`), starts the distro, mounts and checks `[wsl] mounts`, then holds the distro up (`sleep infinity`). Whenever WSL goes down it does it all again (backing off to 5 min while it keeps failing). `boot.up` holds the time its keepalive started; log `boot.log`                     |
-| `agentlab-watchdog` | every 2 min (`[wsl] watchdog`): probes `wsl -d <distro> -u root --exec /bin/true` with a 60 s timeout; 3 misses in a row run `wsl --shutdown` (stopping the WSL service if that hangs) and the boot task brings everything back. It restarts a stopped boot task and leaves a disabled one alone (WSL kept down on purpose). Log `watchdog.log` |
+| Task                | What                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agentlab-boot`     | at startup: attaches `[wsl] vhds` (`wsl --mount --vhd --bare`), starts the distro, mounts and checks `[wsl] mounts`, then holds the distro up (a session printing a line into `boot.beat` every 5 s). Whenever WSL goes down it does it all again (backing off to 5 min while it keeps failing). `boot.up` holds the time its keepalive started; log `boot.log`                                                       |
+| `agentlab-watchdog` | every 2 min (`[wsl] watchdog`): probes `wsl -d <distro> -u root --exec /bin/true` with a 60 s timeout; a missed probe counts only if `boot.beat` also stands still for 20 s; 3 misses in a row run `wsl --shutdown` (stopping the WSL service if that hangs) and the boot task brings everything back. It restarts a stopped boot task and leaves a disabled one alone (WSL kept down on purpose). Log `watchdog.log` |
 
 **The WSL disk is capped**, so a leak can never fill the Windows drive: at `[storage] budget` plus `[wsl]
 disk_headroom` (default `20G`: the OS and Docker's shared store, such as a media stack). Resizing needs the distro
@@ -2301,15 +2304,24 @@ The watchdog's states (PowerShell, so not XState; `wslhost.ts`'s `WATCHDOG` mach
 | `missing`    | `misses` probes in a row went unanswered (1-2)      | `ok` on an answer, `restarting` at 3                          |
 | `restarting` | it ran `wsl --shutdown`; the boot task restarts WSL | `recovered` on an answer, `missing` if it freezes again first |
 | `recovered`  | the first answer after a restart                    | `ok` on the next answer, `missing` on a miss                  |
+| `blocked`    | a probe went unanswered but `boot.beat` still grows | `ok` on an answer, `missing` once the beat stops too          |
 
-A probe while the distro isn't running counts as nothing (the boot task is bringing it back).
+Every state but `blocked` itself goes to `blocked` on such a miss. A probe while the distro isn't running counts as
+nothing (the boot task is bringing it back).
+
+**Frozen, or only shut to new sessions.** A new `wsl.exe` session needs a new Hyper-V socket, whose 512 KiB ring
+buffer fragmented memory can refuse while everything inside runs. The boot task's keepalive is a session opened
+earlier, so its beat needs no new socket, on any networking mode and with no port; a hung kernel stops it. The watchdog
+never restarts WSL while the beat grows. A new boot script takes effect when the boot task next starts; until then
+there is no beat and misses count as before.
 
 **Watchdog events.** Every firing appends one JSON line to `C:\ProgramData\agentlab\watchdog.jsonl`
 (`wslhost.WATCHDOG_EVENTS`, `/mnt/c/ProgramData/agentlab/watchdog.jsonl` from WSL), which survives the restart:
 `{"at": "2026-12-05T10:00:00Z", "kind": "watchdog", "action": "restart", "reason": "WSL did not answer 3 probes in a
 row (about 6 minutes): no answer within 60 s"}`. `at` is UTC; `action` is `restart` (entering `restarting`),
-`recovered` (entering `recovered`) or `boot-task-started` (the boot task had stopped, so nothing kept WSL up). The
-host reads the file after boot and alerts the owner (Bark) once per line it hasn't alerted yet;
+`recovered` (entering `recovered`), `boot-task-started` (the boot task had stopped, so nothing kept WSL up) or
+`blocked` (entering `blocked`, once per spell). The host reads the file and alerts the admins (Bark) once per `restart`
+or `blocked` line it hasn't alerted yet, the latter saying there is nothing to do;
 `wslhost.watchdogEvents` parses it, skipping a half-written last line.
 
 **Replacing hand-made tasks.** `[wsl] retire_tasks` lists a host's own Windows tasks that these replace. `apply`
