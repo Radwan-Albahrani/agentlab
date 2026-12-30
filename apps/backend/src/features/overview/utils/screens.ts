@@ -56,10 +56,11 @@ export async function nav(v: View): Promise<Json> {
   const items = snapshot.containers.items;
   const profiles = shownProfiles(v.ctx);
   const comps = shownCompanions(v);
-  const [sums, docket, watchAsks] = await Promise.all([
+  const [sums, docket, watchAsks, offlineSince] = await Promise.all([
     v.services.agents.summaries(profiles),
     docketNeeds(v),
     ownWatchAsks(v),
+    v.services.net.offlineSince(),
   ]);
   const states = agentStates(snapshot, sums);
   const agents = profiles.map((p) => {
@@ -98,7 +99,7 @@ export async function nav(v: View): Promise<Json> {
     if (color) colors[p] = color;
   }
   return {
-    attention: count(v.ctx, comps, askingChats(v), snapshot.usage, docket, watchAsks),
+    attention: count(v.ctx, comps, askingChats(v), snapshot.usage, docket, watchAsks, offlineSince !== null),
     agents,
     colors,
     allAgents: shown(v.ctx, 'page.agents'),
@@ -151,11 +152,17 @@ export async function overview(v: View): Promise<Json> {
     out['converts'] = converts(v, snapshot.usage);
   }
   if (shown(v.ctx, 'overview.needs')) {
-    const [docket, failed, watches] = await Promise.all([docketNeeds(v), failedJobs(v, comps), ownWatches(v)]);
+    const [docket, failed, watches, offlineSince] = await Promise.all([
+      docketNeeds(v),
+      failedJobs(v, comps),
+      ownWatches(v),
+      v.services.net.offlineSince(),
+    ]);
     const who = person(v.ctx);
     const phone = who ? v.services.push.reregister(who) : null;
     const chats = askingChats(v);
-    out['needs'] = needs(v.ctx, { summaries: sums, comps, chats, snapshot, docket, failed, phone, watches });
+    const sources = { summaries: sums, comps, chats, snapshot, docket, failed, phone, watches, offlineSince };
+    out['needs'] = needs(v.ctx, sources);
     out['snoozed'] = v.services.inbox.snoozed(v.ctx.viewer.email); // the rows this person put off for later
   }
   if (shown(v.ctx, 'overview.activity')) out['activity'] = feed(v, comps, snapshot, 40).slice(0, 14);

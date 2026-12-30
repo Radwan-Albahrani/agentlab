@@ -15,6 +15,7 @@ import { flakeWords, type Usage } from '@agentlab/core/host';
 import { gb } from '@agentlab/core/storage';
 import type { JobView } from '@agentlab/core/jobs';
 import type { NeedActor, NeedBadge } from '@agentlab/core/inbox';
+import { OFFLINE_NEED } from '@agentlab/core/inbox-rules';
 import type { NeedKind, WatchView } from '@agentlab/core/watch';
 import type { DecisionRow } from '@agentlab/platform/companion';
 import { finished, healthy, stackLabel, uptime } from '@/core/utils/stacks.ts';
@@ -186,7 +187,8 @@ function withDecisions(need: Need, decisions: DecisionRow[], faces: Map<string, 
   return need;
 }
 
-function* companionNeeds(ctx: Ctx, comps: Companion[]): Generator<Need> {
+// `offline`: a companion cut off from its chat apps is then the internet's line, not one of its own.
+function* companionNeeds(ctx: Ctx, comps: Companion[], offline: boolean): Generator<Need> {
   for (const c of comps) {
     const nice = c.display;
     const about = companionKey(c.name);
@@ -196,7 +198,7 @@ function* companionNeeds(ctx: Ctx, comps: Companion[]): Generator<Need> {
       const why = `Its ${app} ${made} or secrets are missing. Your agent can set it up: ask it in T3.`;
       const settings = link('Secrets', `${c.url}#secrets`, 'key');
       yield item(about, 'info', 'bot', `${nice} is not set up yet`, why, [settings], { to: settings.href });
-    } else if (down(c)) {
+    } else if (down(c) && !offline) {
       const apps = c.apps.filter((a) => isDownish(a.state)).map((a) => a.name);
       const where = c.state === 'offline' ? 'offline' : `disconnected from ${apps.join(' and ') || app}`;
       const restart = post('Restart', `/api/companions/${c.name}/restart`, 'power');
@@ -932,12 +934,21 @@ export interface NeedSources {
   failed: FailedJobs;
   phone: Reregister | null;
   watches: Map<string, WatchView[]>; // the viewer's own agents' PR watches
+  offlineSince?: number | null; // since when this machine has had no internet
+}
+
+// The one line an outage is: nothing to press, nothing counted, gone once the internet is back.
+function* internet(since: number | null | undefined): Generator<Need> {
+  if (!since) return;
+  const why = 'Everything waits and goes on by itself.';
+  yield item('overview.needs', 'warn', 'alert', 'No internet', why, [], { key: OFFLINE_NEED, since });
 }
 
 export function needs(ctx: Ctx, s: NeedSources): NeedItem[] {
   const all = [
+    ...internet(s.offlineSince),
     ...asking(s.chats),
-    ...companionNeeds(ctx, s.comps),
+    ...companionNeeds(ctx, s.comps, Boolean(s.offlineSince)),
     ...storage(ctx, s.snapshot.usage),
     ...watcher(s.snapshot),
     ...secretNeeds(s.snapshot),
@@ -970,9 +981,10 @@ export function count(
   usage: Usage | null,
   docket: DocketNeeds | null,
   watchAsks: Map<string, number>,
+  offline = false,
 ): number {
   const asks = comps.reduce((a, c) => a + waiting(ctx, c), 0) + [...chats.values()].reduce((a, [n]) => a + n, 0);
-  const downs = comps.filter(down).length;
+  const downs = offline ? 0 : comps.filter(down).length;
   const disks: [Disk | null | undefined, string][] = [[adminDisk(ctx, usage), 'storage.manage']];
   if (ctx.cluster.storage.mode !== 'shared')
     for (const [email, d] of peopleDisks(usage)) disks.push([d, `person.${email}`]);

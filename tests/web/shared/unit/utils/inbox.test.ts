@@ -135,3 +135,7 @@ test('the inbox has one count: unread rows per tab, not counting what is put off
   expect(rows.map((r) => r.need.title)).toEqual(['disk', 'mentioned', 'commented']);
   expect(unreadCounts(rows)).toEqual({ priority: 1, other: 1 });
 });
+
+test('the no-internet line is not a row of the inbox, so it is never unread', () => {
+  expect(inboxRows([need('No internet', { key: 'offline', count: 0 })], () => 'waiting')).toEqual([]);
+});

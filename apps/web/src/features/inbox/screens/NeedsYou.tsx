@@ -5,6 +5,7 @@ import { useNav, useOverview } from '@/shared/api/queries';
 import { useOpenT3 } from '@/shared/api/t3';
 import { isT3Link } from '@/shared/utils/t3';
 import type { NeedActor, NeedPost } from '@agentlab/core/inbox';
+import { OFFLINE_NEED } from '@agentlab/core/inbox-rules';
 import { Decide } from '@/features/tasks';
 import { VacationChips } from '@/features/companions';
 import { agoShort, timeOfDay } from '@/shared/utils/format';
@@ -338,6 +339,7 @@ export default function NeedsYou() {
   const [allLive, setAllLive] = useState(false);
   const short = wide ? 4 : 3; // how many the Working now strip shows before "Show all"
   const needs = overview.data?.needs ?? [];
+  const offline = needs.find((n) => n.key === OFFLINE_NEED);
   const snoozed = overview.data?.snoozed ?? {};
   const until = (r: InboxRow) => snoozed[rowKey(r)] ?? 0;
   const all = inboxRows(needs, decisions.stateOf);
@@ -424,6 +426,20 @@ export default function NeedsYou() {
   return (
     <Screen title="Needs you" status={status} menu={menu}>
       <VacationChips />
+      {offline && (
+        <Group>
+          <Row
+            icon={<GlyphTile icon={offline.icon} tone={offline.tone} />}
+            title={offline.title}
+            detail={<Wraps>{offline.detail}</Wraps>}
+            accessory={
+              <Text variant="footnote" tone="muted">
+                {agoShort(offline.since ?? now, now)}
+              </Text>
+            }
+          />
+        </Group>
+      )}
       {!overview.isPending && (
         <SegmentedControl
           stretch

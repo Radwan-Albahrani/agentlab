@@ -35,6 +35,7 @@ import {
   type Sent,
 } from '@agentlab/core/channels';
 import type { Logger } from '@agentlab/platform/log';
+import { online as isOnline } from '@agentlab/platform/io/online';
 import { every, after, type Timer } from '@agentlab/platform/io/time';
 import { withTimeout } from '@agentlab/platform/utils/timeout';
 import { makeFolder } from '@/core/files.ts';
@@ -71,6 +72,7 @@ import { route, type Incoming } from '@/features/channels/utils/routing.ts';
 export const WATCH_MS = 5_000; // how often the transport's connection is looked at
 export const DIRECTORY_EVERY = 12; // watches between looks at whether the directory changed (a minute)
 export const CONNECT_MS = 90_000; // a transport not up (nor waiting on the person) by then has dropped
+export const OFFLINE_MS = 5_000; // how often an offline machine is looked at again
 const FRESH_MS = 60_000; // contacts read this recently are not read again for the list
 const FRESHEN_WAIT_MS = 2_000; // how long the list waits for them
 
@@ -331,17 +333,37 @@ export class ChannelActor {
   }
 
   private scheduleRetry(): void {
-    this.retry?.cancel();
     const next = this.life.context.retries + 1;
-    this.retry = after(next > RETRY_CAP ? 0 : backoffMs(next), () => {
+    this.retryIn(next > RETRY_CAP ? 0 : backoffMs(next), false);
+    // with no internet there is nothing to back off from
+    void this.reach().then((up) => {
+      if (!up && this.retry && this.life.state === 'offline') this.retryIn(this.deps.offlineMs ?? OFFLINE_MS, true);
+    });
+  }
+
+  private reach(): Promise<boolean> {
+    return (this.deps.online ?? isOnline)();
+  }
+
+  // While the machine has no internet nothing counts as a try: it looks again soon and, once it is back, connects at
+  // once with its retries reset.
+  private retryIn(ms: number, waited: boolean): void {
+    this.retry?.cancel();
+    this.retry = after(ms, () => {
       this.retry = null;
-      if (this.life.state !== 'offline') return;
-      if (this.life.context.retries >= RETRY_CAP) {
-        this.move({ type: 'GIVE_UP' });
-        return;
-      }
-      this.move({ type: 'RETRY' });
-      void this.connect();
+      void this.reach().then((up) => {
+        if (this.stopping || this.life.state !== 'offline') return;
+        if (!up) {
+          this.retryIn(this.deps.offlineMs ?? OFFLINE_MS, true);
+          return;
+        }
+        if (waited) this.move({ type: 'RESTART' });
+        else if (this.life.context.retries >= RETRY_CAP) {
+          this.move({ type: 'GIVE_UP' });
+          return;
+        } else this.move({ type: 'RETRY' });
+        void this.connect();
+      });
     });
   }
 

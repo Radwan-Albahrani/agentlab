@@ -14,6 +14,7 @@ import {
   type Send,
 } from '@agentlab/core/channels';
 import { invoke } from '@agentlab/core';
+import { online as isOnline } from '@agentlab/platform/io/online';
 import { startThread } from '@agentlab/platform/io/thread';
 import type { Logger } from '@agentlab/platform/log';
 import { add, eventsOf, queueOf, type JobDef } from '@agentlab/platform/queue';
@@ -125,10 +126,13 @@ export class Outbox {
   private readonly waitMs: number; // how long a send may wait for the channel to take it
   private readonly queues = new Map<string, { q: Queue; events: QueueEvents; def: JobDef<typeof Outbound> }>();
 
-  constructor(conn: ConnectionOptions, companion: string, waitMs = SEND_WAIT_MS) {
+  private readonly online: () => Promise<boolean>;
+
+  constructor(conn: ConnectionOptions, companion: string, waitMs = SEND_WAIT_MS, online = isOnline) {
     this.conn = conn;
     this.companion = companion;
     this.waitMs = waitMs;
+    this.online = online;
   }
 
   private of(channel: string): { q: Queue; events: QueueEvents; def: JobDef<typeof Outbound> } {
@@ -151,10 +155,11 @@ export class Outbox {
   }
 
   // The send's result; a send still waiting for the channel after `waitMs` is taken back and refused. One the
-  // channel holds for its turn (the minute is full) is waited for, up to HOLD_MAX_MS and a try more.
+  // channel holds for its turn (the minute is full) is waited for, up to HOLD_MAX_MS and a try more; one the internet
+  // holds up is waited for however long it is down, and goes out once it is back.
   async result(channel: string, job: Job): Promise<Sent> {
     const { q, events } = this.of(channel);
-    const holdEnds = Date.now() + HOLD_MAX_MS + this.waitMs;
+    let holdEnds = Date.now() + HOLD_MAX_MS + this.waitMs;
     let round = 0;
     for (;;) {
       try {
@@ -163,6 +168,11 @@ export class Outbox {
         const state = await job.getState();
         if (state === 'failed')
           return { ts: null, thread: null, refused: `not sent: ${job.failedReason || String(error)}` };
+        if (!(await this.online())) {
+          holdEnds = Date.now() + HOLD_MAX_MS + this.waitMs; // the channel has its turn again once it is back
+          round = 0;
+          continue;
+        }
         if (Date.now() < holdEnds && (await this.holding(q, job, state))) continue;
         if (state === 'waiting' || state === 'delayed' || state === 'prioritized' || round > 0) {
           await job.remove().catch(() => undefined);

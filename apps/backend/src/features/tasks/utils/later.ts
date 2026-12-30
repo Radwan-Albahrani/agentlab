@@ -2,6 +2,7 @@
 // listener that posts to a chat app, a slow part of a button's handler. Durable or retried work is a queue job instead
 // (runner.ts).
 import * as background from '@agentlab/platform/chat/later';
+import { offline } from '@agentlab/platform/io/online';
 import { log } from './host.ts';
 import { ChannelAway, CHANNEL_CONNECT_MS } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
@@ -23,7 +24,7 @@ function touching(fn: () => unknown): () => Promise<unknown> {
 // Whether `error` is only the agent or a channel being away for a restart: no failure of the work that reached it, it
 // tries again on its next pass. Each has one state that says so once, at info, and gives up on a restart past its window.
 export async function away(error: unknown): Promise<boolean> {
-  return error instanceof ChannelAway || (await t3.restarting(error));
+  return error instanceof ChannelAway || (await t3.restarting(error)) || (await offline(error));
 }
 
 function whileAway(fn: () => unknown): () => Promise<void> {

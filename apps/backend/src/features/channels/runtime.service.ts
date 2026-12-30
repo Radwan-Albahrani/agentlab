@@ -27,6 +27,10 @@ export interface Runtime {
   open?: Opener;
   watchMs?: number;
   connectMs?: number;
+  // whether this machine has internet (@agentlab/platform/io/online unless a test says), and how often an offline
+  // channel looks for it
+  online?: () => Promise<boolean>;
+  offlineMs?: number;
   // an attached companion's send worker on a channel, kept while it is attached (none in tests that drive sends directly)
   worker?: (actor: ChannelActor, companion: string) => Worker;
 }

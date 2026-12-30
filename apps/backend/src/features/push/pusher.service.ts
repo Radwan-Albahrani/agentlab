@@ -49,7 +49,7 @@ export class PushPusherService extends Context.Service<PushPusherService, Pusher
             subscriptions,
             (sub) =>
               Effect.tryPromise({
-                try: () => background.webPush({ person, endpoint: sub.endpoint, case: key, message }),
+                try: () => background.webPush({ person, endpoint: sub.endpoint, case: key, message, waits: true }),
                 catch: (error) => new PushFailed({ message: whyOf(error) }),
               }),
             { discard: true },
@@ -66,6 +66,7 @@ export class PushPusherService extends Context.Service<PushPusherService, Pusher
             kind: 'ask',
             url: link(String(message['url'])),
             at: Date.now(),
+            waiting: key,
           });
           yield* Effect.tryPromise({
             try: () => background.bark(phone),

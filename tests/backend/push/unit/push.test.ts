@@ -1,6 +1,7 @@
 // Web push for what needs you (hub/tests/test_push.py): each person's own subscriptions, one notification per new case
 // (never the message), encrypted as RFC 8291 says and signed with the hub's VAPID key; and the queue's senders.
 import { beforeEach, describe, expect, test } from 'bun:test';
+import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { Effect, Layer } from 'effect';
 import { createDecipheriv, createECDH, createPublicKey, hkdfSync, verify } from 'node:crypto';
 import type { Senders } from '#backend/src/features/jobs/index.ts';
@@ -184,6 +185,18 @@ describe('web push', () => {
     expect(await refusal(sendWebPush(senders(gone), job))).toContain('gone');
     expect(t.hub.push.subscriptions('gone@example.com')).toEqual([]);
     expect(await sendWebPush(senders(gone), job)).toBe('the device unsubscribed');
+  });
+
+  test('a push held up until its case no longer waits is dropped; one that still does goes out', async () => {
+    const { sub } = browser();
+    Effect.runSync(t.hub.push.subscribe('admin@example.com', sub));
+    const job = { person: 'admin@example.com', endpoint: sub.endpoint, case: 'scout/t1', message: {}, waits: true };
+    const took = (() => Promise.resolve(new Response('', { status: 201 }))) as unknown as typeof fetch;
+    const gone = { ...senders(took), stillWaits: () => false };
+    const held = Date.now() - 30 * MINUTE_MS;
+    expect(await sendWebPush(gone, job, held)).toBe('no longer waiting');
+    expect(await sendWebPush(gone, job, Date.now())).toBe('sent');
+    expect(await sendWebPush({ ...gone, stillWaits: () => true }, job, held)).toBe('sent');
   });
 
   test('a push the service takes is sent; one it refuses is tried again', async () => {

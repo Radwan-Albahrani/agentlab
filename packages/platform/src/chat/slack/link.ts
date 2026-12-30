@@ -87,6 +87,19 @@ export function tickClient(secret: Secret): WebClient {
   });
 }
 
+// The bot's client for background reads of names: one try, a rate limit refused at once, a few calls at a time, so
+// they never retry for ever nor stand in the way of sends.
+export function readClient(secret: Secret): WebClient {
+  return new WebClient(secret.required('bot-token.txt'), {
+    ...apiOptions(secret),
+    logLevel: LogLevel.ERROR,
+    retryConfig: { retries: 0 },
+    rejectRateLimitedCalls: true,
+    maxRequestConcurrency: 4,
+    timeout: 10_000,
+  });
+}
+
 // The install's Web API base, when it isn't slack.com's (api-url.txt: GovSlack's https://slack-gov.com/api/).
 export function apiUrl(secret: Secret): string {
   return secret.optional(API_URL_FILE).trim();
@@ -94,9 +107,12 @@ export function apiUrl(secret: Secret): string {
 
 export const API_URL_FILE = 'api-url.txt';
 
-function apiOptions(secret: Secret): { slackApiUrl?: string } {
+// A call gives up within seconds (Slack's default goes on for half an hour): what matters is a job that tries again.
+const RETRIES = { retries: 3, factor: 2, minTimeout: 1_000 };
+
+function apiOptions(secret: Secret): { slackApiUrl?: string; retryConfig: typeof RETRIES } {
   const url = apiUrl(secret);
-  return url ? { slackApiUrl: url } : {};
+  return { retryConfig: RETRIES, ...(url ? { slackApiUrl: url } : {}) };
 }
 
 // The owner's own Web API client (user-token.txt), or null without one.
