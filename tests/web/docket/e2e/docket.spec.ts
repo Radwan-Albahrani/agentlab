@@ -921,7 +921,8 @@ for (const width of [390, 320])
         .getByRole('button', { name: /^Status/ })
         .first()
         .tap();
-      await expect(sheet.getByRole('button', { name: 'Backlog', exact: true })).toBeVisible();
+      // it starts below the screen, where it is still too
+      await expect(sheet.getByRole('button', { name: 'Backlog', exact: true })).toBeInViewport();
     };
     // its box once it rests
     const rested = async () => {

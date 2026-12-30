@@ -42,6 +42,7 @@ import {
   type Query,
   type Send,
   type Sent,
+  type Share,
 } from '@agentlab/core/channels';
 import type { Logger } from '../../log/index.ts';
 import { agentName } from '../limits.ts';
@@ -552,9 +553,18 @@ export class RemoteTransport implements Transport {
         ...look(opts),
         ...(opts.broadcast ? { broadcast: true } : {}),
         ...(opts.noteBelow ? { noteBelow: true } : {}),
+        ...(opts.share ? { share: this.downShare(opts.share) } : {}),
       },
     });
     return got.ts;
+  }
+
+  private downShare(share: Share): Share {
+    return share.kind === 'contact' && share.id ? { ...share, id: this.down(share.id) } : share;
+  }
+
+  async pin(channel: string, ts: string, days: number, replied: boolean): Promise<boolean> {
+    return Boolean((await this.sent({ op: 'pin', conversation: this.down(channel), ts, days, replied })).ts);
   }
 
   async update(

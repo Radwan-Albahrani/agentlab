@@ -9,6 +9,8 @@ export const ITEM_TYPES = [
   'message',
   'edit',
   'delete',
+  'pin',
+  'unpin',
   'approval',
   'withdraw',
   'credential',
