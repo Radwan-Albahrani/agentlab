@@ -76,6 +76,39 @@ test('a post the owner asked for in T3 goes at once, with their words quoted; wo
   expect(inChannel()).toHaveLength(1);
 });
 
+const messages = (t: Task) => ledger.items(t).filter((i) => i.kind === 'message');
+
+test('the same words sent once the owner’s are quoted take the place of the waiting ones', async () => {
+  const t = afterASlackTurn();
+  machine.beginTurn(t, 't3', 't3');
+  typed('post that in the thread');
+  await agentSends(t, [{ type: 'message', to: 'thread', text: ANSWER }]);
+  await agentSends(t, [{ type: 'message', to: 'thread', text: ANSWER, asked: 'post that in the thread' }]);
+  expect(messages(t).map((i) => i.state)).toEqual(['replaced', 'sent']);
+  expect(JSON.stringify(bot.updates)).toContain('Replaced by a newer message');
+  expect(decisions.waiting()).toEqual([]);
+  await click('post_send'); // the old card decides nothing
+  expect(inChannel()).toHaveLength(1);
+});
+
+test('different words wait beside each other, until one names the one it replaces', async () => {
+  const t = afterASlackTurn();
+  machine.beginTurn(t, 't3', 't3');
+  typed('post the counts');
+  const box = await agentSends(t, [{ type: 'message', to: 'thread', text: ANSWER }]);
+  const old = String(messages(t)[0]?.id);
+  expect(JSON.stringify(receipts(box))).toContain(`add \\"replaces\\": \\"${old}\\"`);
+  await agentSends(t, [{ type: 'message', to: 'thread', text: 'Another thing.' }]);
+  await agentSends(t, [{ type: 'message', to: '#random', text: ANSWER, asked: 'post the counts', replaces: old }]);
+  expect(messages(t).map((i) => i.state)).toEqual(['awaiting_owner', 'awaiting_owner', 'refused']); // another place
+  await agentSends(t, [{ type: 'message', to: 'thread', text: '45 trees.', asked: 'post the counts', replaces: old }]);
+  expect(messages(t).map((i) => i.state)).toEqual(['replaced', 'awaiting_owner', 'refused', 'sent']);
+  const gone = String(messages(t).at(-1)?.id);
+  await agentSends(t, [{ type: 'message', to: 'thread', text: '46.', asked: 'post the counts', replaces: gone }]);
+  expect(last(t)?.state).toBe('refused');
+  expect(last(t)?.note).toContain('already went');
+});
+
 test('every way out waits: another channel or a person with review off, a poll change', async () => {
   const t = afterASlackTurn();
   t.preview = false;
