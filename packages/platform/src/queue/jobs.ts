@@ -20,7 +20,7 @@ import { Effect } from 'effect';
 import { z } from 'zod';
 import { edge } from '../io/edge.ts';
 import { QueueError } from '../io/errors.ts';
-import { offline as isOffline, type Online } from '../io/online.ts';
+import { neverLeft, offline as isOffline, type Online } from '../io/online.ts';
 import { after as later, every, type Timer } from '../io/time.ts';
 import { DAY_MS, MINUTE_MS } from '../utils/time.ts';
 import { PREFIX } from './connection.ts';
@@ -286,6 +286,12 @@ export interface OfflineWait {
   lookMs: number;
 }
 
+// A failure thrown as final is run again only when nothing had gone out: its work may have been done in part.
+export function mayRunAgain(error: unknown): boolean {
+  if (error instanceof EndedError) return false;
+  return !(error instanceof UnrecoverableError) || neverLeft(error);
+}
+
 // Whether the schedule comes round soon enough that its next run is this one's retry.
 async function comesAgainSoon(queue: Queue, schedule: string): Promise<boolean> {
   const next = (await queue.getJobScheduler(schedule))?.next;
@@ -363,7 +369,7 @@ export function workerOf(
         throw error instanceof CancelledError ? error : new CancelledError(String(cancel.signal.reason));
       }
       if (!(error instanceof ReleasedError)) {
-        if (!(error instanceof EndedError) && (await offline(error))) return await awaitInternet(job, token, error);
+        if (mayRunAgain(error) && (await offline(error))) return await awaitInternet(job, token, error);
         throw error;
       }
       work.catch(() => undefined); // it may still end; the job is back in line either way

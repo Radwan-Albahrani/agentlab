@@ -12,14 +12,26 @@ const NETWORK = new RegExp(
     String.raw`|is not live yet|try again once it is live|not answering|not reachable|unreachable`,
   'i',
 );
+// The part of those where nothing left this machine: the name never resolved.
+const UNRESOLVED =
+  /\b(EAI_AGAIN|ENOTFOUND)\b|could not resolve host|temporary failure in name resolution|no such host/i;
 const DEPTH = 5; // causes read below an error
 
 export function networkError(error: unknown): boolean {
+  return says(error, NETWORK);
+}
+
+// Whether the call failed before anything went out, so making it again can't do its work twice.
+export function neverLeft(error: unknown): boolean {
+  return says(error, UNRESOLVED);
+}
+
+function says(error: unknown, words: RegExp): boolean {
   let at = error;
   for (let i = 0; i < DEPTH && at !== undefined && at !== null; i++) {
-    if (typeof at === 'string') return NETWORK.test(at);
+    if (typeof at === 'string') return words.test(at);
     const { code, message, cause } = at as { code?: unknown; message?: unknown; cause?: unknown };
-    if ([code, message].some((said) => typeof said === 'string' && NETWORK.test(said))) return true;
+    if ([code, message].some((said) => typeof said === 'string' && words.test(said))) return true;
     at = cause;
   }
   return false;

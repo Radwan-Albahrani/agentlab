@@ -1,7 +1,7 @@
 // A job that fails only because the internet is down waits for it, on a real Valkey (AGENTLAB_TEST_QUEUE).
 import { afterAll, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import type { Job, Queue, Worker } from 'bullmq';
+import { UnrecoverableError, type Job, type Queue, type Worker } from 'bullmq';
 import { z } from 'zod';
 import { networkError } from '#packages/platform/src/io/online.ts';
 import {
@@ -131,6 +131,24 @@ describe.skipIf(!socket)('a job while the internet is down', () => {
       ),
     ).toBe('failed');
     expect(machine.runs).toBe(1);
+  });
+
+  test('a final failure waits only when nothing had gone out', async () => {
+    const cut = calling('the health check timed out', UnrecoverableError);
+    const unsent = calling('getaddrinfo ENOTFOUND example.com', UnrecoverableError);
+    const cutJob = must(await add(cut.queue, cut.def, {}));
+    await add(unsent.queue, unsent.def, {});
+    await until(
+      () => cutJob.getState(),
+      (s) => s === 'failed',
+    );
+    await until(
+      () => Promise.resolve(unsent.machine.runs),
+      (n) => n >= 2,
+    );
+    expect(cut.machine.runs).toBe(1);
+    expect(unsent.machine.runs).toBeGreaterThanOrEqual(2);
+    expect(await unsent.queue.getFailedCount()).toBe(0);
   });
 
   test('a periodic run that comes again soon leaves nothing behind', async () => {
