@@ -2721,7 +2721,7 @@ describe('stacks', () => {
     expect(await reviews.fromSlack('C1', '92.2', '92.2', STACK_LINK)).toBe(true);
     expect(said('that stack is already being reviewed, one PR at a time')).toBe(true);
     await poll();
-    expect(underReview()).toEqual([5922, 5923]);
+    expect(underReview()).toEqual([5922]); // 5923 is the top: asked first, it still goes after
     await endReview(5922);
     expect(underReview()).toEqual([5923]);
     expect(reviewsFor(5923)).toHaveLength(1);

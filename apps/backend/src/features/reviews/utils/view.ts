@@ -68,6 +68,7 @@ const WAIT_LOOK: Readonly<Record<WaitWhy, Look>> = {
   agent_restart: 'queued',
   earlier_review: 'queued',
   linked_machine: 'reviewing', // its code review is posted and its chat lives on
+  stack_layers: 'queued',
   other: 'queued',
 };
 

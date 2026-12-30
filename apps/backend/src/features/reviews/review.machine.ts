@@ -24,7 +24,8 @@ export type StackState = 'reviewing' | 'done' | 'stopped';
 
 // Why a review waits: no free slot (before it started, or held over the cap after), its author paused it, the agent's
 // sign-in, the usage limit, the agent restarting, an earlier review of the same PR, the owner's answer, a phone test on a
-// linked machine (its code review published), or another reason.
+// linked machine (its code review published), the other layers of its GitHub stack (the top goes last), or another
+// reason.
 export const WAIT_WHYS = [
   'slot',
   'author_paused',
@@ -34,6 +35,7 @@ export const WAIT_WHYS = [
   'earlier_review',
   'owner_answer',
   'linked_machine',
+  'stack_layers',
   'other',
 ] as const;
 export type WaitWhy = (typeof WAIT_WHYS)[number];
@@ -48,6 +50,7 @@ export const WAIT_TEXT: Readonly<Record<WaitWhy, string>> = {
   earlier_review: 'waiting for the earlier review of it to end',
   owner_answer: 'waiting for the owner to answer',
   linked_machine: 'waiting for the phone test on a linked machine',
+  stack_layers: 'after the other layers of its stack',
   other: 'waiting',
 };
 

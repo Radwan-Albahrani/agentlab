@@ -37,7 +37,10 @@ export async function jobState(e: ReviewEntry): Promise<JobState> {
     const ran = jobs.inlineRuns().find((r) => r.id === id);
     if (ran) return { state: ran.error ? 'failed' : 'completed', ahead: 0, nextTryAt: null, reason: ran.error };
     const before = run().slice(0, run().indexOf(e));
-    const ahead = before.filter((x) => notStarted(x) && !jobs.inlineRuns().some((r) => r.id === x.job));
+    const aside = stepsAside();
+    const ahead = before.filter(
+      (x) => notStarted(x) && !aside.has(x.job ?? '') && !jobs.inlineRuns().some((r) => r.id === x.job),
+    );
     return { state: id ? 'waiting' : 'gone', ahead: ahead.length, nextTryAt: null, reason: '' };
   }
   const q = reviewsQueue();
@@ -56,13 +59,32 @@ export async function jobState(e: ReviewEntry): Promise<JobState> {
   return { state: 'waiting', ahead, nextTryAt: null, reason };
 }
 
-// The reviews not started that run before this one: those asked before it, a held one included.
+// The jobs of the stack tops that wait for their layers: asked earlier or not, they run after them.
+function stepsAside(): Set<string> {
+  return new Set(
+    run()
+      .filter((e) => e.wait?.why === 'stack_layers')
+      .map((e) => e.job ?? ''),
+  );
+}
+
+// Start a held review's job now rather than at its own next look.
+export async function promote(e: ReviewEntry): Promise<void> {
+  if (!onQueue() || !e.job) return;
+  const job = await reviewsQueue().getJob(e.job);
+  if (job && (await job.isDelayed())) await job.promote();
+}
+
+// The reviews not started that run before this one: those asked before it, a held one included (a stack's top waiting
+// for its layers aside).
 async function aheadOf(q: Queue, job: Job): Promise<number> {
   const line = await q.getJobs(['waiting', 'prioritized', 'delayed'], 0, -1);
+  const aside = stepsAside();
   const place = (j: Job) => [j.opts.priority ?? 0, j.timestamp] as const;
   const [order, at] = place(job);
   return line.filter((j) => {
     if (j.name !== reviewJob.name || j.id === job.id || (j.data as { task?: string }).task) return false;
+    if (aside.has(j.id ?? '')) return false;
     const [other, then] = place(j);
     return other < order || (other === order && then < at);
   }).length;

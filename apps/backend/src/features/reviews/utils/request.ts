@@ -24,10 +24,11 @@ import { transition } from './lifecycle.ts';
 import { app, headOf, latest, now } from './lookup.ts';
 import { isAuthor, isPaused, resume } from './pause.ts';
 import * as pulls from './pulls.ts';
-import { dataOf, enqueue, jobIdFor, jobState, onQueue, origins, reviewsQueue } from './queue.ts';
+import { dataOf, enqueue, jobIdFor, jobState, onQueue, origins, promote } from './queue.ts';
 import type { Queued } from './read.ts';
 import { keyOfEntry, record } from './record.ts';
 import { held, limitedUntil, working } from './slots.ts';
+import { layersToCome } from './stack-order.ts';
 
 export interface ReviewRequest {
   pr: { repo: string; number: number };
@@ -243,6 +244,7 @@ export async function startGate(e: ReviewEntry, jobId: string): Promise<Decision
       earlierRunning: await earlierRunning(id, jobId),
       limitedUntil: limited,
       signedOut: await signedOut(),
+      layersToCome: await layersToCome(e),
       slotsFull: onQueue() && working().length + held().length >= config.reviewSlots(),
       now: now(),
     },
@@ -284,10 +286,7 @@ export async function wakeHeld(): Promise<void> {
     }
     if (why === 'sign_in' && signed) continue;
     transition(e, 'requested');
-    if (onQueue() && e.job) {
-      const job = await reviewsQueue().getJob(e.job);
-      if (job && (await job.isDelayed())) await job.promote();
-    }
+    await promote(e);
   }
   save();
   await show();

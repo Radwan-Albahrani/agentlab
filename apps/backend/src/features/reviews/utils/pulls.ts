@@ -251,6 +251,19 @@ export async function stack(app: GitHub, repo: string, number: number): Promise<
   return (found.pull_requests ?? []).map((p) => ({ number: Number(p.number), open: p.state === 'open' }));
 }
 
+// The open PRs under `number` when it is the top open layer of a stack, else none.
+export async function layersBelow(app: GitHub, repo: string, number: number): Promise<number[]> {
+  const inst = await installed(app, repo);
+  const found = await app.call<{ pull_requests?: { number: number; state?: string }[] }[]>(
+    'GET',
+    `/repos/${repo}/stacks?pull_request=${number}`,
+    undefined,
+    { installation: inst },
+  );
+  const open = (found[0]?.pull_requests ?? []).filter((p) => p.state === 'open').map((p) => Number(p.number));
+  return open.at(-1) === number ? open.slice(0, -1) : [];
+}
+
 // Whether a comment is one this identity posted: by its login, and, for a person's sign-in, the hidden mark too (their
 // own hand-written comments are not ours, and neither is another person's review by agentlab).
 const ours = (app: GitHub, login: string, body: string, bot: string): boolean =>

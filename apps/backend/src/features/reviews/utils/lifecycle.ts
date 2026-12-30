@@ -49,6 +49,7 @@ const WAITED_TITLE: Readonly<Record<WaitWhy, string>> = {
   earlier_review: 'Earlier review ended, starting',
   owner_answer: 'Answered, going on',
   linked_machine: 'The linked machine is done, going on',
+  stack_layers: 'The other layers of its stack are done, starting',
   other: 'Wait over, starting',
 };
 

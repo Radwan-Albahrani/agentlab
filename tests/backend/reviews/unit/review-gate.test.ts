@@ -9,6 +9,7 @@ import {
   OFF,
   pausedText,
   SLOT_LOOK_MS,
+  STACK_LOOK_MS,
   type Decision,
   type GateFacts,
   type GateRequest,
@@ -325,6 +326,12 @@ const TABLE: Row[] = [
     facts: starting({ signedOut: true, slotsFull: true }),
     decision: { kind: 'hold', why: 'sign_in', retryMs: SLOT_LOOK_MS },
   },
+  {
+    name: "start: a stack's top with a layer still to come, before a slot",
+    request: OWNER_CHAT,
+    facts: starting({ layersToCome: true, slotsFull: true }),
+    decision: { kind: 'hold', why: 'stack_layers', retryMs: STACK_LOOK_MS },
+  },
 ];
 
 describe('the gate table', () => {
@@ -350,7 +357,7 @@ describe('the gate table', () => {
 
   test('every hold the gate can give is in the table', () => {
     const seen = new Set(TABLE.flatMap((r) => (r.decision.kind === 'hold' ? [r.decision.why] : [])));
-    expect([...seen].sort()).toEqual(['agent_restart', 'earlier_review', 'limit', 'sign_in', 'slot']);
+    expect([...seen].sort()).toEqual(['agent_restart', 'earlier_review', 'limit', 'sign_in', 'slot', 'stack_layers']);
   });
 
   test('every decision reads plainly in the trace: a title, and what came of it', () => {
