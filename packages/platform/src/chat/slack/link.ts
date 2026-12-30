@@ -76,6 +76,17 @@ export function slackApp(secret: Secret, log: Logger): App {
   });
 }
 
+// The bot's client for clock ticks: one try, a rate limit refused at once rather than waited out, its own queue.
+export function tickClient(secret: Secret): WebClient {
+  return new WebClient(secret.required('bot-token.txt'), {
+    ...apiOptions(secret),
+    logLevel: LogLevel.ERROR,
+    retryConfig: { retries: 0 },
+    rejectRateLimitedCalls: true,
+    timeout: 5_000,
+  });
+}
+
 // The install's Web API base, when it isn't slack.com's (api-url.txt: GovSlack's https://slack-gov.com/api/).
 export function apiUrl(secret: Secret): string {
   return secret.optional(API_URL_FILE).trim();

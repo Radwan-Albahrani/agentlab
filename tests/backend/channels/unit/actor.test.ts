@@ -424,6 +424,28 @@ test("on a shared channel whose transport doesn't sign, each send is signed once
   expect(s.posts).toEqual(['alone', 'Sage: shared', 'Leafy: shared too']);
 });
 
+test('a clock step reaches only a line in a thread its companion owns, on an app that ticks', async () => {
+  const [open] = scripted();
+  const ticked: string[] = [];
+  const w = world(async (ctx) =>
+    Object.assign(await open(ctx), {
+      TICKS: true,
+      tick: (_c: string, ts: string) => {
+        ticked.push(ts);
+        return Promise.resolve(7);
+      },
+    }),
+  );
+  secrets(w, 'home-slack', SLACK_SECRETS);
+  const actor = run(SLACK, w);
+  await actor.start();
+  w.deps.conversations.own('home-slack', 'C1', '1.0', 'leafy');
+  expect(await actor.tick('leafy', 'C1', '1.0', '🕛 thinking…')).toBe(7);
+  expect(await actor.tick('leafy', 'C1', '2.0', '🕛 thinking…')).toBe(0);
+  expect(await actor.tick('other', 'C1', '1.0', '🕛 thinking…')).toBe(0);
+  expect(ticked).toEqual(['1.0']);
+});
+
 test("an upload sends only the companion's own spool files: a link it made to the service's files is refused", async () => {
   const [open, s] = scripted();
   const w = world(open);

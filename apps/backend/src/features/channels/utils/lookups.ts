@@ -172,6 +172,7 @@ export function flagsOf(t: Transport): Flags {
     GUEST_FILES: t.GUEST_FILES,
     AUTO_SETTLE: t.AUTO_SETTLE,
     ROUTE_BY_NAME: t.ROUTE_BY_NAME,
+    TICKS: t.TICKS,
     GONE: [...t.GONE],
   };
 }

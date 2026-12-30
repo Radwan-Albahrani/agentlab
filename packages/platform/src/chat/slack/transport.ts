@@ -9,7 +9,8 @@ import { edge } from '../../io/edge.ts';
 import { request } from '../../io/http.ts';
 import { pause } from '../../io/time.ts';
 import { ErrorCode, type ChatPostMessageArguments, type WebClient } from '@slack/web-api';
-import { ownerClient, slackApp } from './link.ts';
+import { ownerClient, slackApp, tickClient } from './link.ts';
+import { TICK_TEXT } from '@agentlab/core/channels';
 import * as background from '../later.ts';
 import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
 import { pickUser } from '../people.ts';
@@ -117,6 +118,8 @@ export class SlackTransport implements ApiTransport {
   readonly GUEST_FILES = false;
   readonly AUTO_SETTLE = true;
   readonly ROUTE_BY_NAME = true;
+  readonly TICKS = true;
+  private ticking: WebClient | null = null;
   readonly GONE = ['message_not_found', 'cant_update_message', 'edit_window_closed'];
   readonly ACTS_AS_OWNER: boolean;
 
@@ -151,6 +154,7 @@ export class SlackTransport implements ApiTransport {
     this.log = ctx.log;
     this.app = opts.app ?? slackApp(ctx.secret, ctx.log);
     this.client = opts.client ?? this.app.client;
+    this.ticking = opts.client ?? null;
     this.user = opts.user !== undefined ? opts.user : ownerClient(this.ctx.secret);
     this.ACTS_AS_OWNER = this.user !== null;
   }
@@ -739,6 +743,18 @@ export class SlackTransport implements ApiTransport {
     return true;
   }
 
+  // No changed(): a clock step is no news to anyone (its echo is told apart in noticed).
+  async tick(channel: string, ts: string, line: string): Promise<number> {
+    try {
+      this.ticking ??= tickClient(this.ctx.secret);
+      await this.ticking.chat.update({ channel, ts, text: TICK_TEXT, blocks: this.blocks(null, line, false) as never });
+      return 0;
+    } catch (error) {
+      const e = rec(error);
+      return e['code'] === ErrorCode.RateLimitedError ? Number(e['retryAfter'] ?? 30) * SECOND_MS : 0;
+    }
+  }
+
   async endLine(channel: string, ts: string, text: string, note: string): Promise<void> {
     await this.update(channel, ts, text, { note });
   }
@@ -1214,6 +1230,9 @@ export class SlackTransport implements ApiTransport {
 
   // Any message event (new, edited, deleted; anyone's): onChange for its thread.
   noticed(ev: Json): void {
+    const edited = rec(ev['message']);
+    const own = ev['subtype'] === 'message_changed' && str(edited['user']) === this.botUser();
+    if (own && str(edited['text']) === TICK_TEXT) return; // its own thinking line's edit, a clock tick most often
     const msg = Object.keys(rec(ev['message'])).length
       ? rec(ev['message'])
       : Object.keys(rec(ev['previous_message'])).length

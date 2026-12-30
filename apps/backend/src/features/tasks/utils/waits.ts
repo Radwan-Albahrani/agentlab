@@ -14,6 +14,7 @@ import * as machine from './lifecycle.ts';
 import { isReview, postLine, quiet, setLine } from './lines.ts';
 import { closeLine } from './progress.ts';
 import { resetRetry, retryOf } from './retry.ts';
+import { clockIdle } from './thinking-clock.ts';
 import type { Pause, Task } from './shapes.ts';
 import { keyOf } from './state.ts';
 
@@ -75,7 +76,11 @@ export async function sayLine(task: Task, words: string, emoji: string): Promise
   if (quiet(task)) return;
   const note = `${emoji} ${words}`;
   task.line ??= await postLine(conversations.progress(task), note);
-  if (task.line) await chat.update(task.line.ch, task.line.ts, words, { note, aloud: words });
+  if (task.line) {
+    task.line.own = true;
+    await clockIdle(task.line.ts);
+    await chat.update(task.line.ch, task.line.ts, words, { note, aloud: words });
+  }
   Object.assign(task, { last_status: note, last_status_at: now() });
 }
 
@@ -161,7 +166,7 @@ export const CLOSED_EVERY_MS = MINUTE_MS; // between two looks at whether a usag
 export async function endClosed(task: Task, why: string, what: string): Promise<void> {
   resetRetry(task);
   machine.cancelPause(task, why);
-  await closeLine(task, `cancelled: ${why}`);
+  await closeLine(task, machine.inT3(task) ? 'stopped' : `cancelled: ${why}`); // a colleague's kept line: no why
   await ended(task, 'stopped', false);
   if (task.trigger_ts) await chat.turnEnded(task.channel, task.trigger_ts, '', 'stopped');
   COMP.event('stopped', `${what}: ${(task.title || '').slice(0, 80)}`, { task: keyOf(task), detail: why });

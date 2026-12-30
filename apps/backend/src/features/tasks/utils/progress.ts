@@ -23,6 +23,7 @@ import {
 } from './lines.ts';
 import type { Item, Json, Task } from './shapes.ts';
 import { key, keyOf, reviewOf, save } from './state.ts';
+import { clockIdle } from './thinking-clock.ts';
 
 export function questionText(item: Json): [string, Record<string, string>] {
   const out: string[] = [];
@@ -45,6 +46,11 @@ export function questionText(item: Json): [string, Record<string, string>] {
   return [out.join('\n\n') || 'The agent is waiting for your answer.', opts];
 }
 
+// The agent's current step, for a line only the owner reads; '' for none.
+export function stepShown(task: Task): string {
+  return (task.step_from || '') < task.seen && readByOwnerAlone(task) ? firstSentence(task.latest ?? '') : '';
+}
+
 // Text of the live 'thinking' line; the agent's current step is shown where only the owner reads it, never in a thread
 // others read (its words reach a chat only through its outbox).
 export function workingLine(task: Task, s: t3.Snapshot, at: number): string {
@@ -52,7 +58,7 @@ export function workingLine(task: Task, s: t3.Snapshot, at: number): string {
   const running = s.workers.filter(([, , r]) => r).length;
   const bits = elapsed >= MINUTE_MS ? [mins(elapsed)] : [];
   if (running) bits.push(`${running} worker${running > 1 ? 's' : ''} running`);
-  const step = (task.step_from || '') < task.seen && readByOwnerAlone(task) ? firstSentence(task.latest ?? '') : '';
+  const step = stepShown(task);
   return `:seedling: ${step || 'thinking…'}` + (bits.length ? `  ·  ${bits.join(' · ')}` : '');
 }
 
@@ -69,12 +75,14 @@ export async function closeLine(task: Task, end: string): Promise<void> {
       end,
     ];
     const line = `:seedling: ${bits.filter(Boolean).join(' · ')}`;
+    shown.own = true;
+    await clockIdle(shown.ts); // the closing words go after a clock step on its way, never under it
     await chat.endLine(shown.ch, shown.ts, noEmoji(line), line, ledger.pending(task).length > 0, machine.inT3(task));
   }
   task.line = null;
 }
 
-function sentToColleague(task: Task): boolean {
+export function sentToColleague(task: Task): boolean {
   return ledger
     .turnItems(task)
     .some((i) => i.kind === 'message' && i.to === 'colleague' && i.state === 'sent' && !i.side);

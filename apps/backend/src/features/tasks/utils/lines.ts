@@ -6,6 +6,7 @@ import { sinceMessage } from './ledger.ts';
 import * as machine from './lifecycle.ts';
 import type { Line, Place, Task } from './shapes.ts';
 import { reviewOf } from './state.ts';
+import { clockIdle } from './thinking-clock.ts';
 
 export const THINKING = ':seedling: thinking…';
 
@@ -25,7 +26,7 @@ export function postLine(to: Aim & { thread: string }, line: string): Promise<Li
   const flying = posting.get(at);
   if (flying) return flying;
   const post = note({ ...to, line })
-    .then((ts): Line | null => (ts ? { ch, ts, since: now() } : null))
+    .then((ts): Line | null => (ts ? { ch, ts, since: now(), ...(line === THINKING ? {} : { own: true }) } : null))
     .finally(() => {
       if (posting.get(at) === post) posting.delete(at);
     });
@@ -35,14 +36,18 @@ export function postLine(to: Aim & { thread: string }, line: string): Promise<Li
 
 // A new turn's thinking line: the one standing is reused (put back to "thinking"), else one is posted.
 export async function openLine(task: Task, to: Aim & { thread: string }): Promise<void> {
-  if (task.line) await setLine(task, 'thinking…', THINKING);
+  if (task.line) await setLine(task, 'thinking…', THINKING, true);
   else task.line = await postLine(to, THINKING);
 }
 
-export async function setLine(task: Task, text: string, note: string): Promise<void> {
+// Writes the task's line; `plain`: it still only says the companion is at work, so its clock may step over it.
+export async function setLine(task: Task, text: string, note: string, plain = false): Promise<void> {
   const line = task.line;
   if (!line) throw new Error('setLine needs a thinking line');
+  line.own = true; // no step starts from here on
+  await clockIdle(line.ts);
   await chat.update(line.ch, line.ts, text, { note });
+  if (plain) delete line.own;
 }
 
 // Who a message of this task is for, as the messages table says it: 'you' for the owner's own task, else the person.

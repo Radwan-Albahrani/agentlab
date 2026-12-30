@@ -53,6 +53,7 @@ export interface ChannelLink {
   query(q: Query): Promise<{ result: unknown; lookups: Lookup[] }>;
   send(send: Send): Promise<Sent>;
   sendLater(send: Send): void; // bookkeeping nobody waits for (keep, guestClosed, lines)
+  tick(conversation: string, ts: string, line: string): Promise<number>; // a line's clock step; 0 when it failed
   lookupNow(calls: LookupCall[]): Lookup[]; // the service's answers there and then (a few ms; [] when it can't)
   policy(policy: Policy): Promise<void>;
 }
@@ -94,6 +95,7 @@ function noFlags(app: ChatApp): Flags {
     GUEST_FILES: false,
     AUTO_SETTLE: false,
     ROUTE_BY_NAME: false,
+    TICKS: false,
     GONE: [],
   };
 }
@@ -280,6 +282,9 @@ export class RemoteTransport implements Transport {
   }
   get ROUTE_BY_NAME(): boolean {
     return this.flags.ROUTE_BY_NAME;
+  }
+  get TICKS(): boolean {
+    return this.flags.TICKS;
   }
   get GONE(): readonly string[] {
     return this.flags.GONE;
@@ -572,6 +577,10 @@ export class RemoteTransport implements Transport {
     inT3: boolean,
   ): Promise<void> {
     await this.sent({ op: 'endLine', conversation: this.down(channel), ts, text, note, waiting, inT3 });
+  }
+
+  tick(channel: string, ts: string, line: string): Promise<number> {
+    return this.o.link.tick(this.down(channel), ts, line);
   }
 
   async noteOnly(channel: string, thread: string | null, line: string): Promise<string | null> {

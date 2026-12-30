@@ -733,6 +733,10 @@ test('the thinking line is edited where it was posted and follows the turn', asy
   spyOn(t3, 'snapshot').mockResolvedValue(snapshot('running', 'Reading the logs', { running: true }));
   wait(MINUTE_MS); // past STATUS_EVERY (Python's test set it to 0)
   await tasks.tick(t);
+  wait(MINUTE_MS); // its clock is due
+  await tasks.tick(t);
+  tasks.beat();
+  await tasks.clockIdle(t.line?.ts ?? '');
   await settled();
   expect(bot.updates.length).toBeGreaterThan(0);
   expect(bot.updates.every((u) => u.channel === 'D_OWNER')).toBe(true);

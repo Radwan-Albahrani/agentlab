@@ -20,7 +20,7 @@ import { chat, useSlack } from '#backend/src/features/channels/index.ts';
 import { channelContext } from '#backend/src/features/channels/utils/companion-context.ts';
 import { COMPANION_APP } from '@agentlab/platform/chat/slack/fake';
 import { App } from '@slack/bolt';
-import { WebClient } from '@slack/web-api';
+import { ErrorCode, WebClient } from '@slack/web-api';
 import * as time from '@agentlab/platform/io/time';
 import { resendWhenReady, type SocketSender } from '@agentlab/platform/chat/slack/link';
 import { SlackTransport } from '@agentlab/platform/chat/slack/transport';
@@ -834,6 +834,33 @@ test('same-named files of two messages in one transcript stay apart', async () =
   const second = s().threadMessage({ ts: '2.0', user: 'U_ALEX', text: 'b', files: [pasted('F2')] });
   const [, paths] = await chat.transcript([first, second], 'two-messages');
   expect(paths).toEqual([`${AGENT_FILES}/two-messages/image.png`, `${AGENT_FILES}/two-messages/image_2.png`]);
+});
+
+test('a clock step edits the line without waking the change watchers, its echo included', async () => {
+  const changed: string[] = [];
+  s().onChange((_ch, ts) => {
+    changed.push(ts);
+  });
+  expect(await s().tick('C1', '2.0', '🕛 thinking…')).toBe(0);
+  expect(JSON.stringify(bot.updates.at(-1))).toContain('🕛 thinking…');
+  const edit = (user: string, text: string): Json => ({
+    subtype: 'message_changed',
+    channel: 'C1',
+    message: { ts: '2.0', thread_ts: '1.0', user, text },
+  });
+  s().noticed(edit(s().botUser(), 'thinking…'));
+  expect(changed).toEqual([]);
+  s().noticed(edit('U_ALEX', 'thinking…'));
+  expect(changed).toEqual(['1.0']);
+});
+
+test('a rate limited clock step says how long to hold off, any other failure nothing', async () => {
+  const update = spyOn(bot.chat, 'update').mockRejectedValue(
+    Object.assign(new Error('rate limited'), { code: ErrorCode.RateLimitedError, retryAfter: 7 }),
+  );
+  expect(await s().tick('C1', '2.0', '🕛 thinking…')).toBe(7000);
+  update.mockRejectedValue(new Error('message_not_found'));
+  expect(await s().tick('C1', '2.0', '🕛 thinking…')).toBe(0);
 });
 
 test('a file fetched again keeps its copy, not a new one', async () => {

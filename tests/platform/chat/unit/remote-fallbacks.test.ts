@@ -10,6 +10,7 @@ const silent: ChannelLink = {
   query: () => Promise.resolve({ result: null, lookups: [] }),
   send: () => Promise.reject(new Error('nothing is sent')),
   sendLater: () => undefined,
+  tick: () => Promise.resolve(0),
   lookupNow: () => [],
   policy: () => Promise.resolve(),
 };
