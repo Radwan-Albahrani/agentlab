@@ -215,6 +215,64 @@ describe('a copy in use', () => {
   });
 });
 
+describe('a session its chat was compacted out of', () => {
+  const OLD: [string, string][] = [['1 older session of compacted chats', 'cleaned']];
+  // the chat now: a fork T3 moved it to, two compactions on, so its rows name neither CHAT nor CHAT's ids
+  const moved = (rows: Row[]): Row[] => [
+    ...forked(rows, id(3)).map((r) => ({ ...r, uuid: `late-${String(r['uuid'])}` })),
+    ...compacted(),
+    title(COPY, 'Export'),
+    answer('a9', 'And on'),
+  ];
+  const now: Using = { sessions: [[COPY]] };
+  const enqueue: Row = { type: 'queue-operation', operation: 'enqueue', content: 'Go on' };
+
+  test('goes once the chat holds everything said in it, and its other files stay', async () => {
+    const own: Row[] = [
+      { type: 'attachment', uuid: 'x1', attachment: { type: 'environment' } },
+      enqueue,
+      { type: 'queue-operation', operation: 'dequeue' },
+      { type: 'api-request-blob', message: { role: 'user', content: 'All of it' } },
+      title(CHAT, 'Export'),
+    ];
+    const { root, at } = homeOf({ [CHAT]: [...SAID, ...own], [COPY]: moved(SAID) });
+    write(at(`${CHAT}/tool-results/big.txt`), 'kept');
+    const items = await sweep(root, now);
+    expect(brief(items)).toEqual(OLD);
+    expect(items[0]?.bytes).toBeGreaterThan(5000);
+    expect(existsSync(at(`${CHAT}.jsonl`))).toBe(false);
+    expect(existsSync(at(`${CHAT}/tool-results/big.txt`))).toBe(true);
+    expect(existsSync(at(`${COPY}.jsonl`))).toBe(true);
+  });
+
+  const queued = (prompt: string): Row => ({
+    type: 'attachment',
+    uuid: 'q1',
+    attachment: { type: 'queued_command', prompt },
+  });
+  const kept: [string, Files, Using][] = [
+    ['has an answer the chat lacks', { [CHAT]: [...SAID, answer('a3', 'Lost')], [COPY]: moved(SAID) }, now],
+    ['has a queued prompt the chat lacks', { [CHAT]: [...SAID, queued('Go on')], [COPY]: moved(SAID) }, now],
+    ['has a prompt still waiting to be read', { [CHAT]: [...SAID, enqueue], [COPY]: moved(SAID) }, now],
+    ['only began like the chat', { [CHAT]: SAID, [COPY]: moved(SAID.slice(0, 1)) }, now],
+    ['is still used by a chat', { [CHAT]: SAID, [COPY]: moved(SAID) }, { sessions: [[COPY, CHAT]] }],
+    ['is run by a program', { [CHAT]: SAID, [COPY]: moved(SAID) }, { ...now, argvs: [['claude', `--resume=${CHAT}`]] }],
+    ['was forked by the person', { [CHAT]: SAID, [COPY]: [...forked(SAID), title(COPY, 'My own fork')] }, now],
+  ];
+  for (const [why, files, using] of kept) {
+    test(`stays when it ${why}`, async () => {
+      const { root, at } = homeOf(files);
+      expect(await sweep(root, using)).toEqual([]);
+      expect(existsSync(at(`${CHAT}.jsonl`))).toBe(true);
+    });
+  }
+
+  test('stays for an hour', async () => {
+    const { root } = homeOf({ [CHAT]: SAID, [COPY]: moved(SAID) }, 0.5);
+    expect(await sweep(root, now)).toEqual([]);
+  });
+});
+
 test('any other session is left alone, and a planted link is never followed', async () => {
   const { root, at } = homeOf({ [CHAT]: SAID, [COPY]: [...forked(SAID), title(COPY, 'My own fork')] });
   expect(await sweep(root)).toEqual([]);
