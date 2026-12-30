@@ -114,8 +114,7 @@ hook() {
 
 # `git checkout` and `git switch`: fails when it would leave the default branch
 moves() {
-  local cmd=$1 arg target='' new='' detach='' count=0 dashes='' default
-  shift
+  local arg target='' new='' detach='' count=0 dashes='' default
   while [ $# -gt 0 ]; do
     arg=$1
     shift
@@ -150,8 +149,7 @@ moves() {
   "${real}" -C "${top}" rev-parse -q --verify "refs/heads/${target}" >/dev/null 2>&1 && return 1
   [ -e "${target}" ] && return 0 # a file or folder here
   "${real}" -C "${top}" rev-parse -q --verify --end-of-options "${target}^{commit}" >/dev/null 2>&1 && return 1
-  [ "${cmd}" != restore ] &&
-    [ -n "$("${real}" -C "${top}" for-each-ref "refs/remotes/*/${target}" 2>/dev/null)" ] && return 1
+  [ -n "$("${real}" -C "${top}" for-each-ref "refs/remotes/*/${target}" 2>/dev/null)" ] && return 1 # git would make it
   return 0
 }
 
@@ -239,7 +237,7 @@ check_git() {
   done
   operating && exit 0
   case "${cmd}" in
-    checkout | switch) moves "${cmd}" "$@" && exit 0 ;;
+    checkout | switch) moves "$@" && exit 0 ;;
     commit) case " $* " in *' --dry-run '*) exit 0 ;; esac ;;
     merge | pull) forwards "${cmd}" "$@" && exit 0 ;;
     reset) resets "$@" && exit 0 ;;
