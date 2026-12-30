@@ -5,6 +5,7 @@ export { turnId, turnJob, waitingId, waitingJob } from './turn-data.ts';
 export * from './finish.ts';
 export * from './follow-up.ts';
 export * from './history.ts';
+export { typedInT3 } from './in-t3.ts';
 export * from './lines.ts';
 export * from './progress.ts';
 export * from './start.ts';

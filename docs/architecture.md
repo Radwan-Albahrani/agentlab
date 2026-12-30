@@ -925,6 +925,14 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   and what waits for the asker (a preview, an approval, a question box) are also sent to the chat (`broadcast`), never
   anything outside that thread (`underNotice`, `tasks/utils/lines.ts`). Answers there are for the asker alone, and what
   such a task writes to anyone else always waits for the owner's preview, review off or not.
+  **A colleague writing while the owner's turn runs** is queued on the task and given to the running chat at once,
+  labelled as theirs and never as the owner's order (`tasks/utils/aside.ts`). The turn stays the owner's: its end, its
+  answers and the approval hold do not change (the owner's words typed in T3 are kept on the turn for that). A chat that
+  is quiet, waits on a question box or cannot be reached gets it on a later pass or not at all. At a turn's end a queued
+  message the agent has since sent them something for is dropped; any other gets a turn of its own.
+  **A newer message takes a waiting one's place** (`errands.replaceOlder`) once it went out or has its own card, when
+  both go to the same people in the same place and it names the older one (`"replaces": "<id>"`) or repeats its words of
+  the same turn with no files. Different messages wait beside each other.
   **What a conversation can be asked to do** is decided once, in `features/conversations` (`capabilities`, a pure function
   over a task's status and its `case` column: `copyAgain` and `stop`, each ok or a reason). The hub reads it into every
   task card and offers only what is ok (Copy again is not offered on an errand or vacation case, which has no copy in the

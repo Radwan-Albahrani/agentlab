@@ -6,6 +6,7 @@ import { epochMs } from '@agentlab/platform/utils/time';
 import { briefs } from '@/features/briefs/index.ts';
 import { chat, note, send } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
+import { give } from './aside.ts';
 import * as attachments from './attachments.ts';
 import { now } from '@/core/utils/clock.ts';
 import { queued } from './queued.ts';
@@ -129,7 +130,8 @@ export async function followUp(
   if (!other && typed && answer === null) await errands.replaceHeldReply(task, 'you told the agent something new');
   const colleague = other && machine.isColleague(task) && who === machine.party(task).user;
   if (colleague && machine.ownersTurn(task)) {
-    cases.queue(task, { by: who, text, files, ts }); // the owner is talking to the agent: theirs comes next
+    cases.queue(task, { by: who, text, files, ts }); // the turn stays the owner's (aside.ts)
+    await give(task);
     return;
   }
   const conversation = briefs.conversationOf(ch, task.thread_ts, { thread: true, msgs: [] });

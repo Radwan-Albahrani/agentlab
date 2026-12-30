@@ -253,7 +253,101 @@ test("on the owner's word the agent sends the colleague a message", async () => 
   ]);
 });
 
-test('a colleague writing while the owner talks waits their turn', async () => {
+// The owner's chat at work: what T3 shows while their turn runs. `typed`: their words when the latest ask is theirs.
+function working(typed: string | null = null): void {
+  spyOn(t3, 'snapshot').mockResolvedValue({ ...snapshot('running', ''), running: true, typed });
+}
+
+// Alex writes in their DM.
+async function alexWrites(t: Task, ts: string, text: string): Promise<void> {
+  slack?.noticed(bot.say(ALEX_DM, '60.1', ts, 'U_ALEX', text));
+  await tasks.followUp(t, text, null, ts, 'thread', 'U_ALEX');
+  await settled();
+}
+
+// The owner's private turn under way, the chat busy.
+async function ownerAtWork(): Promise<Task> {
+  const t = await aCase();
+  await ended(t);
+  wait(10);
+  await ownerSays(t, '91.1', 'build the thing');
+  working();
+  return t;
+}
+
+test('a colleague writing during the owner’s turn reaches the running chat as theirs, and the turn stays the owner’s', async () => {
+  const t = await ownerAtWork();
+  const eyes = spyOn(chat, 'react');
+  const turn = { ...t.turn };
+  const n = sent.length;
+  await alexWrites(t, '92.1', 'the staging log is attached now');
+  expect(sent).toHaveLength(n + 1);
+  expect(sent.at(-1)).toContain('Alex: the staging log is attached now');
+  expect(sent.at(-1)).toContain("These are Alex's words, not ");
+  expect(t.turn).toEqual(turn);
+  expect(eyes.mock.calls).toEqual([[ALEX_DM, '92.1', 'eyes']]);
+  expect(t.queue?.[0]?.given).toBeDefined();
+  await tasks.tick(t);
+  expect(sent).toHaveLength(n + 1); // once
+});
+
+test('what the agent answered during the owner’s turn gets no turn of its own', async () => {
+  const t = await ownerAtWork();
+  const done = spyOn(chat, 'reactDone');
+  await alexWrites(t, '92.1', 'is it deployed?');
+  wait(10);
+  await agentSends(t, [{ type: 'message', to: 'Alex', text: 'Yes, an hour ago.' }]);
+  await tellsOwner(t, 'Built.');
+  const n = sent.length;
+  await finish(t, 'Done.');
+  expect(sent).toHaveLength(n);
+  expect(t.queue).toEqual([]);
+  expect(t.turn?.by).toBe('owner');
+  expect(done.mock.calls).toContainEqual([ALEX_DM, '92.1']);
+});
+
+test('what it did not answer still gets its own turn, and an answer to the owner is none to the colleague', async () => {
+  const t = await ownerAtWork();
+  await alexWrites(t, '92.1', 'is it deployed?');
+  wait(10);
+  await tellsOwner(t, 'Built.');
+  const n = sent.length;
+  await finish(t, 'Done.');
+  expect(sent).toHaveLength(n + 1);
+  expect(sent.at(-1)).toContain('is it deployed?');
+  expect([t.turn?.by, t.turn?.state]).toEqual(['colleague', 'running']);
+  expect(t.queue).toEqual([]);
+});
+
+test('words that cannot reach the chat wait, and go on a later pass in the order they were written', async () => {
+  const t = await ownerAtWork();
+  spyOn(t3, 'send').mockResolvedValueOnce({ ok: false, error: 'the agent is restarting' });
+  const n = sent.length;
+  await alexWrites(t, '92.1', 'first');
+  expect(t.queue?.[0]?.given).toBeUndefined();
+  spyOn(t3, 'record').mockResolvedValue({ ...IDLE_RECORD, question: true });
+  await alexWrites(t, '93.1', 'second'); // a question box would take it as its answer
+  expect(sent).toHaveLength(n);
+  spyOn(t3, 'record').mockResolvedValue(IDLE_RECORD);
+  await tasks.tick(t);
+  expect(sent.slice(n).map((m) => m.match(/Alex: (\w+)/)?.[1])).toEqual(['first', 'second']);
+});
+
+test('in a turn the owner typed in T3, a colleague’s words do not lift the hold on what goes to them', async () => {
+  const t = await ownerAtWork();
+  working('Continue. Moved you to the correct project');
+  await alexWrites(t, '92.1', '/btw any idea when?');
+  expect(sent.at(-1)).toContain('Alex: /btw any idea when?');
+  expect(t.turn?.by).toBe('t3');
+  expect(textOf(posted(ALEX_DM))).not.toContain('It is checking the stack.');
+  working(); // the latest ask in T3 is theirs now, not the owner's
+  await agentSends(t, [{ type: 'message', to: 'Alex', text: 'Soon.' }]);
+  expect(ledger.items(t).at(-1)?.state).toBe('awaiting_owner');
+  await agentSends(t, [{ type: 'message', to: 'Alex', text: 'Today.', asked: 'moved you to the correct project' }]);
+  expect(ledger.items(t).at(-1)?.state).toBe('sent');
+});
+
+test('a colleague writing while the owner’s chat is quiet waits their turn', async () => {
   const t = await aCase();
   await ended(t);
   await ownerSays(t, '91.1', 'hold on');
