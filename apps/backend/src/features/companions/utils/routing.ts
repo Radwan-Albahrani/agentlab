@@ -10,13 +10,14 @@ import {
   vacationReply,
   vacationTeam,
 } from '@/features/cases/index.ts';
-import { aimAt, chat, send, type Aim } from '@/features/channels/index.ts';
+import { aimAt, chat, ownerChat, send, type Aim } from '@/features/channels/index.ts';
 import { REMINDER_REPLY_VIA } from '@agentlab/core/vacation-rules';
 import { conversations } from '@/features/conversations/index.ts';
 import { config, dryRun, isOwner, log } from '@/core/companion-config.ts';
 import { clip, errorText, oneLine } from '@agentlab/core/text-rules';
 import { drafts, posts } from '@/features/posts/index.ts';
 import * as jobCommands from './job-commands.ts';
+import { statusFor } from './status.ts';
 import { reviewing as reviews } from '@/features/reviews/index.ts';
 import {
   away,
@@ -158,6 +159,32 @@ function called(msg: Message, label: string, fn: () => unknown): void {
   });
 }
 
+// "status" alone is answered by code at once: never a task, a word to a running chat or a model call. The owner's answer
+// goes only where only they read; anyone else's where they asked. False: not that, or not from someone acted on.
+async function answeredStatus(msg: Message): Promise<boolean> {
+  const { channel: ch, ts, user, mentioned, dm: inDm } = msg;
+  if (!user || msg.reply || msg.files.length || !reviews.statusAsk(chat.ask(msg.raw_text, ch))) return false;
+  if (!(mentioned || (inDm && (await ownDm(ch))))) return false;
+  const owner = isOwner(user);
+  if (!owner && !chat.hasAccessIn(ch, user) && !(await reviewsFrom(user, ch))) return false;
+  const thread = msg.thread ?? ts;
+  let to: Aim;
+  if (owner) to = ownerChat(ch) ? aimAt(ch, thread, 'owner') : conversations.ownerAim({ where: ch });
+  else if (await botReads(msg)) to = aimAt(ch, thread, 'asker', user);
+  else to = await conversations.aim(null, 'asker', { person: user, dm: true });
+  const said = statusFor(owner ? null : user);
+  await send({
+    source: 'message',
+    to: chat.name(user),
+    title: 'Status',
+    text: said.plain,
+    notify: said.plain,
+    ...to,
+    post: { md: said.md },
+  });
+  return true;
+}
+
 // Where a message in a thread is answered: in that thread. An errand's own thread is the owner's DM, so a message in the
 // channel thread it came from ('source') is answered there, not in the DM.
 const placeIn = (task: Task, ch: string): 'thread' | 'source' =>
@@ -171,6 +198,7 @@ export async function route(msg: Message): Promise<void> {
   chat.heard(ch, thr, ts, user); // who writes where, for the send layer's check of who reads a thread
   // what the companion posted as the owner (a vacation reply) is never the owner's word, whatever the app says it is
   if (isOwner(user) && ev['app_id'] && vacationReply.isOwn({ ts, text })) return;
+  if (await answeredStatus(msg)) return;
   const followed = thr ? taskIn(ch, thr) : undefined;
   if (followed) cases.inThread(followed, msg); // a case follows its whole thread, whoever writes, tagged or not
   // a person's answer to a message a task sent them, on any app, goes back to that task (never as work of their own)

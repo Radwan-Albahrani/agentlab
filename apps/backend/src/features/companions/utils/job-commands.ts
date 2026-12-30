@@ -64,6 +64,7 @@ const CONFIRM_MS = 5 * 60_000;
 
 export const HELP = [
   'Job commands:',
+  'status: what is being reviewed, queued, running and waiting for you, at once',
   'jobs: your running, waiting, delayed and failed jobs, numbered',
   'cancel 2, pause 2, resume 2, retry 2, run 2 (now): by number or job id; several: cancel 1 3',
   'cancel all, or cancel all <kind> (like cancel all reviews): asks first',

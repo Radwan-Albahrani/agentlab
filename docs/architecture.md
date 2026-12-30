@@ -1498,6 +1498,11 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   Someone else's pull request
   is declined. It works with vacation mode on: the vacation path hands it to the reviews instead of drafting a reply for
   the owner, and records it in the digest and the hub's vacation list.
+- **"status" is answered at once** (`features/companions/utils/status.ts`). A message that is only that word (mention or
+  trigger word aside, on any chat app), where the companion would act on it, is answered by code from its own state: no
+  chat, no model call, no task, and nothing is handed to a running chat. A colleague gets their own pull requests'
+  reviews, those they asked for and their own tasks, with bare counts of the queue (nobody else's titles or names), where
+  they asked. The owner gets everything, only where they alone read it: asked anywhere else, in their own chat.
 - **A review leaves the whole checks to CI** (`packages/platform/src/review/brief.ts`, every mode and every child). Test
   suites, type checks, linters and builds that only check are read from CI's result for the head commit; a review runs
   only a single test file or test that settles a candidate or a claim, or a check CI does not run. CI still running is

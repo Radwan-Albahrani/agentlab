@@ -64,6 +64,10 @@ What it does:
   what you approved, or wants sensitive information, comes back to you first); declined, they are told. The card is
   the ask's case: while it waits, your replies under it go to them; once taken on, you are talking to the agent about
   it (see Cases). Anything they add (tagged) while it waits joins the ask.
+- **Status at once.** Tag it with just `status` (or send it alone in your direct messages with it; `/leafy status` on
+  WhatsApp) to see what is being reviewed and for how long, what is queued, what finished today and which tasks run or
+  wait, answered by the companion itself in about a second. A colleague sees only their own items and how long the queue
+  is; yours arrives only where you alone read it.
 - **Posts, DMs and polls.** The agent never posts itself: it writes a file and the companion previews it for you,
   then posts it, DMs the people you named, or runs a poll (buttons, live count, closing on time, the winner).
 - **Product-update drafts.** Drafts the agent prepares are previewed in your DM; reply to revise, tap to post, and a
