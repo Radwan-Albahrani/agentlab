@@ -1529,6 +1529,10 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   sooner when nothing matches, hidden elements included, and the page has been at rest for a second (no request in
   flight, nothing received, no DOM change or running animation, no timer due within the wait); a second try and the
   unchanged file run again wait in full. A page whose address answers 5xx while it is opened fails there and then.
+  For one page at several window sizes or colour schemes both give `sizes` (`image/qa-sizes.ts`): a load at the widest,
+  then the page resized to the narrowest against one loaded there; where they match the other sizes are resized, else
+  every size is loaded anew.
+  They also say, without changing a result, when a script loaded an address again only for another size or scheme.
 - **One service for a review** (`apps/backend/src/features/reviews`). Every source asks the same way:
   `reviews.request({pr, by, via, rereview?, approvedBy?})` with `via` one of chat, hub, docket or agent (a thread reply is
   not a request: it routes text into a running chat). Its one gate (`utils/gate.ts`) says go, queue (follow the review

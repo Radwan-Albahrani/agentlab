@@ -159,6 +159,17 @@ describe('a file of checks', () => {
     expect(existsSync(join(dir, 'shots', 'sheet_1.jpg'))).toBe(true);
   });
 
+  test('a check has `sizes`, which pictures each size under the check', async () => {
+    const said = await run(`
+      check('1 sizes', async (page, { sizes }) => {
+        Object.assign(page, { viewportSize: () => null, setViewportSize: async () => {} });
+        const rows = await sizes(page, { widths: [320, 900], open: async () => {}, look: ({ width }) => width });
+        return rows.map((r) => r.result).join();
+      }, { apps: ['head'] });`);
+    expect(said).toContain('ok     1 sizes: 900,320\n');
+    expect(sheets[0]).toContain('1 sizes · 320x900 · head');
+  });
+
   test('a check that fails twice is a failure, one that passes on a new page says what happened before', async () => {
     const said = await run(
       `let tries = 0;

@@ -11,6 +11,7 @@ import { inspect } from 'node:util';
 import type { Browser, BrowserContext, Frame, Locator, Page } from 'playwright';
 import { entering, QUIET, rests, type pace as setPace } from './qa-clock.ts';
 import { grids, SHEET_WIDTH, type Picture } from './qa-plan.ts';
+import { sizes, type loadTracker, type Looked, type SizesOptions } from './qa-sizes.ts';
 
 const MOST_AT = 3; // checks at once: more pages than that in one Chrome only wait for each other
 const AT = Math.min(MOST_AT, availableParallelism()); // fewer on a container capped below that
@@ -48,6 +49,12 @@ A check ends when no browser call of it has returned for ${LIMIT_MS / 1000} s, a
 Its second argument has: app, url, as,
 go(page, address, locator), shot(label) for a picture on the way, same(actual, wanted), assert, pace(page, 1),
 settle(page): waits, ${REST_MS / 1000} s at most, until the page is at rest. Use it, never a count of frames or a timer inside the page.
+One page at several sizes, light and dark is one check, not one per size (a load takes many times a resize):
+  const rows = await sizes(page, { widths: [320, 390, [800, 1280]], schemes: ['light', 'dark'],
+    open: async () => { await page.goto(url + '/list'); await page.getByText('Trees').waitFor(); },
+    look: ({ width }) => page.getByRole('row').count() });       // one row per width and scheme: { width, scheme, result }
+It loads at the widest, then resizes to the narrowest and loads there too: where the two differ (a page that reads its
+size at load) every size is loaded anew, else the others are resized. Loop over languages outside it.
 Options: { apps: [...], as: 'anything open() knows', fresh: true (a newly opened page), slow: true (the real clock, for
 what measures time or drags) }. Each line comes as its check ends, so put no \`timeout\` around it: that is refused. A check that did
 not find something prints what the page had instead: take the names from there, for all of them at once. NO MATCH: a locator
@@ -71,6 +78,7 @@ interface Tools {
   same: (actual: unknown, wanted: unknown) => void;
   shot: (label: string) => Promise<void>;
   settle: (page: Page) => Promise<void>;
+  sizes: <R>(page: Page, options: SizesOptions<R>) => Promise<Looked<R>[]>;
 }
 type Go = (page: Page, to: string, seen: Locator) => Promise<unknown>;
 type Run = (page: Page, tools: Tools) => unknown;
@@ -395,12 +403,14 @@ export async function runChecks(
     go,
     pace,
     log,
+    loads,
     stall = LIMIT_MS,
   }: Pick<Tools, 'go' | 'pace'> & {
     path: string;
     only: string[];
     out: string;
     log: (line: string) => void;
+    loads?: ReturnType<typeof loadTracker>;
     stall?: number; // a test's shorter limit
   },
 ): Promise<void> {
@@ -446,22 +456,27 @@ export async function runChecks(
     });
     return tab;
   };
-  const tools = (c: Case, page: Page, pictures: Picture[]): Tools => ({
-    app: c.app,
-    url: file.apps[c.app] ?? '',
-    as: c.as ?? '',
-    go,
-    pace,
-    assert,
-    same,
-    // a fixed wait on a page of this runner ends as soon as the page is at rest
-    settle: (on) => on.waitForTimeout(REST_MS),
-    shot: async (label) => {
+  const tools = (c: Case, page: Page, pictures: Picture[]): Tools => {
+    const shoot = async (on: Page, label: string) => {
       const picture = join(out, `${c.n}-${c.app}-${pictures.length + 1}.jpg`);
-      await page.screenshot({ path: picture, type: 'jpeg', quality: 70, timeout: 8000 });
+      await on.screenshot({ path: picture, type: 'jpeg', quality: 70, timeout: 8000 });
       pictures.push({ file: picture, title: `${c.name}${label ? ` · ${label}` : ''} · ${c.app}`, bad: false });
-    },
-  });
+    };
+    return {
+      app: c.app,
+      url: file.apps[c.app] ?? '',
+      as: c.as ?? '',
+      go,
+      pace,
+      assert,
+      same,
+      // a fixed wait on a page of this runner ends as soon as the page is at rest
+      settle: (on) => on.waitForTimeout(REST_MS),
+      shot: (label) => shoot(page, label),
+      sizes: (on, options) =>
+        sizes(on, { shot: (label) => shoot(on, label), say: (line) => log(`       ${c.name}: ${line}`), ...options }),
+    };
+  };
   // The page as `open` left it: a new one when it was never used or cannot be brought back.
   const ready = async (c: Case, tab: Tab | undefined): Promise<Tab> => {
     const start = Date.now();
@@ -751,6 +766,8 @@ export async function runChecks(
     log(
       `NO MATCH says nothing about its claim yet, which is still open: fix the locator from what the page had and run it by name. If it is the app that lacks it, run the same file again unchanged: then it is tried twice and FAILED. No match: ${unfound}`,
     );
+  const repeats = await loads?.told();
+  if (repeats) log(repeats);
   const made = await draw(browser, pictures, out);
   const nomatch = [...done.values()].filter((o) => o.unfound).length;
   log(

@@ -24,3 +24,15 @@ Don't launch a Chrome per script: a fourth Chrome launched by scripts is refused
 - Neither has the logins of the `playwright` browser.
 - To see pages at several widths, languages, themes or copies: `qa-browser shots <plan.json>` takes every picture in one
   go, checks each for errors and leaves a sheet per page to look at. Without a plan it prints the format.
+- A script that measures one page at several sizes or colour schemes uses `sizes` (given to each check and page step;
+  `qa-browser run` scripts import `/usr/local/lib/agentlab/qa-sizes.ts`), not a load per size: a load takes many times a
+  resize. It loads at the widest, then compares the page resized to the narrowest with one loaded there: a page that reads
+  its size at load is then loaded anew at every size (so it saves nothing there, but measures right), else it is resized.
+  `check` and `page` say so when a script loaded the same address again and again only for another size or scheme.
+
+## Languages, sizes and colour schemes
+
+- Test each where the change can affect what is seen: the languages when text, direction or number formats can differ,
+  the sizes when layout can, light and dark when colours can. One case of each is enough where the change can't.
+- Name in the report which of them were left out and why.
+- This cuts combinations, never claims: every claim is still checked.

@@ -13,6 +13,7 @@ import type { Browser, BrowserContextOptions, chromium, Locator, Page } from 'pl
 import { capWaits, CHECK_HELP, limitWaits, offered, runChecks, shortWaits, type Pool } from './qa-check.ts';
 import { clock, entering, pace, RATE } from './qa-clock.ts';
 import { connect } from './qa-connect.ts';
+import { loadTracker, sizes } from './qa-sizes.ts';
 
 const DIR = process.env['QA_PAGE_DIR'] ?? '/tmp/qa-page';
 const IDLE_MS = Number(process.env['QA_PAGE_IDLE'] ?? 6 * 60) * 1000; // its memory is for others then
@@ -37,7 +38,9 @@ as fast, and waits for what only that address shows; it loads the address when t
 The same check over many cases that each need a load: \`return sweep(page, cases, async (tab, item) => { ... })\` hands them out to up to 3 tabs side by
 side, signed in like page but with a storage of their own, and gives the answers in order; a case that fails says so in
 its place. fn loads the tab. Options: { at: tabs, ready: async (tab) => { mocks }, locale, colorScheme, ... }. Cases that
-differ only in width are one case: load once, then tab.setViewportSize for each.
+differ only in width or colour scheme are one case: \`await sizes(tab, { widths: [320, 390], schemes: ['light', 'dark'],
+open: () => tab.goto(url), look: ({ width }) => ..., shot: (label) => tab.screenshot({ path: label + '.png' }) })\` resizes
+one page where it can, after checking a resized page against a loaded one (more under \`qa-browser check\`).
 Import with \`await import('/path/lib.mjs')\`. A step that fails leaves the page as it is: look, then send the next one.`;
 
 interface Session {
@@ -181,7 +184,12 @@ async function serve(name: string, port: number, checks: boolean): Promise<void>
   process.env['QA_BROWSER'] = `http://127.0.0.1:${port}`; // a kit's own helper connects to the same Chrome
   const state: State = { browser };
   const open = browser.newContext.bind(browser);
-  browser.newContext = async (options) => clock(await open(options));
+  const loads = loadTracker();
+  browser.newContext = async (options) => {
+    const context = clock(await open(options));
+    loads.follow(context);
+    return context;
+  };
   capWaits(browser);
   let ending = false;
   const end = async () => {
@@ -203,7 +211,7 @@ async function serve(name: string, port: number, checks: boolean): Promise<void>
       print(parts.map((p) => (typeof p === 'string' ? p : inspect(p, { depth: 6, breakLength: 160 }))).join(' '));
     };
     const names = Object.keys(state).filter(
-      (k) => /^[A-Za-z_$][\w$]*$/.test(k) && !['state', 'console', 'sweep', 'go', 'pace'].includes(k),
+      (k) => /^[A-Za-z_$][\w$]*$/.test(k) && !['state', 'console', 'sweep', 'go', 'pace', 'sizes'].includes(k),
     );
     try {
       // oxlint-disable-next-line typescript/no-implied-eval, eslint/no-new-func -- running the step it is given is what this is for
@@ -213,6 +221,7 @@ async function serve(name: string, port: number, checks: boolean): Promise<void>
         'sweep',
         'go',
         'pace',
+        'sizes',
         ...names,
         `return (async () => {\n${code}\n})()`,
       ) as (...values: unknown[]) => Promise<unknown>;
@@ -220,7 +229,7 @@ async function serve(name: string, port: number, checks: boolean): Promise<void>
       const opened = browser.contexts().some((c) => c.pages().some((p) => p.url() !== 'about:blank'));
       const answer = await entering.run(!opened, () =>
         shortWaits.run(opened, () =>
-          make(state, { log, error: log, warn: log, info: log }, sweep, go, pace, ...names.map((k) => state[k])),
+          make(state, { log, error: log, warn: log, info: log }, sweep, go, pace, sizes, ...names.map((k) => state[k])),
         ),
       );
       if (answer !== undefined) log(answer);
@@ -249,7 +258,7 @@ async function serve(name: string, port: number, checks: boolean): Promise<void>
   const check = async (what: { path: string; only: string[] }, print: (line: string) => void): Promise<boolean> => {
     if (told) print(told);
     try {
-      await runChecks(browser, pool, { ...what, out: file(name, 'shots'), go, pace, log: print });
+      await runChecks(browser, pool, { ...what, out: file(name, 'shots'), go, pace, log: print, loads });
       return true;
     } catch (e) {
       print(e instanceof Error ? e.message : String(e));
@@ -282,8 +291,11 @@ async function serve(name: string, port: number, checks: boolean): Promise<void>
         const print = (line: string) => res.write(`${line}\n`);
         let ok = false;
         if (checks) ok = await check(checks, print);
-        else if (steps++ < STEPS) ok = await step(code, print);
-        else
+        else if (steps++ < STEPS) {
+          ok = await step(code, print);
+          const repeats = await loads.told();
+          if (repeats) print(repeats);
+        } else
           print(
             `This page has taken its ${STEPS} steps, and this one was not run. Write every check you still have into one file and run them together: qa-browser check <file.mjs>`,
           );
