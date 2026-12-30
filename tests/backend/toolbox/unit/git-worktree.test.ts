@@ -65,7 +65,14 @@ const opts = (clone = ['cp', '-a']): Options => ({
   keepLater: (checkout) => Effect.sync(() => void later.push(checkout)),
   cwd: repo,
   err: (t) => errors.push(t),
+  proc: join(tmp, 'proc'), // no processes but what a test writes
 });
+
+// A process as /proc shows it.
+const running = (pid: number, cwd: string, ...words: string[]) => {
+  write(join(tmp, 'proc', `${pid}`, 'cmdline'), `${words.join('\0')}\0`);
+  symlinkSync(cwd, join(tmp, 'proc', `${pid}`, 'cwd'));
+};
 
 const kept = () => join(repo, '.git', KEPT);
 const read = (path: string) => readFileSync(path, 'utf8');
@@ -90,6 +97,7 @@ beforeEach(() => {
   errors = [];
   later = [];
   mkdirSync(repo);
+  mkdirSync(join(tmp, 'proc'));
 });
 afterEach(() => {
   rmSync(tmp, { recursive: true, force: true });
@@ -269,6 +277,91 @@ describe.skipIf(!GIT)('with git', () => {
     rmSync(kept(), { recursive: true });
     git(repo, 'checkout', '-q', 'main'); // whose installed packages are not the new lockfile's
     expect(emptied('deps', 'none')).toContain("these packages are the main checkout's and may not match");
+  });
+
+  describe('before an install', () => {
+    // A worktree of main with only what `left` names in its node_modules.
+    const worktree = (...left: string[]) => {
+      const wt = join(tmp, 'wt');
+      git(repo, 'worktree', 'add', '-q', '--detach', wt, 'main');
+      for (const name of left) write(join(wt, 'node_modules', name, 'x'), 'x');
+      return wt;
+    };
+    const fillIn = (cwd: string, ...args: string[]) => expect(main(['fill', ...args], { ...opts(), cwd })).toBe(0);
+    const filled = (wt: string) => existsSync(join(wt, 'node_modules/react/index.js'));
+    beforeEach(() => {
+      git(repo, 'checkout', '-q', '-f', 'main');
+    });
+
+    test('a node_modules without a single package is missing, for this fill only', () => {
+      expect(main(['keep', repo], opts())).toBe(0);
+      const wt = worktree('.bun', '.cache');
+      fillIn(wt);
+      expect(filled(wt)).toBe(false); // the hook's fill
+      fillIn(wt, 'install');
+      expect(filled(wt)).toBe(true);
+      rmSync(join(wt, 'node_modules'), { recursive: true });
+      mkdirSync(join(wt, 'node_modules')); // nothing in it
+      fillIn(wt, 'install');
+      expect(filled(wt)).toBe(true);
+    });
+
+    test('one with a package stays as it is', () => {
+      expect(main(['keep', repo], opts())).toBe(0);
+      const wt = worktree('.bun', 'vue');
+      fillIn(wt, 'install');
+      expect(filled(wt)).toBe(false);
+    });
+
+    // no dependencies, or a layout that links none at the root (bun's isolated, pnpm's in a workspace's root)
+    test('one of dot entries stays when the kept copy holds no package either', () => {
+      rmSync(join(repo, 'node_modules'), { recursive: true });
+      write(join(repo, 'node_modules/.pnpm/react/index.js'), 'react');
+      expect(main(['keep', repo], opts())).toBe(0);
+      const wt = worktree('.mine');
+      errors = [];
+      fillIn(wt, 'install');
+      expect(existsSync(join(wt, 'node_modules/.mine'))).toBe(true);
+      expect(errors).toEqual([]);
+    });
+
+    test('one another install writes into is left alone', () => {
+      expect(main(['keep', repo], opts())).toBe(0);
+      const wt = realpathSync(worktree('.bun'));
+      running(11, wt, 'bun', 'run', 'dev'); // at work there, installing nothing
+      running(12, repo, 'bun', 'install'); // installing elsewhere
+      running(13, join(wt, 'apps/web'), 'node', '/usr/lib/pnpm.cjs', 'add', 'zod');
+      fillIn(wt, 'install');
+      expect(filled(wt)).toBe(false);
+      rmSync(join(tmp, 'proc', '13'), { recursive: true });
+      for (const words of [
+        ['npm install'],
+        ['yarn'],
+        ['/opt/bun', '/usr/local/bin/agent-throttle-run', 'bun', '/b/bun', 'ci'],
+      ]) {
+        running(14, wt, ...words);
+        fillIn(wt, 'install');
+        expect(filled(wt), words.join(' ')).toBe(false);
+        rmSync(join(tmp, 'proc', '14'), { recursive: true });
+      }
+      running(process.ppid, wt, 'bun', 'install'); // the caller's own command
+      running(15, wt, '/bin/bash', '-c', 'cd . && bun install'); // the chat's shell only names one
+      fillIn(wt, 'install');
+      expect(filled(wt)).toBe(true);
+    });
+
+    test('a repository whose lockfile is in a folder is judged by that folder', () => {
+      git(repo, 'rm', '-q', 'bun.lock');
+      write(`${repo}/api/bun.lock`, 'one');
+      write(`${repo}/api/package.json`, '{}');
+      commit(repo, 'a project of its own');
+      write(`${repo}/api/node_modules/zod/index.js`, 'zod');
+      expect(main(['keep', repo], opts())).toBe(0);
+      const wt = worktree();
+      write(`${wt}/api/node_modules/mine/index.js`, 'x');
+      fillIn(wt, 'install');
+      expect(existsSync(`${wt}/api/node_modules/mine`)).toBe(true); // not refilled
+    });
   });
 
   test('fill leaves a main checkout and a submodule alone', () => {

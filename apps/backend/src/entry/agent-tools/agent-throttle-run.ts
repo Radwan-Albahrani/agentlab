@@ -21,7 +21,7 @@ const fill = Effect.sync(() => {
   const keeper = Bun.which('agent-git-worktree');
   if (!keeper || !gainsFromPackages(tool, args, process.env)) return;
   const { GIT_DIR: _dir, GIT_WORK_TREE: _tree, ...env } = process.env; // set where a git hook runs the install
-  Bun.spawnSync([keeper, 'fill'], { env, stdio: ['ignore', 'ignore', 'inherit'] });
+  Bun.spawnSync([keeper, 'fill', 'install'], { env, stdio: ['ignore', 'ignore', 'inherit'] });
 });
 
 const run = fill.pipe(

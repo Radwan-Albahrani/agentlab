@@ -1790,9 +1790,10 @@ change the same lockfile each install the difference once; the first to finish i
 
 A worktree made any other way (the real git by its path, T3 filling one itself) gets them from a `post-checkout` hook in
 the image's system git config (`image/gitconfig`), which runs before the repository's own hooks and never fails a
-checkout. A full install in a linked worktree without `node_modules` (T3's storage cleanup removes it) gets them first,
-before it waits for the throttle; `npm ci` and `pnpm ci`, which delete them, do not. On a disk without reflinks a
-worktree is a plain one.
+checkout. A full install in a linked worktree without `node_modules` (T3's storage cleanup removes it), or with only
+dot entries in it (an install that stopped) where the kept copy holds packages, gets them first, before it waits for the
+throttle, unless another install is running there; `npm ci` and `pnpm ci`, which delete them, do not. On a disk without
+reflinks a worktree is a plain one.
 
 **Pull requests that build on each other become one stack.** After a `gh pr create` (the image's gh shim) or T3's
 `pull_request_create` (a PostToolUse hook of Claude Code and Codex), `agent-pr-stack` compares the new pull request with
