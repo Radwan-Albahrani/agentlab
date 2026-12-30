@@ -32,7 +32,7 @@ test('only the files of one shape are held at a time', async () => {
   async function* files(): AsyncGenerator<PackageFile> {
     for (let shape = 0; shape < 1000; shape += 1) {
       for (const copy of [1, 2, 3]) {
-        read += 1;
+        read = await Promise.resolve(read + 1);
         const inode = `${shape}-${copy}`;
         yield { path: `/w/${inode}`, size: shape, shape: String(shape), inode, nlink: 1, mtime: 0 };
       }
@@ -138,7 +138,14 @@ describe('sharing identical package files', () => {
         compact: () => Effect.succeed(''),
       },
       { pruneTrees: () => Effect.succeed([]), tidy: () => Effect.succeed([]) },
-      { ...CleanupLeftoversService.make(fake.host), all: () => Effect.sync(() => (order.push('leftovers'), [])) },
+      {
+        ...CleanupLeftoversService.make(fake.host),
+        all: () =>
+          Effect.sync(() => {
+            order.push('leftovers');
+            return [];
+          }),
+      },
       CleanupLogService.make(fake.host),
       NO_SCRATCH,
       NO_COPIES,

@@ -118,6 +118,12 @@ describe.skipIf(!socket)('on Valkey', () => {
     return { runs, most: () => most };
   }
 
+  const started = (worker: { runs: unknown[] }, n: number) =>
+    until(
+      () => Promise.resolve(worker.runs.length),
+      (got) => got === n,
+    );
+
   const states = (q: Queues, ...ids: string[]) =>
     until(
       async () => Promise.all(ids.map(async (id) => (await q[CHORES].getJob(id))?.getState())),
@@ -134,10 +140,7 @@ describe.skipIf(!socket)('on Valkey', () => {
     expect(await runNow(q, fake.cfg, 'janitor')).toEqual(first);
     expect(await previewCleanup(q)).toEqual(first);
     const worker = cleaner(fake);
-    await until(
-      async () => worker.runs.length,
-      (n) => n === 1,
-    );
+    await started(worker, 1);
     expect(await runNow(q, fake.cfg, 'janitor')).toEqual(first);
     expect(await previewCleanup(q)).toEqual(first);
     // the schedule's own job is added by BullMQ: it joins when it runs
@@ -155,10 +158,7 @@ describe.skipIf(!socket)('on Valkey', () => {
     const enqueue = enqueueOf(q);
     const worker = cleaner(fake);
     const first = await enqueue.janitor('disk at 80%');
-    await until(
-      async () => worker.runs.length,
-      (n) => n === 1,
-    );
+    await started(worker, 1);
     await Bun.sleep(5); // asked after the running one started
     const next = await enqueue.janitor('disk at 90%');
     expect(next.id).not.toBe(first.id);
@@ -170,10 +170,7 @@ describe.skipIf(!socket)('on Valkey', () => {
     );
     expect(worker.runs).toHaveLength(1);
     worker.runs[0]?.end();
-    await until(
-      async () => worker.runs.length,
-      (n) => n === 2,
-    );
+    await started(worker, 2);
     worker.runs[1]?.end();
     expect(await states(q, first.id, next.id)).toEqual(['completed', 'completed']);
     expect(worker.runs.map((r) => r.cmd)).toEqual(['janitor --why disk at 80%', 'janitor --why disk at 90%']);
