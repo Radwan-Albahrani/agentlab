@@ -45,6 +45,14 @@ export class FakeT3Db {
     this.db.close();
   }
 
+  project(id: string, folder: string): void {
+    this.db.run('insert into projection_projects (project_id, title, workspace_root) values (?, ?, ?)', [
+      id,
+      id,
+      folder,
+    ]);
+  }
+
   // parent: the chat that started it (a worker's lead)
   startThread(thread: string, project: string, title: string, at: string, parent = ''): void {
     const payload = parent ? { createdBy: 'agent', lineage: { parentThreadId: parent } } : { createdBy: 'agent' };

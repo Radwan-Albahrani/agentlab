@@ -119,8 +119,11 @@ export function wordsOf(text: string): Set<string> {
 async function readProfiles(): Promise<Map<string, Profile>> {
   const rows = await t3.routing();
   const projs = new Map<string, [string, string]>();
+  const origins = new Map<string, string>();
   for (const p of rows.projects) {
-    if (kindOf(p.title, p.root) === 'work') projs.set(p.id, [p.title ?? '', p.root ?? '']);
+    if (kindOf(p.title, p.root) !== 'work') continue;
+    projs.set(p.id, [p.title ?? '', p.root ?? '']);
+    if (p.repo) origins.set(p.id, p.repo);
   }
   const titles = new Map<string, string[]>();
   const repos = new Map<string, Set<string>>();
@@ -131,14 +134,15 @@ async function readProfiles(): Promise<Map<string, Profile>> {
     titles.set(r.project, list);
     if (r.repos.length) repos.set(r.project, new Set([...(repos.get(r.project) ?? []), ...r.repos]));
   }
-  return profilesFrom(projs, titles, repos);
+  return profilesFrom(projs, titles, repos, origins);
 }
 
 // The profiles from what T3 says (kept apart from the read so tests can check the scoring).
 export function profilesFrom(
   projs: Map<string, [string, string]>,
   titles: Map<string, string[]>,
-  repos: Map<string, Set<string>>,
+  repos: Map<string, Set<string>>, // of the pull requests its chats link
+  origins: Map<string, string>, // the repository its folder is a checkout of
 ): Map<string, Profile> {
   const counts = new Map<string, Map<string, number>>([...projs.keys()].map((pid) => [pid, new Map()]));
   const total = [...titles.values()].reduce((n, ts) => n + ts.length, 0) || 1;
@@ -148,12 +152,17 @@ export function profilesFrom(
     for (const t of ts) for (const w of wordsOf(t)) c.set(w, (c.get(w) ?? 0) + 1);
   }
   const repoOwner = new Map<string, string>(); // repo -> its shallowest project
+  const claim = (pid: string, r: string): void => {
+    const was = repoOwner.get(r);
+    if (was === undefined || (projs.get(pid)?.[1].length ?? 0) < (projs.get(was)?.[1].length ?? 0))
+      repoOwner.set(r, pid);
+  };
+  for (const [pid, r] of origins) claim(pid, r);
+  // a linked pull request says where a repository is only when no folder does: a chat also links other repositories' ones
+  const checkedOut = new Set(origins.values());
   for (const [pid, rs] of repos) {
-    for (const r of rs) {
-      const was = repoOwner.get(r);
-      if (was === undefined || (projs.get(pid)?.[1].length ?? 0) < (projs.get(was)?.[1].length ?? 0))
-        repoOwner.set(r, pid);
-    }
+    if (origins.has(pid)) continue;
+    for (const r of rs) if (!checkedOut.has(r)) claim(pid, r);
   }
   const me = config().name.toLowerCase();
   const out = new Map<string, Profile>();

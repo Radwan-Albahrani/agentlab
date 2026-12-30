@@ -162,7 +162,14 @@ export type ChatState = z.infer<typeof ChatState>;
 
 // T3's projects and its newest chats, for routing a new chat.
 export const Routing = z.object({
-  projects: z.array(z.object({ id: z.string(), title: z.string().nullable(), root: z.string().nullable() })),
+  projects: z.array(
+    z.object({
+      id: z.string(),
+      title: z.string().nullable(),
+      root: z.string().nullable(),
+      repo: z.string().optional(), // owner/name of its folder's origin; '' when it has none
+    }),
+  ),
   chats: z.array(
     z.object({ project: z.string().nullable(), title: z.string().nullable(), repos: z.array(z.string()) }),
   ),
