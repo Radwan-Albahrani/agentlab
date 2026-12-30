@@ -475,7 +475,9 @@ async function message(task: Task, it: Item): Promise<void> {
     const text = it.text ?? '';
     const md = text + (held ? `\n:no_entry: Held back: ${held}` : '');
     const files = attachments.ready(it).length > 0;
-    const apart = files && chars(md) > CAPTION_MAX; // too long for a caption: it goes as messages first, then the files
+    const loud = tasks.firstUnderNotice(task, where);
+    // too long for a caption, or to be sent to the chat too: it goes as messages first, then the files
+    const apart = files && Boolean(md) && (loud || chars(md) > CAPTION_MAX);
     const posts = Boolean(md) && (!files || apart); // else the files carry the words as their caption
     let cut = '';
     const ts = await send({
@@ -487,7 +489,7 @@ async function message(task: Task, it: Item): Promise<void> {
       text: md,
       ...where,
       filesOnly: !posts,
-      post: { md },
+      post: { md, ...(loud ? { broadcast: true } : {}) },
       upload: async () => {
         cut = posts ? chat.partial() : ''; // read before the files change what the app last said
         if (files) await attachments.upload(it, [where], apart ? null : md || null);

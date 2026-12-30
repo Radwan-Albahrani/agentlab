@@ -55,6 +55,7 @@ export const Audit = z.strictObject({
   approved_by: z.string().nullable(),
   for: z.string().nullable(),
   at: z.number(), // epoch ms
+  elsewhere: z.string().optional(), // tagged where the companion cannot post: the task's thread is under its own notice
 });
 export type Audit = z.infer<typeof Audit>;
 

@@ -147,7 +147,7 @@ export function turnItems(task: Task): Item[] {
 
 // What the agent did since the message it is answering now: the turn's, or the latest one that took the running turn over
 // (a "btw"), so an answer to the first never stands for the second.
-function sinceMessage(task: Task): Item[] {
+export function sinceMessage(task: Task): Item[] {
   const since = task.turn?.since ?? task.turn?.at ?? 0;
   return items(task).filter((i) => i.at >= since);
 }

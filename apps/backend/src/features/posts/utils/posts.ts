@@ -19,6 +19,7 @@ import {
   ledger,
   machine,
   state,
+  tasking as tasks,
   tasksSince,
   tasksWithMessage,
   type Item,
@@ -549,7 +550,8 @@ export async function offer(task: Task, it: Item): Promise<void> {
     post.channel === task.channel &&
     machine.party(task).kind === 'owner' && // anyone else's conversation is previewed: the thread is not the owner's alone
     task.preview !== true;
-  if (!it.approve && (here || task.preview === false || deletes(it))) {
+  const off = task.preview === false && !task.audit?.elsewhere; // a tag elsewhere never writes to others unseen
+  if (!it.approve && (here || off || deletes(it))) {
     ledger.move(task, it, 'approved', here ? 'this channel' : deletes(it) ? 'asked for' : 'review is off');
     await send(task, it);
     return;
@@ -620,6 +622,7 @@ async function preview(task: Task, it: Item, post: Post): Promise<void> {
         ['post_skip', says.no, k, null],
       ],
       previews: true,
+      ...(tasks.underNotice(task, to) ? { broadcast: true } : {}),
     },
   });
   const ts = chat.must(card, 'the preview');

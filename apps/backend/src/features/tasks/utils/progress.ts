@@ -11,7 +11,16 @@ import { now } from '@/core/utils/clock.ts';
 import { COMP, cases, config, conversations, log, notices, posts } from './host.ts';
 import * as ledger from './ledger.ts';
 import * as machine from './lifecycle.ts';
-import { isReview, postLine, publicThread, readByOwnerAlone, THINKING, toOf } from './lines.ts';
+import {
+  firstUnderNotice,
+  isReview,
+  postLine,
+  publicThread,
+  readByOwnerAlone,
+  THINKING,
+  toOf,
+  underNotice,
+} from './lines.ts';
 import type { Item, Json, Task } from './shapes.ts';
 import { key, keyOf, reviewOf, save } from './state.ts';
 
@@ -100,13 +109,17 @@ export async function reply(
     // a colleague's turn: they have what the agent sent them
     const told = sentToColleague(task);
     if (!told && outcome === 'failed') {
+      const there = await conversations.aim(task, 'asker', { at: 'thread' });
       await send({
         source: 'message',
         task: keyOf(task),
         to: toOf(task),
         title: "That didn't work",
-        ...(await conversations.aim(task, 'asker', { at: 'thread' })),
-        post: { md: `:x: That didn't work. ${chat.name(chat.owner(task.channel))} has the details.` },
+        ...there,
+        post: {
+          md: `:x: That didn't work. ${chat.name(chat.owner(task.channel))} has the details.`,
+          ...(firstUnderNotice(task, there) ? { broadcast: true } : {}),
+        },
       });
     }
     await closeLine(task, told ? 'replied ↓' : (ENDS[outcome] ?? 'done'));
@@ -126,13 +139,15 @@ export async function reply(
     if (isReview(task)) md = `:mag: **[${r.id ?? ''}](${r.url ?? ''})**\n${md}`; // reviews of a batch share its thread
     const to = await conversations.aim(task, 'asker', { person: machine.turn(task).who || undefined });
     spot = [to.channel, to.thread];
+    // a question waits for them, so it notifies even after an answer of this turn
+    const loud = asked ? underNotice(task, to) : firstUnderNotice(task, to);
     await send({
       source: 'message',
       task: keyOf(task),
       to: toOf(task),
       title: firstSentence(noEmoji(md), 300) || 'Reply',
       ...to,
-      post: { md, note },
+      post: { md, note, ...(loud ? { broadcast: true } : {}) },
     });
     await closeLine(task, `${outcome} ↓`);
   }

@@ -129,7 +129,7 @@ test("a tag with instructions in their DM is a task in the owner's companion DM"
   expect(bot.messages[0]?.channel).toBe('D_OWNER');
   expect(head).toBe('1.0');
   const [where, msgs] = elsewhere as [briefs.Elsewhere, ThreadMessage[]];
-  expect(where).toEqual({ whose: null, kind: 'dm', name: 'Alex' });
+  expect(where).toEqual({ whose: null, kind: 'dm', name: 'Alex', id: 'U_ALEX' });
   expect(msgs.map((m) => m.ts)).toEqual(['108.9', '109.1']);
 });
 

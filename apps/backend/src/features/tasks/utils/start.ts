@@ -109,6 +109,7 @@ export async function start(
   const status = await postLine(aimAt(channel, threadTs, 'asker', guest || owner), THINKING);
   if (elsewhere) via ||= `in ${briefs.elsewhereWords(elsewhere[0])}`;
   const how = audit(guest || owner, via || chat.via(channel), approved ? owner : null);
+  if (elsewhere) how.elsewhere = briefs.elsewhereWords(elsewhere[0]);
   const task = newTask(channel, threadTs, '', title, folder, triggerTs, status, whereTo, {
     audit: how,
     party: machine.partyOf(guest, null, owner),
