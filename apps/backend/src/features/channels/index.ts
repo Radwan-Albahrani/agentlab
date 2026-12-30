@@ -56,6 +56,7 @@ export * as reads from './utils/reads.ts';
 export { type Companion } from './utils/companion.ts';
 export * as chat from './utils/chat.ts';
 export { commandWord } from './utils/command-word.ts';
+export { COMMANDS, HANDED_NAMES, handedName, type HandedName } from './utils/commands.ts';
 export { note, send, sentError, upload, type Note, type Outgoing } from './utils/send.ts';
 export { aimAt, ownerChat, refusal, type Aim, type Audience } from './utils/audience.ts';
 export * as remotes from './utils/remotes.ts';

@@ -10,10 +10,13 @@ What it does:
   as context. Reply in the thread to continue. It shows live progress, retries when the model is busy, and splits
   big work into T3 child threads. Replies and files (screenshots, documents) go into that thread. Settings →
   "People who can tag it" lets colleagues give it work too; their sensitive steps wait for your Approve.
-- **Side answers.** A status question in a task's thread ("status?", "any update?", "what's going on") or anything
-  starting with `btw` is answered on the side: the agent's quick tier (through the bridge's triage) reads a
-  short digest of the chat (its latest steps, workers, PRs) and replies in two sentences at most. The chat is never
-  messaged or interrupted.
+- **Commands are explicit.** A command is a word with `/` or `$` right before it at the start of the message, once
+  the mention or trigger word is off (`$` because Slack takes a message starting with `/` as its own). Nothing is
+  guessed from plain words: "status", "any update?" or "watch the logs" are ordinary messages. Ask in your own words
+  and the agent may run the command for you, with your own rights ("how are my reviews going?" runs `/status`).
+- **Side answers.** `/status` in a task's thread, or `/btw <question>`, is answered on the side: the agent's quick
+  tier (through the bridge's triage) reads a short digest of the chat (its latest steps, workers, PRs) and replies in
+  two sentences at most. The chat is never messaged or interrupted.
 - **Standard first, the default model when it asks.** Every new task starts its chat on the owner's tier for Leafy's
   tasks (standard unless changed under Token efficiency mode in the hub; with the mode off, the agent's default model);
   nothing sizes the ask up front, and a PR review is sized first (below). A chat on the standard tier that finds the work
@@ -38,9 +41,10 @@ What it does:
   them, or `/assign @Sam shop` anywhere; `/assign auto` takes it back and `/assign` alone says what is set. A project is
   found by its title, folder or repository name. It covers every account your people list joins into that person, and
   only new chats. It is done in code, answered to you alone, and gives them no access. From anyone else it is ordinary
-  words. The hub has it too (the person's sheet under "Who can use", row "Project"), and you can tell your agent:
-  `companion project <name> <person> <project|auto>`, the person by name or id. A project gone from T3 counts as
-  automatic, and the hub says to pick another.
+  words. You can also just say it ("Sam's asks belong in the shop project"): the agent may run `/assign` for you. The
+  hub has it too (the person's sheet under "Who can use", row "Project"), and you can tell your agent from any chat of
+  its own: `companion project <name> <person> <project|auto>`, the person by name or id. A project gone from T3 counts
+  as automatic, and the hub says to pick another.
 - **Cases.** Every conversation someone else has with it (a colleague's DM or tag, the requests channel, an errand,
   a review they asked for once they talk in it) is a case you follow from two threads in your DM. 📋 _the copy_ is
   their conversation exactly as it is (who said what, files, edits), and nothing else; 🔒 _You ↔ the companion_ is
@@ -72,6 +76,10 @@ What it does:
   what you approved, or wants sensitive information, comes back to you first); declined, they are told. The card is
   the ask's case: while it waits, your replies under it go to them; once taken on, you are talking to the agent about
   it (see Cases). Anything they add (tagged) while it waits joins the ask.
+- **Status at once.** Outside a task's thread, `/status` or `$status` (tag it with that, or send it in your direct
+  messages with it; `/leafy /status` on WhatsApp) shows what is being reviewed and for how long, what is queued, what
+  finished today and which tasks run or wait, answered by the companion itself in about a second. A colleague sees
+  only their own items and how long the queue is; yours arrives only where you alone read it.
 - **Posts, DMs and polls.** The agent never posts itself: it writes a file and the companion previews it for you,
   then posts it, DMs the people you named, or runs a poll (buttons, live count, closing on time, the winner).
 - **Product-update drafts.** Drafts the agent prepares are previewed in your DM; reply to revise, tap to post, and a
@@ -328,7 +336,7 @@ see. Save its App id and a private key as `github-app-id.txt` and `github-app-ke
 and gets the verdict back. Merging is never the App's: after the owner's yes, the agent merges as the owner with its
 own GitHub sign-in, and otherwise the card says "merge it on GitHub".
 
-**Watching a PR to production.** `watch <PR link> [4h]` from the owner or someone with access where they called the
+**Watching a PR to production.** `/watch <PR link> [4h]` (or `$watch`) from the owner or someone with access where they called the
 companion (on WhatsApp after the trigger word; in a group that only its admins give work in, an admin) asks the agent
 to follow the PR to production and check it there: did it do what it said, and did it break anything new
 (`src/watches.ts`, read by code, no model). The agent's notices about it (a repository's first plan to allow, "in

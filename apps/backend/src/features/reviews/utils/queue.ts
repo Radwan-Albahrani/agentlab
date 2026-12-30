@@ -74,6 +74,18 @@ function stepsAside(): Set<string> {
   );
 }
 
+// The batch's waiting reviews in the order they will run: chats held over "Reviews at a time" go on first (slots.ts),
+// then the jobs not started by their priority, a stack's top after its layers. The same order as aheadOf, from the state.
+export function lineUp(): ReviewEntry[] {
+  const held = run().filter((e) => e.task && e.state === 'waiting' && e.wait?.why === 'slot');
+  const last = (e: ReviewEntry): number => (e.wait?.why === 'stack_layers' ? 1 : 0);
+  const place = (e: ReviewEntry): number => e.order ?? Number.MAX_SAFE_INTEGER;
+  const next = run()
+    .filter((e) => notStarted(e))
+    .toSorted((a, b) => last(a) - last(b) || place(a) - place(b));
+  return [...held, ...next];
+}
+
 // Start a held review's job now rather than at its own next look.
 export async function promote(e: ReviewEntry): Promise<void> {
   if (!onQueue() || !e.job) return;

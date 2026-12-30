@@ -84,6 +84,12 @@ async function selfDm(ch: string): Promise<boolean> {
   }
 }
 
+// The other person of a one-to-one chat of the owner's, or '' where `ch` is none; im: the app says it is a direct one.
+export async function peerOf(ch: string, im: boolean): Promise<string> {
+  if (chat.contextKind(ch) === 'person') return ch; // WhatsApp: the chat is the person
+  return chat.actsAsOwner(ch) && im && !(await ownDm(ch)) ? dmPeer(ch) : '';
+}
+
 // The other person of one of the owner's DMs, read with their token; '' when it can't be read.
 export async function dmPeer(ch: string): Promise<string> {
   try {

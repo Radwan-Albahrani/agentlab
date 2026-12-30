@@ -104,35 +104,36 @@ const notice = (id: string, extra: Partial<Notice> = {}): Notice => ({
   ...extra,
 });
 
-test('watch <PR> [hours], in the owner words; anything else is not one', () => {
-  expect(watches.parse('watch https://github.com/acme/api/pull/7 3h')).toEqual({
+test('/watch <PR> [hours], in the owner words; anything else is not one', () => {
+  expect(watches.parse('/watch https://github.com/acme/api/pull/7 3h')).toEqual({
     prs: ['https://github.com/acme/api/pull/7'],
     hours: 3,
   });
-  expect(watches.parse('watch <https://github.com/acme/api/pull/7|#7> for 2 hours')).toEqual({
+  expect(watches.parse('$watch <https://github.com/acme/api/pull/7|#7> for 2 hours')).toEqual({
     prs: ['https://github.com/acme/api/pull/7'],
     hours: 2,
   });
-  expect(watches.parse('Watch acme/api#7')).toEqual({ prs: ['acme/api#7'], hours: undefined });
-  expect(watches.parse('watch the payments PR')).toBeNull();
-  expect(watches.parse('watch acme/api#7 and tell me')).toBeNull();
+  expect(watches.parse('/Watch acme/api#7')).toEqual({ prs: ['acme/api#7'], hours: undefined });
+  expect(watches.parse('watch acme/api#7')).toBeNull(); // plain words are the agent's
+  expect(watches.parse('/watch the payments PR')).toBeNull();
+  expect(watches.parse('/watch acme/api#7 and tell me')).toBeNull();
 });
 
-test('watch #a #b #c: several PRs, a bare number taking the repo of the full reference beside it', () => {
-  expect(watches.parse('watch acme/api#7 #8 #9 2h')).toEqual({
+test('/watch #a #b #c: several PRs, a bare number taking the repo of the full reference beside it', () => {
+  expect(watches.parse('/watch acme/api#7 #8 #9 2h')).toEqual({
     prs: ['acme/api#7', 'acme/api#8', 'acme/api#9'],
     hours: 2,
   });
   expect(
-    watches.parse('watch <https://github.com/acme/api/pull/7|#7> <https://github.com/acme/web/pull/3|#3>'),
+    watches.parse('/watch <https://github.com/acme/api/pull/7|#7> <https://github.com/acme/web/pull/3|#3>'),
   ).toEqual({ prs: ['https://github.com/acme/api/pull/7', 'https://github.com/acme/web/pull/3'], hours: undefined });
-  expect(watches.parse('watch #7 #8')).toBeNull(); // no repo to take
-  expect(watches.parse('watch acme/api#7 #8 and the rest')).toBeNull();
+  expect(watches.parse('/watch #7 #8')).toBeNull(); // no repo to take
+  expect(watches.parse('/watch acme/api#7 #8 and the rest')).toBeNull();
 });
 
 test('several PRs start as one batch where they were asked; a PR left out and one already going are said', async () => {
   left = [{ pr: 'acme/api#9', why: 'it was closed without merging' }];
-  const said = await say('watch acme/api#7 #8 #9 3h');
+  const said = await say('/watch acme/api#7 #8 #9 3h');
   expect(started).toEqual([]);
   expect(startedMany).toEqual([
     {
@@ -158,7 +159,7 @@ test('Stop all on a batch’s notice stops every PR of it, Stop on one notice on
 test('the owner starts a watch where they asked; its first notice is posted there', async () => {
   const called = { companion: ID, app: 'slack', channel: 'D_OWNER', thread: `${seq + 1}.1` };
   waiting = [notice('n1', { kind: 'started', text: 'Watching #7 to production.', called })];
-  const said = await say('watch https://github.com/acme/api/pull/7 3h');
+  const said = await say('$watch https://github.com/acme/api/pull/7 3h');
   expect(started).toEqual([{ pr: 'https://github.com/acme/api/pull/7', hours: 3, called, by: 'the owner in Slack' }]);
   expect([said, taken]).toEqual(['Watching #7 to production.', ['n1']]);
 });
@@ -337,11 +338,11 @@ test('a watch started with no chat to answer in tells the owner in their own', a
 
 test('a watch already going is said so', async () => {
   again = true;
-  expect(await say('watch acme/api#7')).toBe('Already watching acme/api#7.');
+  expect(await say('/watch acme/api#7')).toBe('Already watching acme/api#7.');
 });
 
 test('a colleague without access cannot start one', async () => {
-  await say('watch acme/api#7', 'U_COLLEAGUE', 'C_TEAM');
+  await say('/watch acme/api#7', 'U_COLLEAGUE', 'C_TEAM');
   expect(started).toEqual([]);
 });
 
