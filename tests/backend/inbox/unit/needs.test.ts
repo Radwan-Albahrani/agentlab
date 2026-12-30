@@ -303,6 +303,20 @@ describe('needs', () => {
     expect((await scouts('sara@example.com')).filter((n) => 'decisions' in n)).toEqual([]);
   });
 
+  test('a one-off container that ended well is nothing to look at, one that failed is', async () => {
+    const row = { service: 'build', stack: 'other', state: 'exited', image: '', created: null };
+    t.up.containers = [
+      { ...row, name: 'done', service: 'done', status: 'Exited (0) 9 minutes ago' },
+      { ...row, name: 'broke', service: 'broke', status: 'Exited (1) 9 minutes ago' },
+      { ...row, name: 'stopped', service: 'stopped', stack: 'coolify', status: 'Exited (0) 9 minutes ago' },
+    ];
+    const needs = ((await overview(local())) as { needs: Json[] }).needs.map((n) => n['title']);
+    expect(needs.filter((title) => String(title).includes('Exited'))).toEqual([
+      'broke is Exited (1) 9 minutes ago',
+      'stopped is Exited (0) 9 minutes ago',
+    ]);
+  });
+
   test('a secret waiting for its container to start is pending, not a problem', async () => {
     const added = 'companions/basil/agent-key.txt added';
     const at = Date.now();
