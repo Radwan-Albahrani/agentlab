@@ -386,11 +386,12 @@ Split what this PR changed since from what only came in from its base:
 In the range-diff "=" is a commit only rebased; "!", "<" and ">" are the PR's own changes, conflict resolutions too (a
 "!" that differs in context lines alone is none). A commit you cannot fetch: take everything as changed.
 Only rebased (the two own patches are the same), none of your findings or threads open, no claim in the last QA comment
-failed, blocked, inconclusive or not run, none waiting on this layer as the top of a stack, and no CI failure: then no
-lanes, verify, QA or child thread, whatever the plan and the steps below say. Write review.json at once (step 7):
+failed, blocked, inconclusive or not run, none waiting on this layer as the top of a stack, no passed claim that what
+came in from the base can reach (under a stack's top this one does not count: the top runs those), and no CI failure:
+then no lanes, verify, QA or child thread, whatever the plan and the steps below say. Write review.json at once (step 7):
 "findings": [], "threads": [], and "qa": {"verdict": "<the last one, or skipped>"} with no "report", so the earlier
-review stands at this head and its QA comment stays. Claims that wait on this layer as the top run even when the steps
-below list no QA.`;
+review stands at this head and its QA comment stays. Claims that wait on this layer as the top, and passed ones the base
+can reach, run even when the steps below list no QA.`;
 }
 
 // How lane d runs without one child waiting its way through every claim: an extra beside the core lane, which stays as it is.

@@ -451,6 +451,7 @@ describe('a re-review', () => {
     expect(text).toContain('then no lanes, verify, QA or child thread');
     expect(text).toContain('so the earlier review stands at this head');
     expect(text).toContain('none waiting on this layer as the top of a stack');
+    expect(text).toContain('no passed claim that what came in from the base can reach');
   });
 
   test('a first review has none of it', () => {
