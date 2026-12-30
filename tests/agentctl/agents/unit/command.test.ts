@@ -192,7 +192,7 @@ describe('builds share', () => {
       runs: true,
       run_max_memory: '16g',
       run_cpus: 0,
-      runs_at_once: 1,
+      runs_at_once: 2,
       run_tools: ['gradle'],
     });
     const before = readFileSync(path, 'utf8');
