@@ -10,7 +10,9 @@ import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
 import { keyOf, machine, newTask, tasking as tasks, type Task } from '#backend/src/features/tasks/index.ts';
 
 beforeEach(fresh);
-afterEach(() => mock.restore());
+afterEach(() => {
+  mock.restore();
+});
 
 function aTask(ts: string): Task {
   const t = newTask('C9', ts, `T${ts}`, 'Check', 'x', ts, null, ROUTE, { party: machine.partyOf() });
@@ -39,7 +41,7 @@ test('the tasks pass goes on while a reviews pass is held up, and no pass runs t
   aTask('1.1');
   const ran: string[] = [];
   watched(ran);
-  const held = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<undefined>();
   let started = 0;
   let at = 0;
   let most = 0;
@@ -58,7 +60,7 @@ test('the tasks pass goes on while a reviews pass is held up, and no pass runs t
   await drained();
   expect(ran).toEqual(['outbox 1.1', 'tick 1.1', 'outbox 1.1', 'tick 1.1']);
   expect(started).toBe(1);
-  held.resolve();
+  held.resolve(undefined);
   await drained();
   expect(started).toBe(2); // once more for all that asked meanwhile
   expect(most).toBe(1);
@@ -81,11 +83,11 @@ test('a task the reviews pass has in hand is left to the next tasks pass', async
   aTask('2.1');
   const ran: string[] = [];
   watched(ran);
-  const held = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<undefined>();
   const inHand = claim(k, () => held.promise);
   await sensing.tasksPass();
   expect(ran).toEqual(['outbox 2.1', 'tick 2.1']);
-  held.resolve();
+  held.resolve(undefined);
   await inHand;
   await sensing.tasksPass();
   expect(ran.slice(2)).toEqual(['outbox 1.1', 'tick 1.1', 'outbox 2.1', 'tick 2.1']);

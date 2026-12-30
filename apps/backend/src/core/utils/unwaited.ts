@@ -3,19 +3,16 @@
 export function unwaited(run: () => Promise<unknown>): () => void {
   let going = false;
   let again = false;
-  const go = async (): Promise<void> => {
+  const go = (): void => {
     going = true;
-    try {
-      do {
-        again = false;
-        await run();
-      } while (again);
-    } finally {
+    again = false;
+    void run().finally(() => {
       going = false;
-    }
+      if (again) go();
+    });
   };
   return () => {
     if (going) again = true;
-    else void go();
+    else go();
   };
 }
