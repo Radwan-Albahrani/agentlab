@@ -10,8 +10,7 @@ const HOUR = 3_600_000;
 const started = new Date(Date.now() - 72 * HOUR).toISOString();
 const ended = new Date(Date.now() - HOUR).toISOString();
 
-async function rows(task: Record<string, unknown>) {
-  const t = testHub();
+async function rows(task: Record<string, unknown>, t = testHub()) {
   const comp = {
     name: 'scout',
     app: 'slack',
@@ -49,8 +48,9 @@ const waits = (waiting: string) =>
 
 test('every waiting kind has its own words, and only what the page decides says Decide here', async () => {
   const got: Record<string, [string, string[]]> = {};
+  const t = testHub();
   for (const kind of WAITING_KINDS) {
-    const row = await rows(waits(kind));
+    const row = await rows(waits(kind), t);
     got[kind] = [row.title.replace(': Say hello', ''), row.actions.map((a) => a.label)];
     expect(row.title).toStartWith(WAITS[kind].label);
   }
