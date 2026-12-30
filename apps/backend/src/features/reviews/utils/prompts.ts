@@ -1,8 +1,9 @@
 // What a review's chats are told: the one brief of a lead chat, whoever takes its result (the companion, the chat that
 // asked for it, or a Docket run), and the two reminders the companion may send it.
 import type { Facts } from './pulls.ts';
-import { UNTRUSTED, advisedOf, planNote, sinceLast, steps, type Models } from '@agentlab/platform/review/brief';
+import { UNTRUSTED, advisedOf, planNote, sinceLast, split, steps, type Models } from '@agentlab/platform/review/brief';
 import type { Plan } from '@agentlab/platform/review/triage';
+import type { Carried } from './carry.ts';
 
 // Who takes what the review hands over: the companion (posts it as its GitHub App), the chat that asked for it (posts it
 // as the person), or a Docket run (reads the verdict, posts nothing).
@@ -214,6 +215,7 @@ export interface LeadOptions {
   project: string;
   rereview: string;
   rereviewBase?: string; // the base of that review, '' when it was not kept
+  replaced?: Replaced | undefined; // the review stopped for this one
   plan: Plan | null;
   models: Models;
 }
@@ -224,13 +226,21 @@ export interface CheckoutOptions {
   project: string;
   token: boolean; // fetch with the short-lived token in the box, else with the agent's own git sign-in
   last?: { head: string; base: string }; // the earlier review's commits, for a re-review; base '' when not kept
+  replaced?: Replaced | undefined;
+}
+
+// A review stopped for a newer push: its commits, its agent-side folder and what was carried from it.
+export interface Replaced extends Carried {
+  head: string;
+  base: string; // '' when not kept
+  folder: string;
 }
 
 const remote = (repo: string, box: string, token: boolean): string =>
   token ? `"https://x-access-token:$(cat ${box}/.token)@github.com/${repo}.git"` : `"https://github.com/${repo}.git"`;
 
 // Section 1 of a review that fetches the PR itself.
-export function checkout(f: Facts, { box, workdir, project, token, last }: CheckoutOptions): string {
+export function checkout(f: Facts, { box, workdir, project, token, last, replaced }: CheckoutOptions): string {
   const url = remote(f.repo, box, token);
   const fetch =
     `git fetch --no-tags ${url} ` +
@@ -248,7 +258,28 @@ export function checkout(f: Facts, { box, workdir, project, token, last }: Check
 The diff under review is \`git diff ${f.base}...${f.head}\`. ${box}/pr.md has the description and the changed files;
 ${box}/threads.json has every review thread on the PR so far ("mine": written by ${token ? `${f.bot}[bot]` : 'agentlab'}).${
     last?.head ? `\n\n${sinceLast(last, f, url)}` : ''
-  }`;
+  }${replaced ? `\n\n${carriedOn(replaced, f, box, url)}` : ''}`;
+}
+
+// What a review builds on from the one stopped for it.
+function carriedOn(old: Replaced, f: Facts, box: string, url: string): string {
+  const files = [
+    old.claims &&
+      `- replaced-claims.jsonl: each claim its QA settled, with the commit tested (a later line wins). Pictures beside it.`,
+    old.plan && `- replaced-plan.md: its claims inventory.`,
+    old.code &&
+      `- replaced-code.json: its verified code findings, which the companion posted then. One with a thread in threads.json
+  is an earlier thread of yours (step 6); one without a thread that still stands goes in your findings.`,
+  ].filter(Boolean);
+  return `### The review this one replaces
+A newer push stopped your review of this PR at ${old.head.slice(0, 12)} before it finished. Start from what it proved, in ${box}/:
+${files.join('\n')}
+Its own folder is ${old.folder}/. Split what changed since (for a claim tested at another commit, use that one):
+${split(old, f, url)}
+Lanes and QA look again only at what the PR's own change or the base's can reach. A passed claim neither reaches is not
+run again: "passed at <short sha>, the new commits don't touch it", with its evidence. Run every other claim: failed,
+blocked, only in the plan, or new. In doubt, run it. No claim is dropped: each ends this review with a result in qa.md,
+even when the steps below list no QA. A failed claim or standing finding here also rules out ending early as "only rebased".`;
 }
 
 // The focus of a re-review, '' for a first one.
@@ -265,14 +296,14 @@ Head ${f.head} (${f.head_ref}) into ${f.base_ref} (${f.base}).${again(rereview)}
 
 // The companion's lead chat's first message. f: pulls.facts().
 export function lead(f: Facts, options: LeadOptions): string {
-  const { owner, box, workdir, project, rereview, rereviewBase = '', plan, models } = options;
+  const { owner, box, workdir, project, rereview, rereviewBase = '', replaced, plan, models } = options;
   const last = { head: rereview, base: rereviewBase };
   return reviewBrief({
     taker: 'companion',
     intro: intro(f, owner, rereview),
     box,
     head: f.head,
-    code: checkout(f, { box, workdir, project, token: true, last }),
+    code: checkout(f, { box, workdir, project, token: true, last, replaced }),
     bot: `${f.bot}[bot]`,
     plan,
     models,

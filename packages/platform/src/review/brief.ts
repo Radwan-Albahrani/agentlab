@@ -367,8 +367,8 @@ function qaSettings(plan: Plan, models: Models): string {
   return lane ? ` (${onModel(models, lane)})` : '';
 }
 
-// A re-review first splits the PR's own change from what came in from its base; one that is only rebased ends at once.
-export function sinceLast(
+// The commands that split the PR's own change since `last` from what came in from its base.
+export function split(
   last: { head: string; base: string },
   now: { head: string; base: string },
   remote: string,
@@ -378,13 +378,22 @@ export function sinceLast(
     ? ''
     : `\nThe base of then was not kept: in \`git log --oneline review/base..${last.head}\`, <old base> is the parent of the
 oldest commit that is this PR's own (compare \`git log --oneline review/base..${now.head}\`).`;
-  return `### Since your last review
-Split what this PR changed since from what only came in from its base:
-\`git fetch --no-tags ${remote} ${last.head}${last.base ? ` ${last.base}` : ''}\`
+  return `\`git fetch --no-tags ${remote} ${last.head}${last.base ? ` ${last.base}` : ''}\`
 \`git range-diff "$(git merge-base ${base} ${last.head})..${last.head}" "$(git merge-base ${now.base} ${now.head})..${now.head}"\`
 \`git diff ${base} ${now.base}\` is what came in from the base.${find}
 In the range-diff "=" is a commit only rebased; "!", "<" and ">" are the PR's own changes, conflict resolutions too (a
-"!" that differs in context lines alone is none). A commit you cannot fetch: take everything as changed.
+"!" that differs in context lines alone is none). A commit you cannot fetch: take everything as changed.`;
+}
+
+// A re-review first splits the PR's own change from what came in from its base; one that is only rebased ends at once.
+export function sinceLast(
+  last: { head: string; base: string },
+  now: { head: string; base: string },
+  remote: string,
+): string {
+  return `### Since your last review
+Split what this PR changed since from what only came in from its base:
+${split(last, now, remote)}
 Only rebased (the two own patches are the same), none of your findings or threads open, no claim in the last QA comment
 failed, blocked, inconclusive or not run, none waiting on this layer as the top of a stack, no passed claim that what
 came in from the base can reach (under a stack's top this one does not count: the top runs those), and no CI failure:
@@ -464,6 +473,8 @@ for word in the first message of every QA child: a child sees only what you send
 3. The moment the setup child reports, start one QA child per group, all at once${settings}, each with lane d, its claims
    and its part of qa-plan.md. A setup child with one group is told to go on and check it itself.
 4. Every QA child works like this:
+   - The moment a claim settles, it appends one JSON line to ${box}/qa-claims.jsonl (\`>>\`, never a rewrite): "claim",
+     "result", "head" (the commit tested), "how", "files" (evidence file names). A review replacing this one starts there.
    - It never waits a fixed time for a page: no waitForTimeout and no sleep to let something load. It waits for the thing
      itself (waitForSelector, waitForResponse, waitForFunction, a health check in a loop of half seconds) with a limit
      of 15 seconds (\`check\` and \`page\` give something on the page 10 at most), and a limit reached is something to look

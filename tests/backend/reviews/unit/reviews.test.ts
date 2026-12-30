@@ -13,7 +13,7 @@ import {
   taskAt,
 } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { briefs } from '#backend/src/features/briefs/index.ts';
 import { chat } from '#backend/src/features/channels/index.ts';
@@ -2478,6 +2478,74 @@ describe('asked again on a newer head', () => {
     await settled();
     expect(asked.decision).toEqual({ kind: 'queue', mode: 'behind' });
     expect(stop).not.toHaveBeenCalled();
+  });
+
+  // every brief a chat is started with from here on, each chat its own
+  function briefsSent(): string[] {
+    const sent: string[] = [];
+    spyOn(t3, 'startThread').mockImplementation((_p, _t, message) => {
+      sent.push(message);
+      return Promise.resolve([`T-next${sent.length}`, '']);
+    });
+    return sent;
+  }
+
+  async function pushedAndReplaced(head: string): Promise<Task> {
+    push(head);
+    expect(await askReview(REPO, 5922)).toBe('');
+    await replaced();
+    return review(5922);
+  }
+
+  test('a replacing review starts from what the stopped one proved, through a chain of two', async () => {
+    const first = await started();
+    const claim = (name: string): string => JSON.stringify({ claim: name, result: 'pass', head: A40 });
+    const secret = join(FILES, 'secret.txt');
+    writeFileSync(secret, 'not for the agent');
+    writeFileSync(join(boxOf(first), 'qa-claims.jsonl'), `${claim('sign in works')}\n`);
+    writeFileSync(join(boxOf(first), 'qa-plan.md'), '1. sign in works\n2. export works\n');
+    // the hand-over took it away under this name
+    writeFileSync(join(boxOf(first), 'code-12.json'), JSON.stringify({ head: A40, findings: [], threads: [] }));
+    writeFileSync(join(boxOf(first), 'sign-in-390.png'), 'picture');
+    symlinkSync(secret, join(boxOf(first), 'linked.png'));
+    symlinkSync(secret, join(boxOf(first), 'replaced-claims.jsonl'));
+    stoppable();
+    const sent = briefsSent();
+
+    const second = await pushedAndReplaced('c'.repeat(40));
+    const carried = (t: Task, name: string): string => readFileSync(join(boxOf(t), name), 'utf8');
+    expect(carried(second, 'replaced-claims.jsonl')).toBe(`${claim('sign in works')}\n`);
+    expect(carried(second, 'replaced-plan.md')).toContain('2. export works');
+    expect(carried(second, 'replaced-code.json')).toContain('"findings":[]');
+    expect(carried(second, 'sign-in-390.png')).toBe('picture');
+    expect(existsSync(join(boxOf(second), 'linked.png'))).toBe(false);
+    expect(sent.at(-1)).toContain('### The review this one replaces');
+    expect(sent.at(-1)).toContain(`stopped your review of this PR at ${A40.slice(0, 12)}`);
+    expect(sent.at(-1)).toContain(`Its own folder is ${briefs.outbox(first.outbox)}/`);
+    for (const name of ['replaced-claims.jsonl', 'replaced-plan.md', 'replaced-code.json']) {
+      expect(sent.at(-1)).toContain(`- ${name}: `);
+    }
+    expect(sent.at(-1)).toContain(`git merge-base ${reviewOf(first).base} ${A40}`);
+
+    // the second settled one claim more, then was replaced too
+    writeFileSync(join(boxOf(second), 'qa-claims.jsonl'), `${claim('export works')}\n`);
+    spyOn(t3, 'snapshot').mockResolvedValue(aSnapshot('running'));
+    const third = await pushedAndReplaced('d'.repeat(40));
+    expect(third).not.toBe(second);
+    expect(carried(third, 'replaced-claims.jsonl')).toBe(`${claim('sign in works')}\n${claim('export works')}\n`);
+    expect(carried(third, 'replaced-plan.md')).toContain('2. export works');
+    expect(carried(third, 'sign-in-390.png')).toBe('picture');
+    expect(sent.at(-1)).toContain(`stopped your review of this PR at ${'c'.repeat(12)}`);
+  });
+
+  test('a stopped review that left nothing behind adds nothing to the new brief', async () => {
+    await started();
+    stoppable();
+    const sent = briefsSent();
+    await pushedAndReplaced('c'.repeat(40));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).not.toContain('The review this one replaces');
+    expect(sent[0]).toContain('/qa-claims.jsonl');
   });
 
   test('the new review builds on the last posted one, not on the replaced one', async () => {
