@@ -82,11 +82,26 @@ inside_admitted_job() {   # agent-throttle-run leaves pid-<leader> in the spool
   return 1
 }
 
+GATE=${AGENTLAB_BUILD_GATE:-/usr/local/bin/shared-build}   # overridden by tests
+
+built_beside() {   # the host's list of build tools handed to `shared-build run`; empty or absent: build runs are off
+  local name list=${HOME}/.local/state/agent-builds/shims/tools
+  [[ -x "${GATE}" && -r "${list}" ]] || return 1
+  while read -r name; do [[ "${name}" == "${tool}" ]] && return 0; done <"${list}"
+  return 1
+}
+
 main() {
   local real
   real=$(real_tool)
   if [[ -z "${real}" ]]; then   # not installed: let bash say so (BASH_ENV would re-add the shims)
     BASH_ENV='' PATH=$(path_without_shims) exec bash -c '"$@"' bash "${tool}" "$@"
+  fi
+  # inside a build run the job was admitted as a whole: the real tool, with no gate and no queue
+  [[ -n "${AGENTLAB_BUILD_JOB:-}" ]] && exec "${real}" "$@"
+  # gradle is handed over wherever it is called from; the others only when they are the command itself
+  if built_beside && { [[ "${tool}" == gradle ]] || ! inside_admitted_job; }; then
+    exec "${GATE}" gate "${tool}" -- "${real}" "$@"
   fi
   if is_heavy "$@" && ! inside_admitted_job; then
     exec /usr/local/bin/agent-throttle-run "${tool}" "${real}" "$@"

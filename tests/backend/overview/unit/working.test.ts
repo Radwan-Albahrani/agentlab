@@ -133,6 +133,34 @@ describe('working now', () => {
     expect(numbers(await board(ADMIN))).toEqual([9]);
   });
 
+  test('a build run under way is a row of its owner’s alone, with what it waits for', async () => {
+    const run = (id: string, state: 'active' | 'completed', progress: Record<string, unknown> | null) => ({
+      queue: 'host-builds',
+      id,
+      name: 'build-run',
+      title: 'Build app',
+      state,
+      attempt: 1,
+      attempts: 10,
+      nextTryAt: null,
+      failedReason: null,
+      progress,
+      createdAt: 7,
+      finishedAt: null,
+    });
+    t.up.hostJobs = [
+      run('sara~app~1', 'active', null),
+      run('sara~docs~2', 'active', { waits: 'waits for room' }),
+      run('sara~old~3', 'completed', null),
+    ];
+    const builds = (b: NowBoard) => b.rows.filter((r) => r.kind === 'build').map((r) => [r.name, r.waits, r.since]);
+    expect(builds(await board(SARA))).toEqual([
+      ['app', '', 7],
+      ['docs', 'waits for room', 7],
+    ]);
+    expect(builds(await board(ADMIN))).toEqual([]);
+  });
+
   test('nobody else is sent an agent’s rows, an admin included', async () => {
     t.up.kits['sara'] = { repo: 'acme/secret', thread: '', since: 5, link: '' };
     expect(JSON.stringify(await board(ADMIN))).not.toContain('acme/secret');

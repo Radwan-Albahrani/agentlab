@@ -129,7 +129,7 @@ export function jobs(dir: SpoolDir, agent: string): ThrottleJob[] {
       seen,
       admitted: runRaw !== undefined || dir.exists(spoolFiles.go(id)),
       rssMb: run.success ? Math.trunc(run.data.rss_mb ?? 0) : 0,
-      estimateMb: 0,
+      estimateMb: meta.data.estimate_mb ?? 0,
       known: false,
       quick: false,
       review: meta.data.review === true,

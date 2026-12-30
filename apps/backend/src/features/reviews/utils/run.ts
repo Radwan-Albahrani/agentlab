@@ -21,6 +21,7 @@ import { openChat, PrNotOpenError, ReviewsOffError, StartFailedError } from './o
 import { batchIdOf, hasJob, onQueue, reviewsQueue } from './queue.ts';
 import type { Queued } from './read.ts';
 import { adopt, barredEntry, requeue, startGate } from './request.ts';
+import { wakeStackTops } from './stack-order.ts';
 
 // The entry a review job runs, in the current batch.
 function entryOf(jobId: string): ReviewEntry | null {
@@ -107,7 +108,10 @@ export async function runReview(data: z.output<typeof ReviewData>, job: Job, can
   for (;;) {
     const x = entryOf(id);
     const v = x ? verdictOf(x) : 'gone';
-    if (v) return v;
+    if (v) {
+      await wakeStackTops(); // the end shows before finish woke them: the slot is let go only once they are in line
+      return v;
+    }
     // a review paused on a limit or a sign-in keeps its slot: its chat is woken outside this queue, so a freed slot would
     // let another review start beside the resumed ones
     if (x?.off_slot) await delayUntil(Date.now() + LOOK_AGAIN_MS, 'a linked machine');

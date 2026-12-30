@@ -176,6 +176,12 @@ enabled = false # true: agents' Chrome draws on this PC's graphics card (WSL 2 o
 share = "person" # "person": one person's agents share; "everyone": also with anyone who has the same code; "off"
 max_size = ""    # all of them together (e.g. "20g"); "": the part's share of the storage budget, 2%
 max_file = "1g"  # one file
+# `shared-build run`: a long build in a container of its own beside the agent, which updates and restarts don't stop
+runs = true            # false: builds run in the agent, as before
+run_max_memory = "16g" # the most one job may ask for (`--memory`, 8g unless it says)
+run_cpus = 0           # 0: half this machine's
+runs_at_once = 1       # up to 4
+run_tools = ["gradle"] # handed over by themselves ("gradle" covers ./gradlew); add your own, e.g. "cargo"
 
 [backups]
 enabled = true # nightly backups of chats and companion data; `agentctl backup run` works either way

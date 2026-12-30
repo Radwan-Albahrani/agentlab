@@ -6,6 +6,7 @@ import { add, clearFailedRuns } from '@agentlab/platform/queue';
 import type { Job, Queue, Worker } from 'bullmq';
 import type { Enqueue, JobRef, NetworkFixData } from '@/core/host-context.ts';
 import {
+  type BUILDS,
   CHORES,
   convertJob,
   HOST,
@@ -20,7 +21,7 @@ import {
 } from './defs.ts';
 import type { Request } from '@agentlab/platform/requests';
 
-export type Queues = Record<typeof HOST | typeof REQUESTS | typeof CHORES | typeof NETWORK, Queue>;
+export type Queues = Record<typeof HOST | typeof REQUESTS | typeof CHORES | typeof NETWORK | typeof BUILDS, Queue>;
 
 // null: a job a person cancelled, not added again
 const ref = (job: Job | null): JobRef => ({ queue: job?.queueName ?? '', id: job?.id ?? '' });

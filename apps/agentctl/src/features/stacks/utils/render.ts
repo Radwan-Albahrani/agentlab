@@ -14,6 +14,7 @@ import {
   type T3FrontendRoute,
 } from '@agentlab/platform/cluster';
 import { T3_PUBLISH_ORGANIZATION, type T3Allowed } from '@agentlab/core/t3-connect-rules';
+import { jobIp, RUN_SLOTS } from '@agentlab/core/build-runs';
 import { KEYS_DIR as ACCOUNTS_KEYS } from '@agentlab/core/accounts';
 import { RELAY_PATH_PATTERN } from '@agentlab/core/local-rules';
 import { INSTRUCTIONS_IN_AGENT } from '@agentlab/core/instructions-rules';
@@ -1202,7 +1203,9 @@ const TAILNET = ['ip daddr 100.64.0.0/10', 'ip6 daddr fd7a:115c:a1e0::/48']; // 
 // nftables rules: agents and their File Browser sidecars may answer but never open connections to the core, other
 // agents, Docket or the host.
 export function firewall(cfg: Cluster): string {
-  const ips = cfg.agents.flatMap((a) => [agentIp(a), filesIp(a)]);
+  // the build runs' fixed addresses too, so what holds for an agent holds for its builds (the watcher checks)
+  const runs = (a: AgentCfg): string[] => [...Array.from({ length: RUN_SLOTS }).keys()].map((s) => jobIp(a.subnet, s));
+  const ips = cfg.agents.flatMap((a) => [agentIp(a), filesIp(a), ...runs(a)]);
   const elements = ips.length ? `        elements = { ${ips.join(', ')} }\n` : '';
   // The host agent's ports take no container: its Accounts app only the edge network's (the hub), its T3 none.
   let hostAgent = '';

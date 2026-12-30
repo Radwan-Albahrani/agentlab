@@ -2,6 +2,7 @@
 // which agent's container is in which cgroup, and the disk budget in the watcher's folder.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { RUN_LABEL } from '@agentlab/core/build-runs';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { Context, Effect, Layer } from 'effect';
 import type { Runner } from '@/core/run.ts';
@@ -48,7 +49,11 @@ export class ThrottleFactsService extends Context.Service<ThrottleFactsService, 
           .split(/\s+/)
           .filter(Boolean);
         if (!ids.length) return new Map<string, string>();
-        let containers: { Id: string; Mounts: { Source: string; Destination: string }[] }[];
+        let containers: {
+          Id: string;
+          Config?: { Labels?: Record<string, string> | null };
+          Mounts: { Source: string; Destination: string }[];
+        }[];
         try {
           const inspected = yield* Effect.promise(() => run(['docker', 'inspect', ...ids]));
           containers = JSON.parse(inspected.out || '[]') as typeof containers;
@@ -58,6 +63,7 @@ export class ThrottleFactsService extends Context.Service<ThrottleFactsService, 
         const byHome = new Map([...homes].map(([id, home]) => [home.replace(/\/+$/, ''), id]));
         const found = new Map<string, string>();
         for (const c of containers) {
+          if (c.Config?.Labels?.[RUN_LABEL]) continue; // a build run mounts the home too: it is not the agent
           const home = c.Mounts.find((m) => m.Destination === '/home/agent')?.Source.replace(/\/+$/, '');
           const scope = scopeOf(POOL_CGROUP, c.Id);
           const agent = home === undefined ? undefined : byHome.get(home);

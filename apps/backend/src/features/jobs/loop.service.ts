@@ -6,6 +6,7 @@ import { readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { Context, Effect, Layer } from 'effect';
 import { AlertsApplierService } from '@/features/alerts/index.ts';
+import { BuildsHostService } from '@/features/builds/index.ts';
 import { CompanionsRequestsService, type QueueRequest } from '@/features/companions/index.ts';
 import { SecretsApplierService, type SecretsState } from '@/features/secrets/index.ts';
 import { StacksApplierService } from '@/features/stacks/index.ts';
@@ -15,6 +16,7 @@ import { HostContext } from '@/core/host-context.ts';
 import { failing } from '@/core/errors.ts';
 import { ALERTS_EVERY_MS, CHECK_EVERY_MS, REQUEST_POLL_MS } from '@/core/utils/host-settings.ts';
 import { JobsApplierService } from './applier.service.ts';
+import { BUILDS } from './utils/defs.ts';
 import type { Queues } from './utils/enqueue.ts';
 import { guarded, LOG_KEPT_MS, scheduleKey } from './utils/loop.ts';
 
@@ -34,6 +36,9 @@ export class JobsLoopService extends Context.Service<
       const requests = yield* CompanionsRequestsService;
       const frontend = yield* T3FrontendBuildService;
       const jobs = yield* JobsApplierService;
+
+      const runs = BuildsHostService.make(host, queues[BUILDS]);
+      const buildRuns = runs.tick().pipe(Effect.mapError(failing('build runs')));
 
       // Job logs whose job the queue no longer has, a week after they were last written.
       const pruneLogs = Effect.tryPromise({
@@ -91,6 +96,7 @@ export class JobsLoopService extends Context.Service<
           [
             every(CHECK_EVERY_MS, checkOnce.pipe(Effect.andThen(guarded(host, 'schedules', syncSchedules)))),
             every(REQUEST_POLL_MS, guarded(host, 'agent requests', requests.intake(queueRequest))),
+            every(REQUEST_POLL_MS, guarded(host, 'build runs', buildRuns)),
             // its own pace: under memory pressure the container checks above slow down, and this must not
             every(ALERTS_EVERY_MS, guarded(host, 'alerts', alerts.check)),
           ],

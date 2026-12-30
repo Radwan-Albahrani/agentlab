@@ -6,7 +6,7 @@ import { connection, queueOf, recoverStalled, resumeOf, STALLED, workerOf } from
 import type { Queue, Worker } from 'bullmq';
 import { Effect } from 'effect';
 import { hostApp, watchRuntime } from '#backend/src/entry/host.ts';
-import { CHORES, HOST, NETWORK, REQUESTS } from '#backend/src/features/jobs/utils/defs.ts';
+import { BUILDS, CHORES, HOST, NETWORK, REQUESTS } from '#backend/src/features/jobs/utils/defs.ts';
 import { clearFailedOnStart, enqueueOf, newId, type Queues } from '#backend/src/features/jobs/utils/enqueue.ts';
 import { listSchedules, previewCleanup, runNow, syncSchedules } from '#backend/src/features/jobs/utils/schedules.ts';
 import { fakeHost, handlers, type Fake } from '#tests/backend/support/host/helpers.ts';
@@ -26,6 +26,7 @@ async function queues(): Promise<Queues> {
     [REQUESTS]: queueOf(REQUESTS, conn),
     [CHORES]: queueOf(CHORES, conn),
     [NETWORK]: queueOf(NETWORK, conn),
+    [BUILDS]: queueOf(BUILDS, conn),
   };
   for (const q of Object.values(out)) {
     open.push(q);

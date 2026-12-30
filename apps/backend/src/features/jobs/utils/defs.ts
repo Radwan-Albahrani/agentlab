@@ -1,23 +1,26 @@
-// The host queue's kinds of job. Four queues, for four kinds of concurrency: `host` runs the admin's changes one at a
+// The host queue's kinds of job. Five queues, for five kinds of concurrency: `host` runs the admin's changes one at a
 // time, oldest first (agentctl also takes one change at a time); `host-requests` answers agents' companion requests;
 // `host-chores` tidies and upgrades beside them; `host-network` fixes networks at once, never behind a long chore (an
-// agent left on a network Coolify added could reach past its firewall).
+// agent left on a network Coolify added could reach past its firewall); `host-builds` follows agents' build runs.
 import { DISK, Manage } from '@agentlab/core/host';
 import { isChannelRequest, Request } from '@agentlab/platform/requests';
 import { defineJob } from '@agentlab/platform/queue';
 import { z } from 'zod';
+import { buildRunJob, BUILDS_QUEUE } from '@/features/builds/index.ts';
 import { command, UnitRun } from '@/features/deploys/index.ts';
 
 export const HOST = 'host';
 export const REQUESTS = 'host-requests';
 export const CHORES = 'host-chores';
 export const NETWORK = 'host-network';
-export const QUEUES = [HOST, REQUESTS, CHORES, NETWORK] as const;
+export const BUILDS = BUILDS_QUEUE; // agents' build runs (features/builds): a job per build, following its container
+export const QUEUES = [HOST, REQUESTS, CHORES, NETWORK, BUILDS] as const;
 export const CONCURRENCY: Record<(typeof QUEUES)[number], number> = {
   [HOST]: 1,
   [REQUESTS]: 2,
   [CHORES]: 2,
   [NETWORK]: 1,
+  [BUILDS]: 8, // how many run at once is [builds] runs_at_once; the rest wait their turn in the job
 };
 
 const run = UnitRun.optional(); // the agentctl run under way, while it lasts
@@ -165,4 +168,5 @@ export const DEFS = [
   depsJob,
   t3FrontendJob,
   joinJob,
+  buildRunJob,
 ] as const;

@@ -1345,6 +1345,41 @@ for 90 minutes, so a second asker waits (`--wait`) instead of building it too. `
 "Shared builds" part of the storage budget) bound it: past the size the least recently used go, unused for 30 days go,
 and on a disk at the block level none is taken. A file's executable bit is not kept.
 
+### Build runs
+
+A long build must survive what restarts its agent. `shared-build run <name> -- <command>` has the host run it in a
+container of its own beside the agent, one per build, removed when the build ends. Recreating, restarting or updating
+the agent, the hub, the watcher or agentctl leaves it running: it is Docker's child, not the watcher's unit's, and
+neither an update nor a cleanup stops it, waits for it or removes its image. `runs` lists them, `log <name> -f` follows
+one, `cancel <name>` stops it; the same name while it runs joins it, and its state, log and exit code stay 7 days. Exit
+code 5 means build runs are off here: run the command yourself. `--key` with `--file` hands the file in as a shared build.
+
+The agent asks through files under `~/.local/state/agent-builds` (the watcher takes them each second, and there is no
+socket into the host). Each build is a job of the host queue `host-builds`, so a watcher restart finds the container
+again. A build the host stopped (a reboot, out of memory, Docker restarted) is run again, three tries in all, then
+failed with why.
+
+The host decides every flag. It copies the running agent container's image (by id, pinned for the job), user, mounts
+(never the Docker socket), hostname, runtime and environment; the agent names the command, a folder inside a writable
+mount of its own (reached through no link), memory and a few build variables. The container joins the agent's network at
+one of four addresses the firewall holds for it (`.4`–`.7`), with no added capability, `no-new-privileges`, no healthcheck
+and no restart policy. The job's environment holds the agent's secrets, so it is written to a root-only file, never to
+labels or logs.
+
+The throttle's broker admits a build as it does a heavy command (30 minutes at most, then it starts: the agents' pool
+caps it anyway). `[builds]` in `cluster.toml` sets `runs` (on), `run_max_memory` (`16G`), `run_cpus` (0: half the
+machine), `runs_at_once` (1, at most 4) and `run_tools` (`["gradle"]`). A build has half an agent's CPU weight and is
+killed before an agent's programs when the host runs out of memory. In the hub a build is its agent's owner's alone:
+a row in Working now, and a job on the Jobs page to cancel.
+
+**Tools that always run this way.** A tool named in `run_tools` is handed to `shared-build run` by itself, attached,
+with its folder, arguments, output and exit code, so the caller notices nothing. The image's throttle shims catch it by
+name; gradle is also caught by path (`./gradlew`) through `/etc/ld.so.preload`, which sees the JVM starting gradle.
+`--version`, `--stop`, `help` and `tasks` stay in the agent. With build runs off the tools run in the agent; when they
+are on but the host doesn't answer, the call fails and says so. This stops accidents, not intent: an agent can still
+build in place by setting `AGENTLAB_BUILD_HERE`, editing its own list, or starting gradle without a JVM named `java`
+(the tooling API, a static or 32-bit JVM, Java argument files), and another listed tool is only caught by name.
+
 ## Instructions for everyone
 
 An admin writes one text (hub: Manage agents, or `agentctl instructions set <file|->`, `show`, `clear`) that every

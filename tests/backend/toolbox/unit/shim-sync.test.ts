@@ -29,6 +29,7 @@ beforeEach(() => {
     shims: join(dir, 'shims'),
     shim: SHIM,
     toolDirs: [join(dir, 'bin'), join(dir, 'later', 'bin')],
+    buildTools: join(dir, 'builds', 'tools'),
     settleMs: 0,
   };
   mkdirSync(o.shims);
@@ -49,6 +50,14 @@ const shims = () => Effect.runSync(ToolboxShimsService.make(o));
 test("the heavy tools are the shim's TOOLS line", () => {
   const tools = Effect.runSync(shims().heavyTools);
   expect(['npm', 'bun', 'turbo', 'nx', 'cargo', 'docker'].every((t) => tools.has(t))).toBe(true);
+});
+
+test("a tool from the host's build list is shimmed too", () => {
+  tool('ninja');
+  mkdirSync(join(dir, 'builds'));
+  writeFileSync(o.buildTools, 'ninja\nmissing\n../bad\n');
+  Effect.runSync(shims().sync(new Set(['bun'])));
+  expect(readdirSync(o.shims)).toEqual(['ninja']);
 });
 
 test('exactly the installed heavy tools get a shim; strays go, the git shim stays', () => {

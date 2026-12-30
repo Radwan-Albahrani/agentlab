@@ -11,6 +11,7 @@ import { kindLabel } from '@agentlab/core/jobs-rules';
 import { emailKey } from '@agentlab/core/person-rules';
 import { capitalize, plural } from '@agentlab/core/text-rules';
 import { agentIds, companions, displayName, isHostAgent } from '@agentlab/platform/cluster';
+import { withBuildRuns, withoutBuildRuns } from './build-runs.ts';
 import type { Whose } from './queues.ts';
 import { Refusal } from '@/core/answer.ts';
 import { ownT3Ready } from '@/features/agents/index.ts';
@@ -33,17 +34,22 @@ function sources(v: View): Source[] {
   const { cluster, viewer } = v.ctx;
   const out: Source[] = [];
   if (viewer.admin) {
-    out.push({ key: 'host', kind: 'host', label: HOST_LABEL, agent: '', owned: true, api: () => v.services.host.api });
+    const api = (): JobsApi => withoutBuildRuns(v.services.host.api);
+    out.push({ key: 'host', kind: 'host', label: HOST_LABEL, agent: '', owned: true, api });
   }
   for (const id of agentIds(cluster)) {
     if (!shown(v.ctx, agentKey(id))) continue;
+    const owned = mine(v.ctx, id);
     out.push({
       key: `agent:${id}`,
       kind: 'agent',
       label: isHostAgent(cluster, id) ? 'Host agent' : id,
       agent: id,
-      owned: mine(v.ctx, id),
-      api: () => v.services.agents.jobsApi(id),
+      owned,
+      api: () => {
+        const api = v.services.agents.jobsApi(id);
+        return owned ? withBuildRuns(api, v.services.host.api, id) : api;
+      },
     });
   }
   for (const [name, agent] of companions(cluster)) {

@@ -1,5 +1,7 @@
 // The broker's round: for each agent's spool, learn the peaks of ended jobs, forget the stale, then admit the jobs that
 // have room (or refuse them while the disk is full) and publish each agent's status.
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { Cause, Context, Effect, Layer } from 'effect';
 import { whyOf } from '@/core/errors.ts';
@@ -15,6 +17,8 @@ import { DAEMON_TOOLS } from './utils/throttle-run.ts';
 
 type Config = Pick<ClusterJson, 'agents' | 'limits' | 'storage'>;
 
+const HOST_JOBS = ':host'; // no agent id: ids have no ':'
+
 interface Broker {
   readonly tick: Effect.Effect<void, unknown>; // one round over every agent's spool
 }
@@ -23,11 +27,33 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
   'agentlab/throttle/ThrottleBrokerService',
 ) {
   static readonly make = Effect.gen(function* make() {
-    const { cluster, log } = yield* Effect.service(HostContext);
+    const { cluster, log, paths } = yield* Effect.service(HostContext);
+    // where the watcher asks for its build runs, which are no agent's
+    const own = join(paths.throttle, 'builds');
     const peaks = yield* ThrottlePeaksService;
     const facts = yield* ThrottleFactsService;
     const spools = yield* ThrottleSpoolService;
     let lastStart = 0;
+
+    const within = <T>(folders: ReadonlyMap<string, string>, agent: string, work: (dir: spool.SpoolDir) => T) => {
+      const home = folders.get(agent);
+      if (home !== undefined) return spools.inSpool(home, work);
+      return Effect.sync(() => (agent === HOST_JOBS ? work(spools.plainDir(own)) : undefined));
+    };
+
+    // The host's own jobs: each asks for its memory limit, known from the start.
+    const hostJobs = Effect.sync(() => {
+      if (!existsSync(own)) return [];
+      const dir = spools.plainDir(own);
+      spool.prepare(dir);
+      spool.finished(dir);
+      const live: ThrottleJob[] = [];
+      for (const job of spool.jobs(dir, HOST_JOBS)) {
+        if (Date.now() - job.seen > STALE_MS) spool.forget(dir, job);
+        else live.push({ ...job, known: true });
+      }
+      return live;
+    });
 
     // One agent's spool: its settings kept, the peaks of ended jobs learned, its live jobs.
     const look = (agent: string, home: string) =>
@@ -65,6 +91,7 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
           agents.set(agent, yield* facts.agent(agent, homes(cfg)));
           busy.set(agent, yield* facts.agentCores(agent, homes(cfg)));
         }
+        agents.set(HOST_JOBS, [0, Number.MAX_SAFE_INTEGER]); // under no agent's limit: the pool's alone
         const admitted = toAdmit(
           jobs,
           yield* facts.pool,
@@ -79,9 +106,7 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
           busy,
         );
         for (const job of admitted) {
-          const home = folders.get(job.agent);
-          if (home === undefined) continue;
-          yield* spools.inSpool(home, (dir) => {
+          yield* within(folders, job.agent, (dir) => {
             spool.admit(dir, job);
           });
           job.admitted = true;
@@ -106,6 +131,7 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
         );
         jobs.push(...found);
       }
+      jobs.push(...(yield* hostJobs));
       const refused = jobs.some((j) => !j.admitted) ? yield* facts.refused(cfg) : new Map<string, string>();
       const held = jobs.filter((j) => !j.admitted && refused.has(j.agent));
       for (const job of held) {
@@ -120,11 +146,11 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
         folders,
         cfg,
       );
-      for (const [agent, home] of folders) {
-        yield* spools.inSpool(home, (dir) => {
-          const own = jobs.filter((j) => j.agent === agent);
-          for (const job of own) spool.hold(dir, job);
-          spool.publishStatus(dir, own);
+      for (const agent of [...folders.keys(), ...(existsSync(own) ? [HOST_JOBS] : [])]) {
+        yield* within(folders, agent, (dir) => {
+          const mine = jobs.filter((j) => j.agent === agent);
+          for (const job of mine) spool.hold(dir, job);
+          spool.publishStatus(dir, mine);
         });
       }
     });

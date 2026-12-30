@@ -15,6 +15,7 @@ export const SpoolJob = z.object({
   created: z.number(), // epoch seconds, as the shim writes it
   review: z.boolean().optional(), // a review's job: it goes ahead of other chats' waiting ones
   job_cores: z.number().optional(), // the cores this agent's jobs run on (image/agent-job-cores)
+  estimate_mb: z.number().optional(), // the host's own jobs (build runs): their memory limit; ignored from an agent
 });
 export type SpoolJob = z.infer<typeof SpoolJob>;
 

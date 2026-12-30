@@ -491,7 +491,9 @@ google_client_secret_file = "/s/secret"
 
   test('the firewall names every agent and its file manager sidecar', () => {
     const rules = render.firewall(cfg);
-    expect(rules).toContain('elements = { 10.207.1.2, 10.207.1.3, 10.207.2.2, 10.207.2.3 }');
+    // each agent, its File Browser, and the four addresses its build runs take
+    const of = (net: number) => [2, 3, 4, 5, 6, 7].map((host) => `10.207.${net}.${host}`);
+    expect(rules).toContain(`elements = { ${[...of(1), ...of(2)].join(', ')} }`);
     expect(rules).toContain('ip daddr 10.207.0.0/16 ct state new counter drop');
     expect(rules).toContain('ip saddr @agents ct state established,related accept');
     expect(rules.indexOf('delete table inet agentlab')).toBeLessThan(rules.indexOf('table inet agentlab {'));

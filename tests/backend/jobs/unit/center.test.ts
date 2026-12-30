@@ -186,6 +186,37 @@ describe('the Jobs page', () => {
     ]);
   });
 
+  test('a build run is in its agent’s owner’s jobs, to cancel, and in nobody else’s, an admin included', async () => {
+    const run = job('host-builds', 'sara~app~1', 'active', 'Build app', {
+      name: 'build-run',
+      actions: ['cancel', 'pause'],
+      progress: { waits: 'waits for room' },
+    });
+    t.up.hostJobs.push(run);
+    const hers = (await get(t, '/api/jobs', SARA)).json as Page;
+    expect(hers.jobs.find((j) => j.id === run.id)).toMatchObject({
+      source: 'agent:sara',
+      state: 'waiting',
+      why: 'waits for room',
+      actions: ['cancel'],
+    });
+    const admins = await get(t, '/api/jobs', ADMIN);
+    expect((admins.json as Page).jobs.map((j) => j.id)).not.toContain(run.id);
+    const ref = { queue: 'host-builds', id: run.id };
+    for (const source of ['host', 'agent:sara']) {
+      const tried = await post(t, '/api/jobs/act', { source, ...ref, action: 'cancel' }, ADMIN);
+      expect(tried.status).toBe(400);
+    }
+    expect(t.up.jobActs).toEqual([]);
+    // her agent restarting leaves it in view
+    t.up.down.add('sara');
+    const down = (await get(t, '/api/jobs', SARA)).json as Page;
+    expect(down.jobs.map((j) => j.id)).toEqual([run.id]);
+    const cancel = await post(t, '/api/jobs/act', { source: 'agent:sara', ...ref, action: 'cancel' }, SARA);
+    expect(cancel.status).toBe(200);
+    expect(t.up.jobActs.map((a) => [a.stack, a.call])).toEqual([['host', 'act']]);
+  });
+
   test('a stack that does not answer is said, not an error', async () => {
     t.up.down.add('sara');
     const page = (await get(t, '/api/jobs', SARA)).json as Page;

@@ -13,7 +13,13 @@ import { hostApp, watchRuntime } from '#backend/src/entry/host.ts';
 import type { Queues } from '#backend/src/features/jobs/utils/enqueue.ts';
 import { fakeHost, me, write, type Fake } from '#tests/backend/support/host/helpers.ts';
 
-const noQueues = { host: {}, 'host-requests': {}, 'host-chores': {}, 'host-network': {} } as unknown as Queues;
+const noQueues = {
+  host: {},
+  'host-requests': {},
+  'host-chores': {},
+  'host-network': {},
+  'host-builds': {},
+} as unknown as Queues;
 const runtimes: ReturnType<typeof watchRuntime>[] = [];
 
 afterAll(async () => {

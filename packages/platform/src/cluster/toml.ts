@@ -2,6 +2,7 @@
 // exact key. agentctl owns this file: it is the only writer of cluster.json.
 import { dirname } from 'node:path';
 import { BUILD_MAX_FILE, BUILD_SHARES } from '@agentlab/core/build-rules';
+import { RUN_SLOTS } from '@agentlab/core/build-runs';
 import { isRecord } from '@agentlab/core/json';
 import { LABEL } from '@agentlab/core/name-rules';
 import { CLOUDFLARE_TEAM, COMPANION_NAME, EMAIL, ID, RESERVED } from '@agentlab/core/names';
@@ -315,7 +316,17 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
   android: { enabled: false, system_image: 'system-images;android-35;google_apis;x86_64' },
   gpu: { enabled: false }, // true lets agents' Chrome draw on the PC's graphics card (WSL only)
   // shared builds: "person" (one person's agents), "everyone" or "off"; max_size '' is the storage budget's part for them
-  builds: { share: 'person', max_size: '', max_file: BUILD_MAX_FILE },
+  // runs: long builds in containers of their own (`shared-build run`); run_tools are handed over by themselves
+  builds: {
+    share: 'person',
+    max_size: '',
+    max_file: BUILD_MAX_FILE,
+    runs: true,
+    run_max_memory: '16G',
+    run_cpus: 0,
+    runs_at_once: 1,
+    run_tools: ['gradle'],
+  },
   // "publish" lets agents send agent activity through T3 Connect (phone notifications, Live Activities), tunnel shut;
   // true allows remote access too, which skips every agentlab sign-in rule; false neither
   t3: { connect: 'publish' },
@@ -928,6 +939,15 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     problems.push(`[builds] share must be ${BUILD_SHARES.map((s) => `"${s}"`).join(', ')}`);
   const maxSize = builds['max_size'] ? size(builds['max_size'], '[builds] max_size', problems) : '';
   const maxFile = size(builds['max_file'], '[builds] max_file', problems);
+  if (typeof builds['runs'] !== 'boolean') problems.push('[builds] runs must be true or false');
+  const runMemory = size(builds['run_max_memory'], '[builds] run_max_memory', problems);
+  const [runCpus, runsAtOnce] = [builds['run_cpus'], builds['runs_at_once']];
+  if (typeof runCpus !== 'number' || !(runCpus >= 0)) problems.push('[builds] run_cpus must be 0 (auto) or more');
+  if (!Number.isInteger(runsAtOnce) || (runsAtOnce as number) < 1 || (runsAtOnce as number) > RUN_SLOTS)
+    problems.push(`[builds] runs_at_once must be 1 to ${RUN_SLOTS}`);
+  const runTools = builds['run_tools'];
+  if (!Array.isArray(runTools) || !runTools.every((t) => typeof t === 'string' && /^[A-Za-z0-9._-]+$/.test(t)))
+    problems.push('[builds] run_tools must be a list of command names');
   const t3 = section(raw['t3'] ?? {}, 't3', problems);
   const connect = isT3Allowed(t3['connect']) ? t3['connect'] : false;
   if (connect !== t3['connect']) problems.push(`[t3] connect must be ${T3_CONNECT_SAYS}`);
@@ -1433,7 +1453,16 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     },
     android: { enabled: Boolean(android['enabled']), system_image: str(android['system_image']) },
     gpu: { enabled: gpu['enabled'] === true },
-    builds: { share, max_size: maxSize, max_file: maxFile },
+    builds: {
+      share,
+      max_size: maxSize,
+      max_file: maxFile,
+      runs: builds['runs'] === true,
+      run_max_memory: runMemory,
+      run_cpus: runCpus as number,
+      runs_at_once: runsAtOnce as number,
+      run_tools: runTools as string[],
+    },
     t3: { connect },
     backups: {
       enabled: backups['enabled'] as boolean,

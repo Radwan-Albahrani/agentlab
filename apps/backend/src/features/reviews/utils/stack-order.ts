@@ -55,8 +55,17 @@ export async function layersToCome(e: ReviewEntry): Promise<boolean> {
   return pending(e);
 }
 
-// Each waiting top with no layer left to come goes back in line, in the place it was asked in.
-export async function wakeStackTops(): Promise<void> {
+let waking: Promise<void> = Promise.resolve();
+
+// Each waiting top with no layer left to come goes back in line, in the place it was asked in. One look at a time, so
+// whoever asks while one is under way hears back only once its tops are in line.
+export function wakeStackTops(): Promise<void> {
+  const next = waking.then(wake);
+  waking = next.catch(() => undefined);
+  return next;
+}
+
+async function wake(): Promise<void> {
   let woke = false;
   for (const e of run()) {
     if (e.task || e.state !== 'waiting' || e.wait?.why !== 'stack_layers' || (await pending(e))) continue;

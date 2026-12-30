@@ -1,10 +1,12 @@
 // The throttle's shim links: where the heavy tools may be, and which names are the shim's.
 import { homedir } from 'node:os';
+import { RUNS_DIR, TOOLS_DIR, TOOLS_FILE } from '@agentlab/core/build-runs';
 
 export interface Options {
   shims: string; // the folder first on PATH
   shim: string; // the shim script, whose TOOLS line names the heavy tools
   toolDirs: string[];
+  buildTools: string; // the host's list of build tools handed to `shared-build run`: shimmed too
   settleMs: number;
 }
 
@@ -25,6 +27,7 @@ export function defaults(home = homedir()): Options {
       '/usr/bin',
       '/bin',
     ],
+    buildTools: `${home}/${RUNS_DIR}/${TOOLS_DIR}/${TOOLS_FILE}`,
     settleMs: 300,
   };
 }

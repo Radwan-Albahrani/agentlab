@@ -25,3 +25,7 @@ export { ThrottleService } from './service.ts';
 export { ThrottleSpoolService } from './spool.service.ts';
 export { gainsFromPackages, isFullInstall } from './utils/full-install.ts';
 export { exitAs } from './utils/throttle-run.ts';
+// for build runs (features/builds): the host asks the broker for room as an agent's shim does
+export { scopeOf, usageOf } from './utils/facts.ts';
+export { POOL_CGROUP } from './utils/settings.ts';
+export * as throttleSpool from './utils/spool.ts';

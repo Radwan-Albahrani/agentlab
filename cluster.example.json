@@ -145,7 +145,12 @@
   "builds": {
     "share": "person",
     "max_size": "",
-    "max_file": "1g"
+    "max_file": "1g",
+    "runs": true,
+    "run_max_memory": "16g",
+    "run_cpus": 0,
+    "runs_at_once": 1,
+    "run_tools": ["gradle"]
   },
   "backups": {
     "enabled": true,
