@@ -28,7 +28,7 @@ import { dockerReach, reads, type Reach } from '@/features/channels/index.ts';
 import { companionKeys, readMap } from '@/features/secrets/index.ts';
 import { normalise, type FieldRule } from '@agentlab/platform/companion/settings-rule';
 import { errorText } from '@agentlab/core/text-rules';
-import { settingsCall, type SettingsCall } from './settings-call.ts';
+import { projectCall, settingsCall, type ProjectCall, type SettingsCall } from './settings-call.ts';
 
 export type Answer = [ok: boolean, message: string, data?: unknown];
 
@@ -197,6 +197,21 @@ export async function saveSettings(
   return [!refused.length, refused.length ? `${message}; refused: ${refused.join(', ')}` : message];
 }
 
+// A person's project, given through the companion's API: it alone knows its T3's projects and who is who.
+async function saveProject(
+  host: Host,
+  name: string,
+  person: string,
+  project: string,
+  call: ProjectCall,
+): Promise<Answer> {
+  try {
+    return [true, await call(host, name, person, project)];
+  } catch (error) {
+    return [false, `project not changed: ${errorText(error)}`];
+  }
+}
+
 // Why a request file that didn't parse was refused, in words the agent can act on.
 function refusal(bytes: Uint8Array, why: string): string {
   try {
@@ -220,6 +235,7 @@ export async function take(
   legacy?: string,
   reach: Reach = dockerReach,
   settings: SettingsCall = settingsCall(),
+  project: ProjectCall = projectCall(),
 ): Promise<void> {
   if (isChannelRequest(request)) {
     const cfg = host.cluster();
@@ -250,6 +266,8 @@ export async function take(
   else if (request.action === 'secret') answer = saveSecret(host, request.companion, request.key, request.value);
   else if (request.action === 'settings')
     answer = await saveSettings(host, request.companion, apps ?? [], request.settings, settings, agent);
+  else if (request.action === 'project')
+    answer = await saveProject(host, request.companion, request.person, request.project, project);
   if (!answer) {
     await queue(request);
     return;
@@ -268,9 +286,10 @@ async function takeFile(
   legacy?: string,
   reach: Reach = dockerReach,
   settings: SettingsCall = settingsCall(),
+  project: ProjectCall = projectCall(),
 ): Promise<void> {
   try {
-    await take(host, agent, home, request, queue, legacy, reach, settings);
+    await take(host, agent, home, request, queue, legacy, reach, settings, project);
   } catch (error) {
     const failed: Answer = [false, `${request.action} failed: ${(error as Error).name}`];
     answerAgent(host, agent, home, shownOf(request), failed, legacy);
@@ -360,6 +379,7 @@ export async function intake(
   queue: (agent: string, request: Request, legacy?: string) => Promise<unknown>,
   reach: Reach = dockerReach,
   settings: SettingsCall = settingsCall(),
+  project: ProjectCall = projectCall(),
 ): Promise<void> {
   for (const a of host.cluster().agents) {
     const home = join(a.path, 'home');
@@ -399,7 +419,7 @@ export async function intake(
         }
         continue;
       }
-      await takeFile(host, a.id, home, parsed.request, (r) => queue(a.id, r), undefined, reach, settings);
+      await takeFile(host, a.id, home, parsed.request, (r) => queue(a.id, r), undefined, reach, settings, project);
     }
   }
 }

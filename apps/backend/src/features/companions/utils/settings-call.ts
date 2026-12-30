@@ -1,7 +1,7 @@
 // The host's way to change a companion's settings (an agent's request): the companion's own API, as the hub calls it, on
 // the address its container has on its networks. A companion that is not running refuses it, so nothing is written
 // behind its back.
-import { CallError, client } from '@agentlab/core';
+import { CallError, client, type Client } from '@agentlab/core';
 import { COMPANION_PORT, HUB_KEY_FILE, hubCompanion, type SettingsPatch } from '@agentlab/core/hub-companion';
 import { join } from 'node:path';
 import { fileText } from '@/core/files.ts';
@@ -45,23 +45,39 @@ function keyOf(host: Host, name: string): string {
 
 export const NOT_RUNNING = 'is not running right now; try again in a minute';
 
-// The change sent through the companion's API: -> the new version; throws the companion's refusal, or that it is not up.
+// One call of the companion's API; throws the companion's refusal, or that it is not up.
+async function asked<T>(
+  reach: CompanionReach,
+  host: Host,
+  name: string,
+  call: (api: Client<typeof hubCompanion>) => Promise<T>,
+): Promise<T> {
+  const base = await reach.base(host, name);
+  const key = keyOf(host, name);
+  if (!base || !key) throw new Error(`${name} ${NOT_RUNNING}`);
+  try {
+    const api = client(hubCompanion, {
+      base,
+      headers: { authorization: `Bearer ${key}` },
+      timeoutMs: 5_000, // answered at intake, which other agents' requests wait on
+      ...(reach.fetch ? { fetch: reach.fetch } : {}),
+    });
+    return await call(api);
+  } catch (error) {
+    if (error instanceof CallError && error.status >= 400 && error.status < 500) throw error;
+    throw new Error(`${name} ${NOT_RUNNING}`, { cause: error });
+  }
+}
+
+// The change sent through the companion's API -> the new version.
 export function settingsCall(reach: CompanionReach = dockerCompanionReach): SettingsCall {
-  return async (host, name, change) => {
-    const base = await reach.base(host, name);
-    const key = keyOf(host, name);
-    if (!base || !key) throw new Error(`${name} ${NOT_RUNNING}`);
-    try {
-      const api = client(hubCompanion, {
-        base,
-        headers: { authorization: `Bearer ${key}` },
-        timeoutMs: 5_000, // answered at intake, which other agents' requests wait on
-        ...(reach.fetch ? { fetch: reach.fetch } : {}),
-      });
-      return (await api.settings(change)).version;
-    } catch (error) {
-      if (error instanceof CallError && error.status >= 400 && error.status < 500) throw error;
-      throw new Error(`${name} ${NOT_RUNNING}`, { cause: error });
-    }
-  };
+  return (host, name, change) => asked(reach, host, name, async (api) => (await api.settings(change)).version);
+}
+
+// A person's project given through the companion's API -> what the companion says of it.
+export type ProjectCall = (host: Host, name: string, person: string, project: string) => Promise<string>;
+
+export function projectCall(reach: CompanionReach = dockerCompanionReach): ProjectCall {
+  return (host, name, person, project) =>
+    asked(reach, host, name, async (api) => (await api.project({ person, project })).message);
 }

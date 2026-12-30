@@ -190,19 +190,41 @@ async function answeredStatus(msg: Message): Promise<boolean> {
   const owner = isOwner(user);
   if (!owner && !chat.hasAccessIn(ch, user) && !(await reviewsFrom(user, ch))) return false;
   if (taskHere(msg, user)) return false;
-  await sendStatus(ch, msg.thread ?? ts, user, () => botReads(msg));
+  // only the owner's answer can go elsewhere while the companion can still react where they asked
+  const elsewhere = owner && !ownerChat(ch);
+  await marked(msg, elsewhere, () => sendStatus(ch, msg.thread ?? ts, user, () => botReads(msg)));
   return true;
 }
 
+// Runs a typed command; one answered somewhere else than where it was written says on the command how it went.
+async function marked(msg: Message, elsewhere: boolean, run: () => Promise<boolean>): Promise<void> {
+  let done = false;
+  try {
+    done = await run();
+  } finally {
+    if (elsewhere) await mark(msg, done);
+  }
+}
+
+// The reaction is a courtesy: none where the companion can't, and one that fails never fails the command.
+async function mark(msg: Message, done: boolean): Promise<void> {
+  try {
+    if (await botReads(msg)) await chat.react(msg.channel, msg.ts, done ? 'white_check_mark' : 'warning');
+  } catch (error) {
+    log.warn('command not marked:', errorText(error));
+  }
+}
+
 // The overview, to the owner where only they read, to anyone else where they asked (their DM where the bot can't post).
-async function sendStatus(ch: string, thread: string, user: string, reads: () => Promise<boolean>): Promise<void> {
+// -> whether it went.
+async function sendStatus(ch: string, thread: string, user: string, reads: () => Promise<boolean>): Promise<boolean> {
   const owner = isOwner(user);
   let to: Aim;
   if (owner) to = ownerChat(ch) ? aimAt(ch, thread, 'owner') : conversations.ownerAim({ where: ch });
   else if (await reads()) to = aimAt(ch, thread, 'asker', user);
   else to = await conversations.aim(null, 'asker', { person: user, dm: true });
   const said = statusFor(owner ? null : user);
-  await send({
+  const sent = await send({
     source: 'message',
     to: chat.name(user),
     title: 'Status',
@@ -211,6 +233,7 @@ async function sendStatus(ch: string, thread: string, user: string, reads: () =>
     ...to,
     post: { md: said.md },
   });
+  return Boolean(sent);
 }
 
 // Called in a DM with someone else, where the companion can't post: a watch is then answered in the owner's own chat.
@@ -266,7 +289,7 @@ export async function route(msg: Message): Promise<void> {
   if (command?.name === 'assign') {
     const own = inDm && (await ownDm(ch));
     if (mentioned || own) {
-      called(msg, 'assign', () => assign(msg, command.rest, own));
+      called(msg, 'assign', () => marked(msg, !own, () => assign(msg, command.rest, own)));
       return;
     }
   }

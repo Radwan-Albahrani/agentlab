@@ -37,6 +37,8 @@ your owner's channels (\`channel attach\`).
                                                   stays)
   companion secret <name> <key>                   set a secret; the value is read from stdin, never the command line
   companion settings <name> <json | @file>        merge into its bot's settings
+  companion project <name> <person> <project|auto>
+                                                  the project that person's requests open in (its title or path)
 The agent has no network path to the host, so every change to a bot goes through files the host's watcher acts on:
 ~/.agentlab/requests/<id>.json, answered in ~/.agentlab/results/<id>.json.
 `;

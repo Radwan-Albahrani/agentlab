@@ -391,6 +391,12 @@ export class Command {
     await this.request({ ...this.base(name), action: 'settings', settings: settings as Record<string, unknown> });
   }
 
+  // The project one person's requests open in ('auto' takes it back); the companion says which titles there are.
+  async project(name: string, person: string, project: string): Promise<void> {
+    if (!person.trim() || !project.trim()) fail('say who and which project: its title or path, or "auto"');
+    await this.request({ ...this.base(name), action: 'project', person, project });
+  }
+
   // The checkout's tests, with its own lockfile's dependencies (the TypeScript companion: bun install, bun test).
   async test(name: string): Promise<number> {
     const src = join(this.d.code, name);
@@ -461,6 +467,10 @@ export class Command {
       case 'settings':
         if (argv.length !== 3) break;
         await this.settings(await this.known(name), rest[0] ?? '');
+        return 0;
+      case 'project':
+        if (argv.length !== 4) break;
+        await this.project(await this.known(name), rest[0] ?? '', rest[1] ?? '');
         return 0;
       default:
         break;

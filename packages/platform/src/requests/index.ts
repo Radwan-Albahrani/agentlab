@@ -32,6 +32,11 @@ export const CompanionRequest = z.discriminatedUnion('action', [
   // the value is written by the watcher at once and never reaches a job, a result or a log
   base.extend({ action: z.literal('secret'), key: z.string().min(1), value: z.string().trim().min(1) }),
   base.extend({ action: z.literal('settings'), settings: z.record(z.string(), z.unknown()) }),
+  base.extend({
+    action: z.literal('project'),
+    person: z.string().trim().min(1).max(200),
+    project: z.string().trim().min(1).max(500),
+  }),
   base.extend({ action: z.enum(['restart', 'stop', 'start']) }),
 ]);
 export type CompanionRequest = z.infer<typeof CompanionRequest>;

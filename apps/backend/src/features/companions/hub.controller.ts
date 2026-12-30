@@ -10,6 +10,7 @@ import {
   companionCases,
   companionLogs,
   companionPage,
+  companionProjects,
   companionSecrets,
   companionSent,
   companionTask,
@@ -30,6 +31,9 @@ export class CompanionsHubController extends Context.Service<
       routes: [
         route('GET', NAME, 'companion:{0}', (v, m) => companionPage(v, m[0] ?? '')),
         route('GET', `${NAME}/secrets`, COMPANION_OWN(), (v, m) => companionSecrets(v.services, m[0] ?? '')),
+        route('GET', `${NAME}/projects`, COMPANION_OWN(['companion.settings']), (v, m) =>
+          Effect.promise(() => companionProjects(v.services, m[0] ?? '')),
+        ),
         // ?show=you|open|all&limit=25: a page of the cases and every filter's count
         route('GET', `${NAME}/cases`, COMPANION_OWN(), (v, m, q) =>
           companionCases(v, m[0] ?? '', str(q['show']) || 'all', int(q['limit'], 25)),
@@ -89,7 +93,7 @@ export class CompanionsHubController extends Context.Service<
         act(COMPANION_OWN(['companion.pulls']), '(pulls|review)'),
         act(COMPANION_OWN(['companion.settings']), '(secret)'),
         act(COMPANION_OWN(['companion.settings']), '(channels|home|pause|test|whatsapp-allow|whatsapp-deny)'),
-        act(COMPANION_OWN(['companion.settings']), '(feature)'),
+        act(COMPANION_OWN(['companion.settings']), '(feature|project)'),
         route('POST', `${NAME}/asks/(retry|dismiss)`, COMPANION_OWN(), (v, m, b) =>
           Effect.gen(function* againAsk() {
             const again = m[1] === 'retry' ? 'retry' : 'dismiss';

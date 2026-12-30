@@ -241,6 +241,18 @@ test('a pem key keeps its value as pasted', async () => {
   expect(String(asked(seen)['value'])).toContain('-----BEGIN KEY-----\nabc\n-----END KEY-----');
 });
 
+test("a person's project is asked of the host as said; a refusal and a missing part fail", async () => {
+  const seen = watcher({ ok: true, message: "Alex's requests now open in shop." });
+  expect(await companion(['project', 'helper', 'Alex', 'shop'])).toBe(0);
+  expect(printed()).toContain("Alex's requests now open in shop.");
+  expect(asked(seen)).toEqual({ companion: 'helper', action: 'project', person: 'Alex', project: 'shop' });
+  watcher({ ok: false, message: 'project not changed: No project is called "blog". Projects: shop.' });
+  expect(await companion(['project', 'helper', 'Alex', 'blog'])).toBe(1);
+  expect(err.join('')).toContain('Projects: shop.');
+  expect(await companion(['project', 'helper', 'Alex', '  '])).toBe(1);
+  expect(await companion(['project', 'helper', 'Alex'])).toBe(2);
+});
+
 test('settings are sent as the object itself', async () => {
   writeFileSync(join(home, 's.json'), '{"mode": "team"}');
   const seen = watcher({ ok: true });

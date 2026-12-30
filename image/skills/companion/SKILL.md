@@ -86,6 +86,7 @@ to rotate it later.
    people they named.
 5. **Shape it to their spec** while they're busy: `companion settings <name> '<json>'` (its README lists them),
    `work-tools.md`, and only if needed a code change as in "Changing it". Tell them in one line what you set.
+   "Put Sam's requests in shop": `companion project <name> Sam shop` (a title or a path; `auto` takes it back).
 6. **Live**: `wait_live` per channel. It answers live, or what it waits on (a missing secret, the phone link, a failed
    token, with the reason): fix that and wait again. Then `companion status <name>` until its bot is up.
 7. **A real message.** Ask them to message it (Slack: a DM, or `/invite @<Name>` in a channel; Telegram: a new message

@@ -299,6 +299,7 @@ export async function ownerTagged(ev: Json): Promise<void> {
     user: first ? str(first['user']) : owner,
     tagged: true,
     im: ['im', 'mpim'].includes(str(ev['channel_type'])),
+    direct: ev['channel_type'] === 'im',
     texts,
     files: theirs.flatMap((m) => (Array.isArray(m['files']) ? (m['files'] as Json[]) : [])),
   };

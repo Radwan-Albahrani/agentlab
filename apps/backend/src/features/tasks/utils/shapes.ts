@@ -257,6 +257,7 @@ export const Request = z.strictObject({
   texts: z.array(z.string()),
   files: z.array(Any),
   tagged: z.boolean().optional(),
+  direct: z.boolean().optional(), // the owner's tag was in a one-to-one chat: the request is that person's
   first: z.number().optional(), // vacation mode's: when its first message was seen (epoch ms)
   held: z.boolean().optional(), // vacation mode's: the sender was told a reply is on its way
   reminder: z.string().optional(), // the team reminder this message replies to: the case's first message

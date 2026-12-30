@@ -15,6 +15,7 @@ import { tierOfStored, TIERS } from './models.ts';
 import { DOS, FROMS, KINDS, WORKS } from './policy.ts';
 import { z } from 'zod';
 import { ChannelState, WhatsappLink } from './channels.ts';
+import { CompanionProjects } from './hub-companion.ts';
 import { ChatAppId, Event, EpochMs } from './hub-parts.ts';
 
 export { ChannelState, WhatsappLink };
@@ -603,6 +604,10 @@ export const CompanionSecret = z.object({
 export type CompanionSecret = z.infer<typeof CompanionSecret>;
 export const CompanionSecrets = z.object({ items: z.array(CompanionSecret) });
 export type CompanionSecrets = z.infer<typeof CompanionSecrets>;
+
+// The projects a person's requests can open in (GET /api/companions/:name/projects); `problem`: why it can't say now.
+export const ProjectChoices = CompanionProjects.extend({ problem: z.string().optional() });
+export type ProjectChoices = z.infer<typeof ProjectChoices>;
 
 // A case as the Cases tab lists it, with which filters have it.
 export const Case = Task.extend({ open: z.boolean(), needsYou: z.boolean() });

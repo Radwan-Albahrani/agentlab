@@ -1,7 +1,8 @@
 // A companion's page and its tabs: its work (tasks, cases, ledgers), pull requests, polls, settings, secrets, routing.
 import { isDownish } from '@agentlab/core/channel-rules';
 import { appOfId } from '@agentlab/core/chat-apps';
-import { PullOutcome } from '@agentlab/core/hub-companions';
+import { PullOutcome, type ProjectChoices } from '@agentlab/core/hub-companions';
+import { errorText } from '@agentlab/core/text-rules';
 import type { Heartbeat } from '@agentlab/platform/companion';
 import { companions } from '@agentlab/platform/cluster';
 import { mineCompanion, shown, type Ctx, type View, type ViewServices } from '@/features/display/index.ts';
@@ -357,6 +358,15 @@ export function companionTask(v: View, name: string, id: string): Json | undefin
   const trace = task.kind === 'review' ? db.trace(id) : undefined;
   const chat = db.chatSteps(id); // what the chat state manager did to its T3 chat, for any kind of case
   return { ...shown, ...(trace ? { trace } : {}), ...(chat.length ? { chat } : {}) };
+}
+
+// The work projects and who has which; only the companion reads its T3, so the reason when it can't say.
+export async function companionProjects(h: ViewServices, name: string): Promise<ProjectChoices> {
+  try {
+    return await h.companionApi.projects(name);
+  } catch (error) {
+    return { projects: [], people: {}, problem: errorText(error) };
+  }
 }
 
 // The companion's own secrets that its owner sets, by group (secrets-map.json: what each connects it to; one in no

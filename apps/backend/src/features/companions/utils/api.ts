@@ -13,6 +13,7 @@ import { refuse, serve, useContracts } from '@agentlab/platform/rpc/fastify';
 import { serveJobs } from '@agentlab/platform/queue/fastify';
 import * as asks from './asks.ts';
 import * as channelHooks from './channel-hooks.ts';
+import { choices, choose } from './projects-api.ts';
 import { vacation } from '@/features/cases/index.ts';
 import { config, log } from '@/core/companion-config.ts';
 import { jobs } from '@/features/tasks/index.ts';
@@ -50,6 +51,16 @@ export function build(): FastifyInstance {
     const why = vacation.refusal(change.values);
     if (why) throw refuse(422, why);
     return Promise.resolve({ version: config.patchSettings(change) });
+  });
+  serve(app, hubCompanion.projects, async () => {
+    const found = await choices();
+    if (!found.ok) throw refuse(422, found.why);
+    return found.value;
+  });
+  serve(app, hubCompanion.project, async ({ person, project }) => {
+    const done = await choose(person, project);
+    if (!done.ok) throw refuse(422, done.why);
+    return { message: done.value };
   });
   serve(app, hubCompanion.ask, async ({ id, ask }) => {
     const outcome = await asks.take(id, ask);
