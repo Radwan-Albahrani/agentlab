@@ -191,13 +191,34 @@ export function line(e: ReviewEntry): string {
   return `- ${[`${pr} ${title}`.trim(), told, names ? `for ${names}` : ''].filter(Boolean).join(' · ')}`;
 }
 
+// How many reviews the card lists in one state: a card past what a chat takes in one message can't be edited any more.
+const LISTED = 12;
+const LISTED_ENDED = 5; // of those that ended, the newest
+
+// The newest entry of each pull request, and its newest replaced one: a batch that runs for days reviews the same one
+// again and again.
+function newest(prs: readonly ReviewEntry[]): ReviewEntry[] {
+  return [...new Map(prs.map((e) => [`${e.id} ${superseded(e)}`, e])).values()];
+}
+
 // The card's reviews, those in the same state together under its name.
 function groups(prs: readonly ReviewEntry[]): string[] {
   return LOOK_ORDER.flatMap((l) => {
     const those = prs.filter((e) => look(e) === l);
     const [icon, label] = LOOK[l];
     if (!those.length) return [];
-    return [[`${icon} **${label.charAt(0).toUpperCase()}${label.slice(1)}**`, ...those.map(line)].join('\n')];
+    const ended = l !== 'waiting' && those.every((e) => verdictOf(e));
+    const listed = ended
+      ? those.toSorted((a, b) => (b.ended ?? 0) - (a.ended ?? 0)).slice(0, LISTED_ENDED)
+      : those.slice(0, LISTED);
+    const more = those.length - listed.length;
+    return [
+      [
+        `${icon} **${label.charAt(0).toUpperCase()}${label.slice(1)}**`,
+        ...listed.map(line),
+        ...(more ? [`- and ${more} more`] : []),
+      ].join('\n'),
+    ];
   });
 }
 
@@ -215,7 +236,7 @@ export function finished(b: ReviewBatch): boolean {
 
 // [text, md, note] of the batch card.
 export function cardOf(b: ReviewBatch): [string, string, string] {
-  const prs = b.prs ?? [];
+  const prs = newest(b.prs ?? []);
   const stacks = b === batch() ? stacksNow() : []; // the stacks under review belong to the live batch
   const done = prs.every((e) => verdictOf(e)) && !stacks.length;
   const pulls = prs.filter((e) => !superseded(e)).length;

@@ -42,6 +42,7 @@ import {
   type Json,
   type Task,
 } from '#backend/src/features/tasks/index.ts';
+import { PIECE_MAX } from '@agentlab/platform/chat/text';
 import { say } from '@agentlab/platform/chat/when';
 import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { FakeGitHub, PATCH, REPO } from '#tests/backend/support/companion/fakes/github.ts';
@@ -1204,8 +1205,43 @@ describe('the report', () => {
     expect(reviews.line(changes)).toEndWith('over… · 1 blocking');
     expect(reviews.line({ ...changes, title: 'feat(api)!: add photo checks' })).toContain('6129) add photo checks · ');
     expect(
-      reviews.cardOf({ prs: [approved, { ...e, task: 'k', state: 'waiting', wait: { why: 'limit', since: 0 } }] })[0],
+      reviews.cardOf({
+        prs: [approved, { ...e, id: `${REPO}#6130`, task: 'k', state: 'waiting', wait: { why: 'limit', since: 0 } }],
+      })[0],
     ).toBe('Reviewing 2 pull requests · 1 done · 1 paused for the usage limit');
+  });
+
+  test('a batch that runs for days keeps a card that can be edited, with every pull request once', () => {
+    const pull = (n: number, state: ReviewEntry['state'], ended?: number): ReviewEntry => ({
+      id: `${REPO}#${n}`,
+      url: `https://github.com/${REPO}/pull/${n}`,
+      title: 'A title that goes on for well over forty characters',
+      state,
+      ...(ended ? { ended } : {}),
+      for: [
+        {
+          user: 'U1',
+          name: 'Someone With A Long Name',
+          channel: 'C1',
+          thread: '1',
+          ts: '1',
+          msg: null,
+          md: '',
+          shown: '',
+        },
+      ],
+    });
+    const rounds = [1, 2, 3].flatMap((round) =>
+      Array.from({ length: 40 }, (_, n) => pull(n, 'approved', round * 100 + n)),
+    );
+    const again = Array.from({ length: 15 }, (_, n) => pull(n, 'requested'));
+    const [text, md] = reviews.cardOf({ prs: [...rounds, ...again] });
+    expect(text).toBe('Reviewing 40 pull requests · 25 done · 15 queued');
+    expect(md.length).toBeLessThan(PIECE_MAX);
+    expect(md).toContain('- and 3 more');
+    expect(md).toContain('- and 20 more');
+    expect(md).toContain('[#39]'); // the newest end is listed, an older one is not
+    expect(md).not.toContain('[#20]');
   });
 });
 

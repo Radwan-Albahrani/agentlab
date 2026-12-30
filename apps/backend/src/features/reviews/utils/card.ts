@@ -3,7 +3,7 @@
 import { chat } from '@/features/channels/index.ts';
 import type { Asker, ReviewBatch, ReviewEntry } from './shapes.ts';
 import { askers, batch, notStarted, run } from './batch.ts';
-import { save, taskOf } from './host.ts';
+import { log, save, taskOf } from './host.ts';
 import { tell } from './tell.ts';
 import { jobState } from './queue.ts';
 import { cardOf, statusNote, titleOf } from './view.ts';
@@ -46,8 +46,10 @@ export async function show(of: ReviewBatch | null = batch()): Promise<void> {
     const b = of;
     if (!b?.prs?.length) return;
     const [text, md, note] = cardOf(b);
-    if (b.card) await chat.update(b.channel ?? '', b.card, text, { md, note });
-    else b.card = await tell(b.channel ?? '', b.thread ?? null, null, text, md, note);
+    if (b.card) {
+      const edited = await chat.update(b.channel ?? '', b.card, text, { md, note });
+      if (!edited) log.warn(`the review card could not be edited: ${chat.lastError() || 'chat is paused'}`);
+    } else b.card = await tell(b.channel ?? '', b.thread ?? null, null, text, md, note);
   });
   showing = next.catch(() => {});
   await next;
