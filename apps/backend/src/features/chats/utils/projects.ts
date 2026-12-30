@@ -2,8 +2,9 @@
 // Every T3 project has a kind: work (a codebase: the only places a chat is ever routed to), home (a companion's own
 // folder, /workspace/companions/<name>: never chat work, so its own name in an ask leads nowhere), none (folderless).
 // Every route says by what it was chosen (strongest first): repo (a review: its repository's project), named (the ask
-// names it), channel (named after it), thread (the thread mentions it), topic (shared words with its past chats),
-// default, checkout (a review of a repository with no project), earlier (a task from before routes were recorded).
+// names it), person (the project the owner gave the person asking), channel (named after it), thread (the thread
+// mentions it), topic (shared words with its past chats), default, checkout (a review of a repository with no project),
+// earlier (a task from before routes were recorded).
 import type { RouteBy } from '@agentlab/core/companion-model';
 import { ROUTE_BY } from '@agentlab/core/companion-model';
 import { namesWord } from '@agentlab/platform/utils/text';
@@ -15,6 +16,8 @@ import * as t3 from './bridge-client.ts';
 export interface Config {
   name: string; // this companion's name: it names no project
   defaultProject: () => string; // the default project setting, as it is now
+  // the project the owner gave the person asking (by any of their apps' ids), or null
+  assigned: (asker: string) => Promise<{ root: string; name: string } | null>;
 }
 
 let configured: Config | undefined;
@@ -31,11 +34,11 @@ function config(): Config {
 export type Kind = 'work' | 'home' | 'none';
 export type Purpose = 'task' | 'ask' | 'review' | 'errand' | 'draft';
 export const PURPOSES: Readonly<Record<Purpose, readonly RouteBy[]>> = {
-  task: ['named', 'thread', 'topic', 'default'],
-  ask: ['named', 'thread', 'topic', 'default'],
+  task: ['named', 'person', 'thread', 'topic', 'default'],
+  ask: ['named', 'person', 'thread', 'topic', 'default'],
   review: ['repo', 'checkout'],
-  errand: ['default'],
-  draft: ['default'],
+  errand: ['person', 'default'],
+  draft: ['person', 'default'],
 };
 export const HOMES = '/workspace/companions/';
 
@@ -50,6 +53,7 @@ export interface Profile {
   title: string;
   root: string;
   names: Set<string>;
+  repos?: Set<string>; // the repositories that are this project's ("owner/name")
   vocab: Set<string>;
 }
 
@@ -75,8 +79,16 @@ export function useProfiles(fn: Profiles | null): void {
 
 // The route for a new chat; never throws for a known purpose and never lands outside a work project.
 // byName (config.FEATURES route_by_name): only a name in the ask moves it off the default project; no guesses from
-// words the thread or other chats share.
-export async function route(purpose: Purpose, ask = '', context = '', repo = '', byName = false): Promise<Route> {
+// words the thread or other chats share. asker: the person it is for, never the owner; their project, while T3 has it,
+// comes right after a named one.
+export async function route(
+  purpose: Purpose,
+  ask = '',
+  context = '',
+  repo = '',
+  byName = false,
+  asker = '',
+): Promise<Route> {
   let profiles = new Map<string, Profile>();
   let failed = '';
   try {
@@ -89,11 +101,25 @@ export async function route(purpose: Purpose, ask = '', context = '', repo = '',
     const root = forRepo(profiles, repo);
     return root ? made(root, 'repo', repo) : made(home, 'checkout', `no project for ${repo}`);
   }
-  if (PURPOSES[purpose].includes('named') && profiles.size) {
-    const found = scored(profiles, ask, context);
-    if (found && !(byName && found.by !== 'named')) return found;
-  }
+  const found = PURPOSES[purpose].includes('named') && profiles.size ? scored(profiles, ask, context) : null;
+  if (found?.by === 'named') return found;
+  const theirs = asker && profiles.size ? await personRoute(profiles, asker) : null;
+  if (theirs) return theirs;
+  if (found && !byName) return found;
   return made(home, 'default', failed ? `T3 unreadable (${failed})` : 'nothing named a project');
+}
+
+// Every work project, by what a person calls it; throws when T3 can't be read.
+export async function list(): Promise<Profile[]> {
+  return [...(await profilesOf()).values()];
+}
+
+// The asker's own project; null without one, or when T3 no longer has it (today's routing then).
+async function personRoute(profiles: Map<string, Profile>, asker: string): Promise<Route | null> {
+  const theirs = await config().assigned(asker);
+  const project = theirs && [...profiles.values()].find((p) => p.root === theirs.root);
+  if (!theirs || !project) return null;
+  return made(project.root, 'person', `${theirs.name}'s requests go to ${project.title || basename(project.root)}`);
 }
 
 // The default project setting, unless it is not a work project; then the shallowest work project.
@@ -175,6 +201,7 @@ export function profilesFrom(
     out.set(pid, {
       title,
       root,
+      repos: new Set([...repoOwner].filter(([, own]) => own === pid).map(([r]) => r)),
       names: new Set([...names].filter((n) => n.length >= 3 && n !== me)),
       vocab: new Set(),
     });

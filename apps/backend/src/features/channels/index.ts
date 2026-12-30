@@ -55,6 +55,7 @@ export * as reads from './utils/reads.ts';
 // the companion's side: its chat apps, the channels it is attached to and how it reaches the service
 export { type Companion } from './utils/companion.ts';
 export * as chat from './utils/chat.ts';
+export { commandWord } from './utils/command-word.ts';
 export { note, send, sentError, upload, type Note, type Outgoing } from './utils/send.ts';
 export { aimAt, ownerChat, refusal, type Aim, type Audience } from './utils/audience.ts';
 export * as remotes from './utils/remotes.ts';

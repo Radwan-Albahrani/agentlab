@@ -12,6 +12,7 @@ import { bridgeClient, projects } from '@/features/chats/index.ts';
 import { GithubSecrets, GithubService } from '@/features/github/index.ts';
 import { CompanionsSettingsRepository } from '@/features/companions/settings.repository.ts';
 import { CompanionsSettingsService } from '@/features/companions/settings.service.ts';
+import { assigned } from './person-projects.ts';
 
 // How a companion's settings are kept: its settings service, over its companion.db.
 export const settingsAccess: CompanionConfigOptions['settings'] = {
@@ -59,7 +60,7 @@ export function attach(config: CompanionConfigApi): void {
     log: config.log,
     restartMs: config.AGENT_RESTART_MS,
   });
-  projects.configure({ name: config.NAME, defaultProject: () => config.defaultProject() });
+  projects.configure({ name: config.NAME, defaultProject: () => config.defaultProject(), assigned });
   // the companion lives in its chat apps (channels' chat) on what its config says; each function is called through it
   chat.configure({
     ID: config.ID,

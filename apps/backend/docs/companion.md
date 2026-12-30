@@ -31,8 +31,14 @@ What it does:
   message it sent (`{"type": "delete", "id": "..."}`), its files too.
 - **Where a chat starts.** Every new T3 chat is routed by `src/projects.ts`: only work projects (the codebases) are
   ever chosen, never a companion's own folder (`/workspace/companions/<name>`), so its own name in an ask leads
-  nowhere. Each route says why (`named`, `channel`, `thread`, `topic`, `default`; `repo` or `checkout` for reviews),
-  and the hub's Cases tab shows it under each case.
+  nowhere. Each route says why (`named`, `person`, `thread`, `topic`, `default`, strongest first; `repo` or `checkout`
+  for reviews), and the hub's Cases tab shows it under each case.
+- **A person's project.** You can give a person a project: what they ask then starts there, unless their ask names
+  another. Write `/assign shop` (or `$assign shop`) after the trigger word or a mention in your one-to-one chat with
+  them, or `/assign @Sam shop` anywhere; `/assign auto` takes it back and `/assign` alone says what is set. A project is
+  found by its title, folder or repository name. It covers every account your people list joins into that person, and
+  only new chats. It is done in code, answered to you alone, and gives them no access. From anyone else it is ordinary
+  words.
 - **Cases.** Every conversation someone else has with it (a colleague's DM or tag, the requests channel, an errand,
   a review they asked for once they talk in it) is a case you follow from two threads in your DM. 📋 _the copy_ is
   their conversation exactly as it is (who said what, files, edits), and nothing else; 🔒 _You ↔ the companion_ is

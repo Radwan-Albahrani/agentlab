@@ -704,6 +704,10 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   chats. This holds the model and prompt injection to the owner's choice; it is not a sandbox (a chat is still the
   agent's user with a shell). The agent's other connectors are direct tools in every chat, which T3 can't hide per
   chat, so a companion's `connectors` are said in its prompt only.
+- **A new chat's project** is chosen by, strongest first: the repository (a review), a project the ask names, the
+  project the owner gave the person asking (`person`; the companion's `person_projects` setting, read across the
+  accounts their people list joins), what the thread or past chats say, the default. The owner sets it with `/assign`
+  in a chat app; the answer goes to them alone.
 - **One builder writes every brief, from one context table.** What a companion tells its agent (a task, a follow-up, an
   errand, a decision, a nudge) or the triage model is built by `features/briefs`: `utils/parts.ts` holds the named parts
   (the outbox rules, attachments, who hears what), `utils/context.ts` the "where and who" part and the messages around a

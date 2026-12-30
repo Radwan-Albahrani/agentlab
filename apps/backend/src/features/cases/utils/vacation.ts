@@ -767,7 +767,7 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
     errands.postHead(card, awayFacts(scope, p, link, asked, look.trivial ? 'asked' : 'drafting'));
   const folder = `req-${ch}-${p.ts.replace('.', '')}`;
   const title = `${who}: ${firstSentence(asked, 60)}`;
-  const whereTo = await projects.route('errand');
+  const whereTo = await projects.route('errand', '', '', '', false, p.user);
   const seen = (head: string): void => {
     event(
       VACATION_EVENTS.seen,
