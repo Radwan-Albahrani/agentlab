@@ -420,6 +420,58 @@ describe('phone claims', () => {
   });
 });
 
+describe('a re-review', () => {
+  const opts = { owner: 'Owner', box: '/box', workdir: '', project: 'p', rereview: '', models: MODELS };
+  const plan = orchestrate(sized('medium'));
+  const old = 'c'.repeat(40);
+  const oldBase = 'd'.repeat(40);
+  const head = 'a'.repeat(40);
+  const base = 'b'.repeat(40);
+
+  test("splits the PR's own change from its base's, with the commits and base of then", () => {
+    const text = lead(facts(), { ...opts, plan, rereview: old, rereviewBase: oldBase });
+    expect(text).toContain('### Since your last review');
+    expect(text).toContain(`github.com/example/app.git" ${old} ${oldBase}\``);
+    expect(text).toContain(
+      `git range-diff "$(git merge-base ${oldBase} ${old})..${old}" "$(git merge-base ${base} ${head})..${head}"`,
+    );
+    expect(text).toContain(`git diff ${oldBase} ${base}`);
+    expect(text).not.toContain('<old base>');
+  });
+
+  test('says how to find a base that was not kept', () => {
+    const text = lead(facts(), { ...opts, plan, rereview: old });
+    expect(text).toContain(`.git" ${old}\``);
+    expect(text).toContain(`git log --oneline review/base..${old}`);
+    expect(text).toContain('<old base>');
+  });
+
+  test('a change that is only rebased, with nothing open, publishes at once', () => {
+    const text = flat(lead(facts(), { ...opts, plan, rereview: old, rereviewBase: oldBase }));
+    expect(text).toContain('then no lanes, verify, QA or child thread');
+    expect(text).toContain('so the earlier review stands at this head');
+    expect(text).toContain('none waiting on this layer as the top of a stack');
+  });
+
+  test('a first review has none of it', () => {
+    expect(lead(facts(), { ...opts, plan })).not.toContain('Since your last review');
+  });
+
+  test('QA leaves what only lower layers changed to the top of a stack, which tests it once', () => {
+    const text = flat(lead(facts(), { ...opts, plan, rereview: old }));
+    for (const part of [
+      'run now, in every layer of a stack',
+      '"⏭ passed at <short sha>; the layers below changed since, tested with the stack, on #<top>"',
+      'no missing evidence, failure, limitation or reason to withhold approval',
+      'run them in one run at this head',
+      'naming the layer whose change it is',
+      'One happy path through what the PR is about runs once',
+    ])
+      expect(text).toContain(part);
+    expect(text).not.toContain("the PR's main flow once, always");
+  });
+});
+
 // The research-based core of the brief: it holds word for word in every mode. A change here is deliberate: update
 // the hash with it.
 describe('the core of the brief stays verbatim', () => {

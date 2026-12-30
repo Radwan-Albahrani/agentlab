@@ -1,7 +1,7 @@
 // What a review's chats are told: the one brief of a lead chat, whoever takes its result (the companion, the chat that
 // asked for it, or a Docket run), and the two reminders the companion may send it.
 import type { Facts } from './pulls.ts';
-import { UNTRUSTED, advisedOf, planNote, steps, type Models } from '@agentlab/platform/review/brief';
+import { UNTRUSTED, advisedOf, planNote, sinceLast, steps, type Models } from '@agentlab/platform/review/brief';
 import type { Plan } from '@agentlab/platform/review/triage';
 
 // Who takes what the review hands over: the companion (posts it as its GitHub App), the chat that asked for it (posts it
@@ -213,6 +213,7 @@ export interface LeadOptions {
   workdir: string; // '' = the chat's worktree
   project: string;
   rereview: string;
+  rereviewBase?: string; // the base of that review, '' when it was not kept
   plan: Plan | null;
   models: Models;
 }
@@ -222,15 +223,17 @@ export interface CheckoutOptions {
   workdir: string;
   project: string;
   token: boolean; // fetch with the short-lived token in the box, else with the agent's own git sign-in
+  last?: { head: string; base: string }; // the earlier review's commits, for a re-review; base '' when not kept
 }
 
+const remote = (repo: string, box: string, token: boolean): string =>
+  token ? `"https://x-access-token:$(cat ${box}/.token)@github.com/${repo}.git"` : `"https://github.com/${repo}.git"`;
+
 // Section 1 of a review that fetches the PR itself.
-export function checkout(f: Facts, { box, workdir, project, token }: CheckoutOptions): string {
-  const url = token
-    ? `"https://x-access-token:$(cat ${box}/.token)@github.com/${f.repo}.git" `
-    : `"https://github.com/${f.repo}.git" `;
+export function checkout(f: Facts, { box, workdir, project, token, last }: CheckoutOptions): string {
+  const url = remote(f.repo, box, token);
   const fetch =
-    `git fetch --no-tags ${url}` +
+    `git fetch --no-tags ${url} ` +
     `"+refs/pull/${f.number}/head:refs/remotes/review/pr-${f.number}" "+refs/heads/${f.base_ref}:refs/remotes/review/base"`;
   const where = workdir
     ? `This repository has no project in this environment, so clone it: \`git init ${workdir} && cd ${workdir}\`,` +
@@ -239,34 +242,37 @@ export function checkout(f: Facts, { box, workdir, project, token }: CheckoutOpt
       ` \`git checkout --detach ${f.head}\`. Prepare dependencies the way worktrees of this repository are` +
       ' prepared here (look for a setup helper next to the worktrees, else the documented install).';
   const secret = token
-    ? `\nThe token in ${box}/.token is short-lived and only for that fetch; never print it or put it in anything you write.`
+    ? `\nThe token in ${box}/.token is short-lived and only for fetching; never print it or put it in anything you write.`
     : '';
   return `${where}${secret}
 The diff under review is \`git diff ${f.base}...${f.head}\`. ${box}/pr.md has the description and the changed files;
-${box}/threads.json has every review thread on the PR so far ("mine": written by ${token ? `${f.bot}[bot]` : 'agentlab'}).`;
+${box}/threads.json has every review thread on the PR so far ("mine": written by ${token ? `${f.bot}[bot]` : 'agentlab'}).${
+    last?.head ? `\n\n${sinceLast(last, f, url)}` : ''
+  }`;
 }
 
 // The focus of a re-review, '' for a first one.
-export const again = (f: Facts, rereview: string): string =>
+export const again = (rereview: string): string =>
   rereview
-    ? `\n\nYou reviewed this PR before, at ${rereview.slice(0, 12)}. Consider the whole PR but focus on what changed since` +
-      ` (\`git diff ${rereview}..${f.head}\` when that commit is still an ancestor). Do not repeat earlier` +
-      ' findings that were fixed, dismissed with evidence, or accepted by a maintainer; correct your own earlier' +
-      ' mistakes. Never let an earlier finding stand in for a more serious new one.'
+    ? `\n\nYou reviewed this PR before, at ${rereview.slice(0, 12)}. Consider the whole PR but focus on its own change` +
+      ' since (section 1). Do not repeat earlier findings that were fixed, dismissed with evidence, or accepted by a' +
+      ' maintainer; correct your own earlier mistakes. Never let an earlier finding stand in for a more serious new one.'
     : '';
 
 export const intro = (f: Facts, owner: string, rereview: string): string =>
   `Review and QA pull request ${f.repo}#${f.number}: "${f.title}" by ${f.author}, for ${owner}. ${f.url}
-Head ${f.head} (${f.head_ref}) into ${f.base_ref} (${f.base}).${again(f, rereview)}`;
+Head ${f.head} (${f.head_ref}) into ${f.base_ref} (${f.base}).${again(rereview)}`;
 
 // The companion's lead chat's first message. f: pulls.facts().
-export function lead(f: Facts, { owner, box, workdir, project, rereview, plan, models }: LeadOptions): string {
+export function lead(f: Facts, options: LeadOptions): string {
+  const { owner, box, workdir, project, rereview, rereviewBase = '', plan, models } = options;
+  const last = { head: rereview, base: rereviewBase };
   return reviewBrief({
     taker: 'companion',
     intro: intro(f, owner, rereview),
     box,
     head: f.head,
-    code: checkout(f, { box, workdir, project, token: true }),
+    code: checkout(f, { box, workdir, project, token: true, last }),
     bot: `${f.bot}[bot]`,
     plan,
     models,

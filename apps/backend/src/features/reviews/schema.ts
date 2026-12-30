@@ -19,6 +19,7 @@ export const reviews = sqliteTable('reviews', {
   number: integer('number'),
   url: text('url'),
   head: text('head'),
+  base: text('base'), // the base the head was read against
   installation: integer('installation'),
   rereview: text('rereview'),
   author: text('author'),

@@ -776,6 +776,9 @@ CREATE INDEX IF NOT EXISTS chat_states_state ON chat_states (state);
 // v18: the code findings a review posted while its QA still ran: a restart must not post them again.
 const V18 = `ALTER TABLE reviews ADD COLUMN "early" JSON;`;
 
+// v19: the base a review read its head against: a re-review compares the pull request's own change with it.
+const V19 = `ALTER TABLE reviews ADD COLUMN "base" TEXT;`;
+
 // 0000 to 0004 are what the one-time steps of columns.ts and fold.ts were written for: they run between them and 0005.
 export const LEGACY_COMPANION_MIGRATIONS: MigrationsJournal = [
   { name: '0000_baseline', timestamp: Date.UTC(2026, 11, 3), sql: BASELINE },
@@ -800,6 +803,7 @@ export const COMPANION_MIGRATIONS: MigrationsJournal = [
   { name: '0015_reviews_trace', timestamp: Date.UTC(2026, 11, 22), sql: V16 },
   { name: '0016_chat_states', timestamp: Date.UTC(2026, 11, 23), sql: V17 },
   { name: '0017_reviews_early', timestamp: Date.UTC(2026, 11, 24), sql: V18 },
+  { name: '0018_reviews_base', timestamp: Date.UTC(2026, 11, 25), sql: V19 },
 ];
 
 // config.db as the hub makes it (the hub runs these; the companion only reads). Home, paused and the features' values are
