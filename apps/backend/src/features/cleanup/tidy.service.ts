@@ -5,6 +5,7 @@ import { join, relative } from 'node:path';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import type { CleanupItem } from '@agentlab/core/host';
 import { COMPACT_AFTER, onWsl, writeCompactRequest } from '@agentlab/platform/storage/wsl';
+import { HOUR_MS } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
 import { HostContext, type Host } from '@/core/host-context.ts';
 import { StacksInventoryService } from '@/features/stacks/index.ts';
@@ -37,6 +38,10 @@ import {
   type Step,
   type Tidied,
 } from './utils/janitor.ts';
+import { SHARED_FOR_MS } from './utils/dedupe.ts';
+
+const SHARED = 'dedupe.json'; // in the watcher's folder
+const SHARING = 'identical package files';
 
 export interface CleanupTidy {
   readonly tidy: (agent: ClusterJson['agents'][number], dry: boolean, step?: Step) => Effect.Effect<Tidied>;
@@ -80,13 +85,42 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
       return (path) => sizes.get(path);
     };
 
-    // What the last real run said of the agent's identical package files: a dry run doesn't read them all.
+    // What the last real run that read them said of the agent's identical package files: a dry run doesn't.
     const lastShared = (agent: string): Effect.Effect<string> =>
       Effect.gen(function* reading() {
-        const last = (yield* log.read).runs[0];
+        const last = (yield* log.read).runs.find((r) => !r.items.some((i) => i.agent === agent && i.name === SHARING));
         if (!last) return 'no run has yet';
-        const got = last.items.find((i) => i.agent === agent && i.name.endsWith(' identical package files'));
+        const got = last.items.find((i) => i.agent === agent && i.name.endsWith(` ${SHARING}`));
         return got ? `the last run shared ${got.name.split(' ')[0]} (${gb(got.bytes)} GB)` : 'the last run found none';
+      });
+
+    // When each agent's package files were last shared to the end (epoch ms).
+    const sharedAt = (): Record<string, number> => (host.store.load(SHARED) ?? {}) as Record<string, number>;
+
+    // The slow part of an agent's cleanup, skipped when it finished lately (a restarted or repeated run goes on).
+    const share = (id: string, root: string, unit: string, step: Step): Effect.Effect<Tidied> =>
+      Effect.gen(function* sharing() {
+        const item = (name: string, outcome: CleanupItem['outcome'], why: string, bytes = 0): Tidied => ({
+          lines: [],
+          freed: 0,
+          items: [{ kind: 'files', agent: id, name, outcome, why, bytes }],
+        });
+        const age = Date.now() - (sharedAt()[id] ?? 0);
+        if (age < SHARED_FOR_MS) return item(SHARING, 'skipped', `shared ${Math.floor(age / HOUR_MS)} h ago`);
+        step(`Sharing identical package files in ${id}…`);
+        const [before] = used(unit);
+        return yield* dedupe.dedupe([`${root}/workspace`, `${root}/home`]).pipe(
+          Effect.map(([n, saved]): Tidied => {
+            host.store.dump(SHARED, { ...sharedAt(), [id]: Date.now() });
+            if (!n) return { lines: [], freed: 0, items: [] };
+            return {
+              ...item(`${n} ${SHARING}`, 'cleaned', 'now one copy on disk', saved),
+              lines: [`${id}: shared ${n} identical package files (${gb(saved)} GB)`],
+              freed: Math.max(0, before - used(unit)[0]),
+            };
+          }),
+          Effect.catch((error) => Effect.succeed(item(SHARING, 'failed', error.why))),
+        );
       });
 
     const tidy: CleanupTidy['tidy'] = (agent, dry, step = () => undefined) =>
@@ -197,14 +231,8 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
         items.push(...copied);
         if (dry) {
           // reading every package file takes minutes: only a real run does it
-          items.push(files('identical package files', 'skipped', `shared by the real run; ${yield* lastShared(id)}`));
+          items.push(files(SHARING, 'skipped', `shared by the real run; ${yield* lastShared(id)}`));
         } else {
-          step(`Sharing identical package files in ${id}…`);
-          const [n, saved] = yield* dedupe.dedupe([`${root}/workspace`, `${root}/home`]);
-          if (n) {
-            lines.push(`${id}: shared ${n} identical package files (${gb(saved)} GB)`);
-            items.push(files(`${n} identical package files`, 'cleaned', 'now one copy on disk', saved));
-          }
           step(`Clearing ${id}'s package caches…`);
           yield* Effect.promise(() =>
             host.run(
@@ -216,7 +244,8 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
           lines.push(`${id}: package caches cleared${more}`);
           items.push(files('package caches', 'cleaned', `npm, pnpm, pip, uv and build caches${more}`));
         }
-        return { lines, freed: Math.max(0, before - used(unit)[0]), items };
+        const tidied = { lines, freed: Math.max(0, before - used(unit)[0]), items };
+        return dry ? tidied : { ...tidied, share: share(id, root, unit, step) };
       });
 
     return {

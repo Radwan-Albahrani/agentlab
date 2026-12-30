@@ -15,7 +15,7 @@ export const NETWORK = 'io.agentlab.cluster'; // agentctl's label on the network
 export const PROJECT = 'com.docker.compose.project';
 export const SERVICE = 'com.docker.compose.service';
 // agentctl's mkdtemp prefixes, a release's check runs, and the hub tests' folders
-export const TEMP = /^(agentlab-(template|objects|merge|peek|release-run)|hub-test)-/;
+export const TEMP = /^(agentlab-(template|objects|merge|peek|release-run|dedupe)|hub-test)-/;
 export const DOCKER_OLD_HOURS = 24; // while the disk is above its warning level, build cache and unused untagged images this old go
 export const FINISHED = new Set(['exited', 'dead', 'created']);
 

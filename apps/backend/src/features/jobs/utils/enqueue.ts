@@ -10,6 +10,7 @@ import {
   convertJob,
   HOST,
   janitorJob,
+  janitorPreviewJob,
   joinJob,
   manageJob,
   NETWORK,
@@ -29,6 +30,41 @@ export function newId(prefix: string, at = Date.now()): string {
   return `${prefix}-${at}-${randomBytes(4).toString('hex')}`;
 }
 
+// The cleanups under way and in line (a schedule's next run, not yet due, is neither).
+async function cleanups(chores: Queue): Promise<{ running: Job | undefined; waiting: Job | undefined }> {
+  const real = (job: Job): boolean => job.name === janitorJob.name;
+  const [active, queued] = await Promise.all([
+    chores.getJobs(['active']),
+    chores.getJobs(['waiting', 'prioritized', 'delayed']),
+  ]);
+  // One in line is `active` for a moment each time it looks: the running one is the one picked up first.
+  const [running, ...looking] = active.filter(real).sort((a, b) => (a.processedOn ?? 0) - (b.processedOn ?? 0));
+  return {
+    running,
+    waiting:
+      looking.find((j) => j.timestamp > (running?.processedOn ?? 0)) ??
+      queued.find((j) => real(j) && (!j.repeatJobKey || j.attemptsStarted > 0)),
+  };
+}
+
+// One cleanup at a time on a host: a request joins the one waiting or running. A disk alert (`after`) that finds only a
+// running one gets one more run after it, since that one may be past the steps that would free its space.
+export async function addCleanup(chores: Queue, why: string, after: boolean): Promise<JobRef> {
+  const { running, waiting } = await cleanups(chores);
+  if (waiting) return ref(waiting);
+  if (running && !after) return ref(running);
+  const id = running ? `janitor-after-${running.id}` : 'janitor';
+  return ref(await add(chores, janitorJob, { why }, { deduplication: { id } }));
+}
+
+// A preview joins any cleanup waiting or running.
+export async function addPreview(chores: Queue): Promise<JobRef> {
+  const { running, waiting } = await cleanups(chores);
+  const live = waiting ?? running;
+  if (live) return ref(live);
+  return ref(await add(chores, janitorPreviewJob, {}, { deduplication: { id: janitorPreviewJob.name } }));
+}
+
 export function enqueueOf(queues: Queues): Enqueue & {
   request: (agent: string, request: Request, legacy?: string) => Promise<JobRef>;
 } {
@@ -37,8 +73,7 @@ export function enqueueOf(queues: Queues): Enqueue & {
       ref(await add(queues[HOST], manageJob, { job, by }, { jobId: newId('manage') })),
     convert: async (disk: string, by: string) =>
       ref(await add(queues[HOST], convertJob, { disk, by }, { jobId: newId('convert') })),
-    janitor: async (why: string) =>
-      ref(await add(queues[CHORES], janitorJob, { why }, { deduplication: { id: 'janitor' } })),
+    janitor: (why: string) => addCleanup(queues[CHORES], why, true),
     // one build at a time: asked again while one waits or runs, it is the same job
     t3Frontend: async (why: string) =>
       ref(await add(queues[CHORES], t3FrontendJob, { why }, { deduplication: { id: 't3-frontend' } })),

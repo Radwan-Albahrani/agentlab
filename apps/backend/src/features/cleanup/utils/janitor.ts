@@ -10,6 +10,7 @@
 // old build cache (leftovers.service.ts). Each run is kept in cleanup.json for the hub. The rules and constants are here.
 import { gigabytes } from '@agentlab/core/size-rules';
 import type { CleanupItem } from '@agentlab/core/host';
+import type { Effect } from 'effect';
 
 export const SETTLED_HOURS = 6;
 export const ORPHAN_DAYS = 2;
@@ -73,6 +74,7 @@ export interface Tidied {
   lines: string[]; // for the activity feed
   freed: number; // bytes the agent's disk gained
   items: CleanupItem[];
+  share?: Effect.Effect<Tidied>; // the slow part, sharing identical package files, left for the end of a real run
 }
 
 export type Step = (text: string) => void; // what the cleanup is doing now, for the hub's page
