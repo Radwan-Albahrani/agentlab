@@ -20,9 +20,11 @@ import {
   noCopy,
   PROJECTS,
   rowOf,
+  saidOf,
   SESSION_FILE,
   TAIL_BYTES,
   titledCopy,
+  waitingAfter,
   type Copy,
 } from './utils/copies.ts';
 import type { Proc } from './utils/procs.ts';
@@ -52,9 +54,11 @@ interface Found {
 }
 
 interface Gone {
-  n: number;
+  sessions: string[];
   bytes: number;
 }
+
+const none = (): Gone => ({ sessions: [], bytes: 0 });
 
 const CHUNK = 4_194_304;
 
@@ -172,6 +176,67 @@ export class CleanupCopiesService extends Context.Service<CleanupCopiesService, 
         return out;
       });
 
+    // The first thing said in a session, and whether it was copied from another one.
+    const openingOf = (folder: SafeFolder, session: string): Effect.Effect<{ said?: number | bigint; fork: boolean }> =>
+      Effect.gen(function* opening() {
+        let said: number | bigint | undefined;
+        let fork = false;
+        yield* eachLine(folder, `${session}.jsonl`, (line) => {
+          const row = rowOf(line);
+          said = row && saidOf(row);
+          fork = Boolean(row?.['forkedFrom']);
+          return said === undefined;
+        });
+        return { ...(said === undefined ? {} : { said }), fork };
+      });
+
+    // The quiet sessions of one project that a chat of its T3 was compacted out of: the chat's session is such a fork
+    // now, and holds everything said in them.
+    const superseded = (folder: SafeFolder, used: ReadonlySet<string>, now: number): Effect.Effect<Found[]> =>
+      Effect.gen(function* searching() {
+        const names = folder.names('.jsonl').flatMap((name) => SESSION_FILE.exec(name)?.[1] ?? []);
+        const chats: { session: string; said: number | bigint }[] = [];
+        for (const session of names.filter((s) => used.has(s))) {
+          const { said, fork } = yield* openingOf(folder, session);
+          if (said !== undefined && fork) chats.push({ session, said });
+        }
+        if (!chats.length) return [];
+        const old: (Found & { said: number | bigint })[] = [];
+        for (const session of names.filter((s) => !used.has(s))) {
+          const st = folder.lstat(`${session}.jsonl`);
+          if (!st?.isFile() || now - st.mtimeMs < COPY_HOURS * HOUR_MS) continue;
+          const { said } = yield* openingOf(folder, session);
+          if (said !== undefined) old.push({ project: '', session, mtimeMs: st.mtimeMs, size: st.size, said });
+        }
+        const out = new Set<Found>();
+        for (const chat of chats) {
+          const before = old.filter((f) => f.said === chat.said && !out.has(f));
+          if (!before.length) continue;
+          const holds = new Set<number | bigint>();
+          let titled = false;
+          yield* eachLine(folder, `${chat.session}.jsonl`, (line) => {
+            const row = rowOf(line); // undefined for a line being written right now
+            const said = row && saidOf(row);
+            if (said !== undefined) holds.add(said);
+            titled ||= row?.['type'] === 'custom-title' && row['customTitle'] === COPY_TITLE;
+            return true;
+          });
+          if (!titled) continue; // a fork the person made
+          for (const f of before) {
+            let waiting = 0;
+            const whole = yield* eachLine(folder, `${f.session}.jsonl`, (line) => {
+              const row = rowOf(line);
+              if (!row) return false;
+              waiting = waitingAfter(row, waiting);
+              const said = saidOf(row);
+              return said === undefined || holds.has(said);
+            });
+            if (whole && !waiting) out.add(f);
+          }
+        }
+        return [...out];
+      });
+
     // A copy's session folder holds nothing but Claude Code's record of its model calls (or there is none).
     const onlyRecords = (folder: SafeFolder, session: string): boolean => {
       const st = folder.lstat(session);
@@ -185,11 +250,11 @@ export class CleanupCopiesService extends Context.Service<CleanupCopiesService, 
       });
     };
 
-    // One project's copies removed: how many, and the space they gave back.
-    const remove = (place: CopyPlace, folder: SafeFolder, copies: readonly Found[]): Effect.Effect<Gone> =>
+    // One project's `going` sessions removed: how many, and the space they gave back. A session folder that holds more
+    // than its records keeps its session with it, or stays alone when `left` says the chat may still read from it.
+    const remove = (place: CopyPlace, folder: SafeFolder, going: readonly Found[], left = false): Effect.Effect<Gone> =>
       Effect.gen(function* removing() {
-        const gone: Gone = { n: 0, bytes: 0 };
-        const going = yield* proven(folder, copies);
+        const gone = none();
         if (!going.length) return gone;
         // asked again: comparing takes a while, and T3 may have moved a chat to its copy meanwhile
         const running = yield* place.running;
@@ -200,9 +265,10 @@ export class CleanupCopiesService extends Context.Service<CleanupCopiesService, 
           const st = folder.lstat(file);
           if (used.has(f.session) || st?.mtimeMs !== f.mtimeMs || st.size !== f.size) continue;
           if (running.some((p) => p.argv.some((arg) => arg.includes(f.session)))) continue;
-          if (!onlyRecords(folder, f.session)) continue;
-          gone.bytes += folder.removeTree(file) + folder.removeTree(f.session);
-          gone.n++;
+          const bare = onlyRecords(folder, f.session);
+          if (!bare && !left) continue;
+          gone.bytes += folder.removeTree(file) + (bare ? folder.removeTree(f.session) : 0);
+          gone.sessions.push(f.session);
         }
         return gone;
       });
@@ -210,10 +276,18 @@ export class CleanupCopiesService extends Context.Service<CleanupCopiesService, 
     const sweep: CleanupCopies['sweep'] = (place, dry, now = Date.now()) =>
       within<CleanupItem[]>(place.root, PROJECTS, [], (projects) =>
         Effect.gen(function* sweeping() {
-          const item = (n: number, outcome: CleanupItem['outcome'], why: string, bytes = 0): CleanupItem => ({
+          const COPIES = ['copy of chats made to compact them', 'copies of chats made to compact them'] as const;
+          const OLD = ['older session of compacted chats', 'older sessions of compacted chats'] as const;
+          const item = (
+            n: number,
+            outcome: CleanupItem['outcome'],
+            why: string,
+            bytes = 0,
+            what: readonly [string, string] = COPIES,
+          ): CleanupItem => ({
             kind: 'files',
             agent: place.agent,
-            name: `${plural(n, 'copy', 'copies')} of chats made to compact them`,
+            name: plural(n, ...what),
             outcome,
             why,
             bytes,
@@ -221,19 +295,34 @@ export class CleanupCopiesService extends Context.Service<CleanupCopiesService, 
           const used = yield* place.sessions;
           if (!used) return [];
           const found = yield* find(projects, used, now);
-          if (!found.length) return [];
+          if (dry && !found.length) return [];
           if (dry) return [item(found.length, 'skipped', 'compared with their originals by the real run')];
-          const done: Gone = { n: 0, bytes: 0 };
+          const done = none();
           for (const [project, copies] of Map.groupBy(found, (f) => f.project)) {
-            const gone = yield* within(projects, project, { n: 0, bytes: 0 }, (folder) =>
-              remove(place, folder, copies),
+            const gone = yield* within(projects, project, none(), (folder) =>
+              Effect.flatMap(proven(folder, copies), (going) => remove(place, folder, going)),
             );
-            done.n += gone.n;
+            done.sessions.push(...gone.sessions);
             done.bytes += gone.bytes;
           }
-          const left = found.length - done.n;
+          const past = none();
+          for (const p of projects.entries()) {
+            if (!p.dir) continue;
+            const gone = yield* within(projects, p.name, none(), (folder) =>
+              Effect.flatMap(superseded(folder, used, now), (going) => remove(place, folder, going, true)),
+            );
+            past.sessions.push(...gone.sessions);
+            past.bytes += gone.bytes;
+          }
+          const gone = new Set([...done.sessions, ...past.sessions]);
+          const left = found.filter((f) => !gone.has(f.session)).length;
           return [
-            ...(done.n ? [item(done.n, 'cleaned', 'the original chats hold everything in them', done.bytes)] : []),
+            ...(done.sessions.length
+              ? [item(done.sessions.length, 'cleaned', 'the original chats hold everything in them', done.bytes)]
+              : []),
+            ...(past.sessions.length
+              ? [item(past.sessions.length, 'cleaned', 'the chats hold everything said in them', past.bytes, OLD)]
+              : []),
             ...(left ? [item(left, 'skipped', 'in use, or not everything in them is in the original chat')] : []),
           ];
         }),

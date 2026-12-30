@@ -2,6 +2,8 @@
 // background work, T3 forks its session, runs `/compact` in the fork and moves the chat over once it is quiet. A fork T3
 // never moves to stays behind, as big as the chat. Every message of a fork names the one it was copied from
 // (`forkedFrom`), so a copy goes only when its original holds each of them unchanged and it has nothing said since.
+// When T3 does move the chat over, the session it left stays behind instead: it goes once the chat's session, itself such
+// a fork, holds everything said in it. Ids don't help there (a later fork gives new ones), so what was said is compared.
 export const COPY_TITLE = 'T3 Code (background compaction)'; // what T3 names such a fork
 export const COPY_HOURS = 1; // a copy written to more recently stays
 export const PROJECTS = 'home/.claude/projects'; // under the agent's folder: <project>/<session>.jsonl, <session>/
@@ -33,6 +35,21 @@ function textOf(row: Row): string | undefined {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content) || !content.every((part) => at(part, 'type') === 'text')) return undefined;
   return content.map((part) => String(at(part, 'text'))).join('');
+}
+
+// What a message or a prompt sent meanwhile says, whatever its id; undefined for a row that says nothing (a
+// compaction's own or bookkeeping).
+export function saidOf(row: Row): number | bigint | undefined {
+  const type = row['type'];
+  if ((type !== 'user' && type !== 'assistant' && type !== 'attachment') || byCompaction(row)) return undefined;
+  return Bun.hash(`${type}${JSON.stringify(at(row['message'], 'content') ?? row['attachment'])}`);
+}
+
+// How many prompts wait to be read after this row, of the `waiting` before it: one that was read is a message too.
+export function waitingAfter(row: Row, waiting: number): number {
+  if (row['type'] !== 'queue-operation') return waiting;
+  if (row['operation'] === 'enqueue') return waiting + 1;
+  return row['operation'] === 'popAll' ? 0 : Math.max(0, waiting - 1);
 }
 
 // A row by its id and, for a message, what it says: the same for a copy's row and the one it was copied from.

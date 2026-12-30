@@ -85,7 +85,7 @@ export default function ChatCleanupScreen() {
             <SwitchRow
               icon={<GlyphTile icon="list" />}
               title="Compaction copies"
-              detail={<Wraps>Spare copies T3 made to compact a chat.</Wraps>}
+              detail={<Wraps>Spare copies T3 leaves behind when it compacts a chat.</Wraps>}
               wrap
               checked={d.copies}
               onCheckedChange={(copies) => {

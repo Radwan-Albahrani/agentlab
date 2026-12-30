@@ -2071,6 +2071,9 @@ included.
   compaction)"), no chat of that T3 uses it (`runtime.sessions`, asked again just before) and no program runs it, it was
   last written over an hour ago, every message in it names one the original chat still holds, unchanged, and nothing else
   was said in it. Otherwise it stays until its days are up (below). A chat T3 meant to move there later compacts as usual instead.
+  When T3 does move the chat to its fork, the session it left stays behind instead. It goes under the same switch once it
+  is an hour quiet, unused and not run, and the chat's session holds every message in it (compared by what was said: each
+  fork gives new ids) with no prompt left waiting. Its session folder stays when it holds more than records of model calls.
 - _Old chats._ T3 keeps every chat for ever, so its database only grows. In the host agent's T3 and each agent's, a
   chat quiet for its kind's days is archived or deleted as that kind is set; one already archived is deleted where its
   kind says delete, and left where it says archive. A kept kind is not counted in a preview or a report. Quiet is counted
