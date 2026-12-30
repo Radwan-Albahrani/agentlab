@@ -397,7 +397,9 @@ describe('phone claims', () => {
       "os.environ['T3CODE_THREAD_ID']",
       'real push',
       'never restart it, never turn off its network',
-      'Exit 3, 4 or 5 from the kit',
+      'A real phone here comes first',
+      'one group at a time may run on the next place beside it',
+      'Needs a native build (exit 3):** make it',
       '`Phone QA: <here or environment>`',
     ])
       expect(text).toContain(part);
