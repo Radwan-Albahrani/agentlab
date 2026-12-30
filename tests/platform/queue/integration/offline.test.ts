@@ -41,7 +41,10 @@ interface Machine {
 }
 
 // A queue whose one kind of job calls out: it fails as a call would while `machine` has no internet, else with `broken`.
-function calling(broken?: string, Thrown = Error): { queue: Queue; def: JobDef<z.ZodObject>; machine: Machine } {
+function calling(
+  broken?: string,
+  Thrown: new (message: string) => Error = Error,
+): { queue: Queue; def: JobDef<z.ZodObject>; machine: Machine } {
   const name = `test-${randomBytes(4).toString('hex')}`;
   const queue = queueOf(name, connection(socket));
   const def = defineJob({
