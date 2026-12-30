@@ -82,15 +82,22 @@ export async function brief(d: AskedDeps, pr: string, cwd: string): Promise<stri
   const plan = resolved ? await size((args) => d.gh(args), d.rung, ref, d.reviews()) : null;
   const models = modelsOf(resolved);
   const project = (await isCheckoutOf(d, cwd, f.repo)) ? cwd : '';
+  const rereview = before === f.head ? '' : before;
   d.box.write(join(box, 'models.txt'), plan ? triage.modelsLine(plan) : '');
   d.box.write(
     join(box, 'brief.md'),
     reviewBrief({
       taker: 'chat',
-      intro: intro(f, 'the person who asked for it', before === f.head ? '' : before),
+      intro: intro(f, 'the person who asked for it', rereview),
       box,
       head: f.head,
-      code: checkout(f, { box, workdir: project ? '' : join(box, 'code'), project, token: false }),
+      code: checkout(f, {
+        box,
+        workdir: project ? '' : join(box, 'code'),
+        project,
+        token: false,
+        last: { head: rereview, base: '' },
+      }),
       bot: '',
       plan,
       models,

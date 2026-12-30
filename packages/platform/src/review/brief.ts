@@ -367,17 +367,43 @@ function qaSettings(plan: Plan, models: Models): string {
   return lane ? ` (${onModel(models, lane)})` : '';
 }
 
+// A re-review first splits the PR's own change from what came in from its base; one that is only rebased ends at once.
+export function sinceLast(
+  last: { head: string; base: string },
+  now: { head: string; base: string },
+  remote: string,
+): string {
+  const base = last.base || '<old base>';
+  const find = last.base
+    ? ''
+    : `\nThe base of then was not kept: in \`git log --oneline review/base..${last.head}\`, <old base> is the parent of the
+oldest commit that is this PR's own (compare \`git log --oneline review/base..${now.head}\`).`;
+  return `### Since your last review
+Split what this PR changed since from what only came in from its base:
+\`git fetch --no-tags ${remote} ${last.head}${last.base ? ` ${last.base}` : ''}\`
+\`git range-diff "$(git merge-base ${base} ${last.head})..${last.head}" "$(git merge-base ${now.base} ${now.head})..${now.head}"\`
+\`git diff ${base} ${now.base}\` is what came in from the base.${find}
+In the range-diff "=" is a commit only rebased; "!", "<" and ">" are the PR's own changes, conflict resolutions too (a
+"!" that differs in context lines alone is none). A commit you cannot fetch: take everything as changed.
+Only rebased (the two own patches are the same), none of your findings or threads open, no claim in the last QA comment
+failed, blocked, inconclusive or not run, none waiting on this layer as the top of a stack, no passed claim that what
+came in from the base can reach (under a stack's top this one does not count: the top runs those), and no CI failure:
+then no lanes, verify, QA or child thread, whatever the plan and the steps below say. Write review.json at once (step 7):
+"findings": [], "threads": [], and "qa": {"verdict": "<the last one, or skipped>"} with no "report", so the earlier
+review stands at this head and its QA comment stays. Claims that wait on this layer as the top, and passed ones the base
+can reach, run even when the steps below list no QA.`;
+}
+
 // How lane d runs without one child waiting its way through every claim: an extra beside the core lane, which stays as it is.
 const qaPace = (settings: string, box: string): string => `## QA in parallel
 This comes on top of lane d, which holds for every QA child; where they differ, this wins. Every claim is still checked,
 to the same standard; only the waiting goes.
 
 QA comes last, and only on code that checks out. Start the other lanes without it. After steps 5 and 6, look at what
-blocks: a new finding that is blocking, or an earlier thread of yours that is and still stands. If there is one, QA does not run
-at all, not even its setup: the PR changes anyway, and what QA says of it would be about code that is on its way out. The
-"qa" verdict is "waiting", nothing else is written about QA, and the next review runs it once nothing blocks. If there
-is none, QA runs, whole. Non-blocking findings never hold it back. A candidate that would block and that only the running app
-can settle does not hold it back either: it is the first claim QA checks.
+blocks: a new finding that is blocking, or an earlier thread of yours that is and still stands. If there is one, QA does
+not run at all, not even its setup: that code is on its way out. The "qa" verdict is "waiting", nothing else is written
+about QA, and the next review runs it. If there is none, QA runs, whole. Non-blocking findings never hold it back, nor
+does a candidate that only the running app can settle: it is the first claim QA checks.
 
 Allowed, explicitly, by the person this review runs for: you and your child threads may stop and delete everything this
 review itself started or made for its QA, without asking. That is the copies brought up under this review's run names
@@ -487,10 +513,20 @@ for word in the first message of every QA child: a child sees only what you send
    - It uses the kit's tools (what its ${KIT_FILES.manifest} lists; ${KIT_FILES.readme} when there is no ${KIT_FILES.manifest}), such as a browser helper
      that is signed in with outside services answered, and writes only what its claim adds.
    - While something slow runs (a build, a test file), in the background with a log, it goes on with another claim.
-5. On a re-review, take the last QA comment on the PR. A claim that passed then is carried over, without running it again,
-   when no commit since can reach it: not its files, nor anything they import, call, read or are styled by, nor the
-   base's changes to those. Its line says "passed at <short sha>, untouched since". Everything else runs: what the new
-   commits touch, what failed or did not run, every new claim, and the PR's main flow once, always. In doubt, run it.
+5. On a re-review, take the last QA comment on the PR. A claim that passed is carried over, not run, when neither the
+   PR's own change since nor the base's can reach it (its files, and what they import, call, read or are styled by): its
+   line says "passed at <short sha>, untouched since". What failed or did not run, every new claim and what the PR's own
+   change reaches run now, in every layer of a stack. In doubt, run it. One happy path through what the PR is about runs
+   once, a handful of pictures, not every screen, width and language again.
+   In a GitHub stack (\`gh api "repos/<owner>/<repo>/stacks?pull_request=<n>"\`, layers bottom to top; the top is the
+   highest open one that runs QA), phone claims go as the phone doc says, and the others so:
+   - Under a top: a passed claim that only the base's changes reach is not run here. Its line says "⏭ passed at
+     <short sha>; the layers below changed since, tested with the stack, on #<top>": no missing evidence, failure,
+     limitation or reason to withhold approval, and "pass" when nothing else ran. The happy path is the top's.
+   - The top, in any review of it: add from the QA comment of every open layer below its "tested with the stack" lines
+     and the passed claims that what changed below since can reach, merge those about the same screen and state, and run
+     them in one run at this head, in as many groups as the work needs. A failure is a finding here, naming the layer
+     whose change it is.
 6. When every group has reported, bring the copies down with the kit (down.sh) and check that nothing of yours still runs:
    no container, server or folder under this review's run names is left behind.`;
 

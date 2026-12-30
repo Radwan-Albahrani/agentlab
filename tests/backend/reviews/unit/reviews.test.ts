@@ -2491,11 +2491,19 @@ describe('asked again on a newer head', () => {
     const old = review(5922);
     push('d'.repeat(40));
     stoppable();
+    const briefs: string[] = [];
+    spyOn(t3, 'startThread').mockImplementation((_p, _t, message) => {
+      briefs.push(message);
+      return Promise.resolve(['T-again', '']);
+    });
     await askReview(REPO, 5922);
     await replaced();
     expect(review(5922)).not.toBe(old);
     expect(reviewOf(review(5922)).rereview).toBe(A40);
     expect(reviewOf(review(5922)).rereview_of).toBe(keyOf(posted));
+    const { base } = reviewOf(posted); // kept, for the re-review to compare the PR's own change with
+    expect(base).toBeTruthy();
+    expect(briefs.at(-1)).toContain(`git merge-base ${base} ${A40}`);
   });
 });
 

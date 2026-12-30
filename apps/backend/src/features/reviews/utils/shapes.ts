@@ -67,6 +67,7 @@ export const Review = z.strictObject({
   number: z.number().int().optional(),
   url: z.string().optional(),
   head: z.string().optional(),
+  base: z.string().optional(), // the base the head was read against
   installation: z.number().int().optional(),
   rereview: z.string().optional(),
   author: z.string().optional(),

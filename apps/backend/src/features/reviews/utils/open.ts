@@ -182,7 +182,8 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
   const ch = b.channel ?? '';
   const tts = threadOf(b) ?? card;
   const [, before] = lastPublished(`${f.repo}#${f.number}`);
-  const rereview = before ? (reviewOf(before).published ?? '') : '';
+  const last = before ? reviewOf(before) : null;
+  const rereview = last?.published ?? '';
   const folder = freeFolder(reviewFolder(f.repo, f.number));
   const box = join(config.FILES, 'outbox', folder);
   boxes.make(box);
@@ -201,6 +202,7 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
       workdir: inProject ? '' : `${agentBox}/code`,
       project: inProject ? whereTo.project : '',
       rereview,
+      rereviewBase: last?.base ?? '',
       plan,
       models: modelsOf((await t3.models())?.tiers ?? undefined),
     }),
@@ -233,6 +235,7 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
     number: f.number,
     url: f.url,
     head: f.head,
+    base: f.base,
     installation: f.installation,
     rereview,
     author: f.author,

@@ -1458,7 +1458,9 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   stopped as the owner's Stop does, and its followers follow the new one (its end reads "newer commits were pushed" and
   tells nobody). One handed over, publishing or waiting on the owner is left to finish, and one more review queues
   behind it (its job waits for the running one to end). Further asks meet the queued one. A re-review builds on the last
-  review posted. The
+  review posted: the brief splits the pull request's own change from what its base brought in (the review keeps the base
+  it read), ends at once when the change is only rebased and nothing is open, and in a stack leaves what only lower
+  layers changed to the top. The
   author of a pull request (its GitHub login paired with them in the hub's GitHub people) can write to the companion to
   stop, pause or resume its reviews of their own pull requests: one quick-tier call tells that request from anything
   else, code resolves which of their running or queued reviews it means (it asks back only when it cannot tell), a
