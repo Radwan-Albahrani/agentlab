@@ -102,6 +102,17 @@ func TestEventsAndAnswers(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, []Answer{{JID: guest.String(), Response: "maybe", At: 5}}, record.Answers)
 
+	// one the phone sends again says no answers: some may be missing
+	again := &waWeb.WebMessageInfo{
+		Key:     &waCommon.MessageKey{ID: proto.String("EV3"), Participant: proto.String(maker.String())},
+		Message: &waE2E.Message{EventMessage: made.Message()},
+	}
+	Capture(ctx, client, &events.Message{Info: info(maker, "EV3"), Message: again.Message, SourceWebMsg: again})
+	record, ok = Find(client, "EV3")
+	require.True(t, ok)
+	require.Equal(t, "Board games", record.Event.Name)
+	require.False(t, record.Complete)
+
 	id, quoted := Quoted(&waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
 		ContextInfo: &waE2E.ContextInfo{StanzaID: proto.String("EV2"),
 			QuotedMessage: &waE2E.Message{EventMessage: made.Message()}}}})
