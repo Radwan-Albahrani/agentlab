@@ -45,6 +45,7 @@ export function lookOf(l: Look | undefined, sign: (md: string) => string): PostO
     ...(l?.aloud ? { aloud: l.aloud } : {}),
     ...(l?.firstPiece ? { firstPiece: true } : {}),
     ...(l?.color ? { color: l.color } : {}),
+    ...(l?.event ? { event: l.event } : {}),
   };
 }
 

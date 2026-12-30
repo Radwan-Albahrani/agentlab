@@ -65,6 +65,9 @@ export class FakeGOWA {
   groups: Json[] = [{ JID: GROUP, Name: 'Team' }];
   contacts: Json[] = [...CONTACTS]; // the owner's saved contacts for /user/my/contacts
   duringSend: ((mid: string) => void) | null = null;
+  events: Record<string, Json> = {}; // message id -> the event and its answers the bridge keeps
+  inHistory: Record<string, Json> = {}; // ...what it keeps once the phone was asked for the history
+  stock = false; // the upstream bridge, with no event routes
   loginAfter: number | null = null;
   due: [(arg: string) => Promise<void>, string][] = []; // what the transport asked to run later, run by the test
   private n = 0;
@@ -135,6 +138,19 @@ export class FakeGOWA {
     // every other route names the device in X-Device-Id, and an unknown one is a 500
     if (!this.devices.has(this.device))
       return answer(null, 500, `device ${this.device} not found`, 'INTERNAL_SERVER_ERROR');
+    // agentlab's bridge alone has the event routes
+    if (this.stock && (path.startsWith('/event/') || path.endsWith('/event')))
+      return answer(null, 404, `no route ${path}`);
+    if (path.startsWith('/event/')) {
+      const [, , id = '', history] = path.split('/');
+      if (history) {
+        const found = this.inHistory[id];
+        if (found) this.events[id] = found;
+        return answer({ status: 'requested' });
+      }
+      const kept = this.events[id];
+      return kept ? answer(kept) : answer(null, 404, 'no such event is kept', 'NOT_FOUND');
+    }
     if (path.startsWith('/send/')) {
       this.n += 1;
       const mid = `3EB0${String(this.n).padStart(12, '0')}`;
@@ -186,6 +202,9 @@ export class FakeGOWA {
     this.groups = [{ JID: GROUP, Name: 'Team' }];
     this.contacts = [...CONTACTS];
     this.duringSend = null;
+    this.events = {};
+    this.inHistory = {};
+    this.stock = false;
     this.loginAfter = null;
     this.due = [];
   }

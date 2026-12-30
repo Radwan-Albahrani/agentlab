@@ -38,6 +38,7 @@ import { pyStr as str } from '@agentlab/platform/utils/json';
 import { DAY_MS, epochMs, SECOND_MS } from '@agentlab/platform/utils/time';
 import { say } from '@agentlab/platform/chat/when';
 
+export { parseEvent } from './events.ts';
 export { parseShare, shareCaption } from './shares.ts';
 
 export const MAX_OPTIONS = 10;
@@ -589,8 +590,13 @@ function edit(task: Task, it: Item): [Post | null, string] {
   }
   if (m.poll) return [null, 'a poll is changed with "poll_change", not "edit"'];
   if (!it.text) return [null, 'the edit has no new text'];
+  const event = it.post?.event;
+  if (m.post?.event && !event)
+    return [null, 'that message is an event: change it with "event", the whole event ("cancelled": true cancels it)'];
+  if (event && !m.post?.event) return [null, 'that message is not an event'];
   const msgs = m.msgs ?? [];
-  return [{ edit: m.id, where: m.where ?? '', msgs, channel: msgs[0]?.[0] ?? '', text: it.text }, ''];
+  const change = { edit: m.id, where: m.where ?? '', msgs, channel: msgs[0]?.[0] ?? '', text: it.text };
+  return [{ ...change, ...(event ? { event } : {}) }, ''];
 }
 
 // The messages this task sent, for the agent to edit: '- 3: in #general: "Post-mortem is up…"'.
@@ -640,6 +646,7 @@ export async function offer(task: Task, it: Item): Promise<void> {
     }
     post.thread = root;
   }
+  if (it.kind === 'message' && it.post?.event) post.event = it.post.event;
   const share = it.kind === 'message' ? it.post?.share : undefined;
   if (share) {
     const why = unsendable(share, chat.appNamed(post.app ?? '') ?? chat.appOf(post.channel ?? task.channel));
@@ -679,11 +686,13 @@ export async function offer(task: Task, it: Item): Promise<void> {
 // A message for the conversation's own thread (`there`) that waits for the owner's yes first.
 export async function hold(task: Task, it: Item, there: Aim): Promise<void> {
   const share = it.post?.share;
+  const event = it.post?.event;
   it.post = {
     channel: there.channel,
     text: it.text ?? '',
     ...(there.thread ? { thread: there.thread } : {}),
     ...(share ? { share } : {}),
+    ...(event ? { event } : {}),
   };
   await preview(task, it, it.post);
 }
@@ -861,7 +870,12 @@ export async function send(task: Task, it: Item): Promise<void> {
     ...to,
     filesOnly: !post.text,
     notify: firstSentence(text, 200),
-    post: { md: text, previews: true, ...(post.share ? { share: post.share } : {}) },
+    post: {
+      md: text,
+      previews: true,
+      ...(post.share ? { share: post.share } : {}),
+      ...(post.event ? { event: post.event } : {}),
+    },
     ...(upload ? { upload } : {}),
   });
   try {
@@ -1054,13 +1068,13 @@ async function applyEdit(task: Task, it: Item, post: Post): Promise<void> {
   const text = post.text ?? '';
   try {
     // a message over one piece may have gone as several, and only the first is known: an edit would be half done
-    if (chars(ledger.get(task, post.edit ?? '')?.text ?? '') > PIECE_MAX) {
+    if (!post.event && chars(ledger.get(task, post.edit ?? '')?.text ?? '') > PIECE_MAX) {
       throw new Error(
         `it is over ${PIECE_MAX} characters, so it may be several messages that can't be edited in place`,
       );
     }
-    for (const [at, ts] of msgs)
-      chat.must(await chat.update(at, ts, firstSentence(text, 200), { md: text }), 'the edit');
+    const look = { md: text, ...(post.event ? { event: post.event } : {}) };
+    for (const [at, ts] of msgs) chat.must(await chat.update(at, ts, firstSentence(text, 200), look), 'the edit');
   } catch (error) {
     log.warn('edit failed:', error);
     ledger.move(
@@ -1072,7 +1086,10 @@ async function applyEdit(task: Task, it: Item, post: Post): Promise<void> {
     return;
   }
   const edited = ledger.get(task, post.edit ?? '');
-  if (edited) edited.text = text;
+  if (edited) {
+    edited.text = text;
+    if (post.event) edited.post = { ...edited.post, event: post.event };
+  }
   const [at, ts] = msgs[0] ?? ['', ''];
   const link = at && !chat.isDm(at) ? chat.permalink(at, ts) : '';
   await note({

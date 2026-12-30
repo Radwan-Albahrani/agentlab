@@ -38,6 +38,11 @@ export const ENDPOINTS: ReadonlySet<string> = new Set([
   'POST /message/{id}/update',
   'POST /message/{id}/revoke',
   'POST /message/{id}/reaction',
+  // agentlab's bridge only (apps/backend/docker/gowa): WhatsApp's events
+  'POST /send/event',
+  'POST /message/{id}/event',
+  'GET /event/{id}',
+  'POST /event/{id}/history',
 ]);
 
 export class WhatsAppError extends Error {

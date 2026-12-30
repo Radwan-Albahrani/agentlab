@@ -1,7 +1,7 @@
 // The shapes of the JSON a companion.db column holds (a task's, a ledger item's and a thread line's fields that are
 // nested values, see columns.ts), as strict Zod schemas: a column is checked against its schema on write and parsed by it
 // on read. The tasks feature builds its whole-record shapes (tasks/utils/shapes.ts) from them.
-import { Share } from '@agentlab/core/channels';
+import { EventSpec, Share } from '@agentlab/core/channels';
 import { FILE_STATES, ITEM_STATES, PHASES } from '@agentlab/core/companion-model';
 import { z } from 'zod';
 
@@ -95,6 +95,7 @@ export const Post = z.strictObject({
   text: z.string().optional(),
   poll: PollSpec.optional(),
   share: Share.optional(), // a map pin or contact card that goes with the text
+  event: EventSpec.optional(), // the message is this event
   edit: z.string().optional(),
   where: z.string().optional(),
   msgs: z.array(Spot).optional(),

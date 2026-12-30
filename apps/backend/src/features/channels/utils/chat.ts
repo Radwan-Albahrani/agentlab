@@ -630,6 +630,7 @@ export async function update(
     buttons?: readonly Button[] | null;
     aloud?: string | null;
     firstPiece?: boolean;
+    event?: NonNullable<PostOptions['event']>;
   } = {},
 ): Promise<boolean> {
   if (isPaused(channel)) return false;

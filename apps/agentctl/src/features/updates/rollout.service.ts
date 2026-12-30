@@ -6,6 +6,7 @@ import { Util, type Failed, type Plan, type UtilApi } from '@/core/util.ts';
 import {
   deploy as stackFiles,
   images as imageNames,
+  isBridge,
   pins as pinNames,
   StacksDeployService,
   StacksHealthService,
@@ -167,14 +168,17 @@ export class UpdatesRolloutService extends Context.Service<UpdatesRolloutService
       Effect.gen(function* rollingBack() {
         const { stack, kind, key, plan, path } = args;
         for (const c of changing) {
-          yield* pins.holdBack(
-            cfg,
-            `image:${c.pin}`,
-            c.to,
-            c.from,
-            'deploy',
-            `${why}\n${yield* logs(cfg, stack, c.service)}`,
-          );
+          // agentlab's bridge build is set aside itself: the upstream pin it is made of is not what failed
+          if (isBridge(c.to)) yield* images.rejectBridge(c.to, c.from);
+          else
+            yield* pins.holdBack(
+              cfg,
+              `image:${c.pin}`,
+              c.to,
+              c.from,
+              'deploy',
+              `${why}\n${yield* logs(cfg, stack, c.service)}`,
+            );
           for (const id of yield* deploy.containers(cfg, stack, c.service, true))
             yield* util.run(['docker', 'stop', id], { check: false });
           if (c.data) yield* restore(c.data);

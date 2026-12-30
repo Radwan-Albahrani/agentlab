@@ -1,0 +1,113 @@
+package calendar
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/aldinokemal/go-whatsapp-web-multidevice/pkg/sqlite"
+	"github.com/stretchr/testify/require"
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waAdv"
+	"go.mau.fi/whatsmeow/proto/waCommon"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/proto/waWeb"
+	"go.mau.fi/whatsmeow/store/sqlstore"
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/proto"
+)
+
+func TestEventsAndAnswers(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	path = func() string { return filepath.Join(dir, "events.db") }
+	uri := sqlite.FormatChatStorageURI("file:"+filepath.Join(dir, "wa.db"), true, true)
+	box, err := sqlstore.New(ctx, sqlite.DriverName, uri, nil)
+	require.NoError(t, err)
+	own := types.NewADJID("10000000001", 0, 1)
+	dev := box.NewDevice()
+	dev.ID = &own
+	dev.Account = &waAdv.ADVSignedDeviceIdentity{Details: []byte{1}, AccountSignatureKey: make([]byte, 32),
+		AccountSignature: make([]byte, 64), DeviceSignature: make([]byte, 64)}
+	require.NoError(t, box.PutDevice(ctx, dev))
+	client := whatsmeow.NewClient(dev, nil)
+	group := types.NewJID("120000000000000001", types.GroupServer)
+	maker := types.NewJID("10000000002", types.DefaultUserServer)
+	guest := types.NewJID("10000000003", types.DefaultUserServer)
+	secret := make([]byte, 32)
+	require.NoError(t, dev.MsgSecrets.PutMessageSecret(ctx, group, maker, "EV1", secret))
+
+	info := func(sender types.JID, id string) types.MessageInfo {
+		return types.MessageInfo{MessageSource: types.MessageSource{Chat: group, Sender: sender, IsGroup: true},
+			ID: id, Timestamp: time.Unix(1900000000, 0)}
+	}
+	offset := int64(3600)
+	made := Event{Name: "Board games", Start: 1900000000, End: 1900003600, Reminder: &offset,
+		Location: &Place{Name: "Sam's", Latitude: 1.5, Longitude: 2.5}}
+	require.Equal(t, &made, FromMessage(made.Message()))
+	got := Capture(ctx, client, &events.Message{Info: info(maker, "EV1"),
+		Message: &waE2E.Message{EventMessage: made.Message()}})
+	require.Equal(t, "EV1", got.EventID)
+
+	key := &waCommon.MessageKey{RemoteJID: proto.String(group.String()), FromMe: proto.Bool(false),
+		ID: proto.String("EV1"), Participant: proto.String(maker.String())}
+	answerBy := func(who types.JID, response waE2E.EventResponseMessage_EventResponseType, at int64) {
+		plain, err := proto.Marshal(&waE2E.EventResponseMessage{Response: &response, TimestampMS: &at,
+			ExtraGuestCount: proto.Int32(1)})
+		require.NoError(t, err)
+		payload, iv, err := client.DangerousInternals().EncryptMsgSecret(
+			ctx, who, group, maker, "EV1", whatsmeow.EncSecretEventResponse, plain)
+		require.NoError(t, err)
+		Capture(ctx, client, &events.Message{Info: info(who, "A"), Message: &waE2E.Message{
+			EncEventResponseMessage: &waE2E.EncEventResponseMessage{
+				EventCreationMessageKey: key, EncPayload: payload, EncIV: iv}}})
+	}
+	answerBy(guest, waE2E.EventResponseMessage_MAYBE, 1)
+	answerBy(guest, waE2E.EventResponseMessage_GOING, 3)
+	answerBy(guest, waE2E.EventResponseMessage_NOT_GOING, 2) // older than what is kept: ignored
+
+	moved := made
+	moved.Start, moved.End, moved.Canceled = 1900007200, 0, true
+	plain, err := proto.Marshal(&waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
+		Key: key, Type: waE2E.ProtocolMessage_MESSAGE_EDIT.Enum(),
+		EditedMessage: &waE2E.Message{EventMessage: moved.Message()}}})
+	require.NoError(t, err)
+	payload, iv, err := client.DangerousInternals().EncryptMsgSecret(
+		ctx, maker, group, maker, "EV1", whatsmeow.EncSecretEventEdit, plain)
+	require.NoError(t, err)
+	Capture(ctx, client, &events.Message{Info: info(maker, "E"), Message: &waE2E.Message{
+		SecretEncryptedMessage: &waE2E.SecretEncryptedMessage{TargetMessageKey: key, EncPayload: payload, EncIV: iv,
+			SecretEncType: waE2E.SecretEncryptedMessage_EVENT_EDIT.Enum()}}})
+
+	record, ok := Find(client, "EV1")
+	require.True(t, ok)
+	require.True(t, record.Complete)
+	require.Equal(t, maker.String(), record.Creator)
+	require.Equal(t, &moved, record.Event)
+	require.Equal(t, []Answer{{JID: guest.String(), Response: "going", Guests: 1, At: 3}}, record.Answers)
+
+	// an event the phone sends from its history comes with the answers already read
+	CaptureHistory(ctx, client, group, &waWeb.WebMessageInfo{
+		Key:     &waCommon.MessageKey{ID: proto.String("EV2"), Participant: proto.String(maker.String())},
+		Message: &waE2E.Message{EventMessage: made.Message()},
+		EventResponses: []*waWeb.EventResponse{{
+			EventResponseMessageKey: &waCommon.MessageKey{Participant: proto.String(guest.String())},
+			TimestampMS:             proto.Int64(5),
+			EventResponseMessage:    &waE2E.EventResponseMessage{Response: waE2E.EventResponseMessage_MAYBE.Enum()},
+		}},
+	})
+	record, ok = Find(client, "EV2")
+	require.True(t, ok)
+	require.Equal(t, []Answer{{JID: guest.String(), Response: "maybe", At: 5}}, record.Answers)
+
+	id, quoted := Quoted(&waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+		ContextInfo: &waE2E.ContextInfo{StanzaID: proto.String("EV2"),
+			QuotedMessage: &waE2E.Message{EventMessage: made.Message()}}}})
+	require.Equal(t, "EV2", id)
+	require.Equal(t, "Board games", quoted.Name)
+
+	_, ok = Find(client, "none")
+	require.False(t, ok)
+}

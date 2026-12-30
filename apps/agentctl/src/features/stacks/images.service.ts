@@ -9,7 +9,21 @@ import { Treehash, type TreehashApi } from '@/core/treehash.ts';
 import { Failed, REPO, Util, type Plan, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
 import { StacksBuilderService, type StacksBuilder } from './builder.service.ts';
 import { StacksPinsService, type StacksPins } from './pins.service.ts';
-import { codeIndexVersion as pinnedCodeIndexVersion, names as namesVersion } from './utils/pins.ts';
+import { codeIndexVersion as pinnedCodeIndexVersion, isBridge, names as namesVersion } from './utils/pins.ts';
+import {
+  BRIDGE_POINTER,
+  BRIDGE_SOURCE,
+  bridgeBuildCommand,
+  bridgeNow,
+  bridgeNowCommand,
+  bridgeTag,
+  bridgeTagsCommand,
+  commitOf,
+  failedTag,
+  patchFailed,
+  provenanceCommand,
+  usesBridge,
+} from './utils/bridge.ts';
 import { COMMAND_ENTRIES } from './utils/layout.ts';
 import {
   BUILD_TIMEOUT_S,
@@ -76,6 +90,8 @@ export interface StacksImages {
   stale(cfg: Cluster, names?: ImageName[]): Effect.Effect<ImageName[], Failed | TimeoutExpired>;
   // agentlab/valkey:<version>: Valkey built from source, static (host/valkey/Dockerfile); the agent image copies it
   buildValkey(cfg: Cluster, plan: Plan): Effect.Effect<string, Failed | TimeoutExpired>;
+  // the WhatsApp bridge build `bad` did not come up: `before` (a build or the upstream image) runs from here on
+  rejectBridge(bad: string, before: string): Effect.Effect<void, Failed | TimeoutExpired>;
   // what the image's codebase-memory-mcp prints for --version, or null when it has none or it does not run
   codeIndexVersion(image: string): Effect.Effect<string | null, Failed>;
   // the same, side by side with other places' checks
@@ -281,6 +297,65 @@ export class StacksImagesService extends Context.Service<StacksImagesService, St
         );
       });
 
+    // the bridge with WhatsApp's events. It never fails a build: without it the bridge in use stays
+    const bridged = (cfg: Cluster, plan: Plan): Effect.Effect<void, Failed | TimeoutExpired> =>
+      Effect.gen(function* bridging() {
+        const pin = (yield* pins.images(cfg)).gowa;
+        const image = bridgeTag(pin, yield* treehash.hashTree(REPO, [BRIDGE_SOURCE], [pin]));
+        const now = (): Effect.Effect<[string, string], Failed | TimeoutExpired> =>
+          Effect.map(util.run(bridgeNowCommand, { check: false }), ([rc, out]) => bridgeNow(rc, out));
+        const [before] = yield* now();
+        if (yield* present(failedTag(image))) return; // it did not come up once: the one in use stays
+        if (yield* present(image)) {
+          if (before !== image) yield* util.run(['docker', 'tag', image, BRIDGE_POINTER]);
+          return;
+        }
+        const what = `build ${image} from ${BRIDGE_SOURCE}/Dockerfile`;
+        if (plan.dry) return yield* plan.change(what, bridgeBuildCommand(pin, '<commit>', image));
+        const commit = commitOf((yield* util.run(provenanceCommand(pin)))[1]);
+        if (!commit) return yield* new Failed(`${pin} does not say which commit it was built from`);
+        yield* plan.change(
+          what,
+          null,
+          Effect.gen(function* running() {
+            return yield* util.runAsync(bridgeBuildCommand(pin, commit, image), {
+              env: yield* builder.buildEnv(cfg),
+              timeout: BUILD_TIMEOUT_S,
+            });
+          }),
+        );
+        // the new one and the one before it stay (a rollback runs the latter)
+        const [, out] = yield* util.run(bridgeTagsCommand, { check: false });
+        for (const old of out.split('\n').filter(Boolean)) {
+          if (![image, before, BRIDGE_POINTER].includes(old)) yield* util.run(['docker', 'rmi', old], { check: false });
+        }
+      });
+
+    const rejectBridge = (bad: string, before: string): Effect.Effect<void, Failed | TimeoutExpired> =>
+      Effect.gen(function* rejecting() {
+        yield* util.run(['docker', 'tag', bad, failedTag(bad)]);
+        const back = isBridge(before) ? ['docker', 'tag', before, BRIDGE_POINTER] : ['docker', 'rmi', BRIDGE_POINTER];
+        yield* util.run(back, { check: false });
+      });
+
+    // a new upstream pin the patch no longer fits is held back, on the one the bridge was last built from
+    const holdBridge = (cfg: Cluster, message: string): Effect.Effect<void, Failed | TimeoutExpired> =>
+      Effect.gen(function* holding() {
+        yield* util.warn(
+          `the WhatsApp bridge with events did not build (${message.slice(-300)}): the bridge in use stays, and ` +
+            'events are answered with why until it builds',
+        );
+        const [, was] = bridgeNow(...(yield* util.run(bridgeNowCommand, { check: false })));
+        const pin = (yield* pins.images(cfg)).gowa;
+        if (was && was !== pin && patchFailed(message))
+          yield* pins.holdBack(cfg, 'image:gowa', pin, was, 'build', message);
+      });
+
+    const bridge = (cfg: Cluster, plan: Plan): Effect.Effect<void> => {
+      const kept = bridged(cfg, plan).pipe(Effect.catch((error) => holdBridge(cfg, error.message)));
+      return kept.pipe(Effect.catch((error) => util.warn(`the WhatsApp bridge: ${error.message}`)));
+    };
+
     const build = (
       cfg: Cluster,
       plan: Plan,
@@ -288,6 +363,7 @@ export class StacksImagesService extends Context.Service<StacksImagesService, St
       force: boolean | 'stale' = false,
     ): Effect.Effect<ImageName[], Failed | TimeoutExpired> =>
       Effect.gen(function* building() {
+        if ((!names || names.includes('channels')) && usesBridge(cfg)) yield* bridge(cfg, plan);
         const all = names ?? needed(cfg);
         const todo = force === 'stale' ? yield* stale(cfg, all) : force ? all : yield* absent(cfg, all);
         const built = new Set<ImageName>();
@@ -440,6 +516,7 @@ export class StacksImagesService extends Context.Service<StacksImagesService, St
       absent,
       stale,
       buildValkey,
+      rejectBridge,
       codeIndexVersion,
       codeIndexVersionAsync,
       build,

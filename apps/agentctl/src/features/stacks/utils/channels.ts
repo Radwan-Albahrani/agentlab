@@ -176,6 +176,7 @@ export function aclFile(acl: [string, string][], password: (user: string) => str
 function gowa(cfg: Cluster, reads: compose.Reads, who: string, c: ClusterChannel): Doc {
   return {
     image: reads.images.gowa,
+    ...(images.builtHere(reads.images.gowa) ? { pull_policy: 'never' } : {}),
     restart: 'unless-stopped',
     user: `${compose.GOWA_UID}:${compose.GOWA_UID}`,
     entrypoint: ['/app/whatsapp'],
