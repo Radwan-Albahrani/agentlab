@@ -161,8 +161,10 @@ export class BuildsHostService extends Context.Service<BuildsHostService, RunHos
               const jobState = job ? await job.getState() : undefined;
               if (!cancelled && jobState !== undefined && jobState !== 'failed' && jobState !== 'completed') continue;
               if (cancelled && jobState === 'active') continue; // its handler is stopping it
+              const last = RunState.safeParse(states.readJson(file)).data; // its handler may have ended it meanwhile
+              if (last?.id !== state.id || runOver(last)) continue;
               states.writeJsonFile(file, {
-                ...state,
+                ...last,
                 state: cancelled ? 'cancelled' : 'failed',
                 exit: cancelled ? 130 : 1,
                 finishedMs: now,
