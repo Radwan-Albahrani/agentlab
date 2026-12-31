@@ -18,6 +18,7 @@ import {
   fstrimScript,
   fstrimService,
   fstrimTimer,
+  hostAgentReserve,
   JOURNAL_MAX,
   journald,
   keepStorage,
@@ -62,7 +63,9 @@ export interface SafeguardsUnits {
   readonly ensureZram: (plan: Plan, wsl: boolean) => Effect.Effect<void, Failure>;
   readonly ensureCacheTrim: (plan: Plan, wsl: boolean) => Effect.Effect<void, Failure>;
   readonly ensureReserve: (plan: Plan) => Effect.Effect<void, Failure>;
-  readonly ensureSliceWeight: (plan: Plan) => Effect.Effect<void, Failure>;
+  // drops what `systemctl set-property` left on agentlab's units, which would outrank them
+  readonly ensureOwnProperties: (plan: Plan) => Effect.Effect<void, Failure>;
+  readonly ensureHostAgentReserve: (cfg: Cluster, plan: Plan) => Effect.Effect<void, Failure>;
   readonly ensureWatchdog: (plan: Plan, wsl: boolean) => Effect.Effect<void, Failure>;
   readonly ensureJournald: (plan: Plan) => Effect.Effect<void, Failure>;
   // never restarts Docker (that would restart every container): the setting takes effect at Docker's next start
@@ -249,15 +252,36 @@ export class SafeguardsUnitsService extends Context.Service<SafeguardsUnitsServi
         );
       });
 
-    // a `systemctl set-property` CPUWeight on agentlab.slice outranks its unit file, so [limits] would never apply
-    const ensureSliceWeight = (plan: Plan): Effect.Effect<void, Failure> =>
-      Effect.gen(function* weighing() {
-        if (!(yield* util.exists(files.handSliceWeight))) return;
+    const ensureOwnProperties = (plan: Plan): Effect.Effect<void, Failure> =>
+      Effect.gen(function* owning() {
+        const found: string[] = [];
+        for (const path of files.handProperties) if (yield* util.exists(path)) found.push(path);
+        if (!found.length) return;
         yield* plan.change(
-          `remove ${files.handSliceWeight} (set by hand; agentlab.slice's own unit replaces it) and reload systemd`,
+          `remove ${found.join(', ')} (set by hand; agentlab's own units replace them) and reload systemd`,
           null,
           Effect.gen(function* removing() {
-            yield* remove(files.handSliceWeight);
+            for (const path of found) yield* remove(path);
+            yield* systemctl('daemon-reload');
+          }),
+        );
+      });
+
+    // a drop-in, so the host agent (a running T3) takes it on a reload, without a restart
+    const ensureHostAgentReserve = (cfg: Cluster, plan: Plan): Effect.Effect<void, Failure> =>
+      Effect.gen(function* reserving() {
+        const path = files.hostAgentReserve;
+        const current = yield* util.readText(path);
+        const want = cfg.host_agent.enabled ? hostAgentReserve(cfg) : undefined;
+        if (current === want) return;
+        yield* plan.change(
+          want === undefined
+            ? `remove ${path} (no host agent) and reload systemd`
+            : `write ${path} (the host agent keeps memory) and reload systemd`,
+          null,
+          Effect.gen(function* writing() {
+            if (want === undefined) yield* remove(path);
+            else yield* util.writeIfChanged(path, want);
             yield* systemctl('daemon-reload');
           }),
         );
@@ -373,7 +397,8 @@ export class SafeguardsUnitsService extends Context.Service<SafeguardsUnitsServi
         yield* ensureAutoheal(cfg, plan);
         yield* ensureMemguard(cfg, plan, wsl);
         yield* ensureReserve(plan);
-        yield* ensureSliceWeight(plan);
+        yield* ensureOwnProperties(plan);
+        yield* ensureHostAgentReserve(cfg, plan);
         yield* ensureWatchdog(plan, wsl);
         yield* ensureZram(plan, wsl);
         yield* ensureCacheTrim(plan, wsl);
@@ -390,7 +415,8 @@ export class SafeguardsUnitsService extends Context.Service<SafeguardsUnitsServi
       ensureZram,
       ensureCacheTrim,
       ensureReserve,
-      ensureSliceWeight,
+      ensureOwnProperties,
+      ensureHostAgentReserve,
       ensureWatchdog,
       ensureJournald,
       ensureBuildkitGc,

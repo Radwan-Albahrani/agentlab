@@ -2,6 +2,7 @@
 // and channels' state files. What a cluster says about itself is utils/cluster.ts.
 import {
   ConfigProblems,
+  cpusOf,
   previousSubnets,
   resolveCluster,
   type ChannelsState,
@@ -9,6 +10,7 @@ import {
 } from '@agentlab/platform/cluster';
 import { Context, Effect, Layer } from 'effect';
 import { mkdirSync, readFileSync } from 'node:fs';
+import { cpus } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Failed, isObject, stamp, Util, type UtilApi } from './util.ts';
 import {
@@ -50,6 +52,17 @@ export {
   type HostAgentCfg,
   type HostAgentProject,
 } from '@agentlab/platform/cluster';
+
+// The host's CPUs, whatever cap this process itself runs under
+export const ONLINE_CPUS = '/sys/devices/system/cpu/online';
+
+export function onlineCpus(): number[] {
+  try {
+    return cpusOf(readFileSync(ONLINE_CPUS, 'utf8'));
+  } catch {
+    return cpus().map((_, i) => i);
+  }
+}
 
 export function ramBytes(): number {
   try {

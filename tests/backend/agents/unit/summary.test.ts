@@ -55,6 +55,11 @@ describe("the agent card's resources", () => {
     expect(memory(dir, proc, () => 64000)).toEqual({ used: 1024, limit: 64000 });
     writeFileSync(proc, '0::/\n'); // a container's own cgroup namespace
     expect(memory(dir, proc, () => 64000)).toEqual({ used: 1536, limit: 12288 });
+    // a split container: T3's half is not the whole container
+    mkdirSync(join(dir, 'agentlab-keep'));
+    writeFileSync(join(dir, 'agentlab-keep', 'memory.current'), String(GB));
+    writeFileSync(proc, '0::/agentlab-keep\n');
+    expect(memory(dir, proc, () => 64000)).toEqual({ used: 1536, limit: 12288 });
     writeFileSync(proc, '0::/../../etc\n'); // never outside the cgroup tree
     expect(memory(dir, proc, () => 64000)).toEqual({ used: 1536, limit: 12288 });
   });

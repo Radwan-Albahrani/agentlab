@@ -3,10 +3,10 @@
 // of units of its own, with systemctl, journalctl and sleep faked in a folder on PATH.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { cpus } from 'node:os';
 import { join } from 'node:path';
-import { poolCpuQuota } from '@agentlab/platform/cluster';
+import { cpusOf, poolCpuSet } from '@agentlab/platform/cluster';
 import { pathsOf } from '#backend/src/core/utils/host-settings.ts';
+import { onlineCpus } from '#agentctl/src/core/config.ts';
 import { REPO } from '#agentctl/src/core/util.ts';
 import { stepVars } from '#agentctl/src/features/setup/utils/install.ts';
 import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
@@ -118,14 +118,18 @@ describe('the memory pool of the agents', () => {
   test("weighs less than the host's slices and leaves them a CPU, both as [limits] says", () => {
     const by = slice();
     expect(by.get('CPUWeight')).toBe('20');
-    expect(by.get('CPUQuota')).toBe(poolCpuQuota('auto', cpus().length));
+    expect(by.get('AllowedCPUs')).toBe(poolCpuSet('auto', onlineCpus()));
+    expect(by.has('CPUQuota')).toBe(false);
     const set = slice('agents_cpu_weight = 50\nhost_cpu_reserve = "0"');
-    expect([set.get('CPUWeight'), set.get('CPUQuota')]).toEqual(['50', '']);
+    expect([set.get('CPUWeight'), set.get('AllowedCPUs')]).toEqual(['50', '']);
   });
 
   test('keeps a CPU for the host from 4 CPUs on, or as many as it is told, and never takes the last', () => {
-    expect([2, 3, 4, 6, 64].map((n) => poolCpuQuota('auto', n))).toEqual(['', '', '300%', '500%', '6300%']);
-    expect(['0', '2', '1.5', '8'].map((r) => poolCpuQuota(r, 6))).toEqual(['', '400%', '450%', '100%']);
+    const host = (n: number): number[] => cpusOf(`0-${n - 1}`);
+    expect([2, 3, 4, 6, 64].map((n) => poolCpuSet('auto', host(n)))).toEqual(['', '', '0-2', '0-4', '0-62']);
+    // whole CPUs: a fraction rounds up
+    expect(['0', '2', '1.5', '8'].map((r) => poolCpuSet(r, host(6)))).toEqual(['', '0-3', '0-3', '0']);
+    expect(poolCpuSet('1', cpusOf('0-1,4-7'))).toBe('0-1,4-6'); // offline CPUs in between
   });
 
   test('takes a config without the CPU keys, and names a bad one', () => {

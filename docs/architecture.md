@@ -2189,11 +2189,14 @@ an update) can take the host's other services down with it. Every safeguard belo
   without `[defaults] cpus` keeps 4; `cluster.example.toml` says `"auto"`. `agentctl cpus set`, `agent set --cpus` and the
   hub's Manage agents page set it; a changed cap recreates the agent's container, once it is idle.
 - **The host's services come first.** `agentlab.slice` has `CPUWeight` `[limits] agents_cpu_weight` (20), against the
-  100 of `system.slice` (Docker's service containers, SSH) and `user.slice`, and a `CPUQuota` that keeps
-  `host_cpu_reserve` CPUs off the agents together (`"auto"`: one on a host with 4 or more, else none; `"0"`: no quota;
-  the agents always keep at least one). `apply` rewrites the unit and reloads systemd, which changes the running slice
-  without touching agents, and removes a `systemctl set-property` CPUWeight drop-in on it, which would outrank the unit;
-  `system.slice`'s weight is never touched. `doctor` compares the slice's `cpu.weight` and `cpu.max` with the config.
+  100 of `system.slice` (Docker's service containers, SSH) and `user.slice`, and an `AllowedCPUs` set that keeps
+  `host_cpu_reserve` CPUs off the agents together: the highest-numbered online ones, whole CPUs (a fraction rounds up),
+  `"auto"`: one on a host with 4 or more, else none; `"0"`: none; the agents always keep at least one. It is a CPU set
+  and not a quota: once jobs use up a slice's quota, every process in it, T3 and the host agent included, is frozen
+  until the next period, whatever its niceness. `apply` rewrites the unit and reloads systemd, which changes the running
+  slice without touching agents, and removes the `systemctl set-property` drop-ins (kept or `--runtime`) for CPUWeight,
+  CPUQuota and AllowedCPUs on it and MemoryLow on the host agent, which would outrank agentlab's own; `system.slice`'s
+  weight is never touched. `doctor` compares the slice's `cpu.weight`, `cpuset.cpus` and `cpu.max` with the config.
   Inside the slice agent containers weigh 100 each (the host agent `[host_agent] cpu_weight`), so busy agents split it
   evenly however many processes each runs.
 - **Jobs give way to T3.** Inside an agent, T3 (with the Claude and Codex processes under it) runs at nice 0, the
@@ -2307,6 +2310,29 @@ unit in `agentlab.slice`. It runs when memory is short: bash builtins only, `OOM
   agent ended within 30 minutes add one `memory:job:<agent>:often` incident, pushed once while that goes on.
 
 `apply` replaces a hand-made `homelab-memguard` service; `doctor` checks the unit and its settings.
+
+**T3 stays in memory while jobs fill it.** The pool sits at its limit with swap used up once jobs fill it, and pages of
+T3 and the chats' Claude processes (their program files and heaps) were then reclaimed and read back all the time, which
+froze T3 for seconds. So the memory guard splits each agent's container (one whose processes have `AGENT_ID`) into two
+cgroups under `docker-<id>.scope`, from the host (inside, `/sys/fs/cgroup` is read-only):
+
+- `agentlab-keep` holds what the container starts with: init, supervisord, T3, Claude, Codex and agentlab's programs.
+  It and the scope have `memory.low`, a quarter of the container's limit and at most 4 GiB; the scope too, because the
+  slice's reclaim honours a child's reserve only up to its parent's. A reserve ends nothing earlier.
+- `agentlab-jobs` holds the jobs. Every second the guard moves there the processes of `keep` niced 10 or more (tool
+  shells, Chrome, the Docker engine, terminals; never T3, Claude or Codex, even started from a terminal); what they
+  start afterwards is born there. It reads a process's niceness on its first 5 looks and all of them again once a minute.
+- Only the memory controller is on: with the CPU controller, niceness would no longer order T3 against the jobs. Both
+  halves get the scope's `memory.max`, since programs (Node, Bun, Java) size their heaps by their own cgroup's, and no
+  tighter one: a job is never ended earlier than in one cgroup.
+- A restarted container starts unsplit and is split again. Memory charged before a split stays with the scope, so an
+  already running container gains as its pages are read in again. Inside, `/proc/self/cgroup` reads `/agentlab-keep` (or
+  `-jobs`) while `/sys/fs/cgroup` still shows the whole container.
+- Where the split cannot be made (cgroup v1, no memory controller, a runtime such as Sysbox with cgroups of its own in
+  the container), the container stays as it was, and a failed split is logged once.
+
+The host agent's unit has `MemoryLow`, an eighth of the pool and at most 2 GiB, from a drop-in, so it applies without a
+restart. `scripts/memory-split-bench.sh <image>` measures the CPU set and the split in throwaway containers.
 
 **Everything restarts itself.**
 

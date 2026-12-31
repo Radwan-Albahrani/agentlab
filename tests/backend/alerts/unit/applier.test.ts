@@ -243,6 +243,9 @@ describe('sensors', () => {
       {
         'agentlab.slice': { some: 0, current: 8000 * MI, max: 8000 * MI },
         [`agentlab.slice/docker-${AGENT_ID}.scope`]: full(4000 * MI),
+        // split in two by the memory guard: still the one container, by its name
+        [`agentlab.slice/docker-${AGENT_ID}.scope/agentlab-keep`]: { some: 6 },
+        [`agentlab.slice/docker-${AGENT_ID}.scope/agentlab-jobs`]: { some: 9 },
         'agentlab.slice/other.service': { some: 6 },
       },
     );

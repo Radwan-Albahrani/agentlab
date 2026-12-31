@@ -29,7 +29,7 @@ for u in "${units[@]}"; do
     -e "s|@VALKEY@|${AGENTLAB_VALKEY}|g" -e "s|@PROTECT_HOME@|${protect_home}|g" \
     -e "s|@CLUSTER@|${AGENTLAB_DATA}/rendered/cluster.json|g" -e "s|@MEMORY_HIGH@|${AGENTLAB_MEMORY_HIGH}|g" \
     -e "s|@MEMORY_MAX@|${AGENTLAB_MEMORY_MAX}|g" -e "s|@MEMORY_SWAP@|${AGENTLAB_MEMORY_SWAP}|g" \
-    -e "s|@CPU_WEIGHT@|${AGENTLAB_CPU_WEIGHT}|g" -e "s|@CPU_QUOTA@|${AGENTLAB_CPU_QUOTA}|g" \
+    -e "s|@CPU_WEIGHT@|${AGENTLAB_CPU_WEIGHT}|g" -e "s|@CPU_SET@|${AGENTLAB_CPU_SET}|g" \
     -e "s|@TUNNEL_PROTOCOL@|${AGENTLAB_TUNNEL_PROTOCOL:-http2}|g" \
     "${src}/${u}")
   if [ "${new}" != "$(cat "${etc}/${u}" 2>/dev/null)" ]; then
