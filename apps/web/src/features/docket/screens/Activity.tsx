@@ -93,6 +93,16 @@ function timeline(whole: DocketIssue, d: DocketBoard): Entry[] {
   return out.toSorted((a, b) => a.at - b.at);
 }
 
+/** A refused comment back in its field, before anything typed there since. */
+const withFailed = (failed: string, typed = '') =>
+  typed.trim() && typed !== failed ? `${failed}\n\n${typed}` : failed;
+
+/** The field once `sent` went up after all. */
+function withoutSent(sent: string, kept: string): string {
+  if (kept === sent) return '';
+  return kept.startsWith(`${sent}\n\n`) ? kept.slice(sent.length + 2) : kept;
+}
+
 /** Comments go up at once and come back with Docket's copy; a refused one is put back in the composer. When the refusal
  * is an @mentioned agent that can't read the board, its toast gives the agent access in one tap and sends the comment
  * again; `later` then clears the composer. */
@@ -246,11 +256,15 @@ export function Activity({
       at?.kind === 'edit'
         ? await comments.edit(at.comment, body)
         : await comments.send(body, at?.root.id ?? '', () => {
-            forget(to);
+            // sent after all: take it back out, and keep what was typed after it
+            setDrafts((was) => {
+              const after = withoutSent(body, was[to] ?? '');
+              return Object.fromEntries(Object.entries({ ...was, [to]: after }).filter(([key]) => key !== to || after));
+            });
             setAside((was) => (asideKey(was) === to ? null : was));
           });
     if (!sent) {
-      write(to, body);
+      setDrafts((was) => ({ ...was, [to]: withFailed(body, was[to]) }));
       setAside(at);
     }
   };
@@ -417,10 +431,10 @@ function CommentThread({
     if (!body.trim() || isUploading(body)) return;
     setDraft('');
     const sent = await comments.send(body, root.id, () => {
-      setDraft((kept) => (kept === body ? '' : kept));
+      setDraft((kept) => withoutSent(body, kept));
       setReplying(false);
     });
-    if (!sent) setDraft(body);
+    if (!sent) setDraft((typed) => withFailed(body, typed));
     else setReplying(false);
   };
   const resolve = async (on: boolean) => {

@@ -169,18 +169,19 @@ function useSwipeToClose(dock: RefObject<HTMLElement | null>, up: boolean) {
 
 // scrolls the thing being answered to just above it, once, when the keyboard is up (or shortly, with none)
 function useReveal(dock: RefObject<HTMLElement | null>, id: string | undefined, up: boolean) {
-  const shown = useRef('');
+  // what was scrolled to; again once if the keyboard only rose after that
+  const shown = useRef({ id: '', up: false });
   useEffect(() => {
     if (!id) {
-      shown.current = '';
+      shown.current = { id: '', up: false };
       return;
     }
-    if (shown.current === id) return;
+    if (shown.current.id === id && (shown.current.up || !up)) return;
     const go = () => {
       const target = document.querySelector(`[id="${id}"]`);
       const el = dock.current;
       if (!target || !el) return;
-      shown.current = id;
+      shown.current = { id, up };
       const by = target.getBoundingClientRect().bottom - el.getBoundingClientRect().top + 8;
       window.scrollBy({
         top: by,

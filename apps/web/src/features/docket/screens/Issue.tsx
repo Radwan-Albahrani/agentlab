@@ -77,6 +77,7 @@ import {
 } from '@agentlab/ui';
 import {
   AgentPanel,
+  AgentRow,
   IssueHead,
   IssueLayout,
   IssueSection,
@@ -1041,6 +1042,36 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
     card.doneWhen.length > 0 && <DoneWhen key="done" criteria={card.doneWhen} board={d.board.id} mentions={mentions} />,
   ].filter(Boolean);
   const more = long && (wide ? <Disclosure summary="Details">{markdown(note)}</Disclosure> : markdown(note));
+  // with no run yet, a phone says who is on it in one row: no steps, no card
+  if (!wide && !card.stage && !card.watcher) {
+    return (
+      <AgentRow
+        label="The agent's run"
+        actions={actions.length ? actions : undefined}
+        below={
+          (open.length > 0 || lines.length > 0 || folded.length > 0 || more) && (
+            <Stack gap="tight">
+              {open}
+              {(lines.length > 0 || folded.length > 0 || more) && (
+                <Disclosure summary="Details">
+                  <Stack gap="tight">
+                    {lines}
+                    {folded}
+                    {more}
+                  </Stack>
+                </Disclosure>
+              )}
+            </Stack>
+          )
+        }
+      >
+        {card.waitsOn && <Waits card={card} />}
+        <Text variant="subhead" tone="muted">
+          {idle}
+        </Text>
+      </AgentRow>
+    );
+  }
   return (
     <AgentPanel label="The agent's run" actions={actions.length ? actions : undefined}>
       <RunSteps names={steps.names} at={steps.at} tone={tone} />

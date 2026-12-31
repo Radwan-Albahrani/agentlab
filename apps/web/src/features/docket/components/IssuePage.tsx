@@ -28,7 +28,13 @@ const styles = stylex.create({
     borderInlineStartStyle: 'solid',
     borderInlineStartColor: colors.line,
   },
-  head: { display: 'grid', gap: { default: space.xl, [media.desktop]: space.md }, minWidth: 0 },
+  head: {
+    display: 'grid',
+    gap: { default: space.xl, [media.desktop]: space.md },
+    // air under a phone's top bar
+    paddingBlockStart: { default: 10, [media.desktop]: 0 },
+    minWidth: 0,
+  },
   title: {
     boxSizing: 'border-box',
     width: '100%',
@@ -104,6 +110,17 @@ const styles = stylex.create({
     color: colors.muted,
   },
   actions: { display: { default: 'flex', ':empty': 'none' }, flexWrap: 'wrap', gap: space.md, minWidth: 0 },
+  agentRow: { display: 'grid', gap: space.md, minWidth: 0 },
+  agentLine: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: space.md,
+    minHeight: size.touch,
+    minWidth: 0,
+    color: colors.muted,
+  },
+  agentSaid: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: space.md, flexGrow: 1, minWidth: 0 },
   // the rail: a faint name beside each value, as Linear's desktop has it
   railGroup: { display: 'grid', gap: space.xxs, minWidth: 0 },
   railRow: {
@@ -257,6 +274,30 @@ export function AgentPanel({ label, children, actions }: { label: string; childr
       </h3>
       {children}
       {actions && <div {...stylex.props(styles.actions)}>{actions}</div>}
+    </section>
+  );
+}
+
+/** A phone's agent with no run: who is on it in one row, its actions at the end; `below` what else it has to say. */
+export function AgentRow({
+  label,
+  children,
+  actions,
+  below,
+}: {
+  label: string;
+  children: ReactNode;
+  actions?: ReactNode;
+  below?: ReactNode;
+}) {
+  return (
+    <section aria-label={label} {...stylex.props(styles.agentRow)}>
+      <div {...stylex.props(styles.agentLine)}>
+        <Icon name="bot" />
+        <div {...stylex.props(styles.agentSaid)}>{children}</div>
+        {actions && <div {...stylex.props(styles.actions)}>{actions}</div>}
+      </div>
+      {below}
     </section>
   );
 }

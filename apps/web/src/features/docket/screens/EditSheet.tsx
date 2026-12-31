@@ -23,7 +23,8 @@ export function EditSheet({
   /** What was tapped. */
   focus: 'title' | 'body';
   upload: Upload;
-  onSave: (values: { title?: string; body?: string }) => unknown;
+  /** Resolves to nothing when Docket refused: the sheet then stays, with what was written. */
+  onSave: (values: { title?: string; body?: string }) => Promise<unknown>;
   onClose: () => void;
 }) {
   const [name, setName] = useState(title);
@@ -31,14 +32,18 @@ export function EditSheet({
   const [discard, setDiscard] = useState(false);
   const editor = useRef<EditorHandle>(null);
   const changed = name.trim() !== title || words !== body;
-  const canSave = !!name.trim() && !isUploading(words);
-  const save = () => {
+  const [saving, setSaving] = useState(false);
+  const canSave = !!name.trim() && !isUploading(words) && !saving;
+  const save = async () => {
     if (!canSave) return;
     if (changed) {
-      void onSave({
+      setSaving(true);
+      const saved = await onSave({
         ...(name.trim() !== title ? { title: name.trim() } : {}),
         ...(words !== body ? { body: words } : {}),
       });
+      setSaving(false);
+      if (!saved) return;
     }
     onClose();
   };
@@ -52,7 +57,7 @@ export function EditSheet({
         }}
         label="Edit the issue"
         initialFocus={focus === 'title' ? '[aria-label="Title"]' : '[aria-label="Description"]'}
-        action={<SendButton label="Save" disabled={!canSave} onClick={save} />}
+        action={<SendButton label="Save" disabled={!canSave} busy={saving} onClick={save} />}
       >
         <TitleField
           aria-label="Title"
@@ -79,7 +84,7 @@ export function EditSheet({
           plain
           handle={editor}
           upload={upload}
-          onSubmit={save}
+          onSubmit={() => void save()}
         />
         <FullSheetDock label="Formatting">
           <FormatBar
