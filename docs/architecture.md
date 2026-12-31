@@ -2154,6 +2154,8 @@ included.
 - _Browser caches_ of an agent's own browser (`~/.chrome-profile`) and of T3's: pages and compiled scripts untouched for 14
   days go, by the names Chromium gives cache entries, so nothing else in a profile (sign-ins, site data) can match. The
   agent's own browser also keeps each of these caches under 256 MB itself (`image/playwright-mcp.json`).
+- _Blood's builds_ (`~/.cache/blood`): while the storage fills up, a checkout's build unused for an hour and compiled objects
+  unused for 10 hours go; otherwise after 14 days, as other caches.
 - _A companion's package downloads_ (`<data>/bun-cache`) go at its next start on the image's own packages
   (`companion-launcher.ts`): only a checkout with another `bun.lock` installs from them.
 - _The T3 frontend's builds_ keep the one `current` serves and the one before it, and the build script's cache keeps only the

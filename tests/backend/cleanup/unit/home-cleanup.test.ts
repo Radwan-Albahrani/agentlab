@@ -124,13 +124,26 @@ describe('caches', () => {
     const base = home();
     const h = join(base, 'home');
     const items = await trimCaches(base, 'home', 'sara', false, true);
-    expect(items[0]?.why).toContain('past its storage cap');
+    expect(items[0]?.why).toContain('storage is filling up');
     expect(existsSync(join(h, '.bun/install/cache/fresh@1.0.0@@@1'))).toBe(false);
     expect(existsSync(join(h, '.bun/install/cache/used@1.0.0@@@1'))).toBe(true);
     expect(existsSync(join(h, '.cache/pip/link'))).toBe(false);
     expect(existsSync(join(base, 'outside/keep'))).toBe(true);
     expect(existsSync(join(h, '.cache/ms-playwright/chromium-1255'))).toBe(true);
     expect(existsSync(join(h, '.local/share/claude/versions/2.1.339'))).toBe(true);
+  });
+
+  test("while storage fills up, Blood's builds go once unused for an hour, never one a build is on", async () => {
+    const base = temp('caches-');
+    const ws = join(base, 'home/.cache/blood/v1/ws');
+    put(join(ws, 'idle/bin/app'), 2 / 24);
+    put(join(ws, 'busy/bin/old'), 2);
+    put(join(ws, 'busy/bin/app'), 0.5 / 24);
+    for (const name of ['idle/bin', 'idle', 'busy/bin', 'busy']) age(join(ws, name), 2 / 24);
+    expect(await trimCaches(base, 'home', 'a', false, false)).toEqual([]);
+    const items = await trimCaches(base, 'home', 'a', false, true);
+    expect(items.map((i) => i.name)).toEqual(['1 entries of ~/.cache/blood/v1/ws']);
+    expect([existsSync(join(ws, 'idle')), existsSync(join(ws, 'busy/bin/old'))]).toEqual([false, true]);
   });
 
   test("a browser profile loses only its caches' old entries, past the cap too: never sign-ins or the index", async () => {

@@ -1,13 +1,16 @@
 // Caches in a home that only speed things up and come back on demand, trimmed by the cleanup in every agent's home (on
 // the host, as root, through open folders: the agent can write there) and in the host agent's. Claude's and Codex's
 // transcripts (.claude/projects, .codex/sessions) are not caches: the scan handles them on their own terms.
-export const CACHE_DAYS = 14; // an entry untouched this long goes; while the home is past its cap, at once
+import { HOUR_MS } from '@agentlab/platform/utils/time';
+
+export const CACHE_DAYS = 14; // an entry untouched this long goes; while storage fills up, at once (or after its `rest`)
 
 export interface Cache {
   path: string; // in the home
   // downloads: each entry goes once untouched; versions: every entry but the newest of each kind goes once untouched
   keep: 'downloads' | 'versions';
   unlinked?: boolean; // only entries none of whose files are linked elsewhere too (removing those frees nothing)
+  rest?: number; // ms an entry is left alone even while storage fills up: a build may be using it
   only?: RegExp; // the entries' names, where the folder holds other files too
   why: string;
 }
@@ -36,6 +39,18 @@ export const CACHES: readonly Cache[] = [
   { path: '.cache/uv', keep: 'downloads', why: "uv's downloads and built wheels" },
   { path: '.cache/node-gyp', keep: 'downloads', why: 'Node headers, fetched again by the next native build' },
   { path: '.cache/go-build', keep: 'downloads', why: "Go's build cache" },
+  {
+    path: '.cache/blood/v1/ws',
+    keep: 'downloads',
+    rest: HOUR_MS,
+    why: "Blood's build of each checkout, several GB each; its next build makes it again",
+  },
+  {
+    path: '.cache/blood/objs',
+    keep: 'downloads',
+    rest: 10 * HOUR_MS,
+    why: "Blood's compiled objects; a build that needs one compiles it again",
+  },
   { path: '.cache/dotslash', keep: 'downloads', why: 'tools dotslash fetches again when they are run' },
   { path: '.cache/claude-cli-nodejs', keep: 'downloads', why: "Claude Code's MCP server logs" },
   {

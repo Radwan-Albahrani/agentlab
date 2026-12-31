@@ -8,8 +8,8 @@ import { CACHE_DAYS, CACHES, newestKept, type Cache, type Use } from './utils/ca
 import { CleanupWalkService, type Walk } from './walk.service.ts';
 
 export interface CleanupCaches {
-  // Every cache of CACHES in the home (`home` below `base`, reached without following a link) trimmed; `over`: the home
-  // is past its cap, so age doesn't matter. One item per cache that had something to go; `dry` only lists.
+  // Every cache of CACHES in the home (`home` below `base`, reached without following a link) trimmed; `over`: storage
+  // is filling up, so only an entry's `rest` matters. One item per cache that had something to go; `dry` only lists.
   readonly trim: (
     base: string,
     home: string,
@@ -60,7 +60,7 @@ export class CleanupCachesService extends Context.Service<CleanupCachesService, 
         if (newest.has(name) || (c.only && !c.only.test(name))) continue;
         const use = useOf(cache, name);
         if (c.unlinked && use.linked) continue;
-        if (over || now - use.last >= days * DAY_MS) out.push([name, use]);
+        if (now - use.last >= (over ? (c.rest ?? 0) : days * DAY_MS)) out.push([name, use]);
       }
       return out;
     };
@@ -76,7 +76,7 @@ export class CleanupCachesService extends Context.Service<CleanupCachesService, 
             if (!stale.length) continue;
             let bytes = 0;
             for (const [name, use] of stale) bytes += dry ? use.bytes : cache.removeTree(name);
-            const age = over ? 'the home is past its storage cap' : `untouched ${days} days`;
+            const age = over ? 'storage is filling up' : `untouched ${days} days`;
             const which = c.keep === 'versions' ? 'older entries' : 'entries';
             items.push({
               kind: 'files',
