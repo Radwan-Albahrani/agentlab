@@ -1,6 +1,6 @@
 // An agent's PR watch asks for the menu's Needs you number: a light count, kept like the agent's card, and an agent
 // that hangs never holds the menu.
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { DEFAULT_SETTINGS } from '@agentlab/core/models';
 import { AgentsClient } from '#backend/src/features/agents/client.ts';
 
@@ -74,4 +74,33 @@ test("an agent's model tiers are read, and the owner's model settings saved whol
     { method: 'GET', path: '/api/models', body: null },
     { method: 'POST', path: '/api/models', body: off },
   ]);
+});
+
+test('what Home shows is asked at the start, and an open hours later has it at once while it is asked again', async () => {
+  const asked: string[] = [];
+  const group = { running: [], thread: '', model: '', turns: 0, last: 0, next: null, covered: [] };
+  const answer = { asks: 1, watches: [], connectors: ['slack'], group, repoHours: {}, jobs: [] };
+  let hangs = false;
+  const fetcher = ((input: string | URL | Request) => {
+    const path = new URL(String(input instanceof Request ? input.url : input)).pathname;
+    asked.push(path);
+    if (hangs) return new Promise<Response>(() => undefined);
+    return Promise.resolve(Response.json(answer));
+  }) as typeof fetch;
+  const agents = AgentsClient.make(
+    () => 'http://agent-a:8790',
+    () => 'key',
+    fetcher,
+  );
+  await agents.warm(['a']);
+  const first = [...asked].sort();
+  expect(first.length).toBe(4);
+  const later = performance.now() + 9 * 3_600_000;
+  spyOn(performance, 'now').mockImplementation(() => later);
+  hangs = true;
+  await agents.summary('a');
+  expect(await agents.watchAsks('a')).toBe(1);
+  expect((await agents.watches('a')).connectors).toEqual(['slack']);
+  expect(await agents.jobs('a', 'failed')).toEqual([]);
+  expect(asked.slice(4).sort()).toEqual(first);
 });

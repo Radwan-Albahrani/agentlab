@@ -1,4 +1,4 @@
-import { keysFor } from '@/shared/api/live';
+import { keysFor, startLive } from '@/shared/api/live';
 
 describe('what a changed screen refetches', () => {
   it("a Docket topic refetches Docket's pages, and the inbox refetches the inbox, Needs you and the menu", () => {
@@ -16,4 +16,20 @@ describe('what a changed screen refetches', () => {
     expect(keysFor('companion:scout')).toContainEqual(['companion-tasks', 'scout']);
     expect(keysFor('overview')).toContainEqual(['agents']);
   });
+});
+
+test('the first time the change stream opens, what the page opened with is read once behind it', () => {
+  const opened: (() => void)[] = [];
+  class Stream {
+    addEventListener(kind: string, act: () => void) {
+      if (kind === 'open') opened.push(act);
+    }
+  }
+  vi.stubGlobal('EventSource', Stream);
+  const read = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
+  const client = { getQueryCache: () => ({ subscribe: () => undefined }), invalidateQueries: read };
+  startLive(client as unknown as Parameters<typeof startLive>[0]);
+  opened[0]?.();
+  opened[0]?.(); // the browser reconnected
+  expect(read.mock.calls).toEqual([[{ type: 'active' }, { cancelRefetch: false }]]);
 });

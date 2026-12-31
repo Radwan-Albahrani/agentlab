@@ -1441,7 +1441,9 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   (Services, Configs, Storage, Secrets of the cluster, Notifications). They never pair devices on, or open the insides
   of, someone else's agent or companion: those routes are owner-only (`own.<agent>`, `owncompanion.<name>` scopes).
 - Home leads with what needs you, then recent activity and the agents at work (read from each agent's T3 database;
-  subagents count towards their chat). Live updates come over `/api/events`, with polling as the fallback.
+  subagents count towards their chat). Live updates come over `/api/events`, with polling as the fallback. What Home and
+  the menu show of an agent is asked when the hub starts and kept a day: an open after quiet hours has the last answers
+  inside the page and the new ones behind it, never a wait for a busy agent.
 - **Working now** (`GET /api/now`) lists the viewer's own work, admins included: their agents' chats, the runs on every
   board they are on, and a row for each watch that isn't over or waiting on them (Needs you has that), review queued or running, QA kit being made, mention
   being answered and chat paused by a usage limit. Each is read from the feature that holds it (Docket's
