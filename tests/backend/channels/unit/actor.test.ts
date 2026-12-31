@@ -287,9 +287,9 @@ describe('the lifecycle', () => {
     const [open, s] = scripted();
     const w = world(open);
     let up = false;
-    let looks = 0;
+    const looks: boolean[] = [];
     w.deps.online = () => {
-      looks += 1;
+      looks.push(up);
       return Promise.resolve(up);
     };
     w.deps.offlineMs = 5;
@@ -297,7 +297,7 @@ describe('the lifecycle', () => {
     const actor = run(SLACK, w);
     await actor.start();
     s.endServe(new Error('getaddrinfo EAI_AGAIN example.com'));
-    while (looks < 3) await Bun.sleep(1); // it looked for the internet again and again
+    while (looks.length < 3) await Bun.sleep(1); // it looked for the internet again and again
     expect(actor.status()).toMatchObject({ state: 'offline', retries: 0 });
     up = true;
     while (actor.status().state !== 'live') await Bun.sleep(1);
