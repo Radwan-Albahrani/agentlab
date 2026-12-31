@@ -825,7 +825,7 @@ describe('the disk budget and agents disks', () => {
     const t = Date.now();
     const count = (last: string): number => fake.calls.filter((c) => c.cmd.at(-1)?.endsWith(last)).length;
     const got: number[][] = [];
-    for (const [i, pct] of [82, 82, 84, 83, 86, 86, 70, 70].entries()) {
+    for (const [i, pct] of [82, 82, 84, 83, 86, 86, 76, 79, 83, 70, 70].entries()) {
       const at = t + i * 3 * MINUTE_MS;
       saveUsage(fake.host.store, { at, budget: budgetAt(40, at, diskOf(100 * GB, (100 - pct) * GB)) });
       const notices = await check(fake.host, NO_MEMORY, at);
@@ -838,8 +838,11 @@ describe('the disk budget and agents disks', () => {
       [83, 0, 2, 2],
       [86, 0, 4, 2], // both agents again; nothing more is pushed to the owner
       [86, 0, 4, 2],
-      [70, 1, 4, 3],
-      [70, 0, 4, 3],
+      [76, 0, 4, 2],
+      [79, 0, 4, 2], // back up, still under the warning
+      [83, 0, 6, 2],
+      [70, 1, 6, 3],
+      [70, 0, 6, 3],
     ]);
     expect(load(fake.host).told).toEqual({});
   });

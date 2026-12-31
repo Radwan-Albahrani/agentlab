@@ -559,7 +559,8 @@ export function oneCrossing(file: AlertsFile, notices: AlertNotice[]): AlertNoti
   return notices.filter((n) => !drop.has(n.id));
 }
 
-// What to tell again: storage still past its warning and TELL_AGAIN points fuller than when its agents were last told.
+// What to tell again: storage TELL_AGAIN points fuller than when its agents were last told, or than its lowest since (never
+// counted under its warning, so one going up and down around it stays quiet).
 export function tellsAgain(file: AlertsFile, readings: readonly Reading[], notices: readonly AlertNotice[]): Tell[] {
   const alerted = new Set(notices.filter((n) => n.phase === 'alert').map((n) => n.key));
   const out: Tell[] = [];
@@ -568,7 +569,7 @@ export function tellsAgain(file: AlertsFile, readings: readonly Reading[], notic
     const last = file.told[key];
     if (!file.machines[key]) delete file.told[key];
     else if (alerted.has(key) || alerted.has(`${key}:block`) || last === undefined) file.told[key] = pct;
-    else if (pct - last < TELL_AGAIN) file.told[key] = Math.min(last, pct);
+    else if (pct - last < TELL_AGAIN) file.told[key] = Math.max(disk.WARN_AT, Math.min(last, pct));
     else {
       file.told[key] = pct;
       out.push(tell);
