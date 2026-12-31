@@ -40,7 +40,8 @@ export function Decide({
       when={ago(d.at)}
       title={d.title}
       out={d.body}
-      slack={writesSlack(app)}
+      // what we ask is Markdown; only a person's own words come in their app's markup
+      slack={d.kind === 'request' && writesSlack(app)}
       yes={d.yes || 'Send'}
       no={d.no || 'Decline'}
       canChange={!!d.change}

@@ -7,7 +7,7 @@ import { compareNames, nameOf } from '@agentlab/core/people-names';
 import { emailOf } from '@agentlab/core/person-rules';
 import { REMINDER_REPLY_VIA } from '@agentlab/core/vacation-rules';
 import { cases } from '@/features/cases/index.ts';
-import { chat, note, send as sendOut, type Aim, type Outgoing } from '@/features/channels/index.ts';
+import { chat, note, ownerChat, send as sendOut, type Aim, type Outgoing } from '@/features/channels/index.ts';
 import { conversations } from '@/features/conversations/index.ts';
 import { COMP, config, log } from '@/core/companion-config.ts';
 import { gate, notices } from '@/features/outbox/index.ts';
@@ -696,6 +696,12 @@ export function previewMd(post: Post, files: readonly string[] = [], on?: ChatAp
   return md;
 }
 
+// Does this edit only change what the owner alone reads? Then they have nothing to approve, whoever asked for it.
+function toOwnerOnly(it: Item, post: Post): boolean {
+  const msgs = post.msgs ?? [];
+  return it.kind === 'edit' && !deletes(it) && !pins(it) && msgs.length > 0 && msgs.every(([ch]) => ownerChat(ch));
+}
+
 // A ledger message for a channel or people, or an edit: refused, sent at once (this channel, or review off), or a
 // preview card for the owner.
 export async function offer(task: Task, it: Item): Promise<void> {
@@ -748,6 +754,11 @@ export async function offer(task: Task, it: Item): Promise<void> {
   const off = task.preview === false && !task.audit?.elsewhere; // a tag elsewhere never writes to others unseen
   if (machine.fromT3(task) && !card && grants.allows(task, it, post)) {
     ledger.move(task, it, 'approved', 'you allowed this chat');
+    await send(task, it);
+    return;
+  }
+  if (toOwnerOnly(it, post)) {
+    ledger.move(task, it, 'approved', "the owner's own chat");
     await send(task, it);
     return;
   }
