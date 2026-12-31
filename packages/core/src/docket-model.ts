@@ -84,18 +84,19 @@ export type Tool = z.infer<typeof Tool>;
 // settle them; failed: it could not go on. A resumed run goes from queued straight to where its last one got to.
 const SIDE = ['blocked', 'stopping', 'failed'] as const;
 export const STAGES = {
-  queued: ['planning', 'plan_ok', 'working', 'pr_open', 'stopping', 'failed'],
+  queued: ['planning', 'plan_ok', 'working', 'pr_open', 'finishing', 'stopping', 'failed'],
   planning: ['plan_ok', 'working', ...SIDE],
   plan_ok: ['working', 'planning', 'stopping', 'failed'],
-  working: ['pr_open', 'merged', 'done', ...SIDE],
-  pr_open: ['reviewing', 'working', 'merged', 'stopping', 'failed'],
-  reviewing: ['fixing', 'merge_ok', 'merged', ...SIDE],
-  fixing: ['reviewing', 'merged', ...SIDE],
-  merge_ok: ['merging', 'merged', 'reviewing', 'fixing', 'stopping', 'failed'],
-  merging: ['merged', 'merge_ok', 'fixing', 'failed'],
+  working: ['pr_open', 'merged', 'finishing', 'done', ...SIDE],
+  pr_open: ['reviewing', 'working', 'merged', 'finishing', 'stopping', 'failed'],
+  reviewing: ['fixing', 'merge_ok', 'merged', 'finishing', ...SIDE],
+  fixing: ['reviewing', 'merged', 'finishing', ...SIDE],
+  merge_ok: ['merging', 'merged', 'finishing', 'reviewing', 'fixing', 'stopping', 'failed'],
+  merging: ['merged', 'finishing', 'merge_ok', 'fixing', 'failed'],
+  finishing: ['merged', ...SIDE], // the pull request is merged; its chat does what "done when" still asks
   merged: [],
   done: [], // every plan step done with nothing to review or merge: the run ends without a pull request
-  blocked: ['planning', 'working', 'reviewing', 'fixing', 'merged', 'stopping', 'failed'],
+  blocked: ['planning', 'working', 'reviewing', 'fixing', 'finishing', 'merged', 'stopping', 'failed'],
   stopping: ['stopped', 'queued'],
   stopped: ['queued'],
   failed: ['queued'],
@@ -133,7 +134,7 @@ export function canHalt(from: Halt | null, to: Halt): boolean {
 
 // The stages a run works in a T3 chat; one whose chat shows no activity for STALL_MS is stuck there until its owner
 // nudges or stops it.
-export const CHAT_STAGES: readonly Stage[] = ['planning', 'working', 'reviewing', 'fixing'];
+export const CHAT_STAGES: readonly Stage[] = ['planning', 'working', 'reviewing', 'fixing', 'finishing'];
 export const STALL_MS = 2 * 3_600_000;
 
 // A run in one of these is still going (a stopping, stopped, failed, merged or done one is over).
@@ -147,6 +148,7 @@ export const RUNNING: readonly Stage[] = [
   'fixing',
   'merge_ok',
   'merging',
+  'finishing',
   'blocked',
 ];
 
@@ -232,6 +234,7 @@ export const ROLE_OF_STAGE: Partial<Record<Stage, StatusRole>> = {
   fixing: 'review',
   merge_ok: 'review',
   merging: 'review',
+  finishing: 'working',
   merged: 'done',
   done: 'done',
 };

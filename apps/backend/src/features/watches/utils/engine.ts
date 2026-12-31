@@ -2489,6 +2489,7 @@ async function onward(
   checkpoint: Checkpoint,
 ): Promise<boolean> {
   switch (look.stage) {
+    case 'finishing': // its pull request is merged
     case 'merged':
       if (!store.fixCan(hit, { type: 'merged' })) return true; // its PR is not taken yet
       store.moveFixRow(d, hit.id, { type: 'merged' });

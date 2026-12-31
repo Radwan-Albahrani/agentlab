@@ -88,6 +88,7 @@ const STAGE_LABEL: Record<DocketStage, string> = {
   fixing: 'Fixing review notes',
   merge_ok: 'Ready to merge',
   merging: 'Merging',
+  finishing: 'Finishing',
   merged: 'Merged',
   done: 'Done',
   blocked: 'Blocked',
@@ -108,6 +109,7 @@ const RUNNING = new Set<DocketStage>([
   'fixing',
   'merge_ok',
   'merging',
+  'finishing',
   'blocked',
 ]);
 export const isRunning = (c: Pick<DocketCard, 'stage'>) => c.stage !== null && RUNNING.has(c.stage);
@@ -257,6 +259,7 @@ export function stepOf(c: Pick<DocketCard, 'stage' | 'pr'>): number {
     case 'merge_ok':
     case 'merging':
       return 4;
+    case 'finishing':
     case 'merged':
     case 'done':
       return 5;
@@ -273,6 +276,8 @@ const NO_PR_STEPS = ['Plan', 'Work', 'Done'] as const;
  * merge. */
 export function stepsOf(c: Pick<DocketCard, 'stage' | 'pr' | 'noPr'>): { names: readonly string[]; at: number } {
   const at = stepOf(c);
+  // merged with "done when" still open: one more step to go
+  if (c.stage === 'finishing') return { names: [...STEPS, 'Done'], at };
   if (c.pr || (!c.noPr && c.stage !== 'done')) return { names: STEPS, at };
   // past the work there is only Done; a side stage stays where the work was
   return { names: NO_PR_STEPS, at: c.stage === 'done' ? NO_PR_STEPS.length : Math.min(at, 1) };

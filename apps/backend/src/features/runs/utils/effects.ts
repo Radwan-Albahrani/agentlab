@@ -24,7 +24,9 @@ import {
   folder,
   holdText,
   isOver,
+  mergedDetail,
   metByMerge,
+  openCriteria,
   planPrompt,
   planTier,
   reviewId,
@@ -149,6 +151,7 @@ const WHAT: Record<Owed['effect'], string> = {
   prReady: 'ready PR',
   startReview: 'review',
   findings: 'findings',
+  finish: 'what is left',
   sendBack: 'missing steps',
   remind: 'reminder',
   carryOn: 'carry-on',
@@ -198,6 +201,7 @@ function wanted(run: Loaded, row: Row): boolean {
     case 'stronger':
     case 'answer':
     case 'findings':
+    case 'finish':
     case 'sendBack':
     case 'remind':
     case 'carryOn':
@@ -239,6 +243,7 @@ function performOne(runId: string, row: Row): Effect.Effect<Outcome, never, Serv
         case 'answer':
         case 'steer':
         case 'findings':
+        case 'finish':
         case 'sendBack':
         case 'remind':
         case 'carryOn':
@@ -327,7 +332,7 @@ function carded(runId: string, card: Brief | undefined): Effect.Effect<void, nev
 type Message = Owes & Sent; // a machine effect that is a message into a chat
 
 // The messages that ask the chat for more than it has handed over.
-const NEW_WORK = new Set<string>(['goAhead', 'planChange', 'answer', 'findings']);
+const NEW_WORK = new Set<string>(['goAhead', 'planChange', 'answer', 'findings', 'finish']);
 
 // A message into the run's chat, once: done when T3 has it (sent before a crash, or now).
 function message(
@@ -644,11 +649,16 @@ function merge(runId: string, run: Loaded): Effect.Effect<Outcome, GitHubFailed 
       return DONE;
     }
     const link = pr.url || `${pr.repo}#${pr.number}`;
-    const merged = (detail: string) =>
-      apply(runId, { type: 'merged' }, { detail }, (f) => {
-        f.note = '';
-        metByMerge(f);
-      }).pipe(Effect.as(DONE));
+    const merged = (words: string) =>
+      apply(
+        runId,
+        { type: 'merged', open: openCriteria(run.facts).length > 0 },
+        { detail: mergedDetail(run.facts, words) },
+        (f) => {
+          f.note = '';
+          metByMerge(f);
+        },
+      ).pipe(Effect.as(DONE));
     const refused = (said: string, ci?: typeof run.facts.ci) =>
       apply(runId, { type: 'merge_failed' }, { detail: said }, (f) => {
         f.note = said;

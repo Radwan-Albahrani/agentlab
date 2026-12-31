@@ -28,6 +28,8 @@ export const Facts = z.looseObject({
   parts: z.array(Part), // a plan split into PRs: part 1 is this run's, the others become sub-issues on the OK
   subIssues: z.array(z.string()), // the later parts' issues, once Docket made them
   handed: z.enum(['', 'complete']), // the work was handed over whole (its plan steps done or moved), so a Resume reviews again
+  merged: z.boolean(), // its pull request is merged, so a Resume goes on with what "done when" still asks
+  finished: z.boolean(), // that was done after the merge, and the run says so on its issue
   moved: z.array(z.object({ step: z.number(), issue: z.string(), why: z.string() })), // plan steps the work moved to new issues
   noPr: z.boolean(), // the plan ends without a pull request
   result: z.string(), // what a run done without a pull request did or found ('' : none)

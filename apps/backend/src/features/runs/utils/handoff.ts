@@ -209,8 +209,8 @@ export interface Ending {
 // The proofs a hand-over gives for the criteria, and what is wrong with them (with `all`, one left out too).
 export function readMet(
   got: Record<string, unknown>,
-  criteria: readonly { text: string }[],
-  all: boolean,
+  criteria: readonly { text: string; met?: string }[],
+  all: boolean, // every one not met yet needs its proof
 ): { met: { n: number; met: string }[]; missing: string[] } {
   const given = new Map<number, string>();
   const list = got['done_when'];
@@ -223,7 +223,7 @@ export function readMet(
   criteria.forEach((c, i) => {
     const proof = given.get(i + 1);
     if (proof === undefined) {
-      if (all) missing.push(`how "done_when" ${i + 1} is met ({"n": ${i + 1}, "met": "..."}): ${c.text}`);
+      if (all && !c.met) missing.push(`how "done_when" ${i + 1} is met ({"n": ${i + 1}, "met": "..."}): ${c.text}`);
     } else if (proof.length > RUN_TEXT.proof) {
       missing.push(`a shorter "met" for "done_when" ${i + 1}: at most ${RUN_TEXT.proof} characters`);
     } else met.push({ n: i + 1, met: proof });

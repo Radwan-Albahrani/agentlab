@@ -1,4 +1,4 @@
--- what a run's plan says of its end (no_pr, done_when) and its result, and `done` as a stage the run_view check allows
+-- what a run's plan says of its end (no_pr, done_when) and its result, and `done` and `finishing` as stages the run_view check allows
 -- (SQLite rebuilds a table for that)
 PRAGMA foreign_keys=OFF;--> statement-breakpoint
 CREATE TABLE `__new_run_view` (
@@ -35,7 +35,7 @@ CREATE TABLE `__new_run_view` (
 	`started_ms` integer NOT NULL,
 	`updated_ms` integer NOT NULL,
 	CONSTRAINT `fk_run_view_issue_id_issues_id_fk` FOREIGN KEY (`issue_id`) REFERENCES `issues`(`id`) ON DELETE CASCADE,
-	CONSTRAINT "run_view_stage" CHECK("stage" in ('queued', 'planning', 'plan_ok', 'working', 'pr_open', 'reviewing', 'fixing', 'merge_ok', 'merging', 'merged', 'done', 'blocked', 'stopping', 'stopped', 'failed')),
+	CONSTRAINT "run_view_stage" CHECK("stage" in ('queued', 'planning', 'plan_ok', 'working', 'pr_open', 'reviewing', 'fixing', 'merge_ok', 'merging', 'finishing', 'merged', 'done', 'blocked', 'stopping', 'stopped', 'failed')),
 	CONSTRAINT "run_view_ask_kind" CHECK("ask_kind" in ('', 'plan', 'merge', 'start', 'stop', 'question', 'stalled')),
 	CONSTRAINT "run_view_halt_state" CHECK("halt_state" in ('', 'requesting', 'confirming', 'halted', 'stuck')),
 	CONSTRAINT "run_view_wait_kind" CHECK("wait_kind" in ('', 'usage', 'slot', 'agent', 'review')),

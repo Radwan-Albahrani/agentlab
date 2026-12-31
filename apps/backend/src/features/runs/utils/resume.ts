@@ -45,7 +45,7 @@ export function earlier(
   });
 }
 
-const RESUMABLE = { plan: 'plan', work: 'approved', review: 'review' } as const;
+const RESUMABLE = { plan: 'plan', work: 'approved', review: 'review', finish: 'approved' } as const;
 
 // What an over run's issue can be taken back to, if T3 still has the chat of its plan.
 export function resumableOf(

@@ -80,7 +80,8 @@ export function startRun(start: Dispatch): Effect.Effect<boolean, never, Service
         } = old.facts;
         const words = { objections, told, size, build, tier, climbs };
         const same = { note: last, reports, owed, project, picked, plan, parts, risk, reasons, touches, pr, handed };
-        const kept = { ...same, ...words, noPr, start, criteriaAsked, doneWhen, unfollowed };
+        const { merged } = old.facts;
+        const kept = { ...same, ...words, noPr, start, criteriaAsked, doneWhen, merged, unfollowed };
         // a followed run's branch is named after its run: the issue can't give it again, as a card's can
         const branch = old.facts.branch.startsWith('fix/') ? old.facts.branch : '';
         old.facts = { ...freshFacts(), ...kept, branch, approved: approvedIn(old.facts) };

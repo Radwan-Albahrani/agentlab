@@ -1,7 +1,7 @@
 // A run whose work ends without a pull request, and the criteria that say when an issue is done: from the plan to Done.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { startFollowed } from '#backend/src/features/runs/utils/followed.ts';
-import { startRun } from '#backend/src/features/runs/utils/owner-events.ts';
+import { decide, startRun, stopRun } from '#backend/src/features/runs/utils/owner-events.ts';
 import { dispatch, loudLog, PLAN, PR, quietLog, World } from '#tests/support/accounts/world.ts';
 
 const worlds: World[] = [];
@@ -118,6 +118,59 @@ describe('a run without a pull request', () => {
     expect(last(w)).toContain('nothing needs to change');
     await handOver(w, { ...DONE, result: 'Already fixed.' });
     expect(w.stage()).toBe('done');
+  });
+
+  test('a merge with a criterion still open asks the chat for it, and ends once it is proved', async () => {
+    const w = await working({ ...PLAN, done_when: [...PLAN.done_when, 'The old rows are backfilled'] });
+    await handOver(w, PR);
+    w.github.pr = { ...w.github.pr, state: 'MERGED' };
+    await w.later('2 minutes');
+    expect(w.stage()).toBe('finishing');
+    expect(last(w)).toContain('2. The old rows are backfilled');
+    expect(last(w)).not.toContain('1. The pull request is merged');
+    expect(w.link.last()?.doneWhen?.map((c) => Boolean(c.met))).toEqual([true, false]);
+
+    await handOver(w, { done_when: [] });
+    await w.settle();
+    expect(w.stage()).toBe('finishing');
+    expect(last(w)).toContain('how "done_when" 2 is met');
+
+    await handOver(w, { question: 'Run the backfill on production, please.' });
+    expect(w.stage()).toBe('blocked');
+    await w.look(); // the merge seen again is no news
+    expect(w.stage()).toBe('blocked');
+    await w.do('decide', decide({ runId: 'run1', ask: 'question', yes: true, by: 'owner', text: 'Ran it.' }));
+    await w.settle();
+    expect(w.stage()).toBe('finishing');
+
+    await handOver(w, { done_when: [{ n: 2, met: 'No row is missing' }] });
+    expect(w.stage()).toBe('merged');
+    expect(w.link.last()?.said).toContain('No row is missing');
+  });
+
+  test('a run stopped after its merge goes back to what is left, not to the work', async () => {
+    const w = await working({ ...PLAN, done_when: ['The old rows are backfilled'] });
+    await handOver(w, PR);
+    w.github.pr = { ...w.github.pr, state: 'MERGED' };
+    await w.later('2 minutes');
+    expect(w.stage()).toBe('finishing');
+    await w.do('stop', stopRun('run1', 'owner'));
+    await w.later('2 minutes');
+    expect(w.stage()).toBe('stopped');
+
+    await w.do('start', startRun(dispatch()));
+    await w.later('2 minutes');
+    expect(w.stage()).toBe('finishing');
+    expect(last(w)).toContain('1. The old rows are backfilled');
+  });
+
+  test('a merge with every criterion met ends the run at once', async () => {
+    const w = await working(PLAN);
+    await handOver(w, PR);
+    w.github.pr = { ...w.github.pr, state: 'MERGED' };
+    await w.later('2 minutes');
+    expect(w.stage()).toBe('merged');
+    expect(w.link.last()?.said).toBeUndefined();
   });
 
   test('a followed run always needs its pull request', async () => {

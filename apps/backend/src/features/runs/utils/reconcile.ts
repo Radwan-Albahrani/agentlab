@@ -9,7 +9,7 @@ import { OFFLINE_GIVE_UP_MS, OFFLINE_LIMIT_MS } from '@agentlab/core/passing';
 import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { network, networkError } from '@/core/utils/network.ts';
 import { CONTINUES, haltOf, needsOk, stageOf, stuckOf, type PipelineEvent } from '@/features/runs/machine.ts';
-import { askedStronger, coveredBy, readPlan, readReview, readWork } from './handoff.ts';
+import { askedStronger, coveredBy, readMet, readPlan, readReview, readWork } from './handoff.ts';
 import { follow, observed, restoreTurn, saveTurn } from '@/features/runs/turn.machine.ts';
 import { ASK_MAX } from '@agentlab/core/docket-link';
 import { longWaitNote, waitedLong, waitingWords, type Waiting } from '@agentlab/core/bridge';
@@ -32,7 +32,9 @@ import {
   CI_WAITS,
   holdText,
   lowRisk,
+  mergedDetail,
   metByMerge,
+  openCriteria,
   planText,
   resumeTo,
   reviewId,
@@ -108,7 +110,9 @@ function lookAtPr(runId: string, run: Loaded, now = false): Effect.Effect<PullSt
         Object.assign(f, { note: '', holding: '', talk: false, wait: '', waitOn: '' });
         metByMerge(f);
       };
-      yield* apply(runId, { type: 'merged' }, { detail: 'merged on GitHub' }, over, stageOf(run.snapshot));
+      const open = openCriteria(run.facts).length > 0;
+      const detail = mergedDetail(run.facts, 'merged on GitHub');
+      yield* apply(runId, { type: 'merged', open }, { detail }, over, stageOf(run.snapshot));
     }
     return pr;
   });
@@ -126,6 +130,7 @@ function ticked(d: PipelineDeps, runId: string, run: Loaded): Look {
       case 'working':
       case 'fixing':
       case 'reviewing':
+      case 'finishing':
         return yield* chatStage(d, runId, run);
       case 'pr_open': // its prReady effect moves it on
         yield* ownerTalk(runId, run);
@@ -181,7 +186,12 @@ function queued(d: PipelineDeps, runId: string, run: Loaded): Look {
     if (back) {
       const to = resumeTo(back);
       const facts = back.facts;
-      const words = { plan: 'its plan, for your OK', work: 'the work', review: 'its review' }[to];
+      const words = {
+        plan: 'its plan, for your OK',
+        work: 'the work',
+        review: 'its review',
+        finish: 'what is left after the merge',
+      }[to];
       yield* apply(
         runId,
         { type: 'resumed', to },
@@ -201,6 +211,7 @@ function queued(d: PipelineDeps, runId: string, run: Loaded): Look {
           Object.assign(chats, { work: back.thread, plan: '' }); // its plan is in the chat it went back to
           f.branch = facts.branch; // its chat's worktree stays on it, whatever the issue is called now
           if (to === 'review') Object.assign(f, { pr: facts.pr, handed: 'complete' });
+          if (to === 'finish') Object.assign(f, { pr: facts.pr, handed: 'complete', merged: true });
         },
         'queued',
       );
@@ -226,7 +237,7 @@ function queued(d: PipelineDeps, runId: string, run: Loaded): Look {
       (f) => {
         Object.assign(f, { project: found.folder, picked: found.why, note: '', plan: [], parts: [], approved: false });
         Object.assign(f, { holding: '', pr: null, noPr: false, result: '', start: '' }); // a new plan has no end yet
-        Object.assign(f, { criteriaAsked: false, doneWhen: [] });
+        Object.assign(f, { criteriaAsked: false, doneWhen: [], merged: false, finished: false });
       },
       'queued',
     );
@@ -518,9 +529,13 @@ function handedOver(
         },
         stage,
       );
-    const what = { planning: 'its plan', working: 'its work', fixing: 'its fixes', reviewing: 'its verdict' }[
-      stage as 'planning'
-    ];
+    const what = {
+      planning: 'its plan',
+      working: 'its work',
+      fixing: 'its fixes',
+      reviewing: 'its verdict',
+      finishing: 'what was left',
+    }[stage as 'planning'];
     const missing = {
       detail: `The chat ended without handing over ${what}: reminded it`,
       ask: { kind: 'question' as const, text: `The chat ended without handing over ${what} twice. Answer to go on.` },
@@ -697,6 +712,25 @@ function handedOver(
       } else {
         yield* event({ type: 'pr_opened' }, { detail: `${named.repo}#${named.number}${moved}`, pr: named }, change);
       }
+      return yield* done;
+    }
+    if (stage === 'finishing') {
+      const proofs = readMet(got, run.facts.doneWhen, true);
+      if (proofs.missing.length) {
+        const left = proofs.missing.join('; ');
+        yield* event(
+          { type: 'handed', outcome: 'partial', missing: proofs.missing },
+          {
+            detail: clipWords(`Still to meet: ${left}. Sent it back.`, RUN_TEXT.detail),
+            ask: { kind: 'question', text: clipWords(`Still to meet: ${left}. Answer to go on.`, ASK_MAX) },
+          },
+        );
+        return yield* done;
+      }
+      yield* event({ type: 'finished' }, { detail: 'What was left after the merge is done.' }, (f) => {
+        f.doneWhen = f.doneWhen.map((c, i) => ({ ...c, met: proofs.met.find((p) => p.n === i + 1)?.met ?? c.met }));
+        Object.assign(f, { finished: true, note: '', talk: false });
+      });
       return yield* done;
     }
     // reviewing, in the agent's own review chat

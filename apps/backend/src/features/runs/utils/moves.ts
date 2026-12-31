@@ -259,7 +259,7 @@ function reportOf(
     noPr: run.facts.noPr,
     result: run.facts.result,
     doneWhen: run.facts.doneWhen.map(({ text, met }) => ({ text, met })),
-    ...(stage === 'done' ? { said: doneComment(run.facts) } : {}),
+    ...(stage === 'done' || (stage === 'merged' && run.facts.finished) ? { said: doneComment(run.facts) } : {}),
     ...(!answered && asks === report.ask?.kind
       ? { ask: { kind: report.ask.kind, text: clipWords(report.ask.text, ASK_MAX) } }
       : {}),

@@ -91,6 +91,8 @@ export function freshFacts(): Facts {
     parts: [],
     subIssues: [],
     handed: '',
+    merged: false,
+    finished: false,
     moved: [],
     noPr: false,
     result: '',
@@ -261,11 +263,38 @@ function criteriaLines(facts: Facts, only?: (c: Facts['doneWhen'][number]) => bo
     .join('\n');
 }
 
-// The criteria a merge meets by itself, met.
+// The run's pull request merged: the criteria a merge meets by itself are met.
 export function metByMerge(facts: Facts): void {
   const link = facts.pr ? facts.pr.url || `${facts.pr.repo}#${facts.pr.number}` : '';
+  facts.merged = true;
   facts.doneWhen = facts.doneWhen.map((c) =>
     c.byMerge && !c.met ? { ...c, met: `The pull request is merged: ${link}` } : c,
+  );
+}
+
+// What "done when" still asks after a merge. A split plan's are left to its later parts' sub-issues.
+export function openCriteria(facts: Pick<Facts, 'doneWhen' | 'parts'>): { n: number; text: string }[] {
+  if (facts.parts.length > 1) return [];
+  return facts.doneWhen.flatMap((c, i) => (c.met || c.byMerge ? [] : [{ n: i + 1, text: c.text }]));
+}
+
+export function mergedDetail(facts: Pick<Facts, 'doneWhen' | 'parts'>, words: string): string {
+  const left = openCriteria(facts).map((c) => c.text);
+  return left.length ? clipWords(`${words}. Still to do: ${left.join('; ')}`, RUN_TEXT.detail) : words;
+}
+
+// The message into the work chat once its pull request is merged and criteria remain.
+function finishPrompt(d: PipelineDeps, runId: string, facts: Facts): string {
+  const link = facts.pr ? facts.pr.url || `${facts.pr.repo}#${facts.pr.number}` : 'your pull request';
+  const file = `${folder(d, runId)}/card.json`;
+  const left = openCriteria(facts);
+  return (
+    `The pull request is merged (${link}), but the issue is not done yet. Still to meet:\n` +
+    `${left.map((c) => `${c.n}. ${c.text}`).join('\n')}\n\n` +
+    'Do what each needs now. Ask the owner for anything you may not do yourself (running a command on production, ' +
+    'changing what only they may, or a further code change): write {"question": "..."} saying exactly what you need. ' +
+    `When all are met, write ${file} as {"done_when": [{"n": ${left[0]?.n ?? 1}, "met": "<the proof, with a link where ` +
+    'there is one>"}]} and end your turn.'
   );
 }
 
@@ -609,7 +638,15 @@ export function messageOf(d: PipelineDeps, runId: string, run: Loaded, e: Owes):
     }
     case 'findings':
       return fixPrompt(d, runId, run.facts, ctx.rounds, ctx.settings.rounds, ctx.verdict);
+    case 'finish':
+      return finishPrompt(d, runId, run.facts);
     case 'sendBack':
+      if (stage === 'finishing') {
+        return (
+          `${taker} did not take the hand-over: it leaves out\n${e.missing.map((m) => `- ${m}`).join('\n')}\n` +
+          `Finish those, or write {"question": "..."} for what you need, then write ${file} again and end your turn.`
+        );
+      }
       if (stage === 'planning') {
         return (
           `${taker} did not take the plan:\n${e.missing.map((m) => `- ${m}`).join('\n')}\n` +
@@ -656,7 +693,9 @@ function strongerMessage(d: PipelineDeps, runId: string, run: Loaded, again: boo
       ? `Carry on with the plan and write it to ${file} as asked before. ${objectionsBlock(run.facts)}`
       : stage === 'working'
         ? `Carry on with the work and hand it over in ${file} as asked before. The plan steps it covers:\n${stepsLine(run.facts)}`
-        : `Carry on with the findings above and hand over in ${file} as asked before.`;
+        : stage === 'finishing'
+          ? `Carry on with what is still to meet and hand it over in ${file} as asked before.`
+          : `Carry on with the findings above and hand over in ${file} as asked before.`;
   const stuck = again ? ' If you cannot do it on this model, write {"question": "..."} saying what you need.' : '';
   return `${todo.trim()}${stuck}`;
 }
@@ -704,9 +743,10 @@ export function approvedIn(facts: Facts): boolean {
   return facts.approved || facts.ended === LEGACY_REFUSED;
 }
 
-// Where a resumed run goes: back to the plan (not OK'd), back to work (OK'd, the work not handed over whole), or to
-// review again (handed over whole, its PR still open).
-export function resumeTo(back: Earlier): 'plan' | 'work' | 'review' {
+// Where a resumed run goes: back to the plan (not OK'd), back to work (OK'd, the work not handed over whole), to
+// review again (handed over whole, its PR still open), or on with what is left after its merge.
+export function resumeTo(back: Earlier): 'plan' | 'work' | 'review' | 'finish' {
+  if (back.facts.merged && openCriteria(back.facts).length) return 'finish';
   if (!back.approved) return 'plan';
   return back.facts.handed === 'complete' && back.facts.pr ? 'review' : 'work';
 }

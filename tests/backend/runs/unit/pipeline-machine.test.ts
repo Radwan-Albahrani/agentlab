@@ -313,7 +313,8 @@ describe('the pipeline machine', () => {
 });
 
 describe('a chat that goes quiet', () => {
-  const to: Record<'planning' | 'working' | 'reviewing' | 'fixing', PipelineEvent[]> = {
+  const to: Record<'planning' | 'working' | 'reviewing' | 'fixing' | 'finishing', PipelineEvent[]> = {
+    finishing: [{ type: 'begin' }, { type: 'planned', risky: false }, { type: 'merged', open: true }],
     planning: [{ type: 'begin' }],
     working: [{ type: 'begin' }, { type: 'planned', risky: false }],
     reviewing: [

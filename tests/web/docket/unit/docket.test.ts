@@ -284,6 +284,9 @@ describe('docket', () => {
     expect(stepsOf(card({ stage: 'blocked', noPr: true }))).toEqual({ names, at: 1 });
     expect(stepsOf(card({ stage: 'done', noPr: true }))).toEqual({ names, at: 3 });
     expect(stepsOf(card({ stage: 'working' })).names).toContain('Review');
+    const finishing = stepsOf(card({ stage: 'finishing' }));
+    expect(finishing.names.at(-1)).toBe('Done');
+    expect(finishing.at).toBe(5);
     expect(stageLabel('done')).toBe('Done');
     expect(stageTone(card({ stage: 'done' }))).toBe('ok');
   });
